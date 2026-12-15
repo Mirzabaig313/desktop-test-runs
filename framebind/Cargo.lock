@@ -395,7 +395,6 @@ name = "framebind-motion"
 version = "0.1.0"
 dependencies = [
  "framebind-core",
- "framebind-test",
 ]
 
 [[package]]
