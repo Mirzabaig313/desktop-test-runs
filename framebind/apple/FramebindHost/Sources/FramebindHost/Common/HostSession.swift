@@ -51,6 +51,12 @@ struct HostRequest {
 
     /// Whether the editor's traits differ from the last ones a start or restart carried.
     var traitsChanged: Bool { flags & UInt32(FRAMEBIND_REQUEST_TRAITS_CHANGED) != 0 }
+
+    /// A COPY's: whether its text is sensitive (a revealed secret's).
+    var isSensitive: Bool { numbers.0 == 1 }
+
+    /// A COPY's or a CLEAR_CLIPBOARD's serial.
+    var serial: Int64 { numbers.1 }
 }
 
 /// What the focused field asks of the keyboard and where its selection is, as
@@ -100,6 +106,23 @@ final class HostSession {
     init() {
         guard framebind_host_abi_version() == UInt32(FRAMEBIND_HOST_ABI_VERSION) else { return }
         handle = Self.createHost()
+        if handle != 0 { _ = framebind_host_set_device(handle, Self.device) }
+    }
+
+    /// What this process runs on, for `framebind_host_set_device`: an iPhone or iPad running its
+    /// own build, or anything else. An iPhone build also runs on an Apple-silicon Mac ("Designed
+    /// for iPhone", PlayCover), where `isiOSAppOnMac` is true and the pasteboard is the Mac's, and
+    /// on visionOS, where `isiOSAppOnVision` is true (iOS 26.1 and later; before that the flag does
+    /// not exist and the answer is the iPhone's). The simulator is never an iPhone.
+    private static var device: Int32 {
+        #if os(iOS) && !targetEnvironment(simulator)
+        let info = ProcessInfo.processInfo
+        if info.isiOSAppOnMac || info.isMacCatalystApp { return Int32(FRAMEBIND_DEVICE_OTHER) }
+        if #available(iOS 26.1, *), info.isiOSAppOnVision { return Int32(FRAMEBIND_DEVICE_OTHER) }
+        return Int32(FRAMEBIND_DEVICE_IPHONE)
+        #else
+        return Int32(FRAMEBIND_DEVICE_OTHER)
+        #endif
     }
 
     private static func createHost() -> framebind_host_t {
@@ -253,6 +276,42 @@ final class HostSession {
         var out = FramebindRequest()
         guard framebind_host_take_request(handle, &out) else { return nil }
         return HostRequest(kind: out.kind, flags: out.flags, numbers: out.numbers, textUnits: out.text_units)
+    }
+
+    /// Runs `body` with the text of the copy request taken last (`framebind_host_request_text`),
+    /// nil when Rust holds none. The buffer holds `units`, the request's `text_units`, and is
+    /// zeroed with `memset_s` once `body` returns, on every path: the pasteboard takes the text
+    /// first. Call it before the next `takeRequest`, which wipes Rust's copy.
+    func withCopyText<T>(units: Int, _ body: (String) -> T) -> T? {
+        guard units >= 0 else { return nil }
+        var buffer = [UInt16](repeating: 0, count: units)
+        defer { buffer.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+        let written = buffer.withUnsafeMutableBufferPointer {
+            framebind_host_request_text(handle, $0.baseAddress, $0.count)
+        }
+        guard written >= 0, written <= units else { return nil }
+        // Made from the buffer itself, so no copy of the array's storage outlives the zeroing.
+        let text = buffer.withUnsafeBufferPointer {
+            String(decoding: UnsafeBufferPointer(rebasing: $0[..<Int(written)]), as: UTF16.self)
+        }
+        return body(text)
+    }
+
+    /// The pasteboard took the copy with `serial` (`framebind_host_copied`): a cut's text goes
+    /// now. True when a field changed, and the app then wants a frame.
+    func copied(serial: Int64) -> Bool {
+        framebind_host_copied(handle, serial)
+    }
+
+    /// The pasteboard's text, for a paste request (`framebind_host_paste`). True when the focused
+    /// field took it, and the app then wants a frame. A text longer than
+    /// `FRAMEBIND_MAX_TEXT_UNITS` UTF-16 units is refused here, before an array of it is made;
+    /// the array handed to Rust is zeroed with `memset_s` once the call returns.
+    func paste(_ text: String) -> Bool {
+        guard text.utf16.count <= Int(FRAMEBIND_MAX_TEXT_UNITS) else { return false }
+        var units = Array(text.utf16)
+        defer { units.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+        return units.withUnsafeBufferPointer { framebind_host_paste(handle, $0.baseAddress, $0.count) }
     }
 
     /// What the focused field asks of the keyboard, nil without a focused field.

@@ -36,6 +36,7 @@ use crate::test_support::{
 };
 
 mod back;
+mod clipboard;
 mod display;
 mod fonts;
 mod input;

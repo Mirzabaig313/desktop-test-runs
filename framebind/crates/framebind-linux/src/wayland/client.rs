@@ -34,7 +34,6 @@ use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 use framebind_render::vulkan::VulkanBackend;
-use framebind_text::FontCollection;
 use wayland_client::backend::WaylandError;
 use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_compositor::WlCompositor;
@@ -56,14 +55,13 @@ use crate::check::{
 };
 use crate::driver::{Driver, Guarded, guard_dispatch};
 use crate::event_loop::{Descriptors, SocketStep, TimerSetting, now_ns};
+use crate::fonts::system_fonts;
 use crate::run::{NO_DEVICE_EXIT_CODE, NO_DISPLAY_EXIT_CODE};
 use crate::wake::WakeLatch;
 use crate::wayland::frames::{FrameSource, Ticks, WaylandFrames};
 use crate::wayland::surface::WaylandSurface;
 use crate::wayland::window::{Configure, app_name, is_suspended};
 
-/// No font source: the host has no fonts to build the app with.
-const NO_FONTS_LINE: &str = "start_error=NoFonts";
 /// No Wayland connection, or one without the window's globals.
 const NO_DISPLAY_LINE: &str = "start_error=NoDisplay";
 /// The kernel refused the loop's `eventfd` or `timerfd`.
@@ -223,20 +221,13 @@ unsafe fn vulkan_backend(
     Ok(Box::new(backend))
 }
 
-/// The host's fonts. It reads no system font: without a font source the host cannot build the
-/// app, and the start ends with `start_error=NoFonts`.
-fn system_fonts() -> Option<FontCollection> {
-    None
-}
-
 /// Opens the window for `config`'s app on the Wayland display and runs it until it closes.
 /// Returns the exit code: [`CLOSED_EXIT_CODE`] after the window's close, and a fixed code after
 /// one fixed line on `errors` for each failure.
 pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
-    let Some(fonts) = system_fonts() else {
-        drop(config);
-        errors(NO_FONTS_LINE);
-        return START_REFUSED_EXIT_CODE;
+    let fonts = match system_fonts(errors) {
+        Ok(fonts) => fonts,
+        Err(code) => return code,
     };
     let check = check_requested(std::env::args_os()).then(CheckRun::new);
     let Ok(descriptors) = Descriptors::new(check.is_some()) else {

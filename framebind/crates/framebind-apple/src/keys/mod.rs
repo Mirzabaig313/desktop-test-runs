@@ -154,6 +154,12 @@ enum Route {
 }
 
 fn route(named: Key, mods: Mods, field: FieldState) -> Route {
+    if mods.command && field == FieldState::Focused && is_paste(named, mods) {
+        // UIKit's `paste(_:)` on the text input view reads the pasteboard inside the system's
+        // paste action; the app's own paste would read it outside, which brings the system's
+        // paste prompt on iOS 16 and later.
+        return Route::PassOn;
+    }
     if mods.command {
         return command_row(named, mods);
     }
@@ -170,6 +176,12 @@ fn route(named: Key, mods: Mods, field: FieldState) -> Route {
         return Route::PassOn;
     }
     Route::App(named, mods.for_app(false))
+}
+
+/// Whether a press with Command held is Paste: Command-V, nothing else held.
+fn is_paste(named: Key, mods: Mods) -> bool {
+    let plain = !(mods.shift || mods.control || mods.option);
+    plain && matches!(named, Key::Char(letter) if letter.eq_ignore_ascii_case(&'v'))
 }
 
 /// A key with Command held. Only the rows of the table are the app's; Shift, Control and Option

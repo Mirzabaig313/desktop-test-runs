@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use framebind_apple::{
     ABI_VERSION, MAX_DISPLAY_SCALE, MAX_FONT_ENTRIES, MAX_SURFACE_SIDE_PX, MIN_DISPLAY_SCALE, codes,
 };
+use framebind_host::utf16::MAX_TEXT_UNITS;
 
 fn header_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -411,6 +412,8 @@ fn header_codes_match_the_rust_codes() {
         ("FRAMEBIND_MENU_COPY", codes::MENU_COPY),
         ("FRAMEBIND_MENU_PASTE", codes::MENU_PASTE),
         ("FRAMEBIND_MENU_SELECT_ALL", codes::MENU_SELECT_ALL),
+        ("FRAMEBIND_DEVICE_OTHER", codes::DEVICE_OTHER),
+        ("FRAMEBIND_DEVICE_IPHONE", codes::DEVICE_IPHONE),
         ("FRAMEBIND_DENSITY_TOUCH", codes::DENSITY_TOUCH),
         ("FRAMEBIND_DENSITY_COMPACT", codes::DENSITY_COMPACT),
         ("FRAMEBIND_CURSOR_DEFAULT", codes::CURSOR_DEFAULT),
@@ -532,6 +535,10 @@ fn header_limits_match_the_rust_limits() {
     assert_eq!(
         defined(&header, "FRAMEBIND_MAX_IME_QUERY_UNITS"),
         i64::try_from(codes::MAX_IME_QUERY_UNITS).expect("a small number")
+    );
+    assert_eq!(
+        defined(&header, "FRAMEBIND_MAX_TEXT_UNITS"),
+        i64::try_from(MAX_TEXT_UNITS).expect("a small number")
     );
     for (name, value) in [
         ("FRAMEBIND_MIN_DISPLAY_SCALE", MIN_DISPLAY_SCALE),

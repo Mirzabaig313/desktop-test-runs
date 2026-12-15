@@ -49,7 +49,7 @@ fn eye_shows(host: i64) -> bool {
 }
 
 /// The password focused with `text` typed, and revealed when `reveal` is set.
-fn password_with(text: &str, reveal: bool) -> (i64, Clock) {
+pub(super) fn password_with(text: &str, reveal: bool) -> (i64, Clock) {
     let (host, mut clock) = password_focused();
     if !text.is_empty() {
         assert!(commit(host, text));
@@ -172,20 +172,35 @@ fn secret_geometry_ignores_the_text() {
 }
 
 /// The lines a session on the password logs: the field focused and, when `typing`, the marker
-/// typed; then revealed, copied (and the copy taken), cut, backgrounded and brought back.
-fn password_session_lines(typing: bool) -> Vec<String> {
+/// typed; then revealed, copied (when `handed`, the copy handed over as an iPhone hands it over,
+/// through the test seam; otherwise refused, as everywhere else), cut, backgrounded and brought
+/// back.
+fn password_session_lines(typing: bool, handed: bool) -> Vec<String> {
     take_lines();
     let (host, mut clock) = password_with(if typing { MARKER } else { "" }, true);
+    if handed {
+        host_of(host).expect("a live host").pretend_iphone(true);
+    }
     assert!(send(host, EDIT_MENU, "", i64::from(MENU_SELECT_ALL), 0));
     send(host, EDIT_MENU, "", i64::from(MENU_COPY), 0);
     settle(host, &mut clock);
     let copies = of_kind(&take_all_keeping_copy(host), REQUEST_COPY);
     if typing {
-        assert_eq!(copies.len(), 1, "a revealed password copies");
+        // A revealed password's copy is sensitive: it reaches the shell on an iPhone only, and
+        // is refused elsewhere, its text wiped (D-SEC-21).
+        assert_eq!(
+            copies.len(),
+            usize::from(handed),
+            "copied when handed over only"
+        );
         let mut units = [0_u16; 64];
         // SAFETY: `units` is live for the call, with the capacity given.
         let written = unsafe { framebind_host_request_text(host, units.as_mut_ptr(), 64) };
-        assert_eq!(written, MARKER_END, "the copy's text is handed over once");
+        let expected = if handed { MARKER_END } else { -1 };
+        assert_eq!(
+            written, expected,
+            "the copy's text is handed over once, or never"
+        );
     }
     send(host, EDIT_MENU, "", i64::from(MENU_CUT), 0);
     settle(host, &mut clock);
@@ -212,21 +227,27 @@ fn length_tokens(line: &str) -> Vec<&str> {
 fn no_log_line_holds_the_password() {
     // The control: the same session with nothing typed logs no token of the marker's length, so
     // a hit below comes from the password.
-    let quiet = password_session_lines(false);
+    let quiet = password_session_lines(false, true);
     for line in &quiet {
         assert!(
             length_tokens(line).is_empty(),
             "a line without typing: {line}"
         );
     }
-    let lines = password_session_lines(true);
-    assert!(!lines.is_empty(), "the session logs its fixed lines");
-    for line in &lines {
-        assert!(!line.contains("marker") && !line.contains("QzW"), "{line}");
-        assert!(
-            length_tokens(line).is_empty(),
-            "a line holds the typed length: {line}"
-        );
+    // The copy handed over, as on an iPhone, then refused, as everywhere else.
+    for handed in [true, false] {
+        let lines = password_session_lines(true, handed);
+        assert!(!lines.is_empty(), "the session logs its fixed lines");
+        for line in &lines {
+            assert!(
+                !line.contains("marker") && !line.contains("QzW"),
+                "handed over: {handed}: {line}"
+            );
+            assert!(
+                length_tokens(line).is_empty(),
+                "a line holds the typed length: {line}"
+            );
+        }
     }
 }
 

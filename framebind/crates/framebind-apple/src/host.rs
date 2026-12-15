@@ -28,9 +28,9 @@ use framebind_render::renderer_config::RendererConfig;
 use crate::back::{BackSwipe, SwipeArgs, SwipePhase, codes_of, finite_in_dp, is_swipe_begin};
 use crate::codes::{
     BACK_INVOKED, CURSOR_DEFAULT, CURSOR_NOT_ALLOWED, CURSOR_POINTER, CURSOR_RESIZE_HORIZONTAL,
-    CURSOR_RESIZE_VERTICAL, CURSOR_TEXT, DENSITY_COMPACT, DENSITY_TOUCH, DISPLAY_INCREASE_CONTRAST,
-    DISPLAY_POWER_SAVING, DISPLAY_REDUCE_TRANSPARENCY, EDGE_NONE, KEY_FRAME, KEY_HANDLED,
-    SCROLL_CANCEL,
+    CURSOR_RESIZE_VERTICAL, CURSOR_TEXT, DENSITY_COMPACT, DENSITY_TOUCH, DEVICE_IPHONE,
+    DEVICE_OTHER, DISPLAY_INCREASE_CONTRAST, DISPLAY_POWER_SAVING, DISPLAY_REDUCE_TRANSPARENCY,
+    EDGE_NONE, KEY_FRAME, KEY_HANDLED, SCROLL_CANCEL,
 };
 use crate::fonts::Collected;
 use crate::ime::{self, Traits, WireEditorInfo, WireRect, WireRequest};
@@ -103,6 +103,12 @@ pub(crate) struct AppleHost {
     /// The text of the copy request taken last, until the shell fetches it, the next request is
     /// taken or the host ends. Wiped on each of those.
     held_copy: Option<String>,
+    /// What the shell said it runs on (`framebind_host_set_device`): `Some(true)` for an iPhone,
+    /// `None` until it says, which counts as not an iPhone. Said once.
+    device_iphone: Option<bool>,
+    /// A test's answer to "an iPhone?", in place of the target and the shell's word.
+    #[cfg(test)]
+    iphone_override: Option<bool>,
     info: Log,
     errors: Log,
 }
@@ -204,6 +210,9 @@ pub(crate) fn create_with(
         text_view: false,
         traits: None,
         held_copy: None,
+        device_iphone: None,
+        #[cfg(test)]
+        iphone_override: None,
         info,
         errors,
     })
@@ -516,7 +525,8 @@ impl AppleHost {
     /// The oldest platform request the shell has not had, or `None`. The shell drains after every
     /// call into the host and every frame, so nothing is allocated when none waits. The text of a
     /// copy is kept for [`AppleHost::request_text`], and the copy held before it is wiped first.
-    /// A platform fling is dropped: this host runs the decay itself.
+    /// A platform fling is dropped: this host runs the decay itself. Off the iPhone a sensitive
+    /// copy and every clear are dropped too, the copy's text wiped (`ime::is_refused`).
     pub(crate) fn take_request(&mut self) -> Option<WireRequest> {
         self.wipe_held_copy();
         loop {
@@ -531,6 +541,10 @@ impl AppleHost {
             let Some(mut encoded) = ime::encode(request, &mut self.traits, config.as_ref()) else {
                 continue;
             };
+            if ime::is_refused(&encoded, self.on_iphone()) {
+                // Dropped here, its text wiped (`Request`'s `Drop`); no confirmation comes.
+                continue;
+            }
             let text = encoded.text.take();
             let text_units = text.as_deref().map_or(0, |t| t.encode_utf16().count());
             self.held_copy = text;
@@ -560,10 +574,46 @@ impl AppleHost {
         i64::try_from(units).unwrap_or(-1)
     }
 
+    /// The shell says what it runs on, a `DEVICE_*` code, once. False for a code the header does
+    /// not name and for every call after the first that was taken (nothing changes).
+    pub(crate) fn set_device(&mut self, code: i32) -> bool {
+        if self.device_iphone.is_some() {
+            return false;
+        }
+        self.device_iphone = match code {
+            DEVICE_OTHER => Some(false),
+            DEVICE_IPHONE => Some(true),
+            _ => return false,
+        };
+        true
+    }
+
+    /// Whether this host hands sensitive copies to the pasteboard: an iPhone device build told by
+    /// the shell that it runs on one (`ime::is_iphone`).
+    fn on_iphone(&self) -> bool {
+        #[cfg(test)]
+        if let Some(on) = self.iphone_override {
+            return on;
+        }
+        ime::is_iphone(ime::ON_IPHONE, self.device_iphone)
+    }
+
     fn wipe_held_copy(&mut self) {
         if let Some(mut text) = self.held_copy.take() {
             ime::wipe(&mut text);
         }
+    }
+
+    /// The pasteboard's text after a paste request (`HostCore::paste`, which decodes it strictly
+    /// and wipes its copy). True when the focused field took it, and then a frame is wanted.
+    pub(crate) fn paste(&mut self, units: &[u16]) -> bool {
+        self.core.paste(units)
+    }
+
+    /// The pasteboard took the copy `serial` (`HostCore::copied`): a cut's text goes now. A
+    /// negative serial changes nothing. True when a field changed, and then a frame is wanted.
+    pub(crate) fn copied(&mut self, serial: i64) -> bool {
+        self.core.copied(serial)
     }
 
     /// What the focused field asks of the keyboard and where its selection is; `None` without a
@@ -755,5 +805,11 @@ impl AppleHost {
     /// field of the gallery makes.
     pub(crate) fn hold_copy(&mut self, text: String) {
         self.held_copy = Some(text);
+    }
+
+    /// Hands sensitive copies over (`on`) or refuses them as an iPhone device does, whatever the
+    /// target the tests run on: the iPhone's path, which no test target takes on its own.
+    pub(crate) fn pretend_iphone(&mut self, on: bool) {
+        self.iphone_override = Some(on);
     }
 }

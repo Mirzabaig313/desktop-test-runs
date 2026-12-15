@@ -126,7 +126,8 @@ final class KeyInputView: UIView, UITextInput {
             #selector(UIResponderStandardEditActions.cut(_:)):
             return info.selectionStart != info.selectionEnd
         case #selector(UIResponderStandardEditActions.paste(_:)):
-            return true
+            // `hasStrings` reads no content, so it asks the user nothing.
+            return UIPasteboard.general.hasStrings
         case #selector(UIResponderStandardEditActions.selectAll(_:)):
             return info.length > 0 && !(info.selectionStart == 0 && info.selectionEnd == info.length)
         default:

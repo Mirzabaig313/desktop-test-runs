@@ -4,8 +4,9 @@ import UIKit
 
 /// The platform requests the app queued, carried out. The scene delegate runs the drain at the
 /// front of the after-call step: after every call into the host and every frame. A request is
-/// never taken by two drains at once; an edit the drain sends (the reset of a new connection)
-/// does not start a second drain, and the loop takes whatever it queued.
+/// never taken by two drains at once; an edit the drain sends (the reset of a new connection, a
+/// paste, a copy's confirmation) does not start a second drain, and the loop takes whatever it
+/// queued. Copy, clear and paste go to the pasteboard (`Clipboard.swift`).
 extension HostView {
     /// Takes every waiting request and carries it out. The frames the edits it sends want are
     /// asked for through the text input view's `afterCall`.
@@ -14,11 +15,11 @@ extension HostView {
         isDraining = true
         defer { isDraining = false }
         while let request = session.takeRequest() {
-            apply(request)
+            apply(request, session)
         }
     }
 
-    private func apply(_ request: HostRequest) {
+    private func apply(_ request: HostRequest, _ session: HostSession) {
         switch request.kind {
         case Int32(FRAMEBIND_REQUEST_START_INPUT):
             startInput()
@@ -30,8 +31,17 @@ extension HostView {
             resignTextInput()
         case Int32(FRAMEBIND_REQUEST_SELECTION_CHANGED):
             if !keyInputView.isInSystemCall { keyInputView.selectionChangedInApp() }
+        case Int32(FRAMEBIND_REQUEST_COPY):
+            // Its text is fetched now: the next take wipes Rust's copy.
+            keyInputView.afterCall?(clipboard.copy(request, session: session))
+        case Int32(FRAMEBIND_REQUEST_CLEAR_CLIPBOARD):
+            clipboard.clear(serial: request.serial)
+        case Int32(FRAMEBIND_REQUEST_PASTE):
+            // A paste from Command-V or the Edit menu comes through `KeyInputView.paste(_:)`, so
+            // the pasteboard is read within the system's paste action (to-verify 10 not read).
+            keyInputView.afterCall?(clipboard.paste(session: session))
         default:
-            // Copy, clear and paste are not carried out by this drain.
+            // Rust queues no other kind for this host (Android's flings never come).
             break
         }
     }

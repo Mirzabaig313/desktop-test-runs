@@ -10,7 +10,7 @@ use framebind_core::{
 
 use super::{
     Request, Traits, WireEditorInfo, WireRect, WireRequest, capped_end, edit, editor_traits,
-    encode, query_range, wipes,
+    encode, is_iphone, is_refused, query_range, refuses_sensitive, wipes,
 };
 use crate::codes::MAX_IME_QUERY_UNITS;
 use crate::codes::{
@@ -717,4 +717,54 @@ fn a_long_text_query_is_capped() {
 fn the_cap_is_androids_number() {
     // The twins carry one number: Android's `MAX_QUERY_UNITS` (`framebind-android/src/ime`).
     assert_eq!(MAX_IME_QUERY_UNITS, 32 * 1024);
+}
+
+#[test]
+fn sensitive_copies_are_refused_off_the_iphone() {
+    assert!(refuses_sensitive(false, true), "off the iPhone");
+    assert!(
+        !refuses_sensitive(false, false),
+        "a plain copy off the iPhone"
+    );
+    assert!(!refuses_sensitive(true, true), "on the iPhone");
+    assert!(
+        !refuses_sensitive(true, false),
+        "a plain copy on the iPhone"
+    );
+}
+
+#[test]
+fn refused_requests_are_sensitive_copies_and_clears() {
+    let encoded = |r: PlatformRequest| encode(r, &mut None, None).expect("an encoded request");
+    let copy = |sensitive: bool| {
+        encoded(PlatformRequest::Copy {
+            text: "abc".to_owned(),
+            sensitive,
+            serial: 3,
+        })
+    };
+    let clear = encoded(PlatformRequest::ClearClipboard { serial: 3 });
+    let paste = encoded(PlatformRequest::Paste);
+    // Off the iPhone every clear belongs to a refused copy: only a sensitive copy queues one.
+    assert!(is_refused(&copy(true), false));
+    assert!(is_refused(&clear, false));
+    assert!(!is_refused(&copy(false), false));
+    assert!(!is_refused(&paste, false));
+    for request in [copy(true), clear, copy(false), paste] {
+        assert!(!is_refused(&request, true), "the iPhone refuses none");
+    }
+}
+
+#[test]
+fn only_a_told_iphone_device_hands_over() {
+    assert!(
+        is_iphone(true, Some(true)),
+        "the device target, told it is an iPhone"
+    );
+    // An iPhone build on a Mac ("Designed for iPhone", PlayCover) is told it is not one.
+    assert!(!is_iphone(true, Some(false)));
+    assert!(!is_iphone(true, None), "not told: not an iPhone");
+    for told in [Some(true), Some(false), None] {
+        assert!(!is_iphone(false, told), "another target: {told:?}");
+    }
 }

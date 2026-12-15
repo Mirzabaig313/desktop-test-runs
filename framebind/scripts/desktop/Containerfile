@@ -19,12 +19,13 @@ ARG RUSTUP_SHA256_X86_64=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d
 # compiles against them) and readelf (build-desktop.sh). mesa-vulkan-drivers and libvulkan1:
 # lavapipe and the Vulkan loader. weston and xvfb: the Wayland and X11 displays. The host loads
 # libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0 and libfontconfig1 with dlopen;
-# fonts-noto-core gives fontconfig fonts to find.
+# the fonts-noto packages give fontconfig fonts to find: Latin and most scripts, CJK, emoji.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl gcc libc6-dev binutils \
         mesa-vulkan-drivers libvulkan1 weston xvfb \
-        libwayland-client0 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 fonts-noto-core \
+        libwayland-client0 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 \
+        fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/usr/local/rustup \

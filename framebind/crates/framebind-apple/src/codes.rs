@@ -230,6 +230,14 @@ pub const MENU_PASTE: i32 = 2;
 /// `EDIT_MENU`'s `a`: select all.
 pub const MENU_SELECT_ALL: i32 = 3;
 
+/// `framebind_host_set_device`'s `device`: anything but an iPhone or iPad running its own build:
+/// Mac Catalyst, an iPhone app on a Mac ("Designed for iPhone", PlayCover) or on visionOS, the
+/// simulator, the Mac.
+pub const DEVICE_OTHER: i32 = 0;
+/// `framebind_host_set_device`'s `device`: an iPhone or iPad running its own build, the one place
+/// a sensitive copy may reach the pasteboard. No other number is a device.
+pub const DEVICE_IPHONE: i32 = 1;
+
 /// `framebind_host_set_density`'s `code`: fingers, as on an iPhone. The controls are the large
 /// ones.
 pub const DENSITY_TOUCH: i32 = 0;

@@ -88,6 +88,11 @@ final class HostView: UIView {
     /// Whether the request drain is running: the edits it sends do not start a second drain.
     var isDraining = false
 
+    /// The pasteboard the request drain carries copies, clears and pastes out on
+    /// (`Clipboard.swift`). A stored property, so the last copy's `changeCount` lives as long as
+    /// the view.
+    let clipboard = Clipboard()
+
     /// The numbers the touches that are down hold.
     var touchIds = TouchIds()
 

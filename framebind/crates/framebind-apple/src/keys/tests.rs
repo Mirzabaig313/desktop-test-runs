@@ -594,3 +594,32 @@ fn a_bare_field_takes_characters_itself() {
         "with the text view held, the text system types it"
     );
 }
+
+#[test]
+fn command_v_in_a_field_goes_to_uikit() {
+    // UIKit's `paste(_:)` then reads the pasteboard inside the system's paste action.
+    for letter in ['v', 'V'] {
+        assert_eq!(
+            typed(letter, MOD_COMMAND, FieldState::Focused),
+            Some(KeyAction::PassOn),
+            "Command {letter} in a field"
+        );
+    }
+    assert_eq!(
+        typed('v', MOD_COMMAND, FieldState::None),
+        app(Key::Char('v'), ctrl()),
+        "with no field it stays the app's"
+    );
+    assert_eq!(
+        typed('v', MOD_COMMAND, FieldState::FocusedBare),
+        app(Key::Char('v'), ctrl()),
+        "with no text view nothing else would paste"
+    );
+    for letter in ['a', 'c', 'x'] {
+        assert_eq!(
+            typed(letter, MOD_COMMAND, FieldState::Focused),
+            app(Key::Char(letter), ctrl()),
+            "Command {letter} in a field stays the app's"
+        );
+    }
+}

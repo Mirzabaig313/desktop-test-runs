@@ -207,3 +207,48 @@ fn a_relative_folder_is_a_bug() {
 fn the_root_is_not_a_folder() {
     under_folders(Path::new("/etc/hosts"), &["/"]);
 }
+
+#[test]
+#[cfg(not(target_os = "ios"))]
+fn only_roots_unshared_files_pass_the_check() {
+    for (case, uid, mode, passes) in [
+        ("root 644", 0, 0o100_644, true),
+        ("root 444", 0, 0o100_444, true),
+        ("root 755", 0, 0o100_755, true),
+        ("another owner", 1000, 0o100_644, false),
+        ("the overflow owner", 65534, 0o100_644, false),
+        ("group writes", 0, 0o100_664, false),
+        ("others write", 0, 0o100_646, false),
+    ] {
+        assert_eq!(only_root_writes(uid, mode), passes, "{case}");
+    }
+}
+
+#[test]
+#[cfg(not(target_os = "ios"))]
+fn a_file_others_can_write_is_not_mapped() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let path = dir.file("font.ttf", &sample());
+    // Everyone may write it, so it is refused when the tests run as root too.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).expect("chmod");
+    let real = std::fs::canonicalize(&dir.0).expect("canonical");
+    let folder = real.to_str().expect("utf-8 temp folder");
+    assert!(MappedFile::open_in(&path, 1 << 20, &[folder]).is_some());
+    assert!(MappedFile::open_root_owned_in(&path, 1 << 20, &[folder]).is_none());
+}
+
+#[test]
+#[cfg(not(target_os = "ios"))]
+fn a_root_owned_file_is_mapped() {
+    // A root-owned 644 file every Unix has; `/etc` is itself a link on a Mac.
+    let path = std::fs::canonicalize("/etc/passwd").expect("a Unix has one");
+    let folder = path.parent().and_then(Path::to_str).expect("its folder");
+    let bytes = std::fs::read(&path).expect("readable");
+    let mapped = MappedFile::open_root_owned_in(&path, 1 << 20, &[folder]).expect("mapped");
+    assert_eq!(mapped.as_ref(), bytes.as_slice());
+    assert!(
+        MappedFile::open_root_owned_in(&path, 1 << 20, &["/nowhere"]).is_none(),
+        "the folders count too"
+    );
+}

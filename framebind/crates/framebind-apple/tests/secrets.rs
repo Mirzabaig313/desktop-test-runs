@@ -13,7 +13,8 @@
 //!
 //! The session types the marker through `framebind_host_ime_edit`, queries it through
 //! `framebind_host_ime_text`, copies it (`framebind_host_take_request` and
-//! `framebind_host_request_text`) and destroys the host, while `watch` counts the blocks freed on
+//! `framebind_host_request_text`; the secret's copy is sensitive, so off the iPhone the host
+//! refuses it and wipes its text) and destroys the host, while `watch` counts the blocks freed on
 //! the main thread with the marker in them, as UTF-8 and, in a second session, as UTF-16. The
 //! secret frees none; the plain field frees some, so the spy sees what nobody wipes.
 
@@ -74,6 +75,12 @@ mod session {
     /// Whether the next app is the control, a plain text field, rather than the secret.
     static PLAIN: AtomicBool = AtomicBool::new(false);
 
+    /// Whether the next app's secret copies are handed over. A plain copy of the secret takes the
+    /// path a sensitive copy takes on an iPhone once the refusal let it through (the request
+    /// held, `framebind_host_request_text`, its wipe): a cfg(test) seam does not reach this
+    /// binary, and off the iPhone a sensitive copy is refused before it is held.
+    static HANDED: AtomicBool = AtomicBool::new(false);
+
     const INK: Rgba = Rgba(0, 0, 0, 255);
 
     /// The app: one field of 400 by 40 dp at the window's top left, focused by a tap. Its menu
@@ -132,7 +139,10 @@ mod session {
     fn menu(buffer: Signal<EditBuffer>, secret: bool, action: MenuAction) {
         match action {
             MenuAction::SelectAll => buffer.update(EditBuffer::select_all),
-            MenuAction::Copy => buffer.with(|b| clipboard_copy(b.selected_text(), secret)),
+            MenuAction::Copy => {
+                let sensitive = secret && !HANDED.load(Ordering::Relaxed);
+                buffer.with(|b| clipboard_copy(b.selected_text(), sensitive));
+            }
             _ => {}
         }
     }
@@ -396,8 +406,9 @@ mod session {
 
     /// Types the marker, queries it, copies it and destroys the host, while `watch` counts the
     /// blocks freed holding `watched` (the marker's UTF-8 or UTF-16LE bytes).
-    fn session(plain: bool, watched: &'static str) -> Result<Counts, &'static str> {
+    fn session(plain: bool, handed: bool, watched: &'static str) -> Result<Counts, &'static str> {
         PLAIN.store(plain, Ordering::Relaxed);
+        HANDED.store(handed, Ordering::Relaxed);
         let mut session = Session::start()?;
         let marker = marker_units();
         let (answers, freed) = watch(watched, move || {
@@ -429,17 +440,22 @@ mod session {
 
     /// The secret's session watched for the marker's UTF-8 bytes.
     pub fn secret_utf8() -> Result<Counts, &'static str> {
-        session(false, MARKER)
+        session(false, false, MARKER)
     }
 
     /// The secret's session watched for the marker's UTF-16LE bytes.
     pub fn secret_utf16() -> Result<Counts, &'static str> {
-        session(false, MARKER_UTF16)
+        session(false, false, MARKER_UTF16)
     }
 
     /// The plain control's session watched for the marker's UTF-8 bytes.
     pub fn plain_utf8() -> Result<Counts, &'static str> {
-        session(true, MARKER)
+        session(true, false, MARKER)
+    }
+
+    /// The secret's session with its copy handed over, watched for the marker's UTF-8 bytes.
+    pub fn handed_utf8() -> Result<Counts, &'static str> {
+        session(false, true, MARKER)
     }
 
     /// The marker's length, as the exports count units.
@@ -448,7 +464,9 @@ mod session {
 
 #[cfg(target_vendor = "apple")]
 fn no_freed_block_holds_the_password() -> Result<(), String> {
-    use session::{NO_METAL, SYSTEM_FONT, UNITS, plain_utf8, secret_utf8, secret_utf16};
+    use session::{
+        NO_METAL, SYSTEM_FONT, UNITS, handed_utf8, plain_utf8, secret_utf8, secret_utf16,
+    };
 
     if !std::path::Path::new(SYSTEM_FONT).exists() {
         println!("skipped: the system font file is absent");
@@ -464,22 +482,34 @@ fn no_freed_block_holds_the_password() -> Result<(), String> {
     };
     let wide = secret_utf16()?;
     let plain = plain_utf8()?;
-    let reached = [&secret, &wide, &plain]
+    let handed = handed_utf8()?;
+    // The secret's copy is sensitive: it reaches the shell on an iPhone only, and elsewhere it is
+    // refused and its text wiped, so its sessions hand nothing over (D-SEC-21).
+    let secret_copy = if cfg!(all(target_os = "ios", target_env = "", target_abi = "")) {
+        UNITS
+    } else {
+        0
+    };
+    let reached = [&secret, &wide]
         .iter()
-        .all(|c| c.queried == UNITS && c.copied == UNITS);
+        .all(|c| c.queried == UNITS && c.copied == secret_copy)
+        && [&plain, &handed]
+            .iter()
+            .all(|c| c.queried == UNITS && c.copied == UNITS);
     if !reached {
         return Err(format!(
-            "the session did not reach the text: queried {}, {} and {}, copied {}, {} and {}",
-            secret.queried, wide.queried, plain.queried, secret.copied, wide.copied, plain.copied
+            "the session did not reach the text: copied {}, {}, {} and {}",
+            secret.copied, wide.copied, plain.copied, handed.copied
         ));
     }
     if plain.freed == 0 {
         return Err("the control freed no block holding the marker: the spy sees nothing".into());
     }
-    if secret.freed != 0 || wide.freed != 0 {
+    if secret.freed != 0 || wide.freed != 0 || handed.freed != 0 {
         return Err(format!(
-            "blocks freed holding the password: {} as UTF-8, {} as UTF-16 (the control: {})",
-            secret.freed, wide.freed, plain.freed
+            "blocks freed holding the password: {} as UTF-8, {} as UTF-16, {} handed over \
+             (the control: {})",
+            secret.freed, wide.freed, handed.freed, plain.freed
         ));
     }
     println!(

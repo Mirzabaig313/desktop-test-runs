@@ -41,7 +41,7 @@ jobs:
             gcc libc6-dev binutils \
             mesa-vulkan-drivers libvulkan1 weston xvfb \
             libwayland-client0 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 \
-            fonts-noto-core
+            fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 
       # rustup reads the channel, components and targets of framebind/rust-toolchain.toml.
       - name: Install the toolchain
@@ -91,12 +91,16 @@ jobs:
           "$python" ../tools/annotate.py "$RUNNER_TEMP/test.log"
           exit "$status"
 
-      - name: Desktop build and the libraries it needs
+      - name: Desktop build and its check run
+        # Builds the gallery, checks the libraries it needs, opens its window under weston and
+        # waits for a presented frame, a rest with no work and a clean exit.
         if: ${{ !cancelled() }}
         run: |
           status=0
-          scripts/build-desktop.sh linux > "$RUNNER_TEMP/desktop.log" 2>&1 || status=$?
-          echo "::notice title=Desktop build (exit $status)::$(tail -5 "$RUNNER_TEMP/desktop.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          scripts/build-desktop.sh linux --check > "$RUNNER_TEMP/desktop.log" 2>&1 || status=$?
+          note() { echo "::notice title=$1::$(tail -30 "$2" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; }
+          note "Desktop build (exit $status)" "$RUNNER_TEMP/desktop.log"
+          if [ -f target/desktop/linux/check.log ]; then note "The window's own log" target/desktop/linux/check.log; fi
           exit "$status"
 
       - name: Golden lines against the Mac's

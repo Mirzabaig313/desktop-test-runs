@@ -7,6 +7,8 @@
 //! the call changes nothing. The request kinds and edit ops have Android's numbers
 //! (`framebind-android`'s `ime` module), and the two hosts' docs name each other.
 //!
+//! A sensitive copy and its clear are refused on every target but the iPhone ([`is_refused`]).
+//!
 //! A request's text is wiped when the request drops. No type here derives `Debug`: a request of
 //! a secret field prints its kind only, because its selection is the secret's length, and a
 //! sensitive copy prints no length.
@@ -299,6 +301,40 @@ impl Request {
         ];
         request.secret = secret;
         request
+    }
+}
+
+/// Whether this build is for an iPhone: the device target only, whose `target_env` and
+/// `target_abi` are empty. Mac Catalyst (`macabi`), the simulators (`sim`) and the Mac
+/// (`target_os = "macos"`) are not, so a target not named here refuses sensitive copies: the
+/// refusal fails closed.
+pub(crate) const ON_IPHONE: bool = cfg!(all(target_os = "ios", target_env = "", target_abi = ""));
+
+/// Whether this host runs on an iPhone: built for the device target (`target`) and told so by the
+/// shell (`framebind_host_set_device`, `told`). The same build runs on an Apple-silicon Mac too
+/// ("Designed for iPhone", PlayCover), where the pasteboard is the Mac's, so the build alone does
+/// not decide it; a host the shell has not told is not an iPhone.
+pub(crate) fn is_iphone(target: bool, told: Option<bool>) -> bool {
+    target && told == Some(true)
+}
+
+/// Whether a copy is refused: a sensitive one (a revealed secret's) everywhere but on an iPhone,
+/// where the shell keeps it on the device and lets it expire. On Mac Catalyst the pasteboard is
+/// the Mac's, which clipboard histories record, and the simulator can sync its pasteboard with
+/// the Mac's (D-SEC-21).
+pub(crate) fn refuses_sensitive(on_iphone: bool, sensitive: bool) -> bool {
+    sensitive && !on_iphone
+}
+
+/// Whether `request` is dropped before the shell sees it: a sensitive copy where
+/// [`refuses_sensitive`] refuses it, and there every clear, since the core queues a clear only
+/// 60 s after a sensitive copy (`clipboard_copy`), so each belongs to a refused copy. No cut is
+/// sensitive (`clipboard_cut` never cuts a secret). A dropped request's text is wiped with it.
+pub(crate) fn is_refused(request: &Request, on_iphone: bool) -> bool {
+    match request.kind {
+        REQUEST_COPY => refuses_sensitive(on_iphone, request.numbers[0] == 1),
+        REQUEST_CLEAR_CLIPBOARD => refuses_sensitive(on_iphone, true),
+        _ => false,
     }
 }
 

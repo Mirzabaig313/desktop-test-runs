@@ -528,6 +528,20 @@ pub extern "C" fn framebind_host_insets(
     })
 }
 
+/// What the shell runs on: `device` is a `FRAMEBIND_DEVICE_*` code, sent once, right after
+/// create. Only an iPhone device build told `FRAMEBIND_DEVICE_IPHONE` hands a sensitive copy to
+/// the shell; until told, a host is not an iPhone. True when taken; false for a code the header
+/// does not name, for every call after the first one taken, and for a handle that names no host
+/// (nothing changes).
+#[unsafe(no_mangle)]
+pub extern "C" fn framebind_host_set_device(host: i64, device: i32) -> bool {
+    guarded("framebind_host_set_device", false, || {
+        host_of(host)
+            .as_deref_mut()
+            .is_some_and(|host| host.set_device(device))
+    })
+}
+
 /// How close together the app sets its controls: `code` is a `FRAMEBIND_DENSITY_*` code. True when
 /// it changed, and then a frame is wanted; false for no change, for a code the header does not
 /// name and for a handle that names no host.
@@ -633,7 +647,8 @@ pub extern "C" fn framebind_host_back_swipe(
 /// frame is wanted. 0, with nothing changed, for a code or a bit the header does not name, a
 /// `character` that is not a Unicode scalar, is a control character or comes with another code,
 /// a press the shell passes on to UIKit (a plain character while a field has the focus, every
-/// hardware key while a field composes, Command and Control shortcuts that are the system's)
+/// hardware key while a field composes, Command-V while the text input view holds a focused
+/// field, Command and Control shortcuts that are the system's)
 /// and a handle that names no host.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_key(
@@ -696,6 +711,7 @@ pub extern "C" fn framebind_host_text_view(host: i64, held: bool) {
 
 /// Takes the oldest platform request into `out`: a `FRAMEBIND_REQUEST_*` kind, its flags, its
 /// numbers and, for a copy, the length of the text that `framebind_host_request_text` then gives.
+/// Off the iPhone a sensitive copy and every clear are dropped before the shell sees them.
 /// The shell calls it after every call into the host and every frame, until it answers false.
 /// False when none waits, for a null or misaligned `out` (nothing is taken then) and for a handle
 /// that names no host.
@@ -805,6 +821,39 @@ pub unsafe extern "C" fn framebind_host_ime_edit(
         host_of(host)
             .as_deref_mut()
             .is_some_and(|host| host.ime_edit(op, Some(text), a, b))
+    })
+}
+
+/// The pasteboard's text after a paste request: `units` holds `len` UTF-16 units (null with
+/// `len` 0 is the empty text, which changes nothing). True when the focused field took it, and
+/// then a frame is wanted. False, with nothing changed, without a focused field, for a read-only
+/// field, a text that is null with a length, over [`MAX_TEXT_UNITS`], misaligned or not valid
+/// UTF-16 (a lone surrogate), and a handle that names no host. Rust's decoded copy is wiped.
+///
+/// # Safety
+/// `units` is null or points to `len` readable units for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn framebind_host_paste(host: i64, units: *const u16, len: usize) -> bool {
+    guarded("framebind_host_paste", false, || {
+        // SAFETY: the caller's duty for `units` and `len`.
+        let Some(text) = (unsafe { read_units(units, len) }) else {
+            return false;
+        };
+        host_of(host)
+            .as_deref_mut()
+            .is_some_and(|host| host.paste(text))
+    })
+}
+
+/// The pasteboard took the copy request with `serial`: a cut's text goes now. True when a field
+/// changed, and then a frame is wanted. False for a serial no cut waits for, a negative serial
+/// (nothing changes) and a handle that names no host.
+#[unsafe(no_mangle)]
+pub extern "C" fn framebind_host_copied(host: i64, serial: i64) -> bool {
+    guarded("framebind_host_copied", false, || {
+        host_of(host)
+            .as_deref_mut()
+            .is_some_and(|host| host.copied(serial))
     })
 }
 

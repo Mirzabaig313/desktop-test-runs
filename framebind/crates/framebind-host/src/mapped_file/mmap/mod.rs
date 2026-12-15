@@ -9,6 +9,9 @@ use std::os::fd::AsRawFd;
 use std::path::{Component, Path, PathBuf};
 use std::ptr::{self, NonNull};
 
+#[cfg(not(target_os = "ios"))]
+use super::folders::{ROOT_UID, others_can_write};
+
 // The declarations below take `size_t` as `usize` and `off_t` as `i64`. `off_t` is 64-bit on
 // every target above: bionic and glibc define it as `long` on LP64, and macOS and iOS as
 // `__int64_t`.
@@ -106,6 +109,16 @@ impl MappedFile {
     pub fn open_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile> {
         map_file(&resolve_in(path, folders)?, max)
     }
+
+    /// [`MappedFile::open_in`] for a file only root can change: the opened descriptor is
+    /// checked before it is mapped, and `None` unless `fstat` gives root as its owner and no
+    /// write bit for the group or others. The caller checked its folders, but not the folders
+    /// below them or the files; this checks the very file that is mapped, so a path swapped after
+    /// the folder check is judged by what it leads to. Not on iOS, which makes no `stat` call.
+    #[cfg(not(target_os = "ios"))]
+    pub fn open_root_owned_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile> {
+        map_file_if(&resolve_in(path, folders)?, max, is_root_owned)
+    }
 }
 
 impl AsRef<[u8]> for MappedFile {
@@ -181,9 +194,29 @@ fn file_len_by_seek(file: &File) -> Option<u64> {
     u64::try_from(end).ok()
 }
 
+/// Whether only root can change the open `file` (`fstat` on its descriptor).
+#[cfg(not(target_os = "ios"))]
+fn is_root_owned(file: &File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    file.metadata()
+        .is_ok_and(|meta| only_root_writes(meta.uid(), meta.mode()))
+}
+
+/// Whether a file with this owner and mode is root's, with no write bit for the group or others.
+#[cfg(not(target_os = "ios"))]
+const fn only_root_writes(owner_uid: u32, mode: u32) -> bool {
+    owner_uid == ROOT_UID && !others_can_write(mode)
+}
+
 /// Maps the whole of `path`, whatever its location; [`MappedFile::open_in`] checks that first.
 fn map_file(path: &Path, max: u64) -> Option<MappedFile> {
-    let file = open_for_mapping(path)?;
+    map_file_if(path, max, |_| true)
+}
+
+/// [`map_file`] when `accept` takes the opened file, asked before anything is mapped.
+fn map_file_if(path: &Path, max: u64, accept: impl FnOnce(&File) -> bool) -> Option<MappedFile> {
+    let file = open_for_mapping(path).filter(accept)?;
     let size = file_len(&file)?;
     if size == 0 || size > max {
         return None;

@@ -7,9 +7,13 @@
 //! naming only folders the process cannot write the caller's duty. Android's partitions and
 //! Apple's sealed system volume keep that duty by construction; a Linux distribution's
 //! `/usr/local/share/fonts` may be writable by a local admin group. The host checks each listed
-//! folder once, at start, through a [`FolderProbe`]: on Linux `access(folder, W_OK)` and the
-//! owner and mode bits of `stat`. The check narrows the window; it does not close it for a
-//! folder whose rights change later.
+//! folder once, at start, through a [`FolderProbe`]: on Linux `access(folder, W_OK)`, the owner
+//! and mode bits of `stat`, and `ST_RDONLY` of `statvfs`. The check narrows the window; it does
+//! not close it for a folder whose rights change later.
+//!
+//! The owner does not count on a read-only mount: in a Flatpak sandbox's user namespace, root's
+//! folders show as owned by uid 65534. The write bits still count there, since the same folder
+//! can be writable through another mount of its file system.
 
 /// A folder's owner and mode bits, as `stat` gives them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,32 +31,41 @@ pub trait FolderProbe {
     fn status(&self, folder: &str) -> Option<FolderStatus>;
     /// Whether this process can write the folder (`access(folder, W_OK)`).
     fn is_writable(&self, folder: &str) -> bool;
+    /// Whether the folder is on a file system mounted read-only (`statvfs`'s `ST_RDONLY`);
+    /// `false` when that cannot be read.
+    fn is_on_read_only_mount(&self, folder: &str) -> bool;
 }
 
-/// The owner a kept folder must have: root.
-const ROOT_UID: u32 = 0;
+/// The owner a kept folder must have off a read-only mount, and a mapped file everywhere: root.
+pub(super) const ROOT_UID: u32 = 0;
 
 /// The group-write and other-write bits of a mode (`S_IWGRP | S_IWOTH`).
 const GROUP_OR_OTHER_WRITE: u32 = 0o022;
 
-/// `folders` without each one the process can write, one not owned by root, one its group or
-/// others can write, and one `probe` cannot read, in their order. The host maps fonts only
-/// under the folders kept, and logs how many it dropped.
+/// Whether `mode` lets the group or others write.
+pub(super) const fn others_can_write(mode: u32) -> bool {
+    mode & GROUP_OR_OTHER_WRITE != 0
+}
+
+/// `folders` without each one the process can write, one its group or others can write, one
+/// not owned by root (unless it is on a read-only mount), and one `probe` cannot read, in their
+/// order. The host maps fonts only under the folders kept, and logs how many it dropped.
 pub fn drop_writable_folders<'a>(folders: &[&'a str], probe: &impl FolderProbe) -> Vec<&'a str> {
     folders
         .iter()
         .copied()
-        .filter(|folder| is_root_read_only(folder, probe))
+        .filter(|folder| is_kept(folder, probe))
         .collect()
 }
 
-/// Whether only root can change `folder`, and this process cannot.
-fn is_root_read_only(folder: &str, probe: &impl FolderProbe) -> bool {
+/// Whether only root can change `folder`, or no one can through its mount, and this process
+/// cannot.
+fn is_kept(folder: &str, probe: &impl FolderProbe) -> bool {
     let Some(status) = probe.status(folder) else {
         return false;
     };
-    status.owner_uid == ROOT_UID
-        && status.mode & GROUP_OR_OTHER_WRITE == 0
+    (status.owner_uid == ROOT_UID || probe.is_on_read_only_mount(folder))
+        && !others_can_write(status.mode)
         && !probe.is_writable(folder)
 }
 

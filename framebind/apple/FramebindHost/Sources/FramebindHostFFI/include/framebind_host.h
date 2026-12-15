@@ -120,7 +120,10 @@ extern "C" {
  * left the text inputs; SELECTION_CHANGED says the selection or composing range moved; COPY, CLEAR
  * and PASTE are the pasteboard's; SHOW_KEYBOARD says the focused field was tapped again;
  * RESTART_INPUT says the field that had the focus changed its config or its text. 7 and 8 are
- * Android's platform flings, which this host never queues. */
+ * Android's platform flings, which this host never queues. Unless the library is built for the
+ * iPhone device target and framebind_host_set_device said FRAMEBIND_DEVICE_IPHONE, a sensitive
+ * COPY never comes (Rust drops it and wipes its text) and neither does any CLEAR_CLIPBOARD, since
+ * a clear follows only a sensitive copy. */
 #define FRAMEBIND_REQUEST_START_INPUT 0
 #define FRAMEBIND_REQUEST_HIDE_KEYBOARD 1
 #define FRAMEBIND_REQUEST_SELECTION_CHANGED 2
@@ -188,6 +191,13 @@ extern "C" {
 #define FRAMEBIND_MENU_PASTE 2
 #define FRAMEBIND_MENU_SELECT_ALL 3
 
+/* framebind_host_set_device's device: anything but an iPhone or iPad running its own build (Mac
+ * Catalyst, an iPhone app on a Mac through "Designed for iPhone" or PlayCover or on visionOS, the
+ * simulator, the Mac), or an iPhone or iPad running its own build. Any other number refuses the
+ * call. */
+#define FRAMEBIND_DEVICE_OTHER 0
+#define FRAMEBIND_DEVICE_IPHONE 1
+
 /* framebind_host_set_density's code: fingers (the large controls, as on an iPhone), or a window
  * used with a mouse or a trackpad (the small controls, as in a Mac window). Any other number
  * refuses the call. */
@@ -225,6 +235,12 @@ extern "C" {
  * inside a surrogate pair). A longer range answers its first FRAMEBIND_MAX_IME_QUERY_UNITS units.
  * Android's MAX_QUERY_UNITS is the same number and clamps the same way. */
 #define FRAMEBIND_MAX_IME_QUERY_UNITS 32768
+
+/* The most UTF-16 units of a text the shell hands to Rust (framebind_host_ime_edit's and
+ * framebind_host_paste's): 1 MiB of UTF-16. A longer text is refused whole, never cut. Rust's
+ * MAX_TEXT_UNITS (framebind-host's utf16 module) and Android's Clipboard.MAX_PASTE_UNITS are the
+ * same number. */
+#define FRAMEBIND_MAX_TEXT_UNITS 524288
 
 #ifdef __cplusplus
 #define FRAMEBIND_STATIC_ASSERT(condition, message) static_assert(condition, message)
@@ -385,6 +401,14 @@ bool framebind_host_page_dark(framebind_host_t host);
  * frame covers it (at start, and behind a resize), and again after each frame, since a change of
  * the app's look changes it. 0 for a handle that names no host. Allocates nothing. */
 uint32_t framebind_host_page_color(framebind_host_t host, bool dark);
+
+/* What the shell runs on: device is a FRAMEBIND_DEVICE_* code. Send it once, right after create:
+ * IPHONE when ProcessInfo says the app is neither a Mac Catalyst app, an iOS app on a Mac nor (iOS
+ * 26.1 and later) an iOS app on visionOS, and it is no simulator build; OTHER otherwise. Only a library built for the iPhone device target and told IPHONE hands a sensitive
+ * COPY to the shell; a host not told is not an iPhone. Returns true when taken; false for a code
+ * not named here, for every call after the first one taken, and for a handle that names no host
+ * (nothing changes). Allocates nothing. */
+bool framebind_host_set_device(framebind_host_t host, int32_t device);
 
 /* How close together the app sets its controls: code is a FRAMEBIND_DENSITY_* code. Send it before
  * the first frame, and again when the window's idiom changes. Returns true when it changed, and the
@@ -555,7 +579,9 @@ void framebind_host_trackpad_back(framebind_host_t host, bool on);
  *    both cases (the field keeps the focus);
  *    every other key goes to the app first, and a key the app takes is not passed on, so
  *    deleteBackward and insertText("\n") do not follow it;
- *  - Command with A, C, X or V is the app's menu shortcut (Control with the letter); Option with
+ *  - Command with A, C, X or V is the app's menu shortcut (Control with the letter), except
+ *    Command-V while the text input view holds a focused field (framebind_host_text_view said
+ *    true), which is passed on so UIKit's paste(_:) reads the pasteboard; Option with
  *    Left or Right moves by word; Command with Left or Right goes to the line's ends and with Up
  *    or Down to the text's ends; Shift is kept for those;
  *  - with no field focused, Escape the app does not take goes back (an invoked back) when the app
@@ -591,6 +617,22 @@ bool framebind_host_take_request(framebind_host_t host, FramebindRequest *out);
  * The held copy is also wiped when the next request is taken and when the host is destroyed. The
  * caller zeroes its buffer (memset_s) once it has made its string. */
 int64_t framebind_host_request_text(framebind_host_t host, uint16_t *out, size_t capacity);
+
+/* The pasteboard's text, after a PASTE request: units points to len UTF-16 units (null with len 0
+ * is the empty text, which changes nothing). Returns true when the focused field took it (as much
+ * of it as fits), and then a frame is wanted. Returns false, with nothing changed, without a
+ * focused field, for a read-only field, for a text that is null with a len above 0, above
+ * FRAMEBIND_MAX_TEXT_UNITS units, misaligned or not valid UTF-16 (a lone surrogate), and for a
+ * handle that names no host. Read the pasteboard only for a PASTE request. Rust wipes its decoded
+ * copy; the caller zeroes the array it made for units (memset_s) once the call returns. */
+bool framebind_host_paste(framebind_host_t host, const uint16_t *units, size_t len);
+
+/* The pasteboard took the COPY request with serial (numbers[1]): a cut's text goes now, when its
+ * field kept the focus, the text and the selection. Call it only once the pasteboard took the
+ * text: a copy never confirmed deletes nothing. Returns true when a field changed, and then a
+ * frame is wanted; false for a serial no cut waits for, a negative serial (nothing changes) and a
+ * handle that names no host. */
+bool framebind_host_copied(framebind_host_t host, int64_t serial);
 
 /* What the focused field asks of the keyboard, and where its selection is, into *out. false
  * without a focused field, for a null or misaligned out and for a handle that names no host. A
