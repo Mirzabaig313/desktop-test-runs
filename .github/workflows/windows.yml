@@ -4,6 +4,7 @@ on:
   push:
     paths-ignore:
       - ".github/workflows/picture.yml"
+      - ".github/workflows/probe.yml"
       - "tools/picture.*"
   workflow_dispatch:
 
