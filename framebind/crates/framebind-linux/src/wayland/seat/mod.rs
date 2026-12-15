@@ -11,18 +11,20 @@ use std::ops::RangeInclusive;
 use crate::wayland::window::WindowId;
 
 /// The versions of `wl_seat` the host can use. `wl_pointer.frame` and the axis events a touchpad
-/// needs came with version 5; 8 has `axis_value120`, and 9 is the last one whose pointer and touch
-/// events this host reads.
+/// needs came with version 5; 8 has `axis_value120`, and 9 is the last one whose pointer, keyboard
+/// and touch events this host reads.
 pub(crate) const SEAT_VERSIONS: RangeInclusive<u32> = 5..=9;
 
 /// `wl_seat.capability`.
 const CAPABILITY_POINTER: u32 = 1;
+const CAPABILITY_KEYBOARD: u32 = 2;
 const CAPABILITY_TOUCH: u32 = 4;
 
 /// The devices of a seat the host uses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Devices {
     pub(crate) pointer: bool,
+    pub(crate) keyboard: bool,
     pub(crate) touch: bool,
 }
 
@@ -31,6 +33,7 @@ impl Devices {
     pub(crate) fn of(capabilities: u32) -> Devices {
         Devices {
             pointer: capabilities & CAPABILITY_POINTER != 0,
+            keyboard: capabilities & CAPABILITY_KEYBOARD != 0,
             touch: capabilities & CAPABILITY_TOUCH != 0,
         }
     }

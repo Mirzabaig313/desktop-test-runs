@@ -49,9 +49,9 @@ use crate::scroll_input::ScrollRouting;
 use crate::semantics::{AccessibilityChange, ScrollStep};
 use crate::style::Transform;
 use crate::text_input::{
-    Goal, ImeEdit, ImeSelection, ImeState, ImeText, InputConfig, InputKind, Key, KeyCommand,
-    KeyEvent, Modifiers, Outbox, PlatformRequest, Reported, TextInputSlot, ime_selection,
-    key_command, outbox,
+    FieldKeyRules, Goal, ImeEdit, ImeSelection, ImeState, ImeText, InputConfig, InputKind, Key,
+    KeyCommand, KeyEvent, Modifiers, Outbox, PlatformRequest, Reported, TextInputSlot,
+    ime_selection, key_command, outbox,
 };
 use crate::ui_channel::{UiInbox, ui_inbox};
 use crate::unwind::{drop_panic_payload, keep_first_panic};
@@ -261,6 +261,8 @@ pub struct App {
     buttons: PointerButtons,
     /// The image cache, with the ports the host installed (see [`App::set_image_decoder`]).
     images: crate::image::cache::ImageCache,
+    /// What keys do in a field on the host's platform (see [`App::set_field_key_rules`]).
+    field_key_rules: FieldKeyRules,
 }
 
 /// The [`reveal_focus_again`] request, kept in the runtime so a handler can make it.
@@ -466,6 +468,7 @@ impl App {
             hover: HoverState::default(),
             buttons: PointerButtons::default(),
             images,
+            field_key_rules: FieldKeyRules::new(),
         };
         app.flush();
         app
@@ -2296,6 +2299,9 @@ impl App {
     ///   - **Enter** calls `on_action` with the config's action in a one-line field (false
     ///     when it has none) and types a newline in a multiline one.
     ///   - **Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V** go to `on_menu` (false when it has none).
+    ///   - **Shift+Insert, Ctrl+Insert and Shift+Delete** are Ctrl+V, Ctrl+C and Ctrl+X, and a
+    ///     **character with Alt** is left to a shortcut, each where the host set that rule
+    ///     ([`App::set_field_key_rules`]).
     ///   - **A soft keyboard's Tab** moves only between text inputs.
     ///
     ///   The keyboard hears of the result as a selection change, as after [`App::ime_edit`].
@@ -2395,7 +2401,7 @@ impl App {
     fn field_key(&self, id: ElementId, input: &TextInputSlot, e: KeyEvent) -> Routed {
         let config = self.rt.enter(|| untrack(|| (input.config)()));
         let multiline = config.kind == InputKind::Multiline;
-        let Some(command) = key_command(e.key, e.mods, multiline) else {
+        let Some(command) = key_command(e.key, e.mods, multiline, self.field_key_rules) else {
             return Routed::Unhandled;
         };
         // Typing and deleting are what a read-only field refuses; its moves, Copy, Select all

@@ -23,6 +23,7 @@ mod surface;
 )]
 mod paths {
     use framebind_core::Adjust;
+    use framebind_core::FieldKeyRules;
     use framebind_core::KeyCode;
     use framebind_core::PointerButton;
     use framebind_core::RangeValue;

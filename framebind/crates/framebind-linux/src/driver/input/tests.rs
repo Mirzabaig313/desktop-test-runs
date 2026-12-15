@@ -31,9 +31,10 @@ const T: i64 = FRAME_NS * 300;
 const ON: (f64, f64) = (50.0, 50.0);
 const BESIDE: (f64, f64) = (500.0, 500.0);
 
-/// A seat with a pointer and a touch screen.
+/// A seat with a pointer, a keyboard and a touch screen.
 const BOTH: Devices = Devices {
     pointer: true,
+    keyboard: true,
     touch: true,
 };
 
@@ -273,10 +274,12 @@ fn show(window: &mut Window) {
 
 fn offer(window: &mut Window, pointer: bool, touch: bool) {
     let now_ns = window.now_ns;
-    window
-        .fixture
-        .driver
-        .devices(Devices { pointer, touch }, now_ns);
+    let offered = Devices {
+        pointer,
+        touch,
+        ..BOTH
+    };
+    window.fixture.driver.devices(offered, now_ns);
 }
 
 #[test]

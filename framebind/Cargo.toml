@@ -142,9 +142,19 @@ wayland-backend = "=0.3.17"
 # surface needs, and `dlopen` loads that library at run time instead of linking it. 0.31.15 is
 # the latest release (2026-07-22). MIT.
 wayland-client = { version = "=0.31.15", features = ["system", "dlopen"] }
-# framebind-linux protocols: `xdg-shell` (stable, in `client`) and `xdg-decoration`
-# (`unstable`). Linux targets only. 0.32.13 is the latest release (2026-06-19). MIT.
+# framebind-linux protocols: `xdg-shell` (stable, in `client`), `xdg-decoration` (`unstable`) and
+# `cursor-shape` (`staging`). Linux targets only. 0.32.13 is the latest release (2026-06-19). MIT.
 wayland-protocols = { version = "=0.32.13", features = ["client", "staging", "unstable"] }
+# framebind-windows: the Win32 and DirectWrite calls of the Windows host (D-DESKTOP-06, desktop
+# spec §5.2). Windows targets only (`cfg(target_os = "windows")`); the host crate names each
+# feature with the calls that need it. 0.62 and not a newer one, because `accesskit_windows`
+# needs `windows` 0.62. 0.62.2 is the latest 0.62 release (2025-10-06). MIT OR Apache-2.0.
+windows = { version = "=0.62.2", default-features = false }
+# framebind-linux keyboard: `libxkbcommon`, which reads the compositor's keymap and the user's
+# compose table (D-DESKTOP-06, desktop spec Q3), loaded with `dlopen` at run time instead of
+# linked. Linux targets only (`cfg(target_os = "linux")`). Without its `x11` feature. 0.4.2 is
+# the latest release (2024-02-11). MIT.
+xkbcommon-dl = "=0.4.2"
 # framebind-text COLRv1 painter (`colr`): antialiased path coverage. Already shipped through
 # swash; same version, and its default features (`eval`, `std`) are the ones swash turns on.
 zeno = "=0.3.3"

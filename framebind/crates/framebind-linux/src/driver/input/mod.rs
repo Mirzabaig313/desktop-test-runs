@@ -7,7 +7,7 @@
 //! ([`Driver::finish`]). A panic is the exception: the app's state is not trusted after it, so
 //! the window closes with no further call into the app.
 
-use framebind_host::host::{AccentHold, HostCore, NoAccent, PointerSample};
+use framebind_host::host::{AccentHold, HostCore, PointerSample};
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 
@@ -18,25 +18,13 @@ use crate::wayland::pointer::{PointerSignal, PointerState};
 use crate::wayland::seat::Devices;
 use crate::wayland::touch::{TouchSignal, TouchState};
 
-/// What the driver keeps of the seat.
+/// What the driver keeps of the seat's pointer and touches.
+#[derive(Default)]
 pub(super) struct SeatInput {
     pointer: PointerState,
     touches: TouchState,
     /// The devices the shell holds.
     devices: Devices,
-    /// The keyboard's held accent. The host reads no keyboard, so there is none.
-    accent: NoAccent,
-}
-
-impl Default for SeatInput {
-    fn default() -> SeatInput {
-        SeatInput {
-            pointer: PointerState::default(),
-            touches: TouchState::default(),
-            devices: Devices::default(),
-            accent: NoAccent,
-        }
-    }
 }
 
 impl<W: SurfaceWindow> Driver<W> {
@@ -49,7 +37,7 @@ impl<W: SurfaceWindow> Driver<W> {
         self.seat.pointer.event(
             signal,
             &moment,
-            &mut carry_out(&mut self.core, &mut self.seat.accent, &mut wanted),
+            &mut carry_out(&mut self.core, &mut self.keyboard, &mut wanted),
         );
         wanted.map(|wanted| self.input(wanted, now_ns))
     }
@@ -61,7 +49,7 @@ impl<W: SurfaceWindow> Driver<W> {
             return None;
         }
         let mut wanted = None;
-        let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+        let mut emit = carry_out(&mut self.core, &mut self.keyboard, &mut wanted);
         self.seat.pointer.settle(&mut emit);
         drop(emit);
         wanted.map(|wanted| self.input(wanted, now_ns))
@@ -72,7 +60,7 @@ impl<W: SurfaceWindow> Driver<W> {
     pub(crate) fn touch(&mut self, signal: TouchSignal, now_ns: i64) -> Option<NextWake> {
         let moment = self.moment(self.seat.pointer.is_pressed(), now_ns)?;
         let mut wanted = None;
-        let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+        let mut emit = carry_out(&mut self.core, &mut self.keyboard, &mut wanted);
         self.seat.pointer.settle(&mut emit);
         self.seat.touches.event(signal, &moment, &mut emit);
         drop(emit);
@@ -88,23 +76,30 @@ impl<W: SurfaceWindow> Driver<W> {
         let held = std::mem::replace(&mut self.seat.devices, offered);
         let mut wanted = None;
         if held.pointer && !offered.pointer {
-            let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+            let mut emit = carry_out(&mut self.core, &mut self.keyboard, &mut wanted);
             self.seat.pointer.leave(&mut emit);
         }
         if held.touch && !offered.touch {
-            let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+            let mut emit = carry_out(&mut self.core, &mut self.keyboard, &mut wanted);
             self.seat.touches.end(&mut emit);
+        }
+        if held.keyboard && !offered.keyboard {
+            self.keyboard.leave(&mut self.core, &mut wanted);
         }
         self.input(wanted.unwrap_or(false), now_ns)
     }
 
-    /// Ends everything that is open, with no tap and no fling. The caller decides what wakes the
-    /// app next.
-    pub(super) fn end_input(&mut self) {
+    /// Ends everything that is open, with no tap and no fling: a held key, a dead key, the
+    /// presses and the scroll. Returns whether a frame is wanted; the caller decides what wakes
+    /// the app next.
+    pub(super) fn end_input(&mut self) -> bool {
         let mut wanted = None;
-        let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+        self.keyboard.end(&mut self.core, &mut wanted);
+        let mut emit = carry_out(&mut self.core, &mut self.keyboard, &mut wanted);
         self.seat.pointer.end(&mut emit);
         self.seat.touches.end(&mut emit);
+        drop(emit);
+        self.after_app_call() | wanted.unwrap_or(false)
     }
 
     /// What to set so that the cursor the app asks for shows; `None` when it shows already or

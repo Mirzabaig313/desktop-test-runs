@@ -88,6 +88,7 @@ pub use style::{
     FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, MAX_FOCUS_RING_DP, MAX_TRANSFORM_SCALE,
     MIN_TRANSFORM_SCALE, ShadowStyle, Transform, Visual,
 };
+pub use text_input::FieldKeyRules;
 pub use text_input::KeyCode;
 pub use text_input::{
     Capitalize, EnterAction, ImeEdit, ImeSelection, ImeText, InputConfig, InputKind, Key, KeyEvent,

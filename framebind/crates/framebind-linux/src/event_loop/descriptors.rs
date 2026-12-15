@@ -1,5 +1,5 @@
-//! The loop's descriptors on Linux: the wake `eventfd`, the deadline `timerfd`, the `poll`
-//! over them and the display's descriptor, and the frame clock.
+//! The loop's descriptors on Linux: the wake `eventfd`, the deadline `timerfd`, the `timerfd` of
+//! a held key, the `poll` over them and the display's descriptor, and the frame clock.
 
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::Arc;
@@ -30,16 +30,22 @@ pub(crate) struct Ready {
     pub(crate) display: bool,
     pub(crate) wake: bool,
     pub(crate) timer: bool,
+    /// The held key's timer.
+    pub(crate) repeat: bool,
     /// The check run's timer (`crate::check`), never set without one.
     pub(crate) check: bool,
 }
 
-/// The wake `eventfd`, the deadline `timerfd` and, in a check run, the check's `timerfd`, each
-/// non-blocking and closed on exec.
+/// The wake `eventfd`, the deadline `timerfd`, the held key's `timerfd` and, in a check run, the
+/// check's, each non-blocking and closed on exec.
+///
+/// A held key has a timer of its own because the deadline's is cancelled whenever a tick is
+/// asked for, which each repeat that changes a field does.
 pub(crate) struct Descriptors {
     /// Shared with the wake hook, which can outlive the loop on a sender's thread.
     wake: Arc<OwnedFd>,
     timer: OwnedFd,
+    repeat: OwnedFd,
     check: Option<OwnedFd>,
 }
 
@@ -49,6 +55,7 @@ impl Descriptors {
     pub(crate) fn new(check: bool) -> io::Result<Descriptors> {
         let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
         let timer = monotonic_timer()?;
+        let repeat = monotonic_timer()?;
         let check = if check {
             Some(monotonic_timer()?)
         } else {
@@ -57,6 +64,7 @@ impl Descriptors {
         Ok(Descriptors {
             wake: Arc::new(wake),
             timer,
+            repeat,
             check,
         })
     }
@@ -77,6 +85,11 @@ impl Descriptors {
         set(&self.timer, setting)
     }
 
+    /// Sets, cancels or keeps the held key's timer.
+    pub(crate) fn set_repeat_timer(&self, setting: TimerSetting) -> io::Result<()> {
+        set(&self.repeat, setting)
+    }
+
     /// Sets the check's timer to fire once after `delay_ms`; nothing without one.
     pub(crate) fn set_check_timer(&self, delay_ms: u32) -> io::Result<()> {
         let Some(check) = &self.check else {
@@ -94,13 +107,14 @@ impl Descriptors {
         } else {
             PollFlags::IN
         };
-        // Without a check timer the fourth entry repeats the deadline timer and is not polled.
+        // Without a check timer the last entry repeats the deadline timer and is not polled.
         let check = self.check.as_ref().unwrap_or(&self.timer);
-        let polled = if self.check.is_some() { 4 } else { 3 };
+        let polled = if self.check.is_some() { 5 } else { 4 };
         let mut fds = [
             PollFd::new(&display, display_events),
             PollFd::new(&*self.wake, PollFlags::IN),
             PollFd::new(&self.timer, PollFlags::IN),
+            PollFd::new(&self.repeat, PollFlags::IN),
             PollFd::new(check, PollFlags::IN),
         ];
         loop {
@@ -118,7 +132,8 @@ impl Descriptors {
             display: readable(&fds[0]),
             wake: readable(&fds[1]),
             timer: readable(&fds[2]),
-            check: polled == 4 && readable(&fds[3]),
+            repeat: readable(&fds[3]),
+            check: polled == 5 && readable(&fds[4]),
         })
     }
 
@@ -130,6 +145,12 @@ impl Descriptors {
     /// Empties the deadline `timerfd` after it fired.
     pub(crate) fn drain_timer(&self) {
         drain(self.timer.as_fd());
+    }
+
+    /// Empties the held key's `timerfd` after it fired. False when it had not: an event read in
+    /// the same turn set it anew, for another key, or cancelled it.
+    pub(crate) fn drain_repeat(&self) -> bool {
+        drain(self.repeat.as_fd())
     }
 
     /// Empties the check's `timerfd` after it fired.
@@ -169,9 +190,10 @@ fn set(timer: &OwnedFd, setting: TimerSetting) -> io::Result<()> {
     timerfd_settime(timer, TimerfdTimerFlags::empty(), &once).map(drop)
 }
 
-/// Reads the 8-byte counter of an `eventfd` or `timerfd`. Nothing to read
-/// (`EAGAIN`) is fine: the descriptor is non-blocking and another read emptied it.
-fn drain(fd: BorrowedFd<'_>) {
+/// Reads the 8-byte counter of an `eventfd` or `timerfd`; false when there was nothing to read
+/// (`EAGAIN`), which is fine: the descriptor is non-blocking, and another read emptied it or a new
+/// setting cleared it.
+fn drain(fd: BorrowedFd<'_>) -> bool {
     let mut counter = [0u8; 8];
-    let _ = io::read(fd, &mut counter);
+    io::read(fd, &mut counter).is_ok()
 }

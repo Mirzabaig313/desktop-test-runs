@@ -27,7 +27,7 @@
 //! logged as `panic=dispatch`, closes the window once, and never unwinds into the OS's C code
 //! (desktop spec §14.9).
 
-use framebind_core::{Density, FlingCurve};
+use framebind_core::{Density, FieldKeyRules, FlingCurve};
 use framebind_host::boundary::guard_callback;
 use framebind_host::host::{HostCore, Log, NoAccessibility};
 use framebind_host::surface::{SurfaceSlot, SurfaceWindow};
@@ -39,8 +39,10 @@ use framebind_render::renderer_config::RendererConfig;
 use crate::run::DISPATCH_PANIC_EXIT_CODE;
 use crate::wayland::window::{Configure, Configured, WindowSize};
 use input::SeatInput;
+use keyboard::KeyboardInput;
 
 mod input;
+mod keyboard;
 
 /// The entry name a panic in a handler of the event loop logs: `panic=dispatch`.
 const DISPATCH_ENTRY: &str = "dispatch";
@@ -58,6 +60,7 @@ pub(crate) struct Driver<W: SurfaceWindow> {
     size: WindowSize,
     suspended: bool,
     seat: SeatInput,
+    keyboard: KeyboardInput,
     /// The ticks that handed no frame to the renderer.
     empty_ticks: u64,
     accessibility: NoAccessibility,
@@ -69,11 +72,17 @@ pub(crate) struct Driver<W: SurfaceWindow> {
 
 impl<W: SurfaceWindow> Driver<W> {
     /// The driver of `core`'s app, with no window yet; `errors` takes the guard's lines. It sets
-    /// the desktop's control density and the fling of an app that chose `fling`
-    /// ([`HostCore::run_own_flings`]: Linux has no scroller of its own) before the first frame.
+    /// the desktop's control density, the fling of an app that chose `fling`
+    /// ([`HostCore::run_own_flings`]: Linux has no scroller of its own) and what keys do in a
+    /// field on Linux ([`FieldKeyRules`]) before the first frame.
     pub(crate) fn new(mut core: HostCore, fling: FlingCurve, errors: Log) -> Driver<W> {
         core.control_density(Density::Compact);
         core.run_own_flings(fling);
+        core.field_key_rules(
+            FieldKeyRules::new()
+                .with_clipboard_keys(true)
+                .with_alt_shortcuts(true),
+        );
         Driver {
             core,
             surface: SurfaceSlot::default(),
@@ -81,6 +90,7 @@ impl<W: SurfaceWindow> Driver<W> {
             size: WindowSize::default(),
             suspended: false,
             seat: SeatInput::default(),
+            keyboard: KeyboardInput::default(),
             empty_ticks: 0,
             accessibility: NoAccessibility,
             errors,
@@ -194,6 +204,7 @@ impl<W: SurfaceWindow> Driver<W> {
     /// a frame. Before the window has a surface nothing is asked: the first configure draws.
     /// Nor while it is suspended: the return asks for a tick.
     pub(crate) fn input(&mut self, wanted: bool, now_ns: i64) -> NextWake {
+        let wanted = self.after_app_call() | wanted;
         if self.closed || self.suspended || !self.surface.is_attached() {
             return NextWake::Unchanged;
         }
@@ -203,7 +214,8 @@ impl<W: SurfaceWindow> Driver<W> {
 
     /// One frame at `now_ns`, and what wakes the app after it.
     fn draw(&mut self, now_ns: i64) -> NextWake {
-        let wanted = self.core.frame(now_ns, &mut self.accessibility);
+        let drawn = self.core.frame(now_ns, &mut self.accessibility);
+        let wanted = self.after_app_call() | drawn;
         let deadline_ns = self.core.next_deadline_ns(&self.accessibility);
         self.arm.after_frame(wanted, deadline_ns, now_ns)
     }
@@ -242,9 +254,11 @@ impl<W: SurfaceWindow> Driver<W> {
         self.core.set_wake(wake);
     }
 
-    /// Whether the app is at rest: no frame wanted and no deadline set.
+    /// Whether the app is at rest: no frame wanted, no deadline set and no key repeating.
     pub(crate) fn is_at_rest(&self) -> bool {
-        !self.arm.is_armed() && self.core.next_deadline_ns(&self.accessibility).is_none()
+        !self.arm.is_armed()
+            && self.core.next_deadline_ns(&self.accessibility).is_none()
+            && !self.keyboard.is_repeating()
     }
 
     /// Whether the window was closed.

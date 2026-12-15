@@ -9,7 +9,7 @@ use super::{
     App, MAX_FONT_SCALE, MAX_FONT_WEIGHT_ADJUSTMENT, MAX_SCALE, MIN_FONT_SCALE, MIN_SCALE,
 };
 use crate::fling::{FlingConfig, FlingId, FlingState};
-use crate::{Density, FrameReport, WindowSize};
+use crate::{Density, FieldKeyRules, FrameReport, WindowSize};
 // Named only by the doc links.
 #[cfg(doc)]
 use crate::{Env, PlatformRequest};
@@ -240,6 +240,13 @@ impl App {
             }
         });
         self.flush_then_wipe();
+    }
+
+    /// Tells the app which keys a focused field has on this platform beside the ones of every
+    /// platform ([`FieldKeyRules`]). The host calls it once at start; neither rule holds
+    /// before.
+    pub fn set_field_key_rules(&mut self, rules: FieldKeyRules) {
+        self.field_key_rules = rules;
     }
 
     /// Hands the app the host's report on one fling it runs ([`HostFling`](crate::HostFling)):

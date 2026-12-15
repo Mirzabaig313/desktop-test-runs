@@ -30,6 +30,7 @@ use crate::statistics::StatsWindow;
 use crate::utf16;
 use event_time::fling_release_time;
 pub use event_time::touch_time;
+pub use key_input::TypingField;
 use touch_input::ObscuredFilter;
 pub use touch_input::PointerSample;
 
@@ -38,6 +39,7 @@ mod desktop_input;
 pub mod event_time;
 mod hover_input;
 pub mod init;
+mod key_input;
 pub mod touch_input;
 pub mod viewport;
 

@@ -6,7 +6,8 @@
 //! taken from another: a few calls and constants are all this needs (the maintainer's decision:
 //! no new dependency). They are checked for the targets this crate builds for: Android on
 //! aarch64 and x86_64, iOS and Mac Catalyst on aarch64, and the build machine (macOS or Linux,
-//! 64-bit), where the tests run. Elsewhere nothing is mapped and every font file is read.
+//! 64-bit), where the tests run. Windows has its own half (`windows`), with its own calls and its
+//! own check of who can change a file. Elsewhere nothing is mapped and every font file is read.
 
 use std::io::Read;
 use std::path::Path;
@@ -15,8 +16,12 @@ use framebind_text::FontData;
 
 pub mod folders;
 mod regular_file;
+#[cfg(any(target_os = "windows", test))]
+mod windows;
 
 pub use folders::{FolderProbe, FolderStatus, drop_writable_folders};
+#[cfg(target_os = "windows")]
+pub use windows::{MappedFile, only_administrators_change_folder};
 
 /// The whole font file, for one that is not mapped: `None` when it cannot be read, is not a
 /// regular file (a directory, a device, a pipe) or is larger than `max` bytes. Symbolic links are
@@ -55,7 +60,8 @@ cfg_select! {
         }
     }
     _ => {
-        /// `mmap` is not declared for this target: every font file is read.
+        /// `mmap` is not declared for this target, and Windows maps through its own `MappedFile`:
+        /// nothing is mapped here.
         pub fn map_font(_path: &Path, _max: u64) -> Option<FontData> {
             None
         }

@@ -11,6 +11,7 @@
 
 mod key_code;
 mod key_command;
+mod key_rules;
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -28,6 +29,7 @@ use crate::reactive::{Scope, Signal, create_root_scope, effect, untrack};
 use crate::view::{BuildCx, owned};
 pub use key_code::KeyCode;
 pub(crate) use key_command::{KeyCommand, key_command};
+pub use key_rules::FieldKeyRules;
 
 /// How long a sensitive copy stays on the clipboard (ms): [`clipboard_copy`] queues
 /// [`PlatformRequest::ClearClipboard`] this long after a sensitive copy, and the desktop hosts'
@@ -349,7 +351,8 @@ pub enum ImeText {
 pub enum Key {
     /// Deletes before the cursor.
     Backspace,
-    /// Deletes after the cursor (forward delete).
+    /// Deletes after the cursor (forward delete). With Shift it cuts on a platform with
+    /// [clipboard keys](FieldKeyRules::clipboard_keys).
     Delete,
     /// Enter or Return.
     Enter,
@@ -383,7 +386,8 @@ pub enum Key {
     PageDown,
     /// Insert. The framework takes it only when a [claim](crate::BuildCx::on_key) or a
     /// [shortcut](crate::BuildCx::on_shortcut) does; while a field has the focus, only a shortcut
-    /// takes it.
+    /// takes it, or the field where Shift+Insert pastes and Ctrl+Insert copies
+    /// ([`FieldKeyRules::clipboard_keys`]).
     Insert,
     /// A function key, 1 to 24: `Key::F(5)` is F5. A host sends no other number. The framework
     /// takes it only when a [claim](crate::BuildCx::on_key) or a
@@ -483,7 +487,8 @@ pub struct Modifiers {
     /// Control is held: Ctrl+X, C, V and A run the field's text-menu actions, the arrows move by
     /// word, and Home and End go to the ends of the text.
     pub ctrl: bool,
-    /// Alt (Option) is held.
+    /// Alt (Option) is held. Whether a field types a character held with it is the platform's
+    /// ([`FieldKeyRules::alt_shortcuts`]).
     pub alt: bool,
     /// Meta (Command, the Windows key) is held. A field takes no character typed with Meta
     /// held: those shortcuts are the system's, and [`App::key_event`](crate::App::key_event)

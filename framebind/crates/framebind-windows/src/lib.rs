@@ -2,12 +2,21 @@
 //! whose `fn main` calls [`run`] on Windows.
 //!
 //! The crate builds on every target, so its pure parts are tested on any machine: only the OS
-//! calls are `cfg(target_os = "windows")`. Today it holds the start: the panic hook, the app's
-//! config from its `app!` line and the start-up check. The event loop is empty, so on Windows
-//! [`run`] returns at once with the closed code.
+//! calls are `cfg(target_os = "windows")`. [`run`] holds the start: the panic hook, the app's
+//! config from its `app!` line and the start-up check. It starts nothing, so on Windows it returns
+//! at once with the closed code.
 //!
-//! The decisions of a window are here as functions of plain numbers, reached by the tests only,
-//! since no window opens:
+//! The parts of the window are here, reached by the tests only, since nothing joins them to an
+//! app:
+//!
+//! - `window` is the window, its state and its close path. Its module docs describe the seam an
+//!   app is joined at (`WindowClient`), and which calls of Windows run the window procedure;
+//! - `event_loop` is the one wait over the wake event, the deadline timer and the messages, and
+//!   `wake` the latch that makes several wakes one;
+//! - `vsync` is the thread that ticks with the compositor, while a tick is asked for;
+//! - `fonts` is the system's fonts, through DirectWrite.
+//!
+//! And its decisions as functions of plain numbers:
 //!
 //! - `messages` decodes the window's pointer, wheel, key, character, size and DPI messages;
 //! - `keys` maps virtual keys to the app's keys, and says who gets a key;
@@ -19,7 +28,8 @@
 //! standard error, so there its lines and the panic hook's are lost.
 //!
 //! `unsafe_code` is denied at the crate root. The items of the Win32 surface (`surface`) allow it
-//! on themselves, with the reason.
+//! on themselves, with the reason, and so do the modules that call Windows: `window::win32`,
+//! `event_loop::waits`, `vsync::clock`, and of `fonts` `direct_write`, `probe_text` and `files`.
 
 #![deny(unsafe_code)]
 
@@ -33,7 +43,7 @@ use framebind_host::{AppConfig, ZeroOnFreeChoice};
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: the crate opens no window"
+        reason = "only the tests reach it: no app is joined to the window"
     )
 )]
 mod background;
@@ -41,7 +51,7 @@ mod background;
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: the crate opens no window"
+        reason = "only the tests reach it: no app is joined to the window"
     )
 )]
 mod clipboard;
@@ -49,7 +59,23 @@ mod clipboard;
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: the crate opens no window"
+        reason = "only the tests reach it: no app is joined to the window"
+    )
+)]
+mod event_loop;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the tests reach it: no app is joined to the window"
+    )
+)]
+mod fonts;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the tests reach it: no app is joined to the window"
     )
 )]
 mod keys;
@@ -57,7 +83,7 @@ mod keys;
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: the crate opens no window"
+        reason = "only the tests reach it: no app is joined to the window"
     )
 )]
 mod messages;
@@ -65,7 +91,7 @@ mod messages;
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: the crate opens no window"
+        reason = "only the tests reach it: no app is joined to the window"
     )
 )]
 mod surface;
@@ -73,10 +99,34 @@ mod surface;
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: the crate opens no window"
+        reason = "only the tests reach it: no app is joined to the window"
     )
 )]
 mod tsf_map;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the tests reach it: no app is joined to the window"
+    )
+)]
+mod vsync;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the tests reach it: no app is joined to the window"
+    )
+)]
+mod wake;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the tests reach it: no app is joined to the window"
+    )
+)]
+mod window;
 
 #[cfg(test)]
 mod tests;

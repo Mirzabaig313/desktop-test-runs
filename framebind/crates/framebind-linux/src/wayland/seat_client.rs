@@ -1,22 +1,27 @@
-//! The seat's objects (`wl_seat`, `wl_pointer`, `wl_touch` and the cursor's
+//! The seat's objects (`wl_seat`, `wl_pointer`, `wl_keyboard`, `wl_touch` and the cursor's
 //! `wp_cursor_shape_device_v1`), and the handlers of their events. Each handler decodes its
 //! event into plain numbers, hands them to the driver of the window the event is for, and
 //! carries out the answer.
 //!
 //! A pointer's events name no surface: they are for the window its last enter named, whose id is
 //! kept until the leave. A touch's down names its surface, and its later events are for the
-//! window that holds its id. The serial of a press is not kept: nothing here uses one.
+//! window that holds its id. A keyboard's keys are for the window its last enter named, as a
+//! pointer's events are; its keymap and its pace come before any enter, and go to the window the
+//! process has. The serial of a press is not kept: nothing here uses one.
 //!
 //! An object the host has released may still have events in the queue. They are dropped, so a
 //! device that went away opens nothing again.
 
+use std::os::fd::OwnedFd;
+
 use wayland_client::globals::{GlobalList, GlobalListContents};
+use wayland_client::protocol::wl_keyboard::{self, KeymapFormat, WlKeyboard};
 use wayland_client::protocol::wl_pointer::{self, WlPointer};
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::protocol::wl_touch::{self, WlTouch};
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
     self, Shape, WpCursorShapeDeviceV1,
 };
@@ -24,14 +29,21 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1:
     self, WpCursorShapeManagerV1,
 };
 
-use crate::driver::guard_dispatch;
+use crate::driver::{Guarded, guard_dispatch};
 use crate::event_loop::now_ns;
 use crate::wayland::client::State;
 use crate::wayland::cursor::CursorChange;
+use crate::wayland::keyboard::{KeyboardSignal, ModifierMasks};
 use crate::wayland::pointer::PointerSignal;
 use crate::wayland::seat::{Devices, ListedGlobal, PointerFocus, choose_seat};
 use crate::wayland::touch::TouchSignal;
 use crate::wayland::window::WindowId;
+use crate::xkb::{MappedKeymap, Xkb};
+
+/// No `libxkbcommon`: the window works without a keyboard.
+const NO_KEYBOARD_LINE: &str = "keyboard_error=NoLibrary";
+/// The compositor's keymap was refused: its format, its size or its text. The last one stays.
+const BAD_KEYMAP_LINE: &str = "keyboard_error=Keymap";
 
 /// The seat of the process and what draws its cursor.
 pub(super) struct SeatClient {
@@ -46,6 +58,7 @@ struct Seat {
     name: u32,
     seat: WlSeat,
     pointer: Option<Pointer>,
+    keyboard: Option<Keyboard>,
     touch: Option<WlTouch>,
 }
 
@@ -62,6 +75,22 @@ impl Drop for Pointer {
             shape.destroy();
         }
         self.pointer.release();
+    }
+}
+
+/// The seat's keyboard.
+struct Keyboard {
+    keyboard: WlKeyboard,
+    /// What reads its keymaps; `None` without the library.
+    xkb: Option<Xkb>,
+    /// The window its last enter named, until its leave.
+    over: Option<WindowId>,
+}
+
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        // Since version 3, and a seat is bound at 5 or later.
+        self.keyboard.release();
     }
 }
 
@@ -83,6 +112,15 @@ impl Seat {
                 focus: PointerFocus::default(),
             });
         }
+        if !offered.keyboard {
+            self.keyboard = None;
+        } else if self.keyboard.is_none() {
+            self.keyboard = Some(Keyboard {
+                keyboard: self.seat.get_keyboard(qh, ()),
+                xkb: Xkb::open(),
+                over: None,
+            });
+        }
         if !offered.touch {
             if let Some(touch) = self.touch.take() {
                 touch.release();
@@ -97,6 +135,7 @@ impl Drop for Seat {
     /// The devices go before their seat.
     fn drop(&mut self) {
         self.pointer = None;
+        self.keyboard = None;
         if let Some(touch) = self.touch.take() {
             touch.release();
         }
@@ -136,6 +175,7 @@ impl SeatClient {
             name,
             seat: registry.bind(name, version, qh, ()),
             pointer: None,
+            keyboard: None,
             touch: None,
         });
     }
@@ -153,6 +193,12 @@ impl SeatClient {
     fn pointer_mut(&mut self, pointer: &WlPointer) -> Option<&mut Pointer> {
         let held = self.seat.as_mut()?.pointer.as_mut()?;
         (held.pointer == *pointer).then_some(held)
+    }
+
+    /// The keyboard held, when `keyboard` is it and not one released before.
+    fn keyboard_mut(&mut self, keyboard: &WlKeyboard) -> Option<&mut Keyboard> {
+        let held = self.seat.as_mut()?.keyboard.as_mut()?;
+        (held.keyboard == *keyboard).then_some(held)
     }
 
     /// Whether `touch` is the touch screen held.
@@ -195,6 +241,66 @@ impl State {
     }
 }
 
+impl State {
+    /// A keyboard the seat did not have came: the driver gets the user's compose table.
+    fn keyboard_came(&mut self) {
+        let driver = &mut self.window.get_mut().driver;
+        let seat = self.process.seat.seat.as_ref();
+        let xkb = seat.and_then(|seat| seat.keyboard.as_ref()?.xkb.as_ref());
+        let Some(xkb) = xkb else {
+            (driver.errors())(NO_KEYBOARD_LINE);
+            return;
+        };
+        if let Some(compose) = xkb.compose() {
+            driver.compose_keys(Box::new(compose));
+        }
+    }
+
+    /// Hands one event of the keyboard to the window `over`, and one with no window of its own
+    /// to the one the process has.
+    fn keyboard_event(&mut self, over: Option<WindowId>, signal: KeyboardSignal) {
+        let window = match signal {
+            KeyboardSignal::Modifiers(_) | KeyboardSignal::RepeatInfo { .. } => {
+                Some(self.window.get_mut())
+            }
+            _ => over.and_then(|id| self.window.find(id)),
+        };
+        if let Some(window) = window {
+            let next = window.driver.keyboard(signal, now_ns());
+            window.apply(&self.process, next);
+        }
+    }
+
+    /// Reads the keymap in `file` and hands it to the driver. One that is refused changes nothing.
+    fn keymap(
+        &mut self,
+        keyboard: &WlKeyboard,
+        format: WEnum<KeymapFormat>,
+        file: OwnedFd,
+        size: u32,
+    ) {
+        let window = self.window.get_mut();
+        let Some(held) = self.process.seat.keyboard_mut(keyboard) else {
+            return;
+        };
+        // Without the library there is nothing to read it with, and a line said so.
+        let Some(xkb) = &held.xkb else {
+            return;
+        };
+        let layout = matches!(format, WEnum::Value(KeymapFormat::XkbV1))
+            .then(|| MappedKeymap::open(file, size))
+            .flatten()
+            // Mapped until the end of the parse.
+            .and_then(|keymap| xkb.layout(&keymap));
+        let Some(layout) = layout else {
+            (window.driver.errors())(BAD_KEYMAP_LINE);
+            return;
+        };
+        let next = window.driver.key_layout(Box::new(layout), now_ns());
+        window.apply(&self.process, next);
+    }
+}
+
 /// The window `surface` is of, or `None` for a surface the host did not make.
 fn window_of(surface: &WlSurface) -> Option<WindowId> {
     surface.data::<WindowId>().copied()
@@ -218,8 +324,12 @@ impl Dispatch<WlSeat, ()> for State {
             let Some(seat) = client.seat.as_mut().filter(|seat| seat.seat == *wl_seat) else {
                 return;
             };
+            let had_keyboard = seat.keyboard.is_some();
             seat.hold(offered, client.shapes.as_ref(), qh);
             state.devices_changed(offered);
+            if offered.keyboard && !had_keyboard {
+                state.keyboard_came();
+            }
         });
     }
 }
@@ -308,6 +418,73 @@ fn pointer_signal(event: &wl_pointer::Event) -> Option<PointerSignal> {
         wl_pointer::Event::Frame => PointerSignal::Frame,
         // A leave is handed to the window it left. `axis_relative_direction` says which way the
         // fingers went; the content goes the way of the axis.
+        _ => return None,
+    })
+}
+
+impl Dispatch<WlKeyboard, ()> for State {
+    fn event(
+        state: &mut Self,
+        wl_keyboard: &WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        guard_dispatch(state, |state| {
+            let event = match event {
+                wl_keyboard::Event::Keymap { format, fd, size } => {
+                    state.keymap(wl_keyboard, format, fd, size);
+                    return;
+                }
+                event => event,
+            };
+            let Some(keyboard) = state.process.seat.keyboard_mut(wl_keyboard) else {
+                return;
+            };
+            let before = keyboard.over;
+            match &event {
+                wl_keyboard::Event::Enter { surface, .. } => keyboard.over = window_of(surface),
+                wl_keyboard::Event::Leave { .. } => keyboard.over = None,
+                _ => {}
+            }
+            let over = keyboard.over;
+            if before != over {
+                state.keyboard_event(before, KeyboardSignal::Leave);
+            }
+            if let Some(signal) = keyboard_signal(&event) {
+                state.keyboard_event(over, signal);
+            }
+        });
+    }
+}
+
+/// The plain numbers of one `wl_keyboard` event; `None` for one that has none to hand on.
+fn keyboard_signal(event: &wl_keyboard::Event) -> Option<KeyboardSignal> {
+    Some(match *event {
+        // The keys down at an enter are no presses, so they are not read.
+        wl_keyboard::Event::Enter { .. } => KeyboardSignal::Enter,
+        wl_keyboard::Event::Key { key, state, .. } => KeyboardSignal::Key {
+            code: key,
+            state: state.into(),
+        },
+        wl_keyboard::Event::Modifiers {
+            mods_depressed: depressed,
+            mods_latched: latched,
+            mods_locked: locked,
+            group,
+            ..
+        } => KeyboardSignal::Modifiers(ModifierMasks {
+            depressed,
+            latched,
+            locked,
+            group,
+        }),
+        wl_keyboard::Event::RepeatInfo { rate, delay } => KeyboardSignal::RepeatInfo {
+            rate,
+            delay_ms: delay,
+        },
+        // A leave is handed to the window it left, and the keymap is read on its own.
         _ => return None,
     })
 }

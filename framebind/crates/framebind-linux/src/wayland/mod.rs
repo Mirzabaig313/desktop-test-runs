@@ -14,6 +14,7 @@ pub(crate) mod cursor;
 )]
 pub(crate) mod frames;
 pub(crate) mod input;
+pub(crate) mod keyboard;
 pub(crate) mod pointer;
 pub(crate) mod seat;
 #[cfg(target_os = "linux")]

@@ -29,15 +29,20 @@ fn the_first_usable_seat_is_taken() {
 
 #[test]
 fn capabilities_name_the_devices() {
-    for (bits, pointer, touch) in [
-        (0, false, false),
-        (1, true, false),
-        (2, false, false),
-        (4, false, true),
-        (7, true, true),
-        (0xFFFF_FFFA, false, false),
+    for (bits, pointer, keyboard, touch) in [
+        (0, false, false, false),
+        (1, true, false, false),
+        (2, false, true, false),
+        (4, false, false, true),
+        (7, true, true, true),
+        (0xFFFF_FFF8, false, false, false),
     ] {
-        assert_eq!(Devices::of(bits), Devices { pointer, touch }, "{bits}");
+        let devices = Devices {
+            pointer,
+            keyboard,
+            touch,
+        };
+        assert_eq!(Devices::of(bits), devices, "{bits}");
     }
 }
 

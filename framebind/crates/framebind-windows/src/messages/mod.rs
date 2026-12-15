@@ -4,8 +4,8 @@
 //! message to the window, so every value is hostile input (guideline 38). No decoder follows a
 //! pointer, calls Windows or makes a heap operation.
 //!
-//! The Win32 constants are written out here, each under its Win32 name, because the crate has no
-//! Windows bindings.
+//! The Win32 constants are written out here, each under its Win32 name, because the
+//! decoders build on every target and the Windows bindings on Windows alone.
 
 pub(crate) mod character;
 pub(crate) mod key;

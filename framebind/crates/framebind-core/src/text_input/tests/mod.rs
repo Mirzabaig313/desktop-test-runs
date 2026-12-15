@@ -1818,6 +1818,7 @@ mod debug;
 mod focus_moved;
 mod geometry;
 mod key_code;
+mod key_rules;
 mod range;
 mod read_only;
 mod secret_buffer;

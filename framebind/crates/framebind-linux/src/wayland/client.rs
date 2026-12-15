@@ -139,13 +139,20 @@ pub(super) struct ProcessState {
 
 impl WindowState {
     /// Carries out the driver's answer: a tick asked for goes to the frame source, and the timer
-    /// of `process` follows the answer. The cursor follows the app after every call into it.
+    /// of `process` follows the answer. The held key's timer and the cursor follow the driver after
+    /// every call into it.
     pub(super) fn apply(&mut self, process: &ProcessState, next: NextWake) {
         if next == NextWake::Vsync {
             self.frames.ask(&self.driver.core);
         }
         let setting = self.timer.follow(next);
         if setting != TimerSetting::Keep && process.descriptors.set_timer(setting).is_err() {
+            (self.driver.errors())(NO_DESCRIPTORS_LINE);
+            self.driver.finish(NO_DISPLAY_EXIT_CODE);
+        }
+        if let Some(setting) = self.driver.repeat_timer()
+            && process.descriptors.set_repeat_timer(setting).is_err()
+        {
             (self.driver.errors())(NO_DESCRIPTORS_LINE);
             self.driver.finish(NO_DISPLAY_EXIT_CODE);
         }
@@ -381,8 +388,8 @@ fn open_window(
 }
 
 /// The `poll` loop until the driver has an exit code: the tick that came, flush, prepare the
-/// read, wait on the display, the wake and the timer, read and dispatch, then the wake's
-/// delivery and the deadline. A failed connection ends it with [`NO_DISPLAY_EXIT_CODE`].
+/// read, wait on the display, the wake and the timers, read and dispatch, then the wake's
+/// delivery, the deadline and the held key. A failed connection ends it with [`NO_DISPLAY_EXIT_CODE`].
 ///
 /// A dispatch sets the tick's flag, and every path from a dispatch leads back to the top before
 /// the next wait, so no tick waits for another event.
@@ -445,6 +452,13 @@ fn run_loop<S: Fn()>(
                 let window = state.window.get_mut();
                 window.timer.fired();
                 let next = window.driver.deadline_reached();
+                window.apply(&state.process, next);
+            });
+        }
+        if ready.repeat && state.process.descriptors.drain_repeat() {
+            guard_dispatch(state, |state| {
+                let window = state.window.get_mut();
+                let next = window.driver.key_repeated(now_ns());
                 window.apply(&state.process, next);
             });
         }

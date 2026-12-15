@@ -27,6 +27,7 @@ mod desktop_input;
 mod display;
 mod frame_report;
 mod hover;
+mod key_input;
 mod keyboard;
 mod present_time;
 mod purge;
