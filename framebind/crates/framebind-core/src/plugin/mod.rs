@@ -5,7 +5,8 @@
 //! [`PluginBridge`], is thread-safe, with two front ends: callbacks and signals on the UI thread
 //! ([`Channel::call`], [`Channel::listen`]), and a blocking handle for other threads
 //! ([`BlockingChannel`]). The other end is a [`NativeSide`]: the Android host forwards to
-//! Kotlin, and tests use [`testing::TestNative`].
+//! Kotlin, and tests use [`testing::TestNative`]. A plugin's platform half may also be written
+//! in Rust ([`PlatformHalf`]), which a host runs on threads of its own.
 //!
 //! A payload is never logged: `Debug` shows the channel, the method and the length only. On a
 //! sensitive channel every buffer the channel held is wiped once it is delivered or dropped.
@@ -17,6 +18,7 @@ mod blocking;
 mod bridge;
 mod channel;
 pub mod codec;
+mod half;
 mod payload;
 pub mod testing;
 
@@ -28,6 +30,10 @@ pub use bridge::{
 pub use channel::{CallHandle, Channel};
 pub(crate) use channel::{Delivered, PluginUi, plugin_ui};
 pub use codec::{DecodeError, Reader, Writer};
+pub use half::{
+    HALF_FAILED_CODE, HalfAnswer, HalfCall, HalfEmitter, HalfEvents, HalfReply, MAX_HALF_THREADS,
+    PlatformHalf,
+};
 pub use payload::Payload;
 pub use testing::TestNative;
 

@@ -1,0 +1,177 @@
+//! The loop's descriptors on Linux: the wake `eventfd`, the deadline `timerfd`, the `poll`
+//! over them and the display's descriptor, and the frame clock.
+
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::sync::Arc;
+
+use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
+use rustix::io::{self, Errno};
+use rustix::time::{
+    ClockId, Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, clock_gettime,
+    timerfd_create, timerfd_settime,
+};
+
+use framebind_host::vsync_arm::NextWake;
+
+use super::TimerSetting;
+
+/// The frame clock: `CLOCK_MONOTONIC` in ns, the clock of every time the driver takes.
+pub(crate) fn now_ns() -> i64 {
+    let now = clock_gettime(ClockId::Monotonic);
+    now.tv_sec
+        .saturating_mul(1_000_000_000)
+        .saturating_add(now.tv_nsec)
+}
+
+/// Which descriptors `poll` found readable. None is, when the wait ended because the display has
+/// room for the requests that wait.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Ready {
+    pub(crate) display: bool,
+    pub(crate) wake: bool,
+    pub(crate) timer: bool,
+    /// The check run's timer (`crate::check`), never set without one.
+    pub(crate) check: bool,
+}
+
+/// The wake `eventfd`, the deadline `timerfd` and, in a check run, the check's `timerfd`, each
+/// non-blocking and closed on exec.
+pub(crate) struct Descriptors {
+    /// Shared with the wake hook, which can outlive the loop on a sender's thread.
+    wake: Arc<OwnedFd>,
+    timer: OwnedFd,
+    check: Option<OwnedFd>,
+}
+
+impl Descriptors {
+    /// The descriptors, with the check's timer when `check` is true, or the error of the first
+    /// that the kernel refused.
+    pub(crate) fn new(check: bool) -> io::Result<Descriptors> {
+        let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
+        let timer = monotonic_timer()?;
+        let check = if check {
+            Some(monotonic_timer()?)
+        } else {
+            None
+        };
+        Ok(Descriptors {
+            wake: Arc::new(wake),
+            timer,
+            check,
+        })
+    }
+
+    /// The signal that wakes the loop: one write to the `eventfd`, from any thread. The wake
+    /// hook's latch sends it, and the render thread when a flush left requests to send, which
+    /// the loop then flushes. A failed write is dropped: the counter holds 2^64 - 2 writes
+    /// between two reads.
+    pub(crate) fn wake_signal(&self) -> impl Fn() + Send + Sync + 'static {
+        let wake = Arc::clone(&self.wake);
+        move || {
+            let _ = io::write(&*wake, &1u64.to_ne_bytes());
+        }
+    }
+
+    /// Sets, cancels or keeps the deadline timer.
+    pub(crate) fn set_timer(&self, setting: TimerSetting) -> io::Result<()> {
+        set(&self.timer, setting)
+    }
+
+    /// Sets the check's timer to fire once after `delay_ms`; nothing without one.
+    pub(crate) fn set_check_timer(&self, delay_ms: u32) -> io::Result<()> {
+        let Some(check) = &self.check else {
+            return Ok(());
+        };
+        set(check, TimerSetting::of(NextWake::Deadline { delay_ms }))
+    }
+
+    /// Waits until `display` or one of the other descriptors is readable, with no timeout: the
+    /// timers are the only clocks. With `unsent`, requests that did not fit in the socket wait
+    /// to be sent, so room on `display` ends the wait too. A signal's interruption waits again.
+    pub(crate) fn wait(&self, display: BorrowedFd<'_>, unsent: bool) -> io::Result<Ready> {
+        let display_events = if unsent {
+            PollFlags::IN | PollFlags::OUT
+        } else {
+            PollFlags::IN
+        };
+        // Without a check timer the fourth entry repeats the deadline timer and is not polled.
+        let check = self.check.as_ref().unwrap_or(&self.timer);
+        let polled = if self.check.is_some() { 4 } else { 3 };
+        let mut fds = [
+            PollFd::new(&display, display_events),
+            PollFd::new(&*self.wake, PollFlags::IN),
+            PollFd::new(&self.timer, PollFlags::IN),
+            PollFd::new(check, PollFlags::IN),
+        ];
+        loop {
+            match poll(&mut fds[..polled], None) {
+                Ok(_) => break,
+                Err(Errno::INTR) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        // An error or hang-up on the display counts as readable, so its read reports it. Room
+        // to write does not: a read with nothing to read waits for the other readers of the
+        // connection, which the Vulkan driver is on the render thread.
+        let readable = |fd: &PollFd<'_>| !fd.revents().difference(PollFlags::OUT).is_empty();
+        Ok(Ready {
+            display: readable(&fds[0]),
+            wake: readable(&fds[1]),
+            timer: readable(&fds[2]),
+            check: polled == 4 && readable(&fds[3]),
+        })
+    }
+
+    /// Empties the `eventfd` after it woke the loop.
+    pub(crate) fn drain_wake(&self) {
+        drain(self.wake.as_fd());
+    }
+
+    /// Empties the deadline `timerfd` after it fired.
+    pub(crate) fn drain_timer(&self) {
+        drain(self.timer.as_fd());
+    }
+
+    /// Empties the check's `timerfd` after it fired.
+    pub(crate) fn drain_check(&self) {
+        if let Some(check) = &self.check {
+            drain(check.as_fd());
+        }
+    }
+}
+
+/// A non-blocking `timerfd` on `CLOCK_MONOTONIC`, closed on exec.
+fn monotonic_timer() -> io::Result<OwnedFd> {
+    timerfd_create(
+        TimerfdClockId::Monotonic,
+        TimerfdFlags::CLOEXEC | TimerfdFlags::NONBLOCK,
+    )
+}
+
+/// Sets, cancels or keeps `timer`, as a one-shot.
+fn set(timer: &OwnedFd, setting: TimerSetting) -> io::Result<()> {
+    let zero = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let value = match setting {
+        TimerSetting::Keep => return Ok(()),
+        TimerSetting::Cancel => zero,
+        TimerSetting::Fire { secs, nanos } => Timespec {
+            tv_sec: secs,
+            tv_nsec: nanos,
+        },
+    };
+    let once = Itimerspec {
+        it_interval: zero,
+        it_value: value,
+    };
+    timerfd_settime(timer, TimerfdTimerFlags::empty(), &once).map(drop)
+}
+
+/// Reads the 8-byte counter of an `eventfd` or `timerfd`. Nothing to read
+/// (`EAGAIN`) is fine: the descriptor is non-blocking and another read emptied it.
+fn drain(fd: BorrowedFd<'_>) {
+    let mut counter = [0u8; 8];
+    let _ = io::read(fd, &mut counter);
+}

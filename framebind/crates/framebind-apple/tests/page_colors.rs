@@ -74,6 +74,68 @@ fn the_session_asks_the_export() {
     );
 }
 
+/// Whether `line` names a fixed colour of the system's in code (`NSColor.windowBackgroundColor`,
+/// `CGColor.black`): a colour the shell chose, which a look of the app's cannot change.
+fn names_a_fixed_colour(line: &str) -> bool {
+    let code = line.split("//").next().unwrap_or("");
+    [
+        "NSColor.",
+        "UIColor.",
+        "CGColor.black",
+        "CGColor.white",
+        "CGColor.clear",
+    ]
+    .iter()
+    .any(|name| code.contains(name))
+}
+
+/// The Mac shell's files that colour the window or the layer.
+const MAC_FILES: [&str; 3] = ["HostView.swift", "HostWindow.swift", "HostApp.swift"];
+
+#[test]
+fn the_mac_shell_keeps_no_colour_copy() {
+    for file in MAC_FILES {
+        let source = read(&format!("{SHELL}/macOS/{file}"));
+        assert_eq!(
+            colour_lines(&source),
+            Vec::<&str>::new(),
+            "macOS/{file} paints the colour Rust gives, not one written in Swift"
+        );
+        let named: Vec<&str> = source
+            .lines()
+            .filter(|line| names_a_fixed_colour(line))
+            .collect();
+        assert_eq!(
+            named,
+            Vec::<&str>::new(),
+            "macOS/{file} names no system colour"
+        );
+    }
+}
+
+#[test]
+fn the_mac_app_gives_the_view_rusts_colour() {
+    let app = read(&format!("{SHELL}/macOS/HostApp.swift"));
+    assert!(
+        gives_the_view_rusts_colour(&app),
+        "the Mac app delegate gives the view the session's page colour"
+    );
+}
+
+#[test]
+fn scan_finds_fixed_colours_only() {
+    assert!(names_a_fixed_colour(
+        "window.backgroundColor = NSColor.windowBackgroundColor"
+    ));
+    assert!(names_a_fixed_colour(
+        "layer.backgroundColor = CGColor.black"
+    ));
+    assert!(!names_a_fixed_colour(
+        "window.backgroundColor = NSColor(cgColor: color)"
+    ));
+    assert!(!names_a_fixed_colour("// not NSColor.black, Rust's colour"));
+}
+
 #[test]
 fn scan_finds_written_colours_only() {
     let copy = "        let channels: [CGFloat] = dark ? [14, 14, 18] : [247, 247, 250]\n\

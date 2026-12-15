@@ -23,6 +23,7 @@ use framebind_text::{FontCollection, TextPainter};
 use zeroize::Zeroize;
 
 use crate::app_config::AppConfig;
+use crate::plugin_halves::{HALF_KEEP_ALIVE_MS, Halves, ShellPlugins};
 use crate::plugin_native::QueueNative;
 use crate::render_thread::{FrameProgress, RenderThread};
 use crate::statistics::StatsWindow;
@@ -245,6 +246,9 @@ pub struct HostCore {
     /// The app's plugin native side: the queue the host's pump thread takes calls from. Closed
     /// when the host drops.
     plugins: Arc<QueueNative>,
+    /// The router to the platform halves written in Rust, when it is the app's native side
+    /// (see [`HostCore::with_shell_plugins`]). Closed when the host drops, after the queue.
+    pub(crate) halves: Option<Arc<Halves>>,
     /// The app moved to the background and was wiped: no frame is drawn and no deadline is
     /// reported until it returns (see [`HostCore::foreground`]).
     in_background: bool,
@@ -259,22 +263,71 @@ pub struct HostCore {
 }
 
 impl HostCore {
-    /// A host running `config`'s app, which is built here, with `fonts`.
+    /// A host running `config`'s app, which is built here, with `fonts`: as
+    /// [`HostCore::with_shell_plugins`] with [`ShellPlugins::Queue`].
     ///
-    /// The app's plugin calls go to an [`QueueNative`] queue from here on. What its root view
-    /// started while it was built, before the queue was set, is sent to the queue here: its
-    /// listeners first, then its calls, which the bridge held until now.
+    /// The app's plugin calls go to an [`QueueNative`] queue from here on, those of a channel
+    /// with a platform half ([`AppConfig::platform_half`]) excepted. What its root view started
+    /// while it was built, before the queue was set, is sent here: its listeners first, then
+    /// its calls, which the bridge held until now.
     pub fn new(fonts: FontCollection, log: Log, config: AppConfig) -> HostCore {
+        HostCore::with_shell_plugins(fonts, log, config, ShellPlugins::Queue)
+    }
+
+    /// A host running `config`'s app, which is built here, with `fonts`, whose channels with
+    /// no platform half go where `shell` says.
+    ///
+    /// With [`ShellPlugins::Queue`] and no half registered, the [`QueueNative`] queue is the
+    /// app's native side and its wake the app's wake hook, as before platform halves existed.
+    /// Otherwise a router is: each registered half's channel goes to that half
+    /// ([`AppConfig::platform_half`]; refusals and the count logged as fixed lines), every
+    /// other channel to the queue with `Queue`, or nowhere with [`ShellPlugins::None`] (a call
+    /// answered `Missing` at once); the wake stays the queue's with `Queue`, and is none with
+    /// `None` until the shell sets one ([`HostCore::set_wake`]). Either way the calls the root
+    /// view's build held are sent here, in call order.
+    pub fn with_shell_plugins(
+        fonts: FontCollection,
+        log: Log,
+        config: AppConfig,
+        shell: ShellPlugins,
+    ) -> HostCore {
+        let mut config = config;
+        let registered = config.take_platform_halves();
         let renderer = config.renderer();
         let keep_text_in_background = config.keeps_text_in_background();
         let obscured = ObscuredFilter::new(config.accepts_obscured_touches());
         let page_colors = config.page_colors();
         let mut app = config.build(TextPainter::with_collection(fonts));
         let plugins = QueueNative::new(app.plugin_bridge());
-        app.plugin_bridge()
-            .set_native(Arc::clone(&plugins) as Arc<dyn NativeSide>);
-        let wake = Arc::clone(&plugins);
-        app.set_wake(Arc::new(move || wake.wake()));
+        let halves = if shell == ShellPlugins::Queue
+            && registered.halves.is_empty()
+            && registered.past_bound == 0
+        {
+            app.plugin_bridge()
+                .set_native(Arc::clone(&plugins) as Arc<dyn NativeSide>);
+            None
+        } else {
+            let queue = (shell == ShellPlugins::Queue).then(|| Arc::clone(&plugins));
+            let keep_alive = Duration::from_millis(u64::from(HALF_KEEP_ALIVE_MS));
+            let halves = Arc::new(Halves::new(
+                app.plugin_bridge(),
+                queue,
+                registered,
+                &log,
+                keep_alive,
+            ));
+            app.plugin_bridge()
+                .set_native(Arc::clone(&halves) as Arc<dyn NativeSide>);
+            Some(halves)
+        };
+        if shell == ShellPlugins::Queue {
+            let wake = Arc::clone(&plugins);
+            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.wake());
+            if let Some(halves) = &halves {
+                halves.set_wake(Arc::clone(&wake));
+            }
+            app.set_wake(wake);
+        }
         HostCore {
             app,
             render: None,
@@ -309,6 +362,7 @@ impl HostCore {
             fonts_owed_since: None,
             fonts_owed_logged: false,
             plugins,
+            halves,
             in_background: false,
             keep_text_in_background,
             obscured,
@@ -345,9 +399,31 @@ impl HostCore {
     /// Re-raises the first panic of a callback, listener or `on_value`, after the others ran
     /// (see [`App::deliver_plugin`]).
     pub fn deliver_plugin(&mut self) -> bool {
+        self.clear_owed_wake();
         let ran = self.app.deliver_plugin();
         self.frame_due |= ran;
         ran
+    }
+
+    /// Sets the wake hook of the app ([`App::set_wake`]: `ui_channel` values, `spawn` results,
+    /// pictures) and of the platform halves' replies and events, replacing the queue's or any
+    /// earlier one. A shell's hook arranges one [`HostCore::deliver_plugin`] on the UI thread
+    /// soon, from any thread, without calling into the host; [`App::set_wake`] states its
+    /// whole contract. When a wake is already owed (a reply, or a `Missing` answered before
+    /// any hook was set), the hook is called once at once.
+    pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        if let Some(halves) = &self.halves {
+            halves.set_wake(Arc::clone(&wake));
+        }
+        self.app.set_wake(wake);
+    }
+
+    /// Before the app takes the bridge's inbox: a platform half's reply after this asks a
+    /// wake again (see `plugin_halves`, "The wake"). An atomic store: no heap.
+    fn clear_owed_wake(&self) {
+        if let Some(halves) = &self.halves {
+            halves.clear_owed();
+        }
     }
 
     /// Starts drawing to a new surface with `backend` (created at `size`).
@@ -1029,6 +1105,7 @@ impl HostCore {
         let started = Instant::now();
         let render_us = self.render.as_ref().and_then(RenderThread::last_render_us);
         self.show_frame_stats(now_ns, render_us);
+        self.clear_owed_wake();
         let frame = self.app.frame(now_ns);
         accessibility.sync(&mut self.app, self.density, Some(now_ns));
         // A plugin reply or event that came from another thread after this frame delivered
@@ -1201,9 +1278,14 @@ impl HostCore {
 impl Drop for HostCore {
     /// Closes the plugin queue: the host's pump thread wakes and finds it closed, what is queued
     /// is dropped, and pending calls end with `HostGone`. The queue and its bridge live on while
-    /// a platform handle holds them, refusing everything.
+    /// a platform handle holds them, refusing everything. Then closes the platform halves'
+    /// router, which waits for no thread: a half's call still running keeps its thread until it
+    /// returns, and its reply is dropped.
     fn drop(&mut self) {
         self.plugins.close();
+        if let Some(halves) = &self.halves {
+            halves.close();
+        }
     }
 }
 

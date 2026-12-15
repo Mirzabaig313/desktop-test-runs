@@ -244,13 +244,19 @@ impl NativeSide for QueueNative {
 }
 
 impl Queue {
-    /// Whether a call with `len` payload bytes may be queued: under [`MAX_QUEUED`] messages,
-    /// and its bytes fit [`MAX_QUEUED_BYTES`] (always when none are queued, or `len` is 0). The
-    /// same rule as Kotlin's `QueuedBytes.tryAdmit`.
+    /// Whether a call with `len` payload bytes may be queued ([`admits`]).
     fn admits(&self, len: usize) -> bool {
-        self.messages.len() < MAX_QUEUED
-            && (len == 0 || self.bytes == 0 || self.bytes + len <= MAX_QUEUED_BYTES)
+        admits(self.messages.len(), self.bytes, len)
     }
+}
+
+/// Whether a queue holding `queued` calls with `queued_bytes` payload bytes may take one more
+/// with `len` bytes: under [`MAX_QUEUED`] calls, and its bytes fit [`MAX_QUEUED_BYTES`] (always
+/// when none are queued, or `len` is 0). The same rule as Kotlin's `QueuedBytes.tryAdmit`;
+/// this queue and each platform half's queue (`plugin_halves`) apply it.
+pub(crate) fn admits(queued: usize, queued_bytes: usize, len: usize) -> bool {
+    queued < MAX_QUEUED
+        && (len == 0 || queued_bytes == 0 || queued_bytes.saturating_add(len) <= MAX_QUEUED_BYTES)
 }
 
 /// The payload bytes `message` counts against [`MAX_QUEUED_BYTES`]: a call's payload, 0 for
@@ -365,8 +371,9 @@ pub fn reply_result(
     Err(error)
 }
 
-/// `message` cut to [`MAX_ERROR_MESSAGE_CHARS`] chars.
-fn cut(mut message: String) -> String {
+/// `message` cut to [`MAX_ERROR_MESSAGE_CHARS`] chars: a Kotlin half's message here, and a
+/// Rust platform half's in `plugin_halves`.
+pub(crate) fn cut(mut message: String) -> String {
     if let Some((at, _)) = message.char_indices().nth(MAX_ERROR_MESSAGE_CHARS) {
         message.truncate(at);
     }

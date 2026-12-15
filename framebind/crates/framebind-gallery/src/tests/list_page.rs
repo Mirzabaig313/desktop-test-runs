@@ -24,8 +24,10 @@ const LIST: usize = 0;
 /// a selected row dropped its end check: the rows with no check slot build fewer elements.
 /// 12,964 on rustybuzz 0.20.1: 81 layouts and 31 shaped runs, 30 and 26 fewer operations each
 /// on harfrust (2026-12-12). 9,728 before the page's root became the layout's keyed child, one
-/// box and one keyed binding more (2026-12-14).
-const CHIP_OPS: u64 = 9_744;
+/// box and one keyed binding more (2026-12-14). 9,744 before each font kept its shape plans
+/// (2026-12-15): the 31 shaped runs find their plans, 29 fewer each. 8,845 before a run's glyphs
+/// went straight into the paragraph's list (2026-12-15): 2 fewer for each of the 31 runs.
+const CHIP_OPS: u64 = 8_783;
 /// The second key typed in the search field, from the key to the settled frame: the matching ids
 /// found again against the text and the frames that draw it. Core's keyed children and the
 /// virtual list keep their rows in `std` hash maps, whose order changes from one process to the
@@ -36,8 +38,10 @@ const CHIP_OPS: u64 = 9_744;
 /// the page ran down to the gesture inset. 9,349 in three runs on harfrust 0.16.2 (2026-12-12),
 /// against 12,437 on rustybuzz 0.20.1: 83 layouts and 23 shaped runs, 30 and 26 fewer
 /// operations each on harfrust. 9,367 since the page's root is the layout's keyed child, one box
-/// and one keyed binding more (2026-12-14).
-const KEY_OPS: u64 = 9_367;
+/// and one keyed binding more (2026-12-14). 8,698 in three runs since each font keeps its shape
+/// plans (2026-12-15): the 23 shaped runs find their plans, 29 fewer each. 8,652 in three runs
+/// since a run's glyphs go straight into the paragraph's list (2026-12-15): 2 fewer a run.
+const KEY_OPS: u64 = 8_652;
 /// How far a run's count may be from [`KEY_OPS`]. A search that formatted each title would add
 /// at least 10,000.
 const KEY_OPS_SLACK: u64 = 6;

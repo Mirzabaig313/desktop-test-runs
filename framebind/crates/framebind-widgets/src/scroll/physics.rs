@@ -108,7 +108,8 @@ pub(super) enum Motion {
         v: f32,
     },
     /// An animated scroll the app asked for: [`ANIMATED_SCROLL`] towards `to`, in the range,
-    /// at `v` dp/s.
+    /// at `v` dp/s. After a shift ([`Scroll::shift`]) `to` can lie out of the range until the
+    /// next [`Scroll::set_sizes`] clamps it.
     Animating {
         to: f32,
         v: f32,
@@ -693,6 +694,49 @@ impl Scroll {
             self.offset = self.offset.max(-cap);
         }
         self.drag_start(finger);
+    }
+
+    /// Moves the offset by `delta` dp and every motion's reference with it, so the motion goes
+    /// on as if nothing moved: a drag's start offset (the finger keeps the content it holds), a
+    /// fling's start, a glide's base (the host's distance is the same), an animated scroll's
+    /// target, and a bounce's edge at the end (the end moves with the content). A bounce at
+    /// the start keeps its edge at 0, where the content starts. Nothing stops and the phase
+    /// stays. It is not clamped: an offset or a target out of the range is clamped by the next
+    /// [`Scroll::set_sizes`], as after any change of the range. Refused when not finite.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no list keeps its rows still by a shift today")
+    )]
+    pub(super) fn shift(&mut self, delta: f32) {
+        if !delta.is_finite() {
+            return;
+        }
+        self.offset += delta;
+        self.motion = match self.motion {
+            Motion::Idle => Motion::Idle,
+            Motion::Dragging {
+                from,
+                at,
+                caught,
+                finger,
+            } => Motion::Dragging {
+                from: from + delta,
+                at,
+                caught,
+                finger,
+            },
+            Motion::Flinging(f) => Motion::Flinging(Fling {
+                from: f.from + delta,
+                ..f
+            }),
+            Motion::Gliding(g) => Motion::Gliding(g.shifted(delta)),
+            Motion::Settling { edge, side, v } => Motion::Settling {
+                edge: if side > 0.0 { edge + delta } else { edge },
+                side,
+                v,
+            },
+            Motion::Animating { to, v } => Motion::Animating { to: to + delta, v },
+        };
     }
 
     /// Jumps to `to` (clamped once the sizes are known), stopping any motion, even when it is

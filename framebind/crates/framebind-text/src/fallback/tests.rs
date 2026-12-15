@@ -5,8 +5,24 @@ use crate::test_support::{
     SYMBOLS_FILE, THAI_FILE, fixture_collection, latin_font, with_cmap12,
 };
 use crate::wrap::TextStyle;
+use std::ops::Range;
 use std::sync::{Arc, mpsc};
 use unicode_segmentation::UnicodeSegmentation;
+
+impl FontCollection {
+    /// The font runs of [`Self::itemise_after`] of text with nothing before it, as (byte
+    /// range, font id): its runs with neighbours of one font joined, whatever their scripts.
+    pub(crate) fn itemise(&mut self, text: &str) -> Vec<(std::ops::Range<usize>, u32)> {
+        let mut out: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
+        for run in self.itemise_after(text, Carry::default()).0 {
+            match out.last_mut() {
+                Some((range, font)) if *font == run.font => range.end = run.range.end,
+                _ => out.push((run.range, run.font)),
+            }
+        }
+        out
+    }
+}
 
 fn order(c: &FontCollection) -> Vec<(&str, u32)> {
     c.slots.iter().map(|s| (s.file.as_str(), s.index)).collect()
@@ -1354,4 +1370,56 @@ fn a_panic_while_reading_coverage_retires_the_font() {
     let parses = crate::font::parses();
     assert_eq!(Coverage::of(&font).0, []);
     assert_eq!(crate::font::parses(), parses);
+}
+
+/// The runs of [`FontCollection::itemise_after`] as (range, font, script).
+fn runs_with_scripts(
+    c: &mut FontCollection,
+    text: &str,
+    carry: Carry,
+) -> (Vec<(Range<usize>, u32, harfrust::Script)>, Carry) {
+    let (runs, after) = c.itemise_after(text, carry);
+    let runs = runs
+        .into_iter()
+        .map(|r| (r.range, r.font, r.script))
+        .collect();
+    (runs, after)
+}
+
+#[test]
+fn one_font_splits_its_run_by_script() {
+    use harfrust::Script;
+    let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
+    let mut c = FontCollection::single(font);
+    let (runs, after) = runs_with_scripts(&mut c, "Hello мир", Carry::default());
+    assert_eq!(
+        runs,
+        vec![(0..6, 0, Script::LATIN), (6..12, 0, Script::CYRILLIC)]
+    );
+    assert_eq!(after.script, Some(Script::CYRILLIC));
+    // Common text after a chunk cut takes the script the carry hands on.
+    let (runs, after) = runs_with_scripts(&mut c, "42!", after);
+    assert_eq!(runs, vec![(0..3, 0, Script::CYRILLIC)]);
+    assert_eq!(after.script, Some(Script::CYRILLIC));
+}
+
+#[test]
+fn runs_split_where_font_or_script_changes() {
+    use harfrust::Script;
+    let (mut c, _) = fixture_collection(None);
+    let cjk = cjk_id(&c);
+    // The space after the kana stays in the CJK font's run, with the kana's script.
+    let text = "日本の text";
+    let (runs, after) = runs_with_scripts(&mut c, text, Carry::default());
+    assert_eq!(
+        runs,
+        vec![
+            (0..6, cjk, Script::HAN),
+            (6..10, cjk, Script::HIRAGANA),
+            (10..14, 0, Script::LATIN),
+        ]
+    );
+    assert_eq!(after.script, Some(Script::LATIN));
+    // The runs cover the text in order: the font runs of `itemise` are their union.
+    assert_eq!(c.itemise(text), vec![(0..10, cjk), (10..14, 0)]);
 }

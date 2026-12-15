@@ -199,6 +199,11 @@ impl Font {
         self.model.call_at(weight, crate::weight::has_wght_axis, f)
     }
 
+    /// The shape plans the font keeps ([`crate::shape::plans`]).
+    pub(crate) fn shape_plans(&self) -> &crate::shape::plans::ShapePlans {
+        self.model.plans()
+    }
+
     /// How many weight instances the font keeps.
     #[cfg(test)]
     pub(crate) fn kept_instances(&self) -> usize {

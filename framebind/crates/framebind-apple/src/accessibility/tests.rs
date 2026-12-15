@@ -12,11 +12,12 @@ use framebind_core::{App, Urgency, announce};
 use framebind_host::host::AccessibilitySync;
 use framebind_host::testing::heap;
 
-use super::mapping::{ElementRule, LayoutChange, frame, label};
+use super::mapping::{ElementRule, LayoutChange, frame};
 use super::shared::{Hook, MAX_QUEUED_ACTIONS};
 use super::{AppleAccessibility, Layout, Target, layout_of};
 use crate::test_support::{
-    FRAME_NS, FakePort, fake_log, gallery_app, hook_calls, other_hook, test_hook,
+    FRAME_NS, FakePort, fake_log, find_labelled, gallery_app, hook_calls, labelled, other_hook,
+    reachable, test_hook,
 };
 
 /// The gallery's scale: points to pixels.
@@ -70,13 +71,12 @@ impl Glue {
         }
     }
 
-    /// The node labelled `text` in the glue's tree.
+    /// The element labelled `text` in the glue's tree.
     fn node(&self, text: &str) -> NodeId {
         self.accessibility
             .shared()
             .read_tree(|tree| labelled(tree, text))
             .expect("the tree is free")
-            .unwrap_or_else(|| panic!("a node labelled {text:?}"))
     }
 
     /// An element's action, as an element method makes it: inside a question.
@@ -92,11 +92,27 @@ impl Glue {
         AppCounts::of(&self.app).pending_announcements > 0
     }
 
-    /// Whether the tree holds a node labelled `text`.
+    /// Whether the glue's tree holds a reachable tab labelled `text`.
+    fn shows_tab(&self, text: &str) -> bool {
+        self.accessibility
+            .shared()
+            .read_tree(|tree| {
+                reachable(tree).iter().any(|(id, _, label)| {
+                    label.as_deref() == Some(text)
+                        && tree
+                            .state()
+                            .node_by_tree_local_id(*id, TreeId::ROOT)
+                            .is_some_and(|node| node.role() == Role::Tab)
+                })
+            })
+            .expect("the tree is free")
+    }
+
+    /// Whether the glue's tree holds an element labelled `text`.
     fn shows(&self, text: &str) -> bool {
         self.accessibility
             .shared()
-            .read_tree(|tree| labelled(tree, text).is_some())
+            .read_tree(|tree| find_labelled(tree, text).is_some())
             .expect("the tree is free")
     }
 }
@@ -104,17 +120,6 @@ impl Glue {
 /// A stand-in for the host view's address: the glue keeps it and never reads through it.
 fn view() -> NonNull<c_void> {
     NonNull::dangling()
-}
-
-fn labelled(tree: &Tree, text: &str) -> Option<NodeId> {
-    let mut stack = vec![tree.state().root()];
-    while let Some(node) = stack.pop() {
-        if label(&node).as_deref() == Some(text) {
-            return Some(node.locate().0);
-        }
-        stack.extend(node.children());
-    }
-    None
 }
 
 #[test]
@@ -139,10 +144,8 @@ fn the_first_question_builds_the_whole_tree() {
     assert!(!glue.ask().is_null());
     assert_eq!(glue.accessibility.trees_built(), 1);
     assert!(glue.accessibility.shared().has_tree());
-    assert!(
-        glue.shows("Add one") && glue.shows("Lab"),
-        "Home's whole tree"
-    );
+    assert!(glue.shows("Add one"), "Home's own content");
+    assert!(glue.shows_tab("Lab"), "the tab bar, outside Home's page");
     assert_eq!(fake_log().elements, 1);
     assert!(glue.app_is_active());
     glue.ask();

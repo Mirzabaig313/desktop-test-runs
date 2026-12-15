@@ -3,6 +3,7 @@
 mod adjust;
 mod dispose_on_unwind;
 mod keys;
+mod merge;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

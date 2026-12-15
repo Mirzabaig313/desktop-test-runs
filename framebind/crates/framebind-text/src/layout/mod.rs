@@ -610,13 +610,16 @@ impl TextPainter {
     /// lock, sign-out and a move to the background. It also replaces the shaper's kept buffer,
     /// which holds the last plain text's glyphs: the old buffer is dropped, not zeroed here,
     /// and its memory goes back to the app's allocator (which zeroes it under the default
-    /// `ZeroOnFree`). Layouts the host itself keeps are its own to drop.
+    /// `ZeroOnFree`). And it drops the shape plans of every font of the painter's collection,
+    /// whose scripts tell what kinds of text were shaped. Layouts the host itself keeps are its
+    /// own to drop.
     pub fn clear_text_caches(&mut self) {
         self.paras.forget();
         // The shaper's buffer holds the last plain run's glyphs (ids that the font's `cmap`
         // maps back to the text): a new one replaces it, and the old one's blocks go back to
         // the app's allocator, which zeroes them under `ZeroOnFree`.
         self.shaper = Shaper::new();
+        self.fonts.clear_shape_plans();
     }
 
     /// Wipes what the painter keeps of the text it laid out and drew, for an app's lock, sign-out

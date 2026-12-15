@@ -24,6 +24,13 @@ framebind-gallery = { path = "../framebind-gallery" }
 # The plugin queue's tests build a button.
 framebind-widgets = { path = "../framebind-widgets" }
 
+# `tests/half_secrets.rs` counts the blocks freed holding a sensitive marker (`free_spy`), in a
+# test binary of its own: the unit tests' binary installs the counting allocator. Not on Android:
+# the test runs on the build machine, and the NDK clippy line would compile `framebind-test`,
+# whose `thread_local!` clippy misreads there.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+framebind-test = { path = "../framebind-test" }
+
 # The render thread's Metal test makes a `CAMetalLayer` in no window. Apple targets only; both
 # crates are `framebind-render`'s own, at the workspace's pinned versions.
 [target.'cfg(target_vendor = "apple")'.dev-dependencies]

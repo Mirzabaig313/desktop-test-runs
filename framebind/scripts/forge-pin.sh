@@ -18,7 +18,7 @@ forge_pin_file="$forge_scripts_dir/forge/pin.txt"
 forge_signers_file="$forge_scripts_dir/forge/allowed_signers"
 forge_release_url=https://github.com/0xtlt/forge/releases/download
 # The triples whose target units forge compiles; every other target stays on LLVM.
-forge_triples="aarch64-linux-android aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-ios-macabi"
+forge_triples="aarch64-linux-android aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-ios-macabi aarch64-apple-darwin"
 
 # Prints the value of key $1 in pin.txt; fails when no line holds the key.
 pin_value() {
@@ -37,9 +37,9 @@ is_forge_triple() {
   esac
 }
 
-# forge 0.2.0's heap2stack pass moves a small, fixed-size heap block that does not escape to the
-# stack and deletes its free, so ZeroOnFree never wipes it. Every forge build turns it off through
-# forge's FORGE_OPT_DISABLE, a comma-separated list of pass names.
+# forge's heap2stack pass (0.2.0 and 0.2.1) moves a small, fixed-size heap block that does not
+# escape to the stack and deletes its free, so ZeroOnFree never wipes it. Every forge build turns
+# it off through forge's FORGE_OPT_DISABLE, a comma-separated list of pass names.
 forge_flags_file=framebind-forge-flags
 
 # Prints FORGE_OPT_DISABLE value $1 (the caller's, or empty) with heap2stack in it, appended
@@ -56,16 +56,61 @@ forge_opt_disable() {
   esac
 }
 
+# forge reads the variables whose names start with __FORGE_ as its internal switches: with
+# __FORGE_LLVM_CODEGEN=1, 0.2.1's plugin hands the whole crate to LLVM without a word, and the
+# units log still says forge. The forge command sets them only for the rustc it starts; no build
+# of ours passes one. Unsets every such variable this shell inherited, and prints nothing.
+# Fails, still printing nothing, when an inherited name is not a shell identifier: bash 3.2 lists
+# such a name (__FORGE_A.B) among the exported ones, cannot unset it and passes it on, so the
+# caller stops with a fixed line of its own that names no variable.
+forge_unset_internal() {
+  local name failed=0
+  for name in $(compgen -e); do
+    case "$name" in
+      __FORGE_*) unset "$name" 2>/dev/null || failed=1 ;;
+    esac
+  done
+  return "$failed"
+}
+
+# The line both callers of forge_unset_internal stop with.
+forge_internal_refusal="an inherited variable whose name starts with __FORGE_ cannot be unset:"
+forge_internal_refusal="$forge_internal_refusal remove it"
+
+# Prints plugin_sha256 of pin.txt when it is 64 lowercase hexadecimal digits, the form shasum
+# prints; fails otherwise. The value goes into the flags marker and the units log.
+forge_pinned_plugin_hash() {
+  local hash
+  hash="$(pin_value plugin_sha256)" || return 1
+  case "$hash" in
+    *[!0-9a-f]*) return 1 ;;
+  esac
+  [ "${#hash}" -eq 64 ] || return 1
+  printf '%s' "$hash"
+}
+
 # Prints "same" when target folder $1's flags marker holds line $2, "other" when it holds
-# anything else, "none" when it has none.
+# anything else, "none" when it has none, "unreadable" when it cannot be read.
 forge_flags_state() {
   local marker="$1/$forge_flags_file" got
   if [ ! -f "$marker" ]; then
     echo none
     return
   fi
-  got="$(<"$marker")"
+  if [ ! -r "$marker" ] || ! got="$(<"$marker")" 2>/dev/null; then
+    echo unreadable
+    return
+  fi
   if [ "$got" = "$2" ]; then echo same; else echo other; fi
+}
+
+# Prints why target folder $1's readable flags marker differs from the line
+# "FORGE_OPT_DISABLE=$2 plugin_sha256=<hash>": "plugin" when it holds the same flags with another
+# plugin hash or none (a folder marked before the hash was recorded), "flags" otherwise.
+forge_marker_difference() {
+  local got
+  got="$(<"$1/$forge_flags_file")"
+  if [ "${got%% *}" = "FORGE_OPT_DISABLE=$2" ]; then echo plugin; else echo flags; fi
 }
 
 # Ties target folder $1 to the flags line $2 through its marker: cargo rebuilds no unit for a
@@ -73,13 +118,14 @@ forge_flags_state() {
 # holds $2, or when the folder has no marker and command "$3 $1" finds no forge output in it, in
 # which case the marker is made. Returns 1 when the marker holds other flags, 2 when the folder
 # holds forge output and no marker, 3 when the marker cannot be written (a folder that is not
-# writable, a full disk, a file system without hard links). Parallel first calls are safe: the
-# marker appears whole or not at all (a hard link of a written file), a call that loses the race
-# reads the winner's, and a caller writes forge output only after this returns 0, so output seen
-# with no marker is re-read once before 2.
+# writable, a full disk, a file system without hard links), 4 when it cannot be read. Parallel
+# first calls are safe: the marker appears whole or not at all (a hard link of a written file), a
+# call that loses the race reads the winner's, and a caller writes forge output only after this
+# returns 0, so output seen with no marker is re-read once before 2.
 forge_flags_tie() {
   local dir="$1" line="$2" held="$3" state part
   state="$(forge_flags_state "$dir" "$line")"
+  [ "$state" != unreadable ] || return 4
   if [ "$state" = none ]; then
     if "$held" "$dir"; then
       state="$(forge_flags_state "$dir" "$line")"
@@ -96,6 +142,7 @@ forge_flags_tie() {
       [ "$state" != none ] || return 3
     fi
   fi
+  [ "$state" != unreadable ] || return 4
   [ "$state" = same ] || return 1
 }
 

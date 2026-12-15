@@ -3,7 +3,8 @@
 # with no Xcode, Cargo or window. The script and the header it reads are copied into a temporary
 # tree laid out as framebind/ is. One stub, linked under the names cargo, xcrun, nm, otool,
 # codesign, plutil, zip and ditto, logs each call (tool, DEVELOPER_DIR, CARGO_INCREMENTAL,
-# IPHONEOS_DEPLOYMENT_TARGET, arguments) in order. The stub xcrun answers `--sdk`, plays actool
+# IPHONEOS_DEPLOYMENT_TARGET, arguments) in order, and MACOSX_DEPLOYMENT_TARGET and SDKROOT in logs
+# of their own. The stub xcrun answers `--sdk`, plays actool
 # (it writes Assets.car and a partial plist) and lipo, and otherwise plays swiftc: it writes the
 # executable, which is the same stub and plays the app. plutil, zip and ditto run the real tools
 # after the log unless a case makes them fail, so the .ipa, the zip and the plists are read for
@@ -13,11 +14,23 @@
 # the `T _framebind_host_*` lines of the framebind_apple object, with its header line. The
 # failing copy nm-missing-resize.txt also holds a mangled `T` line and a `U` line that contain
 # the missing name, as the real table does.
+# The stub also logs, for every call, the variables a forge build sets or removes (RUSTC_WRAPPER,
+# FRAMEBIND_FORGE_PLUGIN, CARGO_PROFILE_RELEASE_LTO, CARGO_TARGET_DIR, FORGE_LTO,
+# __FORGE_LLVM_CODEGEN, FORGE_HOME), and in a log of its own the rustflags sources and
+# RUSTC_WORKSPACE_WRAPPER (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, the call's own
+# CARGO_TARGET_<TRIPLE>_RUSTFLAGS), by name, never the whole environment. The tree's
+# scripts/forge/pin.txt starts at codegen=llvm, so the cases above the forge section build as they
+# did before forge; stub forge-pin.sh and forge-units.sh log their calls among the tools'.
 # Usage: scripts/build-apple-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
-# The cases set CARGO_TARGET_DIR themselves; one the caller exported must not reach the others.
-unset CARGO_TARGET_DIR
+# The cases set CARGO_TARGET_DIR and the forge variables themselves; ones the caller exported must
+# not reach the others.
+unset CARGO_TARGET_DIR RUSTC_WRAPPER FRAMEBIND_FORGE_PLUGIN CARGO_PROFILE_RELEASE_LTO
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTC_WORKSPACE_WRAPPER
+for name in $(compgen -e); do
+  case "$name" in FORGE_* | __FORGE_* | CARGO_TARGET_*_RUSTFLAGS) unset "$name" ;; esac
+done
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixtures="$here/fixtures/build-apple"
@@ -32,14 +45,15 @@ fb="$work/framebind"
 shell="$fb/apple/FramebindHost/Sources/FramebindHost"
 ffi="$fb/apple/FramebindHost/Sources/FramebindHostFFI/include"
 mkdir -p "$fb/scripts" "$ffi" "$shell/Common" "$shell/iOS" "$shell/macOS" \
-  "$fb/apple/Gallery/Gallery" "$fb/benchmarks/apple-swiftui/Sources" "$work/bin" "$work/sdk" \
-  "$work/iphone-sdk" "$work/sim-sdk"
+  "$fb/apple/Gallery/Gallery" "$fb/apple/Gallery/macOS" "$fb/benchmarks/apple-swiftui/Sources" \
+  "$work/bin" "$work/sdk" "$work/iphone-sdk" "$work/sim-sdk"
 cp "$here/build-apple.sh" "$fb/scripts/build-apple.sh"
 cp "$here/../apple/FramebindHost/Sources/FramebindHostFFI/include/framebind_host.h" "$ffi/"
 for file in "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
   "$shell/iOS/HostView.swift" "$shell/iOS/HostSceneDelegate.swift" \
-  "$shell/macOS/HostWindow.swift" "$fb/apple/Gallery/Gallery/AppDelegate.swift" \
-  "$fb/apple/Gallery/Gallery/SceneDelegate.swift"; do
+  "$shell/macOS/HostWindow.swift" "$shell/macOS/HostApp.swift" \
+  "$fb/apple/Gallery/Gallery/AppDelegate.swift" "$fb/apple/Gallery/Gallery/SceneDelegate.swift" \
+  "$fb/apple/Gallery/macOS/AppDelegate.swift"; do
   : >"$file"
 done
 # The shared plist as Catalyst has it: device family [2, 6]. The ipa route starts from it.
@@ -47,6 +61,10 @@ mkdir -p "$fb/apple/Gallery/Assets.xcassets"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<plist version="1.0"><dict><key>CFBundleName</key><string>Gallery</string><key>UIDeviceFamily</key><array><integer>2</integer><integer>6</integer></array></dict></plist>' \
   >"$fb/apple/Gallery/Info.plist"
+# The Mac gallery's own plist; the mac route copies it as it is.
+printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+  '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.framebind.gallery.mac</string><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>' \
+  >"$fb/apple/Gallery/Info-mac.plist"
 twin="$fb/benchmarks/apple-swiftui"
 for file in "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" \
   "$twin/Sources/ListPage.swift"; do
@@ -62,8 +80,21 @@ command cat >"$stub" <<'STUB'
 #!/usr/bin/env bash
 name="$(basename "$0")"
 printf '%s|%s\n' "$name" "${SDKROOT-unset}" >>"$STUB_LOG/sdkroots"
+printf '%s|%s\n' "$name" "${MACOSX_DEPLOYMENT_TARGET-unset}" >>"$STUB_LOG/macos-targets"
 printf '%s|%s|%s|%s|%s\n' "$name" "${DEVELOPER_DIR-unset}" "${CARGO_INCREMENTAL-unset}" \
   "${IPHONEOS_DEPLOYMENT_TARGET-unset}" "$*" >>"$STUB_LOG/calls"
+printf '%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$name" "${RUSTC_WRAPPER-unset}" \
+  "${FRAMEBIND_FORGE_PLUGIN-unset}" "${CARGO_PROFILE_RELEASE_LTO-unset}" "${CARGO_TARGET_DIR-unset}" \
+  "${FORGE_LTO-unset}" "${__FORGE_LLVM_CODEGEN-unset}" "${FORGE_HOME-unset}" "$*" >>"$STUB_LOG/forge-vars"
+stub_target="" prev=""
+for arg in "$@"; do
+  if [ "$prev" = --target ]; then stub_target="$arg"; fi
+  prev="$arg"
+done
+target_flags="CARGO_TARGET_$(printf '%s' "$stub_target" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
+printf '%s|%s|%s|%s|%s|%s|%s\n' "$name" "${RUSTFLAGS-unset}" "${CARGO_ENCODED_RUSTFLAGS-unset}" \
+  "${CARGO_BUILD_RUSTFLAGS-unset}" "${!target_flags-unset}" "${RUSTC_WORKSPACE_WRAPPER-unset}" "$*" \
+  >>"$STUB_LOG/rustflags"
 case "$name" in
   cargo)
     cargo_exit="$CARGO_EXIT"
@@ -114,9 +145,14 @@ case "$name" in
         echo "TOOL-OUTPUT-MARKER" >&2
         exit 1
       fi
-      : >"$compile/Assets.car"
+      # empty: a catalog with no image for the platform (exit 0, no Assets.car, an empty partial
+      # plist, as the real actool answered the Mac call on an iOS-only icon set); nokeys: the
+      # catalog but no icon keys.
+      if [ "$ACTOOL_PARTIAL" != empty ]; then : >"$compile/Assets.car"; fi
       if [ "$ACTOOL_PARTIAL" = bad ]; then
         echo "not a plist" >"$partial"
+      elif [ "$ACTOOL_PARTIAL" = empty ] || [ "$ACTOOL_PARTIAL" = nokeys ]; then
+        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict/></plist>' >"$partial"
       else
         printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
           '<plist version="1.0"><dict><key>CFBundleIconName</key><string>AppIcon</string></dict></plist>' >"$partial"
@@ -220,6 +256,31 @@ for tool in cargo xcrun nm otool codesign plutil zip ditto; do ln -s stub "$work
 export STUB_LOG="$work/log" STUB_APP="$stub" FAKE_SDK="$work/sdk" FAKE_IPHONE_SDK="$work/iphone-sdk" FAKE_SIM_SDK="$work/sim-sdk"
 mkdir -p "$STUB_LOG"
 
+# The forge stubs log their calls in the tools' log, so the order shows. forge-pin.sh exits with
+# FORGE_PIN_EXIT; forge-units.sh prints the real script's line on a pass and exits with
+# FORGE_UNITS_EXIT. A failing stub prints the marker no script output may carry.
+mkdir -p "$fb/scripts/forge"
+write_pin() { printf 'plugin=backend/librustc_codegen_forge.dylib\ncodegen=%s\n' "$1" >"$fb/scripts/forge/pin.txt"; }
+write_pin llvm
+: >"$fb/scripts/forge-rustc.sh"
+command cat >"$fb/scripts/forge-pin.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s|%s\n' forge-pin "${DEVELOPER_DIR-unset}" - - "$*" >>"$STUB_LOG/calls"
+if [ "${FORGE_PIN_EXIT:-0}" != 0 ]; then echo "TOOL-OUTPUT-MARKER" >&2; fi
+exit "${FORGE_PIN_EXIT:-0}"
+STUB
+command cat >"$fb/scripts/forge-units.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s|%s\n' forge-units "${DEVELOPER_DIR-unset}" - - "$*" >>"$STUB_LOG/calls"
+if [ "${FORGE_UNITS_EXIT:-0}" != 0 ]; then
+  echo "TOOL-OUTPUT-MARKER" >&2
+  exit "$FORGE_UNITS_EXIT"
+fi
+echo "forge-units: 53 units of $4 for $3 $5 on forge; llvm_units: none"
+STUB
+chmod +x "$fb/scripts/forge-pin.sh" "$fb/scripts/forge-units.sh"
+export FORGE_HOME="$work/forge-home"
+
 failures=0
 fail() {
   echo "FAIL: $1" >&2
@@ -234,7 +295,7 @@ reset_stubs() {
   export APP_FIXTURE="$fixtures/check-pass.txt"
   export BUILD_APPLE_TIMEOUT_S=5
   export LIPO_ARCHS="x86_64 arm64" NM_FIXTURE_X86_64="$fixtures/nm-pass.txt"
-  unset DEVELOPER_DIR SDKROOT OTOOL_FIXTURE_arm64 OTOOL_FIXTURE_x86_64
+  unset DEVELOPER_DIR SDKROOT MACOSX_DEPLOYMENT_TARGET OTOOL_FIXTURE_arm64 OTOOL_FIXTURE_x86_64
 }
 
 # Runs the script from framebind/ with the arguments; sets out, err and status.
@@ -244,13 +305,17 @@ run() {
   mkdir -p "$STUB_LOG"
   : >"$STUB_LOG/calls"
   : >"$STUB_LOG/sdkroots"
+  : >"$STUB_LOG/macos-targets"
   status=0
   (cd "$fb" && PATH="$work/bin:$PATH" bash "$fb/scripts/build-apple.sh" "$@") \
     >"$work/out" 2>"$work/err" || status=$?
   out="$(command cat "$work/out")"
   err="$(command cat "$work/err")"
   calls="$(command cat "$STUB_LOG/calls")"
+  forge_vars="$(command cat "$STUB_LOG/forge-vars" 2>/dev/null || true)"
+  rustflags="$(command cat "$STUB_LOG/rustflags" 2>/dev/null || true)"
   sdkroots="$(command cat "$STUB_LOG/sdkroots" 2>/dev/null || true)"
+  macos_targets="$(command cat "$STUB_LOG/macos-targets" 2>/dev/null || true)"
 }
 
 # Runs the script with target/apple a file, so the route cannot make its folder; sets out, err and
@@ -1440,6 +1505,651 @@ run_with_apple_a_file twin-mac
 expect_status "twin-mac with target/apple a file" 2
 expect_err "twin-mac with target/apple a file" "mkdir"
 expect_one_line "twin-mac with target/apple a file"
+
+# --- mac: the gallery as a native macOS app (AppKit), beside the twin's bundle -----------------------
+reset_stubs
+mac_out="$fb/target/apple/macos/gallery"
+mac_bundle="$fb/target/apple/macos/Framebind Gallery.app"
+mac_executable="$mac_bundle/Contents/MacOS/FramebindGallery"
+mac_archive="$fb/target/aarch64-apple-darwin/debug/libframebind_gallery_apple.a"
+# otool-macos14-pass.txt is the LC_BUILD_VERSION command of a real mac build (platform 1, minimum
+# 14.0, from `otool -l`, trimmed). otool-pass.txt (Catalyst, platform 6) and otool-macos-pass.txt
+# (the twin's, minimum 13.0) are the wrong platform and the wrong minimum for it.
+mac_otool="$fixtures/otool-macos14-pass.txt"
+export OTOOL_FIXTURE="$mac_otool"
+
+run mac --bogus
+expect_status "mac unknown option" 64
+expect_no_tool "mac unknown option"
+run mac --check --check
+expect_status "mac --check twice" 64
+expect_no_tool "mac --check twice"
+run mac --release --release
+expect_status "mac option twice" 64
+expect_no_tool "mac option twice"
+
+rm -rf "$fb/target"
+mkdir -p "$mac_out" "$mac_bundle/Contents" "$fb/target/apple/macos/twin" "$fb/target/apple/catalyst"
+: >"$mac_out/stale"
+: >"$mac_bundle/Contents/stale"
+: >"$fb/target/apple/macos/twin/keep"
+: >"$fb/target/apple/macos/keep"
+: >"$fb/target/apple/catalyst/keep"
+KEEP_TARGET=1 run mac
+expect_status "mac" 0
+if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "mac: the script printed a tool's output"; fi
+want="xcrun cargo nm xcrun xcrun codesign otool "
+if [ "$(tools_of)" != "$want" ]; then fail "mac order: '$(tools_of)', expected '$want'"; fi
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"bundle: target/apple/macos/Framebind Gallery.app"
+if [ "$out" != "$want_out" ]; then fail "mac: output is '$out'"; fi
+while IFS='|' read -r name developer _; do
+  if [ "$developer" != "$xcode" ]; then fail "mac, unset DEVELOPER_DIR: $name saw '$developer'"; fi
+done <<<"$calls"
+for stale in "$mac_out/stale" "$mac_bundle/Contents/stale"; do
+  if [ -e "$stale" ]; then fail "mac: a stale file of its own stayed ($stale)"; fi
+done
+for kept in "$fb/target/apple/macos/twin/keep" "$fb/target/apple/macos/keep" "$fb/target/apple/catalyst/keep"; do
+  if [ ! -f "$kept" ]; then fail "mac: it removed $kept"; fi
+done
+if [ ! -f "$mac_out/cargo.log" ] || [ ! -f "$mac_out/otool.log" ]; then fail "mac: no tool logs in target/apple/macos/gallery"; fi
+
+# The calls: the macOS SDK, the darwin library with the macOS minimum and no iPhone one.
+if ! printf '%s\n' "$calls" | command grep -qxF "xcrun|$xcode|0|unset|--sdk macosx --show-sdk-path"; then
+  fail "mac: no macosx SDK query ($calls)"
+fi
+cargo_calls="$(printf '%s\n' "$calls" | awk -F'|' '$1 == "cargo"')"
+if [ "$cargo_calls" != "cargo|$xcode|0|unset|build -p framebind-gallery-apple --target aarch64-apple-darwin" ]; then
+  fail "mac: cargo call is '$cargo_calls'"
+fi
+if [ "$(printf '%s\n' "$macos_targets" | awk -F'|' '$1 == "cargo"')" != "cargo|14.0" ]; then
+  fail "mac: cargo saw MACOSX_DEPLOYMENT_TARGET '$macos_targets'"
+fi
+if [[ "$calls" == *macabi* || "$calls" == *iphoneos* || "$calls" == *iphonesimulator* ]]; then
+  fail "mac: a Catalyst or iPhone argument ($calls)"
+fi
+
+# swiftc: macOS 14 against the macOS SDK, Common/ and macOS/ and the gallery's Mac files, AppKit.
+margs="$(command cat "$STUB_LOG/swiftc-args" 2>/dev/null || true)"
+for want_arg in "swiftc" "-target" "arm64-apple-macos14.0" "-sdk" "$sdk" "-I" "$ffi" \
+  "-module-name" "Gallery" "-parse-as-library" "-warnings-as-errors" \
+  "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
+  "$shell/macOS/HostApp.swift" "$shell/macOS/HostWindow.swift" \
+  "$fb/apple/Gallery/macOS/AppDelegate.swift" "$mac_archive" \
+  "-framework" "Metal" "QuartzCore" "AppKit" "Foundation" "CoreText" "-lobjc" "-o" "$mac_executable"; do
+  if ! printf '%s\n' "$margs" | command grep -qxF -- "$want_arg"; then fail "mac swiftc: no argument '$want_arg'"; fi
+done
+if [[ "$margs" == *"/iOS/"* || "$margs" == *"/Gallery/Gallery/"* ]]; then fail "mac swiftc: an iOS or UIKit gallery file ($margs)"; fi
+if [[ "$margs" == *UIKit* || "$margs" == *iOSSupport* || "$margs" == *macabi* || "$margs" == *-Fsystem* ]]; then
+  fail "mac swiftc: UIKit, a Catalyst path or argument ($margs)"
+fi
+if printf '%s\n' "$margs" | command grep -qx -- "-O"; then fail "mac debug build passed -O to swiftc"; fi
+mac_sdkroot="$(command cat "$STUB_LOG/swiftc-sdkroot" 2>/dev/null || true)"
+if [ "$mac_sdkroot" != unset ]; then fail "mac: swiftc saw SDKROOT '$mac_sdkroot'"; fi
+
+# The bundle: the executable, the Mac plist with the icon's keys merged, the compiled catalog.
+if [ ! -x "$mac_executable" ]; then fail "mac bundle: no executable"; fi
+expect_plist_key "mac bundle" "$mac_bundle/Contents/Info.plist" CFBundleIdentifier dev.framebind.gallery.mac raw
+expect_plist_key "mac bundle" "$mac_bundle/Contents/Info.plist" LSMinimumSystemVersion 14.0 raw
+expect_plist_key "mac bundle" "$mac_bundle/Contents/Info.plist" UIDeviceFamily missing raw
+# The shared catalog's AppIcon set has Mac sizes, so actool writes the catalog into Resources and the
+# icon keys merge into the bundle's plist.
+expect_plist_key "mac bundle" "$mac_bundle/Contents/Info.plist" CFBundleIconName AppIcon raw
+if [ ! -f "$mac_bundle/Contents/Resources/Assets.car" ]; then fail "mac bundle: no compiled asset catalog in Contents/Resources"; fi
+margs_actool="$(command cat "$STUB_LOG/actool-args" 2>/dev/null || true)"
+for want_arg in "actool" "--platform" "macosx" "--target-device" "mac" "--minimum-deployment-target" "14.0" \
+  "--app-icon" "AppIcon" "--output-partial-info-plist" "$mac_out/icon-partial.plist" \
+  "--compile" "$mac_bundle/Contents/Resources" "$fb/apple/Gallery/Assets.xcassets"; do
+  if ! printf '%s\n' "$margs_actool" | command grep -qxF -- "$want_arg"; then fail "mac actool: no argument '$want_arg'"; fi
+done
+if printf '%s\n' "$margs_actool" | command grep -qxE -- "uikit|ipad|16.0"; then fail "mac actool: a Catalyst argument ($margs_actool)"; fi
+if ! printf '%s\n' "$calls" | command grep -qF "codesign|$xcode|0|unset|--force --sign - $mac_bundle"; then
+  fail "mac: codesign is not ad hoc on the bundle ($calls)"
+fi
+if ! printf '%s\n' "$calls" | command grep -qF "otool|$xcode|0|unset|-l $mac_executable"; then
+  fail "mac: otool did not read the executable ($calls)"
+fi
+if [[ "$(tools_of)" == *FramebindGallery* ]]; then fail "mac without --check: the app ran"; fi
+
+# The other routes keep their iPhone deployment target and see no macOS one.
+export OTOOL_FIXTURE="$fixtures/otool-pass.txt"
+run catalyst
+expect_status "catalyst beside mac" 0
+if [ "$(printf '%s\n' "$macos_targets" | awk -F'|' '$1 == "cargo" && $2 != "unset"')" != "" ]; then
+  fail "catalyst: cargo saw a MACOSX_DEPLOYMENT_TARGET ($macos_targets)"
+fi
+export OTOOL_FIXTURE="$mac_otool"
+
+run mac --release
+expect_status "mac release" 0
+if [ "$(printf '%s\n' "$calls" | awk -F'|' '$1 == "cargo"')" != "cargo|$xcode|0|unset|build -p framebind-gallery-apple --target aarch64-apple-darwin --release" ]; then
+  fail "mac release: cargo lacks --release ($calls)"
+fi
+if ! command grep -qx -- "-O" "$STUB_LOG/swiftc-args" 2>/dev/null; then fail "mac release: swiftc lacks -O"; fi
+if ! command grep -qxF "$fb/target/aarch64-apple-darwin/release/libframebind_gallery_apple.a" "$STUB_LOG/swiftc-args" 2>/dev/null; then
+  fail "mac release: swiftc has no release archive"
+fi
+
+export DEVELOPER_DIR="$work/OtherXcode"
+run mac
+expect_status "mac, own DEVELOPER_DIR" 0
+while IFS='|' read -r name developer _; do
+  if [ "$developer" != "$work/OtherXcode" ]; then fail "mac, set DEVELOPER_DIR: $name saw '$developer'"; fi
+done <<<"$calls"
+unset DEVELOPER_DIR
+
+export CARGO_TARGET_DIR="$work/elsewhere"
+run mac
+unset CARGO_TARGET_DIR
+expect_status "mac with CARGO_TARGET_DIR" 0
+if ! command grep -qxF "$work/elsewhere/aarch64-apple-darwin/debug/libframebind_gallery_apple.a" "$STUB_LOG/swiftc-args" 2>/dev/null; then
+  fail "mac with CARGO_TARGET_DIR: swiftc has no archive from it"
+fi
+if [ ! -x "$mac_executable" ]; then fail "mac with CARGO_TARGET_DIR: the bundle is not under target/apple/macos"; fi
+rm -rf "$work/elsewhere"
+
+# The routes keep each other's folders: mac and twin-mac share target/apple/macos/.
+export OTOOL_FIXTURE="$fixtures/otool-macos-pass.txt"
+run twin-mac
+export OTOOL_FIXTURE="$mac_otool"
+KEEP_TARGET=1 run mac
+expect_status "mac after twin-mac" 0
+if [ ! -x "$mbundle/Contents/MacOS/FramebindSwiftUITwin" ] || [ ! -f "$fb/target/apple/macos/twin/otool.log" ]; then
+  fail "mac after twin-mac: the twin's bundle or logs are gone"
+fi
+export OTOOL_FIXTURE="$fixtures/otool-macos-pass.txt"
+KEEP_TARGET=1 run twin-mac
+expect_status "twin-mac after mac" 0
+if [ ! -x "$mac_executable" ] || [ ! -f "$mac_out/cargo.log" ]; then fail "twin-mac after mac: the gallery's bundle or logs are gone"; fi
+export OTOOL_FIXTURE="$fixtures/otool-pass.txt"
+KEEP_TARGET=1 run catalyst
+expect_status "catalyst after mac" 0
+if [ ! -x "$mac_executable" ]; then fail "catalyst after mac: the Mac bundle is gone"; fi
+export OTOOL_FIXTURE="$mac_otool"
+
+# otool: platform 1 and minimum 14.0; a Catalyst build or the twin's 13.0 fails.
+export OTOOL_FIXTURE="$fixtures/otool-pass.txt"
+run mac
+expect_status "mac platform 6" 1
+expect_err "mac platform 6" "platform is '6', expected 1"
+expect_one_line "mac platform 6"
+export OTOOL_FIXTURE="$fixtures/otool-macos-pass.txt"
+run mac --check
+expect_status "mac minimum 13.0" 1
+expect_err "mac minimum 13.0" "minimum is '13.0', expected 14.0"
+expect_one_line "mac minimum 13.0"
+if [[ "$(tools_of)" == *FramebindGallery* ]]; then fail "mac minimum 13.0: the app ran"; fi
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+# nm: every name the header declares, in the darwin archive.
+export NM_FIXTURE="$fixtures/nm-missing-resize.txt"
+run mac
+expect_status "mac nm without a declared name" 1
+expect_err "mac nm without a declared name" "framebind_host_resize"
+expect_one_line "mac nm without a declared name"
+if [[ "$calls" == *swiftc* ]] || [ -e "$STUB_LOG/swiftc-args" ]; then fail "mac nm failure: swiftc ran"; fi
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+: >"$work/nm-empty.txt"
+export NM_FIXTURE="$work/nm-empty.txt" NM_EXIT=0 NM_STDERR=""
+run mac
+expect_status "mac nm prints nothing" 2
+expect_err "mac nm prints nothing" "nm failed (see target/apple/macos/gallery/nm-err.log)"
+expect_one_line "mac nm prints nothing"
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+# --check: the run after the checks, its lines printed, its log in the route's folder.
+run mac --check
+expect_status "mac --check" 0
+if [ "$(tools_of)" != "xcrun cargo nm xcrun xcrun codesign otool FramebindGallery " ]; then
+  fail "mac check order: '$(tools_of)'"
+fi
+if ! printf '%s\n' "$calls" | command grep -q '^FramebindGallery|.*|--check$'; then fail "mac check: the app got no --check"; fi
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"fonts=1"$'\n'"metal=apple9"$'\n'"ok check"$'\n'"bundle: target/apple/macos/Framebind Gallery.app"
+if [ "$out" != "$want_out" ]; then fail "mac check: output is '$out'"; fi
+if ! cmp -s "$mac_out/check.log" "$fixtures/check-pass.txt"; then fail "mac check: no run log at target/apple/macos/gallery/check.log"; fi
+
+export APP_FIXTURE="$fixtures/check-no-metal.txt"
+run mac --check
+expect_status "mac no metal line" 1
+expect_err "mac no metal line" "no metal=apple line (see target/apple/macos/gallery/check.log)"
+expect_one_line "mac no metal line"
+export APP_FIXTURE="$fixtures/check-metal-no-number.txt"
+run mac --check
+expect_status "mac metal line with no number" 1
+expect_one_line "mac metal line with no number"
+export APP_FIXTURE="$fixtures/check-no-fonts.txt"
+run mac --check
+expect_status "mac no fonts line" 1
+expect_err "mac no fonts line" "fonts="
+expect_one_line "mac no fonts line"
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+export APP_EXIT=1
+run mac --check
+expect_status "mac run exits 1" 1
+expect_err "mac run exits 1" "the run exited 1 (see target/apple/macos/gallery/check.log)"
+expect_one_line "mac run exits 1"
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+export APP_HANG=1 BUILD_APPLE_TIMEOUT_S=1
+start=$SECONDS
+run mac --check
+expect_status "mac run hangs" 1
+expect_err "mac run hangs" "1 s"
+expect_one_line "mac run hangs"
+if [ $((SECONDS - start)) -gt 10 ]; then fail "mac run hangs: the script waited $((SECONDS - start)) s"; fi
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+# A tool that fails: exit 2, one line naming the tool and its log in target/apple/macos/gallery.
+export CARGO_EXIT=101
+run mac
+expect_status "mac cargo fails" 2
+expect_err "mac cargo fails" "cargo failed (see target/apple/macos/gallery/cargo.log)"
+expect_one_line "mac cargo fails"
+if [ "$(tools_of)" != "xcrun cargo " ]; then fail "mac cargo fails: later steps ran ('$(tools_of)')"; fi
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+export SWIFTC_EXIT=1
+run mac
+expect_status "mac swiftc fails" 2
+expect_err "mac swiftc fails" "swiftc failed (see target/apple/macos/gallery/swiftc.log)"
+expect_one_line "mac swiftc fails"
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+export ACTOOL_EXIT=1
+run mac
+expect_status "mac actool fails" 2
+expect_err "mac actool fails" "actool failed (see target/apple/macos/gallery/actool.log)"
+expect_one_line "mac actool fails"
+if [[ "$(tools_of)" == *codesign* ]]; then fail "mac actool fails: codesign ran"; fi
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+export CODESIGN_EXIT=1
+run mac --check
+expect_status "mac codesign fails" 2
+expect_err "mac codesign fails" "codesign failed (see target/apple/macos/gallery/codesign.log)"
+expect_one_line "mac codesign fails"
+if [[ "$(tools_of)" == *FramebindGallery* ]]; then fail "mac codesign fails: the app ran"; fi
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+mv "$fb/apple/Gallery/Info-mac.plist" "$work/Info-mac.plist.kept"
+run mac
+mv "$work/Info-mac.plist.kept" "$fb/apple/Gallery/Info-mac.plist"
+expect_status "mac without Info-mac.plist" 2
+expect_err "mac without Info-mac.plist" "cp failed"
+expect_one_line "mac without Info-mac.plist"
+
+run_with_apple_a_file mac
+expect_status "mac with target/apple a file" 2
+expect_err "mac with target/apple a file" "mkdir"
+expect_one_line "mac with target/apple a file"
+reset_stubs
+
+# --- A missing icon fails every app route before the signature -------------------------------------
+# actool exits 0 when the catalog holds no image for the platform; the route reads what it wrote.
+for entry in "catalyst|otool-pass.txt" "mac|otool-macos14-pass.txt" "ipa|otool-platform-2.txt" \
+  "sim|otool-sim-pass.txt"; do
+  icon_route="${entry%%|*}"
+  export OTOOL_FIXTURE="$fixtures/${entry#*|}" ACTOOL_PARTIAL=empty
+  run "$icon_route"
+  expect_status "$icon_route icon catalog missing" 1
+  expect_err "$icon_route icon catalog missing" "actool wrote no Assets.car"
+  expect_one_line "$icon_route icon catalog missing"
+  if [[ "$(tools_of)" == *codesign* ]]; then fail "$icon_route icon catalog missing: codesign ran"; fi
+  export ACTOOL_PARTIAL=nokeys
+  run "$icon_route"
+  expect_status "$icon_route icon keys missing" 1
+  expect_err "$icon_route icon keys missing" "the bundle's Info.plist has no CFBundleIconName"
+  expect_one_line "$icon_route icon keys missing"
+  if [[ "$(tools_of)" == *codesign* ]]; then fail "$icon_route icon keys missing: codesign ran"; fi
+  reset_stubs
+done
+
+# --- codegen: the arm64 libraries on forge through the wrapper, x86_64 on LLVM -------------------
+forge_dir="$fb/target/forge"
+plugin_path="$FORGE_HOME/backend/librustc_codegen_forge.dylib"
+# What a forge cargo call sees: the wrapper, the plugin, LTO off, the forge folder, and no inherited
+# FORGE_LTO, __FORGE_LLVM_CODEGEN or FORGE_HOME.
+forge_seen="$fb/scripts/forge-rustc.sh|$plugin_path|false|$forge_dir|unset|unset|unset"
+
+# The variables (fields 2 to 8 of the stub's line) the cargo call for target $1 saw.
+cargo_vars_for() {
+  printf '%s\n' "$forge_vars" | awk -F'|' -v t="$1" \
+    '$1 == "cargo" && index(" " $9 " ", " --target " t " ") { print $2 "|" $3 "|" $4 "|" $5 "|" $6 "|" $7 "|" $8 }'
+}
+
+# Every call other than cargo's (xcrun as swiftc, actool and lipo, nm, otool, codesign, plutil,
+# zip, ditto, the app) saw none of the four variables a forge build sets.
+expect_no_forge_vars_outside_cargo() {
+  local line
+  line="$(printf '%s\n' "$forge_vars" | awk -F'|' 'NF && $1 != "cargo" && ($2 != "unset" || $3 != "unset" || $4 != "unset" || $5 != "unset")')"
+  if [ -n "$line" ]; then fail "$1: a step other than cargo saw a forge variable ($line)"; fi
+}
+
+expect_forge_cargo() {
+  local got
+  got="$(cargo_vars_for "$2")"
+  if [ "$got" != "$forge_seen" ]; then fail "$1: cargo for $2 saw '$got', expected '$forge_seen'"; fi
+}
+
+# The cargo call for $2 saw none of the forge variables and CARGO_TARGET_DIR $3 ("unset" for none).
+expect_llvm_cargo() {
+  local got
+  got="$(cargo_vars_for "$2" | awk -F'|' '{ print $1 "|" $2 "|" $3 "|" $4 }')"
+  if [ "$got" != "unset|unset|unset|$3" ]; then fail "$1: cargo for $2 saw '$got', expected no forge variable"; fi
+}
+
+forge_calls() { printf '%s\n' "$calls" | awk -F'|' '$1 == "forge-pin" || $1 == "forge-units" { print $1 " " $5 }'; }
+
+expect_no_forge_step() {
+  if [ -n "$(forge_calls)" ]; then fail "$1: a forge step ran ($(forge_calls))"; fi
+  if [ -n "$(printf '%s\n' "$forge_vars" | awk -F'|' 'NF && ($2 != "unset" || $3 != "unset" || $4 != "unset")')" ]; then
+    fail "$1: a call saw a forge variable"
+  fi
+}
+
+units_args() { echo "forge-units check $forge_dir/framebind-forge-units.log $1 framebind-gallery-apple $2"; }
+
+write_pin forge
+
+# catalyst: the pin check once, before the first cargo call; a units check after each forge cargo
+# call (the Catalyst library and the iPhone link check); swiftc links the forge archive.
+reset_stubs
+run catalyst
+expect_status "forge catalyst" 0
+want="xcrun forge-pin cargo forge-units nm xcrun xcrun codesign otool cargo forge-units "
+if [ "$(tools_of)" != "$want" ]; then fail "forge catalyst order: '$(tools_of)', expected '$want'"; fi
+want_forge="forge-pin check"$'\n'"$(units_args aarch64-apple-ios-macabi debug)"$'\n'"$(units_args aarch64-apple-ios debug)"
+if [ "$(forge_calls)" != "$want_forge" ]; then fail "forge catalyst: forge steps '$(forge_calls)'"; fi
+expect_forge_cargo "forge catalyst" aarch64-apple-ios-macabi
+expect_forge_cargo "forge catalyst" aarch64-apple-ios
+expect_no_forge_vars_outside_cargo "forge catalyst"
+if ! command grep -qxF "$forge_dir/aarch64-apple-ios-macabi/debug/libframebind_gallery_apple.a" "$STUB_LOG/swiftc-args"; then
+  fail "forge catalyst: swiftc has no archive from target/forge"
+fi
+if [[ "$(printf '%s\n' "$calls" | awk -F'|' '$1 == "cargo"')" != *"|16.0|build -p framebind-gallery-apple --target aarch64-apple-ios-macabi"* ]]; then
+  fail "forge catalyst: the cargo call lost IPHONEOS_DEPLOYMENT_TARGET=16.0"
+fi
+want_out="ok sdk"$'\n'"ok forge-pin"$'\n'"forge-units: 53 units of framebind-gallery-apple for aarch64-apple-ios-macabi debug on forge; llvm_units: none"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"forge-units: 53 units of framebind-gallery-apple for aarch64-apple-ios debug on forge; llvm_units: none"$'\n'"ok cargo-ios"$'\n'"bundle: target/apple/catalyst/Framebind Gallery.app"
+if [ "$out" != "$want_out" ]; then fail "forge catalyst: output is '$out'"; fi
+
+run catalyst --release --check
+expect_status "forge catalyst release check" 0
+if [ "$(forge_calls)" != "forge-pin check"$'\n'"$(units_args aarch64-apple-ios-macabi release)"$'\n'"$(units_args aarch64-apple-ios release)" ]; then
+  fail "forge catalyst release: forge steps '$(forge_calls)'"
+fi
+expect_forge_cargo "forge catalyst release" aarch64-apple-ios-macabi
+expect_no_forge_vars_outside_cargo "forge catalyst release check"
+if ! command grep -qxF "$forge_dir/aarch64-apple-ios-macabi/release/libframebind_gallery_apple.a" "$STUB_LOG/swiftc-args"; then
+  fail "forge catalyst release: swiftc has no release archive from target/forge"
+fi
+
+# A caller's CARGO_TARGET_DIR does not move a forge build: its folder is target/forge.
+export CARGO_TARGET_DIR="$work/elsewhere"
+run catalyst
+unset CARGO_TARGET_DIR
+expect_status "forge catalyst, own CARGO_TARGET_DIR" 0
+expect_forge_cargo "forge catalyst, own CARGO_TARGET_DIR" aarch64-apple-ios-macabi
+rm -rf "$work/elsewhere"
+
+# forge's knobs are not passed on: an inherited FORGE_LTO, __FORGE_LLVM_CODEGEN or FORGE_HOME
+# reaches no forge cargo call; FORGE_HOME still names the plugin's home.
+export FORGE_LTO=1 __FORGE_LLVM_CODEGEN=1
+run catalyst
+unset FORGE_LTO __FORGE_LLVM_CODEGEN
+expect_status "forge catalyst, inherited knobs" 0
+expect_forge_cargo "forge catalyst, inherited knobs" aarch64-apple-ios-macabi
+# Without FORGE_HOME the plugin is in ~/.forge.
+saved_forge_home="$FORGE_HOME"
+unset FORGE_HOME
+HOME="$work/home" run catalyst
+export FORGE_HOME="$saved_forge_home"
+expect_status "forge catalyst, no FORGE_HOME" 0
+if [ "$(cargo_vars_for aarch64-apple-ios-macabi | awk -F'|' '{ print $2 }')" != "$work/home/.forge/backend/librustc_codegen_forge.dylib" ]; then
+  fail "forge catalyst, no FORGE_HOME: plugin '$(cargo_vars_for aarch64-apple-ios-macabi)'"
+fi
+
+# mac: the darwin library on forge, with its own deployment target.
+export OTOOL_FIXTURE="$fixtures/otool-macos14-pass.txt"
+run mac --check
+expect_status "forge mac" 0
+want="xcrun forge-pin cargo forge-units nm xcrun xcrun codesign otool FramebindGallery "
+if [ "$(tools_of)" != "$want" ]; then fail "forge mac order: '$(tools_of)', expected '$want'"; fi
+if [ "$(forge_calls)" != "forge-pin check"$'\n'"$(units_args aarch64-apple-darwin debug)" ]; then
+  fail "forge mac: forge steps '$(forge_calls)'"
+fi
+expect_forge_cargo "forge mac" aarch64-apple-darwin
+expect_no_forge_vars_outside_cargo "forge mac"
+if [ "$(printf '%s\n' "$macos_targets" | awk -F'|' '$1 == "cargo" { print $2 }')" != 14.0 ]; then
+  fail "forge mac: cargo lost MACOSX_DEPLOYMENT_TARGET=14.0 ($macos_targets)"
+fi
+if ! command grep -qxF "$forge_dir/aarch64-apple-darwin/debug/libframebind_gallery_apple.a" "$STUB_LOG/swiftc-args"; then
+  fail "forge mac: swiftc has no archive from target/forge"
+fi
+reset_stubs
+
+# ipa: the iPhone library on forge.
+export OTOOL_FIXTURE="$fixtures/otool-platform-2.txt"
+run ipa --release
+expect_status "forge ipa" 0
+want="xcrun forge-pin cargo forge-units nm xcrun xcrun codesign otool zip "
+if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "forge ipa order: '$(tools_of)', expected '$want' with plutil"; fi
+if [ "$(forge_calls)" != "forge-pin check"$'\n'"$(units_args aarch64-apple-ios release)" ]; then
+  fail "forge ipa: forge steps '$(forge_calls)'"
+fi
+expect_forge_cargo "forge ipa" aarch64-apple-ios
+expect_no_forge_vars_outside_cargo "forge ipa"
+if ! command grep -qxF "$forge_dir/aarch64-apple-ios/release/libframebind_gallery_apple.a" "$STUB_LOG/swiftc-args"; then
+  fail "forge ipa: swiftc has no archive from target/forge"
+fi
+reset_stubs
+
+# sim: the arm64 slice on forge; the x86_64 slice on LLVM, built and read as before.
+export OTOOL_FIXTURE="$fixtures/otool-sim-pass.txt"
+run sim --release
+expect_status "forge sim" 0
+want="xcrun forge-pin cargo forge-units cargo nm nm xcrun xcrun xcrun xcrun xcrun codesign otool otool ditto "
+if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "forge sim order: '$(tools_of)', expected '$want' with plutil"; fi
+if [ "$(forge_calls)" != "forge-pin check"$'\n'"$(units_args aarch64-apple-ios-sim release)" ]; then
+  fail "forge sim: forge steps '$(forge_calls)'"
+fi
+expect_forge_cargo "forge sim" aarch64-apple-ios-sim
+expect_llvm_cargo "forge sim" x86_64-apple-ios unset
+expect_no_forge_vars_outside_cargo "forge sim"
+if [ "$(cargo_vars_for x86_64-apple-ios | awk -F'|' '{ print $7 }')" != "$FORGE_HOME" ]; then
+  fail "forge sim: the x86_64 call lost the caller's FORGE_HOME"
+fi
+for want_arg in "$forge_dir/aarch64-apple-ios-sim/release/libframebind_gallery_apple.a" \
+  "$fb/target/x86_64-apple-ios/release/libframebind_gallery_apple.a"; do
+  if ! command cat "$STUB_LOG"/swiftc-args.* | command grep -qxF -- "$want_arg"; then fail "forge sim: swiftc has no '$want_arg'"; fi
+done
+# The x86_64 slice follows the caller's CARGO_TARGET_DIR, as before.
+export CARGO_TARGET_DIR="$work/elsewhere"
+run sim
+unset CARGO_TARGET_DIR
+expect_status "forge sim, own CARGO_TARGET_DIR" 0
+expect_forge_cargo "forge sim, own CARGO_TARGET_DIR" aarch64-apple-ios-sim
+expect_llvm_cargo "forge sim, own CARGO_TARGET_DIR" x86_64-apple-ios "$work/elsewhere"
+if ! command cat "$STUB_LOG"/swiftc-args.* | command grep -qxF -- "$work/elsewhere/x86_64-apple-ios/debug/libframebind_gallery_apple.a"; then
+  fail "forge sim, own CARGO_TARGET_DIR: swiftc has no x86_64 archive from it"
+fi
+rm -rf "$work/elsewhere"
+reset_stubs
+
+# The twins build no Rust: no pin is read, no forge step runs, and --codegen is refused.
+for twin_route in twin twin-mac; do
+  if [ "$twin_route" = twin-mac ]; then export OTOOL_FIXTURE="$fixtures/otool-macos-pass.txt"; fi
+  mv "$fb/scripts/forge/pin.txt" "$work/pin.aside"
+  run "$twin_route"
+  mv "$work/pin.aside" "$fb/scripts/forge/pin.txt"
+  expect_status "$twin_route with no pin" 0
+  expect_no_forge_step "$twin_route with no pin"
+  run "$twin_route"
+  expect_status "$twin_route on a forge pin" 0
+  expect_no_forge_step "$twin_route on a forge pin"
+  run "$twin_route" --codegen llvm
+  expect_status "$twin_route --codegen" 64
+  expect_no_tool "$twin_route --codegen"
+  reset_stubs
+done
+
+# --codegen llvm over a forge pin builds as the llvm pin does: the same calls, the same variables.
+for entry in "catalyst|otool-pass.txt" "mac|otool-macos14-pass.txt" "ipa|otool-platform-2.txt" \
+  "sim|otool-sim-pass.txt"; do
+  llvm_route="${entry%%|*}"
+  export OTOOL_FIXTURE="$fixtures/${entry#*|}"
+  write_pin llvm
+  run "$llvm_route"
+  expect_status "$llvm_route on an llvm pin" 0
+  expect_no_forge_step "$llvm_route on an llvm pin"
+  pin_calls="$calls" pin_vars="$forge_vars" pin_out="$out"
+  write_pin forge
+  run "$llvm_route" --codegen llvm
+  expect_status "$llvm_route --codegen llvm" 0
+  expect_no_forge_step "$llvm_route --codegen llvm"
+  if [ "$calls" != "$pin_calls" ] || [ "$forge_vars" != "$pin_vars" ]; then
+    fail "$llvm_route --codegen llvm: the calls differ from the llvm pin's"
+  fi
+  if [ "$out" != "$pin_out" ]; then fail "$llvm_route --codegen llvm: output '$out', the llvm pin's '$pin_out'"; fi
+  # No pin is read for --codegen llvm.
+  mv "$fb/scripts/forge/pin.txt" "$work/pin.aside"
+  run "$llvm_route" --codegen llvm
+  mv "$work/pin.aside" "$fb/scripts/forge/pin.txt"
+  expect_status "$llvm_route --codegen llvm with no pin" 0
+  reset_stubs
+done
+
+# The rustflags sources and RUSTC_WORKSPACE_WRAPPER the cargo call for target $1 saw.
+rustflags_for() {
+  printf '%s\n' "$rustflags" | awk -F'|' -v t="$1" \
+    '$1 == "cargo" && index(" " $7 " ", " --target " t " ") { print $2 "|" $3 "|" $4 "|" $5 "|" $6 }'
+}
+# Inherited rustflags and RUSTC_WORKSPACE_WRAPPER reach no forge cargo call, since a flag there
+# changes forge's code with no error; the LLVM calls (the x86_64 slice, every call of an llvm
+# build) still get them, as before forge.
+inherited="-Cinherited|-Cinherited|-Cinherited|-Cinherited|/inherited-wrapper"
+export RUSTFLAGS=-Cinherited CARGO_ENCODED_RUSTFLAGS=-Cinherited CARGO_BUILD_RUSTFLAGS=-Cinherited \
+  RUSTC_WORKSPACE_WRAPPER=/inherited-wrapper
+for triple in aarch64-apple-ios-macabi aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin \
+  x86_64-apple-ios; do
+  export "CARGO_TARGET_$(printf '%s' "$triple" | tr 'a-z-' 'A-Z_')_RUSTFLAGS=-Cinherited"
+done
+for entry in "catalyst|otool-pass.txt|aarch64-apple-ios-macabi aarch64-apple-ios" \
+  "mac|otool-macos14-pass.txt|aarch64-apple-darwin" "ipa|otool-platform-2.txt|aarch64-apple-ios" \
+  "sim|otool-sim-pass.txt|aarch64-apple-ios-sim"; do
+  flags_route="${entry%%|*}"
+  rest="${entry#*|}"
+  export OTOOL_FIXTURE="$fixtures/${rest%%|*}"
+  for codegen_arg in forge llvm; do
+    run "$flags_route" --codegen "$codegen_arg"
+    expect_status "$flags_route --codegen $codegen_arg, inherited rustflags" 0
+    for triple in ${rest#*|}; do
+      want="unset|unset|unset|unset|unset"
+      if [ "$codegen_arg" = llvm ]; then want="$inherited"; fi
+      got="$(rustflags_for "$triple")"
+      if [ "$got" != "$want" ]; then
+        fail "$flags_route --codegen $codegen_arg, inherited rustflags: cargo for $triple saw '$got', expected '$want'"
+      fi
+    done
+    if [ "$flags_route" = sim ] && [ "$(rustflags_for x86_64-apple-ios)" != "$inherited" ]; then
+      fail "sim --codegen $codegen_arg, inherited rustflags: the x86_64 call saw '$(rustflags_for x86_64-apple-ios)'"
+    fi
+  done
+  reset_stubs
+done
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTC_WORKSPACE_WRAPPER
+for name in $(compgen -e); do
+  case "$name" in CARGO_TARGET_*_RUSTFLAGS) unset "$name" ;; esac
+done
+# The llvm pin's cargo call holds exactly today's variables: none of forge's, the caller's folder.
+write_pin llvm
+export CARGO_TARGET_DIR="$work/elsewhere"
+run catalyst
+unset CARGO_TARGET_DIR
+expect_llvm_cargo "llvm pin, own CARGO_TARGET_DIR" aarch64-apple-ios-macabi "$work/elsewhere"
+rm -rf "$work/elsewhere"
+run catalyst --codegen forge
+expect_status "--codegen forge over an llvm pin" 0
+expect_forge_cargo "--codegen forge over an llvm pin" aarch64-apple-ios-macabi
+write_pin forge
+
+# Bad codegen arguments and pins: no tool runs.
+for bad in "--codegen" "--codegen gcc" "--codegen llvm --codegen llvm" "--codegen forge --codegen llvm"; do
+  # shellcheck disable=SC2086 # each entry is the argument list
+  run catalyst $bad
+  expect_status "catalyst $bad" 64
+  expect_no_tool "catalyst $bad"
+done
+write_pin cranelift
+run catalyst
+expect_status "pin with an unknown codegen" 2
+expect_err "pin with an unknown codegen" "scripts/forge/pin.txt: codegen is neither forge nor llvm"
+expect_one_line "pin with an unknown codegen"
+expect_no_tool "pin with an unknown codegen"
+rm -f "$fb/scripts/forge/pin.txt"
+run ipa
+expect_status "no pin" 2
+expect_err "no pin" "scripts/forge/pin.txt not found"
+expect_one_line "no pin"
+expect_no_tool "no pin"
+printf 'codegen=forge\n' >"$fb/scripts/forge/pin.txt"
+run sim
+expect_status "a forge pin with no plugin line" 2
+expect_err "a forge pin with no plugin line" "scripts/forge/pin.txt has no plugin line"
+expect_one_line "a forge pin with no plugin line"
+expect_no_tool "a forge pin with no plugin line"
+write_pin forge
+
+# A failing pin check stops the build before any cargo call, with one line that names its log.
+for route_name in catalyst mac ipa sim; do
+  export FORGE_PIN_EXIT=2
+  run "$route_name"
+  unset FORGE_PIN_EXIT
+  expect_status "$route_name, failing pin check" 2
+  expect_err "$route_name, failing pin check" "forge-pin.sh check failed (see target/apple/"
+  expect_one_line "$route_name, failing pin check"
+  if [[ "$(tools_of)" == *cargo* ]]; then fail "$route_name, failing pin check: cargo ran"; fi
+done
+
+# A failing forge cargo call skips the units check.
+export CARGO_EXIT=101
+run catalyst
+reset_stubs
+expect_status "forge, failing cargo" 2
+expect_one_line "forge, failing cargo"
+if [[ "$(tools_of)" == *forge-units* ]]; then fail "forge, failing cargo: forge-units.sh ran"; fi
+
+# A crate not on forge fails the build (exit 1) before nm; a units check that cannot run is a tool
+# failure (exit 2). Each prints one line, none of the check's own.
+for entry in "1|a crate of the library was not compiled by forge" "2|forge-units.sh failed"; do
+  export FORGE_UNITS_EXIT="${entry%%|*}"
+  run catalyst
+  unset FORGE_UNITS_EXIT
+  expect_status "forge units exit ${entry%%|*}" "${entry%%|*}"
+  expect_err "forge units exit ${entry%%|*}" "${entry#*|} (see target/apple/catalyst/forge-units.log)"
+  expect_one_line "forge units exit ${entry%%|*}"
+  if [[ "$(tools_of)" == *nm* ]]; then fail "forge units exit ${entry%%|*}: nm ran"; fi
+done
+# In the sim route the x86_64 slice is never checked, and a failing arm64 check stops before it.
+export FORGE_UNITS_EXIT=1 OTOOL_FIXTURE="$fixtures/otool-sim-pass.txt"
+run sim
+unset FORGE_UNITS_EXIT
+expect_status "forge sim, units fail" 1
+expect_err "forge sim, units fail" "(see target/apple/sim/forge-units-arm64.log)"
+if [ "$(printf '%s\n' "$calls" | awk -F'|' '$1 == "cargo"' | wc -l | tr -d ' ')" != 1 ]; then
+  fail "forge sim, units fail: the x86_64 cargo call ran"
+fi
+reset_stubs
+write_pin llvm
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed" >&2

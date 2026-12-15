@@ -1257,6 +1257,18 @@ mod tests {
         with_node(&tree, SUBJECT, |node| node.class_name().to_string())
     }
 
+    /// A merged element of `framebind-core` (`BuildCx::set_merge_semantics`)
+    /// with a name and no role of its own is a `Group` node: a plain view,
+    /// read by its name, with no text.
+    #[test]
+    fn a_named_group_is_a_view_read_by_its_name() {
+        assert_eq!(class_of(Role::Group), "android.view.View");
+        assert_eq!(
+            description_and_text(&labelled(Role::Group, Some("Title, Subtitle"), None)),
+            (Some("Title, Subtitle".into()), None)
+        );
+    }
+
     #[test]
     fn list_box_options_and_menus_have_their_classes() {
         assert_eq!(

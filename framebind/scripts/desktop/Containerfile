@@ -1,0 +1,53 @@
+# The Linux image of the desktop checks, for Podman (desktop spec section 19.3, D-TEST-14). Built
+# and run by scripts/desktop/run-container.sh, which passes the three RUST_ arguments from
+# rust-toolchain.toml. Debian 13 (trixie), arm64 on an Apple silicon Mac and amd64 on an x86_64
+# machine: the digest is the multi-platform index of debian:trixie-slim, read from Docker Hub's
+# registry on 2026-12-15. The Debian packages are not pinned: apt takes trixie's current version of
+# each when the image is built.
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+ARG RUST_TOOLCHAIN
+ARG RUST_COMPONENTS
+ARG RUST_TARGETS
+# rustup-init 1.29.3 and its SHA-256 for each machine, read from static.rust-lang.org
+# (rustup/archive/1.29.3/<triple>/rustup-init.sha256) on 2026-12-15.
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_SHA256_AARCH64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+ARG RUSTUP_SHA256_X86_64=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+
+# gcc, libc6-dev and binutils: the linker cc, the glibc headers (the page lock's constants test
+# compiles against them) and readelf (build-desktop.sh). mesa-vulkan-drivers and libvulkan1:
+# lavapipe and the Vulkan loader. weston and xvfb: the Wayland and X11 displays. The host loads
+# libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0 and libfontconfig1 with dlopen;
+# fonts-noto-core gives fontconfig fonts to find.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates curl gcc libc6-dev binutils \
+        mesa-vulkan-drivers libvulkan1 weston xvfb \
+        libwayland-client0 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH \
+    CARGO_INCREMENTAL=0
+
+RUN set -eu; \
+    if [ -z "$RUST_TOOLCHAIN" ] || [ -z "$RUST_TARGETS" ]; then \
+        echo "error: build through scripts/desktop/run-container.sh (RUST_TOOLCHAIN, RUST_TARGETS)" >&2; \
+        exit 1; \
+    fi; \
+    case "$(uname -m)" in \
+        aarch64) triple=aarch64-unknown-linux-gnu; sha="$RUSTUP_SHA256_AARCH64" ;; \
+        x86_64) triple=x86_64-unknown-linux-gnu; sha="$RUSTUP_SHA256_X86_64" ;; \
+        *) echo "error: no rustup-init checksum for $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$triple/rustup-init"; \
+    echo "$sha  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"; \
+    rm /tmp/rustup-init; \
+    if [ -n "$RUST_COMPONENTS" ]; then rustup component add --toolchain "$RUST_TOOLCHAIN" $RUST_COMPONENTS; fi; \
+    rustup target add --toolchain "$RUST_TOOLCHAIN" $RUST_TARGETS; \
+    rustc --version

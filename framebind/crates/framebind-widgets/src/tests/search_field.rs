@@ -376,8 +376,10 @@ fn search_field_at_rest_wants_no_frame() {
 /// The heap operations of the frame after the first key (it builds the clear button) and after
 /// the clear button empties a field that holds three characters. Found by running them once.
 /// 265 and 174 on rustybuzz 0.20.1: 3 layouts and 1 shaped run, then 3 layouts, with the Latin
-/// fixture font 10 operations fewer a layout and 6 a run on harfrust (2026-12-12).
-const FIRST_KEY_OPS: u64 = 229;
+/// fixture font 10 operations fewer a layout and 6 a run on harfrust (2026-12-12). 229 before
+/// each font kept its shape plans (2026-12-15): the one run finds its plan, 27 fewer. 202
+/// before a run's glyphs went straight into the paragraph's list (2026-12-15): 2 fewer.
+const FIRST_KEY_OPS: u64 = 200;
 const CLEAR_OPS: u64 = 144;
 
 #[test]

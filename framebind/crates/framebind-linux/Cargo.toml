@@ -15,7 +15,20 @@ name = "framebind_linux"
 crate-type = ["rlib"]
 
 [dependencies]
+# `Density`, for the desktop's control density.
+framebind-core = { path = "../framebind-core", version = "0.1.0" }
 framebind-host = { path = "../framebind-host", version = "0.1.0" }
+# The Vulkan backend and its `PlatformSurface` port, which the Wayland surface implements.
+framebind-render = { path = "../framebind-render", version = "0.1.0" }
+# `FontCollection`, which the host is built with.
+framebind-text = { path = "../framebind-text", version = "0.1.0" }
+
+# The Wayland connection and the event loop's descriptors: Linux only (D-SCOPE-11).
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true }
+wayland-backend = { workspace = true }
+wayland-client = { workspace = true }
+wayland-protocols = { workspace = true }
 
 [dev-dependencies]
 # The tests give `run` the widget gallery as their app.

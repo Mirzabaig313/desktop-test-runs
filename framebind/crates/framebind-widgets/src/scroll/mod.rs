@@ -24,6 +24,7 @@ use crate::containers::Children;
 pub use handle::ScrollHandle;
 use phase::PhaseListener;
 pub use phase::ScrollPhase;
+pub(crate) use view::ShiftHook;
 
 pub(crate) use physics::{rubber, unrubber};
 // The physics tests in `tests/mod.rs` reach these through `super`.
@@ -54,6 +55,7 @@ pub struct ScrollView {
     on_phase: Option<PhaseListener>,
     handle: Option<ScrollHandle>,
     row_top: Option<RowTop>,
+    shift_hook: Option<ShiftHook>,
 }
 
 /// A vertical scroll view over `content`, stacked top to bottom ([`ScrollView::horizontal`]
@@ -125,6 +127,7 @@ pub fn scroll_view<C: Children + 'static>(content: C) -> ScrollView {
         on_phase: None,
         handle: None,
         row_top: None,
+        shift_hook: None,
     }
 }
 
@@ -144,6 +147,7 @@ pub(crate) fn scroll_view_over(
         on_phase: None,
         handle: None,
         row_top: None,
+        shift_hook: None,
     }
 }
 
@@ -230,6 +234,17 @@ impl ScrollView {
     /// Gives the view the tops of its rows, for a handle's row calls (a list's).
     pub(crate) fn row_top(mut self, row_top: RowTop) -> Self {
         self.row_top = Some(row_top);
+        self
+    }
+
+    /// Binds `hook` to the view: its [`ShiftHook::shift`] then moves this view's position and
+    /// keeps its motion (a list's, when rows above the ones in view change height).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no list keeps its rows still by a shift today")
+    )]
+    pub(crate) fn shift_hook(mut self, hook: ShiftHook) -> Self {
+        self.shift_hook = Some(hook);
         self
     }
 }

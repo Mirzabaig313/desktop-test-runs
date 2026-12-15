@@ -45,8 +45,9 @@ fn fake_speed(v: f32, s: f32) -> f32 {
 
 /// What the fake host reports `elapsed_ms` into a fling at `v` dp/s, as the Android host does:
 /// 0 and the start speed until the platform's clock passes the start, and `Finished` at the
-/// final distance (with the speed it still has) once within 1 dp of it.
-fn fake_report(v: f32, elapsed_ms: i64) -> (f32, f32, FlingState) {
+/// final distance (with the speed it still has) once within 1 dp of it. The shift tests
+/// (`scroll/tests/shift.rs`) feed their glides from it too.
+pub(in crate::scroll) fn fake_report(v: f32, elapsed_ms: i64) -> (f32, f32, FlingState) {
     if elapsed_ms <= 0 {
         return (0.0, v, FlingState::Moving);
     }

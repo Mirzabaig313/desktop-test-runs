@@ -882,3 +882,45 @@ fn the_adapter_refuses_a_nan_set_value() {
     }
     assert!(asked.borrow().is_empty());
 }
+
+/// A merged card (`BuildCx::set_merge_semantics`) reaches the adapter as one `Group` node named
+/// by its texts, with no node of its own for either text. The adapter's node info for it (a
+/// plain `android.view.View`, read by that name) is pinned in the vendored adapter's
+/// `a_named_group_is_a_view_read_by_its_name`.
+#[test]
+fn a_merged_card_reaches_the_adapter_as_one_node() {
+    let painter = TextPainter::with_collection(FontCollection::single(font()));
+    let mut app = App::new(painter, move || {
+        move |cx: &mut BuildCx| {
+            let card = cx.element();
+            let title = text(|| "Title".to_owned()).build(cx);
+            let subtitle = text(|| "Subtitle".to_owned()).build(cx);
+            cx.set_children(card, &[title, subtitle]);
+            cx.set_merge_semantics(card, true);
+            card
+        }
+    });
+    app.set_viewport(400, 800, SCALE);
+    app.frame(0).expect("the first frame paints");
+    let mut pacing = Pacing::default();
+    let mut last = None;
+    let update = Activation {
+        app: &mut app,
+        px_per_dp: SCALE,
+        pacing: &mut pacing,
+        last: &mut last,
+    }
+    .request_initial_tree()
+    .expect("the app always has a tree");
+    let update = &update;
+    let card = labelled(update, "Title, Subtitle");
+    let (_, node) = update
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == card)
+        .expect("in the tree");
+    assert_eq!(node.role(), Role::Group);
+    assert!(node.children().is_empty(), "the texts are in its name");
+    let texts = update.nodes.iter().filter_map(|(_, n)| n.value());
+    assert!(texts.into_iter().all(|v| v != "Title" && v != "Subtitle"));
+}

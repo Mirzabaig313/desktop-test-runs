@@ -2,7 +2,7 @@
 //! the physics ([`Scroll`]), the offset signals they write, and the fling the host runs for it.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use framebind_core::{
     Axis, AxisScroll, BuildCx, Direction, ElementId, FlingAxis, FlingConfig, FlingSample,
@@ -88,7 +88,8 @@ impl Shared {
 
     /// Tells the app's listener the scroll's phase when it changed. Every handler, effect and
     /// frame that changes the scroll calls it last, after its fling start or stop and its
-    /// `publish`. Call with no borrow held.
+    /// `publish`; a shift ([`ShiftHook::shift`]) does not, since it keeps the phase. Call with
+    /// no borrow held.
     fn tell_phase(&self) {
         self.phase.tell(|| self.scroll.borrow().phase());
     }
@@ -109,8 +110,10 @@ impl Shared {
     }
 
     /// Changes the scroll with `apply`, then stops the host's fling unless the content still
-    /// glides on it. Every change of the scroll goes through here, so a touch, a jump, a page,
-    /// a reveal, a resize out of range and an edge all stop it, and no path can forget to.
+    /// glides on it. Every change of the scroll but a shift goes through here, so a touch, a
+    /// jump, a page, a reveal, a resize out of range and an edge all stop it, and no path can
+    /// forget to. A shift ([`ShiftHook::shift`]) keeps the motion, a glide included, so it has
+    /// nothing to stop.
     fn change<R>(&self, apply: impl FnOnce(&mut Scroll) -> R) -> R {
         let result = apply(&mut self.scroll.borrow_mut());
         if !self.scroll.borrow().gliding() && self.host.is_running() {
@@ -162,6 +165,9 @@ impl View for ScrollView {
         dress_viewport(cx, viewport, self.semantics);
         let fling = step_each_frame(&shared);
         bind_handle(cx, self.handle, &shared, fling, self.row_top);
+        if let Some(hook) = self.shift_hook {
+            hook.bind(&shared);
+        }
         paint_at_offset(cx, viewport, shared.shown, horizontal);
         hold_on_touch(cx, viewport, &shared, fling);
         drag_on_pan(cx, viewport, &shared, fling, horizontal);
@@ -306,6 +312,37 @@ fn bind_handle(
         reduce_motion: cx.env().reduce_motion,
         row_top,
     }));
+}
+
+/// A shift of a scroll view's position that keeps its motion (see `Scroll::shift`): what a
+/// list calls to keep its rows still on screen when rows above them change height. The list
+/// makes it and gives a clone to its view ([`ScrollView::shift_hook`]), which binds it when it
+/// is built. Unbound, or once the view is gone, a shift does nothing.
+#[derive(Clone, Default)]
+pub(crate) struct ShiftHook(Rc<RefCell<Weak<Shared>>>);
+
+impl ShiftHook {
+    /// Binds the hook to the view whose state is `shared`, replacing an earlier binding.
+    fn bind(&self, shared: &Rc<Shared>) {
+        *self.0.borrow_mut() = Rc::downgrade(shared);
+    }
+
+    /// Moves the view's position by `delta_dp` and keeps its motion (see `Scroll::shift`), and
+    /// writes the offset signals. Not through [`Shared::change`] or a jump: no motion stops, no
+    /// fling the host runs is stopped, no frame ticker starts or stops, and the phase stays, so
+    /// nothing is told. A write of the offset that follows is the view's own, not a jump. Call
+    /// with no borrow of the view held (a list's effect, a handler).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no list keeps its rows still by a shift today")
+    )]
+    pub(crate) fn shift(&self, delta_dp: f32) {
+        let Some(shared) = self.0.borrow().upgrade() else {
+            return;
+        };
+        shared.scroll.borrow_mut().shift(delta_dp);
+        shared.publish();
+    }
 }
 
 /// Paints the content translated back by the offset shown.
@@ -618,5 +655,6 @@ fn jump_on_outside_writes(shared: Rc<Shared>, fling: Ticker) {
     });
 }
 
+// Its fake host's reports serve the shift tests too (`scroll/tests/shift.rs`).
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

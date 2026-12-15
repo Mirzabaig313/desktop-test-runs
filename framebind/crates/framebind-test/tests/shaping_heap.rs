@@ -42,14 +42,22 @@ const WARM: [&str; 3] = [
 /// the font shapes: the signal writes, the text the bindings read, the layout and its
 /// paragraph cache, and the shaping (harfrust 0.16.2 on read-fonts 0.47.0: the painter's kept
 /// buffer, and a font model whose load probe already shaped once, see `font_open_heap.rs`).
-/// Recorded 2026-12-12 (debug, aarch64-apple-darwin); 426 on rustybuzz 0.20.1 (a face and a
-/// buffer per run).
-const COLD_OPS: u64 = 260;
+/// Recorded 2026-12-15 (debug, aarch64-apple-darwin) with each paragraph split into runs by
+/// script, 1, 12 (Han and Hiragana by turns) and 6 (Latin and Cyrillic by turns), and the font
+/// keeping one shape plan per script (`shape/plans.rs`): the frame builds four (Latin, Han,
+/// Hiragana, Cyrillic) and every other run finds its plan. 766 with a plan built per run, 260
+/// with one run per paragraph and a plan per run (2026-12-12), 426 on rustybuzz 0.20.1 (a face
+/// and a buffer per run). 319 before each run's glyphs went straight into the paragraph's list,
+/// with no list of the run's own: 2 fewer for each of the 19 runs.
+const COLD_OPS: u64 = 281;
 
 /// The heap operations of each frame that lays out one new paragraph after that, by `WARM`'s
-/// order: Latin, Japanese, mixed Latin and Cyrillic. Recorded as [`COLD_OPS`]; 157, 154 and
-/// 153 on rustybuzz 0.20.1.
-const WARM_OPS: [u64; 3] = [101, 98, 97];
+/// order: Latin, Japanese, mixed Latin and Cyrillic, in 1, 13 (Han, Hiragana and Katakana) and
+/// 6 runs, every plan but Katakana's kept from the cold frame. Recorded as [`COLD_OPS`]; 101,
+/// 476 and 253 with a plan built per run, 101, 98 and 97 with one run per paragraph (a plan
+/// built per run), 157, 154 and 153 on rustybuzz 0.20.1. 72, 125 and 82 before each run's glyphs
+/// went straight into the paragraph's list: 2 fewer a run.
+const WARM_OPS: [u64; 3] = [70, 99, 70];
 
 /// A clipping box of 10 by 10 dp holding a text per paragraph, each laid out 300 dp wide
 /// below the box: laid out at every change, culled from every paint.
@@ -162,4 +170,36 @@ fn first_layout_of_a_font_is_pinned() {
 fn layout_of_new_text_is_pinned() {
     let (_, warm) = shaping_ops();
     assert_eq!(warm, WARM_OPS);
+}
+
+/// Latin, Cyrillic and Japanese in one paragraph: several script runs in one font.
+const MIXED: &str = "Notes and заметки, hello мир: 日本語のテキスト and done.";
+
+#[test]
+fn mixed_script_text_rests_and_stays_steady() {
+    let config = TestAppConfig {
+        width_px: 400,
+        height_px: 800,
+        scale: 1.0,
+        painter: Some(TextPainter::new(
+            Font::from_bytes(FONT.to_vec(), 0).expect("the M+ 1p font parses"),
+        )),
+        ..TestAppConfig::default()
+    };
+    let mut app = TestApp::from_config(config, || {
+        |cx: &mut BuildCx| {
+            let root = cx.element();
+            let id = cx.text(|| MIXED.to_owned(), || (TextStyle::new(17.0), INK));
+            cx.bind_layout(id, || placed(0.0, 0.0, Dimension::Auto));
+            cx.set_children(root, &[id]);
+            root
+        }
+    });
+    let painter = app.app_mut().text_painter_mut();
+    assert!(
+        painter.cached_paragraphs() > 0,
+        "the paragraph was laid out"
+    );
+    app.assert_steady();
+    app.assert_at_rest();
 }

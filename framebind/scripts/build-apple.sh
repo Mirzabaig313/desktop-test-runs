@@ -1,19 +1,41 @@
 #!/usr/bin/env bash
 # Build the gallery as a Mac Catalyst app (the Rust static library, the Swift shell, the app
-# bundle under target/apple/catalyst/, and the checks on each), as an iPhone .ipa, or as a
-# simulator .app in a zip. Run it from any folder; it works in framebind/. Every tool runs with
+# bundle under target/apple/catalyst/, and the checks on each), as a native Mac app, as an iPhone
+# .ipa, or as a simulator .app in a zip. Run it from any folder; it works in framebind/. Every tool runs with
 # DEVELOPER_DIR (the environment's, else Xcode-beta's) and CARGO_INCREMENTAL=0, and none changes
 # the machine's selected Xcode.
-# Usage: build-apple.sh catalyst [--check] [--release]
+# Usage: build-apple.sh catalyst [--check] [--release] [--codegen forge|llvm]
+#        build-apple.sh mac [--check] [--release] [--codegen forge|llvm]
 #        build-apple.sh twin [--release]
 #        build-apple.sh twin-mac [--release]
-#        build-apple.sh ipa [--release]
-#        build-apple.sh sim [--release]
+#        build-apple.sh ipa [--release] [--codegen forge|llvm]
+#        build-apple.sh sim [--release] [--codegen forge|llvm]
 #   --check    runs the bundle's executable with --check under a timeout (BUILD_APPLE_TIMEOUT_S
 #              seconds, default 20): the shell exits 0 once the layer accepted the first frame
-#              and its present was committed. The run's log is target/apple/catalyst/check.log.
+#              and its present was committed. The run's log is check.log in the route's log
+#              folder (target/apple/catalyst/, target/apple/macos/gallery/).
 #              MTL_DEBUG_LAYER and other variables reach the app through the environment.
 #   --release  builds the Rust library with --release and the Swift shell with -O.
+#   --codegen  the codegen of the arm64 Rust libraries for this build. Default: codegen= in
+#              scripts/forge/pin.txt (no pin, or a value other than forge or llvm, exits 2; with
+#              --codegen the pin's codegen line is not read). The twins build no Rust and take
+#              no --codegen.
+# With forge, the cargo calls for aarch64-apple-ios-macabi, aarch64-apple-ios,
+# aarch64-apple-ios-sim and aarch64-apple-darwin run through the rustc wrapper
+# scripts/forge-rustc.sh (spec docs/specs/2026-12-14-forge-codegen.md, section 4.3). Before the
+# first of them the script runs scripts/forge-pin.sh check (its output in forge-pin.log in the
+# route's log folder; a failure exits 2). Each such call gets RUSTC_WRAPPER,
+# FRAMEBIND_FORGE_PLUGIN (FORGE_HOME, else ~/.forge, and the pin's plugin line),
+# CARGO_PROFILE_RELEASE_LTO=false and CARGO_TARGET_DIR=framebind/target/forge, whatever the
+# caller's, and none of the inherited variables whose names start with FORGE_ or __FORGE_, nor
+# RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, CARGO_TARGET_<triple>_RUSTFLAGS or
+# RUSTC_WORKSPACE_WRAPPER: they change the code forge writes. No other call sees these variables
+# or loses those. After each such call
+# that exits 0, scripts/forge-units.sh check reads the units log for that triple and the build's
+# profile (its output in forge-units.log, forge-units-ios.log or forge-units-arm64.log; a crate not
+# compiled by forge exits 1, a check that cannot run exits 2) and the script prints its line. The
+# sim route's x86_64-apple-ios call stays on LLVM, built and read exactly as with llvm. With llvm
+# every call, its arguments and its environment are those of a build before forge.
 # twin builds the SwiftUI twin (benchmarks/apple-swiftui) the same way, with no Rust library, no
 # nm step and no run: swiftc, the bundle target/apple/catalyst/Framebind SwiftUI Twin.app, its
 # ad-hoc signature and the platform check. Its logs are in target/apple/catalyst/twin/. Each
@@ -26,8 +48,8 @@
 # folder only this route clears. 13.0 is the lowest macOS with NavigationSplitView, Layout and the
 # grouped Form style; a macOS 14 target deprecates the one-argument onChange the twin uses, which
 # -warnings-as-errors refuses.
-# The Rust library is read from cargo's target folder (CARGO_TARGET_DIR, else target/); the bundle
-# and the logs stay in framebind/target/apple/catalyst/.
+# The Rust library is read from cargo's target folder (CARGO_TARGET_DIR, else target/), a forge one
+# from target/forge/; the bundle and the logs stay in framebind/target/apple/catalyst/.
 # Steps: 1 SDK path, 2 the Rust library for aarch64-apple-ios-macabi, 3 every name the header
 # declares is defined in it (nm), 4 swiftc, 5 the bundle and its ad-hoc signature, 6 the
 # executable's platform (6) and minimum version (16.0) (otool -l), 7 with --check the run,
@@ -50,8 +72,17 @@
 # resource forks or extended attributes, the .app at its root). It never runs the app (no
 # simulator runtime is installed), so it has no --check. The route clears only target/apple/sim/,
 # where its logs are.
+# mac builds the gallery as a native macOS app (AppKit), Apple silicon only: the macosx SDK, the
+# Rust library for aarch64-apple-darwin with MACOSX_DEPLOYMENT_TARGET 14.0, the nm check, swiftc for
+# arm64-apple-macos14.0 over the shell's Common/ and macOS/ parts and apple/Gallery/macOS/ (no iOS/
+# file), the bundle target/apple/macos/Framebind Gallery.app (apple/Gallery/Info-mac.plist, bundle
+# id dev.framebind.gallery.mac, beside the twin-mac bundle), the icon for macOS 14.0, an ad-hoc
+# signature, the platform (1) and minimum version (14.0) check, and with --check the run, as the
+# catalyst route's. Its logs are in target/apple/macos/gallery/, a folder only this route clears;
+# it removes its own bundle and leaves the twin's.
 # Every route that makes an app compiles apple/Gallery/Assets.xcassets with actool (the AppIcon
-# set) and merges the partial Info.plist it writes into the bundle's before signing.
+# set) and merges the partial Info.plist it writes into the bundle's before signing; a bundle with
+# no Assets.car or no CFBundleIconName fails the route (exit 1).
 # Exit codes: 0 every step passed; 1 a check failed (one line names it); 2 a tool failed (one
 # line names the tool and the log file in the route's folder under target/apple/); 64 bad
 # arguments. The script prints fixed words, file names inside target/apple/ and numbers, never a
@@ -59,25 +90,34 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 catalyst [--check] [--release] | twin [--release] | twin-mac [--release] | ipa [--release] | sim [--release]" >&2
+  echo "usage: $0 catalyst [--check] [--release] [--codegen forge|llvm] | mac [--check] [--release] [--codegen forge|llvm] | twin [--release] | twin-mac [--release] | ipa [--release] [--codegen forge|llvm] | sim [--release] [--codegen forge|llvm]" >&2
   exit 64
 }
 
 check=0
 release=0
+codegen=""
 if [ $# -lt 1 ]; then usage; fi
 route="$1"
-case "$route" in catalyst | twin | twin-mac | ipa | sim) ;; *) usage ;; esac
+case "$route" in catalyst | mac | twin | twin-mac | ipa | sim) ;; *) usage ;; esac
 shift
 while [ $# -gt 0 ]; do
   case "$1" in
     --check)
-      if [ "$check" = 1 ] || [ "$route" != catalyst ]; then usage; fi
+      if [ "$check" = 1 ] || { [ "$route" != catalyst ] && [ "$route" != mac ]; }; then usage; fi
       check=1
       ;;
     --release)
       if [ "$release" = 1 ]; then usage; fi
       release=1
+      ;;
+    --codegen)
+      if [ -n "$codegen" ] || [ $# -lt 2 ] || [ "$route" = twin ] || [ "$route" = twin-mac ]; then usage; fi
+      case "$2" in
+        forge | llvm) codegen="$2" ;;
+        *) usage ;;
+      esac
+      shift
       ;;
     *) usage ;;
   esac
@@ -91,6 +131,41 @@ framebind_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$framebind_dir"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
 export CARGO_INCREMENTAL=0
+
+# The value of key $1 in scripts/forge/pin.txt (the first `key=value` line, as forge-pin.sh reads
+# it), or nothing.
+pin_file="$framebind_dir/scripts/forge/pin.txt"
+pin_value() {
+  awk -v k="$1" '/^#/ { next } index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$pin_file"
+}
+
+setup_failed() {
+  echo "error: $1" >&2
+  exit 2
+}
+
+# The codegen of the arm64 libraries, decided before any tool runs; the twins build no Rust.
+forge=0
+forge_dir="$framebind_dir/target/forge"
+forge_plugin=""
+if [ "$route" != twin ] && [ "$route" != twin-mac ]; then
+  # A forge build reads the plugin's path from the pin, so it needs one even with --codegen forge.
+  if [ "$codegen" != llvm ] && [ ! -f "$pin_file" ]; then setup_failed "scripts/forge/pin.txt not found"; fi
+  if [ -z "$codegen" ]; then
+    codegen="$(pin_value codegen)"
+    case "$codegen" in
+      forge | llvm) ;;
+      *) setup_failed "scripts/forge/pin.txt: codegen is neither forge nor llvm" ;;
+    esac
+  fi
+  if [ "$codegen" = forge ]; then
+    plugin_rel="$(pin_value plugin)"
+    if [ -z "$plugin_rel" ]; then setup_failed "scripts/forge/pin.txt has no plugin line"; fi
+    # The home forge-pin.sh check reads, so the plugin it checks is the one the wrapper loads.
+    forge_plugin="${FORGE_HOME:-$HOME/.forge}/$plugin_rel"
+    forge=1
+  fi
+fi
 
 shell_dir="apple/FramebindHost/Sources/FramebindHost"
 ffi_dir="$framebind_dir/apple/FramebindHost/Sources/FramebindHostFFI/include"
@@ -147,13 +222,89 @@ run_tool() {
   "$@" >"$out_dir/$label.log" 2>&1 || tool_failed "$label"
 }
 
-# The Rust library is a static archive of Mach-O objects; its minimum version comes from this.
+# Succeeds when the cargo call for target $1 runs on forge: an arm64 library of a forge build. The
+# Intel simulator slice stays on LLVM.
+on_forge() {
+  [ "$forge" = 1 ] || return 1
+  case "$1" in
+    aarch64-apple-ios | aarch64-apple-ios-sim | aarch64-apple-ios-macabi | aarch64-apple-darwin) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Proves the installed forge plugin is the pinned one, once a build, before the first forge cargo
+# call; its output goes to forge-pin.log.
+forge_pin_checked=0
+check_forge_pin() {
+  if [ "$forge_pin_checked" = 1 ]; then return; fi
+  if ! "$framebind_dir/scripts/forge-pin.sh" check >"$out_dir/forge-pin.log" 2>&1; then
+    echo "error: forge-pin.sh check failed (see $rel_out/forge-pin.log)" >&2
+    exit 2
+  fi
+  forge_pin_checked=1
+  echo "ok forge-pin"
+}
+
+# After a forge cargo call that exited 0: every crate linked into the library for target $1 has a
+# forge line of this build's profile in the units log (forge-units.sh, spec section 4.1). The
+# output goes to forge-units$2.log; on a pass the script prints the check's one line, which names
+# the count and the llvm_units in the library.
+check_forge_units() {
+  local log="forge-units$2" status=0
+  "$framebind_dir/scripts/forge-units.sh" check "$forge_dir/framebind-forge-units.log" "$1" \
+    framebind-gallery-apple "$profile" >"$out_dir/$log.log" 2>&1 || status=$?
+  case "$status" in
+    0) tail -n 1 "$out_dir/$log.log" ;;
+    1) check_failed "a crate of the library was not compiled by forge (see $rel_out/$log.log)" ;;
+    *)
+      echo "error: forge-units.sh failed (see $rel_out/$log.log)" >&2
+      exit 2
+      ;;
+  esac
+}
+
+# A forge cargo call: the arguments are the target, the tool's log label and cargo's flags. It
+# runs with the wrapper's variables, LTO off (forge refuses -C lto for a staticlib) and the forge
+# target folder, through env so no other call sees them, and without the inherited FORGE_* and
+# __FORGE_* variables, rustflags (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, every
+# CARGO_TARGET_<triple>_RUSTFLAGS) and RUSTC_WORKSPACE_WRAPPER, whose values change the code forge
+# writes with no error, as the Gradle task removes them. The LLVM calls keep them.
+forge_cargo_build() {
+  local target="$1" label="$2" deployment=IPHONEOS_DEPLOYMENT_TARGET=16.0 name
+  shift 2
+  if [ "$target" = aarch64-apple-darwin ]; then deployment=MACOSX_DEPLOYMENT_TARGET=14.0; fi
+  check_forge_pin
+  local drop=()
+  for name in $(compgen -e); do
+    case "$name" in
+      FORGE_* | __FORGE_* | RUSTFLAGS | CARGO_ENCODED_RUSTFLAGS | CARGO_BUILD_RUSTFLAGS | \
+        CARGO_TARGET_*_RUSTFLAGS | RUSTC_WORKSPACE_WRAPPER) drop+=(-u "$name") ;;
+    esac
+  done
+  run_tool "$label" env ${drop[@]+"${drop[@]}"} "RUSTC_WRAPPER=$framebind_dir/scripts/forge-rustc.sh" \
+    "FRAMEBIND_FORGE_PLUGIN=$forge_plugin" CARGO_PROFILE_RELEASE_LTO=false \
+    "CARGO_TARGET_DIR=$forge_dir" "$deployment" \
+    cargo build -p framebind-gallery-apple --target "$target" "$@"
+  check_forge_units "$target" "${label#cargo}"
+}
+
+# The Rust library is a static archive of Mach-O objects; its minimum version comes from this:
+# macOS 14.0 for the darwin target, iOS 16.0 for every other.
 cargo_build() {
   local target="$1"
   local flags=()
   if [ "$release" = 1 ]; then flags+=(--release); fi
-  IPHONEOS_DEPLOYMENT_TARGET=16.0 run_tool "$2" cargo build -p framebind-gallery-apple \
-    --target "$target" ${flags[@]+"${flags[@]}"}
+  if on_forge "$target"; then
+    forge_cargo_build "$target" "$2" ${flags[@]+"${flags[@]}"}
+    return
+  fi
+  if [ "$target" = aarch64-apple-darwin ]; then
+    MACOSX_DEPLOYMENT_TARGET=14.0 run_tool "$2" cargo build -p framebind-gallery-apple \
+      --target "$target" ${flags[@]+"${flags[@]}"}
+  else
+    IPHONEOS_DEPLOYMENT_TARGET=16.0 run_tool "$2" cargo build -p framebind-gallery-apple \
+      --target "$target" ${flags[@]+"${flags[@]}"}
+  fi
 }
 
 # Mac Catalyst is platform 6, an iPhone is platform 2, the iOS Simulator is platform 7 and macOS is
@@ -176,10 +327,11 @@ check_build_version() {
   if [ "$minos" != "$expected_minos" ]; then check_failed "otool: minimum is '$minos', expected $expected_minos${3:+ ($3 slice)}"; fi
 }
 
-# Sets archive to where cargo wrote the gallery's library for the target: CARGO_TARGET_DIR, a
-# relative one against this folder, where cargo runs.
+# Sets archive to where cargo wrote the gallery's library for the target: target/forge for a forge
+# call, else CARGO_TARGET_DIR, a relative one against this folder, where cargo runs.
 find_archive() {
   local target_dir="${CARGO_TARGET_DIR:-target}"
+  if on_forge "$1"; then target_dir="$forge_dir"; fi
   case "$target_dir" in
     /*) ;;
     *) target_dir="$framebind_dir/$target_dir" ;;
@@ -227,26 +379,32 @@ clear_route_folder() {
   fi
 }
 
+# The frameworks the gallery links: UIKit's for the iPhone family and Catalyst; the mac route sets
+# AppKit's, with CoreText, which the font discovery calls.
+link_frameworks=(Metal QuartzCore UIKit Foundation)
+
 # Compiles the gallery's Swift files and the Rust archive into the executable $5 with swiftc. The
 # arguments are the tool's log label, the target, the SDK, the archive and the output; the rest go
 # to swiftc before the module's own flags. A caller that needs SDKROOT sets it in front of the call.
 compile_gallery() {
-  local label="$1" target="$2" sdk_path="$3" gallery_archive="$4" output="$5"
+  local label="$1" target="$2" sdk_path="$3" gallery_archive="$4" output="$5" framework
   shift 5
+  local framework_flags=()
+  for framework in "${link_frameworks[@]}"; do framework_flags+=(-framework "$framework"); done
   run_tool "$label" xcrun swiftc -target "$target" -sdk "$sdk_path" "$@" -I "$ffi_dir" \
     -module-name Gallery -parse-as-library -warnings-as-errors ${optimise[@]+"${optimise[@]}"} \
-    "${swift_files[@]}" "$gallery_archive" \
-    -framework Metal -framework QuartzCore -framework UIKit -framework Foundation -lobjc \
+    "${swift_files[@]}" "$gallery_archive" "${framework_flags[@]}" -lobjc \
     -o "$output"
 }
 
-# Sets swift_files: the Swift shell, then the gallery's own files, in one module, Gallery (the name
-# Info.plist's scene delegate class carries).
+# Sets swift_files: the Swift shell's Common/ part and its platform part ($1: iOS, the default, or
+# macOS), then the gallery's own files ($2: apple/Gallery/Gallery, the default, or
+# apple/Gallery/macOS), in one module, Gallery (the name Info.plist's scene delegate class carries).
 collect_gallery_swift_files() {
-  local file
+  local part="${1:-iOS}" gallery_dir="${2:-apple/Gallery/Gallery}" file
   swift_files=()
-  for file in "$framebind_dir/$shell_dir"/Common/*.swift "$framebind_dir/$shell_dir"/iOS/*.swift \
-    "$framebind_dir/apple/Gallery/Gallery"/*.swift; do
+  for file in "$framebind_dir/$shell_dir"/Common/*.swift "$framebind_dir/$shell_dir/$part"/*.swift \
+    "$framebind_dir/$gallery_dir"/*.swift; do
     if [ -f "$file" ]; then swift_files+=("$file"); fi
   done
   if [ ${#swift_files[@]} -eq 0 ]; then check_failed "no Swift files"; fi
@@ -282,17 +440,27 @@ build_ipa() {
   echo "ipa: $rel_out/Framebind Gallery.ipa"
 }
 
+# The minimum version actool compiles the icon for: the iPhone family's and Catalyst's 16.0; the
+# mac route sets macOS's 14.0.
+icon_minimum=16.0
+
 # The app icon. actool compiles the shared asset catalog into $1 (the folder the platform keeps
 # its resources in; the other arguments are actool's platform ones), and the partial Info.plist it
-# writes, which holds the icon's keys, is merged into the bundle's plist $2 before signing.
+# writes, which holds the icon's keys, is merged into the bundle's plist $2 before signing. actool
+# exits 0 when the catalog holds no image for the platform, writing no Assets.car and no keys, so
+# the route checks both after the merge.
 add_icon() {
   local resources="$1" plist="$2"
   shift 2
   run_tool actool xcrun actool --output-format human-readable-text --notices --warnings --errors \
-    "$@" --minimum-deployment-target 16.0 --app-icon AppIcon \
+    "$@" --minimum-deployment-target "$icon_minimum" --app-icon AppIcon \
     --output-partial-info-plist "$out_dir/icon-partial.plist" --compile "$resources" \
     "$framebind_dir/apple/Gallery/Assets.xcassets"
   run_tool plistbuddy /usr/libexec/PlistBuddy -c "Merge \"$out_dir/icon-partial.plist\"" "$plist"
+  if [ ! -f "$resources/Assets.car" ]; then check_failed "actool wrote no Assets.car (see $rel_out/actool.log)"; fi
+  if ! /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$plist" >/dev/null 2>&1; then
+    check_failed "the bundle's Info.plist has no CFBundleIconName (see $rel_out/actool.log)"
+  fi
   echo "ok icon"
 }
 
@@ -436,6 +604,71 @@ build_twin_mac() {
   echo "bundle: target/apple/macos/Framebind SwiftUI Twin.app"
 }
 
+# The check run of an app route: the executable with --check under the timeout, its exit status,
+# and the log lines fonts= and metal=apple<n>, which it prints. The log is check.log in the route's
+# folder. macOS has no timeout command, so the script waits and kills.
+run_check() {
+  local log="$out_dir/check.log" pid ticks tick run_status fonts_line metal_line
+  "$executable" --check >"$log" 2>&1 </dev/null &
+  pid=$!
+  ticks=$((timeout_s * 10))
+  tick=0
+  while [ "$tick" -lt "$ticks" ] && kill -0 "$pid" 2>/dev/null; do
+    sleep 0.1
+    tick=$((tick + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    check_failed "the run did not end in $timeout_s s"
+  fi
+  run_status=0
+  wait "$pid" || run_status=$?
+  if [ "$run_status" != 0 ]; then check_failed "the run exited $run_status (see $rel_out/check.log)"; fi
+  fonts_line="$(command grep -Eo 'fonts=[0-9]+' "$log" | head -n 1 || true)"
+  metal_line="$(command grep -Eo 'metal=apple[0-9]+' "$log" | head -n 1 || true)"
+  if [ -z "$fonts_line" ]; then check_failed "the run logged no fonts= line (see $rel_out/check.log)"; fi
+  if [ -z "$metal_line" ]; then check_failed "the run logged no metal=apple line (see $rel_out/check.log)"; fi
+  echo "$fonts_line"
+  echo "$metal_line"
+  echo "ok check"
+}
+
+# The gallery as a native Mac app: its own log folder, target/apple/macos/gallery/, and its bundle
+# beside the twin's in target/apple/macos/; it clears those two only. It sets the script's output
+# variables; the script exits right after it.
+build_mac() {
+  bundle="$framebind_dir/target/apple/macos/Framebind Gallery.app"
+  executable="$bundle/Contents/MacOS/FramebindGallery"
+  clear_route_folder target/apple/macos/gallery "$bundle"
+  sdk="$(xcrun --sdk macosx --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
+  echo "ok sdk"
+  cargo_build aarch64-apple-darwin cargo
+  find_archive aarch64-apple-darwin
+  echo "ok cargo"
+  check_nm "$archive"
+  echo "ok nm"
+  collect_gallery_swift_files macOS apple/Gallery/macOS
+  run_tool mkdir mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+  link_frameworks=(Metal QuartzCore AppKit Foundation CoreText)
+  compile_gallery swiftc arm64-apple-macos14.0 "$sdk" "$archive" "$executable"
+  echo "ok swiftc"
+  run_tool cp cp "$framebind_dir/apple/Gallery/Info-mac.plist" "$bundle/Contents/Info.plist"
+  icon_minimum=14.0
+  add_icon "$bundle/Contents/Resources" "$bundle/Contents/Info.plist" --platform macosx --target-device mac
+  run_tool codesign codesign --force --sign - "$bundle"
+  echo "ok codesign"
+  expected_minos=14.0
+  check_build_version "$executable" 1
+  echo "ok otool"
+  if [ "$check" = 1 ]; then run_check; fi
+  echo "bundle: target/apple/macos/Framebind Gallery.app"
+}
+
+if [ "$route" = mac ]; then
+  build_mac
+  exit 0
+fi
 if [ "$route" = twin ]; then
   build_twin
   exit 0
@@ -493,33 +726,8 @@ echo "ok codesign"
 check_build_version "$executable" 6
 echo "ok otool"
 
-# Step 7: the run. macOS has no timeout command, so the script waits and kills.
-if [ "$check" = 1 ]; then
-  log="$out_dir/check.log"
-  "$executable" --check >"$log" 2>&1 </dev/null &
-  pid=$!
-  ticks=$((timeout_s * 10))
-  tick=0
-  while [ "$tick" -lt "$ticks" ] && kill -0 "$pid" 2>/dev/null; do
-    sleep 0.1
-    tick=$((tick + 1))
-  done
-  if kill -0 "$pid" 2>/dev/null; then
-    kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-    check_failed "the run did not end in $timeout_s s"
-  fi
-  run_status=0
-  wait "$pid" || run_status=$?
-  if [ "$run_status" != 0 ]; then check_failed "the run exited $run_status (see $rel_out/check.log)"; fi
-  fonts_line="$(command grep -Eo 'fonts=[0-9]+' "$log" | head -n 1 || true)"
-  metal_line="$(command grep -Eo 'metal=apple[0-9]+' "$log" | head -n 1 || true)"
-  if [ -z "$fonts_line" ]; then check_failed "the run logged no fonts= line (see $rel_out/check.log)"; fi
-  if [ -z "$metal_line" ]; then check_failed "the run logged no metal=apple line (see $rel_out/check.log)"; fi
-  echo "$fonts_line"
-  echo "$metal_line"
-  echo "ok check"
-fi
+# Step 7: the run.
+if [ "$check" = 1 ]; then run_check; fi
 
 # Step 8: the iPhone build of the same library.
 cargo_build aarch64-apple-ios cargo-ios

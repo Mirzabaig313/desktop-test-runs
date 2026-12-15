@@ -2938,6 +2938,7 @@ fn panicking_action_handlers_are_kept() {
 
 mod error;
 mod keys;
+mod merge;
 mod ring_disabled;
 mod roles;
 mod scaled;

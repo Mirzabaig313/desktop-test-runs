@@ -15,6 +15,11 @@ trap 'rm -rf "$work"' EXIT
 fb="$work/framebind"
 mkdir -p "$fb/scripts" "$fb/android" "$work/bin"
 cp "$here/build-android.sh" "$fb/scripts/build-android.sh"
+# The plugin's source, where the script reads NDK_VERSION for the NDK whose llvm-readelf it runs.
+plugin_java="android/build-logic/src/main/java/dev/framebind/gradle/FramebindAppPlugin.java"
+mkdir -p "$fb/$(dirname "$plugin_java")"
+cp "$here/../$plugin_java" "$fb/$plugin_java"
+ndk_version="$(sed -n 's/^ *public static final String NDK_VERSION = "\([0-9.]*\)";$/\1/p' "$fb/$plugin_java")"
 lock="$fb/android/build-logic/.gradle/app-build.lock"
 
 # The stubs, written from quoted here-documents: their variables expand when a stub runs, not
@@ -52,8 +57,36 @@ case "$*" in
     ;;
 esac
 STUB
-chmod +x "$fb/android/gradlew" "$work/bin/cargo" "$work/bin/adb" "$sdk/build-tools/36.0.0/zipalign"
-export STUB_LOG="$work/log" LOCK_TO_SEE="$lock" ANDROID_HOME="$sdk"
+# The forge stubs: forge-pin.sh and forge-units.sh log their arguments (forge-pin.sh also whether
+# Gradle had run) and exit with FORGE_PIN_EXIT and FORGE_UNITS_EXIT; the NDK's llvm-readelf logs
+# its arguments, prints the file READELF_OUT and exits with READELF_EXIT. The pin starts at
+# codegen=llvm, so the cases above the forge section build as they did before forge.
+ndk_bin="$sdk/ndk/$ndk_version/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+mkdir -p "$fb/scripts/forge" "$ndk_bin"
+write_pin() { printf 'plugin=backend/librustc_codegen_forge.dylib\ncodegen=%s\n' "$1" >"$fb/scripts/forge/pin.txt"; }
+write_pin llvm
+: >"$fb/scripts/forge-rustc.sh"
+cat >"$fb/scripts/forge-pin.sh" <<'STUB'
+#!/usr/bin/env bash
+gradle_before=no
+if [ -e "$STUB_LOG/gradle" ]; then gradle_before=yes; fi
+printf "%s gradle-before=%s\n" "$*" "$gradle_before" >>"$STUB_LOG/forge-pin"
+exit "${FORGE_PIN_EXIT:-0}"
+STUB
+cat >"$fb/scripts/forge-units.sh" <<'STUB'
+#!/usr/bin/env bash
+printf "%s\n" "$*" >>"$STUB_LOG/forge-units"
+exit "${FORGE_UNITS_EXIT:-0}"
+STUB
+cat >"$ndk_bin/llvm-readelf" <<'STUB'
+#!/usr/bin/env bash
+printf "%s\n" "$*" >>"$STUB_LOG/readelf"
+if [ -n "${READELF_OUT:-}" ]; then cat "$READELF_OUT"; fi
+exit "${READELF_EXIT:-0}"
+STUB
+chmod +x "$fb/android/gradlew" "$work/bin/cargo" "$work/bin/adb" "$sdk/build-tools/36.0.0/zipalign" \
+  "$fb/scripts/forge-pin.sh" "$fb/scripts/forge-units.sh" "$ndk_bin/llvm-readelf"
+export STUB_LOG="$work/log" LOCK_TO_SEE="$lock" ANDROID_HOME="$sdk" FORGE_HOME="$work/forge-home"
 mkdir -p "$STUB_LOG"
 
 failures=0
@@ -77,7 +110,8 @@ APP_LINES=$'app.android.id = dev.framebind.example\napp.android.project = ../and
 run() {
   local folder="$1"
   shift
-  rm -f "$STUB_LOG/gradle" "$STUB_LOG/gradle-args" "$STUB_LOG/cargo" "$STUB_LOG/zipalign"
+  rm -f "$STUB_LOG/gradle" "$STUB_LOG/gradle-args" "$STUB_LOG/cargo" "$STUB_LOG/zipalign" \
+    "$STUB_LOG/forge-pin" "$STUB_LOG/forge-units" "$STUB_LOG/readelf"
   status=0
   (cd "$folder" && PATH="$work/bin:$PATH" bash "$fb/scripts/build-android.sh" "$@") \
     >"$work/out" 2>"$work/err" || status=$?
@@ -312,6 +346,193 @@ unset GRADLE_EXIT
 expect_status "failed Gradle build" 3
 if [ -e "$lock" ]; then fail "failed Gradle build: the lock is left behind"; fi
 if [[ "$out" == *"APK: "* ]]; then fail "failed Gradle build: printed an APK"; fi
+
+# --- forge: the gallery's arm64 library through the wrapper ------------------------------------
+fixtures="$here/fixtures/build-android"
+gallery_apk="$fb/android/gallery/build/outputs/apk"
+# An APK that holds the gallery's library, which the binary checks take out of it.
+make_gallery_apk() {
+  local staging
+  staging="$(mktemp -d "$work/apk.XXXXXX")"
+  mkdir -p "$staging/lib/arm64-v8a" "$(dirname "$1")"
+  printf 'ELF' >"$staging/lib/arm64-v8a/libframebind_gallery_android.so"
+  rm -f "$1"
+  (cd "$staging" && zip -q -r "$1" lib)
+}
+make_gallery_apk "$gallery_apk/debug/gallery-debug.apk"
+make_gallery_apk "$gallery_apk/release/gallery-release.apk"
+
+# Both properties reach Gradle, forge-pin.sh check ran before it, forge-units.sh checked the
+# profile $2's units after it, and readelf read the library taken out of the APK.
+expect_forge() {
+  local args
+  args="$(log_of gradle-args)"
+  if ! grep -qxF -- "-Pframebind.forgeWrapper=$fb/scripts/forge-rustc.sh" <<<"$args"; then
+    fail "$1: Gradle got no framebind.forgeWrapper ($args)"
+  fi
+  if ! grep -qxF -- "-Pframebind.forgePlugin=$FORGE_HOME/backend/librustc_codegen_forge.dylib" <<<"$args"; then
+    fail "$1: Gradle got no framebind.forgePlugin ($args)"
+  fi
+  if [ "$(log_of forge-pin)" != "check gradle-before=no" ]; then
+    fail "$1: forge-pin.sh ran as '$(log_of forge-pin)', not check before Gradle"
+  fi
+  if [ "$(log_of forge-units)" != "check $fb/target/forge/framebind-forge-units.log aarch64-linux-android framebind-gallery-android $2" ]; then
+    fail "$1: forge-units.sh ran as '$(log_of forge-units)'"
+  fi
+  if [[ "$(log_of readelf)" != "-l -S -r "*/libframebind_gallery_android.so ]]; then
+    fail "$1: llvm-readelf ran as '$(log_of readelf)'"
+  fi
+}
+
+expect_no_forge() {
+  if [[ "$(log_of gradle)" == *forge* ]]; then fail "$1: Gradle ran as '$(log_of gradle)'"; fi
+  if [ -n "$(log_of forge-pin)$(log_of forge-units)$(log_of readelf)" ]; then
+    fail "$1: a forge step ran ($(log_of forge-pin) $(log_of forge-units) $(log_of readelf))"
+  fi
+}
+
+write_pin forge
+export READELF_OUT="$fixtures/readelf-forge.txt"
+run "$work"
+expect_status "forge debug" 0
+expect_forge "forge debug" android-dev
+if [[ "$out" != *"APK: $gallery_apk/debug/gallery-debug.apk" ]]; then fail "forge debug: printed '$out'"; fi
+
+run "$work" release
+expect_status "forge release" 0
+expect_forge "forge release" release
+
+run "$work" debug --abi all
+expect_status "forge, both processor types" 0
+expect_forge "forge, both processor types" android-dev
+
+export ADB_ABI=arm64-v8a ADB_DEVICES=$'List of devices attached\nR5\tdevice\n'
+run "$work" debug --abi device
+unset ADB_ABI ADB_DEVICES
+expect_status "forge, an arm64 device" 0
+expect_forge "forge, an arm64 device" android-dev
+
+# The gallery named by its folder is the gallery.
+run "$fb" debug --app android/gallery
+expect_status "forge, the gallery by --app" 0
+expect_forge "forge, the gallery by --app" android-dev
+
+run "$work" debug --abi x86_64
+expect_status "forge pin, x86_64 only" 0
+expect_no_forge "forge pin, x86_64 only"
+
+run "$work" debug --codegen llvm
+expect_status "--codegen llvm" 0
+expect_no_forge "--codegen llvm"
+
+run "$work" debug --app good/app
+expect_status "forge pin, another app" 0
+expect_no_forge "forge pin, another app"
+
+write_app "$work/mobile" "$APP_LINES"
+make_apk "$work/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+run "$fb" debug --app ../mobile/app
+expect_status "forge pin, ../mobile/app" 0
+expect_no_forge "forge pin, ../mobile/app"
+
+write_pin llvm
+run "$work" debug --codegen forge
+expect_status "--codegen forge over an llvm pin" 0
+expect_forge "--codegen forge over an llvm pin" android-dev
+run "$work" debug
+expect_status "llvm pin" 0
+expect_no_forge "llvm pin"
+write_pin forge
+
+run "$work" debug --codegen
+expect_status "--codegen without a value" 2
+expect_err "--codegen without a value" "usage: "
+expect_no_build "--codegen without a value"
+
+run "$work" debug --codegen gcc
+expect_status "unknown --codegen" 2
+expect_no_build "unknown --codegen"
+
+write_pin cranelift
+run "$work" debug
+expect_status "pin with an unknown codegen" 2
+expect_err "pin with an unknown codegen" "error: $fb/scripts/forge/pin.txt: codegen is neither forge nor llvm"
+expect_no_build "pin with an unknown codegen"
+write_pin forge
+
+export FORGE_PIN_EXIT=2
+run "$work" debug
+unset FORGE_PIN_EXIT
+expect_status "a failing pin check" 2
+expect_no_build "a failing pin check"
+if [ -e "$lock" ]; then fail "a failing pin check: the lock is left behind"; fi
+
+export GRADLE_EXIT=3
+run "$work" debug
+unset GRADLE_EXIT
+expect_status "forge, failed Gradle build" 3
+if [ -n "$(log_of forge-units)" ]; then fail "forge, failed Gradle build: forge-units.sh ran"; fi
+
+export FORGE_UNITS_EXIT=1
+run "$work" release
+unset FORGE_UNITS_EXIT
+expect_status "a crate not on forge" 1
+expect_err "a crate not on forge" "error: a crate of the library was not compiled by forge (scripts/forge-units.sh)"
+if [[ "$out" == *"APK: "* ]]; then fail "a crate not on forge: printed an APK"; fi
+if [ -n "$(log_of readelf)" ]; then fail "a crate not on forge: the binary checks ran"; fi
+
+# The packaged library's binary checks; each fixture differs from the recorded one in one line.
+expect_binary_failure() {
+  export READELF_OUT="$fixtures/$2"
+  run "$work" release
+  export READELF_OUT="$fixtures/readelf-forge.txt"
+  expect_status "$1" 1
+  expect_err "$1" "$3"
+  if [[ "$out" == *"APK: "* ]]; then fail "$1: printed an APK"; fi
+}
+expect_binary_failure "a PT_TLS segment" readelf-tls-segment.txt "has a PT_TLS segment"
+expect_binary_failure "a TLS relocation" readelf-tls-relocation.txt "has a TLS relocation"
+expect_binary_failure "no .eh_frame" readelf-no-eh-frame.txt "has no .eh_frame section"
+expect_binary_failure "no .eh_frame_hdr" readelf-no-eh-frame-hdr.txt "has no .eh_frame_hdr section"
+# readelf that fails or prints nothing proves nothing about TLS.
+export READELF_EXIT=1
+run "$work" release
+unset READELF_EXIT
+expect_status "readelf fails" 1
+expect_err "readelf fails" "llvm-readelf could not read"
+export READELF_OUT=/dev/null
+run "$work" release
+export READELF_OUT="$fixtures/readelf-forge.txt"
+expect_status "readelf prints nothing" 1
+expect_err "readelf prints nothing" "llvm-readelf could not read"
+
+# An APK without the library.
+make_apk "$gallery_apk/release/gallery-release.apk"
+run "$work" release
+expect_status "an APK without the gallery's library" 1
+expect_err "an APK without the gallery's library" "holds no lib/arm64-v8a/libframebind_gallery_android.so"
+make_gallery_apk "$gallery_apk/release/gallery-release.apk"
+
+mv "$ndk_bin/llvm-readelf" "$work/llvm-readelf.aside"
+run "$work" debug
+mv "$work/llvm-readelf.aside" "$ndk_bin/llvm-readelf"
+expect_status "no NDK readelf" 2
+expect_err "no NDK readelf" "llvm-readelf not found under $sdk/ndk/$ndk_version"
+expect_no_build "no NDK readelf"
+
+# The NDK is the one the plugin's NDK_VERSION names: another version there is another folder.
+cp "$fb/$plugin_java" "$work/plugin.java.aside"
+sed 's/NDK_VERSION = "[0-9.]*";/NDK_VERSION = "31.0.1";/' "$work/plugin.java.aside" >"$fb/$plugin_java"
+run "$work" debug
+expect_status "another NDK_VERSION" 2
+expect_err "another NDK_VERSION" "llvm-readelf not found under $sdk/ndk/31.0.1: install NDK 31.0.1"
+expect_no_build "another NDK_VERSION"
+grep -v 'NDK_VERSION = ' "$work/plugin.java.aside" >"$fb/$plugin_java"
+run "$work" debug
+expect_status "no NDK_VERSION" 2
+expect_err "no NDK_VERSION" "$fb/$plugin_java: no single NDK_VERSION line"
+expect_no_build "no NDK_VERSION"
+cp "$work/plugin.java.aside" "$fb/$plugin_java"
 
 if [ "$failures" -gt 0 ]; then
   echo "build-android-test: $failures failed" >&2

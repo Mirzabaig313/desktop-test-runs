@@ -14,6 +14,7 @@ use crate::{App, BuildCx, Scope, create_scope};
 
 mod blocking;
 mod bounds;
+mod half;
 mod testing;
 
 const FONT: &[u8] =

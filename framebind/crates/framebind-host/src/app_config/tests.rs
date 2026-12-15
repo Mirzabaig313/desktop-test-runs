@@ -437,7 +437,7 @@ mod lab_root {
         let shown = |lab_root| {
             format!(
                 "AppConfig {{ lab_root: {lab_root}, zero_on_free: NotDeclared, renderer: \
-                 {renderer:?}, .. }}"
+                 {renderer:?}, platform_halves: 0, .. }}"
             )
         };
         let (without, _) = config(false);
@@ -500,5 +500,40 @@ mod fling_curve {
         assert_eq!(config.fling_curve(), FlingCurve::Spline);
         let config = config.with_fling_curve(FlingCurve::Host);
         assert_eq!(config.fling_curve(), FlingCurve::Host);
+    }
+}
+
+mod platform_halves {
+    use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
+
+    use super::AppConfig;
+    use crate::app_config::MAX_PLATFORM_HALVES;
+
+    struct Quiet;
+
+    impl PlatformHalf for Quiet {
+        fn channel(&self) -> Channel {
+            Channel::new("test.quiet")
+        }
+
+        fn call(&self, call: HalfCall) {
+            drop(call);
+        }
+    }
+
+    #[test]
+    fn halves_are_kept_to_the_bound_and_taken_once() {
+        let mut config = AppConfig::new(framebind_gallery::gallery);
+        for _ in 0..MAX_PLATFORM_HALVES + 2 {
+            config = config.platform_half(Quiet);
+        }
+        assert!(format!("{config:?}").contains("platform_halves: 32"));
+        let taken = config.take_platform_halves();
+        assert_eq!(
+            (taken.halves.len(), taken.past_bound),
+            (MAX_PLATFORM_HALVES, 2)
+        );
+        let again = config.take_platform_halves();
+        assert_eq!((again.halves.len(), again.past_bound), (0, 0));
     }
 }

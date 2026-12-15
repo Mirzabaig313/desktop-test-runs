@@ -35,6 +35,19 @@ impl Glide {
             last: None,
         }
     }
+
+    /// The glide with its base moved by `delta` dp: the distance along it, its speed and the
+    /// last report stay, so it goes on from the moved base as the host's fling does.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no list keeps its rows still by a shift today")
+    )]
+    pub(super) fn shifted(self, delta: f32) -> Glide {
+        Glide {
+            from: self.from + delta,
+            ..self
+        }
+    }
 }
 
 impl Scroll {

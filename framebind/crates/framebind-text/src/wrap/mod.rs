@@ -6,10 +6,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::fallback::{Carry, FontCollection, is_emoji_cluster, is_neutral};
+use crate::fallback::{Carry, FontCollection, is_emoji_cluster, is_neutral, script_settled_from};
 use crate::font::Font;
 use crate::shape::{
-    Run, RunGlyph, ShapeConfig, ShapedGlyph, Shaper, ZERO_GLYPH, shape_text, shape_text_after,
+    Around, MAX_CONTEXT_CHARS, Run, RunGlyph, ShapeConfig, ShapedGlyph, Shaper, ZERO_GLYPH,
+    shape_text, shape_text_after,
 };
 use unicode_linebreak::{BreakOpportunity, linebreaks};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -586,12 +587,18 @@ const MAX_CACHED_BOUNDS: usize = 256 * 1024;
 const CHUNK_BYTES: usize = 4096;
 
 /// What a cache entry holds: a laid-out paragraph (keyed by its text with its hard break), or
-/// the shaped run of one chunk of a long paragraph (keyed by the chunk's text, whether it is
-/// the paragraph's last, and the fonts the text before it left, which its fonts depend on).
+/// the shaped run of one chunk of a long paragraph (keyed by the chunk's text with the context
+/// the shaper reads on each side of it, see [`chunk_key`], the bytes of that context, whether
+/// it is the paragraph's last, and the fonts and script the text before it left, which its
+/// fonts and scripts depend on).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Kind {
     Paragraph,
-    Chunk { ends_paragraph: bool, carry: Carry },
+    Chunk {
+        ends_paragraph: bool,
+        carry: Carry,
+        context: (usize, usize),
+    },
 }
 
 impl Kind {
@@ -1068,7 +1075,8 @@ impl Ctx<'_> {
         let run = if slice.len() > self.cache.chunk_bytes {
             self.shape_chunked(slice, &allowed)
         } else {
-            self.shape(slice, Carry::default(), (true, true)).0
+            self.shape(slice, Carry::default(), (true, true), Around::default())
+                .0
         };
         let para = Arc::new(Para::from_run(run, slice, allowed, self.sensitive));
         if !self.sensitive {
@@ -1078,9 +1086,16 @@ impl Ctx<'_> {
         para
     }
 
-    /// Shapes `text` (one paragraph, or a chunk after `carry`) with the fallback fonts.
-    /// `(starts, ends)` say whether the text starts and ends its paragraph.
-    fn shape(&mut self, text: &str, carry: Carry, (starts, ends): (bool, bool)) -> (Run, Carry) {
+    /// Shapes `text` (one paragraph, or a chunk after `carry` with the paragraph's text
+    /// `around` it) with the fallback fonts. `(starts, ends)` say whether the text starts and
+    /// ends its paragraph.
+    fn shape(
+        &mut self,
+        text: &str,
+        carry: Carry,
+        (starts, ends): (bool, bool),
+        around: Around<'_>,
+    ) -> (Run, Carry) {
         #[cfg(test)]
         {
             self.fonts.paragraphs_shaped += 1;
@@ -1090,13 +1105,14 @@ impl Ctx<'_> {
             ends_paragraph: ends,
             ..ShapeConfig::paragraph(self.px, self.shape.weight(), true)
         };
-        shape_text_after(self.fonts, self.shaper, text, config, carry)
+        shape_text_after(self.fonts, self.shaper, text, config, carry, around)
     }
 
     /// Shapes a long paragraph `slice` chunk by chunk (see [`chunk_ends`]), each chunk from
     /// the cache when it is there, and joins the runs: clusters and x positions move by the
-    /// chunk's offset and the advance before it. Each chunk is itemised after the fonts the
-    /// one before it left, so it picks the fonts shaping the paragraph whole would.
+    /// chunk's offset and the advance before it. Each chunk is itemised after the fonts and
+    /// the script the one before it left, so it picks the fonts and scripts shaping the
+    /// paragraph whole would, and is shaped with the paragraph's text around it as context.
     fn shape_chunked(&mut self, slice: &str, allowed: &[usize]) -> Run {
         let ends = chunk_ends(slice, allowed, self.cache.chunk_bytes);
         let mut out = Run {
@@ -1107,16 +1123,18 @@ impl Ctx<'_> {
         let mut carry = Carry::default();
         for (k, &end) in ends.iter().enumerate() {
             let piece = &slice[start..end];
+            let (key, context) = chunk_key(slice, start, end);
             let kind = Kind::Chunk {
                 ends_paragraph: k + 1 == ends.len(),
                 carry,
+                context,
             };
             let cached = if self.sensitive {
                 // As for a paragraph: a plain layout's chunk of the same text goes, wiped.
-                self.cache.evict(piece, kind);
+                self.cache.evict(key, kind);
                 None
             } else {
-                self.cache.run(piece, self.shape, kind)
+                self.cache.run(key, self.shape, kind)
             };
             let mut run = match cached {
                 Some((run, after)) => {
@@ -1128,11 +1146,15 @@ impl Ctx<'_> {
                     // flag: a later chunk starts at a cluster boundary after other text, never
                     // with the combining mark that the flag gives a dotted circle.
                     let edges = (k == 0, k + 1 == ends.len());
-                    let (run, after) = self.shape(piece, carry, edges);
+                    let around = Around {
+                        before: &slice[..start],
+                        after: &slice[end..],
+                    };
+                    let (run, after) = self.shape(piece, carry, edges, around);
                     let run = Arc::new(run);
                     if !self.sensitive {
                         let value = Shaped::Run(Arc::clone(&run), after);
-                        self.cache.insert(piece, self.shape, kind, value);
+                        self.cache.insert(key, self.shape, kind, value);
                     }
                     carry = after;
                     run
@@ -1301,6 +1323,26 @@ fn paragraph_ends(text: &str) -> Vec<usize> {
     ends
 }
 
+/// The cache key of the chunk `start..end` of the paragraph `text`: the chunk with up to
+/// [`MAX_CONTEXT_CHARS`] characters on each side, the context it is shaped with, and the bytes
+/// of that context before and after the chunk. At an exact cut the context changes nothing
+/// the shaper draws (a space, an ideograph or a pictograph sits at the cut), but at a forced
+/// cut it can (Arabic joining), so a chunk is found again only beside the same text.
+fn chunk_key(text: &str, start: usize, end: usize) -> (&str, (usize, usize)) {
+    let from = text[..start]
+        .char_indices()
+        .rev()
+        .take(MAX_CONTEXT_CHARS)
+        .last()
+        .map_or(start, |(i, _)| i);
+    let after: usize = text[end..]
+        .chars()
+        .take(MAX_CONTEXT_CHARS)
+        .map(char::len_utf8)
+        .sum();
+    (&text[from..end + after], (start - from, after))
+}
+
 /// Where the chunks of a long paragraph `text` end (byte offsets into it, the last its
 /// length), for chunks of about `max` bytes. `allowed` holds the paragraph's break
 /// opportunities, in order.
@@ -1316,40 +1358,53 @@ fn paragraph_ends(text: &str) -> Vec<usize> {
 /// [`is_quiet_cut`] tests for it.
 ///
 /// 1. **`b` is a grapheme boundary.** Both ways then see the same clusters.
-/// 2. **The fonts are settled at `b`** ([`text_before`]). The itemiser
-///    ([`FontCollection::itemise_after`]) picks a cluster's font from what comes before it and
-///    from what comes after it.
-///    - What comes before is `last_text`, `prev_text` and `prev`, and the carry hands all
-///      three on. So the chunk after `b` always gets the fonts it gets whole.
+/// 2. **The fonts and the script are settled at `b`** ([`text_before`], and `b` at or after
+///    [`script_settled_from`]). The itemiser ([`FontCollection::itemise_after`]) picks a
+///    cluster's font and script from what comes before it and from what comes after it.
+///    - What comes before is `last_text`, `prev_text` and `prev`, and the last strong script,
+///      and the carry hands all four on. So the chunk after `b` always gets the fonts and the
+///      scripts it gets whole.
 ///    - What comes after is `next_text`, the font of the next text cluster, which a neutral
-///      cluster asks for when its `near` is an emoji font; and `first`, the first font picked,
-///      which the neutral clusters that open a paragraph ask for. A chunk cannot see past its
-///      own end, so the chunk before `b` must hold no neutral cluster whose answer lies after
-///      `b`.
+///      cluster asks for when its `near` is an emoji font; `first`, the first font picked,
+///      which the neutral clusters that open a paragraph ask for; and the first strong script,
+///      which the Common clusters that open a paragraph take. A chunk cannot see past its own
+///      end, so the chunk before `b` must hold no cluster whose answer lies after `b`.
 ///
-///    That is so when, looking back from `b` over plain clusters (spaces and ASCII
-///    punctuation), the first other cluster is a text cluster: one that starts with a letter
-///    or a digit and is not an emoji. The plain clusters after it take its font, or the
+///    For the fonts that is so when, looking back from `b` over plain clusters (spaces and
+///    ASCII punctuation), the first other cluster is a text cluster: one that starts with a
+///    letter or a digit and is not an emoji. The plain clusters after it take its font, or the
 ///    primary font when its font lacks them, and ask for nothing. Every neutral cluster
 ///    before it finds its `next_text` and its `first` at that text cluster or sooner, inside
-///    the chunk.
-/// 3. **Nothing is shaped across `b`.** The clusters on the two sides are in different font
-///    runs, which are shaped apart in the whole paragraph too, or in one run that the shaper
-///    does not join at `b`. One of these makes it so:
+///    the chunk. For the script it is so when a character with a strong script lies before
+///    `b`, or none lies in the paragraph: Common text after a strong letter looks back, not
+///    ahead. A digit is a text cluster with no strong script, so a paragraph that opens with
+///    digits and spaces has no exact cut before its first letter.
+/// 3. **Nothing is shaped across `b`.** The clusters on the two sides are in different runs
+///    (of one font and one script), which are shaped apart in the whole paragraph too, or in
+///    one run that the shaper does not join at `b`. One of these makes it so:
 ///    - `b` follows a space: no ligature, kerning pair or mark reaches across one;
 ///    - `b` lies between two ideographs ([`is_ideograph`]): each shapes alone;
 ///    - `b` comes before a pictograph ([`is_pictograph`]): with 2, text ends a text font's
 ///      run there and the emoji font's run begins.
 ///
+///    Each run is shaped with up to [`MAX_CONTEXT_CHARS`] characters of the paragraph on each
+///    side as context, and a chunk's runs too (the text across the cut). harfrust reads
+///    context only for Arabic joining, an Indic left matra at a word start and the dotted
+///    circle, and the character at an exact cut decides each: a space joins nothing and
+///    starts a word, ideographs are not shaped by those shapers, a pictograph joins nothing,
+///    and the dotted circle needs the start of the paragraph. So at an exact cut a chunk's run
+///    is the one it is whole whatever text lies around it, and at a forced cut the context can
+///    change it, which is why the cache keys a chunk with its context ([`chunk_key`]).
+///
 /// What these rules assume of the fonts, and nothing else:
 /// - a cluster that starts with a letter or a digit is never drawn from an emoji font, and
 ///   the primary font is not one and has the space and ASCII punctuation (for 2);
 /// - no font pairs a space with the glyph after it, an ideograph with its neighbour, or a
-///   pictograph with the text before it (for 3);
-/// - a font draws a character the same whichever script its run starts with. The shaper
-///   guesses a run's script from its first letter, and a chunk's part of a run may start with
-///   another. This holds for the scripts that share a font run here: Latin, Greek and
-///   Cyrillic in the primary font, and Han, kana and Hangul in the CJK ones.
+///   pictograph with the text before it (for 3).
+///
+/// Each run is shaped with the script the itemiser gives it, which the carry hands across a
+/// cut, so a chunk's part of a run is shaped with the script the whole run has: nothing is
+/// assumed of the shaper's own guess of a script.
 ///
 /// # The one exception: forced cuts
 ///
@@ -1358,9 +1413,9 @@ fn paragraph_ends(text: &str) -> Vec<usize> {
 /// a boundary that keeps 1 and 2 but not 3. Every cluster still gets the font it gets whole.
 /// The two clusters at the cut are shaped apart, so a ligature or a kerning pair across it is
 /// lost, and the rest of that line sits that much off. No other cut gives up anything, and no
-/// cut ever gives up 1 or 2: where the fonts are settled nowhere in the window (emoji and
-/// spaces without a letter), the chunk runs on to the first boundary where they are, however
-/// far.
+/// cut ever gives up 1 or 2: where the fonts or the script are settled nowhere in the window
+/// (emoji and spaces without a letter, or digits and spaces before the paragraph's first
+/// letter), the chunk runs on to the first boundary where they are, however far.
 ///
 /// # Which cut
 ///
@@ -1382,6 +1437,7 @@ fn paragraph_ends(text: &str) -> Vec<usize> {
 /// with settled fonts, so any three chunks in a row cover more than `max` bytes. Each look at
 /// a cut walks back over at most [`MAX_NEUTRAL_WALK`] graphemes.
 fn chunk_ends(text: &str, allowed: &[usize], max: usize) -> Vec<usize> {
+    let settled = script_settled_from(text);
     let mut ends = Vec::new();
     let mut start = 0;
     while text.len() - start > max {
@@ -1391,9 +1447,9 @@ fn chunk_ends(text: &str, allowed: &[usize], max: usize) -> Vec<usize> {
         let best = allowed[from..to]
             .iter()
             .copied()
-            .filter(|&b| is_quiet_cut(text, b))
+            .filter(|&b| is_quiet_cut(text, b, settled))
             .min_by_key(|&b| cut_hash(text, b));
-        let end = best.unwrap_or_else(|| fallback_end(text, allowed, start, max));
+        let end = best.unwrap_or_else(|| fallback_end(text, allowed, (start, max), settled));
         if end == text.len() {
             break;
         }
@@ -1405,8 +1461,9 @@ fn chunk_ends(text: &str, allowed: &[usize], max: usize) -> Vec<usize> {
 }
 
 /// Whether a cut at `b` is exact: shaping `text` in two chunks there gives what shaping it
-/// whole gives (see the invariant on [`chunk_ends`]).
-fn is_quiet_cut(text: &str, b: usize) -> bool {
+/// whole gives (see the invariant on [`chunk_ends`]). `settled` is
+/// [`script_settled_from`] of `text`.
+fn is_quiet_cut(text: &str, b: usize, settled: usize) -> bool {
     #[cfg(test)]
     WORK.with(|w| w.set(w.get() + 1));
     let (Some(before), Some(after)) = (text[..b].chars().next_back(), text[b..].chars().next())
@@ -1415,6 +1472,7 @@ fn is_quiet_cut(text: &str, b: usize) -> bool {
     };
     // Rule 3, then 2, then 1: the cheapest first.
     (before == ' ' || (is_ideograph(before) && is_ideograph(after)) || is_pictograph(after))
+        && b >= settled
         && text_before(text, b)
         && GraphemeCursor::new(b, text.len(), true).is_boundary(text, 0) == Ok(true)
 }
@@ -1505,13 +1563,19 @@ fn cut_hash(text: &str, b: usize) -> u64 {
 }
 
 /// Where a chunk from `start` ends when its window has no exact cut: choices 2 to 5 of
-/// [`chunk_ends`]. The result lies after `start`.
-fn fallback_end(text: &str, allowed: &[usize], start: usize, max: usize) -> usize {
+/// [`chunk_ends`]. The result lies after `start`. `settled` is [`script_settled_from`] of
+/// `text`.
+fn fallback_end(
+    text: &str,
+    allowed: &[usize],
+    (start, max): (usize, usize),
+    settled: usize,
+) -> usize {
     let (lo, hi) = (start + max / 2, start + max);
     let far = hi.saturating_add(max);
     let after = |b: usize| allowed.partition_point(|&a| a <= b);
     let (first, window) = (after(start), allowed.partition_point(|&a| a < lo));
-    let exact = |b: &usize| is_quiet_cut(text, *b);
+    let exact = |b: &usize| is_quiet_cut(text, *b, settled);
     let short = allowed[first..window.max(first)]
         .iter()
         .rev()
@@ -1521,18 +1585,24 @@ fn fallback_end(text: &str, allowed: &[usize], start: usize, max: usize) -> usiz
     match short.or_else(long) {
         Some(b) => b,
         None if text.len() <= far => text.len(),
-        None => forced_end(text, allowed, start, max),
+        None => forced_end(text, allowed, (start, max), settled),
     }
 }
 
 /// A forced cut for a chunk from `start` (the exception of [`chunk_ends`]): the last
-/// grapheme boundary within `max` bytes where the fonts are settled ([`text_before`]).
+/// grapheme boundary within `max` bytes where the fonts are settled ([`text_before`]) and the
+/// script is (at or after `settled`, [`script_settled_from`] of `text`).
 ///
 /// With none in those bytes, the chunk runs on to the first such boundary after them. Text
 /// has only just begun there, so the `max` bytes from it get one more look: the chunk ends
 /// at the first exact cut among them, else at the paragraph's end if that is among them, and
 /// only then at that boundary.
-fn forced_end(text: &str, allowed: &[usize], start: usize, max: usize) -> usize {
+fn forced_end(
+    text: &str,
+    allowed: &[usize],
+    (start, max): (usize, usize),
+    settled: usize,
+) -> usize {
     let hi = start + max;
     let mut tail = plain_tail(text, start);
     let mut last = None;
@@ -1550,7 +1620,7 @@ fn forced_end(text: &str, allowed: &[usize], start: usize, max: usize) -> usize 
             Class::Text => Some(0),
             Class::Other => None,
         };
-        if tail.is_none() || end == text.len() {
+        if tail.is_none() || end < settled || end == text.len() {
             continue;
         }
         if end <= hi {
@@ -1559,7 +1629,10 @@ fn forced_end(text: &str, allowed: &[usize], start: usize, max: usize) -> usize 
         }
         let from = allowed.partition_point(|&b| b < end);
         let to = allowed.partition_point(|&b| b <= end.saturating_add(max));
-        return match allowed[from..to].iter().find(|&&b| is_quiet_cut(text, b)) {
+        return match allowed[from..to]
+            .iter()
+            .find(|&&b| is_quiet_cut(text, b, settled))
+        {
             Some(&b) => b,
             None if text.len() - end <= max => text.len(),
             None => end,

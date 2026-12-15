@@ -219,7 +219,12 @@ final class Executables {
      * @throws GradleException when the NDK has none
      */
     static File llvmNm(File buildFile, File ndk) {
-        return ndkTool(buildFile, ndk, "llvm-nm", "the library's JNI entry point");
+        return ndkTool(
+                buildFile,
+                "ndkVersion",
+                ndk,
+                "llvm-nm",
+                "the build needs to check the library's JNI entry point");
     }
 
     /**
@@ -233,14 +238,26 @@ final class Executables {
      */
     static File llvmReadelf(File buildFile, File ndk) {
         return ndkTool(
-                buildFile, ndk, "llvm-readelf", "the library's alignment for 16 KB memory pages");
+                buildFile,
+                "ndkVersion",
+                ndk,
+                "llvm-readelf",
+                "the build needs to check the library's alignment for 16 KB memory pages");
     }
 
     /**
      * {@code toolchains/llvm/prebuilt/<host>/bin/<name>} under the NDK, the first host folder in
      * name order that has an executable one.
+     *
+     * @param buildFile the module's build file, named in the failure
+     * @param key the key the failure names
+     * @param ndk the NDK's folder
+     * @param name the tool's file name
+     * @param need who needs the tool and for what, after "which" in the failure
+     * @return the absolute path of the tool
+     * @throws GradleException when the NDK has none
      */
-    private static File ndkTool(File buildFile, File ndk, String name, String checked) {
+    static File ndkTool(File buildFile, String key, File ndk, String name, String need) {
         File[] hosts = new File(ndk, "toolchains/llvm/prebuilt").listFiles(File::isDirectory);
         if (hosts != null) {
             Arrays.sort(hosts);
@@ -254,12 +271,11 @@ final class Executables {
         throw new GradleException(
                 FailureMessage.of(
                         buildFile,
-                        "ndkVersion",
+                        key,
                         "no "
                                 + name
-                                + " under the NDK's toolchains/llvm/prebuilt/*/bin, which the build"
-                                + " needs to check "
-                                + checked
+                                + " under the NDK's toolchains/llvm/prebuilt/*/bin, which "
+                                + need
                                 + "; install NDK "
                                 + FramebindAppPlugin.NDK_VERSION));
     }

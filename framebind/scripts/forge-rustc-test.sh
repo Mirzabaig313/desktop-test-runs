@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests forge-rustc.sh, the RUSTC_WRAPPER of forge builds, on the rustc calls cargo 1.100.1 made
-# for the gallery's Android and Catalyst libraries (scripts/fixtures/forge-rustc/, one argument a
-# line; the handmade-* files are written by hand from those). A stub rustc prints RUSTC_BOOTSTRAP
+# for the gallery's Android, Catalyst and native Mac libraries (scripts/fixtures/forge-rustc/, one
+# argument a line; unit-staticlib-darwin is from a debug build with CARGO_PROFILE_DEV_DEBUG=0;
+# the handmade-* files are written by hand from those). A stub rustc prints RUSTC_BOOTSTRAP
 # and its arguments, one a line, so each case compares what rustc would get. The wrapper and
 # forge-pin.sh are copied into a temporary scripts/ folder with a pin.txt of the case, since the
 # wrapper reads llvm_units only from the pin beside it. Needs no device, no build and no forge.
@@ -20,24 +21,34 @@ trap 'exit 143' TERM
 failed=0
 cases=0
 
-# Two copies of the scripts: "plain" with the repository's pin, "listed" with framebind_core in
-# llvm_units.
-for layout in plain listed; do
-  mkdir -p "$work/$layout/scripts/forge"
-  cp "$here/forge-rustc.sh" "$here/forge-pin.sh" "$work/$layout/scripts/"
-  cp "$here/forge/pin.txt" "$work/$layout/scripts/forge/pin.txt"
-done
-sed 's/^llvm_units=.*/llvm_units=zerocopy, framebind_core/' "$here/forge/pin.txt" \
-  >"$work/listed/scripts/forge/pin.txt"
-
 mkdir -p "$work/bin" "$work/plugin" "$work/target"
 plugin="$work/plugin/librustc_codegen_forge.dylib"
 printf 'stand-in plugin\n' >"$plugin"
+# Another plugin file, whose hash is not the pin's.
+other_plugin="$work/plugin/other.dylib"
+printf 'another plugin\n' >"$other_plugin"
+stand_in_hash="$(shasum -a 256 "$plugin" | awk '{ print $1 }')"
+
+# Three copies of the scripts, each with the repository's pin naming the stand-in plugin's hash:
+# "plain", "listed" with framebind_core in llvm_units, and "badhash" with a plugin_sha256 that is
+# not 64 hexadecimal digits, which the marker must not hold.
+for layout in plain listed badhash; do
+  mkdir -p "$work/$layout/scripts/forge"
+  cp "$here/forge-rustc.sh" "$here/forge-pin.sh" "$work/$layout/scripts/"
+  sed "s/^plugin_sha256=.*/plugin_sha256=$stand_in_hash/" "$here/forge/pin.txt" \
+    >"$work/$layout/scripts/forge/pin.txt"
+done
+sed 's/^llvm_units=.*/llvm_units=zerocopy, framebind_core/' "$work/plain/scripts/forge/pin.txt" \
+  >"$work/listed/scripts/forge/pin.txt"
+sed 's/^plugin_sha256=.*/plugin_sha256=0123 x/' "$work/plain/scripts/forge/pin.txt" \
+  >"$work/badhash/scripts/forge/pin.txt"
 ran="$work/rustc-ran"
 cat >"$work/bin/rustc" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 printf 'FORGE_OPT_DISABLE=%s\n' "${FORGE_OPT_DISABLE-<unset>}" >"$STUB_RAN"
+# The names (never the values) of the __FORGE_* variables rustc runs with, one a line.
+compgen -e | grep '^__FORGE' >"$STUB_RAN.internal" || true
 echo "RUSTC_BOOTSTRAP=${RUSTC_BOOTSTRAP-<unset>}"
 for a in "$@"; do printf '%s\n' "$a"; done
 STUB
@@ -84,12 +95,15 @@ run_wrapper() {
 }
 
 forge_env=(FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$work/target")
+# The pin's plugin hash, and the line a forge call writes to the marker and the units log.
+pin_hash="$stand_in_hash"
+marked="FORGE_OPT_DISABLE=heap2stack plugin_sha256=$pin_hash"
 
 # Every recorded call, with FRAMEBIND_FORGE_PLUGIN unset, reaches rustc unchanged, with no
 # RUSTC_BOOTSTRAP, and writes no log.
 all_fixtures="version print-host print-target probe-proc-macro2 probe-thiserror build-script
   proc-macro host-lib unit-lib-android unit-cdylib-android unit-lib-macabi unit-staticlib-macabi
-  handmade-unit-x86_64-android handmade-unit-x86_64-ios handmade-equals-forms
+  unit-staticlib-darwin handmade-unit-x86_64-android handmade-unit-x86_64-ios handmade-equals-forms
   handmade-proc-macro-target handmade-build-script-target"
 for f in $all_fixtures; do
   rm -f "$log"
@@ -98,9 +112,10 @@ for f in $all_fixtures; do
   check "off: $f writes no log" "$([ -e "$log" ] && echo log || echo none)" none
 done
 
-# With the plugin set, the target units of the four forge triples gain the backend and
+# With the plugin set, the target units of the forge triples gain the backend and
 # RUSTC_BOOTSTRAP=1, and each logs one forge line.
-for f in unit-lib-android unit-cdylib-android unit-lib-macabi unit-staticlib-macabi handmade-equals-forms; do
+for f in unit-lib-android unit-cdylib-android unit-lib-macabi unit-staticlib-macabi unit-staticlib-darwin \
+  handmade-equals-forms; do
   rm -f "$log"
   out="$(run_wrapper plain "$f" "${forge_env[@]}")"
   check "on: $f runs on forge" "$out" "$(printf 'RUSTC_BOOTSTRAP=1\n%s\n-Zcodegen-backend=%s\nexit=0' "$(fixture_lines "$f")" "$plugin")"
@@ -109,8 +124,17 @@ rm -f "$log"
 run_wrapper plain unit-lib-android "${forge_env[@]}" >/dev/null
 run_wrapper plain unit-staticlib-macabi "${forge_env[@]}" >/dev/null
 run_wrapper plain handmade-equals-forms "${forge_env[@]}" >/dev/null
-check "on: each forge unit logs one forge line, with its profile and flags" "$(cat "$log")" "$(printf 'forge framebind_core aarch64-linux-android %s debug FORGE_OPT_DISABLE=heap2stack\nforge framebind_gallery_apple aarch64-apple-ios-macabi %s debug FORGE_OPT_DISABLE=heap2stack\nforge equals_forms aarch64-apple-ios-sim %s release FORGE_OPT_DISABLE=heap2stack' \
-  "$(fixture_metadata unit-lib-android)" "$(fixture_metadata unit-staticlib-macabi)" "$(fixture_metadata handmade-equals-forms)")"
+check "on: each forge unit logs one forge line, with its profile and flags" "$(cat "$log")" "$(printf 'forge framebind_core aarch64-linux-android %s debug %s\nforge framebind_gallery_apple aarch64-apple-ios-macabi %s debug %s\nforge equals_forms aarch64-apple-ios-sim %s release %s' \
+  "$(fixture_metadata unit-lib-android)" "$marked" "$(fixture_metadata unit-staticlib-macabi)" "$marked" \
+  "$(fixture_metadata handmade-equals-forms)" "$marked")"
+
+# The native Mac library (aarch64-apple-darwin, the host's own triple) is a forge triple too: its
+# target unit logs a forge line; the host units and probes of that build carry no --target or no
+# -C metadata= (host-lib, probe-proc-macro2) and stay on LLVM below.
+rm -f "$log"
+run_wrapper plain unit-staticlib-darwin "${forge_env[@]}" >/dev/null
+check "on: the darwin unit logs one forge line" "$(cat "$log")" \
+  "forge framebind_gallery_apple aarch64-apple-darwin $(fixture_metadata unit-staticlib-darwin) debug $marked"
 
 # Every other call passes through unchanged, and an inherited RUSTC_BOOTSTRAP does not reach it.
 for f in version print-host print-target probe-proc-macro2 probe-thiserror build-script proc-macro \
@@ -205,7 +229,7 @@ for case in "licm,dse|licm,dse,heap2stack" "dse,heap2stack|dse,heap2stack" \
   run_wrapper plain unit-lib-android FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir" \
     FORGE_OPT_DISABLE="$given" >/dev/null
   check "flags: caller's '$given' on forge becomes '$want'" "$(opt_seen)" "FORGE_OPT_DISABLE=$want"
-  check "flags: caller's '$given' is the marker's" "$(marker_of "$dir")" "FORGE_OPT_DISABLE=$want"
+  check "flags: caller's '$given' is the marker's" "$(marker_of "$dir")" "FORGE_OPT_DISABLE=$want plugin_sha256=$pin_hash"
   run_wrapper plain host-lib FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir" \
     FORGE_OPT_DISABLE="$given" >/dev/null
   check "flags: caller's '$given' on LLVM stays '$given'" "$(opt_seen)" "FORGE_OPT_DISABLE=$given"
@@ -216,6 +240,40 @@ run_wrapper plain unit-lib-android CARGO_TARGET_DIR="$work/off-flags" FORGE_OPT_
 check "off: a caller's FORGE_OPT_DISABLE reaches rustc unchanged" "$(opt_seen)" FORGE_OPT_DISABLE=dse
 check "off: no marker is written" "$(marker_of "$work/off-flags")" none
 
+# The __FORGE_* names the stub rustc ran with, separated by spaces, or "none" when it did not
+# run.
+internal_seen() {
+  if [ -e "$ran" ]; then
+    printf '%s' "$(tr '\n' ' ' <"$ran.internal")"
+  else
+    echo none
+  fi
+}
+
+# forge reads __FORGE_* names as its internal switches (0.2.1's plugin hands the whole crate to
+# LLVM with __FORGE_LLVM_CODEGEN=1, and the units log still says forge): an inherited one reaches
+# no rustc, on a forge call, on an LLVM call of a forge build, or with the plugin unset, and the
+# wrapper prints nothing about it. A name that only looks alike is kept.
+internal_env=(__FORGE_LLVM_CODEGEN=1 __FORGE_X=1 __FORGEX=1)
+for case in "a forge call|unit-lib-android|on" "an LLVM call|host-lib|on" \
+  "a listed crate|unit-lib-android|listed" "the plugin unset|unit-lib-android|off"; do
+  name="${case%%|*}"
+  rest="${case#*|}"
+  f="${rest%%|*}"
+  mode="${rest#*|}"
+  dir="$work/internal-$cases"
+  case "$mode" in
+    off) out="$(run_wrapper plain "$f" CARGO_TARGET_DIR="$dir" "${internal_env[@]}")" ;;
+    listed) out="$(run_wrapper listed "$f" FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir" "${internal_env[@]}")" ;;
+    *) out="$(run_wrapper plain "$f" FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir" "${internal_env[@]}")" ;;
+  esac
+  check "internal: $name runs" "$(printf '%s\n' "$out" | tail -1)" exit=0
+  check "internal: $name gets no __FORGE_ name" "$(internal_seen)" "__FORGEX "
+  check "internal: $name prints nothing" "$(wc -c <"$work/stderr" | tr -d ' ')" 0
+done
+out="$(run_wrapper plain unit-lib-android FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$work/internal-forge" __FORGE_LLVM_CODEGEN=1)"
+check "internal: a forge call still loads the plugin" "$(printf '%s\n' "$out" | tail -2 | head -1)" "-Zcodegen-backend=$plugin"
+
 # The first forge call writes the marker; the calls that stay on LLVM write none.
 dir="$work/marker-first"
 for f in version host-lib handmade-unit-x86_64-android proc-macro; do
@@ -224,7 +282,7 @@ done
 check "marker: LLVM calls write no marker" "$(marker_of "$dir")" none
 out="$(run_wrapper plain unit-lib-android FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir")"
 check "marker: the first forge call runs" "$(printf '%s\n' "$out" | tail -1)" exit=0
-check "marker: the first forge call writes it" "$(marker_of "$dir")" FORGE_OPT_DISABLE=heap2stack
+check "marker: the first forge call writes it" "$(marker_of "$dir")" "$marked"
 out="$(run_wrapper plain unit-cdylib-android FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir")"
 check "marker: a later forge call with the same flags runs" "$(printf '%s\n' "$out" | tail -1)" exit=0
 
@@ -241,8 +299,61 @@ refused_folder() {
 }
 dir="$work/marker-other"
 mkdir -p "$dir"
-printf 'FORGE_OPT_DISABLE=dse,heap2stack\n' >"$dir/framebind-forge-flags"
-refused_folder "a marker of other flags" "$dir" FORGE_OPT_DISABLE=dse,heap2stack
+printf 'FORGE_OPT_DISABLE=dse,heap2stack plugin_sha256=%s\n' "$pin_hash" >"$dir/framebind-forge-flags"
+refused_folder "a marker of other flags" "$dir" "FORGE_OPT_DISABLE=dse,heap2stack plugin_sha256=$pin_hash"
+check "refused: a marker of other flags: says so" "$(grep -c 'with other flags than FORGE_OPT_DISABLE=heap2stack:' "$work/stderr")" 1
+# cargo compiles no unit again when only the plugin changes, so a folder another plugin built is
+# refused by its marker: one that names another hash, and one marked before the hash was recorded.
+zeros="$(printf '0%.0s' $(seq 64))"
+dir="$work/marker-other-plugin"
+mkdir -p "$dir"
+printf 'FORGE_OPT_DISABLE=heap2stack plugin_sha256=%s\n' "$zeros" >"$dir/framebind-forge-flags"
+refused_folder "a marker of another plugin" "$dir" "FORGE_OPT_DISABLE=heap2stack plugin_sha256=$zeros"
+check "refused: a marker of another plugin: says so" "$(command cat "$work/stderr")" \
+  "forge-rustc: CARGO_TARGET_DIR was built with another forge plugin: delete it, build again"
+dir="$work/marker-flags-only"
+mkdir -p "$dir"
+printf 'FORGE_OPT_DISABLE=heap2stack\n' >"$dir/framebind-forge-flags"
+refused_folder "a marker with no plugin hash" "$dir" FORGE_OPT_DISABLE=heap2stack
+check "refused: a marker with no plugin hash: says another plugin" "$(grep -c 'with another forge plugin' "$work/stderr")" 1
+# A fresh folder is marked with the pin's hash, and its forge line carries it.
+dir="$work/marker-fresh"
+run_wrapper plain unit-lib-android FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir" >/dev/null
+check "marker: a fresh folder gets the pin's plugin hash" "$(marker_of "$dir")" "$marked"
+check "marker: the forge line carries the plugin hash" "$(awk '{ print $7 }' "$dir/framebind-forge-units.log")" "plugin_sha256=$pin_hash"
+# The first marking hashes the plugin itself: a build run by hand with another plugin file, and
+# no forge-pin.sh check before it, cannot mark a folder with the pin's hash.
+dir="$work/marker-wrong-plugin"
+out="$(run_wrapper plain unit-lib-android FRAMEBIND_FORGE_PLUGIN="$other_plugin" CARGO_TARGET_DIR="$dir")"
+check "refused: another plugin file at first marking: exits non-zero" "$(exit_kind "$(printf '%s\n' "$out" | tail -1)")" nonzero
+check "refused: another plugin file at first marking: runs no rustc" "$([ -e "$ran" ] && echo ran || echo none)" none
+check "refused: another plugin file at first marking: says so" "$(command cat "$work/stderr")" \
+  "forge-rustc: FRAMEBIND_FORGE_PLUGIN is not the plugin pin.txt names (its SHA-256 differs)"
+check "refused: another plugin file at first marking: no marker" "$(marker_of "$dir")" none
+# Later calls read the hash from the pin and do not hash the plugin again.
+out="$(run_wrapper plain unit-cdylib-android FRAMEBIND_FORGE_PLUGIN="$other_plugin" CARGO_TARGET_DIR="$work/marker-fresh")"
+check "marker: a marked folder does not hash the plugin again" "$(printf '%s\n' "$out" | tail -1)" exit=0
+# A marker that cannot be read stops the call with its own line.
+dir="$work/marker-unreadable"
+mkdir -p "$dir"
+printf 'FORGE_OPT_DISABLE=dse\n' >"$dir/framebind-forge-flags"
+chmod 000 "$dir/framebind-forge-flags"
+out="$(run_wrapper plain unit-lib-android FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir")"
+check "refused: an unreadable marker: exits non-zero" "$(exit_kind "$(printf '%s\n' "$out" | tail -1)")" nonzero
+check "refused: an unreadable marker: says so in one line" "$(command cat "$work/stderr")" \
+  "forge-rustc: the flags marker in CARGO_TARGET_DIR cannot be read"
+chmod 644 "$dir/framebind-forge-flags"
+# An inherited __FORGE_ name that bash cannot unset (bash 3.2 lists __FORGE_A.B among the exported
+# names) stops every call with one fixed line that names no variable and no value.
+for f in unit-lib-android version; do
+  out="$(run_wrapper plain "$f" FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$work/target" '__FORGE_A.B=secret-value')"
+  check "refused: an invalid __FORGE_ name, $f: exits non-zero" "$(exit_kind "$(printf '%s\n' "$out" | tail -1)")" nonzero
+  check "refused: an invalid __FORGE_ name, $f: runs no rustc" "$([ -e "$ran" ] && echo ran || echo none)" none
+  check "refused: an invalid __FORGE_ name, $f: one fixed line" "$(command cat "$work/stderr")" \
+    "forge-rustc: an inherited variable whose name starts with __FORGE_ cannot be unset: remove it"
+done
+out="$(run_wrapper plain unit-lib-android CARGO_TARGET_DIR="$work/target" '__FORGE_A.B=secret-value')"
+check "refused: an invalid __FORGE_ name, plugin unset: exits non-zero" "$(exit_kind "$(printf '%s\n' "$out" | tail -1)")" nonzero
 dir="$work/marker-none"
 mkdir -p "$dir"
 printf 'forge framebind_text aarch64-linux-android 0123 release\n' >"$dir/framebind-forge-units.log"
@@ -267,7 +378,7 @@ dir="$work/marker-llvm-only"
 mkdir -p "$dir"
 printf 'llvm framebind_core aarch64-linux-android 0123 debug listed\n' >"$dir/framebind-forge-units.log"
 out="$(run_wrapper plain unit-lib-android FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir")"
-check "marker: a log of llvm lines only is tied" "$(printf '%s\n' "$out" | tail -1) $(marker_of "$dir")" "exit=0 FORGE_OPT_DISABLE=heap2stack"
+check "marker: a log of llvm lines only is tied" "$(printf '%s\n' "$out" | tail -1) $(marker_of "$dir")" "exit=0 $marked"
 
 # A forge build that is set up wrong stops before rustc runs, with one line on stderr, on a forge
 # unit and on a call that writes no log line (rustc -vV).
@@ -293,6 +404,15 @@ refused "a CARGO_TARGET_DIR under a folder that is not writable" FRAMEBIND_FORGE
 refused "a FORGE_OPT_DISABLE with a space" "${forge_env[@]}" FORGE_OPT_DISABLE="dse heap2stack"
 refused "a FORGE_OPT_DISABLE with a semicolon" "${forge_env[@]}" FORGE_OPT_DISABLE="dse;x"
 refused "a FORGE_OPT_DISABLE in capitals" "${forge_env[@]}" FORGE_OPT_DISABLE=DSE
+# A pin whose plugin_sha256 is not 64 hexadecimal digits stops a forge build before rustc runs.
+for f in unit-lib-android version; do
+  out="$(run_wrapper badhash "$f" FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$work/badhash-target")"
+  check "refused: a bad plugin_sha256, $f: exits non-zero" "$(exit_kind "$(printf '%s\n' "$out" | tail -1)")" nonzero
+  check "refused: a bad plugin_sha256, $f: runs no rustc" "$([ -e "$ran" ] && echo ran || echo none)" none
+  check "refused: a bad plugin_sha256, $f: says so in one line" "$(wc -l <"$work/stderr" | tr -d ' ') $(grep -c plugin_sha256 "$work/stderr")" "1 1"
+done
+check "refused: a bad plugin_sha256 writes no marker" "$(marker_of "$work/badhash-target")" none
+
 # The first call of a clean build, rustc -vV, comes before cargo makes the target folder.
 out="$(run_wrapper plain version FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$work/fresh/forge")"
 check "on: a missing target folder is made" "$(printf '%s\n' "$out" | tail -1) $([ -d "$work/fresh/forge" ] && echo made || echo none)" "exit=0 made"

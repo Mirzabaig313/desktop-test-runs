@@ -968,8 +968,11 @@ fn a_fallback_font_retired_after_loading_is_skipped() {
     let after_a = crate::fallback::Carry {
         text: Some(1),
         any: Some(1),
+        script: None,
     };
-    assert_eq!(fonts.itemise_after("\u{3001}", after_a).0, vec![(0..3, 2)]);
+    let runs = fonts.itemise_after("\u{3001}", after_a).0;
+    let fonts_of: Vec<_> = runs.into_iter().map(|r| (r.range, r.font)).collect();
+    assert_eq!(fonts_of, vec![(0..3, 2)]);
     // New text: a.ttf's slot is missing, so its characters go to b.ttf, and a.ttf's bytes
     // are let go.
     assert_eq!(fonts.itemise("\u{672C}"), vec![(0..3, 2)]);

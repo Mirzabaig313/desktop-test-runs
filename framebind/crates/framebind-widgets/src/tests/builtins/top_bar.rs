@@ -524,12 +524,14 @@ fn push_frames(bar: impl FnOnce(Navigator) -> TopBar + 'static) -> Vec<u64> {
 /// `keyboard_inset` signal (2026-12-11), the only change since the last pass that runs in this
 /// test; the one-operation step is not traced further. `LARGE_PUSH_OPS` did not move. On
 /// harfrust (2026-12-12) each first frame is 16 fewer, 85 and 86: it lays out one text and
-/// shapes one run, 10 and 6 fewer operations with the Latin fixture font.
+/// shapes one run, 10 and 6 fewer operations with the Latin fixture font. Since each font keeps
+/// its shape plans (2026-12-15) the run finds its plan: each first frame is 27 fewer, 58 and 59.
+/// Since a run's glyphs go straight into the paragraph's list (2026-12-15), 2 fewer again.
 const LARGE_PUSH_OPS: [u64; 22] = [
-    85, 66, 54, 50, 56, 48, 46, 50, 49, 47, 48, 46, 48, 46, 48, 46, 46, 46, 46, 46, 46, 46,
+    56, 66, 54, 50, 56, 48, 46, 50, 49, 47, 48, 46, 48, 46, 48, 46, 46, 46, 46, 46, 46, 46,
 ];
 const PLAIN_PUSH_OPS: [u64; 22] = [
-    86, 64, 58, 49, 55, 48, 46, 47, 50, 46, 48, 46, 46, 46, 48, 46, 46, 46, 46, 46, 46, 46,
+    57, 64, 58, 49, 55, 48, 46, 47, 50, 46, 48, 46, 46, 46, 48, 46, 46, 46, 46, 46, 46, 46,
 ];
 
 #[test]

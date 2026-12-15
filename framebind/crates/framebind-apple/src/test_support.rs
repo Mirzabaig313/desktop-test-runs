@@ -1,6 +1,7 @@
 //! What this crate's tests share: a C log callback that records into the calling thread, the
-//! fixture font, a font entry builder, the counting allocator, the gallery in an app, and the
-//! accessibility glue's element port and hook.
+//! fixture font, a font entry builder, the counting allocator, the gallery in an app, the
+//! elements an assistive technology reaches in a tree, and the accessibility glue's element port
+//! and hook.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -9,11 +10,14 @@ use std::rc::{Rc, Weak};
 use std::sync::{Mutex, PoisonError};
 
 use accesskit::NodeId;
+use accesskit_consumer::Tree;
 use framebind_core::{App, Capitalize, EnterAction, InputConfig, InputKind};
 use framebind_host::testing::heap::Counting;
 use framebind_text::{Font, FontCollection, TextPainter};
 
-use crate::accessibility::{ElementPort, Hook, Layout, Posting, Shared, Target};
+use crate::accessibility::{
+    ElementPort, ElementRule, Hook, Layout, Posting, Shared, Target, element_children, label,
+};
 use crate::codes::{EDITOR_NO_SUGGESTIONS, EDITOR_NO_WRITING_TOOLS, EDITOR_SECURE};
 use crate::fonts::{Collected, FontEntry};
 use crate::log::{self, LogFn};
@@ -180,6 +184,39 @@ pub fn gallery_app(scale: f32, height: f32) -> (App, i64) {
     (app, now_ns)
 }
 
+/// Every element an assistive technology can reach from the root of `tree`, in reading order:
+/// its id, its rule and its label. The root is the view, not an element.
+pub(crate) fn reachable(tree: &Tree) -> Vec<(NodeId, ElementRule, Option<String>)> {
+    let mut found = Vec::new();
+    let mut stack = vec![tree.state().root()];
+    while let Some(node) = stack.pop() {
+        let rule = ElementRule::of(&node);
+        if !node.is_root() && rule != ElementRule::Hidden {
+            found.push((node.locate().0, rule, label(&node)));
+        }
+        stack.extend(
+            element_children(&node)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev(),
+        );
+    }
+    found
+}
+
+/// The first element of `tree` labelled `text` that an assistive technology can reach.
+pub(crate) fn find_labelled(tree: &Tree, text: &str) -> Option<NodeId> {
+    reachable(tree)
+        .into_iter()
+        .find(|(_, _, l)| l.as_deref() == Some(text))
+        .map(|(id, _, _)| id)
+}
+
+/// [`find_labelled`], for an element the test needs: panics when none is reachable.
+pub(crate) fn labelled(tree: &Tree, text: &str) -> NodeId {
+    find_labelled(tree, text).unwrap_or_else(|| panic!("a reachable element labelled {text:?}"))
+}
+
 /// What [`FakePort`] and its elements did on this thread: counts and the last values only, so
 /// recording allocates nothing.
 #[derive(Clone, Copy, Debug, Default)]
@@ -326,7 +363,7 @@ impl ElementPort for FakePort {
         note(|log| log.forgets += 1);
     }
 
-    fn post(shared: &Shared<FakeElement>, posting: &Posting) {
+    fn post(shared: &Rc<Shared<FakeElement>>, posting: &Posting) {
         let under_borrow = !shared.is_free();
         note(|log| {
             log.posts += 1;

@@ -5,15 +5,13 @@ use accesskit::{NodeId, Point, Role};
 use accesskit_consumer::Tree;
 use framebind_core::App;
 use framebind_host::testing::heap;
-use framebind_text::TextPainter;
 
 use super::super::BULLET;
 use super::super::{
-    ElementRule, Frame, TraitSet, custom_actions, element_children, frame, hint, label, traits,
-    value,
+    ElementRule, Frame, TraitSet, custom_actions, frame, hint, label, traits, value,
 };
 use super::{click, hit, with};
-use crate::test_support::{FRAME_NS, fixture_fonts};
+use crate::test_support::{FRAME_NS, gallery_app, labelled, reachable};
 
 /// The gallery in an app at `scale`, 400 points wide and 800 high unless [`Shown::sized`] says
 /// otherwise.
@@ -30,13 +28,8 @@ impl Shown {
     /// [`Shown::at`] with a window `height` points high: a tall one shows a page's rows that a
     /// phone-sized one leaves below its edge, out of the tree.
     fn sized(scale: f32, height: f32) -> Shown {
-        let painter = TextPainter::with_collection(fixture_fonts());
-        let mut app = App::new(painter, framebind_gallery::gallery);
-        app.set_viewport((400.0 * scale) as u32, (height * scale) as u32, scale);
-        app.frame(0).expect("the first frame paints");
-        let mut shown = Shown { app, now_ns: 0 };
-        shown.settle();
-        shown
+        let (app, now_ns) = gallery_app(scale, height);
+        Shown { app, now_ns }
     }
 
     /// Frames until a transition or a scroll has ended.
@@ -73,36 +66,6 @@ impl Shown {
         shown.press_role(Role::ListItem, title);
         shown
     }
-}
-
-/// Every element an assistive technology can reach from the root, in reading order: its id,
-/// its rule and its label.
-fn reachable(tree: &Tree) -> Vec<(NodeId, ElementRule, Option<String>)> {
-    let mut found = Vec::new();
-    let mut stack = vec![tree.state().root()];
-    while let Some(node) = stack.pop() {
-        let rule = ElementRule::of(&node);
-        if node.is_root() {
-            // The root is the view itself, not an element.
-        } else if rule != ElementRule::Hidden {
-            found.push((node.locate().0, rule, label(&node)));
-        }
-        stack.extend(
-            element_children(&node)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev(),
-        );
-    }
-    found
-}
-
-fn labelled(tree: &Tree, text: &str) -> NodeId {
-    reachable(tree)
-        .into_iter()
-        .find(|(_, _, l)| l.as_deref() == Some(text))
-        .map(|(id, _, _)| id)
-        .unwrap_or_else(|| panic!("a reachable element labelled {text:?}"))
 }
 
 /// Home's controls as UIKit reads them: the Counter's buttons, the theme control's segments and

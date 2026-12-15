@@ -594,7 +594,7 @@ impl PluginBridge {
                     channel: channel.name(),
                     method,
                     sensitive: channel.is_sensitive(),
-                    max_message: channel.limit(),
+                    max_message: channel.message_limit(),
                     payload,
                 });
                 return (id, Ok(()));
@@ -674,7 +674,7 @@ impl PluginBridge {
             }
             let wanted = Listening {
                 sensitive: channel.is_sensitive(),
-                max_message: channel.limit(),
+                max_message: channel.message_limit(),
             };
             match state.listening.entry(channel.name()) {
                 Entry::Occupied(mut e) => {
@@ -781,7 +781,7 @@ impl State {
     fn refusal(&self, channel: &Channel, payload: &[u8]) -> Option<PluginError> {
         if self.closed {
             Some(PluginError::HostGone)
-        } else if payload.len() > channel.limit() {
+        } else if payload.len() > channel.message_limit() {
             Some(PluginError::TooLarge)
         } else if self.native.is_none() {
             Some(PluginError::Missing)
@@ -798,7 +798,7 @@ impl Pending {
         Pending {
             channel: channel.name(),
             sensitive: channel.is_sensitive(),
-            max_message: channel.limit(),
+            max_message: channel.message_limit(),
             waiter,
             token: None,
             cancel_owed: false,

@@ -111,6 +111,11 @@ objc2-ui-kit = { version = "=0.3.2", default-features = false }
 # forbids `unsafe`. Default features. 0.47.0 is the latest release (2026-11-10). MIT OR
 # Apache-2.0.
 read-fonts = "=0.47.0"
+# framebind-linux event loop: `poll` over the Wayland display's descriptor, the wake `eventfd`
+# and the deadline `timerfd` (D-DESKTOP-06, desktop spec Q5), as safe calls. Linux targets only
+# (`cfg(target_os = "linux")`). `event` holds `poll` and `eventfd`, `time` the `timerfd`.
+# 1.1.6 is the latest release (2026-10-27). Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "event", "time"] }
 rustybuzz = "=0.20.1"
 swash = "=0.2.10"
 # framebind-text COLRv1 painter (`colr`): the `Painter` trait, palettes and outlines. Already
@@ -127,6 +132,18 @@ unicode-normalization = "=0.1.26"
 # a user-perceived character (combining marks, emoji sequences). Pure tables, no dependencies.
 # 1.13.3 released 2026-06-01; 1.13.0 and 1.13.1 were yanked. MIT OR Apache-2.0.
 unicode-segmentation = "=1.13.3"
+# framebind-linux: the backend under `wayland-client`, pinned to the resolver's pick so a lock
+# update cannot move it; its features come through `wayland-client`'s. Linux targets only. 0.3.17
+# is the latest release (2026-08-14). MIT.
+wayland-backend = "=0.3.17"
+# framebind-linux Wayland connection (D-DESKTOP-06, desktop spec Q3). Linux targets only. The
+# `system` backend is `libwayland-client`, whose `wl_display*` and `wl_surface*` the Vulkan
+# surface needs, and `dlopen` loads that library at run time instead of linking it. 0.31.15 is
+# the latest release (2026-07-22). MIT.
+wayland-client = { version = "=0.31.15", features = ["system", "dlopen"] }
+# framebind-linux protocols: `xdg-shell` (stable, in `client`) and `xdg-decoration`
+# (`unstable`). Linux targets only. 0.32.13 is the latest release (2026-06-19). MIT.
+wayland-protocols = { version = "=0.32.13", features = ["client", "unstable"] }
 # framebind-text COLRv1 painter (`colr`): antialiased path coverage. Already shipped through
 # swash; same version, and its default features (`eval`, `std`) are the ones swash turns on.
 zeno = "=0.3.3"

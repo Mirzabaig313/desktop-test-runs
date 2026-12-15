@@ -10,7 +10,6 @@
 //! [`FontCollection::read_in_background`] hands them to a worker thread; text then draws with
 //! the primary font until the worker answers, and is laid out again.
 
-use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -25,8 +24,11 @@ use crate::unwind::drop_panic_payload;
 
 mod chain;
 mod cmap;
+mod script;
 
 use cmap::Subtable;
+use script::push_run;
+pub(crate) use script::{Carry, TextRun, script_settled_from};
 
 pub use chain::{ChainFont, FaceName};
 
@@ -431,14 +433,6 @@ impl Slot {
             self.state = State::Probed(c);
         }
     }
-}
-
-/// What itemising leaves for the text after it: the font of the last text cluster (not
-/// neutral, not emoji) and of the last cluster of any kind.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct Carry {
-    pub text: Option<u32>,
-    pub any: Option<u32>,
 }
 
 /// The outcome of a lookup that may have to wait for the worker.
@@ -853,6 +847,23 @@ impl FontCollection {
         &self.primary
     }
 
+    /// Drops the shape plans of every font: which scripts a font kept plans for tells what
+    /// kinds of text it shaped.
+    pub(crate) fn clear_shape_plans(&self) {
+        self.primary.shape_plans().clear();
+        for slot in &self.slots {
+            if let State::Loaded(font, _) = &slot.state {
+                font.shape_plans().clear();
+            }
+        }
+    }
+
+    /// Whether the font with this id is a fallback font that a panic retired.
+    pub(crate) fn is_retired(&self, id: u32) -> bool {
+        let slot = usize::try_from(id).ok().and_then(|i| self.slots.get(i));
+        slot.is_some_and(Slot::is_retired)
+    }
+
     /// The font with this id, if it is loaded and not retired. Every font that shaping picked
     /// stays loaded, unless a panic in a call into its model retires it.
     pub(crate) fn font(&self, id: u32) -> Option<&Font> {
@@ -863,14 +874,8 @@ impl FontCollection {
         }
     }
 
-    /// [`Self::itemise_after`] of text with nothing before it.
-    #[cfg(test)]
-    pub(crate) fn itemise(&mut self, text: &str) -> Vec<(Range<usize>, u32)> {
-        self.itemise_after(text, Carry::default()).0
-    }
-
-    /// Splits `text` into runs of one font each, as (byte range, font id), in text order and
-    /// covering all of `text`.
+    /// Splits `text` into runs of one font and one script each ([`TextRun`]), in text order
+    /// and covering all of `text`.
     ///
     /// Each grapheme cluster goes to the first font that has a glyph for every character in it
     /// (default-ignorable characters such as ZWJ and variation selectors are not checked), so
@@ -884,23 +889,33 @@ impl FontCollection {
     /// "Hi 😀 there" is the text font's; only between emoji with no text around do they stay
     /// in the emoji font.
     ///
+    /// Each font run is then split where the script changes, by the rule of [`script`]: each
+    /// grapheme cluster gets a script, and neighbouring clusters with the same font and script
+    /// make one run.
+    ///
     /// Text that follows other text in the same paragraph (a chunk of a long one, see
     /// `wrap::chunk_ends`) passes the `carry` that text left: itemised in one go, those would
-    /// have been the fonts before it. Returns the runs and the carry after `text`.
-    pub(crate) fn itemise_after(
-        &mut self,
-        text: &str,
-        carry: Carry,
-    ) -> (Vec<(Range<usize>, u32)>, Carry) {
+    /// have been the fonts and the script before it. Returns the runs and the carry after
+    /// `text`.
+    pub(crate) fn itemise_after(&mut self, text: &str, carry: Carry) -> (Vec<TextRun>, Carry) {
         if text.is_empty() {
             return (Vec::new(), carry);
         }
         if self.slots.len() == 1 {
+            let mut runs = Vec::new();
+            let after = script::each_script_run(text, carry.script, |range, script| {
+                runs.push(TextRun {
+                    range,
+                    font: 0,
+                    script,
+                });
+            });
             let all = Carry {
                 text: Some(0),
                 any: Some(0),
+                script: after,
             };
-            return (vec![(0..text.len(), 0)], all);
+            return (runs, all);
         }
         let mut clusters: Vec<(usize, &str, Option<u32>)> = Vec::new();
         // The font of the last text (not neutral, not emoji) cluster so far.
@@ -928,7 +943,8 @@ impl FontCollection {
         }
         let mut prev: Option<u32> = carry.any;
         let mut prev_text: Option<u32> = carry.text;
-        let mut runs: Vec<(Range<usize>, u32)> = Vec::new();
+        let mut scripts = script::ScriptResolver::new(text, carry.script);
+        let mut runs: Vec<TextRun> = Vec::new();
         for (n, (i, g, picked)) in clusters.into_iter().enumerate() {
             let id = picked.unwrap_or_else(|| {
                 let near = prev.or(first);
@@ -946,15 +962,12 @@ impl FontCollection {
                 prev_text = Some(id);
             }
             prev = Some(id);
-            let end = i + g.len();
-            match runs.last_mut() {
-                Some((r, last)) if *last == id => r.end = end,
-                _ => runs.push((i..end, id)),
-            }
+            push_run(&mut runs, i..i + g.len(), id, scripts.next(i, g));
         }
         let after = Carry {
             text: prev_text,
             any: prev,
+            script: scripts.carry(),
         };
         (runs, after)
     }

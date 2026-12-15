@@ -22,9 +22,11 @@ use crate::paint::Hit;
 use crate::semantics::{A11yAction, LiveRegion, RangeValue, Role, Semantics};
 use crate::style::opacity;
 use crate::text_input::InputKind;
+use merge::Merges;
 pub(crate) use modal::{modal_in_tree, modal_root, shown_in_tree};
 use node_text::set_label_value_error;
 
+mod merge;
 mod modal;
 mod node_text;
 
@@ -156,6 +158,10 @@ impl A11yIds {
 /// [`Semantics::label`](crate::Semantics::label)). The element that paints its text, when it
 /// is another one, has no node: the runs stand for it.
 ///
+/// A [merged](crate::BuildCx::set_merge_semantics) element is one node named by its
+/// descendants; those that do not keep a node of their own have none, and what they hold
+/// hangs under the merged node.
+///
 /// An [on-top](crate::BuildCx::set_on_top) element is painted without its ancestors' clips
 /// (but its nearest clipping scroller's), and it still hangs under its nearest included
 /// ancestor here. That ancestor must be a
@@ -185,15 +191,20 @@ pub(crate) fn build(
     let mut editors: FxHashMap<ElementId, usize> = FxHashMap::default();
     let stops = scroll_stops(tree, hits, &|e| fields.contains_key(&e));
     let modal = modal_root(tree, hits);
+    let mut merges = Merges::of(tree, hits);
     for hit in hits {
         // Removed since the paint (its subtree went with it).
         let Some(element) = tree.elements.get(hit.id) else {
             continue;
         };
-        let Some((mut semantics, parent)) = placed(tree, hit, element, modal, &mut met, &editors)
+        let at = (hit, element, modal);
+        let Some((mut semantics, parent)) = placed(tree, at, &mut met, &editors, &mut merges)
         else {
             continue;
         };
+        if element.merge_semantics && semantics.label.is_none() {
+            semantics.label = merges.name(tree, hit.id);
+        }
         let bounds = rect(hit);
         let field = element.text_input.as_ref().and(fields.get(&hit.id));
         match field {
@@ -203,7 +214,8 @@ pub(crate) fn build(
             None => ids.note_no_text(hit.id),
         }
         let id = ids.id(hit.id, Part::Element);
-        let mut node = Node::new(field.map_or_else(|| role(semantics.role), |f| f.role));
+        let merged = element.merge_semantics;
+        let mut node = Node::new(node_role(field, &semantics, merged));
         node.set_bounds(bounds);
         // Taken, not cloned: nothing below reads them.
         set_label_value_error(
@@ -254,17 +266,17 @@ fn window_node(tree: &Tree, viewport: (u32, u32)) -> Node {
     window
 }
 
-/// Where `hit` goes in [`build`]: its semantics and the index of the node it hangs under, or
-/// `None` when it gets no node of its own (behind the modal, met already, an editor whose
-/// input stands for it, clipped away, or left out by being hidden or faded, which `met`
-/// records).
+/// Where `hit` (painted as `element`, with `modal` the shown modal element) goes in [`build`]:
+/// its semantics and the index of the node it hangs under, or `None` when it gets no node of
+/// its own (behind the modal, met already, an editor whose input stands for it, clipped away,
+/// left out by being hidden or faded, or taken into a merged ancestor; `met` records the last
+/// two).
 fn placed(
     tree: &Tree,
-    hit: &Hit,
-    element: &Element,
-    modal: Option<ElementId>,
+    (hit, element, modal): (&Hit, &Element, Option<ElementId>),
     met: &mut FxHashMap<ElementId, Option<usize>>,
     editors: &FxHashMap<ElementId, usize>,
+    merges: &mut Merges,
 ) -> Option<(Semantics, usize)> {
     // Behind a shown modal element: no node, as if clipped away. What lies inside the
     // modal hangs under its nearest included ancestor (the root, when all of them are
@@ -291,7 +303,27 @@ fn placed(
             return None;
         }
     };
+    // Its merged ancestor's node stands for it: what keeps a node inside it hangs there. An
+    // ancestor with no node in this build (clipped to nothing) merges nothing.
+    if let Some(m) = merges.merged_into(tree, hit.id)
+        && matches!(met.get(&m), Some(Some(_)))
+    {
+        met.insert(hit.id, Some(parent));
+        return None;
+    }
     Some((semantics, parent))
+}
+
+/// The node's role: a text input's from its kind, a [named group](merge::named_group) for a
+/// `merged` element with a name and no role of its own, else the semantics' role.
+fn node_role(field: Option<&FieldText>, semantics: &Semantics, merged: bool) -> accesskit::Role {
+    match field {
+        Some(f) => f.role,
+        None => merged
+            .then(|| merge::named_group(semantics))
+            .flatten()
+            .unwrap_or_else(|| role(semantics.role)),
+    }
 }
 
 /// The node's state flags from `semantics`, and AccessKit's `modal` flag when `modal`.
@@ -601,12 +633,14 @@ pub(crate) fn focusable(element: &Element, input_alive: bool) -> bool {
     !disabled(element)
         && match element.text_input {
             Some(_) => input_alive,
-            None => {
-                element.on_activate.is_some()
-                    || element.on_tap.is_some()
-                    || element.on_tap_at.is_some()
-            }
+            None => runs_on_click(element),
         }
+}
+
+/// Whether `element` has something a click runs: `on_activate` or a tap handler (a press
+/// handler alone only shows a pressed look). Disabled or not.
+pub(crate) fn runs_on_click(element: &Element) -> bool {
+    element.on_activate.is_some() || element.on_tap.is_some() || element.on_tap_at.is_some()
 }
 
 /// Whether `element` is adjustable ([`BuildCx::on_adjust`](crate::BuildCx::on_adjust)) and not
@@ -1249,7 +1283,8 @@ impl Drop for FieldText {
 
 fn role(role: Role) -> accesskit::Role {
     match role {
-        // Flattened by services: its children are read in its place.
+        // Flattened by services: its children are read in its place (a named merged element
+        // is a `Group` instead, see `node_role`).
         Role::Group => accesskit::Role::GenericContainer,
         Role::Label => accesskit::Role::Label,
         Role::Heading => accesskit::Role::Heading,

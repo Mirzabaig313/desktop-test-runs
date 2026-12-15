@@ -3,10 +3,12 @@
 //! The UI thread hands over at most one pending packet; a newer packet
 //! replaces it (keeping its atlas uploads). It also hands over purges
 //! ([`RenderThread::purge`]), at most `MAX_PENDING_PURGES` pending, which run
-//! in their place among the packets. Scenes the backend is done with go back to
-//! the UI thread, to build the next frame in or to be freed there, so the render
-//! thread spends no frame time on them. On a fatal error the thread drops the
-//! backend itself and stops drawing; `stop` drops it before returning.
+//! in their place among the packets, and a call that touches the window's surface
+//! ([`RenderThread::surface_call`]), at most one pending, which runs after them.
+//! Scenes the backend is done with go back to the UI thread, to build the next
+//! frame in or to be freed there, so the render thread spends no frame time on
+//! them. On a fatal error the thread drops the backend itself and stops
+//! drawing; `stop` drops it before returning.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,6 +27,9 @@ use framebind_render::scene::Scene;
 use framebind_text::unwind::drop_panic_payload;
 
 use crate::thread_name::{KernelName, RENDER_THREAD_NAME, keep_name};
+pub use surface_call::SurfaceCall;
+
+mod surface_call;
 
 /// Where the render thread writes error kinds and warning kinds.
 pub type LogSink = Box<dyn Fn(&str) + Send>;
@@ -39,6 +44,11 @@ const STALE_RETRY: Duration = Duration::from_millis(16);
 pub(crate) const MAX_PENDING_PURGES: usize = 1;
 // `Inbox::purge` is one `Option`: this bound and that field change together.
 const _: () = assert!(MAX_PENDING_PURGES == 1);
+/// Surface calls handed over that have not run: a newer one replaces the pending one (see
+/// [`RenderThread::surface_call`]).
+pub(crate) const MAX_PENDING_SURFACE_CALLS: usize = 1;
+// `Inbox::surface_call` is one `Option`: this bound and that field change together.
+const _: () = assert!(MAX_PENDING_SURFACE_CALLS == 1);
 
 #[cfg(test)]
 thread_local! {
@@ -99,6 +109,8 @@ struct Inbox {
     /// never handed back.
     epoch: u64,
     resize: Option<Size>,
+    /// The surface call handed over that has not run; one at most ([`MAX_PENDING_SURFACE_CALLS`]).
+    surface_call: Option<SurfaceCall>,
     stopping: bool,
     /// Scenes the backend is done with, for the UI thread. Two slots are enough for the
     /// render thread never to free one: `submit` empties both, and between two submits at
@@ -286,6 +298,31 @@ impl RenderThread {
         drop(emptied);
     }
 
+    /// Hands `call` to the render thread, which runs it once, between its frames: after the
+    /// packet, the purge and the resize handed over before it, and after the redraws of a stale
+    /// frame. With no packet pending it wakes the thread for the call alone; nothing is drawn.
+    ///
+    /// One call waits at most (`MAX_PENDING_SURFACE_CALLS`): a newer one replaces it, so a call
+    /// reads what it has to do from state of its own instead of counting on one run per
+    /// hand-over. None runs once the thread has stopped drawing. [`Self::stop`] drops a waiting
+    /// one and returns after a running one has finished, so the surface outlives the call as it
+    /// outlives the backend.
+    pub fn surface_call(&self, call: SurfaceCall) {
+        if !self.is_drawing() {
+            return;
+        }
+        let replaced = {
+            let mut inbox = lock(&self.shared.inbox);
+            if inbox.stopping {
+                return;
+            }
+            let replaced = inbox.surface_call.replace(call);
+            self.shared.wake.notify_one();
+            replaced
+        };
+        drop(replaced);
+    }
+
     /// How many scenes this thread's spares and packets overwrote before they were freed.
     #[cfg(test)]
     pub(crate) fn scene_wipes(&self) -> u64 {
@@ -356,7 +393,7 @@ impl RenderThread {
         *lock(&self.shared.last_report)
     }
 
-    /// Discards any pending packet and purge, lets an in-progress draw or purge finish, drops
+    /// Discards any pending packet, purge and surface call, lets an in-progress one finish, drops
     /// the backend on the render thread and joins it. The backend's drop wipes what a pending
     /// purge would have.
     pub fn stop(mut self) {
@@ -372,6 +409,7 @@ impl RenderThread {
             (
                 inbox.packet.take(),
                 inbox.purge.take(),
+                inbox.surface_call.take(),
                 inbox.spares.each_mut().map(Option::take),
             )
         };
@@ -435,6 +473,8 @@ struct Work {
     /// `purge` runs before `packet`.
     purge_first: bool,
     resize: Option<Size>,
+    /// Runs last.
+    surface_call: Option<SurfaceCall>,
 }
 
 /// Waits for work and takes all of it; `None` once the thread is stopping.
@@ -444,6 +484,7 @@ fn wait_for_work(shared: &Shared) -> Option<Work> {
         && inbox.packet.is_none()
         && inbox.resize.is_none()
         && inbox.purge.is_none()
+        && inbox.surface_call.is_none()
     {
         inbox = shared
             .wake
@@ -461,12 +502,13 @@ fn wait_for_work(shared: &Shared) -> Option<Work> {
         purge: inbox.purge.take(),
         purge_first: std::mem::take(&mut inbox.purge_first),
         resize: inbox.resize.take(),
+        surface_call: inbox.surface_call.take(),
     })
 }
 
 /// Waits up to `timeout`; false as soon as there is new work (a packet, a resize or a stop).
-/// A purge handed over meanwhile waits for the redraws: it is no newer frame, and a stale
-/// lock screen cut short would stay at the old size.
+/// A purge or a surface call handed over meanwhile waits for the redraws: it is no newer frame,
+/// and a stale lock screen cut short would stay at the old size.
 fn wait_quietly(shared: &Shared, timeout: Duration) -> bool {
     let inbox = lock(&shared.inbox);
     let (inbox, _) = shared
@@ -539,6 +581,7 @@ fn run(
             mut purge,
             purge_first,
             resize,
+            surface_call,
         } = work;
         let mut result = resize.map_or(Ok(()), |size| backend.resize(size));
         if purge_first {
@@ -555,6 +598,9 @@ fn run(
             );
         }
         result = purge_after(result, purge, backend.as_mut(), progress, &shown);
+        if let (true, Some(call)) = (goes_on(&result), surface_call) {
+            call();
+        }
         // The backend's first calls into the platform on this thread (acquire, present, a new
         // swapchain) may get it attached to the Java VM, which then renames it `Thread-<n>`.
         keep_name(&name);

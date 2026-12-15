@@ -216,6 +216,9 @@ pub(crate) struct Element {
     pub on_adjust: Option<AdjustHandler>,
     /// Its members are one Tab stop (see [`BuildCx::set_focus_group`](crate::BuildCx::set_focus_group)).
     pub focus_group: bool,
+    /// It is one accessibility node, named by its descendants (see
+    /// [`BuildCx::set_merge_semantics`](crate::BuildCx::set_merge_semantics)).
+    pub merge_semantics: bool,
     /// The key bindings of [`BuildCx::on_shortcut`](crate::BuildCx::on_shortcut), at most one
     /// for each key with its modifiers.
     pub shortcuts: Vec<ShortcutSlot>,
@@ -520,6 +523,7 @@ impl Tree {
             on_key: None,
             on_adjust: None,
             focus_group: false,
+            merge_semantics: false,
             shortcuts: Vec::new(),
             scroll_position: None,
             scroll_position_binding: None,

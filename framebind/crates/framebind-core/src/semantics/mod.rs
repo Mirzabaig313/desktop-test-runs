@@ -19,7 +19,8 @@ mod range;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Role {
-    /// No meaning of its own: its children are read in its place.
+    /// No meaning of its own: its children are read in its place. A merged element with a name
+    /// (`BuildCx::set_merge_semantics`) is read as one group.
     #[default]
     Group,
     /// Text that names or describes something.

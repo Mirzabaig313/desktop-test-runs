@@ -91,6 +91,14 @@ jobs:
           "$python" ../tools/annotate.py "$RUNNER_TEMP/test.log"
           exit "$status"
 
+      - name: Desktop build and the libraries it needs
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          scripts/build-desktop.sh linux > "$RUNNER_TEMP/desktop.log" 2>&1 || status=$?
+          echo "::notice title=Desktop build (exit $status)::$(tail -5 "$RUNNER_TEMP/desktop.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit "$status"
+
       - name: Golden lines against the Mac's
         # Writes this target's lines into the checkout only, and reports how they differ.
         if: ${{ !cancelled() }}

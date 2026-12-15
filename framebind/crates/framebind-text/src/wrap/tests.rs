@@ -19,6 +19,11 @@ fn lay(text: &str, max_width: Option<f32>, max_lines: Option<u32>) -> TextLayout
     TextPainter::new(font()).layout(text, &style(max_lines), max_width)
 }
 
+/// [`is_quiet_cut`] of a cut at `b` in the paragraph `text`.
+fn quiet(text: &str, b: usize) -> bool {
+    is_quiet_cut(text, b, script_settled_from(text))
+}
+
 fn width(text: &str) -> f32 {
     lay(text, None, None).width
 }
@@ -691,40 +696,37 @@ fn chunked_shaping_matches_shaping_whole() {
     }
     // No cut right after an emoji and its spaces: the spaces' font depends on the text
     // after them.
-    assert!(!is_quiet_cut("x\u{1F600}  y", "x\u{1F600}  ".len()));
-    assert!(is_quiet_cut("x a  y", "x a  ".len()));
+    assert!(!quiet("x\u{1F600}  y", "x\u{1F600}  ".len()));
+    assert!(quiet("x a  y", "x a  ".len()));
     // Nor after an emoji, neutral characters and then spaces; after text, neutral
     // characters and spaces it may.
-    assert!(!is_quiet_cut("x\u{1F600}!  y", "x\u{1F600}!  ".len()));
-    assert!(!is_quiet_cut(
+    assert!(!quiet("x\u{1F600}!  y", "x\u{1F600}!  ".len()));
+    assert!(!quiet(
         "\u{1F600}, (\u{2014}) y",
         "\u{1F600}, (\u{2014}) ".len()
     ));
-    assert!(is_quiet_cut("x a!  y", "x a!  ".len()));
+    assert!(quiet("x a!  y", "x a!  ".len()));
     // Nor where only neutral characters come before (they take the font after them).
-    assert!(!is_quiet_cut("!? (y", "!? ".len()));
-    assert!(is_quiet_cut(
-        "\u{1F600} a, (-) y",
-        "\u{1F600} a, (-) ".len()
-    ));
+    assert!(!quiet("!? (y", "!? ".len()));
+    assert!(quiet("\u{1F600} a, (-) y", "\u{1F600} a, (-) ".len()));
     // Only the space and ASCII punctuation may lie between the text and the cut: the
     // primary font has those, but a dash the text's font lacks may come from any font.
-    assert!(!is_quiet_cut(
+    assert!(!quiet(
         "\u{1F600} a, (\u{2014}) y",
         "\u{1F600} a, (\u{2014}) ".len()
     ));
     // Nor after a symbol, which an emoji font may draw.
-    assert!(!is_quiet_cut("a \u{2665} y", "a \u{2665} ".len()));
+    assert!(!quiet("a \u{2665} y", "a \u{2665} ".len()));
     // Before a pictograph that follows text, the emoji font's run begins.
-    assert!(is_quiet_cut("great\u{1F389} y", "great".len()));
-    assert!(is_quiet_cut("great! \u{1F389}", "great! ".len()));
-    assert!(!is_quiet_cut("\u{1F389}\u{1F389} y", "\u{1F389}".len()));
+    assert!(quiet("great\u{1F389} y", "great".len()));
+    assert!(quiet("great! \u{1F389}", "great! ".len()));
+    assert!(!quiet("\u{1F389}\u{1F389} y", "\u{1F389}".len()));
     // Not before a keycap or "©" plus VS16: a text font may draw their first character.
-    assert!(!is_quiet_cut("a1\u{FE0F}\u{20E3}", 1));
-    assert!(!is_quiet_cut("a\u{a9}\u{FE0F}", 1));
+    assert!(!quiet("a1\u{FE0F}\u{20E3}", 1));
+    assert!(!quiet("a\u{a9}\u{FE0F}", 1));
     // Not inside a grapheme: a mark on a space, a modifier on a letter.
-    assert!(!is_quiet_cut("a \u{301}b", 2));
-    assert!(!is_quiet_cut("a\u{1F3FB}b", 1));
+    assert!(!quiet("a \u{301}b", 2));
+    assert!(!quiet("a\u{1F3FB}b", 1));
 }
 
 /// Latin primary font; then a family with only "★"; then the full font as Japanese; then
@@ -795,7 +797,7 @@ struct Cuts {
 ///
 /// Every end is a grapheme boundary past the one before, and every cut has text before it.
 /// Itemised chunk by chunk, each after the carry of the one before, the paragraph gets the
-/// fonts it gets whole, forced cuts included. A cut is exact (a break opportunity that
+/// fonts and scripts it gets whole, forced cuts included. A cut is exact (a break opportunity that
 /// [`is_quiet_cut`] accepts) or forced, and a forced one is the stated exception: the
 /// `2 * max` bytes from the chunk's start hold no exact cut and the paragraph goes on
 /// after them.
@@ -807,11 +809,11 @@ fn check_chunk_ends(text: &str, max: usize, fonts: &mut FontCollection, cuts: &m
         let para = &whole[..whole.len() - terminator_len(whole)];
         from = next;
         let allowed = allowed_of(whole);
-        let exact = |b: usize| allowed.binary_search(&b).is_ok() && is_quiet_cut(para, b);
+        let exact = |b: usize| allowed.binary_search(&b).is_ok() && quiet(para, b);
         let ends = chunk_ends(para, &allowed, max);
         assert_eq!(ends.last(), Some(&para.len()), "{para:?}");
         let bounds: Vec<usize> = para.grapheme_indices(true).map(|(i, _)| i).collect();
-        let mut joined: Vec<(Range<usize>, u32)> = Vec::new();
+        let mut joined: Vec<(Range<usize>, u32, harfrust::Script)> = Vec::new();
         let mut carry = Carry::default();
         let mut start = 0;
         for (k, &end) in ends.iter().enumerate() {
@@ -837,18 +839,25 @@ fn check_chunk_ends(text: &str, max: usize, fonts: &mut FontCollection, cuts: &m
                 }
             }
             let (runs, after) = fonts.itemise_after(&para[start..end], carry);
-            for (r, id) in runs {
-                let r = r.start + start..r.end + start;
+            for run in runs {
+                let r = run.range.start + start..run.range.end + start;
                 match joined.last_mut() {
-                    Some((last, font)) if *font == id => last.end = r.end,
-                    _ => joined.push((r, id)),
+                    Some((last, font, script)) if (*font, *script) == (run.font, run.script) => {
+                        last.end = r.end;
+                    }
+                    _ => joined.push((r, run.font, run.script)),
                 }
             }
             carry = after;
             start = end;
         }
         if !para.is_empty() {
-            assert_eq!(joined, fonts.itemise(para), "fonts of {para:?} at {max}");
+            let (runs, _) = fonts.itemise_after(para, Carry::default());
+            let whole: Vec<_> = runs
+                .into_iter()
+                .map(|r| (r.range, r.font, r.script))
+                .collect();
+            assert_eq!(joined, whole, "fonts and scripts of {para:?} at {max}");
         }
     }
     cuts.forced += forced;
@@ -1040,6 +1049,114 @@ fn chunked_shaping_matches_whole_on_generated_text() {
     assert!(check.compared >= 40, "{}", check.compared);
 }
 
+/// The script each byte of `text` is shaped with, laid out by a new painter on M+ 1p alone
+/// (Latin, Cyrillic and Japanese in one font, so only the script splits its runs) in chunks
+/// of `chunk_bytes`, and the layout. Laid out as sensitive text, which is never cached, so a
+/// chunk that repeats an earlier one is shaped again and every byte is counted.
+fn byte_scripts(text: &str, chunk_bytes: usize) -> (Vec<u32>, TextLayout) {
+    use crate::test_support::full_bytes;
+    let font = crate::Font::from_bytes(full_bytes(), 0).expect("M+ 1p parses");
+    let mut painter = TextPainter::with_collection(FontCollection::single(font));
+    painter.paras_mut().set_chunk_bytes(chunk_bytes);
+    let uncached = TextStyle {
+        sensitive: true,
+        ..style(None)
+    };
+    crate::shape::take_byte_scripts();
+    let layout = painter.layout(text, &uncached, Some(300.0));
+    (crate::shape::take_byte_scripts(), layout)
+}
+
+#[test]
+fn chunked_scripts_match_whole_on_mixed_text() {
+    let texts = [
+        // Latin and Cyrillic by turns: a chunk may start with either.
+        "Notes and заметки, hello мир. Добрый день, good day. ".repeat(12),
+        // More than a chunk of digits and spaces opens the paragraph, then Cyrillic: whole,
+        // the digits take the script after them.
+        "1234 5678 ".repeat(20) + "мир, добрый день",
+        // Japanese with Latin words.
+        "日本語のテキスト and notes です。 メモ ok ".repeat(10),
+        // Greek and Cyrillic with Latin, and Arabic, which M+ 1p draws as `.notdef` but whose
+        // runs the shaper still joins across a cut by their context.
+        "Καλημέρα κόσμε, hello мир. Γεια σου, good day. ".repeat(10),
+        "مرحبا بالعالم hello, السلام عليكم ok. ".repeat(10),
+    ];
+    for (n, text) in texts.iter().enumerate() {
+        let (whole, whole_layout) = byte_scripts(text, usize::MAX);
+        assert_eq!(whole.len(), text.len(), "every byte shaped once");
+        for chunk in [16, 32, 64] {
+            let (chunked, chunked_layout) = byte_scripts(text, chunk);
+            assert_same_layout(text, &chunked_layout, &whole_layout);
+            let first_differing = chunked.iter().zip(&whole).position(|(a, b)| a != b);
+            assert_eq!(
+                first_differing, None,
+                "text {n} in chunks of {chunk}: the scripts differ from whole shaping"
+            );
+            assert_eq!(chunked.len(), whole.len(), "chunks of {chunk}");
+        }
+    }
+}
+
+/// Laid out whole and in chunks, every run is shaped with the paragraph's text on each side
+/// of it as context, up to [`MAX_CONTEXT_CHARS`] characters, across a script change and a
+/// chunk cut alike.
+#[test]
+fn every_run_reads_the_paragraph_around_it() {
+    use crate::test_support::full_bytes;
+    let texts = [
+        "Notes and заметки, hello мир. Добрый день, good day. ".repeat(6),
+        "日本語のテキスト and notes です。 メモ ok ".repeat(5),
+    ];
+    for text in &texts {
+        for chunk in [usize::MAX, 16, 32, 64] {
+            let font = crate::Font::from_bytes(full_bytes(), 0).expect("M+ 1p parses");
+            let mut painter = TextPainter::with_collection(FontCollection::single(font));
+            painter.paras_mut().set_chunk_bytes(chunk);
+            let uncached = TextStyle {
+                sensitive: true,
+                ..style(None)
+            };
+            crate::shape::take_run_contexts();
+            painter.layout(text, &uncached, Some(300.0));
+            let mut at = 0;
+            for (before, len, after) in crate::shape::take_run_contexts() {
+                let want: Vec<u32> = text[..at]
+                    .chars()
+                    .rev()
+                    .take(MAX_CONTEXT_CHARS)
+                    .map(u32::from)
+                    .collect();
+                assert_eq!(before, want, "before the run at {at}, chunks of {chunk}");
+                let want: Vec<u32> = text[at + len..]
+                    .chars()
+                    .take(MAX_CONTEXT_CHARS)
+                    .map(u32::from)
+                    .collect();
+                assert_eq!(after, want, "after the run at {at}, chunks of {chunk}");
+                at += len;
+            }
+            assert_eq!(at, text.len(), "the runs cover the paragraph");
+        }
+    }
+}
+
+/// A chunk is found in the cache only beside the text it was shaped beside: the shaper read
+/// that text as context. Forced cuts (one long word) fall every 16 bytes here.
+#[test]
+fn a_chunk_beside_other_text_is_shaped_again() {
+    let mut painter = TextPainter::new(font());
+    painter.paras_mut().set_chunk_bytes(16);
+    let first = "a".repeat(100);
+    painter.layout(&first, &style(None), None);
+    let shaped = painter.fonts().paragraphs_shaped;
+    // The chunk 0..16 changes; the chunk 16..32 keeps its text, but the characters before it
+    // are not the same, so it is shaped again too. Every later chunk comes from the cache.
+    let second = "a".repeat(14) + "b" + &"a".repeat(85);
+    painter.layout(&second, &style(None), None);
+    assert_eq!(painter.fonts().paragraphs_shaped - shaped, 2);
+}
+
 #[test]
 fn chunk_cuts_that_once_went_wrong() {
     let mut check = ChunkCheck::new();
@@ -1104,7 +1221,7 @@ fn chunk_ends_without_breaks_fall_on_graphemes() {
     let ends = chunk_ends(&mixed, &allowed, 64);
     assert!(ends.len() > 10);
     for &e in &ends[..ends.len() - 1] {
-        assert!(allowed.contains(&e) && is_quiet_cut(&mixed, e), "{e}");
+        assert!(allowed.contains(&e) && quiet(&mixed, e), "{e}");
     }
     // A chunk size too small to hold a grapheme still moves on.
     for max in [0, 1, 2] {
@@ -1797,7 +1914,14 @@ const MIXED_SCRIPT_PARAGRAPHS: [&str; 7] = [
 /// Shapes every paragraph of `paragraphs` `rounds` times as line layout does (the fixture
 /// collection, 17 px, regular, left to right) and returns the mean time per paragraph in µs.
 fn shaping_us_per_paragraph(paragraphs: &[&str], rounds: u32) -> f64 {
-    let (mut fonts, _) = crate::test_support::fixture_collection(None);
+    let (fonts, _) = crate::test_support::fixture_collection(None);
+    shaping_us_with(fonts, paragraphs, rounds)
+}
+
+/// [`shaping_us_per_paragraph`] with `fonts`.
+fn shaping_us_with(mut fonts: FontCollection, paragraphs: &[&str], rounds: u32) -> f64 {
+    // The test seams record each run, which a timing should not count.
+    crate::shape::record_runs(false);
     let mut shaper = crate::shape::Shaper::new();
     let config = crate::shape::ShapeConfig::paragraph(17.0, crate::weight::REGULAR, true);
     // One unmeasured pass loads the fonts the paragraphs fall back to.
@@ -1813,11 +1937,14 @@ fn shaping_us_per_paragraph(paragraphs: &[&str], rounds: u32) -> f64 {
         }
     }
     assert!(glyphs > 0);
-    started.elapsed().as_secs_f64() * 1e6 / (f64::from(rounds) * paragraphs.len() as f64)
+    let us = started.elapsed().as_secs_f64() * 1e6 / (f64::from(rounds) * paragraphs.len() as f64);
+    crate::shape::record_runs(true);
+    us
 }
 
 /// Prints the shaping time per paragraph of the Text page, the 100k-character Japanese note
-/// and the mixed-script set, for comparing shapers (run in release with `--nocapture`; there
+/// and the mixed-script set, and of the last two with M+ 1p alone (`FontCollection::single`),
+/// for comparing shapers (run in release with `--nocapture`; there
 /// is no timed assertion).
 #[test]
 #[ignore = "a benchmark: run in release with --nocapture"]
@@ -1834,6 +1961,12 @@ fn shaping_time_per_paragraph() {
     let page_us = shaping_us_per_paragraph(&page, rounds);
     let note_us = shaping_us_per_paragraph(&lines, rounds / 20 + 1);
     let mixed_us = shaping_us_per_paragraph(&MIXED_SCRIPT_PARAGRAPHS, rounds);
+    let m_plus = || {
+        let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
+        FontCollection::single(font)
+    };
+    let note_one_us = shaping_us_with(m_plus(), &lines, rounds / 20 + 1);
+    let mixed_one_us = shaping_us_with(m_plus(), &MIXED_SCRIPT_PARAGRAPHS, rounds);
     println!(
         "text page ({} paragraphs): {page_us:.2} us per paragraph",
         page.len()
@@ -1848,6 +1981,8 @@ fn shaping_time_per_paragraph() {
          shape to .notdef)",
         MIXED_SCRIPT_PARAGRAPHS.len()
     );
+    println!("japanese note, M+ 1p alone: {note_one_us:.2} us per paragraph");
+    println!("mixed scripts, M+ 1p alone: {mixed_one_us:.2} us per paragraph");
 }
 
 /// The baseline [`Metrics::new`] puts each fixture's line at, at 17 px in line boxes of 20 and

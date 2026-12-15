@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use read_fonts::model;
 
 use super::FontData;
+use crate::shape::plans::ShapePlans;
 use crate::unwind::drop_panic_payload;
 use crate::weight::Instances;
 
@@ -73,6 +74,9 @@ pub(super) struct Model {
     /// Set once a call panicked, before the model is taken: read without the lock, by every
     /// view of the font and every fallback lookup that meets it.
     retired: AtomicBool,
+    /// The shape plans built for the model and its instances, behind a lock of their own (never
+    /// held with `slot`'s); dropped when the font retires.
+    plans: ShapePlans,
 }
 
 impl Model {
@@ -92,6 +96,7 @@ impl Model {
                 instances: Instances::default(),
             })),
             retired: AtomicBool::new(false),
+            plans: ShapePlans::default(),
         };
         model.call(shape_probe_text)?;
         Some(model)
@@ -176,10 +181,16 @@ impl Model {
         self.lock().as_ref().map_or(0, |kept| kept.instances.len())
     }
 
+    /// The font's shape plans.
+    pub(super) fn plans(&self) -> &ShapePlans {
+        &self.plans
+    }
+
     fn retire(&self) {
         self.retired.store(true, Ordering::Release);
         let kept = self.lock().take();
         drop(kept);
+        self.plans.clear();
     }
 
     /// The slot's lock. A poisoned lock is recovered: no code that can panic runs under it (a

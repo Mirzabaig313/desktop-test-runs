@@ -545,8 +545,13 @@ fn bold_look(input: crate::LookInput) -> crate::Theme {
 /// The change frame in a look that bolds the chosen label: two labels are laid out again, which
 /// allocates once for each, and the same frame after that is steady. 274 on rustybuzz 0.20.1:
 /// 6 layouts and 3 shaped runs, 10 and 6 fewer operations each on harfrust with the Latin
-/// fixture font (2026-12-12).
-const BOLD_CHANGE_FRAME_OPS: u64 = 196;
+/// fixture font (2026-12-12). 196 before each font kept its shape plans (2026-12-15): the 3 runs
+/// find their plans, 77 fewer. Traced: "Dark" at 600 finds the Latin plan, and two 3-byte runs
+/// with no script of their own (at 500 and 600) find the plan of no script; a Latin plan costs
+/// 27 operations to build with this font (the top bar's push), so each plan of no script costs
+/// 25. 119 before a run's glyphs went straight into the paragraph's list (2026-12-15): 2 fewer
+/// for each of the 3 runs.
+const BOLD_CHANGE_FRAME_OPS: u64 = 113;
 
 #[test]
 fn a_bold_selected_label_reshapes_once_and_then_rests() {

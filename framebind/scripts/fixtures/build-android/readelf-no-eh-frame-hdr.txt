@@ -1,0 +1,86 @@
+There are 25 section headers, starting at offset 0x77e368:
+
+Section Headers:
+  [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
+  [ 0]                   NULL            0000000000000000 000000 000000 00      0   0  0
+  [ 1] .note.android.ident NOTE          0000000000000270 000270 000098 00   A  0   0  4
+  [ 2] .dynsym           DYNSYM          0000000000000308 000308 000bb8 18   A  6   1  8
+  [ 3] .gnu.version      VERSYM          0000000000000ec0 000ec0 0000fa 02   A  2   0  2
+  [ 4] .gnu.version_r    VERNEED         0000000000000fbc 000fbc 000070 00   A  6   3  4
+  [ 5] .gnu.hash         GNU_HASH        0000000000001030 001030 000174 00   A  2   0  8
+  [ 6] .dynstr           STRTAB          00000000000011a4 0011a4 000c8b 00   A  0   0  1
+  [ 7] .rela.dyn         RELA            0000000000001e30 001e30 000060 18   A  2   0  8
+  [ 8] .relr.dyn         ANDROID_RELR    0000000000001e90 001e90 000ba8 08   A  0   0  8
+  [ 9] .rela.plt         RELA            0000000000002a38 002a38 000750 18  AI  2  20  8
+  [10] .rodata           PROGBITS        0000000000003190 003190 0a3b40 00 AMS  0   0 16
+  [11] .gcc_except_table PROGBITS        00000000000a6cd0 0a6cd0 03af88 00   A  0   0  4
+  [13] .eh_frame         PROGBITS        00000000000f5b28 0f5b28 066bf4 00   A  0   0  8
+  [14] .text             PROGBITS        0000000000160740 15c740 5f3048 00  AX  0   0 64
+  [15] .plt              PROGBITS        0000000000753790 74f790 000500 00 AXy  0   0 16
+  [16] .data.rel.ro      PROGBITS        0000000000757c90 74fc90 02c678 00  WA  0   0  8
+  [17] .fini_array       FINI_ARRAY      0000000000784308 77c308 000010 00  WA  0   0  8
+  [18] .dynamic          DYNAMIC         0000000000784318 77c318 0001c0 10  WA  6   0  8
+  [19] .got              PROGBITS        00000000007844d8 77c4d8 000400 00  WA  0   0  8
+  [20] .got.plt          PROGBITS        00000000007848d8 77c8d8 000288 00  WA  0   0  8
+  [21] .relro_padding    NOBITS          0000000000784b60 77cb60 0004a0 00  WA  0   0  1
+  [22] .data             PROGBITS        0000000000788b60 77cb60 0014d0 00  WA  0   0  8
+  [23] .bss              NOBITS          000000000078a030 77e030 000958 00  WA  0   0  8
+  [24] .comment          PROGBITS        0000000000000000 77e030 000238 01  MS  0   0  1
+  [25] .shstrtab         STRTAB          0000000000000000 77e268 0000fe 00      0   0  1
+Key to Flags:
+  W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
+  L (link order), O (extra OS processing required), G (group), T (TLS),
+  C (compressed), x (unknown), o (OS specific), E (exclude),
+  R (retain), y (purecode), p (processor specific)
+
+Elf file type is DYN (Shared object file)
+Entry point 0x0
+There are 10 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x000230 0x000230 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x15c71c 0x15c71c R   0x4000
+  LOAD           0x15c740 0x0000000000160740 0x0000000000160740 0x5f3550 0x5f3550 R E 0x4000
+  LOAD           0x74fc90 0x0000000000757c90 0x0000000000757c90 0x02ced0 0x02d370 RW  0x4000
+  LOAD           0x77cb60 0x0000000000788b60 0x0000000000788b60 0x0014d0 0x001e28 RW  0x4000
+  DYNAMIC        0x77c318 0x0000000000784318 0x0000000000784318 0x0001c0 0x0001c0 RW  0x8
+  GNU_RELRO      0x74fc90 0x0000000000757c90 0x0000000000757c90 0x02ced0 0x02d370 R   0x1
+  GNU_EH_FRAME   0x0e1c58 0x00000000000e1c58 0x00000000000e1c58 0x013ecc 0x013ecc R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x0
+  NOTE           0x000270 0x0000000000000270 0x0000000000000270 0x000098 0x000098 R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .note.android.ident .dynsym .gnu.version .gnu.version_r .gnu.hash .dynstr .rela.dyn .relr.dyn .rela.plt .rodata .gcc_except_table .eh_frame_hdr .eh_frame 
+   02     .text .plt 
+   03     .data.rel.ro .fini_array .dynamic .got .got.plt .relro_padding 
+   04     .data .bss 
+   05     .dynamic 
+   06     .data.rel.ro .fini_array .dynamic .got .got.plt .relro_padding 
+   07     .eh_frame_hdr 
+   08     
+   09     .note.android.ident 
+   None   .comment .shstrtab 
+
+Relocation section '.rela.dyn' at offset 0x1e30 contains 4 entries:
+    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend
+0000000000784740  0000001d00000401 R_AARCH64_GLOB_DAT     0000000000000000 prctl@LIBC + 0
+00000000007847d8  0000003200000401 R_AARCH64_GLOB_DAT     0000000000000000 gettid@LIBC + 0
+0000000000784828  0000004500000401 R_AARCH64_GLOB_DAT     0000000000000000 getrandom@LIBC_P + 0
+00000000007848c8  0000004800000401 R_AARCH64_GLOB_DAT     0000000000000000 __sF@LIBC + 0
+
+Relocation section '.relr.dyn' at offset 0x1e90 contains 9372 entries:
+Index: Entry            Address           Symbolic Address
+0000:  0000000000757c90 0000000000757c90
+0001:  7272633c1249c931 0000000000757cb0
+                        0000000000757cb8
+                        0000000000757cd0
+
+Relocation section '.rela.plt' at offset 0x2a38 contains 78 entries:
+    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend
+00000000007848f0  0000000100000402 R_AARCH64_JUMP_SLOT    0000000000000000 __cxa_finalize@LIBC + 0
+00000000007848f8  0000006800000402 R_AARCH64_JUMP_SLOT    000000000017b2b0 __framebind_android_app + 0
+0000000000784900  0000000200000402 R_AARCH64_JUMP_SLOT    0000000000000000 pthread_getspecific@LIBC + 0
+0000000000784908  0000000300000402 R_AARCH64_JUMP_SLOT    0000000000000000 malloc@LIBC + 0

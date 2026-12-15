@@ -20,6 +20,16 @@
 
 mod mapping;
 mod shared;
+#[cfg(target_os = "ios")]
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "no export makes the UIKit port in this build: the tests reach the lookup, the \
+                  classes and the constants"
+    )
+)]
+mod uikit;
 
 #[cfg(test)]
 mod tests;
@@ -36,7 +46,10 @@ use framebind_core::App;
 use framebind_host::accessibility_pacing::{Pacing, PendingEvents};
 use framebind_host::host::AccessibilitySync;
 
-use mapping::{ElementRule, LayoutChange, NotificationPlan, PlanBuilder, node_at};
+pub(crate) use mapping::ElementRule;
+use mapping::{LayoutChange, NotificationPlan, PlanBuilder, node_at};
+#[cfg(test)]
+pub(crate) use mapping::{element_children, label};
 pub(crate) use shared::{Hook, Shared};
 
 /// What an answer or a notification points UIKit at.
@@ -106,7 +119,7 @@ pub(crate) trait ElementPort {
 
     /// Posts one update's notifications. [`Flushed::post`] calls it, so the caller of the flush
     /// must post only after its guard of the host is gone.
-    fn post(shared: &Shared<Self::Element>, posting: &Posting);
+    fn post(shared: &Rc<Shared<Self::Element>>, posting: &Posting);
 }
 
 /// What a flush did, and the notifications it took for the caller to post once its guard is

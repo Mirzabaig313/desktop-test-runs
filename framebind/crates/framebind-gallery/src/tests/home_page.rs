@@ -441,8 +441,11 @@ pub(super) fn ops_until_rest(p: &mut Phone, event: impl FnOnce(&mut Phone)) -> u
 /// page than the old one, adds 30 (the same with the bar left out). 424 on rustybuzz 0.20.1:
 /// the frames lay out text twice and shape one run, and harfrust saves 30 operations a layout
 /// (the line metrics build no face) and 26 a run (2026-12-12). 338 before the home screen's root
-/// became the layout's keyed child, one box and one keyed binding more (2026-12-14).
-const ADD_ONE_OPS: u64 = 354;
+/// became the layout's keyed child, one box and one keyed binding more (2026-12-14). 354 before
+/// each font kept its shape plans (2026-12-15): the one run shaped finds its plan, 29 fewer.
+/// 325 before a run's glyphs went straight into the paragraph's list, with no list of the
+/// run's own (2026-12-15): 2 fewer.
+const ADD_ONE_OPS: u64 = 323;
 /// A tap on the Reduce motion row, to the end of the knob's slide: 2 more for the same shell.
 const REDUCE_MOTION_OPS: u64 = 316;
 

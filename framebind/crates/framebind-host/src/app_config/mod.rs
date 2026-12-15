@@ -1,7 +1,9 @@
 //! What an app gives the host: its root view, declared once with `app!`.
 
 use std::fmt;
+use std::sync::Arc;
 
+use framebind_core::plugin::PlatformHalf;
 use framebind_core::{App, Density, FlingCurve, Rgba, View};
 use framebind_render::renderer_config::RendererConfig;
 use framebind_text::TextPainter;
@@ -69,6 +71,25 @@ pub struct AppConfig {
     accept_obscured_touches: bool,
     /// The page colour of each theme, set by [`AppConfig::with_page_colors`].
     page_colors: Option<fn(bool, Density) -> Rgba>,
+    /// The plugins' platform halves written in Rust ([`AppConfig::platform_half`]), in the
+    /// order given, at most [`MAX_PLATFORM_HALVES`].
+    platform_halves: Vec<Arc<dyn PlatformHalf>>,
+    /// The halves given past [`MAX_PLATFORM_HALVES`], dropped as they came; the host logs one
+    /// refusal line for each when it starts.
+    halves_past_bound: usize,
+}
+
+/// The most platform halves one app registers ([`AppConfig::platform_half`]). Past it a half
+/// is refused at start, with the fixed log line `plugin_half_refused=too_many`; its channel
+/// answers as one with no half.
+pub const MAX_PLATFORM_HALVES: usize = 32;
+
+/// The platform halves an app registered, taken out of its config when the host starts.
+pub(crate) struct PlatformHalves {
+    /// At most [`MAX_PLATFORM_HALVES`], in the order given.
+    pub(crate) halves: Vec<Arc<dyn PlatformHalf>>,
+    /// How many were given past the bound.
+    pub(crate) past_bound: usize,
 }
 
 impl AppConfig {
@@ -86,6 +107,8 @@ impl AppConfig {
             keep_text_in_background: false,
             accept_obscured_touches: false,
             page_colors: None,
+            platform_halves: Vec::new(),
+            halves_past_bound: 0,
         }
     }
 
@@ -308,6 +331,56 @@ impl AppConfig {
         self.page_colors
     }
 
+    /// Adds a plugin's platform half written in Rust. The host routes its channel's calls,
+    /// cancels, listens and unlistens to it, on threads of its own, and every other channel
+    /// where it did before (the Android host's Kotlin plugins).
+    ///
+    /// When the host starts it refuses, with one fixed log line each and no channel name, a
+    /// half whose `channel` or `concurrency` panics (`plugin_half_refused=panicked`), a
+    /// second half for one channel name (`plugin_half_refused=duplicate`), a half whose
+    /// [`concurrency`](PlatformHalf::concurrency) is outside 1 to
+    /// [`MAX_HALF_THREADS`](framebind_core::plugin::MAX_HALF_THREADS)
+    /// (`plugin_half_refused=concurrency`), and a half past [`MAX_PLATFORM_HALVES`]
+    /// (`plugin_half_refused=too_many`). A refused half's channel answers as one with no half.
+    ///
+    /// ```
+    /// use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
+    /// use framebind_host::AppConfig;
+    ///
+    /// struct Echo;
+    ///
+    /// impl PlatformHalf for Echo {
+    ///     fn channel(&self) -> Channel {
+    ///         Channel::new("example.echo")
+    ///     }
+    ///
+    ///     fn call(&self, call: HalfCall) {
+    ///         let payload = call.payload().to_vec();
+    ///         call.reply(Ok(payload));
+    ///     }
+    /// }
+    ///
+    /// let config = AppConfig::new(framebind_gallery::gallery).platform_half(Echo);
+    /// # let _ = config;
+    /// ```
+    #[must_use]
+    pub fn platform_half(mut self, half: impl PlatformHalf) -> AppConfig {
+        if self.platform_halves.len() < MAX_PLATFORM_HALVES {
+            self.platform_halves.push(Arc::new(half));
+        } else {
+            self.halves_past_bound = self.halves_past_bound.saturating_add(1);
+        }
+        self
+    }
+
+    /// The registered halves, taken out before the app is built.
+    pub(crate) fn take_platform_halves(&mut self) -> PlatformHalves {
+        PlatformHalves {
+            halves: std::mem::take(&mut self.platform_halves),
+            past_bound: std::mem::take(&mut self.halves_past_bound),
+        }
+    }
+
     /// The fling curve the app chose.
     #[doc(hidden)]
     pub fn fling_curve(&self) -> FlingCurve {
@@ -357,6 +430,7 @@ impl fmt::Debug for AppConfig {
             .field("lab_root", &self.lab_root.is_some())
             .field("zero_on_free", &self.zero_on_free)
             .field("renderer", &self.renderer)
+            .field("platform_halves", &self.platform_halves.len())
             .finish_non_exhaustive()
     }
 }

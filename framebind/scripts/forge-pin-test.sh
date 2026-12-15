@@ -392,6 +392,85 @@ chmod 755 "$work/host-locked"
 mkdir -p "$work/host-dir/framebind-forge-flags"
 check "flags: a marker path that is a folder is refused" \
   "$(flags_fn forge_flags_tie "$work/host-dir" FORGE_OPT_DISABLE=heap2stack false)" " exit=3"
+# A marker that cannot be read is its own refusal (4), and nothing is printed.
+mkdir -p "$work/host-unreadable"
+printf 'FORGE_OPT_DISABLE=heap2stack\n' >"$work/host-unreadable/framebind-forge-flags"
+chmod 000 "$work/host-unreadable/framebind-forge-flags"
+check "flags: an unreadable marker is refused as such" \
+  "$(flags_fn forge_flags_tie "$work/host-unreadable" FORGE_OPT_DISABLE=heap2stack false)" " exit=4"
+chmod 644 "$work/host-unreadable/framebind-forge-flags"
+
+# forge_unset_internal, which the wrapper and forge-test-host.sh run first: every inherited
+# __FORGE_* variable is gone from the shell and from what it runs, a name that only looks alike
+# and forge's documented FORGE_* knobs stay, and it prints nothing.
+internal_names() {
+  # shellcheck disable=SC2016 # the inner bash expands $1, $2 and the substitution, not this one
+  env __FORGE_LLVM_CODEGEN=1 __FORGE_X=1 __FORGEX=1 FORGE_OPT_DISABLE=dse "$shell" -c \
+    '. "$1"; forge_unset_internal; printf "said:%s " "$(forge_unset_internal 2>&1)"
+     "$2" -c "compgen -e" | grep FORGE | tr "\n" " "' \
+    internal "$work/scripts/forge-pin.sh" "$shell"
+}
+check "internal: inherited __FORGE_ names are unset" "$(internal_names)" "said: FORGE_OPT_DISABLE __FORGEX "
+# A name bash cannot unset (bash 3.2 lists __FORGE_A.B among the exported names): the function
+# fails and prints nothing, so its caller stops with a fixed line of its own.
+# shellcheck disable=SC2016 # the inner bash expands $1 and $code, not this one
+out="$(env '__FORGE_A.B=secret-value' "$shell" -c \
+  '. "$1"; code=0; forge_unset_internal || code=$?; echo "exit=$code"' \
+  internal "$work/scripts/forge-pin.sh" 2>&1)"
+check "internal: a name bash cannot unset fails silently" "$out" "exit=1"
+
+# forge-test-host.sh, run on the fixture install with forge-pin.sh check's stubs: the fixture's
+# bin/forge exits 0, so every test step passes at once and only the script's own logic runs. Its
+# target/forge-host marker holds the flags and the pin's plugin hash, and forge-pin.sh check runs
+# before the marker is read or written.
+cp "$here/forge-test-host.sh" "$work/scripts/"
+write_pin
+make_install "$home"
+host_run() {
+  local code=0
+  env PATH="$work/bin:$PATH" HOME="$work/home" TMPDIR="$work/tmp" FORGE_HOME="$home" \
+    STUB_VV="$fixtures/rustc-vV.txt" STUB_SYSROOT="$work/sysroot" "$@" \
+    "$shell" "$work/scripts/forge-test-host.sh" >"$work/host.out" 2>"$work/host.err" || code=$?
+  echo "exit=$code"
+}
+host_dir="$work/target/forge-host"
+host_marker() {
+  if [ -f "$host_dir/framebind-forge-flags" ]; then command cat "$host_dir/framebind-forge-flags"; else echo none; fi
+}
+zeros="$(printf '0%.0s' $(seq 64))"
+rm -rf "$work/target"
+check "host: a fresh run passes" "$(host_run)" "exit=0"
+check "host: the marker holds the flags and the pin's plugin hash" "$(host_marker)" \
+  "FORGE_OPT_DISABLE=heap2stack plugin_sha256=$plugin_sha"
+check "host: the pin step runs first" "$(grep -m1 '^== step' "$work/host.out")" "== step pin: scripts/forge-pin.sh check"
+# Refused with one line, before any test step, the marker kept: another plugin hash, a marker
+# with no hash (written before the hash was recorded), other flags.
+host_refused() {
+  local name="$1" marker="$2" want="$3"
+  mkdir -p "$host_dir"
+  printf '%s\n' "$marker" >"$host_dir/framebind-forge-flags"
+  check "host: $name: exit 2" "$(host_run)" "exit=2"
+  check "host: $name: one line" "$(command cat "$work/host.err")" "forge-test-host: $want"
+  check "host: $name: no test step" "$(grep -c '^== step heap-guard' "$work/host.out")" 0
+  check "host: $name: the marker kept" "$(host_marker)" "$marker"
+}
+host_refused "another plugin" "FORGE_OPT_DISABLE=heap2stack plugin_sha256=$zeros" \
+  "target/forge-host was built with another forge plugin: delete it, run again"
+host_refused "a marker with no plugin hash" "FORGE_OPT_DISABLE=heap2stack" \
+  "target/forge-host was built with another forge plugin: delete it, run again"
+host_refused "other flags" "FORGE_OPT_DISABLE=dse,heap2stack plugin_sha256=$plugin_sha" \
+  "target/forge-host was built with other flags than FORGE_OPT_DISABLE=heap2stack: delete it, run again"
+# A failing check stops the run before the marker is written.
+rm -rf "$work/target"
+printf 'x' >>"$home/$plugin_rel"
+check "host: a failing check stops the run" "$(host_run)" "exit=2"
+check "host: a failing check writes no marker" "$(host_marker)" none
+make_install "$home"
+# An inherited __FORGE_ name bash cannot unset stops the run with one fixed line.
+check "host: an invalid __FORGE_ name stops the run" "$(host_run '__FORGE_A.B=secret-value')" "exit=2"
+check "host: an invalid __FORGE_ name: one fixed line" "$(command cat "$work/host.err")" \
+  "forge-test-host: an inherited variable whose name starts with __FORGE_ cannot be unset: remove it"
+rm -rf "$work/target"
 
 # Bad arguments.
 out="$(pin)"

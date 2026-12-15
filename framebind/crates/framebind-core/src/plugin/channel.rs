@@ -69,11 +69,16 @@ impl Channel {
         self.name
     }
 
-    pub(crate) const fn is_sensitive(&self) -> bool {
+    /// Whether the channel is sensitive ([`Channel::sensitive`]). A host checks a message
+    /// against it, and a plugin's test ties its platform half's channel to its Rust half's.
+    pub const fn is_sensitive(&self) -> bool {
         self.sensitive
     }
 
-    pub(crate) const fn limit(&self) -> usize {
+    /// The largest message, in bytes, either way ([`Channel::max_message`]; 1 MiB unless
+    /// set). A host checks a message against it, and a plugin's test ties its platform half's
+    /// channel to its Rust half's.
+    pub const fn message_limit(&self) -> usize {
         self.max_message
     }
 

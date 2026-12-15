@@ -13,6 +13,7 @@ use framebind_render::scene::Scene;
 mod metal;
 mod present_time;
 mod purge;
+mod surface_call;
 
 fn region(n: u8) -> TextureUpload {
     TextureUpload::Region {

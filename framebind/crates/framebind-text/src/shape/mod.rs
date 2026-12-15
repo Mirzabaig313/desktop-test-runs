@@ -1,8 +1,13 @@
 use std::fmt;
+use std::sync::Arc;
+
+use zeroize::Zeroize;
 
 use crate::fallback::{Carry, FontCollection};
 use crate::font::Font;
 use crate::wrap::wipe_vec;
+
+pub(crate) mod plans;
 
 /// One shaped glyph. `x`/`y` are the pen position in pixels relative to the
 /// start of the run, y growing downwards, including the glyph's own offset.
@@ -151,9 +156,45 @@ impl ShapeConfig {
     }
 }
 
+/// The most characters on each side of a run that the shaper reads as context: harfrust
+/// 0.16.2 keeps 5 (`CONTEXT_LENGTH`) and drops the rest.
+pub(crate) const MAX_CONTEXT_CHARS: usize = 5;
+
+/// The paragraph's text on each side of a text shaped on its own (a chunk of a long
+/// paragraph, see `wrap::chunk_ends`); empty for a whole paragraph.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Around<'a> {
+    pub before: &'a str,
+    pub after: &'a str,
+}
+
+/// What a run is shaped with besides its text and [`ShapeConfig`]: its script, and the text of
+/// its paragraph on each side of it, which the shaper reads as context (Arabic joining, an
+/// Indic left matra at a word start, and no dotted circle after text).
+#[derive(Clone, Copy)]
+struct RunContext<'a> {
+    /// [`harfrust::Script::COMMON`] leaves the shaper to guess, which finds no strong script.
+    script: harfrust::Script,
+    /// The text before the run, nearest first: the shaped text's own, then the paragraph's
+    /// before that.
+    before: [&'a str; 2],
+    /// The text after the run, nearest first.
+    after: [&'a str; 2],
+}
+
+impl RunContext<'_> {
+    /// No script and no context: the shaper guesses the script from the run's first letter.
+    const NONE: RunContext<'static> = RunContext {
+        script: harfrust::Script::COMMON,
+        before: ["", ""],
+        after: ["", ""],
+    };
+}
+
 /// Shapes `text` at `px` pixels per em and the regular weight with one font (no fallback; every
-/// glyph has font id 0), as a paragraph. Characters the font lacks come back as glyph 0
-/// (`.notdef`). An unusable font yields no glyphs.
+/// glyph has font id 0), as a paragraph in one run, whose script the shaper guesses from its
+/// first letter (layout splits a paragraph by script; this does not). Characters the font
+/// lacks come back as glyph 0 (`.notdef`). An unusable font yields no glyphs.
 pub fn shape(font: &Font, text: &str, px: f32) -> Vec<ShapedGlyph> {
     let config = ShapeConfig::paragraph(px, crate::weight::REGULAR, false);
     shape_run(&mut Shaper::new(), font, 0, text, config)
@@ -163,28 +204,39 @@ pub fn shape(font: &Font, text: &str, px: f32) -> Vec<ShapedGlyph> {
         .collect()
 }
 
-/// Shapes `text` with a font per run: [`FontCollection::itemise_after`] picks the fonts, each run is
-/// shaped on its own at the same size and weight, and the runs are joined in text order.
-/// Clusters are byte offsets into `text`; with `ltr` they ascend along the result. There is no
-/// kerning or ligature across a font change (the fonts do not know each other's glyphs).
+/// Shapes `text` with a font and a script per run: [`FontCollection::itemise_after`] picks the
+/// fonts and the scripts, each run is shaped on its own at the same size and weight with its
+/// script and the text around it as context, and the runs are joined in text order. Clusters
+/// are byte offsets into `text`; with `ltr` they ascend along the result. There is no kerning
+/// or ligature across a font or script change (the fonts do not know each other's glyphs).
 pub(crate) fn shape_text(
     fonts: &mut FontCollection,
     shaper: &mut Shaper,
     text: &str,
     config: ShapeConfig,
 ) -> Run {
-    shape_text_after(fonts, shaper, text, config, Carry::default()).0
+    shape_text_after(
+        fonts,
+        shaper,
+        text,
+        config,
+        Carry::default(),
+        Around::default(),
+    )
+    .0
 }
 
-/// [`shape_text`] of text that follows other text (see [`FontCollection::itemise_after`]). The
-/// first run starts the paragraph when `config` says the text does, and the last run ends it
-/// when the text does.
+/// [`shape_text`] of text that follows other text (see [`FontCollection::itemise_after`]), with
+/// `around` the paragraph's text on each side of it. The first run starts the paragraph when
+/// `config` says the text does, and the last run ends it when the text does. Consecutive runs
+/// of one font are shaped as one group ([`shape_group`]).
 pub(crate) fn shape_text_after(
     fonts: &mut FontCollection,
     shaper: &mut Shaper,
     text: &str,
     config: ShapeConfig,
     carry: Carry,
+    around: Around<'_>,
 ) -> (Run, Carry) {
     let mut out = Run {
         glyphs: Vec::new(),
@@ -192,36 +244,43 @@ pub(crate) fn shape_text_after(
     };
     let (runs, after) = fonts.itemise_after(text, carry);
     let last = runs.len().saturating_sub(1);
-    for (k, (range, id)) in runs.into_iter().enumerate() {
-        // Itemising loads every font it picks, so this holds; a release build skips the run
-        // rather than drawing it in the wrong font.
-        debug_assert!(
-            fonts.font(id).is_some(),
-            "itemise picked font {id}, not loaded"
-        );
+    let mut first = 0;
+    while first < runs.len() {
+        let id = runs[first].font;
+        let end = runs[first..]
+            .iter()
+            .position(|run| run.font != id)
+            .map_or(runs.len(), |n| first + n);
+        let group = first;
+        let jobs = runs[first..end].iter().enumerate().map(move |(i, run)| {
+            let k = group + i;
+            RunJob {
+                text: &text[run.range.clone()],
+                start: run.range.start,
+                context: RunContext {
+                    script: run.script,
+                    before: [&text[..run.range.start], around.before],
+                    after: [&text[run.range.end..], around.after],
+                },
+                config: ShapeConfig {
+                    starts_paragraph: config.starts_paragraph && k == 0,
+                    ends_paragraph: config.ends_paragraph && k == last,
+                    ..config
+                },
+            }
+        });
+        first = end;
         let Some(font) = fonts.font(id) else {
+            // Itemising loads every font it picks, so only a font that a panic in an earlier
+            // group of this text retired is gone here; its runs draw nothing.
+            debug_assert!(fonts.is_retired(id), "itemise picked font {id}, not loaded");
             continue;
         };
-        let run_config = ShapeConfig {
-            starts_paragraph: config.starts_paragraph && k == 0,
-            ends_paragraph: config.ends_paragraph && k == last,
-            ..config
-        };
         let was_retired = font.is_retired();
-        let run = shape_run(shaper, font, id, &text[range.clone()], run_config);
+        shape_group(shaper, (font, id), config.weight, jobs, &mut out);
         if !was_retired && font.is_retired() {
             fonts.note_retired();
         }
-        let x0 = out.advance;
-        out.glyphs.extend(run.glyphs.into_iter().map(|g| RunGlyph {
-            glyph: ShapedGlyph {
-                x: g.glyph.x + x0,
-                ..g.glyph
-            },
-            cluster: g.cluster + range.start,
-            pen_x: g.pen_x + x0,
-        }));
-        out.advance += run.advance;
     }
     (out, after)
 }
@@ -237,36 +296,140 @@ pub(crate) fn shape_run(
     text: &str,
     config: ShapeConfig,
 ) -> Run {
-    let empty = || Run {
+    shape_run_in_context(shaper, font, font_id, text, config, RunContext::NONE)
+}
+
+/// [`shape_run`] with the run's script and the text around it (see [`RunContext`]).
+fn shape_run_in_context(
+    shaper: &mut Shaper,
+    font: &Font,
+    font_id: u32,
+    text: &str,
+    config: ShapeConfig,
+    context: RunContext<'_>,
+) -> Run {
+    let mut out = Run {
         glyphs: Vec::new(),
         advance: 0.0,
     };
-    if text.is_empty() {
-        return empty();
-    }
-    let buffer = &mut shaper.buffer;
-    font.call_at(config.weight, |model| {
-        shape_in(buffer, model, text, font_id, config)
-    })
-    .flatten()
-    .unwrap_or_else(empty)
+    let job = RunJob {
+        text,
+        start: 0,
+        context,
+        config,
+    };
+    let font = (font, font_id);
+    shape_group(shaper, font, config.weight, std::iter::once(job), &mut out);
+    out
 }
 
-/// Shapes `text` in `model` into `buffer`, then reads the glyphs out, positions in pixels;
-/// `None` for a font with unusable units per em or when the shaper answers an error.
+/// One run for [`shape_group`]: its text, where that text starts in the text whose glyphs the
+/// group appends to, its context and how it is shaped.
+struct RunJob<'a> {
+    text: &'a str,
+    start: usize,
+    context: RunContext<'a>,
+    config: ShapeConfig,
+}
+
+/// Shapes `jobs`, runs of one font at `weight`, in one call into the font's model with one
+/// shaper font, and appends their glyphs to `out` in order: clusters moved by each run's
+/// `start`, x positions by the advance before the run. The plans the group uses are looked up
+/// in the font once each ([`GroupPlans`]). An empty run, a font with unusable units per em and
+/// a shaper error add nothing for their run; a panic retires the font, and the group adds
+/// nothing. The buffer's context is wiped after the call, outside the panic boundary, so a
+/// panic does not leave it in the buffer.
+fn shape_group<'a>(
+    shaper: &mut Shaper,
+    (font, font_id): (&Font, u32),
+    weight: u16,
+    jobs: impl Iterator<Item = RunJob<'a>>,
+    out: &mut Run,
+) {
+    let (len, advance) = (out.glyphs.len(), out.advance);
+    let buffer = &mut shaper.buffer;
+    let kept = font.shape_plans();
+    let shaped = font.call_at(weight, |model| {
+        let Some(units) = crate::font::units_per_em(model) else {
+            return;
+        };
+        let shaper_font = harfrust::ShaperFont::new(model);
+        let mut plans = GroupPlans::default();
+        for job in jobs.filter(|job| !job.text.is_empty()) {
+            let shaping = (model, &shaper_font, kept, &mut plans);
+            shape_in(buffer, shaping, (font_id, units), &job, out);
+        }
+    });
+    wipe_context(buffer);
+    if shaped.is_none() {
+        out.glyphs.truncate(len);
+        out.advance = advance;
+    }
+}
+
+/// The plans one group has used, by script and direction: within one call into the font the
+/// model's location is fixed, so these two tell its plans apart. A group's runs alternate
+/// between a few scripts (Han and kana), and this spares each run the font's lookup, which
+/// builds a key from the model's feature variations. At most [`plans::MAX_SHAPE_PLANS`]; past
+/// that a run asks the font each time.
+#[derive(Default)]
+struct GroupPlans([Option<Arc<harfrust::ShapePlan>>; plans::MAX_SHAPE_PLANS]);
+
+impl GroupPlans {
+    /// The plan for `script` and `direction`: the group's, else the font's kept one (`kept`).
+    fn get(
+        &mut self,
+        (model, kept): (&read_fonts::model::Font, &plans::ShapePlans),
+        script: Option<harfrust::Script>,
+        direction: harfrust::Direction,
+    ) -> Arc<harfrust::ShapePlan> {
+        let same = |plan: &Arc<harfrust::ShapePlan>| {
+            plan.script() == script && plan.direction() == direction
+        };
+        if let Some(plan) = self.0.iter().flatten().find(|plan| same(plan)) {
+            return Arc::clone(plan);
+        }
+        let plan = kept.get(model, script, direction);
+        if let Some(free) = self.0.iter_mut().find(|slot| slot.is_none()) {
+            *free = Some(Arc::clone(&plan));
+        }
+        plan
+    }
+}
+
+/// What [`shape_in`] shapes with: the font's model at the group's weight, its shaper font, its
+/// kept plans and the group's.
+type Shaping<'s, 'm> = (
+    &'s read_fonts::model::Font,
+    &'s harfrust::ShaperFont<'m, 'm>,
+    &'s plans::ShapePlans,
+    &'s mut GroupPlans,
+);
+
+/// Shapes `job`'s text into `buffer` with its script and context and the plan for its script
+/// and direction (see [`Shaping`]), then appends the glyphs to `out`, positions in pixels
+/// (`units` per em), stamped `font_id`, clusters moved by the job's start and x by `out`'s
+/// advance so far. A shaper error appends nothing. The context stays in the buffer: the
+/// group wipes it.
 fn shape_in(
     buffer: &mut harfrust::Buffer,
-    model: &read_fonts::model::Font,
-    text: &str,
-    font_id: u32,
-    config: ShapeConfig,
-) -> Option<Run> {
-    let scale = config.px / f32::from(crate::font::units_per_em(model)?);
+    (model, shaper_font, kept, group): Shaping<'_, '_>,
+    (font_id, units): (u32, u16),
+    job: &RunJob<'_>,
+    out: &mut Run,
+) {
+    let (config, context, text) = (job.config, job.context, job.text);
+    let scale = config.px / f32::from(units);
     // Everything a run sets is set again here: `clear` keeps the flags, and leaves a buffer
     // that a panic left mid-shaping usable.
     buffer.clear();
     buffer.set_flags(config.flags());
     buffer.push_str(text);
+    set_context(buffer, &context);
+    if context.script != harfrust::Script::COMMON {
+        buffer.set_script(Some(context.script));
+    }
+    // Sets the direction from the script (and the script, when it was not set).
     buffer.guess_segment_properties();
     if config.ltr {
         buffer.set_direction(harfrust::Direction::LeftToRight);
@@ -276,52 +439,152 @@ fn shape_in(
         panic!("the test seam panicked with the run's text in the buffer");
     }
     #[cfg(test)]
-    {
-        record_run_script(buffer.script().unwrap_or(harfrust::Script::UNKNOWN).tag());
-        RUN_EDGES.with(|e| {
-            let edges = (config.starts_paragraph, config.ends_paragraph);
-            e.borrow_mut().push(edges);
-        });
+    record_run(buffer, text.len(), config);
+    let plan = group.get((model, kept), buffer.script(), buffer.direction());
+    let options = harfrust::ShapeOptions::new().plan(Some(&plan));
+    if harfrust::shape(shaper_font, buffer, options).is_err() {
+        return;
     }
-    let shaper_font = harfrust::ShaperFont::new(model);
-    harfrust::shape(&shaper_font, buffer, harfrust::ShapeOptions::new()).ok()?;
+    let (x0, start) = (out.advance, job.start);
     let mut pen = (0.0f32, 0.0f32);
-    let glyphs = buffer
-        .glyph_infos()
-        .iter()
-        .zip(buffer.glyph_positions())
-        .map(|(info, pos)| {
-            let g = RunGlyph {
-                glyph: ShapedGlyph {
-                    // Glyph ids are u16 in every font format we load; anything else is .notdef.
-                    id: u16::try_from(info.glyph_id).unwrap_or(0),
-                    x: pen.0 + pos.x_offset as f32 * scale,
-                    y: pen.1 - pos.y_offset as f32 * scale,
-                    font: font_id,
-                },
-                cluster: info.cluster as usize,
-                pen_x: pen.0,
-            };
-            pen.0 += pos.x_advance as f32 * scale;
-            pen.1 -= pos.y_advance as f32 * scale;
-            g
-        })
-        .collect();
-    Some(Run {
-        glyphs,
-        advance: pen.0,
-    })
+    let infos = buffer.glyph_infos().iter().zip(buffer.glyph_positions());
+    out.glyphs.extend(infos.map(|(info, pos)| {
+        let g = RunGlyph {
+            glyph: ShapedGlyph {
+                // Glyph ids are u16 in every font format we load; anything else is .notdef.
+                id: u16::try_from(info.glyph_id).unwrap_or(0),
+                x: x0 + pen.0 + pos.x_offset as f32 * scale,
+                y: pen.1 - pos.y_offset as f32 * scale,
+                font: font_id,
+            },
+            cluster: info.cluster as usize + start,
+            pen_x: x0 + pen.0,
+        };
+        pen.0 += pos.x_advance as f32 * scale;
+        pen.1 -= pos.y_advance as f32 * scale;
+        g
+    }));
+    out.advance = x0 + pen.0;
+}
+
+/// Hands the shaper up to [`MAX_CONTEXT_CHARS`] characters on each side of the run. The copies
+/// on the stack are wiped: the text may be a secret.
+fn set_context(buffer: &mut harfrust::Buffer, context: &RunContext<'_>) {
+    let mut chars = [0u32; MAX_CONTEXT_CHARS];
+    let [near, far] = context.before;
+    // harfrust takes the text before in reverse order, nearest first.
+    let n = fill(&mut chars, near.chars().rev().chain(far.chars().rev()));
+    buffer.set_pre_context_codepoints(&chars[..n]);
+    let [near, far] = context.after;
+    let n = fill(&mut chars, near.chars().chain(far.chars()));
+    buffer.set_post_context_codepoints(&chars[..n]);
+    chars.zeroize();
+}
+
+/// Overwrites the context the buffer holds, then empties it: harfrust keeps it in arrays inside
+/// the buffer, which a sensitive layout's buffer would otherwise take onto the freed stack
+/// still holding up to [`MAX_CONTEXT_CHARS`] characters of the secret on each side.
+fn wipe_context(buffer: &mut harfrust::Buffer) {
+    let zeros = [0u32; MAX_CONTEXT_CHARS];
+    buffer.set_pre_context_codepoints(&zeros);
+    buffer.set_post_context_codepoints(&zeros);
+    buffer.set_pre_context_codepoints(&[]);
+    buffer.set_post_context_codepoints(&[]);
+    zeroize::optimization_barrier(&*buffer);
+}
+
+/// Writes the first characters of `from` into `into`, as many as fit; how many it wrote.
+fn fill(into: &mut [u32; MAX_CONTEXT_CHARS], from: impl Iterator<Item = char>) -> usize {
+    let mut n = 0;
+    for (slot, c) in into.iter_mut().zip(from) {
+        *slot = u32::from(c);
+        n += 1;
+    }
+    n
 }
 
 #[cfg(test)]
 thread_local! {
-    /// The script tag of each run [`shape_run`] shaped on this thread, in order, for the tests'
-    /// script pins.
-    static RUN_SCRIPTS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The script tag and text length of each run [`shape_run`] shaped on this thread, in
+    /// order, for the tests' script pins.
+    static RUN_SCRIPTS: std::cell::RefCell<Vec<(u32, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
     /// Whether each run [`shape_run`] shaped on this thread started and ended its paragraph, in
     /// order, for the tests of the paragraph flags.
     static RUN_EDGES: std::cell::RefCell<Vec<(bool, bool)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// The context each run [`shape_run`] shaped on this thread was given, in order: the
+    /// characters before it (nearest first), its text's length in bytes, the characters after
+    /// it.
+    static RUN_CONTEXTS: std::cell::RefCell<Vec<RunContextRecord>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many shape plans this thread built.
+    static PLAN_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one shape plan built on this thread (test builds only).
+#[cfg(test)]
+pub(crate) fn count_plan_build() {
+    PLAN_BUILDS.with(|b| b.set(b.get() + 1));
+}
+
+/// The shape plans built on this thread so far (test builds only).
+#[cfg(test)]
+pub(crate) fn plan_builds() -> u64 {
+    PLAN_BUILDS.with(std::cell::Cell::get)
+}
+
+/// One entry of the test seam's record of run contexts: the code points before the run
+/// (nearest first), the run's length in bytes, the code points after it.
+#[cfg(test)]
+pub(crate) type RunContextRecord = (Vec<u32>, usize, Vec<u32>);
+
+#[cfg(test)]
+thread_local! {
+    /// Whether the test seams record each run shaped on this thread: a timing test turns them
+    /// off, as they grow a list per run.
+    static RECORDING: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Turns the recording of runs on this thread on or off (test builds only).
+#[cfg(test)]
+pub(crate) fn record_runs(on: bool) {
+    RECORDING.set(on);
+}
+
+/// Notes a run of `len` bytes the buffer holds, ready to shape: its script, its paragraph
+/// edges and its context (test builds only).
+#[cfg(test)]
+fn record_run(buffer: &harfrust::Buffer, len: usize, config: ShapeConfig) {
+    if !RECORDING.get() {
+        return;
+    }
+    let script = buffer.script().unwrap_or(harfrust::Script::UNKNOWN);
+    record_run_script(script.tag(), len);
+    RUN_EDGES.with(|e| {
+        let edges = (config.starts_paragraph, config.ends_paragraph);
+        e.borrow_mut().push(edges);
+    });
+    record_run_context(buffer, len);
+}
+
+/// Notes the context a run of `len` bytes is shaped with (test builds only).
+#[cfg(test)]
+fn record_run_context(buffer: &harfrust::Buffer, len: usize) {
+    let before = buffer.pre_context_codepoints().to_vec();
+    let after = buffer.post_context_codepoints().to_vec();
+    RUN_CONTEXTS.with(|c| c.borrow_mut().push((before, len, after)));
+}
+
+/// The contexts of the runs shaped on this thread since the last call, in order (test builds
+/// only).
+#[cfg(test)]
+pub(crate) fn take_run_contexts() -> Vec<RunContextRecord> {
+    RUN_CONTEXTS.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
 #[cfg(test)]
@@ -344,18 +607,34 @@ fn take_run_edges() -> Vec<(bool, bool)> {
     RUN_EDGES.with(|e| std::mem::take(&mut *e.borrow_mut()))
 }
 
-/// Notes the script a run is shaped with (test builds only).
+/// Notes the script a run of `len` bytes is shaped with (test builds only).
 #[cfg(test)]
-fn record_run_script(tag: harfrust::Tag) {
+fn record_run_script(tag: harfrust::Tag, len: usize) {
     let tag = u32::from_be_bytes(tag.to_be_bytes());
-    RUN_SCRIPTS.with(|s| s.borrow_mut().push(tag));
+    RUN_SCRIPTS.with(|s| s.borrow_mut().push((tag, len)));
 }
 
 /// The scripts of the runs shaped on this thread since the last call, in order (test builds
 /// only).
 #[cfg(test)]
 fn take_run_scripts() -> Vec<u32> {
-    RUN_SCRIPTS.with(|s| std::mem::take(&mut *s.borrow_mut()))
+    RUN_SCRIPTS
+        .with(|s| std::mem::take(&mut *s.borrow_mut()))
+        .into_iter()
+        .map(|(tag, _)| tag)
+        .collect()
+}
+
+/// The script each byte of the text shaped on this thread since the last call was shaped
+/// with, in shaping order, one tag per byte of each run (test builds only). Runs that cover a
+/// text in order give its bytes in order, however the text was cut into runs.
+#[cfg(test)]
+pub(crate) fn take_byte_scripts() -> Vec<u32> {
+    RUN_SCRIPTS
+        .with(|s| std::mem::take(&mut *s.borrow_mut()))
+        .into_iter()
+        .flat_map(|(tag, len)| std::iter::repeat_n(tag, len))
+        .collect()
 }
 
 #[cfg(test)]

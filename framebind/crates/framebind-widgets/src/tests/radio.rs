@@ -16,7 +16,7 @@ use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 use super::premul;
 use crate::{
     ColorRole, DEFAULT_LOOK, Look, LookInput, MAX_RADIOS, RadioStyle, Theme, button, column, radio,
-    radio_group, set_look, theme,
+    radio_group, set_look, text, theme,
 };
 
 const SCALE: f32 = 2.0;
@@ -882,4 +882,43 @@ fn font_scale_and_bold_follow_without_rebuild() {
         .collect();
     assert_ne!(regular, bold, "bold glyphs");
     assert_eq!(f.builds.get(), 1);
+}
+
+/// Inside a merged card the group keeps its node, its name and its count, with its radios
+/// below it, and its name stays out of the card's.
+#[test]
+fn a_group_in_a_merged_card_keeps_its_count() {
+    let mut app = TestApp::from_config(config(), || {
+        move |cx: &mut BuildCx| -> ElementId {
+            let card = cx.element();
+            let title = text("Notifications").build(cx);
+            let radios = [radio(NAMES[0]), radio(NAMES[1]), radio(NAMES[2])];
+            let group = radio_group(radios).label(GROUP).build(cx);
+            cx.set_children(card, &[title, group]);
+            cx.set_merge_semantics(card, true);
+            card
+        }
+    });
+    app.settle();
+    let card = app.node(&Finder::role(Role::Group));
+    assert_eq!(card.label.as_deref(), Some("Notifications"));
+    let group = app.node(&Finder::label(GROUP).and_role(Role::RadioGroup));
+    let tree = app.tree().clone();
+    let node = |id| {
+        &tree
+            .nodes
+            .iter()
+            .find(|(i, _)| *i == id)
+            .expect("in tree")
+            .1
+    };
+    assert_eq!(node(group.id).size_of_set(), Some(3));
+    assert_eq!(node(card.id).children(), [group.id]);
+    for name in NAMES {
+        let radio = app.node(&find(name));
+        assert!(
+            !node(card.id).children().contains(&radio.id),
+            "{name} is the group's"
+        );
+    }
 }

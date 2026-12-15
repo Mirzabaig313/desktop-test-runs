@@ -84,3 +84,9 @@ An app that ships this host carries the BSD notice.
 | `mapping/frames.rs` | `node.rs`: the frame source; `util.rs`: the pixel-to-point step | AccessKit (MIT) and Flutter (BSD) |
 | `mapping/events.rs` | `event.rs`: the change handler, the layout-change rule and the live-region announcements | AccessKit (MIT) |
 | `mapping/tests/shapes.rs` | `filters.rs` tests: the hit-test and focusable-container tree shapes, rewritten; `node.rs` tests: the cases for traits, container types, labels, values and frames, written afresh | AccessKit (MIT) and Flutter (BSD) |
+| `uikit/mod.rs` | `adapter.rs`: the view's answers (its elements and its hit test) through an element port | AccessKit (MIT) and Flutter (BSD) |
+| `uikit/element.rs` | `node.rs`: the element class (`PlatformNode`): the container answered when asked and the no-op setter, the label, value, hint, traits, frame, elements, container type, activation, increment, decrement, scroll and focus methods, and the trait constants | AccessKit (MIT) and Flutter (BSD) |
+| `uikit/lookup.rs` | `node.rs`: an element's node resolved through a weak reference on each read (`resolve`) | AccessKit (MIT) and Flutter (BSD) |
+| `uikit/container.rs` | `context.rs`: an element made on first ask and kept by node id, released after the map's borrow; `node.rs`: the view as the container at init; `adapter.rs`: the view's elements array, autoreleased | AccessKit (MIT) and Flutter (BSD) |
+| `uikit/notify.rs` | `event.rs`: posting `layoutChanged` with an element, and an announcement as an attributed string with the queue and priority keys | AccessKit (MIT) |
+| `uikit/symbols.rs` | `util.rs`: the `dlsym(RTLD_DEFAULT, ...)` lookups of iOS 17's toggle trait, announcement priority key and high priority | AccessKit (MIT) |

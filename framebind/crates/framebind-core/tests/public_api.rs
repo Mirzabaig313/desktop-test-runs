@@ -36,8 +36,9 @@ mod paths {
     use framebind_core::plugin::codec::{DecodeError, Reader, Writer};
     use framebind_core::plugin::testing::TestNative;
     use framebind_core::plugin::{
-        BlockingChannel, CallHandle, CancelToken, Channel, MAX_HELD_CALLS, MAX_PENDING_CALLS,
-        MAX_PENDING_EVENTS, NativeSide, Outgoing, Payload, PluginBridge, PluginError,
+        BlockingChannel, CallHandle, CancelToken, Channel, HALF_FAILED_CODE, HalfAnswer, HalfCall,
+        HalfEmitter, HalfEvents, HalfReply, MAX_HALF_THREADS, MAX_HELD_CALLS, MAX_PENDING_CALLS,
+        MAX_PENDING_EVENTS, NativeSide, Outgoing, Payload, PlatformHalf, PluginBridge, PluginError,
     };
     use framebind_core::reactive::{
         FlushReport, Memo, Runtime, Scope, Signal, app_local, create_root_scope, create_scope,

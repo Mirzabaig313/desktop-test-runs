@@ -570,8 +570,10 @@ plugin/channel.rs: CallHandle::cancel
 plugin/channel.rs: Channel::blocking
 plugin/channel.rs: Channel::call
 plugin/channel.rs: Channel::call_signal
+plugin/channel.rs: Channel::is_sensitive
 plugin/channel.rs: Channel::listen
 plugin/channel.rs: Channel::max_message
+plugin/channel.rs: Channel::message_limit
 plugin/channel.rs: Channel::name
 plugin/channel.rs: Channel::new
 plugin/channel.rs: Channel::sensitive
@@ -612,6 +614,36 @@ plugin/codec/mod.rs: Writer::u8
 plugin/codec/mod.rs: enum DecodeError
 plugin/codec/mod.rs: struct Reader
 plugin/codec/mod.rs: struct Writer
+plugin/half.rs: HalfCall::id
+plugin/half.rs: HalfCall::into_reply
+plugin/half.rs: HalfCall::is_cancelled
+plugin/half.rs: HalfCall::is_sensitive
+plugin/half.rs: HalfCall::method
+plugin/half.rs: HalfCall::new
+plugin/half.rs: HalfCall::payload
+plugin/half.rs: HalfCall::reply
+plugin/half.rs: HalfCall::take_payload
+plugin/half.rs: HalfEvents::emit
+plugin/half.rs: HalfEvents::new
+plugin/half.rs: HalfReply::id
+plugin/half.rs: HalfReply::is_cancelled
+plugin/half.rs: HalfReply::new
+plugin/half.rs: HalfReply::send
+plugin/half.rs: PlatformHalf::call
+plugin/half.rs: PlatformHalf::cancel
+plugin/half.rs: PlatformHalf::channel
+plugin/half.rs: PlatformHalf::close
+plugin/half.rs: PlatformHalf::concurrency
+plugin/half.rs: PlatformHalf::listen
+plugin/half.rs: PlatformHalf::unlisten
+plugin/half.rs: const HALF_FAILED_CODE
+plugin/half.rs: const MAX_HALF_THREADS
+plugin/half.rs: struct HalfCall
+plugin/half.rs: struct HalfEvents
+plugin/half.rs: struct HalfReply
+plugin/half.rs: trait PlatformHalf
+plugin/half.rs: type HalfAnswer
+plugin/half.rs: type HalfEmitter
 plugin/mod.rs: mod codec
 plugin/mod.rs: mod testing
 plugin/mod.rs: use blocking::BlockingChannel
@@ -628,6 +660,14 @@ plugin/mod.rs: use channel::Channel
 plugin/mod.rs: use codec::DecodeError
 plugin/mod.rs: use codec::Reader
 plugin/mod.rs: use codec::Writer
+plugin/mod.rs: use half::HALF_FAILED_CODE
+plugin/mod.rs: use half::HalfAnswer
+plugin/mod.rs: use half::HalfCall
+plugin/mod.rs: use half::HalfEmitter
+plugin/mod.rs: use half::HalfEvents
+plugin/mod.rs: use half::HalfReply
+plugin/mod.rs: use half::MAX_HALF_THREADS
+plugin/mod.rs: use half::PlatformHalf
 plugin/mod.rs: use payload::Payload
 plugin/mod.rs: use testing::TestNative
 plugin/payload.rs: Payload::into_vec
@@ -946,6 +986,7 @@ ui_channel/mod.rs: struct UiSender
 ui_channel/mod.rs: use inbox::MAX_INBOX_VALUES
 view/adjust.rs: BuildCx::on_adjust
 view/keys.rs: BuildCx::on_key
+view/merge.rs: BuildCx::set_merge_semantics
 view/mod.rs: BuildCx::accessibility_action
 view/mod.rs: BuildCx::bind_children
 view/mod.rs: BuildCx::bind_hit_outset

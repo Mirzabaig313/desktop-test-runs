@@ -1,6 +1,7 @@
 //! The host code every platform shares, for the UI framework: the app's config, the
 //! platform-neutral core of the UI-thread host ([`host::HostCore`]), the render thread, the
-//! surface slot, the plugin queue, mapped font files, strict UTF-16 decoding, the handle table,
+//! surface slot, the plugin queue, the router and threads of plugins' platform halves written
+//! in Rust ([`plugin_halves`]), mapped font files, strict UTF-16 decoding, the handle table,
 //! the panic hook's neutral part, the page lock's neutral part, the accessibility pacing
 //! ([`accessibility_pacing`]) and the `ZeroOnFree` allocator. For the desktop hosts it also
 //! holds the arming of the frame source ([`vsync_arm`]), the checked step from a window's size
@@ -40,6 +41,7 @@ pub mod lab_property;
 pub mod mapped_file;
 pub mod page_lock;
 pub mod panic_hook;
+pub mod plugin_halves;
 pub mod plugin_native;
 pub mod render_thread;
 pub mod statistics;

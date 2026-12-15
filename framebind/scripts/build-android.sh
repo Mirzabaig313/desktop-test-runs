@@ -4,7 +4,7 @@
 # checks its JNI entry point and packages it. The script then checks the APK with the SDK's
 # zipalign (build-tools 36.0.0): every uncompressed library starts on a 16 KB boundary.
 # Usage: build-android.sh [debug|release] [--app <folder>] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots]
-#                        [--lab-https-ca <pem>]
+#                        [--lab-https-ca <pem>] [--codegen forge|llvm]
 #   --app                The folder that holds the app's framebind-app.properties, relative to the
 #                        current folder. Default: the gallery (android/gallery). The manifest's
 #                        app.android.project names the Gradle root that builds the app,
@@ -21,12 +21,22 @@
 #                        -Pframebind.labHttpsCa=<absolute path>; the gallery then trusts it for
 #                        localhost alone and allows the plugin that host. A build without it
 #                        carries no such anchor. Never use for a store build.
+#   --codegen            The codegen of the gallery's arm64 library for this build. Default: codegen=
+#                        in scripts/forge/pin.txt. With forge, and only when the app is the gallery
+#                        and arm64-v8a is among the processor types, the script runs
+#                        scripts/forge-pin.sh check, passes Gradle -Pframebind.forgeWrapper and
+#                        -Pframebind.forgePlugin (the plugin then builds through scripts/forge-rustc.sh
+#                        into <workspace>/target/forge, LTO off), and after the build runs
+#                        scripts/forge-units.sh check and reads the APK's arm64 library with the NDK's
+#                        llvm-readelf: no PT_TLS segment, no TLS relocation, .eh_frame and
+#                        .eh_frame_hdr present. Any other app (../mobile/app among them) and an
+#                        x86_64-only build stay on LLVM.
 # One build at a time: two builds that compile a changed build-logic at once can fail, so a
 # second invocation exits while the lock folder android/build-logic/.gradle/app-build.lock exists.
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [debug|release] [--app <folder>] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots] [--lab-https-ca <pem>]" >&2
+  echo "usage: $0 [debug|release] [--app <folder>] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots] [--lab-https-ca <pem>] [--codegen forge|llvm]" >&2
   exit 2
 }
 
@@ -56,6 +66,47 @@ fail_setup() {
   exit 2
 }
 
+fail_check() {
+  echo "error: $1" >&2
+  exit 1
+}
+
+# After a forge build: every crate of the library has a forge line of this build's profile in
+# the units log (scripts/forge-units.sh, run only once Gradle has passed), then the arm64 library
+# as the APK packages it, stripped: readelf must read it (a LOAD segment and the section table),
+# and it holds no TLS segment and no TLS relocation, as the LLVM build holds none, and keeps the
+# unwind tables, which panics need to unwind (spec section 9.2).
+check_forge_build() {
+  local cargo_profile library scratch copy elf
+  cargo_profile=release
+  if [ "$profile" = debug ]; then cargo_profile=android-dev; fi
+  if ! "$framebind_dir/scripts/forge-units.sh" check "$workspace_dir/target/forge/framebind-forge-units.log" \
+    aarch64-linux-android "$(manifest_value app.rust.crate "$manifest")" "$cargo_profile"; then
+    fail_check "a crate of the library was not compiled by forge (scripts/forge-units.sh)"
+  fi
+  library="lib/arm64-v8a/lib$(manifest_value app.rust.crate "$manifest" | tr - _).so"
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/build-android-forge.XXXXXX")"
+  # This trap takes over the lock's trap (set after the lock folder was made), so it removes the
+  # lock too: drop neither command.
+  # shellcheck disable=SC2064 # the folders are fixed now, so the trap names them now
+  trap "rm -rf '$scratch'; rmdir '$lock'" EXIT
+  copy="$scratch/${library##*/}"
+  if ! unzip -p "$apk" "$library" >"$copy" 2>/dev/null || [ ! -s "$copy" ]; then
+    fail_check "$apk holds no $library"
+  fi
+  if ! elf="$("$readelf" -l -S -r "$copy" 2>/dev/null)" ||
+    ! grep -q '^Section Headers:' <<<"$elf" || ! grep -qE '^ +LOAD ' <<<"$elf"; then
+    fail_check "llvm-readelf could not read $library in $apk"
+  fi
+  if grep -qE '^ +TLS ' <<<"$elf"; then fail_check "$library has a PT_TLS segment"; fi
+  if grep -q 'R_AARCH64_TLS' <<<"$elf"; then fail_check "$library has a TLS relocation"; fi
+  if ! grep -qE '^ +\[ *[0-9]+\] \.eh_frame ' <<<"$elf"; then fail_check "$library has no .eh_frame section"; fi
+  if ! grep -qE '^ +\[ *[0-9]+\] \.eh_frame_hdr ' <<<"$elf"; then
+    fail_check "$library has no .eh_frame_hdr section"
+  fi
+  echo "forge: $library has no TLS and keeps .eh_frame and .eh_frame_hdr"
+}
+
 profile="debug"
 if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then
   profile="$1"
@@ -64,15 +115,17 @@ fi
 abi_choice="arm64-v8a"
 app_dir=""
 lab_ca=""
+codegen=""
 gradle_props=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --allow-screenshots) gradle_props+=(-Pframebind.allowScreenshots=true) ;;
-    --abi | --app | --lab-https-ca)
+    --abi | --app | --lab-https-ca | --codegen)
       if [ $# -lt 2 ]; then usage; fi
       case "$1" in
         --abi) abi_choice="$2" ;;
         --app) app_dir="$2" ;;
+        --codegen) codegen="$2" ;;
         *) lab_ca="$2" ;;
       esac
       shift
@@ -88,6 +141,10 @@ case "$profile" in
 esac
 case "$abi_choice" in
   arm64-v8a | x86_64 | all | device) ;;
+  *) usage ;;
+esac
+case "$codegen" in
+  "" | forge | llvm) ;;
   *) usage ;;
 esac
 
@@ -170,6 +227,54 @@ esac
 # The plugin builds and packages exactly these (`abiFilters`, `cargo ndk -t`).
 gradle_props+=("-Pframebind.abis=$(IFS=,; echo "${abis[*]}")")
 
+# forge compiles only the gallery's arm64 library (the first-party app stays on LLVM until its
+# crypto tests pass on forge-built code); the pin's switch, else this build's --codegen.
+pin="$framebind_dir/scripts/forge/pin.txt"
+if [ -z "$codegen" ]; then
+  if [ ! -f "$pin" ]; then fail_setup "$pin not found"; fi
+  codegen="$(manifest_value codegen "$pin")"
+  case "$codegen" in
+    forge | llvm) ;;
+    *) fail_setup "$pin: codegen is neither forge nor llvm" ;;
+  esac
+fi
+forge=0
+if [ "$codegen" = forge ] && [ "$app_dir" = "$framebind_dir/android/gallery" ] &&
+  [[ " ${abis[*]} " == *" arm64-v8a "* ]]; then
+  forge=1
+fi
+if [ "$forge" = 1 ]; then
+  # The NDK of the plugin's NDK_VERSION, read from its one source, whose llvm-readelf reads the
+  # library.
+  plugin_java="$framebind_dir/android/build-logic/src/main/java/dev/framebind/gradle/FramebindAppPlugin.java"
+  ndk_version=""
+  if [ -f "$plugin_java" ]; then
+    ndk_version="$(sed -n 's/^ *public static final String NDK_VERSION = "\([0-9][0-9.]*\)";$/\1/p' "$plugin_java")"
+  fi
+  case "$ndk_version" in
+    "" | *$'\n'*) fail_setup "$plugin_java: no single NDK_VERSION line" ;;
+  esac
+  ndk_dir="$sdk_dir/ndk/$ndk_version"
+  readelf=""
+  for candidate in "$ndk_dir"/toolchains/llvm/prebuilt/*/bin/llvm-readelf; do
+    if [ -x "$candidate" ]; then
+      readelf="$candidate"
+      break
+    fi
+  done
+  if [ -z "$readelf" ]; then fail_setup "llvm-readelf not found under $ndk_dir: install NDK $ndk_version"; fi
+  plugin_path="$(manifest_value plugin "$pin")"
+  if [ -z "$plugin_path" ]; then fail_setup "$pin has no plugin line"; fi
+  # forge-pin.sh check reads the same forge home and exits 2 with one line when the plugin is not
+  # the pinned one.
+  "$framebind_dir/scripts/forge-pin.sh" check || exit 2
+  gradle_props+=("-Pframebind.forgeWrapper=$framebind_dir/scripts/forge-rustc.sh"
+    "-Pframebind.forgePlugin=${FORGE_HOME:-$HOME/.forge}/$plugin_path")
+  echo "codegen: forge (aarch64-linux-android)"
+else
+  echo "codegen: llvm"
+fi
+
 # mkdir is atomic: of two invocations, one makes the folder and the other finds it. The trap is
 # set only after this invocation made it, so a lock another invocation holds is never removed.
 lock_parent="$framebind_dir/android/build-logic/.gradle"
@@ -199,6 +304,9 @@ if ! zipalign_out="$("$zipalign" -c -P 16 -v 4 "$apk" 2>&1)"; then
   printf '%s\n' "$zipalign_out" | grep 'BAD' >&2 || true
   echo "error: $apk is not aligned for 16 KB pages (zipalign -c -P 16 -v 4)" >&2
   exit 1
+fi
+if [ "$forge" = 1 ]; then
+  check_forge_build
 fi
 
 echo "APK: $apk"

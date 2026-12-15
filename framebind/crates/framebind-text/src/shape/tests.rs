@@ -143,16 +143,29 @@ fn run_hash(run: &Run) -> u64 {
     fnv1a(h, &run.advance.to_bits().to_le_bytes())
 }
 
-/// The corpus shaped with `font`: a row per text, a column per [`CORPUS_CASES`] entry.
-fn corpus_hashes(font: &Font) -> [[u64; 4]; 10] {
+/// `text` shaped as a whole paragraph as layout shapes it: itemised into runs by script (one
+/// font, so no font run splits it), each run shaped with its script.
+fn paragraph(fonts: &mut FontCollection, text: &str, weight: u16, ltr: bool) -> Run {
+    let config = ShapeConfig::paragraph(CORPUS_PX, weight, ltr);
+    shape_text(fonts, &mut Shaper::new(), text, config)
+}
+
+/// The corpus shaped with `font` alone, as layout shapes a paragraph ([`paragraph`]): a row per
+/// text, a column per [`CORPUS_CASES`] entry.
+///
+/// The `cyrillic_greek` and `mixed` texts are several runs each, one per script, so their x
+/// positions are sums over runs, which differ from those of the text shaped as one run in their
+/// last bits (at most 2e-5 px); their glyph ids, clusters and offsets are the same.
+fn corpus_hashes(font: Font) -> [[u64; 4]; 10] {
+    let mut fonts = FontCollection::single(font);
     CORPUS.map(|(_, text)| {
-        CORPUS_CASES.map(|(weight, ltr)| run_hash(&run(font, text, CORPUS_PX, weight, ltr)))
+        CORPUS_CASES.map(|(weight, ltr)| run_hash(&paragraph(&mut fonts, text, weight, ltr)))
     })
 }
 
 /// Names every case of `font` whose hash differs from its pin, and prints the rows as found,
 /// ready to paste when a change is meant.
-fn corpus_differences(name: &str, font: &Font, pins: &[[u64; 4]; 10]) -> Vec<String> {
+fn corpus_differences(name: &str, font: Font, pins: &[[u64; 4]; 10]) -> Vec<String> {
     let found = corpus_hashes(font);
     let mut differ = Vec::new();
     for (t, (text, _)) in CORPUS.iter().enumerate() {
@@ -182,10 +195,10 @@ const LATIN_PINS: [[u64; 4]; 10] = [
         0xc254ed192ae8c125,
     ],
     [
-        0x01e41c0ddf679ffc,
-        0x01e41c0ddf679ffc,
-        0x01e41c0ddf679ffc,
-        0x01e41c0ddf679ffc,
+        0x618a4c8e52493186,
+        0x618a4c8e52493186,
+        0x618a4c8e52493186,
+        0x618a4c8e52493186,
     ],
     [
         0xd9403ae3d44b3698,
@@ -200,10 +213,10 @@ const LATIN_PINS: [[u64; 4]; 10] = [
         0xd6474426e21d5099,
     ],
     [
-        0x39aff35aa9e3c9d2,
-        0x39aff35aa9e3c9d2,
-        0x39aff35aa9e3c9d2,
-        0x39aff35aa9e3c9d2,
+        0xe3be301f31f0a413,
+        0xe3be301f31f0a413,
+        0xe3be301f31f0a413,
+        0xe3be301f31f0a413,
     ],
     [
         0x3ae5b0786ae713a3,
@@ -311,10 +324,10 @@ const MPLUS_PINS: [[u64; 4]; 10] = [
         0x4150985015c3fcb9,
     ],
     [
-        0x29cd6fd7aefcf3ce,
-        0x29cd6fd7aefcf3ce,
-        0x29cd6fd7aefcf3ce,
-        0x29cd6fd7aefcf3ce,
+        0x15cb238b3f3a89e6,
+        0x15cb238b3f3a89e6,
+        0x15cb238b3f3a89e6,
+        0x15cb238b3f3a89e6,
     ],
     [
         0xd9403ae3d44b3698,
@@ -329,10 +342,10 @@ const MPLUS_PINS: [[u64; 4]; 10] = [
         0xedf0065deec90139,
     ],
     [
-        0xb7a663318b9bd24d,
-        0xb7a663318b9bd24d,
-        0xb7a663318b9bd24d,
-        0xb7a663318b9bd24d,
+        0x3c0d91d91c0b4bf9,
+        0x3c0d91d91c0b4bf9,
+        0x3c0d91d91c0b4bf9,
+        0x3c0d91d91c0b4bf9,
     ],
     [
         0x3ae5b0786ae713a3,
@@ -373,10 +386,10 @@ const VARIABLE_PINS: [[u64; 4]; 10] = [
         0x374817fd3e3f8089,
     ],
     [
-        0x01e41c0ddf679ffc,
-        0x01e41c0ddf679ffc,
-        0x9b822c59d2c84a48,
-        0x9b822c59d2c84a48,
+        0x618a4c8e52493186,
+        0x618a4c8e52493186,
+        0xa522dbcef49e051f,
+        0xa522dbcef49e051f,
     ],
     [
         0xd9403ae3d44b3698,
@@ -391,10 +404,10 @@ const VARIABLE_PINS: [[u64; 4]; 10] = [
         0x86ce35f1f7c437b4,
     ],
     [
-        0x39aff35aa9e3c9d2,
-        0x39aff35aa9e3c9d2,
-        0x3daff7e188984879,
-        0x3daff7e188984879,
+        0xe3be301f31f0a413,
+        0xe3be301f31f0a413,
+        0x7a104df48f71da45,
+        0x7a104df48f71da45,
     ],
     [
         0x3ae5b0786ae713a3,
@@ -432,19 +445,15 @@ const VARIABLE_PINS: [[u64; 4]; 10] = [
 fn shaping_corpus_matches_its_pins() {
     use crate::test_support::{full_bytes, latin_bytes, noto_colrv1_bytes, variable_latin_bytes};
     let load = |bytes: Vec<u8>| Font::from_bytes(bytes, 0).expect("fixture font");
-    let mut differ = corpus_differences("latin", &load(latin_bytes()), &LATIN_PINS);
+    let mut differ = corpus_differences("latin", load(latin_bytes()), &LATIN_PINS);
     differ.extend(corpus_differences(
         "noto",
-        &load(noto_colrv1_bytes()),
+        load(noto_colrv1_bytes()),
         &NOTO_PINS,
     ));
-    differ.extend(corpus_differences(
-        "mplus",
-        &load(full_bytes()),
-        &MPLUS_PINS,
-    ));
+    differ.extend(corpus_differences("mplus", load(full_bytes()), &MPLUS_PINS));
     let variable = load(variable_latin_bytes());
-    differ.extend(corpus_differences("variable", &variable, &VARIABLE_PINS));
+    differ.extend(corpus_differences("variable", variable, &VARIABLE_PINS));
     assert!(differ.is_empty(), "shaping changed: {differ:?}");
 }
 
@@ -460,25 +469,26 @@ fn scripts_hash(tags: &[u32]) -> (u64, Vec<String>) {
     (h, text)
 }
 
-/// The script [`shape_run`] shapes each run with, read through its test seam: once per text
-/// with one font (one run each), and once per run of [`shape_text`] with the fixture
-/// collection, where a text in several fonts is several runs.
+/// The script [`shape_run`] shapes each run with, read through its test seam: once per run of
+/// each text with one font, and once per run of [`shape_text`] with the fixture collection,
+/// where a text in several fonts is several runs. Both give one run per script: the font runs
+/// of the collection split at script changes too, so the two lists are the same.
 #[test]
 fn corpus_run_scripts_match_their_pins() {
-    let font = font();
+    let mut one = FontCollection::single(font());
     take_run_scripts();
     for (_, text) in CORPUS {
-        run(&font, text, CORPUS_PX, 400, false);
+        paragraph(&mut one, text, 400, false);
     }
     let (h, tags) = scripts_hash(&take_run_scripts());
-    assert_eq!(h, 0xedee_4ffb_c68c_3291, "one font: {tags:?}");
+    assert_eq!(h, 0x6b5f_95cb_674b_ed8c, "one font: {tags:?}");
     let (mut fonts, _) = crate::test_support::fixture_collection(None);
     for (_, text) in CORPUS {
         let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
         shape_text(&mut fonts, &mut Shaper::new(), text, config);
     }
     let (h, tags) = scripts_hash(&take_run_scripts());
-    assert_eq!(h, 0x20bb_4c17_9a06_01b8, "collection: {tags:?}");
+    assert_eq!(h, 0x6b5f_95cb_674b_ed8c, "collection: {tags:?}");
 }
 
 /// The Mac fonts of the spike, read where this machine has them: Arabic, Devanagari, Hebrew
@@ -488,6 +498,9 @@ fn corpus_run_scripts_match_their_pins() {
 /// whose advances now equal HarfBuzz 15.2.0's (`hb-shape --variations=wght=700`), where
 /// rustybuzz applied the varied `GPOS` adjustments differently (the unshaped advances and the
 /// normalised coordinates of both crates are equal).
+/// Geeza's `cyrillic_greek`, `japanese` and `mixed` rows and Kohinoor's `cyrillic_greek` and
+/// `mixed` rows are recorded with runs split by script (see [`corpus_hashes`]): ids, clusters
+/// and offsets as one run gives them, x positions within 2e-5 px.
 const MAC_FONTS: [(&str, &str, [[u64; 4]; 10]); 4] = [
     (
         "geeza",
@@ -500,10 +513,10 @@ const MAC_FONTS: [(&str, &str, [[u64; 4]; 10]); 4] = [
                 0x470351bca2dd9acf,
             ],
             [
-                0xebc32a0921a55acf,
-                0xebc32a0921a55acf,
-                0xebc32a0921a55acf,
-                0xebc32a0921a55acf,
+                0x9447a58abf604cd7,
+                0x9447a58abf604cd7,
+                0x9447a58abf604cd7,
+                0x9447a58abf604cd7,
             ],
             [
                 0x64e0b33bea17a631,
@@ -512,16 +525,16 @@ const MAC_FONTS: [(&str, &str, [[u64; 4]; 10]); 4] = [
                 0x64e0b33bea17a631,
             ],
             [
-                0x89ac8718de3e44c5,
-                0x89ac8718de3e44c5,
-                0x89ac8718de3e44c5,
-                0x89ac8718de3e44c5,
+                0x6d534c7d95f2e2c8,
+                0x6d534c7d95f2e2c8,
+                0x6d534c7d95f2e2c8,
+                0x6d534c7d95f2e2c8,
             ],
             [
-                0x174ffb8255ba6a4f,
-                0x174ffb8255ba6a4f,
-                0x174ffb8255ba6a4f,
-                0x174ffb8255ba6a4f,
+                0x43c32512b682828e,
+                0x43c32512b682828e,
+                0x43c32512b682828e,
+                0x43c32512b682828e,
             ],
             [
                 0x34c03b421b2356b8,
@@ -566,10 +579,10 @@ const MAC_FONTS: [(&str, &str, [[u64; 4]; 10]); 4] = [
                 0x2bb7ce541c56bb34,
             ],
             [
-                0x255a3d8350024b00,
-                0x255a3d8350024b00,
-                0x255a3d8350024b00,
-                0x255a3d8350024b00,
+                0x7099919173ba9817,
+                0x7099919173ba9817,
+                0x7099919173ba9817,
+                0x7099919173ba9817,
             ],
             [
                 0xc777d784af882ea3,
@@ -584,10 +597,10 @@ const MAC_FONTS: [(&str, &str, [[u64; 4]; 10]); 4] = [
                 0x37d1708c8df8b24d,
             ],
             [
-                0xcbb7760d65dd9b1f,
-                0xcbb7760d65dd9b1f,
-                0xcbb7760d65dd9b1f,
-                0xcbb7760d65dd9b1f,
+                0xb500fe545c1be733,
+                0xb500fe545c1be733,
+                0xb500fe545c1be733,
+                0xb500fe545c1be733,
             ],
             [
                 0x374c74dda2aea9cd,
@@ -763,7 +776,7 @@ fn mac_fonts_shape_the_corpus_as_pinned() {
     let mut differ = Vec::new();
     for (name, path, pins) in &MAC_FONTS {
         match Font::load_file(std::path::Path::new(path)) {
-            Ok(font) => differ.extend(corpus_differences(name, &font, pins)),
+            Ok(font) => differ.extend(corpus_differences(name, font, pins)),
             Err(crate::TextError::Io(std::io::ErrorKind::NotFound)) => {
                 println!("{name}: not on this machine, skipped");
             }
@@ -914,4 +927,249 @@ fn a_wipe_leaves_the_kept_buffer_empty() {
     assert_eq!(painter.kept_shaper().glyph_ids().len(), 5);
     painter.wipe();
     assert!(painter.kept_shaper().glyph_ids().is_empty());
+}
+
+/// Emoji take the script of the text before them (they are Common), so an emoji font's run
+/// may be shaped as Latin, Devanagari or Arabic: each gives the glyphs the shaper's own guess
+/// (no script) gives.
+#[test]
+fn emoji_shape_the_same_under_any_script() {
+    use crate::test_support::noto_colrv1_bytes;
+    use harfrust::Script;
+    let font = Font::from_bytes(noto_colrv1_bytes(), 0).expect("the Noto subset parses");
+    let texts = [
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        "\u{1F44D}\u{1F3FD}",
+        "1\u{FE0F}\u{20E3}",
+        "\u{1F600}\u{1F600}",
+    ];
+    let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+    for text in texts {
+        let shaped = |script| {
+            let context = RunContext {
+                script,
+                ..RunContext::NONE
+            };
+            run_hash(&shape_run_in_context(
+                &mut Shaper::new(),
+                &font,
+                0,
+                text,
+                config,
+                context,
+            ))
+        };
+        let guessed = shaped(Script::COMMON);
+        for script in [
+            Script::LATIN,
+            Script::DEVANAGARI,
+            Script::ARABIC,
+            Script::HAN,
+        ] {
+            assert_eq!(shaped(script), guessed, "{script:?}");
+        }
+    }
+}
+
+/// The shaper's buffer holds no context once a run is shaped: a kept buffer would hold the
+/// text around the last run, and a sensitive layout's own buffer is dropped with it.
+#[test]
+fn a_shaped_run_leaves_no_context_behind() {
+    let font = crate::test_support::full_bytes();
+    let mut fonts = FontCollection::single(Font::from_bytes(font, 0).expect("M+ 1p parses"));
+    let mut shaper = Shaper::new();
+    take_run_contexts();
+    let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+    shape_text(&mut fonts, &mut shaper, "Hello мир, good day", config);
+    let given = take_run_contexts();
+    assert!(
+        given
+            .iter()
+            .any(|(before, _, after)| !before.is_empty() && !after.is_empty()),
+        "the middle run is shaped with text on both sides"
+    );
+    assert!(shaper.buffer.pre_context_codepoints().is_empty());
+    assert!(shaper.buffer.post_context_codepoints().is_empty());
+}
+
+/// A run takes the script the itemiser's rule gives, not the shaper's guess: digits after a
+/// chunk cut that followed Cyrillic are shaped as Cyrillic, where the shaper alone finds no
+/// script in them.
+#[test]
+fn a_run_is_shaped_with_the_rule_script() {
+    let font = crate::test_support::full_bytes();
+    let mut fonts = FontCollection::single(Font::from_bytes(font, 0).expect("M+ 1p parses"));
+    let after_cyrillic = Carry {
+        script: Some(harfrust::Script::CYRILLIC),
+        ..Carry::default()
+    };
+    let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+    take_run_scripts();
+    let around = Around::default();
+    shape_text_after(
+        &mut fonts,
+        &mut Shaper::new(),
+        "42 ",
+        config,
+        after_cyrillic,
+        around,
+    );
+    let (_, tags) = scripts_hash(&take_run_scripts());
+    assert_eq!(tags, ["Cyrl"]);
+}
+
+/// A note line in Japanese, many runs of Han, Hiragana and Katakana by turns.
+const JAPANESE_LINE: &str = "日本語のテキストです。これはメモの文章で、毎日書きます。";
+
+/// A font builds one shape plan per script it shapes, not one per run: a Japanese line is many
+/// runs of three scripts, and shaping it again builds none.
+#[test]
+fn a_paragraph_builds_one_plan_per_script() {
+    let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
+    let mut fonts = FontCollection::single(font);
+    let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+    take_run_scripts();
+    let before = plan_builds();
+    shape_text(&mut fonts, &mut Shaper::new(), JAPANESE_LINE, config);
+    let runs = take_run_scripts();
+    let mut scripts = runs.clone();
+    scripts.sort_unstable();
+    scripts.dedup();
+    assert!(runs.len() > scripts.len(), "{} runs", runs.len());
+    assert_eq!(plan_builds() - before, scripts.len() as u64);
+    shape_text(&mut fonts, &mut Shaper::new(), JAPANESE_LINE, config);
+    assert_eq!(plan_builds() - before, scripts.len() as u64, "none again");
+}
+
+/// A font keeps at most [`plans::MAX_SHAPE_PLANS`] plans: one more replaces the oldest, which
+/// is built again when its script comes back, while the others are found.
+#[test]
+fn plans_past_the_bound_replace_the_oldest() {
+    use harfrust::{Direction, Script};
+    use plans::{MAX_SHAPE_PLANS, ShapePlans};
+    let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
+    let kept = ShapePlans::default();
+    let scripts = [
+        Script::LATIN,
+        Script::CYRILLIC,
+        Script::GREEK,
+        Script::HAN,
+        Script::HIRAGANA,
+        Script::KATAKANA,
+        Script::ARABIC,
+        Script::HEBREW,
+        Script::DEVANAGARI,
+    ];
+    assert!(scripts.len() > MAX_SHAPE_PLANS);
+    let plan_for = |script: Script| {
+        font.call(|model| {
+            kept.get(model, Some(script), Direction::LeftToRight);
+        })
+        .expect("the font is not retired");
+    };
+    for script in scripts {
+        plan_for(script);
+    }
+    assert_eq!(kept.len(), MAX_SHAPE_PLANS);
+    let before = plan_builds();
+    plan_for(scripts[1]);
+    assert_eq!(plan_builds(), before, "a kept plan is found");
+    plan_for(scripts[0]);
+    assert_eq!(plan_builds(), before + 1, "the oldest was replaced");
+    assert_eq!(kept.len(), MAX_SHAPE_PLANS);
+}
+
+/// The painter's wipe drops every font's shape plans, and so does a font's retirement.
+#[test]
+fn wipe_and_retirement_drop_the_plans() {
+    let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
+    let mut painter = crate::TextPainter::with_collection(FontCollection::single(font));
+    let plans = |p: &crate::TextPainter| p.fonts().font(0).map(|f| f.shape_plans().len());
+    painter.layout(JAPANESE_LINE, &crate::TextStyle::default(), None);
+    assert_eq!(plans(&painter), Some(3));
+    painter.wipe();
+    assert_eq!(plans(&painter), Some(0));
+    painter.layout("Hello мир", &crate::TextStyle::default(), None);
+    assert_eq!(plans(&painter), Some(2));
+    let fonts = painter.fonts();
+    let primary = fonts.font(0).expect("the primary font");
+    primary.retire_by_panic();
+    assert_eq!(primary.shape_plans().len(), 0);
+}
+
+/// A panic while a run is shaped leaves no context in the buffer: the wipe runs after the
+/// call into the font, outside its panic boundary.
+#[test]
+fn a_panic_leaves_no_context_behind() {
+    let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
+    let mut fonts = FontCollection::single(font);
+    let mut shaper = Shaper::new();
+    let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+    panic_in_next_shaping();
+    let run = shape_text(&mut fonts, &mut shaper, "Hello мир, good day", config);
+    assert!(run.glyphs.is_empty(), "the panic retired the only font");
+    assert!(shaper.buffer.pre_context_codepoints().is_empty());
+    assert!(shaper.buffer.post_context_codepoints().is_empty());
+}
+
+/// A fallback font that a panic retires in one group of runs draws nothing in its later
+/// groups of the same text, and the runs of other fonts between them still draw.
+#[test]
+fn a_retired_fallback_skips_its_later_runs() {
+    let (mut fonts, _) = crate::test_support::fixture_collection(None);
+    let text = "\u{65E5}\u{672C} text \u{65E5}\u{672C}";
+    let fonts_of_runs: Vec<u32> = fonts.itemise(text).into_iter().map(|(_, f)| f).collect();
+    let cjk = fonts_of_runs[0];
+    assert_eq!(
+        fonts_of_runs,
+        [cjk, 0, cjk],
+        "two groups of the fallback font"
+    );
+    let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+    panic_in_next_shaping();
+    let run = shape_text(&mut fonts, &mut Shaper::new(), text, config);
+    assert!(fonts.is_retired(cjk), "the panic retired the fallback font");
+    assert!(!run.glyphs.is_empty());
+    assert!(
+        run.glyphs.iter().all(|g| g.glyph.font == 0),
+        "only the primary font draws"
+    );
+}
+
+/// A plan found again becomes the one used last, so a plan the font keeps using outlives
+/// plans built after it and not used since.
+#[test]
+fn a_used_plan_outlives_older_ones() {
+    use harfrust::{Direction, Script};
+    use plans::{MAX_SHAPE_PLANS, ShapePlans};
+    let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
+    let kept = ShapePlans::default();
+    let scripts = [
+        Script::LATIN,
+        Script::CYRILLIC,
+        Script::GREEK,
+        Script::HAN,
+        Script::HIRAGANA,
+        Script::KATAKANA,
+        Script::ARABIC,
+        Script::HEBREW,
+        Script::DEVANAGARI,
+    ];
+    let plan_for = |script: Script| {
+        font.call(|model| {
+            kept.get(model, Some(script), Direction::LeftToRight);
+        })
+        .expect("the font is not retired");
+    };
+    for script in &scripts[..MAX_SHAPE_PLANS] {
+        plan_for(*script);
+    }
+    // Latin, the first kept, is used again, then a ninth script comes.
+    plan_for(Script::LATIN);
+    plan_for(scripts[MAX_SHAPE_PLANS]);
+    let before = plan_builds();
+    plan_for(Script::LATIN);
+    assert_eq!(plan_builds(), before, "the plan used again is kept");
+    plan_for(Script::CYRILLIC);
+    assert_eq!(plan_builds(), before + 1, "the one used longest ago went");
 }

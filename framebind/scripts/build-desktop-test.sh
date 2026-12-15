@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+# Tests build-desktop.sh and desktop/run-container.sh without Cargo, readelf, Podman, a display or
+# a Linux machine. The scripts are copied into a temporary tree laid out as framebind/ is, so their
+# log folders are the tree's own. cargo, readelf, podman and the gallery are stubs that log their
+# arguments; the readelf output and the gallery's check lines come from the hand-written files in
+# scripts/fixtures/build-desktop/ (no Linux run has recorded them).
+# Usage: scripts/build-desktop-test.sh (exits non-zero when a case fails; about 15 s)
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fixtures="$here/fixtures/build-desktop"
+work="$(mktemp -d "${TMPDIR:-/tmp}/build-desktop-test.XXXXXX")"
+work="$(cd "$work" && pwd)"
+trap 'rm -rf "$work"' EXIT
+
+fb="$work/framebind"
+mkdir -p "$fb/scripts/desktop" "$work/bin" "$work/website/public/pdf-fonts"
+cp "$here/build-desktop.sh" "$fb/scripts/build-desktop.sh"
+cp "$here/desktop/run-container.sh" "$fb/scripts/desktop/run-container.sh"
+: >"$fb/scripts/desktop/Containerfile"
+cp "$here/../rust-toolchain.toml" "$fb/rust-toolchain.toml"
+
+# The stubs, written from quoted here-documents: their variables expand when a stub runs. The stub
+# cargo logs its folder, CLIPPY_CONF_DIR and arguments; `cargo build` writes the stub gallery where
+# Cargo would put the binary (CARGO_TARGET_DIR, the triple, the profile) unless NO_BINARY is set;
+# CARGO_EXIT and CLIPPY_EXIT set the status of a build and of a clippy run.
+cat >"$work/bin/cargo" <<'STUB'
+#!/usr/bin/env bash
+printf "%s | %s | %s\n" "$PWD" "${CLIPPY_CONF_DIR:-}" "$*" >>"$STUB_LOG/cargo"
+if [ "$1" = clippy ]; then exit "${CLIPPY_EXIT:-0}"; fi
+triple=""
+profile=debug
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --target) triple="$2/"; shift ;;
+    --release) profile=release ;;
+  esac
+  shift
+done
+if [ -z "${NO_BINARY:-}" ]; then
+  mkdir -p "$CARGO_TARGET_DIR/$triple$profile"
+  cp "$STUB_GALLERY" "$CARGO_TARGET_DIR/$triple$profile/framebind-gallery-desktop"
+fi
+exit "${CARGO_EXIT:-0}"
+STUB
+cat >"$work/bin/readelf" <<'STUB'
+#!/usr/bin/env bash
+printf "%s\n" "$*" >>"$STUB_LOG/readelf"
+command cat "$READELF_OUT"
+exit "${READELF_EXIT:-0}"
+STUB
+# The gallery prints the file CHECK_OUT, then sleeps until the script stops it (GALLERY_STAYS=1; with
+# GALLERY_STAYS=deaf it ignores the first signal, as a hung close would) or exits with GALLERY_EXIT. It records its process id, so a case can see it was stopped.
+cat >"$work/gallery" <<'STUB'
+#!/usr/bin/env bash
+printf "%s\n" "$*" >>"$STUB_LOG/gallery"
+echo "$$" >"$STUB_LOG/gallery-pid"
+if [ "${GALLERY_STAYS:-0}" = deaf ]; then trap "" TERM; fi
+command cat "$CHECK_OUT"
+if [ "${GALLERY_STAYS:-0}" != 0 ]; then exec sleep 30; fi
+exit "${GALLERY_EXIT:-0}"
+STUB
+cat >"$work/bin/podman" <<'STUB'
+#!/usr/bin/env bash
+n=$(($(ls "$STUB_LOG" | grep -c '^podman-') + 1))
+printf "%s\n" "$@" >"$STUB_LOG/podman-$n"
+exit "${PODMAN_EXIT:-0}"
+STUB
+chmod +x "$work/bin/cargo" "$work/bin/readelf" "$work/gallery" "$work/bin/podman"
+export STUB_LOG="$work/log" STUB_GALLERY="$work/gallery" CARGO_TARGET_DIR="$work/target"
+export READELF="$work/bin/readelf" READELF_OUT="$fixtures/readelf-pass.txt" CHECK_OUT="$fixtures/check-pass.txt"
+mkdir -p "$STUB_LOG"
+
+failures=0
+fail() {
+  echo "FAIL: $1" >&2
+  failures=$((failures + 1))
+}
+
+# Runs build-desktop.sh with the arguments; sets out, err and status.
+run() {
+  rm -rf "${STUB_LOG:?}"/* "$CARGO_TARGET_DIR"
+  status=0
+  (cd "$work" && PATH="$work/bin:$PATH" bash "$fb/scripts/build-desktop.sh" "$@") \
+    >"$work/out" 2>"$work/err" || status=$?
+  out="$(command cat "$work/out")"
+  err="$(command cat "$work/err")"
+}
+
+# Runs run-container.sh with the arguments; sets out, err and status.
+run_container() {
+  rm -rf "${STUB_LOG:?}"/*
+  status=0
+  (cd "$work" && PATH="$work/bin:$PATH" bash "$fb/scripts/desktop/run-container.sh" "$@") \
+    >"$work/out" 2>"$work/err" || status=$?
+  out="$(command cat "$work/out")"
+  err="$(command cat "$work/err")"
+}
+
+expect_status() {
+  if [ "$status" != "$2" ]; then fail "$1: exit $status, expected $2 (stderr: $err)"; fi
+}
+
+expect_err() {
+  if [[ "$err" != *"$2"* ]]; then fail "$1: stderr lacks '$2' (stderr: $err)"; fi
+}
+
+expect_out() {
+  if [[ "$out" != *"$2"* ]]; then fail "$1: stdout lacks '$2' (stdout: $out)"; fi
+}
+
+expect_no_cargo() {
+  if [ -e "$STUB_LOG/cargo" ]; then fail "$1: reached cargo"; fi
+}
+
+log_of() { command cat "$STUB_LOG/$1" 2>/dev/null || true; }
+
+# The gallery the run started is gone when the script returns.
+expect_gallery_stopped() {
+  local pid
+  pid="$(log_of gallery-pid)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    fail "$1: the gallery ($pid) still runs"
+    kill "$pid" 2>/dev/null || true
+  fi
+}
+
+# --- bad arguments exit 64: none reaches cargo ---------------------------------------------------
+for args in "" "mac" "linux --frobnicate" "linux debug release" "linux --target" \
+  "linux --target x86_64-pc-windows-msvc" "windows --target aarch64-unknown-linux-gnu" \
+  "windows --check" "linux --check --check" "linux --allow-screenshots --allow-screenshots" \
+  "linux --target aarch64-unknown-linux-gnu --target x86_64-unknown-linux-gnu" "linux fast"; do
+  # shellcheck disable=SC2086 # each case is a list of words
+  run $args
+  expect_status "bad arguments exit 64 ($args)" 64
+  expect_err "bad arguments exit 64 ($args)" "usage: "
+  expect_no_cargo "bad arguments exit 64 ($args)"
+done
+BUILD_DESKTOP_TIMEOUT_S=soon run linux --check
+expect_status "bad arguments exit 64 (timeout)" 64
+expect_no_cargo "bad arguments exit 64 (timeout)"
+BUILD_DESKTOP_EXIT_TIMEOUT_S=0 run linux --check
+expect_status "bad arguments exit 64 (exit timeout)" 64
+expect_no_cargo "bad arguments exit 64 (exit timeout)"
+
+# --- release refuses allow-screenshots ------------------------------------------------------------
+for route in linux windows; do
+  run "$route" release --allow-screenshots
+  expect_status "release refuses allow-screenshots ($route)" 64
+  expect_err "release refuses allow-screenshots ($route)" "a release build refuses --allow-screenshots"
+  expect_no_cargo "release refuses allow-screenshots ($route)"
+done
+run linux --allow-screenshots
+expect_status "a debug build takes allow-screenshots" 0
+expect_out "a debug build takes allow-screenshots" "screenshots: nothing to set on Linux"
+
+# --- the Linux route: build and libraries ---------------------------------------------------------
+run linux
+expect_status "the linux route passes" 0
+expect_out "the linux route passes" "needs: libgcc_s.so.1 libc.so.6 ld-linux-aarch64.so.1"
+expect_out "the linux route passes" "ok readelf"
+if [[ "$(log_of cargo)" != "$fb |  | build --locked -p framebind-gallery-desktop" ]]; then
+  fail "the linux route builds the gallery: cargo was '$(log_of cargo)'"
+fi
+if [ "$(log_of readelf)" != "-d $CARGO_TARGET_DIR/debug/framebind-gallery-desktop" ]; then
+  fail "the linux route reads the debug binary: readelf was '$(log_of readelf)'"
+fi
+if [ -e "$STUB_LOG/gallery" ]; then fail "the linux route without --check ran the gallery"; fi
+
+run linux release --target aarch64-unknown-linux-gnu
+expect_status "a release build for a target" 0
+if [[ "$(log_of cargo)" != *"build --locked -p framebind-gallery-desktop --release --target aarch64-unknown-linux-gnu" ]]; then
+  fail "a release build for a target: cargo was '$(log_of cargo)'"
+fi
+if [ "$(log_of readelf)" != "-d $CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release/framebind-gallery-desktop" ]; then
+  fail "a release build for a target: readelf was '$(log_of readelf)'"
+fi
+
+READELF_OUT="$fixtures/readelf-wayland.txt" run linux
+expect_status "a library outside the list fails" 1
+expect_err "a library outside the list fails" "check failed: the binary needs libwayland-client.so.0, which is not on the allowed list"
+
+READELF_OUT="$fixtures/readelf-no-libc.txt" run linux
+expect_status "a library list without libc fails" 1
+expect_err "a library list without libc fails" "check failed: readelf's NEEDED list (2 entries) lacks libc.so.6"
+
+READELF_OUT="$fixtures/readelf-no-needed.txt" run linux
+expect_status "an empty library list fails" 1
+expect_err "an empty library list fails" "check failed: readelf's NEEDED list (0 entries) lacks libc.so.6"
+
+READELF_OUT="$fixtures/readelf-static.txt" run linux
+expect_status "no dynamic section is a tool failure" 2
+expect_err "no dynamic section is a tool failure" "readelf printed no dynamic section"
+
+READELF_EXIT=1 run linux
+expect_status "a failing readelf is a tool failure" 2
+expect_err "a failing readelf is a tool failure" "error: readelf failed (see target/desktop/linux/readelf.log)"
+
+READELF="$work/no-readelf" run linux
+expect_status "no readelf stops before cargo" 2
+expect_err "no readelf stops before cargo" "readelf not found"
+expect_no_cargo "no readelf stops before cargo"
+
+CARGO_EXIT=101 run linux
+expect_status "a failing build is a tool failure" 2
+expect_err "a failing build is a tool failure" "error: cargo failed (see target/desktop/linux/cargo.log)"
+
+NO_BINARY=1 run linux
+expect_status "a build with no binary fails" 1
+expect_err "a build with no binary fails" "cargo made no binary"
+
+# --- the Linux route: the check run ---------------------------------------------------------------
+run linux --check
+expect_status "check passes on a presented frame and zero at rest" 0
+expect_out "check passes on a presented frame and zero at rest" "presented=1"
+expect_out "check passes on a presented frame and zero at rest" "ok check"
+if [ "$(log_of gallery)" != "--check" ]; then fail "the check run passes --check: '$(log_of gallery)'"; fi
+
+GALLERY_EXIT=139 run linux --check
+expect_status "a pass, then a crash in the close fails" 1
+expect_err "a pass, then a crash in the close fails" "check failed: the run passed, then exited 139 instead of 0 (see target/desktop/linux/check.log)"
+if [[ "$out" == *"ok check"* ]]; then fail "a pass, then a crash in the close fails: printed ok check"; fi
+
+GALLERY_STAYS=1 BUILD_DESKTOP_EXIT_TIMEOUT_S=1 run linux --check
+expect_status "a pass, then a run that stays fails" 1
+expect_err "a pass, then a run that stays fails" "check failed: the run passed, then did not end in 1 s (see target/desktop/linux/check.log)"
+expect_gallery_stopped "a pass, then a run that stays fails"
+
+GALLERY_STAYS=deaf BUILD_DESKTOP_EXIT_TIMEOUT_S=1 run linux --check
+expect_status "a run that ignores the stop is killed" 1
+expect_err "a run that ignores the stop is killed" "did not end in 1 s"
+expect_gallery_stopped "a run that ignores the stop is killed"
+
+CHECK_OUT="$fixtures/check-frame-at-rest.txt" GALLERY_STAYS=1 run linux --check
+expect_status "check fails on a frame at rest" 1
+expect_err "check fails on a frame at rest" "check failed: 1 frames at rest"
+expect_gallery_stopped "check fails on a frame at rest"
+
+CHECK_OUT="$fixtures/check-cpu-at-rest.txt" GALLERY_STAYS=1 run linux --check
+expect_status "check fails on cpu at rest" 1
+expect_err "check fails on cpu at rest" "check failed: 3 cpu ticks at rest"
+
+CHECK_OUT="$fixtures/check-no-frame.txt" GALLERY_STAYS=1 run linux --check
+expect_status "a rest line before a frame fails" 1
+expect_err "a rest line before a frame fails" "check failed: a rest line before any presented frame"
+
+CHECK_OUT="$fixtures/check-malformed-rest.txt" GALLERY_STAYS=1 run linux --check
+expect_status "a malformed rest line fails" 1
+expect_err "a malformed rest line fails" "check failed: a malformed rest line"
+
+CHECK_OUT="$fixtures/check-no-rest.txt" run linux --check
+expect_status "a run that ends with no rest line fails" 1
+expect_err "a run that ends with no rest line fails" "check failed: the run exited 0 with no verdict (see target/desktop/linux/check.log)"
+
+CHECK_OUT="$fixtures/check-no-rest.txt" GALLERY_STAYS=1 BUILD_DESKTOP_TIMEOUT_S=1 run linux --check
+expect_status "a run with no rest line times out" 1
+expect_err "a run with no rest line times out" "check failed: no verdict in 1 s"
+expect_gallery_stopped "a run with no rest line times out"
+
+GALLERY_EXIT=3 CHECK_OUT="$fixtures/check-no-rest.txt" run linux --check
+expect_status "a run that fails to start fails" 1
+expect_err "a run that fails to start fails" "the run exited 3"
+
+# --- the Windows route: type checks only ----------------------------------------------------------
+run windows
+expect_status "the windows route checks both targets" 0
+cargo_log="$(log_of cargo)"
+for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+  if [[ "$cargo_log" != *"|  | clippy --target $t -p framebind-render -p framebind-text -p framebind-core -p framebind-layout -p framebind-widgets -p framebind-host -p framebind-desktop -p framebind-windows -p framebind-gallery-desktop --all-targets -- -D warnings"* ]]; then
+    fail "the windows route lints $t: cargo was '$cargo_log'"
+  fi
+  if [[ "$cargo_log" != *"| lints | clippy --target $t --no-deps -p framebind-render"*"-p framebind-gallery-desktop -- -D clippy::too_many_lines -D clippy::excessive_nesting -D clippy::cognitive_complexity"* ]]; then
+    fail "the windows route checks the function limits on $t: cargo was '$cargo_log'"
+  fi
+done
+if [[ "$cargo_log" == *" build "* ]]; then fail "the windows route built: '$cargo_log'"; fi
+
+run windows release --target x86_64-pc-windows-msvc
+expect_status "the windows route checks one target" 0
+if [ "$(log_of cargo | wc -l | tr -d ' ')" != 2 ] || [[ "$(log_of cargo)" == *aarch64* ]] ||
+  [[ "$(log_of cargo)" != *"clippy --target x86_64-pc-windows-msvc --release -p"* ]]; then
+  fail "the windows route checks one target: cargo was '$(log_of cargo)'"
+fi
+
+CLIPPY_EXIT=101 run windows
+expect_status "a clippy finding fails the windows route" 1
+expect_err "a clippy finding fails the windows route" "check failed: clippy on x86_64-pc-windows-msvc (see target/desktop/windows/clippy-x86_64-pc-windows-msvc.log)"
+
+# --- run-container.sh -----------------------------------------------------------------------------
+run_container
+expect_status "run-container needs a command" 64
+expect_err "run-container needs a command" "usage: "
+
+run_container scripts/build-desktop.sh linux --check
+expect_status "run-container builds and runs" 0
+build_args="$(log_of podman-1)"
+run_args="$(log_of podman-2)"
+channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$fb/rust-toolchain.toml")"
+for want in build "RUST_TOOLCHAIN=$channel" "RUST_COMPONENTS=clippy rustfmt" \
+  "RUST_TARGETS=aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-macabi aarch64-apple-ios-sim x86_64-apple-ios x86_64-pc-windows-msvc aarch64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu" \
+  "$fb/scripts/desktop/Containerfile" "framebind-desktop:$channel"; do
+  if ! grep -qxF -- "$want" <<<"$build_args"; then fail "run-container builds with '$want': $build_args"; fi
+done
+fonts="website/public/pdf-fonts"
+for want in run --rm "$fb:/work:ro" "$fb/target:/work/target:rw" "$work/$fonts:/$fonts:ro" \
+  "CARGO_TARGET_DIR=/work/target/container" "TMPDIR=/work/target/container/tmp" "framebind-desktop:$channel" \
+  scripts/build-desktop.sh linux --check; do
+  if ! grep -qxF -- "$want" <<<"$run_args"; then fail "run-container runs with '$want': $run_args"; fi
+done
+writable="$(grep -E '^/.*:rw$' <<<"$run_args" || true)"
+if [ "$writable" != "$fb/target:/work/target:rw" ]; then
+  fail "run-container mounts only the target folder writable: $writable"
+fi
+if [ ! -d "$fb/target" ]; then fail "run-container makes the target folder it mounts"; fi
+if [ "$(tail -n 3 <<<"$run_args")" != $'scripts/build-desktop.sh\nlinux\n--check' ]; then
+  fail "run-container passes the command last and whole: $run_args"
+fi
+
+PODMAN="$work/no-podman" run_container true
+expect_status "run-container without podman" 2
+expect_err "run-container without podman" "podman not found"
+
+PODMAN_EXIT=125 run_container true
+expect_status "a failing image build" 2
+expect_err "a failing image build" "error: podman build failed"
+
+if [ "$failures" != 0 ]; then
+  echo "$failures case(s) failed" >&2
+  exit 1
+fi
+echo "build-desktop-test: all cases passed"
