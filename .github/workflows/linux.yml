@@ -2,6 +2,9 @@ name: linux
 
 on:
   push:
+    paths-ignore:
+      - ".github/workflows/picture.yml"
+      - "tools/picture.*"
   workflow_dispatch:
 
 permissions:
