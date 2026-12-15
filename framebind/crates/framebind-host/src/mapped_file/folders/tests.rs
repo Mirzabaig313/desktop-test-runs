@@ -1,0 +1,104 @@
+use super::{FolderProbe, FolderStatus, drop_writable_folders};
+
+/// A file system of folders with fixed rights: each folder's status (`None`: it cannot be
+/// read) and whether this process can write it.
+struct FakeFolders<'a>(&'a [(&'static str, Option<FolderStatus>, bool)]);
+
+impl FolderProbe for FakeFolders<'_> {
+    fn status(&self, folder: &str) -> Option<FolderStatus> {
+        self.0.iter().find(|(f, ..)| *f == folder)?.1
+    }
+
+    fn is_writable(&self, folder: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(f, _, writable)| *f == folder && *writable)
+    }
+}
+
+/// `drwxr-xr-x root root`, as `/usr/share/fonts` is on a distribution.
+const ROOT_READ_ONLY: Option<FolderStatus> = Some(FolderStatus {
+    owner_uid: 0,
+    mode: 0o040_755,
+});
+
+const SYSTEM: &str = "/usr/share/fonts";
+const LOCAL: &str = "/usr/local/share/fonts";
+
+#[test]
+fn a_root_owned_read_only_folder_stays() {
+    let probe = FakeFolders(&[
+        (SYSTEM, ROOT_READ_ONLY, false),
+        (LOCAL, ROOT_READ_ONLY, false),
+    ]);
+    assert_eq!(
+        drop_writable_folders(&[SYSTEM, LOCAL], &probe),
+        [SYSTEM, LOCAL]
+    );
+}
+
+#[test]
+fn a_writable_folder_is_dropped() {
+    // Root-owned and mode 755, yet this process can write it (it runs as root, or an ACL
+    // grants it).
+    let probe = FakeFolders(&[
+        (SYSTEM, ROOT_READ_ONLY, false),
+        (LOCAL, ROOT_READ_ONLY, true),
+    ]);
+    assert_eq!(drop_writable_folders(&[SYSTEM, LOCAL], &probe), [SYSTEM]);
+}
+
+#[test]
+fn a_folder_not_owned_by_root_is_dropped() {
+    let user = Some(FolderStatus {
+        owner_uid: 1000,
+        mode: 0o040_755,
+    });
+    let probe = FakeFolders(&[(SYSTEM, ROOT_READ_ONLY, false), (LOCAL, user, false)]);
+    assert_eq!(drop_writable_folders(&[SYSTEM, LOCAL], &probe), [SYSTEM]);
+}
+
+#[test]
+fn a_group_writable_folder_is_dropped() {
+    // `drwxrwsr-x root staff`: a local admin group can write it.
+    let group = Some(FolderStatus {
+        owner_uid: 0,
+        mode: 0o042_775,
+    });
+    let probe = FakeFolders(&[(SYSTEM, ROOT_READ_ONLY, false), (LOCAL, group, false)]);
+    assert_eq!(drop_writable_folders(&[SYSTEM, LOCAL], &probe), [SYSTEM]);
+}
+
+#[test]
+fn a_world_writable_folder_is_dropped() {
+    // Sticky as `/tmp` is: the bit does not make a folder anyone may write safe to map.
+    let world = Some(FolderStatus {
+        owner_uid: 0,
+        mode: 0o041_777,
+    });
+    let probe = FakeFolders(&[(SYSTEM, ROOT_READ_ONLY, false), (LOCAL, world, false)]);
+    assert_eq!(drop_writable_folders(&[SYSTEM, LOCAL], &probe), [SYSTEM]);
+}
+
+#[test]
+fn a_folder_the_probe_cannot_read_is_dropped() {
+    let probe = FakeFolders(&[(SYSTEM, ROOT_READ_ONLY, false), (LOCAL, None, false)]);
+    assert_eq!(drop_writable_folders(&[SYSTEM, LOCAL], &probe), [SYSTEM]);
+    let empty = FakeFolders(&[]);
+    assert!(
+        drop_writable_folders(&[SYSTEM], &empty).is_empty(),
+        "a folder the probe does not know is dropped too"
+    );
+}
+
+#[test]
+fn the_kept_folders_keep_their_order() {
+    let probe = FakeFolders(&[
+        (SYSTEM, ROOT_READ_ONLY, false),
+        (LOCAL, ROOT_READ_ONLY, false),
+    ]);
+    assert_eq!(
+        drop_writable_folders(&[LOCAL, SYSTEM], &probe),
+        [LOCAL, SYSTEM]
+    );
+}

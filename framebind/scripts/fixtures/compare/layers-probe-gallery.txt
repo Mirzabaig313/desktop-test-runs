@@ -1,0 +1,4 @@
+RequestedLayerState{dev.framebind.gallery/dev.framebind.gallery.MainActivity#129864 parentId=129863}
+RequestedLayerState{fdb39ef dev.framebind.gallery/dev.framebind.gallery.MainActivity#129863 parentId=129849}
+RequestedLayerState{2d1074c ActivityRecordInputSink dev.framebind.gallery/.MainActivity#129857 parentId=129849 z=-2147483648}
+RequestedLayerState{ActivityRecord{105259163 u0 dev.framebind.gallery/.MainActivity t9245}#129849 parentId=129847}

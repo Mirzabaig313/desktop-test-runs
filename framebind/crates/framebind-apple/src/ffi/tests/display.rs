@@ -1,0 +1,228 @@
+//! How the app is used and shown, through the exports: the control density, the display settings
+//! (Reduce Transparency, Increase Contrast, power saving) and the page colour before the first
+//! frame.
+
+use framebind_core::Density;
+
+use super::*;
+use crate::codes::{
+    DENSITY_COMPACT, DENSITY_TOUCH, DISPLAY_INCREASE_CONTRAST, DISPLAY_POWER_SAVING,
+    DISPLAY_REDUCE_TRANSPARENCY,
+};
+
+/// A host whose root keeps the `Env` signals these exports write, and those signals.
+fn display_host() -> (i64, DisplaySignals) {
+    APP_MODE.set(AppMode::Display);
+    let host = new_host();
+    APP_MODE.set(AppMode::Declared);
+    let signals = ENV_DISPLAY.take().expect("the root kept the signals");
+    (host, signals)
+}
+
+fn read<T: Clone + 'static>(host: i64, signal: Signal<T>) -> T {
+    host_of(host)
+        .expect("a live host")
+        .core_mut()
+        .app_mut()
+        .update(|| signal.get_untracked())
+}
+
+/// The three display settings in `Env`, in the order of the bits.
+fn settings(host: i64, signals: DisplaySignals) -> [bool; 3] {
+    [
+        read(host, signals.reduce_transparency),
+        read(host, signals.increase_contrast),
+        read(host, signals.power_saving),
+    ]
+}
+
+#[test]
+fn density_codes_reach_env() {
+    let (host, signals) = display_host();
+    assert_eq!(read(host, signals.density), Density::Touch, "the start");
+    take_lines();
+    assert!(framebind_host_set_density(host, DENSITY_COMPACT));
+    assert_eq!(read(host, signals.density), Density::Compact);
+    assert_eq!(lines_of(LOG_INFO), vec!["density=compact"]);
+    assert!(
+        !framebind_host_set_density(host, DENSITY_COMPACT),
+        "the same code is no change"
+    );
+    assert!(lines_of(LOG_INFO).is_empty(), "and logs nothing");
+    assert!(framebind_host_set_density(host, DENSITY_TOUCH));
+    assert_eq!(read(host, signals.density), Density::Touch);
+    assert_eq!(lines_of(LOG_INFO), vec!["density=touch"]);
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn unknown_density_code_is_refused() {
+    let (host, signals) = display_host();
+    assert!(framebind_host_set_density(host, DENSITY_COMPACT));
+    take_lines();
+    for code in [-1, 2, 3, 100, i32::MIN, i32::MAX] {
+        assert!(!framebind_host_set_density(host, code), "code {code}");
+        assert_eq!(
+            read(host, signals.density),
+            Density::Compact,
+            "code {code} changes nothing"
+        );
+    }
+    assert!(take_lines().is_empty(), "a refusal logs nothing");
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn display_flags_reach_env() {
+    let (host, signals) = display_host();
+    assert_eq!(settings(host, signals), [false; 3], "the start");
+    take_lines();
+    for (flags, expected) in [
+        (DISPLAY_REDUCE_TRANSPARENCY, [true, false, false]),
+        (DISPLAY_INCREASE_CONTRAST, [false, true, false]),
+        (DISPLAY_POWER_SAVING, [false, false, true]),
+        (
+            DISPLAY_REDUCE_TRANSPARENCY | DISPLAY_INCREASE_CONTRAST | DISPLAY_POWER_SAVING,
+            [true; 3],
+        ),
+        (0, [false; 3]),
+    ] {
+        assert!(framebind_host_set_display(host, flags), "flags {flags}");
+        assert_eq!(settings(host, signals), expected, "flags {flags}");
+        assert_eq!(
+            lines_of(LOG_INFO),
+            vec![format!("display={flags}")],
+            "one line, the bits only"
+        );
+        assert!(
+            !framebind_host_set_display(host, flags),
+            "the same flags are no change"
+        );
+        assert!(lines_of(LOG_INFO).is_empty(), "and log nothing");
+    }
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn unknown_display_bits_are_refused() {
+    let (host, signals) = display_host();
+    take_lines();
+    for flags in [8, 16, 1 << 31, u32::MAX, DISPLAY_REDUCE_TRANSPARENCY | 8] {
+        assert!(!framebind_host_set_display(host, flags), "flags {flags}");
+        assert_eq!(
+            settings(host, signals),
+            [false; 3],
+            "flags {flags} change none of the three, not even a known bit beside the unknown one"
+        );
+    }
+    assert!(take_lines().is_empty(), "a refusal logs nothing");
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn power_saving_flag_clears_with_the_others() {
+    let (host, signals) = display_host();
+    assert!(framebind_host_set_display(
+        host,
+        DISPLAY_POWER_SAVING | DISPLAY_INCREASE_CONTRAST
+    ));
+    assert!(framebind_host_set_display(host, DISPLAY_INCREASE_CONTRAST));
+    assert_eq!(
+        settings(host, signals),
+        [false, true, false],
+        "a bit that is gone is off"
+    );
+    framebind_host_destroy(host);
+}
+
+/// The page colours `AppMode::PageColors` gives: unequal channels, so a wrong byte order or a
+/// swapped theme shows.
+const PAGE_LIGHT: u32 = 0xC9_CA_CB_FF;
+const PAGE_DARK: u32 = 0x09_12_1B_FF;
+
+#[test]
+fn page_color_is_red_first_and_alpha_last() {
+    APP_MODE.set(AppMode::PageColors);
+    let host = new_host();
+    APP_MODE.set(AppMode::Declared);
+    assert_eq!(framebind_host_page_color(host, false), PAGE_LIGHT);
+    assert_eq!(framebind_host_page_color(host, true), PAGE_DARK);
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn page_color_defaults_to_white_and_black() {
+    let host = new_host();
+    assert_eq!(framebind_host_page_color(host, false), 0xFF_FF_FF_FF);
+    assert_eq!(framebind_host_page_color(host, true), 0x00_00_00_FF);
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn page_color_follows_the_density() {
+    APP_MODE.set(AppMode::PageColors);
+    let host = new_host();
+    APP_MODE.set(AppMode::Declared);
+    assert!(framebind_host_set_density(host, DENSITY_COMPACT));
+    assert_eq!(framebind_host_page_color(host, false), 0xEC_ED_EE_FF);
+    assert_eq!(framebind_host_page_color(host, true), 0x1E_1F_20_FF);
+    assert!(framebind_host_set_density(host, DENSITY_TOUCH));
+    assert_eq!(framebind_host_page_color(host, false), PAGE_LIGHT);
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn page_color_follows_the_drawn_page() {
+    let (fake, _probe) = FakeBackend::new();
+    let (host, _clock) = gallery_host(780, 1688, fake);
+    let drawn = host_of(host)
+        .expect("a live host")
+        .core_mut()
+        .page_color(false);
+    let packed = u32::from_be_bytes([drawn.0, drawn.1, drawn.2, drawn.3]);
+    assert_eq!(framebind_host_page_color(host, false), packed);
+    assert_ne!(
+        packed, 0xFF_FF_FF_FF,
+        "the gallery's page is its own colour, not the fallback white"
+    );
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn a_zero_or_destroyed_handle_takes_no_setting() {
+    let host = new_host();
+    framebind_host_destroy(host);
+    for handle in [0, host] {
+        assert!(!framebind_host_set_density(handle, DENSITY_COMPACT));
+        assert!(!framebind_host_set_display(
+            handle,
+            DISPLAY_REDUCE_TRANSPARENCY
+        ));
+        assert_eq!(framebind_host_page_color(handle, false), 0);
+        assert_eq!(framebind_host_page_color(handle, true), 0);
+    }
+}
+
+#[test]
+fn repeated_settings_and_page_color_allocate_nothing() {
+    let (host, _signals) = display_host();
+    assert!(framebind_host_set_density(host, DENSITY_COMPACT));
+    assert!(framebind_host_set_display(host, DISPLAY_INCREASE_CONTRAST));
+    assert_eq!(
+        heap::ops_here(|| {
+            framebind_host_set_density(host, DENSITY_COMPACT);
+            framebind_host_set_display(host, DISPLAY_INCREASE_CONTRAST);
+        }),
+        0,
+        "a repeat of what is set"
+    );
+    assert_eq!(
+        heap::ops_here(|| {
+            framebind_host_page_color(host, false);
+            framebind_host_page_color(host, true);
+        }),
+        0,
+        "the shell asks every frame"
+    );
+    framebind_host_destroy(host);
+}

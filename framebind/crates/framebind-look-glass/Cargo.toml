@@ -1,0 +1,21 @@
+[package]
+name = "framebind-look-glass"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+framebind-core = { path = "../framebind-core", version = "0.1.0" }
+framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
+
+[dev-dependencies]
+# The tests build the gallery's Home with the look in a `TestApp`, at both densities, and read
+# the scene's fills as the renderer takes them.
+framebind-gallery = { path = "../framebind-gallery", version = "0.1.0" }
+framebind-render = { path = "../framebind-render", version = "0.1.0" }
+framebind-test = { path = "../framebind-test", version = "0.1.0" }
+
+[lints]
+workspace = true

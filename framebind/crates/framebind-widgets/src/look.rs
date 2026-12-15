@@ -1,0 +1,253 @@
+//! Looks: a [`Look`] turns what the app and the device ask for into a [`Theme`], the app installs
+//! one with [`set_look`], and a widget reads the current theme through a [`ThemeSource`].
+
+use std::cell::Cell;
+use std::fmt;
+
+use framebind_core::{
+    BuildCx, Density, Memo, Rgba, Signal, app_local, create_root_scope, memo, signal,
+};
+
+use crate::soft::soft_theme;
+use crate::theme::Theme;
+
+/// An app's brand colour for each theme: the look derives its accent roles from it
+/// ([`Look::with_accent`]). White or dark labels on it are the app's to check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Accent {
+    /// The accent in the light theme.
+    pub light: Rgba,
+    /// The accent in the dark theme.
+    pub dark: Rgba,
+}
+
+impl Accent {
+    /// An accent of `light` in the light theme and `dark` in the dark one.
+    pub const fn new(light: Rgba, dark: Rgba) -> Self {
+        Self { light, dark }
+    }
+}
+
+/// What a [`Look`] resolves a [`Theme`] from: the theme, the density and the display settings.
+/// A [`ThemeSource`] reads these from the app's [`Env`](framebind_core::Env). More fields may
+/// come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct LookInput {
+    /// Whether the dark theme is shown.
+    pub dark: bool,
+    /// The density the host chose ([`Env::density`](framebind_core::Env::density)).
+    pub density: Density,
+    /// Whether the user asked for solid in place of see-through surfaces.
+    pub reduce_transparency: bool,
+    /// Whether the user asked for stronger contrast.
+    pub increase_contrast: bool,
+    /// Whether the device asks the app to use less power.
+    pub power_saving: bool,
+    /// The app's accent, or `None` for the look's own.
+    pub accent: Option<Accent>,
+}
+
+impl LookInput {
+    /// An input of these values and no accent.
+    pub const fn new(
+        dark: bool,
+        density: Density,
+        reduce_transparency: bool,
+        increase_contrast: bool,
+        power_saving: bool,
+    ) -> Self {
+        Self {
+            dark,
+            density,
+            reduce_transparency,
+            increase_contrast,
+            power_saving,
+            accent: None,
+        }
+    }
+}
+
+/// A look: a function from a [`LookInput`] to a [`Theme`], with an optional accent and an
+/// optional adjust function of the app's. It is a small `Copy` value that holds function
+/// pointers, so resolving a theme from it allocates nothing.
+///
+/// [`DEFAULT_LOOK`] is the look every app starts with; [`set_look`] installs another.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub struct Look {
+    theme: fn(LookInput) -> Theme,
+    accent: Option<Accent>,
+    adjust: Option<fn(LookInput, Theme) -> Theme>,
+}
+
+impl Look {
+    /// A look whose themes `theme` makes. The function reads the input's `accent` for its accent
+    /// roles.
+    pub const fn new(theme: fn(LookInput) -> Theme) -> Look {
+        Look {
+            theme,
+            accent: None,
+            adjust: None,
+        }
+    }
+
+    /// This look with `accent` as its accent: the look's function gets it in
+    /// [`LookInput::accent`] and derives its accent roles from it.
+    #[must_use]
+    pub const fn with_accent(mut self, accent: Accent) -> Look {
+        self.accent = Some(accent);
+        self
+    }
+
+    /// This look with `adjust` run on every theme it makes, for any token the accent does not
+    /// cover. It receives the input, with the accent, and the look's own theme, and returns the
+    /// theme to use. A plain function, not a closure, so the look stays `Copy`.
+    #[must_use]
+    pub const fn with_adjust(mut self, adjust: fn(LookInput, Theme) -> Theme) -> Look {
+        self.adjust = Some(adjust);
+        self
+    }
+
+    /// The theme for `input`: the look's function with the look's accent (the input's own when
+    /// the look has none), then the adjust function on its result.
+    pub fn theme(&self, input: LookInput) -> Theme {
+        let input = LookInput {
+            accent: self.accent.or(input.accent),
+            ..input
+        };
+        let base = (self.theme)(input);
+        match self.adjust {
+            Some(adjust) => adjust(input, base),
+            None => base,
+        }
+    }
+}
+
+impl fmt::Debug for Look {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Look")
+            .field("accent", &self.accent)
+            .field("adjusted", &self.adjust.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The look an app has until it installs another: Soft. Zinc neutrals, one indigo accent, 1 dp
+/// hairlines, solid materials, its own type scale, radii and controls at both densities, and
+/// the app's accent (`Primary`, `PrimaryFill` and `Focus`) from the input's accent.
+pub const DEFAULT_LOOK: Look = Look::new(soft_theme);
+
+/// The Soft look, the default look under its own name: an app that installs it by name keeps
+/// Soft if the default look changes.
+pub const SOFT: Look = DEFAULT_LOOK;
+
+/// The app's installed look and the theme made from it, one per app.
+struct InstalledLook {
+    look: Signal<Look>,
+    /// Made by the first [`theme_source`] of the app, which has the `Env` it reads.
+    theme: Cell<Option<Memo<Theme>>>,
+}
+
+impl Default for InstalledLook {
+    /// Runs with no owner, so the signal lives as long as the app, also when a handler made it.
+    fn default() -> Self {
+        InstalledLook {
+            look: signal(DEFAULT_LOOK),
+            theme: Cell::new(None),
+        }
+    }
+}
+
+pub(crate) fn look_signal() -> Signal<Look> {
+    app_local::<InstalledLook>().look
+}
+
+/// Installs `look` for the current app. Every widget that reads a [`ThemeSource`] repaints with
+/// it, with no rebuild. It needs no [`BuildCx`], so a handler can call it: a look switch in a
+/// settings screen does. A [`Look`] has no equality, so every call reruns what reads the theme,
+/// whether or not the new look differs from the installed one; the rerun repaints nothing when
+/// the theme it makes is equal.
+///
+/// # Panics
+///
+/// Outside [`Runtime::enter`](framebind_core::Runtime::enter), as
+/// [`app_local`](framebind_core::app_local) does.
+pub fn set_look(look: Look) {
+    look_signal().set(look);
+}
+
+/// A handle that resolves the current [`Theme`]: one memo over the installed look and the values
+/// a [`LookInput`] holds. Get one with [`theme_source`] while building, and call
+/// [`ThemeSource::get`] inside a binding.
+#[derive(Clone, Copy, Debug)]
+pub struct ThemeSource {
+    theme: Memo<Theme>,
+}
+
+impl ThemeSource {
+    /// The theme for the installed look and the app's values now. Inside a binding it reads one
+    /// signal, a memo over the look, `dark`, `density`, `reduce_transparency`,
+    /// `increase_contrast` and `power_saving`: a change of any of them that makes a different
+    /// theme repaints the binding with no rebuild, and one that makes an equal theme reruns
+    /// nothing. It allocates nothing.
+    pub fn get(&self) -> Theme {
+        self.theme.get()
+    }
+}
+
+/// A [`ThemeSource`] for the app being built.
+///
+/// The app's one memo is made by the first call, in a root scope that nothing owns, so it
+/// outlives the subtree that happened to build first.
+pub fn theme_source(cx: &BuildCx) -> ThemeSource {
+    let installed = app_local::<InstalledLook>();
+    let theme = match installed.theme.get() {
+        Some(theme) => theme,
+        None => {
+            let theme = make_theme_memo(cx, installed.look);
+            installed.theme.set(Some(theme));
+            theme
+        }
+    };
+    ThemeSource { theme }
+}
+
+/// The smallest `Controls::min_target` at `Density::Touch`, in dp: the contract's floor
+/// (component contract, rule 4).
+const MIN_TARGET_FLOOR_TOUCH_DP: f32 = 44.0;
+/// The smallest `Controls::min_target` at `Density::Compact`, in dp.
+const MIN_TARGET_FLOOR_COMPACT_DP: f32 = 24.0;
+
+/// `theme` with its smallest target held to the density's floor: a value under it, or one that
+/// is not finite, becomes the floor, whatever the look or its adjust function set.
+fn with_target_floor(theme: Theme, density: Density) -> Theme {
+    let floor = match density {
+        Density::Compact => MIN_TARGET_FLOOR_COMPACT_DP,
+        _ => MIN_TARGET_FLOOR_TOUCH_DP,
+    };
+    let target = theme.controls.min_target;
+    if target.is_finite() && target >= floor {
+        return theme;
+    }
+    let mut controls = theme.controls;
+    controls.min_target = floor;
+    theme.with_controls(controls)
+}
+
+fn make_theme_memo(cx: &BuildCx, look: Signal<Look>) -> Memo<Theme> {
+    let env = cx.env();
+    create_root_scope().run(|| {
+        memo(move || {
+            let input = LookInput::new(
+                env.dark.get(),
+                env.density.get(),
+                env.reduce_transparency.get(),
+                env.increase_contrast.get(),
+                env.power_saving.get(),
+            );
+            with_target_floor(look.get().theme(input), input.density)
+        })
+    })
+}

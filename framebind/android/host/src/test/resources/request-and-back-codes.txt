@@ -1,0 +1,52 @@
+# The codes and array slots that `nativeTakeRequest` and `nativeBack` pass across JNI, shared
+# by the Rust test `framebind-android/src/ime/tests/request_codes.rs` (against `ime/request.rs`
+# and `framebind-host/src/host/mod.rs`) and the Kotlin test `RequestAndBackCodesTest` (against `HostActivity`'s
+# constants). Both read this file and check that every name in it has a constant of that name
+# and value on their side, and that they check no name the file lacks; change it only with
+# both sides.
+#
+# Format: one `NAME = value` per line, a whole number; lines starting with '#' and blank lines
+# are skipped. Each name appears once.
+
+# `nativeTakeRequest`'s array: the kind in slot 0, then four numbers.
+REQUEST_ARRAY_LENGTH = 5
+
+# Request kinds (slot 0).
+REQUEST_NONE = -1
+REQUEST_START_INPUT = 0
+REQUEST_HIDE_KEYBOARD = 1
+REQUEST_SELECTION_CHANGED = 2
+REQUEST_COPY = 3
+REQUEST_CLEAR_CLIPBOARD = 4
+REQUEST_PASTE = 5
+REQUEST_SHOW_KEYBOARD = 6
+REQUEST_FLING_START = 7
+REQUEST_FLING_STOP = 8
+REQUEST_RESTART_INPUT = 9
+
+# Slots of a request's numbers, by kind.
+# START_INPUT, RESTART_INPUT and SELECTION_CHANGED, in UTF-16 units (composing -1 without one).
+SLOT_SELECTION_START = 1
+SLOT_SELECTION_END = 2
+SLOT_COMPOSING_START = 3
+SLOT_COMPOSING_END = 4
+# COPY: 1 when sensitive, and the copy's serial.
+SLOT_COPY_SENSITIVE = 1
+SLOT_COPY_SERIAL = 2
+# CLEAR_CLIPBOARD: the serial of the copy to clear.
+SLOT_CLEAR_CLIPBOARD_SERIAL = 2
+# FLING_START: the id, the speed in px/s, the axis, and the time of the finger `Up` in ns (0
+# for none). FLING_STOP: the id.
+SLOT_FLING_ID = 1
+SLOT_FLING_SPEED_PX = 2
+SLOT_FLING_AXIS = 3
+SLOT_FLING_UP_NS = 4
+
+# `nativeBack` kinds.
+BACK_STARTED = 0
+BACK_PROGRESS = 1
+BACK_CANCELLED = 2
+BACK_INVOKED = 3
+
+# `BackEvent.EDGE_NONE` (API 36), which Kotlin also sends for events that carry no edge.
+EDGE_NONE = 2

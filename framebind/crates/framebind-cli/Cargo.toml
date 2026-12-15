@@ -1,0 +1,17 @@
+[package]
+name = "framebind-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The `framebind` tool: creates, checks, builds and runs a Framebind app. It depends on no
+# `framebind-*` crate and none depends on it, and it has no dependency at all: it runs the
+# developer's own tools (cargo, rustup, Gradle, adb) instead.
+[[bin]]
+name = "framebind"
+path = "src/main.rs"
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+step	round	arm	package	renderer	start_s	end_s	flings	charge_before_uah	charge_after_uah	level_before	level_after	voltage_before_mv	voltage_after_mv	thermal_before	thermal_after	brightness_mode	brightness
+1	1	A	dev.framebind.gallery	-	1120	1720	200	4309000	4268000	77	76	4207	4190	0	0	0	128
+2	1	B	dev.framebind.gallery	coords=1	1760	2360	200	4268000	4228500	76	75	4190	4176	0	0	0	128
+3	1	B	dev.framebind.gallery	coords=1	2400	3000	200	4228500	4189200	75	74	4176	4163	0	0	0	128
+4	1	A	dev.framebind.gallery	-	3040	3640	200	4189200	4147800	74	73	4163	4149	0	0	0	128

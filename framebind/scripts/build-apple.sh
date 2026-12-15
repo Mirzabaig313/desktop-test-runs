@@ -1,0 +1,528 @@
+#!/usr/bin/env bash
+# Build the gallery as a Mac Catalyst app (the Rust static library, the Swift shell, the app
+# bundle under target/apple/catalyst/, and the checks on each), as an iPhone .ipa, or as a
+# simulator .app in a zip. Run it from any folder; it works in framebind/. Every tool runs with
+# DEVELOPER_DIR (the environment's, else Xcode-beta's) and CARGO_INCREMENTAL=0, and none changes
+# the machine's selected Xcode.
+# Usage: build-apple.sh catalyst [--check] [--release]
+#        build-apple.sh twin [--release]
+#        build-apple.sh twin-mac [--release]
+#        build-apple.sh ipa [--release]
+#        build-apple.sh sim [--release]
+#   --check    runs the bundle's executable with --check under a timeout (BUILD_APPLE_TIMEOUT_S
+#              seconds, default 20): the shell exits 0 once the layer accepted the first frame
+#              and its present was committed. The run's log is target/apple/catalyst/check.log.
+#              MTL_DEBUG_LAYER and other variables reach the app through the environment.
+#   --release  builds the Rust library with --release and the Swift shell with -O.
+# twin builds the SwiftUI twin (benchmarks/apple-swiftui) the same way, with no Rust library, no
+# nm step and no run: swiftc, the bundle target/apple/catalyst/Framebind SwiftUI Twin.app, its
+# ad-hoc signature and the platform check. Its logs are in target/apple/catalyst/twin/. Each
+# route clears only its own bundle and logs. --release passes -O.
+# twin-mac builds the same Swift files as a macOS app (AppKit-backed SwiftUI), the Mac look of the
+# twin: swiftc for arm64-apple-macos13.0 against the macOS SDK (no iOSSupport paths), the bundle
+# target/apple/macos/Framebind SwiftUI Twin.app (the folder's Info-mac.plist: bundle id
+# dev.framebind.swiftuitwin.mac, so it installs beside the Catalyst twin), its ad-hoc signature and
+# the platform (1) and minimum version (13.0) check. Its logs are in target/apple/macos/twin/, a
+# folder only this route clears. 13.0 is the lowest macOS with NavigationSplitView, Layout and the
+# grouped Form style; a macOS 14 target deprecates the one-argument onChange the twin uses, which
+# -warnings-as-errors refuses.
+# The Rust library is read from cargo's target folder (CARGO_TARGET_DIR, else target/); the bundle
+# and the logs stay in framebind/target/apple/catalyst/.
+# Steps: 1 SDK path, 2 the Rust library for aarch64-apple-ios-macabi, 3 every name the header
+# declares is defined in it (nm), 4 swiftc, 5 the bundle and its ad-hoc signature, 6 the
+# executable's platform (6) and minimum version (16.0) (otool -l), 7 with --check the run,
+# 8 the Rust library for aarch64-apple-ios builds.
+# ipa builds the gallery for an iPhone: the iphoneos SDK, the Rust library for aarch64-apple-ios,
+# the nm check, swiftc for arm64-apple-ios16.0 (SDKROOT set for that call), the flat bundle
+# target/apple/ios/Payload/Framebind Gallery.app (Info.plist is apple/Gallery/Info.plist with the
+# iPhone keys of ios_plist_keys set by plutil, then plutil -lint and an ad-hoc signature), the
+# platform (2) and minimum version (16.0) check, and the .ipa target/apple/ios/Framebind
+# Gallery.ipa (Payload/ at its root). It never runs the app, so it has no --check. PlayCover
+# re-signs an imported .ipa; a phone needs a provisioning profile or a re-signing tool. The route
+# clears only target/apple/ios/, where its logs are.
+# sim builds the gallery for the iOS Simulator, universal: one Rust library and one swiftc call per
+# architecture (aarch64-apple-ios-sim with arm64-apple-ios16.0-simulator, x86_64-apple-ios with
+# x86_64-apple-ios16.0-simulator, against the iphonesimulator SDK, SDKROOT set for each call), the
+# nm check on each archive, lipo -create into one executable (lipo -archs must show both), the
+# flat bundle target/apple/sim/Framebind Gallery.app (the ipa route's Info.plist with the two
+# simulator values of sim_plist_overrides), the platform (7) and minimum version (16.0) check of
+# each slice, and the zip target/apple/sim/Framebind Gallery.zip (ditto --keepParent with no
+# resource forks or extended attributes, the .app at its root). It never runs the app (no
+# simulator runtime is installed), so it has no --check. The route clears only target/apple/sim/,
+# where its logs are.
+# Every route that makes an app compiles apple/Gallery/Assets.xcassets with actool (the AppIcon
+# set) and merges the partial Info.plist it writes into the bundle's before signing.
+# Exit codes: 0 every step passed; 1 a check failed (one line names it); 2 a tool failed (one
+# line names the tool and the log file in the route's folder under target/apple/); 64 bad
+# arguments. The script prints fixed words, file names inside target/apple/ and numbers, never a
+# tool's output.
+set -euo pipefail
+
+usage() {
+  echo "usage: $0 catalyst [--check] [--release] | twin [--release] | twin-mac [--release] | ipa [--release] | sim [--release]" >&2
+  exit 64
+}
+
+check=0
+release=0
+if [ $# -lt 1 ]; then usage; fi
+route="$1"
+case "$route" in catalyst | twin | twin-mac | ipa | sim) ;; *) usage ;; esac
+shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check)
+      if [ "$check" = 1 ] || [ "$route" != catalyst ]; then usage; fi
+      check=1
+      ;;
+    --release)
+      if [ "$release" = 1 ]; then usage; fi
+      release=1
+      ;;
+    *) usage ;;
+  esac
+  shift
+done
+
+timeout_s="${BUILD_APPLE_TIMEOUT_S:-20}"
+if [[ ! "$timeout_s" =~ ^[0-9]+$ ]]; then usage; fi
+
+framebind_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$framebind_dir"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+export CARGO_INCREMENTAL=0
+
+shell_dir="apple/FramebindHost/Sources/FramebindHost"
+ffi_dir="$framebind_dir/apple/FramebindHost/Sources/FramebindHostFFI/include"
+header="$ffi_dir/framebind_host.h"
+# The bundle and the logs stay in framebind/target/apple/ whatever CARGO_TARGET_DIR is.
+rel_out="target/apple/catalyst"
+out_dir="${framebind_dir:?}/$rel_out"
+bundle="$out_dir/Framebind Gallery.app"
+executable="$bundle/Contents/MacOS/FramebindGallery"
+profile="debug"
+# The minimum version check_build_version expects: Swift's and the Rust library's 16.0 on iOS.
+expected_minos=16.0
+optimise=()
+if [ "$release" = 1 ]; then
+  profile="release"
+  optimise=(-O)
+fi
+
+# The keys an Xcode build writes into an iPhone app's Info.plist, as key|JSON value. The ipa
+# route sets each on a copy of the shared apple/Gallery/Info.plist (Catalyst's, device family
+# [2, 6]); every other key stays as it is.
+ios_plist_keys=(
+  'UIDeviceFamily|[1, 2]'
+  'MinimumOSVersion|"16.0"'
+  'CFBundleSupportedPlatforms|["iPhoneOS"]'
+  'DTPlatformName|"iphoneos"'
+  'LSRequiresIPhoneOS|true'
+  'UIRequiredDeviceCapabilities|["arm64"]'
+  'UILaunchScreen|{}'
+  'UISupportedInterfaceOrientations|["UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]'
+  'UISupportedInterfaceOrientations~ipad|["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]'
+)
+# The values the simulator build sets in place of the list's for the same keys.
+sim_plist_overrides=(
+  'CFBundleSupportedPlatforms|["iPhoneSimulator"]'
+  'DTPlatformName|"iphonesimulator"'
+)
+
+# The tool's output goes to a log file; the script names the tool and the file. A label such as
+# cargo-ios names the tool before the dash and the log after it.
+tool_failed() {
+  echo "error: ${1%%-*} failed (see $rel_out/$1.log)" >&2
+  exit 2
+}
+
+check_failed() {
+  echo "check failed: $1" >&2
+  exit 1
+}
+
+run_tool() {
+  local label="$1"
+  shift
+  "$@" >"$out_dir/$label.log" 2>&1 || tool_failed "$label"
+}
+
+# The Rust library is a static archive of Mach-O objects; its minimum version comes from this.
+cargo_build() {
+  local target="$1"
+  local flags=()
+  if [ "$release" = 1 ]; then flags+=(--release); fi
+  IPHONEOS_DEPLOYMENT_TARGET=16.0 run_tool "$2" cargo build -p framebind-gallery-apple \
+    --target "$target" ${flags[@]+"${flags[@]}"}
+}
+
+# Mac Catalyst is platform 6, an iPhone is platform 2, the iOS Simulator is platform 7 and macOS is
+# platform 1; the minimum is expected_minos. The arguments are the executable, the platform and,
+# for a universal executable, the slice (architecture) to read.
+check_build_version() {
+  local arch_flags=()
+  if [ -n "${3:-}" ]; then arch_flags=(-arch "$3"); fi
+  run_tool otool otool ${arch_flags[@]+"${arch_flags[@]}"} -l "$1"
+  local build_version platform minos
+  build_version="$(awk '
+    /cmd LC_BUILD_VERSION/ { inside = 1; next }
+    inside && $1 == "platform" { platform = $2 }
+    inside && $1 == "minos" { minos = $2; inside = 0 }
+    END { print platform, minos }
+  ' "$out_dir/otool.log")"
+  platform="${build_version% *}"
+  minos="${build_version#* }"
+  if [ "$platform" != "$2" ]; then check_failed "otool: platform is '$platform', expected $2${3:+ ($3 slice)}"; fi
+  if [ "$minos" != "$expected_minos" ]; then check_failed "otool: minimum is '$minos', expected $expected_minos${3:+ ($3 slice)}"; fi
+}
+
+# Sets archive to where cargo wrote the gallery's library for the target: CARGO_TARGET_DIR, a
+# relative one against this folder, where cargo runs.
+find_archive() {
+  local target_dir="${CARGO_TARGET_DIR:-target}"
+  case "$target_dir" in
+    /*) ;;
+    *) target_dir="$framebind_dir/$target_dir" ;;
+  esac
+  archive="$target_dir/$1/$profile/libframebind_gallery_apple.a"
+  if [ ! -f "$archive" ]; then check_failed "cargo made no $profile archive"; fi
+}
+
+# Each function the header declares is defined in the archive (the first argument). The logs are
+# nm$2.log and nm-err$2.log, so a route that checks two archives keeps both.
+check_nm() {
+  local names name
+  names="$(awk '
+    /^[a-z][a-z0-9_ ]* \**framebind_host_[a-z_]+\(/ {
+      match($0, /framebind_host_[a-z_]+\(/)
+      print substr($0, RSTART, RLENGTH - 1)
+    }
+  ' "$header")"
+  if [ -z "$names" ]; then check_failed "the header declares no framebind_host_ function"; fi
+  # Xcode's nm cannot read the LLVM bitcode objects Rust's std brings into the archive, reports
+  # them on standard error and exits 1, with the rest of the table complete. So its status is not
+  # the check: a table with no defined text symbol (` T `) is a tool failure, and a missing name
+  # fails below. The table also holds mangled names that contain these words, so a name must be
+  # the whole third field.
+  nm -gU "$1" >"$out_dir/nm${2:-}.log" 2>"$out_dir/nm-err${2:-}.log" || true
+  if ! awk '$2 == "T" { found = 1 } END { exit !found }' "$out_dir/nm${2:-}.log"; then tool_failed "nm-err${2:-}"; fi
+  for name in $names; do
+    if ! awk -v symbol="_$name" '$3 == symbol { found = 1 } END { exit !found }' "$out_dir/nm${2:-}.log"; then
+      check_failed "nm: $name is not defined in the archive"
+    fi
+  done
+}
+
+# Empties and makes the folder of a route ($1, relative to framebind/; the other arguments are more
+# paths to remove) and sets rel_out and out_dir to it. The catalyst route does not use it: its
+# folder also holds the twin's, so it removes only its own bundle and logs.
+clear_route_folder() {
+  rel_out="${1:?}"
+  shift
+  # rm -rf below removes exactly these paths; an empty framebind_dir stops the script, not the rm.
+  out_dir="${framebind_dir:?}/$rel_out"
+  if ! { rm -rf "$out_dir" "$@" && mkdir -p "$out_dir"; } 2>/dev/null; then
+    echo "error: mkdir failed ($rel_out)" >&2
+    exit 2
+  fi
+}
+
+# Compiles the gallery's Swift files and the Rust archive into the executable $5 with swiftc. The
+# arguments are the tool's log label, the target, the SDK, the archive and the output; the rest go
+# to swiftc before the module's own flags. A caller that needs SDKROOT sets it in front of the call.
+compile_gallery() {
+  local label="$1" target="$2" sdk_path="$3" gallery_archive="$4" output="$5"
+  shift 5
+  run_tool "$label" xcrun swiftc -target "$target" -sdk "$sdk_path" "$@" -I "$ffi_dir" \
+    -module-name Gallery -parse-as-library -warnings-as-errors ${optimise[@]+"${optimise[@]}"} \
+    "${swift_files[@]}" "$gallery_archive" \
+    -framework Metal -framework QuartzCore -framework UIKit -framework Foundation -lobjc \
+    -o "$output"
+}
+
+# Sets swift_files: the Swift shell, then the gallery's own files, in one module, Gallery (the name
+# Info.plist's scene delegate class carries).
+collect_gallery_swift_files() {
+  local file
+  swift_files=()
+  for file in "$framebind_dir/$shell_dir"/Common/*.swift "$framebind_dir/$shell_dir"/iOS/*.swift \
+    "$framebind_dir/apple/Gallery/Gallery"/*.swift; do
+    if [ -f "$file" ]; then swift_files+=("$file"); fi
+  done
+  if [ ${#swift_files[@]} -eq 0 ]; then check_failed "no Swift files"; fi
+}
+
+# The iPhone app: the flat bundle Payload/Framebind Gallery.app and the .ipa that holds it. The
+# route clears its own folder and logs, not the Catalyst route's. It sets the script's output
+# variables; the script exits right after it.
+build_ipa() {
+  clear_route_folder target/apple/ios
+  local app="$out_dir/Payload/Framebind Gallery.app"
+  executable="$app/FramebindGallery"
+  sdk="$(xcrun --sdk iphoneos --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
+  echo "ok sdk"
+  cargo_build aarch64-apple-ios cargo
+  find_archive aarch64-apple-ios
+  echo "ok cargo"
+  check_nm "$archive"
+  echo "ok nm"
+  collect_gallery_swift_files
+  run_tool mkdir mkdir -p "$app"
+  # Without SDKROOT the link step uses the macOS sysroot and clang warns about it.
+  SDKROOT="$sdk" compile_gallery swiftc arm64-apple-ios16.0 "$sdk" "$archive" "$executable"
+  echo "ok swiftc"
+  write_iphone_plist "$app" iphoneos
+  run_tool codesign codesign --force --sign - "$app"
+  echo "ok codesign"
+  check_build_version "$executable" 2
+  echo "ok otool"
+  cd "$out_dir"
+  run_tool zip zip -qr -X "Framebind Gallery.ipa" Payload
+  echo "ok zip"
+  echo "ipa: $rel_out/Framebind Gallery.ipa"
+}
+
+# The app icon. actool compiles the shared asset catalog into $1 (the folder the platform keeps
+# its resources in; the other arguments are actool's platform ones), and the partial Info.plist it
+# writes, which holds the icon's keys, is merged into the bundle's plist $2 before signing.
+add_icon() {
+  local resources="$1" plist="$2"
+  shift 2
+  run_tool actool xcrun actool --output-format human-readable-text --notices --warnings --errors \
+    "$@" --minimum-deployment-target 16.0 --app-icon AppIcon \
+    --output-partial-info-plist "$out_dir/icon-partial.plist" --compile "$resources" \
+    "$framebind_dir/apple/Gallery/Assets.xcassets"
+  run_tool plistbuddy /usr/libexec/PlistBuddy -c "Merge \"$out_dir/icon-partial.plist\"" "$plist"
+  echo "ok icon"
+}
+
+# The Info.plist of an iPhone-family bundle ($1): the shared one with the keys of ios_plist_keys
+# set (with the values of sim_plist_overrides for the simulator), the icon, and a plutil -lint.
+# $2 is actool's platform, iphoneos or iphonesimulator.
+write_iphone_plist() {
+  local app="$1" platform="$2" entry override json
+  run_tool cp cp "$framebind_dir/apple/Gallery/Info.plist" "$app/Info.plist"
+  for entry in "${ios_plist_keys[@]}"; do
+    json="${entry#*|}"
+    if [ "$platform" = iphonesimulator ]; then
+      for override in "${sim_plist_overrides[@]}"; do
+        if [ "${override%%|*}" = "${entry%%|*}" ]; then json="${override#*|}"; fi
+      done
+    fi
+    run_tool plutil plutil -replace "${entry%%|*}" -json "$json" "$app/Info.plist"
+  done
+  add_icon "$app" "$app/Info.plist" --platform "$platform" --target-device iphone --target-device ipad
+  run_tool plutil plutil -lint "$app/Info.plist"
+  echo "ok plist"
+}
+
+# The simulator app: both slices of the Rust library and the Swift shell, joined by lipo into the
+# flat bundle target/apple/sim/Framebind Gallery.app, and the zip that holds it. The route clears
+# its own folder and logs only. It sets the script's output variables; the script exits right
+# after it.
+build_sim() {
+  clear_route_folder target/apple/sim
+  local app="$out_dir/Framebind Gallery.app"
+  executable="$app/FramebindGallery"
+  sdk="$(xcrun --sdk iphonesimulator --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
+  echo "ok sdk"
+  local arm_archive x86_archive
+  cargo_build aarch64-apple-ios-sim cargo-arm64
+  find_archive aarch64-apple-ios-sim
+  arm_archive="$archive"
+  cargo_build x86_64-apple-ios cargo-x86_64
+  find_archive x86_64-apple-ios
+  x86_archive="$archive"
+  echo "ok cargo"
+  check_nm "$arm_archive" -arm64
+  check_nm "$x86_archive" -x86_64
+  echo "ok nm"
+  collect_gallery_swift_files
+  run_tool mkdir mkdir -p "$app"
+  local slice
+  for slice in arm64 x86_64; do
+    local slice_archive="$arm_archive"
+    if [ "$slice" = x86_64 ]; then slice_archive="$x86_archive"; fi
+    # SDKROOT for this call only, as in the ipa route.
+    SDKROOT="$sdk" compile_gallery "swiftc-$slice" "$slice-apple-ios16.0-simulator" "$sdk" \
+      "$slice_archive" "$out_dir/FramebindGallery-$slice"
+  done
+  echo "ok swiftc"
+  run_tool lipo xcrun lipo -create "$out_dir/FramebindGallery-arm64" \
+    "$out_dir/FramebindGallery-x86_64" -output "$executable"
+  rm -f "$out_dir/FramebindGallery-arm64" "$out_dir/FramebindGallery-x86_64"
+  run_tool lipo-archs xcrun lipo -archs "$executable"
+  local archs
+  archs="$(<"$out_dir/lipo-archs.log")"
+  for slice in arm64 x86_64; do
+    case " $archs " in
+      *" $slice "*) ;;
+      *) check_failed "lipo: the executable lacks $slice" ;;
+    esac
+  done
+  echo "ok lipo"
+  write_iphone_plist "$app" iphonesimulator
+  run_tool codesign codesign --force --sign - "$app"
+  echo "ok codesign"
+  check_build_version "$executable" 7 arm64
+  check_build_version "$executable" 7 x86_64
+  echo "ok otool"
+  # --norsrc and --noextattr keep ditto from adding ._ files for the extended attributes macOS puts
+  # on every file; they would sit inside the signed .app.
+  run_tool ditto ditto -c -k --keepParent --norsrc --noextattr "$app" "$out_dir/Framebind Gallery.zip"
+  echo "ok zip"
+  echo "sim: $rel_out/Framebind Gallery.zip"
+}
+
+# The SwiftUI twin: its Swift files in one module, FramebindSwiftUITwin, and nothing from Rust.
+# The logs go to a folder of their own inside the gallery's, so neither route clears the other's.
+# It sets the script's output variables for the twin; the script exits right after it.
+build_twin() {
+  local twin_dir="benchmarks/apple-swiftui"
+  bundle="$framebind_dir/target/apple/catalyst/Framebind SwiftUI Twin.app"
+  executable="$bundle/Contents/MacOS/FramebindSwiftUITwin"
+  clear_route_folder "$rel_out/twin" "$bundle"
+  sdk="$(xcrun --sdk macosx --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
+  echo "ok sdk"
+  local swift_files=()
+  local file
+  for file in "$framebind_dir/$twin_dir"/Sources/*.swift; do
+    if [ -f "$file" ]; then swift_files+=("$file"); fi
+  done
+  if [ ${#swift_files[@]} -eq 0 ]; then check_failed "no Swift files"; fi
+  local ios_support="$sdk/System/iOSSupport"
+  run_tool mkdir mkdir -p "$bundle/Contents/MacOS"
+  run_tool swiftc xcrun swiftc -target arm64-apple-ios16.0-macabi -sdk "$sdk" \
+    -Fsystem "$ios_support/System/Library/Frameworks" \
+    -I "$ios_support/usr/lib/swift" -L "$ios_support/usr/lib/swift" \
+    -module-name FramebindSwiftUITwin -parse-as-library -warnings-as-errors \
+    ${optimise[@]+"${optimise[@]}"} "${swift_files[@]}" -o "$executable"
+  echo "ok swiftc"
+  run_tool cp cp "$framebind_dir/$twin_dir/Info.plist" "$bundle/Contents/Info.plist"
+  run_tool codesign codesign --force --sign - "$bundle"
+  echo "ok codesign"
+  check_build_version "$executable" 6
+  echo "ok otool"
+  echo "bundle: target/apple/catalyst/Framebind SwiftUI Twin.app"
+}
+
+# The twin as a macOS app. It has its own folder, target/apple/macos/, which holds the bundle and the
+# logs in twin/, so neither Catalyst route clears it. It sets the script's output variables for the
+# twin; the script exits right after it.
+build_twin_mac() {
+  local twin_dir="benchmarks/apple-swiftui"
+  bundle="$framebind_dir/target/apple/macos/Framebind SwiftUI Twin.app"
+  executable="$bundle/Contents/MacOS/FramebindSwiftUITwin"
+  clear_route_folder target/apple/macos/twin "$bundle"
+  sdk="$(xcrun --sdk macosx --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
+  echo "ok sdk"
+  local swift_files=()
+  local file
+  for file in "$framebind_dir/$twin_dir"/Sources/*.swift; do
+    if [ -f "$file" ]; then swift_files+=("$file"); fi
+  done
+  if [ ${#swift_files[@]} -eq 0 ]; then check_failed "no Swift files"; fi
+  run_tool mkdir mkdir -p "$bundle/Contents/MacOS"
+  run_tool swiftc xcrun swiftc -target arm64-apple-macos13.0 -sdk "$sdk" \
+    -module-name FramebindSwiftUITwin -parse-as-library -warnings-as-errors \
+    ${optimise[@]+"${optimise[@]}"} "${swift_files[@]}" -o "$executable"
+  echo "ok swiftc"
+  run_tool cp cp "$framebind_dir/$twin_dir/Info-mac.plist" "$bundle/Contents/Info.plist"
+  run_tool codesign codesign --force --sign - "$bundle"
+  echo "ok codesign"
+  expected_minos=13.0
+  check_build_version "$executable" 1
+  echo "ok otool"
+  echo "bundle: target/apple/macos/Framebind SwiftUI Twin.app"
+}
+
+if [ "$route" = twin ]; then
+  build_twin
+  exit 0
+fi
+if [ "$route" = twin-mac ]; then
+  build_twin_mac
+  exit 0
+fi
+if [ "$route" = ipa ]; then
+  build_ipa
+  exit 0
+fi
+if [ "$route" = sim ]; then
+  build_sim
+  exit 0
+fi
+
+# The gallery's route clears its own bundle and logs, not the twin's (its folder holds the twin's).
+if ! { mkdir -p "$out_dir" && rm -rf "$bundle" "$out_dir"/*.log; } 2>/dev/null; then
+  echo "error: mkdir failed ($rel_out)" >&2
+  exit 2
+fi
+
+# Step 1: the SDK.
+sdk="$(xcrun --sdk macosx --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
+echo "ok sdk"
+
+# Step 2: the Rust library.
+cargo_build aarch64-apple-ios-macabi cargo
+find_archive aarch64-apple-ios-macabi
+echo "ok cargo"
+
+# Step 3: each function the header declares is defined in the archive.
+check_nm "$archive"
+echo "ok nm"
+
+# Step 4: the Swift shell, the C module and the gallery's own files in one module.
+collect_gallery_swift_files
+ios_support="$sdk/System/iOSSupport"
+run_tool mkdir mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+compile_gallery swiftc arm64-apple-ios16.0-macabi "$sdk" "$archive" "$executable" \
+  -Fsystem "$ios_support/System/Library/Frameworks" \
+  -I "$ios_support/usr/lib/swift" -L "$ios_support/usr/lib/swift"
+echo "ok swiftc"
+
+# Step 5: the bundle. The executable is in place; Info.plist, the icon and the ad-hoc signature
+# follow.
+run_tool cp cp "$framebind_dir/apple/Gallery/Info.plist" "$bundle/Contents/Info.plist"
+add_icon "$bundle/Contents/Resources" "$bundle/Contents/Info.plist" \
+  --platform macosx --ui-framework-family uikit --target-device ipad --target-device mac
+run_tool codesign codesign --force --sign - "$bundle"
+echo "ok codesign"
+
+# Step 6: the executable is a Mac Catalyst build for 16.0 or later.
+check_build_version "$executable" 6
+echo "ok otool"
+
+# Step 7: the run. macOS has no timeout command, so the script waits and kills.
+if [ "$check" = 1 ]; then
+  log="$out_dir/check.log"
+  "$executable" --check >"$log" 2>&1 </dev/null &
+  pid=$!
+  ticks=$((timeout_s * 10))
+  tick=0
+  while [ "$tick" -lt "$ticks" ] && kill -0 "$pid" 2>/dev/null; do
+    sleep 0.1
+    tick=$((tick + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    check_failed "the run did not end in $timeout_s s"
+  fi
+  run_status=0
+  wait "$pid" || run_status=$?
+  if [ "$run_status" != 0 ]; then check_failed "the run exited $run_status (see $rel_out/check.log)"; fi
+  fonts_line="$(command grep -Eo 'fonts=[0-9]+' "$log" | head -n 1 || true)"
+  metal_line="$(command grep -Eo 'metal=apple[0-9]+' "$log" | head -n 1 || true)"
+  if [ -z "$fonts_line" ]; then check_failed "the run logged no fonts= line (see $rel_out/check.log)"; fi
+  if [ -z "$metal_line" ]; then check_failed "the run logged no metal=apple line (see $rel_out/check.log)"; fi
+  echo "$fonts_line"
+  echo "$metal_line"
+  echo "ok check"
+fi
+
+# Step 8: the iPhone build of the same library.
+cargo_build aarch64-apple-ios cargo-ios
+echo "ok cargo-ios"
+
+echo "bundle: $rel_out/Framebind Gallery.app"

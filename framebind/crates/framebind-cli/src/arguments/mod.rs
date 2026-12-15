@@ -1,0 +1,494 @@
+//! The command line, `framebind [-v] <command> [options]`, parsed by hand: the crate has no
+//! dependency.
+//!
+//! `-v`, `--help` and `--version` are the tool's own anywhere before `--`; `--help` wins over
+//! `--version`, and both over a command and its options; given twice, each of the three counts
+//! once. Everything after the first `--` reaches Gradle unchanged, and only `build` takes it. A
+//! command's option given twice is refused, as are an empty argument or value and a value of
+//! `--abi` outside its list. A refusal is one fixed sentence that never quotes the argument, so
+//! nothing a user typed is printed back.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::slice;
+
+use crate::exit::Failure;
+
+/// The line printed under every refusal of the arguments.
+pub(crate) const USAGE: &str = "usage: framebind [-v] <doctor|create|build|run|add> [options]; \
+                                framebind --help lists the options of each command";
+
+/// What `framebind --help` prints.
+pub(crate) const HELP: &str = concat!(
+    "framebind ",
+    env!("CARGO_PKG_VERSION"),
+    ": creates, checks, builds and runs a Framebind app\n",
+    "\n",
+    "usage: framebind [-v] <doctor|create|build|run|add> [options]\n",
+    "\n",
+    "commands:\n",
+    "  doctor [--fix] [--offline]\n",
+    "      checks this machine and, inside an app's folder, the app\n",
+    "  create <folder> [--id <application id>] [--name <label>] [--offline]\n",
+    "      writes a new app into <folder>\n",
+    "  build [debug|release] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots]",
+    " [-- <Gradle arguments>]\n",
+    "      builds the app's APK\n",
+    "  run [debug|release] [--device <serial>]\n",
+    "      builds, installs and starts the app on a device, then follows its log\n",
+    "  add <crate> [cargo add options]\n",
+    "  add --plugin <folder>\n",
+    "      adds a Rust package, or a plugin package from a local folder\n",
+    "\n",
+    "options:\n",
+    "  -v           prints each command line before it runs\n",
+    "  --version    prints the tool's version and the versions it pins\n",
+    "  --help       prints this text\n",
+    "\n",
+    "exit codes: 0 done, 1 a step failed, 2 setup is missing or wrong, 64 bad arguments\n",
+);
+
+const SEPARATOR: &str = "--";
+const VERBOSE: &str = "-v";
+const HELP_OPTION: &str = "--help";
+const VERSION_OPTION: &str = "--version";
+const PLUGIN_OPTION: &str = "--plugin";
+
+/// The five commands, in the order `--help` lists them.
+const COMMANDS: [&str; 5] = ["doctor", "create", "build", "run", "add"];
+
+/// What the tool was asked to do.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Request {
+    /// `-v`: print each command line before it runs.
+    pub(crate) verbose: bool,
+    pub(crate) action: Action,
+}
+
+/// The one thing a run does.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Print [`HELP`].
+    Help,
+    /// Print the version and the pins.
+    Version,
+    /// Run a command.
+    Command(Command),
+}
+
+/// A command with its options.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    Doctor(DoctorOptions),
+    Create(CreateOptions),
+    Build(BuildOptions),
+    Run(RunOptions),
+    Add(AddOptions),
+}
+
+/// `doctor [--fix] [--offline]`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct DoctorOptions {
+    /// Offer to install what is missing.
+    pub(crate) fix: bool,
+    /// Skip the registry checks.
+    pub(crate) offline: bool,
+}
+
+/// `create <folder> [--id <id>] [--name <label>] [--offline]`. The id and the label are
+/// checked by `create`, not here.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CreateOptions {
+    pub(crate) folder: PathBuf,
+    pub(crate) id: Option<String>,
+    pub(crate) name: Option<String>,
+    /// Leave `Cargo.lock` for the first build.
+    pub(crate) offline: bool,
+}
+
+/// `debug` or `release`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Profile {
+    #[default]
+    Debug,
+    Release,
+}
+
+/// The processor types `--abi` names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Abi {
+    #[default]
+    Arm64V8a,
+    X86_64,
+    /// Both of the above.
+    All,
+    /// The one attached device's processor type.
+    Device,
+}
+
+impl Abi {
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "arm64-v8a" => Some(Self::Arm64V8a),
+            "x86_64" => Some(Self::X86_64),
+            "all" => Some(Self::All),
+            "device" => Some(Self::Device),
+            _ => None,
+        }
+    }
+}
+
+/// `build [debug|release] [--abi <abi>] [--allow-screenshots] [-- <Gradle arguments>]`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct BuildOptions {
+    pub(crate) profile: Profile,
+    pub(crate) abi: Abi,
+    pub(crate) allow_screenshots: bool,
+    /// Everything after `--`, unchanged.
+    pub(crate) gradle_arguments: Vec<String>,
+}
+
+/// `run [debug|release] [--device <serial>]`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct RunOptions {
+    pub(crate) profile: Profile,
+    pub(crate) device: Option<String>,
+}
+
+/// `add <crate> [cargo add options]` or `add --plugin <folder>`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AddOptions {
+    /// A Rust package: the crate and the options that follow it, for `cargo add` unchanged
+    /// (less the tool's own `-v`, `--help` and `--version`).
+    Crate {
+        name: String,
+        cargo_arguments: Vec<String>,
+    },
+    /// A plugin package in a local folder.
+    Plugin { folder: PathBuf },
+}
+
+/// Parses the arguments after the program name.
+pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Request, Failure> {
+    let (before, after) = split_at_separator(utf8(arguments)?);
+    let mut verbose = false;
+    let mut help = false;
+    let mut version = false;
+    let mut rest = Vec::with_capacity(before.len());
+    for word in before {
+        match word.as_str() {
+            VERBOSE => verbose = true,
+            HELP_OPTION => help = true,
+            VERSION_OPTION => version = true,
+            _ => rest.push(word),
+        }
+    }
+    let action = if help {
+        Action::Help
+    } else if version {
+        Action::Version
+    } else {
+        Action::Command(command(&rest, after)?)
+    };
+    Ok(Request { verbose, action })
+}
+
+fn utf8(arguments: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, Failure> {
+    arguments
+        .into_iter()
+        .map(|argument| {
+            argument
+                .into_string()
+                .map_err(|_| Failure::bad_arguments("arguments must be UTF-8"))
+        })
+        .collect()
+}
+
+/// The words before the first `--`, and the words after it when there is one.
+fn split_at_separator(mut words: Vec<String>) -> (Vec<String>, Option<Vec<String>>) {
+    match words.iter().position(|word| word == SEPARATOR) {
+        Some(index) => {
+            let after = words.split_off(index + 1);
+            words.truncate(index);
+            (words, Some(after))
+        }
+        None => (words, None),
+    }
+}
+
+fn command(words: &[String], after: Option<Vec<String>>) -> Result<Command, Failure> {
+    let Some((name, options)) = words.split_first() else {
+        return Err(Failure::bad_arguments("no command given"));
+    };
+    match (name.as_str(), after) {
+        ("build", after) => build(options, after.unwrap_or_default()).map(Command::Build),
+        (name, Some(_)) if COMMANDS.contains(&name) => Err(Failure::bad_arguments(format!(
+            "framebind {name} takes no arguments after --"
+        ))),
+        ("doctor", None) => doctor(options).map(Command::Doctor),
+        ("create", None) => create(options).map(Command::Create),
+        ("run", None) => run(options).map(Command::Run),
+        ("add", None) => add(options).map(Command::Add),
+        _ => Err(Failure::bad_arguments(
+            "the command is not one of doctor, create, build, run or add",
+        )),
+    }
+}
+
+/// The options one command takes, by name.
+struct Spec {
+    command: &'static str,
+    flags: &'static [&'static str],
+    values: &'static [&'static str],
+}
+
+/// One argument of a command, its option names taken from its [`Spec`].
+enum Word {
+    Flag(&'static str),
+    Value(&'static str, String),
+    Positional(String),
+}
+
+const DOCTOR: Spec = Spec {
+    command: "doctor",
+    flags: &["--fix", "--offline"],
+    values: &[],
+};
+
+const CREATE: Spec = Spec {
+    command: "create",
+    flags: &["--offline"],
+    values: &["--id", "--name"],
+};
+
+const BUILD: Spec = Spec {
+    command: "build",
+    flags: &["--allow-screenshots"],
+    values: &["--abi"],
+};
+
+const RUN: Spec = Spec {
+    command: "run",
+    flags: &[],
+    values: &["--device"],
+};
+
+/// The refusal of an empty argument, such as `framebind create ""`.
+fn empty_argument() -> Failure {
+    Failure::bad_arguments("an argument is empty")
+}
+
+/// The refusal of an option or a word a command does not take, which names only the command.
+fn not_taken(command: &str) -> Failure {
+    Failure::bad_arguments(format!("an argument is not one framebind {command} takes"))
+}
+
+/// Splits a command's options into words, refusing an unknown option, a missing or empty
+/// value, an empty word, a value on a flag and an option given twice.
+fn words(spec: &Spec, options: &[String]) -> Result<Vec<Word>, Failure> {
+    let mut found = Vec::with_capacity(options.len());
+    let mut seen: Vec<&'static str> = Vec::new();
+    let mut rest = options.iter();
+    while let Some(option) = rest.next() {
+        let word = if option.starts_with('-') {
+            option_word(spec, option, &mut rest)?
+        } else if option.is_empty() {
+            return Err(empty_argument());
+        } else {
+            Word::Positional(option.clone())
+        };
+        if let Word::Flag(name) | Word::Value(name, _) = word {
+            if seen.contains(&name) {
+                return Err(Failure::bad_arguments(format!(
+                    "{name} is given more than once"
+                )));
+            }
+            seen.push(name);
+        }
+        found.push(word);
+    }
+    Ok(found)
+}
+
+/// One option, `--name`, `--name value` or `--name=value`. A value given apart may not start
+/// with `-`, so `--id --offline` reads as a missing value; `--name=-x` passes such a value. An
+/// empty value is no value, in either form.
+fn option_word(
+    spec: &Spec,
+    option: &str,
+    rest: &mut slice::Iter<'_, String>,
+) -> Result<Word, Failure> {
+    let (name, inline) = match option.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (option, None),
+    };
+    if let Some(flag) = spec.flags.iter().find(|flag| **flag == name) {
+        return match inline {
+            None => Ok(Word::Flag(flag)),
+            Some(_) => Err(Failure::bad_arguments(format!("{flag} takes no value"))),
+        };
+    }
+    let Some(key) = spec.values.iter().find(|key| **key == name) else {
+        return Err(not_taken(spec.command));
+    };
+    let value = match inline {
+        Some(value) => value,
+        None => match rest.next() {
+            Some(value) if !value.starts_with('-') => value.as_str(),
+            _ => "",
+        },
+    };
+    if value.is_empty() {
+        return Err(Failure::bad_arguments(format!("{key} needs a value")));
+    }
+    Ok(Word::Value(key, value.to_owned()))
+}
+
+fn doctor(options: &[String]) -> Result<DoctorOptions, Failure> {
+    let mut parsed = DoctorOptions::default();
+    for word in words(&DOCTOR, options)? {
+        match word {
+            Word::Flag("--fix") => parsed.fix = true,
+            Word::Flag("--offline") => parsed.offline = true,
+            _ => return Err(not_taken(DOCTOR.command)),
+        }
+    }
+    Ok(parsed)
+}
+
+fn create(options: &[String]) -> Result<CreateOptions, Failure> {
+    let mut folder = None;
+    let mut id = None;
+    let mut name = None;
+    let mut offline = false;
+    for word in words(&CREATE, options)? {
+        match word {
+            Word::Positional(given) if folder.is_none() => folder = Some(PathBuf::from(given)),
+            Word::Value("--id", value) => id = Some(value),
+            Word::Value("--name", value) => name = Some(value),
+            Word::Flag("--offline") => offline = true,
+            _ => return Err(not_taken(CREATE.command)),
+        }
+    }
+    let folder = folder.ok_or_else(|| Failure::bad_arguments("framebind create needs a folder"))?;
+    Ok(CreateOptions {
+        folder,
+        id,
+        name,
+        offline,
+    })
+}
+
+/// Sets the build type from a positional word, once.
+fn set_profile(profile: &mut Option<Profile>, word: &str, command: &str) -> Result<(), Failure> {
+    let given = match word {
+        "debug" => Profile::Debug,
+        "release" => Profile::Release,
+        _ => return Err(not_taken(command)),
+    };
+    match profile.replace(given) {
+        None => Ok(()),
+        Some(_) => Err(Failure::bad_arguments(
+            "the build type is given more than once",
+        )),
+    }
+}
+
+fn build(options: &[String], gradle_arguments: Vec<String>) -> Result<BuildOptions, Failure> {
+    let mut profile = None;
+    let mut parsed = BuildOptions {
+        gradle_arguments,
+        ..BuildOptions::default()
+    };
+    for word in words(&BUILD, options)? {
+        match word {
+            Word::Positional(given) => set_profile(&mut profile, &given, BUILD.command)?,
+            Word::Value("--abi", value) => {
+                parsed.abi = Abi::from_word(&value).ok_or_else(|| {
+                    Failure::bad_arguments("--abi takes arm64-v8a, x86_64, all or device")
+                })?;
+            }
+            Word::Flag("--allow-screenshots") => parsed.allow_screenshots = true,
+            _ => return Err(not_taken(BUILD.command)),
+        }
+    }
+    parsed.profile = profile.unwrap_or_default();
+    Ok(parsed)
+}
+
+fn run(options: &[String]) -> Result<RunOptions, Failure> {
+    let mut profile = None;
+    let mut device = None;
+    for word in words(&RUN, options)? {
+        match word {
+            Word::Positional(given) => set_profile(&mut profile, &given, RUN.command)?,
+            Word::Value("--device", value) => device = Some(value),
+            _ => return Err(not_taken(RUN.command)),
+        }
+    }
+    Ok(RunOptions {
+        profile: profile.unwrap_or_default(),
+        device,
+    })
+}
+
+fn is_plugin_option(word: &str) -> bool {
+    word == PLUGIN_OPTION || word.starts_with("--plugin=")
+}
+
+/// `add <crate> [cargo add options]`: the crate comes first, and the options after it pass to
+/// `cargo add` as they are. `add --plugin <folder>` takes nothing else.
+fn add(options: &[String]) -> Result<AddOptions, Failure> {
+    let Some((first, rest)) = options.split_first() else {
+        return Err(add_needs_a_crate());
+    };
+    if is_plugin_option(first) {
+        return plugin(options);
+    }
+    if first.is_empty() {
+        return Err(empty_argument());
+    }
+    if first.starts_with('-') {
+        return Err(add_needs_a_crate());
+    }
+    if rest.iter().any(|word| is_plugin_option(word)) {
+        return Err(Failure::bad_arguments(
+            "framebind add takes a crate or --plugin <folder>, not both",
+        ));
+    }
+    Ok(AddOptions::Crate {
+        name: first.clone(),
+        cargo_arguments: rest.to_vec(),
+    })
+}
+
+fn add_needs_a_crate() -> Failure {
+    Failure::bad_arguments("framebind add needs a crate or --plugin <folder> first")
+}
+
+fn plugin(options: &[String]) -> Result<AddOptions, Failure> {
+    let needs_a_value = || Failure::bad_arguments("--plugin needs a value");
+    let folder = match options {
+        [option, folder]
+            if option == PLUGIN_OPTION && !folder.is_empty() && !folder.starts_with('-') =>
+        {
+            folder.as_str()
+        }
+        [option] | [option, _] if option == PLUGIN_OPTION => return Err(needs_a_value()),
+        [option] => match option.strip_prefix("--plugin=") {
+            Some(folder) if !folder.is_empty() => folder,
+            _ => return Err(needs_a_value()),
+        },
+        _ => {
+            return Err(Failure::bad_arguments(
+                "framebind add --plugin takes one folder and nothing else",
+            ));
+        }
+    };
+    Ok(AddOptions::Plugin {
+        folder: PathBuf::from(folder),
+    })
+}
+
+#[cfg(test)]
+mod tests;

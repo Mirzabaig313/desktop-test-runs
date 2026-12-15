@@ -1,0 +1,11 @@
+# Files tools/sync.sh drops from what tools/include.txt takes: one shell glob per line, matched
+# against the whole path relative to the development repository's root (`*` also matches `/`).
+# `#` starts a comment line.
+
+# Desktop metadata that a working-tree copy can pick up.
+*/.DS_Store
+.DS_Store
+
+# The framework's own licence files stay out (third-party licences travel with their files).
+framebind/plugins/*LICENSE-MIT
+framebind/plugins/*LICENSE-APACHE

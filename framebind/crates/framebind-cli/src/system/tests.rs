@@ -1,0 +1,430 @@
+//! The port's own types, the real port on this machine's file system and processes, and the
+//! fake's rules.
+
+use std::ffi::OsString;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use super::fake::{FakeSystem, RunMode, TempFolder, non_utf8_argument};
+use super::{
+    Captured, Invocation, MAX_CAPTURE_BYTES, MAX_INPUT_LINE_BYTES, MAX_READ_BYTES, Os, RealSystem,
+    Status, System, read_answer, read_capped,
+};
+
+#[test]
+fn a_command_line_quotes_arguments_with_spaces() {
+    let invocation = Invocation::new("/sdk/tools/sdkmanager", "/work")
+        .arg("platforms;android-36")
+        .arg("a b")
+        .arg("")
+        .arg("say \"hi\"");
+    assert_eq!(
+        invocation.command_line(),
+        "/sdk/tools/sdkmanager platforms;android-36 \"a b\" \"\" \"say \\\"hi\\\"\""
+    );
+}
+
+#[test]
+fn an_invocation_keeps_its_variables_in_order() {
+    let invocation = Invocation::new("/bin/cargo", "/work")
+        .args(["pkgid", "framebind-android"])
+        .set("RUSTUP_AUTO_INSTALL", "0")
+        .set("PATH", "/bin")
+        .remove("RUSTFLAGS");
+    assert_eq!(invocation.program(), Path::new("/bin/cargo"));
+    assert_eq!(invocation.folder(), Path::new("/work"));
+    assert_eq!(
+        invocation.arguments(),
+        [OsString::from("pkgid"), OsString::from("framebind-android")]
+    );
+    assert_eq!(
+        invocation.variables_set(),
+        [
+            ("RUSTUP_AUTO_INSTALL".to_owned(), OsString::from("0")),
+            ("PATH".to_owned(), OsString::from("/bin")),
+        ]
+    );
+    assert_eq!(invocation.variables_removed(), ["RUSTFLAGS".to_owned()]);
+}
+
+#[test]
+fn captured_lines_drop_carriage_returns() {
+    let captured = Captured {
+        status: Status { code: Some(0) },
+        output: b"one\r\ntwo\n\nthree".to_vec(),
+        error: b"warning\r\n".to_vec(),
+    };
+    assert_eq!(captured.output_lines(), ["one", "two", "", "three"]);
+    assert_eq!(captured.error_lines(), ["warning"]);
+    assert!(captured.status.succeeded());
+    assert!(!Status { code: Some(1) }.succeeded());
+    assert!(!Status { code: None }.succeeded());
+}
+
+#[test]
+fn a_capture_keeps_its_limit_and_drains() {
+    let mut source: &[u8] = b"0123456789";
+    let kept = read_capped(&mut source, 4).expect("an in-memory read");
+    assert_eq!(kept, b"0123");
+    assert!(source.is_empty(), "the rest is read and dropped");
+    let mut short: &[u8] = b"01";
+    assert_eq!(read_capped(&mut short, 4).expect("read"), b"01");
+}
+
+#[test]
+fn the_real_port_names_this_machine() {
+    let expected = if cfg!(windows) {
+        Os::Windows
+    } else if cfg!(target_os = "macos") {
+        Os::MacOs
+    } else {
+        Os::Linux
+    };
+    assert_eq!(RealSystem.os(), expected);
+}
+
+#[test]
+fn the_real_port_refuses_an_oversized_file() {
+    let folder = TempFolder::new("read-limit");
+    let path = folder.path().join("big.properties");
+    let limit = usize::try_from(MAX_READ_BYTES).expect("the limit fits in memory");
+    std::fs::write(&path, vec![b'a'; limit]).expect("write");
+    assert_eq!(RealSystem.read(&path).expect("at the limit").len(), limit);
+    std::fs::write(&path, vec![b'a'; limit + 1]).expect("write");
+    let error = RealSystem.read(&path).expect_err("over the limit");
+    assert_eq!(error.kind(), ErrorKind::FileTooLarge);
+}
+
+#[test]
+fn the_real_port_writes_lists_and_marks_files() {
+    let folder = TempFolder::new("files");
+    let nested = folder.path().join("a").join("b");
+    RealSystem.create_dir_all(&nested).expect("create");
+    let file = nested.join("gradlew");
+    RealSystem.write(&file, b"#!/bin/sh\n").expect("write");
+    RealSystem.write(&nested.join("a.txt"), b"").expect("write");
+    assert!(RealSystem.exists(&nested));
+    assert!(!RealSystem.is_file(&nested));
+    assert!(RealSystem.is_file(&file));
+    assert!(!RealSystem.exists(&nested.join("none")));
+    assert_eq!(
+        RealSystem.list_dir(&nested).expect("list"),
+        [OsString::from("a.txt"), OsString::from("gradlew")]
+    );
+    assert_eq!(RealSystem.read(&file).expect("read"), b"#!/bin/sh\n");
+    // Windows has no executable bit: a file that exists runs there.
+    assert_eq!(RealSystem.is_executable(&file), cfg!(windows));
+    RealSystem.set_executable(&file).expect("mark");
+    assert!(RealSystem.is_executable(&file));
+    assert!(!RealSystem.is_executable(&nested));
+}
+
+/// The test binary itself is a program present on every OS: `--help` prints its usage and exits
+/// 0; an unknown option exits with an error.
+fn this_test_binary() -> PathBuf {
+    std::env::current_exe().expect("the test binary's path")
+}
+
+#[test]
+fn the_real_port_captures_a_programs_output() {
+    let folder = TempFolder::new("run");
+    let helped = RealSystem
+        .run(&Invocation::new(this_test_binary(), folder.path()).arg("--help"))
+        .expect("the test binary runs");
+    assert!(helped.status.succeeded());
+    assert!(!helped.output.is_empty());
+    assert!(helped.output.len() <= MAX_CAPTURE_BYTES);
+    let refused = RealSystem
+        .run(&Invocation::new(this_test_binary(), folder.path()).arg("--no-such-option"))
+        .expect("the test binary runs");
+    assert!(!refused.status.succeeded());
+    assert!(!refused.error.is_empty());
+}
+
+#[test]
+fn the_real_port_reports_a_missing_program() {
+    let folder = TempFolder::new("missing");
+    let missing = folder.path().join("no-such-tool");
+    let error = RealSystem
+        .run(&Invocation::new(&missing, folder.path()))
+        .expect_err("nothing to run");
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+}
+
+#[test]
+fn the_fake_records_and_answers_invocations() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.answer(
+        "/bin/cargo",
+        &["pkgid", "framebind-android"],
+        Captured::exited(0, "path+file:///a#0.1.0\n", ""),
+    );
+    let invocation = Invocation::new("/bin/cargo", "/work").args(["pkgid", "framebind-android"]);
+    let captured = fake.run(&invocation).expect("answered");
+    assert_eq!(captured.output_lines(), ["path+file:///a#0.1.0"]);
+    let status = fake.stream(&invocation).expect("answered");
+    assert!(status.succeeded());
+    assert_eq!(fake.invocations(), [invocation.clone(), invocation]);
+}
+
+#[test]
+fn queued_answers_come_in_order_then_repeat() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.answer(
+        "/bin/rustup",
+        &["toolchain", "list"],
+        Captured::exited(0, "", ""),
+    )
+    .answer(
+        "/bin/rustup",
+        &["toolchain", "list"],
+        Captured::exited(0, "1.100.1\n", ""),
+    );
+    let invocation = Invocation::new("/bin/rustup", "/").args(["toolchain", "list"]);
+    let first = fake.run(&invocation).expect("answered");
+    assert!(first.output.is_empty());
+    for _ in 0..2 {
+        let later = fake.run(&invocation).expect("answered");
+        assert_eq!(later.output_lines(), ["1.100.1"]);
+    }
+}
+
+#[test]
+#[should_panic(expected = "unexpected invocation: /bin/cargo [\"build\"]")]
+fn an_unexpected_invocation_fails_the_test() {
+    let fake = FakeSystem::new(Os::Linux);
+    drop(fake.run(&Invocation::new("/bin/cargo", "/work").arg("build")));
+}
+
+#[test]
+fn the_fake_reads_variables_as_its_os_does() {
+    let mut fake = FakeSystem::new(Os::Windows);
+    fake.variable("Path", r"C:\bin");
+    assert_eq!(fake.var("PATH"), Some(OsString::from(r"C:\bin")));
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.variable("Path", "/bin");
+    assert_eq!(fake.var("PATH"), None);
+    assert_eq!(fake.var("Path"), Some(OsString::from("/bin")));
+}
+
+#[test]
+fn the_fake_keeps_files_folders_and_input() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.current_folder("/work/app")
+        .file(Path::new("/work/app/a.txt"), b"a")
+        .input("y");
+    assert_eq!(fake.current_dir().expect("set"), Path::new("/work/app"));
+    assert!(fake.exists(Path::new("/work")));
+    assert!(!fake.is_file(Path::new("/work")));
+    assert!(fake.is_file(Path::new("/work/app/a.txt")));
+    fake.create_dir_all(Path::new("/work/app/b"))
+        .expect("create");
+    fake.write(Path::new("/work/app/b/c.txt"), b"c")
+        .expect("write");
+    assert_eq!(
+        fake.list_dir(Path::new("/work/app")).expect("list"),
+        [OsString::from("a.txt"), OsString::from("b")]
+    );
+    assert_eq!(
+        fake.read(Path::new("/work/app/b/c.txt")).expect("read"),
+        b"c"
+    );
+    assert!(!fake.is_executable(Path::new("/work/app/a.txt")));
+    fake.set_executable(Path::new("/work/app/a.txt"))
+        .expect("mark");
+    assert!(fake.is_executable(Path::new("/work/app/a.txt")));
+    assert_eq!(
+        fake.read(Path::new("/none")).expect_err("missing").kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(fake.read_line().expect("queued"), Some("y".to_owned()));
+    assert_eq!(fake.read_line().expect("end of input"), None);
+}
+
+#[test]
+fn the_fake_refuses_a_file_over_the_limit() {
+    let limit = usize::try_from(MAX_READ_BYTES).expect("the limit fits in memory");
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.file(Path::new("/big"), &vec![b'a'; limit + 1]);
+    assert_eq!(
+        fake.read(Path::new("/big")).expect_err("over").kind(),
+        ErrorKind::FileTooLarge
+    );
+}
+
+#[test]
+fn windows_marks_no_file_executable() {
+    let mut fake = FakeSystem::new(Os::Windows);
+    fake.file(Path::new("C:/a/gradlew.bat"), b"");
+    assert!(fake.is_executable(Path::new("C:/a/gradlew.bat")));
+    fake.set_executable(Path::new("C:/a/gradlew.bat"))
+        .expect("a no-op");
+    assert!(!fake.is_executable(Path::new("C:/a")));
+}
+
+/// A fake on Windows that answers every run of `program` with `arguments`.
+fn fake_answering(program: &str, arguments: &[&str]) -> FakeSystem {
+    let mut fake = FakeSystem::new(Os::Windows);
+    fake.answer(program, arguments, Captured::exited(0, "", ""));
+    fake
+}
+
+#[test]
+fn an_unsafe_batch_run_never_starts() {
+    let cases: [(&str, &str); 5] = [
+        (r"C:\sdk\bin\sdkmanager.bat", "a&calc"),
+        (r"C:\sdk\bin\sdkmanager.BAT", "%PATH%"),
+        (r"C:\app\gradlew.cmd", "a\nb"),
+        (r"C:\a&b\gradlew.bat", "assembleDebug"),
+        (r"C:\a%b\gradlew.CMD", "assembleDebug"),
+    ];
+    for (program, argument) in cases {
+        let fake = fake_answering(program, &[argument]);
+        let invocation = Invocation::new(program, r"C:\app").arg(argument);
+        for refused in [
+            fake.run(&invocation).map(|_| ()),
+            fake.capture_output(&invocation).map(|_| ()),
+            fake.stream(&invocation).map(|_| ()),
+        ] {
+            let error = refused.expect_err("refused");
+            assert_eq!(
+                error.kind(),
+                ErrorKind::InvalidInput,
+                "{program} {argument}"
+            );
+        }
+        assert!(fake.invocations().is_empty(), "{program}: never started");
+    }
+    let program = r"C:\sdk\bin\sdkmanager.bat";
+    let invocation = Invocation::new(program, r"C:\app").arg(non_utf8_argument());
+    let fake = FakeSystem::new(Os::Windows);
+    let error = fake.run(&invocation).expect_err("refused");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+#[test]
+fn a_safe_batch_run_and_other_programs_start() {
+    for (program, argument) in [
+        (r"C:\sdk\bin\sdkmanager.bat", "platforms;android-36"),
+        (r"C:\Program Files\x\gradlew.bat", "--stacktrace"),
+        ("/usr/bin/adb", "a&b"),
+        (r"C:\sdk\adb.exe", "%PATH%"),
+    ] {
+        let fake = fake_answering(program, &[argument]);
+        let invocation = Invocation::new(program, r"C:\app").arg(argument);
+        assert!(fake.run(&invocation).is_ok(), "{program} {argument}");
+    }
+}
+
+#[test]
+fn the_real_port_refuses_an_unsafe_batch_run() {
+    let folder = TempFolder::new("batch");
+    let program = folder.path().join("gradlew.bat");
+    let invocation = Invocation::new(&program, folder.path()).arg("a&b");
+    let error = RealSystem.run(&invocation).expect_err("refused");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    let error = RealSystem.capture_output(&invocation).expect_err("refused");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    let error = RealSystem.stream(&invocation).expect_err("refused");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+#[test]
+fn capture_output_leaves_standard_error_out() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.answer(
+        "/bin/cargo",
+        &["pkgid"],
+        Captured::exited(1, "out\n", "err\n"),
+    );
+    let invocation = Invocation::new("/bin/cargo", "/").arg("pkgid");
+    let captured = fake.capture_output(&invocation).expect("answered");
+    assert_eq!(captured.output_lines(), ["out"]);
+    assert!(captured.error.is_empty());
+    assert_eq!(fake.run(&invocation).expect("answered").error, b"err\n");
+    assert!(!fake.stream(&invocation).expect("answered").succeeded());
+    let modes: Vec<RunMode> = fake.recorded().into_iter().map(|(mode, _)| mode).collect();
+    assert_eq!(
+        modes,
+        [
+            RunMode::OutputCaptured,
+            RunMode::Captured,
+            RunMode::Streamed
+        ]
+    );
+}
+
+#[test]
+fn an_overlong_answer_is_cut_and_drained() {
+    let limit = usize::try_from(MAX_INPUT_LINE_BYTES).expect("fits");
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.input(&"x".repeat(limit * 3 + 5)).input("y");
+    assert_eq!(fake.read_line().expect("read"), Some("x".repeat(limit)));
+    assert_eq!(fake.read_line().expect("read"), Some("y".to_owned()));
+    assert_eq!(fake.read_line().expect("end"), None);
+}
+
+#[test]
+fn an_answer_drops_its_line_ending() {
+    let mut input: &[u8] = b"y\r\nY\n\nn";
+    assert_eq!(read_answer(&mut input).expect("read"), Some("y".to_owned()));
+    assert_eq!(read_answer(&mut input).expect("read"), Some("Y".to_owned()));
+    assert_eq!(read_answer(&mut input).expect("read"), Some(String::new()));
+    assert_eq!(read_answer(&mut input).expect("read"), Some("n".to_owned()));
+    assert_eq!(read_answer(&mut input).expect("end"), None);
+    let mut invalid: &[u8] = b"\xffy\n";
+    assert_eq!(
+        read_answer(&mut invalid).expect("read"),
+        Some("\u{fffd}y".to_owned())
+    );
+}
+
+#[test]
+fn the_real_port_writes_new_files_only() {
+    let folder = TempFolder::new("write-new");
+    let file = folder.path().join("notes.txt");
+    RealSystem.write_new(&file, b"first").expect("a new file");
+    let again = RealSystem.write_new(&file, b"second").expect_err("refused");
+    assert_eq!(again.kind(), ErrorKind::AlreadyExists);
+    assert_eq!(RealSystem.read(&file).expect("read"), b"first");
+    let on_folder = RealSystem
+        .write_new(folder.path(), b"x")
+        .expect_err("a folder is refused");
+    assert_eq!(on_folder.kind(), ErrorKind::AlreadyExists);
+}
+
+/// A link is never followed, even one that points nowhere: the file it names is not made.
+/// Unix only, as making a link needs `std::os::unix::fs::symlink`; the rule on Windows is
+/// `CREATE_NEW`'s, run by lane K's Windows job.
+#[cfg(unix)]
+#[test]
+fn the_real_port_never_writes_through_a_link() {
+    let folder = TempFolder::new("write-link");
+    let target = folder.path().join("target.txt");
+    let link = folder.path().join("link.txt");
+    std::os::unix::fs::symlink(&target, &link).expect("a link");
+    let refused = RealSystem.write_new(&link, b"x").expect_err("refused");
+    assert_eq!(refused.kind(), ErrorKind::AlreadyExists);
+    assert!(!target.exists(), "nothing written through the link");
+}
+
+#[test]
+fn the_fake_writes_new_files_only() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.file(Path::new("/a/old.txt"), b"old")
+        .dangling(Path::new("/a/link"));
+    for taken in ["/a/old.txt", "/a", "/a/link"] {
+        let refused = fake.write_new(Path::new(taken), b"x").expect_err(taken);
+        assert_eq!(refused.kind(), ErrorKind::AlreadyExists, "{taken}");
+    }
+    assert_eq!(fake.read(Path::new("/a/old.txt")).expect("read"), b"old");
+    assert!(!fake.exists(Path::new("/a/link")));
+    assert!(fake.create_dir_all(Path::new("/a/link/b")).is_err());
+    fake.write_new(Path::new("/a/new.txt"), b"new")
+        .expect("a new file");
+    fake.unlistable(Path::new("/a"));
+    assert_eq!(
+        fake.list_dir(Path::new("/a")).expect_err("refused").kind(),
+        ErrorKind::PermissionDenied
+    );
+}

@@ -1,0 +1,29 @@
+[package]
+name = "framebind-gallery-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The widget gallery as a desktop app on Windows and Linux: a binary whose one
+# `framebind_desktop::app!` line writes its `fn main`. The binary is `framebind-gallery-desktop`,
+# not `framebind-gallery`, whose output name the `framebind-gallery` library already takes. On any
+# other target it builds and exits with the unsupported code.
+[[bin]]
+name = "framebind-gallery-desktop"
+path = "src/main.rs"
+
+[dependencies]
+framebind-core = { path = "../framebind-core", version = "0.1.0" }
+framebind-desktop = { path = "../framebind-desktop", version = "0.1.0" }
+framebind-gallery = { path = "../framebind-gallery", version = "0.1.0" }
+framebind-look-glass = { path = "../framebind-look-glass", version = "0.1.0" }
+framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
+
+# Builds the lab root's screens in the unit tests (`src/tests.rs`).
+[dev-dependencies]
+framebind-test = { path = "../framebind-test", version = "0.1.0" }
+
+[lints]
+workspace = true

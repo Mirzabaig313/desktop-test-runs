@@ -1,0 +1,80 @@
+//! Rendering for the native UI: the [`Scene`](scene::Scene) display list a frame is drawn
+//! from, its colours and geometry, the GPU instance types, the [`Backend`](backend::Backend)
+//! trait a renderer implements, the Vulkan backend and, on Apple targets, the Metal backend.
+//!
+//! Units: a scene is in physical pixels, origin at the top left; colours are straight sRGB
+//! [`Rgba`](color::Rgba), converted to linear premultiplied when instances are built.
+
+#![warn(missing_docs)]
+// Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
+// `const { .. }`: the macro expands to the OS-key implementation there and the lint misreads
+// it. The host's clippy still runs the lint on the same code.
+#![cfg_attr(
+    target_os = "android",
+    allow(
+        clippy::missing_const_for_thread_local,
+        reason = "false positive on Android; the host's clippy still checks it"
+    )
+)]
+pub mod backend;
+mod clip;
+/// Colours: [`Rgba`](color::Rgba) and its conversion for the GPU.
+pub mod color;
+/// The cost model: [`Scene::cost`](scene::Scene::cost) and the [`FrameCost`](cost::FrameCost)
+/// it returns, area per shader class.
+pub mod cost;
+mod damage;
+mod draw_plan;
+mod frame;
+/// Rectangles and sizes in physical pixels.
+pub mod geometry;
+mod hash;
+/// GPU instance structs, one per primitive kind, built from a [`Scene`](scene::Scene).
+pub mod instances;
+mod lines;
+#[cfg(target_vendor = "apple")]
+pub mod metal;
+mod pack;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no backend draws pictures, so only the tests call the picture plan"
+    )
+)]
+mod picture_plan;
+mod pipelines;
+#[cfg_attr(
+    all(not(test), target_os = "ios"),
+    expect(
+        dead_code,
+        reason = "on iOS the Vulkan backend, its only caller, is not built"
+    )
+)]
+mod purge;
+pub mod renderer_config;
+/// What a developer reads of a frame: [`FrameReport`](report::FrameReport).
+pub mod report;
+/// The display list: primitives, clips, layers and batches.
+pub mod scene;
+#[cfg_attr(
+    all(not(test), target_os = "ios"),
+    expect(
+        dead_code,
+        reason = "on iOS the Vulkan backend, its only caller, is not built"
+    )
+)]
+mod shaders;
+mod staging;
+pub mod testing;
+mod upload_plan;
+mod vertex_format;
+#[cfg(not(target_os = "ios"))]
+pub mod vulkan;
+mod warnings;
+
+#[cfg(test)]
+mod alloc_count;
+mod identity;
+#[cfg(test)]
+mod test_support;

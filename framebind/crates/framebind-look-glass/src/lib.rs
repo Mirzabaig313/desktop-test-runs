@@ -1,0 +1,42 @@
+//! The Glass look: the colours, type scale and control sizes of Apple's design language, as a
+//! package. An app installs [`GLASS`] with [`set_look`](framebind_widgets::set_look), or
+//! gives it to a root that does, as the gallery's `gallery_with_looks` does.
+//!
+//! [`GLASS`] makes a theme for each of the two densities. At
+//! [`Density::Touch`](framebind_core::Density::Touch) it takes the iPhone's values, at
+//! [`Density::Compact`](framebind_core::Density::Compact) the Mac's. Where Apple gives no
+//! number, the comment in `tokens.rs` says where a value comes from: measured on a Mac Catalyst
+//! window, the Human Interface Guidelines, or still to verify on a device.
+//!
+//! What a widget draws from the theme: its colours and type styles, the control sizes and
+//! the button shape, the bar, floating and sheet materials, the levels (a card's group radius
+//! with no line and no shadow; a menu's, a snackbar's and a dialog's radius and shadow), the
+//! tonal button's `Fill`, and a text field's border. The switch is a track at both densities:
+//! the iPhone's at `Touch` and the Mac's mini switch of a grouped form at `Compact`. A menu, a snackbar, a dialog and the field border take Apple's values measured on the
+//! Mac (macOS 27.3) and used for the iPhone until it is measured there. Not built: Apple's
+//! 0.5 dp outer line and 1 dp top and bottom highlights on menus and alerts (a glass pass
+//! detail), the field's own radius (about 7; the field reads the medium radius, 12) and its
+//! fill (white, and 23, 23, 24 in dark; the field fills with `Surface`).
+//!
+//! Bars, floating controls and sheets carry glass tokens. No renderer draws glass, so each
+//! paints its opaque fallback fill. With Reduce Transparency, Increase Contrast or power saving
+//! on, the glass tokens are opaque; Increase Contrast also gives the surface a 1 dp border.
+//!
+//! An app's accent goes through [`Look::with_accent`](framebind_widgets::Look::with_accent): it
+//! replaces `Primary` and `PrimaryFill`, and the focus ring and the pressed fill follow it.
+//! The light secondary text, the blue and the red as text, and white on a pressed filled button
+//! are below 4.5:1, as Apple's own colours are; the tests list each such pair with its measured
+//! ratio.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+use framebind_widgets::Look;
+
+mod tokens;
+
+#[cfg(test)]
+mod tests;
+
+/// The Glass look.
+pub const GLASS: Look = Look::new(tokens::glass_theme);

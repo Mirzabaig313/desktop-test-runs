@@ -1,0 +1,13 @@
+    activeMode={id=2, hwcId=2, resolution=1268x2756, vsyncRate=120.00 Hz, dpi=460.15x460.15, group=0, {normal} vrrConfig=N/A, supportedHdrTypes=INVALID}
+  Layer [130622] (Secure) dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130622
+  Layer [130622] (Secure) dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130622
+  Layer [130628] a4b4b5e ActivityRecordInputSink dev.framebind.nativetwin/.MainActivity#130628
+ │  │  │        │  │  ├─ ActivityRecord{97754454 u0 dev.framebind.gallery/.MainActivity t9260}#130571 11-16-16:50:50 flags:1 a:1 pid=2360 uid=1000
+ │  │  │        │  │  │  └─ 86bf250 dev.framebind.gallery/dev.framebind.gallery.MainActivity#130582 11-16-16:50:50 flags:4224 a:1 pid=2360 uid=1000
+ │  │  │        │  │  │  └─ 99471e7 dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130526 11-16-16:47:34 flags:4224 a:1 pid=2360 uid=1000
+ │  │  │        │  │  │  ├─ a4b4b5e ActivityRecordInputSink dev.framebind.nativetwin/.MainActivity#130628 11-16-16:58:00 flags:0 a:1 pid=2360 uid=1000
+ │  │  │        │  │  │  ├─ a26c43b dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130621 11-16-16:58:00 flags:4224 a:1 pid=2360 uid=1000
+ │  │  │        │  │  │  │  ├─ dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130622 requestedFrameRate: {0.00 Hz FrameRateCompatibility::Default FrameRateCategory::Normal} 11-16-16:58:00 flags:8450 a:1 pid=6894 uid=10542
+ dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130622
+    activeMode={id=2, hwcId=2, resolution=1268x2756, vsyncRate=120.00 Hz, dpi=460.15x460.15, group=0, {normal} vrrConfig=N/A, supportedHdrTypes=INVALID}
+  - Output Layer 0xb4000074ceb99890(dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130622)

@@ -1,0 +1,62 @@
+[package]
+name = "framebind-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+# Wipes glyph bytes (queued atlas regions, staging memory) before they are freed.
+zeroize.workspace = true
+
+# The Vulkan backend. Every iOS target, Mac Catalyst included, builds without it:
+# `scripts/check-target-deps.sh` checks the two iOS targets.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+ash.workspace = true
+
+# The Metal backend: this table holds these crates for Apple targets only, so no non-Apple target
+# builds them. `scripts/check-target-deps.sh` checks the two Android targets.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["NSError", "NSString"] }
+# `objc2-core-foundation` brings in the crate of `CFTimeInterval`, the type of a command buffer's
+# `GPUStartTime` and `GPUEndTime` (the frame report's GPU time); Apple targets only, as this table.
+objc2-metal = { workspace = true, features = [
+  "MTLAllocation",
+  "MTLBlitCommandEncoder",
+  "MTLBuffer",
+  "MTLCommandBuffer",
+  "MTLCommandEncoder",
+  "MTLCommandQueue",
+  "MTLDevice",
+  "MTLDrawable",
+  "MTLEvent",
+  "MTLGPUAddress",
+  "MTLLibrary",
+  "MTLPixelFormat",
+  "MTLRenderCommandEncoder",
+  "MTLRenderPass",
+  "MTLRenderPipeline",
+  "MTLResource",
+  "MTLSampler",
+  "MTLTexture",
+  "MTLTypes",
+  "MTLVertexDescriptor",
+  "objc2-core-foundation",
+] }
+objc2-quartz-core = { workspace = true, features = [
+  "CALayer",
+  "CAMetalLayer",
+  "objc2-metal",
+] }
+
+[build-dependencies]
+naga = { workspace = true, features = ["wgsl-in", "spv-out", "msl-out"] }
+
+[dev-dependencies]
+naga = { workspace = true, features = ["wgsl-in"] }
+
+[lints]
+workspace = true

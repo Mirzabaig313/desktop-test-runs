@@ -1,0 +1,7 @@
+# Text changes tools/sync.sh makes in the copies: a file, a tab, a perl regex whose first group is
+# kept, a tab, and the text written after that group. A line that matches nothing fails the sync.
+# `#` starts a comment line.
+
+# The Maven developer fields name the project, not a person.
+framebind/android/gradle/publishing.gradle.kts	(developer \{\s*id\.set\(")[^"]*	framebind-authors
+framebind/android/gradle/publishing.gradle.kts	(developer \{\s*id\.set\("[^"]*"\)\s*name\.set\(")[^"]*	The Framebind authors

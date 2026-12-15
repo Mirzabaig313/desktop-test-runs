@@ -1,0 +1,8 @@
+framebind-render v0.1.0 (/work/framebind/crates/framebind-render)
+├── bytemuck v1.25.2
+│   └── bytemuck_derive v1.10.2 (proc-macro)
+├── objc2 v0.6.5
+│   └── objc2-encode v4.1.0
+├── objc2-metal v0.3.2
+│   └── objc2 v0.6.5 (*)
+└── zeroize v1.9.1

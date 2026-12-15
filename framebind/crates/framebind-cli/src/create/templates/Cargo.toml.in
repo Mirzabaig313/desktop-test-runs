@@ -1,0 +1,39 @@
+# The app's Cargo workspace: the views crate and the Android library crate.
+[workspace]
+resolver = "3"
+members = [
+    "crates/{{crate}}",
+    "crates/{{crate}}-android",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Every Framebind part at exactly one version: the Rust host (framebind-android) and the Kotlin
+# host (dev.framebind:host in android/app/build.gradle.kts) must match, and before 1.0 a minor
+# version may change the API. To move to another Framebind version, change it here, in
+# android/build.gradle.kts and in android/app/build.gradle.kts, with the matching framebind tool.
+[workspace.dependencies]
+framebind-android = "={{version}}"
+framebind-core = "={{version}}"
+framebind-test = "={{version}}"
+framebind-widgets = "={{version}}"
+
+# The Rust library of a debug APK: the Gradle plugin builds it with `--profile android-dev`.
+# Optimised as a release is, with the debug checks kept, so a debug build on a phone runs near
+# release speed and still catches overflows. Host `cargo build` and `cargo test` stay on `dev`.
+# Profiles apply from the workspace's own manifest only, so the app keeps its own copy.
+[profile.android-dev]
+inherits = "dev"
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3

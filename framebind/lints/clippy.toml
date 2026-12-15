@@ -1,0 +1,19 @@
+# The function limits of rules 19 and 96 (AGENTS.md), used only by step 4a of "Verify a change",
+# through `CLIPPY_CONF_DIR=lints`, on non-test code (no `--all-targets`):
+# CLIPPY_CONF_DIR=lints cargo clippy --workspace --exclude accesskit_android --no-deps -- -D clippy::too_many_lines -D clippy::excessive_nesting -D clippy::cognitive_complexity
+# `--exclude` and `--no-deps` keep the vendored accesskit_android (a patched upstream copy) out
+# of the check; without `--no-deps` clippy lints it as a path dependency anyway.
+#
+# These settings are not in the root of `framebind/` on purpose: `clippy::excessive_nesting` is
+# on by default and only a threshold of 0 holds it off, so a threshold set in the config every
+# clippy run reads would switch the lint on for steps 2 and 4 (test code, the vendored copy).
+# `clippy::too_many_lines` and `clippy::cognitive_complexity` are off by default.
+#
+# too-many-lines-threshold: a function holds at most 100 lines (rule 19).
+# excessive-nesting-threshold: clippy counts the `impl` block, an inline `mod` and the function's
+#   body as levels, so 6 is rule 96's "4 levels of blocks below its own body" for a method (impl,
+#   body, 4 below), and a free function may nest 5 below its body (D-PROC-16).
+# cognitive-complexity-threshold: a function stays at or under 25 (rule 96; clippy's default).
+too-many-lines-threshold = 100
+excessive-nesting-threshold = 6
+cognitive-complexity-threshold = 25

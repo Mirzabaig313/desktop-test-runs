@@ -1,0 +1,25 @@
+Pacesetter Display DISPLAY_ID
+    renderRate=120.00 Hz
+    activeMode={id=2, hwcId=2, resolution=1268x2756, vsyncRate=120.00 Hz, dpi=460.15x460.15, group=0, {normal} vrrConfig=N/A, supportedHdrTypes=INVALID}
+    activeModeId=2
+    displayModes=
+        {id=0, hwcId=0, resolution=1268x2756, vsyncRate=60.00 Hz, dpi=460.15x460.15, group=0, {normal} vrrConfig=N/A, supportedHdrTypes=INVALID}
+        {id=1, hwcId=1, resolution=1268x2756, vsyncRate=30.00 Hz, dpi=460.15x460.15, group=0, {normal} vrrConfig=N/A, supportedHdrTypes=INVALID}
+        {id=2, hwcId=2, resolution=1268x2756, vsyncRate=120.00 Hz, dpi=460.15x460.15, group=0, {normal} vrrConfig=N/A, supportedHdrTypes=INVALID}
+        {id=3, hwcId=3, resolution=1268x2756, vsyncRate=90.00 Hz, dpi=460.15x460.15, group=0, {normal} vrrConfig=N/A, supportedHdrTypes=INVALID}
+    displayManagerPolicy={defaultModeId=2, allowGroupSwitching=false, primaryRanges={physical=[0.00 Hz, inf Hz], render=[0.00 Hz, 120.00 Hz]}, appRequestRanges={physical=[0.00 Hz, inf Hz], render=[0.00 Hz, 120.00 Hz]} idleScreenConfig=nullptr}
+    frameRateOverrideConfig=Disabled
+    idleTimer=
+        interval=1100.000 ms
+        controller=Platform
+    Total missed frame count: 795923
+    HWC missed frame count: 667991
+    GPU missed frame count: 189512
+
+
+
+Layer Hierarchy
+ │  │  │        │  │  ├─ ActivityRecord{58967529 u0 dev.framebind.gallery/.MainActivity t9247}#129899 11-16-15:52:50 flags:0 a:1 pid=2360 uid=1000
+ │  │  │        │  │  │  ├─ 9611622 ActivityRecordInputSink dev.framebind.gallery/.MainActivity#129904 11-16-15:52:50 flags:0 a:1 pid=2360 uid=1000
+ │  │  │        │  │  │  ├─ b02205c dev.framebind.gallery/dev.framebind.gallery.MainActivity#129914 11-16-15:52:50 flags:4224 a:1 pid=2360 uid=1000
+ │  │  │        │  │  │  │  ├─ dev.framebind.gallery/dev.framebind.gallery.MainActivity#129915 requestedFrameRate: {30.00 Hz FrameRateCompatibility::Default FrameRateCategory::NoPreference} 11-16-15:52:50 flags:8450 a:1 pid=25066 uid=10539

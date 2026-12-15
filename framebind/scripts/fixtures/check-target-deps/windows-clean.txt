@@ -1,0 +1,9 @@
+framebind-render v0.1.0 (/work/framebind/crates/framebind-render)
+├── ash v0.38.0
+│   └── libloading v0.8.9
+│       └── windows-link v0.2.1
+├── windows v0.62.2
+│   └── windows-core v0.62.2
+├── windows-sys feature "Win32"
+│   └── windows-sys v0.61.2
+└── zeroize v1.9.1

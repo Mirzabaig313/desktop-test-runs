@@ -1,0 +1,35 @@
+//! The plugin channel between Rust and native platform code.
+//!
+//! A [`Channel`] is a name with calls (Rust sends a method and a payload, and later gets one
+//! reply), events (the native side sends them while Rust listens), and cancel. Its core, the
+//! [`PluginBridge`], is thread-safe, with two front ends: callbacks and signals on the UI thread
+//! ([`Channel::call`], [`Channel::listen`]), and a blocking handle for other threads
+//! ([`BlockingChannel`]). The other end is a [`NativeSide`]: the Android host forwards to
+//! Kotlin, and tests use [`testing::TestNative`].
+//!
+//! A payload is never logged: `Debug` shows the channel, the method and the length only. On a
+//! sensitive channel every buffer the channel held is wiped once it is delivered or dropped.
+//!
+//! [`codec`] is the binary message format both sides speak; its wire layout is fixed in the
+//! shared vectors file `plugins/codec-vectors.txt`, which the Kotlin twin is tested against.
+
+mod blocking;
+mod bridge;
+mod channel;
+pub mod codec;
+mod payload;
+pub mod testing;
+
+pub use blocking::{BlockingChannel, CancelToken};
+pub use bridge::{
+    MAX_HELD_CALLS, MAX_PENDING_CALLS, MAX_PENDING_EVENTS, NativeSide, Outgoing, PluginBridge,
+    PluginError,
+};
+pub use channel::{CallHandle, Channel};
+pub(crate) use channel::{Delivered, PluginUi, plugin_ui};
+pub use codec::{DecodeError, Reader, Writer};
+pub use payload::Payload;
+pub use testing::TestNative;
+
+#[cfg(test)]
+mod tests;

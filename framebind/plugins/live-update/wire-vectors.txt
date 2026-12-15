@@ -1,0 +1,303 @@
+# Live Updates plugin wire vectors, shared by the Rust half (`plugins/live-update/rust`) and its
+# Kotlin twin (`plugins/live-update/android`). Both test suites parse this file; change it only
+# with both halves.
+#
+# The channel is `framebind.live_update`. Every message is one message of the plugin codec
+# (`plugins/codec-vectors.txt`): little-endian; u8 is 1 byte, u32 is 4; a str is a u32 length
+# then UTF-8; an option is one byte, 0 (none) or 1 (some, the value follows); a list is a u32
+# count, then the items. A message that has bytes left after its last field is refused.
+#
+# Methods and their request payloads (the replies are described below):
+#   access                   (1) no payload
+#   request-notifications    (2) no payload
+#   open-promotion-settings  (3) no payload
+#   set-channel-name         (4) str name
+#   show                     (5) u32 id, then the content (below)
+#   end                      (6) u32 id
+#   end-all                  (7) no payload
+#
+# The content of a show, in order:
+#   str title, option str text, option str chip_text,
+#   u8 progress kind: 0 none, 1 indeterminate,
+#       2 determinate, then u32 value, u32 max,
+#       3 journey, then u32 value, a list of (u32 length, u32 color), a list of (u32 position, u32 color),
+#   option u32 countdown_ms,
+#   u8 lock screen: 0 hidden, 1 shown unless the user hides content, then option str public_title,
+#       2 shown,
+#   u32 stale_after_ms.
+# A color is the u32 0xRRGGBBAA (red in the high byte), written like any u32.
+#
+# The reply of each method has the method's name and `-reply` (`show-reply`) in the vectors. The
+# Kotlin half writes a reply, and the Rust half reads it. A bool is one byte, 0 or 1.
+#   access-reply, request-notifications-reply (1, 2)
+#       bool notifications, u8 promotion (0 allowed, 1 not allowed, 2 unsupported), u32 platform_level
+#   open-promotion-settings-reply (3)
+#       bool opened
+#   set-channel-name-reply, end-reply, end-all-reply (4, 6, 7)
+#       no payload
+#   show-reply (5)
+#       u8 outcome (0 shown, 1 notifications off, 2 channel off, 3 removed),
+#       u8 promotion (0 promoted, 1 requested, 2 not allowed, 3 unsupported)
+# The two `promotion` bytes are different tables: an access reply has 0 allowed, 1 not allowed and
+# 2 unsupported, and a show reply has 0 promoted, 1 requested, 2 not allowed and 3 unsupported. A
+# reply with no payload is not read: the Rust half needs only its arrival, so no invalid line
+# exists for one.
+# A reply that does not decode, has a value outside the ranges above, or has bytes left over is
+# refused as `BadMessage`. The fields of a valid reply line are `key=value` pairs joined by " | ":
+#   notifications=true|false, promotion=allowed|not-allowed|unsupported, platform_level=<decimal>
+#                                    access-reply, request-notifications-reply
+#   opened=true|false                open-promotion-settings-reply
+#   outcome=shown|notifications-off|channel-off|removed,
+#   promotion=promoted|requested|not-allowed|unsupported
+#                                    show-reply
+#   -                                the replies with no payload
+#
+# File format (UTF-8, '\n' line ends):
+# - Lines starting with '#' are comments; blank lines are skipped. The line `# invalid`
+#   starts the second section; everything before it is the valid section.
+# - Separators are exactly " => " (space, arrow, space). Nothing is trimmed inside a line.
+# - Hex is lowercase, two digits per byte, no spaces; `-` is an empty payload.
+#
+# Valid section, one vector per line: `method => fields => hex`. Writing the content that the
+# fields describe must give exactly the hex, and reading the hex must give back that content,
+# which passes every rule of the plugin's limits. `fields` is `-` for a method with no
+# content, and otherwise `key=value` pairs joined by " | " (a value never holds " | " or " => ").
+# A pair splits at its FIRST '=', so a value may hold more '=' (`title=a=b=c` is the title "a=b=c"):
+#   name=<text>                      set-channel-name: the channel name
+#   id=<decimal>                     end and show
+#   title=<text>                     show, required
+#   text=<text>, chip=<text>         show, an option: absent is none; `text=` is some of the empty string
+#   progress=<progress>              show, absent is none
+#   countdown=<decimal>              show, an option in ms: absent is none
+#   lock=<lock>                      show, absent is hidden
+#   stale=<decimal>                  show in ms, absent is 120000
+# A progress is `none`, `indeterminate`, `determinate:<value>/<max>`, or
+# `journey:<value>:<segments>:<points>`; segments and points are `-` for an empty list, else
+# items joined by '+', each `<length or position>/<color as 8 hex digits>`.
+# A lock is `hidden`, `shown`, `unless-hidden` (no public title) or `unless-hidden:<public title>`.
+# `lock=` splits at its FIRST ':', so a public title may hold more ':' (`unless-hidden:x:y` is the
+# public title "x:y"), and `unless-hidden:` is the empty public title.
+#
+# A text is any UTF-8 text that the rules accept: no control character, no direction mark, no
+# invisible character that hides or pads text (the invalid section lists each), and a title that has
+# at least one character that shows something. For that rule these count as showing nothing, though
+# a text accepts them: white space, U+200D and U+200C, the tag characters U+E0000 to U+E007F, the
+# variation selectors U+FE00 to U+FE0F and U+E0100 to U+E01EF, and U+180E, U+034F, U+2061 to
+# U+2064 and U+2800. A title of these only is `EmptyTitle`. The characters just outside
+# each refused range are accepted, and the valid section holds each of them.
+#
+# Invalid section, one vector per line: `method => hex => refusal`. The payload must be refused;
+# nothing may throw or panic. The refusal is `BadMessage` when the bytes do not decode (a
+# short read, bytes left over, an option tag other than 0 or 1, text that is not UTF-8, an
+# unknown progress kind or lock screen, a list longer than the bytes left), and otherwise the
+# name of the Rust error for content that decodes but breaks a rule: `EmptyTitle`, or a
+# `ContentError` variant with its `Field`, such as `TooLong(Title)`. The Kotlin half only
+# checks that the payload is refused, and answers a bad message; the Rust half checks the
+# refusal as well. A line holds
+# one fault only. Text with a forbidden character is written in hex only; the comment above it
+# names the characters. A refused reply (a method ending in `-reply`) is always `BadMessage`:
+# the Kotlin half never reads a reply, and the Rust half reads it as `PluginError::BadMessage`.
+#
+# Requests with no payload.
+access => - => -
+request-notifications => - => -
+open-promotion-settings => - => -
+end-all => - => -
+# set-channel-name: str name.
+set-channel-name => name=Uploads => 0700000055706c6f616473
+set-channel-name => name=Päivitykset ☃ => 1000000050c3a469766974796b73657420e29883
+set-channel-name => name=😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 => 60000000f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880
+# end: u32 id.
+end => id=1 => 01000000
+end => id=4294967295 => ffffffff
+# show: u32 id, then the content (see the header).
+show => id=1 | title=Uploading => 010000000900000055706c6f6164696e670000000000c0d40100
+show => id=2 | title=Uploading 3 files | text=2 of 3 done | chip=40% | progress=determinate:40/100 | countdown=600000 | lock=unless-hidden:Upload | stale=180000 => 020000001100000055706c6f6164696e6720332066696c6573010b00000032206f66203320646f6e65010300000034302502280000006400000001c027090001010600000055706c6f616420bf0200
+show => id=3 | title=Syncing | progress=indeterminate | lock=shown => 030000000700000053796e63696e670000010002c0d40100
+show => id=4 | title=Syncing | lock=unless-hidden => 040000000700000053796e63696e67000000000100c0d40100
+show => id=1 | title=Journey | progress=journey:30:10/ff0000ff+20/00ff00ff+40/0000ffff:10/ffffffff+30/000000ff => 01000000070000004a6f75726e65790000031e000000030000000a000000ff0000ff14000000ff00ff0028000000ffff0000020000000a000000ffffffff1e000000ff0000000000c0d40100
+show => id=1 | title=Done | progress=determinate:0/1 => 0100000004000000446f6e6500000200000000010000000000c0d40100
+show => id=1 | title=Done | progress=determinate:2147483647/2147483647 => 0100000004000000446f6e65000002ffffff7fffffff7f0000c0d40100
+show => id=1 | title=Umlaute äöü ☃ | text=Zażółć gęślą jaźń => 0100000012000000556d6c6175746520c3a4c3b6c3bc20e29883011a0000005a61c5bcc3b3c582c4872067c499c59b6cc485206a61c5bac58400000000c0d40100
+# show at every limit: a title of 96 bytes, text of 192, chip text of 28 and a public title of 96 (4-byte characters),
+# 10 segments, 4 points, a countdown of a day, the longest and the shortest stale-after time.
+show => id=4 | title=😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 | text=😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 | chip=😀😀😀😀😀😀😀 | progress=journey:55:1/00ff00ff+2/14eb01ff+3/28d702ff+4/3cc303ff+5/50af04ff+6/649b05ff+7/788706ff+8/8c7307ff+9/a05f08ff+10/b44b09ff:1/11223344+2/55667788+30/99aabbcc+54/ddeeff00 | countdown=86400000 | lock=unless-hidden:😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 | stale=86400000 => 0400000060000000f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f988001c0000000f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880011c000000f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f988003370000000a00000001000000ff00ff0002000000ff01eb1403000000ff02d72804000000ff03c33c05000000ff04af5006000000ff059b6407000000ff06877808000000ff07738c09000000ff085fa00a000000ff094bb404000000010000004433221102000000887766551e000000ccbbaa993600000000ffeedd01005c2605010160000000f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880005c2605
+show => id=1 | title=Short | countdown=1 | stale=60000 => 010000000500000053686f727400000001010000000060ea0000
+show => id=1 | title=Empty options | text= | chip= => 010000000d000000456d707479206f7074696f6e7301000000000100000000000000c0d40100
+show => id=1 | title=Journey from the start | progress=journey:0:2147483647/ffffffff:- => 01000000160000004a6f75726e65792066726f6d207468652073746172740000030000000001000000ffffff7fffffffff000000000000c0d40100
+# Characters next to each refused range are accepted: U+2027, U+202F, U+2065, U+206A, U+061B, U+061D, the joiners U+200D and U+200C, and U+00A0.
+show => id=1 | title=a‧b => 010000000500000061e280a7620000000000c0d40100
+show => id=1 | title=a b => 010000000500000061e280af620000000000c0d40100
+show => id=1 | title=a⁥b => 010000000500000061e281a5620000000000c0d40100
+show => id=1 | title=a⁪b => 010000000500000061e281aa620000000000c0d40100
+show => id=1 | title=a؛b => 010000000400000061d89b620000000000c0d40100
+show => id=1 | title=a؝b => 010000000400000061d89d620000000000c0d40100
+show => id=1 | title=a‍b => 010000000500000061e2808d620000000000c0d40100
+show => id=1 | title=a‌b => 010000000500000061e2808c620000000000c0d40100
+show => id=1 | title=a b => 010000000400000061c2a0620000000000c0d40100
+# An emoji sequence joined by zero-width joiners (a family).
+show => id=1 | title=👨‍👩‍👧 => 0100000012000000f09f91a8e2808df09f91a9e2808df09f91a70000000000c0d40100
+# A title that holds "=" and a public title that holds ":" (a value splits at the first "=" or ":" only), and an empty public title.
+show => id=1 | title=a=b=c | lock=unless-hidden:x:y => 0100000005000000613d623d6300000000010103000000783a79c0d40100
+show => id=1 | title=Empty public | lock=unless-hidden: => 010000000c000000456d707479207075626c696300000000010100000000c0d40100
+# Characters that show nothing are accepted in a text and in a title that has a visible character: a heart with a variation selector, and a flag made of tag characters.
+show => id=1 | title=❤️ => 0100000006000000e29da4efb88f0000000000c0d40100
+show => id=1 | title=🏴󠁧󠁢󠁥󠁮󠁧󠁿 => 010000001c000000f09f8fb4f3a081a7f3a081a2f3a081a5f3a081aef3a081a7f3a081bf0000000000c0d40100
+# Replies. Access: the three promotion values, a refusal, and the largest platform_level.
+access-reply => notifications=true | promotion=allowed | platform_level=36 => 010024000000
+access-reply => notifications=false | promotion=not-allowed | platform_level=33 => 000121000000
+access-reply => notifications=true | promotion=unsupported | platform_level=30 => 01021e000000
+access-reply => notifications=false | promotion=allowed | platform_level=4294967295 => 0000ffffffff
+request-notifications-reply => notifications=false | promotion=allowed | platform_level=36 => 000024000000
+request-notifications-reply => notifications=true | promotion=not-allowed | platform_level=34 => 010122000000
+# Open promotion settings: opened, and no page.
+open-promotion-settings-reply => opened=true => 01
+open-promotion-settings-reply => opened=false => 00
+# Replies with no payload.
+set-channel-name-reply => - => -
+end-reply => - => -
+end-all-reply => - => -
+# Show: each promotion with a shown outcome, then each other outcome.
+show-reply => outcome=shown | promotion=promoted => 0000
+show-reply => outcome=shown | promotion=requested => 0001
+show-reply => outcome=shown | promotion=not-allowed => 0002
+show-reply => outcome=shown | promotion=unsupported => 0003
+show-reply => outcome=notifications-off | promotion=unsupported => 0103
+show-reply => outcome=channel-off | promotion=requested => 0201
+show-reply => outcome=removed | promotion=promoted => 0300
+
+# invalid
+# The wire: a message that does not decode is BadMessage.
+show => 010000000900000055706c6f6164696e670000000000c0d401 => BadMessage
+show => 010000 => BadMessage
+show => - => BadMessage
+show => 010000000900000055706c6f6164696e670000000000c0d4010000 => BadMessage
+show => 010000000900000055706c6f6164696e670200000000c0d40100 => BadMessage
+show => 010000000900000055706c6f6164696e670002000000c0d40100 => BadMessage
+show => 0100000002000000c3280000000000c0d40100 => BadMessage
+show => 010000000900000055706c6f6164696e670000040000c0d40100 => BadMessage
+show => 010000000900000055706c6f6164696e670000000003c0d40100 => BadMessage
+show => 010000000900000055706c6f6164696e6700000300000000ffffffff => BadMessage
+show => 010000000900000055706c6f6164696e67000003000000000100000005000000ff0000ff => BadMessage
+show => 010000000900000055706c6f6164696e67000000000102c0d40100 => BadMessage
+access => 00 => BadMessage
+request-notifications => 0000 => BadMessage
+open-promotion-settings => 01 => BadMessage
+end-all => 00 => BadMessage
+end => - => BadMessage
+end => 010000 => BadMessage
+end => 0100000000 => BadMessage
+set-channel-name => - => BadMessage
+set-channel-name => 05000000616263 => BadMessage
+set-channel-name => 0700000055706c6f61647300 => BadMessage
+set-channel-name => 01000000ff => BadMessage
+# Title: empty, and one byte past the limit.
+show => 01000000000000000000000000c0d40100 => EmptyTitle
+show => 0100000061000000616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161610000000000c0d40100 => TooLong(Title)
+show => 0100000061000000f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880610000000000c0d40100 => TooLong(Title)
+# Text, chip text, public title and channel name: one byte past each limit.
+show => 01000000010000005401c10000006161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616100000000c0d40100 => TooLong(Text)
+show => 01000000010000005400011d0000006161616161616161616161616161616161616161616161616161616161000000c0d40100 => TooLong(ChipText)
+show => 01000000010000005400011d000000f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f988061000000c0d40100 => TooLong(ChipText)
+show => 0100000001000000540000000001016100000061616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161c0d40100 => TooLong(PublicTitle)
+set-channel-name => 6100000061616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161 => TooLong(ChannelName)
+# Forbidden characters in the title: a C0 control (U+0007), a line feed, DEL (U+007F), a C1 control (U+0085), U+2028, U+2029,
+# U+200E, U+200F, U+061C, U+202A, U+202E, U+2066 and U+2069.
+show => 01000000030000006107620000000000c0d40100 => BadCharacter(Title)
+show => 0100000003000000610a620000000000c0d40100 => BadCharacter(Title)
+show => 0100000003000000617f620000000000c0d40100 => BadCharacter(Title)
+show => 010000000400000061c285620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e280a8620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e280a9620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e2808e620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e2808f620000000000c0d40100 => BadCharacter(Title)
+show => 010000000400000061d89c620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e280aa620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e280ae620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e281a6620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e281a9620000000000c0d40100 => BadCharacter(Title)
+# A forbidden character in each other text field (U+202E, and U+0007 in the channel name).
+show => 010000000100000054010500000061e280ae6200000000c0d40100 => BadCharacter(Text)
+show => 01000000010000005400010500000061e280ae62000000c0d40100 => BadCharacter(ChipText)
+show => 0100000001000000540000000001010500000061e280ae62c0d40100 => BadCharacter(PublicTitle)
+set-channel-name => 03000000610762 => BadCharacter(ChannelName)
+set-channel-name => 0500000061e280ae62 => BadCharacter(ChannelName)
+# Progress: a value over the maximum, a maximum of 0, a maximum over MAX_PROGRESS (2147483647).
+show => 01000000010000005400000265000000640000000000c0d40100 => OutOfRange(Progress)
+show => 01000000010000005400000200000000000000000000c0d40100 => OutOfRange(Progress)
+show => 01000000010000005400000201000000000000800000c0d40100 => OutOfRange(Progress)
+# Journey: no segments, 11 segments, 5 points, a segment of length 0, a point at 0, a point at the end, lengths that sum
+# past MAX_PROGRESS, a value over the sum.
+show => 0100000001000000540000030000000000000000000000000000c0d40100 => OutOfRange(Segments)
+show => 010000000100000054000003000000000b00000001000000ffffffff01000000ffffffff01000000ffffffff01000000ffffffff01000000ffffffff01000000ffffffff01000000ffffffff01000000ffffffff01000000ffffffff01000000ffffffff01000000ffffffff000000000000c0d40100 => TooManyItems(Segments)
+show => 01000000010000005400000300000000010000000a000000ffffffff0500000001000000ffffffff02000000ffffffff03000000ffffffff04000000ffffffff05000000ffffffff0000c0d40100 => TooManyItems(Points)
+show => 01000000010000005400000300000000020000000a000000ffffffff00000000ffffffff000000000000c0d40100 => OutOfRange(Segments)
+show => 01000000010000005400000305000000010000000a000000ffffffff0100000000000000ffffffff0000c0d40100 => OutOfRange(Points)
+show => 01000000010000005400000305000000010000000a000000ffffffff010000000a000000ffffffff0000c0d40100 => OutOfRange(Points)
+show => 01000000010000005400000305000000010000000a000000ffffffff010000000b000000ffffffff0000c0d40100 => OutOfRange(Points)
+show => 0100000001000000540000030000000002000000ffffff7fffffffff01000000ffffffff000000000000c0d40100 => OutOfRange(Progress)
+show => 0100000001000000540000030000000001000000ffffffffffffffff000000000000c0d40100 => OutOfRange(Progress)
+show => 0100000001000000540000030b000000010000000a000000ffffffff000000000000c0d40100 => OutOfRange(Progress)
+# Countdown: 0 and one over MAX_COUNTDOWN_MS (86400000).
+show => 010000000100000054000000010000000000c0d40100 => OutOfRange(Countdown)
+show => 01000000010000005400000001015c260500c0d40100 => OutOfRange(Countdown)
+# Stale-after time: one under MIN_STALE_AFTER_MS (60000) and one over MAX_STALE_AFTER_MS (86400000), and 0.
+show => 01000000010000005400000000005fea0000 => OutOfRange(StaleAfter)
+show => 0100000001000000540000000000015c2605 => OutOfRange(StaleAfter)
+show => 010000000100000054000000000000000000 => OutOfRange(StaleAfter)
+# Invisible characters that can hide or pad a text, in the title: U+200B, U+2060, U+FEFF, U+00AD, U+3164, U+115F, U+1160, U+FFA0.
+show => 010000000500000061e2808b620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e281a0620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061efbbbf620000000000c0d40100 => BadCharacter(Title)
+show => 010000000400000061c2ad620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e385a4620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e1859f620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061e185a0620000000000c0d40100 => BadCharacter(Title)
+show => 010000000500000061efbea0620000000000c0d40100 => BadCharacter(Title)
+# One invisible character in each other text field (U+200B, U+FEFF, U+2060, U+00AD).
+show => 010000000100000054010500000061e2808b6200000000c0d40100 => BadCharacter(Text)
+show => 01000000010000005400010500000061efbbbf62000000c0d40100 => BadCharacter(ChipText)
+show => 0100000001000000540000000001010500000061e281a062c0d40100 => BadCharacter(PublicTitle)
+set-channel-name => 0400000061c2ad62 => BadCharacter(ChannelName)
+# A title with no character that is neither white space nor invisible: spaces; a no-break space; a joiner between spaces.
+show => 01000000030000002020200000000000c0d40100 => EmptyTitle
+show => 0100000002000000c2a00000000000c0d40100 => EmptyTitle
+show => 0100000007000000e2808d20e2808c0000000000c0d40100 => EmptyTitle
+# An empty channel name.
+set-channel-name => 00000000 => OutOfRange(ChannelName)
+# Text that is not UTF-8 and that a lenient decoder would repair: an overlong form (c080) and a surrogate (eda080), in a title and a channel name.
+show => 0100000002000000c0800000000000c0d40100 => BadMessage
+show => 0100000003000000eda0800000000000c0d40100 => BadMessage
+set-channel-name => 02000000c080 => BadMessage
+set-channel-name => 03000000eda080 => BadMessage
+# A title of characters that show nothing is EmptyTitle: (only tag characters (U+E0067, U+E007F); only the Braille blank U+2800; only the variation selector U+FE0F; only the variation selector U+E0100; only the Mongolian vowel separator U+180E; only the combining grapheme joiner U+034F; only the invisible operators U+2061 to U+2064; white space, a joiner and blank characters mixed).
+show => 0100000008000000f3a081a7f3a081bf0000000000c0d40100 => EmptyTitle
+show => 0100000003000000e2a0800000000000c0d40100 => EmptyTitle
+show => 0100000003000000efb88f0000000000c0d40100 => EmptyTitle
+show => 0100000004000000f3a084800000000000c0d40100 => EmptyTitle
+show => 0100000003000000e1a08e0000000000c0d40100 => EmptyTitle
+show => 0100000002000000cd8f0000000000c0d40100 => EmptyTitle
+show => 010000000c000000e281a1e281a2e281a3e281a40000000000c0d40100 => EmptyTitle
+show => 010000000b00000020e2a080e2808defb88f200000000000c0d40100 => EmptyTitle
+# Replies that do not decode: empty, short, a bool that is not 0 or 1, a promotion or an outcome
+# outside its range, and bytes left over.
+access-reply => - => BadMessage
+access-reply => 01 => BadMessage
+access-reply => 0100 => BadMessage
+access-reply => 0100240000 => BadMessage
+access-reply => 020024000000 => BadMessage
+access-reply => 010324000000 => BadMessage
+access-reply => 01002400000000 => BadMessage
+request-notifications-reply => - => BadMessage
+request-notifications-reply => 0000 => BadMessage
+request-notifications-reply => 020024000000 => BadMessage
+request-notifications-reply => 000324000000 => BadMessage
+request-notifications-reply => 00002400000000 => BadMessage
+open-promotion-settings-reply => - => BadMessage
+open-promotion-settings-reply => 02 => BadMessage
+open-promotion-settings-reply => 0100 => BadMessage
+show-reply => - => BadMessage
+show-reply => 00 => BadMessage
+show-reply => 0400 => BadMessage
+show-reply => 0004 => BadMessage
+show-reply => 000000 => BadMessage

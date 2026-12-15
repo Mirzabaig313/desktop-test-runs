@@ -1,0 +1,269 @@
+//! Finding the app: the nearest `framebind-app.properties` at or above the current folder, the
+//! four keys the tool needs before Gradle runs, and the Android SDK the Gradle root names.
+//!
+//! The Gradle plugin reads and checks the whole manifest at build time; the tool reads
+//! `app.android.project`, `app.android.module` (default `:app`), `app.rust.workspace` and
+//! `app.android.id`, as `scripts/build-android.sh` does. It also refuses what the plugin's line
+//! scan refuses (`ManifestLineScan`: a key given twice, a backslash in a key, a continued line,
+//! a malformed `\u` escape), and checks the id and the module with the plugin's patterns
+//! (`ManifestValidator`), since the id reaches `adb` and the module names a folder. No message
+//! quotes a value or a key from the file; each names the file, the key or the line.
+
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the commands that find the app land in their own tasks"
+    )
+)]
+
+pub(crate) mod included;
+pub(crate) mod properties;
+pub(crate) mod version;
+
+#[cfg(test)]
+pub(crate) mod tests;
+
+use std::path::{Path, PathBuf};
+
+use crate::exit::Failure;
+use crate::system::System;
+use crate::tools::is_absolute_entry;
+use properties::{LineError, LineProblem, Properties};
+
+/// The app's manifest file, in the app's root folder.
+pub(crate) const MANIFEST_FILE: &str = "framebind-app.properties";
+
+/// The Gradle module of the app when the manifest names none.
+pub(crate) const DEFAULT_MODULE: &str = ":app";
+
+/// The Gradle root's file that holds `sdk.dir`.
+const LOCAL_PROPERTIES_FILE: &str = "local.properties";
+
+const ID_KEY: &str = "app.android.id";
+const PROJECT_KEY: &str = "app.android.project";
+const MODULE_KEY: &str = "app.android.module";
+const WORKSPACE_KEY: &str = "app.rust.workspace";
+const SDK_DIR_KEY: &str = "sdk.dir";
+
+/// An app the tool found, with its paths joined to the manifest's folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct App {
+    /// The folder that holds the manifest.
+    pub(crate) folder: PathBuf,
+    pub(crate) manifest: PathBuf,
+    /// The Gradle root: `app.android.project` in `folder`.
+    pub(crate) android_project: PathBuf,
+    /// The app's Gradle module (`:app`).
+    pub(crate) android_module: String,
+    /// The Cargo workspace: `app.rust.workspace` in `folder`.
+    pub(crate) rust_workspace: PathBuf,
+    pub(crate) android_id: String,
+}
+
+/// Where the Android SDK's folder came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SdkSource {
+    /// `sdk.dir` in the Gradle root's `local.properties`.
+    LocalProperties,
+    /// The `ANDROID_HOME` variable.
+    AndroidHome,
+}
+
+/// The Android SDK the build uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sdk {
+    /// The SDK's folder, absolute; whether it exists is the caller's check.
+    pub(crate) folder: PathBuf,
+    pub(crate) source: SdkSource,
+}
+
+/// The folder of the nearest `framebind-app.properties` at or above the current folder, up to
+/// the file system root (on Windows the drive root, by the same `Path::parent` rule); none
+/// outside an app, so `doctor` tells "no app here" from a broken manifest without [`find`]'s
+/// refusal. A current folder that cannot be read: exit 2.
+pub(crate) fn locate(system: &dyn System) -> Result<Option<PathBuf>, Failure> {
+    let start = system
+        .current_dir()
+        .map_err(|_| Failure::setup("the current folder cannot be read"))?;
+    Ok(start
+        .ancestors()
+        .find(|folder| system.is_file(&folder.join(MANIFEST_FILE)))
+        .map(Path::to_path_buf))
+}
+
+/// Finds the app from the current folder up: the first folder holding `framebind-app.properties`,
+/// up to the file system root (on Windows the drive root, by the same `Path::parent` rule).
+/// No manifest, a manifest that cannot be read, a refused line, or a missing or malformed key:
+/// exit 2.
+pub(crate) fn find(system: &dyn System) -> Result<App, Failure> {
+    let Some(folder) = locate(system)? else {
+        return Err(Failure::setup(
+            "no framebind-app.properties in this folder or above; run framebind create \
+             <folder> to start an app",
+        ));
+    };
+    let manifest = folder.join(MANIFEST_FILE);
+    let properties = read_properties(system, &manifest, MANIFEST_FILE)?;
+    refuse_what_the_plugin_refuses(&properties)?;
+    let android_id = required(&properties, ID_KEY)?;
+    if !is_application_id(&android_id) {
+        return Err(Failure::setup(
+            "app.android.id in framebind-app.properties is not an application id (two or more \
+             names joined by dots, each a letter followed by letters, digits or underscores)",
+        ));
+    }
+    let android_module = properties
+        .get(MODULE_KEY)
+        .filter(|module| !module.is_empty())
+        .unwrap_or(DEFAULT_MODULE)
+        .to_owned();
+    if !is_gradle_path(&android_module) {
+        return Err(Failure::setup(
+            "app.android.module in framebind-app.properties is not a Gradle project path such \
+             as :app",
+        ));
+    }
+    Ok(App {
+        android_project: folder.join(required(&properties, PROJECT_KEY)?),
+        rust_workspace: folder.join(required(&properties, WORKSPACE_KEY)?),
+        android_module,
+        android_id,
+        folder,
+        manifest,
+    })
+}
+
+/// The Android SDK: `sdk.dir` in `<gradle_root>/local.properties` (that key only), else
+/// `ANDROID_HOME`; none when neither is set (an empty value counts as unset). Outside an app
+/// (`gradle_root` none) only `ANDROID_HOME`. A value that is not an absolute path, or a
+/// `local.properties` that cannot be read or has a refused line: exit 2.
+pub(crate) fn android_sdk(
+    system: &dyn System,
+    gradle_root: Option<&Path>,
+) -> Result<Option<Sdk>, Failure> {
+    if let Some(folder) = local_sdk_dir(system, gradle_root)? {
+        return Ok(Some(Sdk {
+            folder,
+            source: SdkSource::LocalProperties,
+        }));
+    }
+    let Some(value) = system.var("ANDROID_HOME").filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let absolute = value
+        .to_str()
+        .is_some_and(|text| is_absolute_entry(system.os(), text));
+    if !absolute {
+        return Err(Failure::setup("ANDROID_HOME is not an absolute path"));
+    }
+    Ok(Some(Sdk {
+        folder: PathBuf::from(value),
+        source: SdkSource::AndroidHome,
+    }))
+}
+
+/// `sdk.dir` from the Gradle root's `local.properties`, when the file exists and sets it.
+fn local_sdk_dir(
+    system: &dyn System,
+    gradle_root: Option<&Path>,
+) -> Result<Option<PathBuf>, Failure> {
+    let Some(root) = gradle_root else {
+        return Ok(None);
+    };
+    let file = root.join(LOCAL_PROPERTIES_FILE);
+    if !system.is_file(&file) {
+        return Ok(None);
+    }
+    let properties = read_properties(system, &file, LOCAL_PROPERTIES_FILE)?;
+    let Some(value) = properties
+        .get(SDK_DIR_KEY)
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+    if !is_absolute_entry(system.os(), value) {
+        return Err(Failure::setup(
+            "sdk.dir in local.properties is not an absolute path",
+        ));
+    }
+    Ok(Some(PathBuf::from(value)))
+}
+
+/// Reads and parses the properties file at `path`, named `name` in a refusal. A leading
+/// byte-order mark is skipped, as the plugin skips it.
+fn read_properties(system: &dyn System, path: &Path, name: &str) -> Result<Properties, Failure> {
+    let bytes = system
+        .read(path)
+        .map_err(|_| Failure::setup(format!("{name} cannot be read")))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| Failure::setup(format!("{name} is not UTF-8 text; save it as UTF-8")))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    properties::parse(text).map_err(|error| line_failure(name, error))
+}
+
+fn line_failure(name: &str, error: LineError) -> Failure {
+    let what = match error.problem {
+        LineProblem::Continued => {
+            "ends in a backslash; a value continued on the next line is not accepted"
+        }
+        LineProblem::MalformedUnicodeEscape => "holds a malformed \\u escape",
+    };
+    Failure::setup(format!("line {} of {name} {what}", error.line))
+}
+
+/// The plugin's line scan on top of `Properties`' rules: a key given twice and a key written
+/// with a backslash are refused, so the key on each line is the key the plugin loads.
+fn refuse_what_the_plugin_refuses(properties: &Properties) -> Result<(), Failure> {
+    if let Some(line) = properties.escaped_key_line() {
+        return Err(Failure::setup(format!(
+            "line {line} of {MANIFEST_FILE} holds a backslash in its key; write the key \
+             without escapes"
+        )));
+    }
+    if let Some((first, line)) = properties.repeated_key() {
+        return Err(Failure::setup(format!(
+            "line {line} of {MANIFEST_FILE} repeats a key given on line {first}; give each key \
+             once"
+        )));
+    }
+    Ok(())
+}
+
+/// The value of `key`; a missing or empty one is refused naming the key.
+fn required(properties: &Properties, key: &str) -> Result<String, Failure> {
+    properties
+        .get(key)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| Failure::setup(format!("{MANIFEST_FILE} has no {key}; add it")))
+}
+
+/// `ManifestValidator`'s application id pattern,
+/// `[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+`.
+pub(crate) fn is_application_id(id: &str) -> bool {
+    let names: Vec<&str> = id.split('.').collect();
+    names.len() >= 2
+        && names.iter().all(|name| {
+            let mut characters = name.chars();
+            characters
+                .next()
+                .is_some_and(|first| first.is_ascii_alphabetic())
+                && characters.all(|rest| rest.is_ascii_alphanumeric() || rest == '_')
+        })
+}
+
+/// `ManifestValidator`'s Gradle path pattern, `(:[A-Za-z0-9_][A-Za-z0-9_.-]*)+`.
+fn is_gradle_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(':') else {
+        return false;
+    };
+    rest.split(':').all(|name| {
+        let mut characters = name.chars();
+        characters
+            .next()
+            .is_some_and(|first| first.is_ascii_alphanumeric() || first == '_')
+            && characters
+                .all(|rest| rest.is_ascii_alphanumeric() || matches!(rest, '_' | '.' | '-'))
+    })
+}

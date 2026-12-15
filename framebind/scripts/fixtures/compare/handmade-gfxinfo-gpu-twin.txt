@@ -1,0 +1,23 @@
+Applications Graphics Acceleration Info:
+Uptime: 311717633 Realtime: 601701235
+
+** Graphics info for pid 6894 [dev.framebind.nativetwin] **
+
+Stats since: 311686629344346ns
+Total frames rendered: 6532
+Janky frames: 1 (0.02%)
+Janky frames (legacy): 42 (0.64%)
+50th percentile: 6ms
+90th percentile: 7ms
+95th percentile: 8ms
+99th percentile: 9ms
+Number Missed Vsync: 0
+Number High input latency: 11769
+Number Slow UI thread: 1
+Number Slow bitmap uploads: 0
+Number Slow issue draw commands: 0
+Number Frame deadline missed: 1
+50th gpu percentile: 2ms
+90th gpu percentile: 3ms
+95th gpu percentile: 4ms
+99th gpu percentile: 6ms

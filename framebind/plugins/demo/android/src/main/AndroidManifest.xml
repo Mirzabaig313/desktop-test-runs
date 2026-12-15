@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The demo plugin needs no permission and declares no component. Any permission a plugin
+     declares is merged into the app's manifest, where the app's allowlist
+     (the `permission.*` keys of the app's `framebind-app.properties`) must name it. -->
+<manifest />

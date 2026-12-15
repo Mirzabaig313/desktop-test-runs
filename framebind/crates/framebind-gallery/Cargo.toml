@@ -1,0 +1,40 @@
+[package]
+name = "framebind-gallery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+framebind-core = { path = "../framebind-core", version = "0.1.0" }
+framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
+# The motion helpers. The crate exports no item today, so no page uses it.
+framebind-motion = { path = "../framebind-motion", version = "0.1.0" }
+# The Plugins page drives the demo plugin.
+framebind-plugin-demo = { path = "../../plugins/demo/rust", version = "0.1.0" }
+# The Plugins page also drives the Live Updates plugin.
+framebind-plugin-live-update = { path = "../../plugins/live-update/rust", version = "0.1.0" }
+# The Plugins page's HTTPS card and the HTTPS lab screen drive the HTTPS plugin.
+framebind-plugin-https = { path = "../../plugins/https/rust", version = "0.1.0" }
+# The Widgets page shows widgets from a crate outside the framework.
+framebind-widget-pack-example = { path = "../../examples/widget-pack", version = "0.1.0" }
+# The Fields page counts graphemes, as the fields do (already in the tree through framebind-text).
+unicode-segmentation.workspace = true
+# The HTTPS plugin's request takes its URL as a `Zeroizing<String>` (already in the tree through
+# framebind-core).
+zeroize.workspace = true
+
+[dev-dependencies]
+# Tests read the accessibility tree (`App::accessibility_tree`) and check that each one builds
+# a consumer tree, which panics on a malformed one (as framebind-core's and framebind-widgets' tests do).
+accesskit.workspace = true
+accesskit_consumer.workspace = true
+# Tests read instance colors from the scene and shape text with the bundled font.
+framebind-render = { path = "../framebind-render" }
+framebind-text = { path = "../framebind-text" }
+# The counting allocator pins the heap operations of the lab page's sequence (`heap`).
+framebind-test = { path = "../framebind-test" }
+
+[lints]
+workspace = true

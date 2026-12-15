@@ -1,0 +1,350 @@
+//! The wipe on the move to the background, the frame block while there, and the purge the
+//! host sends its render thread, for the background and for a lock made in app code.
+
+use super::*;
+use crate::testing::{Call, heap};
+use framebind_core::testing::AppCounts;
+use framebind_core::{Rgba, UiSender, Visual, effect, ui_channel, wipe_sensitive};
+use framebind_render::backend::MAX_PURGE_PRESENTS;
+
+const SHOWN: Rgba = Rgba(250, 250, 250, 255);
+const AWAY: Rgba = Rgba(20, 20, 20, 255);
+const LOCK: Rgba = Rgba(30, 60, 90, 255);
+
+/// What a test app's root hands out: whether it shows the lock screen, and a channel whose
+/// values lock the app and ask for the wipe, as a timed sign-out from a plugin event would.
+#[derive(Clone)]
+struct Handles {
+    locked: Signal<bool>,
+    lock: UiSender<()>,
+}
+
+type Made = Rc<RefCell<Option<Handles>>>;
+
+/// An app with a line of text on a background that follows `Env::foreground` (`SHOWN`, or
+/// `AWAY` once it left the screen), so the move to the background draws a frame. While
+/// `locked` it shows the lock screen instead: other text on `LOCK`. With `wipe_on_leave`, an
+/// effect asks for the wipe as the app leaves the screen.
+fn vault(made: &Made, wipe_on_leave: bool) -> AppConfig {
+    let made = Rc::clone(made);
+    AppConfig::new(move || {
+        let locked = signal(false);
+        let lock = ui_channel(move |()| {
+            locked.set(true);
+            wipe_sensitive();
+        });
+        *made.borrow_mut() = Some(Handles { locked, lock });
+        move |cx: &mut BuildCx| -> ElementId {
+            let foreground = cx.env().foreground;
+            if wipe_on_leave {
+                effect(move || {
+                    if !foreground.get() {
+                        wipe_sensitive();
+                    }
+                });
+            }
+            let root = cx.element();
+            cx.bind_visual(root, move || {
+                let background = match (locked.get(), foreground.get()) {
+                    (true, _) => LOCK,
+                    (false, true) => SHOWN,
+                    (false, false) => AWAY,
+                };
+                Visual::default().background(background)
+            });
+            let text = framebind_widgets::text(move || {
+                if locked.get() {
+                    "Locked".to_owned()
+                } else {
+                    "Account number 1234".to_owned()
+                }
+            })
+            .build(cx);
+            cx.set_children(root, &[text]);
+            root
+        }
+    })
+}
+
+/// A host of `config` on a fake that keeps its scenes as Vulkan does, after its first frame.
+fn drawn(config: AppConfig) -> (TestHost, Probe) {
+    let (mut host, _) = host_with(config);
+    assert!(host.config(DENSITY, 1.0, 0, false));
+    let (mut fake, probe) = FakeBackend::new();
+    fake.recycles = true;
+    host.attach(Box::new(fake), SIZE);
+    let (_, d) = draw(&mut host, &probe, 0);
+    assert!(d.glyphs > 0, "the text shows");
+    (host, probe)
+}
+
+/// A [`vault`] host after its first frame, and the app's handles.
+fn vault_host(config: impl FnOnce(&Made) -> AppConfig) -> (TestHost, Probe, Handles) {
+    let made = Made::default();
+    let (host, probe) = drawn(config(&made));
+    let handles = made.borrow().clone().expect("built");
+    (host, probe, handles)
+}
+
+fn plain(made: &Made) -> AppConfig {
+    vault(made, false)
+}
+
+/// Waits for `n` purges in all to reach the fake (a stop drops a purge still waiting), stops
+/// the render thread (which joins it), and returns every call the fake saw after its first
+/// frame.
+fn calls_after_first(host: &mut TestHost, probe: &Probe, n: usize) -> Vec<Call> {
+    while purges(&probe.calls.lock().expect("calls lock")).len() < n {
+        probe.called.recv_timeout(WAIT).expect("the purge came");
+    }
+    host.detach();
+    let mut calls = std::mem::take(&mut *probe.calls.lock().expect("calls lock"));
+    assert!(
+        matches!(calls.first(), Some(Call::Draw { clear, .. }) if *clear == SHOWN),
+        "the first frame: {calls:?}"
+    );
+    calls.remove(0);
+    calls
+}
+
+/// The move to the background, and its masked frame (on `AWAY`).
+fn leave(host: &mut TestHost, probe: &Probe) {
+    host.foreground(false);
+    let masked = probe.drawn.recv_timeout(WAIT).expect("the masked frame");
+    assert_eq!(masked.clear, AWAY);
+}
+
+fn is_background_purge(call: &Call) -> bool {
+    matches!(
+        call,
+        Call::Purge { presents, keep_last: false, uploads }
+            if *presents == MAX_PURGE_PRESENTS && uploads.contains(&TextureUpload::Clear)
+    )
+}
+
+/// The purges the host has handed to its render thread so far.
+fn handed(host: &TestHost) -> u64 {
+    host.core
+        .render
+        .as_ref()
+        .map_or(0, RenderThread::purges_taken)
+}
+
+fn purges(calls: &[Call]) -> Vec<&Call> {
+    calls
+        .iter()
+        .filter(|c| matches!(c, Call::Purge { .. }))
+        .collect()
+}
+
+/// Steps (1) to (5) of the move: the masked frame first, then the wipe of the app's caches,
+/// then one purge carrying the atlas clear, with every present and nothing kept.
+#[test]
+fn background_draws_the_masked_frame_then_purges() {
+    let (mut host, probe, _) = vault_host(plain);
+    assert!(host.core.app.text_painter_mut().cached_paragraphs() > 0);
+    host.foreground(false);
+    assert_eq!(
+        host.core.app.text_painter_mut().cached_paragraphs(),
+        0,
+        "wiped"
+    );
+    assert_eq!(handed(&host), 1);
+    let calls = calls_after_first(&mut host, &probe, 1);
+    assert!(
+        matches!(calls.as_slice(), [Call::Draw { clear, .. }, purge]
+            if *clear == AWAY && is_background_purge(purge)),
+        "{calls:?}"
+    );
+}
+
+/// Step (4): the scenes the render thread handed back before the move, which hold the glyph
+/// instances of what was shown, are overwritten as they go.
+#[test]
+fn background_wipes_the_scenes_handed_back() {
+    let (mut host, probe, _) = vault_host(plain);
+    host.core.app.repaint_all();
+    draw(&mut host, &probe, 1);
+    leave(&mut host, &probe);
+    let wipes = host
+        .core
+        .render
+        .as_ref()
+        .map_or(0, RenderThread::scene_wipes);
+    assert!(wipes >= 1, "the waiting spare: {wipes}");
+}
+
+/// Step (6): a frame asked for in the background draws nothing, wants no next one, and
+/// touches no heap; no deadline is reported, not even for a timer.
+#[test]
+fn a_background_frame_draws_nothing_off_the_heap() {
+    let _serial = heap::exclusive();
+    heap::mark(heap::Role::Ui);
+    let (mut host, probe, handles) = vault_host(plain);
+    host.foreground(false);
+    host.core.app.update(|| {
+        handles.locked.set(true);
+        framebind_core::after(10.0, || {});
+    });
+    let submitted = host.submitted_frames();
+    let mut wanted = true;
+    let (ui, _) = heap::measure(|| wanted = host.frame(FRAME_NS));
+    assert_eq!(ui, 0, "UI-thread heap operations");
+    assert!(!wanted, "no next frame");
+    assert_eq!(host.submitted_frames(), submitted, "nothing handed over");
+    assert_eq!(host.next_deadline_ns(), None, "no deadline");
+    assert!(
+        host.core
+            .render
+            .as_ref()
+            .is_some_and(RenderThread::is_drawing),
+        "the surface lives"
+    );
+    let calls = calls_after_first(&mut host, &probe, 1);
+    assert_eq!(calls.len(), 2, "the masked frame and the purge: {calls:?}");
+}
+
+/// Exactly one purge per move to the background: a second `onStop` without an `onStart`
+/// sends none, and an app effect that asks for the wipe as the app leaves the screen adds no
+/// lock purge after the masked frame.
+#[test]
+fn one_purge_reaches_the_renderer_per_move() {
+    for wipe_on_leave in [false, true] {
+        let (mut host, probe, _) = vault_host(|made| vault(made, wipe_on_leave));
+        host.foreground(false);
+        host.foreground(false);
+        assert_eq!(handed(&host), 1, "one move");
+        host.foreground(true);
+        draw(&mut host, &probe, 1);
+        host.foreground(false);
+        assert_eq!(handed(&host), 2, "two moves");
+        let calls = calls_after_first(&mut host, &probe, 2);
+        let purges = purges(&calls);
+        assert_eq!(purges.len(), 2, "two moves: {calls:?}");
+        assert!(purges.iter().all(|p| is_background_purge(p)), "{purges:?}");
+    }
+}
+
+/// The opt-out: the move to the background still masks and draws, but wipes nothing, sends
+/// no purge and blocks no frame.
+#[test]
+fn keep_text_in_background_wipes_and_blocks_nothing() {
+    let (mut host, probe, handles) = vault_host(|made| plain(made).keep_text_in_background());
+    leave(&mut host, &probe);
+    assert!(
+        host.core.app.text_painter_mut().cached_paragraphs() > 0,
+        "the text is kept"
+    );
+    host.core.app.update(|| handles.locked.set(true));
+    let (_, d) = draw(&mut host, &probe, 1);
+    assert_eq!(d.clear, LOCK, "a frame in the background draws");
+    assert_eq!(handed(&host), 0, "no purge");
+}
+
+/// On return the text is laid out again from the wiped caches and drawn, every glyph from an
+/// upload after the clear; then the app rests.
+#[test]
+fn return_lays_the_text_out_again_and_draws() {
+    let (mut host, probe, _) = vault_host(plain);
+    leave(&mut host, &probe);
+    let measured = AppCounts::of(&host.core.app).measure_calls;
+    host.foreground(true);
+    let (wanted, d) = draw(&mut host, &probe, 1);
+    assert_eq!(d.clear, SHOWN);
+    assert!(d.glyphs > 0);
+    assert_eq!(d.missing_glyphs, 0, "every glyph uploaded since the clear");
+    assert!(
+        AppCounts::of(&host.core.app).measure_calls > measured,
+        "laid out again"
+    );
+    assert!(!wanted && !host.frame(2 * FRAME_NS), "then at rest");
+    assert_eq!(host.next_deadline_ns(), None);
+}
+
+/// Plugin work still reaches the app in the background: a value's handler runs (the timed
+/// sign-out's path) with frames blocked and the surface alive. The wipe it asks for runs, and
+/// its purge is not sent on the return: the renderer holds nothing drawn since the
+/// background's purge.
+#[test]
+fn a_background_delivery_runs_with_frames_blocked() {
+    let (mut host, probe, handles) = vault_host(plain);
+    leave(&mut host, &probe);
+    handles.lock.send(()).expect("queued");
+    assert!(host.deliver_plugin(), "the handler ran");
+    assert!(host.core.app.update(|| handles.locked.get_untracked()));
+    assert!(!host.frame(FRAME_NS), "frames stay blocked");
+    assert!(
+        host.core
+            .render
+            .as_ref()
+            .is_some_and(RenderThread::is_drawing)
+    );
+    host.foreground(true);
+    let (_, d) = draw(&mut host, &probe, 2);
+    assert_eq!(d.clear, LOCK, "the change is painted on return");
+    assert_eq!(handed(&host), 1, "the background's only");
+}
+
+/// A lock made in app code: the purge follows the lock screen's frame, presents it again into
+/// the other swapchain images and keeps its scene; its uploads went with the frame.
+#[test]
+fn a_lock_purges_after_its_frame_and_keeps_it() {
+    let (mut host, probe, handles) = vault_host(plain);
+    host.core.app.update(|| {
+        handles.locked.set(true);
+        wipe_sensitive();
+    });
+    let (_, d) = draw(&mut host, &probe, 1);
+    assert_eq!(d.clear, LOCK);
+    assert_eq!(handed(&host), 1);
+    let calls = calls_after_first(&mut host, &probe, 1);
+    assert!(
+        matches!(calls.as_slice(), [Call::Draw { clear, .. }, Call::Purge { uploads, presents, keep_last: true }]
+            if *clear == LOCK && uploads.is_empty() && *presents == MAX_PURGE_PRESENTS),
+        "{calls:?}"
+    );
+}
+
+/// The purge clears no atlas: the frames after a lock still find every glyph of the lock
+/// screen in what was uploaded since the wipe's clear.
+#[test]
+fn frames_after_a_lock_purge_find_their_glyphs() {
+    let (mut host, probe, handles) = vault_host(plain);
+    host.core.app.update(|| {
+        handles.locked.set(true);
+        wipe_sensitive();
+    });
+    let (_, lock) = draw(&mut host, &probe, 1);
+    assert!(lock.glyphs > 0);
+    assert_eq!(lock.missing_glyphs, 0);
+    host.core.app.repaint_all();
+    let (_, after) = draw(&mut host, &probe, 2);
+    assert_eq!(after.glyphs, lock.glyphs);
+    assert_eq!(
+        after.missing_glyphs, 0,
+        "no clear after the lock screen's glyphs"
+    );
+}
+
+/// With no surface the wipe still runs; no renderer gets a purge, and the next surface's
+/// first frame purges nothing.
+#[test]
+fn without_a_surface_the_wipe_sends_no_purge() {
+    let (mut host, first, _) = vault_host(plain);
+    host.detach();
+    host.foreground(false);
+    assert_eq!(
+        host.core.app.text_painter_mut().cached_paragraphs(),
+        0,
+        "wiped"
+    );
+    assert!(!host.core.app.take_purge_request(), "the request was taken");
+    let (fake, second) = FakeBackend::new();
+    host.attach(Box::new(fake), SIZE);
+    host.foreground(true);
+    let (_, d) = draw(&mut host, &second, 1);
+    assert!(d.glyphs > 0 && d.missing_glyphs == 0);
+    assert_eq!(handed(&host), 0, "the new surface gets none");
+    host.detach();
+    assert_eq!(purges(&first.calls.lock().expect("calls")).len(), 0);
+}

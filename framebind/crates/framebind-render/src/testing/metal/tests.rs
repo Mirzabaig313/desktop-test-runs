@@ -1,0 +1,98 @@
+//! The public Metal handle: it returns the frame it drew, and a skipped frame, a ring overflow
+//! and an unusable surface are errors. A device test starts with `Renderer::new`, so a machine
+//! without a device fails it unless `FRAMEBIND_METAL_TESTS=skip` asks to skip.
+
+use std::mem::size_of;
+
+use super::Renderer;
+use crate::backend::RenderError;
+use crate::backend::WARN_RING_OVERFLOW;
+use crate::color::Rgba;
+use crate::frame::{FRAMES_IN_FLIGHT, RING_BYTES};
+use crate::geometry::Size;
+use crate::instances::QuadInstance;
+use crate::metal::NO_UNREAD_FRAME;
+use crate::metal::tests::slots::{stall_slot, unstall_slot};
+use crate::metal::tests::{CLEAR, quad, surface, with_short_waits};
+use crate::scene::Scene;
+use crate::testing::reference::{ReferenceAtlases, render};
+
+#[test]
+fn draw_returns_the_frame_it_drew() {
+    let Some(mut renderer) = Renderer::new(surface(32)).expect("a Metal renderer") else {
+        return;
+    };
+    let mut scene = Scene::default();
+    scene.push_quad(quad(8.0, 8.0, 16.0, 16.0, Rgba(200, 40, 40, 255)));
+    let image = renderer
+        .draw(&scene, Vec::new(), CLEAR)
+        .expect("the frame draws");
+    let reference = render(&scene, CLEAR, surface(32), &ReferenceAtlases::new()).image;
+    assert_eq!((image.width, image.height), (32, 32));
+    assert!(image.pixels == reference.pixels, "the first frame");
+
+    let empty = Scene::default();
+    let black = Rgba(0, 0, 0, 255);
+    let image = renderer
+        .draw(&empty, Vec::new(), black)
+        .expect("the next frame draws");
+    let reference = render(&empty, black, surface(32), &ReferenceAtlases::new()).image;
+    assert!(image.pixels == reference.pixels, "the new frame");
+}
+
+#[test]
+fn a_skipped_frame_is_an_error() {
+    let Some(mut renderer) = Renderer::new(surface(8)).expect("a Metal renderer") else {
+        return;
+    };
+    let scene = Scene::default();
+    renderer
+        .draw(&scene, Vec::new(), CLEAR)
+        .expect("the first frame draws");
+    stall_slot(&mut renderer.inner, 1);
+    let skipped = with_short_waits(|| renderer.draw(&scene, Vec::new(), CLEAR));
+    assert!(matches!(
+        skipped,
+        Err(RenderError::Unsupported(NO_UNREAD_FRAME))
+    ));
+    unstall_slot(&mut renderer.inner, 1);
+    let image = renderer
+        .draw(&scene, Vec::new(), CLEAR)
+        .expect("the next frame draws");
+    assert!(image.pixel(4, 4) == [30, 60, 90, 255], "the clear");
+}
+
+#[test]
+fn a_ring_overflow_is_an_error() {
+    let Some(mut renderer) = Renderer::new(surface(16)).expect("a Metal renderer") else {
+        return;
+    };
+    let frame_bytes = RING_BYTES / u64::from(FRAMES_IN_FLIGHT);
+    let count = frame_bytes / size_of::<QuadInstance>() as u64 + 1;
+    let mut scene = Scene::default();
+    for _ in 0..count {
+        scene.push_quad(quad(0.0, 0.0, 16.0, 16.0, Rgba(255, 0, 0, 255)));
+    }
+    let overflowed = renderer.draw(&scene, Vec::new(), CLEAR);
+    assert!(matches!(
+        overflowed,
+        Err(RenderError::Unsupported(WARN_RING_OVERFLOW))
+    ));
+    renderer
+        .draw(&Scene::default(), Vec::new(), CLEAR)
+        .expect("the next frame draws");
+}
+
+#[test]
+fn an_unusable_surface_is_refused() {
+    for size in [
+        Size { w: 0, h: 64 },
+        Size { w: 64, h: 0 },
+        Size { w: 16_385, h: 1 },
+    ] {
+        assert!(matches!(
+            Renderer::new(size),
+            Err(RenderError::Device(i32::MIN))
+        ));
+    }
+}

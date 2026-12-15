@@ -1,0 +1,54 @@
+# cargo-deny 0.20.2 (pinned): licence, ban, source and advisory checks for the workspace.
+# Run from framebind/: `cargo deny check`. `licenses bans sources` work offline once the crates
+# are downloaded; `advisories` fetches the RustSec database.
+
+[graph]
+targets = [
+  "aarch64-linux-android",
+  "x86_64-linux-android",
+  "aarch64-apple-darwin",
+  "aarch64-apple-ios",
+  "aarch64-apple-ios-macabi",
+  "aarch64-apple-ios-sim",
+  "x86_64-apple-ios",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+# Include every optional feature of the workspace's crates (the vendored adapter's
+# `embedded-dex`).
+all-features = true
+
+[licenses]
+# The smallest set the current lock needs. The framework ships as MIT OR Apache-2.0, so no
+# copyleft licence may enter.
+allow = ["MIT", "Apache-2.0", "ISC", "Zlib", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+[licenses.private]
+# Every workspace crate has publish = false. Each one (framebind-*, framebind-android,
+# framebind-gallery-android, framebind-plugin-demo, framebind-widget-pack-example) carries
+# MIT OR Apache-2.0.
+ignore = true
+
+[bans]
+# Known duplicates today: jni 0.21/0.22, syn 2/3, thiserror 1/2.
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies carry no version while every crate is publish = false. Before
+# the framework is published, give them `version` too.
+allow-wildcard-paths = true
+
+[advisories]
+yanked = "deny"
+ignore = [
+  # Maintainer decision 2026-11-12: move framebind-text to harfrust + skrifa before the
+  # framework is open-sourced (backlog, "Unmaintained font crates"). Neither advisory reports a
+  # vulnerability; remove these lines with the migration.
+  { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained; harfrust migration is in the backlog" },
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained; skrifa migration is in the backlog" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

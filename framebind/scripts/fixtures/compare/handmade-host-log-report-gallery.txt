@@ -1,0 +1,25 @@
+--------- beginning of main
+11-30 12:00:01.101  8424  8424 I Framebind: frames=120 ui_avg_us=894 ui_p99_us=2429 render_avg_us=397 render_p99_us=1563 atlas=1024
+11-30 12:00:01.101  8424  8424 I Framebind: report ui_ns=900000 render_ns=350000 gpu_ns=1200000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=120 batches=6 draws=9 clip_runs=2 instance_bytes=9600 surface_px=3494608 overdraw=1.250
+11-30 12:00:02.103  8424  8424 I Framebind: frames=120 ui_avg_us=853 ui_p99_us=2306 render_avg_us=368 render_p99_us=1369 atlas=1024
+11-30 12:00:02.103  8424  8424 I Framebind: report ui_ns=850000 render_ns=340000 gpu_ns=800000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=118 batches=6 draws=9 clip_runs=2 instance_bytes=9440 surface_px=3494608 overdraw=1.240
+11-30 12:00:03.105  8424  8424 I Framebind: frames=120 ui_avg_us=774 ui_p99_us=2099 render_avg_us=314 render_p99_us=868 atlas=1024
+11-30 12:00:03.105  8424  8424 I Framebind: report ui_ns=800000 render_ns=330000 gpu_ns=-- replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=118 batches=6 draws=9 clip_runs=2 instance_bytes=9440 surface_px=3494608 overdraw=1.240
+11-30 12:00:04.107  8424  8424 I Framebind: frames=120 ui_avg_us=883 ui_p99_us=2389 render_avg_us=355 render_p99_us=1049 atlas=1024
+11-30 12:00:04.107  8424  8424 I Framebind: report ui_ns=870000 render_ns=360000 gpu_ns=2500000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=130 batches=7 draws=10 clip_runs=2 instance_bytes=10400 surface_px=3494608 overdraw=1.300
+11-30 12:00:05.109  8424  8424 I Framebind: frames=120 ui_avg_us=888 ui_p99_us=2011 render_avg_us=343 render_p99_us=789 atlas=1024
+11-30 12:00:05.109  8424  8424 I Framebind: report ui_ns=880000 render_ns=350000 gpu_ns=900000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=119 batches=6 draws=9 clip_runs=2 instance_bytes=9520 surface_px=3494608 overdraw=1.245
+11-30 12:00:06.111  8424  8424 I Framebind: frames=120 ui_avg_us=899 ui_p99_us=2101 render_avg_us=357 render_p99_us=844 atlas=1024
+11-30 12:00:06.111  8424  8424 I Framebind: report ui_ns=890000 render_ns=355000 gpu_ns=1500000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=121 batches=6 draws=9 clip_runs=2 instance_bytes=9680 surface_px=3494608 overdraw=1.255
+11-30 12:00:07.113  8424  8424 I Framebind: frames=120 ui_avg_us=872 ui_p99_us=2331 render_avg_us=344 render_p99_us=567 atlas=1024
+11-30 12:00:07.113  8424  8424 I Framebind: report ui_ns=860000 render_ns=345000 gpu_ns=3100000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=131 batches=7 draws=10 clip_runs=2 instance_bytes=10480 surface_px=3494608 overdraw=1.310
+11-30 12:00:08.115  8424  8424 I Framebind: frames=120 ui_avg_us=860 ui_p99_us=2200 render_avg_us=340 render_p99_us=700 atlas=1024
+11-30 12:00:08.115  8424  8424 I Framebind: report ui_ns=855000 render_ns=342000 gpu_ns=-- replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=117 batches=6 draws=9 clip_runs=2 instance_bytes=9360 surface_px=3494608 overdraw=1.235
+11-30 12:00:09.117  8424  8424 I Framebind: frames=120 ui_avg_us=861 ui_p99_us=2210 render_avg_us=341 render_p99_us=710 atlas=1024
+11-30 12:00:09.117  8424  8424 I Framebind: report ui_ns=860000 render_ns=343000 gpu_ns=1000000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=118 batches=6 draws=9 clip_runs=2 instance_bytes=9440 surface_px=3494608 overdraw=1.240
+11-30 12:00:10.119  8424  8424 I Framebind: frames=120 ui_avg_us=862 ui_p99_us=2220 render_avg_us=342 render_p99_us=720 atlas=1024
+11-30 12:00:10.119  8424  8424 I Framebind: report ui_ns=861000 render_ns=344000 gpu_ns=700000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=118 batches=6 draws=9 clip_runs=2 instance_bytes=9440 surface_px=3494608 overdraw=1.240
+11-30 12:00:11.121  8424  8424 I Framebind: frames=120 ui_avg_us=863 ui_p99_us=2230 render_avg_us=343 render_p99_us=730 atlas=1024
+11-30 12:00:11.121  8424  8424 I Framebind: report ui_ns=862000 render_ns=345000 gpu_ns=1100000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=118 batches=6 draws=9 clip_runs=2 instance_bytes=9440 surface_px=3494608 overdraw=1.240
+11-30 12:00:12.123  8424  8424 I Framebind: frames=120 ui_avg_us=864 ui_p99_us=2240 render_avg_us=344 render_p99_us=740 atlas=1024
+11-30 12:00:12.123  8424  8424 I Framebind: report ui_ns=863000 render_ns=346000 gpu_ns=2000000 replay_median_ns=-- damage_pixels=-- hidden_pixels=-- instances=118 batches=6 draws=9 clip_runs=2 instance_bytes=9440 surface_px=3494608 overdraw=1.240

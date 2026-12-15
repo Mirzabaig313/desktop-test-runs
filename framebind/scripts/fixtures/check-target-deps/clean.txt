@@ -1,0 +1,7 @@
+framebind-render v0.1.0 (/work/framebind/crates/framebind-render)
+├── ash v0.38.0
+│   └── libloading v0.8.9
+│       └── cfg-if v1.0.4
+├── bytemuck v1.25.2
+│   └── bytemuck_derive v1.10.2 (proc-macro)
+└── zeroize v1.9.1

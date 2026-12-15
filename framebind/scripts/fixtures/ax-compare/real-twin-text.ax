@@ -1,0 +1,83 @@
+# ax-dump 1 pid=0
+# recorded with ax-dump from the installed SwiftUI twin on 2026-12-09, page text, read 10 s after launch (the pid and the walk line are dropped)
+0	AXApplication	-	-	-	Framebind SwiftUI Twin	-	-
+1	AXWindow	AXStandardWindow	AXRaise	203,138,1024,816	Text	-	-
+2	AXGroup	iOSContentGroup	-	203,138,1024,816	-	-	-
+3	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+4	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+5	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+6	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+7	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	Sidebar	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,190,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,190,220,46	Home	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,236,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,236,220,46	List	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,282,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,282,220,46	Gestures	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,328,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,328,220,46	Motion	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,374,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,374,220,46	Text	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,420,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,420,220,46	Fields	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,466,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,466,220,46	Plugins	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,512,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,512,220,46	Drawing	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,558,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,558,220,46	Widgets	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,604,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,604,220,46	Lab	-	-
+4	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+5	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+6	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+7	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	463,190,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,196,47,16	Scripts	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1122,198,66,13	a font per run	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,218,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,227,24,13	Latin	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,240,274,16	The quick brown fox jumps over the lazy dog.	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,264,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,273,46,13	Japanese	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,286,260,16	日本語のテキスト：ひらがな、カタカナ、漢字。	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,310,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,319,39,13	Chinese	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,332,175,16	中文文本：简体中文与繁體中文。	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,356,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,365,34,13	Korean	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,378,109,16	한국어 텍스트입니다.	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,402,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,411,28,13	Digits	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,424,207,16	0123456789 · 3.14159 · 1,234,567	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,448,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,457,31,13	Arabic	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,470,84,16	النص العربي ١٢٣	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	463,512,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,518,36,16	Emoji	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1063,519,124,13	ZWJ sequences and flags	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,540,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,548,81,13	Faces and hands	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,561,178,16	😀 👍 👍🏽 ❤️ 🎉 🚀 🔥 🌈	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,586,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,594,72,13	ZWJ sequence	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,607,123,16	👨‍👩‍👧 family, 🧑‍💻 coder	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,632,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,640,35,13	Keycap	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,653,19,16	1️⃣	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,678,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,686,26,13	Flags	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,699,87,16	🇯🇵 🇩🇪 🇧🇦 🇺🇳	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	463,741,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,747,39,16	Mixed	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1082,749,106,13	wraps between words	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,769,744,50	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	463,769,744,50	Text shows up in many scripts: a meeting on 12 March with 田中さん about the 東京 office 🏢, a recipe for 김치찌개 🍲 that serves 4, a note in 中文 from the Shanghai trip ✈️, and a reminder to call the family 👨‍👩‍👧 befo	-	-
+2	AXToolbar	-	AXShowMenu	203,138,1024,52	-	-	-
+3	AXButton	-	AXPress	399,138,40,52	Sidebar	-	-
+2	AXButton	AXCloseButton	AXPress	221,156,16,16	-	-	-
+2	AXButton	AXFullScreenButton	AXPress,AXShowMenu,AXZoomWindow	267,156,16,16	-	-	-
+3	AXGroup	-	-	268,157,14,14	-	-	-
+2	AXButton	AXMinimizeButton	AXPress	244,156,16,16	-	-	-
+2	AXStaticText	-	AXPress	447,138,768,52	-	4	-
+1	AXMenuBar	-	AXCancel	0,0,1470,33	-	-	-

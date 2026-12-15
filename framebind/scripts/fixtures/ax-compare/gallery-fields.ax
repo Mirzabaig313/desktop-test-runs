@@ -1,0 +1,14 @@
+# ax-dump 1 pid=0
+# hand-written fixture in ax-dump's format, not a real dump: the gallery's Fields page
+0	AXApplication	-	-	-	Framebind Gallery	-	-
+1	AXMenuBar	-	-	0,0,1440,24	-	-	-
+2	AXMenuBarItem	-	AXPress	0,0,40,24	File	-	-
+1	AXWindow	AXStandardWindow	AXRaise	100,100,800,600	Framebind Gallery	-	-
+2	AXGroup	-	-	100,130,800,570	-	-	-
+3	AXButton	-	AXPress	110,140,60,30	Back	-	-
+3	AXStaticText	-	-	110,180,200,20	-	6	-
+3	AXTextField	-	AXConfirm	110,210,300,32	Email	0	-
+3	AXTextField	AXSecureTextField	AXConfirm	110,250,300,32	Password	*	-
+3	AXButton	-	AXPress	420,250,32,32	Show password	-	-
+3	AXButton	-	AXPress	110,300,80,32	Submit	-	-
+3	AXGroup	-	-	110,380,300,10	-	-	-

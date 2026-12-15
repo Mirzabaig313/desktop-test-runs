@@ -1,0 +1,83 @@
+[package]
+name = "framebind-apple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The Apple host's Rust half: the C functions the Swift shell calls (iPhone and Mac Catalyst), over
+# `framebind-host`. A library: an app's `staticlib` (such as `framebind-gallery-apple`) links it
+# and declares its root view with `framebind_apple::app!`; the C functions are exported from that
+# archive. Off Apple targets only the constants and the macro are built.
+[lib]
+name = "framebind_apple"
+crate-type = ["rlib"]
+
+[dependencies]
+framebind-core = { path = "../framebind-core", version = "0.1.0" }
+framebind-host = { path = "../framebind-host", version = "0.1.0" }
+framebind-render = { path = "../framebind-render", version = "0.1.0" }
+framebind-text = { path = "../framebind-text", version = "0.1.0" }
+# Wipes a copy request's text and the keyboard text the host holds, as `framebind-android` does.
+zeroize.workspace = true
+
+# The accessibility mapping and glue read the app's tree through AccessKit and run in the Mac
+# host's tests; they name no UIKit type (the element classes below are `target_os = "ios"` only).
+[target.'cfg(target_vendor = "apple")'.dependencies]
+accesskit.workspace = true
+accesskit_consumer.workspace = true
+
+# The accessibility element classes (`define_class!` over UIKit). iOS only, Mac Catalyst included.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2.workspace = true
+objc2-core-foundation = { workspace = true, features = ["std", "CFCGTypes", "objc2"] }
+objc2-foundation = { workspace = true, features = [
+    "NSArray",
+    "NSAttributedString",
+    "NSDictionary",
+    "NSNotification",
+    "NSObject",
+    "NSRange",
+    "NSString",
+    "NSValue",
+] }
+objc2-ui-kit = { workspace = true, features = [
+    "std",
+    "objc2-core-foundation",
+    "UIAccessibility",
+    "UIAccessibilityConstants",
+    "UIAccessibilityContainer",
+    "UIAccessibilityCustomAction",
+    "UIAccessibilityElement",
+    "UIAccessibilityIdentification",
+    "UIGeometry",
+    "UIResponder",
+    "UIScreen",
+    "UITextInput",
+    "UITextInputTraits",
+    "UIView",
+    "UIWindow",
+] }
+
+[dev-dependencies]
+# Tests run the widget gallery as their app.
+framebind-gallery = { path = "../framebind-gallery" }
+# `tests/secrets.rs` installs its `FreeSpy` as the allocator, to count blocks freed holding a
+# typed password.
+framebind-test = { path = "../framebind-test" }
+
+# The tests make a `CAMetalLayer` and an `NSObject`, to give the exports a layer and a thing that
+# is not one. Apple targets only; both are `framebind-render`'s own, at the workspace's pinned
+# versions.
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+objc2.workspace = true
+objc2-quartz-core = { workspace = true, features = ["CALayer", "CAMetalLayer"] }
+
+# Its own `main` runs on the main thread, where the exports run; a harness test thread is not it.
+[[test]]
+name = "secrets"
+harness = false
+
+[lints]
+workspace = true

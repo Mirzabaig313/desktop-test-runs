@@ -1,0 +1,183 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/framebind-android",
+    "crates/framebind-apple",
+    # The `framebind` tool (binary `framebind`); outside the framework's crate graph.
+    "crates/framebind-cli",
+    "crates/framebind-core",
+    # The desktop facade: `app!` and `run` for Windows and Linux, over the two host crates below.
+    "crates/framebind-desktop",
+    "crates/framebind-gallery",
+    "crates/framebind-gallery-android",
+    "crates/framebind-gallery-apple",
+    # The gallery as a desktop binary (`framebind-gallery-desktop`), on `framebind-desktop`.
+    "crates/framebind-gallery-desktop",
+    "crates/framebind-host",
+    # The Linux host (Wayland and X11); built on every target, its OS calls behind `cfg`.
+    "crates/framebind-linux",
+    "crates/framebind-layout",
+    # The Glass look: tokens for an app that installs it with `set_look`; uses core and widgets.
+    "crates/framebind-look-glass",
+    # Motion helpers (animated show and hide, cross-fade, animated size); uses core only.
+    "crates/framebind-motion",
+    "crates/framebind-render",
+    # Test harness for app, widget and plugin crates; only ever a dev-dependency.
+    "crates/framebind-test",
+    "crates/framebind-text",
+    "crates/framebind-widgets",
+    # The Windows host (Win32); built on every target, its OS calls behind `cfg`.
+    "crates/framebind-windows",
+    # Widgets and a plugin wrapper built from the public API only, as an outside crate would.
+    "examples/widget-pack",
+    # The demo plugin's Rust half; its Kotlin half is the Gradle module :plugin-demo.
+    "plugins/demo/rust",
+    # The HTTPS plugin's Rust half; its Kotlin half is the Gradle module :plugin-https.
+    "plugins/https/rust",
+    # The Live Updates plugin's Rust half; its Kotlin half is the Gradle module :plugin-live-update.
+    "plugins/live-update/rust",
+    # The patched accesskit_android (see [patch.crates-io] below): a member so the workspace's
+    # clippy and tests cover it.
+    "vendor/accesskit_android",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+version = "0.1.0"
+publish = false
+# Every crate of the framework opts in with `license.workspace = true`: the framebind-* crates
+# (framebind-gallery included), the generic Android layer framebind-android, the gallery's
+# Android shell framebind-gallery-android, the plugin crates (framebind-plugin-demo) and the
+# example widget pack (framebind-widget-pack-example).
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# framebind-core accessibility tree (spec §3, §5): platform-neutral node and tree types that
+# each platform adapter (accesskit_android now; macOS, Windows and Unix later) takes as is.
+# Default features only (no serde, schemars or pyo3). MIT OR Apache-2.0.
+accesskit = "=0.25.2"
+# framebind-android: AccessKit's low-level Android adapter, which turns `accesskit::TreeUpdate`s
+# into `AccessibilityNodeInfo`s and events for TalkBack. Default features only: no
+# `embedded-dex`, as the low-level `Adapter` never loads its Java `Delegate`. Brings jni 0.21.1
+# (re-exported as `accesskit_android::jni`) beside our 0.22.4; both sit on jni-sys 0.3.1/0.4,
+# so a `jobject` is the same type in both. MIT OR Apache-2.0.
+accesskit_android = "=0.9.1"
+# Builds the platform side's tree from every `TreeUpdate`, which panics on a malformed one: a
+# dev-dependency of the framework crates' tests, and a normal dependency of framebind-test
+# (itself only ever a dev-dependency), so every harness tree is checked. Same AccessKit release
+# as the Android adapter's. MIT OR Apache-2.0.
+accesskit_consumer = "=0.39.2"
+ash = { version = "=0.38.0", features = ["loaded"] }
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+# framebind-text shaping: the shaper the font move (D-TEXT-10, D-TEXT-11) puts in place of
+# rustybuzz (unmaintained), on read-fonts' font model, with work bounds across lookups and
+# buffers left reusable after a panic; it shapes each font's load probe (`font/probe.rs`).
+# Default features. 0.16.2 is the latest release (2026-11-27). MIT.
+harfrust = "=0.16.2"
+jni = "=0.22.4"
+naga = "=30.0.1"
+# Without the default `rwh_06` feature: nothing here uses raw-window-handle.
+ndk = { version = "=0.9.0", default-features = false }
+# Resolves to 0.6.0+11769913 (Cargo ignores build metadata in requirements). The `bitmap`
+# feature links `libjnigraphics`, the NDK library of `AImageDecoder` (API 30).
+ndk-sys = { version = "=0.6.0", features = ["bitmap"] }
+# framebind-render Metal backend: the Objective-C runtime binding (`msg_send!`, `Retained`,
+# `ProtocolObject`). Apple targets only (`cfg(target_vendor = "apple")`); no Android build holds
+# it (`scripts/check-target-deps.sh`). Without default features. MIT.
+objc2 = { version = "=0.6.5", default-features = false }
+# framebind-apple accessibility: `CGRect` and `CGPoint`, which `objc2-ui-kit`'s accessibility
+# frames and hit tests use (iOS targets, Mac Catalyst included; already in the lock through
+# `objc2-metal`'s feature). Without default features. Zlib OR Apache-2.0 OR MIT.
+objc2-core-foundation = { version = "=0.3.2", default-features = false }
+# framebind-render Metal backend: `NSError` and `NSString`, which Metal's library compile and
+# error paths return. Apple targets only. Without default features. MIT.
+objc2-foundation = { version = "=0.3.2", default-features = false }
+# framebind-render Metal backend: the Metal API (device, queue, buffers, textures, render and blit
+# encoders), each header behind its own feature. Apple targets only. Without default features.
+# Zlib OR Apache-2.0 OR MIT.
+objc2-metal = { version = "=0.3.2", default-features = false }
+# framebind-render Metal backend: `CAMetalLayer` and `CAMetalDrawable`, the layer a window's frames
+# are presented to. Apple targets only. Without default features. Zlib OR Apache-2.0 OR MIT.
+objc2-quartz-core = { version = "=0.3.2", default-features = false }
+# framebind-apple accessibility: the UIKit accessibility classes (`UIAccessibilityElement`,
+# custom actions, containers) and `UITextInput`, for the adapter's element classes. iOS targets
+# only, Mac Catalyst included (`cfg(target_os = "ios")`); no Android build holds it
+# (`scripts/check-target-deps.sh`). Without default features. Zlib OR Apache-2.0 OR MIT.
+objc2-ui-kit = { version = "=0.3.2", default-features = false }
+# framebind-text font reading: the font model (`read_fonts::model::Font`) every font keeps
+# (`font/probe.rs`), which harfrust shapes with; the reads of ttf-parser (unmaintained) and swash
+# move onto it in the font move (D-TEXT-10, D-TEXT-11). The version harfrust 0.16.2 needs;
+# forbids `unsafe`. Default features. 0.47.0 is the latest release (2026-11-10). MIT OR
+# Apache-2.0.
+read-fonts = "=0.47.0"
+rustybuzz = "=0.20.1"
+swash = "=0.2.10"
+# framebind-text COLRv1 painter (`colr`): the `Painter` trait, palettes and outlines. Already
+# shipped through rustybuzz; same version, and its default features are a subset of the ones
+# rustybuzz turns on, so nothing more is compiled.
+ttf-parser = "=0.25.1"
+# framebind-text line breaking: UAX #14 break opportunities (spaces, hyphens, between CJK
+# ideographs, mandatory breaks). Pure tables, no dependencies. 0.1.5 is the latest release
+# (2023-07, Apache-2.0).
+unicode-linebreak = "=0.1.5"
+# framebind-android dead keys: an accent and a letter compose under NFC.
+unicode-normalization = "=0.1.26"
+# framebind-text: extended grapheme clusters, so a wrapped word or the ellipsis cut never splits
+# a user-perceived character (combining marks, emoji sequences). Pure tables, no dependencies.
+# 1.13.3 released 2026-06-01; 1.13.0 and 1.13.1 were yanked. MIT OR Apache-2.0.
+unicode-segmentation = "=1.13.3"
+# framebind-text COLRv1 painter (`colr`): antialiased path coverage. Already shipped through
+# swash; same version, and its default features (`eval`, `std`) are the ones swash turns on.
+zeno = "=0.3.3"
+zeroize = "=1.9.1"
+
+# Lints every framework crate opts into with `[lints] workspace = true` (AGENTS.md guideline 57):
+# an `allow` must say why. The vendored adapter does not opt in. The checks run with
+# `-D warnings`, so `warn` fails them.
+[workspace.lints.clippy]
+allow_attributes_without_reason = "warn"
+# A module with children is a folder with `mod.rs` (AGENTS.md rule 84): a `name.rs` that declares
+# a child module is refused.
+self_named_module_files = "warn"
+
+# `cfg(fuzzing)` is set only by cargo-fuzz (the crate `fuzz/`, which has its own workspace): the
+# `fuzz_entry` modules of framebind-text and framebind-android exist only in its builds. Declared
+# here so the stable workspace's `unexpected_cfgs` lint knows the name.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
+# A patched copy of accesskit_android 0.9.1 (see vendor/accesskit_android/PATCHES.md): list
+# positions (CollectionInfo, CollectionItemInfo), a text input's label and placeholder as its
+# hint, `Adapter::revert_text_selection`, and opt-in data-sensitive events and nodes on API 34+.
+# Same version, so the `=0.9.1` pin above still resolves. Drop it once upstream releases these.
+# A patch applies only in the workspace that declares it: another workspace that depends on
+# framebind-android by path needs this entry too (see ../mobile/Cargo.toml).
+[patch.crates-io]
+accesskit_android = { path = "vendor/accesskit_android" }
+
+# The Rust libraries of debug APKs (`scripts/build-android.sh debug`). Unoptimised, a frame on
+# a phone took several times as long as in a release build (glyph lookups, accessibility
+# builds), which hid the real costs when profiling. Optimised as a release is, but with the
+# debug checks kept, so debug builds still catch overflows and broken invariants. Host
+# `cargo build` and `cargo test` stay on `dev`.
+[profile.android-dev]
+inherits = "dev"
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+# The CPU reference renderer (`framebind_render::testing::reference`) draws whole phone-size
+# images in the gallery's scene-set tests: unoptimised on one thread, 160 images took over 9
+# minutes; with this override and one thread per core, about 8 s on 10 cores (about 60
+# CPU-seconds in all). `cargo test -p framebind-gallery -v` shows `framebind_render` built
+# with `opt-level=2` under this override. Level 2 is `android-dev`'s own level, so debug APKs
+# are built as before; the debug checks stay on (the maintainer, 2026-11-25).
+[profile.dev.package.framebind-render]
+opt-level = 2
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3

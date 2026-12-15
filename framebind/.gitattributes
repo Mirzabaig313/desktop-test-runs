@@ -1,0 +1,5 @@
+# The icon generator records hashes of these bytes (see scripts/gen-icons.ts): keep them LF on
+# every checkout, or `icons_rs_is_up_to_date` fails on a CRLF one.
+crates/framebind-widgets/assets/lucide/*.svg text eol=lf
+crates/framebind-widgets/src/icons/mod.rs text eol=lf
+scripts/gen-icons.ts text eol=lf

@@ -1,0 +1,2 @@
+# Files longer than the limit on the day it was set (3,500 lines since 2026-11-18). See check-size.sh.
+# <lines> <path>. An entry may only go down; remove it when the file is within the limit.

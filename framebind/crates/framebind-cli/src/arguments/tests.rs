@@ -1,0 +1,521 @@
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use super::{
+    Abi, Action, AddOptions, BuildOptions, Command, CreateOptions, DoctorOptions, Profile, Request,
+    RunOptions, parse,
+};
+use crate::exit::{Failure, Outcome};
+
+fn parse_words(words: &[&str]) -> Result<Request, Failure> {
+    parse(words.iter().map(OsString::from))
+}
+
+fn command(words: &[&str]) -> Command {
+    match parse_words(words) {
+        Ok(Request {
+            action: Action::Command(command),
+            ..
+        }) => command,
+        other => panic!("{words:?} parsed as {other:?}"),
+    }
+}
+
+/// The refusal of `words`, which must be a bad argument.
+fn refusal(words: &[&str]) -> String {
+    match parse_words(words) {
+        Err(failure) => {
+            assert_eq!(failure.outcome(), Outcome::BadArguments, "{words:?}");
+            failure.to_string()
+        }
+        Ok(request) => panic!("{words:?} parsed as {request:?}"),
+    }
+}
+
+fn strings(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+#[test]
+fn doctor_alone_has_both_flags_off() {
+    assert_eq!(
+        command(&["doctor"]),
+        Command::Doctor(DoctorOptions {
+            fix: false,
+            offline: false
+        })
+    );
+}
+
+#[test]
+fn doctor_takes_fix_and_offline() {
+    assert_eq!(
+        command(&["doctor", "--offline", "--fix"]),
+        Command::Doctor(DoctorOptions {
+            fix: true,
+            offline: true
+        })
+    );
+}
+
+#[test]
+fn create_alone_takes_only_the_folder() {
+    assert_eq!(
+        command(&["create", "apps/hello"]),
+        Command::Create(CreateOptions {
+            folder: PathBuf::from("apps/hello"),
+            id: None,
+            name: None,
+            offline: false
+        })
+    );
+}
+
+#[test]
+fn create_takes_a_folder_id_name_and_offline() {
+    assert_eq!(
+        command(&[
+            "create",
+            "--id",
+            "org.example.hello",
+            "hello",
+            "--name",
+            "Hello app",
+            "--offline"
+        ]),
+        Command::Create(CreateOptions {
+            folder: PathBuf::from("hello"),
+            id: Some("org.example.hello".to_owned()),
+            name: Some("Hello app".to_owned()),
+            offline: true
+        })
+    );
+}
+
+#[test]
+fn create_without_a_folder_is_refused() {
+    assert_eq!(
+        refusal(&["create", "--offline"]),
+        "framebind create needs a folder"
+    );
+    assert_eq!(
+        refusal(&["create", "one", "two"]),
+        "an argument is not one framebind create takes"
+    );
+}
+
+#[test]
+fn build_alone_is_debug_on_arm64() {
+    assert_eq!(
+        command(&["build"]),
+        Command::Build(BuildOptions {
+            profile: Profile::Debug,
+            abi: Abi::Arm64V8a,
+            allow_screenshots: false,
+            gradle_arguments: Vec::new()
+        })
+    );
+}
+
+#[test]
+fn build_takes_release_abi_and_screenshots() {
+    assert_eq!(
+        command(&["build", "--abi", "x86_64", "release", "--allow-screenshots"]),
+        Command::Build(BuildOptions {
+            profile: Profile::Release,
+            abi: Abi::X86_64,
+            allow_screenshots: true,
+            gradle_arguments: Vec::new()
+        })
+    );
+}
+
+#[test]
+fn every_abi_in_the_list_parses() {
+    for (word, abi) in [
+        ("arm64-v8a", Abi::Arm64V8a),
+        ("x86_64", Abi::X86_64),
+        ("all", Abi::All),
+        ("device", Abi::Device),
+    ] {
+        let Command::Build(options) = command(&["build", "--abi", word]) else {
+            panic!("build parsed as another command");
+        };
+        assert_eq!(options.abi, abi, "{word}");
+    }
+}
+
+#[test]
+fn run_alone_is_debug_without_a_device() {
+    assert_eq!(
+        command(&["run"]),
+        Command::Run(RunOptions {
+            profile: Profile::Debug,
+            device: None
+        })
+    );
+}
+
+#[test]
+fn run_takes_release_and_a_device() {
+    assert_eq!(
+        command(&["run", "release", "--device", "R5CT1234"]),
+        Command::Run(RunOptions {
+            profile: Profile::Release,
+            device: Some("R5CT1234".to_owned())
+        })
+    );
+}
+
+#[test]
+fn add_passes_cargo_options_through_unchanged() {
+    assert_eq!(
+        command(&[
+            "add",
+            "serde",
+            "--features",
+            "derive",
+            "--no-default-features"
+        ]),
+        Command::Add(AddOptions::Crate {
+            name: "serde".to_owned(),
+            cargo_arguments: strings(&["--features", "derive", "--no-default-features"])
+        })
+    );
+}
+
+#[test]
+fn add_plugin_takes_one_folder() {
+    assert_eq!(
+        command(&["add", "--plugin", "../star-rating"]),
+        Command::Add(AddOptions::Plugin {
+            folder: PathBuf::from("../star-rating")
+        })
+    );
+}
+
+#[test]
+fn add_plugin_with_another_argument_is_refused() {
+    let message = "framebind add --plugin takes one folder and nothing else";
+    assert_eq!(refusal(&["add", "--plugin", "a", "b"]), message);
+    assert_eq!(
+        refusal(&["add", "--plugin", "a", "--features", "x"]),
+        message
+    );
+    assert_eq!(refusal(&["add", "--plugin"]), "--plugin needs a value");
+    assert_eq!(refusal(&["add", "--plugin="]), "--plugin needs a value");
+    assert_eq!(
+        refusal(&["add", "--plugin=a", "b"]),
+        "framebind add --plugin takes one folder and nothing else"
+    );
+}
+
+#[test]
+fn add_refuses_a_crate_and_a_plugin() {
+    let message = "framebind add takes a crate or --plugin <folder>, not both";
+    assert_eq!(refusal(&["add", "serde", "--plugin", "a"]), message);
+    assert_eq!(refusal(&["add", "serde", "--plugin=a"]), message);
+}
+
+#[test]
+fn add_plugin_takes_its_folder_after_equals() {
+    assert_eq!(
+        command(&["add", "--plugin=../star-rating"]),
+        Command::Add(AddOptions::Plugin {
+            folder: PathBuf::from("../star-rating")
+        })
+    );
+}
+
+#[test]
+fn add_without_a_crate_is_refused() {
+    let message = "framebind add needs a crate or --plugin <folder> first";
+    assert_eq!(refusal(&["add"]), message);
+    assert_eq!(refusal(&["add", "--features", "derive", "serde"]), message);
+}
+
+#[test]
+fn an_unknown_command_is_a_bad_argument() {
+    assert_eq!(
+        refusal(&["install"]),
+        "the command is not one of doctor, create, build, run or add"
+    );
+}
+
+#[test]
+fn no_command_is_a_bad_argument() {
+    assert_eq!(refusal(&[]), "no command given");
+    assert_eq!(refusal(&["-v"]), "no command given");
+}
+
+#[test]
+fn an_unknown_option_is_refused() {
+    let message = "an argument is not one framebind doctor takes";
+    assert_eq!(refusal(&["doctor", "--fast"]), message);
+    assert_eq!(refusal(&["doctor", "-f"]), message);
+    assert_eq!(refusal(&["doctor", "extra"]), message);
+}
+
+#[test]
+fn refusals_never_quote_the_argument() {
+    for words in [
+        &["doctor", "--secret-token"][..],
+        &["secret-token"],
+        &["build", "secret-token"],
+        &["build", "--abi", "secret-token"],
+    ] {
+        assert!(!refusal(words).contains("secret"), "{words:?}");
+    }
+}
+
+#[test]
+fn a_missing_value_is_refused() {
+    assert_eq!(refusal(&["create", "hello", "--id"]), "--id needs a value");
+    assert_eq!(
+        refusal(&["run", "--device", "--fix"]),
+        "--device needs a value"
+    );
+    assert_eq!(refusal(&["build", "--abi", "-v"]), "--abi needs a value");
+}
+
+#[test]
+fn a_value_may_follow_an_equals_sign() {
+    assert_eq!(
+        command(&["create", "hello", "--name=-dash"]),
+        Command::Create(CreateOptions {
+            folder: PathBuf::from("hello"),
+            id: None,
+            name: Some("-dash".to_owned()),
+            offline: false
+        })
+    );
+}
+
+#[test]
+fn a_flag_with_a_value_is_refused() {
+    assert_eq!(
+        refusal(&["doctor", "--offline=yes"]),
+        "--offline takes no value"
+    );
+}
+
+#[test]
+fn a_repeated_option_is_refused() {
+    assert_eq!(
+        refusal(&["doctor", "--fix", "--fix"]),
+        "--fix is given more than once"
+    );
+    assert_eq!(
+        refusal(&["build", "--abi", "all", "--abi=x86_64"]),
+        "--abi is given more than once"
+    );
+    assert_eq!(
+        refusal(&["create", "hello", "--id", "a.b", "--id", "a.c"]),
+        "--id is given more than once"
+    );
+}
+
+#[test]
+fn a_repeated_build_type_is_refused() {
+    assert_eq!(
+        refusal(&["build", "debug", "release"]),
+        "the build type is given more than once"
+    );
+    assert_eq!(
+        refusal(&["run", "release", "release"]),
+        "the build type is given more than once"
+    );
+}
+
+#[test]
+fn abi_outside_the_list_is_refused() {
+    let message = "--abi takes arm64-v8a, x86_64, all or device";
+    assert_eq!(refusal(&["build", "--abi", "armeabi-v7a"]), message);
+    assert_eq!(refusal(&["build", "--abi", "ALL"]), message);
+}
+
+#[test]
+fn an_empty_folder_is_refused() {
+    assert_eq!(refusal(&["create", ""]), "an argument is empty");
+}
+
+#[test]
+fn an_empty_crate_is_refused() {
+    assert_eq!(refusal(&["add", ""]), "an argument is empty");
+}
+
+#[test]
+fn an_empty_device_is_refused() {
+    assert_eq!(refusal(&["run", "--device="]), "--device needs a value");
+    assert_eq!(refusal(&["run", "--device", ""]), "--device needs a value");
+}
+
+#[test]
+fn an_empty_id_is_refused() {
+    assert_eq!(refusal(&["create", "hello", "--id="]), "--id needs a value");
+    assert_eq!(
+        refusal(&["create", "hello", "--id", ""]),
+        "--id needs a value"
+    );
+}
+
+#[test]
+fn an_empty_name_is_refused() {
+    assert_eq!(
+        refusal(&["create", "hello", "--name="]),
+        "--name needs a value"
+    );
+}
+
+#[test]
+fn an_empty_abi_is_refused() {
+    assert_eq!(refusal(&["build", "--abi="]), "--abi needs a value");
+}
+
+#[test]
+fn an_empty_plugin_folder_is_refused() {
+    assert_eq!(refusal(&["add", "--plugin", ""]), "--plugin needs a value");
+}
+
+#[test]
+fn an_empty_build_type_is_refused() {
+    assert_eq!(refusal(&["build", ""]), "an argument is empty");
+}
+
+#[test]
+fn repeated_globals_are_accepted() {
+    let request = parse_words(&["-v", "doctor", "-v"]).expect("parses");
+    assert!(request.verbose);
+    assert_eq!(
+        parse_words(&["--help", "build", "--help"])
+            .expect("parses")
+            .action,
+        Action::Help
+    );
+    assert_eq!(
+        parse_words(&["--version", "--version"])
+            .expect("parses")
+            .action,
+        Action::Version
+    );
+}
+
+#[test]
+fn arguments_after_the_separator_stay_unchanged() {
+    let Command::Build(options) = command(&[
+        "build",
+        "release",
+        "--",
+        "--offline",
+        "-v",
+        "--help",
+        "--",
+        "--init-script",
+        "a b.gradle",
+    ]) else {
+        panic!("build parsed as another command");
+    };
+    assert_eq!(
+        options.gradle_arguments,
+        strings(&[
+            "--offline",
+            "-v",
+            "--help",
+            "--",
+            "--init-script",
+            "a b.gradle"
+        ])
+    );
+    assert_eq!(options.profile, Profile::Release);
+}
+
+#[test]
+fn verbose_after_the_separator_is_not_the_tools() {
+    let request = parse_words(&["build", "--", "-v"]).expect("parses");
+    assert!(!request.verbose);
+}
+
+#[test]
+fn the_separator_is_refused_outside_build() {
+    assert_eq!(
+        refusal(&["doctor", "--"]),
+        "framebind doctor takes no arguments after --"
+    );
+    assert_eq!(
+        refusal(&["add", "serde", "--", "-v"]),
+        "framebind add takes no arguments after --"
+    );
+}
+
+#[test]
+fn verbose_is_accepted_before_the_command() {
+    let request = parse_words(&["-v", "doctor", "--fix"]).expect("parses");
+    assert!(request.verbose);
+    assert_eq!(
+        request.action,
+        Action::Command(Command::Doctor(DoctorOptions {
+            fix: true,
+            offline: false
+        }))
+    );
+}
+
+#[test]
+fn verbose_is_accepted_after_the_command() {
+    let request = parse_words(&["add", "serde", "-v", "--features", "derive"]).expect("parses");
+    assert!(request.verbose);
+    assert_eq!(
+        request.action,
+        Action::Command(Command::Add(AddOptions::Crate {
+            name: "serde".to_owned(),
+            cargo_arguments: strings(&["--features", "derive"])
+        }))
+    );
+}
+
+#[test]
+fn version_is_accepted_after_the_command() {
+    assert_eq!(
+        parse_words(&["--version"]).expect("parses").action,
+        Action::Version
+    );
+    assert_eq!(
+        parse_words(&["build", "--version"]).expect("parses").action,
+        Action::Version
+    );
+}
+
+#[test]
+fn help_wins_anywhere_before_the_separator() {
+    for words in [
+        &["--help"][..],
+        &["run", "--help"],
+        &["--version", "--help"],
+        &["install", "--help"],
+    ] {
+        assert_eq!(
+            parse_words(words).expect("parses").action,
+            Action::Help,
+            "{words:?}"
+        );
+    }
+}
+
+#[test]
+fn a_non_utf8_argument_is_refused() {
+    let failure = parse([OsString::from("create"), not_utf8()]).expect_err("refused");
+    assert_eq!(failure.outcome(), Outcome::BadArguments);
+    assert_eq!(failure.to_string(), "arguments must be UTF-8");
+}
+
+#[cfg(unix)]
+fn not_utf8() -> OsString {
+    use std::os::unix::ffi::OsStringExt;
+    OsString::from_vec(vec![b'a', 0xff])
+}
+
+#[cfg(windows)]
+fn not_utf8() -> OsString {
+    use std::os::windows::ffi::OsStringExt;
+    OsString::from_wide(&[u16::from(b'a'), 0xd800])
+}

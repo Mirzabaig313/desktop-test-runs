@@ -1,0 +1,25 @@
+[package]
+name = "framebind-windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The Windows host (`rlib`): Win32, over `framebind-host`. An app reaches it through
+# `framebind-desktop`, whose manifest depends on it for `target_os = "windows"` only. It builds
+# on every target, so its pure parts are tested on any machine; only the OS calls are
+# `cfg(target_os = "windows")`.
+[lib]
+name = "framebind_windows"
+crate-type = ["rlib"]
+
+[dependencies]
+framebind-host = { path = "../framebind-host", version = "0.1.0" }
+
+[dev-dependencies]
+# The tests give `run` the widget gallery as their app.
+framebind-gallery = { path = "../framebind-gallery" }
+
+[lints]
+workspace = true

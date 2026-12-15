@@ -1,0 +1,11 @@
+--cfg=procmacro2_build_probe
+--edition=2021
+--crate-name=proc_macro2
+--crate-type=lib
+--cap-lints=allow
+--emit=dep-info,metadata
+--out-dir
+/target/debug/build/proc-macro2/8d73bbff6715ebf1/out/probe
+src/probe/proc_macro_span.rs
+--target
+aarch64-apple-darwin

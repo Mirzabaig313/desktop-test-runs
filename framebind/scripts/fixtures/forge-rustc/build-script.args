@@ -1,0 +1,26 @@
+--crate-name
+build_script_build
+--edition=2021
+/registry/thiserror-1.0.69/build.rs
+--error-format=json
+--json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent
+--crate-type
+bin
+--emit=dep-info,link
+-C
+embed-bitcode=no
+-C
+debuginfo=2
+-C
+split-debuginfo=unpacked
+--check-cfg
+cfg(docsrs,test)
+--check-cfg
+cfg(feature, values())
+-C
+metadata=e6c127a9ebcc7c78
+--out-dir
+/target/debug/build/thiserror/b5192d5b9fc9d21d/out
+--cap-lints
+allow
+--force-warn=unused_crate_dependencies

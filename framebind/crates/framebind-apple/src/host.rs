@@ -1,0 +1,759 @@
+//! The Apple host: what a handle names. It holds `framebind_host`'s `HostCore`, the slot of the
+//! layer the renderer draws into, and the log. The exports in `ffi` look the host up, call one of
+//! these methods and return its answer.
+//!
+//! Every value is checked here before it reaches the app: sizes against the texture limit,
+//! scales against their range, the frame time against zero.
+
+use std::ffi::c_void;
+use std::ops::RangeInclusive;
+use std::ptr::NonNull;
+
+use framebind_core::{
+    Cursor, Density, FlingConfig, FlingCurve, ImeText, Key, PlatformRequest, ScrollInput,
+    ScrollInputPhase,
+};
+use framebind_host::AppConfig;
+use framebind_host::host::init::init_guarded;
+use framebind_host::host::{
+    ACTION_CANCEL, HostCore, Log, NoAccent, NoAccessibility, PointerSample, TOOL_TYPE_FINGER,
+    touch_time,
+};
+use framebind_host::surface::{SurfaceSlot, SurfaceWindow};
+use framebind_render::backend::{RenderBackend, RenderError};
+use framebind_render::geometry::Size;
+use framebind_render::metal::MetalBackend;
+use framebind_render::renderer_config::RendererConfig;
+
+use crate::back::{BackSwipe, SwipeArgs, SwipePhase, codes_of, finite_in_dp, is_swipe_begin};
+use crate::codes::{
+    BACK_INVOKED, CURSOR_DEFAULT, CURSOR_NOT_ALLOWED, CURSOR_POINTER, CURSOR_RESIZE_HORIZONTAL,
+    CURSOR_RESIZE_VERTICAL, CURSOR_TEXT, DENSITY_COMPACT, DENSITY_TOUCH, DISPLAY_INCREASE_CONTRAST,
+    DISPLAY_POWER_SAVING, DISPLAY_REDUCE_TRANSPARENCY, EDGE_NONE, KEY_FRAME, KEY_HANDLED,
+    SCROLL_CANCEL,
+};
+use crate::fonts::Collected;
+use crate::ime::{self, Traits, WireEditorInfo, WireRect, WireRequest};
+use crate::keys::{FieldState, KeyAction, key_action};
+use crate::scroll::ScrollArgs;
+use crate::touch::TouchArgs;
+use crate::{MAX_DISPLAY_SCALE, MAX_SURFACE_SIDE_PX, MIN_DISPLAY_SCALE};
+
+/// The display scales taken: `MIN_DISPLAY_SCALE` to `MAX_DISPLAY_SCALE`.
+const SCALE_RANGE: RangeInclusive<f32> = MIN_DISPLAY_SCALE..=MAX_DISPLAY_SCALE;
+
+/// Every bit `framebind_host_set_display` names. A call with another bit set is refused whole.
+const DISPLAY_BITS: u32 =
+    DISPLAY_REDUCE_TRANSPARENCY | DISPLAY_INCREASE_CONTRAST | DISPLAY_POWER_SAVING;
+
+/// The `CURSOR_*` code for a cursor. `Cursor` may grow, so one this host does not know is the
+/// arrow.
+fn cursor_code(cursor: Cursor) -> i32 {
+    match cursor {
+        Cursor::Text => CURSOR_TEXT,
+        Cursor::Pointer => CURSOR_POINTER,
+        Cursor::ResizeHorizontal => CURSOR_RESIZE_HORIZONTAL,
+        Cursor::ResizeVertical => CURSOR_RESIZE_VERTICAL,
+        Cursor::NotAllowed => CURSOR_NOT_ALLOWED,
+        _ => CURSOR_DEFAULT,
+    }
+}
+
+/// The density a `DENSITY_*` code names and the log line for it, or `None` for another number.
+fn density_of(code: i32) -> Option<(Density, &'static str)> {
+    match code {
+        DENSITY_TOUCH => Some((Density::Touch, "density=touch")),
+        DENSITY_COMPACT => Some((Density::Compact, "density=compact")),
+        _ => None,
+    }
+}
+
+/// The address of the `CAMetalLayer` the renderer draws into. It does not retain the layer: the
+/// backend does, for its own life, and the slot drops this only after the backend is gone.
+struct LayerWindow(NonNull<c_void>);
+
+impl SurfaceWindow for LayerWindow {
+    fn same_window(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// What `framebind_host_create` hands out a handle for.
+pub(crate) struct AppleHost {
+    core: HostCore,
+    surface: SurfaceSlot<LayerWindow>,
+    accessibility: NoAccessibility,
+    /// The layer's width in physical px, 0 while no layer is attached: the width a swipe's
+    /// fraction is taken over.
+    width_px: u32,
+    /// The Back swipe in progress, if any.
+    swipe: BackSwipe,
+    /// Whether a two-finger horizontal swipe may go back (`framebind_host_trackpad_back`). Off
+    /// until the shell says otherwise, so a host that never does (the iPhone) never starts one.
+    trackpad_back: bool,
+    /// Whether the running swipe began as a trackpad scroll, whose moves and end then come
+    /// through `scroll`; a swipe of the left-edge pan comes through `back_swipe` only. It
+    /// means something only while `swipe` runs.
+    scroll_swipe: bool,
+    /// Whether the shell's text input view holds the keyboard. While a field has the focus and
+    /// this is false, a character is the app's (`FieldState::FocusedBare`).
+    text_view: bool,
+    /// The editor traits the last start of input carried (none before the first).
+    traits: Option<Traits>,
+    /// The text of the copy request taken last, until the shell fetches it, the next request is
+    /// taken or the host ends. Wiped on each of those.
+    held_copy: Option<String>,
+    info: Log,
+    errors: Log,
+}
+
+impl Drop for AppleHost {
+    /// The render thread drops the backend, and so lets go of the layer, before the host goes.
+    fn drop(&mut self) {
+        self.surface.release(&mut self.core);
+        self.wipe_held_copy();
+    }
+}
+
+/// `w_px` by `h_px` as a size, when each side is from 1 to [`MAX_SURFACE_SIDE_PX`].
+fn checked_size(w_px: u32, h_px: u32) -> Option<Size> {
+    let usable = |side: u32| (1..=MAX_SURFACE_SIDE_PX).contains(&side);
+    (usable(w_px) && usable(h_px)).then_some(Size { w: w_px, h: h_px })
+}
+
+/// A Metal backend drawing into `window` at `size`. It logs `metal=apple<n>` (the GPU family), or
+/// the error kind.
+///
+/// # Safety
+/// The layer `window` names is a live Objective-C object for the whole call, and the call runs
+/// on the thread that owns it (the main thread, for a layer in a view); the shell keeps its own
+/// reference until `detach` or `destroy` returns.
+unsafe fn metal_backend(
+    window: &LayerWindow,
+    size: Size,
+    config: &RendererConfig,
+    info: &Log,
+    errors: &Log,
+) -> Result<Box<dyn RenderBackend>, RenderError> {
+    // SAFETY: the caller's duty is `MetalBackend::new`'s: the layer is live for the call and the
+    // call is on its thread. The `SurfaceSlot` keeps the window, and the shell its reference to
+    // the layer, until the backend has been dropped (`SurfaceSlot::release` detaches the host
+    // first).
+    match unsafe { MetalBackend::new(window.0, size, config) } {
+        Ok(backend) => {
+            info(&format!("metal=apple{}", backend.gpu_family()));
+            Ok(Box::new(backend))
+        }
+        Err(e) => {
+            errors(&format!("render_error={e:?}"));
+            Err(e)
+        }
+    }
+}
+
+/// The curve this host sets for an app that chose `chosen`: the decay when it chose none (the
+/// config's default is `Host`, the platform's own scroller, which this host does not run), and
+/// the app's choice otherwise.
+fn fling_curve(chosen: FlingCurve) -> FlingCurve {
+    match chosen {
+        FlingCurve::Host => FlingCurve::Decay,
+        other => other,
+    }
+}
+
+/// The host for `config` with the fonts `collected`: logs `fonts=<faces>` and `fonts_chain=<n>`
+/// (and `fonts_skipped=<n>` when a fallback entry was left out, and a warning when the font
+/// worker cannot start), then builds the app. A panic while building it is logged
+/// as `render_error=AppInit` and gives `None`.
+pub(crate) fn create_with(
+    config: AppConfig,
+    collected: Collected,
+    info: Log,
+    errors: Log,
+) -> Option<AppleHost> {
+    let Collected {
+        fonts,
+        faces,
+        skipped,
+        chain,
+        worker,
+    } = collected;
+    info(&format!("fonts={faces}"));
+    info(&format!("fonts_chain={chain}"));
+    if skipped > 0 {
+        info(&format!("fonts_skipped={skipped}"));
+    }
+    if !worker {
+        info("warning=FontWorkerUnavailable");
+    }
+    let curve = fling_curve(config.fling_curve());
+    let mut core = init_guarded(&errors, || HostCore::new(fonts, info.clone(), config))?;
+    // The host runs no platform fling, so the default `Host` curve is the decay; before the
+    // first frame, so the first release already uses it. The limits are the framework's defaults.
+    let limits = FlingConfig::default();
+    core.app_mut()
+        .set_fling_config(FlingConfig::new(curve, limits.min_speed, limits.max_speed));
+    Some(AppleHost {
+        core,
+        surface: SurfaceSlot::default(),
+        accessibility: NoAccessibility,
+        width_px: 0,
+        swipe: BackSwipe::default(),
+        trackpad_back: false,
+        scroll_swipe: false,
+        text_view: false,
+        traits: None,
+        held_copy: None,
+        info,
+        errors,
+    })
+}
+
+impl AppleHost {
+    /// Writes a fixed failure line to the host's error log.
+    pub(crate) fn log_error(&self, line: &str) {
+        (self.errors)(line);
+    }
+
+    /// Draws into `layer` from now on, at `w_px` by `h_px`; the old layer, if any, is let go
+    /// first. False for a size out of range or when Metal does not start (logged); the first
+    /// layer stays attached and drawing when the size is refused, and is let go when Metal does
+    /// not start for the new one (`SurfaceSlot::create` releases it first).
+    ///
+    /// # Safety
+    /// As [`metal_backend`] for `layer`.
+    pub(crate) unsafe fn attach_layer(
+        &mut self,
+        layer: NonNull<c_void>,
+        w_px: u32,
+        h_px: u32,
+    ) -> bool {
+        let Some(size) = checked_size(w_px, h_px) else {
+            return false;
+        };
+        let (info, errors) = (&self.info, &self.errors);
+        let made = self.surface.create(
+            &mut self.core,
+            LayerWindow(layer),
+            size,
+            // SAFETY: the caller's duty.
+            |window, size, config| unsafe { metal_backend(window, size, config, info, errors) },
+        );
+        if self.surface.is_attached() {
+            self.width_px = w_px;
+        } else {
+            // Metal did not start and the old layer, if any, was let go first.
+            self.end_swipe();
+            self.width_px = 0;
+        }
+        made.is_ok()
+    }
+
+    /// The layer's size changed. False without a layer or for a size out of range.
+    pub(crate) fn resize(&mut self, w_px: u32, h_px: u32) -> bool {
+        let Some(size) = checked_size(w_px, h_px) else {
+            return false;
+        };
+        if !self.surface.is_attached() {
+            return false;
+        }
+        self.core.resize(size);
+        self.width_px = w_px;
+        true
+    }
+
+    /// Stops drawing and lets go of the layer; returns after the backend is dropped.
+    pub(crate) fn detach_layer(&mut self) {
+        self.end_swipe();
+        self.surface.release(&mut self.core);
+        self.width_px = 0;
+    }
+
+    pub(crate) fn submitted_frames(&self) -> u64 {
+        self.core.submitted_frames()
+    }
+
+    pub(crate) fn presented_frames(&self) -> u64 {
+        self.core.presented_frames()
+    }
+
+    pub(crate) fn page_dark(&self) -> bool {
+        self.core.page_dark()
+    }
+
+    /// One frame at `now_ns`; true when another is wanted. A negative time is not a time on a
+    /// monotonic clock and is refused.
+    pub(crate) fn frame(&mut self, now_ns: i64) -> bool {
+        if now_ns < 0 {
+            return false;
+        }
+        self.core.frame(now_ns, &mut self.accessibility)
+    }
+
+    /// When the app next needs a frame for a timer or a sleeping ticker, in ns on the frame
+    /// clock, or -1 for none: nothing can be drawn (no layer) or the app is in the background.
+    /// A time the clock cannot hold, a negative one, reads as 0, so -1 stays "none".
+    pub(crate) fn next_deadline_ns(&self) -> i64 {
+        self.core
+            .next_deadline_ns(&self.accessibility)
+            .map_or(-1, |deadline| deadline.max(0))
+    }
+
+    /// The app is shown (`true`) or hidden (`false`). Hidden, it draws nothing and has no
+    /// deadline; `HostCore::foreground` says what each move does.
+    pub(crate) fn foreground(&mut self, foreground: bool) {
+        self.core.foreground(foreground, &mut self.accessibility);
+    }
+
+    /// One touch of a finger, pen or mouse. True when the app wants a frame. A phase or kind the
+    /// shell's header does not name is refused (false); `HostCore::touch` refuses the rest.
+    pub(crate) fn touch(&mut self, args: TouchArgs) -> bool {
+        args.sample()
+            .is_some_and(|sample| self.core.touch(sample, &mut NoAccent))
+    }
+
+    /// One wheel notch or one phase of a trackpad scroll. True when the app wants a frame. A phase
+    /// the shell's header does not name, and a value that is not finite, are refused (false) with
+    /// nothing changed, not even the last touch time. The time goes the way a touch's does
+    /// (`touch_time`) and moves the same last time on: scroll input and touches share one clock.
+    ///
+    /// A trackpad begin that may be a Back swipe (`back::is_swipe_begin`, trackpad Back on, the
+    /// app able to go back) is offered to the app's scroll views first, with their own direction
+    /// and nothing else (`App::offer_scroll_begin`): one that takes it keeps the scroll, and
+    /// when none does the gesture is a Back swipe, which the rest of its phases move and end.
+    /// Every other input goes to `App::scroll_input`.
+    pub(crate) fn scroll(&mut self, args: ScrollArgs) -> bool {
+        let time_ns = touch_time(self.core.last_touch_ns, args.time_ns);
+        let Some(input) = args.input(time_ns) else {
+            return false;
+        };
+        self.core.last_touch_ns = time_ns;
+        let cancelled = args.phase == SCROLL_CANCEL;
+        let wanted = if let Some(wanted) = self.scroll_into_swipe(&input, cancelled) {
+            wanted
+        } else if self.is_back_candidate(&input) {
+            self.offer_or_swipe(input)
+        } else {
+            self.core.app_mut().scroll_input(input)
+        };
+        if wanted {
+            self.core.want_frame();
+        }
+        wanted
+    }
+
+    /// Whether `input` may start a Back swipe on this host now.
+    fn is_back_candidate(&self, input: &ScrollInput) -> bool {
+        self.trackpad_back && is_swipe_begin(input, self.core.density()) && self.core.can_go_back()
+    }
+
+    /// A candidate begin: true when an app scroll view took it (a frame is wanted, as the view
+    /// may have stopped what moved), else the begin of a Back swipe. The begin's own move only
+    /// picks the gesture: the shell sends it again as the next update, so it is not added.
+    fn offer_or_swipe(&mut self, input: ScrollInput) -> bool {
+        if self.core.app_mut().offer_scroll_begin(input) {
+            return true;
+        }
+        self.scroll_swipe = true;
+        self.swipe_event(SwipePhase::Begin, 0.0, 0.0)
+    }
+
+    /// While a swipe that began as a trackpad scroll runs: what `input` does to it, and the
+    /// answer of `scroll`. `None` when no such swipe runs or the input is not its business (a
+    /// wheel step goes on to the app). A begin ends the swipe, and then goes on as any begin.
+    fn scroll_into_swipe(&mut self, input: &ScrollInput, cancelled: bool) -> Option<bool> {
+        if !(self.scroll_swipe && self.swipe.is_running()) {
+            return None;
+        }
+        let (phase, dx_px, vx_px_per_s) = match input.phase {
+            ScrollInputPhase::Update => (SwipePhase::Move, input.dx_px, 0.0),
+            ScrollInputPhase::End { .. } if cancelled => (SwipePhase::Cancel, 0.0, 0.0),
+            ScrollInputPhase::End { velocity } => (SwipePhase::End, 0.0, velocity[0]),
+            ScrollInputPhase::Begin => {
+                self.end_swipe();
+                return None;
+            }
+            _ => return None,
+        };
+        Some(self.swipe_event(phase, dx_px, vx_px_per_s))
+    }
+
+    /// Ends every gesture at `time_ns`, as the system taking the touches away: no tap fires and
+    /// no fling starts. True when the app wants a frame.
+    pub(crate) fn cancel_touches(&mut self, time_ns: i64) -> bool {
+        let cancel = PointerSample::new(ACTION_CANCEL, 0, TOOL_TYPE_FINGER, 0.0, 0.0, time_ns);
+        self.core.touch(cancel, &mut NoAccent)
+    }
+
+    /// The system bars' insets in physical px: left, top, right, bottom (`HostCore::insets`
+    /// clamps a negative side to 0 and a huge one to its cap). True when they changed, and then
+    /// a frame is asked for, so the new safe area is laid out; false for no change.
+    pub(crate) fn insets(&mut self, left: i32, top: i32, right: i32, bottom: i32) -> bool {
+        let changed = self.core.insets(left, top, right, bottom);
+        if changed {
+            self.core.want_frame();
+        }
+        changed
+    }
+
+    /// One back event, as `framebind_host`'s `HostCore::back` takes it: true when the app handled
+    /// it, and then a frame is wanted. An unknown kind or a progress that is not finite is
+    /// dropped (false), and an unknown edge is no edge, as on Android.
+    pub(crate) fn back(&mut self, kind: i32, fraction: f32, edge: i32) -> bool {
+        self.core.back(kind, fraction, edge, &mut NoAccent)
+    }
+
+    /// Whether a back now would be handled by the app. The shell reads it after every call and
+    /// every frame, so it allocates nothing.
+    pub(crate) fn can_go_back(&self) -> bool {
+        self.core.can_go_back()
+    }
+
+    /// One phase of a left-edge pan (`BackSwipe::step` is the rule). True when the app handled
+    /// the event the phase made, and then a frame is wanted; false for no event, and for a phase
+    /// or a value the header does not name (nothing changed). A begin while a swipe runs ends
+    /// the old swipe first.
+    pub(crate) fn back_swipe(&mut self, args: SwipeArgs) -> bool {
+        let Some(checked) = args.checked() else {
+            return false;
+        };
+        if checked.phase == SwipePhase::Begin {
+            self.scroll_swipe = false;
+        }
+        self.swipe_event(checked.phase, checked.dx_px, checked.vx_px_per_s)
+    }
+
+    /// Whether a two-finger horizontal swipe may go back from now on.
+    pub(crate) fn set_trackpad_back(&mut self, on: bool) {
+        self.trackpad_back = on;
+    }
+
+    /// One phase of a swipe, either gesture's. A begin, move or end with a value that is not
+    /// finite in dp is refused (false, nothing changed), as a cancel never is: it reads none.
+    fn swipe_event(&mut self, phase: SwipePhase, dx_px: f32, vx_px_per_s: f32) -> bool {
+        let refused = phase != SwipePhase::Cancel
+            && !finite_in_dp(&[dx_px, vx_px_per_s], self.core.density());
+        if refused {
+            return false;
+        }
+        let mut handled = false;
+        if phase == SwipePhase::Begin && self.swipe.is_running() {
+            handled |= self.swipe_phase(SwipePhase::Begin, 0.0, 0.0);
+        }
+        handled | self.swipe_phase(phase, dx_px, vx_px_per_s)
+    }
+
+    /// One phase through the rule, and the event it gives to the app.
+    fn swipe_phase(&mut self, phase: SwipePhase, dx_px: f32, vx_px_per_s: f32) -> bool {
+        let can_go_back = phase == SwipePhase::Begin && self.core.can_go_back();
+        let density = self.core.density();
+        let event = self.swipe.step(
+            phase,
+            dx_px,
+            vx_px_per_s,
+            self.width_px,
+            density,
+            can_go_back,
+        );
+        let Some((kind, fraction, edge)) = event.and_then(codes_of) else {
+            return false;
+        };
+        self.back(kind, fraction, edge)
+    }
+
+    /// Cancels the swipe in progress, if any: the app was told it started.
+    fn end_swipe(&mut self) {
+        self.swipe_phase(SwipePhase::Cancel, 0.0, 0.0);
+    }
+
+    /// One hardware key press (`keys::key_action` is the rule): the answer's `KEY_HANDLED` bit when
+    /// the app took it, and `KEY_FRAME` when a frame is wanted. 0 for a refused call and for a
+    /// press the shell passes on to UIKit. With no field focused, an Escape the app does not
+    /// take, and Command-[, are Back when the app can go back.
+    pub(crate) fn key(
+        &mut self,
+        key: i32,
+        character: u32,
+        modifiers: i32,
+        repeat: bool,
+        soft: bool,
+    ) -> i32 {
+        let field = self.field_state();
+        let Some(action) = key_action(key, character, modifiers, repeat, soft, field) else {
+            return 0;
+        };
+        let handled = match action {
+            KeyAction::PassOn => false,
+            KeyAction::Back => self.go_back(),
+            KeyAction::App(event) => {
+                self.core.app_mut().key_event(event)
+                    || (event.key == Key::Escape && !event.repeat && self.go_back())
+            }
+        };
+        if !handled {
+            return 0;
+        }
+        self.core.want_frame();
+        KEY_HANDLED | KEY_FRAME
+    }
+
+    /// What the keyboard's target is doing: no field, a field with the focus, or one that holds
+    /// marked text.
+    fn field_state(&self) -> FieldState {
+        match self.core.app().ime_selection() {
+            None => FieldState::None,
+            Some((selection, _)) if selection.composing.is_some() => FieldState::Composing,
+            Some(_) if self.text_view => FieldState::Focused,
+            Some(_) => FieldState::FocusedBare,
+        }
+    }
+
+    /// The shell tells whether its text input view holds the keyboard (it is first responder).
+    pub(crate) fn text_view(&mut self, held: bool) {
+        self.text_view = held;
+    }
+
+    /// The oldest platform request the shell has not had, or `None`. The shell drains after every
+    /// call into the host and every frame, so nothing is allocated when none waits. The text of a
+    /// copy is kept for [`AppleHost::request_text`], and the copy held before it is wiped first.
+    /// A platform fling is dropped: this host runs the decay itself.
+    pub(crate) fn take_request(&mut self) -> Option<WireRequest> {
+        self.wipe_held_copy();
+        loop {
+            let (request, _) = self.core.next_request()?;
+            // Only a selection change needs the field's config: it says whether a secret's
+            // selection is in the request.
+            let config = if matches!(request, PlatformRequest::SelectionChanged(_)) {
+                self.core.app().input_config()
+            } else {
+                None
+            };
+            let Some(mut encoded) = ime::encode(request, &mut self.traits, config.as_ref()) else {
+                continue;
+            };
+            let text = encoded.text.take();
+            let text_units = text.as_deref().map_or(0, |t| t.encode_utf16().count());
+            self.held_copy = text;
+            return Some(WireRequest {
+                kind: encoded.kind,
+                flags: encoded.flags,
+                numbers: encoded.numbers,
+                text_units,
+            });
+        }
+    }
+
+    /// Writes the held copy's text into `out` as UTF-16 and wipes it: the units written. -1 when
+    /// no copy is held or `out` is shorter than the text (the copy stays).
+    pub(crate) fn request_text(&mut self, out: &mut [u16]) -> i64 {
+        let Some(text) = &self.held_copy else {
+            return -1;
+        };
+        let units = text.encode_utf16().count();
+        if out.len() < units {
+            return -1;
+        }
+        for (slot, unit) in out.iter_mut().zip(text.encode_utf16()) {
+            *slot = unit;
+        }
+        self.wipe_held_copy();
+        i64::try_from(units).unwrap_or(-1)
+    }
+
+    fn wipe_held_copy(&mut self) {
+        if let Some(mut text) = self.held_copy.take() {
+            ime::wipe(&mut text);
+        }
+    }
+
+    /// What the focused field asks of the keyboard and where its selection is; `None` without a
+    /// focused field.
+    pub(crate) fn editor_info(&self) -> Option<WireEditorInfo> {
+        let app = self.core.app();
+        let config = app.input_config()?;
+        let (selection, len) = app.ime_selection()?;
+        let (keyboard, return_key, capitalize, flags) = ime::editor_traits(&config);
+        let n = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
+        let (composing_start, composing_end) = selection
+            .composing
+            .map_or((-1, -1), |(start, end)| (n(start), n(end)));
+        Some(WireEditorInfo {
+            keyboard,
+            return_key,
+            capitalize,
+            flags,
+            selection_start: n(selection.start),
+            selection_end: n(selection.end),
+            composing_start,
+            composing_end,
+            len_utf16: n(len),
+        })
+    }
+
+    /// One edit from the text system (`ime::edit` checks the values). True when a frame is
+    /// wanted (a field took it); a refused call changes nothing.
+    pub(crate) fn ime_edit(&mut self, op: i32, text: Option<&[u16]>, a: i64, b: i64) -> bool {
+        let Some(edit) = ime::edit(op, text, a, b) else {
+            return false;
+        };
+        self.core.ime_edit(edit)
+    }
+
+    /// Writes the focused field's text of the UTF-16 range `start..end` into `out`, held to
+    /// [`crate::codes::MAX_IME_QUERY_UNITS`] units from `start`: the units written. A secret
+    /// answers a bullet per unit (`App::ime_text`). -1 without a focused field, for a negative
+    /// offset, an `end` before `start`, and an `out` shorter than the answer. The answer is wiped
+    /// once written or refused.
+    pub(crate) fn ime_text(&self, start: i64, end: i64, out: &mut [u16]) -> i64 {
+        let Some((start, end)) = ime::query_range(start, end) else {
+            return -1;
+        };
+        let end = ime::capped_end(start, end);
+        let Some(mut text) = self.core.app().ime_text(ImeText::Range { start, end }) else {
+            return -1;
+        };
+        let units = text.encode_utf16().count();
+        let written = if out.len() < units {
+            -1
+        } else {
+            for (slot, unit) in out.iter_mut().zip(text.encode_utf16()) {
+                *slot = unit;
+            }
+            i64::try_from(units).unwrap_or(-1)
+        };
+        ime::wipe(&mut text);
+        written
+    }
+
+    /// The box of the UTF-16 range `start..end` of the focused field in window px, or of the
+    /// caret for an empty range (`App::ime_rect`, which answers a secret's row only). `None`
+    /// without a painted focused field, for a negative offset and an `end` before `start`.
+    pub(crate) fn ime_rect(&self, start: i64, end: i64) -> Option<WireRect> {
+        let (start, end) = ime::query_range(start, end)?;
+        let [x, y, w, h] = self.core.app().ime_rect(start, end)?;
+        Some(WireRect { x, y, w, h })
+    }
+
+    /// The UTF-16 offset of the focused field nearest to the window point (`x_px`, `y_px`)
+    /// (`App::ime_offset_at`, which answers a secret's selection end). -1 without a painted
+    /// focused field and for a point that is not finite.
+    pub(crate) fn ime_offset_at(&self, x_px: f32, y_px: f32) -> i64 {
+        self.core
+            .app()
+            .ime_offset_at(x_px, y_px)
+            .and_then(|offset| i64::try_from(offset).ok())
+            .unwrap_or(-1)
+    }
+
+    /// The pointer is at (`x_px`, `y_px`) with no button down, at `time_ns` on the frame clock
+    /// (`HostCore::hover`). True when a frame is wanted. A position that is not finite is refused
+    /// with nothing changed, the last pointer time included.
+    pub(crate) fn hover(&mut self, x_px: f32, y_px: f32, time_ns: i64) -> bool {
+        self.core.hover(x_px, y_px, time_ns)
+    }
+
+    /// The pointer left the window (`HostCore::hover_end`). True when a frame is wanted.
+    pub(crate) fn hover_end(&mut self) -> bool {
+        self.core.hover_end()
+    }
+
+    /// The cursor the element under the pointer asks for, as a `CURSOR_*` code. Allocates nothing.
+    pub(crate) fn cursor(&self) -> i32 {
+        cursor_code(self.core.cursor())
+    }
+
+    /// How close together the app sets its controls, from a `DENSITY_*` code (`HostCore::control_density`).
+    /// True when it changed, and then a frame is wanted and `density=<touch|compact>` is logged;
+    /// false for no change and for a code the header does not name (nothing changes).
+    pub(crate) fn set_density(&mut self, code: i32) -> bool {
+        let Some((density, line)) = density_of(code) else {
+            return false;
+        };
+        let changed = self.core.control_density(density);
+        if changed {
+            self.core.want_frame();
+            (self.info)(line);
+        }
+        changed
+    }
+
+    /// Reduce Transparency, Increase Contrast and power saving, from the `DISPLAY_*` bits: each
+    /// bit is that setting's whole state, so a bit that is not set turns it off. True when one
+    /// changed, and then a frame is wanted and `display=<bits>` is logged (the bits only). A bit
+    /// the header does not name refuses the whole call before any setting changes.
+    pub(crate) fn set_display(&mut self, flags: u32) -> bool {
+        if flags & !DISPLAY_BITS != 0 {
+            return false;
+        }
+        let mut changed = self
+            .core
+            .reduce_transparency(flags & DISPLAY_REDUCE_TRANSPARENCY != 0);
+        changed |= self
+            .core
+            .increase_contrast(flags & DISPLAY_INCREASE_CONTRAST != 0);
+        changed |= self.core.power_saving(flags & DISPLAY_POWER_SAVING != 0);
+        if changed {
+            self.core.want_frame();
+            (self.info)(&format!("display={flags}"));
+        }
+        changed
+    }
+
+    /// The page colour of the dark or light theme (`HostCore::page_color`) as four bytes, red in
+    /// the top byte and alpha in the low one. Allocates nothing.
+    pub(crate) fn page_color(&self, dark: bool) -> u32 {
+        let color = self.core.page_color(dark);
+        u32::from_be_bytes([color.0, color.1, color.2, color.3])
+    }
+
+    /// An invoked Back, when the app can go back: true when it handled it.
+    fn go_back(&mut self) -> bool {
+        self.core.can_go_back() && self.back(BACK_INVOKED, 0.0, EDGE_NONE)
+    }
+
+    /// The display scale, font scale, font weight adjustment and dark setting. A scale or font
+    /// scale out of range refuses the whole call: `HostCore::config` would ignore the scale and
+    /// still apply the rest.
+    pub(crate) fn config(
+        &mut self,
+        scale: f32,
+        font_scale: f32,
+        weight_adjustment: i32,
+        dark: bool,
+    ) -> bool {
+        if !SCALE_RANGE.contains(&scale) || !font_scale.is_finite() || font_scale <= 0.0 {
+            return false;
+        }
+        self.core
+            .config(scale, font_scale, weight_adjustment, dark, |_, _| {})
+    }
+}
+
+/// What the tests reach that no export gives: a backend of their own in the slot the layer
+/// export fills, and the core.
+#[cfg(test)]
+impl AppleHost {
+    /// Draws into `backend` at `size` from now on, through the slot `attach_layer` uses. The
+    /// window is no layer: it holds an address that nothing reads.
+    pub(crate) fn attach_backend(&mut self, size: Size, backend: Box<dyn RenderBackend>) {
+        let made = self.surface.create(
+            &mut self.core,
+            LayerWindow(NonNull::dangling()),
+            size,
+            |_, _, _| Ok::<_, RenderError>(backend),
+        );
+        assert!(made.is_ok(), "a given backend attaches");
+        self.width_px = size.w;
+    }
+
+    pub(crate) fn core_mut(&mut self) -> &mut HostCore {
+        &mut self.core
+    }
+
+    /// Holds `text` as the copy taken last, as if a copy request had carried it: a copy longer
+    /// than an `EditBuffer`'s default limit comes from an app's own `clipboard_copy`, which no
+    /// field of the gallery makes.
+    pub(crate) fn hold_copy(&mut self, text: String) {
+        self.held_copy = Some(text);
+    }
+}

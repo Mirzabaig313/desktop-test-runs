@@ -1,0 +1,230 @@
+# HTTPS plugin wire vectors: the wire contract between the plugin's Rust half
+# (`plugins/https/rust`) and every platform half, which each implement it. The tests of every half
+# read this file (the Rust half's, and the Kotlin half's in `plugins/https/android`); change it
+# only with every half.
+#
+# The channel is `framebind.https`, sensitive. It has one method, SEND (0). Every message is one
+# message of the plugin codec (`plugins/codec-vectors.txt`): little-endian; u8 is 1 byte, u32 is
+# 4; bytes is a u32 length then the bytes; a str is bytes holding UTF-8; an option is one byte, 0
+# (none) or 1 (some, the value follows); a list is a u32 count, then the items. A message that
+# has bytes left after its last field is refused.
+#
+# A SEND request, in order:
+#   u8 version, 1
+#   str host, lower case, as the allowed list names it
+#   u32 port, 1 to 65535 (443 when the URL names none)
+#   u8 method: 0 GET, 1 POST, 2 PUT, 3 PATCH, 4 DELETE
+#   str path and query, from the first `/` after the host to the end of the URL; no segment of
+#     the path (the part before any `?`) is `.` or `..`, written plainly or with `%2e` for a
+#     dot in either case (`%2e`, `.%2E`, `%2e.`, `%2E%2e`)
+#   list of headers, each str name then bytes value (printable ASCII and tab)
+#   list of kept response header names, each str
+#   u32 connect bound in ms
+#   u32 deadline in ms (the request's, else the configuration's)
+#   u32 body cap in bytes
+#   option body, then bytes body; an empty body (1, then length 0) differs from none (0)
+#
+# The reply to a SEND, in order:
+#   u8 version, 1
+#   u32 status, 100 to 599
+#   list of kept response headers: one entry for each kept name of the request, in the
+#     request's order; each an option, then str value: none when the server sent no such
+#     header, else the last value it sent (printable ASCII 0x20 to 0x7e and tab 0x09 only, at
+#     most 1024 bytes)
+#   bytes body, last (at most the request's body cap)
+# A half that reads a reply refuses it whole, and wipes it, when the version is not 1, the
+# status (read as a u32) is outside 100 to 599, the entry count is not the request's count of
+# kept names, an option tag is not 0 or 1, a value is not UTF-8, holds a byte other than
+# printable ASCII and tab (a CR, LF, NUL, DEL or any byte over 0x7f) or is over 1024 bytes,
+# the body is over the request's body cap, the message ends early, or any byte follows the body.
+#
+# In place of a reply, a platform half answers a SEND with one of these error codes, each with
+# one fixed English message that never holds a URL, a header or a body:
+#   code 1 connect: DNS failed, the host refused the connection, or no route led to it
+#   code 2 timeout: the connect bound or the deadline ran out
+#   code 3 tls: the TLS handshake failed, an untrusted certificate included
+#   code 4 io: the connection failed or was reset, during the connect step (which can send the
+#     request headers) or after it, the status is outside 100 to 599, a kept header value is over
+#     1024 bytes or holds a byte outside printable ASCII and tab, or the half failed in another
+#     way
+#   code 5 too large: the response body is over the request's body cap
+#   code 6 refused: the half refused the request before any I/O
+#   code 7 platform stores: the platform's HTTP stack is set up to store cookies or responses
+# Code -1 is the plugin bridge's own, for a half whose call handler threw.
+#
+# Configurations: every request line uses the default one unless its comment names another.
+#   default  allowed hosts `api.example.com` and `api.example.com:8443`; connect bound 10000 ms,
+#            deadline 30000 ms, body cap 33554432 bytes
+#   limits   allowed host `api.example.com`; connect bound 5000 ms, deadline 20000 ms, body cap
+#            1024 bytes
+# Every reply and refused line answers a request with the kept names its comment lists (none
+# when it says "no kept name"), under the default configuration unless its comment names
+# `limits`.
+#
+# File format (UTF-8, '\n' line ends):
+# - Lines starting with '#' are comments; blank lines are skipped.
+# - Every other line is `name => hex`. The separator is exactly " => " (space, arrow, space).
+# - A request's name starts with `request-`. The comment above each line states the request.
+# - Hex is lowercase, two digits per byte, no spaces.
+# - Writing the request that the comment states, with its configuration, gives exactly the hex.
+# - A reply's name starts with `reply-`. Writing the reply that the comment states gives exactly
+#   the hex, and reading the hex as the reply to the comment's request gives back that reply.
+# - A refused reply's name starts with `refused-`. Reading its hex as the reply to the
+#   comment's request refuses it.
+# - An unsent request's name starts with `unsent-`: a request no half sends. Its hex is the
+#   request the comment states, under the default configuration, written in the request layout
+#   as if no check ran. The Rust half refuses to send that request (`RequestFault::Path`), and a
+#   platform half that reads the hex answers code 6 before any connection.
+# - A name that ends in `-filled` keeps the file small: its hex stops after the body's length,
+#   and the message is the hex followed by that many bytes 0x61 (`a`).
+
+# GET https://api.example.com/v1/items?limit=10, no header, no kept name, no body.
+request-get-no-body => 010f0000006170692e6578616d706c652e636f6dbb01000000120000002f76312f6974656d733f6c696d69743d3130000000000000000010270000307500000000000200
+
+# POST https://api.example.com/v1/items, headers `Authorization: Bearer abc123` and
+# `Content-Type: application/json`, body `{"a":1}`.
+request-post-json-bearer => 010f0000006170692e6578616d706c652e636f6dbb01000001090000002f76312f6974656d73020000000d000000417574686f72697a6174696f6e0d000000426561726572206162633132330c000000436f6e74656e742d54797065100000006170706c69636174696f6e2f6a736f6e0000000010270000307500000000000201070000007b2261223a317d
+
+# PUT https://api.example.com/v1/items/7, no header, no body.
+request-put => 010f0000006170692e6578616d706c652e636f6dbb010000020b0000002f76312f6974656d732f37000000000000000010270000307500000000000200
+
+# PATCH https://api.example.com/v1/items/7, no header, no body.
+request-patch => 010f0000006170692e6578616d706c652e636f6dbb010000030b0000002f76312f6974656d732f37000000000000000010270000307500000000000200
+
+# DELETE https://api.example.com/v1/items/7, no header, no body.
+request-delete => 010f0000006170692e6578616d706c652e636f6dbb010000040b0000002f76312f6974656d732f37000000000000000010270000307500000000000200
+
+# GET https://api.example.com:8443/health, no header, no body.
+request-port => 010f0000006170692e6578616d706c652e636f6dfb20000000070000002f6865616c7468000000000000000010270000307500000000000200
+
+# GET https://api.example.com/v1/sync, kept names `Retry-After` and `ETag`, no body.
+request-kept-names => 010f0000006170692e6578616d706c652e636f6dbb01000000080000002f76312f73796e6300000000020000000b00000052657472792d4166746572040000004554616710270000307500000000000200
+
+# POST https://api.example.com/v1/ping, header `Content-Type: text/plain`, an empty body.
+request-empty-body => 010f0000006170692e6578616d706c652e636f6dbb01000001080000002f76312f70696e67010000000c000000436f6e74656e742d547970650a000000746578742f706c61696e000000001027000030750000000000020100000000
+
+# GET https://API.Example.COM/a, no header, no body: the host is written in lower case.
+request-upper-case-host => 010f0000006170692e6578616d706c652e636f6dbb01000000020000002f61000000000000000010270000307500000000000200
+
+# GET https://api.example.com/a with a request deadline of 2500 ms, no header, no body.
+request-deadline => 010f0000006170692e6578616d706c652e636f6dbb01000000020000002f61000000000000000010270000c40900000000000200
+
+# The `limits` configuration: GET https://api.example.com/a, no header, no body.
+request-configured-limits => 010f0000006170692e6578616d706c652e636f6dbb01000000020000002f61000000000000000088130000204e00000004000000
+
+# GET https://api.example.com/.well-known/a..b/...?next=/../, no header, no body: dots inside a
+# segment, a segment of three dots and a `..` in the query are no dot segment.
+request-dots-inside-names => 010f0000006170692e6578616d706c652e636f6dbb010000001f0000002f2e77656c6c2d6b6e6f776e2f612e2e622f2e2e2e3f6e6578743d2f2e2e2f000000000000000010270000307500000000000200
+
+# GET https://api.example.com/v1/../admin, no header, no body.
+unsent-dot-dot => 010f0000006170692e6578616d706c652e636f6dbb010000000c0000002f76312f2e2e2f61646d696e000000000000000010270000307500000000000200
+
+# GET https://api.example.com/v1/./items, no header, no body.
+unsent-dot => 010f0000006170692e6578616d706c652e636f6dbb010000000b0000002f76312f2e2f6974656d73000000000000000010270000307500000000000200
+
+# GET https://api.example.com/v1/%2e%2e/admin, no header, no body.
+unsent-encoded-dot-dot => 010f0000006170692e6578616d706c652e636f6dbb01000000100000002f76312f2532652532652f61646d696e000000000000000010270000307500000000000200
+
+# GET https://api.example.com/v1/.%2E/admin, no header, no body.
+unsent-mixed-case-dot-dot => 010f0000006170692e6578616d706c652e636f6dbb010000000e0000002f76312f2e2532452f61646d696e000000000000000010270000307500000000000200
+
+# GET https://api.example.com/v1/%2E, no header, no body: the last segment.
+unsent-encoded-dot-last => 010f0000006170692e6578616d706c652e636f6dbb01000000070000002f76312f253245000000000000000010270000307500000000000200
+
+# GET https://api.example.com/v1/..?x=1, no header, no body: the segment before the query.
+unsent-dot-dot-before-query => 010f0000006170692e6578616d706c652e636f6dbb010000000a0000002f76312f2e2e3f783d31000000000000000010270000307500000000000200
+
+# No kept name: status 200, body `{"ok":true}`.
+reply-ok-json => 01c8000000000000000b0000007b226f6b223a747275657d
+
+# Kept names `Retry-After` and `ETag`: status 429, `Retry-After: 120`, no `ETag`, an empty body.
+reply-kept-headers => 01ad0100000200000001030000003132300000000000
+
+# Kept name `ETag`: status 304, `ETag` with an empty value (some, length 0), an empty body.
+reply-kept-empty-value => 013001000001000000010000000000000000
+
+# Kept name `ETag`: status 200, an `ETag` of 1024 bytes `a` (at its cap), an empty body.
+reply-kept-value-at-cap => 01c80000000100000001000400006161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616100000000
+
+# Status 100, the lowest, no kept name, an empty body.
+reply-status-100 => 01640000000000000000000000
+
+# Status 599, the highest, no kept name, an empty body.
+reply-status-599 => 01570200000000000000000000
+
+# The `limits` configuration: status 200, no kept name, a body of 1024 bytes `a` (at the cap).
+reply-body-at-cap-filled => 01c80000000000000000040000
+
+# Version 0: no kept name.
+refused-version-0 => 00c80000000000000000000000
+
+# Version 2: no kept name.
+refused-version-2 => 02c80000000000000000000000
+
+# Status 0: no kept name.
+refused-status-0 => 01000000000000000000000000
+
+# Status 99: no kept name.
+refused-status-99 => 01630000000000000000000000
+
+# Status 600: no kept name.
+refused-status-600 => 01580200000000000000000000
+
+# Status 4294967295 (the largest u32), which a cast to 16 bits would read as 65535: no kept name.
+refused-status-max => 01ffffffff0000000000000000
+
+# Status 65736, which a cast to 16 bits would read as 200: no kept name.
+refused-status-wraps-to-200 => 01c80001000000000000000000
+
+# Kept names `Retry-After` and `ETag`: one entry only.
+refused-kept-entry-missing => 01c800000001000000010300000031323000000000
+
+# Kept name `ETag`: two entries.
+refused-kept-entry-extra => 01c8000000020000000101000000780000000000
+
+# Kept names `Retry-After` and `ETag`: the count says 1, though two entries follow (`120`, none),
+# so only the count is wrong.
+refused-kept-count-short => 01c80000000100000001030000003132300000000000
+
+# Kept name `ETag`: the count says 2, though one entry follows (`x`), so only the count is wrong.
+refused-kept-count-long => 01c80000000200000001010000007800000000
+
+# Kept name `ETag`: a value of 1025 bytes `a`, one over its cap.
+refused-kept-value-over-cap => 01c8000000010000000101040000616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616100000000
+
+# Kept name `ETag`: the value `é` (UTF-8, not ASCII).
+refused-kept-value-not-ascii => 01c8000000010000000102000000c3a900000000
+
+# Kept name `ETag`: the value is the byte 0xff, not UTF-8.
+refused-kept-value-not-utf8 => 01c8000000010000000101000000ff00000000
+
+# Kept name `ETag`: an option tag of 2.
+refused-kept-bad-option-tag => 01c8000000010000000200000000
+
+# The `limits` configuration: no kept name, a body of 1025 bytes `a`, one over the cap.
+refused-body-over-cap-filled => 01c80000000000000001040000
+
+# No kept name: one byte 0x00 after the body.
+refused-trailing-byte => 01c8000000000000000000000000
+
+# No kept name: the body's length is 2 and one byte follows.
+refused-truncated => 01c800000000000000020000007b
+
+# No kept name: the version byte alone.
+refused-version-only => 01
+
+# Kept name `ETag`: status 200, the value `a`, tab, `b`, space, `~` (tab, space and `~` are
+# allowed), an empty body.
+reply-kept-value-with-tab => 01c8000000010000000105000000610962207e00000000
+
+# Kept name `ETag`: the value `a`, CR (0x0d), `b`.
+refused-kept-value-cr => 01c8000000010000000103000000610d6200000000
+
+# Kept name `ETag`: the value `a`, LF (0x0a), `b`.
+refused-kept-value-lf => 01c8000000010000000103000000610a6200000000
+
+# Kept name `ETag`: the value `a`, NUL (0x00), `b`.
+refused-kept-value-nul => 01c800000001000000010300000061006200000000
+
+# Kept name `ETag`: the value `a`, DEL (0x7f), `b`.
+refused-kept-value-del => 01c8000000010000000103000000617f6200000000

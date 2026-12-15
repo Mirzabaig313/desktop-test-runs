@@ -1,0 +1,5 @@
+# A test fixture, not an app's manifest: `framebind-desktop` is a library. Its doc tests expand
+# `app!` in this crate, so `app!(.., zero_on_free = off)` reads this file, and the line below lets
+# that example build. A manifest without the line is refused in the example on
+# `__app_zero_on_free_off!`, which takes the manifest's text.
+security.off.zero-on-free = "a doc test fixture of the framebind-desktop crate"

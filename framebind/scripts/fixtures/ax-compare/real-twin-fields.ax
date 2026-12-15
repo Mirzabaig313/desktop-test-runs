@@ -1,0 +1,69 @@
+# ax-dump 1 pid=0
+# recorded with ax-dump from the installed SwiftUI twin on 2026-12-09, page fields, read 10 s after launch (the pid and the walk line are dropped)
+0	AXApplication	-	-	-	Framebind SwiftUI Twin	-	-
+1	AXWindow	AXStandardWindow	AXRaise	203,138,1024,816	Fields	-	-
+2	AXGroup	iOSContentGroup	-	203,138,1024,816	-	-	-
+3	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+4	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+5	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+6	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+7	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	Sidebar	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,190,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,190,220,46	Home	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,236,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,236,220,46	List	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,282,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,282,220,46	Gestures	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,328,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,328,220,46	Motion	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,374,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,374,220,46	Text	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,420,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,420,220,46	Fields	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,466,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,466,220,46	Plugins	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,512,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,512,220,46	Drawing	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,558,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,558,220,46	Widgets	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,604,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,604,220,46	Lab	-	-
+4	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+5	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+6	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+7	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	203,138,1024,816	-	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,190,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	483,196,39,16	Fields	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	972,198,215,13	Next, Next, Done; Continue checks the email	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,218,744,46	-	-	-
+9	AXTextField	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	483,234,704,15	-	0	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,264,744,46	-	-	-
+9	AXTextField	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	483,279,704,16	-	0	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,310,744,46	-	-	-
+9	AXTextField	AXSecureTextField	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	483,326,675,15	-	*	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	1158,326,29,14	Show password	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,356,744,46	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,356,744,46	Continue	-	disabled
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,437,744,306	-	-	-
+9	AXGenericElement	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,437,744,306	-	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,761,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	483,767,31,16	Note	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	1059,768,129,13	the keyboard opens over it	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,789,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,789,744,46	name 0 · email 0 <> · note 0	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,835,744,47	-	-	-
+9	AXTextArea	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	478,828,714,61	Note	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,899,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	483,905,78,16	Form states	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	1069,907,119,13	a code; a field to disable	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	463,927,744,46	-	-	-
+9	AXTextField	AXSecureTextField	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	483,943,675,15	-	*	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	1158,943,29,14	Show code	-	-
+2	AXToolbar	-	AXShowMenu	203,138,1024,52	-	-	-
+3	AXButton	-	AXPress	399,138,40,52	Sidebar	-	-
+2	AXButton	AXCloseButton	AXPress	221,156,16,16	-	-	-
+2	AXButton	AXFullScreenButton	AXPress,AXShowMenu,AXZoomWindow	267,156,16,16	-	-	-
+3	AXGroup	-	-	268,157,14,14	-	-	-
+2	AXButton	AXMinimizeButton	AXPress	244,156,16,16	-	-	-
+2	AXStaticText	-	AXPress	447,138,768,52	-	6	-
+1	AXMenuBar	-	AXCancel	0,0,1470,33	-	-	-

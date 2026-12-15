@@ -1,0 +1,5 @@
+# The gallery's desktop manifest, read at compile time by `framebind_desktop::app!`.
+#
+# A `security.off.<name> = "<reason>"` line acknowledges a protection the app turns off in its
+# Rust code: `security.off.zero-on-free` for `app!(.., zero_on_free = off)`. The gallery turns
+# none off, so the file holds no such line.

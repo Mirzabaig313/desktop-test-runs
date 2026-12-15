@@ -1,0 +1,32 @@
+[package]
+name = "framebind-plugin-live-update"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# What the app's build checks against its manifest and the plugin's native half: the channel,
+# whether its messages are sensitive, and the largest message. `max-message` is
+# `MAX_MESSAGE_BYTES` in `src/limits.rs`.
+[package.metadata.framebind]
+kind = "plugin"
+channel = "framebind.live_update"
+sensitive = true
+max-message = 1024
+
+# The Live Updates plugin's Rust half: the content an app shows in the phone's own live status
+# (the notification shade, the status chip and the phone maker's island), its limits and its
+# validation, the handle that starts, updates and ends a live update, the wire to the Kotlin half
+# and the pacing of the shows.
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+# Wipes the texts of a live update that the plugin holds or drops; already used by framebind-core.
+zeroize.workspace = true
+
+# `framebind-test` is the harness the tests build an app and a fake native side with.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+[lints]
+workspace = true

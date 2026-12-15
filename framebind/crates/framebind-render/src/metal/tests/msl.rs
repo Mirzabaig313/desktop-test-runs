@@ -1,0 +1,109 @@
+//! The MSL text: the prelude that swaps `to_clip`, and the slots naga writes for the bindings.
+
+use super::super::pipelines::{MSL_SOURCES, layout_of, slots};
+use crate::scene::{Kind, kind_index};
+use crate::test_support::{COMMON_WGSL as COMMON, wgsl_function};
+
+#[path = "../../../shaders/msl.rs"]
+mod prelude;
+
+/// The WGSL files whose fragment stage samples the atlas.
+const GLYPH_WGSL: [&str; 2] = [
+    include_str!("../../../shaders/glyph_position.wgsl"),
+    include_str!("../../../shaders/color_glyph_position.wgsl"),
+];
+
+#[test]
+fn msl_prelude_changes_only_to_clip() {
+    let prelude = prelude::msl_prelude(COMMON);
+    assert_eq!(prelude.matches(prelude::METAL_TO_CLIP).count(), 1);
+    assert_eq!(
+        prelude.replacen(prelude::METAL_TO_CLIP, prelude::VULKAN_TO_CLIP, 1),
+        COMMON
+    );
+    assert_ne!(
+        wgsl_function(&prelude, "to_clip"),
+        wgsl_function(COMMON, "to_clip")
+    );
+}
+
+#[test]
+#[should_panic(expected = "to_clip")]
+fn an_edited_to_clip_fails_the_prelude() {
+    prelude::msl_prelude(&COMMON.replace("* 2.0 - 1.0", "* 2.0 - 1.0 + 0.0"));
+}
+
+/// The parameter list of MSL function `name`, from its opening parenthesis to the `) {` that
+/// ends it.
+fn parameters<'a>(source: &'a str, name: &str) -> &'a str {
+    let head = format!(" {name}(");
+    let start = source
+        .find(&head)
+        .unwrap_or_else(|| panic!("no function {name} in the MSL"));
+    let rest = &source[start..];
+    let end = rest
+        .find(") {")
+        .unwrap_or_else(|| panic!("the parameters of {name} are not closed"));
+    &rest[..end]
+}
+
+fn slot_text(attribute: &str, slot: u8) -> String {
+    format!("[[{attribute}({slot})]]")
+}
+
+#[test]
+fn msl_slots_match_the_slot_table() {
+    let names: Vec<&str> = MSL_SOURCES.iter().map(|(_, name, _)| *name).collect();
+    assert_eq!(names, prelude::MSL_SHADERS);
+    let kinds: Vec<usize> = MSL_SOURCES
+        .iter()
+        .map(|(kind, ..)| kind_index(*kind))
+        .collect();
+    assert!(kinds.is_sorted(), "the ring's kind order: {kinds:?}");
+    for &(kind, name, source) in &MSL_SOURCES {
+        let count = layout_of(kind).attrs.len();
+        assert_eq!(source.matches("[[attribute(").count(), count, "{name}");
+        for slot in 0..count as u8 {
+            let marker = slot_text("attribute", slot);
+            assert_eq!(source.matches(&marker).count(), 1, "{name}: {marker}");
+        }
+        let vertex = parameters(source, "vs_main");
+        assert!(vertex.contains("[[stage_in]]"), "{name}: vs_main stage_in");
+        assert!(
+            vertex.contains(&slot_text("buffer", slots::PUSH_BUFFER)),
+            "{name}: vs_main push buffer"
+        );
+        assert_eq!(vertex.matches("[[buffer(").count(), 1, "{name}: vs_main");
+        assert!(
+            !vertex.contains(&slot_text("buffer", slots::INSTANCE_BUFFER)),
+            "{name}: the instance buffer is stage_in, not a buffer argument"
+        );
+        let fragment = parameters(source, "fs_main");
+        assert!(!fragment.contains("[[buffer("), "{name}: fs_main buffer");
+        let samples = matches!(kind, Kind::Glyph | Kind::ColorGlyph);
+        for (attribute, slot) in [
+            ("texture", slots::ATLAS_TEXTURE),
+            ("sampler", slots::NEAREST_SAMPLER),
+            ("sampler", slots::LINEAR_SAMPLER),
+        ] {
+            assert_eq!(
+                fragment.contains(&slot_text(attribute, slot)),
+                samples,
+                "{name}: fs_main {attribute} {slot}"
+            );
+        }
+        if !samples {
+            assert!(!fragment.contains("[[texture("), "{name}: fs_main texture");
+            assert!(!fragment.contains("[[sampler("), "{name}: fs_main sampler");
+        }
+    }
+    for wgsl in GLYPH_WGSL {
+        for binding in [
+            slots::ATLAS_BINDING,
+            slots::NEAREST_BINDING,
+            slots::LINEAR_BINDING,
+        ] {
+            assert!(wgsl.contains(&format!("@group(0) @binding({binding})")));
+        }
+    }
+}

@@ -1,0 +1,84 @@
+//! The widgets ask for no frame at rest: icon, icon button, dialog and snackbar.
+
+use accesskit::Role;
+
+use super::accessibility::{labelled, tree};
+use super::dialog::dialog_app;
+use super::snackbar::snackbar_app;
+use super::{FRAME, MS, app_at, bounds, label, middle, run_frames, tap};
+use crate::{column, icon, icon_button, icons, show_snackbar};
+use crate::{scroll_view, text};
+
+/// Rule 6 at rest: an icon and an icon button (also after a press), an open dialog and a
+/// showing snackbar ask for no frame between frames; the snackbar waits only on its 4 s timer.
+#[test]
+fn the_widgets_ask_for_nothing_at_rest() {
+    let mut app = app_at(400, 1.0, || {
+        column((
+            icon(icons::STAR),
+            icon_button(icons::PLUS, label("Add")).on_tap(|| {}),
+        ))
+    });
+    assert!(app.frame(FRAME).is_none(), "icon and icon button at rest");
+    assert_eq!(app.next_deadline_ns(), None);
+    let u = tree(&mut app);
+    let (x, y) = middle(bounds(&u, labelled(&u, Role::Button, "Add").0));
+    tap(&mut app, x, y);
+    let mut ns = FRAME;
+    let (drawn, _) = run_frames(&mut app, &mut ns, 10);
+    assert!(drawn <= 2, "a press repaints, then rests: {drawn}");
+    assert!(app.frame(ns + FRAME).is_none());
+    assert_eq!(app.next_deadline_ns(), None);
+
+    let (mut app, d) = dialog_app(true, 400);
+    app.update(|| d.open.set(true));
+    let mut ns = 0;
+    let (drawn, _) = run_frames(&mut app, &mut ns, 10);
+    assert!(drawn <= 2, "the dialog paints once and rests: {drawn}");
+    assert!(app.frame(ns + FRAME).is_none(), "open, at rest");
+    assert_eq!(
+        app.next_deadline_ns(),
+        None,
+        "an open dialog waits on nothing"
+    );
+
+    let (mut app, _) = snackbar_app(1.0);
+    app.update(|| show_snackbar("Saved"));
+    let start = 1_000 * MS;
+    let first = app.frame(start).expect("it shows");
+    assert!(!first.wants_next, "no frame wanted after it shows");
+    assert!(app.frame(start + FRAME).is_none(), "showing, at rest");
+    assert_eq!(
+        app.next_deadline_ns(),
+        Some(start + 4_000 * MS),
+        "only its timer"
+    );
+}
+
+/// A scroll view with a phase listener asks for no frame at rest, and a wheel step, which tells
+/// no phase, leaves it at rest.
+#[test]
+fn a_listening_scroll_view_asks_for_nothing() {
+    let heard = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    let h = heard.clone();
+    let mut app = app_at(400, 1.0, move || {
+        let rows: Vec<_> = (0..100).map(|_| text("Row")).collect();
+        scroll_view(rows).on_phase(move |_| h.set(h.get() + 1))
+    });
+    assert!(app.frame(FRAME).is_none(), "built, at rest");
+    assert_eq!(app.next_deadline_ns(), None);
+    app.scroll_input(framebind_core::ScrollInput::new(
+        200.0,
+        400.0,
+        0.0,
+        -40.0,
+        2 * FRAME,
+        framebind_core::ScrollInputPhase::Step,
+    ));
+    let mut ns = 2 * FRAME;
+    let (drawn, wants) = run_frames(&mut app, &mut ns, 10);
+    assert_eq!((drawn, wants), (1, false), "the step repaints once");
+    assert!(app.frame(ns + FRAME).is_none(), "at rest after the step");
+    assert_eq!(app.next_deadline_ns(), None);
+    assert_eq!(heard.get(), 0, "a step at rest tells no phase");
+}

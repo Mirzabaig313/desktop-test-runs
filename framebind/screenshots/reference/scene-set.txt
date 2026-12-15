@@ -1,0 +1,612 @@
+# Golden numbers of the CPU reference renderer on the renderer's scene set (docs/guides/testing.md).
+# An `image` line is the FNV-1a 64 hash of the RGBA bytes of one frame at one configuration in
+# one theme, with its size and its hidden count (the writes a later opaque quad covers whole).
+# A `cost` line is `Scene::cost` of one frame at one configuration. A `modelled` line is the
+# cost of the frame in ns with the Poco's weights under one renderer stage: `0b` (stage 0b with
+# stages 1 and 2 opted out), `clamp` (stages 0b and 1 with stage 2 opted out), `depth` (stages 0b
+# to 2 with depth, the default on a device that has it) or `runs` (the same in runs, the default
+# on a device without depth) (`weights.rs`). The lines of a target triple are made on that
+# target: the shadow maths calls the platform's `exp` and `sqrt`.
+# Rewrite with: UPDATE_SCENE_SET=1 cargo test -p framebind-gallery scene_set
+image aarch64-apple-darwin | S1 List | top | Poco X8 Pro | light | size=1268x2756 hash=6aeac2fda1a5a73d hidden_writes=3804
+image aarch64-apple-darwin | S1 List | top | Poco X8 Pro | dark | size=1268x2756 hash=74b697e6d25d23bd hidden_writes=3804
+image aarch64-apple-darwin | S1 List | top | Pixel 6 | light | size=1080x2400 hash=a2cee92bb3292d7e hidden_writes=2160
+image aarch64-apple-darwin | S1 List | top | Pixel 6 | dark | size=1080x2400 hash=1b1b20ab280f0b24 hidden_writes=2160
+image aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | light | size=1268x2756 hash=ec9fa91a62af8692 hidden_writes=3804
+image aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | dark | size=1268x2756 hash=f2c2bdb7c08c8bda hidden_writes=3804
+image aarch64-apple-darwin | S1 List | scrolled | Pixel 6 | light | size=1080x2400 hash=5113c1eb0b850be7 hidden_writes=2160
+image aarch64-apple-darwin | S1 List | scrolled | Pixel 6 | dark | size=1080x2400 hash=6fdcbcec04005594 hidden_writes=2160
+image aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | light | size=1268x2756 hash=f58d6f8f97e77c5c hidden_writes=3804
+image aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | dark | size=1268x2756 hash=8593aa69a956f2da hidden_writes=3804
+image aarch64-apple-darwin | S1 List | scrolled 1 px down | Pixel 6 | light | size=1080x2400 hash=e4221a69d0b693e0 hidden_writes=2160
+image aarch64-apple-darwin | S1 List | scrolled 1 px down | Pixel 6 | dark | size=1080x2400 hash=e1981b394609dbbe hidden_writes=2160
+image aarch64-apple-darwin | S2 Card feed | top | Poco X8 Pro | light | size=1268x2756 hash=bf5810dfd271d556 hidden_writes=97283
+image aarch64-apple-darwin | S2 Card feed | top | Poco X8 Pro | dark | size=1268x2756 hash=0eafbf5fd501d978 hidden_writes=97283
+image aarch64-apple-darwin | S2 Card feed | top | Pixel 6 | light | size=1080x2400 hash=5e25949e2fffc5ed hidden_writes=79984
+image aarch64-apple-darwin | S2 Card feed | top | Pixel 6 | dark | size=1080x2400 hash=293e9cb8695f42e2 hidden_writes=79984
+image aarch64-apple-darwin | S2 Card feed | scrolled | Poco X8 Pro | light | size=1268x2756 hash=bb3e5d1e4c9b030e hidden_writes=115568
+image aarch64-apple-darwin | S2 Card feed | scrolled | Poco X8 Pro | dark | size=1268x2756 hash=9ca9cba61aea6bae hidden_writes=115568
+image aarch64-apple-darwin | S2 Card feed | scrolled | Pixel 6 | light | size=1080x2400 hash=006d8db8483c4f3b hidden_writes=79874
+image aarch64-apple-darwin | S2 Card feed | scrolled | Pixel 6 | dark | size=1080x2400 hash=4cf3a38828ab23ea hidden_writes=79874
+image aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Poco X8 Pro | light | size=1268x2756 hash=53f8c98d78427a4d hidden_writes=115792
+image aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Poco X8 Pro | dark | size=1268x2756 hash=db0bbc1f20fd6f42 hidden_writes=115792
+image aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Pixel 6 | light | size=1080x2400 hash=d015de375f5d96a4 hidden_writes=79874
+image aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Pixel 6 | dark | size=1080x2400 hash=4d13e329f723b738 hidden_writes=79874
+image aarch64-apple-darwin | S3 Stacked sheets | cards | Poco X8 Pro | light | size=1268x2756 hash=bf5810dfd271d556 hidden_writes=97283
+image aarch64-apple-darwin | S3 Stacked sheets | cards | Poco X8 Pro | dark | size=1268x2756 hash=0eafbf5fd501d978 hidden_writes=97283
+image aarch64-apple-darwin | S3 Stacked sheets | cards | Pixel 6 | light | size=1080x2400 hash=5e25949e2fffc5ed hidden_writes=79984
+image aarch64-apple-darwin | S3 Stacked sheets | cards | Pixel 6 | dark | size=1080x2400 hash=293e9cb8695f42e2 hidden_writes=79984
+image aarch64-apple-darwin | S3 Stacked sheets | sheet | Poco X8 Pro | light | size=1268x2756 hash=116d1a527d9e53b7 hidden_writes=2141298
+image aarch64-apple-darwin | S3 Stacked sheets | sheet | Poco X8 Pro | dark | size=1268x2756 hash=cb99eacb49b4bf4c hidden_writes=2141298
+image aarch64-apple-darwin | S3 Stacked sheets | sheet | Pixel 6 | light | size=1080x2400 hash=52565af38ee7ae24 hidden_writes=1557909
+image aarch64-apple-darwin | S3 Stacked sheets | sheet | Pixel 6 | dark | size=1080x2400 hash=aeae12c4a51bd24c hidden_writes=1557909
+image aarch64-apple-darwin | S3 Stacked sheets | dialog | Poco X8 Pro | light | size=1268x2756 hash=40f48b27a00f3ff9 hidden_writes=4097216
+image aarch64-apple-darwin | S3 Stacked sheets | dialog | Poco X8 Pro | dark | size=1268x2756 hash=d2dc7dd9cae1ea6b hidden_writes=4097216
+image aarch64-apple-darwin | S3 Stacked sheets | dialog | Pixel 6 | light | size=1080x2400 hash=bec43fe02914fe3b hidden_writes=2903474
+image aarch64-apple-darwin | S3 Stacked sheets | dialog | Pixel 6 | dark | size=1080x2400 hash=a62d1b3e73fec409 hidden_writes=2903474
+image aarch64-apple-darwin | S4 Text page | top | Poco X8 Pro | light | size=1268x2756 hash=4da70850e084620e hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | top | Poco X8 Pro | dark | size=1268x2756 hash=9d0cadc59f7f741e hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | top | Pixel 6 | light | size=1080x2400 hash=36b2c76d88066ee3 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | top | Pixel 6 | dark | size=1080x2400 hash=e29629ab71334f98 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | scrolled | Poco X8 Pro | light | size=1268x2756 hash=fe784cf7cbd0fdf2 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | scrolled | Poco X8 Pro | dark | size=1268x2756 hash=80b9c0ee60a94b9f hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | scrolled | Pixel 6 | light | size=1080x2400 hash=a1a6b87ae7c4f0e3 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | scrolled | Pixel 6 | dark | size=1080x2400 hash=e715152a05d145f7 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Poco X8 Pro | light | size=1268x2756 hash=353b32b431349b11 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Poco X8 Pro | dark | size=1268x2756 hash=3aa27924d6036cc3 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Pixel 6 | light | size=1080x2400 hash=f871f73b3d0e1641 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Pixel 6 | dark | size=1080x2400 hash=6ad19ff9b2accbd1 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | light | size=1268x2756 hash=30c1584918f513e6 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | dark | size=1268x2756 hash=1b88fb688fec332e hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | light | size=1080x2400 hash=fecaeac71e5f1450 hidden_writes=0
+image aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | dark | size=1080x2400 hash=80bfe0e1b301fa93 hidden_writes=0
+image aarch64-apple-darwin | S5 Form | no focus | Poco X8 Pro | light | size=1268x2756 hash=9a00d2a22b6ef69b hidden_writes=0
+image aarch64-apple-darwin | S5 Form | no focus | Poco X8 Pro | dark | size=1268x2756 hash=3576bf281d588433 hidden_writes=0
+image aarch64-apple-darwin | S5 Form | no focus | Pixel 6 | light | size=1080x2400 hash=107b400f24b43410 hidden_writes=0
+image aarch64-apple-darwin | S5 Form | no focus | Pixel 6 | dark | size=1080x2400 hash=79d3213850f293a2 hidden_writes=0
+image aarch64-apple-darwin | S5 Form | caret on | Poco X8 Pro | light | size=1268x2756 hash=3f2b6784b2915ff3 hidden_writes=462
+image aarch64-apple-darwin | S5 Form | caret on | Poco X8 Pro | dark | size=1268x2756 hash=0141fe9d2adde0ef hidden_writes=462
+image aarch64-apple-darwin | S5 Form | caret on | Pixel 6 | light | size=1080x2400 hash=d5a387125ec38df6 hidden_writes=248
+image aarch64-apple-darwin | S5 Form | caret on | Pixel 6 | dark | size=1080x2400 hash=0c82a025f5656231 hidden_writes=248
+image aarch64-apple-darwin | S5 Form | caret off | Poco X8 Pro | light | size=1268x2756 hash=7b7ac165fdde9c7f hidden_writes=0
+image aarch64-apple-darwin | S5 Form | caret off | Poco X8 Pro | dark | size=1268x2756 hash=4026d0ba21d8bcff hidden_writes=0
+image aarch64-apple-darwin | S5 Form | caret off | Pixel 6 | light | size=1080x2400 hash=bee1ac3262693a58 hidden_writes=0
+image aarch64-apple-darwin | S5 Form | caret off | Pixel 6 | dark | size=1080x2400 hash=40d98f9063a292be hidden_writes=0
+image aarch64-apple-darwin | S6 Small change | at rest | Poco X8 Pro | light | size=1268x2756 hash=c92a2a159018c97d hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | at rest | Poco X8 Pro | dark | size=1268x2756 hash=86e919038be81fef hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | at rest | Pixel 6 | light | size=1080x2400 hash=e8e2e8a84a1ebcd7 hidden_writes=80089
+image aarch64-apple-darwin | S6 Small change | at rest | Pixel 6 | dark | size=1080x2400 hash=91deb47bb09c44e3 hidden_writes=80089
+image aarch64-apple-darwin | S6 Small change | step 1 | Poco X8 Pro | light | size=1268x2756 hash=24e2b32cfa5f8148 hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 1 | Poco X8 Pro | dark | size=1268x2756 hash=d9f2656d3843bb3e hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 1 | Pixel 6 | light | size=1080x2400 hash=096ae6f826692b19 hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 1 | Pixel 6 | dark | size=1080x2400 hash=8d36c4f79218b438 hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 2 | Poco X8 Pro | light | size=1268x2756 hash=99463fad06455105 hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 2 | Poco X8 Pro | dark | size=1268x2756 hash=767a5b247e4518cf hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 2 | Pixel 6 | light | size=1080x2400 hash=f8fcf4a423dd1ced hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 2 | Pixel 6 | dark | size=1080x2400 hash=6db38fb4f7b77eff hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 3 | Poco X8 Pro | light | size=1268x2756 hash=3c0ed700f80367ab hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 3 | Poco X8 Pro | dark | size=1268x2756 hash=63aaeb7aa962f12b hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 3 | Pixel 6 | light | size=1080x2400 hash=6a50cbd42810086a hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 3 | Pixel 6 | dark | size=1080x2400 hash=815def8306630887 hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 4 | Poco X8 Pro | light | size=1268x2756 hash=e9c60d8478521e31 hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 4 | Poco X8 Pro | dark | size=1268x2756 hash=e8eb13138dcaa781 hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 4 | Pixel 6 | light | size=1080x2400 hash=bbc7a9dfe4b8342b hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 4 | Pixel 6 | dark | size=1080x2400 hash=d01dad9423de3a1e hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 5 | Poco X8 Pro | light | size=1268x2756 hash=e8a7e2e9461750db hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 5 | Poco X8 Pro | dark | size=1268x2756 hash=a4353fe44c30694a hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 5 | Pixel 6 | light | size=1080x2400 hash=210dc8e6015b1ecf hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 5 | Pixel 6 | dark | size=1080x2400 hash=4be6220d23ba93e6 hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 6 | Poco X8 Pro | light | size=1268x2756 hash=5e4e6b5f449c75c9 hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 6 | Poco X8 Pro | dark | size=1268x2756 hash=bdccfe4e30d388dd hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 6 | Pixel 6 | light | size=1080x2400 hash=572bbc4f4569f99e hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 6 | Pixel 6 | dark | size=1080x2400 hash=bcece09f55e03907 hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 7 | Poco X8 Pro | light | size=1268x2756 hash=b223e57868ea5254 hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 7 | Poco X8 Pro | dark | size=1268x2756 hash=9e6eccf49e2a79c7 hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 7 | Pixel 6 | light | size=1080x2400 hash=65cc9e384c1d5126 hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 7 | Pixel 6 | dark | size=1080x2400 hash=7c2d1db5b6b9b012 hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 8 | Poco X8 Pro | light | size=1268x2756 hash=c92a2a159018c97d hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 8 | Poco X8 Pro | dark | size=1268x2756 hash=86e919038be81fef hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 8 | Pixel 6 | light | size=1080x2400 hash=e8e2e8a84a1ebcd7 hidden_writes=80089
+image aarch64-apple-darwin | S6 Small change | step 8 | Pixel 6 | dark | size=1080x2400 hash=91deb47bb09c44e3 hidden_writes=80089
+image aarch64-apple-darwin | S6 Small change | step 9 | Poco X8 Pro | light | size=1268x2756 hash=24e2b32cfa5f8148 hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 9 | Poco X8 Pro | dark | size=1268x2756 hash=d9f2656d3843bb3e hidden_writes=97449
+image aarch64-apple-darwin | S6 Small change | step 9 | Pixel 6 | light | size=1080x2400 hash=096ae6f826692b19 hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 9 | Pixel 6 | dark | size=1080x2400 hash=8d36c4f79218b438 hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 10 | Poco X8 Pro | light | size=1268x2756 hash=99463fad06455105 hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 10 | Poco X8 Pro | dark | size=1268x2756 hash=767a5b247e4518cf hidden_writes=97451
+image aarch64-apple-darwin | S6 Small change | step 10 | Pixel 6 | light | size=1080x2400 hash=f8fcf4a423dd1ced hidden_writes=80088
+image aarch64-apple-darwin | S6 Small change | step 10 | Pixel 6 | dark | size=1080x2400 hash=6db38fb4f7b77eff hidden_writes=80088
+image aarch64-apple-darwin | S7 Transition | feed | Poco X8 Pro | light | size=1268x2756 hash=bf5810dfd271d556 hidden_writes=97283
+image aarch64-apple-darwin | S7 Transition | feed | Poco X8 Pro | dark | size=1268x2756 hash=0eafbf5fd501d978 hidden_writes=97283
+image aarch64-apple-darwin | S7 Transition | feed | Pixel 6 | light | size=1080x2400 hash=5e25949e2fffc5ed hidden_writes=79984
+image aarch64-apple-darwin | S7 Transition | feed | Pixel 6 | dark | size=1080x2400 hash=293e9cb8695f42e2 hidden_writes=79984
+image aarch64-apple-darwin | S7 Transition | slide frame 3 | Poco X8 Pro | light | size=1268x2756 hash=c74157a313462a18 hidden_writes=3320454
+image aarch64-apple-darwin | S7 Transition | slide frame 3 | Poco X8 Pro | dark | size=1268x2756 hash=39c7cd7fb2529404 hidden_writes=3320454
+image aarch64-apple-darwin | S7 Transition | slide frame 3 | Pixel 6 | light | size=1080x2400 hash=18a7db524703092b hidden_writes=2475093
+image aarch64-apple-darwin | S7 Transition | slide frame 3 | Pixel 6 | dark | size=1080x2400 hash=aa1d025e8db65c38 hidden_writes=2475093
+image aarch64-apple-darwin | S7 Transition | slide frame 6 | Poco X8 Pro | light | size=1268x2756 hash=fe8d9fe68cae9821 hidden_writes=4013545
+image aarch64-apple-darwin | S7 Transition | slide frame 6 | Poco X8 Pro | dark | size=1268x2756 hash=efb26ebb16794ca7 hidden_writes=4013545
+image aarch64-apple-darwin | S7 Transition | slide frame 6 | Pixel 6 | light | size=1080x2400 hash=76f96704e424d729 hidden_writes=2990619
+image aarch64-apple-darwin | S7 Transition | slide frame 6 | Pixel 6 | dark | size=1080x2400 hash=12a3891630022020 hidden_writes=2990619
+image aarch64-apple-darwin | S7 Transition | slide frame 9 | Poco X8 Pro | light | size=1268x2756 hash=611835d09d0cfdf6 hidden_writes=4404667
+image aarch64-apple-darwin | S7 Transition | slide frame 9 | Poco X8 Pro | dark | size=1268x2756 hash=b32ff30ca4c929f9 hidden_writes=4404667
+image aarch64-apple-darwin | S7 Transition | slide frame 9 | Pixel 6 | light | size=1080x2400 hash=0d6a53caed4b2b2b hidden_writes=3267158
+image aarch64-apple-darwin | S7 Transition | slide frame 9 | Pixel 6 | dark | size=1080x2400 hash=f6b1689359745caf hidden_writes=3267158
+image aarch64-apple-darwin | S7 Transition | text page | Poco X8 Pro | light | size=1268x2756 hash=4da70850e084620e hidden_writes=0
+image aarch64-apple-darwin | S7 Transition | text page | Poco X8 Pro | dark | size=1268x2756 hash=9d0cadc59f7f741e hidden_writes=0
+image aarch64-apple-darwin | S7 Transition | text page | Pixel 6 | light | size=1080x2400 hash=36b2c76d88066ee3 hidden_writes=0
+image aarch64-apple-darwin | S7 Transition | text page | Pixel 6 | dark | size=1080x2400 hash=e29629ab71334f98 hidden_writes=0
+image aarch64-apple-darwin | S7 Transition | back held half way | Poco X8 Pro | light | size=1268x2756 hash=5ca952694c861c48 hidden_writes=4569406
+image aarch64-apple-darwin | S7 Transition | back held half way | Poco X8 Pro | dark | size=1268x2756 hash=1ce03102666b5cda hidden_writes=4569406
+image aarch64-apple-darwin | S7 Transition | back held half way | Pixel 6 | light | size=1080x2400 hash=8074b46858b1ad6a hidden_writes=3385307
+image aarch64-apple-darwin | S7 Transition | back held half way | Pixel 6 | dark | size=1080x2400 hash=3ec7c50c095cd544 hidden_writes=3385307
+image aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Poco X8 Pro | light | size=1268x2756 hash=8496bd214025e1ab hidden_writes=3954185
+image aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Poco X8 Pro | dark | size=1268x2756 hash=5cd79668505100f1 hidden_writes=3954185
+image aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Pixel 6 | light | size=1080x2400 hash=a22374aa42ea98a7 hidden_writes=2806788
+image aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Pixel 6 | dark | size=1080x2400 hash=06ae65e55e6d68df hidden_writes=2806788
+image aarch64-apple-darwin | S9 Island dialog half way | part way | Poco X8 Pro | light | size=1268x2756 hash=c4950e6a66619998 hidden_writes=2720765
+image aarch64-apple-darwin | S9 Island dialog half way | part way | Poco X8 Pro | dark | size=1268x2756 hash=7e18cfda16b9dd86 hidden_writes=2720765
+image aarch64-apple-darwin | S9 Island dialog half way | part way | Pixel 6 | light | size=1080x2400 hash=972d42e54df4b39d hidden_writes=1932249
+image aarch64-apple-darwin | S9 Island dialog half way | part way | Pixel 6 | dark | size=1080x2400 hash=9dfc82be6f825edb hidden_writes=1932249
+image aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro | light | size=1268x2756 hash=40f48b27a00f3ff9 hidden_writes=4097216
+image aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro | dark | size=1268x2756 hash=d2dc7dd9cae1ea6b hidden_writes=4097216
+image aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | light | size=1080x2400 hash=bec43fe02914fe3b hidden_writes=2903474
+image aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | dark | size=1080x2400 hash=a62d1b3e73fec409 hidden_writes=2903474
+image aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | light | size=1268x2756 hash=d65bfcc22c8fb045 hidden_writes=0
+image aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | dark | size=1268x2756 hash=281db254348e7425 hidden_writes=0
+image aarch64-apple-darwin | Calibration: plain quad | full surface | Pixel 6 | light | size=1080x2400 hash=358dd8fb08a24525 hidden_writes=0
+image aarch64-apple-darwin | Calibration: plain quad | full surface | Pixel 6 | dark | size=1080x2400 hash=ab302b3f835d3325 hidden_writes=0
+image aarch64-apple-darwin | Calibration: rounded quad | full surface | Poco X8 Pro | light | size=1268x2756 hash=8a3ed2d6fe2a6c55 hidden_writes=0
+image aarch64-apple-darwin | Calibration: rounded quad | full surface | Poco X8 Pro | dark | size=1268x2756 hash=226b31d0c17f6aad hidden_writes=0
+image aarch64-apple-darwin | Calibration: rounded quad | full surface | Pixel 6 | light | size=1080x2400 hash=1a961965be95f89d hidden_writes=0
+image aarch64-apple-darwin | Calibration: rounded quad | full surface | Pixel 6 | dark | size=1080x2400 hash=ba82789d10213fcd hidden_writes=0
+image aarch64-apple-darwin | Calibration: shadow | full surface | Poco X8 Pro | light | size=1268x2756 hash=8920e2e1ac276525 hidden_writes=0
+image aarch64-apple-darwin | Calibration: shadow | full surface | Poco X8 Pro | dark | size=1268x2756 hash=f387222566525225 hidden_writes=0
+image aarch64-apple-darwin | Calibration: shadow | full surface | Pixel 6 | light | size=1080x2400 hash=87428e6a1535ba95 hidden_writes=0
+image aarch64-apple-darwin | Calibration: shadow | full surface | Pixel 6 | dark | size=1080x2400 hash=7c38a4b3f3da226d hidden_writes=0
+image aarch64-apple-darwin | Calibration: glyphs | full surface | Poco X8 Pro | light | size=1268x2756 hash=ad1ce23061ff2ec9 hidden_writes=0
+image aarch64-apple-darwin | Calibration: glyphs | full surface | Poco X8 Pro | dark | size=1268x2756 hash=a8f99382cfe2216d hidden_writes=0
+image aarch64-apple-darwin | Calibration: glyphs | full surface | Pixel 6 | light | size=1080x2400 hash=03d5b0252567c685 hidden_writes=0
+image aarch64-apple-darwin | Calibration: glyphs | full surface | Pixel 6 | dark | size=1080x2400 hash=d920fe53146b9fad hidden_writes=0
+image aarch64-apple-darwin | Calibration: lines | full surface | Poco X8 Pro | light | size=1268x2756 hash=b1f8f66ba960b0fd hidden_writes=0
+image aarch64-apple-darwin | Calibration: lines | full surface | Poco X8 Pro | dark | size=1268x2756 hash=91aac0c4c6adc085 hidden_writes=0
+image aarch64-apple-darwin | Calibration: lines | full surface | Pixel 6 | light | size=1080x2400 hash=1051c89e5691bc76 hidden_writes=0
+image aarch64-apple-darwin | Calibration: lines | full surface | Pixel 6 | dark | size=1080x2400 hash=9f8382f6a588a04f hidden_writes=0
+image aarch64-apple-darwin | Calibration: batches | full surface | Poco X8 Pro | light | size=1268x2756 hash=d2dadd5f90e56f56 hidden_writes=398
+image aarch64-apple-darwin | Calibration: batches | full surface | Poco X8 Pro | dark | size=1268x2756 hash=9c2a7b45023c9faa hidden_writes=398
+image aarch64-apple-darwin | Calibration: batches | full surface | Pixel 6 | light | size=1080x2400 hash=f946f01e204cd296 hidden_writes=398
+image aarch64-apple-darwin | Calibration: batches | full surface | Pixel 6 | dark | size=1080x2400 hash=22aa3eba1f8dd7aa hidden_writes=398
+image aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | light | size=1268x2756 hash=bf54e1671d90dbe5 hidden_writes=0
+image aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | dark | size=1268x2756 hash=0621e97b9f5242a5 hidden_writes=0
+image aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | light | size=1080x2400 hash=b8efa52b0ca32725 hidden_writes=0
+image aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | dark | size=1080x2400 hash=df7ec3b7087e7b25 hidden_writes=0
+cost aarch64-apple-darwin | S1 List | top | Poco X8 Pro | instances=282 batches=4 draws=4 clip_runs=26 instance_bytes=18784 surface_px=3494608.0 blended_plain.instances=9 blended_plain.area_px=460369.0 rounded.instances=14 rounded.area_px=408212.6 glyph.instances=259 glyph.area_px=196761.0
+cost aarch64-apple-darwin | S1 List | top | Pixel 6 | instances=308 batches=4 draws=4 clip_runs=28 instance_bytes=20512 surface_px=2592000.0 blended_plain.instances=10 blended_plain.area_px=319473.0 rounded.instances=15 rounded.area_px=283779.6 glyph.instances=283 glyph.area_px=141194.0
+cost aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | instances=358 batches=4 draws=4 clip_runs=28 instance_bytes=23712 surface_px=3494608.0 blended_plain.instances=10 blended_plain.area_px=464321.0 rounded.instances=15 rounded.area_px=404832.6 glyph.instances=333 glyph.area_px=241430.0 outside_clip.instances=21 outside_clip.area_px=28292.0
+cost aarch64-apple-darwin | S1 List | scrolled | Pixel 6 | instances=391 batches=4 draws=4 clip_runs=28 instance_bytes=25888 surface_px=2592000.0 blended_plain.instances=11 blended_plain.area_px=322197.8 rounded.instances=16 rounded.area_px=281102.1 glyph.instances=364 glyph.area_px=175649.0 outside_clip.instances=19 outside_clip.area_px=18427.5
+cost aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | instances=358 batches=4 draws=4 clip_runs=28 instance_bytes=23712 surface_px=3494608.0 blended_plain.instances=10 blended_plain.area_px=464321.0 rounded.instances=15 rounded.area_px=404832.6 glyph.instances=333 glyph.area_px=241448.0 outside_clip.instances=21 outside_clip.area_px=28274.0
+cost aarch64-apple-darwin | S1 List | scrolled 1 px down | Pixel 6 | instances=391 batches=4 draws=4 clip_runs=28 instance_bytes=25888 surface_px=2592000.0 blended_plain.instances=11 blended_plain.area_px=322197.8 rounded.instances=16 rounded.area_px=281102.1 glyph.instances=364 glyph.area_px=175615.0 outside_clip.instances=19 outside_clip.area_px=18461.5
+cost aarch64-apple-darwin | S2 Card feed | top | Poco X8 Pro | instances=308 batches=2 draws=2 clip_runs=2 instance_bytes=19968 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2841576.4 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S2 Card feed | top | Pixel 6 | instances=313 batches=2 draws=2 clip_runs=2 instance_bytes=20320 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2119041.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=1 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S2 Card feed | scrolled | Poco X8 Pro | instances=312 batches=2 draws=2 clip_runs=2 instance_bytes=20224 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2920660.6 glyph.instances=304 glyph.area_px=217994.0 outside_clip.instances=3 outside_clip.area_px=133821.9
+cost aarch64-apple-darwin | S2 Card feed | scrolled | Pixel 6 | instances=318 batches=2 draws=2 clip_runs=2 instance_bytes=20640 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2160873.1 glyph.instances=309 glyph.area_px=147379.0 outside_clip.instances=7 outside_clip.area_px=88687.8
+cost aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Poco X8 Pro | instances=312 batches=2 draws=2 clip_runs=2 instance_bytes=20224 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2920886.6 glyph.instances=304 glyph.area_px=217994.0 outside_clip.instances=3 outside_clip.area_px=134760.2
+cost aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Pixel 6 | instances=318 batches=2 draws=2 clip_runs=2 instance_bytes=20640 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2160873.2 glyph.instances=309 glyph.area_px=147490.0 outside_clip.instances=7 outside_clip.area_px=89572.8
+cost aarch64-apple-darwin | S3 Stacked sheets | cards | Poco X8 Pro | instances=308 batches=2 draws=2 clip_runs=2 instance_bytes=19968 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2841576.4 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S3 Stacked sheets | cards | Pixel 6 | instances=313 batches=2 draws=2 clip_runs=2 instance_bytes=20320 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2119041.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=1 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S3 Stacked sheets | sheet | Poco X8 Pro | instances=358 batches=4 draws=4 clip_runs=4 instance_bytes=23232 surface_px=3494608.0 blended_plain.instances=1 blended_plain.area_px=2096764.8 rounded.instances=9 rounded.area_px=3008028.4 glyph.instances=348 glyph.area_px=251271.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S3 Stacked sheets | sheet | Pixel 6 | instances=363 batches=4 draws=4 clip_runs=4 instance_bytes=23584 surface_px=2592000.0 blended_plain.instances=1 blended_plain.area_px=1555200.0 rounded.instances=10 rounded.area_px=2234079.4 glyph.instances=352 glyph.area_px=169933.0 outside_clip.instances=1 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S3 Stacked sheets | dialog | Poco X8 Pro | instances=410 batches=8 draws=8 clip_runs=8 instance_bytes=26624 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5591372.8 rounded.instances=10 rounded.area_px=3651138.4 shadow.instances=1 shadow.area_px=1165260.6 glyph.instances=397 glyph.area_px=286557.0 outside_clip.instances=3 outside_clip.area_px=237128.5
+cost aarch64-apple-darwin | S3 Stacked sheets | dialog | Pixel 6 | instances=415 batches=8 draws=8 clip_runs=8 instance_bytes=26976 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=11 rounded.area_px=2678544.4 shadow.instances=1 shadow.area_px=802044.6 glyph.instances=401 glyph.area_px=193530.0 outside_clip.instances=2 outside_clip.area_px=150893.4
+cost aarch64-apple-darwin | S4 Text page | top | Poco X8 Pro | instances=920 batches=1 draws=1 clip_runs=1 instance_bytes=58880 surface_px=3494608.0 glyph.instances=920 glyph.area_px=670097.0
+cost aarch64-apple-darwin | S4 Text page | top | Pixel 6 | instances=972 batches=1 draws=1 clip_runs=1 instance_bytes=62208 surface_px=2592000.0 glyph.instances=972 glyph.area_px=473814.0
+cost aarch64-apple-darwin | S4 Text page | scrolled | Poco X8 Pro | instances=902 batches=1 draws=1 clip_runs=1 instance_bytes=57728 surface_px=3494608.0 glyph.instances=902 glyph.area_px=652002.0 outside_clip.instances=5 outside_clip.area_px=4352.0
+cost aarch64-apple-darwin | S4 Text page | scrolled | Pixel 6 | instances=1014 batches=1 draws=1 clip_runs=1 instance_bytes=64896 surface_px=2592000.0 glyph.instances=1014 glyph.area_px=477443.0 outside_clip.instances=42 outside_clip.area_px=18581.0
+cost aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Poco X8 Pro | instances=587 batches=1 draws=1 clip_runs=1 instance_bytes=37568 surface_px=3494608.0 glyph.instances=587 glyph.area_px=709874.0 outside_clip.instances=3 outside_clip.area_px=549.0
+cost aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Pixel 6 | instances=648 batches=1 draws=1 clip_runs=1 instance_bytes=41472 surface_px=2592000.0 glyph.instances=648 glyph.area_px=513426.0
+cost aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | instances=565 batches=1 draws=1 clip_runs=1 instance_bytes=36160 surface_px=3494608.0 glyph.instances=565 glyph.area_px=659104.0 outside_clip.instances=25 outside_clip.area_px=19060.0
+cost aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | instances=675 batches=1 draws=1 clip_runs=1 instance_bytes=43200 surface_px=2592000.0 glyph.instances=675 glyph.area_px=524969.0 outside_clip.instances=27 outside_clip.area_px=10235.0
+cost aarch64-apple-darwin | S5 Form | no focus | Poco X8 Pro | instances=60 batches=2 draws=2 clip_runs=8 instance_bytes=3968 surface_px=3494608.0 rounded.instances=4 rounded.area_px=665808.0 glyph.instances=56 glyph.area_px=34520.0
+cost aarch64-apple-darwin | S5 Form | no focus | Pixel 6 | instances=60 batches=2 draws=2 clip_runs=8 instance_bytes=3968 surface_px=2592000.0 rounded.instances=4 rounded.area_px=460152.0 glyph.instances=56 glyph.area_px=22759.0
+cost aarch64-apple-darwin | S5 Form | caret on | Poco X8 Pro | instances=61 batches=2 draws=2 clip_runs=10 instance_bytes=4064 surface_px=3494608.0 blended_plain.instances=1 blended_plain.area_px=507.0 rounded.instances=4 rounded.area_px=665808.0 glyph.instances=56 glyph.area_px=34520.0
+cost aarch64-apple-darwin | S5 Form | caret on | Pixel 6 | instances=61 batches=2 draws=2 clip_runs=10 instance_bytes=4064 surface_px=2592000.0 blended_plain.instances=1 blended_plain.area_px=330.8 rounded.instances=4 rounded.area_px=460152.0 glyph.instances=56 glyph.area_px=22759.0
+cost aarch64-apple-darwin | S5 Form | caret off | Poco X8 Pro | instances=61 batches=2 draws=2 clip_runs=10 instance_bytes=4064 surface_px=3494608.0 blended_plain.instances=1 blended_plain.area_px=507.0 rounded.instances=4 rounded.area_px=665808.0 glyph.instances=56 glyph.area_px=34520.0
+cost aarch64-apple-darwin | S5 Form | caret off | Pixel 6 | instances=61 batches=2 draws=2 clip_runs=10 instance_bytes=4064 surface_px=2592000.0 blended_plain.instances=1 blended_plain.area_px=330.8 rounded.instances=4 rounded.area_px=460152.0 glyph.instances=56 glyph.area_px=22759.0
+cost aarch64-apple-darwin | S6 Small change | at rest | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | at rest | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 1 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 1 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 2 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 2 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 3 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 3 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 4 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 4 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 5 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 5 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 6 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 6 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 7 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 7 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 8 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 8 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 9 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 9 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S6 Small change | step 10 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S6 Small change | step 10 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S7 Transition | feed | Poco X8 Pro | instances=308 batches=2 draws=2 clip_runs=2 instance_bytes=19968 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2841576.4 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost aarch64-apple-darwin | S7 Transition | feed | Pixel 6 | instances=313 batches=2 draws=2 clip_runs=2 instance_bytes=20320 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2119041.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=1 outside_clip.area_px=62748.0
+cost aarch64-apple-darwin | S7 Transition | slide frame 3 | Poco X8 Pro | instances=525 batches=2 draws=2 clip_runs=5 instance_bytes=33920 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=3727726.7 rounded.instances=8 rounded.area_px=2799156.9 glyph.instances=515 glyph.area_px=369747.0 outside_clip.instances=2 outside_clip.area_px=106988.9
+cost aarch64-apple-darwin | S7 Transition | slide frame 3 | Pixel 6 | instances=561 batches=4 draws=4 clip_runs=5 instance_bytes=36256 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=2783506.4 rounded.instances=9 rounded.area_px=2082992.2 glyph.instances=550 glyph.area_px=260055.0 outside_clip.instances=1 outside_clip.area_px=61636.4
+cost aarch64-apple-darwin | S7 Transition | slide frame 6 | Poco X8 Pro | instances=975 batches=4 draws=4 clip_runs=5 instance_bytes=62720 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=4748708.0 rounded.instances=8 rounded.area_px=2435693.3 glyph.instances=965 glyph.area_px=669673.0 outside_clip.instances=2 outside_clip.area_px=88587.5
+cost aarch64-apple-darwin | S7 Transition | slide frame 6 | Pixel 6 | instances=1001 batches=4 draws=4 clip_runs=5 instance_bytes=64416 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=3545876.7 rounded.instances=9 rounded.area_px=1806329.5 glyph.instances=990 glyph.area_px=464503.0 outside_clip.instances=1 outside_clip.area_px=54395.4
+cost aarch64-apple-darwin | S7 Transition | slide frame 9 | Poco X8 Pro | instances=1114 batches=4 draws=4 clip_runs=5 instance_bytes=71616 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5277345.8 rounded.instances=8 rounded.area_px=2239498.0 glyph.instances=1104 glyph.area_px=779365.0 outside_clip.instances=2 outside_clip.area_px=77687.8
+cost aarch64-apple-darwin | S7 Transition | slide frame 9 | Pixel 6 | instances=1142 batches=4 draws=4 clip_runs=5 instance_bytes=73440 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=3940612.4 rounded.instances=9 rounded.area_px=1657254.8 glyph.instances=1131 glyph.area_px=537735.0 outside_clip.instances=1 outside_clip.area_px=50646.2
+cost aarch64-apple-darwin | S7 Transition | text page | Poco X8 Pro | instances=920 batches=1 draws=1 clip_runs=1 instance_bytes=58880 surface_px=3494608.0 glyph.instances=920 glyph.area_px=670097.0
+cost aarch64-apple-darwin | S7 Transition | text page | Pixel 6 | instances=972 batches=1 draws=1 clip_runs=1 instance_bytes=62208 surface_px=2592000.0 glyph.instances=972 glyph.area_px=473814.0
+cost aarch64-apple-darwin | S7 Transition | back held half way | Poco X8 Pro | instances=1122 batches=4 draws=4 clip_runs=5 instance_bytes=72128 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5500381.3 rounded.instances=8 rounded.area_px=2156722.0 glyph.instances=1112 glyph.area_px=792004.0 outside_clip.instances=2 outside_clip.area_px=73089.1
+cost aarch64-apple-darwin | S7 Transition | back held half way | Pixel 6 | instances=1175 batches=4 draws=4 clip_runs=5 instance_bytes=75552 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4107153.7 rounded.instances=9 rounded.area_px=1594359.2 glyph.instances=1164 glyph.area_px=553682.0 outside_clip.instances=1 outside_clip.area_px=49064.4
+cost aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Poco X8 Pro | instances=412 batches=8 draws=8 clip_runs=8 instance_bytes=26784 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5591372.8 rounded.instances=11 rounded.area_px=3625175.6 shadow.instances=1 shadow.area_px=1114954.3 glyph.instances=398 glyph.area_px=288607.4 outside_clip.instances=3 outside_clip.area_px=230564.9
+cost aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Pixel 6 | instances=417 batches=8 draws=8 clip_runs=8 instance_bytes=27136 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=12 rounded.area_px=2659441.9 shadow.instances=1 shadow.area_px=767436.8 glyph.instances=402 glyph.area_px=194945.8 outside_clip.instances=2 outside_clip.area_px=146378.1
+cost aarch64-apple-darwin | S9 Island dialog half way | part way | Poco X8 Pro | instances=362 batches=7 draws=7 clip_runs=7 instance_bytes=23584 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5591372.8 rounded.instances=11 rounded.area_px=3394604.6 shadow.instances=1 shadow.area_px=681857.5 glyph.instances=348 glyph.area_px=251271.0 outside_clip.instances=3 outside_clip.area_px=291257.0
+cost aarch64-apple-darwin | S9 Island dialog half way | part way | Pixel 6 | instances=367 batches=7 draws=7 clip_runs=7 instance_bytes=23936 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=12 rounded.area_px=2495955.3 shadow.instances=1 shadow.area_px=456483.3 glyph.instances=352 glyph.area_px=169933.0 outside_clip.instances=2 outside_clip.area_px=183245.3
+cost aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro | instances=410 batches=8 draws=8 clip_runs=8 instance_bytes=26624 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5591372.8 rounded.instances=10 rounded.area_px=3651138.4 shadow.instances=1 shadow.area_px=1165260.6 glyph.instances=397 glyph.area_px=286557.0 outside_clip.instances=3 outside_clip.area_px=237128.5
+cost aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | instances=415 batches=8 draws=8 clip_runs=8 instance_bytes=26976 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=11 rounded.area_px=2678544.4 shadow.instances=1 shadow.area_px=802044.6 glyph.instances=401 glyph.area_px=193530.0 outside_clip.instances=2 outside_clip.area_px=150893.4
+cost aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=3494608.0 blended_plain.instances=1 blended_plain.area_px=3494608.0
+cost aarch64-apple-darwin | Calibration: plain quad | full surface | Pixel 6 | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=2592000.0 blended_plain.instances=1 blended_plain.area_px=2592000.0
+cost aarch64-apple-darwin | Calibration: rounded quad | full surface | Poco X8 Pro | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=3494608.0 rounded.instances=1 rounded.area_px=3494608.0
+cost aarch64-apple-darwin | Calibration: rounded quad | full surface | Pixel 6 | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=2592000.0 rounded.instances=1 rounded.area_px=2592000.0
+cost aarch64-apple-darwin | Calibration: shadow | full surface | Poco X8 Pro | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=64 surface_px=3494608.0 shadow.instances=1 shadow.area_px=3494608.0
+cost aarch64-apple-darwin | Calibration: shadow | full surface | Pixel 6 | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=64 surface_px=2592000.0 shadow.instances=1 shadow.area_px=2592000.0
+cost aarch64-apple-darwin | Calibration: glyphs | full surface | Poco X8 Pro | instances=1575 batches=1 draws=1 clip_runs=1 instance_bytes=100800 surface_px=3494608.0 glyph.instances=1575 glyph.area_px=1056440.0
+cost aarch64-apple-darwin | Calibration: glyphs | full surface | Pixel 6 | instances=1786 batches=1 draws=1 clip_runs=1 instance_bytes=114304 surface_px=2592000.0 glyph.instances=1786 glyph.area_px=777480.0
+cost aarch64-apple-darwin | Calibration: lines | full surface | Poco X8 Pro | instances=78 batches=1 draws=1 clip_runs=1 instance_bytes=4992 surface_px=3494608.0 line.instances=78 line.area_px=285122.4
+cost aarch64-apple-darwin | Calibration: lines | full surface | Pixel 6 | instances=83 batches=1 draws=1 clip_runs=1 instance_bytes=5312 surface_px=2592000.0 line.instances=83 line.area_px=261815.6
+cost aarch64-apple-darwin | Calibration: batches | full surface | Poco X8 Pro | instances=400 batches=400 draws=400 clip_runs=400 instance_bytes=32000 surface_px=3494608.0 blended_plain.instances=200 blended_plain.area_px=200.0 line.instances=200 line.area_px=750.0
+cost aarch64-apple-darwin | Calibration: batches | full surface | Pixel 6 | instances=400 batches=400 draws=400 clip_runs=400 instance_bytes=32000 surface_px=2592000.0 blended_plain.instances=200 blended_plain.area_px=200.0 line.instances=200 line.area_px=750.0
+cost aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | instances=0 batches=0 draws=0 clip_runs=0 instance_bytes=0 surface_px=3494608.0
+cost aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | instances=0 batches=0 draws=0 clip_runs=0 instance_bytes=0 surface_px=2592000.0
+modelled aarch64-apple-darwin | S1 List | top | Poco X8 Pro | 0b | ns=68935.0
+modelled aarch64-apple-darwin | S1 List | top | Poco X8 Pro | clamp | ns=68935.0
+modelled aarch64-apple-darwin | S1 List | top | Poco X8 Pro | depth | ns=35753.2
+modelled aarch64-apple-darwin | S1 List | top | Poco X8 Pro | runs | ns=36128.7
+modelled aarch64-apple-darwin | S1 List | top | Pixel 6 | 0b | ns=48492.2
+modelled aarch64-apple-darwin | S1 List | top | Pixel 6 | clamp | ns=48492.2
+modelled aarch64-apple-darwin | S1 List | top | Pixel 6 | depth | ns=25836.4
+modelled aarch64-apple-darwin | S1 List | top | Pixel 6 | runs | ns=26211.9
+modelled aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | 0b | ns=72428.4
+modelled aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | clamp | ns=70492.7
+modelled aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | depth | ns=36679.1
+modelled aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | runs | ns=37054.6
+modelled aarch64-apple-darwin | S1 List | scrolled | Pixel 6 | 0b | ns=50927.3
+modelled aarch64-apple-darwin | S1 List | scrolled | Pixel 6 | clamp | ns=49666.5
+modelled aarch64-apple-darwin | S1 List | scrolled | Pixel 6 | depth | ns=26902.8
+modelled aarch64-apple-darwin | S1 List | scrolled | Pixel 6 | runs | ns=28029.3
+modelled aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | 0b | ns=72427.8
+modelled aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | clamp | ns=70493.3
+modelled aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | depth | ns=36679.7
+modelled aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | runs | ns=37055.2
+modelled aarch64-apple-darwin | S1 List | scrolled 1 px down | Pixel 6 | 0b | ns=50928.4
+modelled aarch64-apple-darwin | S1 List | scrolled 1 px down | Pixel 6 | clamp | ns=49665.3
+modelled aarch64-apple-darwin | S1 List | scrolled 1 px down | Pixel 6 | depth | ns=26901.7
+modelled aarch64-apple-darwin | S1 List | scrolled 1 px down | Pixel 6 | runs | ns=28028.2
+modelled aarch64-apple-darwin | S2 Card feed | top | Poco X8 Pro | 0b | ns=218752.1
+modelled aarch64-apple-darwin | S2 Card feed | top | Poco X8 Pro | clamp | ns=211335.8
+modelled aarch64-apple-darwin | S2 Card feed | top | Poco X8 Pro | depth | ns=72175.6
+modelled aarch64-apple-darwin | S2 Card feed | top | Poco X8 Pro | runs | ns=72175.6
+modelled aarch64-apple-darwin | S2 Card feed | top | Pixel 6 | 0b | ns=161589.7
+modelled aarch64-apple-darwin | S2 Card feed | top | Pixel 6 | clamp | ns=157296.5
+modelled aarch64-apple-darwin | S2 Card feed | top | Pixel 6 | depth | ns=53456.0
+modelled aarch64-apple-darwin | S2 Card feed | top | Pixel 6 | runs | ns=53456.0
+modelled aarch64-apple-darwin | S2 Card feed | scrolled | Poco X8 Pro | 0b | ns=226283.9
+modelled aarch64-apple-darwin | S2 Card feed | scrolled | Poco X8 Pro | clamp | ns=217127.8
+modelled aarch64-apple-darwin | S2 Card feed | scrolled | Poco X8 Pro | depth | ns=74024.6
+modelled aarch64-apple-darwin | S2 Card feed | scrolled | Poco X8 Pro | runs | ns=74024.6
+modelled aarch64-apple-darwin | S2 Card feed | scrolled | Pixel 6 | 0b | ns=166431.1
+modelled aarch64-apple-darwin | S2 Card feed | scrolled | Pixel 6 | clamp | ns=160363.0
+modelled aarch64-apple-darwin | S2 Card feed | scrolled | Pixel 6 | depth | ns=54259.2
+modelled aarch64-apple-darwin | S2 Card feed | scrolled | Pixel 6 | runs | ns=54259.2
+modelled aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Poco X8 Pro | 0b | ns=226364.2
+modelled aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Poco X8 Pro | clamp | ns=217144.0
+modelled aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Poco X8 Pro | depth | ns=74032.6
+modelled aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Poco X8 Pro | runs | ns=74032.6
+modelled aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Pixel 6 | 0b | ns=166495.4
+modelled aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Pixel 6 | clamp | ns=160366.8
+modelled aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Pixel 6 | depth | ns=54263.0
+modelled aarch64-apple-darwin | S2 Card feed | scrolled 1 px down | Pixel 6 | runs | ns=54263.0
+modelled aarch64-apple-darwin | S3 Stacked sheets | cards | Poco X8 Pro | 0b | ns=218752.1
+modelled aarch64-apple-darwin | S3 Stacked sheets | cards | Poco X8 Pro | clamp | ns=211335.8
+modelled aarch64-apple-darwin | S3 Stacked sheets | cards | Poco X8 Pro | depth | ns=72175.6
+modelled aarch64-apple-darwin | S3 Stacked sheets | cards | Poco X8 Pro | runs | ns=72175.6
+modelled aarch64-apple-darwin | S3 Stacked sheets | cards | Pixel 6 | 0b | ns=161589.7
+modelled aarch64-apple-darwin | S3 Stacked sheets | cards | Pixel 6 | clamp | ns=157296.5
+modelled aarch64-apple-darwin | S3 Stacked sheets | cards | Pixel 6 | depth | ns=53456.0
+modelled aarch64-apple-darwin | S3 Stacked sheets | cards | Pixel 6 | runs | ns=53456.0
+modelled aarch64-apple-darwin | S3 Stacked sheets | sheet | Poco X8 Pro | 0b | ns=376144.3
+modelled aarch64-apple-darwin | S3 Stacked sheets | sheet | Poco X8 Pro | clamp | ns=368727.9
+modelled aarch64-apple-darwin | S3 Stacked sheets | sheet | Poco X8 Pro | depth | ns=93433.0
+modelled aarch64-apple-darwin | S3 Stacked sheets | sheet | Poco X8 Pro | runs | ns=112600.3
+modelled aarch64-apple-darwin | S3 Stacked sheets | sheet | Pixel 6 | 0b | ns=277822.5
+modelled aarch64-apple-darwin | S3 Stacked sheets | sheet | Pixel 6 | clamp | ns=273529.3
+modelled aarch64-apple-darwin | S3 Stacked sheets | sheet | Pixel 6 | depth | ns=69586.6
+modelled aarch64-apple-darwin | S3 Stacked sheets | sheet | Pixel 6 | runs | ns=83482.8
+modelled aarch64-apple-darwin | S3 Stacked sheets | dialog | Poco X8 Pro | 0b | ns=1007812.2
+modelled aarch64-apple-darwin | S3 Stacked sheets | dialog | Poco X8 Pro | clamp | ns=991232.3
+modelled aarch64-apple-darwin | S3 Stacked sheets | dialog | Poco X8 Pro | depth | ns=483557.8
+modelled aarch64-apple-darwin | S3 Stacked sheets | dialog | Poco X8 Pro | runs | ns=704458.6
+modelled aarch64-apple-darwin | S3 Stacked sheets | dialog | Pixel 6 | 0b | ns=725912.2
+modelled aarch64-apple-darwin | S3 Stacked sheets | dialog | Pixel 6 | clamp | ns=715391.3
+modelled aarch64-apple-darwin | S3 Stacked sheets | dialog | Pixel 6 | depth | ns=350110.7
+modelled aarch64-apple-darwin | S3 Stacked sheets | dialog | Pixel 6 | runs | ns=504172.6
+modelled aarch64-apple-darwin | S4 Text page | top | Poco X8 Pro | 0b | ns=23312.9
+modelled aarch64-apple-darwin | S4 Text page | top | Poco X8 Pro | clamp | ns=23312.9
+modelled aarch64-apple-darwin | S4 Text page | top | Poco X8 Pro | depth | ns=23312.9
+modelled aarch64-apple-darwin | S4 Text page | top | Poco X8 Pro | runs | ns=23312.9
+modelled aarch64-apple-darwin | S4 Text page | top | Pixel 6 | 0b | ns=16594.2
+modelled aarch64-apple-darwin | S4 Text page | top | Pixel 6 | clamp | ns=16594.2
+modelled aarch64-apple-darwin | S4 Text page | top | Pixel 6 | depth | ns=16594.2
+modelled aarch64-apple-darwin | S4 Text page | top | Pixel 6 | runs | ns=16594.2
+modelled aarch64-apple-darwin | S4 Text page | scrolled | Poco X8 Pro | 0b | ns=22991.3
+modelled aarch64-apple-darwin | S4 Text page | scrolled | Poco X8 Pro | clamp | ns=22693.5
+modelled aarch64-apple-darwin | S4 Text page | scrolled | Poco X8 Pro | depth | ns=22693.5
+modelled aarch64-apple-darwin | S4 Text page | scrolled | Poco X8 Pro | runs | ns=22693.5
+modelled aarch64-apple-darwin | S4 Text page | scrolled | Pixel 6 | 0b | ns=17989.7
+modelled aarch64-apple-darwin | S4 Text page | scrolled | Pixel 6 | clamp | ns=16718.4
+modelled aarch64-apple-darwin | S4 Text page | scrolled | Pixel 6 | depth | ns=16718.4
+modelled aarch64-apple-darwin | S4 Text page | scrolled | Pixel 6 | runs | ns=16718.4
+modelled aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Poco X8 Pro | 0b | ns=24712.0
+modelled aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Poco X8 Pro | clamp | ns=24674.5
+modelled aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Poco X8 Pro | depth | ns=24674.5
+modelled aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Poco X8 Pro | runs | ns=24674.5
+modelled aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Pixel 6 | 0b | ns=17950.1
+modelled aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Pixel 6 | clamp | ns=17950.1
+modelled aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Pixel 6 | depth | ns=17950.1
+modelled aarch64-apple-darwin | S4 Text page | top at font scale 1.3 | Pixel 6 | runs | ns=17950.1
+modelled aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | 0b | ns=24240.7
+modelled aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | clamp | ns=22936.6
+modelled aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | depth | ns=22936.6
+modelled aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | runs | ns=22936.6
+modelled aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | 0b | ns=19045.5
+modelled aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | clamp | ns=18345.2
+modelled aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | depth | ns=18345.2
+modelled aarch64-apple-darwin | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | runs | ns=18345.2
+modelled aarch64-apple-darwin | S5 Form | no focus | Poco X8 Pro | 0b | ns=49557.9
+modelled aarch64-apple-darwin | S5 Form | no focus | Poco X8 Pro | clamp | ns=49557.9
+modelled aarch64-apple-darwin | S5 Form | no focus | Poco X8 Pro | depth | ns=17231.8
+modelled aarch64-apple-darwin | S5 Form | no focus | Poco X8 Pro | runs | ns=17231.8
+modelled aarch64-apple-darwin | S5 Form | no focus | Pixel 6 | 0b | ns=34444.7
+modelled aarch64-apple-darwin | S5 Form | no focus | Pixel 6 | clamp | ns=34444.7
+modelled aarch64-apple-darwin | S5 Form | no focus | Pixel 6 | depth | ns=12152.9
+modelled aarch64-apple-darwin | S5 Form | no focus | Pixel 6 | runs | ns=12152.9
+modelled aarch64-apple-darwin | S5 Form | caret on | Poco X8 Pro | 0b | ns=49592.6
+modelled aarch64-apple-darwin | S5 Form | caret on | Poco X8 Pro | clamp | ns=49592.3
+modelled aarch64-apple-darwin | S5 Form | caret on | Poco X8 Pro | depth | ns=17601.6
+modelled aarch64-apple-darwin | S5 Form | caret on | Poco X8 Pro | runs | ns=17601.6
+modelled aarch64-apple-darwin | S5 Form | caret on | Pixel 6 | 0b | ns=34467.3
+modelled aarch64-apple-darwin | S5 Form | caret on | Pixel 6 | clamp | ns=34467.3
+modelled aarch64-apple-darwin | S5 Form | caret on | Pixel 6 | depth | ns=12432.4
+modelled aarch64-apple-darwin | S5 Form | caret on | Pixel 6 | runs | ns=12432.4
+modelled aarch64-apple-darwin | S5 Form | caret off | Poco X8 Pro | 0b | ns=49592.6
+modelled aarch64-apple-darwin | S5 Form | caret off | Poco X8 Pro | clamp | ns=49592.3
+modelled aarch64-apple-darwin | S5 Form | caret off | Poco X8 Pro | depth | ns=17625.7
+modelled aarch64-apple-darwin | S5 Form | caret off | Poco X8 Pro | runs | ns=17625.7
+modelled aarch64-apple-darwin | S5 Form | caret off | Pixel 6 | 0b | ns=34467.3
+modelled aarch64-apple-darwin | S5 Form | caret off | Pixel 6 | clamp | ns=34467.3
+modelled aarch64-apple-darwin | S5 Form | caret off | Pixel 6 | depth | ns=12432.4
+modelled aarch64-apple-darwin | S5 Form | caret off | Pixel 6 | runs | ns=12432.4
+modelled aarch64-apple-darwin | S6 Small change | at rest | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | at rest | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | at rest | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | at rest | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | at rest | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | at rest | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | at rest | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | at rest | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 1 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 1 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 1 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 1 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 1 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 1 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 1 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 1 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 2 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 2 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 2 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 2 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 2 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 2 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 2 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 2 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 3 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 3 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 3 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 3 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 3 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 3 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 3 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 3 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 4 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 4 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 4 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 4 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 4 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 4 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 4 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 4 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 5 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 5 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 5 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 5 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 5 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 5 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 5 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 5 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 6 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 6 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 6 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 6 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 6 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 6 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 6 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 6 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 7 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 7 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 7 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 7 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 7 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 7 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 7 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 7 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 8 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 8 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 8 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 8 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 8 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 8 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 8 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 8 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 9 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 9 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 9 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 9 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 9 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 9 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 9 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 9 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S6 Small change | step 10 | Poco X8 Pro | 0b | ns=218891.4
+modelled aarch64-apple-darwin | S6 Small change | step 10 | Poco X8 Pro | clamp | ns=211475.0
+modelled aarch64-apple-darwin | S6 Small change | step 10 | Poco X8 Pro | depth | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 10 | Poco X8 Pro | runs | ns=72314.8
+modelled aarch64-apple-darwin | S6 Small change | step 10 | Pixel 6 | 0b | ns=162431.6
+modelled aarch64-apple-darwin | S6 Small change | step 10 | Pixel 6 | clamp | ns=158138.3
+modelled aarch64-apple-darwin | S6 Small change | step 10 | Pixel 6 | depth | ns=54297.8
+modelled aarch64-apple-darwin | S6 Small change | step 10 | Pixel 6 | runs | ns=54673.3
+modelled aarch64-apple-darwin | S7 Transition | feed | Poco X8 Pro | 0b | ns=218752.1
+modelled aarch64-apple-darwin | S7 Transition | feed | Poco X8 Pro | clamp | ns=211335.8
+modelled aarch64-apple-darwin | S7 Transition | feed | Poco X8 Pro | depth | ns=72175.6
+modelled aarch64-apple-darwin | S7 Transition | feed | Poco X8 Pro | runs | ns=72175.6
+modelled aarch64-apple-darwin | S7 Transition | feed | Pixel 6 | 0b | ns=161589.7
+modelled aarch64-apple-darwin | S7 Transition | feed | Pixel 6 | clamp | ns=157296.5
+modelled aarch64-apple-darwin | S7 Transition | feed | Pixel 6 | depth | ns=53456.0
+modelled aarch64-apple-darwin | S7 Transition | feed | Pixel 6 | runs | ns=53456.0
+modelled aarch64-apple-darwin | S7 Transition | slide frame 3 | Poco X8 Pro | 0b | ns=476002.4
+modelled aarch64-apple-darwin | S7 Transition | slide frame 3 | Poco X8 Pro | clamp | ns=468682.2
+modelled aarch64-apple-darwin | S7 Transition | slide frame 3 | Poco X8 Pro | depth | ns=126636.6
+modelled aarch64-apple-darwin | S7 Transition | slide frame 3 | Poco X8 Pro | runs | ns=137329.1
+modelled aarch64-apple-darwin | S7 Transition | slide frame 3 | Pixel 6 | 0b | ns=354064.8
+modelled aarch64-apple-darwin | S7 Transition | slide frame 3 | Pixel 6 | clamp | ns=349847.6
+modelled aarch64-apple-darwin | S7 Transition | slide frame 3 | Pixel 6 | depth | ns=94773.2
+modelled aarch64-apple-darwin | S7 Transition | slide frame 3 | Pixel 6 | runs | ns=102518.5
+modelled aarch64-apple-darwin | S7 Transition | slide frame 6 | Poco X8 Pro | 0b | ns=529617.8
+modelled aarch64-apple-darwin | S7 Transition | slide frame 6 | Poco X8 Pro | clamp | ns=523556.6
+modelled aarch64-apple-darwin | S7 Transition | slide frame 6 | Poco X8 Pro | depth | ns=141122.6
+modelled aarch64-apple-darwin | S7 Transition | slide frame 6 | Poco X8 Pro | runs | ns=153144.6
+modelled aarch64-apple-darwin | S7 Transition | slide frame 6 | Pixel 6 | 0b | ns=392939.3
+modelled aarch64-apple-darwin | S7 Transition | slide frame 6 | Pixel 6 | clamp | ns=389217.6
+modelled aarch64-apple-darwin | S7 Transition | slide frame 6 | Pixel 6 | depth | ns=104465.3
+modelled aarch64-apple-darwin | S7 Transition | slide frame 6 | Pixel 6 | runs | ns=113763.0
+modelled aarch64-apple-darwin | S7 Transition | slide frame 9 | Poco X8 Pro | 0b | ns=554762.4
+modelled aarch64-apple-darwin | S7 Transition | slide frame 9 | Poco X8 Pro | clamp | ns=549447.0
+modelled aarch64-apple-darwin | S7 Transition | slide frame 9 | Poco X8 Pro | depth | ns=147580.6
+modelled aarch64-apple-darwin | S7 Transition | slide frame 9 | Poco X8 Pro | runs | ns=161951.2
+modelled aarch64-apple-darwin | S7 Transition | slide frame 9 | Pixel 6 | 0b | ns=411534.0
+modelled aarch64-apple-darwin | S7 Transition | slide frame 9 | Pixel 6 | clamp | ns=408068.8
+modelled aarch64-apple-darwin | S7 Transition | slide frame 9 | Pixel 6 | depth | ns=109065.4
+modelled aarch64-apple-darwin | S7 Transition | slide frame 9 | Pixel 6 | runs | ns=119820.3
+modelled aarch64-apple-darwin | S7 Transition | text page | Poco X8 Pro | 0b | ns=23312.9
+modelled aarch64-apple-darwin | S7 Transition | text page | Poco X8 Pro | clamp | ns=23312.9
+modelled aarch64-apple-darwin | S7 Transition | text page | Poco X8 Pro | depth | ns=23312.9
+modelled aarch64-apple-darwin | S7 Transition | text page | Poco X8 Pro | runs | ns=23312.9
+modelled aarch64-apple-darwin | S7 Transition | text page | Pixel 6 | 0b | ns=16594.2
+modelled aarch64-apple-darwin | S7 Transition | text page | Pixel 6 | clamp | ns=16594.2
+modelled aarch64-apple-darwin | S7 Transition | text page | Pixel 6 | depth | ns=16594.2
+modelled aarch64-apple-darwin | S7 Transition | text page | Pixel 6 | runs | ns=16594.2
+modelled aarch64-apple-darwin | S7 Transition | back held half way | Poco X8 Pro | 0b | ns=564219.5
+modelled aarch64-apple-darwin | S7 Transition | back held half way | Poco X8 Pro | clamp | ns=559218.7
+modelled aarch64-apple-darwin | S7 Transition | back held half way | Poco X8 Pro | depth | ns=148792.1
+modelled aarch64-apple-darwin | S7 Transition | back held half way | Poco X8 Pro | runs | ns=164232.3
+modelled aarch64-apple-darwin | S7 Transition | back held half way | Pixel 6 | 0b | ns=418867.5
+modelled aarch64-apple-darwin | S7 Transition | back held half way | Pixel 6 | clamp | ns=415510.5
+modelled aarch64-apple-darwin | S7 Transition | back held half way | Pixel 6 | depth | ns=110374.4
+modelled aarch64-apple-darwin | S7 Transition | back held half way | Pixel 6 | runs | ns=121752.7
+modelled aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Poco X8 Pro | 0b | ns=991111.6
+modelled aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Poco X8 Pro | clamp | ns=975226.5
+modelled aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Poco X8 Pro | depth | ns=481034.1
+modelled aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Poco X8 Pro | runs | ns=689315.4
+modelled aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Pixel 6 | 0b | ns=714334.6
+modelled aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Pixel 6 | clamp | ns=704446.8
+modelled aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Pixel 6 | depth | ns=348506.8
+modelled aarch64-apple-darwin | S8 Dialog at 0.95 | settled | Pixel 6 | runs | ns=493864.0
+modelled aarch64-apple-darwin | S9 Island dialog half way | part way | Poco X8 Pro | 0b | ns=852589.6
+modelled aarch64-apple-darwin | S9 Island dialog half way | part way | Poco X8 Pro | clamp | ns=832544.6
+modelled aarch64-apple-darwin | S9 Island dialog half way | part way | Poco X8 Pro | depth | ns=492104.7
+modelled aarch64-apple-darwin | S9 Island dialog half way | part way | Poco X8 Pro | runs | ns=568083.1
+modelled aarch64-apple-darwin | S9 Island dialog half way | part way | Pixel 6 | 0b | ns=614522.7
+modelled aarch64-apple-darwin | S9 Island dialog half way | part way | Pixel 6 | clamp | ns=601811.6
+modelled aarch64-apple-darwin | S9 Island dialog half way | part way | Pixel 6 | depth | ns=353294.3
+modelled aarch64-apple-darwin | S9 Island dialog half way | part way | Pixel 6 | runs | ns=406181.5
+modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro | 0b | ns=1007812.2
+modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro | clamp | ns=991232.3
+modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro | depth | ns=483557.8
+modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro | runs | ns=704458.6
+modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | 0b | ns=725912.2
+modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | clamp | ns=715391.3
+modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | depth | ns=350110.7
+modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | runs | ns=504172.6
+modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | 0b | ns=239476.6
+modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | clamp | ns=239476.6
+modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | depth | ns=58411.3
+modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | runs | ns=58411.3
+modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Pixel 6 | 0b | ns=177720.1
+modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Pixel 6 | clamp | ns=177720.1
+modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Pixel 6 | depth | ns=43570.0
+modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Pixel 6 | runs | ns=43570.0
+modelled aarch64-apple-darwin | Calibration: rounded quad | full surface | Poco X8 Pro | 0b | ns=250344.8
+modelled aarch64-apple-darwin | Calibration: rounded quad | full surface | Poco X8 Pro | clamp | ns=250344.8
+modelled aarch64-apple-darwin | Calibration: rounded quad | full surface | Poco X8 Pro | depth | ns=69188.6
+modelled aarch64-apple-darwin | Calibration: rounded quad | full surface | Poco X8 Pro | runs | ns=69188.6
+modelled aarch64-apple-darwin | Calibration: rounded quad | full surface | Pixel 6 | 0b | ns=185781.3
+modelled aarch64-apple-darwin | Calibration: rounded quad | full surface | Pixel 6 | clamp | ns=185781.3
+modelled aarch64-apple-darwin | Calibration: rounded quad | full surface | Pixel 6 | depth | ns=50963.6
+modelled aarch64-apple-darwin | Calibration: rounded quad | full surface | Pixel 6 | runs | ns=50963.6
+modelled aarch64-apple-darwin | Calibration: shadow | full surface | Poco X8 Pro | 0b | ns=1005180.1
+modelled aarch64-apple-darwin | Calibration: shadow | full surface | Poco X8 Pro | clamp | ns=1005180.1
+modelled aarch64-apple-darwin | Calibration: shadow | full surface | Poco X8 Pro | depth | ns=1005180.1
+modelled aarch64-apple-darwin | Calibration: shadow | full surface | Poco X8 Pro | runs | ns=1005180.1
+modelled aarch64-apple-darwin | Calibration: shadow | full surface | Pixel 6 | 0b | ns=745653.3
+modelled aarch64-apple-darwin | Calibration: shadow | full surface | Pixel 6 | clamp | ns=745653.3
+modelled aarch64-apple-darwin | Calibration: shadow | full surface | Pixel 6 | depth | ns=745653.3
+modelled aarch64-apple-darwin | Calibration: shadow | full surface | Pixel 6 | runs | ns=745653.3
+modelled aarch64-apple-darwin | Calibration: glyphs | full surface | Poco X8 Pro | 0b | ns=36537.4
+modelled aarch64-apple-darwin | Calibration: glyphs | full surface | Poco X8 Pro | clamp | ns=36537.4
+modelled aarch64-apple-darwin | Calibration: glyphs | full surface | Poco X8 Pro | depth | ns=36537.4
+modelled aarch64-apple-darwin | Calibration: glyphs | full surface | Poco X8 Pro | runs | ns=36537.4
+modelled aarch64-apple-darwin | Calibration: glyphs | full surface | Pixel 6 | 0b | ns=26988.6
+modelled aarch64-apple-darwin | Calibration: glyphs | full surface | Pixel 6 | clamp | ns=26988.6
+modelled aarch64-apple-darwin | Calibration: glyphs | full surface | Pixel 6 | depth | ns=26988.6
+modelled aarch64-apple-darwin | Calibration: glyphs | full surface | Pixel 6 | runs | ns=26988.6
+modelled aarch64-apple-darwin | Calibration: lines | full surface | Poco X8 Pro | 0b | ns=51403.9
+modelled aarch64-apple-darwin | Calibration: lines | full surface | Poco X8 Pro | clamp | ns=51403.9
+modelled aarch64-apple-darwin | Calibration: lines | full surface | Poco X8 Pro | depth | ns=51403.9
+modelled aarch64-apple-darwin | Calibration: lines | full surface | Poco X8 Pro | runs | ns=51403.9
+modelled aarch64-apple-darwin | Calibration: lines | full surface | Pixel 6 | 0b | ns=47232.6
+modelled aarch64-apple-darwin | Calibration: lines | full surface | Pixel 6 | clamp | ns=47232.6
+modelled aarch64-apple-darwin | Calibration: lines | full surface | Pixel 6 | depth | ns=47232.6
+modelled aarch64-apple-darwin | Calibration: lines | full surface | Pixel 6 | runs | ns=47232.6
+modelled aarch64-apple-darwin | Calibration: batches | full surface | Poco X8 Pro | 0b | ns=150347.9
+modelled aarch64-apple-darwin | Calibration: batches | full surface | Poco X8 Pro | clamp | ns=150347.9
+modelled aarch64-apple-darwin | Calibration: batches | full surface | Poco X8 Pro | depth | ns=150347.9
+modelled aarch64-apple-darwin | Calibration: batches | full surface | Poco X8 Pro | runs | ns=150347.9
+modelled aarch64-apple-darwin | Calibration: batches | full surface | Pixel 6 | 0b | ns=150347.9
+modelled aarch64-apple-darwin | Calibration: batches | full surface | Pixel 6 | clamp | ns=150347.9
+modelled aarch64-apple-darwin | Calibration: batches | full surface | Pixel 6 | depth | ns=150347.9
+modelled aarch64-apple-darwin | Calibration: batches | full surface | Pixel 6 | runs | ns=150347.9
+modelled aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | 0b | ns=0.0
+modelled aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | clamp | ns=0.0
+modelled aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | depth | ns=0.0
+modelled aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | runs | ns=0.0
+modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | 0b | ns=0.0
+modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | clamp | ns=0.0
+modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | depth | ns=0.0
+modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | runs | ns=0.0

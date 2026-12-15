@@ -1,0 +1,70 @@
+//! The host code every platform shares, for the UI framework: the app's config, the
+//! platform-neutral core of the UI-thread host ([`host::HostCore`]), the render thread, the
+//! surface slot, the plugin queue, mapped font files, strict UTF-16 decoding, the handle table,
+//! the panic hook's neutral part, the page lock's neutral part, the accessibility pacing
+//! ([`accessibility_pacing`]) and the `ZeroOnFree` allocator. For the desktop hosts it also
+//! holds the arming of the frame source ([`vsync_arm`]), the checked step from a window's size
+//! and scale to the viewport ([`host::viewport`]), the guard around every callback from the
+//! OS ([`boundary`]) and the decisions of a sensitive clip's clear ([`clip_policy`]).
+//!
+//! A platform host crate builds on this one. `framebind-android` adds the JNI entry points, the
+//! keyboard's codes and dead keys, the accessibility adapter, the system font list, the logcat
+//! sink, the panic hook's logcat sink, the page lock's kernel calls, and its `app!` macro. What
+//! a platform adds reaches the core through two seams: [`host::AccessibilitySync`] and
+//! [`host::AccentHold`].
+//!
+//! Outside tests, `unsafe` in this crate is in `mapped_file/mmap/mod.rs` (`mmap`),
+//! `thread_name/mod.rs` (`prctl`, on Android only), `zero_on_free/mod.rs` (the allocator's
+//! `GlobalAlloc` impl) and `testing.rs` (the counting allocator's `GlobalAlloc` impl, which only a
+//! test binary installs). `handles/mod.rs` holds `register`, an `unsafe fn` whose duty is stated
+//! there.
+
+// Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
+// `const { .. }`: the macro expands to the OS-key implementation there and the lint misreads
+// it. The host's clippy still runs the lint on the same code.
+#![cfg_attr(
+    target_os = "android",
+    allow(
+        clippy::missing_const_for_thread_local,
+        reason = "false positive on Android; the host's clippy still checks it"
+    )
+)]
+
+pub mod accessibility_pacing;
+pub mod app_config;
+pub mod boundary;
+pub mod clip_policy;
+pub mod handles;
+pub mod host;
+pub mod lab_property;
+pub mod mapped_file;
+pub mod page_lock;
+pub mod panic_hook;
+pub mod plugin_native;
+pub mod render_thread;
+pub mod statistics;
+pub mod surface;
+#[cfg_attr(
+    not(any(target_os = "android", test)),
+    expect(
+        dead_code,
+        reason = "reached only by the render thread, which Android builds and tests use"
+    )
+)]
+mod thread_name;
+pub mod utf16;
+pub mod vsync_arm;
+mod zero_on_free;
+
+pub use app_config::{AppConfig, LabScreen, ZeroOnFreeChoice};
+pub use zero_on_free::ZeroOnFree;
+
+#[cfg(test)]
+mod test_support;
+pub mod testing;
+
+/// The tests of this crate count heap operations over the system allocator.
+#[cfg(test)]
+#[global_allocator]
+static COUNTING: testing::heap::Counting<std::alloc::System> =
+    testing::heap::Counting::new(std::alloc::System);

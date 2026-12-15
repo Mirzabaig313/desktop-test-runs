@@ -1,0 +1,23 @@
+[package]
+name = "framebind-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# The accessibility tree (`App::accessibility_tree`).
+accesskit.workspace = true
+framebind-layout = { path = "../framebind-layout", version = "0.1.0" }
+framebind-render = { path = "../framebind-render", version = "0.1.0" }
+framebind-text = { path = "../framebind-text", version = "0.1.0" }
+# Wipes the copy of a revealed secret an editable element lays out.
+zeroize.workspace = true
+
+[dev-dependencies]
+# Every test `TreeUpdate` must build a consumer tree, which panics on a malformed one.
+accesskit_consumer.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+framebind-render v0.1.0 (/work/framebind/crates/framebind-render)
+├── ash v0.38.0
+├── x11rb v0.14.0
+│   └── x11rb-protocol v0.14.0
+├── zbus feature "default"
+└── zeroize v1.9.1

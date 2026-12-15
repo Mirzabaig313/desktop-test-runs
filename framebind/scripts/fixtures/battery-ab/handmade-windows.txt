@@ -1,0 +1,35 @@
+### app
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  mCurrentFocus=Window{a1b2c3 u0 PKG/PKG.MainActivity}
+  mFocusedApp=ActivityRecord{x u0 PKG/.MainActivity t12}
+### dialog
+  mCurrentFocus=Window{a2 u0 PKG}
+  mFocusedApp=ActivityRecord{x u0 PKG/.MainActivity t12}
+### launcher
+  mCurrentFocus=Window{a3 u0 com.miui.home/com.miui.home.launcher.Launcher}
+### shade
+  mCurrentFocus=Window{d4e5 u0 NotificationShade}
+  mFocusedApp=ActivityRecord{x u0 PKG/.MainActivity t12}
+### lock
+  mCurrentFocus=Window{5c1 u0 NotificationShade}
+  mFocusedApp=ActivityRecord{x u0 PKG/.MainActivity t12}
+### call
+  mCurrentFocus=Window{6d u0 com.android.incallui/com.android.incallui.InCallActivity}
+### install
+  mCurrentFocus=Window{7e u0 com.miui.securitycenter/com.miui.permcenter.install.AdbInstallActivity}
+### playprotect
+  mCurrentFocus=Window{8f u0 com.android.vending/com.google.android.finsky.verifier.impl.ConsentDialog}
+### screensaver
+  mCurrentFocus=Window{9a u0 com.android.systemui/com.android.systemui.dreams.DreamActivity}
+### anr
+  mCurrentFocus=Window{a4 u0 Application Not Responding: PKG}
+### crash
+  mCurrentFocus=Window{a5 u0 Application Error: PKG}
+### prefix
+  mCurrentFocus=Window{a6 u0 PKGx/PKGx.MainActivity}
+### private
+  mCurrentFocus=Window{b7 u0 com.example.notes/com.example.notes.PRIVATE-NOTE-7731}
+### null
+  mCurrentFocus=null
+### none
+WINDOW MANAGER WINDOWS (dumpsys window windows)

@@ -1,0 +1,25 @@
+[package]
+name = "framebind-widgets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+framebind-core = { path = "../framebind-core", version = "0.1.0" }
+
+[dev-dependencies]
+# Tests read the accessibility tree (`App::accessibility_tree`), and check each one builds a
+# consumer tree, which panics on a malformed one (as framebind-core's tests do).
+accesskit.workspace = true
+accesskit_consumer.workspace = true
+# Tests read the scene's instance colors and shape text with the bundled font.
+framebind-render = { path = "../framebind-render" }
+framebind-text = { path = "../framebind-text" }
+# The counting allocator pins the heap operations of the dialog's island motion (`heap`), on a
+# `TestApp`; the island is chosen through a crate-private option the gallery cannot reach.
+framebind-test = { path = "../framebind-test" }
+
+[lints]
+workspace = true

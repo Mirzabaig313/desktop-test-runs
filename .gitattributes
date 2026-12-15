@@ -1,0 +1,3 @@
+# Check every file out byte for byte, on Windows too: the tests embed and compare fixture files
+# (wire vectors, golden lists, hashed sources) whose bytes a CRLF conversion would change.
+* -text

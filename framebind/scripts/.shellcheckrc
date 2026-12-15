@@ -1,0 +1,6 @@
+# ShellCheck 0.12.0 reads this for every script in this folder (`shellcheck scripts/*.sh`).
+# The *-test.sh scripts and compare.sh source their neighbours (compare.sh, measure.sh), so
+# ShellCheck follows those files: otherwise every global a test sets for a sourced function
+# reads as unused (SC2034) and every sourced file as not followed (SC1091).
+external-sources=true
+source-path=SCRIPTDIR

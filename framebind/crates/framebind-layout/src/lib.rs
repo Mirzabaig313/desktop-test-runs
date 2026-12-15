@@ -1,0 +1,29 @@
+//! A flexbox subset: flex layout in logical pixels, following the CSS Flexible Box Layout
+//! Level 1 length-resolution order (basis, hypothetical size, grow/shrink with min/max
+//! clamping), without `auto` margins or margin collapsing.
+//!
+//! Rows may wrap their children onto further lines ([`FlexWrap`]): lines are filled greedily,
+//! the `gap` also separates lines, grow, shrink and justify apply per line, and each line is as
+//! tall as its tallest child plus an equal share of any spare height. Columns never wrap, and
+//! there is no `wrap-reverse` or `align-content` choice.
+//!
+//! A wrapping row whose children fit on one line is laid out exactly as the same row without
+//! wrap. One deliberate difference from CSS: a wrapping row with no width of its own (sized to
+//! its content) whose children fit at the width offered to it, but not at its content width,
+//! stays on one line and fills the offered width; CSS would wrap it at its content width. The
+//! rule keeps the measuring pass and the layout pass in agreement.
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod flex;
+mod style;
+mod tree;
+
+#[cfg(test)]
+mod tests;
+
+pub use flex::MAX_DP;
+pub use style::{
+    Align, Dimension, Direction, Edges, FlexWrap, Frame, Justify, LayoutStyle, Offsets, Position,
+};
+pub use tree::{LayoutTree, Measure, NodeId};

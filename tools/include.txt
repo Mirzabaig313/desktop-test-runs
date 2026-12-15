@@ -1,0 +1,65 @@
+# What tools/sync.sh copies from the development repository: an allowlist, one path per line,
+# relative to that repository's root. A line ending in `/` takes the folder and everything under
+# it; any other line is one file. Nothing outside these lines is copied, so a new folder in the
+# development repository stays out until a line names it. A line that matches no file fails the
+# sync. `#` starts a comment line.
+
+# The workspace and its configuration.
+framebind/Cargo.toml
+framebind/Cargo.lock
+framebind/rust-toolchain.toml
+framebind/rustfmt.toml
+framebind/deny.toml
+framebind/.gitattributes
+framebind/.gitignore
+framebind/lints/
+
+# The code: crates, plugins (Rust and Kotlin halves, and their wire vectors), examples, the
+# patched accesskit_android (a workspace member and the target of [patch.crates-io]), scripts.
+framebind/crates/
+framebind/plugins/
+framebind/examples/
+framebind/vendor/
+framebind/scripts/
+
+# The scene-set golden file (crates/framebind-gallery/src/tests/scene_set/golden/mod.rs).
+framebind/screenshots/reference/
+
+# Docs files a test or script reads.
+# The public API lists (crates/framebind-core/tests/surface/mod.rs, used by every public_api test).
+framebind/docs/public-api/
+
+# Kotlin sources the Android crate's tests read (src/ime/tests/kotlin_twins.rs,
+# src/host/tests/lifecycle.rs, src/vsync/tests.rs).
+framebind/android/host/src/main/java/dev/framebind/host/RustBridge.kt
+framebind/android/host/src/main/java/dev/framebind/host/RustInputConnection.kt
+framebind/android/host/src/main/java/dev/framebind/host/PlatformFlings.kt
+framebind/android/host/src/main/java/dev/framebind/host/Clipboard.kt
+framebind/android/host/src/main/java/dev/framebind/host/HostView.kt
+framebind/android/host/src/main/java/dev/framebind/host/HostActivity.kt
+framebind/android/host/src/main/java/dev/framebind/host/plugin/PluginBridge.kt
+framebind/android/host/src/main/java/dev/framebind/host/plugin/PluginExecutors.kt
+# The shared request and back codes (src/ime/tests/request_codes.rs).
+framebind/android/host/src/test/resources/request-and-back-codes.txt
+# The manifest fixtures framebind-cli's tests read (src/project/tests/properties.rs).
+framebind/android/build-logic/src/test/resources/manifests/
+# The pinned files framebind-cli's drift test reads (tests/pins.rs).
+framebind/android/build-logic/src/main/java/dev/framebind/gradle/FramebindAppPlugin.java
+framebind/android/build-logic/src/main/java/dev/framebind/gradle/Executables.java
+framebind/android/build-logic/build.gradle.kts
+framebind/android/host/build.gradle.kts
+framebind/android/gradle/publishing.gradle.kts
+framebind/android/gradle/wrapper/gradle-wrapper.properties
+
+# The Apple C header and module map (tests/header.rs, src/ime/tests.rs), and the Swift shell
+# tests/page_colors.rs reads (iOS/HostView.swift, iOS/HostSceneDelegate.swift,
+# Common/HostSession.swift, and the macOS/ files the working tree adds): the whole folder, so a
+# file the test starts to read is not missed.
+framebind/apple/FramebindHost/Sources/FramebindHostFFI/include/framebind_host.h
+framebind/apple/FramebindHost/Sources/FramebindHostFFI/include/module.modulemap
+framebind/apple/FramebindHost/Sources/FramebindHost/
+
+# The test font the crates embed with include_bytes!, at its path beside framebind/, and its
+# licence (SIL Open Font License 1.1), which must travel with the font.
+website/public/pdf-fonts/MPLUS1p-Regular.ttf
+website/public/pdf-fonts/OFL.txt

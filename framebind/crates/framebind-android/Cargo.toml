@@ -1,0 +1,41 @@
+[package]
+name = "framebind-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# A library: an app's `cdylib` (such as `framebind-gallery-android`) links it and declares its root view
+# with `framebind_android::app!`; the JNI entry points are exported from that library.
+[lib]
+name = "framebind_android"
+crate-type = ["rlib"]
+
+[dependencies]
+# The accessibility bridge (`a11y`): the tree types and handler traits, and the Android adapter.
+# Not Android-only, so the host's accessibility tests run on the build machine.
+accesskit.workspace = true
+accesskit_android.workspace = true
+framebind-core = { path = "../framebind-core", version = "0.1.0" }
+framebind-host = { path = "../framebind-host", version = "0.1.0" }
+framebind-render = { path = "../framebind-render", version = "0.1.0" }
+framebind-text = { path = "../framebind-text", version = "0.1.0" }
+# Dead keys: an accent and a letter compose under NFC, as `KeyCharacterMap.getDeadChar` does.
+unicode-normalization.workspace = true
+# Wipes keyboard text and copies (a password among them) once they have crossed JNI.
+zeroize.workspace = true
+
+[dev-dependencies]
+# Host tests run the widget gallery as their app.
+framebind-gallery = { path = "../framebind-gallery" }
+# Host tests compare drawn colors with the theme.
+framebind-widgets = { path = "../framebind-widgets" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+ndk.workspace = true
+ndk-sys.workspace = true
+
+[lints]
+workspace = true

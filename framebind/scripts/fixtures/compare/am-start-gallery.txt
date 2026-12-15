@@ -1,0 +1,7 @@
+Starting: Intent { cmp=dev.framebind.gallery/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: dev.framebind.gallery/.MainActivity
+TotalTime: 341
+WaitTime: 343
+Complete

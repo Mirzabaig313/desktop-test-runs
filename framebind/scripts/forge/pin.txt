@@ -1,0 +1,20 @@
+# The forge release our arm64 Android and Apple builds load, checked by scripts/forge-pin.sh
+# before every forge build (spec docs/specs/2026-12-14-forge-codegen.md, section 3.2).
+# One key=value a line. codegen=llvm switches every build back to LLVM. llvm_units is a
+# comma-separated list of crates built on LLVM inside a forge build, by rustc's crate name
+# (underscores, as in --crate-name: read_fonts, not read-fonts); each entry needs a
+# comment line above this one with its reason and a line in D-PROC-18.
+version=0.2.0
+commit=3d67651fed3d7c99d6664f549d66b2c7a3504063
+asset=forge-v0.2.0-aarch64-apple-darwin.tar.gz
+asset_sha256=fbf9df2e8b109f3241b2130adabb8c2313338194b38fccd4c4a3cb4fab2fefa0
+sums_sha256=21fb6a0d679079eb0a3ded2798651fe5269779c73e32b1cb21a6db31ceb7f7bf
+plugin=backend/librustc_codegen_forge.dylib
+plugin_sha256=043f9a98e17dcc913c08a1428507797ef8a827dbae4cc24a73f3776b9edcb797
+rustc=1.100.1
+rustc_commit=20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+rustc_driver=librustc_driver-97877d6cb8c2c408.dylib
+signer=releases@forge.prismsdk.dev
+signer_fingerprint=SHA256:5fpb1Y0tJP7e8RoNyjAgQFWKK8eUx10bqI0J1/6Tyfc
+codegen=forge
+llvm_units=

@@ -1,0 +1,38 @@
+[package]
+name = "framebind-plugin-https"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
+license.workspace = true
+description = "A hardened HTTPS client plugin for Framebind apps: HTTPS only, allowed hosts, no redirects, a deadline, a body cap and cancellation."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "https", "http-client", "plugin"]
+categories = ["network-programming", "web-programming::http-client"]
+
+# What the app's build checks against its manifest and the plugin's native half: the channel,
+# whether its messages are sensitive, and the largest message. `max-message` is
+# `MAX_MESSAGE_BYTES` in `src/limits.rs`.
+[package.metadata.framebind]
+kind = "plugin"
+channel = "framebind.https"
+sensitive = true
+max-message = 33619968
+
+# The HTTPS plugin's Rust half: the requests, their checks against the hosts an app allows and
+# the framework's limits, the wire to the Kotlin half, the strict reply decoder and the client
+# that sends a request from a worker thread with a cancel token.
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+# Wipes the URLs, header values and bodies the plugin holds or drops; already used by
+# framebind-core.
+zeroize.workspace = true
+
+# `framebind-test` is the harness the tests build an app and a fake native side with.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+[lints]
+workspace = true

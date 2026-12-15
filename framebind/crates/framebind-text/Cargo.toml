@@ -1,0 +1,22 @@
+[package]
+name = "framebind-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+harfrust.workspace = true
+read-fonts.workspace = true
+rustybuzz.workspace = true
+swash.workspace = true
+ttf-parser.workspace = true
+unicode-linebreak.workspace = true
+unicode-segmentation.workspace = true
+framebind-render = { path = "../framebind-render", version = "0.1.0" }
+zeno.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

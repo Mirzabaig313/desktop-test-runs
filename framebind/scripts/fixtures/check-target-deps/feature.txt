@@ -1,0 +1,4 @@
+framebind-render v0.1.0 (/work/framebind/crates/framebind-render)
+├── ash feature "loaded"
+├── objc2-metal feature "MTLDevice"
+└── zeroize feature "default"

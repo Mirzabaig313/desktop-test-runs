@@ -1,0 +1,14 @@
+# ax-dump 1 pid=0
+# hand-written fixture in ax-dump's format, not a real dump: the SwiftUI twin's Fields page
+0	AXApplication	-	-	-	Framebind SwiftUI Twin	-	-
+1	AXMenuBar	-	-	0,0,1440,24	-	-	-
+2	AXMenuBarItem	-	AXPress	0,0,40,24	Twin	-	-
+2	AXMenuBarItem	-	AXPress	40,0,40,24	Help	-	-
+1	AXWindow	AXStandardWindow	AXRaise	120,90,820,640	Framebind SwiftUI Twin	-	-
+2	AXGroup	-	-	120,120,820,610	-	-	-
+3	AXButton	-	AXPress	130,130,60,30	Back	-	-
+3	AXStaticText	-	-	130,170,200,20	-	6	-
+3	AXTextField	-	AXConfirm	130,200,300,32	Email	0	-
+3	AXTextField	-	AXConfirm	130,240,300,32	Password	8	-
+3	AXButton	-	-	440,240,32,32	Show password	-	-
+3	AXButton	-	AXPress	130,290,80,32	Clear	-	-

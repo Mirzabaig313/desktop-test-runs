@@ -1,0 +1,21 @@
+Archive:  app-release.apk
+ Length   Method    Size  Cmpr    Date    Time   CRC-32   Name
+--------  ------  ------- ---- ---------- ----- --------  ----
+      56  Defl:N       51   9% 01-01-1981 01:01 786b3ea9  META-INF/com/android/build/gradle/app-metadata.properties
+      46  Defl:N       48  -4% 01-01-1981 01:01 b8ff6554  META-INF/version-control-info.textproto
+   64100  Stored    64100   0% 01-01-1981 01:01 08df6223  classes.dex
+ 4780008  Stored  4780008   0% 01-01-1981 01:01 c2dfd784  lib/arm64-v8a/libframebind_gallery_android.so
+ 5371592  Stored  5371592   0% 01-01-1981 01:01 d597c646  lib/x86_64/libframebind_gallery_android.so
+    1006  Defl:N      533  47% 01-01-1981 01:01 05ba09ef  kotlin/annotation/annotation.kotlin_builtins
+    8308  Defl:N     1834  78% 01-01-1981 01:01 1387abda  kotlin/collections/collections.kotlin_builtins
+    2674  Defl:N     1082  60% 01-01-1981 01:01 4aad3a53  kotlin/concurrent/atomics/atomics.kotlin_builtins
+     137  Defl:N      116  15% 01-01-1981 01:01 51120a1b  kotlin/coroutines/coroutines.kotlin_builtins
+     590  Defl:N      357  40% 01-01-1981 01:01 d3f25358  kotlin/internal/internal.kotlin_builtins
+   29399  Defl:N     5342  82% 01-01-1981 01:01 822356c5  kotlin/kotlin.kotlin_builtins
+    4184  Defl:N     1354  68% 01-01-1981 01:01 53cba89d  kotlin/ranges/ranges.kotlin_builtins
+    4827  Defl:N     1435  70% 01-01-1981 01:01 ddb416ef  kotlin/reflect/reflect.kotlin_builtins
+    2740  Defl:N      993  64% 01-01-1981 01:01 4d9db932  AndroidManifest.xml
+    2292  Defl:N      441  81% 01-01-1981 01:01 1be76344  res/4j.xml
+    1212  Stored     1212   0% 01-01-1981 01:01 8bd7cc9a  resources.arsc
+--------          -------  ---                            -------
+10273171         10230498   0%                            16 files

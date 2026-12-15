@@ -1,0 +1,25 @@
+[package]
+name = "framebind-linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The Linux host (`rlib`): Wayland and X11 under one binary, over `framebind-host`. An app reaches
+# it through `framebind-desktop`, whose manifest depends on it for `target_os = "linux"` only. It
+# builds on every target, so its tests run on any machine; only the OS calls are
+# `cfg(target_os = "linux")`.
+[lib]
+name = "framebind_linux"
+crate-type = ["rlib"]
+
+[dependencies]
+framebind-host = { path = "../framebind-host", version = "0.1.0" }
+
+[dev-dependencies]
+# The tests give `run` the widget gallery as their app.
+framebind-gallery = { path = "../framebind-gallery" }
+
+[lints]
+workspace = true

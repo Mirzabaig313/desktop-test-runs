@@ -1,0 +1,96 @@
+name: linux
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # gcc and libc6-dev: the linker and the glibc headers the page lock's constants test
+      # compiles against. mesa-vulkan-drivers and libvulkan1: lavapipe and the Vulkan loader.
+      # weston and xvfb: the Wayland and X11 displays. The host loads libwayland-client0,
+      # libxcb1, libxkbcommon0, libxkbcommon-x11-0 and libfontconfig1 at run time;
+      # fonts-noto-core gives fontconfig fonts to find.
+      - name: Install system packages
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc libc6-dev binutils \
+            mesa-vulkan-drivers libvulkan1 weston xvfb \
+            libwayland-client0 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 \
+            fonts-noto-core
+
+      # rustup reads the channel, components and targets of framebind/rust-toolchain.toml.
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      # actions/cache v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo
+            framebind/target
+          key: linux-cargo-${{ hashFiles('framebind/rust-toolchain.toml', 'framebind/Cargo.lock') }}
+          restore-keys: |
+            linux-cargo-
+
+      # A headless Wayland compositor and an X server, as the desktop container runs them.
+      - name: Start weston and Xvfb
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"
+          mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+          nohup weston --backend=headless --socket=wayland-1 >"$RUNNER_TEMP/weston.log" 2>&1 &
+          nohup Xvfb :99 -nolisten tcp >"$RUNNER_TEMP/xvfb.log" 2>&1 &
+          for _ in $(seq 1 20); do
+            if [ -S "$XDG_RUNTIME_DIR/wayland-1" ]; then break; fi
+            sleep 0.5
+          done
+          if [ ! -S "$XDG_RUNTIME_DIR/wayland-1" ]; then
+            echo "error: weston did not start in 10 s" >&2
+            cat "$RUNNER_TEMP/weston.log" >&2
+            exit 1
+          fi
+          {
+            echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+            echo "WAYLAND_DISPLAY=wayland-1"
+            echo "DISPLAY=:99"
+          } >>"$GITHUB_ENV"
+
+      - name: Test
+        run: cargo test --workspace --no-fail-fast
+
+      - name: Clippy (Linux desktop crates)
+        # Also after a failed test step, so one run reports both.
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo clippy
+          -p framebind-render -p framebind-text -p framebind-core -p framebind-layout
+          -p framebind-widgets -p framebind-host -p framebind-desktop -p framebind-linux
+          -p framebind-gallery-desktop
+          --all-targets -- -D warnings

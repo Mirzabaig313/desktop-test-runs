@@ -1,0 +1,598 @@
+//! The Glass look's tokens. A value's source is named where it is not obvious: "Mac table" is a
+//! value measured on a Mac Catalyst window (Mac idiom), "HIG" is Apple's Human Interface
+//! Guidelines, "UIKit" is a long-published UIKit default, and "to verify" is a value a device has
+//! not confirmed. Alpha is a byte: a fraction times 255, rounded.
+
+use framebind_core::{Density, Rgba, ShadowStyle};
+use framebind_widgets::{
+    Accent, ButtonShape, CheckboxStyle, ChipStyle, ColorRole, Colors, Controls, GlassTokens, Level,
+    Levels, ListStyle, LookInput, Material, Materials, RadioStyle, Radius, SPACE, SearchStyle,
+    SegmentedStyle, SliderStyle, SwitchStyle, TabBarStyle, Theme, ToggleShape, TopBarStyle,
+    TypeScale, TypeStyle, theme,
+};
+
+const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba {
+    Rgba(r, g, b, a)
+}
+
+const fn rgb(r: u8, g: u8, b: u8) -> Rgba {
+    Rgba(r, g, b, 255)
+}
+
+const CLEAR: Rgba = Rgba(0, 0, 0, 0);
+
+/// The colours that differ between the iPhone and the Mac, for one theme.
+struct Palette {
+    background: Rgba,
+    surface: Rgba,
+    surface_pressed: Rgba,
+    on_surface: Rgba,
+    on_surface_muted: Rgba,
+    outline: Rgba,
+    separator: Rgba,
+    /// `tertiaryLabel`.
+    faint: Rgba,
+}
+
+/// The colours both densities share, for one theme.
+struct Shared {
+    /// `systemBlue`, also the Mac's accent until a host feeds the user's choice.
+    primary: Rgba,
+    /// `systemRed`.
+    danger: Rgba,
+    /// A notice's danger container, opaque, from `systemRed` (the note above `LIGHT_SHARED`).
+    danger_container: Rgba,
+    /// The text on it, from `systemRed`.
+    on_danger_container: Rgba,
+    scrim: Rgba,
+    /// `tertiarySystemFill`.
+    fill: Rgba,
+    /// The Mac's `secondarySystemFill`; `Touch` takes it for a pointer on a phone or a tablet.
+    hover: Rgba,
+    /// `systemFill`: an off switch's track.
+    system_fill: Rgba,
+    /// `systemGreen`: an on switch's track.
+    green: Rgba,
+    /// `systemOrange`, `systemPurple` and `systemIndigo`: icon tiles. A blue tile is `primary`.
+    orange: Rgba,
+    purple: Rgba,
+    indigo: Rgba,
+}
+
+// iPhone: HIG and UIKit's published defaults, to verify on a device.
+const TOUCH_LIGHT: Palette = Palette {
+    background: rgb(242, 242, 247),
+    surface: rgb(255, 255, 255),
+    surface_pressed: rgb(209, 209, 214),
+    on_surface: rgb(0, 0, 0),
+    on_surface_muted: rgba(60, 60, 67, 153),
+    outline: rgb(198, 198, 200),
+    separator: rgba(60, 60, 67, 74),
+    // UIKit's `tertiaryLabel`: 60, 60, 67 at 0.30 (to verify on a device).
+    faint: rgba(60, 60, 67, 77),
+};
+const TOUCH_DARK: Palette = Palette {
+    background: rgb(0, 0, 0),
+    surface: rgb(28, 28, 30),
+    surface_pressed: rgb(58, 58, 60),
+    on_surface: rgb(255, 255, 255),
+    on_surface_muted: rgba(235, 235, 245, 153),
+    outline: rgb(56, 56, 58),
+    separator: rgba(84, 84, 88, 166),
+    // 235, 235, 245 at 0.30 (to verify on a device).
+    faint: rgba(235, 235, 245, 77),
+};
+// Mac: measured on Catalyst.
+const COMPACT_LIGHT: Palette = Palette {
+    background: rgb(236, 236, 236),
+    surface: rgb(255, 255, 255),
+    surface_pressed: rgba(120, 120, 128, 51),
+    on_surface: rgba(0, 0, 0, 216),
+    on_surface_muted: rgba(0, 0, 0, 127),
+    outline: rgb(231, 231, 232),
+    separator: rgba(0, 0, 0, 26),
+    // `tertiaryLabel`, measured on macOS 27.3: 0, 0, 0 at 0.259.
+    faint: rgba(0, 0, 0, 66),
+};
+const COMPACT_DARK: Palette = Palette {
+    background: rgb(30, 30, 30),
+    surface: rgb(50, 50, 50),
+    surface_pressed: rgba(120, 120, 128, 92),
+    on_surface: rgba(255, 255, 255, 216),
+    on_surface_muted: rgba(255, 255, 255, 140),
+    outline: rgb(42, 42, 44),
+    separator: rgba(255, 255, 255, 31),
+    // Measured on macOS 27.3: 255, 255, 255 at 0.247.
+    faint: rgba(255, 255, 255, 63),
+};
+
+// Blue, red and green are in the HIG's Color page; the rest is the Mac table. Orange, purple
+// and indigo were measured on macOS 27.3 (`NSColor`, sRGB), as were blue and green.
+// `systemFill` is the design's 4.4 (0.20 and 0.36). Apple has no danger container: a notice's
+// is `systemRed` at 0.12 over white in light and at 0.20 over the dark `Surface` in dark, made
+// opaque, with text of the red at 0.65 of its value in light and mixed 0.4 towards white in
+// dark (6.14:1 and 6.09:1; derived: there is no Apple value to check them against).
+const LIGHT_SHARED: Shared = Shared {
+    primary: rgb(0, 136, 255),
+    danger: rgb(255, 56, 60),
+    danger_container: rgb(255, 231, 232),
+    on_danger_container: rgb(166, 36, 39),
+    scrim: rgba(0, 0, 0, 51),
+    fill: rgba(118, 118, 128, 31),
+    hover: rgba(120, 120, 128, 41),
+    system_fill: rgba(120, 120, 128, 51),
+    green: rgb(52, 199, 89),
+    orange: rgb(255, 141, 40),
+    purple: rgb(203, 48, 224),
+    indigo: rgb(97, 85, 245),
+};
+const DARK_SHARED: Shared = Shared {
+    primary: rgb(0, 145, 255),
+    danger: rgb(255, 66, 69),
+    danger_container: rgb(73, 36, 38),
+    on_danger_container: rgb(255, 142, 143),
+    scrim: rgba(0, 0, 0, 122),
+    fill: rgba(118, 118, 128, 61),
+    hover: rgba(120, 120, 128, 82),
+    system_fill: rgba(120, 120, 128, 92),
+    green: rgb(48, 209, 88),
+    orange: rgb(255, 146, 48),
+    purple: rgb(219, 52, 242),
+    indigo: rgb(109, 124, 255),
+};
+
+/// White on this blue is 4.70:1, so a filled button's label reads; Apple's own blue is 3.52:1.
+const PRIMARY_FILL: Rgba = rgb(0, 113, 227);
+const ON_PRIMARY: Rgba = rgb(255, 255, 255);
+/// The accent at 0.12 and 0.20 as a tint (estimates, to verify against the twin's selected row).
+const TINT_ALPHA: u8 = 31;
+const TINT_STRONG_ALPHA: u8 = 51;
+/// The danger button's pressed fill is `systemRed` at 0.7 and its hover fill at 0.85, as a
+/// pressed prominent button dims its fill (to verify on a device). White on `systemRed` is
+/// 3.57:1 in light and 3.43:1 in dark, a recorded exception for danger labels.
+const DANGER_HOVER_ALPHA: u8 = 217;
+/// The fill a filled button draws, at 0.7, while it is pressed: a pressed prominent button dims
+/// the fill it shows (to verify on a device).
+const PRESSED_ALPHA: u8 = 179;
+/// The accent at 0.5 for the focus ring (to verify against the system's focus halo).
+const FOCUS_ALPHA: u8 = 128;
+
+fn palette(dark: bool, density: Density) -> &'static Palette {
+    match (density, dark) {
+        (Density::Compact, false) => &COMPACT_LIGHT,
+        (Density::Compact, true) => &COMPACT_DARK,
+        (_, false) => &TOUCH_LIGHT,
+        (_, true) => &TOUCH_DARK,
+    }
+}
+
+/// `color` with its alpha set to `alpha`.
+const fn with_alpha(color: Rgba, alpha: u8) -> Rgba {
+    Rgba(color.0, color.1, color.2, alpha)
+}
+
+/// The segmented thumb: white in the light theme, and `systemGray3`'s dark value in the dark one
+/// (the mock-up's, to verify on a device).
+const fn segment_thumb(dark: bool) -> Rgba {
+    if dark {
+        rgb(99, 99, 102)
+    } else {
+        rgb(255, 255, 255)
+    }
+}
+
+/// The accent roles: the look's own blue, or the app's accent for the theme. A filled button
+/// takes the accent itself, so the app checks its label's contrast.
+fn colors(dark: bool, density: Density, accent: Option<Accent>) -> Colors {
+    let (p, s) = (
+        palette(dark, density),
+        if dark { &DARK_SHARED } else { &LIGHT_SHARED },
+    );
+    let (primary, fill) = match accent {
+        Some(accent) => {
+            let color = if dark { accent.dark } else { accent.light };
+            (color, color)
+        }
+        None => (s.primary, PRIMARY_FILL),
+    };
+    let (switch_on, switch_off) = switch_tracks(dark, density, s, primary);
+    theme(dark)
+        .colors
+        .with_role(ColorRole::Background, p.background)
+        .with_role(ColorRole::Surface, p.surface)
+        .with_role(ColorRole::SurfacePressed, p.surface_pressed)
+        .with_role(ColorRole::OnSurface, p.on_surface)
+        .with_role(ColorRole::OnSurfaceMuted, p.on_surface_muted)
+        .with_role(ColorRole::Primary, primary)
+        .with_role(ColorRole::OnPrimary, ON_PRIMARY)
+        .with_role(ColorRole::PrimaryPressed, with_alpha(fill, PRESSED_ALPHA))
+        .with_role(ColorRole::Outline, p.outline)
+        .with_role(ColorRole::FieldBorder, field_border(dark))
+        .with_role(ColorRole::Danger, s.danger)
+        .with_role(ColorRole::Scrim, s.scrim)
+        .with_role(ColorRole::Separator, p.separator)
+        .with_role(ColorRole::Fill, s.fill)
+        .with_role(ColorRole::Hover, s.hover)
+        .with_role(ColorRole::Focus, with_alpha(primary, FOCUS_ALPHA))
+        .with_role(ColorRole::PrimaryFill, fill)
+        .with_role(ColorRole::DangerFill, s.danger)
+        .with_role(
+            ColorRole::DangerHover,
+            with_alpha(s.danger, DANGER_HOVER_ALPHA),
+        )
+        .with_role(
+            ColorRole::DangerPressed,
+            with_alpha(s.danger, PRESSED_ALPHA),
+        )
+        .with_role(ColorRole::OnDanger, ON_PRIMARY)
+        .with_role(ColorRole::SegmentTrack, s.fill)
+        .with_role(ColorRole::SegmentThumb, segment_thumb(dark))
+        .with_role(ColorRole::OnSegmentTrack, p.on_surface)
+        .with_role(ColorRole::ControlAccent, primary)
+        .with_role(ColorRole::SwitchOn, switch_on)
+        .with_role(ColorRole::TileBlue, s.primary)
+        .with_role(ColorRole::TileOrange, s.orange)
+        .with_role(ColorRole::TilePurple, s.purple)
+        .with_role(ColorRole::TileIndigo, s.indigo)
+        .with_role(ColorRole::TileGreen, s.green)
+        .with_role(ColorRole::OnTile, ON_PRIMARY)
+        .with_role(ColorRole::FieldBorderHover, field_border(dark))
+        .with_role(ColorRole::AccentTint, with_alpha(primary, TINT_ALPHA))
+        .with_role(
+            ColorRole::AccentTintStrong,
+            with_alpha(primary, TINT_STRONG_ALPHA),
+        )
+        .with_role(ColorRole::OnSurfaceFaint, p.faint)
+        .with_role(ColorRole::Icon, p.on_surface_muted)
+        .with_role(ColorRole::ChipOn, fill)
+        .with_role(ColorRole::OnChipOn, ON_PRIMARY)
+        .with_role(ColorRole::FillPressed, p.surface_pressed)
+        .with_role(ColorRole::SwitchKnob, ON_PRIMARY)
+        .with_role(ColorRole::SwitchOff, switch_off)
+        .with_role(ColorRole::SwitchOffHover, switch_off)
+        .with_role(ColorRole::DangerContainer, s.danger_container)
+        .with_role(ColorRole::OnDangerContainer, s.on_danger_container)
+}
+
+/// The on and off tracks of a switch: the iPhone's `systemGreen` and `systemFill` at `Touch`;
+/// at `Compact` the Mac's mini switch (L33, measured on macOS 27.3): the accent when on, and
+/// `systemFill` when off, black at alpha 25 in light and white at alpha 25 in dark. The Mac's
+/// off track is paler than the iPhone's, and the slider's track, which reads the same role,
+/// follows it.
+fn switch_tracks(dark: bool, density: Density, s: &Shared, accent: Rgba) -> (Rgba, Rgba) {
+    match (density, dark) {
+        (Density::Compact, false) => (accent, rgba(0, 0, 0, 25)),
+        (Density::Compact, true) => (accent, rgba(255, 255, 255, 25)),
+        _ => (s.green, s.system_fill),
+    }
+}
+
+/// A type style of `size` dp on a line of `line` dp, at `weight`. The line height is a multiple
+/// of the size.
+const fn style(size: f32, line: f32, weight: u16) -> TypeStyle {
+    TypeStyle::new(size, line / size).with_weight(weight)
+}
+
+const BOLD: u16 = 700;
+const SEMIBOLD: u16 = 600;
+const REGULAR: u16 = 400;
+
+/// Apple's text styles by role (HIG, Typography). iPhone: Large Title bold, Headline semibold,
+/// Body for body and labels, Footnote for captions. Mac: Title 2 bold, Headline bold, Body,
+/// Subheadline.
+fn type_scale(density: Density) -> TypeScale {
+    match density {
+        Density::Compact => TypeScale::new(
+            style(17.0, 22.0, BOLD),
+            style(13.0, 16.0, BOLD),
+            style(13.0, 16.0, REGULAR),
+            style(13.0, 16.0, REGULAR),
+            style(11.0, 14.0, REGULAR),
+        )
+        // macOS Large Title 26 / 32 and Title 1 22 / 26 (to verify against the twin).
+        .with_display(style(26.0, 32.0, BOLD))
+        .with_number(style(22.0, 26.0, SEMIBOLD)),
+        _ => TypeScale::new(
+            style(34.0, 41.0, BOLD),
+            style(17.0, 22.0, SEMIBOLD),
+            style(17.0, 22.0, REGULAR),
+            style(17.0, 22.0, REGULAR),
+            style(13.0, 18.0, REGULAR),
+        )
+        // Large Title 34 / 41 bold, the title's own; Title 2 22 / 28 for a figure (to verify on a
+        // device).
+        .with_display(style(34.0, 41.0, BOLD))
+        .with_number(style(22.0, 28.0, SEMIBOLD)),
+    }
+}
+
+/// The group radius is 26 on the iPhone (the mock-up's reading of iOS 26, to verify) and 12 on
+/// the Mac (to verify); the button radius of 6 is the Mac's (to verify). The medium radius is
+/// the default look's: the tables give no value for it.
+fn radius(density: Density) -> Radius {
+    match density {
+        Density::Compact => Radius::new(6.0, 12.0, 12.0, 999.0),
+        _ => Radius::new(8.0, 12.0, 26.0, 999.0),
+    }
+}
+
+/// A text field's border, 1 dp: Apple's `NSTextField` hairline, measured on the Mac and used for
+/// the iPhone until it is measured there.
+fn field_border(dark: bool) -> Rgba {
+    if dark {
+        rgb(42, 42, 43)
+    } else {
+        rgb(235, 235, 235)
+    }
+}
+
+/// The depth levels. A card is a grouped inset group: its group radius, no line, no shadow
+/// (design 8.4). A menu, a dialog and a snackbar take the values measured on the Mac (macOS 27.3,
+/// `NSMenu` and `NSAlert`) and used for the iPhone until it is measured there: a menu's radius is
+/// 12 and an alert's 26, no line, and one black shadow, 10 dp down, sigma 16.5, at 0.20. Apple
+/// has no snackbar, so it takes the menu's values (inferred). The dark shadow fit is rough (0.23,
+/// 10.5 dp down), so the dark theme uses the light values.
+fn levels(density: Density) -> Levels {
+    let shadow = ShadowStyle::new(10.0, 16.5, Rgba(0, 0, 0, 51));
+    let menu = Level::new(12.0).with_shadow(shadow);
+    Levels::new(
+        Level::new(radius(density).l),
+        menu,
+        menu,
+        Level::new(26.0).with_shadow(shadow),
+    )
+    .with_lift(lift(density))
+}
+
+/// A bordered button's shadow on the Mac, `0 1px 1px` at 0.08 (to verify): the `Compact` lift
+/// and the Mac slider knob's shadow.
+const COMPACT_LIFT: ShadowStyle = ShadowStyle::new(1.0, 0.5, Rgba(0, 0, 0, 20));
+
+/// The thumb's lift: a shadow and no line. On the iPhone it is the mock-up's `0 3px 8px` at
+/// 0.12; on the Mac it is [`COMPACT_LIFT`] (both to verify).
+fn lift(density: Density) -> Level {
+    let shadow = match density {
+        Density::Compact => COMPACT_LIFT,
+        _ => ShadowStyle::new(3.0, 4.0, Rgba(0, 0, 0, 31)),
+    };
+    Level::new(0.0).with_shadow(shadow)
+}
+
+/// The switch on the iPhone: the 61 x 28 track measured on the iPad idiom (design 4.5; 8.3's 51 x 31
+/// is the older iOS size). The 38 x 24 pill knob at an inset of 2 is the mock-up's, and no
+/// widening on press: both to verify on a device. The knob's shadow is the mock-up's `0 2px 6px`
+/// at 0.18.
+const SWITCH: SwitchStyle = SwitchStyle::new(
+    61.0,
+    28.0,
+    38.0,
+    2.0,
+    0.0,
+    ShadowStyle::new(2.0, 3.0, Rgba(0, 0, 0, 46)),
+);
+
+/// The Mac's switch is the mini switch of a grouped form (L33): SwiftUI's `Toggle` in a
+/// `.grouped` `Form` on macOS 27.3 is an `NSSwitch` of control size mini, a 36 x 16 capsule with
+/// a white 21 x 13 capsule knob 1.5 dp inside it (measured from its drawing). The knob's faint
+/// shadow is taken as the Mac's lift (to verify).
+const MINI_SWITCH: SwitchStyle = SwitchStyle::new(36.0, 16.0, 21.0, 1.5, 0.0, COMPACT_LIFT);
+
+/// The checkbox and the radio on the iPhone. iOS draws neither (HIG Toggles), so `Touch` draws
+/// the Mac's forms at a touch size: a 22 dp box of radius 6 and a 22 dp ring with an 8 dp centre
+/// (proposed, a choice with no iOS original). The 1.5 dp line is Soft's at this size and the 3 dp
+/// mark inset is the Mac's 2 in 16 scaled to 22 (both proposed). Their empty edge is
+/// `OnSurfaceMuted` (`secondaryLabel`, 3.30:1 and more), not the field's hairline (1.19:1), so
+/// an empty box can be seen.
+const CHECKBOX_STYLE_TOUCH: CheckboxStyle =
+    CheckboxStyle::new(22.0, 6.0, 1.5, 3.0).with_border_role(ColorRole::OnSurfaceMuted);
+const RADIO_TOUCH: RadioStyle =
+    RadioStyle::new(22.0, 1.5, 8.0).with_border_role(ColorRole::OnSurfaceMuted);
+
+/// The Mac's checkbox: the 16 dp box (design 4.5, measured), with a radius of 4, a 1 dp line and
+/// a 2 dp mark inset (to verify). Its empty edge is `OnSurfaceMuted` (L33): the text field's
+/// hairline is 1.11:1 on the dark card and 1.19:1 on the light one, which left an empty box unseen.
+const CHECKBOX_STYLE_COMPACT: CheckboxStyle =
+    CheckboxStyle::new(16.0, 4.0, 1.0, 2.0).with_border_role(ColorRole::OnSurfaceMuted);
+
+/// The Mac's radio: 16 dp with a 5 dp dot, measured on macOS 27.3 (`NSButton`); the 1 dp ring is
+/// the checkbox's line (to verify), in the checkbox's edge colour.
+const RADIO_COMPACT: RadioStyle =
+    RadioStyle::new(16.0, 1.0, 5.0).with_border_role(ColorRole::OnSurfaceMuted);
+
+/// The slider on the iPhone: 34 dp tall, as `UISlider` on the iPad idiom (design 4.5, measured).
+/// A 28 dp white thumb with the switch knob's shadow, a 4 dp track and no growth while pressed
+/// are to verify on a device. The track past the thumb is `systemFill` (`SwitchOff`).
+const SLIDER_TOUCH: SliderStyle = SliderStyle::new(4.0, 28.0, 28.0)
+    .with_height(34.0)
+    .with_track_role(ColorRole::SwitchOff)
+    .with_thumb(ColorRole::SwitchKnob, Some(SWITCH.knob_shadow));
+
+/// The Mac's slider: 16 dp tall, as `UISlider` on the Mac idiom (design 4.5). Measured on macOS
+/// 27.3 (`NSSliderCell` in a 200 x 16 frame): a 20 x 16 capsule knob and a bar rect 6 dp tall.
+/// The drawn track's thickness, no growth while pressed and the bordered button's lift
+/// ([`COMPACT_LIFT`]) as the knob's shadow are to verify.
+const SLIDER_COMPACT: SliderStyle = SliderStyle::new(6.0, 16.0, 16.0)
+    .with_thumb_width(20.0)
+    .with_height(16.0)
+    .with_track_role(ColorRole::SwitchOff)
+    .with_thumb(ColorRole::SwitchKnob, Some(COMPACT_LIFT));
+
+/// The tab bar, for both densities (a narrow `Compact` window shows it too): 62 dp tall, equal
+/// shares, a lozenge as wide as its item and 54 dp tall (inset 4, radius 27) that holds the icon
+/// and the label, 22 dp icons, 26 dp above the bottom and 21 dp from the sides (design 8.7's
+/// estimates). The lozenge is `Fill`, the opaque stand-in for the glass one; the label is 10 dp
+/// at weight 600 (the mock-up).
+const TAB_BAR: TabBarStyle = TabBarStyle::new(62.0, 0.0, 0.0, 54.0, 22.0, 26.0, 21.0)
+    .with_pill_role(ColorRole::Fill)
+    .with_label_in_pill()
+    .with_label(10.0, SEMIBOLD);
+
+/// Targets are 44 dp on the iPhone and 24 dp on the Mac (HIG, Accessibility; the Mac's 20 pt
+/// controls get a 24 dp hit area). The iPhone's 34.5 dp control height is the iPad idiom's
+/// (Catalyst, a stand-in); a button draws at it and is tapped over the 44 dp target. The Mac's heights are
+/// measured. A segmented control's track is 32 dp on the iPhone (`UISegmentedControl`'s measured
+/// height) and 24 dp on the Mac (design 8.3's 20 dp thumb in a 2 dp inset, to verify), and its
+/// chosen label is semibold. The focus ring is 3 dp outside the control with no gap; it shows only after key
+/// input, so the iPhone keeps it for a hardware keyboard.
+fn controls(density: Density) -> Controls {
+    match density {
+        Density::Compact => Controls::new(24.0, 24.0, 28.0, 0.5, 0.5, 3.0, 0.0)
+            .with_button_shape(ButtonShape::Rounded(6.0))
+            .with_toggle_shape(ToggleShape::Track)
+            .with_tonal_fill(ColorRole::Fill)
+            .with_segmented(
+                SegmentedStyle::new(24.0, 2.0, 0.0, 10.0).with_selected_weight(SEMIBOLD),
+            )
+            .with_switch(MINI_SWITCH)
+            .with_list(
+                ListStyle::new(34.0, 42.0, 12.0, 22.0, 22.0, 20.0, 16.0)
+                    .with_leading_gap(10.0)
+                    .with_tile(6.0, None),
+            )
+            .with_tab_bar(TAB_BAR)
+            .with_chip(ChipStyle::new(24.0, 9.0, 6.0, 12.0).with_fill(ColorRole::Fill))
+            .with_top_bar(TopBarStyle::new(52.0, 40.0, 35.0, 16.0))
+            .with_search(SearchStyle::new(
+                true,
+                ColorRole::Surface,
+                Some(ColorRole::FieldBorder),
+            ))
+            .with_checkbox(CHECKBOX_STYLE_COMPACT)
+            .with_radio(RADIO_COMPACT)
+            .with_slider(SLIDER_COMPACT),
+        _ => Controls::new(44.0, 34.5, 44.0, 0.0, 0.5, 3.0, 0.0)
+            .with_button_shape(ButtonShape::Capsule)
+            .with_toggle_shape(ToggleShape::Track)
+            .with_tonal_fill(ColorRole::Fill)
+            .with_segmented(
+                SegmentedStyle::new(32.0, 2.0, 0.0, 14.0).with_selected_weight(SEMIBOLD),
+            )
+            .with_switch(SWITCH)
+            .with_list(
+                ListStyle::new(52.0, 62.0, 16.0, 30.0, 40.0, 20.0, 20.0)
+                    .with_leading_gap(12.0)
+                    .with_tile(8.0, None),
+            )
+            .with_tab_bar(TAB_BAR)
+            .with_chip(ChipStyle::new(32.0, 12.0, 8.0, 14.0).with_fill(ColorRole::Fill))
+            .with_top_bar(TopBarStyle::new(44.0, 52.0, 44.0, 16.0))
+            .with_search(SearchStyle::new(true, ColorRole::Fill, None))
+            .with_checkbox(CHECKBOX_STYLE_TOUCH)
+            .with_radio(RADIO_TOUCH)
+            .with_slider(SLIDER_TOUCH),
+    }
+}
+
+/// The glass tokens of one theme.
+struct GlassSet {
+    /// Bars and floating controls, mixed over the processed backdrop (measured by eye).
+    tint: Rgba,
+    /// A sheet: the thickest (an estimate).
+    tint_sheet: Rgba,
+    /// The rim light's strongest stop (measured by eye).
+    highlight: Rgba,
+    /// The 0.5 dp edge that keeps the surface on white (measured by eye).
+    edge: Rgba,
+    /// The edge with Increase Contrast, 1 dp.
+    contrast_edge: Rgba,
+    /// The solid fill drawn instead of glass.
+    fallback: Rgba,
+}
+
+const LIGHT_GLASS: GlassSet = GlassSet {
+    tint: rgba(255, 255, 255, 61),
+    tint_sheet: rgba(255, 255, 255, 148),
+    highlight: rgba(255, 255, 255, 242),
+    edge: rgba(0, 0, 0, 18),
+    contrast_edge: rgba(0, 0, 0, 115),
+    fallback: rgb(246, 246, 248),
+};
+const DARK_GLASS: GlassSet = GlassSet {
+    tint: rgba(40, 40, 44, 41),
+    tint_sheet: rgba(30, 30, 32, 143),
+    highlight: rgba(255, 255, 255, 107),
+    edge: rgba(0, 0, 0, 71),
+    contrast_edge: rgba(255, 255, 255, 115),
+    fallback: rgb(38, 38, 40),
+};
+
+/// How far a regular surface blurs what is under it, in dp.
+const BLUR_DP: f32 = 12.0;
+/// How far a sheet blurs what is under it, in dp.
+const SHEET_BLUR_DP: f32 = 28.0;
+/// The band where the edge bends the backdrop, in dp (an estimate).
+const LENS_DP: f32 = 12.0;
+const EDGE_DP: f32 = 0.5;
+const CONTRAST_EDGE_DP: f32 = 1.0;
+
+/// A glass surface's tokens. With Reduce Transparency, Increase Contrast or power saving it is
+/// the opaque fallback: no blur, no lens, no rim light. Increase Contrast also gives it a 1 dp
+/// edge.
+fn glass_surface(set: &GlassSet, sheet: bool, input: LookInput) -> Material {
+    let border = if input.increase_contrast {
+        (CONTRAST_EDGE_DP, set.contrast_edge)
+    } else if input.reduce_transparency || input.power_saving {
+        (0.0, CLEAR)
+    } else {
+        (EDGE_DP, set.edge)
+    };
+    let opaque = input.reduce_transparency || input.increase_contrast || input.power_saving;
+    let glass = if opaque {
+        GlassTokens::new(
+            set.fallback,
+            set.fallback,
+            0.0,
+            0.0,
+            CLEAR,
+            border,
+            set.fallback,
+        )
+    } else {
+        let (tint, blur) = if sheet {
+            (set.tint_sheet, SHEET_BLUR_DP)
+        } else {
+            (set.tint, BLUR_DP)
+        };
+        GlassTokens::new(
+            tint,
+            tint,
+            blur,
+            LENS_DP,
+            set.highlight,
+            border,
+            set.fallback,
+        )
+    };
+    Material::Glass(glass)
+}
+
+/// Bars, floating controls and sheets are glass; a card, a grouped inset group, stays a solid
+/// `Surface` (HIG, Materials: not in the content layer). The tint over clear content is one value
+/// for both tints until the glass pass.
+fn materials(input: LookInput) -> Materials {
+    let set = if input.dark {
+        &DARK_GLASS
+    } else {
+        &LIGHT_GLASS
+    };
+    Materials::new(
+        glass_surface(set, false, input),
+        glass_surface(set, false, input),
+        glass_surface(set, true, input),
+        Material::Solid(ColorRole::Surface),
+    )
+}
+
+/// The Glass look's theme for `input`.
+pub(crate) fn glass_theme(input: LookInput) -> Theme {
+    let radius = radius(input.density);
+    Theme::new(
+        colors(input.dark, input.density, input.accent),
+        type_scale(input.density),
+        SPACE,
+        radius,
+    )
+    .with_controls(controls(input.density))
+    .with_materials(materials(input))
+    .with_levels(levels(input.density))
+}

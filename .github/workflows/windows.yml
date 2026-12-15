@@ -1,0 +1,63 @@
+name: windows
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # rustup reads the channel, components and targets of framebind/rust-toolchain.toml.
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      # actions/cache v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo
+            framebind/target
+          key: windows-cargo-${{ hashFiles('framebind/rust-toolchain.toml', 'framebind/Cargo.lock') }}
+          restore-keys: |
+            windows-cargo-
+
+      - name: Test
+        run: >-
+          cargo test --no-fail-fast
+          -p framebind-core -p framebind-layout -p framebind-text -p framebind-render
+          -p framebind-host -p framebind-desktop -p framebind-windows
+          -p framebind-gallery-desktop
+
+      - name: Clippy
+        # Also after a failed test step, so one run reports both.
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo clippy
+          -p framebind-core -p framebind-layout -p framebind-text -p framebind-render
+          -p framebind-host -p framebind-desktop -p framebind-windows
+          -p framebind-gallery-desktop
+          --all-targets -- -D warnings

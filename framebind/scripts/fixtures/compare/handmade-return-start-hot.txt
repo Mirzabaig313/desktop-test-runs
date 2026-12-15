@@ -1,0 +1,9 @@
+601600.00 4801234.56
+Starting: Intent { cmp=dev.framebind.gallery/.MainActivity }
+Status: ok
+LaunchState: HOT
+Activity: dev.framebind.gallery/.MainActivity
+TotalTime: 118
+WaitTime: 121
+Complete
+601600.19 4801235.10
