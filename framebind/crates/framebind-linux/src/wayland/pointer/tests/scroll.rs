@@ -3,7 +3,7 @@
 use framebind_core::{ScrollInput, ScrollInputPhase};
 
 use super::super::scroll::{
-    FINGER_REST_NS, MAX_SCROLL_MOVES, NOTCH_DP, NOTCH_VALUE120, VELOCITY_WINDOW_NS,
+    FINGER_REST_MS, MAX_SCROLL_MOVES, NOTCH_DP, NOTCH_VALUE120, VELOCITY_WINDOW_MS,
 };
 use super::*;
 
@@ -159,7 +159,7 @@ fn only_the_last_moves_give_the_velocity() {
     let values: Vec<f64> = [1.0; 10].into_iter().chain([20.0; 12]).collect();
     let inputs = finger_scroll(&values, 10, 0);
     assert_eq!(end_velocity(&inputs), [0.0, -3_000.0]);
-    assert!(i64::from(12 * 10) * NS_PER_MS > VELOCITY_WINDOW_NS);
+    const { assert!(12 * 10 > VELOCITY_WINDOW_MS) };
 }
 
 #[test]
@@ -174,10 +174,9 @@ fn a_fast_touchpad_fills_the_table() {
 
 #[test]
 fn rested_fingers_end_with_no_velocity() {
-    let rest_ms = u32::try_from(FINGER_REST_NS / NS_PER_MS).expect("a few ms");
-    let lifted = finger_scroll(&[10.0; 8], 10, rest_ms);
+    let lifted = finger_scroll(&[10.0; 8], 10, FINGER_REST_MS);
     assert_eq!(end_velocity(&lifted)[1], -1_500.0);
-    let rested = finger_scroll(&[10.0; 8], 10, rest_ms + 1);
+    let rested = finger_scroll(&[10.0; 8], 10, FINGER_REST_MS + 1);
     assert_eq!(end_velocity(&rested), [0.0; 2]);
     let one = finger_scroll(&[10.0], 10, 0);
     assert_eq!(end_velocity(&one), [0.0; 2], "one move has no speed");
@@ -205,6 +204,16 @@ fn a_wheel_notch_is_one_step() {
         FRAME,
     ];
     assert_eq!(scrolls(&mut pointer, &tilt), [step(NOTCH_PX, 0.0)]);
+}
+
+#[test]
+fn an_older_wheels_steps_are_notches() {
+    let mut pointer = inside();
+    let steps = |axis, steps| PointerSignal::AxisDiscrete { axis, steps };
+    let two = [WHEEL, steps(VERTICAL, -2), axis(10, VERTICAL, -20.0), FRAME];
+    assert_eq!(scrolls(&mut pointer, &two), [step(0.0, 2.0 * NOTCH_PX)]);
+    let most = [WHEEL, steps(VERTICAL, i32::MAX), FRAME];
+    assert!(scrolls(&mut pointer, &most)[0].dy_px.is_finite());
 }
 
 #[test]
@@ -289,11 +298,66 @@ fn an_ended_scroll_has_no_velocity() {
     assert_eq!(
         steps(&mut pointer, &[PointerSignal::Leave]),
         [
-            InputStep::Scroll(input(0.0, 0.0, still)),
+            InputStep::Scroll(ScrollInput::new(PX.0, PX.1, 0.0, 0.0, NO_TIME, still)),
             InputStep::HoverEnd
         ]
     );
     let mut again = Vec::new();
-    pointer.end(NOW, &mut |step| again.push(step));
+    pointer.end(&mut |step| again.push(step));
     assert_eq!(again, [], "nothing is open outside the window");
+}
+
+/// A finger's moves down of `value` units, one every `every_ms` from `first_ms` on, and the stop
+/// with the last of them, all read at `read_ns`, one event a little after the other.
+fn finger_burst(
+    pointer: &mut PointerState,
+    (first_ms, every_ms, moves): (u32, u32, u32),
+    value: f64,
+    read_ns: i64,
+) -> Vec<ScrollInput> {
+    const HANDLING_NS: i64 = 20_000;
+    let mut inputs = Vec::new();
+    let mut now_ns = read_ns;
+    let mut read = |signals: &[PointerSignal]| {
+        for signal in signals {
+            now_ns += HANDLING_NS;
+            inputs.extend(scrolls_at(pointer, now_ns, &[*signal]));
+        }
+    };
+    for i in 0..moves {
+        let time_ms = first_ms + i * every_ms;
+        read(&[FINGER, axis(time_ms, VERTICAL, value), FRAME]);
+    }
+    read(&[stop(first_ms + (moves - 1) * every_ms, VERTICAL), FRAME]);
+    inputs
+}
+
+/// 2 px every 10 ms: a slow scroll of 200 px/s.
+const SLOW: f64 = 2.0 / VIEWPORT.scale as f64;
+const SLOW_PX_PER_S: f32 = 200.0;
+
+fn assert_slow(inputs: &[ScrollInput]) {
+    let [vx, vy] = end_velocity(inputs);
+    assert!(vx == 0.0 && (vy + SLOW_PX_PER_S).abs() < 0.1, "{vx} {vy}");
+}
+
+#[test]
+fn a_stall_keeps_a_scrolls_velocity() {
+    let mut pointer = inside();
+    scrolls(&mut pointer, &[FINGER, axis(1_000, VERTICAL, SLOW), FRAME]);
+    let read_ns = NOW + 410 * NS_PER_MS;
+    let inputs = finger_burst(&mut pointer, (1_010, 10, 40), SLOW, read_ns);
+    assert_slow(&inputs);
+}
+
+#[test]
+fn a_first_burst_keeps_its_velocity() {
+    let inputs = finger_burst(&mut inside(), (1_000, 10, 40), SLOW, NOW);
+    assert_slow(&inputs);
+}
+
+#[test]
+fn a_scroll_of_an_instant_has_no_velocity() {
+    let inputs = finger_burst(&mut inside(), (1_000, 1, 4), 20.0, NOW);
+    assert_eq!(end_velocity(&inputs), [0.0; 2]);
 }

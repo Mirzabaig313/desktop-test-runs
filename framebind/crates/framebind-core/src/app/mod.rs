@@ -627,11 +627,13 @@ impl App {
     /// **Buttons.** All of the above is the primary button's ([`PointerButton::Primary`], also
     /// a finger's and a pen's). The button is read on `Down` and `Up` only: a `Move` is the
     /// gesture's whatever it names, and a `Cancel` ends the press of any button. The others
-    /// enter no gesture, call no [`on_down`](BuildCx::on_down), and leave the focus, key mode,
-    /// [`Env::press`] and the hovered element as they are:
+    /// enter no gesture, call no [`on_down`](BuildCx::on_down), and leave the focus, key mode
+    /// and the hovered element as they are; a press of one between two taps makes the second tap
+    /// a first one:
     ///
-    /// - a **secondary** press and release on one element run its
-    ///   [`on_secondary_click`](BuildCx::on_secondary_click), at the release;
+    /// - a **secondary** press is written to [`Env::press`] as a touch's is, so a widget that
+    ///   masks or closes on a press elsewhere does; a press and release on one element run its
+    ///   [`on_secondary_click_at`](BuildCx::on_secondary_click_at), at the release;
     /// - a **back** press and release call [`App::back`] with [`BackEvent::Invoked`], at the
     ///   release, when [`App::can_go_back`] is true, and nothing otherwise;
     /// - a **middle** and a **forward** press do nothing.

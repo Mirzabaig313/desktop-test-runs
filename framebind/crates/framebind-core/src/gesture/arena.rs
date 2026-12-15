@@ -184,6 +184,17 @@ impl Arena {
         self.gesture.as_ref().is_none_or(|g| g.pointer == pointer)
     }
 
+    /// Whether a gesture is in progress: a pointer went down and has not lifted or been
+    /// cancelled.
+    pub fn is_running(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    /// Forgets the last tap: another button was pressed since, so the next tap is a first one.
+    pub fn forget_tap(&mut self) {
+        self.last_tap = None;
+    }
+
     /// Frames are wanted for the gesture: the pointer moved since the last frame while a shown
     /// press, a won pan or a long-press drag is on a live element. A finger resting on any of
     /// them wants none: nothing moves until the next event. A press inside a scrollable that

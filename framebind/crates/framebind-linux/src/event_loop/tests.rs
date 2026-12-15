@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 
 use framebind_host::vsync_arm::{MAX_DEADLINE_DELAY_MS, NextWake};
 
-use super::{SocketStep, TimerSetting};
+use super::{DeadlineTimer, SocketStep, TimerSetting};
 
 #[test]
 fn a_blocked_flush_is_not_a_failure() {
@@ -127,4 +127,23 @@ fn a_blocked_flush_waits_for_room() {
         .expect("poll");
     assert!(!ready.display, "room is nothing to read");
     assert!(!ready.wake && !ready.timer && !ready.check);
+}
+
+#[test]
+fn a_timer_that_is_not_set_is_not_cancelled() {
+    let mut timer = DeadlineTimer::default();
+    let fires = TimerSetting::Fire {
+        secs: 0,
+        nanos: 5_000_000,
+    };
+    let deadline = NextWake::Deadline { delay_ms: 5 };
+    assert_eq!(timer.follow(NextWake::Nothing), TimerSetting::Keep);
+    assert_eq!(timer.follow(deadline), fires);
+    assert_eq!(timer.follow(NextWake::Unchanged), TimerSetting::Keep);
+    assert_eq!(timer.follow(deadline), fires, "a new wait replaces it");
+    assert_eq!(timer.follow(NextWake::Vsync), TimerSetting::Cancel);
+    assert_eq!(timer.follow(NextWake::Nothing), TimerSetting::Keep, "once");
+    timer.follow(deadline);
+    timer.fired();
+    assert_eq!(timer.follow(NextWake::Nothing), TimerSetting::Keep);
 }

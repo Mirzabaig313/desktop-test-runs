@@ -12,7 +12,7 @@ use framebind_host::host::{
     ACTION_DOWN, ACTION_MOVE, ACTION_POINTER_DOWN, ACTION_UP, TOOL_TYPE_FINGER,
 };
 
-use super::input::{Batch, EventClock, InputStep, MOUSE_POINTER, Moment};
+use super::input::{Batch, EventClock, InputStep, MOUSE_POINTER, Moment, NO_TIME};
 
 /// The most touches down at once: the host's ids are 0 to 31, and the mouse has the first.
 pub(crate) const MAX_TOUCHES: usize = 31;
@@ -100,7 +100,7 @@ impl TouchState {
             }
             TouchSignal::Up { time_ms, id } => (TouchPhase::Up, id, time_ms, None),
             TouchSignal::Frame => return self.apply_frame(moment, emit),
-            TouchSignal::Cancel => return self.end(moment.now_ns, emit),
+            TouchSignal::Cancel => return self.end(emit),
         };
         let change = TouchChange {
             phase,
@@ -116,10 +116,10 @@ impl TouchState {
 
     /// Ends every touch with no tap and no fling, and drops what the frame has so far. The later
     /// events of a touch that is still on the screen go nowhere.
-    pub(crate) fn end(&mut self, now_ns: i64, emit: &mut impl FnMut(InputStep)) {
+    pub(crate) fn end(&mut self, emit: &mut impl FnMut(InputStep)) {
         self.frame = Batch::default();
         for place in 0..MAX_TOUCHES {
-            self.cancel(place, now_ns, emit);
+            self.cancel(place, emit);
         }
     }
 
@@ -138,7 +138,7 @@ impl TouchState {
     /// The hover ends, so nothing stays hovered under a finger.
     fn down(&mut self, change: TouchChange, moment: &Moment, emit: &mut impl FnMut(InputStep)) {
         if let Some(lost) = self.place_of(change.id) {
-            self.cancel(lost, change.time_ns, emit);
+            self.cancel(lost, emit);
         }
         let alone = !self.is_pressed() && !moment.others_pressed;
         let free = self.places.iter().position(Option::is_none);
@@ -174,11 +174,11 @@ impl TouchState {
         }
     }
 
-    fn cancel(&mut self, place: usize, time_ns: i64, emit: &mut impl FnMut(InputStep)) {
+    fn cancel(&mut self, place: usize, emit: &mut impl FnMut(InputStep)) {
         if self.places[place].take().is_some() {
             emit(InputStep::Cancel {
                 pointer: pointer_id(place),
-                time_ns,
+                time_ns: NO_TIME,
             });
         }
     }

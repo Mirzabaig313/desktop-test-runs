@@ -208,8 +208,8 @@ pub(crate) struct Element {
     pub on_scroll_input: Option<ScrollInputHandler>,
     /// The axis `on_scroll_input` follows (meaningless without it).
     pub scroll_input_axis: Axis,
-    /// See [`BuildCx::on_secondary_click`](crate::BuildCx::on_secondary_click).
-    pub on_secondary_click: Option<PointHandler>,
+    /// See [`BuildCx::on_secondary_click_at`](crate::BuildCx::on_secondary_click_at).
+    pub on_secondary_click_at: Option<PointHandler>,
     /// See [`BuildCx::on_context_key`](crate::BuildCx::on_context_key).
     pub on_context_key: Option<ActivateHandler>,
     /// See [`BuildCx::on_key`](crate::BuildCx::on_key).
@@ -521,7 +521,7 @@ impl Tree {
             on_scroll_page: None,
             on_scroll_input: None,
             scroll_input_axis: Axis::Both,
-            on_secondary_click: None,
+            on_secondary_click_at: None,
             on_context_key: None,
             on_key: None,
             on_adjust: None,

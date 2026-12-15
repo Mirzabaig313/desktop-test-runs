@@ -33,6 +33,10 @@ pub(crate) struct WindowId(u32);
 impl WindowId {
     /// The id of the one window the process opens.
     pub(crate) const FIRST: WindowId = WindowId(1);
+
+    /// An id no window of the process has.
+    #[cfg(test)]
+    pub(crate) const OTHER: WindowId = WindowId(2);
 }
 
 /// The process's one window: its state `W` under its id.

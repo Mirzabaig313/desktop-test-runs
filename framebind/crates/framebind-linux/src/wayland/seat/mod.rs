@@ -1,10 +1,14 @@
 //! The seat the host takes its input from (`wl_seat`): which one of the compositor's, and which
 //! of its devices the host holds.
 //!
+//! Also which window the seat's pointer is over ([`PointerFocus`]).
+//!
 //! The host follows one seat, the first the compositor lists. When that seat goes away the next
 //! one is taken, and a seat that comes while the host has none is taken too.
 
 use std::ops::RangeInclusive;
+
+use crate::wayland::window::WindowId;
 
 /// The versions of `wl_seat` the host can use. `wl_pointer.frame` and the axis events a touchpad
 /// needs came with version 5; 8 has `axis_value120`, and 9 is the last one whose pointer and touch
@@ -50,6 +54,32 @@ pub(crate) fn choose_seat<'a>(
     seats
         .next()
         .map(|seat| (seat.name, seat.version.min(*SEAT_VERSIONS.end())))
+}
+
+/// The window the pointer is over, from its enter to its leave. Only those two events name a
+/// surface; the others are for this window.
+#[derive(Default)]
+pub(crate) struct PointerFocus {
+    over: Option<WindowId>,
+}
+
+impl PointerFocus {
+    /// The window the pointer's events are for now.
+    pub(crate) fn window(&self) -> Option<WindowId> {
+        self.over
+    }
+
+    /// The pointer entered `window`, or a surface the host did not make (`None`). Returns the
+    /// window to tell of a leave: the one it was over, when its own leave never came.
+    pub(crate) fn enter(&mut self, window: Option<WindowId>) -> Option<WindowId> {
+        let before = std::mem::replace(&mut self.over, window);
+        before.filter(|_| before != window)
+    }
+
+    /// The pointer left. Returns the window to tell.
+    pub(crate) fn leave(&mut self) -> Option<WindowId> {
+        self.over.take()
+    }
 }
 
 #[cfg(test)]

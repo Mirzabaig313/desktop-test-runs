@@ -32,7 +32,7 @@ fn target(double: bool) -> (TestApp, Log) {
                 on_long.borrow_mut().push("long press".to_owned())
             });
             let on_secondary = l.clone();
-            cx.on_secondary_click(button, move |x, y| {
+            cx.on_secondary_click_at(button, move |x, y| {
                 on_secondary
                     .borrow_mut()
                     .push(format!("secondary {x:.0} {y:.0}"))

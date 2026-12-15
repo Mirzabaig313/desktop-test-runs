@@ -139,7 +139,7 @@ impl Fixture {
         self.driver.core.submitted_frames()
     }
 
-    fn lines(&self) -> Vec<String> {
+    pub(super) fn lines(&self) -> Vec<String> {
         lines(&self.lines)
     }
 }

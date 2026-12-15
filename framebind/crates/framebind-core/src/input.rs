@@ -23,7 +23,7 @@ pub enum PointerButton {
     #[default]
     Primary,
     /// The button that asks for a context menu (the right one for most users): its click goes
-    /// to [`BuildCx::on_secondary_click`](crate::BuildCx::on_secondary_click).
+    /// to [`BuildCx::on_secondary_click_at`](crate::BuildCx::on_secondary_click_at).
     Secondary,
     /// The wheel's button. The app does nothing with it.
     Middle,

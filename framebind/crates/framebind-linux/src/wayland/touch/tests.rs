@@ -64,7 +64,7 @@ fn finger(action: i32, pointer: i32, x_px: f32) -> InputStep {
 fn cancel(pointer: i32) -> InputStep {
     InputStep::Cancel {
         pointer,
-        time_ns: NOW,
+        time_ns: NO_TIME,
     }
 }
 

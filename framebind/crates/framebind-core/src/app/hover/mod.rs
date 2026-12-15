@@ -31,13 +31,13 @@ pub(super) struct HoverState {
     /// hover. A frame looks again under it, since a scroll, a layout change or a rebuild moves
     /// what lies under a pointer that has not moved.
     at: Option<(f32, f32)>,
-    /// A mouse button is down, from its `Down` to its `Up` or a cancel: the hovered element stays
-    /// as it was, so a frame does not look again under the kept position.
+    /// The primary mouse button is down, from its `Down` to its `Up` or a cancel: the hovered
+    /// element stays as it was, so a frame does not look again under the kept position.
     pressed: bool,
 }
 
 impl HoverState {
-    /// Follows the mouse button from the app's pointer events.
+    /// Follows the primary mouse button from the app's pointer events.
     pub(super) fn note_pointer(&mut self, e: &PointerEvent) {
         match e.phase {
             PointerPhase::Down if e.kind == PointerKind::Mouse => self.pressed = true,
@@ -59,9 +59,9 @@ impl App {
     /// `true`. A move inside one hovered element calls nothing and makes no heap operation.
     /// [`App::cursor`] then answers for this path.
     ///
-    /// The position is kept. Each frame that paints looks again under it, except while a mouse
-    /// button is down. The pointer has not moved but a scroll, a layout change or a rebuild may
-    /// have moved what is under it: an element that now lies under
+    /// The position is kept. Each frame that paints looks again under it, except while the primary
+    /// mouse button is down. The pointer has not moved but a scroll, a layout change or a
+    /// rebuild may have moved what is under it: an element that now lies under
     /// it is entered, one that no longer does is left, and the cursor follows. That look makes
     /// no heap operation when the hovered element is the same, and nothing runs at rest. A
     /// handler that panics in it panics out of [`App::frame`] as the handlers of a ticker do.
@@ -71,8 +71,8 @@ impl App {
     ///
     /// **A hover is not a pointer event.** It never enters the gesture arena, never presses or
     /// taps, and changes neither the focus, [`Env::press`](crate::Env::press) nor key mode. It does not check an element's [enabled value](BuildCx::bind_enabled). A pointer
-    /// that is pressed is the host's [`App::pointer`] events; while a mouse button is down the
-    /// hovered element stays as it was, a frame's look under the kept position included.
+    /// that is pressed is the host's [`App::pointer`] events; while the primary mouse button is
+    /// down the hovered element stays as it was, a frame's look under the kept position included.
     ///
     /// Timers set by the handlers count from `time_ns` under the rule of [`App::pointer`]. A
     /// handler that panics does not stop the other: both run, the effects they woke run, then

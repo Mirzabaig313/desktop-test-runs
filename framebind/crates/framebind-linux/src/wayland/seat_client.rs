@@ -29,12 +29,9 @@ use crate::event_loop::now_ns;
 use crate::wayland::client::State;
 use crate::wayland::cursor::CursorChange;
 use crate::wayland::pointer::PointerSignal;
-use crate::wayland::seat::{Devices, ListedGlobal, choose_seat};
+use crate::wayland::seat::{Devices, ListedGlobal, PointerFocus, choose_seat};
 use crate::wayland::touch::TouchSignal;
 use crate::wayland::window::WindowId;
-
-/// The steps of a wheel's `axis_value120` in one step of the older `axis_discrete`.
-const DISCRETE_VALUE120: i32 = 120;
 
 /// The seat of the process and what draws its cursor.
 pub(super) struct SeatClient {
@@ -56,8 +53,7 @@ struct Seat {
 struct Pointer {
     pointer: WlPointer,
     shape: Option<WpCursorShapeDeviceV1>,
-    /// The window its last enter named, until its leave.
-    over: Option<WindowId>,
+    focus: PointerFocus,
 }
 
 impl Drop for Pointer {
@@ -84,7 +80,7 @@ impl Seat {
             self.pointer = Some(Pointer {
                 shape: shapes.map(|shapes| shapes.get_pointer(&pointer, qh, ())),
                 pointer,
-                over: None,
+                focus: PointerFocus::default(),
             });
         }
         if !offered.touch {
@@ -188,7 +184,7 @@ impl State {
         window.apply(&self.process, next);
     }
 
-    /// Hands one event of the pointer to the window `over`.
+    /// Hands one event of the pointer to the window `over`; nothing without one.
     fn pointer_event(&mut self, over: Option<WindowId>, signal: PointerSignal) {
         let Some(window) = over.and_then(|id| self.window.find(id)) else {
             return;
@@ -241,16 +237,13 @@ impl Dispatch<WlPointer, ()> for State {
             let Some(pointer) = state.process.seat.pointer_mut(wl_pointer) else {
                 return;
             };
-            let before = pointer.over;
-            match &event {
-                wl_pointer::Event::Enter { surface, .. } => pointer.over = window_of(surface),
-                wl_pointer::Event::Leave { .. } => pointer.over = None,
-                _ => {}
-            }
-            let over = pointer.over;
-            if before != over {
-                state.pointer_event(before, PointerSignal::Leave);
-            }
+            let left = match &event {
+                wl_pointer::Event::Enter { surface, .. } => pointer.focus.enter(window_of(surface)),
+                wl_pointer::Event::Leave { .. } => pointer.focus.leave(),
+                _ => None,
+            };
+            let over = pointer.focus.window();
+            state.pointer_event(left, PointerSignal::Leave);
             if let Some(signal) = pointer_signal(&event) {
                 state.pointer_event(over, signal);
             }
@@ -301,10 +294,12 @@ fn pointer_signal(event: &wl_pointer::Event) -> Option<PointerSignal> {
             time_ms,
             axis: axis.into(),
         },
-        // Sent in place of `axis_value120` to a seat under version 8.
-        wl_pointer::Event::AxisDiscrete { axis, discrete } => PointerSignal::AxisValue120 {
+        wl_pointer::Event::AxisDiscrete {
+            axis,
+            discrete: steps,
+        } => PointerSignal::AxisDiscrete {
             axis: axis.into(),
-            value120: discrete.saturating_mul(DISCRETE_VALUE120),
+            steps,
         },
         wl_pointer::Event::AxisValue120 { axis, value120 } => PointerSignal::AxisValue120 {
             axis: axis.into(),

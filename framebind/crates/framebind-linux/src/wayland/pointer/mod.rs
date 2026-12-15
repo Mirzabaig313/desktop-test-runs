@@ -5,7 +5,12 @@
 //! order they came, then the scrolling. An enter and a leave first apply what came before them.
 //!
 //! The primary button presses, and a pointer without it hovers; another button down changes
-//! neither (`docs/host-contract.md` §5). What is open ends in one place, [`PointerState::end`]: a leave,
+//! neither (`docs/host-contract.md` §5). A press keeps every move. Of the hovers only the newest
+//! counts, so one waits ([`WaitingHover`]) until something else of the pointer has to come after
+//! it, or until everything read at once is handled ([`PointerState::settle`]).
+//!
+//! The secondary button clicks at its press, as Linux desktops open a menu then: the app gets
+//! its press and its release together, and the release of the finger goes nowhere. What is open ends in one place, [`PointerState::end`]: a leave,
 //! an enter, the window suspended or closed, and the pointer or its seat gone all go through it.
 //! A leave ends a press although its button may be down: the compositor keeps the pointer on the
 //! surface while a button is down, so a leave then says that it took the button away, and its
@@ -17,8 +22,8 @@ use framebind_host::host::{
 };
 
 use super::cursor::CursorState;
-use super::input::{Batch, EventClock, InputStep, MOUSE_POINTER, Moment};
-use scroll::{AxisFrame, FingerScroll};
+use super::input::{Batch, EventClock, InputStep, MOUSE_POINTER, Moment, NO_TIME};
+use scroll::{AxisFrame, AxisTime, FingerScroll};
 
 pub(crate) mod scroll;
 
@@ -73,6 +78,11 @@ pub(crate) enum PointerSignal {
         axis: u32,
         value120: i32,
     },
+    /// A wheel's whole steps, which a seat under version 8 sends in place of `AxisValue120`.
+    AxisDiscrete {
+        axis: u32,
+        steps: i32,
+    },
     AxisStop {
         time_ms: u32,
         axis: u32,
@@ -99,6 +109,15 @@ struct ButtonChange {
     button: PointerButton,
     pressed: bool,
     time_ns: i64,
+}
+
+/// Where the pointer hovers, when the app has not been told yet.
+#[derive(Clone, Copy)]
+struct WaitingHover {
+    at: (f32, f32),
+    time_ns: i64,
+    /// Inside the window. A button held keeps the pointer on the surface outside it too.
+    inside: bool,
 }
 
 /// What came since the last `wl_pointer.frame`.
@@ -148,6 +167,7 @@ pub(crate) struct PointerState {
     at: Option<(f32, f32)>,
     held: HeldButtons,
     scroll: FingerScroll,
+    waiting: Option<WaitingHover>,
     frame: PointerFrame,
     pub(crate) cursor: CursorState,
 }
@@ -170,14 +190,14 @@ impl PointerState {
         match signal {
             PointerSignal::Enter { serial, x, y } => {
                 self.apply_frame(moment, emit);
-                self.leave(moment.now_ns, emit);
+                self.leave(emit);
                 self.inside = true;
                 self.cursor.entered(serial);
-                self.move_to(x, y, moment.now_ns, moment);
+                self.move_to(x, y, NO_TIME, moment);
             }
             PointerSignal::Leave => {
                 self.apply_frame(moment, emit);
-                self.leave(moment.now_ns, emit);
+                self.leave(emit);
             }
             _ if !self.inside => {}
             PointerSignal::Motion { time_ms, x, y } => {
@@ -212,24 +232,45 @@ impl PointerState {
                 axis,
                 value,
             } => {
-                let time_ns = self.clock.time_ns(time_ms, moment.now_ns);
-                self.frame.axes.add(axis, value, time_ns);
+                let time = self.axis_time(time_ms, moment);
+                self.frame.axes.add(axis, value, time);
             }
             PointerSignal::AxisSource(source) => self.frame.axes.set_source(source),
             PointerSignal::AxisValue120 { axis, value120 } => {
                 self.frame.axes.add_value120(axis, value120);
             }
+            PointerSignal::AxisDiscrete { axis, steps } => {
+                self.frame.axes.add_discrete(axis, steps);
+            }
             PointerSignal::AxisStop { time_ms, axis } => {
-                let time_ns = self.clock.time_ns(time_ms, moment.now_ns);
-                self.frame.axes.stop(axis, time_ns);
+                let time = self.axis_time(time_ms, moment);
+                self.frame.axes.stop(axis, time);
             }
             PointerSignal::Frame => self.apply_frame(moment, emit),
         }
     }
 
+    /// Tells the app where the pointer hovers, when that waits. The host calls it when everything
+    /// read at once is handled, and before a touch.
+    pub(crate) fn settle(&mut self, emit: &mut impl FnMut(InputStep)) {
+        let Some(hover) = self.waiting.take() else {
+            return;
+        };
+        let (x_px, y_px) = hover.at;
+        emit(if hover.inside {
+            InputStep::Hover {
+                x_px,
+                y_px,
+                time_ns: hover.time_ns,
+            }
+        } else {
+            InputStep::HoverEnd
+        });
+    }
+
     /// The pointer is over the window no longer, or is gone: nothing of it stays.
-    pub(crate) fn leave(&mut self, now_ns: i64, emit: &mut impl FnMut(InputStep)) {
-        self.end(now_ns, emit);
+    pub(crate) fn leave(&mut self, emit: &mut impl FnMut(InputStep)) {
+        self.end(emit);
         self.inside = false;
         self.at = None;
         self.cursor.left();
@@ -238,12 +279,20 @@ impl PointerState {
     /// Ends what is open, with no tap and no fling: the press, a finger's scroll and the hover.
     /// What the frame has so far is dropped, and the release of a button that is down goes
     /// nowhere. A pointer still over the window hovers again with its next move.
-    pub(crate) fn end(&mut self, now_ns: i64, emit: &mut impl FnMut(InputStep)) {
+    pub(crate) fn end(&mut self, emit: &mut impl FnMut(InputStep)) {
         self.frame = PointerFrame::default();
-        self.cancel_press(now_ns, emit);
-        self.scroll.cancel(now_ns, emit);
+        self.waiting = None;
+        self.cancel_press(emit);
+        self.scroll.cancel(emit);
         if self.inside {
             emit(InputStep::HoverEnd);
+        }
+    }
+
+    fn axis_time(&mut self, stamp_ms: u32, moment: &Moment) -> AxisTime {
+        AxisTime {
+            stamp_ms,
+            time_ns: self.clock.time_ns(stamp_ms, moment.now_ns),
         }
     }
 
@@ -258,16 +307,34 @@ impl PointerState {
         let frame = std::mem::take(&mut self.frame);
         if let Some((position, time_ns)) = frame.moved {
             self.at = Some(position);
-            emit(if self.is_pressed() {
-                touch(ACTION_MOVE, PointerButton::Primary, position, time_ns)
+            if self.is_pressed() {
+                emit(touch(
+                    ACTION_MOVE,
+                    PointerButton::Primary,
+                    position,
+                    time_ns,
+                ));
             } else {
-                hover(position, time_ns)
-            });
+                self.hover(position, time_ns, moment);
+            }
         }
         for change in frame.buttons.iter() {
+            self.settle(emit);
             self.button(change, moment, emit);
         }
-        self.scroll.frame(&frame.axes, self.at, moment, emit);
+        if !frame.axes.is_empty() {
+            self.settle(emit);
+            self.scroll.frame(&frame.axes, self.at, moment, emit);
+        }
+    }
+
+    /// The pointer hovers at `at`, in place of a hover that waits.
+    fn hover(&mut self, at: (f32, f32), time_ns: i64, moment: &Moment) {
+        self.waiting = Some(WaitingHover {
+            at,
+            time_ns,
+            inside: moment.is_inside(at),
+        });
     }
 
     /// A button went down or up at the pointer's last position. A press before any position,
@@ -282,6 +349,13 @@ impl PointerState {
         let Some(at) = self.at else {
             return;
         };
+        if button == PointerButton::Secondary {
+            if pressed {
+                emit(touch(ACTION_DOWN, button, at, time_ns));
+                emit(touch(ACTION_UP, button, at, time_ns));
+            }
+            return;
+        }
         if pressed {
             // The first press of a gesture ends whatever the app was left with, so it can never
             // block this one.
@@ -295,21 +369,17 @@ impl PointerState {
         } else if self.held.release(button) {
             emit(touch(ACTION_UP, button, at, time_ns));
             if button == PointerButton::Primary {
-                emit(if moment.is_inside(at) {
-                    hover(at, time_ns)
-                } else {
-                    InputStep::HoverEnd
-                });
+                self.hover(at, time_ns, moment);
             }
         }
     }
 
     /// Ends the press of every button.
-    fn cancel_press(&mut self, time_ns: i64, emit: &mut impl FnMut(InputStep)) {
+    fn cancel_press(&mut self, emit: &mut impl FnMut(InputStep)) {
         if !std::mem::take(&mut self.held).is_empty() {
             emit(InputStep::Cancel {
                 pointer: MOUSE_POINTER,
-                time_ns,
+                time_ns: NO_TIME,
             });
         }
     }
@@ -321,14 +391,6 @@ fn touch(action: i32, button: PointerButton, (x_px, y_px): (f32, f32), time_ns: 
         button,
         pointer: MOUSE_POINTER,
         tool_type: TOOL_TYPE_MOUSE,
-        x_px,
-        y_px,
-        time_ns,
-    }
-}
-
-fn hover((x_px, y_px): (f32, f32), time_ns: i64) -> InputStep {
-    InputStep::Hover {
         x_px,
         y_px,
         time_ns,

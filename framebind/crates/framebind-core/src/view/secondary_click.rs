@@ -1,4 +1,4 @@
-//! An element a right click asks for its context menu: [`BuildCx::on_secondary_click`].
+//! An element a right click asks for its context menu: [`BuildCx::on_secondary_click_at`].
 
 use super::BuildCx;
 use crate::element::ElementId;
@@ -21,8 +21,10 @@ impl BuildCx<'_> {
     /// ornament in it.
     ///
     /// A secondary press is no touch: it never taps, long-presses or drags, shows no press,
-    /// calls no [`on_down`](Self::on_down), and leaves the focus, the focus ring and
-    /// [`Env::press`](crate::Env::press) as they are.
+    /// calls no [`on_down`](Self::on_down), and leaves the focus and the focus ring as they are.
+    /// It is written to [`Env::press`](crate::Env::press) as a touch's is, so a field elsewhere
+    /// masks its shown password and an open menu elsewhere closes. A long press and a right
+    /// click are two handlers: an element that answers both registers both.
     /// [`App::pointer`](crate::App::pointer) says what a second button does while one is down.
     ///
     /// A keyboard and an accessibility service have no secondary click: give them the same menu
@@ -37,11 +39,11 @@ impl BuildCx<'_> {
     ///
     /// /// `row` opens the app's menu where it was right-clicked.
     /// fn with_menu(cx: &mut BuildCx, row: ElementId, menu_at: Signal<Option<(f32, f32)>>) {
-    ///     cx.on_secondary_click(row, move |x, y| menu_at.set(Some((x, y))));
+    ///     cx.on_secondary_click_at(row, move |x, y| menu_at.set(Some((x, y))));
     ///     cx.on_context_key(row, move || menu_at.set(Some((0.0, 0.0))));
     /// }
     /// ```
-    pub fn on_secondary_click(&mut self, e: ElementId, f: impl FnMut(f32, f32) + 'static) {
-        self.set_point_handler(e, f, |el| &mut el.on_secondary_click);
+    pub fn on_secondary_click_at(&mut self, e: ElementId, f: impl FnMut(f32, f32) + 'static) {
+        self.set_point_handler(e, f, |el| &mut el.on_secondary_click_at);
     }
 }

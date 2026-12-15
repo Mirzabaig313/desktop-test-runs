@@ -1,15 +1,15 @@
-//! The heap operations of a right click (rule 11 and guideline 48): its press and its release
-//! make none, the handler's call included; a handler that writes a signal adds what any write
-//! that reruns a binding costs. The counting allocator is this binary's global allocator, so it
-//! is its own test binary. `framebind-core` forbids `unsafe` and cannot count, so these tests
-//! live here.
+//! The heap operations of a right click (rule 11 and guideline 48): its press makes those of one
+//! write of `Env::press`, as a touch's write does, and its release makes none, the handler's call
+//! included; a handler that writes a signal adds what that write costs. The counting allocator is
+//! this binary's global allocator, so it is its own test binary. `framebind-core` forbids
+//! `unsafe` and cannot count, so these tests live here.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Dimension, ElementId, LayoutStyle, PointerButton, PointerEvent, PointerKind,
-    PointerPhase, Rgba, Signal, Visual, signal,
+    Axis, BuildCx, Dimension, ElementId, Env, LayoutStyle, PointerButton, PointerEvent,
+    PointerKind, PointerPhase, Rgba, Signal, Visual, signal,
 };
 use framebind_test::heap::{self, CountingAllocator, count};
 use framebind_test::{TestApp, TestAppConfig};
@@ -17,9 +17,14 @@ use framebind_test::{TestApp, TestAppConfig};
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// The heap operations of a right click on an element whose handler writes nothing: the hit path
-/// is a kept list, the press is a field of the app, and the handler's call scope is used again.
-const QUIET_CLICK_OPS: u64 = 0;
+/// The heap operations of the write of `Env::press` with nothing that reads it: the runtime's own
+/// cost, the same as for the write alone. The hit path is a kept list and the press is a field of
+/// the app, so the press of the button adds none. The box can be tapped and its root can be
+/// dragged, so the press has every recognizer to look past.
+const PRESS_WRITE_OPS: u64 = 2;
+
+/// The heap operations of a release whose handler writes nothing: its call scope is used again.
+const QUIET_RELEASE_OPS: u64 = 0;
 
 /// The heap operations of the handler's signal write, which reruns one binding: the runtime's
 /// own cost, the same as for a write with no click.
@@ -43,12 +48,15 @@ fn square(cx: &mut BuildCx, fill: impl Fn() -> Rgba + 'static) -> ElementId {
     e
 }
 
+/// The shade and the env, made inside the root's build.
+type Made = Rc<Cell<Option<(Signal<u8>, Env)>>>;
+
 /// The two boxes in a 400 px window at 1 px per dp, at rest, after each was clicked twice, with
-/// the clicks of the first and the shade of the second.
-fn warmed() -> (TestApp, Rc<Cell<u32>>, Signal<u8>) {
+/// the clicks of the first, the shade of the second and the app's env.
+fn warmed() -> (TestApp, Rc<Cell<u32>>, Signal<u8>, Env) {
     let clicks = Rc::new(Cell::new(0));
     let counted = Rc::clone(&clicks);
-    let made: Rc<Cell<Option<Signal<u8>>>> = Rc::default();
+    let made: Made = Rc::default();
     let out = Rc::clone(&made);
     let config = TestAppConfig {
         width_px: 400,
@@ -58,13 +66,15 @@ fn warmed() -> (TestApp, Rc<Cell<u32>>, Signal<u8>) {
     };
     let mut app = TestApp::from_config(config, move || {
         let shade = signal(0);
-        out.set(Some(shade));
         move |cx: &mut BuildCx| {
+            out.set(Some((shade, cx.env())));
             let root = cx.element();
+            cx.on_pan(root, Axis::Both, |_| {});
             let quiet = square(cx, || Rgba(240, 240, 240, 255));
-            cx.on_secondary_click(quiet, move |_, _| counted.set(counted.get() + 1));
+            cx.on_secondary_click_at(quiet, move |_, _| counted.set(counted.get() + 1));
+            cx.on_tap(quiet, || {});
             let lit = square(cx, move || Rgba(shade.get(), 30, 30, 255));
-            cx.on_secondary_click(lit, move |_, _| shade.update(|s| *s += 1));
+            cx.on_secondary_click_at(lit, move |_, _| shade.update(|s| *s += 1));
             cx.set_children(root, &[quiet, lit]);
             root
         }
@@ -76,7 +86,8 @@ fn warmed() -> (TestApp, Rc<Cell<u32>>, Signal<u8>) {
         }
         app.settle();
     }
-    (app, clicks, made.take().expect("built"))
+    let (shade, env) = made.take().expect("built");
+    (app, clicks, shade, env)
 }
 
 /// The secondary button going down or up at (`x`, `y`) dp.
@@ -88,12 +99,14 @@ fn button(app: &mut TestApp, phase: PointerPhase, (x, y): (f32, f32)) -> bool {
 }
 
 #[test]
-fn a_secondary_click_makes_no_heap_operation() {
-    let (mut app, clicks, _) = warmed();
+fn a_secondary_click_costs_one_press_write() {
+    let (mut app, clicks, _, env) = warmed();
+    let ((), written) = count(|| app.update(|| env.press.set(None)));
+    assert_eq!(written, PRESS_WRITE_OPS, "the write alone");
     for n in 3..20 {
         let (_, pressed) = count(|| button(&mut app, PointerPhase::Down, QUIET));
         let (_, released) = count(|| button(&mut app, PointerPhase::Up, QUIET));
-        assert_eq!((pressed, released), (QUIET_CLICK_OPS, QUIET_CLICK_OPS));
+        assert_eq!((pressed, released), (PRESS_WRITE_OPS, QUIET_RELEASE_OPS));
         assert_eq!(clicks.get(), n, "the handler ran");
     }
     app.assert_at_rest();
@@ -101,12 +114,12 @@ fn a_secondary_click_makes_no_heap_operation() {
 
 #[test]
 fn a_click_that_repaints_costs_one_write() {
-    let (mut app, _, shade) = warmed();
+    let (mut app, _, shade, _) = warmed();
     let ((), written) = count(|| app.update(|| shade.update(|s| *s += 1)));
     assert_eq!(written, BINDING_WRITE_OPS, "the write alone");
     app.settle();
     let (_, pressed) = count(|| button(&mut app, PointerPhase::Down, LIT));
-    assert_eq!(pressed, QUIET_CLICK_OPS, "the press");
+    assert_eq!(pressed, PRESS_WRITE_OPS, "the press");
     let (wanted, released) = count(|| button(&mut app, PointerPhase::Up, LIT));
     assert!(wanted, "the write repaints");
     assert_eq!(released, BINDING_WRITE_OPS, "the release");

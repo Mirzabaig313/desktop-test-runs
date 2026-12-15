@@ -6,8 +6,9 @@ use framebind_core::{
     ScrollInputPhase,
 };
 
+use super::touch_input::Verdict;
 use super::{ACTION_DOWN, ACTION_POINTER_DOWN, ACTION_POINTER_UP, ACTION_UP, MAX_POINTER_ID};
-use super::{HostCore, NoAccent, PointerSample, pointer_kind, touch_time};
+use super::{AccentHold, HostCore, PointerSample, pointer_kind, touch_time};
 
 impl HostCore {
     /// One button of a mouse going down or up, or a move with a button down
@@ -17,9 +18,22 @@ impl HostCore {
     ///
     /// The primary button is a touch. Any other one presses and releases only, so a move of it
     /// does nothing, and its press ends no gesture that is open: the app keeps the two apart.
-    pub fn mouse_button(&mut self, sample: PointerSample, button: PointerButton) -> bool {
+    ///
+    /// `accent` is the platform's held dead key, if it has one. A primary press drops it, as a
+    /// touch does, and so does the release of the back button while the app can go back, as
+    /// [`HostCore::back`] does. The other buttons move neither the caret nor the focus, so they
+    /// leave it.
+    ///
+    /// A click another app's window covers is dropped as a touch is, each button by itself. One
+    /// covered between its press and its release ends every press that is open.
+    pub fn mouse_button(
+        &mut self,
+        sample: PointerSample,
+        button: PointerButton,
+        accent: &mut impl AccentHold,
+    ) -> bool {
         if button == PointerButton::Primary {
-            return self.touch(sample, &mut NoAccent);
+            return self.touch(sample, accent);
         }
         let Some(id) = u32::try_from(sample.pointer)
             .ok()
@@ -37,10 +51,24 @@ impl HostCore {
         };
         let time_ns = touch_time(self.last_touch_ns, sample.time_ns);
         self.last_touch_ns = time_ns;
-        let event = PointerEvent::touch(phase, id, sample.x, sample.y, time_ns)
-            .with_kind(pointer_kind(sample.tool_type))
-            .with_button(button);
-        let wanted = self.pointer(event);
+        // A filter of its own: in the pointers' one a covered right click would take the moves
+        // and the release of a primary press of the same mouse with it.
+        let event =
+            match self
+                .obscured_buttons
+                .judge(sample.action, button_place(button), sample.flags)
+            {
+                Verdict::Pass => PointerEvent::touch(phase, id, sample.x, sample.y, time_ns)
+                    .with_kind(pointer_kind(sample.tool_type))
+                    .with_button(button),
+                Verdict::Drop => return false,
+                Verdict::Cancel => PointerEvent::cancel(time_ns),
+            };
+        let goes_back = button == PointerButton::Back
+            && event.phase == PointerPhase::Up
+            && self.app.can_go_back();
+        let mut wanted = goes_back && accent.drop_accent(&mut self.app);
+        wanted |= self.pointer(event);
         self.frame_due |= wanted;
         wanted
     }
@@ -75,6 +103,18 @@ impl HostCore {
         let limits = FlingConfig::default();
         self.app
             .set_fling_config(FlingConfig::new(curve, limits.min_speed, limits.max_speed));
+    }
+}
+
+/// The place of `button` in the filter of covered clicks, which has 32.
+fn button_place(button: PointerButton) -> u32 {
+    match button {
+        PointerButton::Primary => 0,
+        PointerButton::Secondary => 1,
+        PointerButton::Middle => 2,
+        PointerButton::Back => 3,
+        PointerButton::Forward => 4,
+        _ => 5,
     }
 }
 

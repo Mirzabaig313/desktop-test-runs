@@ -65,7 +65,8 @@ impl BuildCx<'_> {
     /// [`on_double_tap_at`](BuildCx::on_double_tap_at),
     /// [`on_long_press`](BuildCx::on_long_press),
     /// [`on_long_press_at`](BuildCx::on_long_press_at),
-    /// [`on_long_press_drag`](BuildCx::on_long_press_drag) and
+    /// [`on_long_press_drag`](BuildCx::on_long_press_drag),
+    /// [`on_secondary_click_at`](BuildCx::on_secondary_click_at) and
     /// [`on_activate`](BuildCx::on_activate), and no
     /// [`on_press_change`](BuildCx::on_press_change) with `true`, whether a touch, a key
     /// (Enter, Space, the D-pad centre) or an accessibility click asks. Enter or Space on `e`

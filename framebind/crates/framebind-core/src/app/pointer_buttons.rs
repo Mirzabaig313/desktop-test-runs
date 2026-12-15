@@ -1,20 +1,22 @@
 //! The buttons of a mouse other than the primary one, the part of [`App::pointer`] before the
-//! gesture: the secondary click ([`BuildCx::on_secondary_click`]) and the back button.
+//! gesture: the secondary click ([`BuildCx::on_secondary_click_at`]) and the back button.
 //!
 //! A mouse sends every button with one pointer id, and the gesture arena takes a second `Down`
 //! of its pointer for one whose `Up` was lost, and any `Up` of it for the end. So these presses
-//! never reach it: they are followed here, one at a time, and only while no gesture runs.
+//! never reach it: they are followed here, one at a time, and only while no gesture runs. A
+//! secondary press is told to the widgets as a touch is ([`Env::press`]), so what closes or
+//! masks on a press elsewhere does.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::App;
 use super::hit_path::{hit_path_into, local};
 use crate::accessibility;
-use crate::element::ElementId;
+use crate::element::{ElementId, Tree};
 use crate::input::{BackEvent, PointerButton, PointerEvent, PointerPhase};
 // Named only by the doc links.
 #[cfg(doc)]
-use crate::view::BuildCx;
+use crate::view::{BuildCx, Env};
 
 /// A press of a button other than the primary one, from its `Down` until it ends.
 struct HeldButton {
@@ -34,11 +36,30 @@ pub(super) struct PointerButtons {
     path: Vec<ElementId>,
 }
 
+/// What a secondary press whose hit path is `path` writes to [`Env::press`], the element a touch
+/// there would: the nearest one with a tap or press handler (the rule of
+/// `gesture::participants`, which makes a list for the drag handlers it meets), or else the
+/// innermost one hit. It makes no list, so the press costs no more than the write.
+fn pressed_on(tree: &Tree, path: &[ElementId]) -> Option<ElementId> {
+    let takes_press = |id: &ElementId| {
+        tree.elements.get(*id).is_some_and(|el| {
+            el.on_tap.is_some()
+                || el.on_tap_at.is_some()
+                || el.on_double_tap_at.is_some()
+                || el.on_press.is_some()
+        })
+    };
+    path.iter()
+        .copied()
+        .find(takes_press)
+        .or(path.first().copied())
+}
+
 impl App {
     /// Handles `e` when it is the press or the release of a button other than the primary one,
     /// and returns whether a frame is wanted. `None` for every other event, which goes on to
     /// the gesture: a primary `Down` ends the press held here first, and so does a `Cancel`.
-    /// `trusted` is whether the timers a handler sets count from the event's time.
+    /// `trusted` is whether the timers a handler or an effect sets count from the event's time.
     pub(super) fn other_button(&mut self, e: &PointerEvent, trusted: bool) -> Option<bool> {
         let primary = e.button == PointerButton::Primary;
         match e.phase {
@@ -47,6 +68,7 @@ impl App {
                 if primary {
                     return None;
                 }
+                let _at = trusted.then(|| self.clock.dispatch_at(e.time_ns));
                 self.hold_button(e);
             }
             PointerPhase::Up if !primary => {
@@ -64,27 +86,31 @@ impl App {
         Some(self.wants_frame())
     }
 
-    /// Follows the button `e` presses, unless a gesture runs. A position that is not finite is
-    /// on no element, so such a secondary press or release clicks nothing.
+    /// Follows the button `e` presses, unless a gesture runs, and tells the widgets of a
+    /// secondary press. A secondary press at a position that is not finite is on no element: it
+    /// tells nothing and its release clicks nothing.
     fn hold_button(&mut self, e: &PointerEvent) {
-        if self.gesture_runs() {
+        self.gesture.forget_tap();
+        if self.gesture.is_running() {
             return;
         }
-        let target = match e.button {
-            PointerButton::Secondary => self.secondary_target(e),
-            _ => None,
+        let on_screen = e.button == PointerButton::Secondary && e.x.is_finite() && e.y.is_finite();
+        let target = if on_screen {
+            self.secondary_target(e)
+        } else {
+            None
         };
         self.buttons.held = Some(HeldButton {
             pointer: e.id,
             button: e.button,
             target,
         });
-    }
-
-    /// Whether the arena follows a gesture. It then takes a `Down` of that gesture's pointer
-    /// only, so it refuses at least one of any two ids; with no gesture it takes both.
-    fn gesture_runs(&self) -> bool {
-        [0, 1].iter().any(|&id| !self.gesture.accepts_down(id))
+        if on_screen {
+            // The path is the one `secondary_target` found.
+            let pressed = pressed_on(&self.tree.borrow(), &self.buttons.path);
+            self.note_press(pressed);
+            self.flush_then_wipe();
+        }
     }
 
     /// Ends the press `e` releases, if it is the one held, and does what its button does.
@@ -116,7 +142,7 @@ impl App {
         self.buttons.path.iter().copied().find(|&id| {
             tree.elements
                 .get(id)
-                .is_some_and(|el| el.on_secondary_click.is_some())
+                .is_some_and(|el| el.on_secondary_click_at.is_some())
         })
     }
 
@@ -133,7 +159,7 @@ impl App {
         };
         let ran = catch_unwind(AssertUnwindSafe(|| {
             if self.activation_open(target) {
-                self.call(target, |el| &mut el.on_secondary_click, |h| h(x, y));
+                self.call(target, |el| &mut el.on_secondary_click_at, |h| h(x, y));
             }
         }));
         self.flush_then_finish(ran);

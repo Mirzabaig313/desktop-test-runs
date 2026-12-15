@@ -247,6 +247,7 @@ pub struct Env {
     /// The element the user last pressed, `None` at start: written on every touch `Down`
     /// with the element its press goes to (the nearest one on the hit path with a tap or
     /// press handler, else the innermost element hit, else `None` for a touch on nothing),
+    /// on the press of a mouse's secondary button in the same way (no other button writes it),
     /// on every accessibility `Click` with its target, and with the scroller when an
     /// accessibility scroll or a key pages it (as a finger's scroll starts with a `Down`).
     /// It is written each time, an equal
@@ -265,7 +266,7 @@ pub struct Env {
 /// Event handlers (`on_tap`, `on_tap_at`, `on_double_tap_at`, `on_press_change`, `on_long_press`,
 /// `on_long_press_at`, `on_long_press_drag`, `on_pan`, `on_down`, `on_down_and_end`, `on_back`,
 /// `on_reveal`, `on_activate`, `on_scroll_page`, `on_scroll_input`, `on_context_key`,
-/// `accessibility_action`) run each call in a fresh scope below the scope current when they were
+/// `on_secondary_click_at`, `accessibility_action`) run each call in a fresh scope below the scope current when they were
 /// registered, disposed before the next call: what a call creates (a signal, an effect, a
 /// [`ticker`](crate::ticker)) lives until the next call and goes with that scope, as what an
 /// effect run creates lives until its next run. For `on_pan`, `on_press_change` and tickers

@@ -23,7 +23,16 @@ import Foundation
 /// neither, so a check started behind another window still draws and ends. At terminate it stops
 /// the driver and ends the host first and releases the view after. Closing the window ends the app.
 ///
-/// Pointer, scroll, keys, text input, the menu bar and accessibility are not handled here.
+/// The view is the window's first responder. It hands the primary button's touches, the hover,
+/// the wheel and trackpad scrolls and the keys to the host; every call ends with the after-call
+/// step (`afterCall`): the frame it asked for, and the cursor Rust asks for. A window that stops
+/// being key, or is hidden, ends a press, a trackpad scroll, the hover and the keys held. The
+/// two-finger swipe may go back while the user's "Swipe between pages" setting is on, read before
+/// each trackpad scroll's begin (`followSwipeSetting`). The platform requests are taken and
+/// dropped: nothing here carries them out (no text input view, no pasteboard), and a request left
+/// waiting would keep a copy's text in Rust.
+///
+/// Text input, the menu bar and accessibility are not handled here.
 @MainActor
 class HostApp: NSObject, NSApplicationDelegate {
     /// The window's title: the bundle's display name, else its name, else the process's.
@@ -46,6 +55,8 @@ class HostApp: NSObject, NSApplicationDelegate {
     /// A change of the backing properties or the screen happened: the next layout sends `config`
     /// whatever it holds.
     private var configOwed = false
+    /// Whether the two-finger swipe may go back, as last sent; the host starts with it off.
+    private var trackpadBackOn = false
 
     /// Starts the app with `delegate` and runs its event loop. `NSApplication` holds its delegate
     /// weakly, so this call keeps it alive for as long as the loop runs.
@@ -65,10 +76,12 @@ class HostApp: NSObject, NSApplicationDelegate {
             let view = makeHostView(session)
             hostView = view
             window.contentView = view
+            window.makeFirstResponder(view)
             if !HostSession.isCheckRun {
                 window.onShownChange = { [weak self] shown in self?.setShown(shown) }
             }
             window.onScreenChange = { [weak self] in self?.displayChanged() }
+            window.onResignKey = { [weak self] in self?.hostView?.endPointerAndKeys() }
         } else {
             window.contentView = Self.errorView()
             if HostSession.isCheckRun { session.failCheck() }
@@ -92,9 +105,17 @@ class HostApp: NSObject, NSApplicationDelegate {
         hostView?.onBackingChange = nil
         hostView?.onAppearanceChange = nil
         hostView?.pageColor = nil
+        hostView?.onTouch = nil
+        hostView?.onCancelTouches = nil
+        hostView?.onHover = nil
+        hostView?.onHoverEnd = nil
+        hostView?.cursorCode = nil
+        hostView?.onScroll = nil
+        hostView?.onKey = nil
         hostView = nil
         window?.onShownChange = nil
         window?.onScreenChange = nil
+        window?.onResignKey = nil
         window?.contentView = nil
         window = nil
     }
@@ -119,9 +140,12 @@ class HostApp: NSObject, NSApplicationDelegate {
         driver.onFrame = { [weak self, weak view] in
             guard let session = self?.session else { return false }
             view?.pageIsDark = session.pageIsDark
+            self?.dropRequests()
+            view?.syncCursor()
             return false
         }
         self.driver = driver
+        connectInput(view)
         view.onInsets = { [weak self] left, top, right, bottom in
             guard let session = self?.session else { return }
             self?.afterCall(
@@ -135,13 +159,68 @@ class HostApp: NSObject, NSApplicationDelegate {
         return view
     }
 
-    /// What every call into the host ends with: the frame it asked for.
+    /// The view's input callbacks: each sends its call and ends with the after-call step.
+    private func connectInput(_ view: HostView) {
+        view.onTouch = { [weak self] sample in
+            guard let session = self?.session else { return }
+            self?.afterCall(session.touch(sample))
+        }
+        view.onCancelTouches = { [weak self] time in
+            guard let session = self?.session else { return }
+            self?.afterCall(session.cancelTouches(timeNanoseconds: time))
+        }
+        view.onHover = { [weak self] x, y, time in
+            guard let session = self?.session else { return }
+            self?.afterCall(session.hover(xPixels: x, yPixels: y, timeNanoseconds: time))
+        }
+        view.onHoverEnd = { [weak self] in
+            guard let session = self?.session else { return }
+            self?.afterCall(session.hoverEnd())
+        }
+        view.cursorCode = { [weak self] in self?.session?.cursor ?? Int32(FRAMEBIND_CURSOR_DEFAULT) }
+        view.onScroll = { [weak self] sample in
+            guard let self, let session = self.session else { return }
+            if sample.phase == ScrollInputPhase.begin { self.followSwipeSetting(session) }
+            self.afterCall(session.scroll(sample))
+        }
+        view.onKey = { [weak self] sample in
+            guard let session = self?.session else { return false }
+            let answer = session.key(sample)
+            self?.afterCall(answer.frame)
+            return answer.handled
+        }
+    }
+
+    /// Turns the two-finger Back on or off to follow the user's "Swipe between pages" setting, as
+    /// Safari does on this Mac (D-IOS-22). `NSEvent.isSwipeTrackingFromScrollEventsEnabled` has
+    /// no change notification, so it is read before each trackpad scroll's begin, the call that
+    /// may start a Back swipe, and sent only when it changed; the host starts with it off.
+    private func followSwipeSetting(_ session: HostSession) {
+        let on = NSEvent.isSwipeTrackingFromScrollEventsEnabled
+        guard on != trackpadBackOn else { return }
+        trackpadBackOn = on
+        session.setTrackpadBack(on)
+    }
+
+    /// What every call into the host ends with: the requests it queued taken, the frame it asked
+    /// for, and the cursor Rust asks for, since a tap or a hover may have changed it.
     private func afterCall(_ wanted: Bool) {
+        dropRequests()
         driver?.scheduleFrame(wanted)
+        hostView?.syncCursor()
+    }
+
+    /// Takes every platform request waiting and drops it. No request is carried out on the Mac
+    /// (no text input view, no pasteboard); taking them keeps the queue from growing, and the next
+    /// take or the host's end wipes a copy's text in Rust.
+    private func dropRequests() {
+        guard let session else { return }
+        while session.takeRequest() != nil {}
     }
 
     private func setShown(_ shown: Bool) {
         guard let session, let driver else { return }
+        if !shown { hostView?.endPointerAndKeys() }
         session.setForeground(shown)
         if shown {
             driver.scheduleFrame(true)

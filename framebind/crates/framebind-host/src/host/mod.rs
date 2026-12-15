@@ -258,6 +258,9 @@ pub struct HostCore {
     keep_text_in_background: bool,
     /// Drops obscured touches unless the app accepts them ([`AppConfig::accept_obscured_touches`]).
     obscured: ObscuredFilter,
+    /// The same for the buttons of a mouse other than the primary one, each in a place of its own
+    /// ([`HostCore::mouse_button`]).
+    obscured_buttons: ObscuredFilter,
     /// Every pointer event given to the app, in order.
     #[cfg(test)]
     pub(crate) sent: Vec<PointerEvent>,
@@ -297,6 +300,7 @@ impl HostCore {
         let renderer = config.renderer();
         let keep_text_in_background = config.keeps_text_in_background();
         let obscured = ObscuredFilter::new(config.accepts_obscured_touches());
+        let obscured_buttons = ObscuredFilter::new(config.accepts_obscured_touches());
         let page_colors = config.page_colors();
         let mut app = config.build(TextPainter::with_collection(fonts));
         let plugins = QueueNative::new(app.plugin_bridge());
@@ -367,6 +371,7 @@ impl HostCore {
             in_background: false,
             keep_text_in_background,
             obscured,
+            obscured_buttons,
             #[cfg(test)]
             sent: Vec::new(),
         }

@@ -38,7 +38,7 @@ use framebind_render::renderer_config::RendererConfig;
 
 use crate::run::DISPATCH_PANIC_EXIT_CODE;
 use crate::wayland::window::{Configure, Configured, WindowSize};
-use input::{NO_TIME, SeatInput};
+use input::SeatInput;
 
 mod input;
 
@@ -119,7 +119,7 @@ impl<W: SurfaceWindow> Driver<W> {
         }
         let was_suspended = std::mem::replace(&mut self.suspended, asked.suspended);
         if self.suspended && !was_suspended {
-            self.end_input(now_ns);
+            self.end_input();
         }
         let mut resized = false;
         if let Configured::Resized(viewport) =
@@ -226,7 +226,7 @@ impl<W: SurfaceWindow> Driver<W> {
     pub(crate) fn finish(&mut self, code: i32) {
         self.exit.get_or_insert(code);
         if !self.closed {
-            self.end_input(NO_TIME);
+            self.end_input();
         }
         self.close();
     }

@@ -7,7 +7,7 @@
 //! ([`Driver::finish`]). A panic is the exception: the app's state is not trusted after it, so
 //! the window closes with no further call into the app.
 
-use framebind_host::host::{HostCore, PointerSample};
+use framebind_host::host::{AccentHold, HostCore, NoAccent, PointerSample};
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 
@@ -18,37 +18,64 @@ use crate::wayland::pointer::{PointerSignal, PointerState};
 use crate::wayland::seat::Devices;
 use crate::wayland::touch::{TouchSignal, TouchState};
 
-/// No time: the core keeps the last one (`touch_time`).
-pub(super) const NO_TIME: i64 = 0;
-
 /// What the driver keeps of the seat.
-#[derive(Default)]
 pub(super) struct SeatInput {
     pointer: PointerState,
     touches: TouchState,
     /// The devices the shell holds.
     devices: Devices,
+    /// The keyboard's held accent. The host reads no keyboard, so there is none.
+    accent: NoAccent,
+}
+
+impl Default for SeatInput {
+    fn default() -> SeatInput {
+        SeatInput {
+            pointer: PointerState::default(),
+            touches: TouchState::default(),
+            devices: Devices::default(),
+            accent: NoAccent,
+        }
+    }
 }
 
 impl<W: SurfaceWindow> Driver<W> {
     /// Takes one event of the pointer, received at `now_ns`. `None` when nothing reached the
-    /// app: the event waits for its frame, or is dropped. No heap operation of its own.
+    /// app: the event waits for its frame, its hover waits for [`Driver::settle_hover`], or it is
+    /// dropped. No heap operation of its own.
     pub(crate) fn pointer(&mut self, signal: PointerSignal, now_ns: i64) -> Option<NextWake> {
         let moment = self.moment(self.seat.touches.is_pressed(), now_ns)?;
         let mut wanted = None;
-        self.seat
-            .pointer
-            .event(signal, &moment, &mut carry_out(&mut self.core, &mut wanted));
+        self.seat.pointer.event(
+            signal,
+            &moment,
+            &mut carry_out(&mut self.core, &mut self.seat.accent, &mut wanted),
+        );
         wanted.map(|wanted| self.input(wanted, now_ns))
     }
 
-    /// Takes one event of the touch screen, as [`Driver::pointer`] does one of the pointer.
+    /// Everything the connection had is handled: the app is told where the pointer hovers, once
+    /// for all its moves. `None` when no hover waits.
+    pub(crate) fn settle_hover(&mut self, now_ns: i64) -> Option<NextWake> {
+        if self.closed {
+            return None;
+        }
+        let mut wanted = None;
+        let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+        self.seat.pointer.settle(&mut emit);
+        drop(emit);
+        wanted.map(|wanted| self.input(wanted, now_ns))
+    }
+
+    /// Takes one event of the touch screen, as [`Driver::pointer`] does one of the pointer. A
+    /// hover that waits comes first: a touch ends the hover.
     pub(crate) fn touch(&mut self, signal: TouchSignal, now_ns: i64) -> Option<NextWake> {
         let moment = self.moment(self.seat.pointer.is_pressed(), now_ns)?;
         let mut wanted = None;
-        self.seat
-            .touches
-            .event(signal, &moment, &mut carry_out(&mut self.core, &mut wanted));
+        let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+        self.seat.pointer.settle(&mut emit);
+        self.seat.touches.event(signal, &moment, &mut emit);
+        drop(emit);
         wanted.map(|wanted| self.input(wanted, now_ns))
     }
 
@@ -61,23 +88,23 @@ impl<W: SurfaceWindow> Driver<W> {
         let held = std::mem::replace(&mut self.seat.devices, offered);
         let mut wanted = None;
         if held.pointer && !offered.pointer {
-            let mut emit = carry_out(&mut self.core, &mut wanted);
-            self.seat.pointer.leave(now_ns, &mut emit);
+            let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+            self.seat.pointer.leave(&mut emit);
         }
         if held.touch && !offered.touch {
-            let mut emit = carry_out(&mut self.core, &mut wanted);
-            self.seat.touches.end(now_ns, &mut emit);
+            let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+            self.seat.touches.end(&mut emit);
         }
         self.input(wanted.unwrap_or(false), now_ns)
     }
 
     /// Ends everything that is open, with no tap and no fling. The caller decides what wakes the
     /// app next.
-    pub(super) fn end_input(&mut self, now_ns: i64) {
+    pub(super) fn end_input(&mut self) {
         let mut wanted = None;
-        let mut emit = carry_out(&mut self.core, &mut wanted);
-        self.seat.pointer.end(now_ns, &mut emit);
-        self.seat.touches.end(now_ns, &mut emit);
+        let mut emit = carry_out(&mut self.core, &mut self.seat.accent, &mut wanted);
+        self.seat.pointer.end(&mut emit);
+        self.seat.touches.end(&mut emit);
     }
 
     /// What to set so that the cursor the app asks for shows; `None` when it shows already or
@@ -100,12 +127,13 @@ impl<W: SurfaceWindow> Driver<W> {
     }
 }
 
-/// Makes each step's call on `core`. `wanted` is `Some` once a step came, and true when one of
-/// them wants a frame.
-fn carry_out<'a>(
+/// Makes each step's call on `core`, with the keyboard's held `accent`. `wanted` is `Some` once a
+/// step came, and true when one of them wants a frame.
+fn carry_out<'a, A: AccentHold>(
     core: &'a mut HostCore,
+    accent: &'a mut A,
     wanted: &'a mut Option<bool>,
-) -> impl FnMut(InputStep) + use<'a> {
+) -> impl FnMut(InputStep) + use<'a, A> {
     move |step| {
         let wants = match step {
             InputStep::Touch {
@@ -119,6 +147,7 @@ fn carry_out<'a>(
             } => core.mouse_button(
                 PointerSample::new(action, pointer, tool_type, x_px, y_px, time_ns),
                 button,
+                accent,
             ),
             InputStep::Cancel { pointer, time_ns } => core.cancel_pointer(pointer, time_ns),
             InputStep::Hover {

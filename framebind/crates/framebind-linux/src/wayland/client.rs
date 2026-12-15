@@ -60,7 +60,7 @@ use crate::check::{
     CHECK_POLL_MS, CheckCounts, CheckRun, CheckStep, check_requested, read_cpu_ticks,
 };
 use crate::driver::{Driver, Guarded, guard_dispatch};
-use crate::event_loop::{Descriptors, SocketStep, TimerSetting, now_ns};
+use crate::event_loop::{DeadlineTimer, Descriptors, SocketStep, TimerSetting, now_ns};
 use crate::fonts::system_fonts;
 use crate::run::{NO_DEVICE_EXIT_CODE, NO_DISPLAY_EXIT_CODE};
 use crate::wake::WakeLatch;
@@ -120,6 +120,7 @@ pub(super) struct WindowState {
     frames: FrameSource<WaylandFrames>,
     /// The ticks the frame source's callbacks brought.
     ticks: Arc<Ticks>,
+    timer: DeadlineTimer,
     /// The last `xdg_toplevel.configure`, applied at its `xdg_surface.configure`.
     pending: Configure,
 }
@@ -143,11 +144,8 @@ impl WindowState {
         if next == NextWake::Vsync {
             self.frames.ask(&self.driver.core);
         }
-        if process
-            .descriptors
-            .set_timer(TimerSetting::of(next))
-            .is_err()
-        {
+        let setting = self.timer.follow(next);
+        if setting != TimerSetting::Keep && process.descriptors.set_timer(setting).is_err() {
             (self.driver.errors())(NO_DESCRIPTORS_LINE);
             self.driver.finish(NO_DISPLAY_EXIT_CODE);
         }
@@ -362,6 +360,7 @@ fn open_window(
         driver,
         frames: FrameSource::new(frames),
         ticks,
+        timer: DeadlineTimer::default(),
         window: Some(WaylandWindow {
             surface,
             xdg_surface,
@@ -411,7 +410,7 @@ fn run_loop<S: Fn()>(
         let unsent = flushed == SocketStep::WouldBlock;
         let Some(guard) = queue.prepare_read() else {
             // Events already queued: dispatch them before waiting.
-            if queue.dispatch_pending(state).is_err() {
+            if !dispatch(&mut queue, state) {
                 return lost(state);
             }
             continue;
@@ -427,7 +426,7 @@ fn run_loop<S: Fn()>(
         } else {
             drop(guard);
         }
-        if queue.dispatch_pending(state).is_err() {
+        if !dispatch(&mut queue, state) {
             return lost(state);
         }
         if ready.wake {
@@ -444,6 +443,7 @@ fn run_loop<S: Fn()>(
             state.process.descriptors.drain_timer();
             guard_dispatch(state, |state| {
                 let window = state.window.get_mut();
+                window.timer.fired();
                 let next = window.driver.deadline_reached();
                 window.apply(&state.process, next);
             });
@@ -453,6 +453,19 @@ fn run_loop<S: Fn()>(
             guard_dispatch(state, State::check_fired);
         }
     }
+}
+
+/// Runs the handlers of every event queued, then tells the app where the pointer hovers. False
+/// when the connection failed.
+fn dispatch(queue: &mut EventQueue<State>, state: &mut State) -> bool {
+    let dispatched = queue.dispatch_pending(state).is_ok();
+    guard_dispatch(state, |state| {
+        let window = state.window.get_mut();
+        if let Some(next) = window.driver.settle_hover(now_ns()) {
+            window.apply(&state.process, next);
+        }
+    });
+    dispatched
 }
 
 /// What a flush or a read of the connection did.

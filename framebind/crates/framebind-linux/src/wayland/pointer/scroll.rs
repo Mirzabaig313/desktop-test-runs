@@ -14,7 +14,7 @@
 
 use framebind_core::{ScrollInput, ScrollInputPhase};
 
-use crate::wayland::input::{InputStep, Moment};
+use crate::wayland::input::{InputStep, Moment, NO_TIME};
 
 /// `wl_pointer.axis`: the vertical one; the horizontal one is 1.
 const AXIS_VERTICAL: u32 = 0;
@@ -22,6 +22,9 @@ const AXIS_HORIZONTAL: u32 = 1;
 
 /// `wl_pointer.axis_source`: a finger on a touchpad.
 const SOURCE_FINGER: u32 = 1;
+
+/// One step of `axis_discrete` in `axis_value120`.
+const DISCRETE_VALUE120: i32 = 120;
 
 /// One notch of a wheel in `axis_value120`. A high-resolution wheel sends parts of it.
 pub(crate) const NOTCH_VALUE120: f64 = 120.0;
@@ -31,10 +34,13 @@ pub(crate) const NOTCH_VALUE120: f64 = 120.0;
 pub(crate) const NOTCH_DP: f64 = 48.0;
 
 /// How far back from the end a finger's moves count towards its velocity.
-pub(crate) const VELOCITY_WINDOW_NS: i64 = 100_000_000;
+pub(crate) const VELOCITY_WINDOW_MS: u32 = 100;
 
 /// Fingers that last moved longer than this before they lifted were at rest: no velocity.
-pub(crate) const FINGER_REST_NS: i64 = 50_000_000;
+pub(crate) const FINGER_REST_MS: u32 = 50;
+
+/// Moves that took less than this together say nothing of a speed: no velocity.
+pub(crate) const MIN_VELOCITY_SPAN_MS: u32 = 5;
 
 /// The moves kept for the velocity: the window of a touchpad that sends 320 a second.
 pub(crate) const MAX_SCROLL_MOVES: usize = 32;
@@ -51,6 +57,16 @@ fn direction(axis: u32) -> Option<usize> {
     }
 }
 
+/// When an axis event happened.
+#[derive(Clone, Copy)]
+pub(super) struct AxisTime {
+    /// The compositor's stamp. Two of one scroll are compared with each other only, so their
+    /// distance is right whatever the stamps count from and however late they are read.
+    pub(super) stamp_ms: u32,
+    /// The time on the frame clock.
+    pub(super) time_ns: i64,
+}
+
 /// The axis events of one frame.
 #[derive(Clone, Copy, Default)]
 pub(super) struct AxisFrame {
@@ -60,8 +76,8 @@ pub(super) struct AxisFrame {
     /// The sum of each direction's `axis_value120`, when the frame has one.
     values120: [Option<i32>; DIRECTIONS],
     stopped: [bool; DIRECTIONS],
-    /// The last event's time on the frame clock.
-    time_ns: Option<i64>,
+    /// The last event's time.
+    time: Option<AxisTime>,
 }
 
 impl AxisFrame {
@@ -70,12 +86,12 @@ impl AxisFrame {
     }
 
     /// A value along `axis`. An unknown axis and a value that is not finite are dropped.
-    pub(super) fn add(&mut self, axis: u32, value: f64, time_ns: i64) {
+    pub(super) fn add(&mut self, axis: u32, value: f64, time: AxisTime) {
         let Some(direction) = direction(axis).filter(|_| value.is_finite()) else {
             return;
         };
         self.values[direction] += value;
-        self.time_ns = Some(time_ns);
+        self.time = Some(time);
     }
 
     /// A wheel's value along `axis`, 120 a notch. An unknown axis is dropped.
@@ -86,11 +102,22 @@ impl AxisFrame {
         }
     }
 
+    /// A wheel's whole steps along `axis`, which a seat under version 8 sends in place of
+    /// `axis_value120`.
+    pub(super) fn add_discrete(&mut self, axis: u32, steps: i32) {
+        self.add_value120(axis, steps.saturating_mul(DISCRETE_VALUE120));
+    }
+
+    /// Whether the frame has no axis event.
+    pub(super) fn is_empty(&self) -> bool {
+        self.time.is_none() && self.values120 == [None; DIRECTIONS]
+    }
+
     /// The scrolling along `axis` stopped. An unknown axis is dropped.
-    pub(super) fn stop(&mut self, axis: u32, time_ns: i64) {
+    pub(super) fn stop(&mut self, axis: u32, time: AxisTime) {
         if let Some(direction) = direction(axis) {
             self.stopped[direction] = true;
-            self.time_ns = Some(time_ns);
+            self.time = Some(time);
         }
     }
 
@@ -114,7 +141,7 @@ impl AxisFrame {
 /// One move of a finger's scroll, in physical pixels.
 #[derive(Clone, Copy, Default)]
 struct ScrollMove {
-    time_ns: i64,
+    stamp_ms: u32,
     delta_px: [f32; DIRECTIONS],
 }
 
@@ -136,27 +163,28 @@ impl ScrollMoves {
         self.len += 1;
     }
 
-    /// The velocity in px/s at `end_ns`: the moves of the last [`VELOCITY_WINDOW_NS`] over the
+    /// The velocity in px/s at `end_ms`: the moves of the last [`VELOCITY_WINDOW_MS`] over the
     /// time they took. The first of them only starts the time, since how long it took is not
-    /// known. 0 when the fingers rested, with fewer than two moves in the window, when they all
-    /// have one time, and when the result is not finite.
-    fn velocity(&self, end_ns: i64) -> [f32; DIRECTIONS] {
+    /// known. 0 when the fingers rested, when the moves took less than
+    /// [`MIN_VELOCITY_SPAN_MS`], as one alone does, and when the result is not finite.
+    fn velocity(&self, end_ms: u32) -> [f32; DIRECTIONS] {
         const STILL: [f32; DIRECTIONS] = [0.0; DIRECTIONS];
         let moves = &self.moves[..self.len];
-        let recent = |window_ns: i64| {
-            move |m: &ScrollMove| (0..=window_ns).contains(&end_ns.saturating_sub(m.time_ns))
-        };
-        let Some(last) = moves.last().filter(|last| recent(FINGER_REST_NS)(last)) else {
+        // A stamp after the end wraps to a long time before it.
+        let recent =
+            |window_ms: u32| move |m: &ScrollMove| end_ms.wrapping_sub(m.stamp_ms) <= window_ms;
+        let Some(last) = moves.last().filter(|last| recent(FINGER_REST_MS)(last)) else {
             return STILL;
         };
-        let mut window = moves.iter().copied().filter(recent(VELOCITY_WINDOW_NS));
+        let mut window = moves.iter().copied().filter(recent(VELOCITY_WINDOW_MS));
         let Some(first) = window.next() else {
             return STILL;
         };
-        let seconds = (last.time_ns - first.time_ns) as f64 / 1e9;
-        if seconds <= 0.0 {
+        let span_ms = last.stamp_ms.wrapping_sub(first.stamp_ms);
+        if !(MIN_VELOCITY_SPAN_MS..=VELOCITY_WINDOW_MS).contains(&span_ms) {
             return STILL;
         }
+        let seconds = f64::from(span_ms) / 1e3;
         let mut moved = [0.0_f64; DIRECTIONS];
         for step in window {
             for (sum, delta_px) in moved.iter_mut().zip(step.delta_px) {
@@ -190,7 +218,8 @@ impl FingerScroll {
         moment: &Moment,
         emit: &mut impl FnMut(InputStep),
     ) {
-        let time_ns = axes.time_ns.unwrap_or(moment.now_ns);
+        let time_ns = axes.time.map_or(moment.now_ns, |time| time.time_ns);
+        let stamp_ms = axes.time.map_or(0, |time| time.stamp_ms);
         let dx_px = moment.to_px(axes.moved(0)).unwrap_or(0.0);
         let dy_px = moment.to_px(axes.moved(1)).unwrap_or(0.0);
         if let Some(at) = at.filter(|_| dx_px != 0.0 || dy_px != 0.0) {
@@ -203,7 +232,7 @@ impl FingerScroll {
                 scroll(ScrollInputPhase::Update);
                 self.at = Some(at);
                 self.moves.push(ScrollMove {
-                    time_ns,
+                    stamp_ms,
                     delta_px: [dx_px, dy_px],
                 });
             } else {
@@ -211,13 +240,13 @@ impl FingerScroll {
             }
         }
         if axes.ends() {
-            self.end(self.moves.velocity(time_ns), time_ns, emit);
+            self.end(self.moves.velocity(stamp_ms), time_ns, emit);
         }
     }
 
     /// Ends an open scroll that has no release: the content stays where it is.
-    pub(super) fn cancel(&mut self, now_ns: i64, emit: &mut impl FnMut(InputStep)) {
-        self.end([0.0; DIRECTIONS], now_ns, emit);
+    pub(super) fn cancel(&mut self, emit: &mut impl FnMut(InputStep)) {
+        self.end([0.0; DIRECTIONS], NO_TIME, emit);
     }
 
     fn end(&mut self, velocity: [f32; DIRECTIONS], time_ns: i64, emit: &mut impl FnMut(InputStep)) {

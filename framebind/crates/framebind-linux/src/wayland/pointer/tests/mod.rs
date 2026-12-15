@@ -46,7 +46,7 @@ const fn at(now_ns: i64) -> Moment {
     }
 }
 
-/// The steps of `signals`, all received at `NOW`.
+/// The steps of `signals`, all received at `NOW` in one read.
 fn steps(pointer: &mut PointerState, signals: &[PointerSignal]) -> Vec<InputStep> {
     steps_at(pointer, &at(NOW), signals)
 }
@@ -60,6 +60,7 @@ fn steps_at(
     for signal in signals {
         pointer.event(*signal, moment, &mut |step| steps.push(step));
     }
+    pointer.settle(&mut |step| steps.push(step));
     steps
 }
 
@@ -86,14 +87,27 @@ fn primary(action: i32, at: (f32, f32)) -> InputStep {
     press(action, PointerButton::Primary, at)
 }
 
-fn hovers(at: (f32, f32)) -> InputStep {
-    hover(at, NOW)
+fn hovers((x_px, y_px): (f32, f32)) -> InputStep {
+    InputStep::Hover {
+        x_px,
+        y_px,
+        time_ns: NOW,
+    }
 }
 
 const CANCEL: InputStep = InputStep::Cancel {
     pointer: MOUSE_POINTER,
-    time_ns: NOW,
+    time_ns: NO_TIME,
 };
+
+/// The hover of an enter, which has no time.
+fn enters((x_px, y_px): (f32, f32)) -> InputStep {
+    InputStep::Hover {
+        x_px,
+        y_px,
+        time_ns: NO_TIME,
+    }
+}
 
 /// Where (100, 100) is in physical pixels.
 const PX: (f32, f32) = (150.0, 150.0);
@@ -102,7 +116,7 @@ const PX: (f32, f32) = (150.0, 150.0);
 fn an_enter_hovers_at_its_frame() {
     let mut pointer = PointerState::default();
     assert_eq!(steps(&mut pointer, &[enter(1, 100.0, 100.0)]), []);
-    assert_eq!(steps(&mut pointer, &[FRAME]), [hovers(PX)]);
+    assert_eq!(steps(&mut pointer, &[FRAME]), [enters(PX)]);
 }
 
 #[test]
@@ -183,41 +197,51 @@ fn every_button_has_its_name() {
 }
 
 #[test]
-fn a_right_button_names_itself() {
-    let mut pointer = inside();
+fn a_right_button_clicks_at_its_press() {
     let click = [
-        button(10, BTN_RIGHT, PRESSED),
-        FRAME,
-        button(12, BTN_RIGHT, RELEASED),
+        press(ACTION_DOWN, PointerButton::Secondary, PX),
+        press(ACTION_UP, PointerButton::Secondary, PX),
+    ];
+    let mut pointer = inside();
+    let down = [button(10, BTN_RIGHT, PRESSED), FRAME];
+    assert_eq!(steps(&mut pointer, &down), click);
+    let up = [
+        motion(10, 102.0, 100.0),
+        button(10, BTN_RIGHT, RELEASED),
         FRAME,
     ];
     assert_eq!(
-        steps(&mut pointer, &click),
-        [
-            press(ACTION_DOWN, PointerButton::Secondary, PX),
-            press(ACTION_UP, PointerButton::Secondary, PX)
-        ]
+        steps(&mut pointer, &up),
+        [hovers((153.0, 150.0))],
+        "the finger's own release goes nowhere"
+    );
+    steps(&mut pointer, &[motion(10, 100.0, 100.0), FRAME]);
+    assert_eq!(steps(&mut pointer, &down), click, "and the next one clicks");
+    assert_eq!(
+        steps(&mut pointer, &[PointerSignal::Leave]),
+        [InputStep::HoverEnd],
+        "nothing is open"
     );
 }
 
 #[test]
 fn another_button_leaves_the_primary_press() {
     let mut pointer = pressed();
-    let right = [
-        button(12, BTN_RIGHT, PRESSED),
+    let back = [
+        button(12, BTN_SIDE, PRESSED),
         FRAME,
         motion(13, 102.0, 100.0),
         FRAME,
-        button(14, BTN_RIGHT, RELEASED),
+        button(14, BTN_SIDE, RELEASED),
         FRAME,
     ];
     let moved = (153.0, 150.0);
     assert_eq!(
-        steps(&mut pointer, &right),
+        steps(&mut pointer, &back),
         [
-            press(ACTION_DOWN, PointerButton::Secondary, PX),
+            press(ACTION_DOWN, PointerButton::Back, PX),
             primary(ACTION_MOVE, moved),
-            press(ACTION_UP, PointerButton::Secondary, moved)
+            press(ACTION_UP, PointerButton::Back, moved)
         ]
     );
     assert!(pointer.is_pressed());
@@ -227,7 +251,7 @@ fn another_button_leaves_the_primary_press() {
 fn only_the_primary_button_stops_the_hover() {
     let mut pointer = inside();
     let drag = [
-        button(10, BTN_RIGHT, PRESSED),
+        button(10, BTN_SIDE, PRESSED),
         FRAME,
         motion(11, 102.0, 100.0),
         FRAME,
@@ -235,7 +259,7 @@ fn only_the_primary_button_stops_the_hover() {
     assert_eq!(
         steps(&mut pointer, &drag),
         [
-            press(ACTION_DOWN, PointerButton::Secondary, PX),
+            press(ACTION_DOWN, PointerButton::Back, PX),
             hovers((153.0, 150.0))
         ]
     );
@@ -338,7 +362,7 @@ fn a_leave_takes_the_held_button() {
     ];
     assert_eq!(
         steps(&mut pointer, &back),
-        [hovers(PX), primary(ACTION_DOWN, PX)],
+        [enters(PX), primary(ACTION_DOWN, PX)],
         "the old release goes nowhere, and the next press is a first one"
     );
 }
@@ -348,7 +372,7 @@ fn an_enter_ends_what_was_open() {
     let mut pointer = pressed();
     assert_eq!(
         steps(&mut pointer, &[enter(2, 100.0, 100.0), FRAME]),
-        [CANCEL, InputStep::HoverEnd, hovers(PX)]
+        [CANCEL, InputStep::HoverEnd, enters(PX)]
     );
     assert!(!pointer.is_pressed());
 }
@@ -359,7 +383,8 @@ fn what_came_before_a_leave_counts() {
     let signals = [button(12, BTN_LEFT, RELEASED), PointerSignal::Leave, FRAME];
     assert_eq!(
         steps(&mut pointer, &signals),
-        [primary(ACTION_UP, PX), hovers(PX), InputStep::HoverEnd]
+        [primary(ACTION_UP, PX), InputStep::HoverEnd],
+        "and the hover it left is over"
     );
 }
 
@@ -367,7 +392,7 @@ fn what_came_before_a_leave_counts() {
 fn an_ended_press_has_no_release() {
     let mut pointer = pressed();
     let mut ended = Vec::new();
-    pointer.end(NOW, &mut |step| ended.push(step));
+    pointer.end(&mut |step| ended.push(step));
     assert_eq!(ended, [CANCEL, InputStep::HoverEnd]);
     let later = [
         button(12, BTN_LEFT, RELEASED),
@@ -401,17 +426,49 @@ fn a_press_beside_a_touch_is_a_further_one() {
 
 #[test]
 fn events_keep_their_own_times() {
-    let mut pointer = inside();
-    steps(&mut pointer, &[motion(100, 1.0, 1.0), FRAME]);
+    let mut pointer = pressed();
     let read = at(NOW + 16 * NS_PER_MS);
-    let moves = [motion(108, 2.0, 2.0), FRAME, motion(116, 4.0, 4.0), FRAME];
+    let moves = [motion(18, 2.0, 2.0), FRAME, motion(26, 4.0, 4.0), FRAME];
+    let moved = |at, time_ns| touch(ACTION_MOVE, PointerButton::Primary, at, time_ns);
     assert_eq!(
         steps_at(&mut pointer, &read, &moves),
         [
-            hover((3.0, 3.0), NOW + 8 * NS_PER_MS),
-            hover((6.0, 6.0), NOW + 16 * NS_PER_MS)
+            moved((3.0, 3.0), NOW + 8 * NS_PER_MS),
+            moved((6.0, 6.0), NOW + 16 * NS_PER_MS)
         ],
-        "two frames read at once"
+        "two frames read at once, and a press keeps every move"
+    );
+}
+
+#[test]
+fn many_motions_in_one_read_are_one_hover() {
+    let mut pointer = inside();
+    let motions: Vec<_> = (0..16)
+        .flat_map(|i| [motion(10 + i, f64::from(i), 1.0), FRAME])
+        .collect();
+    assert_eq!(steps(&mut pointer, &motions), [hovers((22.5, 1.5))]);
+}
+
+#[test]
+fn a_waiting_hover_comes_before_the_next_step() {
+    let mut pointer = inside();
+    let wheel = [
+        motion(10, 2.0, 2.0),
+        FRAME,
+        PointerSignal::AxisDiscrete { axis: 0, steps: 1 },
+        FRAME,
+        motion(11, 4.0, 4.0),
+        FRAME,
+        button(11, BTN_LEFT, PRESSED),
+        FRAME,
+    ];
+    let made = steps(&mut pointer, &wheel);
+    assert_eq!(made.len(), 4, "{made:?}");
+    assert_eq!(made[0], hovers((3.0, 3.0)));
+    assert!(matches!(made[1], InputStep::Scroll(_)));
+    assert_eq!(
+        made[2..],
+        [hovers((6.0, 6.0)), primary(ACTION_DOWN, (6.0, 6.0))]
     );
 }
 
@@ -448,4 +505,34 @@ fn decoding_the_pointer_makes_no_heap_operation() {
     });
     assert_eq!(ops, 0);
     assert_eq!(made, 9, "every kind of step");
+}
+
+#[test]
+fn a_move_outside_the_window_ends_the_hover() {
+    let mut pointer = inside();
+    let drag_out = [
+        button(10, BTN_SIDE, PRESSED),
+        FRAME,
+        motion(11, -5.0, 100.0),
+        FRAME,
+    ];
+    assert_eq!(
+        steps(&mut pointer, &drag_out),
+        [
+            press(ACTION_DOWN, PointerButton::Back, PX),
+            InputStep::HoverEnd
+        ],
+        "only another button holds the pointer"
+    );
+}
+
+#[test]
+fn a_press_and_a_leave_in_one_frame_end() {
+    let mut pointer = inside();
+    let taken = [button(10, BTN_LEFT, PRESSED), PointerSignal::Leave, FRAME];
+    assert_eq!(
+        steps(&mut pointer, &taken),
+        [primary(ACTION_DOWN, PX), CANCEL, InputStep::HoverEnd]
+    );
+    assert!(!pointer.is_pressed());
 }

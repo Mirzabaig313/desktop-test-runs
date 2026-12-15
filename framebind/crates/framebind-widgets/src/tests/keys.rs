@@ -6,8 +6,8 @@ use accesskit::{Action, NodeId, Role};
 use framebind_core::testing::AppCounts;
 use framebind_core::{
     Adjust, App, BackEvent, BuildCx, Dimension, EditBuffer, Key, KeyEvent, LayoutStyle, Modifiers,
-    PlatformRequest, PointerEvent, PointerPhase, RangeValue, Role as CoreRole, Semantics, Signal,
-    View, signal,
+    PlatformRequest, PointerButton, PointerEvent, PointerPhase, RangeValue, Role as CoreRole,
+    Semantics, Signal, View, signal,
 };
 use framebind_render::color::to_linear_premul;
 use framebind_render::instances::QuadInstance;
@@ -701,6 +701,21 @@ fn back_or_focus_elsewhere_closes_a_rows_sheet() {
     assert!(log.borrow().is_empty(), "nothing ran");
     // A row with no actions takes no context-menu key.
     assert!(!app.key_event(KeyEvent::new(Key::ContextMenu, NONE)));
+}
+
+#[test]
+fn a_right_press_elsewhere_closes_a_rows_sheet() {
+    let log: Log = Rc::default();
+    let mut app = mail(&log);
+    assert!(app.key_event(KeyEvent::new(Key::Tab, NONE)));
+    assert!(app.key_event(KeyEvent::new(Key::ContextMenu, NONE)));
+    app.frame(16 * MS);
+    assert!(focusable_button(&mut app, "Archive").is_some(), "open");
+    let down = PointerEvent::touch(PointerPhase::Down, 0, 200.0, 700.0, 20 * MS);
+    app.pointer(down.with_button(PointerButton::Secondary));
+    app.frame(32 * MS);
+    assert_eq!(focusable_button(&mut app, "Archive"), None);
+    assert!(log.borrow().is_empty(), "nothing ran");
 }
 
 #[test]

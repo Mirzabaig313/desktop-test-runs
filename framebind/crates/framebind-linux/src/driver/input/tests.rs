@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use framebind_core::{
     Axis, AxisScroll, BackEvent, BuildCx, Dimension, ElementId, FlingConfig, FlingCurve,
-    LayoutStyle, Offsets, Position, Rgba, Signal, Visual, signal,
+    LayoutStyle, Offsets, PanPhase, Position, Rgba, Signal, Visual, signal,
 };
 use framebind_host::AppConfig;
 use framebind_host::testing::heap;
@@ -79,7 +79,7 @@ fn target(cx: &mut BuildCx, seen: &Seen) -> ElementId {
     let hover = note(seen);
     cx.on_hover_change(e, move |inside| hover(format!("hover {inside}")));
     let secondary = note(seen);
-    cx.on_secondary_click(e, move |x, y| secondary(format!("secondary {x} {y}")));
+    cx.on_secondary_click_at(e, move |x, y| secondary(format!("secondary {x} {y}")));
     let scroll = note(seen);
     cx.on_scroll_input(e, Axis::Vertical, move |input| {
         scroll(match input {
@@ -128,14 +128,14 @@ fn window() -> Window {
 }
 
 impl Window {
-    /// Sends `signals`, 10 ms after what was sent before; the answer to the last that had one.
+    /// Sends `signals` as one read, 10 ms after what was sent before; the last answer.
     fn pointer(&mut self, signals: &[PointerSignal]) -> Option<NextWake> {
         self.now_ns += 10_000_000;
         let mut next = None;
         for signal in signals {
             next = self.fixture.driver.pointer(*signal, self.now_ns).or(next);
         }
-        next
+        self.fixture.driver.settle_hover(self.now_ns).or(next)
     }
 
     fn touch(&mut self, signals: &[TouchSignal]) -> Option<NextWake> {
@@ -230,10 +230,14 @@ fn touched() -> Window {
     window
 }
 
-/// The pointer comes back and clicks, then a finger taps: both reach the target.
+/// The pointer comes back and clicks, then a finger taps: all of it reaches the target. The
+/// right click comes first: a press left open in the app would block it, where a left press ends
+/// that one by itself.
 fn still_takes_input(window: &mut Window) {
     window.fixture.driver.devices(BOTH, window.now_ns);
     window.enter(ON);
+    window.button(BTN_RIGHT, PRESSED);
+    window.button(BTN_RIGHT, RELEASED);
     window.button(BTN_LEFT, PRESSED);
     window.button(BTN_LEFT, RELEASED);
     window.touch_down(9, ON);
@@ -242,6 +246,7 @@ fn still_takes_input(window: &mut Window) {
         window.seen(),
         [
             "hover true",
+            "secondary 50 50",
             "press true",
             "press false",
             "tap",
@@ -295,8 +300,13 @@ fn a_right_button_reaches_secondary_click() {
     let mut window = window();
     window.enter(ON);
     window.button(BTN_RIGHT, PRESSED);
+    assert_eq!(
+        window.seen(),
+        ["hover true", "secondary 50 50"],
+        "a menu opens at the press"
+    );
     window.button(BTN_RIGHT, RELEASED);
-    assert_eq!(window.seen(), ["hover true", "secondary 50 50"]);
+    assert_eq!(window.seen(), [""; 0]);
 }
 
 #[test]
@@ -344,6 +354,25 @@ fn a_touch_ends_the_hover() {
     window.enter(ON);
     window.touch_down(5, BESIDE);
     assert_eq!(window.seen(), ["hover true", "hover false"]);
+}
+
+#[test]
+fn a_touch_comes_after_a_waiting_hover() {
+    let mut window = window();
+    let (x, y) = ON;
+    for signal in [
+        PointerSignal::Enter { serial: 3, x, y },
+        PointerSignal::Frame,
+    ] {
+        window.fixture.driver.pointer(signal, T);
+    }
+    window.touch_down(5, BESIDE);
+    window.fixture.driver.settle_hover(T);
+    assert_eq!(
+        window.seen(),
+        ["hover true", "hover false"],
+        "nothing stays hovered under a finger"
+    );
 }
 
 #[test]
@@ -509,7 +538,8 @@ fn pointer_motion_makes_no_heap_operation() {
             y: 400.0,
         };
         let waits = driver.pointer(moved, now_ns);
-        let next = driver.pointer(PointerSignal::Frame, now_ns);
+        driver.pointer(PointerSignal::Frame, now_ns);
+        let next = driver.settle_hover(now_ns);
         driver.cursor_change();
         (waits, next)
     };
@@ -527,7 +557,7 @@ fn pointer_motion_makes_no_heap_operation() {
     assert_eq!(ops, 0, "a hover");
     assert!(
         matches!(answers, Some((None, Some(_)))),
-        "the frame reached the app: {answers:?}"
+        "the hover reached the app: {answers:?}"
     );
 }
 
@@ -550,4 +580,282 @@ fn an_app_with_no_curve_decays() {
         .app_mut()
         .update(|| fling.get_untracked().curve);
     assert_eq!(curve, FlingCurve::Decay);
+}
+
+// ---- what comes between a press and its frame ----
+
+/// A press of the left button whose frame has not come.
+fn half_pressed() -> Window {
+    let mut window = window();
+    window.enter(ON);
+    let time_ms = window.ms();
+    window.pointer(&[PointerSignal::Button {
+        time_ms,
+        button: BTN_LEFT,
+        state: PRESSED,
+    }]);
+    assert_eq!(window.seen(), ["hover true"]);
+    window
+}
+
+#[test]
+fn a_suspend_before_the_frame_drops_the_press() {
+    let mut window = half_pressed();
+    suspend(&mut window);
+    show(&mut window);
+    window.pointer(&[PointerSignal::Frame]);
+    assert_eq!(window.seen(), ["hover false"]);
+    still_takes_input(&mut window);
+}
+
+#[test]
+fn a_lost_pointer_before_the_frame_drops_the_press() {
+    let mut window = half_pressed();
+    offer(&mut window, false, true);
+    window.pointer(&[PointerSignal::Frame]);
+    assert_eq!(window.seen(), ["hover false"]);
+    still_takes_input(&mut window);
+}
+
+#[test]
+fn a_returned_pointer_needs_an_enter() {
+    let mut window = pressed();
+    offer(&mut window, false, true);
+    offer(&mut window, true, true);
+    window.seen();
+    let time_ms = window.ms();
+    let (x, y) = ON;
+    window.pointer(&[
+        PointerSignal::Motion { time_ms, x, y },
+        PointerSignal::Frame,
+    ]);
+    window.button(BTN_LEFT, RELEASED);
+    window.button(BTN_LEFT, PRESSED);
+    window.finger(4.0);
+    assert_eq!(window.seen(), [""; 0], "events of the pointer that went");
+    still_takes_input(&mut window);
+}
+
+#[test]
+fn two_buttons_tap_in_either_order() {
+    for released in [[BTN_LEFT, BTN_SIDE], [BTN_SIDE, BTN_LEFT]] {
+        for other in [BTN_SIDE, BTN_RIGHT] {
+            let mut window = pressed();
+            window.button(other, PRESSED);
+            for button in released {
+                window.button(if button == BTN_SIDE { other } else { button }, RELEASED);
+            }
+            assert_eq!(window.seen(), ["press false", "tap"], "{other:#x}");
+            window.pointer(&[PointerSignal::Leave]);
+            window.seen();
+            still_takes_input(&mut window);
+        }
+    }
+}
+
+#[test]
+fn a_mouse_beside_a_finger_clicks_after_it() {
+    let mut window = touched();
+    window.enter(ON);
+    window.button(BTN_LEFT, PRESSED);
+    window.touch_up(5);
+    assert_eq!(window.seen(), ["hover true", "press false", "tap"]);
+    window.button(BTN_LEFT, RELEASED);
+    assert_eq!(window.seen(), [""; 0], "the finger came first");
+    window.pointer(&[PointerSignal::Leave]);
+    window.seen();
+    still_takes_input(&mut window);
+}
+
+/// A driver whose app panics when its press ends.
+fn panics_at_the_end_of_a_press() -> Fixture {
+    let config = AppConfig::new(|| {
+        |cx: &mut BuildCx| {
+            let root = cx.element();
+            cx.bind_layout(root, || LayoutStyle {
+                width: Dimension::Percent(100.0),
+                height: Dimension::Percent(100.0),
+                ..LayoutStyle::default()
+            });
+            cx.bind_visual(root, || Visual::default().background(Rgba(10, 10, 10, 255)));
+            cx.on_tap(root, || {});
+            cx.on_press_change(root, |down| assert!(down, "the press ends"));
+            root
+        }
+    });
+    let mut fixture = fixture_of(config);
+    fixture.driver.devices(BOTH, T);
+    let down = PointerSignal::Button {
+        time_ms: 10,
+        button: BTN_LEFT,
+        state: PRESSED,
+    };
+    let enter = PointerSignal::Enter {
+        serial: 1,
+        x: ON.0,
+        y: ON.1,
+    };
+    for signal in [enter, PointerSignal::Frame, down, PointerSignal::Frame] {
+        fixture.driver.pointer(signal, T);
+    }
+    fixture
+}
+
+#[test]
+fn a_panic_while_input_ends_closes_the_window() {
+    for suspends in [false, true] {
+        let mut fixture = panics_at_the_end_of_a_press();
+        guard_dispatch(&mut fixture.driver, |driver| {
+            if suspends {
+                let made = driver.configure(suspended(true), T, &mut None, |_, _, _| Err(()));
+                assert!(made.is_ok(), "no backend is made");
+            } else {
+                driver.finish(0);
+            }
+        });
+        assert_eq!(
+            fixture.driver.exit_code(),
+            Some(crate::run::DISPATCH_PANIC_EXIT_CODE)
+        );
+        assert!(fixture.driver.is_closed());
+        let lines = fixture.lines();
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("window_dropped backend_dropped=true queue_closed=true"),
+            "suspends={suspends}"
+        );
+    }
+}
+
+// ---- the speed of a drag whose events were read late ----
+
+/// One step of a drag.
+#[derive(Clone, Copy)]
+enum Drag {
+    Down,
+    Move,
+    Up,
+}
+
+/// Sends one step of a drag at (50, `y`), stamped `time_ms` and read at `now_ns`.
+type SendDrag = fn(&mut Fixture, Drag, u32, f64, i64);
+
+fn mouse_drag(fixture: &mut Fixture, step: Drag, time_ms: u32, y: f64, now_ns: i64) {
+    let button = |state| PointerSignal::Button {
+        time_ms,
+        button: BTN_LEFT,
+        state,
+    };
+    let signal = match step {
+        Drag::Down => {
+            let enter = PointerSignal::Enter {
+                serial: 1,
+                x: 50.0,
+                y,
+            };
+            fixture.driver.pointer(enter, now_ns);
+            button(PRESSED)
+        }
+        Drag::Move => PointerSignal::Motion {
+            time_ms,
+            x: 50.0,
+            y,
+        },
+        Drag::Up => button(RELEASED),
+    };
+    fixture.driver.pointer(signal, now_ns);
+    fixture.driver.pointer(PointerSignal::Frame, now_ns);
+    fixture.driver.settle_hover(now_ns);
+}
+
+fn finger_drag(fixture: &mut Fixture, step: Drag, time_ms: u32, y: f64, now_ns: i64) {
+    let (id, x) = (3, 50.0);
+    let signal = match step {
+        Drag::Down => TouchSignal::Down { time_ms, id, x, y },
+        Drag::Move => TouchSignal::Motion { time_ms, id, x, y },
+        Drag::Up => TouchSignal::Up { time_ms, id },
+    };
+    fixture.driver.touch(signal, now_ns);
+    fixture.driver.touch(TouchSignal::Frame, now_ns);
+}
+
+/// A window whose root pans, and the velocity its last pan ended with, in dp/s.
+fn panning() -> (Fixture, Rc<Cell<Option<f32>>>) {
+    let ended: Rc<Cell<Option<f32>>> = Rc::default();
+    let kept = Rc::clone(&ended);
+    let config = AppConfig::new(move || {
+        let kept = Rc::clone(&kept);
+        move |cx: &mut BuildCx| {
+            let root = cx.element();
+            cx.bind_layout(root, || LayoutStyle {
+                width: Dimension::Percent(100.0),
+                height: Dimension::Percent(100.0),
+                ..LayoutStyle::default()
+            });
+            cx.on_pan(root, Axis::Vertical, move |pan| {
+                if pan.phase == PanPhase::End {
+                    kept.set(Some(pan.vy));
+                }
+            });
+            root
+        }
+    });
+    let mut fixture = fixture_of(config);
+    fixture.driver.devices(BOTH, T);
+    (fixture, ended)
+}
+
+/// The release velocity of a drag of 2 px every 10 ms, 200 px/s, whose first event is stamped
+/// `first_ms`. The first `live` steps are read as they happen, the other ones together, each a
+/// little after the one before.
+fn drag_velocity(send: SendDrag, first_ms: u32, live: u32) -> f32 {
+    const STEPS: u32 = 60;
+    const STEP_MS: u32 = 10;
+    let (mut fixture, ended) = panning();
+    for step in 0..=STEPS {
+        let now_ns = if step < live {
+            T + i64::from(step * STEP_MS) * 1_000_000
+        } else {
+            T + i64::from(STEPS * STEP_MS) * 1_000_000 + i64::from(step) * 20_000
+        };
+        let drag = match step {
+            0 => Drag::Down,
+            STEPS => Drag::Up,
+            _ => Drag::Move,
+        };
+        let time_ms = first_ms.wrapping_add(step * STEP_MS);
+        send(
+            &mut fixture,
+            drag,
+            time_ms,
+            50.0 + f64::from(step) * 2.0,
+            now_ns,
+        );
+    }
+    ended.get().expect("the pan ended")
+}
+
+/// A stamp on no clock the host knows.
+const OWN_BASE_MS: u32 = 4_000_000_000;
+/// The frame clock's own ms at `T`, which a compositor's stamps are in practice.
+const CLOCK_MS: u32 = (T / 1_000_000) as u32;
+
+#[test]
+fn a_stall_keeps_a_drags_velocity() {
+    for send in [mouse_drag as SendDrag, finger_drag] {
+        for first_ms in [OWN_BASE_MS, CLOCK_MS] {
+            let velocity = drag_velocity(send, first_ms, 10);
+            assert!((velocity - 200.0).abs() < 2.0, "{first_ms}: {velocity}");
+        }
+    }
+}
+
+#[test]
+fn a_first_burst_never_flings_wild() {
+    for send in [mouse_drag as SendDrag, finger_drag] {
+        let velocity = drag_velocity(send, CLOCK_MS, 0);
+        assert!((velocity - 200.0).abs() < 2.0, "the clock's: {velocity}");
+        let velocity = drag_velocity(send, OWN_BASE_MS, 0);
+        assert_eq!(velocity, 0.0, "a speed that cannot be told is none");
+    }
 }

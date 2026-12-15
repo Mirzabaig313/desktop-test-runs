@@ -142,8 +142,8 @@ wayland-backend = "=0.3.17"
 # surface needs, and `dlopen` loads that library at run time instead of linking it. 0.31.15 is
 # the latest release (2026-07-22). MIT.
 wayland-client = { version = "=0.31.15", features = ["system", "dlopen"] }
-# framebind-linux protocols: `xdg-shell` (stable, in `client`), `xdg-decoration` (`unstable`) and
-# `cursor-shape` (`staging`). Linux targets only. 0.32.13 is the latest release (2026-06-19). MIT.
+# framebind-linux protocols: `xdg-shell` (stable, in `client`) and `xdg-decoration`
+# (`unstable`). Linux targets only. 0.32.13 is the latest release (2026-06-19). MIT.
 wayland-protocols = { version = "=0.32.13", features = ["client", "staging", "unstable"] }
 # framebind-text COLRv1 painter (`colr`): antialiased path coverage. Already shipped through
 # swash; same version, and its default features (`eval`, `std`) are the ones swash turns on.

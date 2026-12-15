@@ -9,6 +9,11 @@ import QuartzCore
 /// first frame and behind a resize); Rust sets the rest of the layer (device, pixel format,
 /// drawable count) when it takes the layer. It draws nothing itself: `updateLayer` is empty, so
 /// AppKit never puts contents of its own into the layer.
+///
+/// It takes the input and hands it on through its callbacks: the primary button, the hover and
+/// the cursor (`PointerInput.swift`), the wheel and the trackpad (`ScrollInput.swift`) and the
+/// keys (`KeyPresses.swift`, and `keyDown` and `keyUp` here). The secondary button and a
+/// Control-click are not sent: the header has no code for them.
 final class HostView: NSView {
     /// Called once the view is in a window and after each change of its size or of the window's
     /// backing scale, with the layer's size in physical pixels (0 by 0 when the bounds have no
@@ -43,6 +48,39 @@ final class HostView: NSView {
     /// The colour the layer shows now, so a repeat of the same colour sets nothing.
     private var shownPageColor: UInt32?
 
+    /// Called with each touch of the primary mouse button (`PointerInput.swift`).
+    var onTouch: ((TouchSample) -> Void)?
+
+    /// Called to end every gesture, with the time in nanoseconds: the window stopped being key or
+    /// is hidden while the button was down.
+    var onCancelTouches: ((_ timeNanoseconds: Int64) -> Void)?
+
+    /// Called with the pointer's position in physical pixels and the time while no button is down.
+    var onHover: ((_ xPixels: Float, _ yPixels: Float, _ timeNanoseconds: Int64) -> Void)?
+
+    /// Called when the pointer leaves the view, or its window stops being key or is hidden.
+    var onHoverEnd: (() -> Void)?
+
+    /// The cursor Rust asks for, a `FRAMEBIND_CURSOR_*` code.
+    var cursorCode: (() -> Int32)?
+
+    /// Called with each wheel step and trackpad scroll phase (`ScrollInput.swift`).
+    var onScroll: ((ScrollSample) -> Void)?
+
+    /// Called with each key down (`KeyPresses.swift`); true when the app took it.
+    var onKey: ((KeySample) -> Bool)?
+
+    /// Whether the primary button's press was sent and has not ended.
+    var pointerDown = false
+    /// Whether the pointer is over the view in a key window, as the tracking area last said.
+    var pointerInside = false
+    /// The cursor code last set, nil when the cursor is not this view's to set.
+    var shownCursor: Int32?
+    /// The trackpad scroll in progress.
+    var scrollGesture = ScrollGesture()
+    /// Where each key down went, so its up goes the same way.
+    let heldKeys = HeldKeys()
+
     /// The layer Rust draws into, the view's backing layer.
     let metalLayer = CAMetalLayer()
 
@@ -53,6 +91,7 @@ final class HostView: NSView {
         layerContentsRedrawPolicy = .never
         metalLayer.isOpaque = true
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        installPointerTracking()
     }
 
     @available(*, unavailable)
@@ -68,6 +107,26 @@ final class HostView: NSView {
     override func updateLayer() {}
 
     override var isOpaque: Bool { true }
+
+    /// The view takes the keyboard: the app delegate makes it the window's first responder, so a
+    /// key reaches `keyDown`.
+    override var acceptsFirstResponder: Bool { true }
+
+    /// A key the app takes stops here, and so do the repeats of a down it took; the rest go to
+    /// `super`, so AppKit's own path (the window's key view loop, the beep for a key nothing
+    /// takes) still sees them (`HeldKeys.passesOn`).
+    override func keyDown(with event: NSEvent) {
+        // A key with no code and no character is not sent and always goes on.
+        let taken = KeyPress.sample(of: event).map { onKey?($0) ?? false } ?? false
+        let passOn = heldKeys.passesOn(keyCode: event.keyCode, taken: taken, isRepeat: event.isARepeat)
+        if passOn { super.keyDown(with: event) }
+    }
+
+    /// A key's up goes where its down went: to AppKit when the down did, nowhere when the app took
+    /// it.
+    override func keyUp(with event: NSEvent) {
+        if heldKeys.end(keyCode: event.keyCode) { super.keyUp(with: event) }
+    }
 
     /// Whether the view's appearance is a dark one.
     var appearanceIsDark: Bool {

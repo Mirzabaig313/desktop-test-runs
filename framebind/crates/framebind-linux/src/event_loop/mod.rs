@@ -72,6 +72,34 @@ impl TimerSetting {
     }
 }
 
+/// What the deadline timer was last told, so it is not cancelled again and again: a hover wants
+/// no timer, and a mouse sends a thousand of them a second.
+#[derive(Default)]
+pub(crate) struct DeadlineTimer {
+    /// It was set and has not fired or been cancelled.
+    set: bool,
+}
+
+impl DeadlineTimer {
+    /// The timer for `next`, as [`TimerSetting::of`]: a cancel of a timer that is not set keeps
+    /// it.
+    pub(crate) fn follow(&mut self, next: NextWake) -> TimerSetting {
+        let setting = TimerSetting::of(next);
+        match setting {
+            TimerSetting::Keep => {}
+            TimerSetting::Cancel if !self.set => return TimerSetting::Keep,
+            TimerSetting::Cancel => self.set = false,
+            TimerSetting::Fire { .. } => self.set = true,
+        }
+        setting
+    }
+
+    /// It fired.
+    pub(crate) fn fired(&mut self) {
+        self.set = false;
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod descriptors;
 

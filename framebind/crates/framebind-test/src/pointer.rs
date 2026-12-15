@@ -54,7 +54,7 @@ impl TestApp {
 
     /// Right-clicks the middle of the one node the finder matches: the mouse's secondary button
     /// goes down, stays down 30 ms and lifts, and the handler of
-    /// [`BuildCx::on_secondary_click`](framebind_core::BuildCx::on_secondary_click) runs at the
+    /// [`BuildCx::on_secondary_click_at`](framebind_core::BuildCx::on_secondary_click_at) runs at the
     /// lift. It draws no frame.
     ///
     /// # Panics

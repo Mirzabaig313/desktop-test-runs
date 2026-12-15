@@ -40,3 +40,19 @@ fn capabilities_name_the_devices() {
         assert_eq!(Devices::of(bits), Devices { pointer, touch }, "{bits}");
     }
 }
+
+#[test]
+fn a_leave_goes_to_the_window_left() {
+    let (one, two) = (WindowId::FIRST, WindowId::OTHER);
+    let mut focus = PointerFocus::default();
+    assert_eq!(focus.leave(), None, "over no window");
+    assert_eq!(focus.enter(Some(one)), None);
+    assert_eq!(focus.window(), Some(one));
+    assert_eq!(focus.enter(Some(one)), None, "still the same window");
+    assert_eq!(focus.enter(Some(two)), Some(one), "its leave never came");
+    assert_eq!(focus.enter(None), Some(two), "a surface of someone else");
+    assert_eq!(focus.window(), None);
+    focus.enter(Some(one));
+    assert_eq!(focus.leave(), Some(one));
+    assert_eq!((focus.window(), focus.leave()), (None, None), "once");
+}

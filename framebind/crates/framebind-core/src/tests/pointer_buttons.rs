@@ -1,6 +1,7 @@
 //! Mouse buttons: what a press of each one does to an element and to the app, and what two
 //! buttons down at once do to each other, checked through `App` and its handlers.
 
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
@@ -10,8 +11,8 @@ use super::{
 };
 use crate::{
     App, Axis, BackEvent, BuildCx, ElementId, Env, Key, KeyEvent, Modifiers, PanEvent,
-    PointerButton, PointerEvent, PointerKind, PointerPhase, Role, Semantics, Signal, after, memo,
-    signal,
+    PointerButton, PointerEvent, PointerKind, PointerPhase, Role, Semantics, Signal, Transform,
+    after, create_scope, memo, signal,
 };
 
 /// The middle of [`target`]'s element, in dp.
@@ -52,7 +53,7 @@ fn boxed(cx: &mut BuildCx, (x, y, w, h): (f32, f32, f32, f32)) -> ElementId {
 /// `e` writes "`name` secondary" to the log for each secondary click.
 fn answer(cx: &mut BuildCx, e: ElementId, name: &'static str, log: &Log) {
     let log = Rc::clone(log);
-    cx.on_secondary_click(e, move |_, _| note(&log, &format!("{name} secondary")));
+    cx.on_secondary_click_at(e, move |_, _| note(&log, &format!("{name} secondary")));
 }
 
 /// A 400 by 800 dp window at `scale` px per dp, whose root holds what `build` returns, drawn
@@ -108,7 +109,7 @@ fn a_secondary_click_says_where() {
     let (mut app, log) = window_at(2.0, |cx, log| {
         let a = boxed(cx, (100.0, 100.0, 100.0, 50.0));
         let log = Rc::clone(log);
-        cx.on_secondary_click(a, move |x, y| note(&log, &format!("{x} {y}")));
+        cx.on_secondary_click_at(a, move |x, y| note(&log, &format!("{x} {y}")));
         vec![a]
     });
     press(&mut app, PointerButton::Secondary, (210.0, 210.0));
@@ -125,7 +126,7 @@ fn a_secondary_click_timer_counts_from_it() {
             cx.on_tap(a, || {
                 after(200.0, || {});
             });
-            cx.on_secondary_click(a, |_, _| {
+            cx.on_secondary_click_at(a, |_, _| {
                 after(200.0, || {});
             });
             vec![a]
@@ -217,7 +218,7 @@ fn a_secondary_press_keeps_the_focus() {
             env.focus.set(Some(b));
             false
         });
-        cx.on_secondary_click(b, |_, _| {});
+        cx.on_secondary_click_at(b, |_, _| {});
         out.set(Some((env, a, b)));
         vec![a, b]
     });
@@ -225,17 +226,110 @@ fn a_secondary_press_keeps_the_focus() {
     assert!(app.key_event(KeyEvent::new(Key::Tab, Modifiers::default())));
     assert!(app.frame(FRAME_NS).is_some(), "the focus ring shows");
     let on_b = (50.0, 250.0);
-    assert!(!press(&mut app, PointerButton::Secondary, on_b));
-    assert!(!release(&mut app, PointerButton::Secondary, on_b));
-    assert!(!press(&mut app, PointerButton::Middle, on_b));
-    assert!(!release(&mut app, PointerButton::Middle, on_b));
-    assert!(app.frame(2 * FRAME_NS).is_none(), "and the ring stays");
-    let held = app.update(|| (env.focus.get_untracked(), env.press.get_untracked()));
-    assert_eq!(held, (Some(a), None), "neither the focus nor the press");
+    for (button, pressed) in [
+        (PointerButton::Middle, None),
+        (PointerButton::Secondary, Some(b)),
+    ] {
+        assert!(!press(&mut app, button, on_b), "{button:?}");
+        assert!(!release(&mut app, button, on_b), "{button:?}");
+        assert!(app.frame(2 * FRAME_NS).is_none(), "and the ring stays");
+        let held = app.update(|| (env.focus.get_untracked(), env.press.get_untracked()));
+        assert_eq!(held, (Some(a), pressed), "{button:?}");
+    }
 
     click(&mut app, PointerButton::Primary, on_b);
     let held = app.update(|| (env.focus.get_untracked(), env.press.get_untracked()));
     assert_eq!(held, (Some(b), Some(b)), "a primary one moves both");
+}
+
+/// What a press of `button` at `at` leaves in `Env::press`, `None` when it wrote nothing.
+fn pressed_by(
+    app: &mut App,
+    env: Env,
+    button: PointerButton,
+    at: (f32, f32),
+) -> Option<Option<ElementId>> {
+    let writes = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&writes);
+    let scope = app.update(|| {
+        let scope = create_scope(None);
+        scope.run(|| {
+            crate::effect(move || {
+                env.press.get();
+                counted.set(counted.get() + 1);
+            });
+        });
+        scope
+    });
+    click(app, button, at);
+    let pressed = app.update(|| env.press.get_untracked());
+    app.update(|| scope.dispose());
+    (writes.get() > 1).then_some(pressed)
+}
+
+#[test]
+fn a_secondary_press_is_told_as_a_touchs() {
+    for kind in 0..5 {
+        let made = slot::<(Env, ElementId, ElementId)>();
+        let out = Rc::clone(&made);
+        let (mut app, log) = window(move |cx, log| {
+            let row = boxed(cx, (0.0, 0.0, 400.0, 100.0));
+            logging(cx, row, "row", log);
+            let child = boxed(cx, (0.0, 0.0, 100.0, 100.0));
+            match kind {
+                0 => cx.on_tap(child, || {}),
+                1 => cx.on_tap_at(child, |_, _| {}),
+                2 => cx.on_double_tap_at(child, |_, _| {}),
+                3 => cx.on_press_change(child, |_| {}),
+                _ => cx.on_long_press(child, || {}),
+            }
+            let words = boxed(cx, (0.0, 0.0, 50.0, 50.0));
+            cx.set_children(child, &[words]);
+            cx.set_children(row, &[child]);
+            out.set(Some((cx.env(), row, child)));
+            vec![row]
+        });
+        let (env, row, child) = take(&made);
+        for at in [(25.0, 25.0), (300.0, 50.0), (50.0, 700.0)] {
+            log.borrow_mut().clear();
+            let touched = pressed_by(&mut app, env, PointerButton::Primary, at);
+            let clicked = pressed_by(&mut app, env, PointerButton::Secondary, at);
+            assert_eq!(clicked, touched, "kind {kind} at {at:?}");
+            // And what the touch pressed is what the gesture pressed.
+            let on_row = entries(&log).contains(&"row tap".to_owned());
+            assert_eq!(on_row, touched == Some(Some(row)), "kind {kind} at {at:?}");
+            assert!(kind == 4 || at.0 > 25.0 || touched == Some(Some(child)));
+        }
+    }
+}
+
+#[test]
+fn only_an_accepted_press_is_told() {
+    let made = slot::<Env>();
+    let out = Rc::clone(&made);
+    let (mut app, _) = window(move |cx, log| {
+        out.set(Some(cx.env()));
+        let a = boxed(cx, (100.0, 100.0, 100.0, 50.0));
+        logging(cx, a, "a", log);
+        vec![a]
+    });
+    let env = take(&made);
+    for button in [
+        PointerButton::Middle,
+        PointerButton::Back,
+        PointerButton::Forward,
+    ] {
+        assert_eq!(pressed_by(&mut app, env, button, MIDDLE), None);
+    }
+    let nan = (f32::NAN, 125.0);
+    assert_eq!(
+        pressed_by(&mut app, env, PointerButton::Secondary, nan),
+        None
+    );
+    press(&mut app, PointerButton::Primary, MIDDLE);
+    let nowhere = (50.0, 700.0);
+    let during = pressed_by(&mut app, env, PointerButton::Secondary, nowhere);
+    assert_eq!(during, None, "nor one during a gesture");
 }
 
 #[test]
@@ -291,6 +385,74 @@ fn a_removed_element_takes_no_secondary_click() {
     assert!(entries(&log).is_empty(), "the new one was not pressed");
     click(&mut app, PointerButton::Secondary, MIDDLE);
     assert_eq!(entries(&log), ["a secondary"]);
+}
+
+/// Two rows of 100 dp that log where they are clicked, in a list scrolled by the returned
+/// signal (dp), whose viewport is 400 by 100 dp.
+fn list() -> (App, Log, Signal<f32>) {
+    let made = slot::<Signal<f32>>();
+    let out = Rc::clone(&made);
+    let (app, log) = window(move |cx, log| {
+        let scroll = signal(0.0_f32);
+        out.set(Some(scroll));
+        let viewport = boxed(cx, (0.0, 0.0, 400.0, 100.0));
+        cx.bind_visual(viewport, || filled(CARD).clip(true));
+        cx.bind_transform(viewport, move || Transform::translate(0.0, -scroll.get()));
+        let rows = [("a", 0.0), ("b", 100.0)].map(|(name, top)| {
+            let row = boxed(cx, (0.0, top, 400.0, 100.0));
+            let log = Rc::clone(log);
+            cx.on_secondary_click_at(row, move |x, y| note(&log, &format!("{name} {x} {y}")));
+            row
+        });
+        cx.set_children(viewport, &rows);
+        vec![viewport]
+    });
+    (app, log, take(&made))
+}
+
+#[test]
+fn a_scrolled_row_is_clicked_where_it_is() {
+    let (mut app, log, scroll) = list();
+    let at = (50.0, 50.0);
+    let mut now = 0;
+    let mut scroll_to = |app: &mut App, to: f32| {
+        now += FRAME_NS;
+        app.update(|| scroll.set(to));
+        app.frame(now).expect("it scrolled");
+    };
+    press(&mut app, PointerButton::Secondary, at);
+    scroll_to(&mut app, 30.0);
+    release(&mut app, PointerButton::Secondary, at);
+    assert_eq!(entries(&log), ["a 50 80"], "still under the pointer");
+    log.borrow_mut().clear();
+
+    press(&mut app, PointerButton::Secondary, at);
+    scroll_to(&mut app, 60.0);
+    release(&mut app, PointerButton::Secondary, at);
+    assert!(
+        entries(&log).is_empty(),
+        "another row came under it, this one beside"
+    );
+    click(&mut app, PointerButton::Secondary, at);
+    assert_eq!(entries(&log), ["b 50 10"]);
+}
+
+#[test]
+fn a_scaled_element_gets_its_own_dp() {
+    let (mut app, log) = window(|cx, log| {
+        let holder = boxed(cx, (0.0, 0.0, 200.0, 200.0));
+        cx.bind_transform(holder, || {
+            Transform::scale_about(2.0, (0.0, 0.0)).then_translate(10.0, 20.0)
+        });
+        let a = boxed(cx, (30.0, 30.0, 50.0, 50.0));
+        let log = Rc::clone(log);
+        cx.on_secondary_click_at(a, move |x, y| note(&log, &format!("{x} {y}")));
+        cx.set_children(holder, &[a]);
+        vec![holder]
+    });
+    // `a` is drawn from (70, 80), 100 dp wide.
+    click(&mut app, PointerButton::Secondary, (110.0, 100.0));
+    assert_eq!(entries(&log), ["20 10"]);
 }
 
 #[test]
@@ -475,7 +637,7 @@ fn a_panicking_secondary_click_is_kept() {
         let a = boxed(cx, (100.0, 100.0, 100.0, 50.0));
         let l = Rc::clone(log);
         crate::effect(move || note(&l, &format!("saw {}", clicks.get())));
-        cx.on_secondary_click(a, move |_, _| {
+        cx.on_secondary_click_at(a, move |_, _| {
             clicks.update(|n| *n += 1);
             assert!(clicks.get_untracked() > 1, "the first click panics");
         });
@@ -579,6 +741,116 @@ fn a_lost_release_never_blocks_a_button() {
 }
 
 #[test]
+fn another_button_between_taps_is_no_double_tap() {
+    let (mut app, log) = window(|cx, log| {
+        let a = boxed(cx, (100.0, 100.0, 100.0, 50.0));
+        let l = Rc::clone(log);
+        cx.on_tap(a, move || note(&l, "tap"));
+        let l = Rc::clone(log);
+        cx.on_double_tap_at(a, move |_, _| note(&l, "double tap"));
+        vec![a]
+    });
+    for between in [
+        PointerButton::Secondary,
+        PointerButton::Middle,
+        PointerButton::Back,
+    ] {
+        click(&mut app, PointerButton::Primary, MIDDLE);
+        click(&mut app, between, MIDDLE);
+        click(&mut app, PointerButton::Primary, MIDDLE);
+        assert_eq!(entries(&log), ["tap", "tap"], "{between:?}");
+        click(&mut app, PointerButton::Primary, MIDDLE);
+        assert_eq!(entries(&log), ["tap", "tap", "double tap"]);
+        log.borrow_mut().clear();
+    }
+}
+
+#[test]
+fn a_finger_counts_as_the_primary_button() {
+    let (mut app, log) = target();
+    let tapped = ["a press true", "a press false", "a tap"];
+    let finger = 1;
+    app.pointer(down(finger, 150.0, 125.0));
+    click(&mut app, PointerButton::Secondary, MIDDLE);
+    app.pointer(up(finger, 150.0, 125.0));
+    assert_eq!(entries(&log), tapped, "it is down, so the mouse waits");
+    log.borrow_mut().clear();
+
+    press(&mut app, PointerButton::Secondary, MIDDLE);
+    app.pointer(down(finger, 150.0, 125.0));
+    release(&mut app, PointerButton::Secondary, MIDDLE);
+    app.pointer(up(finger, 150.0, 125.0));
+    assert_eq!(entries(&log), tapped, "it calls off the mouse's press");
+}
+
+#[test]
+fn a_long_press_fires_beside_a_second_button() {
+    let (mut app, log) = window(|cx, log| {
+        let a = boxed(cx, (100.0, 100.0, 100.0, 50.0));
+        logging(cx, a, "a", log);
+        let l = Rc::clone(log);
+        cx.on_long_press(a, move || note(&l, "a long"));
+        answer(cx, a, "a", log);
+        vec![a]
+    });
+    press(&mut app, PointerButton::Primary, MIDDLE);
+    press(&mut app, PointerButton::Secondary, MIDDLE);
+    for frame in 1..60 {
+        app.frame(frame * FRAME_NS);
+    }
+    let held = ["a press true", "a press false", "a long"];
+    assert_eq!(entries(&log), held, "once");
+    release(&mut app, PointerButton::Secondary, MIDDLE);
+    release(&mut app, PointerButton::Primary, MIDDLE);
+    assert_eq!(entries(&log), held, "and the releases run nothing");
+}
+
+#[test]
+fn three_buttons_at_once_do_one_thing() {
+    use PointerButton::{Back, Middle, Primary, Secondary};
+    let (mut app, log, backs, _) = back_window();
+    let tapped = ["a press true", "a press false", "a tap"];
+    for (down, up) in [
+        ([Primary, Secondary, Back], [Secondary, Back, Primary]),
+        ([Secondary, Primary, Back], [Primary, Back, Secondary]),
+        ([Back, Secondary, Primary], [Back, Primary, Secondary]),
+    ] {
+        for button in down {
+            press(&mut app, button, MIDDLE);
+        }
+        for button in up {
+            release(&mut app, button, MIDDLE);
+        }
+        assert_eq!(entries(&log), tapped, "{down:?}");
+        assert!(backs.borrow().is_empty(), "{down:?}");
+        log.borrow_mut().clear();
+    }
+    for button in [Secondary, Middle, Back] {
+        press(&mut app, button, MIDDLE);
+    }
+    for button in [Secondary, Middle, Back] {
+        release(&mut app, button, MIDDLE);
+    }
+    assert!(entries(&log).is_empty(), "the last one pressed counts");
+    assert_eq!(backs.borrow().len(), 1);
+}
+
+#[test]
+fn a_cancel_ends_a_lost_primary_press() {
+    let (mut app, log) = target();
+    press(&mut app, PointerButton::Primary, MIDDLE);
+    // Its release is lost: the app still follows the gesture.
+    click(&mut app, PointerButton::Secondary, MIDDLE);
+    assert_eq!(entries(&log), ["a press true"]);
+    app.pointer(PointerEvent::cancel(0));
+    click(&mut app, PointerButton::Secondary, MIDDLE);
+    assert_eq!(
+        entries(&log),
+        ["a press true", "a press false", "a secondary"]
+    );
+}
+
+#[test]
 fn another_button_leaves_hover_as_it_is() {
     let made = slot::<Signal<f32>>();
     let out = Rc::clone(&made);
@@ -646,9 +918,14 @@ fn the_back_button_at_the_root_does_nothing() {
     click(&mut app, PointerButton::Back, MIDDLE);
     assert!(backs.borrow().is_empty(), "the handler is not asked");
     assert!(entries(&log).is_empty());
-    let (mut app, log) = target();
-    click(&mut app, PointerButton::Back, MIDDLE);
-    assert!(entries(&log).is_empty(), "nor with no handler at all");
+    // The release decides, for a screen that went or came while the button was down.
+    for (at_press, backs_run) in [(true, 0), (false, 1)] {
+        app.update(|| enabled.set(at_press));
+        press(&mut app, PointerButton::Back, MIDDLE);
+        app.update(|| enabled.set(!at_press));
+        release(&mut app, PointerButton::Back, MIDDLE);
+        assert_eq!(backs.borrow().len(), backs_run, "enabled {at_press} first");
+    }
 }
 
 #[test]
