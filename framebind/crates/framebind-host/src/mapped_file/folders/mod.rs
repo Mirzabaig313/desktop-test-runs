@@ -13,7 +13,12 @@
 //!
 //! The owner does not count on a read-only mount: in a Flatpak sandbox's user namespace, root's
 //! folders show as owned by uid 65534. The write bits still count there, since the same folder
-//! can be writable through another mount of its file system.
+//! can be writable through another mount of its file system. The rule waives the owner, whoever
+//! that is, so a user's own folder on a read-only mount passes. It is therefore safe only with
+//! the check of each file ([`MappedFile::open_root_owned_in`](super::MappedFile)), which asks for
+//! root as the owner of the very file that is mapped; a plain
+//! [`MappedFile::open_in`](super::MappedFile::open_in) must not follow
+//! [`drop_writable_folders`].
 
 /// A folder's owner and mode bits, as `stat` gives them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

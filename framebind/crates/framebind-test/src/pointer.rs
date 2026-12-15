@@ -1,14 +1,15 @@
-//! `TestApp`'s pointer input: one finger, positions in dp, times from the fake clock, and the
-//! wheel and trackpad scrolling that is not pointer input.
+//! `TestApp`'s pointer input: one finger or a mouse's secondary button, positions in dp, times
+//! from the fake clock, and the wheel and trackpad scrolling that is not pointer input.
 
 use framebind_core::{
-    DOUBLE_TAP_NS, LONG_PRESS_MS, PointerEvent, PointerPhase, ScrollInput, ScrollInputPhase,
+    DOUBLE_TAP_NS, LONG_PRESS_MS, PointerButton, PointerEvent, PointerKind, PointerPhase,
+    ScrollInput, ScrollInputPhase,
 };
 
 use crate::app::{FRAME_NS, NS_PER_MS, TestApp};
 use crate::finder::Finder;
 
-/// How long a tap's finger rests on the screen, in ms.
+/// How long a tap's finger rests on the screen, and a click's button stays down, in ms.
 const TAP_HOLD_MS: u32 = 30;
 
 /// The time from a double tap's first `Up` to its second `Down`, in ms: inside the double-tap
@@ -49,6 +50,21 @@ impl TestApp {
         self.press_and_lift(x, y);
         self.advance_ms(DOUBLE_TAP_GAP_MS);
         self.press_and_lift(x, y);
+    }
+
+    /// Right-clicks the middle of the one node the finder matches: the mouse's secondary button
+    /// goes down, stays down 30 ms and lifts, and the handler of
+    /// [`BuildCx::on_secondary_click`](framebind_core::BuildCx::on_secondary_click) runs at the
+    /// lift. It draws no frame.
+    ///
+    /// # Panics
+    ///
+    /// As [`tap`](Self::tap).
+    pub fn secondary_click(&mut self, find: &Finder) {
+        let (x, y) = self.target(find);
+        self.secondary_button(PointerPhase::Down, x, y);
+        self.advance_ms(TAP_HOLD_MS);
+        self.secondary_button(PointerPhase::Up, x, y);
     }
 
     /// Moves one finger from `from_dp` to `to_dp` (dp) in `steps` moves, one frame apart, with a frame
@@ -170,10 +186,24 @@ impl TestApp {
         self.last_tap_up_ns = Some(self.now_ns);
     }
 
-    /// One pointer event at the clock, at a point in dp.
+    /// One finger event at the clock, at a point in dp.
     fn pointer(&mut self, phase: PointerPhase, x_dp: f32, y_dp: f32) {
+        let event = self.pointer_event(phase, x_dp, y_dp);
+        self.app.pointer(event);
+    }
+
+    /// One press or release of a mouse's secondary button at the clock, at a point in dp.
+    fn secondary_button(&mut self, phase: PointerPhase, x_dp: f32, y_dp: f32) {
+        let event = self
+            .pointer_event(phase, x_dp, y_dp)
+            .with_kind(PointerKind::Mouse)
+            .with_button(PointerButton::Secondary);
+        self.app.pointer(event);
+    }
+
+    /// An event of pointer 0 at the clock, at a point in dp.
+    fn pointer_event(&self, phase: PointerPhase, x_dp: f32, y_dp: f32) -> PointerEvent {
         let (x, y) = (x_dp * self.scale, y_dp * self.scale);
-        self.app
-            .pointer(PointerEvent::touch(phase, 0, x, y, self.now_ns));
+        PointerEvent::touch(phase, 0, x, y, self.now_ns)
     }
 }

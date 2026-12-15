@@ -8,30 +8,27 @@
 //! aarch64 and x86_64, iOS and Mac Catalyst on aarch64, and the build machine (macOS or Linux,
 //! 64-bit), where the tests run. Elsewhere nothing is mapped and every font file is read.
 
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
 use framebind_text::FontData;
 
 pub mod folders;
+mod regular_file;
 
 pub use folders::{FolderProbe, FolderStatus, drop_writable_folders};
 
 /// The whole font file, for one that is not mapped: `None` when it cannot be read, is not a
 /// regular file (a directory, a device, a pipe) or is larger than `max` bytes. Symbolic links are
-/// followed.
+/// followed, and the open never waits for a pipe's writer.
 pub fn read_font(path: &Path, max: u64) -> Option<Vec<u8>> {
-    // Checked before opening too: opening a pipe for reading would block.
-    if !std::fs::metadata(path).ok()?.is_file() {
+    let file = regular_file::open_regular(path)?;
+    let len = file.metadata().ok()?.len();
+    if len > max {
         return None;
     }
-    let file = File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > max {
-        return None;
-    }
-    let mut bytes = Vec::new();
+    // One block, and a byte more than the file: the last read finds the end without growing it.
+    let mut bytes = Vec::with_capacity(usize::try_from(len).ok()?.checked_add(1)?);
     // `take` also bounds a file that grows after the size check.
     file.take(max + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= max).then_some(bytes)

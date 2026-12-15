@@ -119,7 +119,15 @@ fn entries_past_the_bound_are_skipped_and_counted() {
     assert_eq!((list.fonts.len(), list.skipped), (MAX_FONT_ENTRIES, 3));
     assert_eq!(list.fonts[0].file, "/usr/share/fonts/0.ttf");
     let (_, log) = started(Some(sorted(MAX_FONT_ENTRIES + 3)), |_| Some(LATIN.to_vec()));
-    assert_eq!(log, ["fonts=1", "fonts_chain=63", "fonts_skipped=3"]);
+    assert_eq!(log, ["fonts=1", "fonts_chain=255", "fonts_skipped=3"]);
+}
+
+/// The count of fontconfig's list on Ubuntu 24.04 with Noto's core, CJK and emoji packages.
+#[test]
+fn a_noto_install_keeps_every_font() {
+    let script = |i| font(&format!("/usr/share/fonts/{i}.ttf"), 0, &[]);
+    let list = font_list(&Recorded((0..164).map(script).collect()));
+    assert_eq!((list.fonts.len(), list.skipped), (164, 0));
 }
 
 #[test]
@@ -143,7 +151,8 @@ fn a_languages_first_font_stays_past_the_bound() {
     assert_eq!((list.fonts.len(), list.skipped), (MAX_FONT_ENTRIES, 3));
     let files: Vec<_> = entries(&list).iter().map(|e| e.0).collect();
     assert_eq!(files[0], "/usr/share/fonts/0.ttf");
-    assert_eq!(files[61..], ["/usr/share/fonts/61.ttf", CJK_FILE, EMOJI]);
+    let last = format!("/usr/share/fonts/{}.ttf", MAX_FONT_ENTRIES - 3);
+    assert_eq!(files[MAX_FONT_ENTRIES - 3..], [&last, CJK_FILE, EMOJI]);
 }
 
 #[test]

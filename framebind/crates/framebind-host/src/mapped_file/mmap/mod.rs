@@ -11,6 +11,10 @@ use std::ptr::{self, NonNull};
 
 #[cfg(not(target_os = "ios"))]
 use super::folders::{ROOT_UID, others_can_write};
+#[cfg(target_os = "ios")]
+use super::regular_file::{O_NOFOLLOW, open_without_waiting};
+#[cfg(not(target_os = "ios"))]
+use super::regular_file::{open_regular, open_regular_no_follow};
 
 // The declarations below take `size_t` as `usize` and `off_t` as `i64`. `off_t` is 64-bit on
 // every target above: bionic and glibc define it as `long` on LP64, and macOS and iOS as
@@ -51,13 +55,6 @@ unsafe extern "C" {
 /// `SEEK_END`: 2 in Linux's `<unistd.h>`, bionic's and Apple's `<sys/_types/_seek_set.h>`.
 #[cfg(any(target_os = "ios", test))]
 const SEEK_END: c_int = 2;
-/// `O_NONBLOCK`: 0x0004 in Apple's `<sys/fcntl.h>`, so opening a pipe does not wait for a writer.
-#[cfg(target_os = "ios")]
-const O_NONBLOCK: i32 = 0x0004;
-/// `O_NOFOLLOW`: 0x0100 in Apple's `<sys/fcntl.h>`: the open fails when the last component is a
-/// symbolic link.
-#[cfg(target_os = "ios")]
-const O_NOFOLLOW: i32 = 0x0100;
 
 /// The read-only partitions whose files [`MappedFile::open`] may map: Android's. Another
 /// platform's list goes to [`MappedFile::open_in`].
@@ -114,16 +111,17 @@ impl MappedFile {
     /// checked before it is mapped, and `None` unless `fstat` gives root as its owner and no
     /// write bit for the group or others. The caller checked its folders, but not the folders
     /// below them or the files; this checks the very file that is mapped, so a path swapped after
-    /// the folder check is judged by what it leads to. Not on iOS, which makes no `stat` call.
+    /// the folder check is judged by what it leads to, and a link put at the resolved path after
+    /// that gives `None`. Not on iOS, which makes no `stat` call.
     #[cfg(not(target_os = "ios"))]
     pub fn open_root_owned_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile> {
-        map_file_if(&resolve_in(path, folders)?, max, is_root_owned)
+        map_root_owned(&resolve_in(path, folders)?, max)
     }
 }
 
 impl AsRef<[u8]> for MappedFile {
     fn as_ref(&self) -> &[u8] {
-        // SAFETY: `ptr` is the start of `len` bytes mapped readable by `map_file` (`len` > 0,
+        // SAFETY: `ptr` is the start of `len` bytes mapped readable by `map_opened` (`len` > 0,
         // so at most the file's size, which fits `isize` on 64-bit), and they stay mapped until
         // `drop`, which cannot run while this borrow of `self` lives. This process cannot write
         // them (the mapping is read-only and private), and `open_in` maps only files under
@@ -136,7 +134,7 @@ impl AsRef<[u8]> for MappedFile {
 
 impl Drop for MappedFile {
     fn drop(&mut self) {
-        // SAFETY: `ptr` and `len` are exactly the range `map_file` mapped, unmapped here once;
+        // SAFETY: `ptr` and `len` are exactly the range `map_opened` mapped, unmapped here once;
         // no slice from `as_ref` outlives `self`. `munmap` asks for a page-aligned address
         // (the length need not be a multiple of the page size) and refuses a length of 0:
         // `ptr` is the address `mmap` returned, so page-aligned, and `len` is above zero. Were
@@ -148,16 +146,11 @@ impl Drop for MappedFile {
 cfg_select! {
     target_os = "ios" => {
         /// The file at `path`, opened for reading without a `stat`: a directory opens and then
-        /// fails at `mmap`, `O_NONBLOCK` keeps a pipe from blocking the open, and `O_NOFOLLOW`
+        /// fails at `mmap`, a pipe does not block the open, and `O_NOFOLLOW`
         /// refuses a link: the path is the resolved one, so a link there was put in place after
         /// the folder check.
         fn open_for_mapping(path: &Path) -> Option<File> {
-            use std::os::unix::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(O_NONBLOCK | O_NOFOLLOW)
-                .open(path)
-                .ok()
+            open_without_waiting(path, O_NOFOLLOW).ok()
         }
 
         /// The size of `file` in bytes, from `lseek`.
@@ -166,14 +159,9 @@ cfg_select! {
         }
     }
     _ => {
-        /// The regular file at `path`, opened for reading.
+        /// The regular file at `path`, opened for reading; links are followed.
         fn open_for_mapping(path: &Path) -> Option<File> {
-            // Checked before opening too: opening a pipe for reading would block.
-            if !std::fs::metadata(path).ok()?.is_file() {
-                return None;
-            }
-            let file = File::open(path).ok()?;
-            file.metadata().ok()?.is_file().then_some(file)
+            open_regular(path)
         }
 
         /// The size of `file` in bytes, from its metadata.
@@ -211,12 +199,18 @@ const fn only_root_writes(owner_uid: u32, mode: u32) -> bool {
 
 /// Maps the whole of `path`, whatever its location; [`MappedFile::open_in`] checks that first.
 fn map_file(path: &Path, max: u64) -> Option<MappedFile> {
-    map_file_if(path, max, |_| true)
+    map_opened(open_for_mapping(path)?, max)
 }
 
-/// [`map_file`] when `accept` takes the opened file, asked before anything is mapped.
-fn map_file_if(path: &Path, max: u64, accept: impl FnOnce(&File) -> bool) -> Option<MappedFile> {
-    let file = open_for_mapping(path).filter(accept)?;
+/// [`map_file`] for a file only root can change, at a `path` already resolved: a link there is
+/// refused. The opened file is checked before anything is mapped.
+#[cfg(not(target_os = "ios"))]
+fn map_root_owned(path: &Path, max: u64) -> Option<MappedFile> {
+    map_opened(open_regular_no_follow(path).filter(is_root_owned)?, max)
+}
+
+/// Maps the whole of `file`, when it is not empty and at most `max` bytes.
+fn map_opened(file: File, max: u64) -> Option<MappedFile> {
     let size = file_len(&file)?;
     if size == 0 || size > max {
         return None;

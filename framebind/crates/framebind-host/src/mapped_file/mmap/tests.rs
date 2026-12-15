@@ -252,3 +252,59 @@ fn a_root_owned_file_is_mapped() {
         "the folders count too"
     );
 }
+
+/// A hang guard for an open that must not wait.
+#[cfg(not(target_os = "ios"))]
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What `open` answers for `pipe`, a pipe nobody writes to, or `None` when it still waits after
+/// [`WAIT`]. Then the pipe gets a writer, so the waiting thread ends.
+#[cfg(not(target_os = "ios"))]
+fn opened_in_time(pipe: &Path, open: impl FnOnce(&Path) -> bool + Send + 'static) -> Option<bool> {
+    let (answer, answers) = std::sync::mpsc::channel();
+    let path = pipe.to_path_buf();
+    let opener = std::thread::spawn(move || answer.send(open(&path)));
+    let opened = answers.recv_timeout(WAIT).ok();
+    if opened.is_none() {
+        // Opened for both, which never waits for another end of the pipe.
+        let both = File::options().read(true).write(true).open(pipe);
+        let _ = opener.join();
+        drop(both);
+    }
+    opened
+}
+
+#[test]
+#[cfg(not(target_os = "ios"))]
+fn opening_a_pipe_never_waits() {
+    let dir = TempDir::new();
+    let real = std::fs::canonicalize(&dir.0).expect("canonical");
+    let pipe = real.join("font.ttf");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo runs").success());
+    let folder = real.to_str().expect("utf-8 temp folder").to_owned();
+    let root_folder = folder.clone();
+    let read = opened_in_time(&pipe, |path| {
+        super::super::read_font(path, 1 << 20).is_some()
+    });
+    let mapped = opened_in_time(&pipe, move |path| {
+        MappedFile::open_in(path, 1 << 20, &[&folder]).is_some()
+    });
+    let roots = opened_in_time(&pipe, move |path| {
+        MappedFile::open_root_owned_in(path, 1 << 20, &[&root_folder]).is_some()
+    });
+    // `None`: the open waited for a writer. A pipe is no font either way.
+    assert_eq!([read, mapped, roots], [Some(false); 3]);
+}
+
+#[test]
+#[cfg(not(target_os = "ios"))]
+fn a_root_owned_files_link_is_refused() {
+    // A link put at the resolved path after it was resolved, to a file that passes the check.
+    let target = std::fs::canonicalize("/etc/passwd").expect("a Unix has one");
+    let dir = TempDir::new();
+    let link = dir.0.join("font.ttf");
+    std::os::unix::fs::symlink(&target, &link).expect("symlink");
+    assert!(map_root_owned(&target, 1 << 20).is_some(), "the file");
+    assert!(map_root_owned(&link, 1 << 20).is_none(), "a link to it");
+}

@@ -26,6 +26,17 @@ fn choose_extent_clamps_wanted_when_current_is_undefined() {
     );
 }
 
+/// Wayland: the surface reports no size of its own, so the window's size is the swapchain's.
+#[test]
+fn an_undefined_extent_takes_the_wanted_size() {
+    let undefined = (u32::MAX, u32::MAX);
+    let wanted = Size { w: 1024, h: 720 };
+    let chosen = choose_extent(undefined, (1, 1), (16_384, 16_384), wanted);
+    assert_eq!(chosen, (1024, 720));
+    // The swapchain made at that size matches what the host asked for.
+    assert!(!extent_mismatch(chosen, wanted));
+}
+
 #[test]
 fn extent_mismatch_compares_with_the_requested_size() {
     let wanted = Size { w: 1080, h: 2400 };
@@ -85,6 +96,87 @@ fn requests_the_newest_version_both_sides_have() {
     // A driver newer than this backend knows still gets 1.4.
     assert_eq!(requested_api_version(v(1, 9, 0)), v(1, 4, 0));
     assert_eq!(requested_api_version(v(2, 0, 0)), v(1, 4, 0));
+}
+
+const INTEGRATED: vk::PhysicalDeviceType = vk::PhysicalDeviceType::INTEGRATED_GPU;
+const DISCRETE: vk::PhysicalDeviceType = vk::PhysicalDeviceType::DISCRETE_GPU;
+const VIRTUAL: vk::PhysicalDeviceType = vk::PhysicalDeviceType::VIRTUAL_GPU;
+const OTHER: vk::PhysicalDeviceType = vk::PhysicalDeviceType::OTHER;
+const CPU: vk::PhysicalDeviceType = vk::PhysicalDeviceType::CPU;
+
+#[test]
+fn integrated_wins_over_discrete() {
+    let (old, new) = (vk::API_VERSION_1_1, vk::API_VERSION_1_3);
+    assert_eq!(
+        choose_device(&[(DISCRETE, new), (INTEGRATED, old)]),
+        Some(1)
+    );
+    assert_eq!(
+        choose_device(&[(INTEGRATED, old), (DISCRETE, new)]),
+        Some(0)
+    );
+}
+
+#[test]
+fn a_gpu_wins_over_a_newer_cpu_device() {
+    let (old, new) = (vk::API_VERSION_1_1, vk::API_VERSION_1_3);
+    for gpu in [INTEGRATED, DISCRETE, VIRTUAL, OTHER] {
+        assert_eq!(choose_device(&[(CPU, new), (gpu, old)]), Some(1), "{gpu:?}");
+        assert_eq!(choose_device(&[(gpu, old), (CPU, new)]), Some(0), "{gpu:?}");
+        // At the newest version asked for the two tie, and the CPU device is listed first.
+        let newest = NEWEST_API_VERSION;
+        let tied = [(CPU, newest), (gpu, newest)];
+        assert_eq!(choose_device(&tied), Some(1), "{gpu:?} at 1.4");
+    }
+}
+
+#[test]
+fn a_cpu_device_is_taken_when_alone() {
+    assert_eq!(choose_device(&[(CPU, vk::API_VERSION_1_3)]), Some(0));
+    assert_eq!(choose_device(&[]), None);
+}
+
+/// A phone: one device, opened whatever its type and version.
+#[test]
+fn a_single_device_is_always_taken() {
+    for kind in [INTEGRATED, DISCRETE, VIRTUAL, OTHER, CPU] {
+        for version in [vk::API_VERSION_1_1, NEWEST_API_VERSION] {
+            assert_eq!(choose_device(&[(kind, version)]), Some(0), "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn version_decides_within_a_type() {
+    let (old, new) = (vk::API_VERSION_1_1, vk::API_VERSION_1_3);
+    for kind in [INTEGRATED, DISCRETE, VIRTUAL, OTHER, CPU] {
+        assert_eq!(choose_device(&[(kind, old), (kind, new)]), Some(1));
+        assert_eq!(choose_device(&[(kind, new), (kind, old)]), Some(0));
+    }
+}
+
+#[test]
+fn enumeration_order_decides_a_full_tie() {
+    let v = |minor, patch| vk::make_api_version(0, 1, minor, patch);
+    assert_eq!(choose_device(&[(DISCRETE, v(3, 0)); 3]), Some(0));
+    // The patch, and what is past the newest version asked for, are not compared.
+    let patches = [(DISCRETE, v(3, 1)), (DISCRETE, v(3, 280))];
+    assert_eq!(choose_device(&patches), Some(0));
+    let past = [(DISCRETE, NEWEST_API_VERSION), (DISCRETE, v(9, 0))];
+    assert_eq!(choose_device(&past), Some(0));
+}
+
+#[test]
+fn device_types_rank_in_their_order() {
+    let version = vk::API_VERSION_1_3;
+    let ranked = [INTEGRATED, DISCRETE, VIRTUAL, OTHER, CPU].map(|k| rank_device((k, version)));
+    assert!(ranked.is_sorted_by(|a, b| a < b), "{ranked:?}");
+    // A type this backend does not know ranks as `OTHER`, so still before a CPU device.
+    let unknown = vk::PhysicalDeviceType::from_raw(99);
+    assert_eq!(
+        rank_device((unknown, version)),
+        rank_device((OTHER, version))
+    );
 }
 
 #[test]
@@ -182,6 +274,14 @@ fn suboptimal_recreates_only_when_the_extent_changed() {
         (u32::MAX, u32::MAX),
         (1080, 2400)
     ));
+}
+
+/// Wayland: the undefined extent is never read as a size that differs from the swapchain's.
+#[test]
+fn an_undefined_extent_is_never_suboptimal() {
+    for swapchain in [(1, 1), (1024, 720), (16_384, 16_384)] {
+        assert!(!suboptimal_needs_recreate((u32::MAX, u32::MAX), swapchain));
+    }
 }
 
 #[test]

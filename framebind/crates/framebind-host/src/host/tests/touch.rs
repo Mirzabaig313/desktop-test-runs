@@ -616,3 +616,67 @@ fn an_obscured_down_ends_a_stale_gesture() {
         ]
     );
 }
+
+// ---- one pointer's cancel ----
+
+/// Finger 1 presses Dark and finger 5 lands beside it: the host after both.
+fn two_fingers_down() -> (TestHost, Probe, (f32, f32)) {
+    let (mut host, probe, at) = on_dark_button(gallery());
+    flagged(&mut host, ACTION_DOWN, 1, 0, at);
+    flagged(&mut host, ACTION_POINTER_DOWN, 5, 0, (10.0, 10.0));
+    (host, probe, at)
+}
+
+#[test]
+fn a_pointer_cancel_leaves_another_fingers_press() {
+    let (mut host, probe, at) = two_fingers_down();
+    host.core.cancel_pointer(5, 2);
+    assert_eq!(delivered(&host).last(), Some(&(PointerPhase::Cancel, 5)));
+    assert!(flagged(&mut host, ACTION_UP, 1, 0, at), "finger 1 taps");
+    assert!(page_is_dark(&mut host, &probe, 8));
+}
+
+#[test]
+fn a_pointer_cancel_ends_its_own_press() {
+    let (mut host, _, at) = two_fingers_down();
+    host.core.cancel_pointer(1, 2);
+    assert!(host.next_deadline_ns().is_none(), "the press's timer went");
+    assert!(
+        !flagged(&mut host, ACTION_UP, 1, 0, at),
+        "its Up taps nothing"
+    );
+    // The next finger is the first one again, with no Down that cancels everything.
+    flagged(&mut host, ACTION_POINTER_DOWN, 2, 0, at);
+    assert!(flagged(&mut host, ACTION_POINTER_UP, 2, 0, at), "taps");
+}
+
+#[test]
+fn a_pointer_cancel_is_checked_like_a_touch() {
+    let (mut host, _, _) = two_fingers_down();
+    let sent = host.core.sent.len();
+    for id in [-1, 32, i32::MIN, i32::MAX] {
+        assert!(!host.core.cancel_pointer(id, 900));
+    }
+    assert_eq!(host.core.sent.len(), sent, "no such pointer");
+    assert_eq!(host.core.last_touch_ns, 1, "and no time taken");
+    host.core.cancel_pointer(5, 900);
+    // A step back and no time keep the last one.
+    for time_ns in [400, 0, -1] {
+        host.core.cancel_pointer(5, time_ns);
+        assert_eq!(host.core.sent.last().map(|e| e.time_ns), Some(900));
+    }
+}
+
+#[test]
+fn a_pointer_cancel_ends_only_its_drop() {
+    let (mut host, _, at) = on_dark_button(gallery());
+    for id in [0, 1] {
+        flagged(&mut host, ACTION_POINTER_DOWN, id, OBSCURED, at);
+    }
+    assert!(!host.core.cancel_pointer(1, 2));
+    assert!(delivered(&host).is_empty(), "the app never saw pointer 1");
+    flagged(&mut host, ACTION_MOVE, 0, 0, at);
+    assert!(delivered(&host).is_empty(), "pointer 0 stays dropped");
+    flagged(&mut host, ACTION_MOVE, 1, 0, at);
+    assert_eq!(delivered(&host), [(PointerPhase::Move, 1)]);
+}

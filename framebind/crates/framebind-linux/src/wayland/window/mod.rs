@@ -2,7 +2,8 @@
 //! two sides the compositor sends, each 0 when it leaves that side to the app, become the
 //! viewport through `framebind_host::host::viewport::viewport_from_window`, which refuses a
 //! negative side, a side past `MAX_SURFACE_SIDE_PX` and a bad scale (guideline 38), and its
-//! states say whether the window is suspended.
+//! states say whether the window is suspended. Also the window's id ([`WindowId`]), by which an
+//! event finds the state of the window it is for ([`OnlyWindow`]).
 
 use std::path::Path;
 
@@ -23,6 +24,45 @@ const FALLBACK_APP_NAME: &str = "framebind-app";
 /// `xdg_toplevel`'s state `suspended` (since version 6): the compositor does not repaint the
 /// window, because it is covered, minimised or on an output that is off.
 const STATE_SUSPENDED: u32 = 9;
+
+/// A window of this process: the user data of the window's Wayland objects, so an event says
+/// which window it is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WindowId(u32);
+
+impl WindowId {
+    /// The id of the one window the process opens.
+    pub(crate) const FIRST: WindowId = WindowId(1);
+}
+
+/// The process's one window: its state `W` under its id.
+pub(crate) struct OnlyWindow<W> {
+    id: WindowId,
+    state: W,
+}
+
+impl<W> OnlyWindow<W> {
+    /// The window `id` with its `state`.
+    pub(crate) const fn new(id: WindowId, state: W) -> OnlyWindow<W> {
+        OnlyWindow { id, state }
+    }
+
+    /// The state of the window an event for `id` is for, or `None` when the process has no such
+    /// window: the event is dropped then. No heap operation.
+    pub(crate) fn find(&mut self, id: WindowId) -> Option<&mut W> {
+        (self.id == id).then_some(&mut self.state)
+    }
+
+    /// The window's state, for what carries no window's id: the loop's own steps.
+    pub(crate) const fn get(&self) -> &W {
+        &self.state
+    }
+
+    /// The window's state, as [`OnlyWindow::get`], to change it.
+    pub(crate) const fn get_mut(&mut self) -> &mut W {
+        &mut self.state
+    }
+}
 
 /// What one `xdg_toplevel.configure` asks for, as the driver takes it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,7 +104,6 @@ pub(crate) struct WindowSize {
 
 impl WindowSize {
     /// The last size accepted, `None` before any.
-    #[cfg(test)]
     pub(crate) fn last(&self) -> Option<Viewport> {
         self.last
     }

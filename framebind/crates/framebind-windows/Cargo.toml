@@ -15,7 +15,11 @@ name = "framebind_windows"
 crate-type = ["rlib"]
 
 [dependencies]
+# The keys, edits and scroll inputs the decoders give.
+framebind-core = { path = "../framebind-core", version = "0.1.0" }
 framebind-host = { path = "../framebind-host", version = "0.1.0" }
+# The Vulkan backend's `PlatformSurface` port, which the Win32 surface implements, and its `ash`.
+framebind-render = { path = "../framebind-render", version = "0.1.0" }
 
 [dev-dependencies]
 # The tests give `run` the widget gallery as their app.

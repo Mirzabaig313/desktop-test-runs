@@ -8,7 +8,7 @@ use std::ptr::NonNull;
 use ash::{ext, google, khr, vk};
 
 use super::select::{
-    check_api_version, find_memory_type, pick_readback_memory, requested_api_version,
+    check_api_version, choose_device, find_memory_type, pick_readback_memory, requested_api_version,
 };
 use super::vk_err;
 use crate::backend::RenderError;
@@ -196,6 +196,8 @@ pub(crate) struct Gpu {
     pub timestamp_valid_bits: u32,
     /// Nanoseconds one timestamp tick lasts (`limits.timestampPeriod`).
     pub timestamp_period_ns: f32,
+    /// Whether the device is a CPU, from `VkPhysicalDeviceProperties::deviceType`.
+    pub is_cpu: bool,
     /// The device's name, from `VkPhysicalDeviceProperties::deviceName`.
     pub device_name: DeviceName,
     /// `VkPhysicalDeviceProperties::driverVersion`: its encoding is the vendor's own.
@@ -301,6 +303,7 @@ impl Gpu {
                     occlusion_precise,
                     timestamp_valid_bits,
                     timestamp_period_ns: props.limits.timestamp_period,
+                    is_cpu: props.device_type == vk::PhysicalDeviceType::CPU,
                     device_name: DeviceName::from_driver(&props.device_name),
                     driver_version: props.driver_version,
                     vendor_id: props.vendor_id,
@@ -525,6 +528,8 @@ struct DeviceWants {
 /// What [`open_device`] picked before it makes the device.
 struct Candidate {
     physical: vk::PhysicalDevice,
+    /// `VkPhysicalDeviceProperties::deviceType`, which ranks before the version.
+    kind: vk::PhysicalDeviceType,
     queue_family: u32,
     timestamp_valid_bits: u32,
     version: u32,
@@ -566,8 +571,9 @@ unsafe fn device_gives_present_fences(
 }
 
 /// Among the Vulkan 1.1+ devices with a queue family that can both draw and
-/// present to `surface` and with `VK_KHR_swapchain`, opens the one with the
-/// newest Vulkan version (the first on a tie; phones have one). With `wanted.instance_pair` (both
+/// present to `surface` and with `VK_KHR_swapchain`, opens the one [`choose_device`] takes: by
+/// type (a CPU device only when no other can present), then by the newest Vulkan version, then
+/// the first enumerated; a phone has one. With `wanted.instance_pair` (both
 /// maintenance instance extensions enabled) and a device that lists
 /// `VK_EXT_swapchain_maintenance1` with its feature true, the extension and the feature are
 /// enabled on the device; with `wanted.incremental_present` and a device that lists
@@ -585,21 +591,16 @@ unsafe fn open_device(
 ) -> Result<OpenedDevice, RenderError> {
     // SAFETY: valid instance (caller).
     let physicals = unsafe { instance.enumerate_physical_devices() }.map_err(vk_err)?;
-    let mut chosen: Option<Candidate> = None;
-    for pd in physicals {
+    let mut candidates: Vec<Candidate> = physicals
+        .into_iter()
         // SAFETY: `pd` came from this instance, and the instance is valid (caller).
-        let candidate = unsafe { candidate_for(instance, surface_fn, surface, wanted, pd) };
-        if let Some(c) = candidate
-            && chosen.as_ref().is_none_or(|best| {
-                requested_api_version(c.version) > requested_api_version(best.version)
-            })
-        {
-            chosen = Some(c);
-        }
-    }
-    let candidate = chosen.ok_or(RenderError::Unsupported(
+        .filter_map(|pd| unsafe { candidate_for(instance, surface_fn, surface, wanted, pd) })
+        .collect();
+    let ranked: Vec<_> = candidates.iter().map(|c| (c.kind, c.version)).collect();
+    let chosen = choose_device(&ranked).ok_or(RenderError::Unsupported(
         "no vulkan 1.1 device that can present",
     ))?;
+    let candidate = candidates.swap_remove(chosen);
     // SAFETY: the candidate's device came from this instance (above).
     unsafe { create_device(instance, candidate) }
 }
@@ -643,6 +644,7 @@ unsafe fn candidate_for(
     let features = unsafe { instance.get_physical_device_features(pd) };
     Some(Candidate {
         physical: pd,
+        kind: props.device_type,
         queue_family,
         timestamp_valid_bits,
         version: props.api_version,

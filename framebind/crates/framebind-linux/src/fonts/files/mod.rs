@@ -82,7 +82,6 @@ impl FolderProbe for SystemFolders {
         })
     }
 
-    // `rustix`'s `fs` feature comes from `wayland-backend`, which the window cannot do without.
     fn is_writable(&self, folder: &str) -> bool {
         rustix::fs::access(folder, rustix::fs::Access::WRITE_OK).is_ok()
     }

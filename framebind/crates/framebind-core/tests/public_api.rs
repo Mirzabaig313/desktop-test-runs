@@ -23,6 +23,8 @@ mod surface;
 )]
 mod paths {
     use framebind_core::Adjust;
+    use framebind_core::KeyCode;
+    use framebind_core::PointerButton;
     use framebind_core::RangeValue;
     use framebind_core::image::{
         AssetPath, AssetReader, DecodeAsk, DecodedImage, FilePath, FileReader, IMAGE_SIZE_STEP_PX,

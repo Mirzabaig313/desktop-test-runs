@@ -3,10 +3,12 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
-use framebind_core::{BuildCx, Density, Signal};
+use framebind_core::plugin::{Channel, HalfCall, HalfReply, PlatformHalf};
+use framebind_core::{BuildCx, Density, FlingCurve, Signal};
 use framebind_host::AppConfig;
 use framebind_host::host::{HostCore, Log};
 use framebind_host::plugin_native::QueueNative;
@@ -22,13 +24,15 @@ use crate::run::DISPATCH_PANIC_EXIT_CODE;
 use crate::test_support::fonts;
 use crate::wayland::window::{Configure, DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
 
-const FRAME_NS: i64 = 16_666_667;
+pub(super) const FRAME_NS: i64 = 16_666_667;
 /// The most frames a test draws to bring the gallery to rest.
 const MAX_SETTLE_FRAMES: u32 = 200;
+/// A hang guard only.
+const WAIT: Duration = Duration::from_secs(10);
 
 /// The shell's window as the tests see it: when it drops, it writes one line to the log saying
 /// whether the backend and the plugin queue were gone first.
-struct TestWindow {
+pub(super) struct TestWindow {
     id: u32,
     backend_dropped: Arc<AtomicBool>,
     queue: Arc<QueueNative>,
@@ -64,7 +68,7 @@ fn sized(width: i32, height: i32) -> Configure {
 }
 
 /// A configure that keeps the size and suspends the window, or shows it again.
-fn suspended(suspended: bool) -> Configure {
+pub(super) fn suspended(suspended: bool) -> Configure {
     Configure {
         suspended,
         ..sized(0, 0)
@@ -73,14 +77,14 @@ fn suspended(suspended: bool) -> Configure {
 
 /// A driver of `config`'s app, its log, and the window the shell hands it at the first
 /// configure.
-struct Fixture {
-    driver: Driver<TestWindow>,
+pub(super) struct Fixture {
+    pub(super) driver: Driver<TestWindow>,
     lines: Arc<Mutex<Vec<String>>>,
     window: Option<TestWindow>,
     probe: Option<Probe>,
 }
 
-fn fixture_of(config: AppConfig) -> Fixture {
+pub(super) fn fixture_of(config: AppConfig) -> Fixture {
     let (lines, log) = recording_log();
     let log: Log = Arc::new(log);
     let core = HostCore::new(fonts(), Arc::clone(&log), config);
@@ -91,7 +95,7 @@ fn fixture_of(config: AppConfig) -> Fixture {
         queue: core.plugin_native(),
         log: Arc::clone(&log),
     };
-    let mut driver = Driver::new(core, log);
+    let mut driver = Driver::new(core, FlingCurve::Host, log);
     let next = driver
         .configure(sized(0, 0), 0, &mut Some(window), move |_, _, _| {
             Ok::<_, RenderError>(Box::new(fake) as Box<dyn RenderBackend>)
@@ -107,13 +111,13 @@ fn fixture_of(config: AppConfig) -> Fixture {
     fixture
 }
 
-fn gallery() -> Fixture {
+pub(super) fn gallery() -> Fixture {
     fixture_of(AppConfig::new(framebind_gallery::gallery))
 }
 
 impl Fixture {
     /// Answers each tick the driver asks for until it asks for none.
-    fn settle(&mut self, mut next: NextWake, mut now_ns: i64) {
+    pub(super) fn settle(&mut self, mut next: NextWake, mut now_ns: i64) {
         for _ in 0..MAX_SETTLE_FRAMES {
             if next != NextWake::Vsync {
                 return;
@@ -125,7 +129,7 @@ impl Fixture {
     }
 
     /// A configure of the attached window.
-    fn configure(&mut self, asked: Configure, now_ns: i64) -> NextWake {
+    pub(super) fn configure(&mut self, asked: Configure, now_ns: i64) -> NextWake {
         self.driver
             .configure(asked, now_ns, &mut None, never)
             .expect("no backend is made")
@@ -364,7 +368,7 @@ fn panicking_close() -> Driver<PanickingWindow> {
     let log: Log = Arc::new(log);
     let config = AppConfig::new(framebind_gallery::gallery);
     let core = HostCore::new(fonts(), Arc::clone(&log), config);
-    let mut driver = Driver::new(core, log);
+    let mut driver = Driver::new(core, FlingCurve::Host, log);
     let (fake, _) = FakeBackend::new();
     driver
         .configure(sized(0, 0), 0, &mut Some(PanickingWindow), |_, _, _| {
@@ -413,7 +417,7 @@ fn a_backend_that_fails_releases_the_window() {
         queue: core.plugin_native(),
         log: Arc::clone(&log),
     };
-    let mut driver = Driver::new(core, log);
+    let mut driver = Driver::new(core, FlingCurve::Host, log);
     let made = driver.configure(sized(0, 0), 0, &mut Some(window), |_, _, _| {
         Err::<Box<dyn RenderBackend>, _>(RenderError::SurfaceLost)
     });
@@ -450,6 +454,75 @@ fn a_wake_delivers_and_asks_for_a_tick() {
         NextWake::Unchanged,
         "nothing more to deliver, and the source stays armed"
     );
+}
+
+/// The channel of [`KeepingHalf`].
+const HALF: Channel = Channel::new("test.half");
+
+/// A platform half that hands each call's reply to the test, which answers when it wants.
+struct KeepingHalf {
+    replies: Mutex<mpsc::Sender<HalfReply>>,
+}
+
+impl PlatformHalf for KeepingHalf {
+    fn channel(&self) -> Channel {
+        HALF
+    }
+
+    fn call(&self, call: HalfCall) {
+        let replies = self.replies.lock().expect("replies lock");
+        let _ = replies.send(call.into_reply());
+    }
+}
+
+/// An app whose root called a platform half: its driver, the call's open reply, and how many
+/// answers the app got.
+fn waiting_for_a_half() -> (Fixture, HalfReply, Rc<Cell<u32>>) {
+    let (replies, kept) = mpsc::channel();
+    let answers = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&answers);
+    let config = AppConfig::new(move || {
+        HALF.call(0, Vec::new(), move |_| seen.set(seen.get() + 1));
+        |cx: &mut BuildCx| cx.element()
+    })
+    .platform_half(KeepingHalf {
+        replies: Mutex::new(replies),
+    });
+    let fixture = fixture_of(config);
+    let reply = kept.recv_timeout(WAIT).expect("the half got the call");
+    (fixture, reply, answers)
+}
+
+/// Sets a wake hook on `driver` that counts its calls.
+fn count_wakes(driver: &mut Driver<TestWindow>) -> Arc<AtomicUsize> {
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&wakes);
+    driver.set_wake(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    }));
+    wakes
+}
+
+#[test]
+fn a_platform_halfs_reply_wakes_the_loop() {
+    let (mut fixture, reply, answers) = waiting_for_a_half();
+    let wakes = count_wakes(&mut fixture.driver);
+    assert_eq!(wakes.load(Ordering::SeqCst), 0, "nothing waits");
+    reply.send(Ok(Vec::new()));
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "the reply called the hook");
+    assert_eq!(fixture.driver.wake(FRAME_NS * 300), NextWake::Vsync);
+    assert_eq!(answers.get(), 1);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "one wake, one delivery");
+}
+
+#[test]
+fn a_reply_before_the_hook_is_not_lost() {
+    let (mut fixture, reply, answers) = waiting_for_a_half();
+    reply.send(Ok(Vec::new()));
+    let wakes = count_wakes(&mut fixture.driver);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "the owed wake comes");
+    fixture.driver.wake(FRAME_NS * 300);
+    assert_eq!(answers.get(), 1);
 }
 
 #[test]

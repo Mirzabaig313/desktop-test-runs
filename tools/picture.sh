@@ -1,54 +1,47 @@
 #!/usr/bin/env bash
-# Opens the desktop gallery under a headless weston that really draws (pixman), takes a
-# screenshot, and prints it as notices: GitHub keeps 4,096 characters a notice and ten notices a
-# step, and shows them without a sign-in. tools/picture.py puts the pieces together again.
+# Opens the desktop gallery in a headless sway, drives it with a virtual mouse, and takes a
+# picture after each act: clicked.png (the counter after three clicks) and scrolled.png.
 #
 # Usage: tools/picture.sh <gallery binary> <work folder>
 set -euo pipefail
 
+here=$(cd "$(dirname "$0")" && pwd)
 binary=$1
 work=$2
-mkdir -p "$work"
+width=1100
+height=800
 export XDG_RUNTIME_DIR="$work/runtime"
-mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+mkdir -p "$work"
+mkdir -m 0700 "$XDG_RUNTIME_DIR"
 
-weston --backend=headless --renderer=pixman --debug --width=1100 --height=800 \
-  --socket=wayland-picture >"$work/weston.log" 2>&1 &
-weston_pid=$!
-trap 'kill "$weston_pid" 2>/dev/null || true' EXIT
+printf '%s\n' "xwayland disable" "default_border none" "output HEADLESS-1 resolution ${width}x${height}" >"$work/sway.conf"
+WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
+sway_pid=$!
+trap 'kill "$sway_pid" 2>/dev/null || true' EXIT
 for _ in $(seq 1 40); do
-  if [ -S "$XDG_RUNTIME_DIR/wayland-picture" ]; then break; fi
+  found=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -name 'wayland-*' ! -name '*.lock' | head -1)
+  if [ -n "$found" ]; then break; fi
   sleep 0.25
 done
-export WAYLAND_DISPLAY=wayland-picture
+if [ -z "$found" ]; then
+  echo "::error title=sway did not start::$(tail -5 "$work/sway.log" | tr '\n' '|')"
+  exit 1
+fi
+WAYLAND_DISPLAY=$(basename "$found")
+export WAYLAND_DISPLAY
 
 "$binary" >"$work/gallery.log" 2>&1 &
 gallery_pid=$!
-sleep 8
+sleep 6
+mouse() { python3 "$here/virtual-mouse.py" "$width" "$height" "$@"; }
+mouse move:72,166 wait:300 click click click wait:500
+grim "$work/clicked.png"
+mouse move:550,600 wait:200 wheel:6 wait:1200
+grim "$work/scrolled.png"
 if ! kill -0 "$gallery_pid" 2>/dev/null; then
   echo "::error title=The gallery ended early::$(tail -5 "$work/gallery.log" | tr '\n' '|')"
   exit 1
 fi
-(cd "$work" && weston-screenshooter >shooter.log 2>&1) || {
-  echo "::error title=No screenshot::$(cat "$work/shooter.log" | tr '\n' '|')"
-  exit 1
-}
 kill "$gallery_pid"
 wait "$gallery_pid" 2>/dev/null || true
-
-shot=$(find "$work" -maxdepth 1 -name 'wayland-screenshot*.png' | head -1)
-for colors in 64 32 16 8; do
-  convert "$shot" -resize 820x -dither None -colors "$colors" -strip -define png:compression-level=9 "$work/small.png"
-  if [ "$(stat -c %s "$work/small.png")" -le 26000 ]; then break; fi
-done
-text=$(base64 -w0 "$work/small.png")
-size=3900
-count=$(((${#text} + size - 1) / size))
-echo "screenshot $(stat -c %s "$work/small.png") bytes, $colors colours, $count pieces; log: $(tr '\n' '|' <"$work/gallery.log")"
-if [ "$count" -gt 10 ]; then
-  echo "::error title=The picture is too big::$count pieces"
-  exit 1
-fi
-for ((i = 0; i < count; i++)); do
-  echo "::notice title=picture $((i + 1))/$count::${text:$((i * size)):$size}"
-done
+echo "::notice title=The gallery's log::$(tr '\n' '|' <"$work/gallery.log")"

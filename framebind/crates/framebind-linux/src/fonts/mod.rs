@@ -10,7 +10,9 @@
 //! - `files` opens a font file: mapped when it is root's, below a folder only root can change,
 //!   else read.
 //!
-//! Log lines hold counts only, never a path or a family name.
+//! The host's log lines hold counts only, never a path or a family name. fontconfig writes lines of
+//! its own to standard error, past the host's log: for a configuration file it cannot read or
+//! parse, with that file's path.
 
 use std::ffi::CStr;
 
@@ -29,9 +31,14 @@ mod fontconfig;
 
 /// The most fonts the chain takes from fontconfig's list, the primary font included; the rest
 /// are left out and counted (`fonts_skipped=<n>`), never the first font of a language of
-/// [`LANGUAGES`] ([`within_bound`]). The twin of the Apple host's
-/// `framebind_apple::MAX_FONT_ENTRIES`, with the same value.
-pub(crate) const MAX_FONT_ENTRIES: usize = 64;
+/// [`LANGUAGES`] ([`within_bound`]).
+///
+/// It is larger than the Apple host's `framebind_apple::MAX_FONT_ENTRIES` (64), because the lists
+/// differ. CoreText answers with a short cascade chosen for the user's languages; fontconfig gives
+/// every installed font that adds a character, and Noto has a font for each script: Ubuntu 24.04
+/// with Noto's core, CJK and emoji packages gives 164. A font of the chain that no text has needed
+/// costs its path and tags, as its file is not opened.
+pub(crate) const MAX_FONT_ENTRIES: usize = 256;
 
 /// The most entries of fontconfig's list read to choose the chain from, so a broken count does not
 /// keep the start busy; the rest are left out and counted (`fonts_skipped=<n>`).
@@ -130,9 +137,8 @@ fn font_list(sorted: &impl SortedFonts) -> FontList {
 }
 
 /// `fonts` cut to [`MAX_FONT_ENTRIES`], in their order: the primary and the first font of each
-/// tag stay wherever they are, and the other places go to the fonts that come first. A
-/// distribution's font package can hold over a hundred fonts of one script each, which
-/// fontconfig may sort before the only emoji font.
+/// tag stay wherever they are, and the other places go to the fonts that come first. A machine
+/// with more fonts than the bound can have them all sorted before the only emoji font.
 fn within_bound(fonts: Vec<ChainFont>) -> Vec<ChainFont> {
     const { assert!(LANGUAGES.len() < MAX_FONT_ENTRIES) };
     if fonts.len() <= MAX_FONT_ENTRIES {

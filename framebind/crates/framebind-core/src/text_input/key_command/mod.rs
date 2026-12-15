@@ -69,7 +69,13 @@ pub(crate) fn key_command(key: Key, mods: Modifiers, multiline: bool) -> Option<
         Key::Delete => KeyCommand::Delete,
         Key::Enter if multiline => KeyCommand::Insert('\n'),
         Key::Enter => KeyCommand::Action,
-        Key::Tab | Key::Escape | Key::ContextMenu | Key::PageUp | Key::PageDown => return None,
+        Key::Tab
+        | Key::Escape
+        | Key::ContextMenu
+        | Key::PageUp
+        | Key::PageDown
+        | Key::Insert
+        | Key::F(_) => return None,
         Key::Char(c) if mods.ctrl => match c.to_ascii_lowercase() {
             'a' => KeyCommand::Menu(MenuAction::SelectAll),
             'c' => KeyCommand::Menu(MenuAction::Copy),

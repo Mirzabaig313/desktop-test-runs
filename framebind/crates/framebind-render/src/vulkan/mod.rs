@@ -681,6 +681,12 @@ impl VulkanBackend {
         (vk::api_version_major(v), vk::api_version_minor(v))
     }
 
+    /// Whether the device in use is a CPU that draws in software (Mesa's `lavapipe`), which the
+    /// backend takes only when no other device can present to the surface.
+    pub fn is_cpu_device(&self) -> bool {
+        self.gpu.is_cpu
+    }
+
     /// The GPU's name as the driver reports it, made safe for a `key=value` log line: it ends
     /// at the first NUL and is cut at 64 bytes; a space becomes `_`; `=` and every other byte
     /// that is not printable ASCII becomes `?`. A hardware name, not user data.

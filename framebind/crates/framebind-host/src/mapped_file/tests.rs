@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use super::read_font;
+use crate::testing::heap;
 
 #[test]
 fn a_font_is_read_whole_within_its_bound() {
@@ -21,4 +22,15 @@ fn only_regular_files_are_read() {
     if cfg!(unix) {
         assert_eq!(read_font(Path::new("/dev/null"), 1 << 20), None, "a device");
     }
+}
+
+#[test]
+fn a_font_is_read_into_one_block() {
+    let path = std::env::temp_dir().join(format!("framebind-read-once-{}", std::process::id()));
+    std::fs::write(&path, vec![7; 200_000]).expect("temp file");
+    let mut read = None;
+    let ops = heap::ops_here(|| read = read_font(&path, 1 << 20));
+    std::fs::remove_file(&path).expect("removed");
+    assert_eq!(read.map(|bytes| bytes.len()), Some(200_000));
+    assert_eq!(ops, 1, "one block of the file's size, never grown");
 }

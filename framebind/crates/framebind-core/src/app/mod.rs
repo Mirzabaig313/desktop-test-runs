@@ -12,6 +12,7 @@ mod hover;
 mod images;
 mod ime_geometry;
 mod plugins;
+mod pointer_buttons;
 mod scroll;
 mod secret;
 mod shortcut;
@@ -67,6 +68,7 @@ use handlers::{
 };
 use hit_path::{hit_path, local, painted_placement, path_placements};
 use hover::HoverState;
+use pointer_buttons::PointerButtons;
 use wipe::WipeAsked;
 pub use wipe::wipe_sensitive;
 
@@ -255,6 +257,8 @@ pub struct App {
     /// The hit path under the pointer that is not pressed, and the hovered element (see
     /// [`App::hover`]).
     hover: HoverState,
+    /// The press of a button other than the primary one (see [`App::pointer`]).
+    buttons: PointerButtons,
     /// The image cache, with the ports the host installed (see [`App::set_image_decoder`]).
     images: crate::image::cache::ImageCache,
 }
@@ -460,6 +464,7 @@ impl App {
             wiped_since_paint: false,
             scroll: ScrollRouting::default(),
             hover: HoverState::default(),
+            buttons: PointerButtons::default(),
             images,
         };
         app.flush();
@@ -618,10 +623,33 @@ impl App {
     /// delay for the host to wake at, and that frame shows the press.
     ///
     /// A `Down` ends key mode (see [`App::key_event`]): the focus ring hides, the focus stays.
+    ///
+    /// **Buttons.** All of the above is the primary button's ([`PointerButton::Primary`], also
+    /// a finger's and a pen's). The button is read on `Down` and `Up` only: a `Move` is the
+    /// gesture's whatever it names, and a `Cancel` ends the press of any button. The others
+    /// enter no gesture, call no [`on_down`](BuildCx::on_down), and leave the focus, key mode,
+    /// [`Env::press`] and the hovered element as they are:
+    ///
+    /// - a **secondary** press and release on one element run its
+    ///   [`on_secondary_click`](BuildCx::on_secondary_click), at the release;
+    /// - a **back** press and release call [`App::back`] with [`BackEvent::Invoked`], at the
+    ///   release, when [`App::can_go_back`] is true, and nothing otherwise;
+    /// - a **middle** and a **forward** press do nothing.
+    ///
+    /// One press counts at a time. While a primary gesture runs, a press of another button does
+    /// nothing, and neither does its release: the gesture goes on, so no menu opens and no
+    /// screen goes back under a pointer that is down. A primary press calls off a press of another
+    /// button that is down, whose release then does nothing. Of the other buttons the last one
+    /// pressed counts, so a release the platform lost blocks nothing.
+    ///
+    /// [`PointerButton::Primary`]: crate::PointerButton::Primary
     pub fn pointer(&mut self, e: PointerEvent) -> bool {
         let trusted = self.clock.trusts_event_time(e.time_ns);
         self.clock.note_event_time(e.time_ns);
         self.pending_step.set(None);
+        if let Some(wanted) = self.other_button(&e, trusted) {
+            return wanted;
+        }
         self.hover.note_pointer(&e);
         if e.phase == PointerPhase::Down {
             // Back to touch mode: the focus ring goes at the flush below.
@@ -2308,6 +2336,7 @@ impl App {
             mods,
             repeat,
             soft,
+            code: _,
         } = e;
         let plain = mods == Modifiers::default();
         let shift = Modifiers {

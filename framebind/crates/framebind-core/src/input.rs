@@ -14,6 +14,26 @@ pub enum PointerKind {
     Pen,
 }
 
+/// Which button of a mouse or a pen a press or a release is of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PointerButton {
+    /// The main button (the left one for most users), a finger, and a pen's tip: the only one
+    /// that presses, taps and drags.
+    #[default]
+    Primary,
+    /// The button that asks for a context menu (the right one for most users): its click goes
+    /// to [`BuildCx::on_secondary_click`](crate::BuildCx::on_secondary_click).
+    Secondary,
+    /// The wheel's button. The app does nothing with it.
+    Middle,
+    /// The button that goes back a screen: its click is an
+    /// [`App::back`](crate::App::back) with [`BackEvent::Invoked`].
+    Back,
+    /// The button that goes forward a screen. The app does nothing with it.
+    Forward,
+}
+
 /// Where a pointer is in its gesture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -48,6 +68,9 @@ pub struct PointerEvent {
     /// When the event happened, in ns on the host's monotonic clock (the clock frame times
     /// use).
     pub time_ns: i64,
+    /// The button a `Down` pressed or an `Up` released; not read on the other phases. See
+    /// [`PointerEvent::with_button`].
+    pub button: PointerButton,
     /// A [`PointerEvent::cancel`]: it ends the gesture whatever its pointer. Private, so only
     /// that constructor makes one and no platform pointer id can be mistaken for it.
     pub(crate) every_pointer: bool,
@@ -64,6 +87,7 @@ impl PointerEvent {
             x,
             y,
             time_ns,
+            button: PointerButton::Primary,
             every_pointer: false,
         }
     }
@@ -81,6 +105,14 @@ impl PointerEvent {
     /// The same event from another kind of device.
     pub fn with_kind(self, kind: PointerKind) -> PointerEvent {
         PointerEvent { kind, ..self }
+    }
+
+    /// The same event for another button; without this call it is
+    /// [`PointerButton::Primary`]'s. A mouse keeps one pointer id for all its buttons, so each
+    /// press and each release of a button is a `Down` or an `Up` with that id and the button
+    /// that changed. What each button does is in [`App::pointer`](crate::App::pointer).
+    pub fn with_button(self, button: PointerButton) -> PointerEvent {
+        PointerEvent { button, ..self }
     }
 }
 

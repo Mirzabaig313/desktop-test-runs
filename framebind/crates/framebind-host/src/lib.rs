@@ -6,7 +6,8 @@
 //! ([`accessibility_pacing`]) and the `ZeroOnFree` allocator. For the desktop hosts it also
 //! holds the arming of the frame source ([`vsync_arm`]), the checked step from a window's size
 //! and scale to the viewport ([`host::viewport`]), the guard around every callback from the
-//! OS ([`boundary`]) and the decisions of a sensitive clip's clear ([`clip_policy`]).
+//! OS ([`boundary`]), the decisions of a sensitive clip's clear ([`clip_policy`]) and the tables
+//! from a platform's key codes to physical keys ([`key_codes`]).
 //!
 //! A platform host crate builds on this one. `framebind-android` adds the JNI entry points, the
 //! keyboard's codes and dead keys, the accessibility adapter, the system font list, the logcat
@@ -37,6 +38,7 @@ pub mod boundary;
 pub mod clip_policy;
 pub mod handles;
 pub mod host;
+pub mod key_codes;
 pub mod lab_property;
 pub mod mapped_file;
 pub mod page_lock;

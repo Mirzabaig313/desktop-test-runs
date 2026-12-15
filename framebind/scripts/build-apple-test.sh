@@ -70,7 +70,11 @@ for file in "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" \
   "$twin/Sources/ListPage.swift"; do
   : >"$file"
 done
-printf '%s\n' '<plist version="1.0"><dict><key>twin</key><true/></dict></plist>' >"$twin/Info.plist"
+# The twin's plist as Catalyst has it: device family [2, 6]. The twin-ipa and twin-sim routes start
+# from it.
+printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+  '<plist version="1.0"><dict><key>CFBundleName</key><string>Framebind SwiftUI Twin</string><key>UIDeviceFamily</key><array><integer>2</integer><integer>6</integer></array></dict></plist>' \
+  >"$twin/Info.plist"
 printf '%s\n' '<plist version="1.0"><dict><key>twinmac</key><true/></dict></plist>' >"$twin/Info-mac.plist"
 
 # One stub for every tool. The executable the stub swiftc writes is a copy of it, named
@@ -685,7 +689,9 @@ expect_err "twin without sources" "no Swift files"
 expect_one_line "twin without sources"
 
 # The plist of an iPhone-family bundle: the shared one with the iPhone keys set. $1 labels the
-# case, $2 is the plist, $3 the CFBundleSupportedPlatforms value (JSON) and $4 the DTPlatformName.
+# case, $2 is the plist, $3 the CFBundleSupportedPlatforms value (JSON) and $4 the DTPlatformName;
+# $5 is the CFBundleName (the gallery's by default) and $6 the CFBundleIconName (AppIcon by
+# default, "missing" for a bundle with no icon).
 expect_iphone_plist() {
   local label="$1" plist="$2"
   expect_plist_key "$label" "$plist" UIDeviceFamily '[1,2]'
@@ -699,8 +705,8 @@ expect_iphone_plist() {
     '["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]'
   expect_plist_key "$label" "$plist" 'UISupportedInterfaceOrientations~ipad' \
     '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]'
-  expect_plist_key "$label" "$plist" CFBundleName Gallery raw
-  expect_plist_key "$label" "$plist" CFBundleIconName AppIcon raw
+  expect_plist_key "$label" "$plist" CFBundleName "${5:-Gallery}" raw
+  expect_plist_key "$label" "$plist" CFBundleIconName "${6:-AppIcon}" raw
 }
 
 # plutil: the keys are set, then the file is checked, then the bundle is signed. $1 labels the
@@ -1506,6 +1512,407 @@ expect_status "twin-mac with target/apple a file" 2
 expect_err "twin-mac with target/apple a file" "mkdir"
 expect_one_line "twin-mac with target/apple a file"
 
+# --- twin-ipa: the SwiftUI twin for an iPhone in an .ipa, with no Rust and no icon ------------------
+reset_stubs
+tios_out="$fb/target/apple/twin-ios"
+tios_app="$tios_out/Payload/Framebind SwiftUI Twin.app"
+tipa_file="$tios_out/Framebind SwiftUI Twin.ipa"
+twin_plist_kept="$work/twin-plist.kept"
+cp "$twin/Info.plist" "$twin_plist_kept"
+export OTOOL_FIXTURE="$ios_otool"
+
+for bad in "--check" "--bad" "--release --release"; do
+  # shellcheck disable=SC2086 # the words are separate arguments
+  run twin-ipa $bad
+  expect_status "twin-ipa $bad" 64
+  expect_no_tool "twin-ipa $bad"
+done
+
+rm -rf "$fb/target"
+mkdir -p "$tios_out" "$fb/target/apple/ios" "$fb/target/apple/catalyst"
+: >"$tios_out/stale"
+: >"$fb/target/apple/ios/keep"
+: >"$fb/target/apple/catalyst/keep"
+KEEP_TARGET=1 run twin-ipa
+expect_status "twin-ipa" 0
+if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "twin-ipa: the script printed a tool's output"; fi
+want="xcrun xcrun codesign otool zip "
+if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "twin-ipa order: '$(tools_of)', expected '$want' with plutil"; fi
+want_out="ok sdk"$'\n'"ok swiftc"$'\n'"ok plist"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"ipa: target/apple/twin-ios/Framebind SwiftUI Twin.ipa"
+if [ "$out" != "$want_out" ]; then fail "twin-ipa: output is '$out'"; fi
+while IFS='|' read -r name developer _; do
+  if [ "$developer" != "$xcode" ]; then fail "twin-ipa, unset DEVELOPER_DIR: $name saw '$developer'"; fi
+done <<<"$calls"
+if [ -e "$tios_out/stale" ]; then fail "twin-ipa: a stale file of its own folder stayed"; fi
+for kept in "$fb/target/apple/ios/keep" "$fb/target/apple/catalyst/keep"; do
+  if [ ! -f "$kept" ]; then fail "twin-ipa: it removed $kept"; fi
+done
+if [ ! -f "$tios_out/swiftc.log" ]; then fail "twin-ipa: no tool log in target/apple/twin-ios"; fi
+if ! cmp -s "$twin/Info.plist" "$twin_plist_kept"; then fail "twin-ipa: the twin's Info.plist changed"; fi
+
+# The calls: the iPhone SDK, no Rust, no icon, nothing for Catalyst, macOS or the simulator.
+if ! printf '%s\n' "$calls" | command grep -qxF "xcrun|$xcode|0|unset|--sdk iphoneos --show-sdk-path"; then
+  fail "twin-ipa: no iphoneos SDK query ($calls)"
+fi
+if [[ "$calls" == *macosx* || "$calls" == *macabi* || "$calls" == *simulator* ]]; then
+  fail "twin-ipa: a macOS, Catalyst or simulator argument ($calls)"
+fi
+if [ -e "$STUB_LOG/actool-args" ]; then fail "twin-ipa: actool ran (the twin has no icon set)"; fi
+tiargs="$(command cat "$STUB_LOG/swiftc-args" 2>/dev/null || true)"
+for want_arg in "swiftc" "-target" "arm64-apple-ios16.0" "-sdk" "$isdk" \
+  "-module-name" "FramebindSwiftUITwin" "-parse-as-library" "-warnings-as-errors" \
+  "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" "$twin/Sources/ListPage.swift" \
+  "-o" "$tios_app/FramebindSwiftUITwin"; do
+  if ! printf '%s\n' "$tiargs" | command grep -qxF -- "$want_arg"; then fail "twin-ipa swiftc: no argument '$want_arg'"; fi
+done
+if printf '%s\n' "$tiargs" | command grep -qx -- "-O"; then fail "twin-ipa debug build passed -O"; fi
+if [[ "$tiargs" == *iOSSupport* || "$tiargs" == *-Fsystem* || "$tiargs" == *libframebind* || \
+  "$tiargs" == *"-framework"* || "$tiargs" == *FramebindHostFFI* ]]; then
+  fail "twin-ipa swiftc: an iOSSupport path, an archive, a framework or the C module ($tiargs)"
+fi
+if [ "$(command cat "$STUB_LOG/swiftc-sdkroot" 2>/dev/null || true)" != "$isdk" ]; then
+  fail "twin-ipa: swiftc saw SDKROOT '$(command cat "$STUB_LOG/swiftc-sdkroot" 2>/dev/null || true)'"
+fi
+if [ "$(printf '%s\n' "$sdkroots" | awk -F'|' '$1 != "xcrun" && $2 != "unset"')" != "" ]; then
+  fail "twin-ipa: SDKROOT reached another tool ($sdkroots)"
+fi
+
+# The .ipa: Payload/ at its root, the executable and Info.plist inside the app, no icon.
+if [ ! -f "$tipa_file" ]; then fail "twin-ipa: no .ipa at target/apple/twin-ios/Framebind SwiftUI Twin.ipa"; fi
+listing="$(unzip -Z1 "$tipa_file" 2>/dev/null || true)"
+for want_entry in "Payload/Framebind SwiftUI Twin.app/FramebindSwiftUITwin" \
+  "Payload/Framebind SwiftUI Twin.app/Info.plist"; do
+  if ! printf '%s\n' "$listing" | command grep -qxF -- "$want_entry"; then fail "twin-ipa: the .ipa lacks '$want_entry'"; fi
+done
+if printf '%s\n' "$listing" | command grep -qv '^Payload/'; then fail "twin-ipa: an entry outside Payload/ ($listing)"; fi
+if printf '%s\n' "$listing" | command grep -q 'Assets.car'; then fail "twin-ipa: the .ipa holds an asset catalog"; fi
+rm -rf "$work/tipa-x"
+mkdir "$work/tipa-x"
+unzip -q "$tipa_file" -d "$work/tipa-x" 2>/dev/null || fail "twin-ipa: the .ipa does not unzip"
+if [ ! -x "$work/tipa-x/Payload/Framebind SwiftUI Twin.app/FramebindSwiftUITwin" ]; then
+  fail "twin-ipa: the executable is not executable"
+fi
+expect_iphone_plist "twin-ipa plist" "$work/tipa-x/Payload/Framebind SwiftUI Twin.app/Info.plist" \
+  '["iPhoneOS"]' iphoneos "Framebind SwiftUI Twin" missing
+expect_lint_after_keys "twin-ipa" "$tios_app"
+if ! printf '%s\n' "$calls" | command grep -qF "codesign|$xcode|0|unset|--force --sign - $tios_app"; then
+  fail "twin-ipa: codesign is not ad hoc on the bundle ($calls)"
+fi
+rm -rf "$work/tipa-x"
+
+run twin-ipa --release
+expect_status "twin-ipa release" 0
+if ! command grep -qx -- "-O" "$STUB_LOG/swiftc-args"; then fail "twin-ipa release: swiftc lacks -O"; fi
+if [ ! -f "$tipa_file" ]; then fail "twin-ipa release: no .ipa"; fi
+
+export DEVELOPER_DIR="$work/OtherXcode"
+run twin-ipa
+expect_status "twin-ipa, own DEVELOPER_DIR" 0
+while IFS='|' read -r name developer _; do
+  if [ "$developer" != "$work/OtherXcode" ]; then fail "twin-ipa, set DEVELOPER_DIR: $name saw '$developer'"; fi
+done <<<"$calls"
+unset DEVELOPER_DIR
+
+# A Rust build that would fail is not run by the twin.
+export CARGO_EXIT=101 NM_FIXTURE="$work/nm-empty.txt"
+run twin-ipa
+expect_status "twin-ipa with a failing cargo" 0
+reset_stubs
+export OTOOL_FIXTURE="$ios_otool"
+
+# The routes keep each other's folders: ipa and twin-ipa clear only their own.
+run ipa
+KEEP_TARGET=1 run twin-ipa
+expect_status "twin-ipa after ipa" 0
+if [ ! -f "$ipa_file" ] || [ ! -f "$ios_out/cargo.log" ]; then fail "twin-ipa after ipa: the gallery's .ipa or logs are gone"; fi
+KEEP_TARGET=1 run ipa
+expect_status "ipa after twin-ipa" 0
+if [ ! -f "$tipa_file" ] || [ ! -f "$tios_out/swiftc.log" ]; then fail "ipa after twin-ipa: the twin's .ipa or logs are gone"; fi
+
+# otool: platform 2 and minimum 16.0; a Catalyst executable is not an iPhone one.
+export OTOOL_FIXTURE="$fixtures/otool-pass.txt"
+run twin-ipa
+expect_status "twin-ipa platform 6" 1
+expect_err "twin-ipa platform 6" "platform is '6', expected 2"
+expect_one_line "twin-ipa platform 6"
+export OTOOL_FIXTURE="$fixtures/otool-ios-minos-15.txt"
+run twin-ipa
+expect_status "twin-ipa minimum 15.0" 1
+expect_err "twin-ipa minimum 15.0" "15.0"
+expect_one_line "twin-ipa minimum 15.0"
+if [ -e "$tipa_file" ]; then fail "twin-ipa otool failure: an .ipa was made"; fi
+if [[ "$(tools_of)" == *zip* ]]; then fail "twin-ipa otool failure: zip ran"; fi
+reset_stubs
+export OTOOL_FIXTURE="$ios_otool"
+
+# A tool that fails: exit 2, one line naming the tool and its log in target/apple/twin-ios.
+export SWIFTC_EXIT=1
+run twin-ipa
+expect_status "twin-ipa swiftc fails" 2
+expect_err "twin-ipa swiftc fails" "swiftc failed (see target/apple/twin-ios/swiftc.log)"
+expect_one_line "twin-ipa swiftc fails"
+if [ "$(tools_of)" != "xcrun xcrun " ]; then fail "twin-ipa swiftc fails: later steps ran ('$(tools_of)')"; fi
+reset_stubs
+export OTOOL_FIXTURE="$ios_otool"
+
+export PLUTIL_EXIT=1
+run twin-ipa
+expect_status "twin-ipa plutil -lint fails" 2
+expect_err "twin-ipa plutil -lint fails" "plutil failed (see target/apple/twin-ios/plutil.log)"
+expect_one_line "twin-ipa plutil -lint fails"
+if [[ "$(tools_of)" == *codesign* ]]; then fail "twin-ipa plutil -lint fails: codesign ran"; fi
+reset_stubs
+export OTOOL_FIXTURE="$ios_otool"
+
+export CODESIGN_EXIT=1
+run twin-ipa
+expect_status "twin-ipa codesign fails" 2
+expect_err "twin-ipa codesign fails" "codesign failed (see target/apple/twin-ios/codesign.log)"
+expect_one_line "twin-ipa codesign fails"
+reset_stubs
+export OTOOL_FIXTURE="$ios_otool"
+
+export ZIP_EXIT=1
+run twin-ipa
+expect_status "twin-ipa zip fails" 2
+expect_err "twin-ipa zip fails" "zip failed (see target/apple/twin-ios/zip.log)"
+expect_one_line "twin-ipa zip fails"
+reset_stubs
+export OTOOL_FIXTURE="$ios_otool"
+
+# The twin's Info.plist is missing or is not a plist; the sources are missing.
+mv "$twin/Info.plist" "$work/Info.plist.kept"
+run twin-ipa
+mv "$work/Info.plist.kept" "$twin/Info.plist"
+expect_status "twin-ipa without Info.plist" 2
+expect_err "twin-ipa without Info.plist" "cp failed"
+expect_one_line "twin-ipa without Info.plist"
+printf '%s\n' 'not a plist' >"$twin/Info.plist"
+run twin-ipa
+cp "$twin_plist_kept" "$twin/Info.plist"
+expect_status "twin-ipa with a broken Info.plist" 2
+expect_err "twin-ipa with a broken Info.plist" "plutil failed"
+expect_one_line "twin-ipa with a broken Info.plist"
+if [ -e "$tipa_file" ]; then fail "twin-ipa with a broken Info.plist: an .ipa was made"; fi
+mkdir "$work/tsources.kept"
+mv "$twin/Sources"/*.swift "$work/tsources.kept/"
+run twin-ipa
+mv "$work/tsources.kept"/*.swift "$twin/Sources/"
+rmdir "$work/tsources.kept"
+expect_status "twin-ipa without sources" 1
+expect_err "twin-ipa without sources" "no Swift files"
+expect_one_line "twin-ipa without sources"
+
+run_with_apple_a_file twin-ipa
+expect_status "twin-ipa with target/apple a file" 2
+expect_err "twin-ipa with target/apple a file" "mkdir"
+expect_one_line "twin-ipa with target/apple a file"
+reset_stubs
+
+# --- twin-sim: the SwiftUI twin for the iOS Simulator, universal, in a zip, no Rust and no icon ----
+reset_stubs
+tsim_out="$fb/target/apple/twin-sim"
+tsim_app="$tsim_out/Framebind SwiftUI Twin.app"
+tsim_zip="$tsim_out/Framebind SwiftUI Twin.zip"
+export OTOOL_FIXTURE="$sim_otool"
+
+for bad in "--check" "--bad" "--release --release"; do
+  # shellcheck disable=SC2086 # the words are separate arguments
+  run twin-sim $bad
+  expect_status "twin-sim $bad" 64
+  expect_no_tool "twin-sim $bad"
+done
+
+rm -rf "$fb/target"
+mkdir -p "$tsim_out" "$fb/target/apple/sim" "$fb/target/apple/twin-ios"
+: >"$tsim_out/stale"
+: >"$fb/target/apple/sim/keep"
+: >"$fb/target/apple/twin-ios/keep"
+KEEP_TARGET=1 run twin-sim
+expect_status "twin-sim" 0
+if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "twin-sim: the script printed a tool's output"; fi
+want="xcrun xcrun xcrun xcrun xcrun codesign otool otool ditto "
+if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "twin-sim order: '$(tools_of)', expected '$want' with plutil"; fi
+want_out="ok sdk"$'\n'"ok swiftc"$'\n'"ok lipo"$'\n'"ok plist"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"sim: target/apple/twin-sim/Framebind SwiftUI Twin.zip"
+if [ "$out" != "$want_out" ]; then fail "twin-sim: output is '$out'"; fi
+while IFS='|' read -r name developer _; do
+  if [ "$developer" != "$xcode" ]; then fail "twin-sim, unset DEVELOPER_DIR: $name saw '$developer'"; fi
+done <<<"$calls"
+if [ -e "$tsim_out/stale" ]; then fail "twin-sim: a stale file of its own folder stayed"; fi
+for kept in "$fb/target/apple/sim/keep" "$fb/target/apple/twin-ios/keep"; do
+  if [ ! -f "$kept" ]; then fail "twin-sim: it removed $kept"; fi
+done
+if [ ! -f "$tsim_out/swiftc-arm64.log" ] || [ ! -f "$tsim_out/swiftc-x86_64.log" ]; then
+  fail "twin-sim: no swiftc log per architecture in target/apple/twin-sim"
+fi
+if ! cmp -s "$twin/Info.plist" "$twin_plist_kept"; then fail "twin-sim: the twin's Info.plist changed"; fi
+if ! printf '%s\n' "$calls" | command grep -qxF "xcrun|$xcode|0|unset|--sdk iphonesimulator --show-sdk-path"; then
+  fail "twin-sim: no iphonesimulator SDK query ($calls)"
+fi
+if [[ "$calls" == *macosx* || "$calls" == *macabi* || "$calls" == *iphoneos* ]]; then
+  fail "twin-sim: a macOS, Catalyst or iphoneos argument ($calls)"
+fi
+if [ -e "$STUB_LOG/actool-args" ]; then fail "twin-sim: actool ran (the twin has no icon set)"; fi
+
+# swiftc, once per architecture, each with its own target and output; SDKROOT for swiftc only.
+for entry in "0|arm64" "1|x86_64"; do
+  n="${entry%%|*}"
+  slice="${entry#*|}"
+  args="$(command cat "$STUB_LOG/swiftc-args.$n" 2>/dev/null || true)"
+  for want_arg in "swiftc" "-target" "$slice-apple-ios16.0-simulator" "-sdk" "$ssdk" \
+    "-module-name" "FramebindSwiftUITwin" "-parse-as-library" "-warnings-as-errors" \
+    "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" "$twin/Sources/ListPage.swift" \
+    "-o" "$tsim_out/FramebindSwiftUITwin-$slice"; do
+    if ! printf '%s\n' "$args" | command grep -qxF -- "$want_arg"; then fail "twin-sim swiftc $slice: no argument '$want_arg'"; fi
+  done
+  if [[ "$args" == *iOSSupport* || "$args" == *-Fsystem* || "$args" == *libframebind* || "$args" == *"-framework"* ]]; then
+    fail "twin-sim swiftc $slice: an iOSSupport path, an archive or a framework ($args)"
+  fi
+  if printf '%s\n' "$args" | command grep -qx -- "-O"; then fail "twin-sim debug build passed -O to swiftc $slice"; fi
+  if [ "$(command cat "$STUB_LOG/swiftc-sdkroot.$n" 2>/dev/null || true)" != "$ssdk" ]; then
+    fail "twin-sim: swiftc $slice saw SDKROOT '$(command cat "$STUB_LOG/swiftc-sdkroot.$n" 2>/dev/null || true)'"
+  fi
+done
+if [ -e "$STUB_LOG/swiftc-args.2" ]; then fail "twin-sim: swiftc ran more than twice"; fi
+if [ "$(printf '%s\n' "$sdkroots" | awk -F'|' '$1 != "xcrun" && $2 != "unset"')" != "" ]; then
+  fail "twin-sim: SDKROOT reached another tool ($sdkroots)"
+fi
+
+# lipo joins the two slices into the bundle's executable; otool reads each slice.
+lipo_args="$(command cat "$STUB_LOG/lipo-args" 2>/dev/null || true)"
+for want_arg in "lipo" "-create" "$tsim_out/FramebindSwiftUITwin-arm64" "$tsim_out/FramebindSwiftUITwin-x86_64" \
+  "-output" "$tsim_app/FramebindSwiftUITwin" "-archs"; do
+  if ! printf '%s\n' "$lipo_args" | command grep -qxF -- "$want_arg"; then fail "twin-sim lipo: no argument '$want_arg'"; fi
+done
+if [ -e "$tsim_out/FramebindSwiftUITwin-arm64" ] || [ -e "$tsim_out/FramebindSwiftUITwin-x86_64" ]; then
+  fail "twin-sim: a slice stayed beside the bundle"
+fi
+for slice in arm64 x86_64; do
+  if ! printf '%s\n' "$calls" | command grep -qF "otool|$xcode|0|unset|-arch $slice -l $tsim_app/FramebindSwiftUITwin"; then
+    fail "twin-sim: otool did not read the $slice slice ($calls)"
+  fi
+done
+
+# The plist and the zip: the .app at the zip's root, no icon, no AppleDouble entries.
+expect_iphone_plist "twin-sim plist" "$tsim_app/Info.plist" '["iPhoneSimulator"]' iphonesimulator \
+  "Framebind SwiftUI Twin" missing
+expect_lint_after_keys "twin-sim" "$tsim_app"
+if ! printf '%s\n' "$calls" | command grep -qF "codesign|$xcode|0|unset|--force --sign - $tsim_app"; then
+  fail "twin-sim: codesign is not ad hoc on the bundle ($calls)"
+fi
+if ! printf '%s\n' "$calls" | command grep -qxF "ditto|$xcode|0|unset|-c -k --keepParent --norsrc --noextattr $tsim_app $tsim_zip"; then
+  fail "twin-sim: ditto call is not '-c -k --keepParent --norsrc --noextattr <app> <zip>' ($calls)"
+fi
+if [ ! -f "$tsim_zip" ]; then fail "twin-sim: no zip at target/apple/twin-sim/Framebind SwiftUI Twin.zip"; fi
+listing="$(unzip -Z1 "$tsim_zip" 2>/dev/null || true)"
+for want_entry in "Framebind SwiftUI Twin.app/FramebindSwiftUITwin" "Framebind SwiftUI Twin.app/Info.plist"; do
+  if ! printf '%s\n' "$listing" | command grep -qxF -- "$want_entry"; then fail "twin-sim: the zip lacks '$want_entry'"; fi
+done
+if printf '%s\n' "$listing" | command grep -qv '^Framebind SwiftUI Twin.app/'; then fail "twin-sim: an entry outside the .app ($listing)"; fi
+if printf '%s\n' "$listing" | command grep -q '\._\|Assets.car'; then fail "twin-sim: AppleDouble entries or an asset catalog ($listing)"; fi
+
+run twin-sim --release
+expect_status "twin-sim release" 0
+for n in 0 1; do
+  if ! command grep -qx -- "-O" "$STUB_LOG/swiftc-args.$n"; then fail "twin-sim release: swiftc $n lacks -O"; fi
+done
+
+export DEVELOPER_DIR="$work/OtherXcode"
+run twin-sim
+expect_status "twin-sim, own DEVELOPER_DIR" 0
+while IFS='|' read -r name developer _; do
+  if [ "$developer" != "$work/OtherXcode" ]; then fail "twin-sim, set DEVELOPER_DIR: $name saw '$developer'"; fi
+done <<<"$calls"
+unset DEVELOPER_DIR
+
+export CARGO_EXIT=101 NM_FIXTURE="$work/nm-empty.txt"
+run twin-sim
+expect_status "twin-sim with a failing cargo" 0
+reset_stubs
+export OTOOL_FIXTURE="$sim_otool"
+
+# The routes keep each other's folders: sim and twin-sim clear only their own.
+run sim
+KEEP_TARGET=1 run twin-sim
+expect_status "twin-sim after sim" 0
+if [ ! -f "$sim_zip" ] || [ ! -f "$sim_out/cargo-arm64.log" ]; then fail "twin-sim after sim: the gallery's zip or logs are gone"; fi
+KEEP_TARGET=1 run sim
+expect_status "sim after twin-sim" 0
+if [ ! -f "$tsim_zip" ] || [ ! -f "$tsim_out/swiftc-arm64.log" ]; then fail "sim after twin-sim: the twin's zip or logs are gone"; fi
+
+# lipo: both architectures must be in the executable.
+for archs in "arm64" "x86_64"; do
+  export LIPO_ARCHS="$archs"
+  run twin-sim
+  expect_status "twin-sim lipo with $archs only" 1
+  expect_err "twin-sim lipo with $archs only" "lipo"
+  expect_one_line "twin-sim lipo with $archs only"
+  if [ -e "$tsim_zip" ]; then fail "twin-sim lipo with $archs only: a zip was made"; fi
+done
+reset_stubs
+export OTOOL_FIXTURE="$sim_otool"
+export LIPO_EXIT=1
+run twin-sim
+expect_status "twin-sim lipo fails" 2
+expect_err "twin-sim lipo fails" "lipo failed (see target/apple/twin-sim/lipo.log)"
+expect_one_line "twin-sim lipo fails"
+reset_stubs
+export OTOOL_FIXTURE="$sim_otool"
+
+# otool: platform 7 and minimum 16.0 in each slice.
+for wrong in otool-platform-2.txt otool-pass.txt; do
+  export OTOOL_FIXTURE="$fixtures/$wrong"
+  run twin-sim
+  expect_status "twin-sim with $wrong" 1
+  expect_err "twin-sim with $wrong" "expected 7"
+  expect_one_line "twin-sim with $wrong"
+done
+export OTOOL_FIXTURE="$sim_otool" OTOOL_FIXTURE_x86_64="$fixtures/otool-platform-2.txt"
+run twin-sim
+expect_status "twin-sim, x86_64 slice with platform 2" 1
+expect_err "twin-sim, x86_64 slice with platform 2" "x86_64"
+expect_one_line "twin-sim, x86_64 slice with platform 2"
+unset OTOOL_FIXTURE_x86_64
+export OTOOL_FIXTURE="$fixtures/otool-sim-minos-15.txt"
+run twin-sim
+expect_status "twin-sim minimum 15.0" 1
+expect_err "twin-sim minimum 15.0" "15.0"
+expect_one_line "twin-sim minimum 15.0"
+if [ -e "$tsim_zip" ]; then fail "twin-sim otool failure: a zip was made"; fi
+reset_stubs
+export OTOOL_FIXTURE="$sim_otool"
+
+# A tool that fails: exit 2, one line naming the tool and its log in target/apple/twin-sim.
+export SWIFTC_EXIT=1
+run twin-sim
+expect_status "twin-sim swiftc fails" 2
+expect_err "twin-sim swiftc fails" "swiftc failed (see target/apple/twin-sim/swiftc-arm64.log)"
+expect_one_line "twin-sim swiftc fails"
+reset_stubs
+export OTOOL_FIXTURE="$sim_otool"
+
+export PLUTIL_EXIT=1
+run twin-sim
+expect_status "twin-sim plutil -lint fails" 2
+expect_err "twin-sim plutil -lint fails" "plutil failed (see target/apple/twin-sim/plutil.log)"
+expect_one_line "twin-sim plutil -lint fails"
+if [[ "$(tools_of)" == *codesign* ]]; then fail "twin-sim plutil -lint fails: codesign ran"; fi
+reset_stubs
+export OTOOL_FIXTURE="$sim_otool"
+
+export DITTO_EXIT=1
+run twin-sim
+expect_status "twin-sim ditto fails" 2
+expect_err "twin-sim ditto fails" "ditto failed (see target/apple/twin-sim/ditto.log)"
+expect_one_line "twin-sim ditto fails"
+reset_stubs
+
+run_with_apple_a_file twin-sim
+expect_status "twin-sim with target/apple a file" 2
+expect_err "twin-sim with target/apple a file" "mkdir"
+expect_one_line "twin-sim with target/apple a file"
+reset_stubs
+
 # --- mac: the gallery as a native macOS app (AppKit), beside the twin's bundle -----------------------
 reset_stubs
 mac_out="$fb/target/apple/macos/gallery"
@@ -1986,8 +2393,12 @@ rm -rf "$work/elsewhere"
 reset_stubs
 
 # The twins build no Rust: no pin is read, no forge step runs, and --codegen is refused.
-for twin_route in twin twin-mac; do
-  if [ "$twin_route" = twin-mac ]; then export OTOOL_FIXTURE="$fixtures/otool-macos-pass.txt"; fi
+for twin_route in twin twin-mac twin-ipa twin-sim; do
+  case "$twin_route" in
+    twin-mac) export OTOOL_FIXTURE="$fixtures/otool-macos-pass.txt" ;;
+    twin-ipa) export OTOOL_FIXTURE="$fixtures/otool-platform-2.txt" ;;
+    twin-sim) export OTOOL_FIXTURE="$fixtures/otool-sim-pass.txt" ;;
+  esac
   mv "$fb/scripts/forge/pin.txt" "$work/pin.aside"
   run "$twin_route"
   mv "$work/pin.aside" "$fb/scripts/forge/pin.txt"

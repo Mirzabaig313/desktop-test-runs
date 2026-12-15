@@ -4,6 +4,7 @@ mod adjust;
 mod dispose_on_unwind;
 mod keys;
 mod merge;
+mod secondary_click;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

@@ -17,6 +17,8 @@
 //!   twice would hold the render thread, and the close waits for that thread;
 //! - whether the window is suspended (`xdg_toplevel`'s state): then nothing is drawn and no tick
 //!   is asked for until it is shown again;
+//! - the seat's input over the window (`input`): what is open of it ends with the window's
+//!   suspension and its close;
 //! - the close path ([`Driver::close`]): the plugin queue closed, the render thread stopped,
 //!   then the window dropped, in that order, once; and the process's exit code
 //!   ([`Driver::finish`]).
@@ -25,7 +27,7 @@
 //! logged as `panic=dispatch`, closes the window once, and never unwinds into the OS's C code
 //! (desktop spec §14.9).
 
-use framebind_core::Density;
+use framebind_core::{Density, FlingCurve};
 use framebind_host::boundary::guard_callback;
 use framebind_host::host::{HostCore, Log, NoAccessibility};
 use framebind_host::surface::{SurfaceSlot, SurfaceWindow};
@@ -36,6 +38,9 @@ use framebind_render::renderer_config::RendererConfig;
 
 use crate::run::DISPATCH_PANIC_EXIT_CODE;
 use crate::wayland::window::{Configure, Configured, WindowSize};
+use input::{NO_TIME, SeatInput};
+
+mod input;
 
 /// The entry name a panic in a handler of the event loop logs: `panic=dispatch`.
 const DISPATCH_ENTRY: &str = "dispatch";
@@ -52,6 +57,7 @@ pub(crate) struct Driver<W: SurfaceWindow> {
     arm: VsyncArm,
     size: WindowSize,
     suspended: bool,
+    seat: SeatInput,
     /// The ticks that handed no frame to the renderer.
     empty_ticks: u64,
     accessibility: NoAccessibility,
@@ -63,15 +69,18 @@ pub(crate) struct Driver<W: SurfaceWindow> {
 
 impl<W: SurfaceWindow> Driver<W> {
     /// The driver of `core`'s app, with no window yet; `errors` takes the guard's lines. It sets
-    /// the desktop's control density before the first frame.
-    pub(crate) fn new(mut core: HostCore, errors: Log) -> Driver<W> {
+    /// the desktop's control density and the fling of an app that chose `fling`
+    /// ([`HostCore::run_own_flings`]: Linux has no scroller of its own) before the first frame.
+    pub(crate) fn new(mut core: HostCore, fling: FlingCurve, errors: Log) -> Driver<W> {
         core.control_density(Density::Compact);
+        core.run_own_flings(fling);
         Driver {
             core,
             surface: SurfaceSlot::default(),
             arm: VsyncArm::new(),
             size: WindowSize::default(),
             suspended: false,
+            seat: SeatInput::default(),
             empty_ticks: 0,
             accessibility: NoAccessibility,
             errors,
@@ -94,9 +103,10 @@ impl<W: SurfaceWindow> Driver<W> {
     /// the shell's `window`, attaches a backend `make` creates for it and draws a frame at once,
     /// whatever its state: a window with no frame is shown nowhere. A later one with a new size
     /// resizes, and the next tick draws the size (module docs), also when the size came while
-    /// the window was suspended. A window that becomes suspended cancels the timer. A refused
-    /// size, or the same size and state again, changes nothing and allocates nothing. A failed
-    /// `make` returns its error with nothing attached and the window dropped.
+    /// the window was suspended. A window that becomes suspended ends the input that is open and
+    /// cancels the timer. A refused size, or the same size and state again, changes nothing and
+    /// allocates nothing. A failed `make` returns its error with nothing attached and the window
+    /// dropped.
     pub(crate) fn configure<E>(
         &mut self,
         asked: Configure,
@@ -108,6 +118,9 @@ impl<W: SurfaceWindow> Driver<W> {
             return Ok(NextWake::Unchanged);
         }
         let was_suspended = std::mem::replace(&mut self.suspended, asked.suspended);
+        if self.suspended && !was_suspended {
+            self.end_input(now_ns);
+        }
         let mut resized = false;
         if let Configured::Resized(viewport) =
             self.size.configure(asked.width, asked.height, UNSCALED)
@@ -207,10 +220,14 @@ impl<W: SurfaceWindow> Driver<W> {
         self.surface.release(&mut self.core);
     }
 
-    /// Ends the event loop with `code` and closes the window. The first code given wins, and it
-    /// is set before the close runs, so a panic in the close does not lose it.
+    /// Ends the event loop with `code`, the input that is open and the window, in that order.
+    /// The first code given wins, and it is set before app code runs, so a panic there does not
+    /// lose it.
     pub(crate) fn finish(&mut self, code: i32) {
         self.exit.get_or_insert(code);
+        if !self.closed {
+            self.end_input(NO_TIME);
+        }
         self.close();
     }
 
@@ -219,9 +236,10 @@ impl<W: SurfaceWindow> Driver<W> {
         self.exit
     }
 
-    /// Sets the app's wake hook (`docs/host-contract.md` §3 step 8).
+    /// Sets the wake hook of the app and of its plugins' platform halves
+    /// (`docs/host-contract.md` §3 step 8). A wake already owed calls it at once.
     pub(crate) fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
-        self.core.app.set_wake(wake);
+        self.core.set_wake(wake);
     }
 
     /// Whether the app is at rest: no frame wanted and no deadline set.

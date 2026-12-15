@@ -111,3 +111,17 @@ fn an_unusable_program_name_falls_back() {
     let longest = "a".repeat(MAX_APP_NAME_BYTES);
     assert_eq!(app_name(Some(Path::new(&longest))), longest);
 }
+
+#[test]
+fn an_event_for_an_unknown_window_is_dropped() {
+    let mut window = OnlyWindow::new(WindowId::FIRST, Configure::default());
+    assert_eq!(window.find(WindowId(0)), None);
+    assert_eq!(window.find(WindowId(2)), None);
+    let asked = Configure {
+        width: 800,
+        ..Configure::default()
+    };
+    *window.find(WindowId::FIRST).expect("the open window") = asked;
+    assert_eq!(*window.get(), asked, "its own event reaches it");
+    assert_eq!(*window.get_mut(), asked);
+}

@@ -6,6 +6,8 @@ on:
       - ".github/workflows/picture.yml"
       - ".github/workflows/probe.yml"
       - "tools/picture.*"
+      - "tools/virtual-mouse.py"
+      - "tools/emit-picture.sh"
   workflow_dispatch:
 
 permissions:

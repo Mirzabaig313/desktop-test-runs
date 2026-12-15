@@ -1,5 +1,5 @@
 //! The Wayland window's [`PlatformSurface`]: the Vulkan surface of a `wl_surface` on a
-//! `wl_display`, through `VK_KHR_wayland_surface`.
+//! `wl_display`, through `VK_KHR_wayland_surface`, and the log line of the backend made with it.
 //!
 //! It is compiled on every target, so its answers are tested on the build machine; only the
 //! Wayland client, which is Linux-only, makes one and hands it to
@@ -73,6 +73,13 @@ unsafe impl PlatformSurface for WaylandSurface {
             wayland_surface::Instance::new(entry, instance).create_wayland_surface(&info, None)
         }
     }
+}
+
+/// The log line of the Vulkan backend: `vulkan=<major>.<minor>`, with ` cpu=1` when the device is
+/// a CPU (Mesa's `lavapipe`), so a log tells a window drawn in software.
+pub(crate) fn vulkan_log_line((major, minor): (u32, u32), is_cpu: bool) -> String {
+    let cpu = if is_cpu { " cpu=1" } else { "" };
+    format!("vulkan={major}.{minor}{cpu}")
 }
 
 #[cfg(test)]

@@ -3,10 +3,16 @@
 //! binary that does not load.
 //!
 //! Signatures, constants and the layout of `FcFontSet` are those of `fontconfig/fontconfig.h`
-//! (read in 2.18.4); a library that lacks one of the functions counts as missing. The answer is
-//! held by [`SortedSet`], whose strings are copied out one font at a time; it destroys
-//! fontconfig's objects when it drops. Nothing here outlives it but the library itself, which
-//! stays loaded for the life of the process.
+//! (read in 2.18.4); a library that lacks one of the functions counts as missing, but for
+//! `FcConfigSetDefaultSubstitute`, which older ones do not have. The answer is held by
+//! [`SortedSet`], whose strings are copied out one font at a time; it destroys fontconfig's
+//! objects when it drops.
+//!
+//! What outlives it depends on that function. With it, every call names the config loaded here,
+//! and only the library itself stays, loaded for the life of the process. Without it, the older
+//! `FcDefaultSubstitute` takes no config: fontconfig may then load the whole configuration a
+//! second time, into a config of its own for the process, which nothing here can free (2.18.4
+//! does, when that function is called).
 
 use std::ffi::{CStr, c_char, c_int, c_uchar, c_void};
 use std::ptr::{self, NonNull};
@@ -65,6 +71,8 @@ struct Library {
     init_load_config_and_fonts: unsafe extern "C" fn() -> *mut FcConfig,
     config_destroy: unsafe extern "C" fn(*mut FcConfig),
     config_substitute: unsafe extern "C" fn(*mut FcConfig, *mut FcPattern, c_int) -> c_int,
+    /// `None` in an older library, for which `default_substitute` stands in.
+    config_set_default_substitute: Option<unsafe extern "C" fn(*mut FcConfig, *mut FcPattern)>,
     default_substitute: unsafe extern "C" fn(*mut FcPattern),
     pattern_create: unsafe extern "C" fn() -> *mut FcPattern,
     pattern_destroy: unsafe extern "C" fn(*mut FcPattern),
@@ -96,44 +104,71 @@ impl Library {
         // the library's initialisers; the system's fontconfig is trusted as every app on the
         // desktop trusts it.
         let handle = NonNull::new(unsafe { dlopen(name.as_ptr(), RTLD_NOW) })?;
-        // SAFETY: `handle` is a live handle, and each field's type is the C signature
-        // `fontconfig.h` gives the function of that name (`find`'s duty).
+        // SAFETY: `handle` is live and never closed, and each name is NUL-terminated, so `dlsym`
+        // gives null or the address of the library's function of that name, for the life of the
+        // process (`from_symbols`' duty).
+        unsafe { Library::from_symbols(|name| dlsym(handle.as_ptr(), name.as_ptr())) }
+    }
+
+    /// The library whose functions `address` finds by name (null: it has none of that name), or
+    /// `None` when it lacks one that is not optional.
+    ///
+    /// # Safety
+    /// For each name of a function of `fontconfig.h`, `address` gives null or the address of a
+    /// function with that function's C signature, valid for the life of the process.
+    unsafe fn from_symbols(address: impl Fn(&CStr) -> *mut c_void) -> Option<Library> {
+        // SAFETY: each field's type is the C signature `fontconfig.h` gives the function of that
+        // name, and the address is null or such a function's (the caller's duty).
         unsafe {
             Some(Library {
-                init_load_config_and_fonts: find(handle, c"FcInitLoadConfigAndFonts")?,
-                config_destroy: find(handle, c"FcConfigDestroy")?,
-                config_substitute: find(handle, c"FcConfigSubstitute")?,
-                default_substitute: find(handle, c"FcDefaultSubstitute")?,
-                pattern_create: find(handle, c"FcPatternCreate")?,
-                pattern_destroy: find(handle, c"FcPatternDestroy")?,
-                pattern_add_string: find(handle, c"FcPatternAddString")?,
-                pattern_get_string: find(handle, c"FcPatternGetString")?,
-                pattern_get_integer: find(handle, c"FcPatternGetInteger")?,
-                pattern_get_lang_set: find(handle, c"FcPatternGetLangSet")?,
-                lang_set_has_lang: find(handle, c"FcLangSetHasLang")?,
-                font_sort: find(handle, c"FcFontSort")?,
-                font_set_destroy: find(handle, c"FcFontSetDestroy")?,
+                init_load_config_and_fonts: function(address(c"FcInitLoadConfigAndFonts"))?,
+                config_destroy: function(address(c"FcConfigDestroy"))?,
+                config_substitute: function(address(c"FcConfigSubstitute"))?,
+                config_set_default_substitute: function(address(c"FcConfigSetDefaultSubstitute")),
+                default_substitute: function(address(c"FcDefaultSubstitute"))?,
+                pattern_create: function(address(c"FcPatternCreate"))?,
+                pattern_destroy: function(address(c"FcPatternDestroy"))?,
+                pattern_add_string: function(address(c"FcPatternAddString"))?,
+                pattern_get_string: function(address(c"FcPatternGetString"))?,
+                pattern_get_integer: function(address(c"FcPatternGetInteger"))?,
+                pattern_get_lang_set: function(address(c"FcPatternGetLangSet"))?,
+                lang_set_has_lang: function(address(c"FcLangSetHasLang"))?,
+                font_sort: function(address(c"FcFontSort"))?,
+                font_set_destroy: function(address(c"FcFontSetDestroy"))?,
             })
+        }
+    }
+
+    /// Fills in what `pattern` leaves open (the language among them), from `config` where the
+    /// library can be told which.
+    ///
+    /// # Safety
+    /// `config` and `pattern` are live objects of this library.
+    unsafe fn set_defaults(&self, config: *mut FcConfig, pattern: *mut FcPattern) {
+        // SAFETY: both are live (the caller's duty), and neither function keeps them.
+        unsafe {
+            match self.config_set_default_substitute {
+                Some(substitute) => substitute(config, pattern),
+                None => (self.default_substitute)(pattern),
+            }
         }
     }
 }
 
-/// The function `name` of the library `handle`, or `None` when the library has none.
+/// The function at `address`, or `None` for null.
 ///
 /// # Safety
-/// `handle` is a live handle from `dlopen` that is never closed, and `F` is the `extern "C"`
-/// function pointer type of the C function `name`.
-unsafe fn find<F: Copy>(handle: NonNull<c_void>, name: &CStr) -> Option<F> {
+/// `address` is null or the address of a function whose `extern "C"` function pointer type is
+/// `F`, valid for the life of the process.
+unsafe fn function<F: Copy>(address: *mut c_void) -> Option<F> {
     const {
         assert!(size_of::<F>() == size_of::<*mut c_void>());
     }
-    // SAFETY: `handle` is live (the caller's duty) and `name` is NUL-terminated.
-    let address = unsafe { dlsym(handle.as_ptr(), name.as_ptr()) };
     if address.is_null() {
         return None;
     }
-    // SAFETY: `address` is not null and is the function `name`, whose type is `F` (the caller's
-    // duty); the two have one size, checked above.
+    // SAFETY: `address` is not null and is a function of type `F` (the caller's duty); the two
+    // have one size, checked above.
     Some(unsafe { std::mem::transmute_copy::<*mut c_void, F>(&address) })
 }
 
@@ -221,7 +256,7 @@ fn sort(library: Library) -> Option<SortedSet> {
         {
             return None;
         }
-        (library.default_substitute)(pattern.as_ptr());
+        library.set_defaults(config.as_ptr(), pattern.as_ptr());
         Owned::new(
             (library.font_sort)(
                 config.as_ptr(),

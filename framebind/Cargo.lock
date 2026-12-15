@@ -491,8 +491,10 @@ dependencies = [
 name = "framebind-windows"
 version = "0.1.0"
 dependencies = [
+ "framebind-core",
  "framebind-gallery",
  "framebind-host",
+ "framebind-render",
 ]
 
 [[package]]

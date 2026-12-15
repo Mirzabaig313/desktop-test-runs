@@ -9,6 +9,7 @@
 //! inside the runtime but have no `App`) queue into it through [`clipboard_copy`],
 //! [`clipboard_paste`] and [`show_keyboard`].
 
+mod key_code;
 mod key_command;
 
 use std::cell::{Cell, RefCell};
@@ -25,6 +26,7 @@ use crate::fling::{FlingAxis, FlingId};
 use crate::reactive::extension;
 use crate::reactive::{Scope, Signal, create_root_scope, effect, untrack};
 use crate::view::{BuildCx, owned};
+pub use key_code::KeyCode;
 pub(crate) use key_command::{KeyCommand, key_command};
 
 /// How long a sensitive copy stays on the clipboard (ms): [`clipboard_copy`] queues
@@ -379,6 +381,15 @@ pub enum Key {
     /// [adjustable](crate::BuildCx::on_adjust) element (a tenth of its range down); otherwise
     /// it does nothing.
     PageDown,
+    /// Insert. The framework takes it only when a [claim](crate::BuildCx::on_key) or a
+    /// [shortcut](crate::BuildCx::on_shortcut) does; while a field has the focus, only a shortcut
+    /// takes it.
+    Insert,
+    /// A function key, 1 to 24: `Key::F(5)` is F5. A host sends no other number. The framework
+    /// takes it only when a [claim](crate::BuildCx::on_key) or a
+    /// [shortcut](crate::BuildCx::on_shortcut) does; while a field has the focus, only a shortcut
+    /// takes it.
+    F(u8),
     /// The context-menu key (a keyboard's Menu key, or Shift+F10): see
     /// [`BuildCx::on_context_key`](crate::BuildCx::on_context_key).
     ContextMenu,
@@ -402,6 +413,8 @@ impl fmt::Debug for Key {
             Key::End => "End",
             Key::PageUp => "PageUp",
             Key::PageDown => "PageDown",
+            Key::Insert => "Insert",
+            Key::F(number) => return write!(f, "F({number})"),
             Key::ContextMenu => "ContextMenu",
             Key::Char(_) => "Char(_)",
         };
@@ -410,8 +423,8 @@ impl fmt::Debug for Key {
 }
 
 /// One key press for [`App::key_event`](crate::App::key_event). Build one with
-/// [`KeyEvent::new`], and [`KeyEvent::with_repeat`] or [`KeyEvent::with_soft`]; more fields
-/// may come.
+/// [`KeyEvent::new`], and [`KeyEvent::with_repeat`], [`KeyEvent::with_soft`] or
+/// [`KeyEvent::with_code`]; more fields may come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct KeyEvent {
@@ -425,6 +438,9 @@ pub struct KeyEvent {
     /// Sent by a soft keyboard (Android's `FLAG_SOFT_KEYBOARD`), not typed on hardware: its
     /// Up and Down never leave a field, and its Tab moves only between text inputs.
     pub soft: bool,
+    /// Where the key is on the keyboard, whatever the layout; [`KeyCode::UNKNOWN`] when the
+    /// platform does not say.
+    pub code: KeyCode,
 }
 
 impl KeyEvent {
@@ -436,6 +452,7 @@ impl KeyEvent {
             mods,
             repeat: false,
             soft: false,
+            code: KeyCode::UNKNOWN,
         }
     }
 
@@ -449,6 +466,12 @@ impl KeyEvent {
     #[must_use]
     pub const fn with_soft(self, soft: bool) -> KeyEvent {
         KeyEvent { soft, ..self }
+    }
+
+    /// With [`KeyEvent::code`] set: where the key is on the keyboard.
+    #[must_use]
+    pub const fn with_code(self, code: KeyCode) -> KeyEvent {
+        KeyEvent { code, ..self }
     }
 }
 

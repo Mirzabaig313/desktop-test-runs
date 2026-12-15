@@ -23,6 +23,7 @@ use std::cell::Cell;
 use std::sync::Mutex;
 
 mod back;
+mod desktop_input;
 mod display;
 mod frame_report;
 mod hover;

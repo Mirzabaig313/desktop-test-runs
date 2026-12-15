@@ -8,6 +8,8 @@
 #        build-apple.sh mac [--check] [--release] [--codegen forge|llvm]
 #        build-apple.sh twin [--release]
 #        build-apple.sh twin-mac [--release]
+#        build-apple.sh twin-ipa [--release]
+#        build-apple.sh twin-sim [--release]
 #        build-apple.sh ipa [--release] [--codegen forge|llvm]
 #        build-apple.sh sim [--release] [--codegen forge|llvm]
 #   --check    runs the bundle's executable with --check under a timeout (BUILD_APPLE_TIMEOUT_S
@@ -48,6 +50,15 @@
 # folder only this route clears. 13.0 is the lowest macOS with NavigationSplitView, Layout and the
 # grouped Form style; a macOS 14 target deprecates the one-argument onChange the twin uses, which
 # -warnings-as-errors refuses.
+# twin-ipa and twin-sim build the same Swift files for an iPhone and for the iOS Simulator, as the
+# ipa and sim routes build the gallery, with no Rust, no nm step and no icon (the twin has no asset
+# catalog): twin-ipa writes target/apple/twin-ios/Payload/Framebind SwiftUI Twin.app and the .ipa
+# target/apple/twin-ios/Framebind SwiftUI Twin.ipa; twin-sim writes target/apple/twin-sim/Framebind
+# SwiftUI Twin.app, joined by lipo from its arm64 and x86_64 slices, and the zip
+# target/apple/twin-sim/Framebind SwiftUI Twin.zip. The Info.plist is the twin's own with the
+# iPhone keys of ios_plist_keys (and for the simulator sim_plist_overrides), then plutil -lint, an
+# ad-hoc signature and the platform (2, or 7 for each slice) and minimum version (16.0) check.
+# Each clears only its own folder, where its logs are.
 # The Rust library is read from cargo's target folder (CARGO_TARGET_DIR, else target/), a forge one
 # from target/forge/; the bundle and the logs stay in framebind/target/apple/catalyst/.
 # Steps: 1 SDK path, 2 the Rust library for aarch64-apple-ios-macabi, 3 every name the header
@@ -90,7 +101,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 catalyst [--check] [--release] [--codegen forge|llvm] | mac [--check] [--release] [--codegen forge|llvm] | twin [--release] | twin-mac [--release] | ipa [--release] [--codegen forge|llvm] | sim [--release] [--codegen forge|llvm]" >&2
+  echo "usage: $0 catalyst [--check] [--release] [--codegen forge|llvm] | mac [--check] [--release] [--codegen forge|llvm] | twin [--release] | twin-mac [--release] | twin-ipa [--release] | twin-sim [--release] | ipa [--release] [--codegen forge|llvm] | sim [--release] [--codegen forge|llvm]" >&2
   exit 64
 }
 
@@ -99,8 +110,11 @@ release=0
 codegen=""
 if [ $# -lt 1 ]; then usage; fi
 route="$1"
-case "$route" in catalyst | mac | twin | twin-mac | ipa | sim) ;; *) usage ;; esac
+case "$route" in catalyst | mac | twin | twin-mac | twin-ipa | twin-sim | ipa | sim) ;; *) usage ;; esac
 shift
+# The twin's routes build no Rust: they read no pin and take no --codegen.
+twin_route=0
+case "$route" in twin | twin-mac | twin-ipa | twin-sim) twin_route=1 ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --check)
@@ -112,7 +126,7 @@ while [ $# -gt 0 ]; do
       release=1
       ;;
     --codegen)
-      if [ -n "$codegen" ] || [ $# -lt 2 ] || [ "$route" = twin ] || [ "$route" = twin-mac ]; then usage; fi
+      if [ -n "$codegen" ] || [ $# -lt 2 ] || [ "$twin_route" = 1 ]; then usage; fi
       case "$2" in
         forge | llvm) codegen="$2" ;;
         *) usage ;;
@@ -148,7 +162,7 @@ setup_failed() {
 forge=0
 forge_dir="$framebind_dir/target/forge"
 forge_plugin=""
-if [ "$route" != twin ] && [ "$route" != twin-mac ]; then
+if [ "$twin_route" = 0 ]; then
   # A forge build reads the plugin's path from the pin, so it needs one even with --codegen forge.
   if [ "$codegen" != llvm ] && [ ! -f "$pin_file" ]; then setup_failed "scripts/forge/pin.txt not found"; fi
   if [ -z "$codegen" ]; then
@@ -429,7 +443,7 @@ build_ipa() {
   # Without SDKROOT the link step uses the macOS sysroot and clang warns about it.
   SDKROOT="$sdk" compile_gallery swiftc arm64-apple-ios16.0 "$sdk" "$archive" "$executable"
   echo "ok swiftc"
-  write_iphone_plist "$app" iphoneos
+  write_iphone_plist "$app" iphoneos apple/Gallery/Info.plist icon
   run_tool codesign codesign --force --sign - "$app"
   echo "ok codesign"
   check_build_version "$executable" 2
@@ -464,12 +478,12 @@ add_icon() {
   echo "ok icon"
 }
 
-# The Info.plist of an iPhone-family bundle ($1): the shared one with the keys of ios_plist_keys
-# set (with the values of sim_plist_overrides for the simulator), the icon, and a plutil -lint.
-# $2 is actool's platform, iphoneos or iphonesimulator.
+# The Info.plist of an iPhone-family bundle ($1): the plist $3 (relative to framebind/) with the
+# keys of ios_plist_keys set (with the values of sim_plist_overrides for the simulator), the icon
+# when $4 is icon, and a plutil -lint. $2 is the platform, iphoneos or iphonesimulator.
 write_iphone_plist() {
-  local app="$1" platform="$2" entry override json
-  run_tool cp cp "$framebind_dir/apple/Gallery/Info.plist" "$app/Info.plist"
+  local app="$1" platform="$2" source="$3" entry override json
+  run_tool cp cp "$framebind_dir/$source" "$app/Info.plist"
   for entry in "${ios_plist_keys[@]}"; do
     json="${entry#*|}"
     if [ "$platform" = iphonesimulator ]; then
@@ -479,9 +493,28 @@ write_iphone_plist() {
     fi
     run_tool plutil plutil -replace "${entry%%|*}" -json "$json" "$app/Info.plist"
   done
-  add_icon "$app" "$app/Info.plist" --platform "$platform" --target-device iphone --target-device ipad
+  if [ "${4:-}" = icon ]; then
+    add_icon "$app" "$app/Info.plist" --platform "$platform" --target-device iphone --target-device ipad
+  fi
   run_tool plutil plutil -lint "$app/Info.plist"
   echo "ok plist"
+}
+
+# Joins the simulator slices $1-arm64 and $1-x86_64 into the executable with lipo, removes them, and
+# checks that lipo -archs shows both.
+join_slices() {
+  local archs slice
+  run_tool lipo xcrun lipo -create "$1-arm64" "$1-x86_64" -output "$executable"
+  rm -f "$1-arm64" "$1-x86_64"
+  run_tool lipo-archs xcrun lipo -archs "$executable"
+  archs="$(<"$out_dir/lipo-archs.log")"
+  for slice in arm64 x86_64; do
+    case " $archs " in
+      *" $slice "*) ;;
+      *) check_failed "lipo: the executable lacks $slice" ;;
+    esac
+  done
+  echo "ok lipo"
 }
 
 # The simulator app: both slices of the Rust library and the Swift shell, joined by lipo into the
@@ -516,20 +549,8 @@ build_sim() {
       "$slice_archive" "$out_dir/FramebindGallery-$slice"
   done
   echo "ok swiftc"
-  run_tool lipo xcrun lipo -create "$out_dir/FramebindGallery-arm64" \
-    "$out_dir/FramebindGallery-x86_64" -output "$executable"
-  rm -f "$out_dir/FramebindGallery-arm64" "$out_dir/FramebindGallery-x86_64"
-  run_tool lipo-archs xcrun lipo -archs "$executable"
-  local archs
-  archs="$(<"$out_dir/lipo-archs.log")"
-  for slice in arm64 x86_64; do
-    case " $archs " in
-      *" $slice "*) ;;
-      *) check_failed "lipo: the executable lacks $slice" ;;
-    esac
-  done
-  echo "ok lipo"
-  write_iphone_plist "$app" iphonesimulator
+  join_slices "$out_dir/FramebindGallery"
+  write_iphone_plist "$app" iphonesimulator apple/Gallery/Info.plist icon
   run_tool codesign codesign --force --sign - "$app"
   echo "ok codesign"
   check_build_version "$executable" 7 arm64
@@ -542,29 +563,45 @@ build_sim() {
   echo "sim: $rel_out/Framebind Gallery.zip"
 }
 
+twin_dir="benchmarks/apple-swiftui"
+
+# Sets swift_files: the twin's Swift files, all in one module.
+collect_twin_swift_files() {
+  local file
+  swift_files=()
+  for file in "$framebind_dir/$twin_dir"/Sources/*.swift; do
+    if [ -f "$file" ]; then swift_files+=("$file"); fi
+  done
+  if [ ${#swift_files[@]} -eq 0 ]; then check_failed "no Swift files"; fi
+}
+
+# Compiles the twin's Swift files into the executable $4 with swiftc, as the module
+# FramebindSwiftUITwin. The arguments are the tool's log label, the target, the SDK and the output;
+# the rest go to swiftc before the module's own flags. A caller that needs SDKROOT sets it in front
+# of the call.
+compile_twin() {
+  local label="$1" target="$2" sdk_path="$3" output="$4"
+  shift 4
+  run_tool "$label" xcrun swiftc -target "$target" -sdk "$sdk_path" "$@" \
+    -module-name FramebindSwiftUITwin -parse-as-library -warnings-as-errors \
+    ${optimise[@]+"${optimise[@]}"} "${swift_files[@]}" -o "$output"
+}
+
 # The SwiftUI twin: its Swift files in one module, FramebindSwiftUITwin, and nothing from Rust.
 # The logs go to a folder of their own inside the gallery's, so neither route clears the other's.
 # It sets the script's output variables for the twin; the script exits right after it.
 build_twin() {
-  local twin_dir="benchmarks/apple-swiftui"
   bundle="$framebind_dir/target/apple/catalyst/Framebind SwiftUI Twin.app"
   executable="$bundle/Contents/MacOS/FramebindSwiftUITwin"
   clear_route_folder "$rel_out/twin" "$bundle"
   sdk="$(xcrun --sdk macosx --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
   echo "ok sdk"
-  local swift_files=()
-  local file
-  for file in "$framebind_dir/$twin_dir"/Sources/*.swift; do
-    if [ -f "$file" ]; then swift_files+=("$file"); fi
-  done
-  if [ ${#swift_files[@]} -eq 0 ]; then check_failed "no Swift files"; fi
+  collect_twin_swift_files
   local ios_support="$sdk/System/iOSSupport"
   run_tool mkdir mkdir -p "$bundle/Contents/MacOS"
-  run_tool swiftc xcrun swiftc -target arm64-apple-ios16.0-macabi -sdk "$sdk" \
+  compile_twin swiftc arm64-apple-ios16.0-macabi "$sdk" "$executable" \
     -Fsystem "$ios_support/System/Library/Frameworks" \
-    -I "$ios_support/usr/lib/swift" -L "$ios_support/usr/lib/swift" \
-    -module-name FramebindSwiftUITwin -parse-as-library -warnings-as-errors \
-    ${optimise[@]+"${optimise[@]}"} "${swift_files[@]}" -o "$executable"
+    -I "$ios_support/usr/lib/swift" -L "$ios_support/usr/lib/swift"
   echo "ok swiftc"
   run_tool cp cp "$framebind_dir/$twin_dir/Info.plist" "$bundle/Contents/Info.plist"
   run_tool codesign codesign --force --sign - "$bundle"
@@ -578,22 +615,14 @@ build_twin() {
 # logs in twin/, so neither Catalyst route clears it. It sets the script's output variables for the
 # twin; the script exits right after it.
 build_twin_mac() {
-  local twin_dir="benchmarks/apple-swiftui"
   bundle="$framebind_dir/target/apple/macos/Framebind SwiftUI Twin.app"
   executable="$bundle/Contents/MacOS/FramebindSwiftUITwin"
   clear_route_folder target/apple/macos/twin "$bundle"
   sdk="$(xcrun --sdk macosx --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
   echo "ok sdk"
-  local swift_files=()
-  local file
-  for file in "$framebind_dir/$twin_dir"/Sources/*.swift; do
-    if [ -f "$file" ]; then swift_files+=("$file"); fi
-  done
-  if [ ${#swift_files[@]} -eq 0 ]; then check_failed "no Swift files"; fi
+  collect_twin_swift_files
   run_tool mkdir mkdir -p "$bundle/Contents/MacOS"
-  run_tool swiftc xcrun swiftc -target arm64-apple-macos13.0 -sdk "$sdk" \
-    -module-name FramebindSwiftUITwin -parse-as-library -warnings-as-errors \
-    ${optimise[@]+"${optimise[@]}"} "${swift_files[@]}" -o "$executable"
+  compile_twin swiftc arm64-apple-macos13.0 "$sdk" "$executable"
   echo "ok swiftc"
   run_tool cp cp "$framebind_dir/$twin_dir/Info-mac.plist" "$bundle/Contents/Info.plist"
   run_tool codesign codesign --force --sign - "$bundle"
@@ -602,6 +631,61 @@ build_twin_mac() {
   check_build_version "$executable" 1
   echo "ok otool"
   echo "bundle: target/apple/macos/Framebind SwiftUI Twin.app"
+}
+
+# The twin for an iPhone: the flat bundle Payload/Framebind SwiftUI Twin.app and the .ipa that holds
+# it, in target/apple/twin-ios/, a folder only this route clears. No icon: the twin has no asset
+# catalog. It sets the script's output variables; the script exits right after it.
+build_twin_ipa() {
+  clear_route_folder target/apple/twin-ios
+  local app="$out_dir/Payload/Framebind SwiftUI Twin.app"
+  executable="$app/FramebindSwiftUITwin"
+  sdk="$(xcrun --sdk iphoneos --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
+  echo "ok sdk"
+  collect_twin_swift_files
+  run_tool mkdir mkdir -p "$app"
+  # SDKROOT for this call only, as in the ipa route.
+  SDKROOT="$sdk" compile_twin swiftc arm64-apple-ios16.0 "$sdk" "$executable"
+  echo "ok swiftc"
+  write_iphone_plist "$app" iphoneos "$twin_dir/Info.plist"
+  run_tool codesign codesign --force --sign - "$app"
+  echo "ok codesign"
+  check_build_version "$executable" 2
+  echo "ok otool"
+  cd "$out_dir"
+  run_tool zip zip -qr -X "Framebind SwiftUI Twin.ipa" Payload
+  echo "ok zip"
+  echo "ipa: $rel_out/Framebind SwiftUI Twin.ipa"
+}
+
+# The twin for the iOS Simulator, universal: one swiftc call per architecture, joined by lipo into
+# the flat bundle target/apple/twin-sim/Framebind SwiftUI Twin.app, and the zip that holds it, in a
+# folder only this route clears. No icon. It sets the script's output variables; the script exits
+# right after it.
+build_twin_sim() {
+  clear_route_folder target/apple/twin-sim
+  local app="$out_dir/Framebind SwiftUI Twin.app" slice
+  executable="$app/FramebindSwiftUITwin"
+  sdk="$(xcrun --sdk iphonesimulator --show-sdk-path 2>"$out_dir/xcrun.log")" || tool_failed xcrun
+  echo "ok sdk"
+  collect_twin_swift_files
+  run_tool mkdir mkdir -p "$app"
+  for slice in arm64 x86_64; do
+    SDKROOT="$sdk" compile_twin "swiftc-$slice" "$slice-apple-ios16.0-simulator" "$sdk" \
+      "$out_dir/FramebindSwiftUITwin-$slice"
+  done
+  echo "ok swiftc"
+  join_slices "$out_dir/FramebindSwiftUITwin"
+  write_iphone_plist "$app" iphonesimulator "$twin_dir/Info.plist"
+  run_tool codesign codesign --force --sign - "$app"
+  echo "ok codesign"
+  check_build_version "$executable" 7 arm64
+  check_build_version "$executable" 7 x86_64
+  echo "ok otool"
+  # As in the sim route: no ._ files for the extended attributes inside the signed .app.
+  run_tool ditto ditto -c -k --keepParent --norsrc --noextattr "$app" "$out_dir/Framebind SwiftUI Twin.zip"
+  echo "ok zip"
+  echo "sim: $rel_out/Framebind SwiftUI Twin.zip"
 }
 
 # The check run of an app route: the executable with --check under the timeout, its exit status,
@@ -675,6 +759,14 @@ if [ "$route" = twin ]; then
 fi
 if [ "$route" = twin-mac ]; then
   build_twin_mac
+  exit 0
+fi
+if [ "$route" = twin-ipa ]; then
+  build_twin_ipa
+  exit 0
+fi
+if [ "$route" = twin-sim ]; then
+  build_twin_sim
   exit 0
 fi
 if [ "$route" = ipa ]; then

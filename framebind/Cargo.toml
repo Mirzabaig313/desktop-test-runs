@@ -113,8 +113,9 @@ objc2-ui-kit = { version = "=0.3.2", default-features = false }
 read-fonts = "=0.47.0"
 # framebind-linux event loop: `poll` over the Wayland display's descriptor, the wake `eventfd`
 # and the deadline `timerfd` (D-DESKTOP-06, desktop spec Q5), as safe calls. Linux targets only
-# (`cfg(target_os = "linux")`). `event` holds `poll` and `eventfd`, `time` the `timerfd`.
-# 1.1.6 is the latest release (2026-10-27). Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
+# (`cfg(target_os = "linux")`). `event` holds `poll` and `eventfd`, `time` the `timerfd`,
+# `fs` the rights and mount of a font folder (`access`, `statvfs`). 1.1.6 is the latest release
+# (2026-10-27). Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "event", "fs", "time"] }
 rustybuzz = "=0.20.1"
 swash = "=0.2.10"
@@ -141,9 +142,9 @@ wayland-backend = "=0.3.17"
 # surface needs, and `dlopen` loads that library at run time instead of linking it. 0.31.15 is
 # the latest release (2026-07-22). MIT.
 wayland-client = { version = "=0.31.15", features = ["system", "dlopen"] }
-# framebind-linux protocols: `xdg-shell` (stable, in `client`) and `xdg-decoration`
-# (`unstable`). Linux targets only. 0.32.13 is the latest release (2026-06-19). MIT.
-wayland-protocols = { version = "=0.32.13", features = ["client", "unstable"] }
+# framebind-linux protocols: `xdg-shell` (stable, in `client`), `xdg-decoration` (`unstable`) and
+# `cursor-shape` (`staging`). Linux targets only. 0.32.13 is the latest release (2026-06-19). MIT.
+wayland-protocols = { version = "=0.32.13", features = ["client", "staging", "unstable"] }
 # framebind-text COLRv1 painter (`colr`): antialiased path coverage. Already shipped through
 # swash; same version, and its default features (`eval`, `std`) are the ones swash turns on.
 zeno = "=0.3.3"

@@ -1,6 +1,8 @@
 //! Pure decisions about surface and device properties, kept free of Vulkan
 //! calls so they can be tested without a GPU.
 
+use std::cmp::Reverse;
+
 use ash::vk;
 
 use crate::backend::RenderError;
@@ -73,6 +75,30 @@ pub(crate) fn requested_api_version(available: u32) -> u32 {
     let as_pair = |v: u32| (vk::api_version_major(v), vk::api_version_minor(v));
     let (major, minor) = as_pair(available).min(as_pair(NEWEST_API_VERSION));
     vk::make_api_version(0, major, minor, 0)
+}
+
+/// The place of a physical device among the ones that can present, the lowest first: its type,
+/// then the newest version this backend asks of it ([`requested_api_version`], so two devices
+/// past [`NEWEST_API_VERSION`] are equal). An integrated GPU comes before a discrete one because
+/// it draws a UI at lower power, and a CPU device (Mesa's `lavapipe`) comes last, so it is used
+/// only when no other device can present. A type Vulkan adds later counts as `OTHER`.
+pub(crate) fn rank_device((kind, version): (vk::PhysicalDeviceType, u32)) -> (u8, Reverse<u32>) {
+    let by_type = match kind {
+        vk::PhysicalDeviceType::INTEGRATED_GPU => 0,
+        vk::PhysicalDeviceType::DISCRETE_GPU => 1,
+        vk::PhysicalDeviceType::VIRTUAL_GPU => 2,
+        vk::PhysicalDeviceType::CPU => 4,
+        _ => 3,
+    };
+    (by_type, Reverse(requested_api_version(version)))
+}
+
+/// The index of the device to open among `devices`, the type and the reported version of each
+/// one that can present, in enumeration order: the lowest [`rank_device`], the first enumerated
+/// on a tie. `None` only for an empty list, so one device is taken whatever its type.
+pub(crate) fn choose_device(devices: &[(vk::PhysicalDeviceType, u32)]) -> Option<usize> {
+    // `min_by_key` gives the first of equal elements.
+    (0..devices.len()).min_by_key(|&i| rank_device(devices[i]))
 }
 
 /// First memory type allowed by `type_bits` whose flags include all of `want`.

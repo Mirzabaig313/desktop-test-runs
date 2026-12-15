@@ -20,3 +20,9 @@ fn the_wayland_surface_asks_for_its_extension() {
 fn the_wayland_surface_reads_regions_top_left() {
     assert_eq!(surface().region_origin(), RegionOrigin::TopLeft);
 }
+
+#[test]
+fn the_vulkan_line_names_a_cpu_device() {
+    assert_eq!(vulkan_log_line((1, 3), false), "vulkan=1.3");
+    assert_eq!(vulkan_log_line((1, 4), true), "vulkan=1.4 cpu=1");
+}

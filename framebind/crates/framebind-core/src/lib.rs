@@ -75,7 +75,7 @@ pub use fling::{
 };
 pub use focus_handle::FocusHandle;
 pub use gesture::{Axis, DOUBLE_TAP_NS, LONG_PRESS_MS, PanEvent, PanPhase};
-pub use input::{BackEdge, BackEvent, PointerEvent, PointerKind, PointerPhase};
+pub use input::{BackEdge, BackEvent, PointerButton, PointerEvent, PointerKind, PointerPhase};
 pub use path::{FillRule, MAX_PATH_POINTS, MAX_PATH_VERBS, Path};
 pub use reactive::{
     FlushReport, Memo, Runtime, Scope, Signal, app_local, create_root_scope, create_scope, effect,
@@ -88,6 +88,7 @@ pub use style::{
     FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, MAX_FOCUS_RING_DP, MAX_TRANSFORM_SCALE,
     MIN_TRANSFORM_SCALE, ShadowStyle, Transform, Visual,
 };
+pub use text_input::KeyCode;
 pub use text_input::{
     Capitalize, EnterAction, ImeEdit, ImeSelection, ImeText, InputConfig, InputKind, Key, KeyEvent,
     MenuAction, Modifiers, PlatformRequest, SENSITIVE_CLIP_MS, TextInputConfig, clipboard_copy,

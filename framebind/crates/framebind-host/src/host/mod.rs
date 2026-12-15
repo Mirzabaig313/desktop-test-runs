@@ -34,6 +34,7 @@ use touch_input::ObscuredFilter;
 pub use touch_input::PointerSample;
 
 mod background;
+mod desktop_input;
 pub mod event_time;
 mod hover_input;
 pub mod init;

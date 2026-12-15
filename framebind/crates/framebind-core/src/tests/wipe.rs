@@ -405,6 +405,7 @@ fn each_entry_point_wipes_before_it_returns() {
         mods: Modifiers::default(),
         repeat: false,
         soft: false,
+        code: crate::KeyCode::UNKNOWN,
     };
     assert!(s.app.key_event(backspace));
     assert!(s.app.take_purge_request(), "a key");

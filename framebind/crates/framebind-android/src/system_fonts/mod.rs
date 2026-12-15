@@ -9,8 +9,6 @@
 //! of the file (see [`framebind_host::mapped_file`]). Any other file, and one that cannot be mapped, is
 //! read into memory, within the same size cap.
 
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use framebind_text::{Font, FontCollection, FontData, TextError};
@@ -173,22 +171,10 @@ fn is_plain_file_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+' | b'.'))
 }
 
-/// The whole file, or `None` when it cannot be read, is not a regular file (a directory, a
-/// device, a pipe) or is larger than `max` bytes. Symbolic links are followed.
+/// The whole file, `fonts.xml` or a font, as [`framebind_host::mapped_file::read_font`] reads one:
+/// `None` when it cannot be read, is not a regular file or is larger than `max` bytes.
 fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
-    // Checked before opening too: opening a pipe for reading would block.
-    if !std::fs::metadata(path).ok()?.is_file() {
-        return None;
-    }
-    let file = File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > max {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    // The take() also bounds a file that grows after the size check.
-    file.take(max + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= max).then_some(bytes)
+    framebind_host::mapped_file::read_font(path, max)
 }
 
 #[cfg(test)]

@@ -8,10 +8,10 @@
 //!
 //! [`AppConfig::accept_obscured_touches`]: crate::AppConfig::accept_obscured_touches
 
-use framebind_core::PointerEvent;
+use framebind_core::{PointerEvent, PointerPhase};
 
 use super::{ACTION_CANCEL, ACTION_DOWN, ACTION_MOVE, ACTION_POINTER_DOWN};
-use super::{ACTION_POINTER_UP, ACTION_UP, HostCore};
+use super::{ACTION_POINTER_UP, ACTION_UP, HostCore, MAX_POINTER_ID, touch_time};
 
 /// `MotionEvent.FLAG_WINDOW_IS_OBSCURED` (`0x1`, API 9): the window the event went to is
 /// covered, at the event's position, by another visible window that is not the app's own.
@@ -174,6 +174,33 @@ impl ObscuredFilter {
 }
 
 impl HostCore {
+    /// Takes one pointer away and leaves the others' gestures as they are: for a platform that
+    /// cancels a single pointer, where `ACTION_CANCEL` ([`HostCore::touch`]) ends every
+    /// pointer's. `pointer` is the id its touches carry. Returns true when a frame is wanted.
+    ///
+    /// The id and the time are checked as a touch's are, and an id out of range changes nothing.
+    /// A pointer whose touches are dropped (obscured) ends its drop, and the app hears nothing.
+    /// A held accent stays: one pointer's end moves neither the caret nor the focus.
+    pub fn cancel_pointer(&mut self, pointer: i32, time_ns: i64) -> bool {
+        let Some(id) = u32::try_from(pointer)
+            .ok()
+            .filter(|&id| id <= MAX_POINTER_ID)
+        else {
+            return false;
+        };
+        let time_ns = touch_time(self.last_touch_ns, time_ns);
+        self.last_touch_ns = time_ns;
+        self.release_ns = 0;
+        // To the filter this is the pointer's end, as its `Up` is.
+        if self.obscured.judge(ACTION_POINTER_UP, id, 0) == Verdict::Drop {
+            return false;
+        }
+        let cancel = PointerEvent::touch(PointerPhase::Cancel, id, 0.0, 0.0, time_ns);
+        let wanted = self.pointer(cancel);
+        self.frame_due |= wanted;
+        wanted
+    }
+
     /// Applies the obscured-touch filter to one pointer. `Some(wanted)` means the event is
     /// refused and `wanted` is the answer to Kotlin; `None` lets it go on. A refused event is
     /// not an `Up` the app handled, so no fling counts from it.

@@ -6,6 +6,8 @@ on:
     paths:
       - ".github/workflows/picture.yml"
       - "tools/picture.sh"
+      - "tools/virtual-mouse.py"
+      - "tools/emit-picture.sh"
   workflow_dispatch:
 
 permissions:
@@ -33,7 +35,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc libc6-dev binutils imagemagick \
-            mesa-vulkan-drivers libvulkan1 weston \
+            mesa-vulkan-drivers libvulkan1 sway grim \
             libwayland-client0 libxkbcommon0 libfontconfig1 \
             fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 
@@ -45,5 +47,12 @@ jobs:
       - name: Build the gallery
         run: cargo build --locked -p framebind-gallery-desktop
 
-      - name: Take the picture
+      - name: Click, scroll and take the pictures
         run: ../tools/picture.sh "$PWD/target/debug/framebind-gallery-desktop" "$RUNNER_TEMP/picture"
+
+      # A step each: GitHub keeps ten notices a step.
+      - name: Show the clicked picture
+        run: ../tools/emit-picture.sh "$RUNNER_TEMP/picture/clicked.png" clicked
+
+      - name: Show the scrolled picture
+        run: ../tools/emit-picture.sh "$RUNNER_TEMP/picture/scrolled.png" scrolled

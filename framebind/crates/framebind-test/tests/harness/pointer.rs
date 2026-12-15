@@ -1,4 +1,4 @@
-//! Taps, drags and long presses, in dp.
+//! Taps, secondary clicks, drags and long presses, in dp.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,8 +11,9 @@ use crate::support::{item, screen};
 type Log = Rc<RefCell<Vec<String>>>;
 
 /// A "Target" button at (20, 100) dp, 120 by 48 dp, away from the origin so a tap that skips
-/// the scale lands elsewhere. It logs its taps and long presses, and its double taps when
-/// `double` is set. Below it, a 300 dp tall pan area logs the phases of its pan.
+/// the scale lands elsewhere. It logs its taps, long presses and secondary clicks, and its
+/// double taps when `double` is set. Below it, a 300 dp tall pan area logs the phases of its
+/// pan.
 fn target(double: bool) -> (TestApp, Log) {
     let log = Log::default();
     let l = log.clone();
@@ -29,6 +30,12 @@ fn target(double: bool) -> (TestApp, Log) {
             let on_long = l.clone();
             cx.on_long_press(button, move || {
                 on_long.borrow_mut().push("long press".to_owned())
+            });
+            let on_secondary = l.clone();
+            cx.on_secondary_click(button, move |x, y| {
+                on_secondary
+                    .borrow_mut()
+                    .push(format!("secondary {x:.0} {y:.0}"))
             });
             if double {
                 let on_double = l.clone();
@@ -92,6 +99,15 @@ fn double_tap_runs_the_double_tap_handler() {
     let (mut app, log) = target(true);
     app.double_tap(&Finder::label("Target"));
     assert_eq!(entries(&log), ["tap", "double tap"]);
+}
+
+#[test]
+fn a_secondary_click_runs_its_handler() {
+    let (mut app, log) = target(true);
+    app.secondary_click(&Finder::label("Target"));
+    assert_eq!(entries(&log), ["secondary 60 24"], "at the node's middle");
+    app.tap(&Finder::label("Target"));
+    assert_eq!(entries(&log), ["secondary 60 24", "tap"], "a tap is none");
 }
 
 #[test]
