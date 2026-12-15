@@ -83,7 +83,13 @@ jobs:
           } >>"$GITHUB_ENV"
 
       - name: Test
-        run: cargo test --workspace --no-fail-fast
+        run: |
+          set -o pipefail
+          status=0
+          cargo test --workspace --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/test.log" || status=$?
+          python="$(command -v python3 || command -v python)"
+          "$python" ../tools/annotate.py "$RUNNER_TEMP/test.log"
+          exit "$status"
 
       - name: Clippy (Linux desktop crates)
         # Also after a failed test step, so one run reports both.

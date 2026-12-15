@@ -46,11 +46,13 @@ jobs:
             windows-cargo-
 
       - name: Test
-        run: >-
-          cargo test --no-fail-fast
-          -p framebind-core -p framebind-layout -p framebind-text -p framebind-render
-          -p framebind-host -p framebind-desktop -p framebind-windows
-          -p framebind-gallery-desktop
+        run: |
+          set -o pipefail
+          status=0
+          cargo test --no-fail-fast -p framebind-core -p framebind-layout -p framebind-text -p framebind-render -p framebind-host -p framebind-desktop -p framebind-windows -p framebind-gallery-desktop 2>&1 | tee "$RUNNER_TEMP/test.log" || status=$?
+          python="$(command -v python3 || command -v python)"
+          "$python" ../tools/annotate.py "$RUNNER_TEMP/test.log"
+          exit "$status"
 
       - name: Clippy
         # Also after a failed test step, so one run reports both.
