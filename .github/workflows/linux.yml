@@ -91,6 +91,13 @@ jobs:
           "$python" ../tools/annotate.py "$RUNNER_TEMP/test.log"
           exit "$status"
 
+      - name: Golden lines against the Mac's
+        # Writes this target's lines into the checkout only, and reports how they differ.
+        if: ${{ !cancelled() }}
+        run: |
+          UPDATE_SCENE_SET=1 cargo test -p framebind-gallery --lib scene_set > "$RUNNER_TEMP/golden.log" 2>&1 || tail -40 "$RUNNER_TEMP/golden.log"
+          python3 ../tools/golden-diff.py screenshots/reference/scene-set.txt x86_64-unknown-linux-gnu aarch64-apple-darwin
+
       - name: Clippy (Linux desktop crates)
         # Also after a failed test step, so one run reports both.
         if: ${{ !cancelled() }}

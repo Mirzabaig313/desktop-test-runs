@@ -45,6 +45,7 @@ def main():
     errors = compile_errors(lines)
     failed = failures(lines)
     results = [x for x in lines if x.startswith("test result:")]
+    hashes = [x for x in lines if re.match(r"\S+-\S+ \w+: 0x[0-9a-f]{16}$", x)]
     broken = [x for x in lines if x.startswith("error: test failed") or x.startswith("error: could not compile")]
     if errors:
         command("error", f"Compile errors ({len(errors)})", errors)
@@ -52,6 +53,8 @@ def main():
         command("error", f"Failing tests ({len(failed)})", failed)
     if broken:
         command("error", "Failed targets", broken)
+    if hashes:
+        command("notice", "Raster hashes of this target", hashes)
     passed = sum(int(m.group(1)) for x in results if (m := re.search(r"(\d+) passed", x)))
     command("notice", "Totals", [f"{len(results)} test binaries, {passed} tests passed, {len(failed)} failed"])
 
