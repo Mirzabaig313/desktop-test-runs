@@ -39,6 +39,7 @@ jobs:
       # weston and xvfb: the Wayland and X11 displays. The host loads libwayland-client0,
       # libxcb1, libxkbcommon0, libxkbcommon-x11-0 and libfontconfig1 at run time;
       # fonts-noto-core gives fontconfig fonts to find.
+      # libx11-data holds the Compose files that the keyboard's compose tests read.
       - name: Install system packages
         working-directory: .
         run: |
@@ -47,6 +48,7 @@ jobs:
             gcc libc6-dev binutils \
             mesa-vulkan-drivers libvulkan1 weston xvfb \
             libwayland-client0 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 \
+            libx11-data \
             fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 
       # rustup reads the channel, components and targets of framebind/rust-toolchain.toml.
