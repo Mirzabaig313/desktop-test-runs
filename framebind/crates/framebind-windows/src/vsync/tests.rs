@@ -1,6 +1,7 @@
 //! The vsync thread over a clock the test drives: the thread is real, its waits are not.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -20,7 +21,8 @@ struct FakeClock {
     steps: Receiver<Step>,
     /// One entry for each wait and each pause.
     calls: Sender<&'static str>,
-    now_ns: i64,
+    /// The test sets the time a wait starts at, and the step the time it ends at.
+    now_ns: Arc<AtomicI64>,
 }
 
 impl CompositorClock for FakeClock {
@@ -28,7 +30,7 @@ impl CompositorClock for FakeClock {
         let _ = self.calls.send("wait");
         match self.steps.recv_timeout(WAIT) {
             Ok(Step::Answer(waited, now_ns)) => {
-                self.now_ns = now_ns;
+                self.now_ns.store(now_ns, Ordering::SeqCst);
                 waited
             }
             Ok(Step::Panic) => panic!("the clock broke"),
@@ -37,7 +39,7 @@ impl CompositorClock for FakeClock {
     }
 
     fn now_ns(&self) -> i64 {
-        self.now_ns
+        self.now_ns.load(Ordering::SeqCst)
     }
 
     fn pause(&mut self) {
@@ -52,6 +54,7 @@ struct Rig {
     calls: Receiver<&'static str>,
     nudges: Receiver<()>,
     lines: Arc<std::sync::Mutex<Vec<String>>>,
+    now_ns: Arc<AtomicI64>,
 }
 
 impl Rig {
@@ -60,10 +63,11 @@ impl Rig {
         let (steps, step) = channel();
         let (call, calls) = channel();
         let (nudge, nudges) = channel();
+        let now_ns = Arc::new(AtomicI64::new(0));
         let clock = FakeClock {
             steps: step,
             calls: call,
-            now_ns: 0,
+            now_ns: Arc::clone(&now_ns),
         };
         let (lines, log) = recording_log();
         let log: Log = Arc::new(log);
@@ -81,12 +85,20 @@ impl Rig {
             calls,
             nudges,
             lines,
+            now_ns,
         }
     }
 
+    /// A tick whose wait ends at `now_ns`, the time it started at too.
     fn tick(&self, waited: Waited, now_ns: i64) -> VsyncNews {
+        self.waited(waited, now_ns, now_ns)
+    }
+
+    /// A tick whose wait starts at `from_ns` and ends at `to_ns`.
+    fn waited(&self, waited: Waited, from_ns: i64, to_ns: i64) -> VsyncNews {
+        self.now_ns.store(from_ns, Ordering::SeqCst);
         self.source.ask();
-        self.steps.send(Step::Answer(waited, now_ns)).expect("sent");
+        self.steps.send(Step::Answer(waited, to_ns)).expect("sent");
         self.nudged();
         self.source.news()
     }
@@ -164,6 +176,30 @@ fn ticks_that_come_at_once_are_paced() {
 }
 
 #[test]
+fn waits_that_return_at_once_are_paced() {
+    // A display that is off can answer every wait at once. Frames of 3 ms are more than 1 ms apart,
+    // so only the waits' own length shows that nothing paces them.
+    let rig = Rig::new(0);
+    let frame_ns = 3_000_000;
+    let mut at_ns = 0;
+    for _ in 0..MAX_SHORT_WAITS + 2 {
+        at_ns += frame_ns;
+        assert_eq!(rig.waited(Waited::Ticked, at_ns, at_ns), VsyncNews::Tick);
+    }
+    // A wait of a frame's length starts the count again.
+    assert_eq!(
+        rig.waited(Waited::Ticked, at_ns + frame_ns, at_ns + 16_000_000),
+        VsyncNews::Tick
+    );
+    at_ns += 16_000_000 + frame_ns;
+    assert_eq!(rig.waited(Waited::Ticked, at_ns, at_ns), VsyncNews::Tick);
+    let mut expected = vec!["wait"; MAX_SHORT_WAITS as usize - 1];
+    expected.extend(["wait", "pause"].repeat(3));
+    expected.extend(["wait", "wait"]);
+    assert_eq!(rig.calls_to_the_end(), expected);
+}
+
+#[test]
 fn a_refused_nudge_is_sent_again() {
     let rig = Rig::new(2);
     assert_eq!(rig.tick(Waited::Ticked, 16_000_000), VsyncNews::Tick);
@@ -205,6 +241,7 @@ fn a_vsync_tick_makes_no_heap_operation() {
         clock: Steady(0),
         nudge: || true,
         last_tick_ns: None,
+        short_waits: 0,
     };
     let one = |ticker: &mut Ticker<Steady, _>| {
         shared.ask();
@@ -240,16 +277,31 @@ fn only_a_tick_of_the_compositor_counts() {
 #[test]
 fn the_machines_vsync_ticks_and_ends() {
     use super::clock::SystemClock;
-    use crate::event_loop::waits::now_ns;
 
     let (recorded, log) = recording_log();
     let log: Log = Arc::new(log);
-    let (nudge, nudges) = channel();
     let clock = SystemClock::find(&log);
-    let first = now_ns();
-    let source = VsyncSource::start(clock, log, move || nudge.send(()).is_ok());
-    let source = source.unwrap_or_else(|_| panic!("no thread"));
     let limits = lines(&recorded).len();
+    ten_ticks(clock, "found", limits);
+}
+
+/// `DwmFlush`, the wait of a Windows without the compositor's clock, on this machine.
+#[cfg(target_os = "windows")]
+#[test]
+fn dwm_flush_ticks_and_ends() {
+    ten_ticks(super::clock::SystemClock::dwm_flush(), "dwm_flush", 0);
+}
+
+/// Ten ticks of `clock`, asked one at a time, then the thread's end.
+#[cfg(target_os = "windows")]
+fn ten_ticks(clock: impl CompositorClock, wait: &str, limits: usize) {
+    use crate::event_loop::waits::now_ns;
+
+    let quiet: Log = Arc::new(|_: &str| {});
+    let (nudge, nudges) = channel();
+    let first = now_ns();
+    let source = VsyncSource::start(clock, quiet, move || nudge.send(()).is_ok());
+    let source = source.unwrap_or_else(|_| panic!("no thread"));
     for tick in 0..10 {
         source.ask();
         let told = nudges.recv_timeout(WAIT);
@@ -257,7 +309,7 @@ fn the_machines_vsync_ticks_and_ends() {
         assert_eq!(source.news(), VsyncNews::Tick, "tick {tick}");
     }
     let took_ms = (now_ns() - first) / 1_000_000;
-    eprintln!("vsync_ticks=10 took_ms={took_ms} limit_lines={limits}");
+    eprintln!("vsync_wait={wait} vsync_ticks=10 took_ms={took_ms} limit_lines={limits}");
     assert!(nudges.try_recv().is_err(), "a tick nobody asked for");
     assert!(source.end_within(WAIT), "the thread ended");
     // 10 ticks of a 1,000 Hz display, the fastest pace let through, take 9 gaps.

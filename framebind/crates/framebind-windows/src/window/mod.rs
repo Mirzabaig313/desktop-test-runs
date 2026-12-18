@@ -3,15 +3,20 @@
 //! **The seam is [`WindowClient`].** The window tells its client what happened, one
 //! [`WindowEvent`] at a time, and the client answers what Windows does next ([`Answer`]: the next
 //! wake, and at most one thing to do to the window). Nothing in this crate implements it outside
-//! the tests, so no window opens. What fills it is a small adapter over the desktop driver (today
-//! `framebind-linux`'s `driver::Driver`), which has a method for every event:
+//! the tests, so no window opens. What fills it is a small adapter over the desktop driver, which
+//! is `framebind-linux`'s `driver::Driver` today. The driver as it is does not take every event:
+//! its `configure` takes no scale (Wayland's size comes unscaled), its `new` sets Linux's field
+//! keys, and nothing in it masks the app. So the move of the driver to `framebind-host` gives
+//! `Configure` a scale and makes the field key rules an argument of `new`, and the adapter does
+//! this:
 //!
-//! | Event | The driver |
+//! | Event | The adapter |
 //! | --- | --- |
-//! | [`Sized`](WindowEvent::Sized), [`Moved`](WindowEvent::Moved) | `configure`, with the size, the scale and whether the app is in the background; the first one makes the backend from [`WindowRef::surface`](win32::WindowRef::surface) of the window the adapter was made with |
+//! | [`Sized`](WindowEvent::Sized) | the driver's `configure` with the size and the scale; the first one makes the backend from [`WindowRef::surface`](win32::WindowRef::surface) of the window the adapter was made with |
+//! | [`Moved`](WindowEvent::Moved) | `HostCore::foreground(false)` for the background, which masks the app and wipes its text, and `foreground(true)` back, beside the driver's suspended flag, which stops the frames |
 //! | [`Tick`](WindowEvent::Tick), [`Deadline`](WindowEvent::Deadline), [`Wake`](WindowEvent::Wake) | `tick`, `deadline_reached`, `wake` |
-//! | [`CloseAsked`](WindowEvent::CloseAsked) | `finish` with the closed code; the answer then asks for [`Close`](WindowAsk::Close), as it does whenever `exit_code` is set |
-//! | [`WindowClient::close`] | `close`, then the exit code |
+//! | [`CloseAsked`](WindowEvent::CloseAsked) | answers [`Close`](WindowAsk::Close), and nothing else; the answer to any event asks for it too once the app has set an exit code |
+//! | [`WindowClient::close`] | the driver's `finish` with the closed code (the app's own code wins), which closes it, then returns `exit_code` |
 //!
 //! **Windows is called only after the client returned.** Some calls send messages to the window
 //! before they return, and its procedure would find the client borrowed. So the client cannot
@@ -28,13 +33,15 @@
 //! | `DefWindowProcW` | depends on the message; for a drag of the frame it runs a loop of its own | last in the procedure, with nothing borrowed |
 //!
 //! Every other call sends nothing: `SetEvent`, the timer's and the vsync thread's calls,
-//! `PostMessageW` (it queues), `GetClientRect`, `GetDpiForWindow` and the window's own pointer.
+//! `PostMessageW` (it queues), `GetClientRect`, `GetDpiForWindow` and `IsIconic`.
 //! A message that comes while the client runs all the same, because a graphics driver or an input
 //! method sent it, is held and told right after ([`state::Held`]).
 //!
 //! **The close path** is one function ([`state::WindowState::close`]): the client closes, which
 //! stops the render thread and drops every backend; the vsync thread ends; then the window is
 //! destroyed. [`WindowClient::close`] takes the client itself, so nothing of it outlives the call.
+//! A close that comes while the client runs (the vsync thread ended, or something destroyed the
+//! window) is held, and carried out as soon as the client returns.
 //!
 //! Not here: the window's background before its first frame, its theme, its icon and cursor, its
 //! input, and the settings it follows.
@@ -46,6 +53,7 @@ use crate::background::AppMove;
 
 pub(crate) mod sizing;
 pub(crate) mod state;
+pub(crate) mod table;
 #[cfg(target_os = "windows")]
 #[expect(unsafe_code, reason = "the Win32 calls of a window and its procedure")]
 pub(crate) mod win32;
@@ -95,12 +103,31 @@ pub(crate) enum WindowEvent {
 /// How a window is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShowAs {
-    /// On the screen at its own size, in front: also the way back from minimised.
+    /// On the screen, in front, at the size it had: maximised stays maximised, and the way back
+    /// from minimised is to what it was before.
     Shown,
     /// Not on the screen and not in the taskbar.
     Hidden,
     /// In the taskbar only.
     Minimised,
+}
+
+/// `ShowWindow`'s commands (`winuser.h`).
+const SW_HIDE: i32 = 0;
+const SW_MINIMIZE: i32 = 6;
+const SW_SHOW: i32 = 5;
+const SW_RESTORE: i32 = 9;
+
+/// The `ShowWindow` command for `how`, for a window that is `minimised` now or not. `SW_SHOW` keeps a
+/// maximised window maximised, where `SW_SHOWNORMAL` would make it its normal size; a minimised
+/// window needs `SW_RESTORE`, which takes it back to what it was before.
+pub(crate) const fn show_command(how: ShowAs, minimised: bool) -> i32 {
+    match how {
+        ShowAs::Shown if minimised => SW_RESTORE,
+        ShowAs::Shown => SW_SHOW,
+        ShowAs::Hidden => SW_HIDE,
+        ShowAs::Minimised => SW_MINIMIZE,
+    }
 }
 
 /// What the client wants done to the window.

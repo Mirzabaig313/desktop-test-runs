@@ -1,5 +1,5 @@
 //! DirectWrite's answers: the interface's font, and the font Windows falls back to for a piece of
-//! text.
+//! text; and the kind of a drive, which Windows' file system answers.
 //!
 //! The objects are counted references of the `windows` crate, released when they drop. DirectWrite
 //! needs no COM start-up on the thread. It reads the text of a question by calling an object of
@@ -16,6 +16,7 @@ use windows::Win32::Graphics::DirectWrite::{
     IDWriteFontCollection, IDWriteFontFace, IDWriteFontFallback, IDWriteFontFile,
     IDWriteLocalFontFileLoader,
 };
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::core::{Interface, PCWSTR, w};
 
 use super::probe_text::probe_text;
@@ -23,6 +24,10 @@ use super::{FontSource, MAX_FONT_PATH_UNITS, MAX_LANGUAGE_UNITS, SystemFont};
 
 /// The interface's font family on every Windows this host runs on.
 const UI_FAMILY: PCWSTR = w!("Segoe UI");
+
+/// `DRIVE_FIXED` (`winbase.h`): a disk of this machine. A network drive is `DRIVE_REMOTE`, a
+/// removable one `DRIVE_REMOVABLE`.
+const DRIVE_FIXED: u32 = 3;
 
 /// What is asked when Windows has no Segoe UI.
 const LATIN_SAMPLE: &str = "a";
@@ -124,6 +129,12 @@ impl FontSource for DirectWrite {
         let len = unsafe { GetUserDefaultLocaleName(&mut name) };
         let len = usize::try_from(len).unwrap_or(0).saturating_sub(1);
         name.get(..len).unwrap_or_default().to_vec()
+    }
+
+    fn is_local_drive(&self, letter: u8) -> bool {
+        let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+        // SAFETY: `root` ends with its NUL and lives through the call, which reads it only.
+        unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_FIXED }
     }
 }
 

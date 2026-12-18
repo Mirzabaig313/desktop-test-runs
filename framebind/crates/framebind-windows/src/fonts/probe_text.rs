@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering, fence};
 
 use framebind_host::boundary::guard_callback;
 use framebind_host::host::Log;
-use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_NOTIMPL, E_POINTER, S_OK};
+use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_POINTER, S_OK};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_READING_DIRECTION, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, IDWriteTextAnalysisSource,
     IDWriteTextAnalysisSource_Vtbl,
@@ -222,12 +222,29 @@ unsafe extern "system" fn locale_name(
     })
 }
 
-/// The probes have no digits to substitute.
-extern "system" fn number_substitution(
-    _this: *mut c_void,
-    _position: u32,
-    _len: *mut u32,
-    _substitution: *mut *mut c_void,
+/// No substitution, for the rest of the text: the probes have no digits to substitute. A null
+/// object is DirectWrite's answer for none.
+///
+/// # Safety
+/// As [`text_at_position`]'s.
+unsafe extern "system" fn number_substitution(
+    this: *mut c_void,
+    position: u32,
+    len: *mut u32,
+    substitution: *mut *mut c_void,
 ) -> HRESULT {
-    E_NOTIMPL
+    // SAFETY: the caller's duty.
+    let source = unsafe { object(this) };
+    source.guarded(|| {
+        if len.is_null() || substitution.is_null() {
+            return E_POINTER;
+        }
+        let rest = u32::try_from(source.text_from(position).len()).unwrap_or(0);
+        // SAFETY: neither is null, so both may be written (the caller's duty).
+        unsafe {
+            substitution.write(ptr::null_mut());
+            len.write(rest);
+        }
+        S_OK
+    })
 }

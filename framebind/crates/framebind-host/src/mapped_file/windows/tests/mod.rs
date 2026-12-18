@@ -1,7 +1,7 @@
 //! Who can change a file, over descriptors built here byte by byte, and on Windows the mapping
 //! of real files (`view`).
 
-use super::security::{Refusal, only_administrators_change};
+use super::security::{AccountKind, Refusal, only_administrators_change};
 
 #[cfg(target_os = "windows")]
 mod view;
@@ -42,9 +42,18 @@ fn sid(authority: u8, parts: &[u32]) -> Vec<u8> {
 }
 
 fn list(entries: &[Entry<'_>]) -> Vec<u8> {
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|&(kind, flags, rights, account)| (kind, flags, rights, 5, account))
+        .collect();
+    list_of(&entries)
+}
+
+/// [`list`] with each account's authority given: `(kind, flags, rights, authority, parts)`.
+fn list_of(entries: &[(u8, u8, u32, u8, &[u32])]) -> Vec<u8> {
     let mut body = Vec::new();
-    for (kind, flags, rights, account) in entries {
-        let account = sid(5, account);
+    for (kind, flags, rights, authority, account) in entries {
+        let account = sid(*authority, account);
         body.extend([*kind, *flags]);
         body.extend((8 + account.len() as u16).to_le_bytes());
         body.extend(rights.to_le_bytes());
@@ -130,6 +139,7 @@ fn each_right_to_change_is_refused() {
         let refused = Refusal::Writer {
             entry: 1,
             rights: READ | right,
+            account: AccountKind::MachineOrDomain,
         };
         assert_eq!(judged(INSTALLER, &entries), Err(refused), "{right:#x}");
     }
@@ -147,8 +157,38 @@ fn a_denial_before_a_writer_changes_nothing() {
     let refused = Refusal::Writer {
         entry: 1,
         rights: ALL,
+        account: AccountKind::MachineOrDomain,
     };
     assert_eq!(judged(SYSTEM, &entries), Err(refused));
+}
+
+#[test]
+fn a_writer_is_named_by_its_kind_only() {
+    for (authority, parts, kind) in [
+        (1, &[0][..], AccountKind::Everyone),
+        (3, &[0], AccountKind::CreatorOwner),
+        (3, &[4], AccountKind::OwnerRights),
+        (5, &[11], AccountKind::AuthenticatedUsers),
+        (5, USERS, AccountKind::Users),
+        (5, &[5, 0, 371_234], AccountKind::LogonSession),
+        (5, PERSON, AccountKind::MachineOrDomain),
+        (5, &[80, 1, 2, 3, 4, 5], AccountKind::Service),
+        (15, &[2, 1, 2, 3, 4, 5, 6, 7], AccountKind::AppPackage),
+        (5, &[32, 546], AccountKind::Other),
+        (16, &[12_288], AccountKind::Other),
+    ] {
+        let entries = [(ALLOW, 0, ALL, authority, parts)];
+        let bytes = descriptor(CONTROL, Some(sid(5, SYSTEM)), Some(list_of(&entries)));
+        let judged = only_administrators_change(&bytes);
+        let refused = Refusal::Writer {
+            entry: 0,
+            rights: ALL,
+            account: kind,
+        };
+        assert_eq!(judged, Err(refused), "{kind:?}");
+        let printed = format!("{judged:?}");
+        assert!(!printed.contains("371234") && !printed.contains("1001"));
+    }
 }
 
 #[test]

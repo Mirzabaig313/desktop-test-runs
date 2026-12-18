@@ -31,6 +31,12 @@ impl SystemClock {
         }
         SystemClock(clock)
     }
+
+    /// The clock of a Windows without the compositor's: `DwmFlush`.
+    #[cfg(test)]
+    pub(crate) fn dwm_flush() -> SystemClock {
+        SystemClock(None)
+    }
 }
 
 impl CompositorClock for SystemClock {

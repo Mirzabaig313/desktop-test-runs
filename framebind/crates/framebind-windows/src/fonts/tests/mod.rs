@@ -25,12 +25,13 @@ const EMOJI: &str = r"C:\WINDOWS\FONTS\SEGUIEMJ.TTF";
 const TRUETYPE: i32 = 1;
 const COLLECTION: i32 = 2;
 
-/// An answer of DirectWrite held in memory: the primary font, the font of each sample, and the
-/// user's language.
+/// An answer of DirectWrite held in memory: the primary font, the font of each sample, the
+/// user's language, and the letters of the machine's own disks.
 struct Recorded {
     primary: Option<SystemFont>,
     fallbacks: Vec<(&'static str, &'static str, SystemFont)>,
     language: Vec<u16>,
+    disks: &'static [u8],
 }
 
 impl FontSource for Recorded {
@@ -48,6 +49,10 @@ impl FontSource for Recorded {
 
     fn user_language(&self) -> Vec<u16> {
         self.language.clone()
+    }
+
+    fn is_local_drive(&self, letter: u8) -> bool {
+        self.disks.contains(&letter)
     }
 }
 
@@ -73,6 +78,7 @@ fn windows() -> Recorded {
             ("😀", "en-US", font(EMOJI, 0, TRUETYPE)),
         ],
         language: "en-US".encode_utf16().collect(),
+        disks: b"CD",
     }
 }
 
@@ -147,6 +153,7 @@ fn malformed_fonts_are_skipped_and_counted() {
             font(r"\\server\share\a.ttf", 0, TRUETYPE),
         ),
         ("a device", font(r"\\.\pipe\a", 0, TRUETYPE)),
+        ("a network drive", font(r"Z:\a.ttf", 0, TRUETYPE)),
         ("no drive letter", font(r"1:\a.ttf", 0, TRUETYPE)),
         ("a lone surrogate", lone),
         ("nul inside", font("C:\\a\0.ttf", 0, TRUETYPE)),
@@ -165,12 +172,22 @@ fn malformed_fonts_are_skipped_and_counted() {
 }
 
 #[test]
+fn a_disk_is_asked_by_its_capital() {
+    let mut source = windows();
+    source.fallbacks = vec![("あ", "ja-JP", font(r"d:\fonts\a.ttc", 0, COLLECTION))];
+    let list = font_list(&source);
+    assert_eq!(list.fonts.len(), 2, "a font of the second disk");
+    assert_eq!(list.skipped, 0);
+}
+
+#[test]
 fn no_font_is_the_start_up_error() {
     let no_open = |_: &str| -> Option<Vec<u8>> { panic!("no file is opened") };
     let empty = Recorded {
         primary: None,
         fallbacks: vec![],
         language: vec![],
+        disks: b"C",
     };
     for (case, source) in [("no DirectWrite", None), ("no fonts", Some(empty))] {
         let (fonts, log) = started(source, no_open);

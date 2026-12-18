@@ -6,9 +6,9 @@
 //! is there once, with the language of every probe it answered, and the fonts of the user's own
 //! language come first.
 //!
-//! What DirectWrite returns is outside input ([`chain_font`] checks every path, index and kind),
-//! and it comes through [`FontSource`], so everything here but [`system_fonts`] runs on any
-//! machine:
+//! What DirectWrite returns is outside input ([`chain_font`] checks every path, its drive, index
+//! and kind), and it comes through [`FontSource`], so everything here but [`system_fonts`] runs on
+//! any machine:
 //!
 //! - `direct_write` calls DirectWrite and holds its answers; `probe_text` is the text it reads.
 //! - `files` opens a font file: mapped when it is in the fonts folder and only administrators can
@@ -150,7 +150,7 @@ impl fmt::Debug for SystemFont {
     }
 }
 
-/// DirectWrite's answers.
+/// DirectWrite's answers, and the kind of a drive of this machine.
 pub(crate) trait FontSource {
     /// The interface's font, or any that draws Latin text; `None` when Windows has neither.
     fn primary(&self) -> Option<SystemFont>;
@@ -159,6 +159,9 @@ pub(crate) trait FontSource {
     fn fallback(&self, sample: &str, language: &str) -> Option<SystemFont>;
     /// The user's language, as Windows names it, without the NUL.
     fn user_language(&self) -> Vec<u16>;
+    /// Whether the drive of this letter (`b'A'` to `b'Z'`) is a disk of this machine: a network
+    /// drive's files come from another machine, and a removable one can be swapped.
+    fn is_local_drive(&self, letter: u8) -> bool;
 }
 
 /// The fonts of the chain in order, the first the primary.
@@ -181,7 +184,7 @@ fn font_list(source: &impl FontSource) -> FontList {
         Some((font, probe.tag))
     });
     for (font, tag) in primary.into_iter().chain(fallbacks) {
-        let Some(font) = chain_font(font, tag) else {
+        let Some(font) = chain_font(font, tag, source) else {
             skipped += 1;
             continue;
         };
@@ -199,18 +202,19 @@ fn font_list(source: &impl FontSource) -> FontList {
 }
 
 /// `font` checked: a UTF-16 path of at most [`MAX_FONT_PATH_UNITS`], with no NUL, that starts at
-/// the root of a drive of this machine (so no file of another one and no device), a face index a
-/// collection can hold, and a kind the text crate reads.
-fn chain_font(font: SystemFont, tag: Option<&str>) -> Option<ChainFont> {
+/// the root of a drive letter (so no share of another machine and no device) whose drive `source`
+/// says is a disk of this machine (so no mapped network drive), a face index a collection can
+/// hold, and a kind the text crate reads.
+fn chain_font(font: SystemFont, tag: Option<&str>, source: &impl FontSource) -> Option<ChainFont> {
     if font.file.len() > MAX_FONT_PATH_UNITS {
         return None;
     }
     let file = decode_utf16(&font.file)?;
-    let is_on_a_drive = matches!(
-        file.as_bytes(),
-        [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic()
-    );
-    if !is_on_a_drive || file.contains('\0') {
+    let drive = match file.as_bytes() {
+        [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic() => drive.to_ascii_uppercase(),
+        _ => return None,
+    };
+    if file.contains('\0') || !source.is_local_drive(drive) {
         return None;
     }
     if font.face >= MAX_COLLECTION_FACES || !KINDS.contains(&font.kind) {

@@ -367,6 +367,38 @@ fn a_window_destroyed_from_outside_stops_rendering() {
 }
 
 #[test]
+fn an_end_while_the_client_runs_is_kept() {
+    // The thread's news is taken when its message comes, so a close that waits must not be lost.
+    let (window, record, _) = window();
+    record.news.set(VsyncNews::Ended);
+    record.inside.set(Some((WM_VSYNC, 0, 0)));
+    window.deliver(WindowEvent::Wake);
+    let mut expected = vec![Step::Event(WindowEvent::Wake)];
+    expected.extend(CLOSED);
+    assert_eq!(record.take(), expected);
+    assert_eq!(window.exit_code(), Some(PANIC_EXIT_CODE));
+}
+
+#[test]
+fn a_destroy_while_the_client_runs_is_kept() {
+    let (window, record, _) = window();
+    record.inside.set(Some((WM_DESTROY, 0, 0)));
+    let deadline = Answer::new(NextWake::Deadline { delay_ms: 5 }, WindowAsk::Nothing);
+    record.answers.borrow_mut().push(deadline);
+    window.deliver(WindowEvent::Wake);
+    let mut expected = vec![
+        Step::Event(WindowEvent::Wake),
+        Step::Timer(TimerSetting::Fire { due_100ns: -50_000 }),
+    ];
+    // Windows destroys the window already.
+    expected.extend(&CLOSED[..3]);
+    assert_eq!(record.take(), expected);
+    assert_eq!(window.exit_code(), Some(3), "the client's code");
+    window.deliver(WindowEvent::Wake);
+    assert_eq!(record.take(), [], "closed once");
+}
+
+#[test]
 fn a_closed_window_passes_everything_on() {
     let (window, record, _) = window();
     window.close();

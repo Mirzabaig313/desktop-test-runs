@@ -47,6 +47,11 @@ const MAX_SUB_AUTHORITIES: usize = 15;
 
 /// The authority of every account below (`SECURITY_NT_AUTHORITY`), big-endian.
 const NT_AUTHORITY: [u8; 6] = [0, 0, 0, 0, 0, 5];
+/// The authorities of everyone (`SECURITY_WORLD_SID_AUTHORITY`), of the creator's entries
+/// (`SECURITY_CREATOR_SID_AUTHORITY`) and of app containers (`SECURITY_APP_PACKAGE_AUTHORITY`).
+const WORLD_AUTHORITY: [u8; 6] = [0, 0, 0, 0, 0, 1];
+const CREATOR_AUTHORITY: [u8; 6] = [0, 0, 0, 0, 0, 3];
+const PACKAGE_AUTHORITY: [u8; 6] = [0, 0, 0, 0, 0, 15];
 
 /// The accounts that may own or change a mapped file, by the parts of their `SID`: the system
 /// (`S-1-5-18`), the administrators' group (`S-1-5-32-544`) and Windows' own installer
@@ -64,7 +69,33 @@ const ADMINISTRATORS: [&[u32]; 3] = [
     ],
 ];
 
-/// Why a file is not left to administrators alone. It holds numbers only.
+/// What kind of account an entry names, by fixed words: a log line or a test's message says whose
+/// entry it is without the account's own number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AccountKind {
+    /// `S-1-1-0`.
+    Everyone,
+    /// `S-1-3-0`, `CREATOR OWNER`.
+    CreatorOwner,
+    /// `S-1-3-4`, `OWNER RIGHTS`.
+    OwnerRights,
+    /// `S-1-5-11`.
+    AuthenticatedUsers,
+    /// `S-1-5-32-545`, the users' group.
+    Users,
+    /// `S-1-5-5-...`, the session of one sign-in.
+    LogonSession,
+    /// `S-1-5-21-...`: a person's account or a group of this machine or of a domain.
+    MachineOrDomain,
+    /// `S-1-5-80-...`, a service.
+    Service,
+    /// `S-1-15-...`, an app container or its capability.
+    AppPackage,
+    /// Any other account.
+    Other,
+}
+
+/// Why a file is not left to administrators alone. It holds numbers and fixed words only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Refusal {
     /// The descriptor is cut short, or an offset or a length in it leads outside it.
@@ -79,6 +110,8 @@ pub(super) enum Refusal {
         entry: u16,
         /// Its access mask.
         rights: u32,
+        /// Whose entry it is.
+        account: AccountKind,
     },
     /// The entry at this place is of a kind this check does not know.
     UnknownEntry {
@@ -149,32 +182,90 @@ fn check_entry(bytes: &[u8], entry: u16) -> Result<(), Refusal> {
         return Err(Refusal::UnknownEntry { entry, kind });
     }
     let rights = u32_at(bytes, ACE_HEADER_BYTES)?;
-    let account = &bytes[ACE_HEADER_BYTES + 4..];
-    if rights & !READ_ONLY_RIGHTS != 0 && !is_administrator(account)? {
-        return Err(Refusal::Writer { entry, rights });
+    let account = Sid::read(&bytes[ACE_HEADER_BYTES + 4..])?;
+    if rights & !READ_ONLY_RIGHTS != 0 && !account.is_administrator() {
+        let account = account.kind();
+        return Err(Refusal::Writer {
+            entry,
+            rights,
+            account,
+        });
     }
     Ok(())
 }
 
 /// Whether the `SID` that starts `bytes` is one of [`ADMINISTRATORS`].
 fn is_administrator(bytes: &[u8]) -> Result<bool, Refusal> {
-    let header = bytes.first_chunk::<8>().ok_or(Refusal::Malformed)?;
-    let (revision, count) = (header[0], usize::from(header[1]));
-    if revision != 1 || count > MAX_SUB_AUTHORITIES {
-        return Err(Refusal::Malformed);
+    Ok(Sid::read(bytes)?.is_administrator())
+}
+
+/// A `SID` read from the bytes that start with it.
+struct Sid<'a> {
+    authority: &'a [u8],
+    /// The parts, each 4 bytes, little-endian.
+    parts: &'a [[u8; 4]],
+}
+
+impl<'a> Sid<'a> {
+    fn read(bytes: &'a [u8]) -> Result<Sid<'a>, Refusal> {
+        let header = bytes.first_chunk::<8>().ok_or(Refusal::Malformed)?;
+        let (revision, count) = (header[0], usize::from(header[1]));
+        if revision != 1 || count > MAX_SUB_AUTHORITIES {
+            return Err(Refusal::Malformed);
+        }
+        let (parts, _) = bytes
+            .get(8..8 + count * 4)
+            .ok_or(Refusal::Malformed)?
+            .as_chunks::<4>();
+        let authority = &bytes[2..8];
+        Ok(Sid { authority, parts })
     }
-    let (parts, _) = bytes
-        .get(8..8 + count * 4)
-        .ok_or(Refusal::Malformed)?
-        .as_chunks::<4>();
-    let same = |account: &&[u32]| {
-        account.len() == count
-            && account
+
+    /// The part at `at`, if there is one.
+    fn part(&self, at: usize) -> Option<u32> {
+        self.parts.get(at).map(|bytes| u32::from_le_bytes(*bytes))
+    }
+
+    /// Whether its authority is `authority` and its parts are `parts`.
+    fn is(&self, authority: [u8; 6], parts: &[u32]) -> bool {
+        self.authority == authority
+            && self.parts.len() == parts.len()
+            && parts
                 .iter()
-                .zip(parts)
-                .all(|(part, bytes)| *part == u32::from_le_bytes(*bytes))
-    };
-    Ok(header[2..] == NT_AUTHORITY && ADMINISTRATORS.iter().any(same))
+                .enumerate()
+                .all(|(at, part)| self.part(at) == Some(*part))
+    }
+
+    fn is_administrator(&self) -> bool {
+        ADMINISTRATORS
+            .iter()
+            .any(|parts| self.is(NT_AUTHORITY, parts))
+    }
+
+    fn kind(&self) -> AccountKind {
+        let named: [([u8; 6], &[u32], AccountKind); 5] = [
+            (WORLD_AUTHORITY, &[0], AccountKind::Everyone),
+            (CREATOR_AUTHORITY, &[0], AccountKind::CreatorOwner),
+            (CREATOR_AUTHORITY, &[4], AccountKind::OwnerRights),
+            (NT_AUTHORITY, &[11], AccountKind::AuthenticatedUsers),
+            (NT_AUTHORITY, &[32, 545], AccountKind::Users),
+        ];
+        if let Some((.., kind)) = named.iter().find(|(at, parts, _)| self.is(*at, parts)) {
+            return *kind;
+        }
+        if self.authority == PACKAGE_AUTHORITY {
+            return AccountKind::AppPackage;
+        }
+        if self.authority != NT_AUTHORITY {
+            return AccountKind::Other;
+        }
+        match self.part(0) {
+            Some(5) => AccountKind::LogonSession,
+            Some(21) => AccountKind::MachineOrDomain,
+            Some(80) => AccountKind::Service,
+            _ => AccountKind::Other,
+        }
+    }
 }
 
 /// The little-endian number at `at`.

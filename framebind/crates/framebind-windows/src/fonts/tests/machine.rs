@@ -39,10 +39,11 @@ fn the_machines_fonts_open() {
 
 #[test]
 fn the_machines_first_font_parses() {
-    let primary = source().primary();
+    let source = source();
+    let primary = source.primary();
     let primary = primary.unwrap_or_else(|| panic!("no primary font"));
     let (face, kind) = (primary.face, primary.kind);
-    let font = chain_font(primary, None);
+    let font = chain_font(primary, None, &source);
     let font = font.unwrap_or_else(|| panic!("refused: face {face}, kind {kind}"));
     let folders = font_folders(&(Arc::new(|_: &str| {}) as Log));
     assert_eq!(folders.len(), 1, "the fonts folder was dropped");
@@ -68,6 +69,9 @@ fn the_machines_fallback_answers() {
         .count();
     eprintln!("probes={} fonts_found={count}", PROBES.len());
     assert!(language_tag(&source.user_language()).is_some());
+    // The system's disk, and a letter no machine of the tests has.
+    assert!(source.is_local_drive(b'C'));
+    assert!(!source.is_local_drive(b'Q'));
 }
 
 #[test]
@@ -109,6 +113,7 @@ fn the_probes_text_answers_in_bounds() {
     // Two units: the text from each place, and the text before it.
     for (position, from, before) in [(0, 2, 0), (1, 1, 1), (2, 0, 2), (9, 0, 2)] {
         let (mut text, mut len, mut locale) = (std::ptr::null_mut(), 9, std::ptr::null_mut());
+        let mut substitution = None;
         // SAFETY: `again` is held, and each address is of a variable here.
         let lens = unsafe {
             let _ = again.GetTextAtPosition(position, &mut text, &mut len);
@@ -116,12 +121,29 @@ fn the_probes_text_answers_in_bounds() {
             let _ = again.GetTextBeforePosition(position, &mut text, &mut len);
             let ahead = (len, text.is_null());
             let _ = again.GetLocaleName(position, &mut len, &mut locale);
-            [at, ahead, (len, locale.is_null())]
+            let named = (len, locale.is_null());
+            len = 9;
+            let given = again.GetNumberSubstitution(position, &mut len, &mut substitution);
+            [
+                at,
+                ahead,
+                named,
+                (len, given.is_ok() && substitution.is_none()),
+            ]
         };
-        let expected = [(from, from == 0), (before, before == 0), (from, false)];
+        let expected = [
+            (from, from == 0),
+            (before, before == 0),
+            (from, false),
+            (from, true),
+        ];
         assert_eq!(lens, expected, "position {position}");
     }
     // SAFETY: a null address is refused, not written.
     let refused = unsafe { again.GetTextAtPosition(0, std::ptr::null_mut(), std::ptr::null_mut()) };
+    assert_eq!(refused.err().map(|error| error.code()), Some(E_POINTER));
+    // SAFETY: as above.
+    let refused =
+        unsafe { again.GetNumberSubstitution(0, std::ptr::null_mut(), std::ptr::null_mut()) };
     assert_eq!(refused.err().map(|error| error.code()), Some(E_POINTER));
 }

@@ -33,6 +33,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dwm",              # DwmFlush
     "Win32_Graphics_Gdi",              # WNDCLASSEXW's brush, with which RegisterClassExW comes
     "Win32_Security",                  # the attributes CreateEventW and CreateWaitableTimerExW take
+    "Win32_Storage_FileSystem",        # GetDriveTypeW, whether a font is on a disk of this machine
     "Win32_System_Diagnostics_Debug",  # ReadProcessMemory, for an address in a message
     "Win32_System_LibraryLoader",      # GetModuleHandleW, LoadLibraryExW, GetProcAddress
     "Win32_System_Performance",        # QueryPerformanceCounter

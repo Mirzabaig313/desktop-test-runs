@@ -12,8 +12,8 @@ use framebind_host::testing::{WAIT, lines, recording_log};
 use framebind_host::vsync_arm::NextWake;
 
 use super::super::win32::{
-    Window, WindowRef, client_size, declare_dpi_awareness, is_shown, is_window, post_close, send,
-    set_outer_size,
+    Window, WindowRef, client_size, declare_dpi_awareness, destroy_from_outside, forge_user_data,
+    is_maximised, is_shown, is_window, maximise, post_close, send, set_outer_size,
 };
 use super::super::*;
 use crate::background::AppMove;
@@ -34,6 +34,8 @@ struct Seen {
     panics: bool,
     /// Whether the window was still there when the client closed.
     window_at_close: Option<bool>,
+    /// How many times the client closed.
+    closes: u32,
 }
 
 struct Client {
@@ -64,7 +66,9 @@ impl WindowClient for Client {
     }
 
     fn close(self: Box<Self>) -> i32 {
-        self.seen.borrow_mut().window_at_close = Some(is_window(self.window));
+        let mut seen = self.seen.borrow_mut();
+        seen.window_at_close = Some(is_window(self.window));
+        seen.closes += 1;
         0
     }
 }
@@ -205,6 +209,50 @@ fn a_shown_window_minimises_and_returns() {
     assert_eq!(moves(rig.events()), expected);
     rig.window.show(ShowAs::Hidden);
     assert!(!is_shown(at));
+}
+
+#[test]
+fn a_maximised_window_stays_maximised() {
+    let rig = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
+    let at = rig.window.window_ref();
+    rig.window.start();
+    maximise(at);
+    rig.window.show(ShowAs::Shown);
+    assert!(is_maximised(at), "shown again");
+    rig.window.show(ShowAs::Minimised);
+    rig.window.show(ShowAs::Shown);
+    assert!(is_maximised(at), "back from the taskbar");
+    assert!(is_shown(at));
+}
+
+#[test]
+fn a_window_destroyed_from_outside_closes_once() {
+    let rig = open(None, None);
+    let at = rig.window.window_ref();
+    rig.window.start();
+    destroy_from_outside(at);
+    assert!(!is_window(at));
+    assert_eq!(rig.window.exit_code(), Some(0));
+    rig.window.close();
+    let seen = rig.seen.borrow();
+    assert_eq!((seen.closes, seen.window_at_close), (1, Some(true)));
+}
+
+#[test]
+fn a_forged_user_data_is_never_followed() {
+    // Any process of the session can write the window's own number: nothing reads it.
+    let rig = open(None, None);
+    let at = rig.window.window_ref();
+    rig.window.start();
+    rig.events();
+    for (forged, width) in [(8, 410), (-8, 420), (isize::MAX, 430)] {
+        forge_user_data(at, forged);
+        set_outer_size(at, width, 300);
+    }
+    assert_eq!(rig.sizes().len(), 3, "the window still finds its state");
+    rig.window.close();
+    assert!(!is_window(at));
+    assert_eq!(rig.seen.borrow().closes, 1);
 }
 
 #[test]

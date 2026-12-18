@@ -1,10 +1,11 @@
 //! The window on Windows: its class, its procedure, how it is made and destroyed, and the calls of
 //! [`WindowCalls`].
 //!
-//! Windows keeps one number for a window (`GWLP_USERDATA`): here a counted reference to its
-//! [`WindowState`], set once the window is made and taken back at `WM_NCDESTROY`, the last message
-//! it gets. No address that a message carries is followed, since any process of the session can
-//! send one ([`WindowCalls::suggested_rect`] has Windows copy what is behind one).
+//! The procedure finds a window's [`WindowState`] in a table of this thread's ([`WindowTable`]),
+//! by the window's handle: the state is put there once the window is made and taken out at
+//! `WM_NCDESTROY`, the last message it gets. Neither the window's own number (`GWLP_USERDATA`),
+//! which any process of the session can write, nor an address that a message carries is
+//! followed ([`WindowCalls::suggested_rect`] has Windows copy what is behind one).
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -26,16 +27,17 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-    GetWindowLongPtrW, IDC_ARROW, LoadCursorW, PostMessageW, RegisterClassExW, SW_HIDE,
-    SW_MINIMIZE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_NCDESTROY, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW,
+    IsIconic, LoadCursorW, PostMessageW, RegisterClassExW, SHOW_WINDOW_CMD, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_NCDESTROY, WNDCLASSEXW,
+    WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::sizing::default_client_px;
 use super::state::{WindowCalls, WindowState};
-use super::{ShowAs, WM_VSYNC, WindowClient, WindowEvent};
+use super::table::WindowTable;
+use super::{ShowAs, WM_VSYNC, WindowClient, WindowEvent, show_command};
 use crate::event_loop::TimerSetting;
 use crate::event_loop::waits::{Waits, now_ns};
 use crate::messages::window::WindowRect;
@@ -49,6 +51,11 @@ const LOOP_ENTRY: &str = "event_loop";
 
 /// The window's class, for this program only.
 const CLASS_NAME: PCWSTR = w!("framebind-window");
+
+thread_local! {
+    /// The states of this thread's windows: a window's procedure runs on the thread that made it.
+    static STATES: WindowTable<WindowState<Win32Calls>> = const { WindowTable::new() };
+}
 
 /// A window and the program's module, as numbers: they keep nothing alive.
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +80,11 @@ impl WindowRef {
         HWND(std::ptr::with_exposed_provenance_mut(
             self.hwnd.get().cast_unsigned(),
         ))
+    }
+
+    /// The window's key in [`STATES`].
+    fn key(self) -> isize {
+        self.hwnd.get()
     }
 }
 
@@ -185,8 +197,12 @@ impl Window {
 }
 
 impl Drop for Window {
+    /// Closes the window, and takes its state out of the table when its last message did not: a
+    /// window Windows refused to destroy keeps no state for ever.
     fn drop(&mut self) {
         self.close();
+        let state = Rc::as_ptr(&self.state);
+        drop(STATES.try_with(|states| states.remove(self.at.key(), state)));
     }
 }
 
@@ -266,13 +282,11 @@ impl WindowCalls for Win32Calls {
         let Some(at) = self.at.get() else {
             return;
         };
-        let how = match how {
-            ShowAs::Shown => SW_SHOWNORMAL,
-            ShowAs::Hidden => SW_HIDE,
-            ShowAs::Minimised => SW_MINIMIZE,
-        };
+        // SAFETY: as in `place`; it reads one flag and sends nothing.
+        let minimised = unsafe { IsIconic(at.hwnd()) }.as_bool();
+        let command = SHOW_WINDOW_CMD(show_command(how, minimised));
         // SAFETY: as in `place`; the client has returned (`WindowState::carry_out`).
-        let _ = unsafe { ShowWindow(at.hwnd(), how) };
+        let _ = unsafe { ShowWindow(at.hwnd(), command) };
     }
 
     fn destroy(&self) {
@@ -306,7 +320,7 @@ extern "system" fn window_procedure(
             state.message(msg, wparam.0, lparam.0)
         });
         if msg == WM_NCDESTROY {
-            forget_state(hwnd);
+            forget_state(hwnd, &state);
         }
         answer.flatten()
     });
@@ -317,50 +331,31 @@ extern "system" fn window_procedure(
     }
 }
 
-/// Gives the window its state: one reference, which [`forget_state`] takes back.
+/// Gives the window its state in [`STATES`], which [`forget_state`] takes out.
 fn keep_state(at: WindowRef, state: &Rc<WindowState<Win32Calls>>) {
-    let kept = Rc::into_raw(Rc::clone(state));
-    // SAFETY: the window is this thread's and live: it was just made.
-    unsafe {
-        SetWindowLongPtrW(
-            at.hwnd(),
-            GWLP_USERDATA,
-            kept.expose_provenance().cast_signed(),
-        )
-    };
+    // A state no window has: an entry of a destroyed window whose number Windows gave again.
+    let stale = STATES.with(|states| states.insert(at.key(), Rc::clone(state)));
+    drop(stale);
 }
 
-/// The state `hwnd` keeps, or `None` before it has one and after its last message.
+/// The key of `hwnd` in [`STATES`].
+fn key_of(hwnd: HWND) -> isize {
+    hwnd.0.expose_provenance().cast_signed()
+}
+
+/// The state of `hwnd`, or `None` before it has one, after its last message, and while the thread
+/// ends.
 fn state_of(hwnd: HWND) -> Option<Rc<WindowState<Win32Calls>>> {
-    // SAFETY: `hwnd` is the window Windows called its procedure with.
-    let kept = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
-    if kept == 0 {
-        return None;
-    }
-    let kept: *const WindowState<Win32Calls> =
-        std::ptr::with_exposed_provenance(kept.cast_unsigned());
-    // SAFETY: only `keep_state` writes the number, for a window of this class, which no other
-    // process can do to it, so it is the address of a state whose reference the window holds until
-    // `forget_state`. A window's procedure runs on the thread that made it, so the count is not
-    // shared. The count goes up for the reference made here, and down when it drops.
-    unsafe {
-        Rc::increment_strong_count(kept);
-        Some(Rc::from_raw(kept))
-    }
+    STATES.try_with(|states| states.get(key_of(hwnd))).ok()?
 }
 
-/// Takes back the reference `hwnd` keeps, at its last message.
-fn forget_state(hwnd: HWND) {
-    // SAFETY: as in `state_of`. The number is 0 from here on, so the reference is taken once.
-    let kept = unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
-    if kept != 0 {
-        let kept: *const WindowState<Win32Calls> =
-            std::ptr::with_exposed_provenance(kept.cast_unsigned());
-        // SAFETY: the reference `keep_state` gave, which the window held alone.
-        let state = unsafe { Rc::from_raw(kept) };
-        // A window destroyed from outside the close path is not destroyed again.
-        state.calls.at.set(None);
-    }
+/// Takes `state` out of [`STATES`] at its window's last message. A window destroyed from outside
+/// the close path is not destroyed again.
+fn forget_state(hwnd: HWND, state: &Rc<WindowState<Win32Calls>>) {
+    state.calls.at.set(None);
+    let taken = STATES.try_with(|states| states.remove(key_of(hwnd), Rc::as_ptr(state)));
+    // Its drop, the last when the `Window` went first, runs with the table let go of.
+    drop(taken);
 }
 
 /// The program's module, with the window class registered for it, or `None` when Windows refused
@@ -510,4 +505,41 @@ pub(super) fn is_shown(at: WindowRef) -> bool {
 
     // SAFETY: as in `is_window`.
     unsafe { IsWindowVisible(at.hwnd()) }.as_bool()
+}
+
+/// Whether the window fills its display (maximised).
+#[cfg(test)]
+pub(super) fn is_maximised(at: WindowRef) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
+
+    // SAFETY: as in `is_window`.
+    unsafe { IsZoomed(at.hwnd()) }.as_bool()
+}
+
+/// Maximises the window, as its button does. It runs the window procedure: nothing of the window
+/// is borrowed when a test calls it.
+#[cfg(test)]
+pub(super) fn maximise(at: WindowRef) {
+    use windows::Win32::UI::WindowsAndMessaging::SW_MAXIMIZE;
+
+    // SAFETY: the window is this thread's; nothing of it is borrowed.
+    let _ = unsafe { ShowWindow(at.hwnd(), SW_MAXIMIZE) };
+}
+
+/// Destroys the window outside its close path, as a call of the app's own could. It runs the
+/// window procedure: nothing of the window is borrowed when a test calls it.
+#[cfg(test)]
+pub(super) fn destroy_from_outside(at: WindowRef) {
+    // SAFETY: the window is this thread's and live, and nothing of it is borrowed. The test's
+    // client makes no backend, so nothing draws into it.
+    let _ = unsafe { DestroyWindow(at.hwnd()) };
+}
+
+/// Writes the window's own number (`GWLP_USERDATA`), as any process of the session can.
+#[cfg(test)]
+pub(super) fn forge_user_data(at: WindowRef, value: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{GWLP_USERDATA, SetWindowLongPtrW};
+
+    // SAFETY: the window is this thread's and live, and the number is one nothing here reads.
+    unsafe { SetWindowLongPtrW(at.hwnd(), GWLP_USERDATA, value) };
 }

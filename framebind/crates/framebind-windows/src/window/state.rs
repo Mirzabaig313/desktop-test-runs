@@ -52,6 +52,7 @@ pub(crate) trait WindowCalls {
 }
 
 /// Events that came while the client ran: the newest of each kind, so their number is bounded.
+/// And a close that came then, which waits for the client to return.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Held {
     moved: Option<AppMove>,
@@ -60,6 +61,16 @@ pub(crate) struct Held {
     deadline: bool,
     tick: bool,
     close_asked: bool,
+    close: Option<HeldClose>,
+}
+
+/// A close the window could not carry out while its client ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldClose {
+    /// The exit code in place of the client's.
+    code: Option<i32>,
+    /// Whether the window is destroyed after: not when Windows destroys it already.
+    destroy: bool,
 }
 
 impl Held {
@@ -87,6 +98,17 @@ impl Held {
             .or_else(|| flag(&mut self.deadline, WindowEvent::Deadline))
             .or_else(|| flag(&mut self.tick, WindowEvent::Tick))
             .or_else(|| flag(&mut self.close_asked, WindowEvent::CloseAsked))
+    }
+
+    /// Keeps a close: the first code given wins, and the window is destroyed when either asked.
+    fn hold_close(&mut self, close: HeldClose) {
+        self.close = Some(match self.close {
+            Some(held) => HeldClose {
+                code: held.code.or(close.code),
+                destroy: held.destroy || close.destroy,
+            },
+            None => close,
+        });
     }
 }
 
@@ -132,9 +154,7 @@ impl<C: WindowCalls> WindowState<C> {
             // Not passed on: Windows would destroy the window, and the client has its say first.
             WM_CLOSE => self.deliver(WindowEvent::CloseAsked),
             // Somebody else destroys the window, or the close path below does.
-            WM_DESTROY => {
-                self.close_client(None);
-            }
+            WM_DESTROY => self.close_path(None, false),
             _ => return None,
         }
         Some(0)
@@ -152,15 +172,24 @@ impl<C: WindowCalls> WindowState<C> {
     }
 
     /// Tells the client `event`, then does what it answers. When the client is running already,
-    /// the event is held, and the call that runs it tells it next. Nothing after the close.
+    /// the event is held, and the call that runs it tells it next. A close held meanwhile is
+    /// carried out before the next event. Nothing after the close.
     ///
     /// No heap operation of its own.
     pub(crate) fn deliver(&self, event: WindowEvent) {
         let mut held = self.held.get();
         held.hold(event);
         self.held.set(held);
-        while let Some(answer) = self.ask_client() {
-            // The client is free here: a call that sends a message back finds it so.
+        loop {
+            // The client is free from here on in each turn: a call that sends a message back
+            // finds it so.
+            if let Some(close) = self.take_held_close() {
+                self.close_path(close.code, close.destroy);
+                return;
+            }
+            let Some(answer) = self.ask_client() else {
+                return;
+            };
             self.carry_out(answer);
         }
     }
@@ -197,6 +226,17 @@ impl<C: WindowCalls> WindowState<C> {
     #[cfg(test)]
     pub(super) fn is_client_free(&self) -> bool {
         self.client.try_borrow_mut().is_ok()
+    }
+
+    /// The close held while the client ran, taken; `None` while it still runs.
+    fn take_held_close(&self) -> Option<HeldClose> {
+        if self.client.try_borrow_mut().is_err() {
+            return None;
+        }
+        let mut held = self.held.get();
+        let close = held.close.take();
+        self.held.set(held);
+        close
     }
 
     /// The client's answer to the next event held, or `None` with none left, with the client
@@ -283,26 +323,39 @@ impl<C: WindowCalls> WindowState<C> {
 
     /// [`WindowState::close`], with `code` in place of the client's.
     fn close_with(&self, code: Option<i32>) {
-        if self.close_client(code) {
+        self.close_path(code, true);
+    }
+
+    /// The close path, with `code` in place of the client's, and the window destroyed after when
+    /// `destroy` says so.
+    fn close_path(&self, code: Option<i32>, destroy: bool) {
+        if self.close_client(HeldClose { code, destroy }) && destroy {
             self.calls.destroy();
         }
     }
 
     /// The close path up to the window itself: the client closes and is gone, the timer is
-    /// cancelled and the vsync thread ends. False when it was done before. The client is taken out
-    /// first, so a message or a panic from here on finds none.
-    ///
-    /// It also does nothing while the client runs: the client makes no call that destroys the
-    /// window, so nothing gets here then.
-    fn close_client(&self, code: Option<i32>) -> bool {
-        let client = self.client.try_borrow_mut().ok();
-        let Some(client) = client.and_then(|mut client| client.take()) else {
+    /// cancelled and the vsync thread ends. False when it was done before, and while the client
+    /// runs: the close is held then, and [`WindowState::deliver`] carries it out once the client
+    /// returned. The client is taken out first, so a message or a panic from here on finds none.
+    fn close_client(&self, close: HeldClose) -> bool {
+        // The borrow ends here: the client's close runs with the slot free.
+        let taken = match self.client.try_borrow_mut() {
+            Ok(mut client) => client.take(),
+            Err(_) => {
+                let mut held = self.held.get();
+                held.hold_close(close);
+                self.held.set(held);
+                return false;
+            }
+        };
+        let Some(client) = taken else {
             return false;
         };
         let closed = guard_callback(&*self.errors, CLOSE_ENTRY, PANIC_EXIT_CODE, || {
             client.close()
         });
-        self.exit.set(Some(code.unwrap_or(closed)));
+        self.exit.set(Some(close.code.unwrap_or(closed)));
         self.calls.set_timer(TimerSetting::Cancel);
         self.calls.end_vsync();
         true

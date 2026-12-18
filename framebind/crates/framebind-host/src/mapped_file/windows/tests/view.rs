@@ -82,7 +82,10 @@ fn a_file_others_can_write_is_refused() {
     let dir = TempDir::new("writable");
     let path = dir.0.join("font.ttf");
     std::fs::write(&path, b"font").expect("temp file");
-    // Only administrators first: an elevated run could own such a file itself.
+    // Only administrators first: an elevated run could own such a file itself. A new file can hold
+    // entries of its own beside those it inherits (its maker's, from the default access list),
+    // which `/inheritance:r` keeps: `/reset` puts inherited ones in their place first.
+    assert!(icacls(&path, &["/reset"]), "icacls, reset");
     let closed = [
         "/inheritance:r",
         "/grant",

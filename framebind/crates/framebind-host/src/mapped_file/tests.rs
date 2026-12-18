@@ -31,6 +31,11 @@ fn a_font_is_read_into_one_block() {
     let mut read = None;
     let ops = heap::ops_here(|| read = read_font(&path, 1 << 20));
     std::fs::remove_file(&path).expect("removed");
-    assert_eq!(read.map(|bytes| bytes.len()), Some(200_000));
-    assert_eq!(ops, 1, "one block of the file's size, never grown");
+    let read = read.expect("read");
+    assert_eq!(read.len(), 200_000);
+    // One block of the file's size and a byte, never grown.
+    assert_eq!(read.capacity(), 200_001);
+    // Windows' open makes two more operations, which this test does not name.
+    let expected = if cfg!(windows) { 3 } else { 1 };
+    assert_eq!(ops, expected);
 }

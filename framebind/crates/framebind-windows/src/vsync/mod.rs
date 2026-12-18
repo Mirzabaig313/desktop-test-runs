@@ -5,7 +5,10 @@
 //! only when a frame is wanted). Unasked, the thread sleeps on a condition variable: at rest it
 //! makes no wait and no tick. Every ask gets its tick, also when the compositor's wait fails (the
 //! display is off): the thread then sleeps about a frame instead, so the window never waits for a
-//! tick that does not come.
+//! tick that does not come. It sleeps too when the compositor does not pace: after a tick less
+//! than [`MIN_TICK_GAP_NS`] behind the one before, and after each wait shorter than
+//! [`MIN_WAIT_NS`] from the [`MAX_SHORT_WAITS`]th in a row on, since a wait that returns at once
+//! while every frame takes a few ms keeps the ticks apart and paces nothing.
 //!
 //! The thread tells the window with a nudge, a message that carries nothing, and leaves what
 //! happened in a record both share ([`Shared::news`]), which a message from another process
@@ -51,6 +54,14 @@ const PAUSE_MS: u64 = 16;
 /// Two ticks closer than this, in ns, were not paced by a compositor: no display is faster than
 /// 1,000 Hz.
 const MIN_TICK_GAP_NS: i64 = 1_000_000;
+
+/// A wait of the compositor's clock shorter than this, in ns, may not have waited at all.
+const MIN_WAIT_NS: i64 = 1_000_000;
+
+/// After this many waits in a row shorter than [`MIN_WAIT_NS`], each further one is paced: a wait
+/// that starts just before a tick is short and right, while many in a row say that the clock does
+/// not wait (the display is off).
+const MAX_SHORT_WAITS: u32 = 8;
 
 /// What a wait for the compositor's next tick came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,12 +206,14 @@ impl Drop for EndOnDrop<'_> {
     }
 }
 
-/// The thread's own side: the clock, the nudge, and the time of the last tick.
+/// The thread's own side: the clock, the nudge, the time of the last tick and the short waits.
 struct Ticker<C, N> {
     clock: C,
     /// Tells the window to look at the news; false when the message could not be sent.
     nudge: N,
     last_tick_ns: Option<i64>,
+    /// The waits in a row shorter than [`MIN_WAIT_NS`].
+    short_waits: u32,
 }
 
 impl<C: CompositorClock, N: FnMut() -> bool> Ticker<C, N> {
@@ -209,10 +222,17 @@ impl<C: CompositorClock, N: FnMut() -> bool> Ticker<C, N> {
         if !shared.wait_for_ask() {
             return false;
         }
+        let started_ns = self.clock.now_ns();
         let waited = self.clock.wait();
         let now_ns = self.clock.now_ns();
+        self.short_waits = if now_ns.saturating_sub(started_ns) < MIN_WAIT_NS {
+            self.short_waits.saturating_add(1)
+        } else {
+            0
+        };
         let at_once = |last_ns: i64| now_ns.saturating_sub(last_ns) < MIN_TICK_GAP_NS;
-        if waited == Waited::Failed || self.last_tick_ns.is_some_and(at_once) {
+        let unpaced = self.short_waits >= MAX_SHORT_WAITS || self.last_tick_ns.is_some_and(at_once);
+        if waited == Waited::Failed || unpaced {
             self.clock.pause();
         }
         self.last_tick_ns = Some(self.clock.now_ns());
@@ -259,6 +279,7 @@ impl VsyncSource {
                 clock,
                 nudge,
                 last_tick_ns: None,
+                short_waits: 0,
             };
             let finished = guard_callback(&*errors, VSYNC_ENTRY, false, || {
                 while ticker.turn(shared) {}
