@@ -1,10 +1,12 @@
 name: probe
 
-# What the Windows runner offers a Vulkan window: a loader, a software driver, a desktop session.
+# What the Windows runner offers a Vulkan window: a loader, a software driver, a desktop session;
+# and the platform's powf and exp results on Windows and Linux (tools/libm-probe.rs).
 on:
   push:
     paths:
       - ".github/workflows/probe.yml"
+      - "tools/libm-probe.rs"
   workflow_dispatch:
 
 permissions:
@@ -32,3 +34,19 @@ jobs:
           $lines += (Get-CimInstance Win32_VideoController | ForEach-Object { "video $($_.Name)" })
           $lines += "build $([Environment]::OSVersion.Version)"
           Write-Output "::notice title=Windows runner::$($lines -join '%0A')"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Math
+        shell: pwsh
+        run: |
+          rustc -O --edition 2021 tools/libm-probe.rs -o probe.exe
+          Write-Output "::notice title=libm probe windows::$(.\probe.exe)"
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Math
+        run: |
+          rustc -O --edition 2021 tools/libm-probe.rs -o probe
+          echo "::notice title=libm probe linux::$(./probe)"
