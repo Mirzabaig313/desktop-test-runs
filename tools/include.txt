@@ -63,3 +63,11 @@ framebind/apple/FramebindHost/Sources/FramebindHost/
 # licence (SIL Open Font License 1.1), which must travel with the font.
 website/public/pdf-fonts/MPLUS1p-Regular.ttf
 website/public/pdf-fonts/OFL.txt
+# Files framebind-cli's pin tests compare with the templates (tests/pins.rs).
+framebind/android/gradlew
+framebind/android/gradlew.bat
+framebind/android/gradle/wrapper/gradle-wrapper.jar
+framebind/android/gradle/wrapper/gradle-wrapper.properties
+framebind/apple/Gallery/PrivacyInfo.xcprivacy
+framebind/apple/Gallery/Assets.xcassets/Contents.json
+framebind/apple/Gallery/Assets.xcassets/AppIcon.appiconset/Contents.json
