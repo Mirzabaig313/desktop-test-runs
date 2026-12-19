@@ -34,6 +34,7 @@ use framebind_host::AppConfig;
 use framebind_host::app_config::{CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE};
 use framebind_host::host::init::init_guarded;
 use framebind_host::host::{HostCore, Log};
+use framebind_host::render_thread::error_kind;
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::backend::{RenderBackend, RenderError};
@@ -191,7 +192,8 @@ impl WindowState {
         match made {
             Ok(next) => self.apply(process, next),
             Err(error) => {
-                (self.driver.errors())(&format!("render_error={error:?}"));
+                // A fixed word, never the error's code (`error_kind`).
+                (self.driver.errors())(&format!("render_error={}", error_kind(&error)));
                 self.driver.finish(NO_DEVICE_EXIT_CODE);
             }
         }

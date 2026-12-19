@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::num::NonZero;
 use std::rc::Rc;
 
-use framebind_host::lab_property::BackendChoice;
+use framebind_host::lab_property::{BackendChoice, merge};
 use framebind_host::testing::{lines, recording_log};
 use framebind_render::backend::RenderError;
 use framebind_render::geometry::Size;
@@ -64,6 +64,11 @@ fn unsupported() -> Refusal {
     Refusal::Render(RenderError::Unsupported("test"))
 }
 
+/// The order a host gets for `config` and the lab value `value`, from its one merge of the value.
+fn order_of(config: RendererConfig, value: &[u8]) -> StartOrder {
+    StartOrder::new(config.backend_preference(), merge(config, value).backend)
+}
+
 /// The backends `order` makes, in order, when none starts.
 fn tried(order: &mut StartOrder) -> Vec<BackendChoice> {
     let steps = Steps::default();
@@ -83,10 +88,7 @@ fn the_default_order_is_d3d_vulkan_warp() {
     assert_eq!(order(BackendPreference::Default), [D3D, VULKAN, WARP]);
     assert_eq!(order(BackendPreference::Direct3D), [D3D, VULKAN, WARP]);
     let config = RendererConfig::new();
-    assert_eq!(
-        tried(&mut StartOrder::of(&config, b"")),
-        [D3D, VULKAN, WARP]
-    );
+    assert_eq!(tried(&mut order_of(config, b"")), [D3D, VULKAN, WARP]);
 }
 
 #[test]
@@ -94,10 +96,7 @@ fn a_vulkan_preference_tries_vulkan_first() {
     let order = StartOrder::new(BackendPreference::Vulkan, None);
     assert_eq!(tried(&mut order.clone()), [VULKAN, D3D, WARP]);
     let config = RendererConfig::new().with_backend_preference(BackendPreference::Vulkan);
-    assert_eq!(
-        tried(&mut StartOrder::of(&config, b"")),
-        [VULKAN, D3D, WARP]
-    );
+    assert_eq!(tried(&mut order_of(config, b"")), [VULKAN, D3D, WARP]);
 }
 
 #[test]
@@ -110,16 +109,16 @@ fn the_lab_key_overrides_the_app() {
         (b"backend=vulkan", VULKAN),
         (b"backend=warp", WARP),
     ] {
-        assert_eq!(tried(&mut StartOrder::of(&lab, value)), [only], "{value:?}");
+        assert_eq!(tried(&mut order_of(lab, value)), [only], "{value:?}");
     }
     // An unknown value is ignored, so the app's preference stands.
     assert_eq!(
-        tried(&mut StartOrder::of(&lab, b"backend=metal")),
+        tried(&mut order_of(lab, b"backend=metal")),
         [VULKAN, D3D, WARP]
     );
     // Without the lab override the value is never read.
     assert_eq!(
-        tried(&mut StartOrder::of(&app, b"backend=warp")),
+        tried(&mut order_of(app, b"backend=warp")),
         [VULKAN, D3D, WARP]
     );
 }
@@ -144,11 +143,12 @@ fn each_fallback_is_logged_with_its_reason() {
 }
 
 #[test]
-fn a_missing_loader_falls_back_to_d3d() {
+fn a_fake_loader_refusal_falls_back_to_d3d() {
     let steps = Steps::default();
     let (recorded, log) = recording_log();
     let mut order = StartOrder::new(BackendPreference::Vulkan, None);
-    // `VulkanBackend::new` refuses a machine without `vulkan-1.dll` so.
+    // The refusal `VulkanBackend::new` gives a machine without `vulkan-1.dll`, made up here: no
+    // loader is looked for.
     let no_loader = || Refusal::Render(RenderError::Unsupported("vulkan loader"));
     let started = order
         .start(maker(&steps, &[D3D], no_loader), &log)
@@ -174,7 +174,13 @@ fn the_last_refusal_is_returned_not_logged() {
     };
     assert_eq!(refusal.kind(), "NotBuilt");
     // Two fallbacks; the third is no fallback, so its line is the caller's `render_error=`.
-    assert_eq!(lines(&recorded).len(), 2);
+    assert_eq!(
+        lines(&recorded),
+        [
+            "render_fallback=Direct3D11 reason=NotBuilt",
+            "render_fallback=Vulkan reason=NotBuilt",
+        ]
+    );
     // A start after the whole order was tried tries nothing.
     let again = order.start(maker(&steps, &[D3D, VULKAN, WARP], unsupported), &log);
     assert_eq!(again.map(|_| ()).map_err(|r| r.kind()), Err("NoneLeft"));
@@ -259,7 +265,7 @@ fn surface() -> Win32Surface {
 }
 
 #[test]
-fn direct3d_and_warp_are_not_built_yet() {
+fn direct3d_and_warp_are_not_built() {
     let size = Size { w: 64, h: 64 };
     let config = RendererConfig::new();
     for choice in [D3D, WARP] {

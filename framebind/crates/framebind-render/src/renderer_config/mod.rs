@@ -197,18 +197,19 @@ impl RendererStage {
 ///
 /// On Windows the host tries the backends in an order, and the next one when a backend cannot
 /// start; it logs each one it gives up. The preference chooses the order, and the lab override's
-/// `backend` key replaces it. Direct3D 11 is not built yet, so a Windows host starts on Vulkan
-/// today whatever the preference says.
+/// `backend` key replaces it. Direct3D 11 is not built, so a Windows host starts on Vulkan
+/// whatever the preference says.
 ///
 /// The enum is `#[non_exhaustive]`: a later backend adds a variant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BackendPreference {
     /// The platform's own order. On Windows: Direct3D 11 on the GPU, then Vulkan, then
-    /// Direct3D 11 on WARP, the software renderer of Windows. Measurements may change this order.
+    /// Direct3D 11 on WARP, the software renderer of Windows. The platform's order is not part of
+    /// this API: `Direct3D` and `Vulkan` fix one.
     #[default]
     Default,
-    /// Direct3D 11 first, then Vulkan, then WARP, whatever the platform's order becomes.
+    /// Direct3D 11 first, then Vulkan, then WARP, whatever the platform's order is.
     Direct3D,
     /// Vulkan first, then Direct3D 11 on the GPU, then WARP.
     Vulkan,

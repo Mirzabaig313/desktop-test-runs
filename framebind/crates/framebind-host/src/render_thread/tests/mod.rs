@@ -9,6 +9,7 @@ use framebind_render::geometry::Size;
 use framebind_render::report::FrameReport;
 use framebind_render::scene::Scene;
 
+mod error_kind;
 #[cfg(target_vendor = "apple")]
 mod metal;
 mod present_time;

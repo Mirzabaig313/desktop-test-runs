@@ -150,7 +150,10 @@ fn vulkan_presents_cleared_frames_in_a_window() {
             "render_backend=Vulkan"
         ]
     );
-    assert!(presented >= 1, "no frame of {FRAMES} reached the screen");
+    // Every frame is presented. A draw skips its present only on a fence or acquire timeout,
+    // which warns (no warning is allowed below), or for a window of no size or a new one, which
+    // this window never has.
+    assert_eq!(presented, FRAMES, "frames on screen");
     assert!(warnings.is_empty(), "{warnings:?}");
     let last = seen.borrow().last_frame;
     // `SurfaceLost` here would mean the window went before the backend.

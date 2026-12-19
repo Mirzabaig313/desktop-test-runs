@@ -1,8 +1,8 @@
 //! Which backend the window draws with: the order the host tries them in, and the lines it logs
 //! on the way (desktop spec §6.4).
 //!
-//! The order is hardware Direct3D 11, then Vulkan, then WARP (Direct3D 11 on the CPU), until a
-//! measurement of the two backends decides otherwise. An app's [`BackendPreference::Vulkan`]
+//! The order is hardware Direct3D 11, then Vulkan, then WARP (Direct3D 11 on the CPU); no
+//! measurement of the two backends has set it. An app's [`BackendPreference::Vulkan`]
 //! puts Vulkan first. The lab override's `backend` key names the one backend a run draws with,
 //! so a measuring run never reports another backend's numbers.
 //!
@@ -14,10 +14,11 @@
 //! [`StartOrder`] keeps its place, so a backend whose first frame fails is given up with
 //! [`StartOrder::fall_back`], which drops it before it makes the next one: a window takes one swap
 //! chain at a time, and Direct3D's flip model refuses a second. A backend is made by
-//! [`make_backend`]. Direct3D 11 is not built yet, so both of its kinds answer
-//! [`Refusal::NotBuilt`], and a machine without a working Vulkan driver starts nothing today.
+//! [`make_backend`]. Direct3D 11 is not built, so both of its kinds answer [`Refusal::NotBuilt`],
+//! and a machine without a working Vulkan driver starts nothing.
 
-use framebind_host::lab_property::{BackendChoice, merge};
+use framebind_host::lab_property::BackendChoice;
+use framebind_host::render_thread::error_kind;
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::{BackendPreference, RendererConfig};
@@ -44,7 +45,7 @@ const VULKAN_FIRST: &[BackendChoice] = &[
 /// Why a backend did not start.
 #[derive(Debug)]
 pub(crate) enum Refusal {
-    /// The backend is not in this build: Direct3D 11 and WARP until their backend is written.
+    /// The backend is not in this build: Direct3D 11 and WARP.
     NotBuilt,
     /// Every backend of the order was tried already.
     NoneLeft,
@@ -58,11 +59,8 @@ impl Refusal {
         match self {
             Refusal::NotBuilt => "NotBuilt",
             Refusal::NoneLeft => "NoneLeft",
-            Refusal::Render(RenderError::Unsupported(_)) => "Unsupported",
-            Refusal::Render(RenderError::SurfaceLost) => "SurfaceLost",
-            Refusal::Render(RenderError::OutOfDate) => "OutOfDate",
-            Refusal::Render(RenderError::Device(_)) => "Device",
-            Refusal::Render(_) => "Other",
+            // The one mapping both desktop hosts use for `render_error=` too.
+            Refusal::Render(error) => error_kind(error),
         }
     }
 }
@@ -83,24 +81,18 @@ pub(crate) struct StartOrder {
 
 impl StartOrder {
     /// The order for an app's `preference`, or the `lab` key's one backend when it names one.
+    /// `lab` is the `backend` of the host's one `lab_property::merge` of the lab value
+    /// (`Merged::backend`), which is `None` when the app does not allow the lab override.
     pub(crate) fn new(preference: BackendPreference, lab: Option<BackendChoice>) -> StartOrder {
         let backends = match (lab, preference) {
             (Some(BackendChoice::Direct3D11), _) => &[BackendChoice::Direct3D11][..],
             (Some(BackendChoice::Vulkan), _) => &[BackendChoice::Vulkan][..],
             (Some(BackendChoice::Warp), _) => &[BackendChoice::Warp][..],
             (None, BackendPreference::Vulkan) => VULKAN_FIRST,
-            // The default is Direct3D first until the measure decides; a later preference starts
-            // there too.
+            // `Default`, `Direct3D` and any preference not named above start with Direct3D.
             (None, _) => DIRECT3D_FIRST,
         };
         StartOrder { backends, next: 0 }
-    }
-
-    /// The order for `config`, with the lab value's `backend` key when `config` allows the lab
-    /// override (`lab_property::merge`, which reads nothing otherwise).
-    pub(crate) fn of(config: &RendererConfig, lab_value: &[u8]) -> StartOrder {
-        let lab = merge(*config, lab_value).backend;
-        StartOrder::new(config.backend_preference(), lab)
     }
 
     /// Makes the backends left in order with `make` until one starts, logging each one given up
