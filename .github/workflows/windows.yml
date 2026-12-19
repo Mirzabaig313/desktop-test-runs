@@ -61,6 +61,12 @@ jobs:
             "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             "VK_ICD_FILENAMES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             Write-Output "::notice title=Vulkan driver::$($icd.FullName)"
+            # The runner's shell is elevated, and the loader ignores VK_DRIVER_FILES in an elevated
+            # process, so the driver is also registered where the loader always looks.
+            $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+            if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+            New-ItemProperty -Path $key -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+            Write-Output "::notice title=Vulkan driver::registered in $key"
           } else {
             Write-Output "::notice title=Vulkan driver::no SwiftShader manifest found"
           }

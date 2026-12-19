@@ -220,6 +220,7 @@ renderer_config/mod.rs: RendererConfig::with_stage
 renderer_config/mod.rs: RendererStage::ClampedClip
 renderer_config/mod.rs: RendererStage::OpaquePath
 renderer_config/mod.rs: RendererStage::PartialRedraw
+renderer_config/mod.rs: RendererStage::PictureSrgbTexture
 renderer_config/mod.rs: RendererStage::PositionCoordinates
 renderer_config/mod.rs: RendererStage::PresentTiming
 renderer_config/mod.rs: RetentionCheck::Bytes

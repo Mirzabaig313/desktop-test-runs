@@ -85,6 +85,16 @@ pub enum RendererStage {
     /// the host sent no time with, present as without the stage. Default state: on unless the
     /// choice is [`StageChoice::Off`], which keeps every present free of a time.
     PresentTiming,
+    /// Draws pictures from `R8G8B8A8_SRGB` textures, whose sampler decodes each texel before it
+    /// filters, with picture shaders that decode nothing, in place of `R8G8B8A8_UNORM` textures
+    /// whose shaders divide by alpha, decode and multiply again. The two draw the same opaque
+    /// pixels; at partial alpha this form decodes premultiplied channels, so an edge reads a little
+    /// darker. It is one of the two colour forms a lab run measures against each other. The stage
+    /// needs no other stage. It needs the lab override: the Vulkan backend uses the form only when
+    /// the config allows the lab override ([`RendererConfig::with_lab_override`]) and the choice is
+    /// `On`; without the override the choice is ignored. Metal has no such form and counts one
+    /// `RendererStageNeeds` warning when the stage is chosen `On`. Lab state: off unless chosen.
+    PictureSrgbTexture,
 }
 
 /// An app's choice for one [`RendererStage`].
@@ -181,16 +191,6 @@ pub enum RetentionCheck {
     Look,
 }
 
-impl RendererStage {
-    /// Whether `StageChoice::Default` turns this stage on, by the stage's state.
-    const fn on_by_default(self) -> bool {
-        match self {
-            RendererStage::PositionCoordinates
-            | RendererStage::ClampedClip
-            | RendererStage::OpaquePath
-            | RendererStage::PresentTiming => true,
-            RendererStage::PartialRedraw => false,
-        }
 /// The backend an app would rather draw with, on a platform that has more than one: Windows,
 /// with Direct3D 11 and Vulkan. Every other platform has one backend (Vulkan on Android and
 /// Linux, Metal on Apple systems) and ignores it.
@@ -215,6 +215,17 @@ pub enum BackendPreference {
     Vulkan,
 }
 
+impl RendererStage {
+    /// Whether `StageChoice::Default` turns this stage on, by the stage's state.
+    const fn on_by_default(self) -> bool {
+        match self {
+            RendererStage::PositionCoordinates
+            | RendererStage::ClampedClip
+            | RendererStage::OpaquePath
+            | RendererStage::PresentTiming => true,
+            RendererStage::PartialRedraw => false,
+            RendererStage::PictureSrgbTexture => false,
+        }
     }
 }
 
@@ -254,6 +265,7 @@ pub struct RendererConfig {
     partial_redraw: StageChoice,
     opaque_path: StageChoice,
     present_timing: StageChoice,
+    picture_srgb_texture: StageChoice,
     frame_report: bool,
     lab_override: bool,
     /// 0 is off.
@@ -264,6 +276,7 @@ pub struct RendererConfig {
     /// `None` leaves it to the device.
     depth: Option<bool>,
     incremental_present: bool,
+    backend_preference: BackendPreference,
 }
 
 impl RendererConfig {
@@ -276,8 +289,8 @@ impl RendererConfig {
             clamped_clip: StageChoice::Default,
             partial_redraw: StageChoice::Default,
             opaque_path: StageChoice::Default,
-    backend_preference: BackendPreference,
             present_timing: StageChoice::Default,
+            picture_srgb_texture: StageChoice::Default,
             frame_report: false,
             lab_override: false,
             replay_passes: 0,
@@ -285,6 +298,7 @@ impl RendererConfig {
             retention_check: None,
             depth: None,
             incremental_present: false,
+            backend_preference: BackendPreference::Default,
         }
     }
 
@@ -297,8 +311,8 @@ impl RendererConfig {
             RendererStage::PartialRedraw => self.partial_redraw = choice,
             RendererStage::OpaquePath => self.opaque_path = choice,
             RendererStage::PresentTiming => self.present_timing = choice,
+            RendererStage::PictureSrgbTexture => self.picture_srgb_texture = choice,
         }
-            backend_preference: BackendPreference::Default,
         self
     }
 
@@ -393,20 +407,6 @@ impl RendererConfig {
         self
     }
 
-    /// Whether incremental present was asked for. Not checked against the lab override.
-    #[cfg_attr(
-        all(not(test), target_os = "ios"),
-        expect(
-            dead_code,
-            reason = "on iOS the Vulkan backend, its only caller, is not built"
-        )
-    )]
-    pub(crate) const fn incremental_present_asked(&self) -> bool {
-        self.incremental_present
-    }
-
-    /// The depth choice asked for. Not checked against the lab override.
-    pub(crate) const fn depth_choice(&self) -> Option<bool> {
     /// With `preference` as the backend the app would rather draw with, on a platform that has
     /// more than one ([`BackendPreference`]). A later call replaces it. It changes no stage.
     #[must_use]
@@ -423,6 +423,20 @@ impl RendererConfig {
         self.backend_preference
     }
 
+    /// Whether incremental present was asked for. Not checked against the lab override.
+    #[cfg_attr(
+        all(not(test), target_os = "ios"),
+        expect(
+            dead_code,
+            reason = "on iOS the Vulkan backend, its only caller, is not built"
+        )
+    )]
+    pub(crate) const fn incremental_present_asked(&self) -> bool {
+        self.incremental_present
+    }
+
+    /// The depth choice asked for. Not checked against the lab override.
+    pub(crate) const fn depth_choice(&self) -> Option<bool> {
         self.depth
     }
 
@@ -470,6 +484,7 @@ impl RendererConfig {
             RendererStage::PartialRedraw => self.partial_redraw,
             RendererStage::OpaquePath => self.opaque_path,
             RendererStage::PresentTiming => self.present_timing,
+            RendererStage::PictureSrgbTexture => self.picture_srgb_texture,
         }
     }
 
