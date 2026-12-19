@@ -70,7 +70,7 @@ mod system32 {
         // SAFETY: `wide` is a UTF-16 name ending in a NUL and outlives the call; the caller vouches
         // for the library; the flag keeps a file of the same name elsewhere out.
         let module =
-            unsafe { LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0) };
+            unsafe { LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
         NonNull::new(module)
     }
 
