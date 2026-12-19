@@ -55,10 +55,11 @@ fn host() -> (Host, Arc<Mutex<Vec<String>>>) {
 
 fn host_with(config: AppConfig) -> (Host, Arc<Mutex<Vec<String>>>) {
     let (log_lines, log) = recording_log();
-    (
-        Host::new(FontCollection::single(font()), Arc::new(log), config),
-        log_lines,
-    )
+    let mut host = Host::new(FontCollection::single(font()), Arc::new(log), config);
+    // The `frames=` lines are on by default only in a debug build; the tests read them in every
+    // profile.
+    host.set_frame_stats_logged(true);
+    (host, log_lines)
 }
 
 /// A host as `HostActivity` sets it up: configured, then given a surface.

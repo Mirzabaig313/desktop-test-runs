@@ -208,6 +208,22 @@ fn standard_accelerate_follows_its_curve() {
 }
 
 #[test]
+fn fast_out_slow_in_follows_its_curve() {
+    // Sampled cubic-bezier(0.4, 0, 0.2, 1), solved independently by bisection to 1e-6: Compose's
+    // `FastOutSlowInEasing`.
+    let curve = [(0.25, 0.236587), (0.5, 0.775561), (0.75, 0.959368)];
+    for (x, y) in curve {
+        let got = Easing::FastOutSlowIn.ease(x);
+        assert!(
+            (got - y).abs() < 1e-3,
+            "FastOutSlowIn({x}) = {got}, want {y}"
+        );
+    }
+    assert_eq!(Easing::FastOutSlowIn.ease(0.0), 0.0);
+    assert_eq!(Easing::FastOutSlowIn.ease(1.0), 1.0);
+}
+
+#[test]
 fn tween_follows_easing_curve() {
     // Sampled cubic-bezier(0.2, 0, 0, 1), solved independently by bisection to 1e-6.
     let standard = [
@@ -229,6 +245,7 @@ fn tween_follows_easing_curve() {
         Easing::EaseInOut,
         Easing::Standard,
         Easing::StandardAccelerate,
+        Easing::FastOutSlowIn,
     ] {
         assert_eq!(easing.ease(0.0), 0.0, "{easing:?}");
         assert_eq!(easing.ease(1.0), 1.0, "{easing:?}");
@@ -1026,6 +1043,58 @@ fn tween_started_in_a_frame_moves_on_the_next_one() {
         "16 ms of 160: {}",
         value(&mut app, anim)
     );
+}
+
+/// A motion that code ends (a snap, or its scope going) is over for the clock too: the next one
+/// counts from its own start, not from the last frame of the one before.
+#[test]
+fn an_ended_animation_leaves_no_step_base() {
+    let (mut app, (target, anim, scope)) = app_with(|| {
+        let target = signal(0.0_f32);
+        let anim = tween(move || target.get(), Tween::new(100.0, Easing::Linear));
+        let scope = create_scope(None);
+        scope.run(|| tween(move || target.get(), Tween::new(100.0, Easing::Linear)));
+        (target, anim, scope)
+    });
+    app.update(|| target.set(10.0));
+    app.frame(FRAME);
+    app.frame(2 * FRAME);
+    app.update(|| {
+        anim.snap_to_target();
+        scope.dispose();
+    });
+    // No frame is asked for, so none comes before the next motion starts.
+    app.update(|| target.set(0.0));
+    app.frame(100 * FRAME);
+    assert_eq!(value(&mut app, anim), 10.0, "the first frame steps by 0");
+    app.frame(101 * FRAME);
+    assert!((value(&mut app, anim) - 8.4).abs() < 1e-4);
+}
+
+/// The same for one an event starts: it counts from the event, as one after a rest does.
+#[test]
+fn a_tap_after_a_snap_starts_at_the_tap() {
+    let slot: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
+    let s = slot.clone();
+    let mut app = tap_app(move || {
+        if let Some(target) = s.get() {
+            target.set(0.0);
+        }
+    });
+    let (target, anim) = app.update(|| {
+        let target = signal(0.0_f32);
+        let linear = Tween::new(160.0, Easing::Linear);
+        (target, tween(move || target.get(), linear))
+    });
+    slot.set(Some(target));
+    app.update(|| target.set(100.0));
+    app.frame(FRAME);
+    app.frame(2 * FRAME);
+    app.update(|| anim.snap_to_target());
+    tap(&mut app, 1_000 * MS, 1_005 * MS);
+    app.frame(1_021 * MS);
+    // 16 ms of 160 after the Up, and not the 64 ms a frame moves at most.
+    assert!((value(&mut app, anim) - 90.0).abs() < 1e-3);
 }
 
 #[test]

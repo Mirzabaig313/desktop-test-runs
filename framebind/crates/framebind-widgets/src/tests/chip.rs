@@ -443,8 +443,10 @@ fn chip_at_rest_wants_no_frame() {
 /// records the choice reruns bindings and effects before the frame), so the test counts the tap
 /// together with its frame, as `tab_bar.rs` does. The 111 operations the old pin did not count are
 /// the event's own work; their split between the press, the lift and the rerun bindings is not
-/// measured.
-const CHOICE_OPS: u64 = 120;
+/// measured. 124 since each chip holds its hover strength (2026-12-16), which the fill's binding reads
+/// while the chip is not chosen, 62 since effect and memo reruns keep their lists' room
+/// (2026-12-17), and 54 since a set reuses its signal's box (2026-12-18).
+const CHOICE_OPS: u64 = 54;
 
 #[test]
 fn choosing_a_chip_costs_its_pinned_count() {

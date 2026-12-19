@@ -10,25 +10,17 @@
 //! runs.
 
 #![cfg_attr(
-    not(test),
+    not(any(test, target_os = "ios")),
     expect(
         dead_code,
         unused_imports,
-        reason = "no export calls the glue in this build, so only the tests reach it"
+        reason = "the native Mac's library has no element port, so nothing calls the glue there"
     )
 )]
 
 mod mapping;
 mod shared;
 #[cfg(target_os = "ios")]
-#[cfg_attr(
-    test,
-    expect(
-        dead_code,
-        reason = "no export makes the UIKit port in this build: the tests reach the lookup, the \
-                  classes and the constants"
-    )
-)]
 mod uikit;
 
 #[cfg(test)]
@@ -51,6 +43,8 @@ use mapping::{LayoutChange, NotificationPlan, PlanBuilder, node_at};
 #[cfg(test)]
 pub(crate) use mapping::{element_children, label};
 pub(crate) use shared::{Hook, Shared};
+#[cfg(target_os = "ios")]
+pub(crate) use uikit::{UikitPort, is_view};
 
 /// What an answer or a notification points UIKit at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,16 +119,26 @@ pub(crate) trait ElementPort {
 /// What a flush did, and the notifications it took for the caller to post once its guard is
 /// gone.
 pub(crate) struct Flushed<P: ElementPort> {
-    frame_wanted: bool,
     busy: bool,
     shared: Rc<Shared<P::Element>>,
     postings: Vec<Posting>,
 }
 
 impl<P: ElementPort> Flushed<P> {
+    /// Posts the notifications, oldest first.
+    pub(crate) fn post(self) {
+        for posting in &self.postings {
+            P::post(&self.shared, posting);
+        }
+    }
+}
+
+/// What the tests read.
+#[cfg(test)]
+impl<P: ElementPort> Flushed<P> {
     /// An action ran: a frame shows what it did.
     pub(crate) fn frame_wanted(&self) -> bool {
-        self.frame_wanted
+        self.shared.frame_wanted()
     }
 
     /// A question was running: nothing ran, and the flush is retried when it ends.
@@ -146,19 +150,11 @@ impl<P: ElementPort> Flushed<P> {
     pub(crate) fn postings(&self) -> usize {
         self.postings.len()
     }
-
-    /// Posts the notifications, oldest first.
-    pub(crate) fn post(self) {
-        for posting in &self.postings {
-            P::post(&self.shared, posting);
-        }
-    }
 }
 
 impl<P: ElementPort> fmt::Debug for Flushed<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Flushed")
-            .field("frame_wanted", &self.frame_wanted)
             .field("busy", &self.busy)
             .field("postings", &self.postings.len())
             .finish()
@@ -258,15 +254,23 @@ impl<P: ElementPort> AppleAccessibility<P> {
         }
     }
 
+    /// Whether an action of the last flush wants a frame; false once asked. The caller asks after
+    /// a flush, outside the guard that catches a panic of it: an action that panics wants a
+    /// frame, and so do the ones that ran before it.
+    pub(crate) fn take_frame_wanted(&self) -> bool {
+        self.shared.take_frame_wanted()
+    }
+
     /// Runs what the elements queued. While a question runs it answers busy and runs nothing.
     /// Otherwise it takes the activation asked for, runs the queued actions in order, syncs,
     /// and hands over the notifications waiting. Before attach it does nothing and hands over
     /// nothing.
     pub(crate) fn flush(&mut self, app: &mut App, density: f32) -> Flushed<P> {
         let shared = Rc::clone(&self.shared);
+        // The answer is about this flush: one nobody asked for after the last is not its own.
+        shared.take_frame_wanted();
         if !shared.is_attached() {
             return Flushed {
-                frame_wanted: false,
                 busy: false,
                 shared,
                 postings: Vec::new(),
@@ -275,7 +279,6 @@ impl<P: ElementPort> AppleAccessibility<P> {
         if shared.is_busy() {
             shared.answer_busy();
             return Flushed {
-                frame_wanted: false,
                 busy: true,
                 shared,
                 postings: Vec::new(),
@@ -287,14 +290,13 @@ impl<P: ElementPort> AppleAccessibility<P> {
             Some(false) => self.deactivate(app),
             None => {}
         }
-        let frame_wanted = self.run_actions(app);
+        self.run_actions(app);
         // The flush runs after every call and frame, so it paces by the last frame's time:
         // `None` would send every routine change at once. Two costs: `Pacing::sent` notes that
         // stale time, so the next interval starts early; and an action's result goes with it,
         // where Android's action path syncs with `None`.
         self.send_if_due(app, density, self.last_now_ns);
         Flushed {
-            frame_wanted,
             busy: false,
             shared,
             postings: self.pending.take(),
@@ -302,21 +304,22 @@ impl<P: ElementPort> AppleAccessibility<P> {
     }
 
     /// The state the elements share.
+    #[cfg(test)]
     pub(crate) fn shared(&self) -> &Rc<Shared<P::Element>> {
         &self.shared
     }
 
     /// Runs the actions queued when the flush began, one at a time, with no borrow held while
-    /// the app runs one. True when one ran.
-    fn run_actions(&mut self, app: &mut App) -> bool {
-        let mut ran = false;
+    /// the app runs one. A panic of one leaves the rest queued, for the flush it asks for.
+    fn run_actions(&mut self, app: &mut App) {
+        let _running = self.shared.running();
         for _ in 0..self.shared.queued() {
             let Some(queued) = self.shared.pop_action() else {
                 break;
             };
-            ran |= app.accessibility_action(request(queued.node, queued.action));
+            self.shared
+                .run_action(|| app.accessibility_action(request(queued.node, queued.action)));
         }
-        ran
     }
 
     /// Builds the whole tree when none is held, and turns accessibility on in the app first, so

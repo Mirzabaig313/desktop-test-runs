@@ -4,6 +4,7 @@ use super::*;
 use crate::color::Rgba;
 use crate::damage::{DamageTracker, FrameFacts, Region};
 use crate::geometry::{Rect, Size};
+use crate::renderer_config::RendererConfig;
 use crate::scene::{ColorGlyph, Glyph, Line, Quad, Scene, Shadow};
 use crate::test_support::rect;
 
@@ -14,7 +15,7 @@ const BOTH: AtlasUse = AtlasUse {
     grey: true,
     color: true,
 };
-const QUADS: usize = 1;
+const QUADS: usize = Kind::Quad.index();
 
 fn quad(scene: &mut Scene, bounds: Rect, alpha: u8) {
     let fill = Rgba(10, 20, 30, alpha);
@@ -298,6 +299,75 @@ fn each_glyph_batch_pushes_its_base() {
             &draw(2..3),
         ]
     );
+}
+
+#[test]
+fn a_glass_batch_draws_its_fallback_quads() {
+    let scene = || {
+        let mut scene = Scene::default();
+        opaque(&mut scene, 0.0, 0.0, 50.0);
+        for x in [0.0, 120.0] {
+            scene.push_glass(crate::test_support::glass_at(rect(x, 100.0, 100.0, 40.0)));
+        }
+        opaque(&mut scene, 10.0, 110.0, 20.0);
+        scene
+    };
+    let glass = kind_index(Kind::Glass);
+    let frame = Frame::plain(scene());
+    let kinds: Vec<Kind> = frame.scene.batches().iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, [Kind::Quad, Kind::Glass, Kind::Quad]);
+    // The quad pipeline over the glass array, between the quad batches.
+    let quads = PipelineRef::Kind(CLAMPED, Kind::Quad);
+    assert_eq!(
+        frame.steps(BOTH),
+        [
+            bind(quads, QUADS),
+            draw(0..1),
+            bind(quads, glass),
+            draw(0..2),
+            bind(quads, QUADS),
+            draw(1..2),
+        ]
+    );
+    // The split layouts draw it whole, between the runs, with the quad pipeline of their pass.
+    for (ordering, quads) in [
+        (FrameOrdering::Runs, quads),
+        (FrameOrdering::Depth, PipelineRef::PassB(Kind::Quad)),
+    ] {
+        let steps = Frame::split(scene(), ordering).steps(BOTH);
+        let at = steps.iter().position(|s| *s == bind(quads, glass));
+        let at = at.unwrap_or_else(|| panic!("{ordering:?}: no glass in {steps:?}"));
+        assert_eq!(steps[at + 1], draw(0..2), "{ordering:?}");
+        let before = |s: &&Step| matches!(s, Step::Bind { array, .. } if *array == QUADS);
+        assert!(steps[..at].iter().any(|s| before(&s)), "{ordering:?}");
+        assert!(steps[at..].iter().any(|s| before(&s)), "{ordering:?}");
+    }
+}
+
+#[test]
+fn cost_draws_equal_the_plan_around_glass() {
+    // A glass surface ends the open run in the packer and in the cost, so the quads on either
+    // side of it are two runs: pass A's draw and one draw for each run's strips with depth, two
+    // draws for each run without, and the glass's own.
+    let scene = || {
+        let mut scene = Scene::default();
+        opaque(&mut scene, 0.0, 0.0, 120.0);
+        scene.push_glass(crate::test_support::glass_at(rect(0.0, 200.0, 100.0, 40.0)));
+        opaque(&mut scene, 200.0, 0.0, 120.0);
+        scene
+    };
+    let depth = RendererConfig::new();
+    let runs = depth.with_lab_override(true).with_depth(false);
+    for (ordering, config, expected) in [
+        (FrameOrdering::Depth, depth, 4),
+        (FrameOrdering::Runs, runs, 5),
+    ] {
+        let steps = Frame::split(scene(), ordering).steps(BOTH);
+        let planned = steps.iter().filter(|s| matches!(s, Step::Draw { .. }));
+        assert_eq!(planned.count(), expected, "{ordering:?}: the plan");
+        let cost = scene().cost_for(SURFACE, &config);
+        assert_eq!(cost.draws, expected, "{ordering:?}: the cost");
+    }
 }
 
 #[test]

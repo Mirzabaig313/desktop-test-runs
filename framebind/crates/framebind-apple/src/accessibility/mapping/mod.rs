@@ -23,7 +23,9 @@ use accesskit_consumer::NodeRef;
 
 pub(crate) use events::{LayoutChange, NotificationPlan, PlanBuilder, Priority};
 pub(crate) use filter::{ElementRule, custom_actions, element_children, is_modal_group, node_at};
-pub(crate) use frames::{Frame, frame, screen_rect};
+#[cfg(test)]
+pub(crate) use frames::screen_rect;
+pub(crate) use frames::{Frame, frame};
 pub(crate) use traits::{ContainerKind, TraitSet, container_kind, traits};
 
 /// The character a masked secret shows for each of its characters.

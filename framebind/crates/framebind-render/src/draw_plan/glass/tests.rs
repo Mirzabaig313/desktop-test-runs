@@ -1,0 +1,1353 @@
+//! The glass plan: glass layers, their sub-rectangles, their backdrops, the backdrop key and its
+//! cache, the backdrop steps and the damage growth.
+
+use super::*;
+use crate::alloc_count::heap_ops;
+use crate::color::Rgba;
+use crate::damage::{Damage, FrameFacts, Region};
+use crate::geometry::{Rect, Size};
+use crate::glass::{LevelPlan, MAX_BLUR_LEVELS, Pass, level_plan, level_size};
+use crate::scene::{Glass, Glyph, Kind, Quad, Scene, Shadow};
+use crate::test_support::{glass_at, rect};
+use crate::warnings::WarningLog;
+
+const SURFACE: Size = Size { w: 400, h: 800 };
+const WHITE: Rgba = Rgba(255, 255, 255, 255);
+const CARD: Rgba = Rgba(200, 40, 20, 255);
+/// The top bar: [`glass_at`] reaches 107 px past its bounds (reach 101 of the plan (4, 2), lens 6).
+const TOP_BAR: Rect = rect(0.0, 0.0, 400.0, 60.0);
+const TAB_BAR: Rect = rect(40.0, 720.0, 320.0, 60.0);
+/// Under the top bar's reach, not under its bounds.
+const CARD_UNDER_TOP: Rect = rect(20.0, 80.0, 200.0, 60.0);
+/// Under no reach.
+const CARD_MIDDLE: Rect = rect(20.0, 380.0, 200.0, 60.0);
+
+fn facts() -> FrameFacts {
+    FrameFacts {
+        surface: SURFACE,
+        clear: WHITE,
+        atlas_uploaded: false,
+    }
+}
+
+fn quad_at(bounds: Rect, fill: Rgba) -> Quad {
+    Quad {
+        bounds,
+        radii: [0.0; 4],
+        fill,
+        border_width: 0.0,
+        border: fill,
+    }
+}
+
+fn glyph_at(bounds: Rect) -> Glyph {
+    Glyph {
+        bounds,
+        uv: rect(0.0, 0.0, 1.0, 1.0),
+        color: Rgba(0, 0, 0, 255),
+    }
+}
+
+/// A plan of `scene` with a fresh cache.
+fn planned(scene: &Scene) -> GlassPlan {
+    planned_with(scene, facts())
+}
+
+/// One drawn frame: planned, then committed.
+fn draw(plan: &mut GlassPlan, scene: &Scene, facts: FrameFacts, keys: &mut BackdropKeys) {
+    plan.make(scene, facts, keys);
+    keys.commit();
+}
+
+fn planned_with(scene: &Scene, facts: FrameFacts) -> GlassPlan {
+    let mut plan = GlassPlan::new();
+    plan.make(scene, facts, &mut BackdropKeys::new());
+    plan
+}
+
+/// The feed under the bars: a background, a card under the top bar's reach and one under no
+/// reach.
+fn feed(s: &mut Scene, card: Rgba) {
+    s.push_quad(quad_at(rect(0.0, 0.0, 400.0, 800.0), WHITE));
+    s.push_quad(quad_at(CARD_UNDER_TOP, card));
+    s.push_quad(quad_at(CARD_MIDDLE, CARD));
+}
+
+/// The feed, a top bar with its title and a tab bar with an icon, in the paint walk's order.
+fn bars(card: Rgba) -> Scene {
+    let mut s = Scene::default();
+    feed(&mut s, card);
+    s.push_glass(glass_at(TOP_BAR));
+    s.push_glyph(glyph_at(rect(20.0, 20.0, 100.0, 20.0)));
+    s.push_glass(glass_at(TAB_BAR));
+    s.push_glyph(glyph_at(rect(60.0, 740.0, 20.0, 20.0)));
+    s
+}
+
+/// The runs of `surface`'s backdrop, as (kind, first, count).
+fn runs_of(plan: &GlassPlan, surface: usize) -> Vec<(Kind, u32, u32)> {
+    plan.backdrop(surface)
+        .map(|run| (run.kind, run.first, run.count))
+        .collect()
+}
+
+fn steps_of(plan: &GlassPlan) -> Vec<GlassStep> {
+    let mut steps = Vec::new();
+    plan.steps(&mut |step| steps.push(step));
+    steps
+}
+
+fn warnings_of(plan: &GlassPlan) -> Vec<(&'static str, u32)> {
+    let mut log = WarningLog::default();
+    plan.note_warnings(&mut log);
+    log.take().iter().map(|w| (w.kind, w.count)).collect()
+}
+
+#[test]
+fn bars_share_one_glass_layer() {
+    // The top bar's title lies between the bars in draw order, outside the tab bar's reach.
+    let s = bars(CARD);
+    let plan = planned(&s);
+    assert_eq!(plan.layers().len(), 1);
+    assert_eq!(plan.surfaces().len(), 2);
+    assert_eq!(plan.layer_of(0), Some(0));
+    assert_eq!(plan.layer_of(1), Some(0));
+    assert!(!plan.draws_fallback(0) && !plan.draws_fallback(1));
+    assert!(warnings_of(&plan).is_empty());
+}
+
+#[test]
+fn label_between_splits_glass_layers() {
+    // A label drawn after the top bar, inside the tab bar's reach: the tab bar must see it.
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_glass(glass_at(TOP_BAR));
+    s.push_glyph(glyph_at(rect(60.0, 650.0, 40.0, 20.0)));
+    s.push_glass(glass_at(TAB_BAR));
+    let plan = planned(&s);
+    assert_eq!(plan.layers().len(), 2);
+    assert_eq!(plan.layer_of(0), Some(0));
+    assert_eq!(plan.layer_of(1), Some(1));
+    // The label is in the second layer's backdrop.
+    let runs = runs_of(&plan, 1);
+    assert!(runs.contains(&(Kind::Glyph, 0, 1)), "{runs:?}");
+}
+
+#[test]
+fn overlapping_glass_in_one_batch_splits() {
+    // Two glass surfaces in one scene batch; the second's reach meets the first's bounds.
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_glass(glass_at(rect(0.0, 100.0, 200.0, 100.0)));
+    s.push_glass(glass_at(rect(100.0, 150.0, 200.0, 100.0)));
+    let kinds: Vec<Kind> = s.batches().iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, [Kind::Quad, Kind::Glass], "one glass batch");
+    let plan = planned(&s);
+    assert_eq!(plan.layers().len(), 2);
+    assert_eq!(runs_of(&plan, 1).last(), Some(&(Kind::Glass, 0, 1)));
+    assert!(!runs_of(&plan, 0).iter().any(|r| r.0 == Kind::Glass));
+}
+
+#[test]
+fn glass_apart_in_one_batch_share_layer() {
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_glass(glass_at(TOP_BAR));
+    s.push_glass(glass_at(TAB_BAR));
+    let plan = planned(&s);
+    assert_eq!(plan.layers().len(), 1);
+}
+
+/// Five bars down the surface 100 px apart, the first `first`, each followed by a label inside
+/// the next bar's reach.
+fn split_bars(first: Glass) -> Scene {
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    for i in 0..5 {
+        let y = 100.0 * i as f32;
+        let bar = glass_at(rect(0.0, y, 400.0, 30.0));
+        s.push_glass(if i == 0 { first } else { bar });
+        s.push_glyph(glyph_at(rect(10.0, y + 80.0, 20.0, 10.0)));
+    }
+    s
+}
+
+fn five_split_bars() -> Scene {
+    split_bars(glass_at(rect(0.0, 0.0, 400.0, 30.0)))
+}
+
+#[test]
+fn fifth_layer_draws_fallback() {
+    let plan = planned(&five_split_bars());
+    assert_eq!(plan.layers().len(), MAX_GLASS_LAYERS);
+    for glass in 0..4 {
+        assert_eq!(plan.layer_of(glass), Some(glass), "glass {glass}");
+        assert!(!plan.draws_fallback(glass));
+    }
+    assert_eq!(plan.layer_of(4), None);
+    assert!(plan.draws_fallback(4));
+    assert_eq!(plan.backdrop_of(4), None);
+    assert_eq!(
+        warnings_of(&plan),
+        [(WARN_GLASS_LAYERS, 1)],
+        "noted once a frame"
+    );
+}
+
+#[test]
+fn backdrop_holds_only_instances_under_reach() {
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_glass(glass_at(TOP_BAR));
+    // Content after the glass is never in its backdrop.
+    s.push_quad(quad_at(rect(10.0, 10.0, 20.0, 20.0), CARD));
+    let plan = planned(&s);
+    // The background and the card under the reach; not the middle card (quad 2) nor quad 3.
+    assert_eq!(runs_of(&plan, 0), [(Kind::Quad, 0, 2)]);
+    assert_eq!(plan.layers()[0].instances(), 2);
+}
+
+#[test]
+fn backdrop_filters_by_extent_not_bounds() {
+    // A shadow whose bounds lie past the reach and whose blur reaches into it.
+    let mut s = Scene::default();
+    s.push_quad(quad_at(CARD_MIDDLE, CARD));
+    s.push_shadow(Shadow {
+        bounds: rect(20.0, 180.0, 100.0, 40.0),
+        radius: 4.0,
+        blur: 20.0,
+        color: Rgba(0, 0, 0, 255),
+    });
+    s.push_quad(quad_at(rect(20.0, 180.0, 100.0, 40.0), CARD));
+    s.push_glass(glass_at(TOP_BAR));
+    let plan = planned(&s);
+    assert_eq!(runs_of(&plan, 0), [(Kind::Shadow, 0, 1)]);
+}
+
+#[test]
+fn glass_in_backdrop_is_fallback() {
+    let base = planned(&five_split_bars());
+    // Bar 0 is in bar 1's backdrop as a glass run.
+    assert!(runs_of(&base, 1).contains(&(Kind::Glass, 0, 1)));
+    let key = |s: &Scene| planned(s).layers()[1].key();
+    let with_bar0 = split_bars;
+    let bar0 = glass_at(rect(0.0, 0.0, 400.0, 30.0));
+    let same = key(&with_bar0(bar0));
+    // Its tint and blur are not drawn there: its fallback quad is.
+    let tinted = Glass {
+        tint: Rgba(0, 0, 255, 200),
+        blur_px: 40.0,
+        ..bar0
+    };
+    assert_eq!(key(&with_bar0(tinted)), same, "tint and blur");
+    let refilled = Glass {
+        fallback: Rgba(10, 10, 10, 255),
+        ..bar0
+    };
+    assert_ne!(key(&with_bar0(refilled)), same, "fallback fill");
+}
+
+#[test]
+fn own_shadow_never_in_backdrop() {
+    // A quad apart from the bar keeps the current layer holding a later kind, so the glass
+    // splits the layer after its own shadow was placed in it.
+    let mut s = Scene::default();
+    s.push_quad(quad_at(rect(300.0, 700.0, 10.0, 10.0), CARD));
+    s.push_shadow(Shadow {
+        bounds: TOP_BAR,
+        radius: 8.0,
+        blur: 6.0,
+        color: Rgba(0, 0, 0, 80),
+    });
+    s.push_glass(glass_at(TOP_BAR));
+    let kinds: Vec<Kind> = s.batches().iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, [Kind::Quad, Kind::Shadow, Kind::Glass]);
+    let plan = planned(&s);
+    assert!(runs_of(&plan, 0).is_empty(), "{:?}", runs_of(&plan, 0));
+}
+
+#[test]
+fn covered_shadow_stays_in_backdrop() {
+    // A card's shadow with its card over it: the card covers it, so it stays in its layer and
+    // in the bar's backdrop.
+    let mut s = Scene::default();
+    s.push_shadow(Shadow {
+        bounds: CARD_UNDER_TOP,
+        radius: 8.0,
+        blur: 6.0,
+        color: Rgba(0, 0, 0, 80),
+    });
+    s.push_quad(quad_at(CARD_UNDER_TOP, CARD));
+    s.push_glass(glass_at(TOP_BAR));
+    let plan = planned(&s);
+    assert_eq!(
+        runs_of(&plan, 0),
+        [(Kind::Shadow, 0, 1), (Kind::Quad, 0, 1)]
+    );
+}
+
+/// The key of the top bar's layer, for a scene of the feed (with `card`) and the top bar, made
+/// by `build` between the feed and the bar.
+fn top_key(facts: FrameFacts, build: impl FnOnce(&mut Scene), bar: Glass) -> u64 {
+    let mut s = Scene::default();
+    s.push_quad(quad_at(rect(0.0, 0.0, 400.0, 800.0), WHITE));
+    build(&mut s);
+    s.push_quad(quad_at(CARD_MIDDLE, CARD));
+    s.push_glass(bar);
+    planned_with(&s, facts).layers()[0].key()
+}
+
+#[test]
+fn key_changes_for_each_backdrop_change() {
+    let bar = glass_at(TOP_BAR);
+    let card = |s: &mut Scene| s.push_quad(quad_at(CARD_UNDER_TOP, CARD));
+    let base = top_key(facts(), card, bar);
+    let moved = rect(21.0, 80.0, 200.0, 60.0);
+    let changes: [(&str, u64); 8] = [
+        (
+            "recoloured",
+            top_key(
+                facts(),
+                |s| s.push_quad(quad_at(CARD_UNDER_TOP, WHITE)),
+                bar,
+            ),
+        ),
+        (
+            "moved",
+            top_key(facts(), |s| s.push_quad(quad_at(moved, CARD)), bar),
+        ),
+        (
+            "added",
+            top_key(
+                facts(),
+                |s| {
+                    card(s);
+                    s.push_quad(quad_at(rect(50.0, 90.0, 10.0, 10.0), CARD));
+                },
+                bar,
+            ),
+        ),
+        ("removed", top_key(facts(), |_| {}, bar)),
+        (
+            "clip changed",
+            top_key(
+                facts(),
+                |s| {
+                    s.push_clip(rect(0.0, 0.0, 400.0, 120.0));
+                    card(s);
+                    s.pop_clip();
+                },
+                bar,
+            ),
+        ),
+        (
+            "darken changed",
+            top_key(
+                facts(),
+                |s| {
+                    s.set_darken(0.2);
+                    card(s);
+                    s.set_darken(0.0);
+                },
+                bar,
+            ),
+        ),
+        (
+            "surface resized",
+            top_key(
+                FrameFacts {
+                    surface: Size { w: 400, h: 801 },
+                    ..facts()
+                },
+                card,
+                bar,
+            ),
+        ),
+        (
+            "plan changed",
+            top_key(
+                facts(),
+                card,
+                Glass {
+                    blur_px: 40.0,
+                    ..bar
+                },
+            ),
+        ),
+    ];
+    for (change, key) in changes {
+        assert_ne!(key, base, "{change}: the key did not change");
+    }
+}
+
+#[test]
+fn key_ignores_change_outside_reach() {
+    let bar = glass_at(TOP_BAR);
+    let card = |s: &mut Scene| s.push_quad(quad_at(CARD_UNDER_TOP, CARD));
+    let base = top_key(facts(), card, bar);
+    let far = |fill: Rgba| {
+        move |s: &mut Scene| {
+            card(s);
+            s.push_quad(quad_at(rect(20.0, 500.0, 50.0, 50.0), fill));
+        }
+    };
+    assert_eq!(
+        top_key(facts(), far(CARD), bar),
+        base,
+        "a quad added far away"
+    );
+    assert_eq!(
+        top_key(facts(), far(CARD), bar),
+        top_key(facts(), far(WHITE), bar),
+        "a quad recoloured far away"
+    );
+    // A change to the tint of the glass itself is not its backdrop's.
+    let tinted = Glass {
+        tint: Rgba(0, 0, 0, 10),
+        ..bar
+    };
+    assert_eq!(top_key(facts(), card, tinted), base, "its own tint");
+}
+
+/// Plans `scene` twice with one cache, the second time with `second` facts after `between` ran
+/// on the cache, and says whether the second frame reused the layer.
+fn reused_after(
+    scene: &Scene,
+    between: impl FnOnce(&mut BackdropKeys),
+    second: FrameFacts,
+) -> bool {
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(&mut plan, scene, facts(), &mut keys);
+    assert!(!plan.layers()[0].reused(), "a first frame blurs");
+    between(&mut keys);
+    draw(&mut plan, scene, second, &mut keys);
+    plan.layers()[0].reused()
+}
+
+#[test]
+fn unchanged_backdrop_is_reused() {
+    assert!(reused_after(&bars(CARD), |_| {}, facts()));
+}
+
+#[test]
+fn changed_backdrop_reblurs() {
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(&mut plan, &bars(CARD), facts(), &mut keys);
+    draw(&mut plan, &bars(WHITE), facts(), &mut keys);
+    assert!(!plan.layers()[0].reused());
+    draw(&mut plan, &bars(WHITE), facts(), &mut keys);
+    assert!(plan.layers()[0].reused());
+}
+
+#[test]
+fn atlas_upload_clears_every_key() {
+    let uploaded = FrameFacts {
+        atlas_uploaded: true,
+        ..facts()
+    };
+    assert!(!reused_after(&five_split_bars(), |_| {}, uploaded));
+    // Every layer, not only the first.
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(&mut plan, &five_split_bars(), facts(), &mut keys);
+    draw(&mut plan, &five_split_bars(), uploaded, &mut keys);
+    assert!(plan.layers().iter().all(|l| !l.reused()));
+    draw(&mut plan, &five_split_bars(), facts(), &mut keys);
+    assert!(plan.layers().iter().all(GlassLayer::reused));
+}
+
+#[test]
+fn clear_forgets_every_key() {
+    // What a purge, a new surface and a released target call.
+    assert!(!reused_after(
+        &five_split_bars(),
+        BackdropKeys::clear,
+        facts()
+    ));
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(&mut plan, &five_split_bars(), facts(), &mut keys);
+    keys.clear();
+    draw(&mut plan, &five_split_bars(), facts(), &mut keys);
+    assert!(plan.layers().iter().all(|l| !l.reused()));
+}
+
+#[test]
+fn resized_surface_reblurs() {
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    let s = bars(CARD);
+    draw(&mut plan, &s, facts(), &mut keys);
+    let taller = FrameFacts {
+        surface: Size { w: 400, h: 900 },
+        ..facts()
+    };
+    draw(&mut plan, &s, taller, &mut keys);
+    assert!(!plan.layers()[0].reused());
+}
+
+#[test]
+fn reused_layer_emits_no_backdrop_step() {
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(&mut plan, &bars(CARD), facts(), &mut keys);
+    assert!(!steps_of(&plan).is_empty());
+    draw(&mut plan, &bars(CARD), facts(), &mut keys);
+    assert_eq!(steps_of(&plan), []);
+}
+
+#[test]
+fn steps_draw_then_blur_each_level() {
+    let plan = planned(&bars(CARD));
+    let target = plan.layers()[0].target();
+    let down = |source| GlassStep::Blur {
+        layer: 0,
+        pass: Pass::Down,
+        source,
+    };
+    let up = |source| GlassStep::Blur {
+        layer: 0,
+        pass: Pass::Up,
+        source,
+    };
+    let both = [
+        GlassStep::BlurRegion { surface: 0 },
+        GlassStep::BlurRegion { surface: 1 },
+    ];
+    let mut expected = vec![GlassStep::BackdropBegin { layer: 0, target }];
+    // The top bar's backdrop: the background and the card; the tab bar's: the background.
+    for (surface, first, count) in [(0, 0, 2), (1, 0, 1)] {
+        expected.push(GlassStep::BackdropDraw {
+            surface,
+            kind: Kind::Quad,
+            first,
+            count,
+        });
+    }
+    assert_eq!(glass_plan_levels(&plan), [4, 4]);
+    for source in 0..3 {
+        expected.push(down(source));
+        expected.extend(both);
+    }
+    for source in (1..4).rev() {
+        expected.push(up(source));
+        expected.extend(both);
+    }
+    expected.push(GlassStep::BackdropEnd { layer: 0 });
+    assert_eq!(steps_of(&plan), expected);
+}
+
+fn glass_plan_levels(plan: &GlassPlan) -> Vec<u8> {
+    plan.surfaces().iter().map(|s| s.plan.levels()).collect()
+}
+
+#[test]
+fn blur_steps_skip_surfaces_with_fewer_levels() {
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    // No blur: one level, a copy with no pass.
+    s.push_glass(Glass {
+        blur_px: 0.0,
+        ..glass_at(TOP_BAR)
+    });
+    s.push_glass(glass_at(TAB_BAR));
+    let plan = planned(&s);
+    assert_eq!(glass_plan_levels(&plan), [1, 4]);
+    let regions: Vec<GlassStep> = steps_of(&plan)
+        .into_iter()
+        .filter(|step| matches!(step, GlassStep::BlurRegion { .. }))
+        .collect();
+    assert_eq!(regions, [GlassStep::BlurRegion { surface: 1 }; 6]);
+}
+
+#[test]
+fn no_glass_plans_nothing() {
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    let plan = planned(&s);
+    assert!(plan.layers().is_empty() && plan.surfaces().is_empty());
+    assert_eq!(steps_of(&plan), []);
+}
+
+#[test]
+fn glass_with_no_layer_plans_nothing() {
+    // A lone fallback-only bar, a bar wholly below the surface, and a surface of no pixel.
+    let mut lone = Scene::default();
+    feed(&mut lone, CARD);
+    lone.push_glass(Glass {
+        fallback_only: true,
+        ..glass_at(TOP_BAR)
+    });
+    let mut below = Scene::default();
+    feed(&mut below, CARD);
+    below.push_glass(glass_at(rect(0.0, 900.0, 400.0, 60.0)));
+    let none = FrameFacts {
+        surface: Size { w: 0, h: 0 },
+        ..facts()
+    };
+    let cases = [
+        ("fallback only", lone, facts()),
+        ("below the surface", below, facts()),
+        ("no pixel", bars(CARD), none),
+    ];
+    for (case, scene, facts) in cases {
+        let plan = planned_with(&scene, facts);
+        assert!(plan.layers().is_empty(), "{case}");
+        assert!(plan.draws_fallback(0), "{case}");
+        assert_eq!(steps_of(&plan), [], "{case}");
+    }
+}
+
+#[test]
+fn atlas_upload_without_glass_clears_keys() {
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(&mut plan, &bars(CARD), facts(), &mut keys);
+    let mut bare = Scene::default();
+    feed(&mut bare, CARD);
+    let uploaded = FrameFacts {
+        atlas_uploaded: true,
+        ..facts()
+    };
+    draw(&mut plan, &bare, uploaded, &mut keys);
+    draw(&mut plan, &bars(CARD), facts(), &mut keys);
+    assert!(!plan.layers()[0].reused());
+}
+
+#[test]
+fn fallback_only_glass_takes_no_layer() {
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_glass(Glass {
+        fallback_only: true,
+        ..glass_at(TOP_BAR)
+    });
+    s.push_glass(glass_at(TAB_BAR));
+    let plan = planned(&s);
+    assert!(plan.draws_fallback(0));
+    assert_eq!(plan.layer_of(0), None);
+    assert_eq!(plan.layer_of(1), Some(0));
+    assert!(
+        warnings_of(&plan).is_empty(),
+        "the walk's choice, not a bound"
+    );
+}
+
+#[test]
+fn backdrop_of_names_the_region() {
+    let plan = planned(&bars(CARD));
+    for (glass, surface) in plan.surfaces().iter().enumerate() {
+        let r = surface.region;
+        let expected = [r.x, r.y, r.w, r.h].map(|v| v as f32);
+        assert_eq!(plan.backdrop_of(glass), Some(expected));
+    }
+    let mut instance = bars(CARD).glass_instances().next().expect("one glass");
+    plan.place(0, &mut instance);
+    assert_eq!(Some(instance.backdrop), plan.backdrop_of(0));
+}
+
+#[test]
+fn region_covers_reach_at_half_size() {
+    let plan = planned(&bars(CARD));
+    let top = plan.surfaces()[0];
+    // The top bar's reach on the surface: 0..400 by 0..167, at half size 200 by 84 (rounded out).
+    assert_eq!((top.reach.w, top.reach.h), (400, 167));
+    assert_eq!((top.region.w, top.region.h), (200, 84));
+    assert_eq!(top.origin_half, [0, 0]);
+    // The tab bar's: 0..400 by 613..800 (cut to the surface); 613 is odd, so it starts at 612.
+    let tab = plan.surfaces()[1];
+    assert_eq!(tab.reach.y, 613);
+    assert_eq!(tab.origin_half, [0, 306]);
+    assert_eq!(tab.region.h, 94);
+}
+
+/// A surface large enough to hold [`mixed_surfaces`] apart.
+fn large() -> FrameFacts {
+    FrameFacts {
+        surface: Size { w: 4000, h: 1600 },
+        ..facts()
+    }
+}
+
+/// Ten surfaces of mixed blurs in one layer, apart from each other: the widest reaches about
+/// 330 px.
+fn mixed_surfaces() -> Scene {
+    let mut s = Scene::default();
+    s.push_quad(quad_at(rect(0.0, 0.0, 4000.0, 1600.0), WHITE));
+    let blurs = [0.0, 3.0, 8.0, 24.0, 60.0, 90.0, 5.0, 33.0, 12.0, 70.0];
+    for (i, blur) in blurs.into_iter().enumerate() {
+        let x = (i % 5) as f32 * 800.0;
+        let y = (i / 5) as f32 * 800.0;
+        s.push_glass(Glass {
+            blur_px: blur,
+            ..glass_at(rect(
+                x + 3.0,
+                y + 7.0,
+                17.0 + i as f32,
+                9.0 + 2.0 * i as f32,
+            ))
+        });
+    }
+    s
+}
+
+fn disjoint(a: PixelRect, b: PixelRect) -> bool {
+    a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+}
+
+fn within(inner: PixelRect, outer: PixelRect) -> bool {
+    outer.x <= inner.x
+        && outer.y <= inner.y
+        && inner.x + inner.w <= outer.x + outer.w
+        && inner.y + inner.h <= outer.y + outer.h
+}
+
+/// `r` at `level`, each edge rounded out.
+fn at_level(r: PixelRect, level: u8) -> PixelRect {
+    let scale = 1 << level;
+    let (x0, y0) = (r.x / scale, r.y / scale);
+    let (x1, y1) = ((r.x + r.w).div_ceil(scale), (r.y + r.h).div_ceil(scale));
+    PixelRect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
+    }
+}
+
+#[test]
+fn subrects_never_overlap() {
+    let plan = planned_with(&mixed_surfaces(), large());
+    assert_eq!(plan.layers().len(), 1);
+    let layer = plan.layers()[0];
+    let surfaces = plan.surfaces();
+    assert_eq!(surfaces.len(), 10);
+    for level in 0..MAX_BLUR_LEVELS {
+        let target = level_size(layer.target(), level);
+        let whole = PixelRect {
+            x: 0,
+            y: 0,
+            w: target.w,
+            h: target.h,
+        };
+        for (i, a) in surfaces.iter().enumerate() {
+            let alloc = at_level(a.alloc, level);
+            assert!(within(alloc, whole), "{i} at level {level}");
+            assert!(
+                within(at_level(a.region, level), alloc),
+                "{i} at level {level}"
+            );
+            for (j, b) in surfaces.iter().enumerate().skip(i + 1) {
+                assert!(
+                    disjoint(alloc, at_level(b.alloc, level)),
+                    "{i} and {j} at {level}"
+                );
+            }
+        }
+    }
+    let align = 1 << (MAX_BLUR_LEVELS - 1);
+    for s in surfaces {
+        assert_eq!(
+            [s.alloc.x, s.alloc.y, s.alloc.w, s.alloc.h].map(|v| v % align),
+            [0; 4]
+        );
+        assert_eq!((s.region.x, s.region.y), (s.alloc.x, s.alloc.y));
+        assert!(s.alloc.w - s.region.w < align && s.alloc.h - s.region.h < align);
+    }
+    let t = layer.target();
+    assert!(t.w <= MAX_BACKDROP_SIDE_PX && t.h <= MAX_BACKDROP_SIDE_PX);
+    assert_eq!((t.w % align, t.h % align), (0, 0));
+}
+
+#[test]
+fn wide_glass_past_target_side_falls_back() {
+    let wide = FrameFacts {
+        surface: Size { w: 9000, h: 800 },
+        ..facts()
+    };
+    let mut s = Scene::default();
+    s.push_quad(quad_at(rect(0.0, 0.0, 9000.0, 800.0), WHITE));
+    s.push_glass(glass_at(rect(0.0, 0.0, 8800.0, 60.0)));
+    s.push_glass(glass_at(rect(0.0, 700.0, 400.0, 60.0)));
+    let plan = planned_with(&s, wide);
+    assert!(plan.draws_fallback(0));
+    assert_eq!(plan.layer_of(0), None);
+    assert!(!plan.draws_fallback(1));
+    assert_eq!(warnings_of(&plan), [(WARN_GLASS_TARGET, 1)]);
+}
+
+#[test]
+fn surfaces_past_bound_fall_back() {
+    // Unblurred dots 20 px apart: each reaches 9 px (3 and the lens), so none meets another and
+    // all share one layer.
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    for i in 0..=MAX_GLASS_SURFACES {
+        let x = (i % 20) as f32 * 20.0;
+        let y = (i / 20) as f32 * 20.0;
+        s.push_glass(Glass {
+            blur_px: 0.0,
+            ..glass_at(rect(x, y, 4.0, 4.0))
+        });
+    }
+    let plan = planned(&s);
+    assert_eq!(plan.layers().len(), 1);
+    assert_eq!(plan.surfaces().len(), MAX_GLASS_SURFACES);
+    assert_eq!(plan.layer_of(MAX_GLASS_SURFACES - 1), Some(0));
+    assert!(plan.draws_fallback(MAX_GLASS_SURFACES));
+    assert_eq!(warnings_of(&plan), [(WARN_GLASS_SURFACES, 1)]);
+}
+
+#[test]
+fn backdrop_past_bound_falls_back() {
+    let mut s = Scene::default();
+    for i in 0..=MAX_BACKDROP_INSTANCES {
+        let x = (i % 40) as f32 * 10.0;
+        let y = 70.0 + (i / 40) as f32;
+        s.push_quad(quad_at(rect(x, y, 5.0, 1.0), CARD));
+    }
+    s.push_glass(glass_at(TOP_BAR));
+    let plan = planned(&s);
+    assert!(plan.draws_fallback(0));
+    assert_eq!(plan.layer_of(0), None);
+    assert_eq!(steps_of(&plan), []);
+    assert_eq!(warnings_of(&plan), [(WARN_GLASS_BACKDROP, 1)]);
+    // One instance fewer fits.
+    let mut s = Scene::default();
+    for i in 0..MAX_BACKDROP_INSTANCES {
+        let x = (i % 40) as f32 * 10.0;
+        let y = 70.0 + (i / 40) as f32;
+        s.push_quad(quad_at(rect(x, y, 5.0, 1.0), CARD));
+    }
+    s.push_glass(glass_at(TOP_BAR));
+    let plan = planned(&s);
+    assert!(!plan.draws_fallback(0));
+    assert_eq!(plan.layers()[0].instances(), MAX_BACKDROP_INSTANCES);
+}
+
+/// A region of the one rectangle `r`.
+fn region_of(r: PixelRect) -> Damage {
+    let mut region = Region::EMPTY;
+    region.add(r);
+    Damage::Region(region)
+}
+
+#[test]
+fn damage_meeting_reach_grows_to_glass() {
+    let plan = planned(&bars(CARD));
+    // A change under the top bar's reach, below its bounds.
+    let change = PixelRect {
+        x: 30,
+        y: 100,
+        w: 10,
+        h: 10,
+    };
+    let Damage::Region(grown) = plan.grow_damage(region_of(change)) else {
+        panic!("a region stays a region");
+    };
+    let top = plan.surfaces()[0].visible;
+    assert!(grown.rects().contains(&change));
+    assert!(grown.rects().contains(&top), "{:?}", grown.rects());
+    assert_eq!(grown.rects().len(), 2, "the tab bar is left out");
+}
+
+#[test]
+fn damage_meeting_no_reach_leaves_glass_out() {
+    let plan = planned(&bars(CARD));
+    let change = PixelRect {
+        x: 30,
+        y: 400,
+        w: 10,
+        h: 10,
+    };
+    assert_eq!(plan.grow_damage(region_of(change)), region_of(change));
+    assert_eq!(plan.grow_damage(Damage::Full), Damage::Full);
+}
+
+#[test]
+fn fallback_glass_grows_no_damage() {
+    let plan = planned(&five_split_bars());
+    // Under the fifth bar's reach only (400..430 grown by 107), which draws its fallback.
+    let change = PixelRect {
+        x: 300,
+        y: 500,
+        w: 10,
+        h: 10,
+    };
+    assert_eq!(plan.grow_damage(region_of(change)), region_of(change));
+}
+
+#[test]
+fn steady_glass_plan_allocates_nothing() {
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    let (a, b) = (bars(CARD), bars(WHITE));
+    let mut log = WarningLog::default();
+    let mut steps = 0;
+    let mut frame = |scene: &Scene, plan: &mut GlassPlan, keys: &mut BackdropKeys| {
+        draw(plan, scene, facts(), keys);
+        plan.steps(&mut |_| steps += 1);
+        let change = PixelRect {
+            x: 30,
+            y: 100,
+            w: 10,
+            h: 10,
+        };
+        let _ = plan.grow_damage(region_of(change));
+        plan.note_warnings(&mut log);
+    };
+    frame(&a, &mut plan, &mut keys);
+    frame(&b, &mut plan, &mut keys);
+    // The backdrop changes every frame: every frame blurs.
+    let ops = heap_ops(|| {
+        for _ in 0..4 {
+            frame(&a, &mut plan, &mut keys);
+            frame(&b, &mut plan, &mut keys);
+        }
+    });
+    assert_eq!(ops, 0);
+    assert!(steps > 0);
+}
+
+#[test]
+fn unchanged_glass_plan_allocates_nothing() {
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    let s = bars(CARD);
+    draw(&mut plan, &s, facts(), &mut keys);
+    let mut steps = 0;
+    let ops = heap_ops(|| {
+        for _ in 0..4 {
+            draw(&mut plan, &s, facts(), &mut keys);
+            plan.steps(&mut |_| steps += 1);
+        }
+    });
+    assert_eq!(ops, 0);
+    assert_eq!(steps, 0, "a still backdrop is reused: no step");
+}
+
+#[test]
+fn plans_and_keys_are_made_once() {
+    // What the backend keeps: made on the first frame with glass, never grown.
+    let ops = heap_ops(|| {
+        let _ = (GlassPlan::new(), BackdropKeys::new());
+    });
+    assert!(ops > 0);
+    let plan = GlassPlan::new();
+    assert_eq!(plan.capacities(), (MAX_GLASS_SURFACES, MAX_BACKDROP_RUNS));
+    let mut plan = plan;
+    plan.make(&mixed_surfaces(), large(), &mut BackdropKeys::new());
+    assert_eq!(plan.capacities(), (MAX_GLASS_SURFACES, MAX_BACKDROP_RUNS));
+}
+
+#[test]
+fn plan_follows_level_plan_of_half_sigma() {
+    let plan = planned(&bars(CARD));
+    let expected: LevelPlan = level_plan(12.0);
+    assert!(plan.surfaces().iter().all(|s| s.plan == expected));
+}
+
+/// Four bars 500 px apart on a 400 by 2000 surface, each with a backdrop of exactly
+/// [`MAX_BACKDROP_INSTANCES`] draws, each draw a run of its own: every quad under a reach is
+/// followed by a quad under none, and a label inside each later bar's reach splits the layers.
+fn four_full_layers() -> (Scene, FrameFacts) {
+    let mut s = Scene::default();
+    for bar in 0..4u32 {
+        let y = 500.0 * bar as f32;
+        // The label before bars 1 to 3 is one draw of their backdrop.
+        let quads = MAX_BACKDROP_INSTANCES - usize::from(bar > 0);
+        for i in 0..quads {
+            let (x, row) = ((i % 380) as f32, (i / 380) as f32);
+            s.push_quad(quad_at(rect(x, y + 5.0 + row, 1.0, 1.0), CARD));
+            s.push_quad(quad_at(rect(x, y + 300.0, 1.0, 1.0), CARD));
+        }
+    }
+    for bar in 0..4 {
+        let y = 500.0 * bar as f32;
+        if bar > 0 {
+            s.push_glyph(glyph_at(rect(10.0, y - 20.0, 10.0, 10.0)));
+        }
+        s.push_glass(glass_at(rect(0.0, y, 400.0, 30.0)));
+    }
+    let facts = FrameFacts {
+        surface: Size { w: 400, h: 2000 },
+        ..facts()
+    };
+    (s, facts)
+}
+
+#[test]
+fn four_full_layers_keep_the_room() {
+    let (s, facts) = four_full_layers();
+    let mut plan = GlassPlan::new();
+    plan.make(&s, facts, &mut BackdropKeys::new());
+    assert_eq!(plan.layers().len(), 4);
+    for (i, layer) in plan.layers().iter().enumerate() {
+        assert_eq!(layer.instances(), MAX_BACKDROP_INSTANCES, "layer {i}");
+        assert!(!plan.draws_fallback(i), "layer {i}");
+    }
+    let runs: usize = (0..4).map(|surface| plan.backdrop(surface).count()).sum();
+    assert_eq!(runs, MAX_BACKDROP_RUNS, "every draw a run of its own");
+    assert_eq!(plan.capacities(), (MAX_GLASS_SURFACES, MAX_BACKDROP_RUNS));
+}
+
+#[test]
+fn earlier_scene_layer_shadow_splits_join() {
+    // The top bar's scene layer holds a tall shadow that reaches into the tab bar's reach. The
+    // tab bar is in a later scene layer, so that shadow is drawn between the two surfaces.
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_shadow(Shadow {
+        bounds: rect(0.0, 0.0, 400.0, 560.0),
+        radius: 0.0,
+        blur: 20.0,
+        color: Rgba(0, 0, 0, 255),
+    });
+    s.push_glass(glass_at(TOP_BAR));
+    s.push_glyph(glyph_at(rect(20.0, 20.0, 100.0, 20.0)));
+    s.push_glass(glass_at(TAB_BAR));
+    let kinds: Vec<Kind> = s.batches().iter().map(|b| b.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            Kind::Quad,
+            Kind::Shadow,
+            Kind::Glass,
+            Kind::Glyph,
+            Kind::Glass
+        ]
+    );
+    let plan = planned(&s);
+    assert_eq!(plan.layers().len(), 2);
+    assert!(runs_of(&plan, 1).contains(&(Kind::Shadow, 0, 1)));
+    assert!(!runs_of(&plan, 0).iter().any(|r| r.0 == Kind::Shadow));
+}
+
+#[test]
+fn first_layer_shadows_stay_out() {
+    // A stated limit: S1, S2, G1, G2 in one scene layer. S2 is G2's shadow and meets G1's reach,
+    // but it is out of G1's backdrop, as every shadow of the layer's scene layer is.
+    let g1 = rect(0.0, 0.0, 180.0, 40.0);
+    let g2 = rect(220.0, 0.0, 180.0, 40.0);
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    for bounds in [g1, g2] {
+        s.push_shadow(Shadow {
+            bounds,
+            radius: 8.0,
+            blur: 8.0,
+            color: Rgba(0, 0, 0, 255),
+        });
+    }
+    // Over the feed, so the first shadow starts a layer and the rest join it.
+    s.push_glass(glass_at(g1));
+    s.push_glass(glass_at(g2));
+    let kinds: Vec<Kind> = s.batches().iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, [Kind::Quad, Kind::Shadow, Kind::Glass]);
+    let plan = planned(&s);
+    assert!(
+        plan.surfaces()[0].reach.x + plan.surfaces()[0].reach.w > 220,
+        "S2 meets G1's reach"
+    );
+    assert!(!runs_of(&plan, 0).iter().any(|r| r.0 == Kind::Shadow));
+}
+
+#[test]
+fn full_layer_keeps_no_key() {
+    // A frame whose layer is full draws no blur; the next frame, one quad fewer, must blur.
+    let under = |count: usize| {
+        let mut s = Scene::default();
+        for i in 0..count {
+            let x = (i % 40) as f32 * 10.0;
+            let y = 70.0 + (i / 40) as f32;
+            s.push_quad(quad_at(rect(x, y, 5.0, 1.0), CARD));
+        }
+        s.push_glass(glass_at(TOP_BAR));
+        s
+    };
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(
+        &mut plan,
+        &under(MAX_BACKDROP_INSTANCES + 1),
+        facts(),
+        &mut keys,
+    );
+    assert!(plan.draws_fallback(0));
+    draw(
+        &mut plan,
+        &under(MAX_BACKDROP_INSTANCES),
+        facts(),
+        &mut keys,
+    );
+    assert!(!plan.draws_fallback(0));
+    assert!(
+        !plan.layers()[0].reused(),
+        "a layer never blurred is not reused"
+    );
+}
+
+#[test]
+fn planned_frame_keys_wait_for_commit() {
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(&mut plan, &bars(CARD), facts(), &mut keys);
+    // Planned and never committed or failed: it may have written the target, so the next
+    // frame reuses nothing, though the first frame's key equals its own.
+    plan.make(&bars(WHITE), facts(), &mut keys);
+    plan.make(&bars(CARD), facts(), &mut keys);
+    assert!(
+        !plan.layers()[0].reused(),
+        "after a frame neither committed nor failed"
+    );
+    keys.commit();
+    plan.make(&bars(CARD), facts(), &mut keys);
+    assert!(plan.layers()[0].reused(), "after a committed frame");
+}
+
+#[test]
+fn failed_frame_forgets_its_keys() {
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(&mut plan, &bars(CARD), facts(), &mut keys);
+    plan.make(&bars(CARD), facts(), &mut keys);
+    assert!(plan.layers()[0].reused());
+    keys.frame_failed();
+    plan.make(&bars(CARD), facts(), &mut keys);
+    assert!(
+        !plan.layers()[0].reused(),
+        "a failed frame may have written the target"
+    );
+    // A commit with nothing pending changes nothing.
+    keys.frame_failed();
+    keys.commit();
+    plan.make(&bars(CARD), facts(), &mut keys);
+    assert!(!plan.layers()[0].reused());
+}
+
+/// A surface of 9,000 px a side, for surfaces wider than half a target.
+fn huge() -> FrameFacts {
+    FrameFacts {
+        surface: Size { w: 9000, h: 9000 },
+        ..facts()
+    }
+}
+
+/// Unblurred glass at `bounds`, reaching 9 px past them.
+fn plain_glass(bounds: Rect) -> Glass {
+    Glass {
+        blur_px: 0.0,
+        ..glass_at(bounds)
+    }
+}
+
+#[test]
+fn shelf_wraps_to_a_second_row() {
+    let mut s = Scene::default();
+    // Allocations of 1,512, 1,512 and 1,408 texels wide: the third passes 4,096 in the first row.
+    for x in [0.0, 3100.0, 6200.0] {
+        s.push_glass(plain_glass(rect(x, 0.0, 3000.0, 40.0)));
+    }
+    let plan = planned_with(&s, huge());
+    assert_eq!(plan.layers().len(), 1);
+    let [a, b, c] = [0, 1, 2].map(|i| plan.surfaces()[i].alloc);
+    assert_eq!((a.x, a.y), (0, 0));
+    assert_eq!((b.x, b.y), (a.w, 0));
+    assert_eq!((c.x, c.y), (0, a.h), "the third does not fit the first row");
+    let target = plan.layers()[0].target();
+    assert_eq!((target.w, target.h), (a.w + b.w, a.h + c.h));
+    assert!(warnings_of(&plan).is_empty());
+}
+
+#[test]
+fn shelf_past_height_falls_back() {
+    // Two allocations of 2,112 a side: the second wraps to a row that passes 4,096.
+    let mut s = Scene::default();
+    s.push_glass(plain_glass(rect(0.0, 0.0, 4200.0, 4200.0)));
+    s.push_glass(plain_glass(rect(4400.0, 0.0, 4200.0, 4200.0)));
+    let plan = planned_with(&s, huge());
+    assert_eq!(plan.surfaces()[0].alloc.h, 2112);
+    assert!(!plan.draws_fallback(0));
+    assert!(plan.draws_fallback(1));
+    assert_eq!(warnings_of(&plan), [(WARN_GLASS_TARGET, 1)]);
+}
+
+#[test]
+fn blur_steps_follow_two_and_three_levels() {
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    // Sigmas of 3 and 8 at half size: plans of 2 and 3 levels.
+    s.push_glass(Glass {
+        blur_px: 6.0,
+        ..glass_at(TOP_BAR)
+    });
+    s.push_glass(Glass {
+        blur_px: 16.0,
+        ..glass_at(TAB_BAR)
+    });
+    let plan = planned(&s);
+    assert_eq!(glass_plan_levels(&plan), [2, 3]);
+    let blur: Vec<GlassStep> = steps_of(&plan)
+        .into_iter()
+        .filter(|step| matches!(step, GlassStep::Blur { .. } | GlassStep::BlurRegion { .. }))
+        .collect();
+    let pass = |pass, source| GlassStep::Blur {
+        layer: 0,
+        pass,
+        source,
+    };
+    let region = |surface| GlassStep::BlurRegion { surface };
+    assert_eq!(
+        blur,
+        [
+            pass(Pass::Down, 0),
+            region(0),
+            region(1),
+            pass(Pass::Down, 1),
+            region(1),
+            pass(Pass::Up, 2),
+            region(1),
+            pass(Pass::Up, 1),
+            region(0),
+            region(1),
+        ]
+    );
+}
+
+/// The key of the top bar's layer for the feed, then `build`, then the bar, on `facts`.
+fn key_with(facts: FrameFacts, build: impl FnOnce(&mut Scene)) -> u64 {
+    let mut s = Scene::default();
+    s.push_quad(quad_at(rect(0.0, 0.0, 400.0, 800.0), WHITE));
+    build(&mut s);
+    s.push_glass(glass_at(TOP_BAR));
+    planned_with(&s, facts).layers()[0].key()
+}
+
+#[test]
+fn key_changes_for_each_kind_and_order() {
+    let glyph = |color: Rgba| {
+        move |s: &mut Scene| {
+            s.push_glyph(Glyph {
+                color,
+                ..glyph_at(rect(20.0, 90.0, 10.0, 10.0))
+            })
+        }
+    };
+    // A card's shadow under its card, so it stays in the card's layer and in the backdrop.
+    let shadow = |color: Rgba| {
+        move |s: &mut Scene| {
+            let card = rect(20.0, 90.0, 40.0, 20.0);
+            s.push_shadow(Shadow {
+                bounds: card,
+                radius: 4.0,
+                blur: 4.0,
+                color,
+            });
+            s.push_quad(quad_at(card, WHITE));
+        }
+    };
+    let (red, blue) = (Rgba(200, 0, 0, 255), Rgba(0, 0, 200, 255));
+    assert_ne!(
+        key_with(facts(), glyph(red)),
+        key_with(facts(), glyph(blue)),
+        "glyph recoloured"
+    );
+    assert_ne!(
+        key_with(facts(), shadow(red)),
+        key_with(facts(), shadow(blue)),
+        "shadow recoloured"
+    );
+    let a = rect(20.0, 90.0, 20.0, 20.0);
+    let b = rect(60.0, 90.0, 20.0, 20.0);
+    let pair = |first: Rect, second: Rect| {
+        move |s: &mut Scene| {
+            s.push_quad(quad_at(first, red));
+            s.push_quad(quad_at(second, blue));
+        }
+    };
+    assert_ne!(
+        key_with(facts(), pair(a, b)),
+        key_with(facts(), pair(b, a)),
+        "two instances swapped"
+    );
+    // The same two instances in the other order: a fold that ignores order keeps the key.
+    let order = |first: Rgba, second: Rgba| {
+        move |s: &mut Scene| {
+            s.push_quad(quad_at(a, first));
+            s.push_quad(quad_at(a, second));
+        }
+    };
+    assert_ne!(
+        key_with(facts(), order(red, blue)),
+        key_with(facts(), order(blue, red)),
+        "the same two instances in the other order"
+    );
+    let other_clear = FrameFacts {
+        clear: Rgba(0, 0, 0, 255),
+        ..facts()
+    };
+    assert_ne!(
+        key_with(facts(), |_| {}),
+        key_with(other_clear, |_| {}),
+        "clear colour changed"
+    );
+}
+
+#[test]
+fn key_changes_with_plan_alone() {
+    // Plans (4, 2) and (4, 3) reach 101 and 129 px; lenses of 34 and 6 make both reaches 135, so
+    // the regions are equal and only the plan differs.
+    let lighter = Glass {
+        blur_px: 24.0,
+        lens_px: 34.0,
+        ..glass_at(TOP_BAR)
+    };
+    let heavier = Glass {
+        blur_px: 36.0,
+        lens_px: 6.0,
+        ..glass_at(TOP_BAR)
+    };
+    let plan_of = |g: Glass| {
+        let mut s = Scene::default();
+        feed(&mut s, CARD);
+        s.push_glass(g);
+        planned(&s)
+    };
+    let (a, b) = (plan_of(lighter), plan_of(heavier));
+    assert_ne!(a.surfaces()[0].plan, b.surfaces()[0].plan);
+    assert_eq!(a.surfaces()[0].region, b.surfaces()[0].region);
+    assert_eq!(a.surfaces()[0].reach, b.surfaces()[0].reach);
+    assert_ne!(a.layers()[0].key(), b.layers()[0].key());
+}
+
+#[test]
+fn key_reads_each_glyph_in_its_place() {
+    // Glyph 0 lies under no reach, glyph 1 under the top bar's, in two batches: the key must hash
+    // glyph 1's instance, not the one the walk passed before it.
+    let scene = |first: Rgba, second: Rgba| {
+        move |s: &mut Scene| {
+            s.push_glyph(Glyph {
+                color: first,
+                ..glyph_at(rect(20.0, 400.0, 10.0, 10.0))
+            });
+            s.push_quad(quad_at(rect(15.0, 395.0, 20.0, 20.0), CARD));
+            s.push_glyph(Glyph {
+                color: second,
+                ..glyph_at(rect(20.0, 90.0, 10.0, 10.0))
+            });
+        }
+    };
+    let (red, blue) = (Rgba(200, 0, 0, 255), Rgba(0, 0, 200, 255));
+    assert_eq!(
+        key_with(facts(), scene(red, red)),
+        key_with(facts(), scene(blue, red)),
+        "the glyph under no reach"
+    );
+    assert_ne!(
+        key_with(facts(), scene(red, red)),
+        key_with(facts(), scene(red, blue)),
+        "the glyph under the reach"
+    );
+}

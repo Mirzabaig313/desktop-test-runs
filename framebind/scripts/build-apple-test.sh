@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests build-apple.sh's argument handling and its decisions on stub tools and recorded output,
 # with no Xcode, Cargo or window. The script and the header it reads are copied into a temporary
-# tree laid out as framebind/ is. One stub, linked under the names cargo, xcrun, nm, otool,
+# tree laid out as framebind/ is. One stub, linked under the names cargo, xcrun, nm, strings, otool,
 # codesign, plutil, zip and ditto, logs each call (tool, DEVELOPER_DIR, CARGO_INCREMENTAL,
 # IPHONEOS_DEPLOYMENT_TARGET, arguments) in order, and MACOSX_DEPLOYMENT_TARGET and SDKROOT in logs
 # of their own. The stub xcrun answers `--sdk`, plays actool
@@ -14,6 +14,12 @@
 # the `T _framebind_host_*` lines of the framebind_apple object, with its header line. The
 # failing copy nm-missing-resize.txt also holds a mangled `T` line and a `U` line that contain
 # the missing name, as the real table does.
+# The stub answers `nm -u`, `strings` and `otool -v -V -s` on the executable from fixtures of their
+# own (nm-undefined-*.txt, strings-*.txt, otool-calls-*.txt: lines of a real release .ipa's output,
+# and of a debug one for otool-calls-debug*.txt, with longer names that only contain a listed one,
+# and the names the failing cases add), and the gallery's real PrivacyInfo.xcprivacy is in the tree.
+# `nm -u` on an archive (a .a file) answers from nm-archive-undefined-*.txt instead, lines of a real
+# release archive's output, and exits 1 as the real nm does on Rust's bitcode objects.
 # The stub also logs, for every call, the variables a forge build sets or removes (RUSTC_WRAPPER,
 # FRAMEBIND_FORGE_PLUGIN, CARGO_PROFILE_RELEASE_LTO, CARGO_TARGET_DIR, FORGE_LTO,
 # __FORGE_LLVM_CODEGEN, FORGE_HOME), and in a log of its own the rustflags sources and
@@ -21,6 +27,9 @@
 # CARGO_TARGET_<TRIPLE>_RUSTFLAGS), by name, never the whole environment. The tree's
 # scripts/forge/pin.txt starts at codegen=llvm, so the cases above the forge section build as they
 # did before forge; stub forge-pin.sh and forge-units.sh log their calls among the tools'.
+# The stub codesign also writes its arguments one a line to codesign-args, and prints them, as the
+# real tool prints the identity it was given; the stub log is the test's own record and holds the
+# identity, the script's logs and output must not.
 # Usage: scripts/build-apple-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
@@ -49,6 +58,10 @@ mkdir -p "$fb/scripts" "$ffi" "$shell/Common" "$shell/iOS" "$shell/macOS" \
   "$work/bin" "$work/sdk" "$work/iphone-sdk" "$work/sim-sdk"
 cp "$here/build-apple.sh" "$fb/scripts/build-apple.sh"
 cp "$here/../apple/FramebindHost/Sources/FramebindHostFFI/include/framebind_host.h" "$ffi/"
+# The real manifest, so the passing cases lint and read the file the gallery ships. Until it
+# exists the routes that need it fail.
+real_manifest="$here/../apple/Gallery/PrivacyInfo.xcprivacy"
+if [ -f "$real_manifest" ]; then cp "$real_manifest" "$fb/apple/Gallery/"; fi
 for file in "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
   "$shell/iOS/HostView.swift" "$shell/iOS/HostSceneDelegate.swift" \
   "$shell/macOS/HostWindow.swift" "$shell/macOS/HostApp.swift" \
@@ -136,7 +149,7 @@ case "$name" in
         echo "TOOL-OUTPUT-MARKER" >&2
         exit "$ACTOOL_EXIT"
       fi
-      partial="" compile=""
+      partial="" compile="" actool_call="$*"
       while [ $# -gt 0 ]; do
         case "$1" in
           --output-partial-info-plist) partial="$2" ;;
@@ -157,6 +170,11 @@ case "$name" in
         echo "not a plist" >"$partial"
       elif [ "$ACTOOL_PARTIAL" = empty ] || [ "$ACTOOL_PARTIAL" = nokeys ]; then
         printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict/></plist>' >"$partial"
+      elif [[ "$actool_call" == *"--platform iphone"* ]]; then
+        # For an iPhone and the simulator the real actool writes the name inside CFBundleIcons
+        # only, not at the top level as for macOS.
+        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+          '<plist version="1.0"><dict><key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconName</key><string>AppIcon</string></dict></dict></dict></plist>' >"$partial"
       else
         printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
           '<plist version="1.0"><dict><key>CFBundleIconName</key><string>AppIcon</string></dict></plist>' >"$partial"
@@ -201,6 +219,24 @@ case "$name" in
     chmod +x "$out"
     ;;
   nm)
+    # The undefined symbols of a linked executable, the x86_64 slice's its own when set.
+    if [[ " $* " == *" -u "*.a" " ]]; then
+      fixture="$NM_ARCHIVE_UNDEFINED"
+      if [[ "$*" == *x86_64-apple-ios* ]]; then fixture="${NM_ARCHIVE_UNDEFINED_X86_64:-$NM_ARCHIVE_UNDEFINED}"; fi
+      command cat "$fixture"
+      echo "TOOL-OUTPUT-MARKER Not an int attribute" >&2
+      exit 1
+    fi
+    if [[ " $* " == *" -u "* ]]; then
+      fixture="$NM_UNDEFINED"
+      if [[ "$*" == *"-arch x86_64"* ]]; then fixture="${NM_UNDEFINED_X86_64:-$NM_UNDEFINED}"; fi
+      if [ "$NM_UNDEFINED_EXIT" != 0 ]; then
+        echo "TOOL-OUTPUT-MARKER" >&2
+        exit "$NM_UNDEFINED_EXIT"
+      fi
+      command cat "$fixture"
+      exit 0
+    fi
     # The x86_64 simulator archive can get a table of its own.
     fixture="$NM_FIXTURE"
     if [[ "$*" == *x86_64-apple-ios* ]]; then fixture="${NM_FIXTURE_X86_64:-$NM_FIXTURE}"; fi
@@ -208,7 +244,21 @@ case "$name" in
     if [ -n "$NM_STDERR" ]; then echo "$NM_STDERR" >&2; fi
     exit "$NM_EXIT"
     ;;
+  strings)
+    if [ "$STRINGS_EXIT" != 0 ]; then
+      echo "TOOL-OUTPUT-MARKER" >&2
+      exit "$STRINGS_EXIT"
+    fi
+    command cat "$STRINGS_FIXTURE"
+    ;;
   otool)
+    # `otool -v -V -s __TEXT <section>` disassembles one section: the fixture's part of that name.
+    if [[ " $* " == *" -V -s __TEXT "* ]]; then
+      section="$(printf '%s\n' "$@" | command grep '^__text')"
+      awk -v want="Contents of (__TEXT,$section) section" '/^Contents of/ { inside = $0 == want } inside' "$CALLS_FIXTURE"
+      if [ "$CALLS_EXIT" != 0 ]; then echo "TOOL-OUTPUT-MARKER" >&2; fi
+      exit "$CALLS_EXIT"
+    fi
     # `otool -arch <slice> -l` reads OTOOL_FIXTURE_<slice> when set.
     fixture="$OTOOL_FIXTURE"
     if [ "$1" = -arch ]; then
@@ -239,8 +289,14 @@ case "$name" in
     exec /usr/bin/zip "$@"
     ;;
   codesign)
+    # One argument a line, so an identity with spaces reads as one argument. The real tool names
+    # the identity it was given in what it prints (`<identity>: no identity found`), so the stub
+    # prints its arguments on every call, and its identity line on a failure.
+    printf '%s\n' "$@" >"$STUB_LOG/codesign-args"
+    echo "codesign $*"
     if [ "${CODESIGN_EXIT-0}" != 0 ]; then
       echo "TOOL-OUTPUT-MARKER" >&2
+      echo "${3-}: no identity found" >&2
       exit "$CODESIGN_EXIT"
     fi
     # A real build leaves extended attributes (macOS adds com.apple.provenance); ditto turns them
@@ -256,7 +312,7 @@ case "$name" in
 esac
 STUB
 chmod +x "$stub"
-for tool in cargo xcrun nm otool codesign plutil zip ditto; do ln -s stub "$work/bin/$tool"; done
+for tool in cargo xcrun nm strings otool codesign plutil zip ditto; do ln -s stub "$work/bin/$tool"; done
 export STUB_LOG="$work/log" STUB_APP="$stub" FAKE_SDK="$work/sdk" FAKE_IPHONE_SDK="$work/iphone-sdk" FAKE_SIM_SDK="$work/sim-sdk"
 mkdir -p "$STUB_LOG"
 
@@ -296,10 +352,13 @@ reset_stubs() {
   # The real nm prints the whole table, reports Rust's bitcode objects on standard error and exits 1.
   export NM_EXIT=1 NM_STDERR="TOOL-OUTPUT-MARKER Not an int attribute"
   export NM_FIXTURE="$fixtures/nm-pass.txt" OTOOL_FIXTURE="$fixtures/otool-pass.txt"
+  export NM_UNDEFINED="$fixtures/nm-undefined-pass.txt" NM_UNDEFINED_EXIT=0 STRINGS_EXIT=0 CALLS_EXIT=0
+  export NM_ARCHIVE_UNDEFINED="$fixtures/nm-archive-undefined-pass.txt"
+  export STRINGS_FIXTURE="$fixtures/strings-pass.txt" CALLS_FIXTURE="$fixtures/otool-calls-pass.txt"
   export APP_FIXTURE="$fixtures/check-pass.txt"
   export BUILD_APPLE_TIMEOUT_S=5
   export LIPO_ARCHS="x86_64 arm64" NM_FIXTURE_X86_64="$fixtures/nm-pass.txt"
-  unset DEVELOPER_DIR SDKROOT MACOSX_DEPLOYMENT_TARGET OTOOL_FIXTURE_arm64 OTOOL_FIXTURE_x86_64
+  unset DEVELOPER_DIR SDKROOT MACOSX_DEPLOYMENT_TARGET OTOOL_FIXTURE_arm64 OTOOL_FIXTURE_x86_64 NM_UNDEFINED_X86_64 NM_ARCHIVE_UNDEFINED_X86_64
 }
 
 # Runs the script from framebind/ with the arguments; sets out, err and status.
@@ -432,7 +491,7 @@ unset DEVELOPER_DIR
 # --- The eight steps, in order, with their arguments ------------------------------------------------
 run catalyst
 expect_status "order" 0
-want="xcrun cargo nm xcrun xcrun codesign otool cargo "
+want="xcrun cargo nm nm xcrun xcrun codesign otool cargo "
 if [ "$(tools_of)" != "$want" ]; then fail "order: '$(tools_of)', expected '$want'"; fi
 cargo_calls="$(printf '%s\n' "$calls" | awk -F'|' '$1 == "cargo"')"
 if [[ "$cargo_calls" != *"|16.0|build -p framebind-gallery-apple --target aarch64-apple-ios-macabi"* ]]; then
@@ -541,7 +600,7 @@ reset_stubs
 # --- --check ------------------------------------------------------------------------------------------
 run catalyst --check
 expect_status "passing check" 0
-if [ "$(tools_of)" != "xcrun cargo nm xcrun xcrun codesign otool FramebindGallery cargo " ]; then
+if [ "$(tools_of)" != "xcrun cargo nm nm xcrun xcrun codesign otool FramebindGallery cargo " ]; then
   fail "check order: '$(tools_of)'"
 fi
 if ! printf '%s\n' "$calls" | command grep -q '^FramebindGallery|.*|--check$'; then fail "check: the app got no --check"; fi
@@ -568,7 +627,7 @@ export APP_EXIT=1
 run catalyst --check
 expect_status "the run exits 1" 1
 expect_one_line "the run exits 1"
-if [ "$(tools_of)" != "xcrun cargo nm xcrun xcrun codesign otool FramebindGallery " ]; then
+if [ "$(tools_of)" != "xcrun cargo nm nm xcrun xcrun codesign otool FramebindGallery " ]; then
   fail "the run exits 1: '$(tools_of)'"
 fi
 reset_stubs
@@ -690,8 +749,9 @@ expect_one_line "twin without sources"
 
 # The plist of an iPhone-family bundle: the shared one with the iPhone keys set. $1 labels the
 # case, $2 is the plist, $3 the CFBundleSupportedPlatforms value (JSON) and $4 the DTPlatformName;
-# $5 is the CFBundleName (the gallery's by default) and $6 the CFBundleIconName (AppIcon by
-# default, "missing" for a bundle with no icon).
+# $5 is the CFBundleName (the gallery's by default) and $6 the CFBundleIconName, which the real
+# actool writes inside CFBundleIcons for these platforms (AppIcon by default, "missing" for a
+# bundle with no icon).
 expect_iphone_plist() {
   local label="$1" plist="$2"
   expect_plist_key "$label" "$plist" UIDeviceFamily '[1,2]'
@@ -706,7 +766,7 @@ expect_iphone_plist() {
   expect_plist_key "$label" "$plist" 'UISupportedInterfaceOrientations~ipad' \
     '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]'
   expect_plist_key "$label" "$plist" CFBundleName "${5:-Gallery}" raw
-  expect_plist_key "$label" "$plist" CFBundleIconName "${6:-AppIcon}" raw
+  expect_plist_key "$label" "$plist" CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName "${6:-AppIcon}" raw
 }
 
 # plutil: the keys are set, then the file is checked, then the bundle is signed. $1 labels the
@@ -728,6 +788,7 @@ ios_out="$fb/target/apple/ios"
 ios_app="$ios_out/Payload/Framebind Gallery.app"
 isdk="$work/iphone-sdk"
 ipa_file="$ios_out/Framebind Gallery.ipa"
+kept_line="kept undeclared: _fstat (no reason of Apple's list fits the two version lookups, and its callers stay linked)"
 shared_plist_kept="$work/shared-plist.kept"
 cp "$fb/apple/Gallery/Info.plist" "$shared_plist_kept"
 # otool-platform-2.txt equals the LC_BUILD_VERSION command of a real iPhone build (platform 2,
@@ -752,9 +813,9 @@ mkdir -p "$ios_out"
 KEEP_TARGET=1 run ipa
 expect_status "ipa" 0
 if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "ipa: the script printed a tool's output"; fi
-want="xcrun cargo nm xcrun xcrun codesign otool zip "
+want="xcrun cargo nm nm xcrun xcrun nm strings otool otool otool codesign otool zip "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "ipa order: '$(tools_of)', expected '$want' with plutil"; fi
-want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok plist"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"ipa: target/apple/ios/Framebind Gallery.ipa"
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok plist"$'\n'"$kept_line"$'\n'"ok privacy"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"ipa: target/apple/ios/Framebind Gallery.ipa"
 if [ "$out" != "$want_out" ]; then fail "ipa: output is '$out'"; fi
 while IFS='|' read -r name developer _; do
   if [ "$developer" != "$xcode" ]; then fail "ipa, unset DEVELOPER_DIR: $name saw '$developer'"; fi
@@ -783,6 +844,7 @@ for want_arg in "swiftc" "-target" "arm64-apple-ios16.0" "-sdk" "$isdk" "-module
   "-framework" "Metal" "QuartzCore" "UIKit" "Foundation" "-lobjc" "-o" "$ios_app/FramebindGallery"; do
   if ! printf '%s\n' "$iargs" | command grep -qxF -- "$want_arg"; then fail "ipa swiftc: no argument '$want_arg'"; fi
 done
+if ! printf '%s\n' "$iargs" | command grep -qxF -- "-dead_strip"; then fail "ipa swiftc: no -dead_strip"; fi
 if [[ "$iargs" == *"/macOS/"* || "$iargs" == *iOSSupport* || "$iargs" == *-Fsystem* ]]; then
   fail "ipa swiftc: a macOS or iOSSupport argument ($iargs)"
 fi
@@ -1031,9 +1093,9 @@ mkdir -p "$sim_out" "$fb/target/apple/ios" "$fb/target/apple/catalyst"
 KEEP_TARGET=1 run sim
 expect_status "sim" 0
 if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "sim: the script printed a tool's output"; fi
-want="xcrun cargo cargo nm nm xcrun xcrun xcrun xcrun xcrun codesign otool otool ditto "
+want="xcrun cargo cargo nm nm nm nm xcrun xcrun xcrun xcrun xcrun nm strings otool otool otool nm strings otool otool otool codesign otool otool ditto "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "sim order: '$(tools_of)', expected '$want' with plutil"; fi
-want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok lipo"$'\n'"ok icon"$'\n'"ok plist"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"sim: target/apple/sim/Framebind Gallery.zip"
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok lipo"$'\n'"ok icon"$'\n'"ok plist"$'\n'"$kept_line"$'\n'"$kept_line"$'\n'"ok privacy"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"sim: target/apple/sim/Framebind Gallery.zip"
 if [ "$out" != "$want_out" ]; then fail "sim: output is '$out'"; fi
 while IFS='|' read -r name developer _; do
   if [ "$developer" != "$xcode" ]; then fail "sim, unset DEVELOPER_DIR: $name saw '$developer'"; fi
@@ -1990,6 +2052,7 @@ if [[ "$margs" == *UIKit* || "$margs" == *iOSSupport* || "$margs" == *macabi* ||
   fail "mac swiftc: UIKit, a Catalyst path or argument ($margs)"
 fi
 if printf '%s\n' "$margs" | command grep -qx -- "-O"; then fail "mac debug build passed -O to swiftc"; fi
+if ! printf '%s\n' "$margs" | command grep -qxF -- "-dead_strip"; then fail "mac swiftc: no -dead_strip"; fi
 mac_sdkroot="$(command cat "$STUB_LOG/swiftc-sdkroot" 2>/dev/null || true)"
 if [ "$mac_sdkroot" != unset ]; then fail "mac: swiftc saw SDKROOT '$mac_sdkroot'"; fi
 
@@ -2201,6 +2264,416 @@ expect_err "mac with target/apple a file" "mkdir"
 expect_one_line "mac with target/apple a file"
 reset_stubs
 
+# --- mac --sign: a named identity with the hardened runtime; ad hoc stays the default ---------------
+export OTOOL_FIXTURE="$mac_otool"
+# A marker identity with spaces, as a Developer ID name has; no log or output of the script may hold it.
+sign_marker="ZZSIGNMARKER Developer ID Application: Marker (TEAMMARK42)"
+expect_codesign_args() {
+  local name="$1" got want
+  shift
+  got="$(command cat "$STUB_LOG/codesign-args" 2>/dev/null || true)"
+  want="$(printf '%s\n' "$@")"
+  if [ "$got" != "$want" ]; then fail "$name codesign arguments: '$got'"; fi
+}
+# The marker in the script's output or in any file under target/ (its logs, the bundle).
+expect_no_marker() {
+  if [[ "$out$err" == *ZZSIGNMARKER* ]]; then fail "$1: the output holds the identity"; fi
+  if command grep -rlF ZZSIGNMARKER "$fb/target" >/dev/null 2>&1; then
+    fail "$1: a file under target/ holds the identity ($(command grep -rlF ZZSIGNMARKER "$fb/target" | tr '\n' ' '))"
+  fi
+}
+
+# An option where the identity goes is a mistake, not a name: codesign would take it as one.
+for args in "mac --sign" "mac --sign ''" "mac --sign a --sign b" "mac --sign a --check --sign b" \
+  "mac --sign --check" "mac --sign --release"; do
+  eval "run $args"
+  expect_status "$args" 64
+  expect_no_tool "$args"
+done
+for other in catalyst twin twin-mac twin-ipa twin-sim ipa sim; do
+  run "$other" --sign "$sign_marker"
+  expect_status "$other --sign" 64
+  expect_no_tool "$other --sign"
+  if [[ "$out$err" == *ZZSIGNMARKER* ]]; then fail "$other --sign: the output holds the identity"; fi
+done
+
+# Without --sign the call is the ad-hoc one, with no runtime option.
+run mac
+expect_status "mac ad hoc" 0
+if ! printf '%s\n' "$calls" | command grep -qxF "codesign|$xcode|0|unset|--force --sign - $mac_bundle"; then
+  fail "mac ad hoc: codesign call is not today's ($calls)"
+fi
+expect_codesign_args "mac ad hoc" --force --sign - "$mac_bundle"
+
+run mac --check --sign "$sign_marker" --release
+expect_status "mac --sign" 0
+expect_codesign_args "mac --sign" --force --sign "$sign_marker" --options runtime "$mac_bundle"
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"fonts=1"$'\n'"metal=apple9"$'\n'"ok check"$'\n'"bundle: target/apple/macos/Framebind Gallery.app"
+if [ "$out" != "$want_out" ]; then fail "mac --sign: output is '$out'"; fi
+expect_no_marker "mac --sign"
+
+export CODESIGN_EXIT=1
+run mac --sign "$sign_marker"
+expect_status "mac --sign codesign fails" 2
+expect_err "mac --sign codesign fails" "codesign failed"
+expect_err "mac --sign codesign fails" "re-run with --sign - to test the bundle"
+expect_one_line "mac --sign codesign fails"
+expect_no_marker "mac --sign codesign fails"
+reset_stubs
+export OTOOL_FIXTURE="$mac_otool"
+
+# --sign - is codesign's own name for an ad-hoc signature: ad hoc under the hardened runtime.
+run mac --sign -
+expect_status "mac --sign -" 0
+expect_codesign_args "mac --sign -" --force --sign - --options runtime "$mac_bundle"
+# A name that starts with one dash is a name; codesign takes one such as -zzmark as an identity.
+run mac --sign -zzmark
+expect_status "mac --sign -zzmark" 0
+expect_codesign_args "mac --sign -zzmark" --force --sign -zzmark --options runtime "$mac_bundle"
+reset_stubs
+
+# --- The privacy manifest and the required-reason check: the ipa and sim routes ------------------
+# The manifest a case reads in place of the gallery's, and the gallery's back after it.
+manifest="$fb/apple/Gallery/PrivacyInfo.xcprivacy"
+shipped_manifest="$work/PrivacyInfo.kept"
+cp "$manifest" "$shipped_manifest" 2>/dev/null || fail "privacy: apple/Gallery/PrivacyInfo.xcprivacy does not exist"
+restore_manifest() { cp "$shipped_manifest" "$manifest" 2>/dev/null || rm -f "$manifest"; }
+use_route() {
+  reset_stubs
+  case "$1" in
+    ipa) export OTOOL_FIXTURE="$ios_otool" ;;
+    sim) export OTOOL_FIXTURE="$sim_otool" ;;
+    mac) export OTOOL_FIXTURE="$fixtures/otool-macos14-pass.txt" ;;
+    *) export OTOOL_FIXTURE="$fixtures/otool-pass.txt" ;;
+  esac
+}
+# A fixture ($1) with the line $2 added, in a file of its own whose path it prints.
+with_line() {
+  { command cat "$1"; printf '%s\n' "$2"; } >"$work/with-line.txt"
+  echo "$work/with-line.txt"
+}
+# The run failed before the signature, with one line, and packed nothing.
+expect_refused() {
+  expect_status "$1" "$2"
+  expect_one_line "$1"
+  if [[ "$(tools_of)" == *codesign* ]]; then fail "$1: codesign ran"; fi
+  if [ -e "$ipa_file" ] || [ -e "$sim_zip" ]; then fail "$1: an .ipa or a zip was made"; fi
+}
+
+# The shipped manifest: no tracking, no collected data, and one category with its reason.
+if [ -f "$shipped_manifest" ]; then
+  expect_plist_key "shipped manifest" "$shipped_manifest" NSPrivacyTracking false raw
+  expect_plist_key "shipped manifest" "$shipped_manifest" NSPrivacyTrackingDomains '[]'
+  expect_plist_key "shipped manifest" "$shipped_manifest" NSPrivacyCollectedDataTypes '[]'
+  expect_plist_key "shipped manifest" "$shipped_manifest" NSPrivacyAccessedAPITypes 1 raw
+  expect_plist_key "shipped manifest" "$shipped_manifest" \
+    NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPIType NSPrivacyAccessedAPICategorySystemBootTime raw
+  expect_plist_key "shipped manifest" "$shipped_manifest" \
+    NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPITypeReasons '["35F9.1"]'
+fi
+
+for privacy_route in ipa sim; do
+  use_route "$privacy_route"
+  privacy_app="$ios_app"
+  privacy_pack="$ipa_file"
+  privacy_entry="Payload/Framebind Gallery.app/PrivacyInfo.xcprivacy"
+  if [ "$privacy_route" = sim ]; then
+    privacy_app="$sim_app"
+    privacy_pack="$sim_zip"
+    privacy_entry="Framebind Gallery.app/PrivacyInfo.xcprivacy"
+  fi
+  label="$privacy_route privacy"
+
+  # The manifest is at the bundle's root, unchanged, before the signature, and in the package.
+  run "$privacy_route"
+  expect_status "$label" 0
+  if ! cmp -s "$shipped_manifest" "$privacy_app/PrivacyInfo.xcprivacy"; then fail "$label: the bundle lacks the manifest"; fi
+  if ! unzip -Z1 "$privacy_pack" 2>/dev/null | command grep -qxF -- "$privacy_entry"; then fail "$label: the package lacks '$privacy_entry'"; fi
+  if ! printf '%s\n' "$calls" | command grep -qxF "plutil|$xcode|0|unset|-lint $privacy_app/PrivacyInfo.xcprivacy"; then
+    fail "$label: no plutil -lint on the manifest ($calls)"
+  fi
+  if ! printf '%s\n' "$out" | command grep -qxF "ok privacy"; then fail "$label: no 'ok privacy' ($out)"; fi
+
+  # An undeclared symbol fails the route. The file-timestamp category covers fstat alone, from the
+  # callers the exception knows: with it declared, another file-time API and another caller of fstat
+  # are refused, and nothing is named as kept.
+  export NM_UNDEFINED="$fixtures/nm-undefined-stat.txt"
+  run "$privacy_route"
+  expect_refused "$label, _stat undeclared" 1
+  expect_err "$label, _stat undeclared" "_stat needs NSPrivacyAccessedAPICategoryFileTimestamp"
+  cp "$fixtures/privacy-file-timestamp.xcprivacy" "$manifest"
+  run "$privacy_route"
+  expect_refused "$label, _stat under a declared category" 1
+  expect_err "$label, _stat under a declared category" "_stat is refused even with NSPrivacyAccessedAPICategoryFileTimestamp declared"
+  use_route "$privacy_route"
+  run "$privacy_route"
+  expect_status "$label, _fstat declared" 0
+  if [[ "$out" == *"kept undeclared"* ]]; then fail "$label, _fstat declared: it is named as kept ($out)"; fi
+  export CALLS_FIXTURE="$fixtures/otool-calls-file-metadata.txt"
+  run "$privacy_route"
+  expect_refused "$label, another caller of a declared _fstat" 1
+  expect_err "$label, another caller of a declared _fstat" "_fstat is refused even with NSPrivacyAccessedAPICategoryFileTimestamp declared"
+
+  # Another category covers its APIs once it is declared.
+  use_route "$privacy_route"
+  NM_UNDEFINED="$(with_line "$fixtures/nm-undefined-pass.txt" _statfs)"
+  export NM_UNDEFINED
+  restore_manifest
+  run "$privacy_route"
+  expect_refused "$label, _statfs undeclared" 1
+  expect_err "$label, _statfs undeclared" "_statfs needs NSPrivacyAccessedAPICategoryDiskSpace"
+  cp "$fixtures/privacy-disk-space.xcprivacy" "$manifest"
+  run "$privacy_route"
+  expect_status "$label, _statfs declared" 0
+
+  # A category that is not Apple's, and a reason that is another category's.
+  use_route "$privacy_route"
+  cp "$fixtures/privacy-unknown-category.xcprivacy" "$manifest"
+  run "$privacy_route"
+  expect_refused "$label, unknown category" 1
+  expect_err "$label, unknown category" "NSPrivacyAccessedAPICategoryBootTime is not a category of Apple's list"
+  cp "$fixtures/privacy-wrong-reason.xcprivacy" "$manifest"
+  run "$privacy_route"
+  expect_refused "$label, wrong reason" 1
+  expect_err "$label, wrong reason" "C617.1 is not a reason of NSPrivacyAccessedAPICategorySystemBootTime"
+
+  # A category with no reason declares nothing.
+  export NM_UNDEFINED="$fixtures/nm-undefined-stat.txt"
+  cp "$fixtures/privacy-no-reason.xcprivacy" "$manifest"
+  run "$privacy_route"
+  expect_refused "$label, no reason" 1
+  expect_err "$label, no reason" "_stat needs NSPrivacyAccessedAPICategoryFileTimestamp"
+  restore_manifest
+  use_route "$privacy_route"
+
+  # An Objective-C selector, which nm does not list: the manifest that declares no boot time.
+  cp "$fixtures/privacy-empty.xcprivacy" "$manifest"
+  run "$privacy_route"
+  expect_refused "$label, systemUptime undeclared" 1
+  expect_err "$label, systemUptime undeclared" "systemUptime needs NSPrivacyAccessedAPICategorySystemBootTime"
+
+  # The manifest is not a plist (the real plutil -lint refuses it), or is missing.
+  cp "$fixtures/privacy-not-a-plist.xcprivacy" "$manifest"
+  run "$privacy_route"
+  expect_refused "$label, broken manifest" 2
+  expect_err "$label, broken manifest" "plutil failed (see target/apple/${privacy_route/ipa/ios}/plutil.log)"
+  rm -f "$manifest"
+  run "$privacy_route"
+  expect_refused "$label, no manifest" 2
+  expect_err "$label, no manifest" "cp failed"
+  restore_manifest
+
+  # _fstat stays linked through std's backtrace and the two version lookups; any other caller, of
+  # fs::read too, or none found, is refused.
+  export CALLS_FIXTURE="$fixtures/otool-calls-file-metadata.txt"
+  run "$privacy_route"
+  expect_refused "$label, another _fstat caller" 1
+  expect_err "$label, another _fstat caller" "_fstat needs NSPrivacyAccessedAPICategoryFileTimestamp"
+  # A debug build does not inline fs::read into objc2's lookup, so its wrapper is a function too.
+  export CALLS_FIXTURE="$fixtures/otool-calls-debug.txt"
+  run "$privacy_route"
+  expect_status "$label, debug calls" 0
+  if [[ "$out" != *"$kept_line"* ]]; then fail "$label, debug calls: _fstat is not named as kept ($out)"; fi
+  export CALLS_FIXTURE="$fixtures/otool-calls-debug-wrapper.txt"
+  run "$privacy_route"
+  expect_refused "$label, another wrapper caller" 1
+  expect_err "$label, another wrapper caller" "_fstat needs NSPrivacyAccessedAPICategoryFileTimestamp"
+  export CALLS_FIXTURE="$fixtures/otool-calls-fs-read.txt"
+  run "$privacy_route"
+  expect_refused "$label, another fs::read caller" 1
+  expect_err "$label, another fs::read caller" "_fstat needs NSPrivacyAccessedAPICategoryFileTimestamp"
+  # The backtrace printer under another name, and an executable with no symbol names.
+  for calls_case in renamed stripped; do
+    export CALLS_FIXTURE="$fixtures/otool-calls-$calls_case.txt"
+    run "$privacy_route"
+    expect_refused "$label, $calls_case caller" 1
+    expect_err "$label, $calls_case caller" "_fstat needs NSPrivacyAccessedAPICategoryFileTimestamp"
+  done
+  : >"$work/no-calls.txt"
+  export CALLS_FIXTURE="$work/no-calls.txt"
+  run "$privacy_route"
+  expect_refused "$label, no _fstat caller found" 1
+  expect_err "$label, no _fstat caller found" "_fstat needs NSPrivacyAccessedAPICategoryFileTimestamp"
+  use_route "$privacy_route"
+
+  # The code sections otool -l lists: the four known ones pass, with a data section beside them;
+  # any other holds calls the check does not read.
+  code_sections=""
+  for section in __text __text_cold __stubs __objc_stubs; do
+    code_sections+=$'Section\n  sectname '"$section"$'\n   segname __TEXT\n     flags 0x80000400\n'
+  done
+  code_sections+=$'Section\n  sectname __const\n   segname __TEXT\n     flags 0x00000000'
+  platform_fixture="$OTOOL_FIXTURE"
+  OTOOL_FIXTURE="$(with_line "$platform_fixture" "$code_sections")"
+  run "$privacy_route"
+  expect_status "$label, known code sections" 0
+  with_line "$platform_fixture" "$code_sections"$'\nSection\n  sectname __other\n   segname __TEXT\n     flags 0x80000400' >/dev/null
+  run "$privacy_route"
+  expect_refused "$label, another code section" 1
+  expect_err "$label, another code section" "otool: the _fstat check does not read the code section __TEXT,__other"
+  use_route "$privacy_route"
+
+  # otool prints the whole table and then fails: what it printed is not trusted.
+  export CALLS_EXIT=1
+  run "$privacy_route"
+  expect_refused "$label, otool fails" 2
+  expect_err "$label, otool fails" "otool failed (see target/apple/${privacy_route/ipa/ios}/otool-text"
+  use_route "$privacy_route"
+
+  # A tool that fails or prints nothing leaves nothing to check, so it is not a pass.
+  export NM_UNDEFINED_EXIT=1
+  run "$privacy_route"
+  expect_refused "$label, nm -u fails" 2
+  expect_err "$label, nm -u fails" "nm failed (see target/apple/${privacy_route/ipa/ios}/nm-undefined"
+  use_route "$privacy_route"
+  export NM_UNDEFINED="$work/no-calls.txt"
+  run "$privacy_route"
+  expect_refused "$label, nm -u prints nothing" 2
+  expect_err "$label, nm -u prints nothing" "nm failed"
+  use_route "$privacy_route"
+  export STRINGS_EXIT=1
+  run "$privacy_route"
+  expect_refused "$label, strings fails" 2
+  expect_err "$label, strings fails" "strings failed (see target/apple/${privacy_route/ipa/ios}/strings"
+  use_route "$privacy_route"
+  export STRINGS_FIXTURE="$work/no-calls.txt"
+  run "$privacy_route"
+  expect_refused "$label, strings prints nothing" 2
+  expect_err "$label, strings prints nothing" "strings failed"
+done
+
+# Each simulator slice is read: _stat in the x86_64 slice alone fails the route and is named.
+use_route sim
+export NM_UNDEFINED_X86_64="$fixtures/nm-undefined-stat.txt"
+run sim
+expect_refused "sim privacy, x86_64 slice" 1
+expect_err "sim privacy, x86_64 slice" "(x86_64 slice)"
+use_route sim
+run sim
+for slice in arm64 x86_64; do
+  for slice_call in "nm|-arch $slice -u" "strings|-arch $slice -a" "otool|-arch $slice -l" \
+    "otool|-arch $slice -v -V -s __TEXT __text" "otool|-arch $slice -v -V -s __TEXT __text_cold"; do
+    if ! printf '%s\n' "$calls" | command grep -qxF -- "${slice_call%%|*}|$xcode|0|unset|${slice_call#*|} $sim_app/FramebindGallery"; then
+      fail "sim privacy: no call '$slice_call' on the executable ($calls)"
+    fi
+  done
+done
+if [ "$(command cat "$STUB_LOG"/swiftc-args.* | command grep -cxF -- "-dead_strip")" != 2 ]; then
+  fail "sim swiftc: not both calls have -dead_strip"
+fi
+
+# Every API of Apple's list, in the form a linked executable shows it: a C function, a Foundation
+# constant or class in nm's table, an Objective-C selector or class name among the strings.
+use_route ipa
+cp "$fixtures/privacy-empty.xcprivacy" "$manifest"
+export CALLS_FIXTURE="$fixtures/otool-calls-file-metadata.txt"
+echo "_objc_msgSend" >"$work/no-names.txt"
+while read -r api_source api_name api_category <&3; do
+  export NM_UNDEFINED="$work/no-names.txt" STRINGS_FIXTURE="$work/no-names.txt"
+  api_line="$(with_line "$work/no-names.txt" "$api_name")"
+  if [ "$api_source" = nm ]; then export NM_UNDEFINED="$api_line"; else export STRINGS_FIXTURE="$api_line"; fi
+  run ipa
+  expect_refused "ipa privacy, $api_name" 1
+  expect_err "ipa privacy, $api_name" "$api_name needs NSPrivacyAccessedAPICategory$api_category"
+done 3<<'APIS'
+nm _stat FileTimestamp
+nm _fstat FileTimestamp
+nm _fstatat FileTimestamp
+nm _lstat FileTimestamp
+nm _getattrlist FileTimestamp
+nm _getattrlistbulk FileTimestamp
+nm _fgetattrlist FileTimestamp
+nm _getattrlistat FileTimestamp
+nm _NSFileCreationDate FileTimestamp
+nm _NSFileModificationDate FileTimestamp
+nm _NSURLContentModificationDateKey FileTimestamp
+nm _NSURLCreationDateKey FileTimestamp
+strings fileModificationDate FileTimestamp
+nm _mach_absolute_time SystemBootTime
+strings systemUptime SystemBootTime
+nm _statfs DiskSpace
+nm _statvfs DiskSpace
+nm _fstatfs DiskSpace
+nm _fstatvfs DiskSpace
+nm _NSURLVolumeAvailableCapacityKey DiskSpace
+nm _NSURLVolumeAvailableCapacityForImportantUsageKey DiskSpace
+nm _NSURLVolumeAvailableCapacityForOpportunisticUsageKey DiskSpace
+nm _NSURLVolumeTotalCapacityKey DiskSpace
+nm _NSFileSystemFreeSize DiskSpace
+nm _NSFileSystemSize DiskSpace
+strings activeInputModes ActiveKeyboards
+nm _OBJC_CLASS_$_NSUserDefaults UserDefaults
+strings NSUserDefaults UserDefaults
+APIS
+# The getattrlist family is in two categories; either declaration covers it.
+cp "$fixtures/privacy-disk-space.xcprivacy" "$manifest"
+NM_UNDEFINED="$(with_line "$work/no-names.txt" _getattrlist)"
+export NM_UNDEFINED STRINGS_FIXTURE="$work/no-names.txt"
+run ipa
+expect_status "ipa privacy, getattrlist under disk space" 0
+restore_manifest
+
+# The Mac and Catalyst bundles get no manifest and no check (macOS is not in Apple's list, and
+# Catalyst is a local check that is not shipped), with a symbol that fails the ipa route; nor do
+# the twin's routes, which are never submitted. Of these only mac links with -dead_strip.
+rm -f "$manifest"
+for other in mac catalyst twin twin-mac twin-ipa twin-sim; do
+  use_route "$other"
+  case "$other" in
+    twin-mac) export OTOOL_FIXTURE="$fixtures/otool-macos-pass.txt" ;;
+    twin-ipa) export OTOOL_FIXTURE="$ios_otool" ;;
+    twin-sim) export OTOOL_FIXTURE="$sim_otool" ;;
+  esac
+  export NM_UNDEFINED="$fixtures/nm-undefined-stat.txt"
+  run "$other"
+  expect_status "$other, no privacy check" 0
+  # `nm -u` on the executable is the check's; on the archive it is the launch-symbol check's.
+  if [[ "$calls" == *"strings|"* || "$calls" == *"-v -V"* ]] \
+    || printf '%s\n' "$calls" | command grep -qE '^nm\|.*-u .*/FramebindGallery$'; then fail "$other: the required-reason check ran ($calls)"; fi
+  if [ -n "$(find "$fb/target/apple" -name PrivacyInfo.xcprivacy)" ]; then fail "$other: the bundle holds a privacy manifest"; fi
+  if [ "$other" != mac ] && command grep -qxF -- "-dead_strip" "$STUB_LOG/swiftc-args"; then fail "$other: swiftc got -dead_strip"; fi
+done
+restore_manifest
+reset_stubs
+
+# --- Launch symbols: UIKit names newer than iOS 16 in the archive, for ipa, sim and catalyst ------
+# The passing fixture holds the archive's other UIAccessibility names and a longer name with a
+# listed one inside; the failing one adds a listed name, and the other two are added in turn.
+for launch_route in ipa sim catalyst; do
+  for launch_name in _UIAccessibilityTraitToggleButton _UIAccessibilitySpeechAttributeAnnouncementPriority \
+    _UIAccessibilityPriorityHigh; do
+    use_route "$launch_route"
+    if [ "$launch_name" = _UIAccessibilityTraitToggleButton ]; then
+      export NM_ARCHIVE_UNDEFINED="$fixtures/nm-archive-undefined-toggle.txt"
+    else
+      NM_ARCHIVE_UNDEFINED="$(with_line "$fixtures/nm-archive-undefined-pass.txt" "$launch_name")"
+      export NM_ARCHIVE_UNDEFINED
+    fi
+    run "$launch_route"
+    expect_refused "$launch_route, $launch_name" 1
+    expect_err "$launch_route, $launch_name" "nm: the archive needs $launch_name, which exists from iOS 17"
+    if [[ "$calls" == *swiftc* ]]; then fail "$launch_route, $launch_name: swiftc ran"; fi
+  done
+  # Object names and no symbol: nothing was read.
+  use_route "$launch_route"
+  printf '%s\n' 'libframebind_gallery_apple.a(core.o):' >"$work/no-archive-names.txt"
+  export NM_ARCHIVE_UNDEFINED="$work/no-archive-names.txt"
+  run "$launch_route"
+  expect_refused "$launch_route, nm -u prints no archive symbol" 2
+  expect_err "$launch_route, nm -u prints no archive symbol" "nm failed (see target/apple/"
+done
+use_route sim
+export NM_ARCHIVE_UNDEFINED_X86_64="$fixtures/nm-archive-undefined-toggle.txt"
+run sim
+expect_refused "sim launch symbols, x86_64 archive" 1
+# The Mac library has no UIKit: the mac route does not read for them.
+use_route mac
+export NM_ARCHIVE_UNDEFINED="$fixtures/nm-archive-undefined-toggle.txt"
+run mac
+expect_status "mac, no launch-symbol check" 0
+if [[ "$calls" == *"|-u "* ]]; then fail "mac: the launch-symbol check ran ($calls)"; fi
+reset_stubs
+
 # --- A missing icon fails every app route before the signature -------------------------------------
 # actool exits 0 when the catalog holds no image for the platform; the route reads what it wrote.
 for entry in "catalyst|otool-pass.txt" "mac|otool-macos14-pass.txt" "ipa|otool-platform-2.txt" \
@@ -2273,7 +2746,7 @@ write_pin forge
 reset_stubs
 run catalyst
 expect_status "forge catalyst" 0
-want="xcrun forge-pin cargo forge-units nm xcrun xcrun codesign otool cargo forge-units "
+want="xcrun forge-pin cargo forge-units nm nm xcrun xcrun codesign otool cargo forge-units "
 if [ "$(tools_of)" != "$want" ]; then fail "forge catalyst order: '$(tools_of)', expected '$want'"; fi
 want_forge="forge-pin check"$'\n'"$(units_args aarch64-apple-ios-macabi debug)"$'\n'"$(units_args aarch64-apple-ios debug)"
 if [ "$(forge_calls)" != "$want_forge" ]; then fail "forge catalyst: forge steps '$(forge_calls)'"; fi
@@ -2348,7 +2821,7 @@ reset_stubs
 export OTOOL_FIXTURE="$fixtures/otool-platform-2.txt"
 run ipa --release
 expect_status "forge ipa" 0
-want="xcrun forge-pin cargo forge-units nm xcrun xcrun codesign otool zip "
+want="xcrun forge-pin cargo forge-units nm nm xcrun xcrun nm strings otool otool otool codesign otool zip "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "forge ipa order: '$(tools_of)', expected '$want' with plutil"; fi
 if [ "$(forge_calls)" != "forge-pin check"$'\n'"$(units_args aarch64-apple-ios release)" ]; then
   fail "forge ipa: forge steps '$(forge_calls)'"
@@ -2364,7 +2837,7 @@ reset_stubs
 export OTOOL_FIXTURE="$fixtures/otool-sim-pass.txt"
 run sim --release
 expect_status "forge sim" 0
-want="xcrun forge-pin cargo forge-units cargo nm nm xcrun xcrun xcrun xcrun xcrun codesign otool otool ditto "
+want="xcrun forge-pin cargo forge-units cargo nm nm nm nm xcrun xcrun xcrun xcrun xcrun nm strings otool otool otool nm strings otool otool otool codesign otool otool ditto "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "forge sim order: '$(tools_of)', expected '$want' with plutil"; fi
 if [ "$(forge_calls)" != "forge-pin check"$'\n'"$(units_args aarch64-apple-ios-sim release)" ]; then
   fail "forge sim: forge steps '$(forge_calls)'"

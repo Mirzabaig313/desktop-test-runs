@@ -10,7 +10,7 @@ use framebind_core::{
 };
 
 use crate::TextValue;
-use crate::button::{ButtonVariant, button};
+use crate::button::{ButtonVariant, OnContainer, button};
 use crate::containers::{hidden, row};
 use crate::look::theme_source;
 use crate::overlay_warnings;
@@ -66,12 +66,11 @@ pub enum DialogMotion {
     /// On its default spring (stiffness 60, damping ratio 0.7, the maintainer's tuning on the
     /// phone; [`Dialog::island_spring`] sets another) it takes about 1 s to settle at 120 Hz and
     /// 1.5 s at 60 Hz, against 220 ms for the platform motion's enter, so it draws more frames.
-    /// A frame that moves only the shape makes 8 heap operations and a frame in which the
-    /// content also fades 12, the platform motion's frame. Some frames make more: the first
-    /// frame of the enter 16, the frame on which the actions are enabled 30, the end of the
-    /// content's fade 14 and the last frame of the enter 18; the first frame of the exit 23, the
-    /// frame on which the actions are disabled again 26 and the last frame of the exit 25. The
-    /// dialog asks for no frame at rest. The shape is drawn by a canvas behind the card; the
+    /// A frame that moves only the shape, and a frame in which the content also fades, make no
+    /// heap operation, as the platform motion's frame. Some frames make some: the first frame
+    /// of the enter 15 and the frame on which the actions are enabled 2; the first frame of the
+    /// exit 14, the frame on which the actions are disabled again 2 and the last frame of the
+    /// exit 12. The dialog asks for no frame at rest. The shape is drawn by a canvas behind the card; the
     /// card's content is never moved or scaled, so it is drawn at its rest size from the first
     /// frame it shows. Its limits:
     ///
@@ -580,6 +579,7 @@ fn build_actions(
             .map(|(label, mut f)| {
                 let action = button(move || label())
                     .variant(ButtonVariant::Plain)
+                    .on_container(OnContainer::SHEET)
                     .on_tap(move || {
                         // `open` false first: `f` sees it closed, and an `f` that opens it
                         // again keeps it open (the change reaches the dialog only after
@@ -685,7 +685,7 @@ fn bind_opening(cx: &mut BuildCx, o: Opening) {
 
 /// The Back handler of one opening: it closes the dialog, or only takes the Back when the
 /// dialog is not dismissible.
-fn build_back(cx: &mut BuildCx, open: Signal<bool>, dismissible: bool) -> ElementId {
+pub(crate) fn build_back(cx: &mut BuildCx, open: Signal<bool>, dismissible: bool) -> ElementId {
     let back = cx.element();
     cx.bind_layout(back, || inset(0.0));
     cx.set_pass_through(back, true);
@@ -698,14 +698,15 @@ fn build_back(cx: &mut BuildCx, open: Signal<bool>, dismissible: bool) -> Elemen
     back
 }
 
-/// The dialog closed: gives the focus back, and takes `before` out.
-fn give_focus_back(
+/// What took the focus has closed (a dialog's card, a sidebar's pane over the page): gives the focus
+/// back to `before`, and takes it out.
+pub(crate) fn give_focus_back(
     cx: &BuildCx,
     focus: Signal<Option<ElementId>>,
     before: &mut Option<ElementId>,
     in_card: &impl Fn(ElementId) -> bool,
 ) {
-    // Back to where the focus was, unless it moved out of the dialog, and
+    // Back to where the focus was, unless it moved out of what closed, and
     // only to an element that is still there (else to nothing).
     let at = focus.get_untracked();
     let ours = at.is_none_or(|f| in_card(f) || !cx.within(f)(f));

@@ -158,10 +158,31 @@ fn the_mark_changes_with_the_field() {
 
 #[test]
 fn reading_the_field_makes_no_heap_operation() {
-    let (host, _) = focused();
+    let (host, parts) = focused();
     let _serial = heap::exclusive();
-    let mut field = None;
-    let ops = heap::ops_here(|| field = host.core.typing_field());
+    let (mut field, mut focus) = (None, None);
+    let ops = heap::ops_here(|| {
+        field = host.core.typing_field();
+        focus = host.core.focused_element();
+    });
     assert_eq!(ops, 0);
     assert!(field.is_some());
+    assert_eq!(focus, Some(parts.field));
+}
+
+#[test]
+fn the_focus_is_read_as_it_moves() {
+    let (mut host, parts) = field_host();
+    assert_eq!(host.core.focused_element(), None);
+    host.core.app.update(|| parts.focus.set(Some(parts.field)));
+    assert_eq!(host.core.focused_element(), Some(parts.field));
+}
+
+/// A field with no action leaves a held Enter's repeats to the platform, as it does the press.
+#[test]
+fn a_held_enter_with_no_action_is_left() {
+    let (mut host, _) = focused();
+    let enter = key(Key::Enter);
+    assert!(!host.core.key_event(enter));
+    assert!(!host.core.key_event(enter.with_repeat(true)));
 }

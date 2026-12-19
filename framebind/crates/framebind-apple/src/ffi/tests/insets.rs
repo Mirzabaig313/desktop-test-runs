@@ -122,13 +122,15 @@ fn changed_insets_want_a_frame() {
     framebind_host_destroy(host);
 }
 
-/// UI-thread heap operations of one change of the insets through the export: the app's own
-/// writes of the safe area signal (the gallery shell's bindings), no more.
+/// UI-thread heap operations of one change of the insets through the export: none. The app's own
+/// write of the safe area signal reuses its box, and the gallery shell's bindings that read it
+/// rerun off the heap.
 ///
 /// History: 10 with one binding reading the safe area (the old shell's layout binding); 14 since
 /// the tab shell (gallery redesign task 12), where two bindings read it: the content's box and
-/// the tab bar's own box.
-const CHANGED_INSETS_HEAP_OPS: u64 = 14;
+/// the tab bar's own box; 2 since effect reruns keep their lists' room (2026-12-17); 0 since a
+/// set reuses its box (2026-12-18).
+const CHANGED_INSETS_HEAP_OPS: u64 = 0;
 
 #[test]
 fn changed_insets_count_their_heap() {

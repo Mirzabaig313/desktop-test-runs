@@ -22,7 +22,7 @@ mod sequence;
 mod stats_line;
 
 /// The Lab row's place in the Pages list.
-const LAB_PAGE: usize = 8;
+const LAB_PAGE: usize = 9;
 
 /// A phone with the lab page open.
 fn lab() -> Phone {
@@ -299,7 +299,7 @@ fn choosing_a_scene_shows_it_and_rests() {
             } else {
                 // The scene fills the surface: the page draws nothing around it.
                 let counts = shown.instance_counts();
-                assert_eq!(counts == [0; 6], empty, "{label}: {counts:?}");
+                assert_eq!(counts == [0; 7], empty, "{label}: {counts:?}");
             }
             // The caret and the spinner keep a timer; a held back is the host's, not shown.
             let timer = matches!(f.timer, Some(Timer::Caret | Timer::Spinner));

@@ -36,6 +36,17 @@ The crate's API names no platform. The channel, the wire, the platform half's er
 the shared wire vectors are one contract, and a half for another platform answers on the same
 channel and wire. Where no half is registered, `Https::send` returns `HttpsError::Unavailable`.
 
+### Writing a platform half in Rust
+
+A platform half written in Rust uses the module `platform`, which an app does not call:
+`decode_request` reads a request off the channel strictly, `WireRequest::check` repeats every
+check `Https::send` makes against the half's own `AllowedHosts` and the framework's caps,
+`WireRequest::url` gives the URL to send once the check passed, `ReplyWriter` writes the reply
+in one buffer and refuses a status, a kept value or a body the wire does not allow, and
+`ErrorCode` names the codes 1 to 7 with their fixed messages. The half treats every request as
+hostile, since any crate of an app can write to the channel: a request that does not decode or
+fails the check is answered `ErrorCode::Refused` before any connection.
+
 ### What an Android app plans for
 
 - **Process-wide settings.** The platform copies its process-wide TLS defaults

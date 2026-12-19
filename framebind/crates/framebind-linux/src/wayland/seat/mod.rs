@@ -1,13 +1,15 @@
 //! The seat the host takes its input from (`wl_seat`): which one of the compositor's, and which
 //! of its devices the host holds.
 //!
-//! Also which window the seat's pointer is over ([`PointerFocus`]).
+//! Also which window the seat's pointer is over and which has its keyboard ([`WindowFocus`]),
+//! and which window an event of the keyboard is for ([`keyboard_window`]).
 //!
 //! The host follows one seat, the first the compositor lists. When that seat goes away the next
 //! one is taken, and a seat that comes while the host has none is taken too.
 
 use std::ops::RangeInclusive;
 
+use crate::wayland::keyboard::KeyboardSignal;
 use crate::wayland::window::WindowId;
 
 /// The versions of `wl_seat` the host can use. `wl_pointer.frame` and the axis events a touchpad
@@ -59,29 +61,44 @@ pub(crate) fn choose_seat<'a>(
         .map(|seat| (seat.name, seat.version.min(*SEAT_VERSIONS.end())))
 }
 
-/// The window the pointer is over, from its enter to its leave. Only those two events name a
-/// surface; the others are for this window.
+/// The window a device's events are for, from its enter to its leave: the one the pointer is
+/// over, or the one that has the keyboard. Only those two events name a surface; the others are
+/// for this window.
 #[derive(Default)]
-pub(crate) struct PointerFocus {
+pub(crate) struct WindowFocus {
     over: Option<WindowId>,
 }
 
-impl PointerFocus {
-    /// The window the pointer's events are for now.
+impl WindowFocus {
+    /// The window the device's events are for now.
     pub(crate) fn window(&self) -> Option<WindowId> {
         self.over
     }
 
-    /// The pointer entered `window`, or a surface the host did not make (`None`). Returns the
-    /// window to tell of a leave: the one it was over, when its own leave never came.
+    /// The device entered `window`, or a surface the host did not make (`None`). Returns the
+    /// window to tell of a leave: the one it was in, when its own leave never came.
     pub(crate) fn enter(&mut self, window: Option<WindowId>) -> Option<WindowId> {
         let before = std::mem::replace(&mut self.over, window);
         before.filter(|_| before != window)
     }
 
-    /// The pointer left. Returns the window to tell.
+    /// The device left. Returns the window to tell.
     pub(crate) fn leave(&mut self) -> Option<WindowId> {
         self.over.take()
+    }
+}
+
+/// The window an event of the keyboard is for: a key, an enter and a leave go to `focused`, the
+/// window that has the keyboard, and to none without one; the modifiers and the repeat's pace,
+/// which name no surface and may come before any enter, go to `only`, the process's window.
+pub(crate) fn keyboard_window(
+    signal: &KeyboardSignal,
+    focused: Option<WindowId>,
+    only: WindowId,
+) -> Option<WindowId> {
+    match signal {
+        KeyboardSignal::Modifiers(_) | KeyboardSignal::RepeatInfo { .. } => Some(only),
+        KeyboardSignal::Enter | KeyboardSignal::Leave | KeyboardSignal::Key { .. } => focused,
     }
 }
 

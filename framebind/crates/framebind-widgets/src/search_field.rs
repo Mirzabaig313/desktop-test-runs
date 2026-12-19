@@ -90,6 +90,18 @@ impl SearchField {
         self
     }
 
+    /// Takes only the characters `f` accepts, as [`TextField::accept`].
+    pub fn accept(mut self, f: impl Fn(char) -> bool + 'static) -> Self {
+        self.field = self.field.accept(f);
+        self
+    }
+
+    /// Takes at most `n` characters, as [`TextField::max_chars`].
+    pub fn max_chars(mut self, n: usize) -> Self {
+        self.field = self.field.max_chars(n);
+        self
+    }
+
     /// Lets app code move the focus to the field, as [`TextField::focus_handle`].
     pub fn focus_handle(mut self, handle: &FocusHandle) -> Self {
         self.field = self.field.focus_handle(handle);

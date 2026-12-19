@@ -2,14 +2,45 @@
 //! value measured on a Mac Catalyst window (Mac idiom), "HIG" is Apple's Human Interface
 //! Guidelines, "UIKit" is a long-published UIKit default, and "to verify" is a value a device has
 //! not confirmed. Alpha is a byte: a fraction times 255, rounded.
+//!
+//! The colours are Apple's own, for a blend in sRGB. [`colors`] gives the renderer, which blends in
+//! linear light, the colours that draw the same (see [`crate::blend`]). The glass tokens are the
+//! glass pass's and stay as they are.
 
 use framebind_core::{Density, Rgba, ShadowStyle};
 use framebind_widgets::{
     Accent, ButtonShape, CheckboxStyle, ChipStyle, ColorRole, Colors, Controls, GlassTokens, Level,
     Levels, ListStyle, LookInput, Material, Materials, RadioStyle, Radius, SPACE, SearchStyle,
-    SegmentedStyle, SliderStyle, SwitchStyle, TabBarStyle, Theme, ToggleShape, TopBarStyle,
-    TypeScale, TypeStyle, theme,
+    SegmentedStyle, SidebarStyle, SliderStyle, SwitchStyle, TabBarStyle, Theme, ToggleShape,
+    TopBarStyle, TypeScale, TypeStyle, theme,
 };
+
+use crate::blend::{laid_over, matched};
+
+/// The roles that are see-through in Apple's design, or in a button's pressed state, and are used on
+/// a card more than on anything else. The scrim, which covers the whole page, is black: what draws it
+/// right over a card is close to it on every surface.
+pub(crate) const ON_CARD: [ColorRole; 19] = [
+    ColorRole::SurfacePressed,
+    ColorRole::OnSurface,
+    ColorRole::OnSurfaceMuted,
+    ColorRole::PrimaryPressed,
+    ColorRole::Scrim,
+    ColorRole::Separator,
+    ColorRole::Fill,
+    ColorRole::Hover,
+    ColorRole::DangerHover,
+    ColorRole::DangerPressed,
+    ColorRole::SegmentTrack,
+    ColorRole::OnSegmentTrack,
+    ColorRole::AccentTint,
+    ColorRole::AccentTintStrong,
+    ColorRole::OnSurfaceFaint,
+    ColorRole::Icon,
+    ColorRole::FillPressed,
+    ColorRole::SwitchOff,
+    ColorRole::SwitchOffHover,
+];
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba {
     Rgba(r, g, b, a)
@@ -154,8 +185,6 @@ const DANGER_HOVER_ALPHA: u8 = 217;
 /// The fill a filled button draws, at 0.7, while it is pressed: a pressed prominent button dims
 /// the fill it shows (to verify on a device).
 const PRESSED_ALPHA: u8 = 179;
-/// The accent at 0.5 for the focus ring (to verify against the system's focus halo).
-const FOCUS_ALPHA: u8 = 128;
 
 fn palette(dark: bool, density: Density) -> &'static Palette {
     match (density, dark) {
@@ -167,7 +196,7 @@ fn palette(dark: bool, density: Density) -> &'static Palette {
 }
 
 /// `color` with its alpha set to `alpha`.
-const fn with_alpha(color: Rgba, alpha: u8) -> Rgba {
+pub(crate) const fn with_alpha(color: Rgba, alpha: u8) -> Rgba {
     Rgba(color.0, color.1, color.2, alpha)
 }
 
@@ -183,7 +212,24 @@ const fn segment_thumb(dark: bool) -> Rgba {
 
 /// The accent roles: the look's own blue, or the app's accent for the theme. A filled button
 /// takes the accent itself, so the app checks its label's contrast.
+///
+/// Every see-through colour is the one the renderer draws to Apple's result on a card ([`ON_CARD`]),
+/// or one opaque colour for the text of the sidebar, which is on the pane alone.
 fn colors(dark: bool, density: Density, accent: Option<Accent>) -> Colors {
+    let card = palette(dark, density).surface;
+    let apple = apple_colors(dark, density, accent);
+    let on_pane = |role| laid_over(apple.get(role), apple.chrome);
+    ON_CARD
+        .into_iter()
+        .fold(apple, |colors, role| {
+            colors.with_role(role, matched(apple.get(role), card))
+        })
+        .with_role(ColorRole::OnChrome, on_pane(ColorRole::OnChrome))
+        .with_role(ColorRole::OnChromeMuted, on_pane(ColorRole::OnChromeMuted))
+}
+
+/// The colours as Apple gives them.
+pub(crate) fn apple_colors(dark: bool, density: Density, accent: Option<Accent>) -> Colors {
     let (p, s) = (
         palette(dark, density),
         if dark { &DARK_SHARED } else { &LIGHT_SHARED },
@@ -213,7 +259,7 @@ fn colors(dark: bool, density: Density, accent: Option<Accent>) -> Colors {
         .with_role(ColorRole::Separator, p.separator)
         .with_role(ColorRole::Fill, s.fill)
         .with_role(ColorRole::Hover, s.hover)
-        .with_role(ColorRole::Focus, with_alpha(primary, FOCUS_ALPHA))
+        .with_role(ColorRole::Focus, primary)
         .with_role(ColorRole::PrimaryFill, fill)
         .with_role(ColorRole::DangerFill, s.danger)
         .with_role(
@@ -252,6 +298,16 @@ fn colors(dark: bool, density: Density, accent: Option<Accent>) -> Colors {
         .with_role(ColorRole::SwitchOffHover, switch_off)
         .with_role(ColorRole::DangerContainer, s.danger_container)
         .with_role(ColorRole::OnDangerContainer, s.on_danger_container)
+        // The pane's opaque fallback, so the window around a solid pane matches it.
+        .with_role(ColorRole::Chrome, glass_set(dark).fallback_panel)
+        .with_role(ColorRole::OnChrome, p.on_surface)
+        .with_role(ColorRole::OnChromeMuted, p.on_surface_muted)
+        // Apple's accent itself, not the darker button fill, with a white label: 3.52:1 in light
+        // and 3.23:1 in dark, recorded as Apple's own.
+        .with_role(ColorRole::SidebarSelected, primary)
+        .with_role(ColorRole::OnSidebarSelected, ON_PRIMARY)
+        // The accent, as in Apple's own sidebar (HIG, Sidebars).
+        .with_role(ColorRole::SidebarIcon, primary)
 }
 
 /// The on and off tracks of a switch: the iPhone's `systemGreen` and `systemFill` at `Touch`;
@@ -427,6 +483,17 @@ const TAB_BAR: TabBarStyle = TabBarStyle::new(62.0, 0.0, 0.0, 54.0, 22.0, 26.0, 
     .with_label_in_pill()
     .with_label(10.0, SEMIBOLD);
 
+/// The sidebar, for both densities (only a wide `Compact` window shows one): rows of 28 dp, the
+/// Mac's list row, 10 dp in from the pane's sides with a radius of 8, both measured on macOS 27.3.
+/// The pane is 236 dp wide, Soft's width, to verify against the twin, and floats 8 dp inside the
+/// window (WWDC25 says sidebars are inset; to verify against Apple's own apps) with a radius of 8,
+/// concentric with the window's measured 16. The content fills the window beside it.
+const SIDEBAR: SidebarStyle =
+    SidebarStyle::new(236.0, 28.0, 8.0, 10.0, 8.0, 0.0, 0.0).with_pane_radius(8.0);
+/// In light a row's focus ring is in the blue of a filled button, 3.80:1 on the pane, where Apple's
+/// accent is 2.84:1: a keyboard's mark has to reach 3:1. In dark the accent is 4.68:1.
+const SIDEBAR_LIGHT: SidebarStyle = SIDEBAR.with_focus_role(ColorRole::PrimaryFill);
+
 /// Targets are 44 dp on the iPhone and 24 dp on the Mac (HIG, Accessibility; the Mac's 20 pt
 /// controls get a 24 dp hit area). The iPhone's 34.5 dp control height is the iPad idiom's
 /// (Catalyst, a stand-in); a button draws at it and is tapped over the 44 dp target. The Mac's heights are
@@ -434,7 +501,8 @@ const TAB_BAR: TabBarStyle = TabBarStyle::new(62.0, 0.0, 0.0, 54.0, 22.0, 26.0, 
 /// height) and 24 dp on the Mac (design 8.3's 20 dp thumb in a 2 dp inset, to verify), and its
 /// chosen label is semibold. The focus ring is 3 dp outside the control with no gap; it shows only after key
 /// input, so the iPhone keeps it for a hardware keyboard.
-fn controls(density: Density) -> Controls {
+fn controls(dark: bool, density: Density) -> Controls {
+    let sidebar = if dark { SIDEBAR } else { SIDEBAR_LIGHT };
     match density {
         Density::Compact => Controls::new(24.0, 24.0, 28.0, 0.5, 0.5, 3.0, 0.0)
             .with_button_shape(ButtonShape::Rounded(6.0))
@@ -459,7 +527,8 @@ fn controls(density: Density) -> Controls {
             ))
             .with_checkbox(CHECKBOX_STYLE_COMPACT)
             .with_radio(RADIO_COMPACT)
-            .with_slider(SLIDER_COMPACT),
+            .with_slider(SLIDER_COMPACT)
+            .with_sidebar(sidebar),
         _ => Controls::new(44.0, 34.5, 44.0, 0.0, 0.5, 3.0, 0.0)
             .with_button_shape(ButtonShape::Capsule)
             .with_toggle_shape(ToggleShape::Track)
@@ -479,7 +548,8 @@ fn controls(density: Density) -> Controls {
             .with_search(SearchStyle::new(true, ColorRole::Fill, None))
             .with_checkbox(CHECKBOX_STYLE_TOUCH)
             .with_radio(RADIO_TOUCH)
-            .with_slider(SLIDER_TOUCH),
+            .with_slider(SLIDER_TOUCH)
+            .with_sidebar(sidebar),
     }
 }
 
@@ -489,6 +559,8 @@ struct GlassSet {
     tint: Rgba,
     /// A sheet: the thickest (an estimate).
     tint_sheet: Rgba,
+    /// A panel of text rows, the sidebar: read off the system's own sidebar on macOS 27.3.
+    tint_panel: Rgba,
     /// The rim light's strongest stop (measured by eye).
     highlight: Rgba,
     /// The 0.5 dp edge that keeps the surface on white (measured by eye).
@@ -497,38 +569,65 @@ struct GlassSet {
     contrast_edge: Rgba,
     /// The solid fill drawn instead of glass.
     fallback: Rgba,
+    /// The same for a panel: in light `tint_panel` over the Mac's page, so that the pane stands out
+    /// from it, and in dark the colour the system's sidebar draws over a plain window, measured on
+    /// macOS 27.3.
+    fallback_panel: Rgba,
 }
 
 const LIGHT_GLASS: GlassSet = GlassSet {
     tint: rgba(255, 255, 255, 61),
     tint_sheet: rgba(255, 255, 255, 148),
+    tint_panel: rgba(226, 226, 229, 128),
     highlight: rgba(255, 255, 255, 242),
     edge: rgba(0, 0, 0, 18),
     contrast_edge: rgba(0, 0, 0, 115),
     fallback: rgb(246, 246, 248),
+    fallback_panel: rgb(231, 231, 232),
 };
 const DARK_GLASS: GlassSet = GlassSet {
     tint: rgba(40, 40, 44, 41),
     tint_sheet: rgba(30, 30, 32, 143),
+    tint_panel: rgba(46, 47, 50, 115),
     highlight: rgba(255, 255, 255, 107),
     edge: rgba(0, 0, 0, 71),
     contrast_edge: rgba(255, 255, 255, 115),
     fallback: rgb(38, 38, 40),
+    fallback_panel: rgb(37, 38, 40),
 };
+
+fn glass_set(dark: bool) -> &'static GlassSet {
+    if dark { &DARK_GLASS } else { &LIGHT_GLASS }
+}
 
 /// How far a regular surface blurs what is under it, in dp.
 const BLUR_DP: f32 = 12.0;
 /// How far a sheet blurs what is under it, in dp.
 const SHEET_BLUR_DP: f32 = 28.0;
+/// How far a sidebar blurs what is under it, in dp.
+const PANEL_BLUR_DP: f32 = 22.0;
 /// The band where the edge bends the backdrop, in dp (an estimate).
 const LENS_DP: f32 = 12.0;
 const EDGE_DP: f32 = 0.5;
 const CONTRAST_EDGE_DP: f32 = 1.0;
 
+/// How thick a glass surface is: its tint, its blur in dp and the fill drawn instead of it.
+#[derive(Clone, Copy)]
+struct Thickness {
+    tint: Rgba,
+    blur: f32,
+    fallback: Rgba,
+}
+
 /// A glass surface's tokens. With Reduce Transparency, Increase Contrast or power saving it is
 /// the opaque fallback: no blur, no lens, no rim light. Increase Contrast also gives it a 1 dp
 /// edge.
-fn glass_surface(set: &GlassSet, sheet: bool, input: LookInput) -> Material {
+fn glass_surface(set: &GlassSet, thickness: Thickness, input: LookInput) -> Material {
+    let Thickness {
+        tint,
+        blur,
+        fallback,
+    } = thickness;
     let border = if input.increase_contrast {
         (CONTRAST_EDGE_DP, set.contrast_edge)
     } else if input.reduce_transparency || input.power_saving {
@@ -538,49 +637,40 @@ fn glass_surface(set: &GlassSet, sheet: bool, input: LookInput) -> Material {
     };
     let opaque = input.reduce_transparency || input.increase_contrast || input.power_saving;
     let glass = if opaque {
-        GlassTokens::new(
-            set.fallback,
-            set.fallback,
-            0.0,
-            0.0,
-            CLEAR,
-            border,
-            set.fallback,
-        )
+        GlassTokens::new(fallback, fallback, 0.0, 0.0, CLEAR, border, fallback)
     } else {
-        let (tint, blur) = if sheet {
-            (set.tint_sheet, SHEET_BLUR_DP)
-        } else {
-            (set.tint, BLUR_DP)
-        };
-        GlassTokens::new(
-            tint,
-            tint,
-            blur,
-            LENS_DP,
-            set.highlight,
-            border,
-            set.fallback,
-        )
+        GlassTokens::new(tint, tint, blur, LENS_DP, set.highlight, border, fallback)
     };
     Material::Glass(glass)
 }
 
-/// Bars, floating controls and sheets are glass; a card, a grouped inset group, stays a solid
+/// Bars, floating controls, sheets and the sidebar are glass; a card, a grouped inset group, stays a solid
 /// `Surface` (HIG, Materials: not in the content layer). The tint over clear content is one value
 /// for both tints until the glass pass.
 fn materials(input: LookInput) -> Materials {
-    let set = if input.dark {
-        &DARK_GLASS
-    } else {
-        &LIGHT_GLASS
+    let set = glass_set(input.dark);
+    let regular = Thickness {
+        tint: set.tint,
+        blur: BLUR_DP,
+        fallback: set.fallback,
+    };
+    let sheet = Thickness {
+        tint: set.tint_sheet,
+        blur: SHEET_BLUR_DP,
+        ..regular
+    };
+    let panel = Thickness {
+        tint: set.tint_panel,
+        blur: PANEL_BLUR_DP,
+        fallback: set.fallback_panel,
     };
     Materials::new(
-        glass_surface(set, false, input),
-        glass_surface(set, false, input),
-        glass_surface(set, true, input),
+        glass_surface(set, regular, input),
+        glass_surface(set, regular, input),
+        glass_surface(set, sheet, input),
         Material::Solid(ColorRole::Surface),
     )
+    .with_sidebar(glass_surface(set, panel, input))
 }
 
 /// The Glass look's theme for `input`.
@@ -592,7 +682,7 @@ pub(crate) fn glass_theme(input: LookInput) -> Theme {
         SPACE,
         radius,
     )
-    .with_controls(controls(input.density))
+    .with_controls(controls(input.dark, input.density))
     .with_materials(materials(input))
     .with_levels(levels(input.density))
 }

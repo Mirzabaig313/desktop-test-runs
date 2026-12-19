@@ -67,7 +67,8 @@ impl Mods {
         })
     }
 
-    /// The app's modifiers: Shift as it is, and Control as given.
+    /// The app's modifiers: Shift as it is, and Control as given. Command is never one of them: a
+    /// field takes no character with it, and the table maps its keys.
     fn for_app(self, ctrl: bool) -> Modifiers {
         Modifiers {
             shift: self.shift,
@@ -184,9 +185,24 @@ fn is_paste(named: Key, mods: Mods) -> bool {
     plain && matches!(named, Key::Char(letter) if letter.eq_ignore_ascii_case(&'v'))
 }
 
+/// Whether a press with Command held is the Mac's key for a sidebar: Control-Command-S, nothing
+/// else held.
+fn is_sidebar(named: Key, mods: Mods) -> bool {
+    let chord = mods.control && !(mods.shift || mods.option);
+    chord && matches!(named, Key::Char(letter) if letter.eq_ignore_ascii_case(&'s'))
+}
+
 /// A key with Command held. Only the rows of the table are the app's; Shift, Control and Option
-/// with a row's key make another shortcut, which is the system's.
+/// with a row's key make another shortcut, which is the system's, but for Control-Command-S.
 fn command_row(named: Key, mods: Mods) -> Route {
+    if is_sidebar(named, mods) {
+        // The one key the app gets with Command as it is: the sidebar's shortcut.
+        let mods = Modifiers {
+            meta: true,
+            ..mods.for_app(true)
+        };
+        return Route::App(Key::Char('s'), mods);
+    }
     if mods.control || mods.option {
         return Route::PassOn;
     }

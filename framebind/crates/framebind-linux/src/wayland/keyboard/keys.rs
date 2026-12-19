@@ -32,6 +32,7 @@ pub(crate) const NEXT: u32 = 0xff56;
 pub(crate) const END: u32 = 0xff57;
 pub(crate) const INSERT: u32 = 0xff63;
 pub(crate) const MENU: u32 = 0xff67;
+pub(crate) const KP_SPACE: u32 = 0xff80;
 pub(crate) const KP_TAB: u32 = 0xff89;
 pub(crate) const KP_ENTER: u32 = 0xff8d;
 pub(crate) const KP_HOME: u32 = 0xff95;
@@ -44,6 +45,8 @@ pub(crate) const KP_NEXT: u32 = 0xff9b;
 pub(crate) const KP_END: u32 = 0xff9c;
 pub(crate) const KP_INSERT: u32 = 0xff9e;
 pub(crate) const KP_DELETE: u32 = 0xff9f;
+pub(crate) const KP_0: u32 = 0xffb0;
+pub(crate) const KP_EQUAL: u32 = 0xffbd;
 pub(crate) const F1: u32 = 0xffbe;
 pub(crate) const F10: u32 = 0xffc7;
 pub(crate) const F24: u32 = 0xffd5;
@@ -57,7 +60,8 @@ pub(crate) const DELETE: u32 = 0xffff;
 ///
 /// With Ctrl, Alt or the logo key held the character is the one a shortcut is named by, not the
 /// one the key types ([`shortcut_character`]). AltGr is none of the three: what it makes is
-/// text.
+/// text. A keypad key whose keysym Shift chose carries no Shift: with Num Lock on, Shift and
+/// keypad 0 is Insert, not Shift+Insert, which pastes.
 pub(super) fn event_of(pressed: &PressedKey, code: u32, mods: Modifiers) -> Option<KeyEvent> {
     let place = evdev_key_code(code);
     let key = match named_key(pressed.symbol, mods) {
@@ -67,12 +71,32 @@ pub(super) fn event_of(pressed: &PressedKey, code: u32, mods: Modifiers) -> Opti
         }
         None => Key::Char(typed_character(pressed)?),
     };
+    let shift_used = pressed.shift_used && (KP_SPACE..=KP_EQUAL).contains(&pressed.symbol);
     let mods = Modifiers {
         // A layout gives Shift+Tab a keysym of its own, whatever made it.
-        shift: mods.shift || pressed.symbol == ISO_LEFT_TAB,
+        shift: (mods.shift && !shift_used) || pressed.symbol == ISO_LEFT_TAB,
         ..mods
     };
     Some(KeyEvent::new(key, mods).with_code(place))
+}
+
+/// Whether a held `key` goes on repeating after the focus moved: Tab and the keys that move the
+/// focus or the caret, which move it themselves. Any other, a character, Enter, Space,
+/// Backspace, Delete and Insert among them, would act on an element the user did not press it
+/// in, which may be a password field.
+pub(super) fn moves_the_focus(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Tab
+            | Key::Left
+            | Key::Right
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+    )
 }
 
 /// The key of a keysym that is no character. Shift+F10 is the context-menu key.
@@ -104,20 +128,47 @@ fn typed_character(pressed: &PressedKey) -> Option<char> {
     pressed.character.filter(|c| !c.is_control())
 }
 
-/// The character a shortcut names a key by, in lower case, as the Windows host gives it: a digit
-/// for a key of the digit row on every layout, else what the key types with nothing held. On a
-/// layout with no Latin letters a letter key is the US one at its place, so Ctrl+C copies there
-/// too.
+/// The character a shortcut names a key by, in lower case: a digit for a key of the digit row
+/// on every layout; on a Latin layout ([`PressedKey::latin`]) what the key types with nothing
+/// held, and never the place, so Ctrl+Ö on a Turkish F layout is `ö` and not the `x` at its
+/// place; on any other the US letter at a letter place, so Ctrl+C copies on a Cyrillic layout,
+/// and what the key types with nothing held elsewhere.
 fn shortcut_character(pressed: &PressedKey, place: KeyCode) -> Option<char> {
     if let Some(digit) = digit_at(place) {
         return Some(digit);
     }
-    let base = pressed.base.filter(|c| !c.is_control());
-    base.filter(char::is_ascii)
-        .or_else(|| letter_at(place))
-        .or(base)
+    let by_place = if pressed.latin {
+        None
+    } else {
+        letter_at(place)
+    };
+    by_place
+        .or(pressed.base.filter(|c| !c.is_control()))
         .or_else(|| typed_character(pressed))
         .map(lower_case)
+}
+
+/// Whether a layout is Latin: the keys at the US layout's letter places hold more ASCII letters
+/// than letters of other scripts with nothing held. `base` gives the character the key with an
+/// evdev code has with nothing held. A layout with no letter there is not Latin. 26 calls.
+pub(crate) fn holds_latin_letters(base: impl Fn(u32) -> Option<char>) -> bool {
+    let (mut ascii, mut other) = (0_u32, 0_u32);
+    for code in letter_places() {
+        match base(code) {
+            Some(c) if c.is_ascii_alphabetic() => ascii += 1,
+            Some(c) if c.is_alphabetic() => other += 1,
+            _ => {}
+        }
+    }
+    ascii > other
+}
+
+/// The evdev codes of the US layout's letter places, `q` to `m`.
+fn letter_places() -> impl Iterator<Item = u32> {
+    /// `KEY_Q` and `KEY_M` in `linux/input-event-codes.h`: the letter places lie between them.
+    const FIRST: u32 = 16;
+    const LAST: u32 = 50;
+    (FIRST..=LAST).filter(|code| letter_at(evdev_key_code(*code)).is_some())
 }
 
 /// The digit of a key of the digit row.

@@ -1,5 +1,17 @@
 # The Rust toolchain of this app, the one Framebind {{version}} is built and tested with, and the
-# two Android targets its library is built for. framebind doctor checks it is installed.
+# targets its libraries are built for. framebind doctor checks it is installed.
 [toolchain]
 channel = "1.100.1"
-targets = ["aarch64-linux-android", "x86_64-linux-android"]
+targets = [
+{{#android}}
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+{{/android}}
+{{#ios}}
+    "aarch64-apple-ios",
+    "aarch64-apple-ios-sim",
+{{/ios}}
+{{#mac}}
+    "aarch64-apple-darwin",
+{{/mac}}
+]

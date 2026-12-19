@@ -7,7 +7,7 @@ use super::dialog::dialog_app;
 use super::snackbar::snackbar_app;
 use super::{FRAME, MS, app_at, bounds, label, middle, run_frames, tap};
 use crate::{column, icon, icon_button, icons, show_snackbar};
-use crate::{scroll_view, text};
+use crate::{scroll_view, text, virtual_list};
 
 /// Rule 6 at rest: an icon and an icon button (also after a press), an open dialog and a
 /// showing snackbar ask for no frame between frames; the snackbar waits only on its 4 s timer.
@@ -81,4 +81,28 @@ fn a_listening_scroll_view_asks_for_nothing() {
     assert!(app.frame(ns + FRAME).is_none(), "at rest after the step");
     assert_eq!(app.next_deadline_ns(), None);
     assert_eq!(heard.get(), 0, "a step at rest tells no phase");
+}
+
+/// A measured list asks for no frame once its rows are measured, and none after a scroll that
+/// brought in rows to measure.
+#[test]
+fn a_measured_list_asks_for_nothing() {
+    let offset = std::rc::Rc::new(std::cell::Cell::new(None));
+    let o = offset.clone();
+    let mut app = app_at(400, 1.0, move || {
+        let s = framebind_core::signal(0.0_f32);
+        o.set(Some(s));
+        virtual_list(|| 1_000, 72.0, |i| text(format!("Row {i}")))
+            .measured()
+            .offset(s)
+    });
+    assert!(app.frame(FRAME).is_none(), "measured, at rest");
+    assert_eq!(app.next_deadline_ns(), None);
+    let s = offset.get().expect("built");
+    app.update(|| s.set(300.0));
+    let mut ns = 2 * FRAME;
+    let (drawn, wants) = run_frames(&mut app, &mut ns, 10);
+    assert_eq!((drawn, wants), (1, false), "one frame builds and measures");
+    assert!(app.frame(ns + FRAME).is_none(), "at rest again");
+    assert_eq!(app.next_deadline_ns(), None);
 }

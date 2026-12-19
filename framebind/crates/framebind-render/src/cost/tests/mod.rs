@@ -387,7 +387,7 @@ fn cost_allocates_nothing() {
         radii: [4.0; 4],
         ..plain(rect(0.0, 0.0, 50.0, 50.0), 128)
     });
-    assert_eq!(s.instance_counts(), [1, 2, 0, 1, 1, 1]);
+    assert_eq!(s.instance_counts(), [1, 0, 2, 0, 1, 1, 1]);
     let mut c = FrameCost::default();
     assert_eq!(heap_ops(|| c = s.cost(SURFACE)), 0);
     assert_eq!(c.instances, 6);
@@ -656,4 +656,5 @@ fn cost_for_allocates_nothing() {
     );
 }
 
+mod glass;
 mod opaque;

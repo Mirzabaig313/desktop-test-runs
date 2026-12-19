@@ -11,6 +11,7 @@ mod chip;
 mod grouped_list;
 mod radio;
 mod search_field;
+mod slider;
 mod switch;
 mod tab_bar;
 mod tokens;
@@ -30,6 +31,7 @@ pub(crate) fn section() -> impl View {
         tab_bar::tab_bar_card(),
         checkbox::checkbox_card(),
         radio::radio_card(),
+        slider::slider_card(),
     ))
     .gap(SPACE.m)
 }

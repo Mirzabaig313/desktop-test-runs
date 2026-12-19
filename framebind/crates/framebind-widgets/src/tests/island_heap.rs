@@ -4,10 +4,14 @@
 //! one "Close" action), over a page of text, as `framebind-gallery`'s `dialog_motion` tests pin
 //! the platform motion on S3's page; the island is chosen with `Dialog::motion`.
 //!
-//! A frame's count is pinned by what the frame does, as runs of equal frames: the motion's own
-//! frames (the shape alone, or the shape and the content's fade) and the frames on which a flag
-//! of the island flips (the latch, the fade's end, the handover). The runs' lengths follow the
-//! spring and the fade times.
+//! A frame's count is pinned by what the frame does, as phases of frames that do the same: the
+//! motion's own frames (the shape alone, or the shape and the content's fade) and the frames on
+//! which a flag of the island flips (the latch, the fade's end, the handover). The phases'
+//! lengths follow the spring and the fade times. Phases of equal counts next to each other read
+//! as one run of frames, so the frames are compared one by one. Most frames make no heap
+//! operation, so a count does not show that a frame moved anything: `dialog_island.rs` checks
+//! what each frame draws (`the_enter_grows_a_pill_into_the_card`,
+//! `the_shape_fades_over_a_third_of_travel`, `a_close_fades_the_content_then_shrinks`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -21,26 +25,28 @@ use crate::{DialogMotion, TypeRole, column, dialog, text};
 /// One frame at 120 Hz. `TestApp::frame` steps 60 Hz, so the clock here is the test's own.
 const FRAME_NS: i64 = 8_333_333;
 /// The platform motion's frame (`MOTION_FRAME_OPS` in the gallery's `dialog_motion` tests).
-const PLATFORM_FRAME_OPS: u64 = 12;
-/// A frame that only moves the shape: the morph written in place and the canvas repainted.
-const SHAPE_FRAME_OPS: u64 = 8;
+const PLATFORM_FRAME_OPS: u64 = 0;
+/// A frame that only moves the shape: the morph written in place and the canvas repainted. The
+/// counts here were recorded again on 2026-12-17, when effect reruns stopped allocating (8, 12,
+/// 16, 30, 14 and 18 before, in this order, for the enter).
+const SHAPE_FRAME_OPS: u64 = 0;
 /// A frame in which the content also fades: the card's opacity binding re-runs on the morph.
-const CONTENT_FRAME_OPS: u64 = 12;
+const CONTENT_FRAME_OPS: u64 = 0;
 /// The first frame of the enter, which also puts the dialog's elements on screen.
-const ENTER_FIRST_FRAME_OPS: u64 = 16;
+const ENTER_FIRST_FRAME_OPS: u64 = 15;
 /// The frame on which the latch sets: the actions are enabled and the shield lets touches in.
-const LATCH_FRAME_OPS: u64 = 30;
+const LATCH_FRAME_OPS: u64 = 2;
 /// The frame on which the content's fade ends, in an enter.
-const FADE_END_FRAME_OPS: u64 = 14;
+const FADE_END_FRAME_OPS: u64 = 0;
 /// The last frame of the enter: the scrim and the card take over their own look.
-const ENTER_LAST_FRAME_OPS: u64 = 18;
+const ENTER_LAST_FRAME_OPS: u64 = 0;
 /// The first frame of the exit: the canvas takes over the look again.
-const EXIT_FIRST_FRAME_OPS: u64 = 23;
+const EXIT_FIRST_FRAME_OPS: u64 = 14;
 /// The frame on which the content's fade out ends in an exit, and the latch clears.
-const LATCH_CLEAR_FRAME_OPS: u64 = 26;
+const LATCH_CLEAR_FRAME_OPS: u64 = 2;
 /// The last frame of the exit, which also takes the dialog's elements off the screen.
-const EXIT_LAST_FRAME_OPS: u64 = 25;
-/// An enter at 120 Hz as runs of (heap operations, frames): the first frame, the shape alone up
+const EXIT_LAST_FRAME_OPS: u64 = 12;
+/// An enter at 120 Hz as phases of (heap operations, frames): the first frame, the shape alone up
 /// to the latch, the latch, the fade in, its end, the shape settling, its last frame drawn at
 /// the card (the spring settled, `p` exactly 1), and the handover.
 const ENTER: [(u64, usize); 7] = [
@@ -52,8 +58,8 @@ const ENTER: [(u64, usize); 7] = [
     (SHAPE_FRAME_OPS, 47),
     (ENTER_LAST_FRAME_OPS, 1),
 ];
-/// An exit at 120 Hz as runs: the first frame, the fade out, its end with the latch cleared, the
-/// shrink, and the last frame.
+/// An exit at 120 Hz as phases: the first frame, the fade out, its end with the latch cleared,
+/// the shrink, and the last frame.
 const EXIT: [(u64, usize); 5] = [
     (EXIT_FIRST_FRAME_OPS, 1),
     (CONTENT_FRAME_OPS, 17),
@@ -61,9 +67,9 @@ const EXIT: [(u64, usize); 5] = [
     (SHAPE_FRAME_OPS, 49),
     (EXIT_LAST_FRAME_OPS, 1),
 ];
-// A shape-only frame makes fewer heap operations than the platform motion's frame, and a frame
-// of the content's fade as many.
-const _: () = assert!(SHAPE_FRAME_OPS < PLATFORM_FRAME_OPS);
+// A shape-only frame, and a frame of the content's fade, make as many heap operations as the
+// platform motion's frame: none.
+const _: () = assert!(SHAPE_FRAME_OPS == PLATFORM_FRAME_OPS);
 const _: () = assert!(CONTENT_FRAME_OPS == PLATFORM_FRAME_OPS);
 /// Time for the warm-up open's announcement to expire (it is kept 1,000 ms), in ms: its expiry
 /// is a tree change of its own.
@@ -222,6 +228,19 @@ fn runs(frames: &[Frame]) -> Vec<(u64, usize)> {
     out
 }
 
+/// The heap operations of each frame of `phases`, one entry a frame.
+fn frames_of(phases: &[(u64, usize)]) -> Vec<u64> {
+    phases
+        .iter()
+        .flat_map(|&(ops, n)| std::iter::repeat_n(ops, n))
+        .collect()
+}
+
+/// The heap operations of each of `frames`.
+fn ops(frames: &[Frame]) -> Vec<u64> {
+    frames.iter().map(|f| f.ops).collect()
+}
+
 /// The indices of the frames after which the tree was rebuilt.
 fn rebuilt(frames: &[Frame]) -> Vec<usize> {
     (0..frames.len()).filter(|&i| frames[i].rebuilt).collect()
@@ -232,13 +251,13 @@ fn island_frames_make_their_pinned_heap_operations() {
     let mut p = Page::new();
     p.warm_up(false);
     let (open, after_open) = p.play(true, false);
-    assert_eq!(runs(&open), ENTER, "{open:?}");
+    assert_eq!(ops(&open), frames_of(&ENTER), "{open:?}");
     assert_eq!(
         after_open, 0,
         "no heap operation in the frame after the enter"
     );
     let (close, after_close) = p.play(false, false);
-    assert_eq!(runs(&close), EXIT, "{close:?}");
+    assert_eq!(ops(&close), frames_of(&EXIT), "{close:?}");
     assert_eq!(
         after_close, 0,
         "no heap operation in the frame after the exit"
@@ -307,7 +326,7 @@ fn a_service_rebuilds_the_tree_on_seven_frames() {
     // Every other frame makes what it makes without a service.
     let quiet = |frames: &[Frame]| {
         let kept: Vec<Frame> = frames.iter().copied().filter(|f| !f.rebuilt).collect();
-        runs(&kept)
+        ops(&kept)
     };
     let enter_quiet = [
         (SHAPE_FRAME_OPS, 46),
@@ -316,13 +335,20 @@ fn a_service_rebuilds_the_tree_on_seven_frames() {
         (SHAPE_FRAME_OPS, 47),
     ];
     let exit_quiet = [(CONTENT_FRAME_OPS, 17), (SHAPE_FRAME_OPS, 49)];
-    assert_eq!(quiet(&open), enter_quiet, "{open:?}");
-    assert_eq!(quiet(&close), exit_quiet, "{close:?}");
+    assert_eq!(quiet(&open), frames_of(&enter_quiet), "{open:?}");
+    assert_eq!(quiet(&close), frames_of(&exit_quiet), "{close:?}");
 }
 
 /// The heap operations of each run of frames, without the runs' lengths.
 fn run_ops(frames: &[Frame]) -> Vec<u64> {
     runs(frames).iter().map(|&(ops, _)| ops).collect()
+}
+
+/// [`run_ops`] of the frames of `phases`: phases of equal counts next to each other are one run.
+fn phase_run_ops(phases: &[(u64, usize)]) -> Vec<u64> {
+    let mut out: Vec<u64> = phases.iter().map(|&(ops, _)| ops).collect();
+    out.dedup();
+    out
 }
 
 #[test]
@@ -333,8 +359,8 @@ fn a_custom_spring_makes_the_same_frames() {
     p.warm_up(false);
     let (open, after_open) = p.play(true, false);
     let (close, after_close) = p.play(false, false);
-    assert_eq!(run_ops(&open), ENTER.map(|(ops, _)| ops), "{open:?}");
-    assert_eq!(run_ops(&close), EXIT.map(|(ops, _)| ops), "{close:?}");
+    assert_eq!(run_ops(&open), phase_run_ops(&ENTER), "{open:?}");
+    assert_eq!(run_ops(&close), phase_run_ops(&EXIT), "{close:?}");
     assert_eq!((after_open, after_close), (0, 0), "nothing after either");
     assert!(
         open.len() > ENTER.iter().map(|r| r.1).sum::<usize>(),

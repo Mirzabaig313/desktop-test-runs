@@ -768,3 +768,25 @@ fn only_a_told_iphone_device_hands_over() {
         assert!(!is_iphone(false, told), "another target: {told:?}");
     }
 }
+
+#[test]
+fn a_field_without_copy_keeps_its_text_from_the_system() {
+    let plain = InputConfig::new(
+        InputKind::Text,
+        EnterAction::Done,
+        true,
+        Capitalize::Sentences,
+    );
+    let (keyboard, return_key, capitalize, flags) = editor_traits(&plain);
+    assert_eq!(flags, 0, "an ordinary field asks for nothing");
+    assert_eq!(
+        editor_traits(&plain.with_copy_allowed(false)),
+        (
+            keyboard,
+            return_key,
+            capitalize,
+            EDITOR_NO_WRITING_TOOLS | EDITOR_NO_SUGGESTIONS
+        ),
+        "no secure entry: it is no secret"
+    );
+}

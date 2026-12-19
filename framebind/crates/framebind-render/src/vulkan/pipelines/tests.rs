@@ -275,7 +275,9 @@ fn the_variant_set_covers_four_kinds_only() {
             Kind::Quad => (&QUAD_LAYOUT, QUAD, false),
             Kind::Glyph => (&GLYPH_LAYOUT, GLYPH, true),
             Kind::ColorGlyph => (&COLOR_GLYPH_LAYOUT, COLOR_GLYPH, true),
-            Kind::Picture | Kind::Line => unreachable!("no picture or line variant"),
+            Kind::Picture | Kind::Glass | Kind::Line => {
+                unreachable!("no picture, glass or line variant")
+            }
         };
         // The variant reads the same instance struct through the same layout, and a glyph
         // variant samples an atlas through the shared glyph pipeline layout.
@@ -471,7 +473,7 @@ fn a_bind_follows_how_its_pipeline_was_made() {
     let expected = |kind| match kind {
         Kind::Glyph => grey,
         Kind::ColorGlyph => colour,
-        Kind::Shadow | Kind::Quad | Kind::Picture | Kind::Line => plain,
+        Kind::Shadow | Kind::Glass | Kind::Quad | Kind::Picture | Kind::Line => plain,
     };
     // Today's five pipelines and the two sets of the colour-only pass: `create_pipelines` gives
     // the glyph layout to the two glyph kinds and the plain one to the rest.

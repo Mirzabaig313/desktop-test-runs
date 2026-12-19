@@ -9,7 +9,7 @@
 //! then kept; an element it replaces is released after the borrow ends.
 
 use std::ffi::c_void;
-use std::ptr::null_mut;
+use std::ptr::{NonNull, null_mut};
 use std::rc::Rc;
 
 use accesskit::{NodeId, TreeId};
@@ -27,11 +27,21 @@ use crate::accessibility::{Shared, Target};
 /// The shared state with the UIKit port's elements.
 pub(crate) type UikitShared = Shared<Retained<Element>>;
 
+/// Whether the object at `address` is a `UIView` (`isKindOfClass:`).
+///
+/// # Safety
+/// `address` points to a live Objective-C object for the call.
+pub(crate) unsafe fn is_view(address: NonNull<c_void>) -> bool {
+    // SAFETY: the caller's duty: a live object, read for this call only.
+    let object = unsafe { address.cast::<AnyObject>().as_ref() };
+    object.downcast_ref::<UIView>().is_some()
+}
+
 /// The host view, retained for the caller's use; `None` before attach and after the glue's drop.
 pub(crate) fn view_of(shared: &UikitShared) -> Option<Retained<UIView>> {
     let address = shared.view()?;
-    // SAFETY: the address is the one `AppleAccessibility::attach` kept, which the code that
-    // attaches the UIKit port must give as a `UIView` (`UikitPort`'s doc). The shell keeps the
+    // SAFETY: the address is the one `AppleAccessibility::attach` kept, and
+    // `AppleHost::accessibility_attach` gives it only after `is_view` said yes. The shell keeps the
     // view alive until `framebind_host_destroy` returns, and the glue forgets the address in
     // its drop, which that destroy runs, so a kept address points at a live view. Retaining it
     // sends no message to this crate's classes.

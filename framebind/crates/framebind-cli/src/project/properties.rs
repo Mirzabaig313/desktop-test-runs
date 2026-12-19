@@ -55,6 +55,13 @@ impl Properties {
             .map(|entry| entry.value.as_str())
     }
 
+    /// Each entry as its key, its value and its line, in the file's order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &str, usize)> {
+        self.entries
+            .iter()
+            .map(|entry| (entry.key.as_str(), entry.value.as_str(), entry.line))
+    }
+
     /// The first key given twice: the lines of its first and second entry.
     pub(crate) fn repeated_key(&self) -> Option<(usize, usize)> {
         let mut first_line: HashMap<&str, usize> = HashMap::new();

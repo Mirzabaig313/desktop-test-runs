@@ -713,8 +713,9 @@ fn a_changed_sync_counts_its_heap() {
 
 /// The heap operations of a sync after one label changed on Home, recorded on the first run:
 /// 386, then 390 since Home has a tree for each layout (2026-12-14: the layout's box and its
-/// keyed binding are four more nodes the consumer reads).
-const CHANGED_SYNC_OPS: u64 = 390;
+/// keyed binding are four more nodes the consumer reads), then 401 since Home lists a tenth page
+/// (2026-12-16: the Lists row's nodes, which the consumer reads too).
+const CHANGED_SYNC_OPS: u64 = 401;
 
 #[test]
 fn a_flushed_action_counts_its_heap() {
@@ -726,8 +727,10 @@ fn a_flushed_action_counts_its_heap() {
     assert_eq!(ops, FLUSHED_ACTION_OPS);
 }
 
-/// The heap operations of a flush that runs one queued click, recorded on the first run.
-const FLUSHED_ACTION_OPS: u64 = 34;
+/// The heap operations of a flush that runs one queued click, recorded on the first run (34
+/// before effect and memo reruns kept their lists' room, 2026-12-17, then 16 before a set
+/// reused its box, 2026-12-18).
+const FLUSHED_ACTION_OPS: u64 = 12;
 
 #[test]
 fn a_flushed_action_settles_to_rest() {

@@ -21,7 +21,7 @@ fn blend_functions_hit_their_edge_cases() {
     let src = [0.3, 0.2, 0.1, 0.5];
     for mode in [
         CompositeMode::Multiply,
-        CompositeMode::Hue,
+        CompositeMode::HslHue,
         CompositeMode::ColorBurn,
     ] {
         let out = composite(mode, src, [0.0; 4]);

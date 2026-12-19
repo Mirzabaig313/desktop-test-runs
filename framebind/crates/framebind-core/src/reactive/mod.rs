@@ -23,8 +23,9 @@ mod tests;
 pub use effect::effect;
 pub(crate) use effect::{Tracker, tracker};
 pub use memo::{Memo, memo};
+pub(crate) use runtime::provide_to;
 pub(crate) use runtime::{FOREIGN_HANDLE, current_runtime_id, extension, read_only};
-pub use runtime::{FlushReport, Runtime, app_local, untrack};
+pub use runtime::{FlushReport, Runtime, app_local, inherited, untrack};
 #[cfg(debug_assertions)]
 pub(crate) use scope::reads_below;
 pub(crate) use scope::{CallScopes, lasting_owner, owner_disposed, scope_below};

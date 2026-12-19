@@ -11,15 +11,16 @@
 #   for example scripts/desktop/run-container.sh scripts/build-desktop.sh linux --check
 #   or scripts/desktop/run-container.sh cargo test --locked --workspace
 # The image's Rust toolchain, components and targets are read from rust-toolchain.toml, so the
-# container builds with the same compiler as this machine. Inside, CARGO_TARGET_DIR is
+# container builds with the same compiler as this machine. forge's version and the SHA-256 of its
+# two Linux assets are read from scripts/forge/. Inside, CARGO_TARGET_DIR is
 # /work/target/container (a Linux build never shares target/debug with a macOS build) and
 # CARGO_INCREMENTAL=0; the crates Cargo downloads stay in the Podman volume framebind-desktop-cargo.
 # TMPDIR, the tests' scratch, is /work/target/container/tmp, emptied before and after the command.
 # The tests' fixture font is outside framebind/: its folder is mounted read-only where their
 # relative paths lead (/website/public/pdf-fonts), when it exists.
 # FRAMEBIND_RENDERER, when set, is passed in. PODMAN names another podman.
-# Exit codes: the command's own; 2 Podman missing, framebind/target cannot be made, the image build
-# failed, or weston did not start;
+# Exit codes: the command's own; 2 a pin this script cannot read, Podman missing, framebind/target
+# cannot be made, the image build failed, or weston did not start;
 # 64 bad arguments.
 set -euo pipefail
 
@@ -58,6 +59,16 @@ if [[ ! "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ -z "$targets" ] ||
   exit 2
 fi
 
+# shellcheck source=../forge-pin.sh
+. "$framebind_dir/scripts/forge-pin.sh"
+pins="$framebind_dir/scripts/forge"
+if ! forge_version="$(pin_value version)" ||
+  ! forge_sha_aarch64="$(pin_value_in "$pins/pin-linux-aarch64.txt" asset_sha256)" ||
+  ! forge_sha_x86_64="$(pin_value_in "$pins/pin-linux-x86_64.txt" asset_sha256)"; then
+  echo "error: scripts/forge/ has no version or Linux asset_sha256" >&2
+  exit 2
+fi
+
 podman="${PODMAN:-podman}"
 if ! command -v "$podman" >/dev/null 2>&1; then
   echo "error: podman not found: install Podman first (desktop spec question 39)" >&2
@@ -72,6 +83,9 @@ image="framebind-desktop:$channel"
   --build-arg "RUST_TOOLCHAIN=$channel" \
   --build-arg "RUST_COMPONENTS=$components" \
   --build-arg "RUST_TARGETS=$targets" \
+  --build-arg "FORGE_VERSION=$forge_version" \
+  --build-arg "FORGE_SHA256_AARCH64=$forge_sha_aarch64" \
+  --build-arg "FORGE_SHA256_X86_64=$forge_sha_x86_64" \
   --file "$framebind_dir/scripts/desktop/Containerfile" "$framebind_dir/scripts/desktop" >&2 ||
   {
     echo "error: podman build failed" >&2

@@ -8,15 +8,15 @@
 # on a device without depth) (`weights.rs`). The lines of a target triple are made on that
 # target: the shadow maths calls the platform's `exp` and `sqrt`.
 # Rewrite with: UPDATE_SCENE_SET=1 cargo test -p framebind-gallery scene_set
-image aarch64-apple-darwin | S1 List | top | Poco X8 Pro | light | size=1268x2756 hash=6aeac2fda1a5a73d hidden_writes=3804
+image aarch64-apple-darwin | S1 List | top | Poco X8 Pro | light | size=1268x2756 hash=70903c16587f3ac5 hidden_writes=3804
 image aarch64-apple-darwin | S1 List | top | Poco X8 Pro | dark | size=1268x2756 hash=74b697e6d25d23bd hidden_writes=3804
 image aarch64-apple-darwin | S1 List | top | Pixel 6 | light | size=1080x2400 hash=a2cee92bb3292d7e hidden_writes=2160
 image aarch64-apple-darwin | S1 List | top | Pixel 6 | dark | size=1080x2400 hash=1b1b20ab280f0b24 hidden_writes=2160
-image aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | light | size=1268x2756 hash=ec9fa91a62af8692 hidden_writes=3804
+image aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | light | size=1268x2756 hash=daa6dd62b1bb3476 hidden_writes=3804
 image aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | dark | size=1268x2756 hash=f2c2bdb7c08c8bda hidden_writes=3804
 image aarch64-apple-darwin | S1 List | scrolled | Pixel 6 | light | size=1080x2400 hash=5113c1eb0b850be7 hidden_writes=2160
 image aarch64-apple-darwin | S1 List | scrolled | Pixel 6 | dark | size=1080x2400 hash=6fdcbcec04005594 hidden_writes=2160
-image aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | light | size=1268x2756 hash=f58d6f8f97e77c5c hidden_writes=3804
+image aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | light | size=1268x2756 hash=8dda7193bbd5e71c hidden_writes=3804
 image aarch64-apple-darwin | S1 List | scrolled 1 px down | Poco X8 Pro | dark | size=1268x2756 hash=8593aa69a956f2da hidden_writes=3804
 image aarch64-apple-darwin | S1 List | scrolled 1 px down | Pixel 6 | light | size=1080x2400 hash=e4221a69d0b693e0 hidden_writes=2160
 image aarch64-apple-darwin | S1 List | scrolled 1 px down | Pixel 6 | dark | size=1080x2400 hash=e1981b394609dbbe hidden_writes=2160

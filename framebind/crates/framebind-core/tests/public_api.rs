@@ -23,6 +23,7 @@ mod surface;
 )]
 mod paths {
     use framebind_core::Adjust;
+    use framebind_core::EXTRA_ACTION_CLASS;
     use framebind_core::FieldKeyRules;
     use framebind_core::KeyCode;
     use framebind_core::PointerButton;
@@ -45,18 +46,18 @@ mod paths {
     };
     use framebind_core::reactive::{
         FlushReport, Memo, Runtime, Scope, Signal, app_local, create_root_scope, create_scope,
-        effect, memo, on_cleanup, signal, untrack,
+        effect, inherited, memo, on_cleanup, signal, untrack,
     };
     use framebind_core::testing::{AppCounts, InstanceData, instances};
     use framebind_core::{
         AccessibilityChange, Align, Animated, App, Axis, AxisScroll, BackEdge, BackEvent, BuildCx,
         Capitalize, ClassCost, DEFAULT_MAX_LEN_BYTES, DOUBLE_TAP_NS, Dimension, Direction, Easing,
-        Edges, EditBuffer, EditColors, EditGeometry, Editable, ElementId, EnabledValue,
+        Edges, EditBuffer, EditColors, EditFilter, EditGeometry, Editable, ElementId, EnabledValue,
         EnterAction, Env, FillRule, FlexWrap, FlingAxis, FlingConfig, FlingCurve, FlingId,
-        FlingSample, FlingState, FocusHandle, FrameCost, FrameOutput, FrameReport, HostFling,
-        IconData, IconProblem, ImeEdit, ImeSelection, ImeText, InputConfig, InputKind, Justify,
-        Key, KeyEvent, LONG_PRESS_MS, LayoutFrame, LayoutStyle, LiveRegion, LockedMemory, MAX_DP,
-        MAX_HOST_FLINGS, MAX_INBOX_VALUES, MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS,
+        FlingSample, FlingState, FocusHandle, FrameCost, FrameOutput, FrameReport, GlassLevel,
+        HostFling, IconData, IconProblem, ImeEdit, ImeSelection, ImeText, InputConfig, InputKind,
+        Justify, Key, KeyEvent, LONG_PRESS_MS, LayoutFrame, LayoutStyle, LiveRegion, LockedMemory,
+        MAX_DP, MAX_HOST_FLINGS, MAX_INBOX_VALUES, MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS,
         MAX_PATH_POINTS, MAX_PATH_VERBS, MAX_POLYLINE_POINTS, MAX_TRANSFORM_SCALE,
         MIN_TRANSFORM_SCALE, MenuAction, Modifiers, Motion, Offsets, PaintRect, Painter, PanEvent,
         PanPhase, Path, PlatformRequest, PointerEvent, PointerKind, PointerPhase, Position,
@@ -65,8 +66,8 @@ mod paths {
         StageChoice, TextInputConfig, TextPainter, TextStyle, Ticker, Timer, Transform, Tween,
         UI_CHANNEL_CAPACITY, UiSendError, UiSender, Urgency, View, Visual, Warning, WindowSize,
         after, announce, clipboard_copy, clipboard_cut, clipboard_paste, frame_time, host_fling,
-        locked_memory, reveal_focus_again, show_keyboard, spawn, spring, ticker, tween, ui_channel,
-        warn, wipe_sensitive,
+        locked_memory, provide, reveal_focus_again, show_keyboard, spawn, spring, ticker, tween,
+        ui_channel, warn, wipe_sensitive,
     };
 }
 

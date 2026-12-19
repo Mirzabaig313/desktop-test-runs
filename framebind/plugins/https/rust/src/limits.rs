@@ -1,7 +1,9 @@
 //! The limits of a request, a response, a message and a configuration, one named constant each.
 //! The configuration check in `config/` applies the host and configuration limits, and the
 //! request check in `request.rs` the request limits; the reply decoder in `wire/decode.rs` applies
-//! `MAX_KEPT_VALUE_BYTES` and the request's body cap to a reply.
+//! `MAX_KEPT_VALUE_BYTES` and the request's body cap to a reply. On a platform half written in
+//! Rust, `platform/` applies the request limits to a request read off the wire, and
+//! `MAX_KEPT_VALUE_BYTES` and the request's body cap to the reply it writes.
 
 /// The largest message either way: `MAX_BODY_BYTES` plus 64 KiB for the URL, the headers and the
 /// framing. Kotlin twin `HttpsPlugin.MAX_MESSAGE_BYTES`.

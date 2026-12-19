@@ -10,9 +10,12 @@ use framebind_test::{TestApp, TestAppConfig};
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// The heap operations of a signal write that reruns one binding: the runtime's own cost
-/// (`docs/architecture.md` §8), the number `hover_heap.rs` pins for the same kind of write.
-const BINDING_WRITE_OPS: u64 = 10;
+/// The heap operations of a signal write that reruns one binding: none. The new value takes the
+/// old one's place in its box (`Signal::set`), and the write's walk and the binding's rerun
+/// touch no heap, as the runtime keeps its lists' room (`reactive_heap.rs`,
+/// `docs/architecture.md` §8; 10 before 2026-12-17, then 2, the box, before 2026-12-18).
+/// The number `hover_heap.rs` pins for the same kind of write.
+const BINDING_WRITE_OPS: u64 = 0;
 
 /// A window that reads its size in an effect, drawn and at rest.
 fn window() -> (TestApp, Env) {

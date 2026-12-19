@@ -55,6 +55,9 @@ pub const SCROLL_END: i32 = 3;
 /// `framebind_host_scroll`'s `phase`: the system cancelled or failed it. The app gets an end with
 /// no velocity, and a Back swipe ends as cancelled.
 pub const SCROLL_CANCEL: i32 = 4;
+/// `framebind_host_scroll`'s `phase`: two fingers came to rest on the trackpad and have not moved.
+/// What glides under the pointer stops. It starts no scroll, so no end or cancel follows it.
+pub const SCROLL_TOUCH_DOWN: i32 = 5;
 
 /// `framebind_host_back`'s `kind`: a back gesture started. The same number as
 /// `framebind_host`'s `BACK_STARTED`, which the function hands on (`tests/header.rs` compares
@@ -229,6 +232,23 @@ pub const MENU_COPY: i32 = 1;
 pub const MENU_PASTE: i32 = 2;
 /// `EDIT_MENU`'s `a`: select all.
 pub const MENU_SELECT_ALL: i32 = 3;
+
+/// `framebind_host_menu_enabled`'s answer, a bit: the Cut item of a menu bar does something now.
+/// The first four bits are `1 << MENU_*`.
+pub const MENU_ENABLED_CUT: u32 = 1;
+/// `framebind_host_menu_enabled`'s answer, a bit: Copy does something now.
+pub const MENU_ENABLED_COPY: u32 = 2;
+/// `framebind_host_menu_enabled`'s answer, a bit: Paste does something now, when the pasteboard
+/// holds a text (nothing reads the pasteboard to find out).
+pub const MENU_ENABLED_PASTE: u32 = 4;
+/// `framebind_host_menu_enabled`'s answer, a bit: Select All does something now.
+pub const MENU_ENABLED_SELECT_ALL: u32 = 8;
+/// `framebind_host_menu_enabled`'s answer, a bit: a sidebar that can be hidden and shown is on
+/// screen, so Control-Command-S does something now.
+pub const MENU_ENABLED_SIDEBAR: u32 = 16;
+/// `framebind_host_menu_enabled`'s answer, a bit: the app can go back, so Command-[ does something
+/// now.
+pub const MENU_ENABLED_BACK: u32 = 32;
 
 /// `framebind_host_set_device`'s `device`: anything but an iPhone or iPad running its own build:
 /// Mac Catalyst, an iPhone app on a Mac ("Designed for iPhone", PlayCover) or on visionOS, the

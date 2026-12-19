@@ -36,8 +36,8 @@ pub(crate) use enabled::is_enabled;
 use error::{ErrorLine, build_error_line};
 use eye::build_eye;
 use geometry::{TextPlace, follow_caret, size_viewport};
-use input::{connect_text_input, notify_changes};
-use layout::{fill_viewport, style_box};
+use input::{connect_text_input, notify_changes, set_filter};
+use layout::{build_cursor_cover, fill_viewport, style_box};
 use menu::{Controls, Touch};
 use read_only::is_read_only;
 use slots::{Slots, build_clear, build_leading};
@@ -60,6 +60,8 @@ type Reader = Rc<dyn Fn() -> String>;
 type ErrorMessage = Box<dyn Fn() -> Option<String>>;
 /// What [`TextField::read_only`] reads.
 type ReadOnlyValue = Box<dyn Fn() -> bool>;
+/// What [`TextField::accept`] asks about each character.
+type AcceptChar = Box<dyn Fn(char) -> bool>;
 
 /// A text field: see [`text_field`] and [`secret_field`].
 pub struct TextField {
@@ -86,6 +88,10 @@ pub struct TextField {
     copy_allowed: bool,
     /// What a search field adds; `None` for every other field.
     slots: Option<Slots>,
+    /// What [`TextField::accept`] set; `None`: every character.
+    accept: Option<AcceptChar>,
+    /// What [`TextField::max_chars`] set; `None`: no limit.
+    max_chars: Option<usize>,
 }
 
 /// A one-line field over `buffer`: a box with a 1 dp `Outline` border (2 dp `Primary` while it
@@ -101,6 +107,10 @@ pub struct TextField {
 ///   selection word by word. Off the text (past a line's end, on an empty line, below the
 ///   last line) either places the caret with its handle instead, and a drag moves it. Both
 ///   show the menu.
+/// - **A right click** (two fingers on a trackpad) focuses it and opens the menu at the pointer,
+///   inside the window. On the selection it keeps it; on other text it selects the word there, as
+///   a Mac does, and off the text it places the caret. The context-menu key opens the menu over
+///   the caret or the selection.
 /// - **Handles** (22 dp `Primary`, painted above everything): a round one under the caret
 ///   after a tap, hidden 4 s after the last touch or edit (a tap on it shows the menu), and
 ///   two teardrops at the selection's ends while there is a selection. Dragging one moves its
@@ -147,6 +157,8 @@ pub fn text_field(buffer: Signal<EditBuffer>) -> TextField {
         reveal_text: None,
         copy_allowed: true,
         slots: None,
+        accept: None,
+        max_chars: None,
     }
 }
 
@@ -400,6 +412,7 @@ fn attach_controls(
         touch,
         enabled: p.enabled,
         read_only: p.read_only,
+        secret_copies: cx.env().secret_copies,
         copy_allowed: p.copy_allowed,
     };
     children.extend(menu::build(cx, controls));
@@ -426,6 +439,8 @@ impl View for TextField {
             reveal_text,
             copy_allowed,
             slots,
+            accept,
+            max_chars,
         } = self;
         let multiline = lines.is_some();
         let mut p = create_parts(cx, buffer, secret, multiline);
@@ -456,6 +471,7 @@ impl View for TextField {
         let mut children = Vec::new();
         children.extend(slots.as_ref().map(|_| build_leading(cx, p)));
         children.push(p.viewport);
+        children.extend(enabled.map(|value| build_cursor_cover(cx, value, p.source)));
         children.extend(eye);
         if let Some(slots) = slots {
             children.extend(build_clear(cx, p, slots.clear_label(), enabled));
@@ -475,6 +491,7 @@ impl View for TextField {
         hide_controls(cx, p, controls.touch);
         handle_touches(cx, p.field, p.focus, controls);
         connect_text_input(cx, p, editable, kind, capitalize, action);
+        set_filter(cx, p.field, accept, max_chars, multiline);
         p.field
     }
 }

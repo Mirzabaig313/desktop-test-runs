@@ -106,6 +106,7 @@ fn field(cx: &mut BuildCx, runs: &Rc<Runs>) -> ElementId {
                 suggestions: true,
                 capitalize: Capitalize::Sentences,
                 read_only: false,
+                copy_allowed: true,
             }),
             on_action: None,
             on_menu: Some(Box::new(move |_| menu())),
@@ -271,4 +272,28 @@ fn repeat_runs_nothing_and_is_handled() {
     let held = KeyEvent::new(Key::Char('s'), CTRL_META).with_repeat(true);
     assert!(b.app.key_event(held));
     assert_eq!((b.runs.s.get(), b.runs.s_later.get()), (0, 0));
+}
+
+#[test]
+fn has_shortcut_follows_the_bound_and_shown() {
+    let mut b = built();
+    let s = Key::Char('s');
+    assert!(b.app.has_shortcut(s, CTRL_META));
+    assert!(!b.app.has_shortcut(s, CTRL), "its exact modifiers");
+    assert!(!b.app.has_shortcut(Key::Char('q'), CTRL_META), "not bound");
+    assert!(
+        !b.app.has_shortcut(Key::Char('u'), CTRL_META),
+        "never painted"
+    );
+    assert!(b.app.has_shortcut(Key::Char('m'), CTRL_META));
+    let modal = b.modal;
+    b.app.update(|| modal.set(true));
+    let _ = b.app.frame(1);
+    assert!(!b.app.has_shortcut(s, CTRL_META), "behind the modal");
+    assert!(b.app.has_shortcut(Key::Char('m'), CTRL_META), "inside it");
+    assert_eq!(
+        (b.runs.s.get(), b.runs.s_later.get(), b.runs.m.get()),
+        (0, 0, 0),
+        "asking runs nothing"
+    );
 }

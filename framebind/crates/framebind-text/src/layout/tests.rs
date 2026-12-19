@@ -352,7 +352,8 @@ fn cbdt_glyphs_decode_with_their_bearings() {
 
 #[test]
 fn colr_layers_draw_with_a_black_foreground() {
-    // COLR version 1 that also has version 0 records: swash draws those layers.
+    // COLR version 1 that also has version 0 records: the whole font is drawn from its
+    // version 0 layers.
     let font = Font::from_bytes(crate::test_support::colr_font_bytes(1), 0).expect("font");
     assert_eq!(font.color_format(), ColorFormat::Layers);
     let mut p = TextPainter::new(font);
@@ -371,7 +372,7 @@ fn colr_layers_draw_with_a_black_foreground() {
     let solid = |g| -> Vec<[u8; 3]> {
         color_texels(&ups, g)
             .chunks(4)
-            // swash's layer blending tops out just under 255.
+            // Only the opaque inside, not the antialiased edge.
             .filter(|t| t[3] >= 250)
             .map(|t| [t[0], t[1], t[2]])
             .collect()
@@ -1587,11 +1588,12 @@ fn assert_hashes(got: &[(String, u64)], pinned: Option<&[(String, u64)]>) {
 /// One hash per class, by the target triple they were recorded on (macOS 27.3 for the Apple
 /// row), recorded from swash's output. The outline, bold and variable classes are drawn by the
 /// outline path (`raster/outline.rs`) now: `outlines_match_swash` found no byte of theirs that
-/// differs from swash's, so their hashes hold. COLR v0 and the strikes are still swash's, and
-/// COLR v1 is the crate's own painter. A class is re-recorded only in the move's task that
-/// changes its pixels (7: COLR v0; 8: strikes; COLR v1 never), once that task's differential
-/// passes, with the old hash in the plan's notes. A target with no row fails with the message
-/// to record one.
+/// differs from swash's, so their hashes hold. COLR v0 is drawn by the crate's own painter
+/// since `colr_v0_matches_swash` passed (every byte within 2 of swash's; re-recorded from
+/// 0xe996_a490_a72b_bfc9), the strikes are still swash's, and COLR v1 is the crate's own
+/// painter. A class is re-recorded only by the change that moves its pixels, once its
+/// differential against swash passes, with the old hash in the plan's notes. A target with
+/// no row fails with the message to record one.
 const RASTER_CORPUS_PINS: [(&str, [(RasterClass, u64); 6]); 1] = [(
     "aarch64-apple-darwin",
     [
@@ -1599,7 +1601,7 @@ const RASTER_CORPUS_PINS: [(&str, [(RasterClass, u64); 6]); 1] = [(
         (RasterClass::Bold, 0x100c_d8ae_b3e6_fa52),
         (RasterClass::Variable, 0xe4f9_3cf8_0412_2c96),
         (RasterClass::ColrV1, 0xe23c_ad6f_fd2f_d9df),
-        (RasterClass::ColrV0, 0xe996_a490_a72b_bfc9),
+        (RasterClass::ColrV0, 0xaf81_f5de_65ff_50c9),
         (RasterClass::Strike, 0x6af8_308a_3a8a_4d06),
     ],
 )];
@@ -1817,10 +1819,10 @@ fn assert_matches_swash(class: &str, sets: Vec<CorpusSet>) {
     let mut index = 0;
     for set in sets {
         let mut p = TextPainter::new(set.font);
-        let before = crate::raster::swash_renders();
+        let before = crate::raster::swash_views();
         let new: Vec<GlyphRecord> = set.cases.iter().map(|&c| record_glyph(&mut p, c)).collect();
         assert_eq!(
-            crate::raster::swash_renders(),
+            crate::raster::swash_views(),
             before,
             "{class}: a grey glyph went through swash"
         );
@@ -1874,6 +1876,500 @@ fn cff_outlines_match_swash() {
     if let Some(sets) = cff_sets() {
         assert_matches_swash("Cff", sets);
     }
+}
+
+/// The Latin fixture with "O" as the first `layers` (1 to 4) of four overlapping version 0
+/// layers: "O" in blue at alpha 128, "g" in opaque green, "@" in red at alpha 160 and "W" in
+/// the foreground, so edges and overlaps blend.
+fn overlapping_layers_bytes(layers: usize) -> Vec<u8> {
+    use crate::test_support::{colr_table, cpal_table, latin_bytes, latin_glyph, with_table};
+    let o = latin_glyph('O');
+    let all = [
+        (o, 0),
+        (latin_glyph('g'), 1),
+        (latin_glyph('@'), 2),
+        (latin_glyph('W'), 0xFFFF),
+    ];
+    let colr = colr_table(0, &[(o, &all[..layers])]);
+    let palette = [[0, 0, 255, 128], [0, 200, 0, 255], [255, 0, 0, 160]];
+    let with_colr = with_table(&latin_bytes(), b"COLR", &colr);
+    with_table(&with_colr, b"CPAL", &cpal_table(&palette))
+}
+
+/// The committed `COLR` version 0 fixture (`tests/fixtures/MPLUS1p-Latin-COLRv0.ttf`): the
+/// Latin fixture with "O" as the four layers of [`overlapping_layers_bytes`] and "I" as one
+/// layer in opaque green.
+fn colr_v0_fixture_bytes() -> Vec<u8> {
+    use crate::test_support::{colr_table, cpal_table, latin_bytes, latin_glyph, with_table};
+    let (o, i) = (latin_glyph('O'), latin_glyph('I'));
+    let layers = [
+        (o, 0),
+        (latin_glyph('g'), 1),
+        (latin_glyph('@'), 2),
+        (latin_glyph('W'), 0xFFFF),
+    ];
+    let colr = colr_table(0, &[(o, &layers), (i, &[(i, 1)])]);
+    let palette = [[0, 0, 255, 128], [0, 200, 0, 255], [255, 0, 0, 160]];
+    let with_colr = with_table(&latin_bytes(), b"COLR", &colr);
+    with_table(&with_colr, b"CPAL", &cpal_table(&palette))
+}
+
+/// The committed fixture is what [`colr_v0_fixture_bytes`] makes; `UPDATE_COLR_V0_FIXTURE=1`
+/// writes it again.
+#[test]
+fn colr_v0_fixture_is_its_builders_output() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/MPLUS1p-Latin-COLRv0.ttf"
+    );
+    let built = colr_v0_fixture_bytes();
+    if std::env::var_os("UPDATE_COLR_V0_FIXTURE").is_some() {
+        std::fs::write(path, &built).expect("the fixture is written");
+    }
+    let committed = std::fs::read(path).expect("the fixture is committed");
+    assert!(
+        committed == built,
+        "the fixture differs from its builder's output"
+    );
+    let font = Font::from_bytes(committed, 0).expect("the fixture loads");
+    assert_eq!(font.color_format(), ColorFormat::Layers);
+}
+
+/// The committed strike fixture (`tests/fixtures/MPLUS1p-Latin-CBDT.ttf`): the Latin fixture
+/// with "I" and "O" as a red disc of 32 px in one `CBDT` strike at 32 ppem, placed 28 px above
+/// the baseline. The PNG is filtered with Paeth and compressed with Huffman codes of its own.
+fn strike_fixture_bytes() -> Vec<u8> {
+    use crate::raster::png::tests::encode::{Deflate, Spec, png};
+    use crate::raster::png::tests::fonts::{CbdtGlyph, with_cbdt};
+    use crate::test_support::{latin_bytes, latin_glyph};
+    let rows = red_disc(32);
+    let disc = png(&Spec {
+        w: 32,
+        h: 32,
+        color_type: 6,
+        depth: 8,
+        rows: &rows,
+        filters: &[4],
+        deflate: Deflate::Dynamic,
+        idat_chunks: 1,
+        palette: &[],
+        trns: &[],
+    });
+    let mut glyphs = [latin_glyph('I'), latin_glyph('O')].map(|g| CbdtGlyph::of(g, &disc, 0, 28));
+    glyphs.sort_by_key(|g| g.glyph);
+    with_cbdt(&latin_bytes(), 32, &glyphs)
+}
+
+/// The committed `sbix` strike fixture (`tests/fixtures/MPLUS1p-Latin-sbix.ttf`): the Latin
+/// fixture with "I" and "O" as the disc of [`strike_fixture_bytes`] in one `sbix` strike at 32
+/// ppem with an origin offset of 0, and a `name` table whose one record names the family
+/// "Apple Color Emoji", so the `sbix` placement rule of that font applies (the font is the
+/// Latin fixture, not Apple's).
+fn sbix_fixture_bytes() -> Vec<u8> {
+    use crate::raster::png::tests::encode::{Deflate, Spec, png};
+    use crate::raster::png::tests::fonts::{SbixEntry, font_of, name_table, sbix_strikes, tables};
+    use crate::test_support::{latin_bytes, latin_glyph, latin_num_glyphs};
+    let rows = red_disc(32);
+    let disc = png(&Spec {
+        w: 32,
+        h: 32,
+        color_type: 6,
+        depth: 8,
+        rows: &rows,
+        filters: &[4],
+        deflate: Deflate::Dynamic,
+        idat_chunks: 1,
+        palette: &[],
+        trns: &[],
+    });
+    let entries = [latin_glyph('I'), latin_glyph('O')].map(|g| SbixEntry::png(g, &disc));
+    let mut tables = tables(&latin_bytes());
+    tables.retain(|t| &t.0 != b"name");
+    tables.push((*b"name", name_table("Apple Color Emoji")));
+    tables.push((
+        *b"sbix",
+        sbix_strikes(latin_num_glyphs(), &[(32, &entries)]),
+    ));
+    font_of(tables)
+}
+
+/// A committed strike fixture is what its builder makes (`UPDATE_STRIKE_FIXTURE=1` writes it
+/// again), and draws "I" and "O" in colour from its disc.
+fn assert_strike_fixture(file: &str, built: Vec<u8>) {
+    let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+    if std::env::var_os("UPDATE_STRIKE_FIXTURE").is_some() {
+        std::fs::write(&path, &built).expect("the fixture is written");
+    }
+    let committed = std::fs::read(&path).expect("the fixture is committed");
+    assert!(
+        committed == built,
+        "{file} differs from its builder's output"
+    );
+    let font = Font::from_bytes(committed, 0).expect("the fixture loads");
+    assert_eq!(font.color_format(), ColorFormat::Bitmap);
+    let mut p = TextPainter::new(font);
+    let mut scene = Scene::default();
+    p.draw(&mut scene, "IO", (0.0, 40.0), 32.0, WHITE);
+    let inst = testing::instances(&scene);
+    assert_eq!(inst.color_glyphs.len(), 2, "both glyphs draw in color");
+    let texels = color_texels(&p.take_uploads(), &inst.color_glyphs[0]);
+    assert_eq!(texels, red_disc(32), "the disc's pixels");
+}
+
+#[test]
+fn strike_fixtures_are_their_builders_output() {
+    assert_strike_fixture("MPLUS1p-Latin-CBDT.ttf", strike_fixture_bytes());
+    assert_strike_fixture("MPLUS1p-Latin-sbix.ttf", sbix_fixture_bytes());
+}
+
+/// `case` of `font` drawn by swash from its `COLR` version 0 layers as the painter drew them
+/// before the move (the reference of the differential below), as a record.
+fn swash_layers_record(font: &Font, case: CorpusCase) -> GlyphRecord {
+    let look = font
+        .call_at(case.weight, |model| {
+            weight::raster(model, case.weight, case.px, false)
+        })
+        .expect("the font reads");
+    let b =
+        crate::raster::swash_layers(font, case.glyph, case.px, &look).unwrap_or_else(blank_bitmap);
+    GlyphRecord {
+        w: b.w,
+        h: b.h,
+        left: b.left,
+        top: b.top,
+        bytes: b.data,
+    }
+}
+
+/// The most a byte of a version 0 glyph of one layer may differ from swash's: swash blends a
+/// layer in 8 bits and divides by 256 (`>> 8`) twice, once for the coverage and once for the
+/// blend, so its edges read up to 2 lower; the painter blends in `f32` and rounds once.
+const MAX_LAYER_BYTE_DELTA: u8 = 2;
+
+/// The painter's records of `sets` against swash's live output (`reference`), glyph by glyph,
+/// with no glyph through swash: the same size and bearings, then `bytes_agree` on each pair of
+/// records (painter, swash). A failure names the glyph's index, never its pixels.
+fn assert_color_matches_swash(
+    sets: Vec<CorpusSet>,
+    reference: fn(&Font, CorpusCase) -> GlyphRecord,
+    bytes_agree: impl Fn(usize, &GlyphRecord, &GlyphRecord),
+) {
+    let mut index = 0;
+    for set in sets {
+        let mut p = TextPainter::new(set.font);
+        let before = crate::raster::swash_views();
+        let new: Vec<GlyphRecord> = set.cases.iter().map(|&c| record_glyph(&mut p, c)).collect();
+        assert_eq!(
+            crate::raster::swash_views(),
+            before,
+            "a color glyph went through swash"
+        );
+        let font = p.fonts().font(0).expect("the painter's font");
+        for (case, got) in set.cases.iter().zip(&new) {
+            let want = reference(font, *case);
+            let place = |r: &GlyphRecord| (r.w, r.h, r.left, r.top);
+            assert_eq!(
+                place(got),
+                place(&want),
+                "glyph {index}: size and bearings (w, h, left, top)"
+            );
+            bytes_agree(index, got, &want);
+            index += 1;
+        }
+    }
+}
+
+/// The version 0 class through the painter against swash's live output: the same size and
+/// bearings, and every byte within [`MAX_LAYER_BYTE_DELTA`]. Prints the largest difference.
+#[test]
+fn colr_v0_matches_swash() {
+    let largest = std::cell::Cell::new(0u8);
+    assert_color_matches_swash(colr_v0_sets(), swash_layers_record, |index, got, want| {
+        assert!(got.w > 0 && got.h > 0, "glyph {index} is blank");
+        for (a, b) in got.bytes.iter().zip(&want.bytes) {
+            let delta = a.abs_diff(*b);
+            largest.set(largest.get().max(delta));
+            assert!(
+                delta <= MAX_LAYER_BYTE_DELTA,
+                "glyph {index}: a byte off by {delta}"
+            );
+        }
+    });
+    println!("ColrV0: largest difference {}", largest.get());
+}
+
+/// `case` of `font` drawn by swash from its color bitmap as the color path drew it before the
+/// strikes went through the framework's own decoder (the reference of the strike
+/// differentials), as a record.
+fn swash_strike_record(font: &Font, case: CorpusCase) -> GlyphRecord {
+    let b = crate::raster::swash_strike(font, case.glyph, case.px).unwrap_or_else(blank_bitmap);
+    GlyphRecord {
+        w: b.w,
+        h: b.h,
+        left: b.left,
+        top: b.top,
+        bytes: b.data,
+    }
+}
+
+/// The most a byte of a scaled strike bitmap may differ from swash's (the plan's tolerance for
+/// downscaled strikes). The filter is a port of swash's, so the test prints the largest
+/// difference found.
+const MAX_SCALED_STRIKE_DELTA: u8 = 2;
+
+/// The strike class's fonts and the strike fixture at their strikes' sizes, and at others: the
+/// class's `sbix` emoji at a third of its size and its disc at a third, the fixture's "O" from
+/// 11 to 64 px (a fraction, down and up), and the `CBDT` emoji at 17 and 48 px.
+fn strike_sets_at(scaled: bool) -> Vec<CorpusSet> {
+    use crate::test_support::{cbdt_font_bytes, latin_glyph, sbix_font_bytes};
+    let o = latin_glyph('O');
+    let at = |bytes: Vec<u8>, sizes: &[f32]| CorpusSet {
+        font: Font::from_bytes(bytes, 0).expect("font"),
+        cases: color_cases(&[o], sizes),
+    };
+    if !scaled {
+        return vec![
+            at(cbdt_font_bytes(false, 2, 5), &[EMOJI_PX]),
+            at(cbdt_font_bytes(true, 2, 5), &[EMOJI_PX]),
+            at(emoji_font_bytes(true), &[EMOJI_PX]),
+            at(strike_fixture_bytes(), &[32.0]),
+        ];
+    }
+    vec![
+        at(emoji_font_bytes(true), &[EMOJI_PX / 3.0]),
+        at(sbix_font_bytes(96, 30, 30, &red_disc(30)), &[32.0]),
+        at(
+            strike_fixture_bytes(),
+            &[11.0, 16.0, 17.0, 20.5, 24.0, 40.0, 64.0],
+        ),
+        at(cbdt_font_bytes(false, 2, 5), &[17.0, 48.0]),
+    ]
+}
+
+/// The strikes through the framework's decoder against swash's live output: the same size and
+/// bearings; at a strike's size every byte equal, scaled each byte within
+/// [`MAX_SCALED_STRIKE_DELTA`].
+#[test]
+fn strikes_match_swash() {
+    assert_color_matches_swash(
+        strike_sets_at(false),
+        swash_strike_record,
+        |index, got, want| {
+            assert!(got.w > 0 && got.h > 0, "glyph {index} is blank");
+            assert!(got.bytes == want.bytes, "glyph {index}: the bytes differ");
+        },
+    );
+    let largest = std::cell::Cell::new(0u8);
+    assert_color_matches_swash(
+        strike_sets_at(true),
+        swash_strike_record,
+        |index, got, want| {
+            assert!(got.w > 0 && got.h > 0, "glyph {index} is blank");
+            for (a, b) in got.bytes.iter().zip(&want.bytes) {
+                let delta = a.abs_diff(*b);
+                largest.set(largest.get().max(delta));
+                assert!(
+                    delta <= MAX_SCALED_STRIKE_DELTA,
+                    "glyph {index}: off by {delta}"
+                );
+            }
+        },
+    );
+    println!("scaled strikes: largest difference {}", largest.get());
+}
+
+/// What the strike path and swash gave one glyph at one size, compared.
+#[derive(Default)]
+struct StrikeTally {
+    /// Both drew a bitmap: of the same size and place, the largest byte difference.
+    drawn: usize,
+    largest: u8,
+    /// Neither drew one (no strike holds the glyph, or it is an `sbix` type neither draws).
+    neither: usize,
+    /// Both drew it blank.
+    blank: usize,
+}
+
+/// Every glyph of `font` at each of `sizes` through the strike path (`rasterise` as the painter
+/// calls it for a strike font) and through swash. A glyph differs when one draws a bitmap and
+/// the other does not, or when the two differ in size, place, or a byte at a strike's own size
+/// (`ppems`), or by more than [`MAX_SCALED_STRIKE_DELTA`] scaled.
+fn tally_strikes(font: &Font, sizes: &[f32], ppems: &[f32]) -> StrikeTally {
+    use crate::raster::{Raster, RasterRequest, RasterScratch, rasterise};
+    let glyphs = font
+        .call(|m| u16::try_from(m.num_glyphs()).unwrap_or(u16::MAX))
+        .expect("the font reads");
+    let mut scratch = RasterScratch::default();
+    let look = weight::Raster::default();
+    let mut tally = StrikeTally::default();
+    for glyph in 0..glyphs {
+        for &px in sizes {
+            let want = crate::raster::swash_strike(font, glyph, px);
+            let request = RasterRequest {
+                glyph,
+                px,
+                bucket: 0,
+                weight: weight::REGULAR,
+                format: ColorFormat::Bitmap,
+                max_grey_px: MAX_GREY_ATLAS_PX,
+            };
+            let got = rasterise(font, &mut scratch, &request, &look).expect("the font is kept");
+            let at = format!("glyph {glyph} at {px} px");
+            match (got, want) {
+                (Raster::Color(g), Some(w)) => {
+                    let place = |b: &crate::atlas::Bitmap| (b.w, b.h, b.left, b.top);
+                    assert_eq!(place(&g), place(&w), "{at}: size and place");
+                    let delta = g
+                        .data
+                        .iter()
+                        .zip(&w.data)
+                        .map(|(a, b)| a.abs_diff(*b))
+                        .max();
+                    let delta = delta.unwrap_or(0);
+                    let bound = if ppems.contains(&px) {
+                        0
+                    } else {
+                        MAX_SCALED_STRIKE_DELTA
+                    };
+                    assert!(delta <= bound, "{at}: a byte off by {delta}");
+                    tally.drawn += 1;
+                    tally.largest = tally.largest.max(delta);
+                }
+                (Raster::Grey(g), Some(w)) if g.w == 0 && w.w == 0 => tally.blank += 1,
+                (Raster::Color(_), None) => panic!("{at}: drawn here, not by swash"),
+                (_, Some(w)) if w.w > 0 => panic!("{at}: drawn by swash, not here"),
+                _ => tally.neither += 1,
+            }
+        }
+    }
+    tally
+}
+
+/// Apple Color Emoji's two faces (every strike size, a fraction, a size between strikes, one
+/// under the smallest and one over the largest) and, when `STRIKE_FONT` names one, a `CBDT`
+/// font such as Noto Color Emoji's flags (from 17 px to over its strike), every glyph through
+/// the strike path against swash. Run it in release: `STRIKE_FONT=<file> cargo test -p
+/// framebind-text --release --lib system_strikes_match_swash -- --ignored --nocapture`.
+#[test]
+#[ignore = "reads large font files; run in release"]
+fn system_strikes_match_swash() {
+    let apple_ppems = [20.0, 26.0, 32.0, 40.0, 48.0, 52.0, 64.0, 96.0, 160.0];
+    let mut fonts = Vec::new();
+    if let Some(bytes) = system_font("/System/Library/Fonts/Apple Color Emoji.ttc") {
+        let data = crate::font::FontData::from(bytes);
+        for face in 0..2 {
+            let font = Font::from_data(data.clone(), face).expect("the face loads");
+            let mut sizes = apple_ppems.to_vec();
+            sizes.extend([17.0, 20.5, 33.0, 200.0]);
+            fonts.push((
+                format!("Apple Color Emoji face {face}"),
+                font,
+                sizes,
+                apple_ppems.to_vec(),
+            ));
+        }
+    }
+    if let Some(path) = std::env::var_os("STRIKE_FONT") {
+        let font = Font::load_file(std::path::Path::new(&path)).expect("the strike font loads");
+        let strike_ppem = |index: u32| {
+            font.call(|m| {
+                use read_fonts::model::glyph::GlyphSourceOrder;
+                let strikes = m.bitmap_strikes_with(GlyphSourceOrder::COLOR_BITMAPS);
+                strikes.get(index).map(|s| s.ppem_y())
+            })
+            .flatten()
+        };
+        let ppems: Vec<f32> = (0..).map_while(strike_ppem).map(f32::from).collect();
+        let mut sizes = vec![17.0, 24.0, 33.5, 48.0, 150.0];
+        sizes.extend(&ppems);
+        fonts.push(("STRIKE_FONT".to_string(), font, sizes, ppems));
+    }
+    for (name, font, sizes, ppems) in fonts {
+        let t = tally_strikes(&font, &sizes, &ppems);
+        println!(
+            "{name}: {} sizes; {} drawn by both (largest difference {}), {} blank by both, \
+             {} by neither",
+            sizes.len(),
+            t.drawn,
+            t.largest,
+            t.blank,
+            t.neither
+        );
+    }
+}
+
+/// Overlapping see-through layers: swash's two truncations happen at every layer, so its
+/// alpha falls up to [`MAX_LAYER_BYTE_DELTA`] further behind with each one, and never ahead.
+/// Compared premultiplied: unpremultiplying a pixel of alpha 1 or 2 turns one level into a
+/// hundred.
+#[test]
+fn layered_blends_differ_only_by_swash_truncation() {
+    use crate::test_support::latin_glyph;
+    for layers in 1..=4 {
+        let set = CorpusSet {
+            font: Font::from_bytes(overlapping_layers_bytes(layers), 0).expect("font"),
+            cases: color_cases(&[latin_glyph('O')], &[11.0, 17.0, 24.0, 32.0, 48.0, 96.0]),
+        };
+        let bound = MAX_LAYER_BYTE_DELTA * layers as u8;
+        let largest = std::cell::Cell::new((0u8, 0u8));
+        assert_color_matches_swash(vec![set], swash_layers_record, |index, got, want| {
+            for (g, w) in got.bytes.chunks(4).zip(want.bytes.chunks(4)) {
+                let alpha = g[3].checked_sub(w[3]);
+                assert!(alpha.is_some_and(|d| d <= bound), "glyph {index}: alpha");
+                let pre = |p: &[u8], c: usize| (u32::from(p[c]) * u32::from(p[3]) + 127) / 255;
+                let color = (0..3).map(|c| pre(g, c).abs_diff(pre(w, c))).max();
+                let color = color.map_or(0, |d| d as u8);
+                assert!(
+                    color <= bound,
+                    "{layers} layers, glyph {index}: color off by {color}"
+                );
+                let (a, c) = largest.get();
+                largest.set((a.max(alpha.unwrap_or(0)), c.max(color)));
+            }
+        });
+        let (alpha, color) = largest.get();
+        println!("{layers} layers: largest alpha {alpha}, premultiplied color {color}");
+    }
+}
+
+/// The version 0 glyphs that draw nothing, through the painter and through swash: a record
+/// of no layers, layers whose outline has no point, and a layer in a color of alpha 0.
+#[test]
+fn empty_layers_draw_as_swash_drew_them() {
+    use crate::test_support::{colr_table, cpal_table, latin_bytes, latin_glyph, with_table};
+    let (o, space) = (latin_glyph('O'), latin_glyph(' '));
+    let none: [(u16, u16); 0] = [];
+    let fonts = [
+        (colr_table(0, &[(o, &none[..])]), [0, 0, 0, 0]),
+        (
+            colr_table(0, &[(o, &[(space, 0), (space, 0)])]),
+            [255, 0, 0, 255],
+        ),
+        (colr_table(0, &[(o, &[(o, 0)])]), [255, 0, 0, 0]),
+    ];
+    let mut sets = Vec::new();
+    for (colr, color) in fonts {
+        let bytes = with_table(
+            &with_table(&latin_bytes(), b"COLR", &colr),
+            b"CPAL",
+            &cpal_table(&[color]),
+        );
+        sets.push(CorpusSet {
+            font: Font::from_bytes(bytes, 0).expect("font"),
+            cases: color_cases(&[o], &[17.0, 48.0]),
+        });
+    }
+    // swash drew each of them (blank or transparent), not "no layers" (`None`).
+    for set in &sets {
+        let look = weight::Raster::default();
+        for case in &set.cases {
+            let drawn = crate::raster::swash_layers(&set.font, case.glyph, case.px, &look);
+            assert!(drawn.is_some(), "swash has layers for it");
+        }
+    }
+    assert_color_matches_swash(sets, swash_layers_record, |index, got, want| {
+        assert_eq!(got.bytes, want.bytes, "glyph {index}");
+    });
 }
 
 const SYSTEM_EMOJI: [&str; 4] = ["\u{1F600}", "\u{1F44D}", "\u{1F389}", "\u{1F680}"];
@@ -1959,6 +2455,56 @@ fn miss_time(font: Font, cases: &[CorpusCase], rounds: u32) -> std::time::Durati
     total / (rounds * cases.len() as u32)
 }
 
+/// The mean time swash takes to draw one of `cases` of `font` from its colour strikes, with one
+/// context kept over the rounds as the painter kept it: the reference the strike rows are
+/// read against in the same run, so a busy machine slows both.
+fn swash_strike_time(font: &Font, cases: &[CorpusCase], rounds: u32) -> std::time::Duration {
+    use swash::scale::StrikeWith;
+    let mut ctx = ScaleContext::new();
+    let start = std::time::Instant::now();
+    for _ in 0..rounds {
+        for c in cases {
+            let mut scaler = ctx
+                .builder(font.font_ref().expect("the font"))
+                .size(c.px)
+                .hint(false)
+                .build();
+            let image = Render::new(&[Source::ColorBitmap(StrikeWith::BestFit)])
+                .format(Format::Alpha)
+                .render(&mut scaler, c.glyph);
+            assert!(image.is_some(), "swash draws it");
+        }
+    }
+    start.elapsed() / (rounds * cases.len() as u32)
+}
+
+/// Runs `misses` strike misses with each stage timed (a pass apart from the timing of the whole,
+/// so that one has no clock reads in it), and prints the time per miss of each stage: the chunk
+/// walk and CRC-32, the inflater (its Adler-32 included, and printed apart), the filters, the
+/// conversion to RGBA, the scaling and the wipes of the buffers when they are dropped.
+fn print_stages<T>(run: impl FnOnce() -> T, misses: u32) {
+    crate::raster::png::stage_times();
+    crate::raster::png::time_stages(true);
+    run();
+    crate::raster::png::time_stages(false);
+    let names = [
+        "chunks+CRC",
+        "inflate",
+        "of which Adler",
+        "unfilter",
+        "RGBA",
+        "resample",
+        "wipes",
+    ];
+    let times = crate::raster::png::stage_times();
+    let line: Vec<String> = names
+        .iter()
+        .zip(times)
+        .map(|(name, ns)| format!("{name} {:.2} us", ns as f64 / f64::from(misses) / 1000.0))
+        .collect();
+    println!("    per miss: {}", line.join(", "));
+}
+
 /// A `side` x `side` strike of smooth color, so its PNG is not trivially small.
 fn gradient(side: u32) -> Vec<u8> {
     (0..side * side)
@@ -1996,17 +2542,28 @@ fn glyph_miss_time() {
     let strike = || sbix_font_bytes(136, 136, 136, &gradient(136));
     for px in [136.0, 48.0] {
         let font = Font::from_bytes(strike(), 0).expect("font");
-        let each = miss_time(font, &color_cases(&[o], &[px]), rounds);
-        println!("strike, sbix 136 ppem PNG at {px} px: {each:?}");
+        let cases = color_cases(&[o], &[px]);
+        let swash = swash_strike_time(&font, &cases, rounds);
+        let each = miss_time(font, &cases, rounds);
+        println!("strike, sbix 136 ppem PNG at {px} px: {each:?} (swash {swash:?})");
+        let font = Font::from_bytes(strike(), 0).expect("font");
+        print_stages(|| miss_time(font, &cases, rounds), rounds);
     }
     if let Some(bytes) = system_font("/System/Library/Fonts/Apple Color Emoji.ttc") {
-        let font = Font::from_bytes(bytes, 0).expect("font");
+        let font = Font::from_bytes(bytes.clone(), 0).expect("font");
         let ids: Vec<u16> = SYSTEM_EMOJI
             .iter()
             .map(|e| crate::shape(&font, e, 48.0)[0].id)
             .collect();
-        let each = miss_time(font, &color_cases(&ids, &[48.0]), rounds);
-        println!("strike, Apple Color Emoji, 4 glyphs at 48 px: {each:?}");
+        let cases = color_cases(&ids, &[48.0]);
+        let swash = swash_strike_time(&font, &cases, rounds);
+        let each = miss_time(font, &cases, rounds);
+        println!("strike, Apple Color Emoji, 4 glyphs at 48 px: {each:?} (swash {swash:?})");
+        let font = Font::from_bytes(bytes, 0).expect("font");
+        print_stages(
+            || miss_time(font, &cases, rounds),
+            rounds * ids.len() as u32,
+        );
     }
     let noto = Font::from_bytes(noto_colrv1_bytes(), 0).expect("font");
     let ids: Vec<u16> = NOTO_EMOJI

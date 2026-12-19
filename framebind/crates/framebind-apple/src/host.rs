@@ -8,16 +8,17 @@
 use std::ffi::c_void;
 use std::ops::RangeInclusive;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 use framebind_core::{
-    Cursor, Density, FlingConfig, FlingCurve, ImeText, Key, PlatformRequest, ScrollInput,
-    ScrollInputPhase,
+    Cursor, Density, FlingConfig, FlingCurve, ImeText, Key, PlatformRequest, PointerButton,
+    ScrollInput, ScrollInputPhase,
 };
 use framebind_host::AppConfig;
 use framebind_host::host::init::init_guarded;
 use framebind_host::host::{
-    ACTION_CANCEL, HostCore, Log, NoAccent, NoAccessibility, PointerSample, TOOL_TYPE_FINGER,
-    touch_time,
+    ACTION_CANCEL, ACTION_DOWN, ACTION_POINTER_DOWN, ACTION_UP, AccessibilitySync, HostCore, Log,
+    NoAccent, PointerSample, TOOL_TYPE_FINGER, TOOL_TYPE_MOUSE, touch_time,
 };
 use framebind_host::surface::{SurfaceSlot, SurfaceWindow};
 use framebind_render::backend::{RenderBackend, RenderError};
@@ -25,6 +26,10 @@ use framebind_render::geometry::Size;
 use framebind_render::metal::MetalBackend;
 use framebind_render::renderer_config::RendererConfig;
 
+#[cfg(any(test, target_os = "ios"))]
+use crate::accessibility::{AppleAccessibility, Hook};
+#[cfg(target_os = "ios")]
+use crate::accessibility::{UikitPort, is_view};
 use crate::back::{BackSwipe, SwipeArgs, SwipePhase, codes_of, finite_in_dp, is_swipe_begin};
 use crate::codes::{
     BACK_INVOKED, CURSOR_DEFAULT, CURSOR_NOT_ALLOWED, CURSOR_POINTER, CURSOR_RESIZE_HORIZONTAL,
@@ -32,9 +37,11 @@ use crate::codes::{
     DEVICE_OTHER, DISPLAY_INCREASE_CONTRAST, DISPLAY_POWER_SAVING, DISPLAY_REDUCE_TRANSPARENCY,
     EDGE_NONE, KEY_FRAME, KEY_HANDLED, SCROLL_CANCEL,
 };
+use crate::ffi::{AccessibilityHookFn, WakeFn};
 use crate::fonts::Collected;
 use crate::ime::{self, Traits, WireEditorInfo, WireRect, WireRequest};
 use crate::keys::{FieldState, KeyAction, key_action};
+use crate::menu;
 use crate::scroll::ScrollArgs;
 use crate::touch::TouchArgs;
 use crate::{MAX_DISPLAY_SCALE, MAX_SURFACE_SIDE_PX, MIN_DISPLAY_SCALE};
@@ -78,11 +85,31 @@ impl SurfaceWindow for LayerWindow {
     }
 }
 
+/// The accessibility adapter of this build's hosts: over UIKit's element classes on the iPhone
+/// and Mac Catalyst, over the tests' element port in the Mac host's tests, and none in the native
+/// Mac's library.
+#[cfg(target_os = "ios")]
+type Accessibility = AppleAccessibility<UikitPort>;
+#[cfg(all(test, not(target_os = "ios")))]
+type Accessibility = AppleAccessibility<crate::test_support::FakePort>;
+#[cfg(not(any(test, target_os = "ios")))]
+type Accessibility = framebind_host::host::NoAccessibility;
+
+#[cfg(any(test, target_os = "ios"))]
+fn new_accessibility() -> Accessibility {
+    AppleAccessibility::new(Default::default())
+}
+
+#[cfg(not(any(test, target_os = "ios")))]
+fn new_accessibility() -> Accessibility {
+    framebind_host::host::NoAccessibility
+}
+
 /// What `framebind_host_create` hands out a handle for.
 pub(crate) struct AppleHost {
     core: HostCore,
     surface: SurfaceSlot<LayerWindow>,
-    accessibility: NoAccessibility,
+    accessibility: Accessibility,
     /// The layer's width in physical px, 0 while no layer is attached: the width a swipe's
     /// fraction is taken over.
     width_px: u32,
@@ -95,6 +122,8 @@ pub(crate) struct AppleHost {
     /// through `scroll`; a swipe of the left-edge pan comes through `back_swipe` only. It
     /// means something only while `swipe` runs.
     scroll_swipe: bool,
+    /// The touches down, a bit per id, as the shell sent them. The mouse's button is one.
+    pressed: u32,
     /// Whether the shell's text input view holds the keyboard. While a field has the focus and
     /// this is false, a character is the app's (`FieldState::FocusedBare`).
     text_view: bool,
@@ -199,14 +228,15 @@ pub(crate) fn create_with(
     let limits = FlingConfig::default();
     core.app_mut()
         .set_fling_config(FlingConfig::new(curve, limits.min_speed, limits.max_speed));
-    Some(AppleHost {
+    let mut host = AppleHost {
         core,
         surface: SurfaceSlot::default(),
-        accessibility: NoAccessibility,
+        accessibility: new_accessibility(),
         width_px: 0,
         swipe: BackSwipe::default(),
         trackpad_back: false,
         scroll_swipe: false,
+        pressed: 0,
         text_view: false,
         traits: None,
         held_copy: None,
@@ -215,7 +245,9 @@ pub(crate) fn create_with(
         iphone_override: None,
         info,
         errors,
-    })
+    };
+    host.tell_secret_copies();
+    Some(host)
 }
 
 impl AppleHost {
@@ -299,6 +331,22 @@ impl AppleHost {
         self.core.frame(now_ns, &mut self.accessibility)
     }
 
+    /// Sets the shell's wake hook for this host, whose handle is `handle`: it is called with
+    /// that number, never an address, so a call after the host's end posts a delivery that
+    /// finds no host. `HostCore::set_wake` calls it once at once when a wake is owed.
+    pub(crate) fn set_wake(&mut self, handle: i64, wake: WakeFn) {
+        self.core.set_wake(Arc::new(move || wake(handle)));
+    }
+
+    /// Runs what waits for the main thread (`HostCore::deliver_plugin`). True when something
+    /// ran and frames come (`HostCore::frames_come`). With no layer the delivery still runs and
+    /// no frame is asked for, as `next_deadline_ns` asks for none then; hidden, the same, unless
+    /// the app keeps its text in the background, whose frames go on while hidden.
+    pub(crate) fn deliver(&mut self) -> bool {
+        let ran = self.core.deliver_plugin();
+        ran && self.core.frames_come()
+    }
+
     /// When the app next needs a frame for a timer or a sleeping ticker, in ns on the frame
     /// clock, or -1 for none: nothing can be drawn (no layer) or the app is in the background.
     /// A time the clock cannot hold, a negative one, reads as 0, so -1 stays "none".
@@ -317,8 +365,48 @@ impl AppleHost {
     /// One touch of a finger, pen or mouse. True when the app wants a frame. A phase or kind the
     /// shell's header does not name is refused (false); `HostCore::touch` refuses the rest.
     pub(crate) fn touch(&mut self, args: TouchArgs) -> bool {
-        args.sample()
-            .is_some_and(|sample| self.core.touch(sample, &mut NoAccent))
+        let Some(sample) = args.sample() else {
+            return false;
+        };
+        self.note_pressed(&sample);
+        self.core.touch(sample, &mut NoAccent)
+    }
+
+    /// Follows which touches are down. An id the core refuses is none.
+    fn note_pressed(&mut self, sample: &PointerSample) {
+        let bit = u32::try_from(sample.pointer)
+            .ok()
+            .and_then(|id| 1u32.checked_shl(id))
+            .unwrap_or(0);
+        match sample.action {
+            ACTION_DOWN => self.pressed = bit,
+            ACTION_POINTER_DOWN => self.pressed |= bit,
+            ACTION_UP => self.pressed &= !bit,
+            _ => {}
+        }
+    }
+
+    /// A secondary click of a mouse or a trackpad at (`x_px`, `y_px`), both halves of it: the app
+    /// acts at a button's release, and a Mac's menus open at its press. True when the app wants a
+    /// frame. A position that is not finite is refused with nothing changed, and so is a click
+    /// while a Back swipe runs: the page under it slides away.
+    pub(crate) fn secondary_click(&mut self, x_px: f32, y_px: f32, time_ns: i64) -> bool {
+        if !(x_px.is_finite() && y_px.is_finite()) || self.swipe.is_running() {
+            return false;
+        }
+        let mut wanted = false;
+        for action in [ACTION_DOWN, ACTION_UP] {
+            let sample = PointerSample::new(action, 0, TOOL_TYPE_MOUSE, x_px, y_px, time_ns);
+            wanted |= self
+                .core
+                .mouse_button(sample, PointerButton::Secondary, &mut NoAccent);
+        }
+        wanted
+    }
+
+    /// The items of a menu bar that do something now (`menu::enabled_items`).
+    pub(crate) fn menu_enabled(&self) -> u32 {
+        menu::enabled_items(self.core.app(), self.on_iphone())
     }
 
     /// One wheel notch or one phase of a trackpad scroll. True when the app wants a frame. A phase
@@ -333,6 +421,10 @@ impl AppleHost {
     /// Every other input goes to `App::scroll_input`.
     pub(crate) fn scroll(&mut self, args: ScrollArgs) -> bool {
         let time_ns = touch_time(self.core.last_touch_ns, args.time_ns);
+        if let Some(inputs) = args.rest(time_ns) {
+            self.core.last_touch_ns = time_ns;
+            return self.stop_glides(inputs);
+        }
         let Some(input) = args.input(time_ns) else {
             return false;
         };
@@ -345,6 +437,26 @@ impl AppleHost {
         } else {
             self.core.app_mut().scroll_input(input)
         };
+        if wanted {
+            self.core.want_frame();
+        }
+        wanted
+    }
+
+    /// Fingers came to rest on the trackpad: `inputs` (`ScrollArgs::rest`) stop what glides under
+    /// the pointer. A trackpad's Back swipe that still runs lost its end, so it ends as a new begin
+    /// ends it. While a finger or a button is down the press keeps what it drags and nothing is
+    /// sent.
+    fn stop_glides(&mut self, inputs: [ScrollInput; 4]) -> bool {
+        if self.pressed != 0 {
+            return false;
+        }
+        let mut wanted = self.scroll_swipe
+            && self.swipe.is_running()
+            && self.swipe_phase(SwipePhase::Cancel, 0.0, 0.0);
+        for input in inputs {
+            wanted |= self.core.app_mut().scroll_input(input);
+        }
         if wanted {
             self.core.want_frame();
         }
@@ -390,6 +502,7 @@ impl AppleHost {
     /// Ends every gesture at `time_ns`, as the system taking the touches away: no tap fires and
     /// no fling starts. True when the app wants a frame.
     pub(crate) fn cancel_touches(&mut self, time_ns: i64) -> bool {
+        self.pressed = 0;
         let cancel = PointerSample::new(ACTION_CANCEL, 0, TOOL_TYPE_FINGER, 0.0, 0.0, time_ns);
         self.core.touch(cancel, &mut NoAccent)
     }
@@ -585,7 +698,15 @@ impl AppleHost {
             DEVICE_IPHONE => Some(true),
             _ => return false,
         };
+        self.tell_secret_copies();
         true
+    }
+
+    /// Tells the app whether this host takes the copy of a shown secret, so a field offers none
+    /// that [`AppleHost::take_request`] drops.
+    fn tell_secret_copies(&mut self) {
+        let taken = self.on_iphone();
+        self.core.app_mut().set_secret_copies(taken);
     }
 
     /// Whether this host hands sensitive copies to the pasteboard: an iPhone device build told by
@@ -756,6 +877,16 @@ impl AppleHost {
         u32::from_be_bytes([color.0, color.1, color.2, color.3])
     }
 
+    /// Writes `trees=<n> assistive=<0|1>` to the info log: the accessibility trees built so far,
+    /// and `assistive` as the shell read it.
+    pub(crate) fn accessibility_report(&self, assistive: bool) {
+        (self.info)(&format!(
+            "trees={} assistive={}",
+            self.accessibility.trees_built(),
+            u8::from(assistive)
+        ));
+    }
+
     /// An invoked Back, when the app can go back: true when it handled it.
     fn go_back(&mut self) -> bool {
         self.core.can_go_back() && self.back(BACK_INVOKED, 0.0, EDGE_NONE)
@@ -776,6 +907,105 @@ impl AppleHost {
         }
         self.core
             .config(scale, font_scale, weight_adjustment, dark, |_, _| {})
+    }
+}
+
+/// The accessibility exports where an adapter exists.
+#[cfg(any(test, target_os = "ios"))]
+impl AppleHost {
+    /// Connects the elements to the host view at `view` and to the shell's hook. False for an
+    /// object that is not a `UIView` and for a second attach, with nothing kept.
+    ///
+    /// # Safety
+    /// `view` points to a live Objective-C object that stays alive until the host is dropped:
+    /// the elements retain it when UIKit asks for their container and their frames.
+    pub(crate) unsafe fn accessibility_attach(
+        &mut self,
+        view: NonNull<c_void>,
+        hook: AccessibilityHookFn,
+        context: *mut c_void,
+    ) -> bool {
+        // The elements read the address as a `UIView`; the tests' port on the Mac host reads
+        // nothing through it, and that target has no UIKit.
+        #[cfg(target_os = "ios")]
+        // SAFETY: the caller's duty: a live object.
+        if !unsafe { is_view(view) } {
+            return false;
+        }
+        self.accessibility.attach(view, Hook::new(hook, context))
+    }
+
+    /// Whether an assistive technology runs (`AppleAccessibility::appear`).
+    pub(crate) fn accessibility_appear(&mut self, running: bool) {
+        self.accessibility.appear(running);
+    }
+
+    /// UIKit's `accessibilityElements` of the view, at +0, or null
+    /// (`AppleAccessibility::elements`).
+    pub(crate) fn accessibility_elements(&mut self) -> *mut c_void {
+        let density = self.core.density();
+        self.accessibility.elements(self.core.app_mut(), density)
+    }
+
+    /// UIKit's hit test of the view at a point in its points, at +0, or null
+    /// (`AppleAccessibility::hit_test`, which refuses a point that is not finite).
+    pub(crate) fn accessibility_hit_test(&mut self, x_pt: f64, y_pt: f64) -> *mut c_void {
+        let density = self.core.density();
+        self.accessibility
+            .hit_test(self.core.app_mut(), density, x_pt, y_pt)
+    }
+
+    /// Runs the queued actions and syncs (`AppleAccessibility::flush`). Returns the step that posts
+    /// the notifications, which the caller runs once its guard of this host is gone.
+    pub(crate) fn accessibility_flush(&mut self) -> impl FnOnce() + use<> {
+        let density = self.core.density();
+        let flushed = self.accessibility.flush(self.core.app_mut(), density);
+        move || flushed.post()
+    }
+
+    /// Whether the flush just made wants a frame (`AppleAccessibility::take_frame_wanted`), which
+    /// the host then owes.
+    pub(crate) fn take_accessibility_frame(&mut self) -> bool {
+        let wanted = self.accessibility.take_frame_wanted();
+        if wanted {
+            self.core.want_frame();
+        }
+        wanted
+    }
+}
+
+/// The same exports in the native Mac's library, which has no adapter: the attach is refused and
+/// the rest do nothing.
+#[cfg(not(any(test, target_os = "ios")))]
+impl AppleHost {
+    /// # Safety
+    /// As the adapter's attach: the export passes its caller's duty on in every build. Nothing is
+    /// read here.
+    pub(crate) unsafe fn accessibility_attach(
+        &mut self,
+        _view: NonNull<c_void>,
+        _hook: AccessibilityHookFn,
+        _context: *mut c_void,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn accessibility_appear(&mut self, _running: bool) {}
+
+    pub(crate) fn accessibility_elements(&mut self) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+
+    pub(crate) fn accessibility_hit_test(&mut self, _x_pt: f64, _y_pt: f64) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+
+    pub(crate) fn accessibility_flush(&mut self) -> impl FnOnce() + use<> {
+        || ()
+    }
+
+    pub(crate) fn take_accessibility_frame(&mut self) -> bool {
+        false
     }
 }
 
@@ -800,6 +1030,15 @@ impl AppleHost {
         &mut self.core
     }
 
+    /// The state the accessibility elements share: a test queues an action in it, as an element
+    /// does outside any export, and reads the tree.
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn accessibility_shared(
+        &self,
+    ) -> std::rc::Rc<crate::accessibility::Shared<crate::test_support::FakeElement>> {
+        std::rc::Rc::clone(self.accessibility.shared())
+    }
+
     /// Holds `text` as the copy taken last, as if a copy request had carried it: a copy longer
     /// than an `EditBuffer`'s default limit comes from an app's own `clipboard_copy`, which no
     /// field of the gallery makes.
@@ -811,5 +1050,6 @@ impl AppleHost {
     /// target the tests run on: the iPhone's path, which no test target takes on its own.
     pub(crate) fn pretend_iphone(&mut self, on: bool) {
         self.iphone_override = Some(on);
+        self.tell_secret_copies();
     }
 }

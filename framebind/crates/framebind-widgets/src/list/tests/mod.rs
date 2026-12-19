@@ -16,7 +16,10 @@ use framebind_text::Font;
 use super::visible_range;
 use crate::{scroll_view, virtual_list};
 
+mod anchor;
 mod heights;
+mod kept_row;
+mod measured;
 
 const FONT: &[u8] =
     include_bytes!("../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");

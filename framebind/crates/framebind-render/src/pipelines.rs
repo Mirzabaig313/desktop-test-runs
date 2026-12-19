@@ -6,8 +6,8 @@
 use std::mem::{offset_of, size_of};
 
 use crate::instances::{
-    ColorGlyphInstance, GlyphInstance, LineInstance, OpaqueInstance, PictureInstance, QuadInstance,
-    ShadowInstance,
+    ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, OpaqueInstance,
+    PictureInstance, QuadInstance, ShadowInstance,
 };
 use crate::vertex_format::VertexFormat;
 
@@ -121,6 +121,34 @@ pub(crate) const PICTURE_LAYOUT: InstanceLayout = InstanceLayout {
         (F1, offset_of!(PictureInstance, opacity)),
         // The darken factor, at byte 72, after the paint-order number's four bytes at 68.
         (F1, offset_of!(PictureInstance, color_factor)),
+    ],
+};
+
+/// The glass surface: eleven vectors and the border width, within the 16 attributes every
+/// Vulkan device takes. The paint-order number, at byte 180, and the flags, at byte 184, are no
+/// attribute.
+#[cfg_attr(
+    not(any(test, target_vendor = "apple")),
+    expect(
+        dead_code,
+        reason = "no backend runs the glass pass; only the tests and Metal's layout table read it"
+    )
+)]
+pub(crate) const GLASS_LAYOUT: InstanceLayout = InstanceLayout {
+    stride: size_of::<GlassInstance>(),
+    attrs: &[
+        (F4, offset_of!(GlassInstance, bounds)),
+        (F4, offset_of!(GlassInstance, radii)),
+        (F4, offset_of!(GlassInstance, tint)),
+        (F4, offset_of!(GlassInstance, fallback)),
+        (F4, offset_of!(GlassInstance, border)),
+        (F4, offset_of!(GlassInstance, clip)),
+        (F4, offset_of!(GlassInstance, highlight_at)),
+        (F4, offset_of!(GlassInstance, highlight_alpha)),
+        (F4, offset_of!(GlassInstance, backdrop)),
+        (F4, offset_of!(GlassInstance, bands)),
+        (F4, offset_of!(GlassInstance, filter)),
+        (F1, offset_of!(GlassInstance, border_width)),
     ],
 };
 

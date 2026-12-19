@@ -10,6 +10,8 @@ use framebind_core::{
     View,
 };
 use framebind_render::color::to_linear_premul;
+use framebind_render::instances::QuadInstance;
+use framebind_test::TestApp;
 use framebind_text::Font;
 
 use crate::{
@@ -88,6 +90,11 @@ fn probe<T: View + 'static>(view: T, slot: &Slot) -> impl View + 'static + use<T
 
 fn frame_of(app: &App, slot: &Slot) -> LayoutFrame {
     app.layout_of(slot.get().expect("built")).expect("alive")
+}
+
+/// The quads of the last frame a `TestApp` drew.
+fn quads(app: &TestApp) -> Vec<QuadInstance> {
+    testing::instances(app.scene()).quads
 }
 
 fn quad_fills(app: &mut App) -> Vec<[f32; 4]> {
@@ -628,17 +635,24 @@ mod dialog;
 mod dialog_island;
 mod dialog_motion;
 mod dialog_slide;
+mod edit_filter;
 mod form;
 mod grouped_list;
+mod hover;
 mod icons;
+mod illustration;
+mod inherited;
 mod island_heap;
 mod levels;
+mod list_accessibility;
 mod look;
 mod progress;
 mod radio;
 mod raised_shadow;
 mod search_field;
 mod segmented;
+mod sidebar;
+mod slider;
 mod snackbar;
 mod snackbar_text;
 mod soft;
@@ -646,3 +660,5 @@ mod switch;
 mod tab_bar;
 mod target_reach;
 mod theme_builders;
+mod theme_override;
+mod width_layout;

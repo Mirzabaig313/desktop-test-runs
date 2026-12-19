@@ -2,8 +2,16 @@
 //! holds the same value. A failure names the file. The sources are not part of the published
 //! crate, so this test runs in the repository only.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+mod support;
+mod version;
+
+use support::TempFolder;
+use version::pin;
 
 /// The framework's root folder (`framebind/`), two folders above this crate.
 fn framework_root() -> PathBuf {
@@ -38,25 +46,6 @@ fn live_lines(text: &str) -> String {
         live.push('\n');
     }
     live
-}
-
-/// The value of the `--version` line whose first word is `label`.
-fn pin(label: &str) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
-        .arg("--version")
-        .output()
-        .expect("the framebind binary runs");
-    assert!(output.status.success(), "framebind --version exits 0");
-    let text = String::from_utf8(output.stdout).expect("--version prints UTF-8");
-    pin_in(&text, label)
-}
-
-fn pin_in(version_text: &str, label: &str) -> String {
-    version_text
-        .lines()
-        .find_map(|line| line.strip_prefix(label)?.strip_prefix(' '))
-        .unwrap_or_else(|| panic!("framebind --version prints no `{label}` line"))
-        .to_owned()
 }
 
 /// The text between `before` and `after` on the one line of `text` that holds `before`.
@@ -304,7 +293,8 @@ fn section(file: &str, text: &str, header: &str) -> Result<Vec<String>, String> 
     }
     Ok(lines
         .take_while(|line| !line.starts_with('['))
-        .filter(|line| !line.is_empty())
+        // The template's platform block markers are not part of a manifest.
+        .filter(|line| !line.is_empty() && !line.starts_with("{{"))
         .map(str::to_owned)
         .collect())
 }
@@ -327,4 +317,383 @@ fn template_profiles_match_the_workspace() {
             (Err(message), _) | (_, Err(message)) => panic!("{message}"),
         }
     }
+}
+
+/// The app `framebind create app --offline` writes into a new temporary folder, so a test reads
+/// the bytes the binary embeds. The folder is removed when the first value drops.
+fn written_app(name: &str) -> (TempFolder, PathBuf) {
+    let folder = TempFolder::new(name);
+    let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
+        .args(["create", "app", "--offline"])
+        .current_dir(&folder.path)
+        .env("PATH", "")
+        .output()
+        .expect("the framebind binary runs");
+    assert!(output.status.success(), "framebind create exits 0");
+    let app = folder.path.join("app");
+    (folder, app)
+}
+
+/// The bytes of `relative` in the folder `root`, naming the file when it cannot be read.
+fn bytes_of(root: &Path, relative: &str) -> Vec<u8> {
+    let path = root.join(relative);
+    match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => panic!("{relative}: cannot be read in the written app: {error}"),
+    }
+}
+
+/// The template's four Gradle wrapper files are copies of the framework's own: a wrapper
+/// upgraded in `android/` and not in the template fails here, naming the file.
+#[test]
+fn wrapper_files_are_byte_equal() {
+    let (_folder, app) = written_app("pins-wrapper");
+    for file in [
+        "gradlew",
+        "gradlew.bat",
+        "gradle/wrapper/gradle-wrapper.jar",
+        "gradle/wrapper/gradle-wrapper.properties",
+    ] {
+        let template = bytes_of(&app, &format!("android/{file}"));
+        let source = framework_root().join("android").join(file);
+        let original = std::fs::read(&source)
+            .unwrap_or_else(|error| panic!("android/{file}: cannot be read: {error}"));
+        assert!(
+            template == original,
+            "android/{file}: the template's copy differs from the framework's"
+        );
+    }
+}
+
+#[test]
+fn embedded_gradlew_has_no_carriage_return() {
+    let (_folder, app) = written_app("pins-lf");
+    let script = bytes_of(&app, "android/gradlew");
+    assert!(!script.is_empty(), "android/gradlew is empty");
+    assert!(
+        !script.contains(&b'\r'),
+        "android/gradlew holds a carriage return"
+    );
+}
+
+#[test]
+fn embedded_gradlew_bat_lines_end_crlf() {
+    let (_folder, app) = written_app("pins-crlf");
+    let batch = bytes_of(&app, "android/gradlew.bat");
+    assert!(batch.contains(&b'\n'), "android/gradlew.bat has no lines");
+    for (at, byte) in batch.iter().enumerate() {
+        match byte {
+            b'\n' => assert!(at > 0 && batch[at - 1] == b'\r', "a line ends in a bare LF"),
+            b'\r' => assert_eq!(batch.get(at + 1), Some(&b'\n'), "a bare CR in the file"),
+            _ => {}
+        }
+    }
+}
+
+/// `.gitattributes` keeps the template's bytes as they are on every checkout: later lines win
+/// in Git, so the `.bat` and `.jar` lines come after the folder's `eol=lf`.
+#[test]
+fn repository_attributes_keep_the_template_bytes() {
+    let attributes = std::fs::read_to_string(framework_root().join(".gitattributes"))
+        .expect(".gitattributes is read");
+    let lines: Vec<&str> = attributes.lines().map(str::trim).collect();
+    let position = |wanted: &str| {
+        lines
+            .iter()
+            .position(|line| *line == wanted)
+            .unwrap_or_else(|| panic!(".gitattributes lacks the line `{wanted}`"))
+    };
+    let templates = "crates/framebind-cli/src/create/templates";
+    let folder = position(&format!("{templates}/** text eol=lf"));
+    for later in [
+        format!("{templates}/android/gradlew.bat -text"),
+        format!("{templates}/**/*.jar binary"),
+    ] {
+        assert!(
+            position(&later) > folder,
+            "`{later}` comes before the folder's line"
+        );
+    }
+    for line in [
+        "android/gradlew text eol=lf",
+        "android/gradlew.bat -text",
+        "android/gradle/wrapper/*.jar binary",
+        "android/gradle/wrapper/gradle-wrapper.properties text eol=lf",
+    ] {
+        position(line);
+    }
+}
+
+// --- The Apple shell's copy -----------------------------------------------------------------
+// `apple/FramebindHost/` is the shell every Apple app compiles in. The tool carries a copy of it
+// (`framebind create` writes it into a new app), and the copy is the same bytes: a change to the
+// shell that is not copied fails here, naming the file.
+
+/// The shell, below the framework's root.
+const SHELL_SOURCE: &str = "apple/FramebindHost";
+
+/// The copy of the shell inside the tool's templates, below the framework's root.
+const SHELL_COPY: &str = "crates/framebind-cli/src/create/templates/apple/FramebindHost";
+
+/// The one file of the copy with no counterpart in the shell: the stamp that holds the tool's
+/// version, which `create` writes beside the shell and `build` compares with its own version.
+const SHELL_STAMP: &str = "VERSION";
+
+/// The shell's files are the same bytes in both places; this is what a failure tells the one who
+/// changed the shell.
+const SHELL_ADVICE: &str = "copy apple/FramebindHost into the template when you change it \
+     (crates/framebind-cli/src/create/templates/apple/FramebindHost)";
+
+/// Every file below `root`, by its path relative to `root` with `/` between the names, and its
+/// bytes. A Mac's `.DS_Store` is not part of the shell and is left out.
+fn files_under(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    collect_files(root, "", &mut files);
+    files
+}
+
+fn collect_files(folder: &Path, prefix: &str, files: &mut BTreeMap<String, Vec<u8>>) {
+    let entries = fs::read_dir(folder)
+        .unwrap_or_else(|error| panic!("{}: cannot be read: {error}", folder.display()));
+    for entry in entries {
+        let entry = entry.expect("a folder entry reads");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == ".DS_Store" {
+            continue;
+        }
+        let path = entry.path();
+        let relative = format!("{prefix}{name}");
+        if path.is_dir() {
+            collect_files(&path, &format!("{relative}/"), files);
+        } else {
+            let bytes = fs::read(&path)
+                .unwrap_or_else(|error| panic!("{relative}: cannot be read: {error}"));
+            files.insert(relative, bytes);
+        }
+    }
+}
+
+/// One line for each file that is not the same in the shell at `source` and its copy at `copy`:
+/// a file whose bytes differ, a file only the shell has and a file only the copy has. The stamp
+/// is the copy's own file and is left out of the comparison.
+fn shell_drift(source: &Path, copy: &Path) -> Vec<String> {
+    let source = files_under(source);
+    let mut copy = files_under(copy);
+    copy.remove(SHELL_STAMP);
+    let mut lines = Vec::new();
+    for (name, bytes) in &source {
+        match copy.get(name) {
+            None => lines.push(format!("{name}: only in {SHELL_SOURCE}")),
+            Some(copied) if copied != bytes => {
+                lines.push(format!("{name}: differs from the template's copy"));
+            }
+            Some(_) => {}
+        }
+    }
+    for name in copy.keys().filter(|name| !source.contains_key(*name)) {
+        lines.push(format!("{name}: only in the template's copy"));
+    }
+    lines
+}
+
+/// The failure text for the lines of [`shell_drift`].
+fn shell_drift_message(lines: &[String]) -> String {
+    format!("{}\n{SHELL_ADVICE}", lines.join("\n"))
+}
+
+#[test]
+fn the_shell_copy_is_byte_equal() {
+    let root = framework_root();
+    let lines = shell_drift(&root.join(SHELL_SOURCE), &root.join(SHELL_COPY));
+    assert!(lines.is_empty(), "{}", shell_drift_message(&lines));
+}
+
+#[test]
+fn the_shell_stamp_holds_the_workspace_version() {
+    let stamp = fs::read(framework_root().join(SHELL_COPY).join(SHELL_STAMP))
+        .unwrap_or_else(|error| panic!("{SHELL_COPY}/{SHELL_STAMP}: cannot be read: {error}"));
+    assert_eq!(
+        stamp,
+        format!("{}\n", pin("framebind")).into_bytes(),
+        "{SHELL_COPY}/{SHELL_STAMP} is the workspace version and one line feed"
+    );
+}
+
+/// Two folders, `shell` and `copy`, each holding the files `(name, bytes)` of its list.
+fn shell_folders(
+    name: &str,
+    shell: &[(&str, &[u8])],
+    copy: &[(&str, &[u8])],
+) -> (TempFolder, PathBuf, PathBuf) {
+    let folder = TempFolder::new(name);
+    let place = |side: &str, files: &[(&str, &[u8])]| {
+        let root = folder.path.join(side);
+        fs::create_dir_all(&root).expect("the side's folder is created");
+        for (file, bytes) in files {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("the folder is created");
+            fs::write(&path, bytes).expect("the file is written");
+        }
+        root
+    };
+    let (shell, copy) = (place("shell", shell), place("copy", copy));
+    (folder, shell, copy)
+}
+
+#[test]
+fn equal_folders_do_not_drift() {
+    let files: &[(&str, &[u8])] = &[("Sources/A.swift", b"a"), ("Sources/B/C.swift", b"c")];
+    let (_folder, shell, copy) = shell_folders("drift-equal", files, files);
+    assert_eq!(shell_drift(&shell, &copy), Vec::<String>::new());
+}
+
+#[test]
+fn a_changed_byte_names_its_file() {
+    let (_folder, shell, copy) = shell_folders(
+        "drift-byte",
+        &[("Sources/A.swift", b"a"), ("Sources/B/C.swift", b"cc")],
+        &[("Sources/A.swift", b"a"), ("Sources/B/C.swift", b"cd")],
+    );
+    assert_eq!(
+        shell_drift(&shell, &copy),
+        ["Sources/B/C.swift: differs from the template's copy"]
+    );
+}
+
+#[test]
+fn a_file_only_in_the_shell_is_named() {
+    let (_folder, shell, copy) = shell_folders(
+        "drift-shell-only",
+        &[("Sources/A.swift", b"a"), ("Sources/New.swift", b"n")],
+        &[("Sources/A.swift", b"a")],
+    );
+    assert_eq!(
+        shell_drift(&shell, &copy),
+        ["Sources/New.swift: only in apple/FramebindHost"]
+    );
+}
+
+#[test]
+fn a_file_only_in_the_copy_is_named() {
+    let (_folder, shell, copy) = shell_folders(
+        "drift-copy-only",
+        &[("Sources/A.swift", b"a")],
+        &[("Sources/A.swift", b"a"), ("Sources/Old.swift", b"o")],
+    );
+    assert_eq!(
+        shell_drift(&shell, &copy),
+        ["Sources/Old.swift: only in the template's copy"]
+    );
+}
+
+#[test]
+fn only_the_copys_stamp_is_exempt() {
+    let (_folder, shell, copy) = shell_folders(
+        "drift-stamp",
+        &[("Sources/A.swift", b"a")],
+        &[("Sources/A.swift", b"a"), (SHELL_STAMP, b"0.1.0\n")],
+    );
+    assert_eq!(shell_drift(&shell, &copy), Vec::<String>::new());
+    // A stamp in the shell is no stamp: it is a file the copy lacks, and another file named the
+    // same in a folder is not the stamp either.
+    let (_folder, shell, copy) = shell_folders(
+        "drift-stamp-shell",
+        &[("Sources/A.swift", b"a"), (SHELL_STAMP, b"0.1.0\n")],
+        &[("Sources/A.swift", b"a"), (SHELL_STAMP, b"0.1.0\n")],
+    );
+    assert_eq!(
+        shell_drift(&shell, &copy),
+        [format!("{SHELL_STAMP}: only in apple/FramebindHost")]
+    );
+    let (_folder, shell, copy) = shell_folders(
+        "drift-stamp-nested",
+        &[("Sources/A.swift", b"a")],
+        &[("Sources/A.swift", b"a"), ("Sources/VERSION", b"0.1.0\n")],
+    );
+    assert_eq!(
+        shell_drift(&shell, &copy),
+        ["Sources/VERSION: only in the template's copy"]
+    );
+}
+
+#[test]
+fn a_finder_file_is_not_part_of_the_shell() {
+    let (_folder, shell, copy) = shell_folders(
+        "drift-finder",
+        &[("Sources/A.swift", b"a"), ("Sources/.DS_Store", b"1")],
+        &[("Sources/A.swift", b"a"), (".DS_Store", b"2")],
+    );
+    assert_eq!(shell_drift(&shell, &copy), Vec::<String>::new());
+}
+
+#[test]
+fn a_drift_failure_tells_what_to_do() {
+    let message = shell_drift_message(&["Common/A.swift: only in apple/FramebindHost".to_owned()]);
+    assert!(
+        message.starts_with("Common/A.swift: only in apple/FramebindHost\n"),
+        "{message}"
+    );
+    assert!(
+        message.contains("copy apple/FramebindHost into the template when you change it"),
+        "{message}"
+    );
+}
+
+// --- The Apple app's files copied from the gallery -------------------------------------------
+// `create` writes the asset catalog and the privacy manifest of the gallery as the app's own
+// starting point: the catalog's `Contents.json` files as they are, and the manifest with the
+// framework's entries between two marker comments.
+
+/// The gallery's copy of an Apple app file.
+fn gallery_file(relative: &str) -> String {
+    fs::read_to_string(framework_root().join("apple/Gallery").join(relative))
+        .unwrap_or_else(|error| panic!("apple/Gallery/{relative}: cannot be read: {error}"))
+}
+
+#[test]
+fn the_icon_set_lists_match_the_gallerys() {
+    for relative in [
+        "Assets.xcassets/Contents.json",
+        "Assets.xcassets/AppIcon.appiconset/Contents.json",
+    ] {
+        assert_eq!(
+            fs::read_to_string(framework_root().join(format!(
+                "crates/framebind-cli/src/create/templates/apple/App/{relative}"
+            )))
+            .expect("the template's file is read"),
+            gallery_file(relative),
+            "{relative}: copy apple/Gallery/{relative} into the template"
+        );
+    }
+}
+
+#[test]
+fn the_privacy_manifest_holds_the_gallerys_entries() {
+    let template = fs::read_to_string(
+        framework_root()
+            .join("crates/framebind-cli/src/create/templates/apple/App/PrivacyInfo.xcprivacy"),
+    )
+    .expect("the template's manifest is read");
+    let begin = template
+        .find("<!-- Framebind: begin.")
+        .expect("a begin marker");
+    let from = begin + template[begin..].find('\n').expect("a line end") + 1;
+    let end = template
+        .find("\t\t<!-- Framebind: end.")
+        .expect("an end marker");
+    let gallery = gallery_file("PrivacyInfo.xcprivacy");
+    let list = gallery
+        .find("<key>NSPrivacyAccessedAPITypes</key>\n\t<array>\n")
+        .expect("the gallery's API list");
+    let entries_from = list + "<key>NSPrivacyAccessedAPITypes</key>\n\t<array>\n".len();
+    let entries_to = gallery[entries_from..]
+        .find("\n\t</array>")
+        .map(|at| entries_from + at + 1)
+        .expect("the list ends");
+    assert_eq!(
+        &template[from..end],
+        &gallery[entries_from..entries_to],
+        "the template's framework entries differ from apple/Gallery/PrivacyInfo.xcprivacy: copy \
+         them into crates/framebind-cli/src/create/templates/apple/App/PrivacyInfo.xcprivacy"
+    );
 }

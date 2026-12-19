@@ -144,11 +144,22 @@ impl PlatformHalf for FakeHalf {
     }
 
     fn call(&self, call: HalfCall) {
-        self.state.saw(Seen::Call {
+        let seen = Seen::Call {
             id: call.id(),
             method: call.method(),
             thread: thread_name(),
-        });
+        };
+        if call.method() == KEEP {
+            // Kept before it is seen: a test takes the reply as soon as it saw the call.
+            self.state
+                .kept
+                .lock()
+                .expect("kept lock")
+                .push(call.into_reply());
+            self.state.saw(seen);
+            return;
+        }
+        self.state.saw(seen);
         match call.method() {
             ECHO => {
                 let payload = call.payload().to_vec();
@@ -162,12 +173,6 @@ impl PlatformHalf for FakeHalf {
             PANIC => std::panic::panic_any("a fake half's call panics"),
             BOMB => std::panic::panic_any(crate::testing::Bomb::new()),
             DROP => drop(call),
-            KEEP => self
-                .state
-                .kept
-                .lock()
-                .expect("kept lock")
-                .push(call.into_reply()),
             BIG => call.reply(Ok(vec![7; 65])),
             LONG_ERROR => call.reply(Err(PluginError::Plugin {
                 code: 9,

@@ -209,9 +209,10 @@ impl LabState {
         }
     }
 
-    /// Takes the frame off the surface and shows the Lab tab: the shell is built again with the
-    /// page the frame was opened from, whichever tab that page was on.
+    /// Takes the frame off the surface and shows the Lab page: the shell is built again with the
+    /// page the frame was opened from, whichever tab or row that page was in.
     fn close_frame(self) {
+        self.navigation.select(Page::Lab);
         self.navigation.show_tab(Tab::Lab);
         self.shown.set(None);
     }
@@ -509,7 +510,7 @@ fn choose(g: Gallery, c: Choice) {
         ..Controls::new()
     };
     apply_steps(c, controls, g.env.scale.get_untracked());
-    g.push_page(Page::List, move || list::screen_at(g, offset));
+    g.nav.push(move || list::screen_at(g, offset));
 }
 
 /// The frame `c` on the whole surface: the scene's own root, with nothing of the page around

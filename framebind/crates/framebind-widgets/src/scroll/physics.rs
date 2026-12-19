@@ -109,11 +109,22 @@ pub(super) enum Motion {
     },
     /// An animated scroll the app asked for: [`ANIMATED_SCROLL`] towards `to`, in the range,
     /// at `v` dp/s. After a shift ([`Scroll::shift`]) `to` can lie out of the range until the
-    /// next [`Scroll::set_sizes`] clamps it.
+    /// rest of [`Scroll::correct`] clamps it.
     Animating {
         to: f32,
         v: f32,
     },
+}
+
+/// What moved the content last, for a list that keeps its rows still.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LastMove {
+    /// A handle's row call: the content goes to a list's row, or rests there.
+    RowCall,
+    /// An accessibility page.
+    Page,
+    /// Anything else.
+    Other,
 }
 
 /// The scroll physics, with no signals: the view feeds it events and frames.
@@ -127,6 +138,8 @@ pub(super) struct Scroll {
     /// The sizes came from a layout (before that, nothing is clamped from above).
     known: bool,
     pub(super) motion: Motion,
+    /// What moved the content last, as a measured list has to know it.
+    last_move: LastMove,
     /// The fling limits of the last release (checked), which the bounce's throw-back keeps;
     /// the default's before one.
     fling_config: FlingConfig,
@@ -180,6 +193,7 @@ impl Scroll {
             viewport: 0.0,
             known: false,
             motion: Motion::Idle,
+            last_move: LastMove::Other,
             fling_config: FlingConfig::default(),
             scale: 1.0,
             frame: RestFrame::new(),
@@ -236,6 +250,7 @@ impl Scroll {
     pub(super) fn drag_start(&mut self, at: f32) {
         let at = finite(at);
         let caught = ((-self.offset).max(0.0), (self.offset - self.max).max(0.0));
+        self.last_move = LastMove::Other;
         self.motion = Motion::Dragging {
             from: self.offset,
             at,
@@ -306,6 +321,7 @@ impl Scroll {
         };
         self.offset = to;
         self.motion = Motion::Idle;
+        self.last_move = LastMove::Other;
         true
     }
 
@@ -544,6 +560,7 @@ impl Scroll {
         if (to - self.offset).abs() > span {
             self.offset = to - (to - self.offset).signum() * span;
         }
+        self.last_move = LastMove::Other;
         if self.offset == to {
             self.motion = Motion::Idle;
             return false;
@@ -696,21 +713,98 @@ impl Scroll {
         self.drag_start(finger);
     }
 
+    /// What moved the content last.
+    pub(super) fn last_move(&self) -> LastMove {
+        self.last_move
+    }
+
+    /// The length of the viewport in dp; 0 until the sizes are known.
+    pub(super) fn viewport(&self) -> f32 {
+        self.viewport
+    }
+
+    /// The jump or the animated scroll that just started goes to a list's row: the list keeps
+    /// the target on the row's top ([`Scroll::correct`]) until something else moves the content
+    /// (a drag, a wheel step, a jump, another animated scroll).
+    pub(super) fn bring_row(&mut self) {
+        self.last_move = LastMove::RowCall;
+    }
+
+    /// The rows of a list changed height above the ones in view: the content moves by `by` dp
+    /// with them, and its length is `content` dp from now on. Every motion goes on as if nothing
+    /// moved ([`Scroll::shift`]), and an overscroll stays as far out as it is. An offset in the
+    /// range stays in the new one.
+    ///
+    /// `row_top` is where the top of the row a row call asked for lies now: an animated scroll
+    /// goes on to it at its speed, and content at rest is put there, as near as the range allows.
+    ///
+    /// It comes before the layout's new sizes ([`Scroll::set_sizes`]), which then find the range
+    /// they expect: after them a fling past the old end would have stopped, and a drag past it
+    /// would count the move as overscroll.
+    pub(super) fn correct(&mut self, by: f32, content: f32, row_top: Option<f32>) {
+        if !by.is_finite() || !content.is_finite() || row_top.is_some_and(|top| !top.is_finite()) {
+            return;
+        }
+        if !self.known {
+            self.shift(by);
+            if let Some(top) = row_top {
+                self.offset = top.max(0.0);
+            }
+            return;
+        }
+        let max = (content - self.viewport).max(0.0);
+        // Where the old end lies once it moved with the content.
+        let old_end = self.max + by;
+        if self.in_range(self.offset) {
+            self.shift((self.offset + by).clamp(0.0, max) - self.offset);
+            self.offset = self.offset.clamp(0.0, max);
+        } else {
+            self.shift(by);
+        }
+        self.max = max;
+        match self.motion {
+            Motion::Idle => {
+                if let Some(top) = row_top {
+                    self.offset = top.clamp(0.0, max);
+                }
+            }
+            Motion::Dragging { finger, .. } if max != old_end => self.regrab(finger, old_end),
+            Motion::Settling { side, v, .. } if side > 0.0 => {
+                self.motion = Motion::Settling { edge: max, side, v };
+            }
+            Motion::Animating { to, v } => {
+                self.aim(row_top.unwrap_or(to).clamp(0.0, max), v);
+            }
+            _ => {}
+        }
+    }
+
+    /// Sends an animated scroll moving at `v` dp/s on to `to`. A target that came nearer is not
+    /// passed: the critically damped spring reaches a target `d` dp ahead without passing it up
+    /// to a speed of `d` times its angular frequency, so a faster one is slowed to that, and one
+    /// whose target is behind it now starts again from rest.
+    fn aim(&mut self, to: f32, v: f32) {
+        let ahead = to - self.offset;
+        let most = ahead * ANIMATED_SCROLL.angular_frequency();
+        self.motion = Motion::Animating {
+            to,
+            v: v.clamp(most.min(0.0), most.max(0.0)),
+        };
+    }
+
     /// Moves the offset by `delta` dp and every motion's reference with it, so the motion goes
     /// on as if nothing moved: a drag's start offset (the finger keeps the content it holds), a
     /// fling's start, a glide's base (the host's distance is the same), an animated scroll's
-    /// target, and a bounce's edge at the end (the end moves with the content). A bounce at
-    /// the start keeps its edge at 0, where the content starts. Nothing stops and the phase
-    /// stays. It is not clamped: an offset or a target out of the range is clamped by the next
-    /// [`Scroll::set_sizes`], as after any change of the range. Refused when not finite.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no list keeps its rows still by a shift today")
-    )]
+    /// target past the content (the rows that took the change lie before it), and a bounce's edge
+    /// at the end (the end moves with the content). A target before the content, and the edge of a
+    /// bounce at the start, stay: what changed lies after them. Nothing stops and the phase
+    /// stays. It clamps nothing and does not move the end of the range: [`Scroll::correct`]
+    /// does. Refused when not finite.
     pub(super) fn shift(&mut self, delta: f32) {
         if !delta.is_finite() {
             return;
         }
+        let before = self.offset;
         self.offset += delta;
         self.motion = match self.motion {
             Motion::Idle => Motion::Idle,
@@ -735,7 +829,10 @@ impl Scroll {
                 side,
                 v,
             },
-            Motion::Animating { to, v } => Motion::Animating { to: to + delta, v },
+            Motion::Animating { to, v } => Motion::Animating {
+                to: if to >= before { to + delta } else { to },
+                v,
+            },
         };
     }
 
@@ -751,6 +848,7 @@ impl Scroll {
             to.max(0.0)
         };
         self.motion = Motion::Idle;
+        self.last_move = LastMove::Other;
         true
     }
 
@@ -774,7 +872,9 @@ impl Scroll {
         if to == from {
             return false;
         }
-        self.jump(to)
+        self.jump(to);
+        self.last_move = LastMove::Page;
+        true
     }
 
     /// Shows `top..bottom` (dp in the viewport, where the content is painted now) with the

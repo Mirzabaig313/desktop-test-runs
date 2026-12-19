@@ -347,25 +347,27 @@ expect_status "failed Gradle build" 3
 if [ -e "$lock" ]; then fail "failed Gradle build: the lock is left behind"; fi
 if [[ "$out" == *"APK: "* ]]; then fail "failed Gradle build: printed an APK"; fi
 
-# --- forge: the gallery's arm64 library through the wrapper ------------------------------------
+# --- forge: the arm64 libraries of our two apps through the wrapper ----------------------------
 fixtures="$here/fixtures/build-android"
 gallery_apk="$fb/android/gallery/build/outputs/apk"
-# An APK that holds the gallery's library, which the binary checks take out of it.
-make_gallery_apk() {
+# An APK at $1 that holds the library $2 (the gallery's without one), which the binary checks
+# take out of it.
+make_forge_apk() {
   local staging
   staging="$(mktemp -d "$work/apk.XXXXXX")"
   mkdir -p "$staging/lib/arm64-v8a" "$(dirname "$1")"
-  printf 'ELF' >"$staging/lib/arm64-v8a/libframebind_gallery_android.so"
+  printf 'ELF' >"$staging/lib/arm64-v8a/${2:-libframebind_gallery_android.so}"
   rm -f "$1"
   (cd "$staging" && zip -q -r "$1" lib)
 }
-make_gallery_apk "$gallery_apk/debug/gallery-debug.apk"
-make_gallery_apk "$gallery_apk/release/gallery-release.apk"
+make_forge_apk "$gallery_apk/debug/gallery-debug.apk"
+make_forge_apk "$gallery_apk/release/gallery-release.apk"
 
 # Both properties reach Gradle, forge-pin.sh check ran before it, forge-units.sh checked the
-# profile $2's units after it, and readelf read the library taken out of the APK.
+# profile $2's units after it, and readelf read the library taken out of the APK. $3 is the app's
+# Cargo workspace and $4 its library's crate, the gallery's without them.
 expect_forge() {
-  local args
+  local args workspace="${3:-$fb}" crate="${4:-framebind-gallery-android}" units
   args="$(log_of gradle-args)"
   if ! grep -qxF -- "-Pframebind.forgeWrapper=$fb/scripts/forge-rustc.sh" <<<"$args"; then
     fail "$1: Gradle got no framebind.forgeWrapper ($args)"
@@ -376,10 +378,11 @@ expect_forge() {
   if [ "$(log_of forge-pin)" != "check gradle-before=no" ]; then
     fail "$1: forge-pin.sh ran as '$(log_of forge-pin)', not check before Gradle"
   fi
-  if [ "$(log_of forge-units)" != "check $fb/target/forge/framebind-forge-units.log aarch64-linux-android framebind-gallery-android $2" ]; then
+  units="check $workspace/target/forge/framebind-forge-units.log aarch64-linux-android $crate $2 $workspace"
+  if [ "$(log_of forge-units)" != "$units" ]; then
     fail "$1: forge-units.sh ran as '$(log_of forge-units)'"
   fi
-  if [[ "$(log_of readelf)" != "-l -S -r "*/libframebind_gallery_android.so ]]; then
+  if [[ "$(log_of readelf)" != "-l -S -r "*"/lib${crate//-/_}.so" ]]; then
     fail "$1: llvm-readelf ran as '$(log_of readelf)'"
   fi
 }
@@ -430,10 +433,14 @@ expect_status "forge pin, another app" 0
 expect_no_forge "forge pin, another app"
 
 write_app "$work/mobile" "$APP_LINES"
-make_apk "$work/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+make_forge_apk "$work/mobile/android/app/build/outputs/apk/debug/app-debug.apk" libexample_app_android.so
 run "$fb" debug --app ../mobile/app
-expect_status "forge pin, ../mobile/app" 0
-expect_no_forge "forge pin, ../mobile/app"
+expect_status "forge, the first-party app" 0
+expect_forge "forge, the first-party app" android-dev "$work/mobile" example-app-android
+
+run "$fb" debug --app ../mobile/app --codegen llvm
+expect_status "--codegen llvm, the first-party app" 0
+expect_no_forge "--codegen llvm, the first-party app"
 
 write_pin llvm
 run "$work" debug --codegen forge
@@ -511,7 +518,7 @@ make_apk "$gallery_apk/release/gallery-release.apk"
 run "$work" release
 expect_status "an APK without the gallery's library" 1
 expect_err "an APK without the gallery's library" "holds no lib/arm64-v8a/libframebind_gallery_android.so"
-make_gallery_apk "$gallery_apk/release/gallery-release.apk"
+make_forge_apk "$gallery_apk/release/gallery-release.apk"
 
 mv "$ndk_bin/llvm-readelf" "$work/llvm-readelf.aside"
 run "$work" debug

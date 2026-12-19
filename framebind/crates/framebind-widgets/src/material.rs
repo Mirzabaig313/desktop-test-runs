@@ -1,4 +1,4 @@
-//! Materials: what a bar, a floating button, a sheet or a card is made of, per look.
+//! Materials: what a bar, a floating button, a sheet, a card or a sidebar is made of, per look.
 
 use framebind_core::Rgba;
 
@@ -17,6 +17,8 @@ pub enum MaterialRole {
     Sheet,
     /// A card or a group of rows.
     Card,
+    /// The pane of a [`sidebar`](fn@crate::sidebar).
+    Sidebar,
 }
 
 /// The tokens of a see-through surface, in dp. No renderer draws it see-through: a widget paints
@@ -106,10 +108,13 @@ pub struct Materials {
     pub sheet: Material,
     /// [`MaterialRole::Card`].
     pub card: Material,
+    /// [`MaterialRole::Sidebar`].
+    pub sidebar: Material,
 }
 
 impl Materials {
-    /// Every role a solid `Surface`: what [`Theme::new`](crate::Theme::new) starts with.
+    /// Every role a solid `Surface` but `Sidebar`, which is `Chrome`: what
+    /// [`Theme::new`](crate::Theme::new) starts with.
     pub(crate) const SOLID: Materials = Materials::new(
         Material::Solid(ColorRole::Surface),
         Material::Solid(ColorRole::Surface),
@@ -117,14 +122,24 @@ impl Materials {
         Material::Solid(ColorRole::Surface),
     );
 
-    /// Materials of one `Material` per role, in the order of [`MaterialRole`].
+    /// Materials of one `Material` for each of the first four roles, in the order of
+    /// [`MaterialRole`], and a sidebar of solid [`ColorRole::Chrome`], which
+    /// [`Materials::with_sidebar`] changes.
     pub const fn new(bar: Material, floating: Material, sheet: Material, card: Material) -> Self {
         Self {
             bar,
             floating,
             sheet,
             card,
+            sidebar: Material::Solid(ColorRole::Chrome),
         }
+    }
+
+    /// These materials with [`Materials::sidebar`] set.
+    #[must_use]
+    pub const fn with_sidebar(mut self, sidebar: Material) -> Self {
+        self.sidebar = sidebar;
+        self
     }
 
     /// The material for `role`.
@@ -134,12 +149,13 @@ impl Materials {
             MaterialRole::Floating => self.floating,
             MaterialRole::Sheet => self.sheet,
             MaterialRole::Card => self.card,
+            MaterialRole::Sidebar => self.sidebar,
         }
     }
 }
 
 impl Default for Materials {
-    /// Every role a solid [`ColorRole::Surface`].
+    /// Every role a solid [`ColorRole::Surface`] but the sidebar, which is [`ColorRole::Chrome`].
     fn default() -> Self {
         Materials::SOLID
     }

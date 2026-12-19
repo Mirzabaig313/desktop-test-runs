@@ -46,6 +46,7 @@ fn config(kind: InputKind) -> InputConfig {
         suggestions: !matches!(kind, InputKind::Secret { .. }),
         capitalize: Capitalize::Sentences,
         read_only: false,
+        copy_allowed: true,
     }
 }
 
@@ -1342,6 +1343,28 @@ fn enter_is_action_in_single_line_newline_in_multiline() {
     assert_eq!(f.log(), Vec::<String>::new());
 }
 
+/// Each repeat of a held Enter could be one more sign-in: it is taken and calls nothing. A
+/// multiline field's newline goes on repeating.
+#[test]
+fn a_held_enter_runs_the_action_once() {
+    let mut f = fields(EditBuffer::new("ab"), InputKind::Text);
+    f.focus_a();
+    let held = KeyEvent::new(Key::Enter, NONE).with_repeat(true);
+    assert!(f.app.key_event(KeyEvent::new(Key::Enter, NONE)));
+    for _ in 0..3 {
+        assert!(f.app.key_event(held), "taken, so the platform acts on none");
+    }
+    assert_eq!(f.log(), ["a Done"]);
+
+    let kind = f.a.kind;
+    f.app.update(|| kind.set(InputKind::Multiline));
+    assert!(f.app.key_event(KeyEvent::new(Key::Enter, NONE)));
+    for _ in 0..3 {
+        assert!(f.app.key_event(held));
+    }
+    assert_eq!(f.text(f.a), "ab\n\n\n\n");
+}
+
 #[test]
 fn ctrl_shortcuts_go_to_on_menu() {
     let mut f = fields(EditBuffer::new("abc"), InputKind::Text);
@@ -1813,8 +1836,10 @@ fn key_events_are_built_by_new_and_the_flag_builders() {
 }
 
 mod builders;
+mod copy_allowed;
 mod cut;
 mod debug;
+mod filter;
 mod focus_moved;
 mod geometry;
 mod key_code;

@@ -12,6 +12,8 @@ use framebind_core::{
 };
 
 use crate::containers::hidden;
+use crate::focus_ring::focus_ring;
+use crate::hover::{Hover, blended, half_way};
 use crate::look::{ThemeSource, theme_source};
 use crate::overlay_warnings;
 use crate::settle::{RestFrame, spring_toward, valid_scale};
@@ -447,7 +449,10 @@ fn bind_swipe_down(
     });
 }
 
-/// The action's button: `Surface` text on the snackbar, `OnSurfaceMuted` while pressed.
+/// The action's button: `Surface` text on the snackbar, `OnSurfaceMuted` while pressed and half of
+/// it under the pointer. Its focus ring has the look's width, offset and gap in the colours of the
+/// snackbar, `Surface` on `OnSurface`: `Focus` is made for a surface, and on the inverse fill of
+/// the default look's dark theme it is 2.86:1.
 fn action(
     cx: &mut BuildCx,
     host: &Rc<Host>,
@@ -472,7 +477,7 @@ fn action(
     );
     cx.set_children(e, &[label]);
     cx.bind_semantics(label, hidden);
-    let pressed = signal(false);
+    let (pressed, hover) = (signal(false), Hover::new());
     cx.bind_layout(e, move || LayoutStyle {
         direction: Direction::Row,
         align_items: Align::Center,
@@ -487,13 +492,19 @@ fn action(
         ..LayoutStyle::default()
     });
     cx.bind_visual(e, move || {
-        let c = source.get().colors;
-        Visual::default()
-            .background(pressed.get().then(|| c.get(ColorRole::OnSurfaceMuted)))
-            .radii([RADIUS.full; 4])
-            .focus_ring(c.get(ColorRole::Surface))
+        let theme = source.get();
+        let c = theme.colors;
+        let hover = hover.strength(true);
+        let fill = if pressed.get() {
+            Some(c.on_surface_muted)
+        } else {
+            blended(None, half_way(None, c.on_surface_muted), hover)
+        };
+        let visual = Visual::default().background(fill).radii([RADIUS.full; 4]);
+        focus_ring(visual, &theme, c.on_surface).focus_ring(c.surface)
     });
     cx.on_press_change(e, move |down| pressed.set(down));
+    hover.follow(cx, e);
     let h = Rc::downgrade(host);
     cx.on_tap(e, move || {
         // Dismissed first, so a snackbar the action shows stays.

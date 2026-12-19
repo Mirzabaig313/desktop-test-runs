@@ -65,7 +65,7 @@ fn the_values_pass_through_unchanged() {
 
 #[test]
 fn unnamed_codes_give_nothing() {
-    for code in [-1, 5, 6, 99, i32::MIN, i32::MAX] {
+    for code in [-1, 6, 7, 99, i32::MIN, i32::MAX] {
         assert!(args(code).input(1).is_none(), "code {code}");
     }
 }

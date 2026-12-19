@@ -31,10 +31,13 @@ mod controls;
 mod dialog;
 mod empty_state;
 mod field;
+mod focus_ring;
 mod grouped_list;
+mod hover;
 mod icon;
 mod icon_button;
 pub mod icons;
+mod illustration;
 mod labelled;
 mod level;
 mod list;
@@ -51,6 +54,8 @@ mod search_field;
 mod segmented;
 mod settle;
 mod show_when;
+mod sidebar;
+mod slider;
 mod snackbar;
 mod soft;
 mod swipe;
@@ -59,8 +64,10 @@ mod tab_bar;
 mod text;
 mod text_value;
 mod theme;
+mod theme_override;
 mod toggle_box;
 mod top_bar;
+mod width_layout;
 
 #[cfg(test)]
 mod tests;
@@ -71,8 +78,8 @@ pub use checkbox::{Checkbox, checkbox};
 pub use chip::{Chip, ChipRow, MAX_CHIPS, chip, chip_row};
 pub use containers::{Children, Flex, card, column, divider, raised_shadow_style, row, spacer};
 pub use control_styles::{
-    CheckboxStyle, ChipStyle, ListStyle, RadioStyle, SearchStyle, SliderStyle, SwitchStyle,
-    TabBarStyle, TopBarStyle,
+    CheckboxStyle, ChipStyle, DEFAULT_SIDEBAR_STYLE, ListStyle, RadioStyle, SearchStyle,
+    SidebarStyle, SliderStyle, SwitchStyle, TabBarStyle, TopBarStyle,
 };
 pub use controls::{
     ButtonShape, Controls, SegmentedStyle, TOUCH_CONTROLS, TOUCH_SEGMENTED, ToggleShape,
@@ -83,6 +90,10 @@ pub use field::{TextField, secret_field, text_field};
 pub use grouped_list::{ListRow, ListSection, list_row, list_row_height, list_section};
 pub use icon::{Icon, icon};
 pub use icon_button::{IconButton, icon_button};
+pub use illustration::{
+    DEFAULT_ILLUSTRATION_DP, Illustration, MAX_ILLUSTRATION_LAYERS, MAX_ILLUSTRATION_MASK_PX,
+    illustration,
+};
 pub use labelled::{Labelled, labelled};
 pub use level::{Level, Levels};
 pub use list::{VirtualList, virtual_list};
@@ -101,6 +112,11 @@ pub use scroll::{ScrollView, scroll_view};
 pub use search_field::{SearchField, search_field};
 pub use segmented::{MAX_SEGMENTS, Segment, Segmented, segment, segmented};
 pub use show_when::show_when;
+pub use sidebar::{
+    MIN_WIDTH_WITH_SIDEBAR_DP, Sidebar, SidebarPane, SidebarRow, sidebar, sidebar_button,
+    sidebar_fits,
+};
+pub use slider::{Slider, slider};
 pub use snackbar::{Snackbar, SnackbarHost, show_snackbar, snackbar, snackbar_host};
 pub use swipe::{SwipeEdge, SwipeRow, swipe_row};
 pub use switch::{Switch, SwitchRow, switch, switch_row};
@@ -110,4 +126,6 @@ pub use text_value::TextValue;
 pub use theme::{
     ColorRole, Colors, RADIUS, Radius, SPACE, Space, Theme, TypeRole, TypeScale, TypeStyle, theme,
 };
+pub use theme_override::theme_override;
 pub use top_bar::{TopBar, top_bar};
+pub use width_layout::{WidthLayout, width_layout};

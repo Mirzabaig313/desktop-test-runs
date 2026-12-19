@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use framebind_core::{App, FieldKeyRules, ImeSelection, InputKind, KeyEvent};
+use framebind_core::{App, ElementId, FieldKeyRules, ImeSelection, InputKind, KeyEvent};
 
 use super::HostCore;
 
@@ -75,5 +75,11 @@ impl HostCore {
     /// is read-only. No heap operation.
     pub fn typing_field(&self) -> Option<TypingField> {
         TypingField::of(&self.app)
+    }
+
+    /// The element that has the keyboard focus (`App::focused_element`): what a held key's repeat
+    /// compares with the focus at the press. No heap operation.
+    pub fn focused_element(&self) -> Option<ElementId> {
+        self.app.focused_element()
     }
 }

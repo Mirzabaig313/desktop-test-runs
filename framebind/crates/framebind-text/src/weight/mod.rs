@@ -38,8 +38,8 @@ pub(crate) fn clamp(weight: u16) -> u16 {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Raster {
     /// The normalized variation coordinates (F2Dot14) of the face's instance at the weight, one
-    /// per axis, for swash's scaler (color bitmaps and `COLR` v0 layers); empty for its default
-    /// instance. Outlines take the instance itself.
+    /// per axis, for swash's scaler (color bitmaps); empty for its default instance. Outlines
+    /// and `COLR` glyphs take the instance itself.
     pub coords: Vec<i16>,
     /// Synthetic bold: how far `raster/embolden.rs` moves each outline edge, in px; 0 for none.
     pub embolden: f32,

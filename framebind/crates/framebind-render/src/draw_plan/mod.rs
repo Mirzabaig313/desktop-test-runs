@@ -31,6 +31,12 @@
 //! and a run that reaches into the next quad batch (nothing of another kind lies between them)
 //! draws once, at the first.
 //!
+//! **Glass.** No backend runs the glass pass, so each draws a glass surface as its fallback quad,
+//! in the surface's place in the draw order. The ring's glass array holds those quads, and a glass
+//! batch is one draw of that array with the quad pipeline of the frame's pass. The packer never
+//! cuts them: in a split frame they draw whole, as a quad with no interior does, with depth under
+//! their own numbers, and in runs after a run that the glass batch ended.
+//!
 //! **Glyph numbers.** A grey glyph instance has no room for its paint-order number, so each glyph
 //! batch pushes its own (`sequence_base`) in pass B. The numbers come from the same
 //! [`Sequencer`] the packer numbered the instances with, advanced by every batch of the frame,
@@ -49,6 +55,16 @@ use crate::pack::{
 };
 use crate::pipelines::{PipelineSet, RenderPassUse};
 use crate::scene::{Batch, Kind, Scene, kind_index};
+
+#[cfg(any(test, feature = "glass"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no backend runs the glass pass: only the tests plan its backdrops"
+    )
+)]
+pub(crate) mod glass;
 
 /// The byte offset of `sequence_base` in the push constant block of `common.wgsl`: after the
 /// viewport and the atlas size, 2 `f32` each.
@@ -472,7 +488,9 @@ impl PipelineRef {
         let sampled = match kind {
             Some(Kind::Glyph) => Some(Atlas::Grey),
             Some(Kind::ColorGlyph) => Some(Atlas::Color),
-            Some(Kind::Shadow | Kind::Quad | Kind::Picture | Kind::Line) | None => None,
+            Some(Kind::Shadow | Kind::Glass | Kind::Quad | Kind::Picture | Kind::Line) | None => {
+                None
+            }
         };
         Binding {
             layout: if sampled.is_some() {
@@ -598,12 +616,17 @@ impl<F: FnMut(Step)> Walk<'_, F> {
             Kind::ColorGlyph => self.plan.atlases.color,
             // No backend has picture textures, so a picture batch draws nothing.
             Kind::Picture => false,
-            Kind::Shadow | Kind::Quad | Kind::Line => true,
+            Kind::Shadow | Kind::Glass | Kind::Quad | Kind::Line => true,
         }
     }
 
-    /// The pipeline that draws `kind`: pass B's in a depth frame, else the set's.
+    /// The pipeline that draws `kind`: pass B's in a depth frame, else the set's. Glass takes the
+    /// quad's: its array holds its fallback quads.
     fn pipeline_of(&self, kind: Kind) -> PipelineRef {
+        let kind = match kind {
+            Kind::Glass => Kind::Quad,
+            kind => kind,
+        };
         match self.plan.layout {
             FrameLayout::Depth => PipelineRef::PassB(kind),
             FrameLayout::Plain | FrameLayout::Runs => PipelineRef::Kind(self.plan.set, kind),
@@ -617,9 +640,9 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         (end > batch.range.start).then_some(batch.range.start..end)
     }
 
-    /// A batch of shadows, glyphs or colour glyphs, or of quads in a plain frame: one draw. A
-    /// grey glyph batch of a depth frame pushes its number first, whether or not its pipeline was
-    /// already bound.
+    /// A batch of shadows, glass, glyphs or colour glyphs, or of quads in a plain frame: one
+    /// draw. A grey glyph batch of a depth frame pushes its number first, whether or not its
+    /// pipeline was already bound.
     fn instances(&mut self, batch: &Batch, base: Option<u32>) {
         let Some(range) = self.kept(batch) else {
             return;

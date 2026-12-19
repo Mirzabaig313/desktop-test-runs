@@ -428,3 +428,137 @@ fn the_fake_writes_new_files_only() {
         ErrorKind::PermissionDenied
     );
 }
+
+#[test]
+fn the_real_port_replaces_a_file_whole() {
+    let folder = TempFolder::new("replace");
+    let file = folder.path().join("settings.gradle.kts");
+    std::fs::write(&file, b"old").expect("the old file");
+    RealSystem.replace(&file, b"new").expect("replaced");
+    assert_eq!(RealSystem.read(&file).expect("read"), b"new");
+    let names = RealSystem.list_dir(folder.path()).expect("listed");
+    assert_eq!(names, [OsString::from("settings.gradle.kts")]);
+}
+
+/// A file cannot be renamed over a folder that holds a file, so the rename step fails after the
+/// temporary file is written: the folder stays as it was, and no temporary file is left.
+#[test]
+fn a_failed_replace_leaves_no_temporary_file() {
+    let folder = TempFolder::new("replace-failed");
+    let blocked = folder.path().join("blocked");
+    std::fs::create_dir_all(blocked.join("inside")).expect("a folder in the way");
+    RealSystem
+        .replace(&blocked, b"new")
+        .expect_err("a folder is not replaced");
+    assert!(blocked.join("inside").is_dir());
+    let names = RealSystem.list_dir(folder.path()).expect("listed");
+    assert_eq!(names, [OsString::from("blocked")]);
+}
+
+#[test]
+fn the_fake_replaces_unless_told_to_refuse() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.file(Path::new("/a/one.txt"), b"old")
+        .file(Path::new("/a/two.txt"), b"old")
+        .refuse_replace(Path::new("/a/two.txt"));
+    fake.replace(Path::new("/a/one.txt"), b"new")
+        .expect("replaced");
+    assert_eq!(fake.read(Path::new("/a/one.txt")).expect("read"), b"new");
+    fake.replace(Path::new("/a/two.txt"), b"new")
+        .expect_err("refused");
+    assert_eq!(fake.read(Path::new("/a/two.txt")).expect("read"), b"old");
+}
+
+/// A link is followed to its target, as `std::fs::canonicalize` does. Unix only, as making a
+/// link needs `std::os::unix::fs::symlink`; lane K's Windows job runs the real port there.
+#[cfg(unix)]
+#[test]
+fn the_real_port_resolves_a_link() {
+    let folder = TempFolder::new("resolve");
+    let target = folder.path().join("target");
+    std::fs::create_dir_all(&target).expect("the target");
+    let link = folder.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).expect("a link");
+    let resolved = RealSystem.resolve(&link).expect("resolved");
+    assert_eq!(resolved, RealSystem.resolve(&target).expect("resolved"));
+    assert!(resolved.ends_with("target"));
+    let missing = RealSystem
+        .resolve(&folder.path().join("missing"))
+        .expect_err("nothing there");
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+}
+
+#[test]
+fn the_fake_resolves_its_links() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.folder(Path::new("/b/c"))
+        .folder(Path::new("/a"))
+        .link(Path::new("/a/l"), Path::new("/b"));
+    assert_eq!(
+        fake.resolve(Path::new("/a/l/c")).expect("resolved"),
+        PathBuf::from("/b/c")
+    );
+    assert_eq!(
+        fake.resolve(Path::new("/a")).expect("resolved"),
+        PathBuf::from("/a")
+    );
+    fake.link(Path::new("/a/gone"), Path::new("/nowhere"));
+    let missing = fake
+        .resolve(Path::new("/a/gone"))
+        .expect_err("nothing there");
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+}
+
+/// Unix only, as a file's mode bits are Unix's; lane K's Windows job runs the real port there.
+#[cfg(unix)]
+#[test]
+fn a_replaced_file_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = TempFolder::new("replace-mode");
+    let file = folder.path().join("framebind-app.properties");
+    std::fs::write(&file, b"old").expect("the old file");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("0600");
+    RealSystem.replace(&file, b"new").expect("replaced");
+    let mode = std::fs::metadata(&file)
+        .expect("metadata")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(RealSystem.read(&file).expect("read"), b"new");
+}
+
+#[test]
+fn a_read_only_file_is_not_replaced() {
+    let folder = TempFolder::new("replace-read-only");
+    let file = folder.path().join("settings.gradle.kts");
+    std::fs::write(&file, b"old").expect("the old file");
+    let mut permissions = std::fs::metadata(&file).expect("metadata").permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions).expect("read only");
+    let refused = RealSystem.replace(&file, b"new").expect_err("refused");
+    assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
+    assert_eq!(RealSystem.read(&file).expect("read"), b"old");
+    let names = RealSystem.list_dir(folder.path()).expect("listed");
+    assert_eq!(names, [OsString::from("settings.gradle.kts")]);
+}
+
+/// Unix only, as making a link needs `std::os::unix::fs::symlink`; lane K's Windows job runs
+/// the real port there.
+#[cfg(unix)]
+#[test]
+fn a_linked_file_is_not_replaced() {
+    let folder = TempFolder::new("replace-link");
+    let target = folder.path().join("target.kts");
+    std::fs::write(&target, b"old").expect("the target");
+    let link = folder.path().join("build.gradle.kts");
+    std::os::unix::fs::symlink(&target, &link).expect("a link");
+    let refused = RealSystem.replace(&link, b"new").expect_err("refused");
+    assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+    assert_eq!(RealSystem.read(&target).expect("read"), b"old");
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .expect("still there")
+            .file_type()
+            .is_symlink()
+    );
+}

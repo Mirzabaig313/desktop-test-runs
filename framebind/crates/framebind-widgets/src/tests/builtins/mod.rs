@@ -19,6 +19,7 @@ mod scaffold;
 mod show_when;
 mod spinner_text;
 mod text_value;
+mod text_weight;
 mod top_bar;
 mod two_apps;
 

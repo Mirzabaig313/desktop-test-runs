@@ -1,12 +1,17 @@
 //! The Motion page: the three spring presets side by side, and the four tween easings, each
-//! started by a button.
+//! started by a button; then a card for each helper of `framebind-motion` on its defaults: a
+//! panel that "Show" shows and hides, three panels that "Next" fades between, and a text that
+//! "Grow" makes long and short again. A line under the first and the last shows what lies below
+//! moving along.
 
 use framebind_core::{
-    BuildCx, Dimension, Easing, ElementId, LayoutStyle, Signal, SpringConfig, Transform, Tween,
-    View, Visual, signal, spring, tween,
+    Align, BuildCx, Dimension, Easing, ElementId, IconData, LayoutStyle, Signal, SpringConfig,
+    Transform, Tween, View, Visual, signal, spring, tween,
 };
+use framebind_motion::{animated_show, animated_size, cross_fade};
 use framebind_widgets::{
-    ColorRole, RADIUS, SPACE, TypeRole, button, card, column, row, scroll_view, text, theme,
+    Children, ColorRole, Flex, RADIUS, SPACE, TypeRole, button, caption, card, column, icon, icons,
+    row, scroll_view, text, theme,
 };
 
 use crate::{Gallery, card_header, top_bar};
@@ -18,13 +23,34 @@ const BOX: f32 = 40.0;
 const DOT: f32 = 24.0;
 const TWEEN_MS: f32 = 900.0;
 
+/// What "Show" shows: a panel's title and its line.
+pub(crate) const DETAILS: (&str, &str) = ("Trip details", "Two tickets and a map");
+
+/// The panels "Next" goes round: an icon, the title and its line.
+pub(crate) const PANELS: [(IconData, &str, &str); 3] = [
+    (icons::SUN, "Morning", "Water the plants"),
+    (icons::STAR, "Evening", "Call the library"),
+    (icons::MOON, "Night", "Set the alarm"),
+];
+
+/// The text "Grow" makes long, and short again.
+pub(crate) const SHORT_TEXT: &str = "One short line.";
+pub(crate) const LONG_TEXT: &str = "One short line, then more words than fit beside it: the text \
+     wraps onto a second line and a third, and the panel around it takes the height it needs.";
+
 /// Runs in the screen's own scope.
 pub(crate) fn screen(g: Gallery) -> impl View {
     column((
         top_bar(g, "Motion"),
-        scroll_view((column((springs_card(), tweens_card()))
-            .gap(SPACE.m)
-            .padding(SPACE.l),)),
+        scroll_view((column((
+            springs_card(),
+            tweens_card(),
+            show_card(),
+            cross_fade_card(),
+            size_card(),
+        ))
+        .gap(SPACE.m)
+        .padding(SPACE.l),)),
     ))
     .grow(1.0)
 }
@@ -64,7 +90,7 @@ fn spring_box(y: framebind_core::Animated) -> impl View {
         cx.bind_layout(track, || LayoutStyle {
             height: Dimension::Dp(SPRING_TRAVEL + BOX),
             shrink: 0.0,
-            align_items: framebind_core::Align::Start,
+            align_items: Align::Start,
             ..LayoutStyle::default()
         });
         cx.bind_transform(track, move || Transform::translate(0.0, y.get()));
@@ -126,7 +152,7 @@ fn tween_track(forward: Signal<bool>, easing: Easing) -> impl View {
         cx.bind_layout(track, || LayoutStyle {
             height: Dimension::Dp(DOT),
             shrink: 0.0,
-            align_items: framebind_core::Align::Start,
+            align_items: Align::Start,
             ..LayoutStyle::default()
         });
         cx.bind_visual(track, move || {
@@ -143,4 +169,78 @@ fn tween_track(forward: Signal<bool>, easing: Easing) -> impl View {
         cx.set_children(track, &[dot]);
         track
     }
+}
+
+/// A box in the panel fill, for what a helper moves.
+fn panel<C: Children + 'static>(content: C) -> Flex {
+    column(content)
+        .gap(SPACE.xs)
+        .padding(SPACE.m)
+        .radius(RADIUS.m)
+        .background(ColorRole::Fill)
+}
+
+/// A panel that "Show" shows and hides. The line below it moves along, and so does the next card.
+/// The button is above what moves, so it stays under the finger.
+fn show_card() -> impl View {
+    let shown = signal(false);
+    // Its own space above and below, inside the part that grows: a gap of the column's would
+    // come and go at once.
+    let details = || {
+        column((panel((
+            text(DETAILS.0).style(TypeRole::Label),
+            caption(DETAILS.1),
+        )),))
+        .padding_xy(0.0, SPACE.xs)
+    };
+    card((
+        card_header("Show and hide", "fade and height"),
+        button("Show")
+            .on_tap(move || shown.set(!shown.get_untracked()))
+            .selected(move || shown.get()),
+        column((
+            animated_show(move || shown.get(), details),
+            caption("The line below the panel"),
+        )),
+    ))
+    .gap(SPACE.s)
+}
+
+/// One of three panels, the next one fading in over the last.
+fn cross_fade_card() -> impl View {
+    let current = signal(0_usize);
+    card((
+        card_header("Cross-fade", move || {
+            format!("panel {} of {}", current.get() + 1, PANELS.len())
+        }),
+        button("Next").on_tap(move || current.set((current.get_untracked() + 1) % PANELS.len())),
+        cross_fade(
+            move || current.get(),
+            |index| {
+                let (image, title, line) = PANELS[index];
+                panel((row((
+                    icon(image).color(ColorRole::Primary),
+                    column((text(title).style(TypeRole::Label), caption(line))).gap(SPACE.xs),
+                ))
+                .align(Align::Center)
+                .gap(SPACE.m),))
+            },
+        ),
+    ))
+    .gap(SPACE.s)
+}
+
+/// A text that "Grow" makes long and short again, in a panel that moves to its new height.
+fn size_card() -> impl View {
+    let long = signal(false);
+    let words = move || if long.get() { LONG_TEXT } else { SHORT_TEXT }.to_owned();
+    card((
+        card_header("Animated size", "follows the text"),
+        button("Grow")
+            .on_tap(move || long.set(!long.get_untracked()))
+            .selected(move || long.get()),
+        animated_size(panel((text(words),))),
+        caption("The line below the text"),
+    ))
+    .gap(SPACE.s)
 }

@@ -14,6 +14,7 @@ use framebind_render::geometry::Size;
 use framebind_render::testing::reference::{ReferenceAtlases, render};
 
 mod anchors;
+mod codegen;
 mod failures;
 mod lines;
 mod measured;
@@ -128,6 +129,7 @@ fn every_scene_frame_matches_its_golden_hash() {
         };
         let size = format!("{}x{}", m.size[0], m.size[1]);
         let hash = format!("{:016x}", m.hash);
+        let hash = codegen::as_recorded(&key, hash);
         if (line.field("size"), line.field("hash")) == (Some(&size), Some(&hash)) {
             continue;
         }
@@ -558,4 +560,34 @@ fn a_failing_frame_is_written_as_a_ppm() {
     for tracked in ["crates", "screenshots", "docs"] {
         assert!(!path.starts_with(root.join(tracked)), "{path:?}");
     }
+}
+
+/// Every forge variant names a frame of the golden file and the hash it records there, so a
+/// re-recorded frame cannot leave a stale variant behind.
+#[test]
+fn forge_variants_name_the_recorded_hashes() {
+    if host_triple() != "aarch64-apple-darwin" {
+        return;
+    }
+    let golden = read_golden();
+    let images = host_lines(&golden, Kind::Image);
+    for (frame, recorded, forge) in codegen::FORGE_VARIANTS {
+        let line = images
+            .get(frame)
+            .unwrap_or_else(|| panic!("{frame}: no golden line"));
+        assert_eq!(line.field("hash"), Some(recorded), "{frame}");
+        assert_ne!(recorded, forge, "{frame}");
+    }
+}
+
+/// A forge hash maps to the recorded one only for its own frame.
+#[test]
+fn a_forge_variant_maps_only_its_own_frame() {
+    let (frame, recorded, forge) = codegen::FORGE_VARIANTS[0];
+    let other = codegen::FORGE_VARIANTS[1].0;
+    if host_triple() == "aarch64-apple-darwin" {
+        assert_eq!(codegen::as_recorded(frame, forge.to_owned()), recorded);
+    }
+    assert_eq!(codegen::as_recorded(other, forge.to_owned()), forge);
+    assert_eq!(codegen::as_recorded(frame, "0".repeat(16)), "0".repeat(16));
 }

@@ -623,3 +623,55 @@ fn command_v_in_a_field_goes_to_uikit() {
         );
     }
 }
+
+#[test]
+fn control_command_s_is_the_sidebars_key() {
+    let sidebar = app(
+        Key::Char('s'),
+        Modifiers {
+            ctrl: true,
+            meta: true,
+            ..NO_MODS
+        },
+    );
+    let both = MOD_CONTROL | MOD_COMMAND;
+    for field in [
+        FieldState::None,
+        FieldState::Focused,
+        FieldState::FocusedBare,
+    ] {
+        assert_eq!(typed('s', both, field), sidebar, "{field:?}");
+    }
+    assert_eq!(typed('S', both, FieldState::None), sidebar, "Caps Lock");
+    let held = key_action(
+        KEY_CHARACTER,
+        u32::from('s'),
+        both,
+        true,
+        false,
+        FieldState::None,
+    );
+    assert!(
+        matches!(held, Some(KeyAction::App(event)) if event.repeat),
+        "a held key repeats as any other"
+    );
+    for (letter, mods) in [
+        ('s', MOD_COMMAND),
+        ('s', MOD_CONTROL),
+        ('s', both | MOD_SHIFT),
+        ('s', both | MOD_OPTION),
+        ('d', both),
+        ('c', both),
+    ] {
+        assert_eq!(
+            typed(letter, mods, FieldState::None),
+            Some(KeyAction::PassOn),
+            "{letter} with {mods}"
+        );
+    }
+    assert_eq!(
+        typed('s', both, FieldState::Composing),
+        Some(KeyAction::PassOn),
+        "the input method owns the keys"
+    );
+}

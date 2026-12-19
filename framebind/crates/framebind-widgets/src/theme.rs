@@ -44,7 +44,8 @@ pub enum ColorRole {
     Separator,
     /// The fill of a quiet control: a bordered button, a segmented track, an off switch.
     Fill,
-    /// A control while the pointer is over it.
+    /// A control while the pointer is over it: a control with no fill of its own, and an empty box
+    /// or a quiet button over its fill. It may be see-through.
     Hover,
     /// The focus ring.
     Focus,
@@ -58,7 +59,7 @@ pub enum ColorRole {
     /// The container of a [`ButtonVariant::Danger`](crate::ButtonVariant::Danger) button. It is
     /// a fill, so a look may draw it darker than [`ColorRole::Danger`], which colours text.
     DangerFill,
-    /// The danger button's container while the pointer is over it. No widget reads it.
+    /// The danger button's container while the pointer is over it.
     DangerHover,
     /// The danger button's container while it is pressed, and the colour of its line.
     DangerPressed,
@@ -87,7 +88,7 @@ pub enum ColorRole {
     TileGreen,
     /// The symbol on an icon tile.
     OnTile,
-    /// The border of a text or search field while the pointer is over it. No widget reads it.
+    /// The border of a text or search field while the pointer is over it.
     FieldBorderHover,
     /// The accent at a low strength: a selected row, a selected tab's pill.
     AccentTint,
@@ -114,6 +115,19 @@ pub enum ColorRole {
     DangerContainer,
     /// Text and buttons' labels on [`ColorRole::DangerContainer`], at least 4.5:1 on it.
     OnDangerContainer,
+    /// The window's own surface around its content: what a [`sidebar`](fn@crate::sidebar)'s pane is
+    /// filled with, and the box an app paints behind the sidebar.
+    Chrome,
+    /// Text on [`ColorRole::Chrome`]: the labels of a sidebar's rows.
+    OnChrome,
+    /// Secondary text on [`ColorRole::Chrome`]: a sidebar's title.
+    OnChromeMuted,
+    /// The fill of a sidebar's selected row.
+    SidebarSelected,
+    /// Text and icons on [`ColorRole::SidebarSelected`].
+    OnSidebarSelected,
+    /// The icon of a sidebar's row that is not selected. A look may draw it in its accent.
+    SidebarIcon,
 }
 
 /// One color per [`ColorRole`], for the light or the dark theme. Get one from [`theme`]; more
@@ -214,6 +228,18 @@ pub struct Colors {
     pub danger_container: Rgba,
     /// [`ColorRole::OnDangerContainer`].
     pub on_danger_container: Rgba,
+    /// [`ColorRole::Chrome`].
+    pub chrome: Rgba,
+    /// [`ColorRole::OnChrome`].
+    pub on_chrome: Rgba,
+    /// [`ColorRole::OnChromeMuted`].
+    pub on_chrome_muted: Rgba,
+    /// [`ColorRole::SidebarSelected`].
+    pub sidebar_selected: Rgba,
+    /// [`ColorRole::OnSidebarSelected`].
+    pub on_sidebar_selected: Rgba,
+    /// [`ColorRole::SidebarIcon`].
+    pub sidebar_icon: Rgba,
 }
 
 impl Colors {
@@ -265,6 +291,12 @@ impl Colors {
             ColorRole::SwitchOffHover => self.switch_off_hover,
             ColorRole::DangerContainer => self.danger_container,
             ColorRole::OnDangerContainer => self.on_danger_container,
+            ColorRole::Chrome => self.chrome,
+            ColorRole::OnChrome => self.on_chrome,
+            ColorRole::OnChromeMuted => self.on_chrome_muted,
+            ColorRole::SidebarSelected => self.sidebar_selected,
+            ColorRole::OnSidebarSelected => self.on_sidebar_selected,
+            ColorRole::SidebarIcon => self.sidebar_icon,
         }
     }
 
@@ -317,6 +349,12 @@ impl Colors {
             ColorRole::SwitchOffHover => self.switch_off_hover = color,
             ColorRole::DangerContainer => self.danger_container = color,
             ColorRole::OnDangerContainer => self.on_danger_container = color,
+            ColorRole::Chrome => self.chrome = color,
+            ColorRole::OnChrome => self.on_chrome = color,
+            ColorRole::OnChromeMuted => self.on_chrome_muted = color,
+            ColorRole::SidebarSelected => self.sidebar_selected = color,
+            ColorRole::OnSidebarSelected => self.on_sidebar_selected = color,
+            ColorRole::SidebarIcon => self.sidebar_icon = color,
         }
         self
     }
@@ -366,6 +404,11 @@ impl TypeStyle {
         TextStyle::new(self.size)
             .with_line_height(self.line_height)
             .with_weight(self.weight)
+    }
+
+    /// The height of one line before the user's font scale, in dp.
+    pub(crate) fn line_dp(self) -> f32 {
+        self.size * self.line_height
     }
 }
 

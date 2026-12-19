@@ -4,7 +4,9 @@
 use std::path::Path;
 
 use super::{failure, machine, make_app, options};
-use crate::create::names::{check_id, check_label, crate_name, default_id, is_example_id};
+use crate::create::names::{
+    apple_id, check_bundle_id, check_id, check_label, crate_name, default_id, is_example_id,
+};
 use crate::exit::{Failure, Outcome};
 use crate::project::properties::parse;
 use crate::project::tests::properties::fixture;
@@ -329,5 +331,40 @@ fn no_refusal_quotes_the_given_value() {
         let message = failure.message().expect("a sentence");
         assert!(!message.to_lowercase().contains("zebra"), "{message}");
         assert!(message.is_ascii(), "{message}");
+    }
+}
+
+#[test]
+fn the_apple_id_swaps_underscores_for_hyphens() {
+    assert_eq!(apple_id("com.example.hello_app"), "com.example.hello-app");
+    assert_eq!(apple_id("org.a_b.c_d_e"), "org.a-b.c-d-e");
+    assert_eq!(apple_id("com.acme.plain"), "com.acme.plain");
+}
+
+#[test]
+fn every_checked_id_makes_a_bundle_id() {
+    for id in [
+        "com.example.hello_app",
+        "com.acme.my_app",
+        "a.b",
+        "org.acme.A_1.b_2_3",
+    ] {
+        check_id(id).expect("a checked id");
+        check_bundle_id(&apple_id(id)).unwrap_or_else(|_| panic!("{id}"));
+    }
+}
+
+#[test]
+fn a_bundle_id_with_an_underscore_is_refused() {
+    for id in ["com.example.hello_app", "single", "com..x", "com.1x.y"] {
+        let refused = refusal(check_bundle_id(id), id);
+        assert_eq!(
+            refused.message(),
+            Some(
+                "the Apple bundle identifier made from the application id is not one: two or \
+                 more names joined by dots, each a letter followed by letters, digits or hyphens"
+            ),
+            "{id}"
+        );
     }
 }

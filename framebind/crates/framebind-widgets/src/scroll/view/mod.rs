@@ -12,8 +12,9 @@ use framebind_core::{
 
 use super::handle::ScrollHandle;
 use super::phase::{PhaseListener, PhaseReport};
-use super::physics::Scroll;
-use super::{BuildSemantics, RowTop, ScrollView, Size, finite};
+use super::physics::{LastMove, Scroll};
+use super::{BuildSemantics, RowCall, ScrollView, Size, finite};
+use crate::focus_ring::focus_ring;
 use crate::look::theme_source;
 
 /// The scroll state shared by the view's handlers, effects and ticker, and the offset signals.
@@ -88,8 +89,8 @@ impl Shared {
 
     /// Tells the app's listener the scroll's phase when it changed. Every handler, effect and
     /// frame that changes the scroll calls it last, after its fling start or stop and its
-    /// `publish`; a shift ([`ShiftHook::shift`]) does not, since it keeps the phase. Call with
-    /// no borrow held.
+    /// `publish`; a correction ([`ScrollHook::correct`]) does not, since it keeps the phase. Call
+    /// with no borrow held.
     fn tell_phase(&self) {
         self.phase.tell(|| self.scroll.borrow().phase());
     }
@@ -110,16 +111,25 @@ impl Shared {
     }
 
     /// Changes the scroll with `apply`, then stops the host's fling unless the content still
-    /// glides on it. Every change of the scroll but a shift goes through here, so a touch, a
+    /// glides on it. Every change of the scroll but a correction goes through here, so a touch, a
     /// jump, a page, a reveal, a resize out of range and an edge all stop it, and no path can
-    /// forget to. A shift ([`ShiftHook::shift`]) keeps the motion, a glide included, so it has
-    /// nothing to stop.
+    /// forget to. A correction ([`ScrollHook::correct`]) keeps the motion, a glide included, so it
+    /// has nothing to stop.
     fn change<R>(&self, apply: impl FnOnce(&mut Scroll) -> R) -> R {
         let result = apply(&mut self.scroll.borrow_mut());
         if !self.scroll.borrow().gliding() && self.host.is_running() {
             self.host.stop();
         }
         result
+    }
+
+    /// Whether the app wrote the offset signal and the view has not jumped there so far: its
+    /// jump effect runs later in the same flush. A view that published over it would lose the
+    /// jump.
+    fn jump_waits(&self) -> bool {
+        self.signal
+            .try_get_untracked()
+            .is_some_and(|asked| asked.to_bits() != self.written.get().to_bits())
     }
 
     /// Asks the host to run a fling at `speed` dp/s along the view's axis; whether it will.
@@ -164,8 +174,8 @@ impl View for ScrollView {
         lay_out(cx, (viewport, content), &kids, self.size, horizontal);
         dress_viewport(cx, viewport, self.semantics);
         let fling = step_each_frame(&shared);
-        bind_handle(cx, self.handle, &shared, fling, self.row_top);
-        if let Some(hook) = self.shift_hook {
+        bind_handle(cx, self.handle, &shared, fling, self.row_call);
+        if let Some(hook) = self.scroll_hook {
             hook.bind(&shared);
         }
         paint_at_offset(cx, viewport, shared.shown, horizontal);
@@ -209,13 +219,16 @@ fn lay_out(
 /// The viewport's clip and focus ring, its delayed press highlights, and what it tells
 /// accessibility services (`semantics`, or a plain scroll view's).
 fn dress_viewport(cx: &mut BuildCx, viewport: ElementId, semantics: Option<BuildSemantics>) {
-    // A scroller with no control showing takes the keyboard focus itself (see
-    // `App::key_event`): its ring is `Primary`.
+    // A scroller with no control showing takes the keyboard focus itself (see `App::key_event`):
+    // its ring is the look's, with the gap in the page's colour.
     let source = theme_source(cx);
     cx.bind_visual(viewport, move || {
-        Visual::default()
-            .clip(true)
-            .focus_ring(source.get().colors.primary)
+        let theme = source.get();
+        focus_ring(
+            Visual::default().clip(true),
+            &theme,
+            theme.colors.background,
+        )
     });
     cx.set_scrollable(viewport, true);
     match semantics {
@@ -245,18 +258,31 @@ fn step_each_frame(shared: &Rc<Shared>) -> Ticker {
 }
 
 /// What a [`ScrollHandle`] bound to the view reaches: its scroll, its frame ticker, the app's
-/// `Env::reduce_motion`, and on a list the top of a row.
+/// `Env::reduce_motion`, and on a list what a row call asks it.
 pub(crate) struct Control {
     shared: Rc<Shared>,
     fling: Ticker,
     reduce_motion: Signal<bool>,
-    row_top: Option<RowTop>,
+    row_call: Option<RowCall>,
 }
 
 impl Control {
     /// Jumps to `dp`, as a write of the offset signal from outside does.
     pub(crate) fn jump_to(&self, dp: f32) {
-        jump(&self.shared, self.fling, dp);
+        self.jump(dp, false);
+    }
+
+    /// Jumps to a list's row, whose top lies at `top` dp, and keeps the view on it (see
+    /// `Scroll::bring_row`).
+    pub(crate) fn jump_to_row(&self, top: f32) {
+        self.jump(top, true);
+    }
+
+    fn jump(&self, dp: f32, to_row: bool) {
+        let jumped = jump(&self.shared, self.fling, dp);
+        if jumped && to_row {
+            self.shared.scroll.borrow_mut().bring_row();
+        }
         self.shared.publish();
         self.shared.tell_phase();
     }
@@ -264,15 +290,28 @@ impl Control {
     /// Springs the content to `dp` (see `Scroll::animate_to`); with `Env::reduce_motion`, a
     /// jump there. A change a listener makes when it hears `Animating` is told after it.
     pub(crate) fn animate_to(&self, dp: f32) {
+        self.animate(dp, false);
+    }
+
+    /// [`Control::animate_to`] to a list's row, whose top lies at `top` dp, keeping the view on
+    /// it (see `Scroll::bring_row`).
+    pub(crate) fn animate_to_row(&self, top: f32) {
+        self.animate(top, true);
+    }
+
+    fn animate(&self, dp: f32, to_row: bool) {
         // Refused before anything runs: a motion on its way is left exactly as it is.
         if !dp.is_finite() {
             return;
         }
         if self.reduce_motion.try_get_untracked().unwrap_or(false) {
-            return self.jump_to(dp);
+            return self.jump(dp, to_row);
         }
         let sh = &self.shared;
         let moving = sh.change(|scroll| scroll.animate_to(dp));
+        if to_row {
+            sh.scroll.borrow_mut().bring_row();
+        }
         if moving {
             // The animation replaces what moved the content: a reveal refused during a drag
             // it ended is not done over it.
@@ -286,11 +325,12 @@ impl Control {
     }
 
     /// The top of row `index` (clamped into the rows), in dp; `None` on a plain scroll view and
-    /// on a list with no rows. Read untracked: an effect that calls a handle does not follow
-    /// the rows.
-    pub(crate) fn row_top(&self, index: usize) -> Option<f32> {
-        let row_top = self.row_top.as_ref()?;
-        untrack(|| row_top(index))
+    /// on a list with no rows. The list takes it as the call itself (see [`RowCall`]), so it is
+    /// asked only right before the view goes there. Read untracked: an effect that calls a handle
+    /// does not follow the rows.
+    pub(crate) fn call_row(&self, index: usize) -> Option<f32> {
+        let row_call = self.row_call.as_ref()?;
+        untrack(|| row_call(index))
     }
 }
 
@@ -301,7 +341,7 @@ fn bind_handle(
     handle: Option<ScrollHandle>,
     shared: &Rc<Shared>,
     fling: Ticker,
-    row_top: Option<RowTop>,
+    row_call: Option<RowCall>,
 ) {
     let Some(handle) = handle else {
         return;
@@ -310,37 +350,67 @@ fn bind_handle(
         shared: shared.clone(),
         fling,
         reduce_motion: cx.env().reduce_motion,
-        row_top,
+        row_call,
     }));
 }
 
-/// A shift of a scroll view's position that keeps its motion (see `Scroll::shift`): what a
-/// list calls to keep its rows still on screen when rows above them change height. The list
-/// makes it and gives a clone to its view ([`ScrollView::shift_hook`]), which binds it when it
-/// is built. Unbound, or once the view is gone, a shift does nothing.
+/// A scroll view's position as a measured list corrects it (see `Scroll::correct`): what the
+/// list reads and moves to keep its rows still on screen when rows above them change height. The
+/// list makes it and gives a clone to its view ([`ScrollView::scroll_hook`]), which binds it when
+/// it is built. Unbound, or once the view is gone, it has no position and corrects nothing.
 #[derive(Clone, Default)]
-pub(crate) struct ShiftHook(Rc<RefCell<Weak<Shared>>>);
+pub(crate) struct ScrollHook(Rc<RefCell<Weak<Shared>>>);
 
-impl ShiftHook {
+impl ScrollHook {
     /// Binds the hook to the view whose state is `shared`, replacing an earlier binding.
     fn bind(&self, shared: &Rc<Shared>) {
         *self.0.borrow_mut() = Rc::downgrade(shared);
     }
 
-    /// Moves the view's position by `delta_dp` and keeps its motion (see `Scroll::shift`), and
-    /// writes the offset signals. Not through [`Shared::change`] or a jump: no motion stops, no
-    /// fling the host runs is stopped, no frame ticker starts or stops, and the phase stays, so
-    /// nothing is told. A write of the offset that follows is the view's own, not a jump. Call
-    /// with no borrow of the view held (a list's effect, a handler).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no list keeps its rows still by a shift today")
-    )]
-    pub(crate) fn shift(&self, delta_dp: f32) {
+    fn read<R>(&self, read: impl FnOnce(&Scroll) -> R) -> Option<R> {
+        let shared = self.0.borrow().upgrade()?;
+        let scroll = shared.scroll.borrow();
+        Some(read(&scroll))
+    }
+
+    /// The offset shown, in dp.
+    pub(crate) fn offset(&self) -> Option<f32> {
+        self.read(|scroll| scroll.offset)
+    }
+
+    /// The viewport's length, in dp.
+    pub(crate) fn viewport(&self) -> f32 {
+        self.read(Scroll::viewport).unwrap_or(0.0)
+    }
+
+    /// What moved the view last.
+    pub(crate) fn last_move(&self) -> LastMove {
+        self.read(Scroll::last_move).unwrap_or(LastMove::Other)
+    }
+
+    /// Whether the content moves with no finger on it.
+    pub(crate) fn moves_by_itself(&self) -> bool {
+        self.read(Scroll::moves_by_itself).unwrap_or(false)
+    }
+
+    /// Moves the view's position by `by_dp` for content `content_dp` long, towards the row of the
+    /// last row call when its top lies at `row_top_dp` now (see `Scroll::correct`), and writes
+    /// the offset signals. Not through [`Shared::change`] or a jump: no motion stops, no fling
+    /// the host runs is stopped, no frame ticker starts or stops, and the phase stays, so nothing
+    /// is told. A write of the offset that follows is the view's own, not a jump. It does nothing
+    /// when the app wrote the offset and the view has not jumped there so far. Call with no
+    /// borrow of the view held (a list's effect, a handler).
+    pub(crate) fn correct(&self, by_dp: f32, content_dp: f32, row_top_dp: Option<f32>) {
         let Some(shared) = self.0.borrow().upgrade() else {
             return;
         };
-        shared.scroll.borrow_mut().shift(delta_dp);
+        if shared.jump_waits() {
+            return;
+        }
+        shared
+            .scroll
+            .borrow_mut()
+            .correct(by_dp, content_dp, row_top_dp);
         shared.publish();
     }
 }

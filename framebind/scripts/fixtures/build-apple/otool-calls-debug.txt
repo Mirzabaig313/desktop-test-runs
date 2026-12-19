@@ -1,0 +1,29 @@
+FramebindGallery:
+Contents of (__TEXT,__text) section
+__RNvNtNtNtCs51ElfWQJ57B_5objc215___macro_helpers10os_version5apple18version_from_plist:
+0000000100e02964	stp	x20, x19, [sp, #-0x20]!
+0000000100e02968	stp	x29, x30, [sp, #0x10]
+0000000100e029ac	bl	__RINvNtCseNLdh4N7Lqw_3std2fs4readRNtNtB4_4path7PathBufECs51ElfWQJ57B_5objc2
+0000000100e029b0	adrp	x2, 544 ; 0x101022000
+__RINvNtCseNLdh4N7Lqw_3std2fs4readRNtNtB4_4path7PathBufECs51ElfWQJ57B_5objc2:
+0000000100e06b68	stp	x20, x19, [sp, #-0x20]!
+0000000100e06b6c	stp	x29, x30, [sp, #0x10]
+0000000100e06b8c	bl	__RNvNvNtCseNLdh4N7Lqw_3std2fs4read5inner
+0000000100e06b90	sub	sp, x29, #0x10
+__RNvNtNtNtCseNLdh4N7Lqw_3std12backtrace_rs9symbolize5gimli4mmap:
+0000000100e342e4	sub	sp, sp, #0x1f0
+0000000100e342e8	stp	x22, x21, [sp, #0x1c0]
+0000000100e343e4	bl	0x100e74bf8 ; symbol stub for: _fstat
+0000000100e343e8	cmn	w0, #0x1
+__RNvNvNtCseNLdh4N7Lqw_3std2fs4read5inner:
+0000000100e38248	sub	sp, sp, #0x1f0
+0000000100e3824c	stp	x22, x21, [sp, #0x1c0]
+0000000100e38320	bl	0x100e74bf8 ; symbol stub for: _fstat
+0000000100e38324	cmn	w0, #0x1
+__RNvNtNtNtCseNLdh4N7Lqw_3std3sys16platform_version6darwin14lookup_version:
+0000000100e57e64	stp	x28, x27, [sp, #-0x50]!
+0000000100e57e68	stp	x24, x23, [sp, #0x10]
+0000000100e57efc	bl	__RNvNvNtCseNLdh4N7Lqw_3std2fs4read5inner
+0000000100e57f00	ldp	x20, x19, [sp, #0x40]
+FramebindGallery:
+Contents of (__TEXT,__text_cold) section

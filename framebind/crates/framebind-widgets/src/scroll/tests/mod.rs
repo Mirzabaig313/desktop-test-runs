@@ -1532,3 +1532,7 @@ mod scaled;
 mod settle;
 mod shift;
 mod wheel;
+
+// A measured list's tests run flings on the fake host too (`list/tests/anchor.rs`).
+pub(crate) use super::view::tests::fake_report;
+pub(crate) use phase::the_host_fling;

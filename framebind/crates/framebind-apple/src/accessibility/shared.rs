@@ -64,6 +64,9 @@ pub(crate) struct Shared<E> {
     deactivated: Cell<bool>,
     flush_scheduled: Cell<bool>,
     retry_wanted: Cell<bool>,
+    /// An action of the last flush changed the app, or panicked and may have. It is here and not
+    /// in the flush's answer, so a panic in a later action does not take it away.
+    frame_wanted: Cell<bool>,
     /// Questions and element methods running now.
     busy: Cell<u32>,
 }
@@ -83,6 +86,7 @@ impl<E> Default for Shared<E> {
             deactivated: Cell::new(false),
             flush_scheduled: Cell::new(false),
             retry_wanted: Cell::new(false),
+            frame_wanted: Cell::new(false),
             busy: Cell::new(0),
         }
     }
@@ -100,6 +104,20 @@ impl<E> Drop for Question<'_, E> {
         self.shared.busy.set(busy);
         if busy == 0 && self.shared.retry_wanted.replace(false) {
             self.shared.call_hook();
+        }
+    }
+}
+
+/// Held while a flush runs the queued actions. On drop, a panic's unwind included, it asks for
+/// another flush when actions still wait: a panic leaves those behind it in the queue.
+pub(super) struct Running<'a, E> {
+    shared: &'a Shared<E>,
+}
+
+impl<E> Drop for Running<'_, E> {
+    fn drop(&mut self) {
+        if self.shared.queued() > 0 {
+            self.shared.schedule();
         }
     }
 }
@@ -259,6 +277,23 @@ impl<E> Shared<E> {
         self.retry_wanted.set(true);
     }
 
+    /// Marks the queued actions as running, until the guard drops.
+    pub(super) fn running(&self) -> Running<'_, E> {
+        Running { shared: self }
+    }
+
+    /// Runs one action. A frame is wanted when it answers true, and when it panics.
+    pub(super) fn run_action(&self, action: impl FnOnce() -> bool) {
+        let before = self.frame_wanted.replace(true);
+        let wanted = action();
+        self.frame_wanted.set(before || wanted);
+    }
+
+    /// Whether an action wants a frame, and forgets it.
+    pub(super) fn take_frame_wanted(&self) -> bool {
+        self.frame_wanted.replace(false)
+    }
+
     pub(super) fn begin_flush(&self) {
         self.flush_scheduled.set(false);
     }
@@ -334,6 +369,10 @@ impl<E> Shared<E> {
 
     pub(crate) fn retry_wanted(&self) -> bool {
         self.retry_wanted.get()
+    }
+
+    pub(crate) fn frame_wanted(&self) -> bool {
+        self.frame_wanted.get()
     }
 
     pub(crate) fn hold_elements(&self) -> RefMut<'_, HashMap<NodeId, E>> {

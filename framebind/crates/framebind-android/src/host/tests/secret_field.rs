@@ -14,8 +14,9 @@ const INK: Rgba = Rgba(20, 20, 20, 255);
 
 /// The UI thread's heap operations of a caret moved inside a field and the frame that shows it:
 /// the buffer's update and the effects it wakes (the editor's marks, the input's state), with
-/// nothing laid out again. Measured and pinned, so a relayout on a caret move changes it.
-const CARET_MOVE_OPS: u64 = 20;
+/// nothing laid out again. Measured and pinned, so a relayout on a caret move changes it (20
+/// before effect reruns kept their lists' room, 2026-12-17).
+const CARET_MOVE_OPS: u64 = 2;
 
 /// The UI thread's heap operations of the first frame after the caret move: its paint finds the
 /// caret's geometry changed, writes it to the editor's geometry signal and flushes. Once, not

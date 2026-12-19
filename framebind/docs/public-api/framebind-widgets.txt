@@ -95,6 +95,23 @@ control_styles.rs: SearchStyle.border
 control_styles.rs: SearchStyle.capsule
 control_styles.rs: SearchStyle.fill
 control_styles.rs: SearchStyle::new
+control_styles.rs: SidebarStyle.content_inset
+control_styles.rs: SidebarStyle.content_radius
+control_styles.rs: SidebarStyle.focus_role
+control_styles.rs: SidebarStyle.hover
+control_styles.rs: SidebarStyle.pane_inset
+control_styles.rs: SidebarStyle.pane_radius
+control_styles.rs: SidebarStyle.row_height
+control_styles.rs: SidebarStyle.row_inset
+control_styles.rs: SidebarStyle.row_radius
+control_styles.rs: SidebarStyle.selected_lift
+control_styles.rs: SidebarStyle.width
+control_styles.rs: SidebarStyle::ground
+control_styles.rs: SidebarStyle::new
+control_styles.rs: SidebarStyle::with_focus_role
+control_styles.rs: SidebarStyle::with_hover
+control_styles.rs: SidebarStyle::with_pane_radius
+control_styles.rs: SidebarStyle::with_selected_lift
 control_styles.rs: SliderStyle.height
 control_styles.rs: SliderStyle.thumb_height
 control_styles.rs: SliderStyle.thumb_pressed_height
@@ -135,11 +152,13 @@ control_styles.rs: TopBarStyle.height
 control_styles.rs: TopBarStyle.large_height
 control_styles.rs: TopBarStyle.title_inset
 control_styles.rs: TopBarStyle::new
+control_styles.rs: const DEFAULT_SIDEBAR_STYLE
 control_styles.rs: struct CheckboxStyle
 control_styles.rs: struct ChipStyle
 control_styles.rs: struct ListStyle
 control_styles.rs: struct RadioStyle
 control_styles.rs: struct SearchStyle
+control_styles.rs: struct SidebarStyle
 control_styles.rs: struct SliderStyle
 control_styles.rs: struct SwitchStyle
 control_styles.rs: struct TabBarStyle
@@ -161,6 +180,7 @@ controls.rs: Controls.row_height
 controls.rs: Controls.search
 controls.rs: Controls.segmented
 controls.rs: Controls.separator_width
+controls.rs: Controls.sidebar
 controls.rs: Controls.slider
 controls.rs: Controls.switch
 controls.rs: Controls.tab_bar
@@ -176,6 +196,7 @@ controls.rs: Controls::with_list
 controls.rs: Controls::with_radio
 controls.rs: Controls::with_search
 controls.rs: Controls::with_segmented
+controls.rs: Controls::with_sidebar
 controls.rs: Controls::with_slider
 controls.rs: Controls::with_switch
 controls.rs: Controls::with_tab_bar
@@ -219,7 +240,9 @@ field/error.rs: TextField::error
 field/eye.rs: TextField::reveal_label
 field/eye.rs: TextField::reveal_text
 field/focus.rs: TextField::focus_handle
+field/input.rs: TextField::accept
 field/input.rs: TextField::allow_copy
+field/input.rs: TextField::max_chars
 field/mod.rs: TextField::capitalize
 field/mod.rs: TextField::kind
 field/mod.rs: TextField::multiline
@@ -254,6 +277,7 @@ icon.rs: fn icon
 icon.rs: struct Icon
 icon_button.rs: IconButton::enabled
 icon_button.rs: IconButton::on_tap
+icon_button.rs: IconButton::toggled
 icon_button.rs: IconButton::variant
 icon_button.rs: fn icon_button
 icon_button.rs: struct IconButton
@@ -310,6 +334,14 @@ icons/mod.rs: const TYPE
 icons/mod.rs: const UPLOAD
 icons/mod.rs: const USER
 icons/mod.rs: const X
+illustration.rs: Illustration::label
+illustration.rs: Illustration::layer
+illustration.rs: Illustration::size
+illustration.rs: const DEFAULT_ILLUSTRATION_DP
+illustration.rs: const MAX_ILLUSTRATION_LAYERS
+illustration.rs: const MAX_ILLUSTRATION_MASK_PX
+illustration.rs: fn illustration
+illustration.rs: struct Illustration
 labelled.rs: Labelled::below
 labelled.rs: fn labelled
 labelled.rs: struct Labelled
@@ -353,9 +385,11 @@ lib.rs: use containers::row
 lib.rs: use containers::spacer
 lib.rs: use control_styles::CheckboxStyle
 lib.rs: use control_styles::ChipStyle
+lib.rs: use control_styles::DEFAULT_SIDEBAR_STYLE
 lib.rs: use control_styles::ListStyle
 lib.rs: use control_styles::RadioStyle
 lib.rs: use control_styles::SearchStyle
+lib.rs: use control_styles::SidebarStyle
 lib.rs: use control_styles::SliderStyle
 lib.rs: use control_styles::SwitchStyle
 lib.rs: use control_styles::TabBarStyle
@@ -383,6 +417,11 @@ lib.rs: use icon::Icon
 lib.rs: use icon::icon
 lib.rs: use icon_button::IconButton
 lib.rs: use icon_button::icon_button
+lib.rs: use illustration::DEFAULT_ILLUSTRATION_DP
+lib.rs: use illustration::Illustration
+lib.rs: use illustration::MAX_ILLUSTRATION_LAYERS
+lib.rs: use illustration::MAX_ILLUSTRATION_MASK_PX
+lib.rs: use illustration::illustration
 lib.rs: use labelled::Labelled
 lib.rs: use labelled::labelled
 lib.rs: use level::Level
@@ -430,6 +469,15 @@ lib.rs: use segmented::Segmented
 lib.rs: use segmented::segment
 lib.rs: use segmented::segmented
 lib.rs: use show_when::show_when
+lib.rs: use sidebar::MIN_WIDTH_WITH_SIDEBAR_DP
+lib.rs: use sidebar::Sidebar
+lib.rs: use sidebar::SidebarPane
+lib.rs: use sidebar::SidebarRow
+lib.rs: use sidebar::sidebar
+lib.rs: use sidebar::sidebar_button
+lib.rs: use sidebar::sidebar_fits
+lib.rs: use slider::Slider
+lib.rs: use slider::slider
 lib.rs: use snackbar::Snackbar
 lib.rs: use snackbar::SnackbarHost
 lib.rs: use snackbar::show_snackbar
@@ -461,11 +509,15 @@ lib.rs: use theme::TypeRole
 lib.rs: use theme::TypeScale
 lib.rs: use theme::TypeStyle
 lib.rs: use theme::theme
+lib.rs: use theme_override::theme_override
 lib.rs: use top_bar::TopBar
 lib.rs: use top_bar::top_bar
+lib.rs: use width_layout::WidthLayout
+lib.rs: use width_layout::width_layout
 list/mod.rs: VirtualList::extent
 list/mod.rs: VirtualList::handle
 list/mod.rs: VirtualList::key
+list/mod.rs: VirtualList::measured
 list/mod.rs: VirtualList::offset
 list/mod.rs: VirtualList::on_phase
 list/mod.rs: fn virtual_list
@@ -508,12 +560,15 @@ material.rs: MaterialRole::Bar
 material.rs: MaterialRole::Card
 material.rs: MaterialRole::Floating
 material.rs: MaterialRole::Sheet
+material.rs: MaterialRole::Sidebar
 material.rs: Materials.bar
 material.rs: Materials.card
 material.rs: Materials.floating
 material.rs: Materials.sheet
+material.rs: Materials.sidebar
 material.rs: Materials::get
 material.rs: Materials::new
+material.rs: Materials::with_sidebar
 material.rs: enum Material
 material.rs: enum MaterialRole
 material.rs: struct GlassTokens
@@ -579,10 +634,12 @@ scroll/phase.rs: ScrollPhase::Dragging
 scroll/phase.rs: ScrollPhase::Flinging
 scroll/phase.rs: ScrollPhase::Idle
 scroll/phase.rs: enum ScrollPhase
+search_field.rs: SearchField::accept
 search_field.rs: SearchField::clear_label
 search_field.rs: SearchField::enabled
 search_field.rs: SearchField::focus_handle
 search_field.rs: SearchField::label
+search_field.rs: SearchField::max_chars
 search_field.rs: SearchField::on_change
 search_field.rs: SearchField::on_enter
 search_field.rs: SearchField::placeholder
@@ -600,6 +657,28 @@ segmented/mod.rs: fn segmented
 segmented/mod.rs: struct Segment
 segmented/mod.rs: struct Segmented
 show_when.rs: fn show_when
+sidebar.rs: Sidebar::on_open
+sidebar.rs: Sidebar::row
+sidebar.rs: SidebarPane::is_shown
+sidebar.rs: SidebarPane::new
+sidebar.rs: SidebarPane::toggle
+sidebar.rs: SidebarRow::icon
+sidebar.rs: const MIN_WIDTH_WITH_SIDEBAR_DP
+sidebar.rs: fn sidebar
+sidebar.rs: fn sidebar_button
+sidebar.rs: fn sidebar_fits
+sidebar.rs: struct Sidebar
+sidebar.rs: struct SidebarPane
+sidebar.rs: struct SidebarRow
+slider/mod.rs: Slider::enabled
+slider/mod.rs: Slider::on_change
+slider/mod.rs: Slider::on_change_end
+slider/mod.rs: Slider::range
+slider/mod.rs: Slider::step
+slider/mod.rs: Slider::value
+slider/mod.rs: Slider::value_text
+slider/mod.rs: fn slider
+slider/mod.rs: struct Slider
 snackbar.rs: Snackbar::button
 snackbar.rs: Snackbar::show
 snackbar.rs: fn show_snackbar
@@ -640,6 +719,7 @@ text.rs: Text::live
 text.rs: Text::max_lines
 text.rs: Text::name
 text.rs: Text::style
+text.rs: Text::weight
 text.rs: fn caption
 text.rs: fn text
 text.rs: struct Text
@@ -650,6 +730,7 @@ theme.rs: ColorRole::AccentTint
 theme.rs: ColorRole::AccentTintStrong
 theme.rs: ColorRole::Background
 theme.rs: ColorRole::ChipOn
+theme.rs: ColorRole::Chrome
 theme.rs: ColorRole::ControlAccent
 theme.rs: ColorRole::Danger
 theme.rs: ColorRole::DangerContainer
@@ -664,10 +745,13 @@ theme.rs: ColorRole::Focus
 theme.rs: ColorRole::Hover
 theme.rs: ColorRole::Icon
 theme.rs: ColorRole::OnChipOn
+theme.rs: ColorRole::OnChrome
+theme.rs: ColorRole::OnChromeMuted
 theme.rs: ColorRole::OnDanger
 theme.rs: ColorRole::OnDangerContainer
 theme.rs: ColorRole::OnPrimary
 theme.rs: ColorRole::OnSegmentTrack
+theme.rs: ColorRole::OnSidebarSelected
 theme.rs: ColorRole::OnSurface
 theme.rs: ColorRole::OnSurfaceFaint
 theme.rs: ColorRole::OnSurfaceMuted
@@ -680,6 +764,8 @@ theme.rs: ColorRole::Scrim
 theme.rs: ColorRole::SegmentThumb
 theme.rs: ColorRole::SegmentTrack
 theme.rs: ColorRole::Separator
+theme.rs: ColorRole::SidebarIcon
+theme.rs: ColorRole::SidebarSelected
 theme.rs: ColorRole::Surface
 theme.rs: ColorRole::SurfacePressed
 theme.rs: ColorRole::SwitchKnob
@@ -695,6 +781,7 @@ theme.rs: Colors.accent_tint
 theme.rs: Colors.accent_tint_strong
 theme.rs: Colors.background
 theme.rs: Colors.chip_on
+theme.rs: Colors.chrome
 theme.rs: Colors.control_accent
 theme.rs: Colors.danger
 theme.rs: Colors.danger_container
@@ -709,10 +796,13 @@ theme.rs: Colors.focus
 theme.rs: Colors.hover
 theme.rs: Colors.icon
 theme.rs: Colors.on_chip_on
+theme.rs: Colors.on_chrome
+theme.rs: Colors.on_chrome_muted
 theme.rs: Colors.on_danger
 theme.rs: Colors.on_danger_container
 theme.rs: Colors.on_primary
 theme.rs: Colors.on_segment_track
+theme.rs: Colors.on_sidebar_selected
 theme.rs: Colors.on_surface
 theme.rs: Colors.on_surface_faint
 theme.rs: Colors.on_surface_muted
@@ -725,6 +815,8 @@ theme.rs: Colors.scrim
 theme.rs: Colors.segment_thumb
 theme.rs: Colors.segment_track
 theme.rs: Colors.separator
+theme.rs: Colors.sidebar_icon
+theme.rs: Colors.sidebar_selected
 theme.rs: Colors.surface
 theme.rs: Colors.surface_pressed
 theme.rs: Colors.switch_knob
@@ -795,6 +887,7 @@ theme.rs: struct Space
 theme.rs: struct Theme
 theme.rs: struct TypeScale
 theme.rs: struct TypeStyle
+theme_override.rs: fn theme_override
 top_bar.rs: TopBar::back
 top_bar.rs: TopBar::icon_button
 top_bar.rs: TopBar::large
@@ -802,3 +895,6 @@ top_bar.rs: TopBar::on_back
 top_bar.rs: TopBar::subtitle
 top_bar.rs: fn top_bar
 top_bar.rs: struct TopBar
+width_layout.rs: WidthLayout::grow
+width_layout.rs: fn width_layout
+width_layout.rs: struct WidthLayout

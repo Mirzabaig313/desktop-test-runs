@@ -12,10 +12,10 @@ use crate::response::{KeptHeader, Response};
 
 /// The lowest status a reply may carry: HTTP's status codes are 100 to 599 (RFC 9110, section
 /// 15).
-const MIN_STATUS: u32 = 100;
+pub(crate) const MIN_STATUS: u32 = 100;
 
 /// The highest status a reply may carry.
-const MAX_STATUS: u32 = 599;
+pub(crate) const MAX_STATUS: u32 = 599;
 
 /// The smallest kept entry on the wire: its option tag alone.
 const MIN_ENTRY_BYTES: usize = 1;
@@ -110,7 +110,7 @@ fn read_value(reader: &mut Reader<'_>) -> Result<Option<Zeroizing<String>>, Http
         return Ok(None);
     }
     let value = reader.str().map_err(malformed)?;
-    if value.len() > MAX_KEPT_VALUE_BYTES || !is_header_value(value) {
+    if value.len() > MAX_KEPT_VALUE_BYTES || !is_header_value(value.as_bytes()) {
         return Err(HttpsError::Malformed);
     }
     Ok(Some(Zeroizing::new(value.to_owned())))

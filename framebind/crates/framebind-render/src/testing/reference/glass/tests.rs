@@ -1,9 +1,9 @@
 //! The reference blur: flat stays flat, the mean holds, the plan's sigma is the asked one, and
 //! each level is rounded as the target stores it.
 
-use super::plan::{LevelPlan, level_plan};
 use super::{Rounding, Texels, blur, blur_texels};
 use crate::geometry::Size;
+use crate::glass::{LevelPlan, level_plan};
 use crate::test_support::painted;
 use crate::testing::reference::Image;
 

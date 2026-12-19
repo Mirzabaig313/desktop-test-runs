@@ -49,7 +49,7 @@ fn it_starts_on_the_s6_resting_frame() {
     let mut p = super::lab();
     click(&mut p, &frame_label(SceneId::SmallChange, 0));
     let routed = p.settle();
-    assert_ne!(shown.instance_counts(), [0; 6], "S6 fills the surface");
+    assert_ne!(shown.instance_counts(), [0; 7], "S6 fills the surface");
     assert_eq!(shown.instance_counts(), routed.instance_counts());
 }
 
@@ -154,7 +154,7 @@ fn it_starts_on_the_card_feed_top() {
     let mut p = super::lab();
     click(&mut p, &frame_label(SceneId::CardFeed, 0));
     let routed = p.settle();
-    assert_ne!(shown.instance_counts(), [0; 6], "S2 fills the surface");
+    assert_ne!(shown.instance_counts(), [0; 7], "S2 fills the surface");
     assert_eq!(shown.instance_counts(), routed.instance_counts());
 }
 
@@ -256,7 +256,7 @@ fn it_starts_on_the_s3_sheet_frame() {
     let mut p = super::lab();
     click(&mut p, &frame_label(SceneId::StackedSheets, 1));
     let routed = p.settle();
-    assert_ne!(shown.instance_counts(), [0; 6], "S3 fills the surface");
+    assert_ne!(shown.instance_counts(), [0; 7], "S3 fills the surface");
     assert_eq!(shown.instance_counts(), routed.instance_counts());
 }
 
@@ -322,7 +322,7 @@ fn it_starts_on_the_s7_feed() {
     let mut p = super::lab();
     click(&mut p, &frame_label(SceneId::Transition, 0));
     let routed = p.settle();
-    assert_ne!(shown.instance_counts(), [0; 6], "S7 fills the surface");
+    assert_ne!(shown.instance_counts(), [0; 7], "S7 fills the surface");
     assert_eq!(shown.instance_counts(), routed.instance_counts());
 }
 

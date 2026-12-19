@@ -1,8 +1,15 @@
 #![forbid(unsafe_code)]
 //! The widget gallery: a screen stack that exercises the framework on a phone.
 //!
-//! The gallery is a bottom tab bar (Home, Pages, Fields, Lab) over the page of the tab shown (the
-//! tab form, `tab_form`). Each tab is a navigator of its own with the tab's page as its root: a
+//! In a `Compact` window, a desktop's, the gallery is a sidebar of Home and the ten pages with the
+//! selected page beside it (the sidebar form, `sidebar_form`): a row opens its page as the root of a
+//! new navigator, the home screen's Pages rows select a sidebar row, and a button above the page hides
+//! and shows the sidebar. In a window narrower than 640 dp the sidebar is hidden, the page stays as
+//! it is, and the button shows the sidebar over it. In any other window the gallery is a bottom tab
+//! bar (Home, Pages, Fields, Lab) over the page of the tab shown (the tab form, `tab_form`). The
+//! rest of this page describes the tab form.
+//!
+//! In the tab form each tab is a navigator of its own with the tab's page as its root: a
 //! page opened from a row is pushed on it and the bar stays; a tab switch drops the pushed pages;
 //! Back pops a page, shows the Home tab from another tab's root, and is the platform's at the
 //! home screen's root. The bar goes while the soft keyboard is up. A frame of the Lab page
@@ -12,7 +19,7 @@
 //! The List, Pages, Fields and Lab pages also have a tree for each [`Layout`]; the List, Fields
 //! and Lab trees share one state, so a row deleted, text typed or a run made in one shows in the
 //! other. Each Glass tree has inset groups: on the List page (`list_glass`) the rows under time
-//! headers, with the bar and Back of the Soft tree; on the Pages page (`pages_glass`) the nine
+//! headers, with the bar and Back of the Soft tree; on the Pages page (`pages_glass`) the ten
 //! pages as on the Glass home screen; on the Fields page (`fields_glass`) "Account", "Note" and
 //! "States", the fields in form rows (a label, then the field) in the Soft tree's order; on the
 //! Lab page (`lab::glass`) "Look", "Frame", one group for each scene, "Calibration" and "Runs".
@@ -31,8 +38,13 @@
 //!   the Glass tree the rows in inset groups under time headers (`list_glass`); both over the
 //!   model in `list_data`: a swipe to the right deletes a row and the snackbar's Undo puts it
 //!   back, a long press selects it and Back clears the selection first;
+//! - **Lists:** the standard bar and one grouped list of screens for the lists of
+//!   `framebind-widgets`, a row for each screen built so far (`lists`): Mixed heights, a measured
+//!   list of 10,000 notes with two buttons on a `ScrollHandle` (`lists::mixed`); `lists::data`
+//!   holds the fixtures the screens share with the Compose twin;
 //! - **Gestures:** a card to drag that springs back, a long-press target and a tap counter;
-//! - **Motion:** the spring presets side by side and the tween easings;
+//! - **Motion:** the spring presets side by side, the tween easings, and the motion helpers: show
+//!   and hide, a cross-fade and an animated size (`motion`);
 //! - **Text:** mixed scripts, emoji with ZWJ sequences and flags, long wrapping paragraphs;
 //! - **Fields:** name, email, password and note fields, with a line that echoes them, and a card
 //!   of the states of a field: a code, a nickname that a button disables, a read-only field, a
@@ -44,7 +56,8 @@
 //! - **Drawing:** custom-drawn widgets on the canvas element: a line chart fed by a signal
 //!   and a row of shapes, and the bundled icons at two sizes (`drawing`);
 //! - **Widgets:** icons and icon buttons, a spinner and a progress bar, a dialog and
-//!   snackbars, the button variants and the type scale, with controls to try each (`widgets`);
+//!   snackbars, the button variants and the type scale, with controls to try each, and a value
+//!   shared with one panel (`widgets`);
 //! - **Lab:** the renderer's scene set, one frame at a time (each fills the surface; the
 //!   system back gesture returns to the Lab tab), the frame report's numbers, a run of 20 frames
 //!   for the lab's replay mode and a run of S6's spinner steps, 30 times over, for partial
@@ -101,17 +114,19 @@ mod layout;
 mod list;
 mod list_data;
 mod list_glass;
+mod lists;
 mod motion;
 mod pages;
 mod pages_glass;
 mod plugins;
 mod section;
+mod sidebar_form;
 mod tab_form;
 mod text;
 mod widgets;
 
 pub use layout::Layout;
-use tab_form::{Navigation, Tab};
+use tab_form::Navigation;
 
 // The renderer's scene set, which the tests and the lab page both build from.
 mod scene_set;
@@ -168,9 +183,9 @@ pub(crate) struct Gallery {
     home_offset: Signal<f32>,
     /// What the lab page keeps while a scene fills the surface and the shell is gone.
     lab: lab::LabState,
-    /// The tab, the page shown and the layout: shared by every tab's navigator.
+    /// The row or the tab shown, the layout and the form: shared by every navigator.
     navigation: Navigation,
-    /// The navigator of the tab shown, the one a page opened from a row is pushed on.
+    /// The navigator shown, the tab's or the sidebar row's: a page opened over it is pushed on it.
     nav: Navigator,
 }
 
@@ -349,7 +364,7 @@ fn gallery_starting(
         // its own handle, the one it returns.
         let (env, count, last_sample, home_offset) =
             (cx.env(), signal(0), signal("none yet"), signal(0.0));
-        let navigation = Navigation::new(Tab::Home, layout);
+        let navigation = Navigation::new(cx, layout);
         let lab = lab::LabState::starting_at(frame, glass, navigation);
         let state = move |nav| Gallery {
             env,
@@ -369,11 +384,34 @@ fn gallery_starting(
             // The build reads nothing that would rebuild the whole gallery.
             untrack(|| match shown {
                 Some(frame) => vec![lab::surface(lab, frame).build(cx)],
-                None => vec![tab_form::shell(cx, state, navigation)],
+                None => vec![shell(cx, state, navigation)],
             })
         });
         root
     }
+}
+
+/// The shell around the pages: the sidebar (`sidebar_form`) in a `Compact` window, the tab bar
+/// (`tab_form`) in any other. The host sets the density after the first build and before the first
+/// frame, so the shell is built for it then; a resize builds nothing.
+fn shell(
+    cx: &mut BuildCx,
+    state: impl Fn(Navigator) -> Gallery + Copy + 'static,
+    navigation: Navigation,
+) -> ElementId {
+    let root = cx.element();
+    bind_fill(cx, root);
+    cx.bind_children(root, move |cx| {
+        let has_sidebar = navigation.has_sidebar.get();
+        untrack(|| {
+            if has_sidebar {
+                vec![sidebar_form::build(cx, state, navigation)]
+            } else {
+                tab_form::build(cx, state, navigation)
+            }
+        })
+    });
+    root
 }
 
 /// Makes `e` a column that fills its parent, in the theme background. The renderer clears the
@@ -422,6 +460,7 @@ fn counted_home(home: impl View) -> impl View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     List,
+    Lists,
     Gestures,
     Motion,
     Text,
@@ -433,8 +472,9 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 9] = [
+    const ALL: [Page; 10] = [
         Page::List,
+        Page::Lists,
         Page::Gestures,
         Page::Motion,
         Page::Text,
@@ -448,6 +488,7 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Page::List => "List",
+            Page::Lists => "Lists",
             Page::Gestures => "Gestures",
             Page::Motion => "Motion",
             Page::Text => "Text",
@@ -463,6 +504,7 @@ impl Page {
     fn subtitle(self) -> &'static str {
         match self {
             Page::List => "10,000 rows",
+            Page::Lists => "Mixed rows, grids, sections",
             Page::Gestures => "Tap, drag, fling",
             Page::Motion => "Springs and tweens",
             Page::Text => "Shaping and wrapping",
@@ -483,6 +525,7 @@ impl Page {
     fn icon(self) -> IconData {
         match self {
             Page::List => icons::LIST,
+            Page::Lists => icons::LAYOUT_GRID,
             Page::Gestures => icons::HAND,
             Page::Motion => icons::AUDIO_WAVEFORM,
             Page::Text => icons::TYPE,
@@ -517,22 +560,40 @@ impl Page {
         }
     }
 
-    /// Pushes the page. Its state is made when it is built, in its own scope, and freed when
-    /// it is popped.
+    /// Opens the page from a row: pushes it, or selects its row in the sidebar. Its
+    /// state is made when it is built, in its own scope, and freed when it goes.
     fn open(self, g: Gallery) {
-        g.push_page(self, move || -> Box<dyn View> {
-            match self {
-                Page::List => Box::new(list::screen(g)),
-                Page::Gestures => Box::new(gestures::screen(g)),
-                Page::Motion => Box::new(motion::screen(g)),
-                Page::Text => Box::new(text::screen(g)),
-                Page::Fields => Box::new(fields::pushed(g)),
-                Page::Plugins => Box::new(plugins::screen(g)),
-                Page::Drawing => Box::new(drawing::screen(g)),
-                Page::Widgets => Box::new(widgets::screen(g)),
-                Page::Lab => Box::new(lab::pushed(g)),
-            }
-        });
+        if g.navigation.has_sidebar.get_untracked() {
+            g.navigation.select(self);
+        } else {
+            g.nav.push(move || self.pushed(g));
+        }
+    }
+
+    /// The page over another one, with Back in its bar.
+    fn pushed(self, g: Gallery) -> Box<dyn View> {
+        match self {
+            Page::List => Box::new(list::screen(g)),
+            Page::Lists => Box::new(lists::screen(g)),
+            Page::Gestures => Box::new(gestures::screen(g)),
+            Page::Motion => Box::new(motion::screen(g)),
+            Page::Text => Box::new(text::screen(g)),
+            Page::Fields => Box::new(fields::pushed(g)),
+            Page::Plugins => Box::new(plugins::screen(g)),
+            Page::Drawing => Box::new(drawing::screen(g)),
+            Page::Widgets => Box::new(widgets::screen(g)),
+            Page::Lab => Box::new(lab::pushed(g)),
+        }
+    }
+
+    /// The page as the root of a navigator. The bars of the pages that are not a tab's root ask
+    /// whether they are pushed ([`Gallery::is_pushed`]).
+    fn root(self, g: Gallery) -> Box<dyn View> {
+        match self {
+            Page::Fields => Box::new(fields::screen(g)),
+            Page::Lab => Box::new(lab::screen(g)),
+            other => other.pushed(g),
+        }
     }
 }
 
@@ -546,9 +607,13 @@ fn color_line(color: Option<bool>) -> String {
     .to_owned()
 }
 
-/// A page's top bar: a Back button that goes back from it, and its title.
-fn top_bar(g: Gallery, title: &'static str) -> impl View {
-    row((
+/// A page's top bar: a Back button that goes back from it, and its title. A page that is a root of
+/// the sidebar form has nothing to go back to: it has the large title alone, as a tab's root has.
+fn top_bar(g: Gallery, title: &'static str) -> Box<dyn View> {
+    if !g.is_pushed() {
+        return Box::new(framebind_widgets::top_bar(title).large());
+    }
+    let bar = row((
         button("Back")
             .variant(ButtonVariant::Tonal)
             .on_tap(move || {
@@ -559,7 +624,8 @@ fn top_bar(g: Gallery, title: &'static str) -> impl View {
     .align(Align::Center)
     .gap(SPACE.m)
     // The same 16 dp side margin as the page's cards, so Back lines up with them.
-    .padding_xy(SPACE.l, SPACE.s)
+    .padding_xy(SPACE.l, SPACE.s);
+    Box::new(bar)
 }
 
 /// A count that a tap changes, in Title type: [`count_line_styled`].

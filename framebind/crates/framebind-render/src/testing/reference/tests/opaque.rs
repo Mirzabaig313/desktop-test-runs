@@ -195,6 +195,101 @@ fn pictures_shift_no_paint_order_number() {
     }
 }
 
+/// [`layered_scene`] with glass surfaces between its kinds: over the page, under the card's
+/// line and text, over the scrim and half under the panel, and on the panel half under a badge; or
+/// with `as_glass` false with each one's fallback quad in its place. The badge has an interior and
+/// meets no strip of the panel, so only the glass between them ends the panel's run.
+fn layered_scene_with_glass(as_glass: bool) -> Scene {
+    use crate::test_support::{glass_at, push_glass_or_quad};
+    let mut s = Scene::default();
+    s.push_quad(quad(rect(0.0, 0.0, 128.0, 128.0), Rgba(238, 238, 242, 255)));
+    push_glass_or_quad(&mut s, glass_at(rect(90.0, 4.0, 30.0, 30.0)), as_glass);
+    s.push_shadow(Shadow {
+        bounds: rect(10.5, 14.25, 70.0, 44.0),
+        radius: 8.0,
+        blur: 6.0,
+        color: Rgba(0, 0, 0, 110),
+    });
+    s.push_quad(Quad {
+        bounds: rect(8.5, 10.25, 70.0, 44.0),
+        radii: [8.0; 4],
+        fill: Rgba(252, 252, 255, 255),
+        border_width: 1.5,
+        border: Rgba(110, 120, 140, 255),
+    });
+    push_glass_or_quad(&mut s, glass_at(rect(12.0, 12.0, 60.0, 30.0)), as_glass);
+    s.push_line(Line {
+        from: [14.0, 30.0],
+        to: [70.0, 34.5],
+        width: 2.0,
+        color: Rgba(200, 60, 60, 255),
+    });
+    s.push_glyph(Glyph {
+        bounds: rect(20.0, 16.0, 16.0, 12.0),
+        uv: rect(0.0, 0.0, 8.0, 8.0),
+        color: Rgba(10, 10, 10, 255),
+    });
+    s.push_quad(quad(rect(0.0, 0.0, 128.0, 128.0), Rgba(0, 0, 0, 120)));
+    push_glass_or_quad(&mut s, glass_at(rect(16.0, 14.0, 40.0, 44.0)), as_glass);
+    s.push_quad(Quad {
+        bounds: rect(30.25, 40.5, 80.0, 70.0),
+        radii: [10.0, 10.0, 4.0, 4.0],
+        fill: Rgba(255, 255, 255, 255),
+        border_width: 0.0,
+        border: Rgba(0, 0, 0, 0),
+    });
+    push_glass_or_quad(&mut s, glass_at(rect(56.0, 66.0, 44.0, 26.0)), as_glass);
+    s.push_quad(quad(rect(68.0, 72.0, 28.0, 28.0), Rgba(200, 40, 60, 255)));
+    s.push_color_glyph(ColorGlyph {
+        bounds: rect(50.0, 60.0, 20.0, 20.0),
+        uv: rect(0.0, 0.0, 8.0, 8.0),
+        opacity: 255,
+    });
+    s
+}
+
+#[test]
+fn glass_draws_its_fallback_quad() {
+    // In every routing and both orderings the frame with glass is the frame with each surface's
+    // fallback quad in its place. The ordered render also checks the packer's numbers against the
+    // recorder's, and panics on a difference.
+    use crate::test_support::glass_page;
+    let atlases = glyph_atlases();
+    let pairs = [
+        (
+            "between glyphs",
+            layered_scene_with_glass(true),
+            layered_scene_with_glass(false),
+        ),
+        ("page", glass_page(true), glass_page(false)),
+    ];
+    for (name, with, twin) in &pairs {
+        let batches = with.batches();
+        let glass = batches.iter().filter(|b| b.kind == Kind::Glass).count();
+        assert!(glass >= 2, "{name}: {glass} glass batches");
+        let same = |routing: &str, draw: &dyn Fn(&Scene) -> Image| {
+            let (a, b) = (draw(with), draw(twin));
+            assert_eq!(
+                fnv1a_64(&a.pixels),
+                fnv1a_64(&b.pixels),
+                "{name}, {routing}: {:?}",
+                compare_rgba(&a.pixels, &b.pixels, SURFACE.w)
+            );
+        };
+        for coordinates in [Coordinates::Position, Coordinates::Interpolated] {
+            same(&format!("{coordinates:?}"), &|s| {
+                render_with(s, CLEAR, SURFACE, &atlases, coordinates).image
+            });
+        }
+        same("clamped", &|s| painter(s, SURFACE, &atlases));
+        for ordering in MODES {
+            same(&format!("{ordering:?}"), &|s| {
+                ordered_like_painter(s, SURFACE, &atlases, ordering).image
+            });
+        }
+    }
+}
+
 #[test]
 fn runs_and_painter_images_are_equal() {
     let atlases = glyph_atlases();

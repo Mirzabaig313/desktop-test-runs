@@ -1,23 +1,51 @@
 //! COLRv1 gradients (OpenType `COLR` §"Color lines", §"Linear gradients", §"Radial
 //! gradients", §"Sweep gradients"), evaluated at a point in the paint's font space.
 //!
+//! read-fonts hands a gradient over as a [`Brush`]: its stops sorted and normalised to 0..1,
+//! with the geometry moved to match; a linear gradient as the two points its color line runs
+//! between (the table's third point already applied); a sweep in clockwise degrees. The
+//! sweep is turned back to the table's counter-clockwise degrees here.
+//!
 //! Colors are interpolated premultiplied in sRGB. The spec (CPAL §"Interpolation of colors")
 //! asks for linear-light values; like browsers and Skia for COLRv1, we stay in sRGB so the
 //! result matches what the same emoji looks like elsewhere, and so compositing (also sRGB,
 //! see `composite`) sees the same values.
 
-use ttf_parser::colr::{ColorStop, GradientExtend};
+use read_fonts::model::glyph::color::{Brush, ColorStop, Extend};
 
-use super::canvas::{Pixel, premultiply};
+use super::canvas::Pixel;
 
 /// At most this many stops are read from one color line (its count is a `u16`).
-const MAX_STOPS: usize = u16::MAX as usize;
+pub(super) const MAX_STOPS: usize = u16::MAX as usize;
 
-/// A sweep gradient angle as stored (an F2DOT14 that ttf-parser hands over as is) in
-/// counter-clockwise degrees: the format has a bias of 1.0, so -1.0 is 0° and 1.0 is 360°
-/// (`COLR` §"Formats 8 and 9"). Rotate and skew angles have no bias.
-pub(crate) fn sweep_degrees(raw: f32) -> f32 {
-    (raw + 1.0) * 180.0
+/// The stops and extend mode of a gradient brush; `None` for a solid. An extend mode the format
+/// does not define is pad, as the `COLR` chapter asks ("applications should use EXTEND_PAD by
+/// default").
+pub(super) fn stops_of<'b>(brush: &Brush<'b>) -> Option<(&'b [ColorStop], Extend)> {
+    let (stops, extend) = match *brush {
+        Brush::Solid { .. } => return None,
+        Brush::LinearGradient {
+            color_stops,
+            extend,
+            ..
+        }
+        | Brush::RadialGradient {
+            color_stops,
+            extend,
+            ..
+        }
+        | Brush::SweepGradient {
+            color_stops,
+            extend,
+            ..
+        } => (color_stops, extend),
+    };
+    let extend = if extend == Extend::Unknown {
+        Extend::Pad
+    } else {
+        extend
+    };
+    Some((stops, extend))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -29,25 +57,22 @@ struct Stop {
 /// The stops of a gradient, sorted by offset, with its extend mode.
 pub(crate) struct ColorLine {
     stops: Vec<Stop>,
-    extend: GradientExtend,
+    extend: Extend,
     /// False when a stop offset is not finite: nothing is drawn.
     finite: bool,
 }
 
 impl ColorLine {
-    /// Stops in font order; their alpha already includes the stop's own alpha (ttf-parser
-    /// multiplies it into the palette alpha).
-    pub(crate) fn new(stops: impl IntoIterator<Item = ColorStop>, extend: GradientExtend) -> Self {
+    /// Stops as (offset, premultiplied color), their alpha already including the stop's own
+    /// alpha.
+    pub(crate) fn new(stops: impl IntoIterator<Item = (f32, Pixel)>, extend: Extend) -> Self {
         let mut finite = true;
         let mut sorted: Vec<Stop> = stops
             .into_iter()
             .take(MAX_STOPS)
-            .map(|s| {
-                finite &= s.stop_offset.is_finite();
-                Stop {
-                    offset: s.stop_offset,
-                    color: premultiply(s.color),
-                }
+            .map(|(offset, color)| {
+                finite &= offset.is_finite();
+                Stop { offset, color }
             })
             .collect();
         // Stable, so stops at the same offset keep their font order (§"Color lines": the
@@ -74,10 +99,7 @@ impl ColorLine {
         match self.stops.len() {
             0 => false,
             1 => self.finite,
-            _ => {
-                self.finite
-                    && (self.extend == GradientExtend::Pad || self.last() - self.first() > 0.0)
-            }
+            _ => self.finite && (self.extend == Extend::Pad || self.last() - self.first() > 0.0),
         }
     }
 
@@ -91,12 +113,12 @@ impl ColorLine {
         let (first, last) = (self.first(), self.last());
         let range = last - first;
         let t = match self.extend {
-            GradientExtend::Pad => t,
-            GradientExtend::Repeat if range > 0.0 => {
+            Extend::Pad => t,
+            Extend::Repeat if range > 0.0 => {
                 let u = (t - first) / range;
                 first + (u - u.floor()) * range
             }
-            GradientExtend::Reflect if range > 0.0 => {
+            Extend::Reflect if range > 0.0 => {
                 let m = ((t - first) / range).rem_euclid(2.0);
                 let m = if m > 1.0 { 2.0 - m } else { m };
                 first + m * range
@@ -128,12 +150,8 @@ impl ColorLine {
 /// Where a gradient sits on the design grid, in the font units of the paint.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Geometry {
-    /// Stop 0 at `p0`, stop 1 at `p1`; colors are constant along lines parallel to `p0p2`.
-    Linear {
-        p0: (f32, f32),
-        p1: (f32, f32),
-        p2: (f32, f32),
-    },
+    /// Stop 0 at `p0`, stop 1 at `p1`; colors are constant at right angles to `p0p1`.
+    Linear { p0: (f32, f32), p1: (f32, f32) },
     /// The circles of stop 0 (`c0`, `r0`) and stop 1 (`c1`, `r1`).
     Radial {
         c0: (f32, f32),
@@ -141,7 +159,9 @@ pub(crate) enum Geometry {
         c1: (f32, f32),
         r1: f32,
     },
-    /// Stop 0 at `start` and stop 1 at `end`, in counter-clockwise degrees from +x.
+    /// Stop 0 at `start` and stop 1 at `end`, in counter-clockwise degrees from +x. With
+    /// equal angles (pad only) the last stop applies below the angle and the first at and
+    /// above it: read-fonts hands such a sweep over with its stops reversed.
     Sweep {
         center: (f32, f32),
         start: f32,
@@ -155,10 +175,48 @@ pub(crate) struct Gradient {
 }
 
 impl Gradient {
+    /// The gradient of `brush` with `stops`, its stops' offsets and resolved colors; `None` for
+    /// a solid.
+    pub(super) fn from_brush(
+        brush: &Brush<'_>,
+        stops: Vec<(f32, Pixel)>,
+        extend: Extend,
+    ) -> Option<Gradient> {
+        let point = |p: read_fonts::types::Point<f32>| (p.x, p.y);
+        let geometry = match *brush {
+            Brush::Solid { .. } => return None,
+            Brush::LinearGradient { p0, p1, .. } => Geometry::Linear {
+                p0: point(p0),
+                p1: point(p1),
+            },
+            Brush::RadialGradient { c0, r0, c1, r1, .. } => Geometry::Radial {
+                c0: point(c0),
+                r0,
+                c1: point(c1),
+                r1,
+            },
+            // read-fonts' clockwise angles: 360 minus the counter-clockwise ones.
+            Brush::SweepGradient {
+                c0,
+                start_angle,
+                end_angle,
+                ..
+            } => Geometry::Sweep {
+                center: point(c0),
+                start: 360.0 - start_angle,
+                end: 360.0 - end_angle,
+            },
+        };
+        Some(Gradient {
+            geometry,
+            line: ColorLine::new(stops, extend),
+        })
+    }
+
     /// Whether every number of the geometry and every stop offset is finite.
     pub(super) fn is_finite(&self) -> bool {
         let values: &[f32] = match &self.geometry {
-            Geometry::Linear { p0, p1, p2 } => &[p0.0, p0.1, p1.0, p1.1, p2.0, p2.1],
+            Geometry::Linear { p0, p1 } => &[p0.0, p0.1, p1.0, p1.1],
             Geometry::Radial { c0, r0, c1, r1 } => &[c0.0, c0.1, *r0, c1.0, c1.1, *r1],
             Geometry::Sweep { center, start, end } => &[center.0, center.1, *start, *end],
         };
@@ -172,7 +230,7 @@ impl Gradient {
             return None;
         }
         let kind = match self.geometry {
-            Geometry::Linear { p0, p1, p2 } => linear(p0, p1, p2)?,
+            Geometry::Linear { p0, p1 } => linear(p0, p1)?,
             Geometry::Radial { c0, r0, c1, r1 } => radial(c0, r0, c1, r1)?,
             Geometry::Sweep { center, start, end } => sweep(center, start, end, self.line.extend)?,
         };
@@ -199,7 +257,7 @@ enum Kind {
     Sweep {
         center: (f64, f64),
         start: f64,
-        /// `None` when start = end (pad only: start color below, end color at and above).
+        /// `None` when start = end (pad only: the last stop below, the first at and above).
         inv_span: Option<f64>,
     },
 }
@@ -238,8 +296,8 @@ impl Shader<'_> {
                 }
                 match inv_span {
                     Some(inv) => (angle - start) * inv,
-                    None if angle < start => f64::NEG_INFINITY,
-                    None => f64::INFINITY,
+                    None if angle < start => f64::INFINITY,
+                    None => f64::NEG_INFINITY,
                 }
             }
         };
@@ -255,30 +313,14 @@ fn wide((x, y): (f32, f32)) -> (f64, f64) {
     (f64::from(x), f64::from(y))
 }
 
-/// §"Linear gradients": p1 is first projected onto the line through p0 perpendicular to p0p2,
-/// so the gradient runs at right angles to p0p2. Ill-formed (not drawn) if p1 or p2 equals p0
-/// or p0p1 is parallel to p0p2.
-fn linear(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32)) -> Option<Kind> {
-    if !finite(&[p0.0, p0.1, p1.0, p1.1, p2.0, p2.1]) {
+/// §"Linear gradients", as read-fonts hands them over: t runs from 0 at `p0` to 1 at `p1`,
+/// constant at right angles to `p0p1`. Not drawn when the two points coincide.
+fn linear(p0: (f32, f32), p1: (f32, f32)) -> Option<Kind> {
+    if !finite(&[p0.0, p0.1, p1.0, p1.1]) {
         return None;
     }
-    let (p0, p1, p2) = (wide(p0), wide(p1), wide(p2));
-    let d1 = (p1.0 - p0.0, p1.1 - p0.1);
-    let d2 = (p2.0 - p0.0, p2.1 - p0.1);
-    let len1 = d1.0.hypot(d1.1);
-    let len2 = d2.0.hypot(d2.1);
-    if len1 == 0.0 || len2 == 0.0 {
-        return None;
-    }
-    let cross = d1.0 * d2.1 - d1.1 * d2.0;
-    // Near-parallel (the spec leaves the threshold to the implementation).
-    if cross.abs() <= 1e-6 * len1 * len2 {
-        return None;
-    }
-    // n is perpendicular to p0p2; v = p1 projected onto n, relative to p0.
-    let n = (-d2.1, d2.0);
-    let k = (d1.0 * n.0 + d1.1 * n.1) / (n.0 * n.0 + n.1 * n.1);
-    let v = (n.0 * k, n.1 * k);
+    let (p0, p1) = (wide(p0), wide(p1));
+    let v = (p1.0 - p0.0, p1.1 - p0.1);
     let len2v = v.0 * v.0 + v.1 * v.1;
     if !(len2v.is_finite() && len2v > 0.0) {
         return None;
@@ -353,14 +395,14 @@ fn radial_t(pd: (f64, f64), cd: (f64, f64), r0: f64, dr: f64, a: f64, a_eps: f64
 
 /// §"Sweep gradients": stop 0 at `start` and stop 1 at `end` (clockwise if `start > end`).
 /// With equal angles only pad draws; repeat and reflect are ill-formed.
-fn sweep(center: (f32, f32), start: f32, end: f32, extend: GradientExtend) -> Option<Kind> {
+fn sweep(center: (f32, f32), start: f32, end: f32, extend: Extend) -> Option<Kind> {
     if !finite(&[center.0, center.1, start, end]) {
         return None;
     }
     let (start, end) = (f64::from(start), f64::from(end));
     let span = end - start;
     let inv_span = if span == 0.0 {
-        if extend != GradientExtend::Pad {
+        if extend != Extend::Pad {
             return None;
         }
         None

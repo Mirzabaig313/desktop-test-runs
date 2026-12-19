@@ -16,9 +16,9 @@ fn scene(c: Calibration, config: Config, dark: bool) -> Scene {
     f.remove(0).1
 }
 
-/// `[shadows, quads, pictures, lines, glyphs, colour glyphs]`, with every count above 0 read as
-/// 1.
-fn kinds(scene: &Scene) -> [usize; 6] {
+/// `[shadows, glass, quads, pictures, lines, glyphs, colour glyphs]`, with every count above 0
+/// read as 1.
+fn kinds(scene: &Scene) -> [usize; 7] {
     scene.instance_counts().map(|n| n.min(1))
 }
 
@@ -29,7 +29,7 @@ fn fills(b: [f32; 4], clip: [f32; 4], w: f32, h: f32) -> bool {
 
 fn check_quads(c: Calibration, scene: &Scene, config: Config) {
     let (w, h) = (config.width_px as f32, config.height_px as f32);
-    assert_eq!(scene.instance_counts(), [0, 1, 0, 0, 0, 0], "{c:?}");
+    assert_eq!(scene.instance_counts(), [0, 0, 1, 0, 0, 0, 0], "{c:?}");
     let q = testing::instances(scene).quads[0];
     assert!(fills(q.bounds, q.clip, w, h), "{c:?}: {q:?}");
     assert_eq!(q.fill[3], 1.0, "{c:?}: opaque");
@@ -47,7 +47,7 @@ fn check_quads(c: Calibration, scene: &Scene, config: Config) {
 fn check_lines(scene: &Scene, config: Config) {
     let w = config.width_px as f32;
     let h = config.height_px as f32;
-    assert_eq!(kinds(scene), [0, 0, 0, 1, 0, 0]);
+    assert_eq!(kinds(scene), [0, 0, 0, 0, 1, 0, 0]);
     let lines = testing::instances(scene).lines;
     let (w_dp, h_dp) = (w / config.scale, h / config.scale);
     let expected = ((w_dp + h_dp) / LINE_SPACING_DP).ceil() as usize;
@@ -73,7 +73,7 @@ fn check_lines(scene: &Scene, config: Config) {
 /// the right edge, and as many rows as start inside the surface.
 fn check_glyphs(scene: &Scene, config: Config) {
     let (w, h) = (config.width_px as f32, config.height_px as f32);
-    assert_eq!(kinds(scene), [0, 0, 0, 0, 1, 0]);
+    assert_eq!(kinds(scene), [0, 0, 0, 0, 0, 1, 0]);
     let body = theme(false).type_scale.get(TypeRole::Body);
     let line_px = body.size * body.line_height * config.scale;
     let glyphs = testing::instances(scene).glyphs;
@@ -111,7 +111,7 @@ fn check_calibration(c: Calibration, config: Config, dark: bool) {
     match c {
         Calibration::PlainQuad | Calibration::RoundedQuad => check_quads(c, &scene, config),
         Calibration::Shadow => {
-            assert_eq!(scene.instance_counts(), [1, 0, 0, 0, 0, 0]);
+            assert_eq!(scene.instance_counts(), [1, 0, 0, 0, 0, 0, 0]);
             assert_eq!(
                 i.shadows[0].bounds,
                 [0.0, 0.0, w, h],
@@ -123,7 +123,7 @@ fn check_calibration(c: Calibration, config: Config, dark: bool) {
         Calibration::Lines => check_lines(&scene, config),
         // The one scene of two classes: its subject is the number of draws.
         Calibration::Batches => {
-            assert_eq!(scene.instance_counts(), [0, 200, 0, 200, 0, 0]);
+            assert_eq!(scene.instance_counts(), [0, 0, 200, 0, 200, 0, 0]);
             let tiny = |b: [f32; 4]| b[2] <= 1.0 && b[3] <= 1.0;
             assert!(i.quads.iter().all(|q| tiny(q.bounds)), "1 px quads");
             assert!(
@@ -140,7 +140,7 @@ fn check_calibration(c: Calibration, config: Config, dark: bool) {
             );
         }
         Calibration::Empty => {
-            assert_eq!(scene.instance_counts(), [0; 6]);
+            assert_eq!(scene.instance_counts(), [0; 7]);
             assert!(scene.batches().is_empty());
         }
     }

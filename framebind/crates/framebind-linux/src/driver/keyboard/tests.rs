@@ -49,13 +49,15 @@ struct Field {
 struct Form {
     first: Field,
     second: Field,
+    /// Below the fields: its click focuses the second field.
+    button: ElementId,
     focus: Signal<Option<ElementId>>,
 }
 
 type Seen = Rc<RefCell<Vec<String>>>;
 
-/// A window with two fields, the first focused, and the keyboard entered. The app writes down
-/// the menu actions of its fields and its shortcut, Alt+A.
+/// A window with two fields and a button, the first field focused, and the keyboard entered.
+/// The app writes down the menu actions of its fields and its shortcut, Alt+A.
 struct Window {
     fixture: Fixture,
     form: Form,
@@ -116,7 +118,15 @@ fn window() -> Window {
         move |cx: &mut BuildCx| {
             let root = cx.element();
             let (first, second) = (field(cx, &log), field(cx, &log));
-            cx.set_children(root, &[first.id, second.id]);
+            let button = cx.element();
+            cx.bind_layout(button, || LayoutStyle {
+                width: Dimension::Dp(400.0),
+                height: Dimension::Dp(FIELD_DP),
+                ..LayoutStyle::default()
+            });
+            let focus = cx.env().focus;
+            cx.on_tap(button, move || focus.set(Some(second.id)));
+            cx.set_children(root, &[first.id, second.id, button]);
             let alt = Modifiers {
                 alt: true,
                 ..Modifiers::default()
@@ -128,7 +138,8 @@ fn window() -> Window {
             kept.set(Some(Form {
                 first,
                 second,
-                focus: cx.env().focus,
+                button,
+                focus,
             }));
             root
         }
@@ -217,9 +228,21 @@ impl Window {
     }
 
     fn make_secret(&mut self, revealed: bool) {
-        let config = self.form.first.config;
+        self.make_field_secret(self.form.first, revealed);
+    }
+
+    fn make_field_secret(&mut self, field: Field, revealed: bool) {
+        let config = field.config;
         let kind = InputKind::Secret { revealed };
         self.app(|| config.set(config.get_untracked().with_kind(kind)));
+    }
+
+    /// The held key's timer fires, and what the driver then does with the timer.
+    fn fire(&mut self) -> Option<TimerSetting> {
+        let driver = &mut self.fixture.driver;
+        driver.repeat_timer();
+        driver.key_repeated(T);
+        driver.repeat_timer()
     }
 
     fn pointer(&mut self, signals: &[PointerSignal]) {
@@ -598,7 +621,7 @@ fn a_key_repeat_step_makes_no_heap_operation() {
     let _serial = heap::exclusive();
     // A key the app leaves, then one that moves the caret: the driver adds nothing to the app's
     // own.
-    for (code, key, expected) in [(CODE_F5, Key::F(5), 0), (CODE_RIGHT, Key::Right, 18)] {
+    for (code, key, expected) in [(CODE_F5, Key::F(5), 0), (CODE_RIGHT, Key::Right, 2)] {
         driver.keyboard(press(code), T);
         driver.key_repeated(T);
         let event = KeyEvent::new(key, Modifiers::default()).with_repeat(true);
@@ -614,4 +637,83 @@ fn a_key_repeat_step_makes_no_heap_operation() {
         assert_eq!((ops, own), (expected, expected), "{key:?}");
         assert!(timer.is_some(), "it repeated");
     }
+}
+
+/// A letter held in a password, with the focus moved by the app, types nothing in the clear
+/// in the field the focus went to.
+#[test]
+fn a_held_letter_stays_in_its_field() {
+    let mut window = window();
+    window.make_secret(false);
+    let second = window.form.second;
+    window.down(CODE_A);
+    window.focus(second);
+    assert_eq!(window.fire(), Some(TimerSetting::Cancel));
+    window.fixture.driver.key_repeated(T);
+    assert_eq!(window.text(second), text(""));
+    assert_eq!(window.first(), text("a"));
+}
+
+/// The click of a held Space or Enter focuses a password field, and the repeats stop there.
+#[test]
+fn a_held_press_on_a_button_types_nothing() {
+    for code in [CODE_SPACE, CODE_ENTER] {
+        let mut window = window();
+        let (button, second, focus) = (window.form.button, window.form.second, window.form.focus);
+        window.make_field_secret(second, false);
+        window.app(|| focus.set(Some(button)));
+        window.down(code);
+        assert_eq!(
+            window.focused(),
+            Some(second.id),
+            "{code}: the click focused it"
+        );
+        assert_eq!(window.fire(), Some(TimerSetting::Cancel), "{code}");
+        assert_eq!(window.text(second), text(""), "{code}");
+    }
+}
+
+#[test]
+fn a_held_tab_goes_on_moving() {
+    let mut window = window();
+    let (second, button) = (window.form.second, window.form.button);
+    window.down(CODE_TAB);
+    assert_eq!(window.focused(), Some(second.id));
+    let next = Some(TimerSetting::after_ns(25_000_000));
+    assert_eq!(window.fire(), next);
+    assert_eq!(window.focused(), Some(button));
+}
+
+#[test]
+fn shift_and_keypad_0_do_not_paste() {
+    let mut window = window();
+    window.hold(NUM_LOCK | SHIFT);
+    window.tap(CODE_KP_0);
+    assert_eq!(window.seen(), [""; 0], "Insert alone");
+    assert_eq!(window.first(), text(""));
+    window.hold(SHIFT);
+    window.tap(CODE_INSERT);
+    assert_eq!(window.seen(), ["Paste"]);
+}
+
+#[test]
+fn a_dead_key_then_enter_keeps_the_accent() {
+    let mut window = window();
+    window.tap(CODE_ACUTE);
+    window.tap(CODE_ENTER);
+    assert!(!window.waits());
+    assert_eq!(window.first(), text("´"));
+}
+
+/// The accent stays in the field the Tab left, as typed text.
+#[test]
+fn a_dead_key_then_tab_stays_behind() {
+    let mut window = window();
+    let second = window.form.second;
+    window.tap(CODE_ACUTE);
+    window.tap(CODE_TAB);
+    assert!(!window.waits());
+    assert_eq!(window.focused(), Some(second.id));
+    assert_eq!(window.first(), text("´"));
+    assert_eq!(window.text(second), text(""));
 }

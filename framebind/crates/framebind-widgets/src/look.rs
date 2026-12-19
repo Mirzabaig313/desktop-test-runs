@@ -5,11 +5,12 @@ use std::cell::Cell;
 use std::fmt;
 
 use framebind_core::{
-    BuildCx, Density, Memo, Rgba, Signal, app_local, create_root_scope, memo, signal,
+    BuildCx, Density, Env, Memo, Rgba, Signal, app_local, create_root_scope, memo, signal,
 };
 
 use crate::soft::soft_theme;
 use crate::theme::Theme;
+use crate::theme_override::nearest_override;
 
 /// An app's brand colour for each theme: the look derives its accent roles from it
 /// ([`Look::with_accent`]). White or dark labels on it are the app's to check.
@@ -113,14 +114,20 @@ impl Look {
     /// The theme for `input`: the look's function with the look's accent (the input's own when
     /// the look has none), then the adjust function on its result.
     pub fn theme(&self, input: LookInput) -> Theme {
-        let input = LookInput {
-            accent: self.accent.or(input.accent),
-            ..input
-        };
+        let input = self.input_for(input);
         let base = (self.theme)(input);
         match self.adjust {
             Some(adjust) => adjust(input, base),
             None => base,
+        }
+    }
+
+    /// `input` with the look's accent, the input's own when the look has none: what the look's
+    /// function and adjust function get, and a [`theme_override`](crate::theme_override)'s too.
+    fn input_for(&self, input: LookInput) -> LookInput {
+        LookInput {
+            accent: self.accent.or(input.accent),
+            ..input
         }
     }
 }
@@ -179,7 +186,8 @@ pub fn set_look(look: Look) {
 }
 
 /// A handle that resolves the current [`Theme`]: one memo over the installed look and the values
-/// a [`LookInput`] holds. Get one with [`theme_source`] while building, and call
+/// a [`LookInput`] holds, or the memo of the nearest [`theme_override`](crate::theme_override)
+/// around the view that got it. Get one with [`theme_source`] while building, and call
 /// [`ThemeSource::get`] inside a binding.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeSource {
@@ -187,31 +195,44 @@ pub struct ThemeSource {
 }
 
 impl ThemeSource {
-    /// The theme for the installed look and the app's values now. Inside a binding it reads one
-    /// signal, a memo over the look, `dark`, `density`, `reduce_transparency`,
-    /// `increase_contrast` and `power_saving`: a change of any of them that makes a different
-    /// theme repaints the binding with no rebuild, and one that makes an equal theme reruns
-    /// nothing. It allocates nothing.
+    /// The theme for the installed look and the app's values now, through every override the
+    /// source was found in. Inside a binding it reads one signal, a memo over the look, `dark`,
+    /// `density`, `reduce_transparency`, `increase_contrast` and `power_saving`: a change of any
+    /// of them that makes a different theme repaints the binding with no rebuild, and one that
+    /// makes an equal theme reruns nothing. It allocates nothing.
     pub fn get(&self) -> Theme {
         self.theme.get()
     }
 }
 
-/// A [`ThemeSource`] for the app being built.
+/// A [`ThemeSource`] for the view being built: the theme of the nearest
+/// [`theme_override`](crate::theme_override) around it, else the app's.
 ///
 /// The app's one memo is made by the first call, in a root scope that nothing owns, so it
-/// outlives the subtree that happened to build first.
+/// outlives the subtree that happened to build first. The lookup walks the scopes up to the
+/// nearest override, or to the root, and touches no heap.
 pub fn theme_source(cx: &BuildCx) -> ThemeSource {
+    ThemeSource {
+        theme: theme_memo(cx),
+    }
+}
+
+/// The memo behind [`theme_source`]: the nearest override's, else the app's.
+pub(crate) fn theme_memo(cx: &BuildCx) -> Memo<Theme> {
+    nearest_override().unwrap_or_else(|| app_theme_memo(cx))
+}
+
+/// The app's memo, made by the first call of the app.
+pub(crate) fn app_theme_memo(cx: &BuildCx) -> Memo<Theme> {
     let installed = app_local::<InstalledLook>();
-    let theme = match installed.theme.get() {
+    match installed.theme.get() {
         Some(theme) => theme,
         None => {
             let theme = make_theme_memo(cx, installed.look);
             installed.theme.set(Some(theme));
             theme
         }
-    };
-    ThemeSource { theme }
+    }
 }
 
 /// The smallest `Controls::min_target` at `Density::Touch`, in dp: the contract's floor
@@ -240,14 +261,36 @@ fn make_theme_memo(cx: &BuildCx, look: Signal<Look>) -> Memo<Theme> {
     let env = cx.env();
     create_root_scope().run(|| {
         memo(move || {
-            let input = LookInput::new(
-                env.dark.get(),
-                env.density.get(),
-                env.reduce_transparency.get(),
-                env.increase_contrast.get(),
-                env.power_saving.get(),
-            );
+            let input = app_input(env);
             with_target_floor(look.get().theme(input), input.density)
         })
+    })
+}
+
+/// What the app's values ask of a look now, read from `env` so that a memo follows them.
+fn app_input(env: Env) -> LookInput {
+    LookInput::new(
+        env.dark.get(),
+        env.density.get(),
+        env.reduce_transparency.get(),
+        env.increase_contrast.get(),
+        env.power_saving.get(),
+    )
+}
+
+/// The memo a [`theme_override`](crate::theme_override) gives its subtree: `above`'s theme
+/// through `adjust`, held to the density's floor as the app's theme is. `adjust` gets the input
+/// the installed look's own adjust function gets, the look's accent with it. Made in the
+/// current scope, so it goes with the view that builds the override.
+pub(crate) fn adjusted_theme_memo(
+    cx: &BuildCx,
+    above: Memo<Theme>,
+    adjust: fn(LookInput, Theme) -> Theme,
+) -> Memo<Theme> {
+    let env = cx.env();
+    let look = look_signal();
+    memo(move || {
+        let input = look.get().input_for(app_input(env));
+        with_target_floor(adjust(input, above.get()), input.density)
     })
 }

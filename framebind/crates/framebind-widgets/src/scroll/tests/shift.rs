@@ -1,6 +1,6 @@
-//! A shift of the scroll position that keeps the motion (`Scroll::shift`, `ShiftHook`): the
-//! offset moves by the shift and every motion goes on from there as if nothing moved, with no
-//! stop, no `FlingStop` and no phase told.
+//! A shift of the scroll position that keeps the motion (`Scroll::shift`, and `Scroll::correct`
+//! through `ScrollHook`): the offset moves by the shift and every motion goes on from there as if
+//! nothing moved, with no stop, no `FlingStop` and no phase told.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,8 +11,8 @@ use framebind_core::{
 };
 use framebind_test::{FRAME_NS, TestApp, heap};
 
-use super::super::ShiftHook;
 use super::super::view::tests::fake_report;
+use super::super::{LastMove, ScrollHook};
 use super::phase::{Heard, flick, the_host_fling, touch};
 use super::{FRAME_MS, Log, Scroll, close, list_row, scroll_at};
 use crate::{ScrollHandle, ScrollPhase, scroll_view};
@@ -21,14 +21,16 @@ use ScrollPhase::{Animating, Bouncing, Dragging, Flinging, Idle};
 
 /// The rows of a [`Rig`], 100 dp each: 20,000 dp of content, so no fling here reaches an end.
 const ROWS: usize = 200;
+/// The length of those rows.
+const CONTENT_DP: f32 = 20_000.0;
 /// How far a shifted offset, less the shift, may differ from the unshifted one: `(from + δ) +
 /// x` is not bit for bit `(from + x) + δ` in `f32`.
 const TOLERANCE_DP: f32 = 0.01;
 /// The heap operations of a hook's shift in the middle of a motion: the offset signal and the
-/// offset shown are each written (see `Shared::publish`), 5 for the one and 4 for the other
-/// (each write and the readers it wakes; a write of the offset signal from the test alone
-/// counts 5). `Scroll::shift` itself makes none.
-const HOOK_SHIFT_OPS: u64 = 9;
+/// offset shown are each written in place (see `Shared::publish`), and the readers each write
+/// wakes rerun off the heap: none (9 before 2026-12-17, then 4 before 2026-12-18).
+/// `Scroll::shift` itself makes none.
+const HOOK_SHIFT_OPS: u64 = 0;
 /// The speed at which the fake host runs a glide's fling, in dp/s: it ends about 560 dp on.
 const GLIDE_DP_S: f32 = 1_200.0;
 /// `n` frames, in whole ms (the fake host's clock).
@@ -46,18 +48,21 @@ type Slot<T> = Rc<Cell<Option<T>>>;
 /// offset, and the phases its listener heard.
 struct Rig {
     app: TestApp,
-    hook: ShiftHook,
+    hook: ScrollHook,
     handle: ScrollHandle,
     offset: Signal<f32>,
     heard: Heard,
     /// The app is in the foreground, where the host runs a fling under `Host`.
     foreground: bool,
+    /// The content's length in dp as the shifts so far leave it: each is a row above the view
+    /// that grew by it.
+    content: f32,
 }
 
 impl Rig {
     /// The view, flinging on `curve`.
     fn new(curve: FlingCurve) -> Rig {
-        let (hook, heard) = (ShiftHook::default(), Heard::default());
+        let (hook, heard) = (ScrollHook::default(), Heard::default());
         let slot: Slot<(ScrollHandle, Signal<f32>)> = Rc::default();
         let (keep, bound, h) = (slot.clone(), hook.clone(), heard.clone());
         let log = Log::default();
@@ -68,7 +73,7 @@ impl Rig {
             scroll_view(rows)
                 .offset(offset)
                 .handle(handle)
-                .shift_hook(bound)
+                .scroll_hook(bound)
                 .on_phase(move |p| h.borrow_mut().push(p))
         });
         app.app_mut()
@@ -81,6 +86,7 @@ impl Rig {
             offset,
             heard,
             foreground: true,
+            content: CONTENT_DP,
         }
     }
 
@@ -93,7 +99,9 @@ impl Rig {
     /// Shifts the scroll by `delta` dp through the hook, as a list does.
     fn shift(&mut self, delta: f32) {
         let hook = self.hook.clone();
-        self.app.update(move || hook.shift(delta));
+        self.content += delta;
+        let content = self.content;
+        self.app.update(move || hook.correct(delta, content, None));
     }
 
     fn offset(&mut self) -> f32 {
@@ -119,7 +127,7 @@ impl Rig {
     /// host runs for it.
     fn flick(&mut self, curve: FlingCurve) -> Option<FlingId> {
         flick(&mut self.app, 600.0, 20.0);
-        (curve == FlingCurve::Host && self.foreground).then(|| the_host_fling(&mut self.app))
+        (curve == FlingCurve::Host && self.foreground).then(|| the_host_fling(self.app.app_mut()))
     }
 
     /// Frame `n` of a release: the fake host's report first (`fake_report` at [`GLIDE_DP_S`],
@@ -272,7 +280,7 @@ impl Rig {
     /// The finger lifts at `at` dp; under `Host`, the id of the fling the host runs.
     fn lift(&mut self, curve: FlingCurve, at: f32) -> Option<FlingId> {
         touch(&mut self.app, PointerPhase::Up, at);
-        (curve == FlingCurve::Host).then(|| the_host_fling(&mut self.app))
+        (curve == FlingCurve::Host).then(|| the_host_fling(self.app.app_mut()))
     }
 }
 
@@ -402,7 +410,9 @@ fn shift_touches_no_heap() {
         let host = r.flick(curve);
         r.release_frame(host, 1);
         let hook = r.hook.clone();
-        let ops = r.app.update(move || heap::count(|| hook.shift(12.5)).1);
+        let ops = r
+            .app
+            .update(move || heap::count(|| hook.correct(12.5, CONTENT_DP + 12.5, None)).1);
         assert_eq!(ops, HOOK_SHIFT_OPS, "{curve:?}: through the hook");
     }
 }
@@ -527,14 +537,16 @@ fn shift_at_rest_starts_no_ticker() {
 #[test]
 fn hook_without_a_live_view_does_nothing() {
     let mut unbound = Rig::new(FlingCurve::Spline);
-    let lone = ShiftHook::default();
-    unbound.app.update(move || lone.shift(50.0));
+    let lone = ScrollHook::default();
+    unbound
+        .app
+        .update(move || lone.correct(50.0, CONTENT_DP + 50.0, None));
     assert_eq!(
         unbound.offset(),
         0.0,
         "another view's hook moves nothing here"
     );
-    let hook = ShiftHook::default();
+    let hook = ScrollHook::default();
     let slot: Slot<(Signal<bool>, Signal<f32>)> = Rc::default();
     let (keep, bound) = (slot.clone(), hook.clone());
     let mut app = TestApp::new(move || {
@@ -549,16 +561,16 @@ fn hook_without_a_live_view_does_nothing() {
                     return Vec::new();
                 }
                 let rows: Vec<_> = (0..ROWS).map(|i| list_row(i, &log, false)).collect();
-                let view = scroll_view(rows).offset(offset).shift_hook(bound.clone());
+                let view = scroll_view(rows).offset(offset).scroll_hook(bound.clone());
                 vec![view.build(cx)]
             });
             holder
         }
     });
     let (shown, offset) = slot.get().expect("built");
-    let shift = |app: &mut TestApp, hook: &ShiftHook| {
+    let shift = |app: &mut TestApp, hook: &ScrollHook| {
         let hook = hook.clone();
-        app.update(move || hook.shift(50.0));
+        app.update(move || hook.correct(50.0, CONTENT_DP + 50.0, None));
     };
     shift(&mut app, &hook);
     assert_eq!(
@@ -575,4 +587,111 @@ fn hook_without_a_live_view_does_nothing() {
         "the view is gone"
     );
     app.assert_at_rest();
+}
+
+/// A row call's animated scroll goes on to where its row lies now, at its speed, and lands there:
+/// never past it when the row came nearer, and from rest when the row is behind the content now.
+#[test]
+fn corrected_target_is_never_passed() {
+    for (to, behind) in [
+        (7_000.0, false),
+        (5_600.0, false),
+        (5_560.0, false),
+        (5_100.0, true),
+    ] {
+        let mut s = scroll_at(5_000.0, 20_000.0);
+        s.animate_to(6_000.0);
+        s.bring_row();
+        for _ in 0..3 {
+            s.advance(FRAME_MS, None, &mut |_| false);
+        }
+        let from = s.offset;
+        assert_eq!(from > to, behind, "to {to} from {from}");
+        s.correct(0.0, 20_000.0, Some(to));
+        assert_eq!(s.offset, from, "the content stays where it shows");
+        let (low, high) = (from.min(to), from.max(to));
+        while s.advance(FRAME_MS, None, &mut |_| false) {
+            assert!((low..=high).contains(&s.offset), "to {to}: {}", s.offset);
+        }
+        assert_eq!(s.offset, to);
+        assert_eq!(s.last_move(), LastMove::RowCall, "it rests on the row");
+    }
+}
+
+/// A way to move the content, with its name.
+type OtherScroll = (&'static str, fn(&mut Scroll));
+
+/// What moves the content after a row call ends it: the list no longer keeps the row.
+#[test]
+fn any_other_scroll_ends_a_row_call() {
+    let called = || {
+        let mut s = scroll_at(5_000.0, 20_000.0);
+        s.animate_to(6_000.0);
+        s.bring_row();
+        s
+    };
+    assert_eq!(called().last_move(), LastMove::RowCall);
+    let others: [OtherScroll; 6] = [
+        ("a touch", |s| {
+            s.down();
+        }),
+        ("a drag", |s| s.drag_start(0.0)),
+        ("a wheel step", |s| {
+            s.wheel_step(-40.0);
+        }),
+        ("a jump", |s| {
+            s.jump(100.0);
+        }),
+        ("an animation", |s| {
+            s.animate_to(100.0);
+        }),
+        ("a page", |s| {
+            s.page(framebind_core::ScrollStep::Forward);
+        }),
+    ];
+    for (what, other) in others {
+        let mut s = called();
+        other(&mut s);
+        let want = if what == "a page" {
+            LastMove::Page
+        } else {
+            LastMove::Other
+        };
+        assert_eq!(s.last_move(), want, "{what}");
+    }
+}
+
+/// A correction is followed by the layout's sizes, which change nothing more, in every motion:
+/// the content in the range stays in it, also where the new length ends before it.
+#[test]
+fn sizes_after_a_correction_change_nothing() {
+    for curve in CURVES {
+        for (by, content) in [(300.0, 20_300.0), (300.0, 20_500.0), (-40.0, 4_900.0)] {
+            for (name, mut s) in each_motion(curve) {
+                let at = format!("{curve:?} {name} by {by} of {content}");
+                s.correct(by, content, None);
+                let (offset, motion) = (s.offset, s.motion);
+                // An animation whose target is the end it was held to is there already.
+                let landed = name == "animation" && by < 0.0;
+                assert_eq!(s.set_sizes(800.0, content), landed, "{at}: what stops");
+                assert_eq!(s.offset, offset, "{at}");
+                assert!(landed || s.motion == motion, "{at}");
+                assert!(name == "bounce" || s.in_range(offset), "{at}");
+            }
+        }
+    }
+}
+
+/// A correction with a number that is not finite is refused whole.
+#[test]
+fn correction_refuses_numbers_not_finite() {
+    for (name, mut s) in each_motion(FlingCurve::Spline) {
+        let (offset, motion, max) = (s.offset, s.motion, s.max);
+        for bad in [f32::NAN, f32::INFINITY] {
+            s.correct(bad, 20_000.0, None);
+            s.correct(1.0, bad, None);
+            s.correct(1.0, 20_000.0, Some(bad));
+            assert_eq!((s.offset, s.motion, s.max), (offset, motion, max), "{name}");
+        }
+    }
 }

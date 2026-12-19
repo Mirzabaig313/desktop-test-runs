@@ -57,6 +57,11 @@ impl<W> OnlyWindow<W> {
         (self.id == id).then_some(&mut self.state)
     }
 
+    /// The window's id.
+    pub(crate) const fn id(&self) -> WindowId {
+        self.id
+    }
+
     /// The window's state, for what carries no window's id: the loop's own steps.
     pub(crate) const fn get(&self) -> &W {
         &self.state

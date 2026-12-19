@@ -561,9 +561,14 @@ fn tab_bar_at_rest_wants_no_frame() {
 /// bindings that read the choice, so it is counted with the frame. Found by running them once.
 /// `SHOW_OPS` was 715 on rustybuzz 0.20.1: 8 layouts, each 10 operations fewer on harfrust with
 /// the Latin fixture font (2026-12-12); the other two lay out nothing and did not move.
-const CHOICE_OPS: u64 = 158;
-const HIDE_OPS: u64 = 419;
-const SHOW_OPS: u64 = 635;
+/// `HIDE_OPS` was 419 and `SHOW_OPS` 635 before each of the 4 tabs held its hover strength and
+/// handler, and `CHOICE_OPS` 158 (2026-12-16): a tab that is not chosen reads its strength. It was
+/// 159 before a tab asked for the app's open dialogs (2026-12-17), whose list the first tap makes.
+/// The three were 160, 430 and 646 before effect and memo reruns kept their lists' room
+/// (2026-12-17).
+const CHOICE_OPS: u64 = 37;
+const HIDE_OPS: u64 = 403;
+const SHOW_OPS: u64 = 619;
 
 #[test]
 fn choosing_a_tab_costs_its_pinned_count() {
@@ -689,4 +694,52 @@ fn dark_mode_repaints_the_bar_without_rebuild() {
     let now = f.app.counts();
     assert_eq!(now.live_elements, counts.live_elements);
     assert_eq!(now.live_reactive_nodes, counts.live_reactive_nodes);
+}
+
+#[test]
+fn tabs_wait_while_a_dialog_shows() {
+    let slot: Rc<Cell<Option<Signals>>> = Rc::default();
+    let keep = slot.clone();
+    let mut app = TestApp::from_config(config(0.0), move || {
+        let (open, selected) = (signal(false), signal(0_usize));
+        keep.set(Some((selected, open)));
+        let page = crate::dialog(open, "Sure?", crate::text("It goes"));
+        let mut bar = tab_bar(selected);
+        for name in NAMES {
+            bar = bar.tab(name, |t| t);
+        }
+        crate::column((crate::column((page,)).grow(1.0), bar)).grow(1.0)
+    });
+    app.settle();
+    let (x, y) = app.node(&tab("Fields")).middle_dp();
+    let (selected, open) = slot.get().expect("built");
+    let chosen = |app: &mut TestApp| app.update(|| selected.get_untracked());
+    app.update(|| open.set(true));
+    app.settle();
+    app.tap_at(x, y);
+    app.settle();
+    assert_eq!(chosen(&mut app), 0, "the page under the dialog stays");
+    app.update(|| open.set(false));
+    app.settle();
+    app.tap_at(x, y);
+    assert_eq!(chosen(&mut app), 2);
+}
+
+#[test]
+fn tab_bar_inside_a_dialog_works() {
+    let slot: Rc<Cell<Option<Signal<usize>>>> = Rc::default();
+    let keep = slot.clone();
+    let mut app = TestApp::from_config(config(0.0), move || {
+        let selected = signal(0_usize);
+        keep.set(Some(selected));
+        let mut bar = tab_bar(selected);
+        for name in NAMES {
+            bar = bar.tab(name, |t| t);
+        }
+        crate::column((crate::dialog(signal(true), "Settings", bar),)).grow(1.0)
+    });
+    app.settle();
+    app.tap(&tab("Fields"));
+    let selected = slot.get().expect("built");
+    assert_eq!(app.update(|| selected.get_untracked()), 2);
 }

@@ -32,6 +32,8 @@ members = [
     "examples/widget-pack",
     # The demo plugin's Rust half; its Kotlin half is the Gradle module :plugin-demo.
     "plugins/demo/rust",
+    # The HTTPS plugin's platform half on Apple systems, in Rust over NSURLSession.
+    "plugins/https/apple",
     # The HTTPS plugin's Rust half; its Kotlin half is the Gradle module :plugin-https.
     "plugins/https/rust",
     # The Live Updates plugin's Rust half; its Kotlin half is the Gradle module :plugin-live-update.
@@ -69,6 +71,12 @@ accesskit_android = "=0.9.1"
 # as the Android adapter's. MIT OR Apache-2.0.
 accesskit_consumer = "=0.39.2"
 ash = { version = "=0.38.0", features = ["loaded"] }
+# framebind-plugin-https-apple: Objective-C blocks, for `NSURLSession`'s completion handlers, the
+# body's deallocator and `enumerateByteRangesUsingBlock:`. Apple targets only
+# (`cfg(target_vendor = "apple")`); no Android, Windows or Linux build holds it
+# (`scripts/check-target-deps.sh`). The version `objc2-foundation` 0.3.2 already accepts. Without
+# default features. MIT.
+block2 = { version = "=0.6.2", default-features = false }
 bytemuck = { version = "=1.25.2", features = ["derive"] }
 # framebind-text shaping: the shaper the font move (D-TEXT-10, D-TEXT-11) puts in place of
 # rustybuzz (unmaintained), on read-fonts' font model, with work bounds across lookups and
@@ -202,6 +210,11 @@ overflow-checks = true
 # with `opt-level=2` under this override. Level 2 is `android-dev`'s own level, so debug APKs
 # are built as before; the debug checks stay on (the maintainer, 2026-11-25).
 [profile.dev.package.framebind-render]
+opt-level = 2
+
+# zeno's arc code (round caps and joins of icon strokes) calls `sin_cos`, which an optimised build
+# merges into `__sincosf_stret`; optimised here too, dev computes the icon masks release does.
+[profile.dev.package.zeno]
 opt-level = 2
 
 [profile.release]

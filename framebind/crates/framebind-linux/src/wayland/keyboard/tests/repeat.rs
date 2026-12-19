@@ -198,3 +198,32 @@ fn a_held_shortcut_repeats() {
     };
     assert_eq!(keyboard.event().mods, ctrl);
 }
+
+#[test]
+fn a_moved_focus_ends_a_typing_repeat() {
+    for code in [
+        CODE_A,
+        CODE_SPACE,
+        CODE_ENTER,
+        CODE_BACKSPACE,
+        CODE_DELETE,
+        CODE_INSERT,
+    ] {
+        let mut keyboard = keyboard();
+        keyboard.down(code);
+        keyboard.state.take_timer_change();
+        assert_eq!(keyboard.fire_moved(), [], "{code}");
+        assert_ended(&mut keyboard);
+    }
+}
+
+#[test]
+fn a_moved_focus_keeps_a_moving_repeat() {
+    for (code, key) in [(CODE_TAB, Key::Tab), (CODE_RIGHT, Key::Right)] {
+        let mut keyboard = keyboard();
+        keyboard.down(code);
+        keyboard.state.take_timer_change();
+        assert_eq!(keyboard.fire_moved(), [Step::Repeat(key)]);
+        assert_eq!(keyboard.state.take_timer_change(), fires_after(25));
+    }
+}

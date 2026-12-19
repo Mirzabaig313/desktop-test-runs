@@ -28,6 +28,7 @@ mod draw_plan;
 mod frame;
 /// Rectangles and sizes in physical pixels.
 pub mod geometry;
+mod glass;
 mod hash;
 /// GPU instance structs, one per primitive kind, built from a [`Scene`](scene::Scene).
 pub mod instances;

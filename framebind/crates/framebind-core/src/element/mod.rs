@@ -27,7 +27,9 @@ use crate::reactive::{Scope, Signal};
 use crate::scroll_input::AxisScroll;
 use crate::semantics::{A11yAction, Adjust, ScrollStep, Semantics};
 use crate::style::{Transform, Visual, clamped_edges, clamped_transform, length, offset, opacity};
-use crate::text_input::{EnterAction, Key, KeyEvent, MenuAction, Modifiers, TextInputSlot};
+use crate::text_input::{
+    EditFilter, EnterAction, Key, KeyEvent, MenuAction, Modifiers, TextInputSlot,
+};
 
 mod text_content;
 
@@ -178,6 +180,10 @@ pub(crate) struct Element {
     pub text_input: Option<TextInputSlot>,
     pub on_ime_action: Option<ActionHandler>,
     pub on_menu: Option<MenuHandler>,
+    /// What its text input takes (see
+    /// [`BuildCx::set_edit_filter`](crate::BuildCx::set_edit_filter)); shared, so it runs with no
+    /// tree borrow held.
+    pub edit_filter: Option<Rc<EditFilter>>,
     /// Scrolls to show the focused caret (see [`BuildCx::on_reveal`](crate::BuildCx::on_reveal)).
     pub on_reveal: Option<RevealHandler>,
     /// The room a reveal of this text input's caret adds below it (see
@@ -507,6 +513,7 @@ impl Tree {
             text_input: None,
             on_ime_action: None,
             on_menu: None,
+            edit_filter: None,
             on_reveal: None,
             reveal_below: None,
             semantics: None,

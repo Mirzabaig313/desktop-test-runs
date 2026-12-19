@@ -135,11 +135,12 @@ fn instances_are_packed_back_to_back_in_slice() {
     let ring = Ring::new(4096, 2);
     let s = scene(1, 2, 3);
     let (packed, bytes) = pack(&ring, 1, &s);
-    // Shadows 64 B, quads 96 B, glyphs 64 B each, from the second frame's slice on.
+    // Shadows 64 B, no glass, quads 96 B, glyphs 64 B each, from the second frame's slice on.
     assert_eq!(
         packed.arrays,
         [
             (2048, 1),
+            (2048 + 64, 0),
             (2048 + 64, 2),
             (2048 + 64 + 192, 0),
             (2048 + 64 + 192, 0),
@@ -181,6 +182,7 @@ fn lines_are_packed_after_quads_with_their_stride() {
         packed.arrays,
         [
             (0, 1),
+            (64, 0),
             (64, 2),
             (64 + 192, 0),
             (64 + 192, 2),
@@ -206,6 +208,7 @@ fn lines_are_packed_after_quads_with_their_stride() {
         tight.arrays,
         [
             (0, 1),
+            (64, 0),
             (64, 2),
             (256, 0),
             (256, 2),
@@ -226,6 +229,7 @@ fn what_does_not_fit_is_dropped_and_flagged() {
         packed.arrays,
         [
             (0, 1),
+            (64, 0),
             (64, 2),
             (256, 0),
             (256, 0),
@@ -624,4 +628,37 @@ fn a_dropped_frame_in_a_run_is_full() {
     assert!(dropped.dropped);
     assert_eq!(dropped.damage, Some(Damage::Full));
     assert_eq!(tracker.commit(), Some(4));
+}
+
+#[test]
+fn glass_packs_its_fallback_quad() {
+    use crate::instances::quad_instance_of;
+    use crate::test_support::glass_page;
+    // The twin holds each surface's fallback quad among its quads, in push order: the page, the
+    // bar, the card, the clipped two, the fallback-only one, the scrim.
+    let (scene, twin) = (glass_page(true), glass_page(false));
+    let quads: Vec<QuadInstance> = [1, 3, 4, 5]
+        .map(|i: usize| quad_instance_of(&twin.quads[i]))
+        .to_vec();
+    let expected: &[u8] = bytemuck::cast_slice(&quads);
+    let glass = kind_index(Kind::Glass);
+    assert_eq!(scene.instance_counts()[glass], 4);
+    assert_eq!(STRIDES[glass], 96);
+    let ring = Ring::new(1 << 14, 1);
+    let mut tracker = DamageTracker::new();
+    let packed_bytes = |tracking: Option<Tracking<'_>>| {
+        let mut bytes = vec![0u8; 1 << 14];
+        let packed = pack_with(&ring, 0, &scene, tracking, |at, data| {
+            bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
+        });
+        assert!(!packed.dropped);
+        let (start, count) = packed.arrays[glass];
+        assert_eq!(count, 4);
+        let start = start as usize;
+        assert_eq!(&bytes[start..start + expected.len()], expected);
+        bytes
+    };
+    // Kind by kind, and in draw order with the damage walk: the same bytes.
+    let plain = packed_bytes(None);
+    assert_eq!(packed_bytes(Some((&mut tracker, facts()))), plain);
 }

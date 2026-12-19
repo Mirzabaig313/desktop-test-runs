@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crate::cost::{ClassCost, ClipRouting, FrameCost};
+use crate::cost::{ClassCost, ClipRouting, FrameCost, GlassCost};
 use crate::geometry::Size;
 use crate::scene::Scene;
 
@@ -133,7 +133,9 @@ impl FrameReport {
 
 /// One line of `key=value` numbers, in a fixed order: the three times, the replay median, the
 /// damage pixels, the hidden pixels, the scene's counts and its overdraw factor, then each
-/// class's instances and area. An unknown number (no GPU time, no replay median, no damage with
+/// class's instances and area, then the glass pass's surfaces and areas
+/// ([`GlassCost`]), last so a reader by position finds the rest where
+/// it was. An unknown number (no GPU time, no replay median, no damage with
 /// the stage off, no hidden pixels sampled, or an area that is not finite) prints as `--`.
 impl fmt::Display for FrameReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -164,8 +166,27 @@ impl fmt::Display for FrameReport {
             write!(f, " {key}_area_px=")?;
             write_number(f, class.area_px, 0)?;
         }
-        Ok(())
+        write_glass(f, &cost.glass)
     }
+}
+
+/// The glass pass's numbers of a report line.
+fn write_glass(f: &mut fmt::Formatter<'_>, glass: &GlassCost) -> fmt::Result {
+    write!(
+        f,
+        " glass_surfaces={} glass_backdrop_instances={}",
+        glass.surfaces, glass.backdrop_instances
+    )?;
+    let areas = [
+        ("backdrop", glass.backdrop_area_px),
+        ("blur", glass.blur_area_px),
+        ("composite", glass.composite_area_px),
+    ];
+    for (key, area_px) in areas {
+        write!(f, " glass_{key}_area_px=")?;
+        write_number(f, area_px, 0)?;
+    }
+    write!(f, " glass_reused={}", glass.reused)
 }
 
 /// The nine classes of a cost with their key stems, in the order the line prints them.

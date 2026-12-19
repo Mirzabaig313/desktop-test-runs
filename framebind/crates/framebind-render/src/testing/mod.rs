@@ -4,7 +4,8 @@
 //! (rule 93 of `AGENTS.md`, [D-API-18](../../../docs/decisions.md#d-api-18)).
 
 use crate::instances::{
-    ColorGlyphInstance, GlyphInstance, LineInstance, PictureInstance, QuadInstance, ShadowInstance,
+    ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, PictureInstance, QuadInstance,
+    ShadowInstance,
 };
 use crate::scene::Scene;
 
@@ -21,6 +22,8 @@ pub mod metal;
 pub struct InstanceData {
     /// The shadows, in push order.
     pub shadows: Vec<ShadowInstance>,
+    /// The glass surfaces, in push order.
+    pub glass: Vec<GlassInstance>,
     /// The quads, in push order.
     pub quads: Vec<QuadInstance>,
     /// The pictures, in push order.
@@ -37,6 +40,7 @@ pub struct InstanceData {
 pub fn instances(scene: &Scene) -> InstanceData {
     InstanceData {
         shadows: scene.shadow_instances().collect(),
+        glass: scene.glass_instances().collect(),
         quads: scene.quad_instances().collect(),
         pictures: scene.picture_instances().collect(),
         lines: scene.line_instances().collect(),

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The renderer needs Vulkan 1.1 (0x401000 = 1.1.0) and uses a newer
+         version when the phone has one. Required, so the Play Store does not
+         offer the app to phones without it. -->
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:version="0x401000"
+        android:required="true" />
+
+    <!-- No uses-permission here. Any permission the merged manifest requests must be listed in
+         framebind-app.properties. An app that requests INTERNET also names a
+         networkSecurityConfig, which the Gradle plugin requires. -->
+
+    <!-- enableOnBackInvokedCallback: back reaches HostActivity's OnBackInvokedCallback (API
+         33+) instead of onBackPressed, which predictive back needs; it is ignored below 33.
+         memtagMode: Arm's memory tagging, on phones that have it and run with it on (Pixel 8 and
+         newer; elsewhere the attribute does nothing). build.gradle.kts sets the placeholder per
+         build type: sync in debug, async in release. The Gradle plugin fails a release build
+         whose merged manifest names no memtagMode (off is allowed).
+         allowBackup, dataExtractionRules: nothing is backed up or transferred to another device.
+         usesCleartextTraffic="false": the app sends nothing unencrypted. -->
+    <application
+        android:allowBackup="false"
+        android:memtagMode="${framebindMemtag}"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        android:hasCode="true"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.App"
+        android:usesCleartextTraffic="false">
+
+        <!-- configChanges: rotation and resizing reach the renderer as surfaceChanged, and a
+             system light/dark switch (uiMode) or a new text size (fontScale) reaches
+             onConfigurationChanged, instead of recreating the Activity. A hardware keyboard
+             connected or removed (keyboard, keyboardHidden, navigation) changes nothing the app
+             draws. Nor do the accessibility settings display size (density) and bold text
+             (fontWeightAdjustment) recreate it.
+             stateHidden: no keyboard when the app opens. adjustResize: the window never pans for
+             the keyboard; its height reaches the page as a bottom inset (HostActivity).
+             hardwareAccelerated="false": HostActivity draws into the window's own surface itself,
+             so Android's renderer would draw nothing; an accelerated activity would also start a
+             GPU context of its own that only costs memory. HostActivity needs it, and fails a
+             debuggable build's start without it, or without orientation|screenSize|
+             smallestScreenSize|screenLayout in configChanges. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|fontWeightAdjustment|keyboard|keyboardHidden|navigation"
+            android:exported="true"
+            android:hardwareAccelerated="false"
+            android:screenOrientation="unspecified"
+            android:windowSoftInputMode="stateHidden|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

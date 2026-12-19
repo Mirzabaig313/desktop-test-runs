@@ -1,5 +1,6 @@
 //! `TestApp`'s pointer input: one finger or a mouse's secondary button, positions in dp, times
-//! from the fake clock, and the wheel and trackpad scrolling that is not pointer input.
+//! from the fake clock, the hover of a mouse that is not pressed, and the wheel and trackpad
+//! scrolling that is not pointer input.
 
 use framebind_core::{
     DOUBLE_TAP_NS, LONG_PRESS_MS, PointerButton, PointerEvent, PointerKind, PointerPhase,
@@ -65,6 +66,23 @@ impl TestApp {
         self.secondary_button(PointerPhase::Down, x, y);
         self.advance_ms(TAP_HOLD_MS);
         self.secondary_button(PointerPhase::Up, x, y);
+    }
+
+    /// Moves a mouse pointer that is not pressed to a point, in dp from the viewport's top left:
+    /// [`App::hover`](framebind_core::App::hover) at the clock. The handler of
+    /// [`BuildCx::on_hover_change`](framebind_core::BuildCx::on_hover_change) runs in it for an
+    /// element the pointer comes over or leaves, and
+    /// [`App::cursor`](framebind_core::App::cursor) then answers for the point. It draws no frame:
+    /// a hover fill is drawn by the frames that follow ([`settle`](Self::settle) goes to its end).
+    pub fn hover(&mut self, x_dp: f32, y_dp: f32) {
+        self.app
+            .hover(x_dp * self.scale, y_dp * self.scale, self.now_ns);
+    }
+
+    /// The mouse pointer leaves the window: [`App::hover_end`](framebind_core::App::hover_end). The
+    /// element under it gets its leave, and it draws no frame.
+    pub fn hover_end(&mut self) {
+        self.app.hover_end();
     }
 
     /// Moves one finger from `from_dp` to `to_dp` (dp) in `steps` moves, one frame apart, with a frame

@@ -146,3 +146,64 @@ fn nodes_created_after_their_owner_was_disposed_are_freed_at_once() {
     );
     assert!(rt.slot_count() <= slots + 1);
 }
+
+#[test]
+fn an_effect_whose_cleanup_panics_runs_again() {
+    let rt = Runtime::new();
+    let fail = Rc::new(Cell::new(false));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = rt.enter(|| {
+        let s = signal(0u32);
+        let (fail, seen) = (fail.clone(), seen.clone());
+        effect(move || {
+            seen.borrow_mut().push(s.get());
+            let fail = fail.clone();
+            crate::on_cleanup(move || assert!(!fail.get(), "the cleanup fails"));
+        });
+        s
+    });
+    fail.set(true);
+    rt.enter(|| s.set(1));
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.flush()));
+    assert!(failed.is_err(), "the cleanup's panic is re-raised");
+    assert_eq!(*seen.borrow(), [0, 1], "the next round ran the effect");
+    fail.set(false);
+    rt.enter(|| s.set(2));
+    assert_eq!(
+        rt.flush().effects_run,
+        1,
+        "subscribed again to what it read"
+    );
+    assert_eq!(*seen.borrow(), [0, 1, 2]);
+}
+
+#[test]
+fn a_cleanup_writing_the_source_reruns_nothing() {
+    // No panic: a cleanup that writes what its effect reads runs after the rerun has forgotten
+    // the effect's reads, so the write does not queue the effect again.
+    let rt = Runtime::new();
+    let runs = Rc::new(Cell::new(0u32));
+    let s = rt.enter(|| {
+        let s = signal(0u32);
+        let runs = runs.clone();
+        effect(move || {
+            s.get();
+            runs.set(runs.get() + 1);
+            crate::on_cleanup(move || s.update(|v| *v += 10));
+        });
+        s
+    });
+    rt.enter(|| s.set(1));
+    assert_eq!(rt.flush().effects_run, 1);
+    assert_eq!(
+        rt.flush().effects_run,
+        0,
+        "the cleanup's write queued nothing"
+    );
+    assert_eq!(runs.get(), 2);
+    assert_eq!(
+        rt.enter(|| s.get_untracked()),
+        11,
+        "the rerun read the written value"
+    );
+}

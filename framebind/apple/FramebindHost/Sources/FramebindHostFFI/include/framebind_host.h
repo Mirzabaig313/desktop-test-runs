@@ -60,12 +60,14 @@ extern "C" {
 #define FRAMEBIND_POINTER_MOUSE 2
 
 /* framebind_host_scroll's phase: a wheel notch, or a trackpad scroll's begin, update, end and
- * cancel (the recognizer was cancelled or failed). */
+ * cancel (the recognizer was cancelled or failed), and two fingers that came to rest on the
+ * trackpad and have not moved (touch down: it starts no scroll). */
 #define FRAMEBIND_SCROLL_STEP 0
 #define FRAMEBIND_SCROLL_BEGIN 1
 #define FRAMEBIND_SCROLL_UPDATE 2
 #define FRAMEBIND_SCROLL_END 3
 #define FRAMEBIND_SCROLL_CANCEL 4
+#define FRAMEBIND_SCROLL_TOUCH_DOWN 5
 
 /* framebind_host_back's kind: a back gesture started, moved (the fraction is how far, 0 to 1),
  * was abandoned, or is done (go back now). */
@@ -160,8 +162,8 @@ extern "C" {
 
 /* FramebindEditorInfo.flags, bits. SECURE: the field holds a secret, masked or revealed (set
  * isSecureTextEntry; a reveal changes no trait). NO_SUGGESTIONS: no suggestions, correction or
- * smart punctuation. MULTILINE: Return types a newline. NO_WRITING_TOOLS: Writing Tools are off
- * (every secret field). */
+ * smart punctuation. MULTILINE: Return types a newline. NO_WRITING_TOOLS: Writing Tools are off.
+ * Every secret field has the last one and NO_SUGGESTIONS, and so has a field that allows no copy. */
 #define FRAMEBIND_EDITOR_SECURE 1
 #define FRAMEBIND_EDITOR_NO_SUGGESTIONS 2
 #define FRAMEBIND_EDITOR_MULTILINE 4
@@ -190,6 +192,16 @@ extern "C" {
 #define FRAMEBIND_MENU_COPY 1
 #define FRAMEBIND_MENU_PASTE 2
 #define FRAMEBIND_MENU_SELECT_ALL 3
+
+/* framebind_host_menu_enabled's answer, bits: the items of a menu bar that do something now. The
+ * first four are 1 << FRAMEBIND_MENU_*; SIDEBAR is Control-Command-S, which hides and shows a
+ * sidebar; BACK is Command-[. */
+#define FRAMEBIND_MENU_ENABLED_CUT 1
+#define FRAMEBIND_MENU_ENABLED_COPY 2
+#define FRAMEBIND_MENU_ENABLED_PASTE 4
+#define FRAMEBIND_MENU_ENABLED_SELECT_ALL 8
+#define FRAMEBIND_MENU_ENABLED_SIDEBAR 16
+#define FRAMEBIND_MENU_ENABLED_BACK 32
 
 /* framebind_host_set_device's device: anything but an iPhone or iPad running its own build (Mac
  * Catalyst, an iPhone app on a Mac through "Designed for iPhone" or PlayCover or on visionOS, the
@@ -330,6 +342,21 @@ FRAMEBIND_STATIC_ASSERT(offsetof(FramebindRect, h) == 12, "h is at byte 12");
  * valid for the call only. It may be called from any thread. */
 typedef void (*framebind_log_fn)(int32_t level, const uint8_t *utf8, size_t len);
 
+/* The wake hook, called with the handle it was set for. Called from any thread, never under a
+ * lock of the host's, at most once per delivery for each kind of waiting work; a shell treats an
+ * extra call as harmless. It posts one framebind_host_deliver for host to the main queue and
+ * returns. It must not unwind, and must not call a framebind_host_* function on the calling
+ * thread. */
+typedef void (*framebind_wake_fn)(framebind_host_t host);
+
+/* The accessibility hook, called with the context framebind_host_accessibility_attach was given
+ * when an element queued an action or an assistive technology started or stopped. Called on the
+ * main thread only, from inside a framebind_host_* function or an element's method, at most once
+ * per framebind_host_accessibility_flush and once more when a flush came during a question. It
+ * posts one framebind_host_accessibility_flush to the main queue and returns. It must not unwind,
+ * and must not call a framebind_host_* function before it returns. */
+typedef void (*framebind_accessibility_hook_fn)(void *context);
+
 /* The version of these functions in the Rust library. Any thread. */
 uint32_t framebind_host_abi_version(void);
 
@@ -426,6 +453,20 @@ bool framebind_host_set_display(framebind_host_t host, uint32_t flags);
  * app wants another frame. */
 bool framebind_host_frame(framebind_host_t host, int64_t now_ns);
 
+/* Sets host's wake hook. wake stays callable from any thread for the rest of the process: a
+ * value sent just before the host's end may still call it once after framebind_host_destroy,
+ * and the delivery it posts then finds no host. When a wake is owed already (a value sent while
+ * the app was built), wake is called once before this returns. Returns false for a NULL wake and
+ * for a handle that names no host. A second call replaces the hook. */
+bool framebind_host_set_wake(framebind_host_t host, framebind_wake_fn wake);
+
+/* Runs the plugin replies and events, the channel values and the pictures waiting for the main
+ * thread, with or without a layer. Returns true when something ran and frames come (a layer
+ * draws and the app is shown): the caller then asks for a frame. Without a layer the delivery
+ * runs and returns false; hidden, it returns false too, unless the app keeps its text in the
+ * background, whose frames go on while hidden. */
+bool framebind_host_deliver(framebind_host_t host);
+
 /* One touch of a finger, pen or mouse. phase is a FRAMEBIND_TOUCH_* code and kind a
  * FRAMEBIND_POINTER_* code. id is the touch's number, 0 to 31, the same from its began to its
  * ended; a touch that is down keeps its number, so two touches never share one. x_px and y_px
@@ -442,15 +483,16 @@ bool framebind_host_touch(framebind_host_t host, int32_t phase, int32_t id, int3
                           float x_px, float y_px, int64_t time_ns, bool first);
 
 /* The pointer is at x_px, y_px (physical pixels from the layer's top left) with no button down: a
- * mouse or a trackpad over the window. Send it from a hover recognizer's began and changed, with
+ * mouse or a trackpad over the window. Send it as the pointer enters and moves (UIKit: a hover
+ * recognizer's began and changed; AppKit: the tracking area's mouseEntered and mouseMoved), with
  * time_ns on the clock framebind_host_frame takes (the time goes the way a touch's does: forwards
  * only, and a time that is not positive keeps the last one). Returns true when the app wants a
  * frame. Returns false, and changes nothing, for a position that is not finite and for a handle
  * that names no host. */
 bool framebind_host_hover(framebind_host_t host, float x_px, float y_px, int64_t time_ns);
 
-/* The pointer left the window, or is gone: a hover recognizer's ended or cancelled. Returns true
- * when the app wants a frame. */
+/* The pointer left the window, or is gone (UIKit: a hover recognizer's ended or cancelled;
+ * AppKit: mouseExited). Returns true when the app wants a frame. */
 bool framebind_host_hover_end(framebind_host_t host);
 
 /* The cursor the element under the pointer asks for, a FRAMEBIND_CURSOR_* code. Read it after each
@@ -459,6 +501,33 @@ bool framebind_host_hover_end(framebind_host_t host);
  * for a handle that names no host. Allocates nothing. */
 int32_t framebind_host_cursor(framebind_host_t host);
 
+/* A secondary click at x_px, y_px (physical pixels from the layer's top left): the right button of a
+ * mouse, two fingers on a trackpad, or a Control-click. Call it once, as the button goes down (as
+ * AppKit opens its context menus), and send nothing for the button's way up. The nearest element
+ * under the point that answers a secondary click runs its handler: a text field takes the focus,
+ * selects the word there and opens its menu at the point. time_ns is on the clock
+ * framebind_host_frame takes (the time goes the way a touch's does). Never send a secondary click
+ * as a touch. While the primary button is down the app does nothing for it.
+ *
+ * Returns true when the app wants a frame. Returns false, and changes nothing, for a position that
+ * is not finite, while a Back swipe runs, and for a handle that names no host. */
+bool framebind_host_secondary_click(framebind_host_t host, float x_px, float y_px,
+                                    int64_t time_ns);
+
+/* The items of a menu bar that do something now, as FRAMEBIND_MENU_ENABLED_* bits. Read it when the
+ * menu is shown or a key matches an item, and disable the rest. While a text field has the focus the
+ * first four are the field's: Cut and Copy need a selection, and a field that holds a secret has
+ * neither on this host (its copies are refused), a read-only field neither Cut nor Paste, and a
+ * field that allows no copy neither Cut nor Copy. Send such an item with FRAMEBIND_EDIT_MENU. While
+ * no field has the focus they are the app's own shortcuts of Control with X, C, V and A: send such
+ * an item with framebind_host_key, as Command with the letter. SIDEBAR is sent with
+ * framebind_host_key too, as Control and Command with s, and BACK as Command with [. PASTE says nothing of the pasteboard: the
+ * host cannot read it, and the shell does not to find out.
+ *
+ * 0 while an input method composes and for a handle that names no host. Changes nothing and
+ * allocates nothing. */
+uint32_t framebind_host_menu_enabled(framebind_host_t host);
+
 /* Ends every gesture at time_ns: the system took the touches away or the window lost the focus.
  * No tap fires and no fling starts. Returns true when the app wants a frame. */
 bool framebind_host_cancel_touches(framebind_host_t host, int64_t time_ns);
@@ -466,14 +535,16 @@ bool framebind_host_cancel_touches(framebind_host_t host, int64_t time_ns);
 /* One wheel notch or one phase of a two-finger trackpad scroll. phase is a FRAMEBIND_SCROLL_*
  * code. x_px and y_px are the pointer's position in physical pixels from the layer's top left.
  * dx_px and dy_px are the scroll in physical pixels, the way the content moves: a positive dy_px
- * moves it down, as a drag does, and the shell sends UIKit's own signs and inverts nothing. vx
+ * moves it down, as a drag does, and the shell sends the system's own signs (UIKit's, or AppKit's
+ * scrollingDelta values, which already follow the natural scrolling setting) and inverts nothing. vx
  * and vy are the release velocity in physical pixels per second for an end, and 0 for the other
  * phases. time_ns is on the clock framebind_host_frame takes.
  *
  * A step is one wheel notch. A begin carries the trackpad scroll's first move: it picks the axis
  * and tells a view which way the scroll goes (a view at its edge passes it outwards), and it is
- * not applied; the first move is sent again as the next update. A cancel (the recognizer was
- * cancelled or failed) ends a scroll the app holds as an end with no velocity, whatever vx and vy
+ * not applied; the first move is sent again as the next update. A cancel (UIKit: the recognizer
+ * was cancelled or failed; AppKit: a cancelled phase, or the window stopped being key or was
+ * hidden) ends a scroll the app holds as an end with no velocity, whatever vx and vy
  * say, and ends a Back swipe as cancelled; send it only after a begin.
  *
  * A begin that moves more across than down and to the right may be a Back swipe, when trackpad
@@ -484,6 +555,12 @@ bool framebind_host_cancel_touches(framebind_host_t host, int64_t time_ns);
  * cancelled events of framebind_host_back_swipe, with the same rule for the end (half the width,
  * or 500 points per second to the right). The updates and the end of that swipe do not reach the
  * app's scroll views. A begin while a swipe runs cancels the swipe first.
+ *
+ * A touch down (AppKit's mayBegin) says that the fingers rest on the trackpad and have not moved.
+ * What glides under the pointer stops, as a finger on glass stops it: the scroll view that a new
+ * scroll there would go to, along each axis. It starts no scroll, so send no end or cancel for it;
+ * a begin follows when the fingers move. It changes nothing while a finger or the mouse's button is
+ * down, and wants no frame when nothing moved.
  *
  * Returns true when the app wants a frame. Returns false, and changes nothing, for a phase
  * outside these codes, for any value that is not finite (whatever the phase), for a begin, update
@@ -553,22 +630,25 @@ bool framebind_host_back_swipe(framebind_host_t host, int32_t phase, float dx_px
                                float vx_px_per_s);
 
 /* Whether a two-finger horizontal swipe on a trackpad may go back (see framebind_host_scroll). Off
- * when a host is made. The Mac Catalyst shell turns it on once at connect and never off; the iPhone
- * shell never calls it. Nothing else changes, and a handle that names no host changes nothing. */
+ * when a host is made. The Mac Catalyst shell turns it on once at connect and never off; the native
+ * Mac shell turns it on and off to follow the user's "Swipe between pages" setting, read before
+ * each trackpad scroll's begin; the iPhone shell never calls it. Nothing else changes, and a
+ * handle that names no host changes nothing. */
 void framebind_host_trackpad_back(framebind_host_t host, bool on);
 
 /* One hardware key press. key is a FRAMEBIND_KEY_* code. character is the key's Unicode scalar,
  * for FRAMEBIND_KEY_CHARACTER only (the key's character with Shift applied and no other modifier,
- * from UIKit's charactersIgnoringModifiers, which is documented to do that; nobody has read it for
- * UIKey on Mac Catalyst: to verify), and 0 for every other code. modifiers is the OR of the
- * FRAMEBIND_MOD_* bits held. repeat is true for a repeat of a key already down (a held Enter or
- * Space clicks once, arrows and Backspace act on each repeat; a repeat of a back key does not go
- * back again). The shell sends false: UIKit is documented to send pressesBegan once for a held
- * key. soft is true for a key the text system makes (a soft Backspace from deleteBackward)
+ * from charactersIgnoringModifiers: UIKit's UIKey, which is documented to do that, though nobody
+ * has read it for UIKey on Mac Catalyst: to verify; AppKit's NSEvent), and 0 for every other code.
+ * modifiers is the OR of the FRAMEBIND_MOD_* bits held. repeat is true for a repeat of a key
+ * already down (a held Enter or Space clicks once, arrows and Backspace act on each repeat; a
+ * repeat of a back key does not go back again). The UIKit shell sends false, since UIKit is
+ * documented to send pressesBegan once for a held key; the AppKit shell sends NSEvent's
+ * isARepeat. soft is true for a key the text system makes (a soft Backspace from deleteBackward)
  * and only then: it is false for a press from the keyboard.
  *
  * Returns the answer's bits: FRAMEBIND_KEY_HANDLED when the app took the key (the shell then does
- * not pass the press on to UIKit), FRAMEBIND_KEY_FRAME when a frame is wanted. Rust decides the
+ * not pass the press on to UIKit or AppKit), FRAMEBIND_KEY_FRAME when a frame is wanted. Rust decides the
  * route; the shell maps and sends:
  *  - while a text field holds marked text (an input method composes), every hardware key is
  *    passed on (answer 0), so the input method keeps Escape, the arrows, Return and Space; a soft
@@ -581,7 +661,8 @@ void framebind_host_trackpad_back(framebind_host_t host, bool on);
  *    deleteBackward and insertText("\n") do not follow it;
  *  - Command with A, C, X or V is the app's menu shortcut (Control with the letter), except
  *    Command-V while the text input view holds a focused field (framebind_host_text_view said
- *    true), which is passed on so UIKit's paste(_:) reads the pasteboard; Option with
+ *    true), which is passed on so the shell's paste action (UIKit's paste(_:), the AppKit host
+ *    view's paste(_:)) reads the pasteboard; Option with
  *    Left or Right moves by word; Command with Left or Right goes to the line's ends and with Up
  *    or Down to the text's ends; Shift is kept for those;
  *  - with no field focused, Escape the app does not take goes back (an invoked back) when the app
@@ -596,10 +677,12 @@ void framebind_host_trackpad_back(framebind_host_t host, bool on);
 int32_t framebind_host_key(framebind_host_t host, int32_t key, uint32_t character,
                            int32_t modifiers, bool repeat, bool soft);
 
-/* The shell tells whether its text input view (the one that adopts UITextInput) is first
- * responder. While a field has the focus and it is not, a character key is the app's to type
- * (framebind_host_key then answers HANDLED for it); while it is, the text system types the
- * character through insertText and framebind_host_key passes it on. false until the first call;
+/* The shell tells whether its text input is held: on UIKit, whether its text input view (the one
+ * that adopts UITextInput) is first responder; on AppKit, whether the host view, which is the
+ * NSTextInputClient, holds the text input for a focused field. While a field has the focus and it
+ * is not held, a character key is the app's to type (framebind_host_key then answers HANDLED for
+ * it); while it is, the text system types the character through insertText and framebind_host_key
+ * passes it on. false until the first call;
  * ignored for a handle that names no host. */
 void framebind_host_text_view(framebind_host_t host, bool held);
 
@@ -677,6 +760,51 @@ bool framebind_host_ime_rect(framebind_host_t host, int64_t start, int64_t end, 
  * focused field or before its first paint, for a point that is not finite, and for a handle that
  * names no host. Allocates nothing. */
 int64_t framebind_host_ime_offset_at(framebind_host_t host, float x_px, float y_px);
+
+/* Connects the app's accessibility tree to view, the UIView that draws the host. view is null or
+ * a live Objective-C object; the host keeps its address and no reference, so the caller keeps the
+ * view until framebind_host_destroy returns. hook and context stay callable until then too, and no
+ * hook call comes after it; context is handed back and never read, and may be null. Returns false,
+ * with nothing kept, for a null view or hook, an object that is not a UIView, a second attach, a
+ * library built for a target with no UIKit (the native Mac), and a handle that names no host. */
+bool framebind_host_accessibility_attach(framebind_host_t host, void *view,
+                                         framebind_accessibility_hook_fn hook, void *context);
+
+/* Whether an assistive technology runs now (VoiceOver, Switch Control): the caller asks the system
+ * once the layer is attached and when one starts or stops, and says true again on a return to the
+ * foreground while one runs, since the move to the background drops the tree.
+ * The first running one asks, through the hook, for the flush that builds the tree; when none
+ * runs the flush drops the tree and the elements. Nothing before the attach, and nothing for a
+ * handle that names no host. */
+void framebind_host_accessibility_appear(framebind_host_t host, bool running);
+
+/* The view's accessibilityElements: an NSArray the caller does not own (+0, valid until the
+ * current autorelease pool drains). The first question builds the tree, whatever asked. NULL
+ * before the attach, for a handle that names no host, and while another framebind_host_* function
+ * runs for this host (UIKit asking from inside one): the next question is answered. No
+ * framebind_host_accessibility_flush is needed after it. */
+void *framebind_host_accessibility_elements(framebind_host_t host);
+
+/* The view's accessibilityHitTest at (x_pt, y_pt) in the view's points: an element the caller does
+ * not own (+0, as above), or the view given to the attach when the whole page is one element. NULL
+ * where no element is, for a point that is not finite, and in the cases of
+ * framebind_host_accessibility_elements. */
+void *framebind_host_accessibility_hit_test(framebind_host_t host, double x_pt, double y_pt);
+
+/* Runs the actions the elements queued, builds or drops the tree as
+ * framebind_host_accessibility_appear asked, brings the tree up to date, and posts UIKit's
+ * notifications; UIKit may ask the view or an element while they are posted. The caller calls it
+ * after every call into the host and every frame, before it takes the platform requests, so a
+ * field an action focuses gets its keyboard in the same turn. Returns true when an action ran, one
+ * that panicked included, and the caller then asks for a frame. Returns false with nothing to do
+ * (nothing is allocated then), while a question runs (the hook is called when it ends), before the
+ * attach, and for a handle that names no host. */
+bool framebind_host_accessibility_flush(framebind_host_t host);
+
+/* Writes "trees=<n> assistive=<0|1>" to the host's log: the accessibility trees built so far, and
+ * assistive as given. For the check run, which reads that nothing is built at rest. Nothing for a
+ * handle that names no host. */
+void framebind_host_accessibility_report(framebind_host_t host, bool assistive);
 
 #ifdef __cplusplus
 }

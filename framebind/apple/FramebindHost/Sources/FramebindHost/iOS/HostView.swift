@@ -58,6 +58,12 @@ final class HostView: UIView {
     /// kind, the progress and the edge as `framebind_host_back` takes them.
     var onBack: ((_ kind: Int32, _ fraction: Float, _ edge: Int32) -> Bool)?
 
+    /// UIKit's two questions for the app's accessibility elements: the view's own, in order, and
+    /// the one at a point in the view's points. The scene delegate answers them from Rust. They
+    /// change nothing in the app, so no after-call step follows.
+    var onAccessibilityElements: (() -> [Any]?)?
+    var onAccessibilityHitTest: ((_ point: CGPoint) -> Any?)?
+
     /// Whether the app can go back now, from `framebind_host_can_go_back` (the scene delegate
     /// sets it after every call into Rust and every frame). The left-edge pan is on only then.
     var backEnabled = false {
@@ -219,6 +225,28 @@ final class HostView: UIView {
     /// focus).
     func releaseHeldKeys() {
         heldKeys.releaseAll()
+    }
+
+    /// The view is the container of the app's elements, not an element itself.
+    override var isAccessibilityElement: Bool {
+        get { false }
+        set {}
+    }
+
+    /// The app's elements (VoiceOver, Switch Control, Voice Control, the Mac's accessibility
+    /// clients). UIKit's first question is what makes Rust build the tree.
+    override var accessibilityElements: [Any]? {
+        get { onAccessibilityElements?() }
+        set {}
+    }
+
+    /// The app's element at `point`, taken as a point of the screen, as AccessKit's adapter takes
+    /// it: UIKit's header names no space, and for a window at the screen's origin the two are the
+    /// same. The SDK declares the method from iOS 18.
+    @available(iOS 18.0, *)
+    override func accessibilityHitTest(_ point: CGPoint, event: UIEvent?) -> Any? {
+        guard let window else { return nil }
+        return onAccessibilityHitTest?(convert(point, from: window.screen.coordinateSpace))
     }
 
     /// The VoiceOver two-finger scrub (the escape gesture) is a back: it goes where the left-edge

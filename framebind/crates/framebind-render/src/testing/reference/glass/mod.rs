@@ -19,13 +19,10 @@
 //!   measure the plan's response.
 #![cfg(test)]
 
-#[path = "../../../glass/mod.rs"]
-pub(crate) mod plan;
-
-use self::plan::{LevelPlan, Pass, level_size};
 use super::Image;
 use super::blend::{encode_pixel, srgb};
 use crate::geometry::Size;
+use crate::glass::{LevelPlan, Pass, level_size};
 
 /// Whether each level is rounded to what its 8-bit target stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

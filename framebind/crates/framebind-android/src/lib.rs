@@ -17,7 +17,8 @@
 //! this call's env and objects; they are re-wrapped for it in this file and never outlive the
 //! call. Outside tests, `unsafe` in this crate is in the JNI exports (`jni_exports`, its `fling.rs`,
 //! `keyboard.rs` and its `choreographer` folder, which calls the NDK's choreographer, whose functions it finds
-//! with `dlsym`), `logcat.rs` (liblog), `boot_time/mod.rs` (`clock_gettime`) and
+//! with `dlsym`), `logcat.rs` (liblog), `boot_time/mod.rs` (`clock_gettime`),
+//! `image_decoder/platform.rs` (the NDK's `AImageDecoder`) and
 //! `vulkan_surface/mod.rs` (the Vulkan surface of an `ANativeWindow`); `app!` emits
 //! `#[unsafe(no_mangle)]` into the app's crate.
 //!
@@ -58,6 +59,16 @@ mod host;
     expect(dead_code, reason = "reached only by the Android-only JNI exports")
 )]
 mod ime;
+// The decode's steps and checks are built on every target, so the host tests run them; the calls
+// into the NDK, which are what reaches them, are Android-only.
+#[cfg_attr(
+    not(any(target_os = "android", test)),
+    expect(
+        dead_code,
+        reason = "reached only by the Android-only NDK calls, the fuzz entries and tests"
+    )
+)]
+mod image_decoder;
 // The Android-only `install` is the one that `nativeCreate` calls.
 #[cfg(target_os = "android")]
 mod panic_hook;
@@ -146,6 +157,7 @@ mod jni_exports {
 
     use crate::accessibility;
     use crate::host::{Host, PointerSample, init_guarded};
+    use crate::image_decoder::AndroidDecoder;
     use crate::ime;
     use crate::logcat;
     use crate::plugin_handles::BridgeHandles;
@@ -452,6 +464,8 @@ mod jni_exports {
                         None => return 0,
                     };
                     host.set_frame_stats_logged(frame_stats_switch());
+                    let app = host.core_mut().app_mut();
+                    app.set_image_decoder(Some(Arc::new(AndroidDecoder)));
                     hand_out(App {
                         host,
                         surface: SurfaceSlot::default(),

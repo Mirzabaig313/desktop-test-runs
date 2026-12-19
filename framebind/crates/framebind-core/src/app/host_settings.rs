@@ -210,6 +210,19 @@ impl App {
         self.flush_then_wipe();
     }
 
+    /// Tells the app whether the platform takes the copy of a shown secret
+    /// ([`Env::secret_copies`]). A host that drops such a copy says false once, before the first
+    /// frame; one that says nothing takes it. Only a change writes the signal.
+    pub fn set_secret_copies(&mut self, taken: bool) {
+        let env = self.env;
+        self.rt.enter(|| {
+            if env.secret_copies.get_untracked() != taken {
+                env.secret_copies.set(taken);
+            }
+        });
+        self.flush_then_wipe();
+    }
+
     /// Tells the app how close together to set its controls ([`Env::density`]): the host
     /// chooses [`Density::Compact`] for a window used with a mouse or a trackpad and
     /// [`Density::Touch`] for fingers. Only a change writes the signal.

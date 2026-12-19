@@ -538,8 +538,9 @@ fn home_controls_stay_where_the_scripts_tap() {
         [44.0, 1460.25, 992.0, 187.0],
     ];
     assert_eq!(got, before);
-    // 80 dp more than before the tab bar, which takes that much of the page.
-    assert_eq!(range, 410.2727, "the home screen's height");
+    // 80 dp more than before the tab bar, which takes that much of the page; 69 dp (a row and its
+    // separator) more since the Lists row.
+    assert_eq!(range, 479.2727, "the home screen's height");
 }
 
 #[test]
@@ -586,9 +587,9 @@ fn theme_override_wins_over_system() {
 fn only_the_lab_page_shows_the_stats_line() {
     let mut p = phone();
     assert!(!p.app.shows_frame_stats(), "Home shows no line");
-    for page in 0..9 {
+    for page in 0..Page::ALL.len() {
         p.open(page);
-        let lab = page == 8;
+        let lab = page == Page::Lab.index();
         assert_eq!(p.app.shows_frame_stats(), lab, "page {page}");
         p.app
             .set_frame_stats("ui 0.31 ms · render 0.12 ms · gpu 0.09 ms".to_owned());
@@ -686,7 +687,7 @@ fn home_scrolls_in_landscape() {
 fn navigate_to_each_page_and_back() {
     let mut p = phone();
     let bottom = H as f32 - SAFE.bottom * SCALE;
-    for page in 0..9 {
+    for page in 0..Page::ALL.len() {
         let scene = p.open(page);
         assert_eq!(p.depth(), 2, "page {page} pushed");
         assert!(p.app.can_go_back());
@@ -723,7 +724,7 @@ fn text_page_uses_fallback_fonts() {
     assert!(read("Roboto-Regular.ttf"), "the primary font");
     assert!(!read(cjk), "the home screen is Latin only");
 
-    let scene = p.open(3);
+    let scene = p.open(Page::Text.index());
     assert!(read(cjk), "Japanese text reads the CJK font");
     assert!(read("NotoColorEmoji.ttf"), "emoji read the emoji font");
     assert!(testing::instances(&scene).glyphs.len() > 150);
@@ -737,7 +738,7 @@ fn text_page_uses_fallback_fonts() {
 fn text_page_draws_color_emoji_with_colrv1_fixture() {
     let mut p = phone_with(colrv1_painter(), W, H, SAFE);
     p.settle();
-    p.open(3);
+    p.open(Page::Text.index());
     // The host reports "yes" once a color glyph is drawn.
     p.app.set_color_emoji(true);
     // Scroll until the emoji card is on screen: 8 faces and hands, the family, the keycap.
@@ -765,7 +766,7 @@ fn color_emoji_line_follows_the_host() {
     );
     let mut p = phone();
     // The line is on the Text page.
-    p.open(3);
+    p.open(Page::Text.index());
     p.app.set_color_emoji(true);
     assert!(p.frame().is_some(), "the line repaints");
     p.app.set_color_emoji(true);
@@ -775,7 +776,7 @@ fn color_emoji_line_follows_the_host() {
 #[test]
 fn gestures_page_card_springs_back() {
     let mut p = phone();
-    let scene = p.open(1);
+    let scene = p.open(Page::Gestures.index());
     let surface = theme(false).colors.surface;
     // The drag card is the last card on the page.
     let card = *page_quads(&scene, surface).last().expect("the drag card");
@@ -806,7 +807,7 @@ fn gestures_page_card_springs_back() {
 #[test]
 fn motion_page_toggles_without_panicking() {
     let mut p = phone();
-    let scene = p.open(2);
+    let scene = p.open(Page::Motion.index());
     let primary = theme(false).colors.primary;
     let boxes = quads(&scene, primary);
     // Three spring boxes, four tween dots, and the two Filled buttons.
@@ -832,7 +833,7 @@ fn motion_page_toggles_without_panicking() {
 }
 
 /// The Drawing page's index among the home screen's page buttons.
-const DRAWING: usize = 6;
+const DRAWING: usize = 7;
 
 /// The chart's line: its segments' end points, in px, in order.
 fn chart_line(scene: &Scene) -> Vec<[f32; 4]> {
@@ -970,11 +971,11 @@ fn settle_fails_when_the_app_never_goes_idle() {
 #[test]
 fn gestures_page_cards_keep_their_height_in_landscape() {
     let mut portrait = phone();
-    let tall = card_quads(&portrait.open(1));
+    let tall = card_quads(&portrait.open(Page::Gestures.index()));
     // 2400×1080 px is about 873×393 dp: the three cards do not fit, so the page scrolls
     // instead of squeezing them over each other.
     let mut p = phone_with(painter(), H, W, SAFE);
-    let wide = card_quads(&p.open(1));
+    let wide = card_quads(&p.open(Page::Gestures.index()));
     assert_eq!(tall.len(), 3, "{tall:?}");
     assert!(wide.len() >= 2, "{wide:?}");
     for (i, (w, t)) in wide.iter().zip(&tall).enumerate() {
@@ -1045,7 +1046,7 @@ fn the_drag_cards_release_is_capped_at_the_hosts_fling_speed() {
         let mut p = phone();
         p.app
             .set_fling_config(FlingConfig::new(FlingCurve::Spline, 20.0, max_speed));
-        let scene = p.open(1);
+        let scene = p.open(Page::Gestures.index());
         let surface = theme(false).colors.surface;
         let card = *page_quads(&scene, surface).last().expect("the drag card");
         let (cx, cy) = (card[0] + card[2] / 2.0, card[1] + card[3] / 2.0);
@@ -1079,7 +1080,7 @@ fn the_drag_cards_release_is_capped_at_the_hosts_fling_speed() {
 #[test]
 fn back_button_lines_up_with_the_cards() {
     let mut p = phone();
-    let page = p.open(1); // Gestures: cards below the top bar
+    let page = p.open(Page::Gestures.index()); // Gestures: cards below the top bar
     let back = tonal(&page, false)[0];
     let card_left = page_quads(&page, theme(false).colors.surface)
         .iter()
@@ -1121,6 +1122,7 @@ fn field_boxes(scene: &Scene) -> Vec<[f32; 4]> {
 
 mod dialog_motion;
 mod dim;
+mod drawing_page;
 mod feed_fling;
 mod fields_page;
 mod glass_pages;
@@ -1131,8 +1133,11 @@ mod lab_page;
 mod list_data;
 mod list_glass;
 mod list_page;
+mod lists_page;
+mod motion_page;
 mod root;
 mod scene_set;
+mod sidebar_form;
 mod tab_form;
 
 /// The gallery as accessibility services see it: the tree a platform adapter is given.
@@ -1309,14 +1314,16 @@ mod accessibility {
                 .update(|| g.env.frame_stats.with(|s| s.contains("gpu"))),
             "the app holds the line"
         );
-        // Each page, and whether it fits on the phone: the list never ends, and the Text,
+        // Each page, and whether it fits on the phone: the list never ends, the Lists page has
+        // no row yet, and the Motion, Text,
         // Fields, Plugins (since its Live update card came), Drawing (since its Icons card came)
         // and Widgets (since its "From an outside crate" card came) pages are taller than the
         // phone.
         let pages = [
             ("List", false),
+            ("Lists", true),
             ("Gestures", true),
-            ("Motion", true),
+            ("Motion", false),
             ("Text", false),
             ("Fields", false),
             ("Plugins", false),
@@ -1417,7 +1424,8 @@ mod accessibility {
     #[test]
     fn page_rows_stay_in_the_tree_while_the_home_screen_scrolls() {
         let titles = [
-            "List", "Gestures", "Motion", "Text", "Fields", "Plugins", "Drawing", "Widgets", "Lab",
+            "List", "Lists", "Gestures", "Motion", "Text", "Fields", "Plugins", "Drawing",
+            "Widgets", "Lab",
         ];
         // 1200 px for the page, and the tab bar under it.
         let height = 1200 + (super::BAR_DP * super::SCALE) as u32;
@@ -1610,7 +1618,7 @@ mod accessibility {
         // Its Title text stays hidden after it changed: no second stop.
         assert_eq!(labelled(&u, Role::Heading, "1"), [], "{:?}", summary(&u));
 
-        p.open(1);
+        p.open(crate::Page::Gestures.index());
         let u = checked(&mut p, "Gestures");
         assert_eq!(labelled(&u, Role::Heading, "0 taps"), []);
         assert_eq!(labelled_value(&u, "0 taps").live(), Some(Live::Polite));
@@ -1629,7 +1637,7 @@ mod accessibility {
     #[test]
     fn gestures_page_works_without_gestures() {
         let mut p = phone();
-        let scene = p.open(1);
+        let scene = p.open(crate::Page::Gestures.index());
         let u = checked(&mut p, "Gestures");
 
         // The long-press target takes a click instead of a hold.
@@ -1860,7 +1868,7 @@ mod accessibility {
     }
 
     /// The Plugins page's index among the home screen's page buttons.
-    const PLUGINS: usize = 5;
+    const PLUGINS: usize = 6;
 
     /// Clicks the one button named `name`, as a service does, and settles.
     fn click(p: &mut Phone, name: &str) {

@@ -84,7 +84,10 @@ lib.rs: use framebind_core::plugin::TestNative
 native.rs: TestApp::install_native
 pointer.rs: TestApp::double_tap
 pointer.rs: TestApp::drag
+pointer.rs: TestApp::hover
+pointer.rs: TestApp::hover_end
 pointer.rs: TestApp::long_press
+pointer.rs: TestApp::secondary_click
 pointer.rs: TestApp::tap
 pointer.rs: TestApp::tap_at
 pointer.rs: TestApp::trackpad_scroll

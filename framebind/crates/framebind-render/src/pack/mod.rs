@@ -17,8 +17,9 @@ use crate::damage::{Damage, DamageTracker, FrameFacts, FrameWalk, InstanceSink, 
 use crate::geometry::{Rect, Size};
 use crate::instances::{
     ColorGlyphInstance, GlyphInstance, LineInstance, OpaqueInstance, PictureInstance, QuadInstance,
-    ShadowInstance, sequence_offset,
+    ShadowInstance, glass_fallback_of, sequence_offset,
 };
+use crate::pipelines::QUAD_LAYOUT;
 use crate::scene::{Bounds, Kind, Scene, kind_index};
 
 use self::opaque::{FrameOrdering, Run, Sequencer, Splitter};
@@ -26,12 +27,14 @@ use self::opaque::{FrameOrdering, Run, Sequencer, Splitter};
 /// Instance arrays start on 16 bytes (their strides are multiples of 16).
 const INSTANCE_ALIGN: u64 = 16;
 
-/// Instance arrays in ring order: shadows, quads, pictures, lines, glyphs, color glyphs (the
-/// scene's kinds), then the opaque path's interiors ([`OPAQUE_ARRAY`]). The picture array is
-/// always empty: no backend draws pictures, so none is packed.
+/// Instance arrays in ring order: shadows, glass, quads, pictures, lines, glyphs, color glyphs
+/// (the scene's kinds), then the opaque path's interiors ([`OPAQUE_ARRAY`]). The glass array holds
+/// each surface's fallback quad, a [`QuadInstance`] ([`glass_fallback_of`]), which the draw plan
+/// draws with the quad pipeline. The picture array is always empty: no backend draws pictures,
+/// so none is packed.
 pub(crate) const ARRAYS: usize = crate::scene::INSTANCE_KINDS + 1;
 
-/// The index of the interiors' array: the last, so the six scene arrays keep their offsets.
+/// The index of the interiors' array: the last, so the seven scene arrays keep their offsets.
 /// It is empty unless the frame is packed split ([`pack_split`]).
 pub(crate) const OPAQUE_ARRAY: usize = crate::scene::INSTANCE_KINDS;
 
@@ -151,6 +154,8 @@ pub(crate) type Tracking<'a> = (&'a mut DamageTracker, FrameFacts);
 /// The size of each array's instance, in ring order.
 const STRIDES: [u64; ARRAYS] = [
     size_of::<ShadowInstance>() as u64,
+    // A glass surface is packed as its fallback quad.
+    size_of::<QuadInstance>() as u64,
     size_of::<QuadInstance>() as u64,
     size_of::<PictureInstance>() as u64,
     size_of::<LineInstance>() as u64,
@@ -158,6 +163,9 @@ const STRIDES: [u64; ARRAYS] = [
     size_of::<ColorGlyphInstance>() as u64,
     size_of::<OpaqueInstance>() as u64,
 ];
+
+// The draw plan draws the glass array with the quad pipeline, which steps by its layout's stride.
+const _: () = assert!(STRIDES[Kind::Glass.index()] == QUAD_LAYOUT.stride as u64);
 
 /// How many instances of each scene array `scene` has, and `opaque` interiors, in ring order;
 /// none for the pictures, which no backend draws.
@@ -308,8 +316,9 @@ fn put_by_kind(
     counts: [u32; ARRAYS],
     write: &mut impl FnMut(u64, &[u8]),
 ) {
-    let [shadows, quads, lines, glyphs, color_glyphs] = [
+    let [shadows, glass, quads, lines, glyphs, color_glyphs] = [
         Kind::Shadow,
+        Kind::Glass,
         Kind::Quad,
         Kind::Line,
         Kind::Glyph,
@@ -318,6 +327,8 @@ fn put_by_kind(
     .map(|kind| (counts[kind_index(kind)], starts[kind_index(kind)]));
     // No picture is packed (`wanted_counts`).
     put(scene.shadow_instances(), shadows.0, shadows.1, write);
+    let fallbacks = scene.glass.iter().map(glass_fallback_of);
+    put(fallbacks, glass.0, glass.1, write);
     put(scene.quad_instances(), quads.0, quads.1, write);
     put(scene.line_instances(), lines.0, lines.1, write);
     put(scene.glyph_instances(), glyphs.0, glyphs.1, write);
@@ -452,12 +463,12 @@ impl<W: FnMut(u64, &[u8])> InstanceSink for DrawOrderPacker<'_, W> {
 /// The largest instance a packer stamps a number into: the quad's, the biggest of the kinds.
 const MAX_STAMPED_BYTES: usize = size_of::<QuadInstance>();
 
-/// [`pack_with`], with each shadow, quad, line and colour glyph carrying its paint-order number
-/// ([`Sequencer`]), for the opaque path's depth test. The instances are written in the
-/// scene's draw order, so the numbers rise in paint order whichever array an instance is in; the
-/// bytes are the ones [`pack_with`] writes except the numbers. The damage hash covers an
-/// instance without its number (equal hashes in a position mean equal kinds before it, which
-/// fix every number).
+/// [`pack_with`], with each shadow, glass fallback, quad, line and colour glyph carrying its
+/// paint-order number ([`Sequencer`]), for the opaque path's depth test. The instances are
+/// written in the scene's draw order, so the numbers rise in paint order whichever array an
+/// instance is in; the bytes are the ones [`pack_with`] writes except the numbers. The damage
+/// hash covers an instance without its number (equal hashes in a position mean equal kinds
+/// before it, which fix every number).
 ///
 /// A frame that does not fit its slice (instances dropped, or no slice) is packed by
 /// [`pack_with`], with no numbers and [`Packed::sequenced`] false: dropping from the end of each

@@ -11,6 +11,10 @@ mod surface;
     reason = "a compile-time check that each public path still exists"
 )]
 mod paths {
+    use framebind_plugin_https::platform::{
+        AllowedHosts, ErrorCode, Refusal, ReplyFault, ReplyWriter, SEND, WireRequest,
+        decode_request,
+    };
     use framebind_plugin_https::{
         CHANNEL, ConfigError, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_DEADLINE_MS, Https, HttpsConfig,
         HttpsError, MAX_ALLOWED_HOSTS, MAX_BODY_BYTES, MAX_CONNECT_TIMEOUT_MS, MAX_DEADLINE_MS,

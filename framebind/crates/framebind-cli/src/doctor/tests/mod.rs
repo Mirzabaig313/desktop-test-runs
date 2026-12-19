@@ -1,20 +1,53 @@
 //! `doctor`'s checks through the fake system: a healthy machine per OS, built once here, with
 //! one part broken per test.
 
+mod apple;
+mod apple_fix;
+mod fix;
 mod hints;
+mod platforms;
 mod rows;
 
 use std::path::{Path, PathBuf};
 
 use super::checks::report;
 use super::{Check, Level, Report, Row};
-use crate::pins::{FRAMEWORK_VERSION, NDK_VERSION};
+use crate::pins::{APPLE_TARGETS, FRAMEWORK_VERSION, NDK_VERSION};
 use crate::system::fake::FakeSystem;
 use crate::system::{Captured, Os};
 use crate::tools::{batch_name, exe_name};
 
 /// The serial of the fake device; it never reaches the report.
 const SERIAL: &str = "emulator-5554";
+
+/// The Xcode tools `doctor` finds with `xcrun --find`, in the row's order.
+pub(super) const XCODE_TOOLS: [&str; 4] = ["swiftc", "actool", "codesign", "lipo"];
+
+/// The SDK names `doctor` asks `xcrun --sdk` for, in the row's order.
+pub(super) const APPLE_SDKS: [&str; 3] = ["iphoneos", "iphonesimulator", "macosx"];
+
+/// The arguments of the identity listing.
+pub(super) const IDENTITY_ARGUMENTS: [&str; 4] = ["find-identity", "-v", "-p", "codesigning"];
+
+/// The arguments of the installed-targets listing for the pinned toolchain.
+pub(super) const TARGET_LIST: [&str; 5] =
+    ["target", "list", "--installed", "--toolchain", "1.100.1"];
+
+/// The folder `xcode-select -p` prints on a healthy Mac, and the one the fake holds.
+pub(super) const XCODE_DEVELOPER: &str = "/Applications/Xcode.app/Contents/Developer";
+
+/// The Android targets of the healthy machine, as `rustup target list --installed` prints them.
+const ANDROID_TARGETS_LINES: &str = "aarch64-linux-android\nx86_64-linux-android";
+
+/// `security find-identity -v -p codesigning` on a healthy Mac: a development and a Developer ID
+/// identity, each with its hash and the name that holds the developer's own name and team id.
+pub(super) const IDENTITIES: &str = "  1) 0A1B2C3D4E5F60718293A4B5C6D7E8F901234567 \
+\"Apple Development: Jane Doe (TEAM123456)\"\n  2) FEDCBA9876543210FEDCBA9876543210FEDCBA98 \
+\"Developer ID Application: Doe Software Ltd (TEAM123456)\"\n     2 valid identities found\n";
+
+/// `xcrun simctl list runtimes` on a healthy Mac.
+pub(super) const RUNTIMES: &str = "== Runtimes ==\niOS 26.1 (26.1 - 23B80) - \
+com.apple.CoreSimulator.SimRuntime.iOS-26-1\n";
 
 /// The three registry URLs, at the tool's version.
 fn registry_urls() -> [String; 3] {
@@ -77,6 +110,7 @@ impl Machine {
         machine.install_tools();
         machine.install_sdk();
         machine.attach_device("arm64-v8a", "36");
+        machine.install_apple();
         machine
     }
 
@@ -201,6 +235,51 @@ impl Machine {
             );
     }
 
+    /// The Mac's Xcode, Apple SDKs, signing identities and simulator runtime, and the Apple Rust
+    /// targets, on a Mac only (the Apple rows are not applicable elsewhere). The tool outputs
+    /// are the forms these tools print, written from their documentation and unchecked here:
+    /// `xcode-select -p` prints the folder, `xcodebuild -version` two lines, `xcrun --find` and
+    /// `--show-sdk-path` a path, `security find-identity -v` one numbered line per identity and
+    /// a count, `xcrun simctl list runtimes` a header and one line per runtime.
+    fn install_apple(&mut self) {
+        if self.os != Os::MacOs {
+            return;
+        }
+        self.fake.folder(Path::new(XCODE_DEVELOPER));
+        let select = self.apple_tool("xcode-select");
+        let build = self.apple_tool("xcodebuild");
+        let xcrun = self.apple_tool("xcrun");
+        let security = self.apple_tool("security");
+        self.answer(&select, &["-p"], 0, &format!("{XCODE_DEVELOPER}\n"), "");
+        self.answer(
+            &build,
+            &["-version"],
+            0,
+            "Xcode 26.1\nBuild version 17B55\n",
+            "",
+        );
+        for tool in XCODE_TOOLS {
+            let path = format!("{XCODE_DEVELOPER}/usr/bin/{tool}\n");
+            self.answer(&xcrun, &["--find", tool], 0, &path, "");
+        }
+        for sdk in APPLE_SDKS {
+            let path = format!("{XCODE_DEVELOPER}/SDKs/{sdk}.sdk\n");
+            self.answer(&xcrun, &["--sdk", sdk, "--show-sdk-path"], 0, &path, "");
+        }
+        self.answer(&security, &IDENTITY_ARGUMENTS, 0, IDENTITIES, "");
+        self.answer(&xcrun, &["simctl", "list", "runtimes"], 0, RUNTIMES, "");
+        let rustup = self.rustup();
+        let installed = format!("{ANDROID_TARGETS_LINES}\n{}\n", APPLE_TARGETS.join("\n"));
+        self.answer(&rustup, &TARGET_LIST, 0, &installed, "");
+    }
+
+    /// Puts the Mac tool `name` in the `PATH` folder and returns its path.
+    pub(super) fn apple_tool(&mut self, name: &str) -> PathBuf {
+        let program = self.tool(&self.tools_bin.clone(), name);
+        self.fake.executable(&program);
+        program
+    }
+
     /// One device in state `device` with `abi` and API level `api`.
     pub(super) fn attach_device(&mut self, abi: &str, api: &str) {
         let adb = self.adb();
@@ -265,6 +344,19 @@ impl Machine {
         app
     }
 
+    /// Gives the app at `/work/hello` an Apple half: `framebind-apple.properties` for `apple`
+    /// (`ios`, `mac` or `ios,mac`), with every other key valid.
+    pub(super) fn add_apple_file(&mut self, apple: &str) {
+        let settings = format!(
+            "apple.platforms = {apple}\napple.id = com.example.hello\napple.name = Hello\n\
+             apple.team =\napple.crate = hello-apple\n"
+        );
+        self.fake.file(
+            Path::new("/work/hello/framebind-apple.properties"),
+            settings.as_bytes(),
+        );
+    }
+
     /// The report of this machine, with or without the registries.
     pub(super) fn report(&self, offline: bool) -> Report {
         report(&self.fake, false, offline).expect("the report is made")
@@ -292,7 +384,13 @@ fn a_healthy_machine_passes_every_row() {
     for os in Os::ALL {
         let report = Machine::healthy(os).report(false);
         for row in &report.rows {
-            assert_eq!(row.level, Level::Ok, "{os:?}: {}", report.render());
+            // The Apple rows hold for a Mac only.
+            let wanted = if row.check.is_apple() && os != Os::MacOs {
+                Level::NotApplicable
+            } else {
+                Level::Ok
+            };
+            assert_eq!(row.level, wanted, "{os:?}: {}", report.render());
             assert_eq!(row.fix, None, "{os:?}");
         }
         assert!(report.verdict().is_ok(), "{os:?}");

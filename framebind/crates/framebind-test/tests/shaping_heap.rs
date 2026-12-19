@@ -48,16 +48,19 @@ const WARM: [&str; 3] = [
 /// Hiragana, Cyrillic) and every other run finds its plan. 766 with a plan built per run, 260
 /// with one run per paragraph and a plan per run (2026-12-12), 426 on rustybuzz 0.20.1 (a face
 /// and a buffer per run). 319 before each run's glyphs went straight into the paragraph's list,
-/// with no list of the run's own: 2 fewer for each of the 19 runs.
-const COLD_OPS: u64 = 281;
+/// with no list of the run's own: 2 fewer for each of the 19 runs. 281 before the runtime kept
+/// its lists' room (2026-12-17), when the reruns of the text's bindings allocated, and 261
+/// before a set reused its signal's box (2026-12-18).
+const COLD_OPS: u64 = 255;
 
 /// The heap operations of each frame that lays out one new paragraph after that, by `WARM`'s
 /// order: Latin, Japanese, mixed Latin and Cyrillic, in 1, 13 (Han, Hiragana and Katakana) and
 /// 6 runs, every plan but Katakana's kept from the cold frame. Recorded as [`COLD_OPS`]; 101,
 /// 476 and 253 with a plan built per run, 101, 98 and 97 with one run per paragraph (a plan
 /// built per run), 157, 154 and 153 on rustybuzz 0.20.1. 72, 125 and 82 before each run's glyphs
-/// went straight into the paragraph's list: 2 fewer a run.
-const WARM_OPS: [u64; 3] = [70, 99, 70];
+/// went straight into the paragraph's list: 2 fewer a run. 70, 99 and 70 before the runtime kept
+/// its lists' room (2026-12-17), and 62, 91 and 62 before a set reused its box (2026-12-18).
+const WARM_OPS: [u64; 3] = [60, 89, 60];
 
 /// A clipping box of 10 by 10 dp holding a text per paragraph, each laid out 300 dp wide
 /// below the box: laid out at every change, culled from every paint.

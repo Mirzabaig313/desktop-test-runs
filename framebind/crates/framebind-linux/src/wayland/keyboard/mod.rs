@@ -17,7 +17,7 @@ use framebind_core::image::Zeroizing;
 use framebind_core::{Key, KeyEvent, Modifiers};
 
 use crate::event_loop::TimerSetting;
-use keys::{event_of, waiting_character};
+use keys::{event_of, moves_the_focus, waiting_character};
 use pending::Waiting;
 use repeat::Repeat;
 
@@ -55,6 +55,20 @@ pub(crate) enum KeyboardSignal {
         rate: i32,
         delay_ms: i32,
     },
+}
+
+impl KeyboardSignal {
+    /// Whether it is a key going down. A release, which may be of another key than the one held,
+    /// is not.
+    pub(crate) fn is_press(&self) -> bool {
+        matches!(
+            self,
+            KeyboardSignal::Key {
+                state: KEY_PRESSED,
+                ..
+            }
+        )
+    }
 }
 
 impl fmt::Debug for KeyboardSignal {
@@ -104,6 +118,11 @@ pub(crate) struct PressedKey {
     pub(crate) base: Option<char>,
     /// Whether the keymap lets it repeat.
     pub(crate) repeats: bool,
+    /// Whether the layout in effect is Latin (`keys::holds_latin_letters`), decided once for each
+    /// keymap and layout, which decides how a shortcut names the key.
+    pub(crate) latin: bool,
+    /// Whether Shift chose the keysym: the key has another with Shift let go.
+    pub(crate) shift_used: bool,
 }
 
 /// The user's compose table, with its place in the sequence being typed.
@@ -130,6 +149,34 @@ pub(crate) enum Fed {
     Composed,
     /// The sequence that waited does not go on with it, and is over.
     Cancelled,
+}
+
+/// `enum xkb_compose_feed_result` of `xkbcommon/xkbcommon-compose.h`.
+pub(crate) const COMPOSE_FEED_IGNORED: u32 = 0;
+pub(crate) const COMPOSE_FEED_ACCEPTED: u32 = 1;
+
+/// `enum xkb_compose_status` of the same header.
+pub(crate) const COMPOSE_NOTHING: u32 = 0;
+pub(crate) const COMPOSE_COMPOSING: u32 = 1;
+pub(crate) const COMPOSE_COMPOSED: u32 = 2;
+pub(crate) const COMPOSE_CANCELLED: u32 = 3;
+
+impl Fed {
+    /// What the library's two answers to a keysym say, read as plain numbers: the result of
+    /// `xkb_compose_state_feed` and the status after it. A number the header does not have is
+    /// taken as the safe answer: an unknown result as ignored, an unknown status as cancelled,
+    /// so nothing waits on it.
+    pub(crate) fn of(result: u32, status: u32) -> Fed {
+        if result != COMPOSE_FEED_ACCEPTED {
+            return Fed::Ignored;
+        }
+        match status {
+            COMPOSE_NOTHING => Fed::Nothing,
+            COMPOSE_COMPOSING => Fed::Waiting,
+            COMPOSE_COMPOSED => Fed::Composed,
+            _ => Fed::Cancelled,
+        }
+    }
 }
 
 /// One call into the app's core, in the order the decoder makes them. The text is wiped once the
@@ -255,12 +302,17 @@ impl KeyboardState {
     }
 
     /// The repeat's timer fired: the held key again, as it is with the modifiers now in effect.
-    pub(crate) fn repeat(&mut self, emit: &mut impl FnMut(KeyStep<'_>)) {
+    /// `focus_moved` says that the focus is on another element than at the press: then only a
+    /// key that moves the focus itself goes on (`keys::moves_the_focus`), and any other ends, so
+    /// a letter held in one field does not type into the next.
+    pub(crate) fn repeat(&mut self, focus_moved: bool, emit: &mut impl FnMut(KeyStep<'_>)) {
         let Some(code) = self.repeat.fired() else {
             return;
         };
         match self.read(code) {
-            Some((_, _, Some(event))) => emit(KeyStep::Key(event.with_repeat(true))),
+            Some((_, _, Some(event))) if !focus_moved || moves_the_focus(event.key) => {
+                emit(KeyStep::Key(event.with_repeat(true)));
+            }
             _ => self.repeat.stop(),
         }
     }

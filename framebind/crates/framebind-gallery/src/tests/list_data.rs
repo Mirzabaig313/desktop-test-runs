@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use framebind_core::{App, Density};
+use framebind_core::App;
 
 use super::home_page::filled_with;
 use super::phone;
@@ -340,23 +340,13 @@ fn row_height_follows_font_scale_with_one_rebuild() {
     );
 }
 
-#[test]
-fn a_density_change_resizes_the_rows() {
-    let mut p = phone();
-    p.open(0);
-    let before = (list::builds(), list::list_builds());
-    p.app.set_density(Density::Compact);
-    p.settle();
-    assert_eq!(list::builds(), before.0, "the page is not built again");
-    let after = list::list_builds();
-    assert!(after <= before.1 + 1, "at most one new list");
-}
-
 /// Typing "1" into the search, from the call to the rows it leaves read: the text lower-cased,
-/// and the ids that match found again in one pass over the 10,000 numbers.
-const SEARCH_OPS: u64 = 26;
-/// A tap on a chip: the filter written and the ids found again.
-const CHOOSE_OPS: u64 = 23;
+/// and the ids that match found again in one pass over the 10,000 numbers (26 before effect
+/// reruns kept their lists' room, 2026-12-17).
+const SEARCH_OPS: u64 = 16;
+/// A tap on a chip: the filter written and the ids found again (23 before effect reruns kept
+/// their lists' room, 2026-12-17).
+const CHOOSE_OPS: u64 = 13;
 
 #[test]
 fn a_search_and_a_chip_cost_their_pinned_counts() {

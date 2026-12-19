@@ -294,3 +294,87 @@ fn panicking_eq_leaves_the_memo_dirty() {
         "recomputed, not the stale value"
     );
 }
+
+/// A memo of `s` whose cleanup panics while `fail` is set, read by an effect through `depth`
+/// further memos (each adds 1); the effect records what it reads.
+fn memo_with_failing_cleanup(
+    rt: &Runtime,
+    fail: &Rc<Cell<bool>>,
+    depth: u32,
+) -> (crate::Signal<u32>, Rc<std::cell::RefCell<Vec<u32>>>) {
+    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let s = rt.enter(|| {
+        let s = signal(0u32);
+        let fail = fail.clone();
+        let mut top = memo(move || {
+            let fail = fail.clone();
+            crate::on_cleanup(move || assert!(!fail.get(), "the cleanup fails"));
+            s.get()
+        });
+        for _ in 0..depth {
+            let below = top;
+            top = memo(move || below.get() + 1);
+        }
+        let out = seen.clone();
+        effect(move || out.borrow_mut().push(top.get()));
+        s
+    });
+    (s, seen)
+}
+
+#[test]
+fn a_memo_whose_cleanup_panics_recomputes() {
+    let rt = Runtime::new();
+    let fail = Rc::new(Cell::new(false));
+    let (s, seen) = memo_with_failing_cleanup(&rt, &fail, 0);
+    fail.set(true);
+    rt.enter(|| s.set(1));
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.flush()));
+    assert!(failed.is_err(), "the cleanup's panic is re-raised");
+    fail.set(false);
+    rt.enter(|| s.set(2));
+    rt.flush();
+    assert_eq!(seen.borrow().last(), Some(&2), "{:?}", seen.borrow());
+}
+
+#[test]
+fn a_memo_chain_recovers_from_a_cleanup_panic() {
+    let rt = Runtime::new();
+    let fail = Rc::new(Cell::new(false));
+    let (s, seen) = memo_with_failing_cleanup(&rt, &fail, 1);
+    fail.set(true);
+    rt.enter(|| s.set(1));
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.flush()));
+    assert!(failed.is_err(), "the cleanup's panic is re-raised");
+    fail.set(false);
+    rt.enter(|| s.set(2));
+    rt.flush();
+    assert_eq!(seen.borrow().last(), Some(&3), "{:?}", seen.borrow());
+}
+
+#[test]
+fn a_memo_cleanup_writing_its_source_reruns_once() {
+    let rt = Runtime::new();
+    let runs = Rc::new(Cell::new(0u32));
+    let s = rt.enter(|| {
+        let s = signal(0u32);
+        let m = memo(move || {
+            crate::on_cleanup(move || s.update(|v| *v += 10));
+            s.get()
+        });
+        let runs = runs.clone();
+        effect(move || {
+            m.get();
+            runs.set(runs.get() + 1);
+        });
+        s
+    });
+    rt.enter(|| s.set(1));
+    assert_eq!(rt.flush().effects_run, 1);
+    assert_eq!(
+        rt.flush().effects_run,
+        0,
+        "the cleanup's write queued nothing"
+    );
+    assert_eq!(runs.get(), 2);
+}

@@ -1,12 +1,21 @@
 //! Rasterising one glyph: the dispatch over a font's color format and the sources it tries.
-//! Outlines are drawn by [`outline`] (read-fonts' outlines into zeno); color bitmaps and
-//! `COLR` version 0 layers are still drawn by swash.
+//! Outlines are drawn by [`outline`] (read-fonts' outlines into zeno), `COLR` paint graphs and
+//! version 0 layers by [`crate::colr`] (read-fonts' paint walk into the framework's painter),
+//! and the color bitmaps of `CBDT` and `sbix` strikes by [`strike`] (the framework's own PNG
+//! decoder, [`png`]). No path here calls swash; the tests compare with it.
 
 mod embolden;
 pub(crate) mod outline;
+pub(crate) mod png;
+mod resample;
+mod strike;
+mod wiped;
 
-use swash::scale::image::{Content, Image};
+#[cfg(test)]
+use swash::scale::image::Image;
+#[cfg(test)]
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
+#[cfg(test)]
 use swash::zeno::{Format, Vector};
 
 use crate::atlas::Bitmap;
@@ -15,19 +24,7 @@ use crate::font::{ColorFormat, Font};
 use crate::layout::{MAX_COLOR_ATLAS_PX, SUBPIXEL_BUCKETS};
 use crate::weight;
 use outline::{Drawn, OutlineScratch, OutlineSettings};
-
-/// The opaque black that `COLR` layers with palette index 0xFFFF ("the text color") are
-/// painted in. Color glyphs are never tinted with the text color (only its alpha applies), so
-/// a fixed foreground keeps them the same in every text color; black is what the layers of
-/// emoji fonts expect for their outlines.
-const COLR_FOREGROUND: [u8; 4] = [0, 0, 0, 255];
-
-/// Color fonts: bitmaps (CBDT, sbix) first, then COLR version 0 layers, both drawn by swash;
-/// then the outline, drawn by [`outline`].
-const COLOR_SOURCES: [Source; 2] = [
-    Source::ColorBitmap(StrikeWith::BestFit),
-    Source::ColorOutline(0),
-];
+use strike::StrikeGlyph;
 
 /// A rasterised glyph and the atlas it belongs in.
 pub(crate) enum Raster {
@@ -35,7 +32,7 @@ pub(crate) enum Raster {
     Grey(Bitmap),
     /// Straight sRGB RGBA, four bytes per pixel.
     Color(Bitmap),
-    /// A COLRv1 glyph too big for any color atlas, left undrawn.
+    /// A `COLR` glyph too big for any color atlas, left undrawn.
     TooBig,
     /// An outline whose control box does not fit the grey atlas, left undrawn.
     OutlineTooBig,
@@ -43,11 +40,11 @@ pub(crate) enum Raster {
     Missing,
 }
 
-/// What the painter keeps for rasterising: swash's context, for color bitmaps and `COLR`
-/// version 0 layers, and the outline path's lists and working memory.
+/// What the painter keeps for rasterising: the outline path's lists and working memory, which
+/// the `COLR` painter also draws its outlines with. A strike's buffers are made for each glyph
+/// and wiped when it is drawn.
 #[derive(Default)]
 pub(crate) struct RasterScratch {
-    pub(crate) swash: ScaleContext,
     pub(crate) outlines: OutlineScratch,
 }
 
@@ -64,12 +61,12 @@ pub(crate) struct RasterRequest {
 }
 
 /// Rasterises one glyph, unhinted, offset by the sub-pixel bucket, at the request's weight and
-/// emboldened as far as `look` says ([`weight::raster`]). Fonts with color glyphs try their
-/// color bitmap, then their `COLR` v0 layers, then the outline; COLRv1 fonts their paint graph
-/// (see [`crate::colr`]), then the outline; other fonts the outline alone, as coverage. A glyph
-/// with nothing to draw gives an empty grey bitmap so the atlas remembers it
-/// ([`Raster::Missing`] when its color failed too). `None` when the font is retired, or retires
-/// while its glyph is read.
+/// emboldened as far as `look` says ([`weight::raster`]). Strike fonts try their color bitmap,
+/// then their `COLR` version 0 layers, then the outline; `Layers` fonts their layers, then the
+/// outline; COLRv1 fonts their paint graph, then the outline (see [`crate::colr`]); other
+/// fonts the outline alone, as coverage. A glyph with nothing to draw gives an empty grey
+/// bitmap so the atlas remembers it ([`Raster::Missing`] when its color failed too). `None`
+/// when the font is retired, or retires while its glyph is read.
 pub(crate) fn rasterise(
     font: &Font,
     scratch: &mut RasterScratch,
@@ -79,53 +76,23 @@ pub(crate) fn rasterise(
     let RasterRequest {
         glyph, px, format, ..
     } = *request;
-    let blank = || Raster::Grey(blank_bitmap());
     // A color glyph this large cannot fit in the color atlas, and scaling a bitmap to it
     // would allocate 4 bytes per pixel of it first.
     if format.has_color() && px >= MAX_COLOR_ATLAS_PX as f32 {
-        return Some(blank());
+        return Some(Raster::Grey(blank_bitmap()));
     }
-    // The glyph should have been in color and was not: its outline is all that is left.
-    let mut color_failed = format == ColorFormat::UnreadableColr;
-    if format == ColorFormat::ColrV1 {
-        let face = font.ttf_face()?;
-        match colr::draw(&face, ttf_parser::GlyphId(glyph), px) {
-            ColrGlyph::Drawn {
-                w,
-                h,
-                left,
-                top,
-                mut rgba,
-            } => {
-                // The raster is premultiplied; the color atlas holds straight RGBA.
-                unpremultiply(&mut rgba);
-                return Some(Raster::Color(Bitmap {
-                    w,
-                    h,
-                    left,
-                    top,
-                    data: rgba,
-                }));
-            }
-            ColrGlyph::TooBig => return Some(Raster::TooBig),
-            ColrGlyph::Failed => color_failed = true,
-            ColrGlyph::NotColor => {}
-        }
-    }
+    let color_failed = match color_raster(font, scratch, request)? {
+        ColorOutcome::Done(raster) => return Some(raster),
+        ColorOutcome::Failed => true,
+        ColorOutcome::NotColor => format == ColorFormat::UnreadableColr,
+    };
     let missing = || {
         if color_failed {
             Raster::Missing
         } else {
-            blank()
+            Raster::Grey(blank_bitmap())
         }
     };
-    if matches!(format, ColorFormat::Bitmap | ColorFormat::Layers) {
-        match swash_color(font, &mut scratch.swash, request, look)? {
-            SwashColor::Drawn(raster) => return Some(raster),
-            SwashColor::Empty => return Some(missing()),
-            SwashColor::NoSource => {}
-        }
-    }
     let settings = OutlineSettings {
         px,
         offset_px: f32::from(request.bucket) / f32::from(SUBPIXEL_BUCKETS),
@@ -143,67 +110,70 @@ pub(crate) fn rasterise(
     })
 }
 
-/// What swash drew of a color font's glyph from its color sources.
-enum SwashColor {
-    /// The glyph from its color bitmap or its `COLR` v0 layers.
-    Drawn(Raster),
-    /// A source had the glyph and drew no pixel.
-    Empty,
-    /// Neither source has the glyph: its outline is next.
-    NoSource,
+/// What a glyph's color sources gave.
+enum ColorOutcome {
+    /// The glyph's raster: it is done.
+    Done(Raster),
+    /// It should have been in color and was not: its outline is all that is left.
+    Failed,
+    /// No color source has it: its outline is next.
+    NotColor,
 }
 
-/// A color font's glyph drawn by swash from its color bitmap or its `COLR` v0 layers. `None`
-/// when the font is retired: its bytes are not read again.
-fn swash_color(
+/// `request`'s glyph from its font's color sources, in order: a strike font's bitmap
+/// ([`strike`]), then its `COLR` version 0 layers; a `Layers` font's layers; a COLRv1 font's
+/// paint graph. A strike font whose bitmap cannot be read and has no layers has failed: its
+/// outline is next, else it is missing. `None` when the font is retired.
+fn color_raster(
     font: &Font,
-    ctx: &mut ScaleContext,
+    scratch: &mut RasterScratch,
     request: &RasterRequest,
-    look: &weight::Raster,
-) -> Option<SwashColor> {
-    let font_ref = font.font_ref()?;
-    // Always set the coordinates, empty ones too: the context keeps the last scaler's
-    // otherwise, and would draw this glyph at another glyph's weight.
-    let mut scaler = ctx
-        .builder(font_ref)
-        .size(request.px)
-        .hint(false)
-        .normalized_coords(&look.coords)
-        .build();
-    let offset = Vector::new(f32::from(request.bucket) / f32::from(SUBPIXEL_BUCKETS), 0.0);
-    #[cfg(test)]
-    SWASH_RENDERS.with(|n| n.set(n.get() + 1));
-    let Some(image) = Render::new(&COLOR_SOURCES)
-        .format(Format::Alpha)
-        .offset(offset)
-        .embolden(look.embolden)
-        .default_color(COLR_FOREGROUND)
-        .render(&mut scaler, request.glyph)
-    else {
-        return Some(SwashColor::NoSource);
-    };
-    let (w, h) = (image.placement.width, image.placement.height);
-    if w == 0 || h == 0 {
-        return Some(SwashColor::Empty);
-    }
-    Some(match image.content {
-        Content::Color => {
-            // COLR layers come out premultiplied (swash blends them in place); bitmaps are
-            // straight, as PNG stores them. The color atlas holds straight RGBA.
-            let layered = matches!(image.source, Source::ColorOutline(_));
-            let mut bmp = bitmap(image);
-            if layered {
-                unpremultiply(&mut bmp.data);
+) -> Option<ColorOutcome> {
+    let RasterRequest { glyph, px, .. } = *request;
+    let (records, strike_failed) = match request.format {
+        ColorFormat::Bitmap => {
+            let apple = font.is_apple_color_emoji();
+            match font.call(|model| strike::draw(model, glyph, px, apple))? {
+                StrikeGlyph::Drawn(bmp) => return Some(ColorOutcome::Done(Raster::Color(bmp))),
+                StrikeGlyph::Empty => {
+                    return Some(ColorOutcome::Done(Raster::Grey(blank_bitmap())));
+                }
+                StrikeGlyph::TooBig => return Some(ColorOutcome::Done(Raster::TooBig)),
+                StrikeGlyph::NoBitmap => (colr::Records::Layers, false),
+                StrikeGlyph::Failed => (colr::Records::Layers, true),
             }
-            SwashColor::Drawn(Raster::Color(bmp))
         }
-        Content::Mask | Content::SubpixelMask => {
-            // Neither color source makes coverage; were one to, its bytes go wiped as every
-            // glyph's do, and the glyph is drawn blank.
-            let mut data = image.data;
-            crate::atlas::wipe(&mut data);
-            SwashColor::Drawn(Raster::Grey(blank_bitmap()))
+        ColorFormat::Layers => (colr::Records::Layers, false),
+        ColorFormat::ColrV1 => (colr::Records::Graph, false),
+        ColorFormat::Mono | ColorFormat::UnreadableColr => return Some(ColorOutcome::NotColor),
+    };
+    let outlines = &mut scratch.outlines;
+    let drawn = font.call_at(request.weight, |model| {
+        colr::draw(model, glyph, px, outlines, records)
+    })?;
+    Some(match drawn {
+        ColrGlyph::Drawn {
+            w,
+            h,
+            left,
+            top,
+            mut rgba,
+        } => {
+            // The raster is premultiplied; the color atlas holds straight RGBA.
+            unpremultiply(&mut rgba);
+            ColorOutcome::Done(Raster::Color(Bitmap {
+                w,
+                h,
+                left,
+                top,
+                data: rgba,
+            }))
         }
+        ColrGlyph::TooBig => ColorOutcome::Done(Raster::TooBig),
+        ColrGlyph::Blank => ColorOutcome::Done(Raster::Grey(blank_bitmap())),
+        ColrGlyph::Failed => ColorOutcome::Failed,
+        ColrGlyph::NotColor if strike_failed => ColorOutcome::Failed,
+        ColrGlyph::NotColor => ColorOutcome::NotColor,
     })
 }
 
@@ -218,6 +188,7 @@ pub(crate) fn blank_bitmap() -> Bitmap {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn bitmap(image: Image) -> Bitmap {
     Bitmap {
         w: image.placement.width,
@@ -244,15 +215,23 @@ fn unpremultiply(rgba: &mut [u8]) {
 
 #[cfg(test)]
 thread_local! {
-    /// How many glyphs swash rendered on this thread through the painter's paths.
-    static SWASH_RENDERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many swash views of a font this thread made (`Font::font_ref`), the only way a
+    /// rasterising path could reach swash.
+    static SWASH_VIEWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// The glyphs swash rendered on this thread through the painter's paths (not
-/// [`swash_grey`]).
+/// Counts a swash view of a font made on this thread.
 #[cfg(test)]
-pub(crate) fn swash_renders() -> u64 {
-    SWASH_RENDERS.with(std::cell::Cell::get)
+pub(crate) fn note_swash_view() {
+    SWASH_VIEWS.with(|n| n.set(n.get() + 1));
+}
+
+/// The swash views of a font this thread made: the references of the differential tests
+/// ([`swash_grey`], [`swash_layers`], [`swash_strike`]) make one each, and no rasterising path
+/// makes any (a font's load checks that swash reads it without counting).
+#[cfg(test)]
+pub(crate) fn swash_views() -> u64 {
+    SWASH_VIEWS.with(std::cell::Cell::get)
 }
 
 /// `glyph` of `font` drawn by swash as the grey path drew it before the outline path (an
@@ -279,6 +258,55 @@ pub(crate) fn swash_grey(
         .format(Format::Alpha)
         .offset(offset)
         .embolden(look.embolden)
+        .render(&mut scaler, glyph)?;
+    let bmp = bitmap(image);
+    Some(if bmp.w == 0 || bmp.h == 0 {
+        blank_bitmap()
+    } else {
+        bmp
+    })
+}
+
+/// `glyph` of `font` drawn by swash from its `COLR` version 0 layers, as the color path drew
+/// it before the layers went through [`crate::colr`] (palette 0, the foreground black, at
+/// `look`'s coordinates, never emboldened), in straight RGBA: the reference of the version 0
+/// differential, which leaves with swash. `None` when swash has no layers for it.
+#[cfg(test)]
+pub(crate) fn swash_layers(
+    font: &Font,
+    glyph: u16,
+    px: f32,
+    look: &weight::Raster,
+) -> Option<Bitmap> {
+    let mut ctx = ScaleContext::new();
+    let mut scaler = ctx
+        .builder(font.font_ref()?)
+        .size(px)
+        .hint(false)
+        .normalized_coords(&look.coords)
+        .build();
+    let image = Render::new(&[Source::ColorOutline(0)])
+        .format(Format::Alpha)
+        .default_color([0, 0, 0, 255])
+        .render(&mut scaler, glyph)?;
+    let mut bmp = bitmap(image);
+    if bmp.w == 0 || bmp.h == 0 {
+        return Some(blank_bitmap());
+    }
+    unpremultiply(&mut bmp.data);
+    Some(bmp)
+}
+
+/// `glyph` of `font` drawn by swash from its color bitmap at `px`, as the color path drew it
+/// before the strikes went through [`strike`] (the strike chosen by swash's best fit, never
+/// emboldened or offset), in straight RGBA: the reference of the strike differential, which
+/// leaves with swash. `None` when swash has no bitmap for it.
+#[cfg(test)]
+pub(crate) fn swash_strike(font: &Font, glyph: u16, px: f32) -> Option<Bitmap> {
+    let mut ctx = ScaleContext::new();
+    let mut scaler = ctx.builder(font.font_ref()?).size(px).hint(false).build();
+    let image = Render::new(&[Source::ColorBitmap(StrikeWith::BestFit)])
+        .format(Format::Alpha)
         .render(&mut scaler, glyph)?;
     let bmp = bitmap(image);
     Some(if bmp.w == 0 || bmp.h == 0 {

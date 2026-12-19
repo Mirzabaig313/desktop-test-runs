@@ -18,14 +18,14 @@
 //! detail), the field's own radius (about 7; the field reads the medium radius, 12) and its
 //! fill (white, and 23, 23, 24 in dark; the field fills with `Surface`).
 //!
-//! Bars, floating controls and sheets carry glass tokens. No renderer draws glass, so each
+//! Bars, floating controls, sheets and the sidebar carry glass tokens. No renderer draws glass, so each
 //! paints its opaque fallback fill. With Reduce Transparency, Increase Contrast or power saving
 //! on, the glass tokens are opaque; Increase Contrast also gives the surface a 1 dp border.
 //!
 //! An app's accent goes through [`Look::with_accent`](framebind_widgets::Look::with_accent): it
-//! replaces `Primary` and `PrimaryFill`, and the focus ring and the pressed fill follow it.
-//! The light secondary text, the blue and the red as text, and white on a pressed filled button
-//! are below 4.5:1, as Apple's own colours are; the tests list each such pair with its measured
+//! replaces `Primary` and `PrimaryFill`, and the focus ring, the pressed fill and a sidebar's
+//! selected row follow it. The light secondary text, the blue and the red as text, and white on a
+//! pressed filled button and on a selected sidebar row are below 4.5:1, as Apple's own colours are; the tests list each such pair with its measured
 //! ratio.
 
 #![forbid(unsafe_code)]
@@ -33,6 +33,7 @@
 
 use framebind_widgets::Look;
 
+mod blend;
 mod tokens;
 
 #[cfg(test)]

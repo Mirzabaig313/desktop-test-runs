@@ -9,5 +9,9 @@ license.workspace = true
 [dependencies]
 framebind-core = { path = "../framebind-core", version = "0.1.0" }
 
+[dev-dependencies]
+# The tests drive the helpers through a `TestApp` and pin their frames' heap operations.
+framebind-test = { path = "../framebind-test" }
+
 [lints]
 workspace = true

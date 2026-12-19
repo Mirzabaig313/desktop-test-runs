@@ -7,6 +7,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use super::{
     Captured, Invocation, MAX_CAPTURE_BYTES, MAX_READ_BYTES, Os, Status, System, read_answer,
@@ -47,6 +48,10 @@ impl System for RealSystem {
         Ok(bytes)
     }
 
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+        std::fs::canonicalize(path)
+    }
+
     fn exists(&self, path: &Path) -> bool {
         path.exists()
     }
@@ -80,7 +85,11 @@ impl System for RealSystem {
 
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         refuse_unsafe_batch(invocation)?;
-        let status = command(invocation).status()?;
+        let mut command = command(invocation);
+        if !invocation.reads_input() {
+            command.stdin(Stdio::null());
+        }
+        let status = command.status()?;
         Ok(Status {
             code: status.code(),
         })
@@ -98,6 +107,36 @@ impl System for RealSystem {
         file.flush()
     }
 
+    /// A link at `path` is refused (`InvalidInput`), as the rename would put a file in its
+    /// place, and so is a read-only file (`PermissionDenied`), which the rename would replace
+    /// with only the folder's write permission. The temporary file is made with `create_new`,
+    /// so it is never one already there or a link, takes the old file's permissions, and is
+    /// synced before the rename, so the renamed file holds the bytes.
+    fn replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let old = std::fs::symlink_metadata(path)?;
+        if old.file_type().is_symlink() {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        if old.permissions().readonly() {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        let temporary = temporary_beside(path)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        let written = file
+            .write_all(bytes)
+            .and_then(|()| file.set_permissions(old.permissions()))
+            .and_then(|()| file.sync_all());
+        drop(file);
+        let replaced = written.and_then(|()| std::fs::rename(&temporary, path));
+        if replaced.is_err() {
+            drop(std::fs::remove_file(&temporary));
+        }
+        replaced
+    }
+
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         std::fs::create_dir_all(path)
     }
@@ -108,6 +147,10 @@ impl System for RealSystem {
 
     fn read_line(&self) -> io::Result<Option<String>> {
         read_answer(&mut io::stdin().lock())
+    }
+
+    fn pause(&self, duration: Duration) {
+        std::thread::sleep(duration);
     }
 }
 
@@ -175,6 +218,18 @@ fn read_pipe(pipe: Option<impl Read>) -> io::Result<Vec<u8>> {
         Some(mut pipe) => read_capped(&mut pipe, MAX_CAPTURE_BYTES),
         None => Ok(Vec::new()),
     }
+}
+
+/// `.<name>.<process id>.framebind-tmp` beside `path`: hidden, in the same folder (a rename
+/// stays on one file system), and the process id keeps two runs apart.
+fn temporary_beside(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut temporary = OsString::from(".");
+    temporary.push(name);
+    temporary.push(format!(".{}.framebind-tmp", std::process::id()));
+    Ok(path.with_file_name(temporary))
 }
 
 #[cfg(unix)]

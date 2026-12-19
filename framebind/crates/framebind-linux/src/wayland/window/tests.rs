@@ -115,6 +115,7 @@ fn an_unusable_program_name_falls_back() {
 #[test]
 fn an_event_for_an_unknown_window_is_dropped() {
     let mut window = OnlyWindow::new(WindowId::FIRST, Configure::default());
+    assert_eq!(window.id(), WindowId::FIRST);
     assert_eq!(window.find(WindowId(0)), None);
     assert_eq!(window.find(WindowId(2)), None);
     let asked = Configure {

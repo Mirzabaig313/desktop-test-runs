@@ -1,0 +1,74 @@
+[package]
+name = "framebind-plugin-https-apple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The HTTPS plugin's platform half for Apple systems, in Rust over NSURLSession, for Framebind apps."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "https", "nsurlsession", "plugin"]
+categories = ["network-programming", "web-programming::http-client"]
+
+# The HTTPS plugin's platform half on Apple: an engine behind a session seam, and NSURLSession
+# under it on Apple targets. It reuses the plugin crate's `platform` module for the wire and the
+# checks, and registers as a `PlatformHalf` on the plugin's channel.
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+framebind-plugin-https = { path = "../rust", version = "0.1.0" }
+# `unwind::drop_panic_payload`, for the delegate's entry points that catch a panic (guideline 53).
+framebind-text = { path = "../../../crates/framebind-text", version = "0.1.0" }
+# Wipes the request's copies, the body lent to the session and the reply the half builds; already
+# used by framebind-core.
+zeroize.workspace = true
+
+# The `NSURLSession` session, its delegate class and the bundle's read. Apple targets only, so no
+# Android, Windows or Linux build holds them (`scripts/check-target-deps.sh`); off Apple the crate
+# exports nothing.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# The completion handlers, the body's deallocator and the walk over a received chunk's ranges.
+block2 = { workspace = true, features = ["alloc"] }
+objc2 = { workspace = true, features = ["std"] }
+objc2-foundation = { workspace = true, features = [
+    "std",
+    "block2",
+    "NSArray",
+    "NSBundle",
+    "NSData",
+    "NSDate",
+    "NSError",
+    "NSHTTPCookieStorage",
+    "NSObject",
+    "NSOperation",
+    "NSRange",
+    "NSString",
+    "NSURL",
+    "NSURLAuthenticationChallenge",
+    "NSURLCache",
+    "NSURLCredential",
+    "NSURLCredentialStorage",
+    "NSURLError",
+    "NSURLProtectionSpace",
+    "NSURLRequest",
+    "NSURLResponse",
+    "NSURLSession",
+    "NSValue",
+] }
+
+[features]
+# The test-only trust of a measure build and the loopback tests: `HttpsHalf::with_lab_anchor`
+# trusts one certificate for one host and port. Off by default; never in a store build.
+lab-anchor = []
+
+# `framebind-test` gives the tests `free_spy`, which sees a buffer freed before it was wiped.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+# The tests against a TLS server on this Mac's loopback, ignored by default; off Apple systems the
+# file compiles to nothing.
+[[test]]
+name = "loopback"
+path = "tests/loopback/main.rs"
+
+[lints]
+workspace = true

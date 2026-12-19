@@ -760,7 +760,7 @@ fn cards() -> Scene {
     cards_in(Rgba(10, 20, 30, 255))
 }
 
-/// [`cards`] in the colour `ink`.
+/// [`cards`] in the colour `ink`, under a glass bar whose fallback is that colour.
 fn cards_in(ink: Rgba) -> Scene {
     let mut s = Scene::default();
     for row in 0..20 {
@@ -788,6 +788,11 @@ fn cards_in(ink: Rgba) -> Scene {
         }
         s.push_quad(quad(rect(20.0, y + 10.0, 40.0, 12.0)));
     }
+    let bar = rect(10.0, 40.0, 300.0, 60.0);
+    s.push_glass(crate::scene::Glass {
+        fallback: ink,
+        ..crate::test_support::glass_at(bar)
+    });
     s
 }
 

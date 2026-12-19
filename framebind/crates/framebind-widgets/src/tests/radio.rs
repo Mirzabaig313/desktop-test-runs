@@ -13,7 +13,7 @@ use framebind_core::{
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
-use super::premul;
+use super::{premul, quads};
 use crate::{
     ColorRole, DEFAULT_LOOK, Look, LookInput, MAX_RADIOS, RadioStyle, Theme, button, column, radio,
     radio_group, set_look, text, theme,
@@ -120,10 +120,6 @@ fn focus(app: &mut TestApp) -> accesskit::NodeId {
     app.app_mut().accessibility_tree().focus
 }
 
-fn quads(app: &TestApp) -> Vec<QuadInstance> {
-    testing::instances(app.scene()).quads
-}
-
 fn style_at(density: Density) -> RadioStyle {
     theme_at(false, density).controls.radio
 }
@@ -187,10 +183,7 @@ fn set_density(f: &mut Fixture, density: Density) {
 
 /// Moves the pointer, with no button down, to `(x, y)` dp.
 fn hover(f: &mut Fixture, x: f64, y: f64) {
-    let now = f.app.now_ns();
-    f.app
-        .app_mut()
-        .hover(x as f32 * SCALE, y as f32 * SCALE, now);
+    f.app.hover(x as f32, y as f32);
 }
 
 /// A touch of `phase` at `(x, y)` dp.
@@ -634,7 +627,7 @@ fn a_hovered_ring_draws_the_hover_border() {
         premul(c.control_accent),
         "a chosen ring keeps it"
     );
-    f.app.app_mut().hover_end();
+    f.app.hover_end();
     f.app.settle();
     let rest = ring(&f.app, Density::Touch, 1);
     assert_eq!(
@@ -653,7 +646,7 @@ fn a_disabled_radio_draws_no_hover() {
     f.app.settle();
     let hovered = ring(&f.app, Density::Touch, 1);
     assert_eq!((hovered.fill, hovered.border), (rest.fill, rest.border));
-    f.app.app_mut().hover_end();
+    f.app.hover_end();
     assert_a_disabled_group_draws_no_hover(&mut f);
 }
 
@@ -764,14 +757,16 @@ fn a_choice_change_reruns_two_rows_only() {
 /// and of the frame that draws the change. The event is the signal writes and the bindings they
 /// rerun: the group's memo, and the two rows whose choice changed. A change of the group's memo
 /// also reruns every row's `chosen` memo, which stops at the two that changed; each rerun
-/// allocates in core (it drops its source list and boxes a new value), so the count grows with
-/// the number of radios, by about 4 per radio. The pin covers the fixture's 3. The frame's 2
-/// operations are the dot canvases of the two changed rows repainting, 1 each: a first choice,
-/// with only one row changing, costs 1 (`the_first_choice_repaints_one_dot`). Found by running
-/// the test once.
-const CHOICE_EVENT_OPS: u64 = 109;
-const CHOICE_FRAME_OPS: u64 = 2;
-const FIRST_CHOICE_FRAME_OPS: u64 = 1;
+/// boxes a new value in core, so the count grows with the number of radios. The pin covers the
+/// fixture's 3. The frame makes none: the dot canvases of the changed rows repaint and keep
+/// their read lists, and so does a first choice, with only one row changing
+/// (`the_first_choice_repaints_one_dot`). Found by running the test once. 109 before a ring read
+/// its hover strength only while it is empty, then 108, 2 and 1 before effect and memo reruns
+/// kept their lists' room (2026-12-17; a repainted dot canvas made 1, its read list dropped by
+/// the canvas's rerun and grown again by its paint).
+const CHOICE_EVENT_OPS: u64 = 20;
+const CHOICE_FRAME_OPS: u64 = 0;
+const FIRST_CHOICE_FRAME_OPS: u64 = 0;
 
 #[test]
 fn a_choice_costs_its_pinned_count() {

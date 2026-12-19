@@ -11,8 +11,11 @@ use framebind_core::{
 
 use crate::TextValue;
 use crate::containers::hidden;
+use crate::focus_ring::focus_ring;
+use crate::hover::{Hover, blended};
 use crate::look::{ThemeSource, theme_source};
 use crate::material::MaterialRole;
+use crate::overlay_warnings::held_by_dialog;
 use crate::theme::{ColorRole, RADIUS, Theme, TypeRole};
 
 /// The most tabs a [`tab_bar`] shows. Tabs past it are left out: a bar with more than five items
@@ -329,7 +332,7 @@ fn build_tab(
     let tab = shared.tabs[index].clone();
     let selected = shared.selected;
     let chosen: Memo<bool> = memo(move || selected.get() == index);
-    let pressed = signal(false);
+    let (pressed, hover) = (signal(false), Hover::new());
     let root = cx.element();
     let pill = cx.element();
     let mut inside = Vec::with_capacity(1);
@@ -345,11 +348,17 @@ fn build_tab(
     cx.set_children(pill, &inside);
     cx.set_children(root, &[pill, text]);
     bind_tab_layout(cx, root, pill, source);
-    bind_tab_look(cx, root, pill, source, chosen, pressed);
-    cx.on_press_change(root, move |down| pressed.set(down));
+    bind_tab_look(cx, root, pill, source, chosen, pressed, hover);
+    let held = held_by_dialog(cx, root);
+    cx.on_press_change(root, move |down| pressed.set(down && !held()));
+    hover.follow_while(cx, root, move || !chosen.get());
     let label = Rc::clone(&tab.label);
     let open = Rc::clone(shared);
+    let held = held_by_dialog(cx, root);
     cx.on_tap(root, move || {
+        if held() {
+            return;
+        }
         open.selected.set(index);
         if let Some(on_open) = open.on_open.borrow_mut().as_mut() {
             on_open(index);
@@ -448,9 +457,9 @@ fn bind_tab_layout(cx: &mut BuildCx, root: ElementId, pill: ElementId, source: T
 }
 
 /// A tab's look: the fill of the chosen tab's pill (the strong tint while a finger is on it) on
-/// the icon's box, or on the whole tab where the pill holds the label, and the focus ring around
-/// the tab. The look has no hover state for tabs: a hover fill goes in `fill` below, between the
-/// pressed and the chosen fill.
+/// the icon's box, or on the whole tab where the pill holds the label, the same shape in `Hover`
+/// under the pointer for a tab that is not chosen, and the focus ring around the tab, its gap in
+/// the bar's colour.
 fn bind_tab_look(
     cx: &mut BuildCx,
     root: ElementId,
@@ -458,14 +467,16 @@ fn bind_tab_look(
     source: ThemeSource,
     chosen: Memo<bool>,
     pressed: Signal<bool>,
+    hover: Hover,
 ) {
     let fill = move |theme: &Theme| {
+        let hover = hover.strength(!chosen.get());
         if pressed.get() {
             Some(theme.colors.accent_tint_strong)
         } else if chosen.get() {
             Some(theme.colors.get(theme.controls.tab_bar.pill_role))
         } else {
-            None
+            blended(None, theme.colors.hover, hover)
         }
     };
     cx.bind_visual(pill, move || {
@@ -477,13 +488,11 @@ fn bind_tab_look(
     });
     cx.bind_visual(root, move || {
         let theme = source.get();
-        let controls = theme.controls;
-        let style = controls.tab_bar;
-        Visual::default()
+        let style = theme.controls.tab_bar;
+        let visual = Visual::default()
             .background(fill(&theme).filter(|_| style.label_in_pill))
-            .radii([style.pill_height / 2.0; 4])
-            .focus_ring(theme.colors.focus)
-            .focus_ring_width(controls.focus_ring_width)
-            .focus_ring_offset(controls.focus_ring_offset)
+            .radii([style.pill_height / 2.0; 4]);
+        let (bar, _) = theme.materials.get(MaterialRole::Bar).paint(&theme.colors);
+        focus_ring(visual, &theme, bar)
     });
 }

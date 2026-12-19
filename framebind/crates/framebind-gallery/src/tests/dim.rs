@@ -13,8 +13,9 @@ const FRAME_NS: i64 = 16_666_667;
 const PIXEL_6_SCALE: f32 = 2.625;
 
 /// The heap operations of a steady frame of a push, as measured: every frame after the first,
-/// which builds the pushed screen (510 operations) and is not pinned.
-const PUSH_FRAME_OPS: u64 = 46;
+/// which builds the pushed screen and is not pinned. 46 before effect reruns kept their lists'
+/// room (2026-12-17).
+const PUSH_FRAME_OPS: u64 = 4;
 /// The steady frames (counted from the first frame after the one that builds the pushed screen,
 /// which is 0) that make operations more, with how many more, when the dim is darkened. They are
 /// the same in every push after the first.

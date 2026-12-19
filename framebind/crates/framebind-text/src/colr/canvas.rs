@@ -1,8 +1,6 @@
 //! The drawing surface: premultiplied sRGB RGBA in `f32` per channel, so layers and gradients
 //! keep their precision until [`Canvas::to_rgba8`] rounds once at the end.
 
-use ttf_parser::RgbaColor;
-
 /// Premultiplied RGBA, each channel in 0..=1, colour never above alpha.
 pub(super) type Pixel = [f32; 4];
 
@@ -84,13 +82,13 @@ fn to_u8(v: f32) -> u8 {
     (v * 255.0).round() as u8
 }
 
-/// A straight sRGB palette color as a premultiplied pixel.
-pub(super) fn premultiply(color: RgbaColor) -> Pixel {
-    let a = f32::from(color.alpha) / 255.0;
+/// A straight sRGB RGBA8 color as a premultiplied pixel.
+pub(super) fn premultiply([red, green, blue, alpha]: [u8; 4]) -> Pixel {
+    let a = f32::from(alpha) / 255.0;
     [
-        f32::from(color.red) / 255.0 * a,
-        f32::from(color.green) / 255.0 * a,
-        f32::from(color.blue) / 255.0 * a,
+        f32::from(red) / 255.0 * a,
+        f32::from(green) / 255.0 * a,
+        f32::from(blue) / 255.0 * a,
         a,
     ]
 }

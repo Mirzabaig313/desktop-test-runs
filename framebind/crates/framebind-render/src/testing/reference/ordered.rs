@@ -21,13 +21,13 @@
 //! **What is checked about the numbers.** Before a frame is drawn, the numbers the packer wrote
 //! are compared with what [`Sequencer`] gives, so the packer, the recorder and the reference keep
 //! one rule. The scene's batches are walked with a sequencer, and each scene quad is cut with
-//! `split_quad` to know its pieces. Every shadow, line and colour glyph carries its batch's
-//! first number plus its place in the batch. Every piece of the quad array carries the number of
-//! the quad it was cut from, and the pieces and interiors of each run are exactly those of the
-//! run's quads (the run list's ranges are compared with the cut). Under depth the opaque array
-//! holds the interiors' numbers, nearest first (strictly falling, since the quads' numbers are
-//! unique and the comparison is exact), each with its quad's rectangle. In
-//! runs every number is 0. A glyph batch has no number in its instances: its depth is the
+//! `split_quad` to know its pieces. Every shadow, glass fallback, line and colour glyph carries
+//! its batch's first number plus its place in the batch. Every piece of the quad array carries
+//! the number of the quad it was cut from, and the pieces and interiors of each run are exactly
+//! those of the run's quads (the run list's ranges are compared with the cut). Under depth the
+//! opaque array holds the interiors' numbers, nearest first (strictly falling, since the quads'
+//! numbers are unique and the comparison is exact), each with its quad's rectangle. In runs every
+//! number is 0. A glyph batch has no number in its instances: its depth is the
 //! sequencer's for the batch. Any difference panics.
 //!
 //! **What is modelled and what is not.** Pass B's depth is taken from `sequence_depth`, the value
@@ -51,7 +51,7 @@ use super::{ReferenceAtlases, clamped, clear_pixel, rect_of};
 use crate::clip::snap_clip;
 use crate::color::Rgba;
 use crate::geometry::Size;
-use crate::instances::OpaqueInstance;
+use crate::instances::{OpaqueInstance, QuadInstance};
 use crate::pack::opaque::{
     FrameOrdering, Run, Sequencer, Split, frame_ordering, sequence_depth, split_quad,
 };
@@ -283,6 +283,9 @@ pub(super) struct PackedFrame {
     /// The scene's instances as the ring holds them: the quad array holds the strips and the
     /// whole quads, and every instance of a numbered kind carries its number.
     pub(super) data: InstanceData,
+    /// The glass array: each surface's fallback quad, with its number. `data`'s own glass list is
+    /// empty.
+    pub(super) glass_quads: Vec<QuadInstance>,
     /// The opaque array, in ring order: nearest first under depth, in paint order in runs.
     pub(super) interiors: Vec<OpaqueInstance>,
     pub(super) runs: Vec<Run>,
@@ -325,12 +328,14 @@ fn pack_frame(scene: &Scene, surface: Size, ordering: FrameOrdering) -> PackedFr
     PackedFrame {
         data: InstanceData {
             shadows: read_array(&bytes, array(Kind::Shadow)),
+            glass: Vec::new(),
             quads: read_array(&bytes, array(Kind::Quad)),
             pictures: read_array(&bytes, array(Kind::Picture)),
             lines: read_array(&bytes, array(Kind::Line)),
             glyphs: read_array(&bytes, array(Kind::Glyph)),
             color_glyphs: read_array(&bytes, array(Kind::ColorGlyph)),
         },
+        glass_quads: read_array(&bytes, array(Kind::Glass)),
         interiors: read_array(&bytes, packed.arrays[OPAQUE_ARRAY]),
         runs,
     }
@@ -348,10 +353,12 @@ fn read_array<T: Pod>(bytes: &[u8], (offset, count): (u64, u32)) -> Vec<T> {
 
 /// The paint-order number written into instance `i` of `kind`; `None` for a glyph, which has no
 /// room for it, and for a picture, which is not packed.
-fn written_number(data: &InstanceData, kind: Kind, i: usize) -> Option<u32> {
+fn written_number(frame: &PackedFrame, kind: Kind, i: usize) -> Option<u32> {
+    let data = &frame.data;
     match kind {
         Kind::Shadow => Some(data.shadows[i].sequence),
         Kind::Quad => Some(data.quads[i].sequence),
+        Kind::Glass => Some(frame.glass_quads[i].sequence),
         Kind::Picture => None,
         Kind::Line => Some(data.lines[i].sequence),
         Kind::ColorGlyph => Some(data.color_glyphs[i].sequence),
@@ -363,7 +370,7 @@ fn written_number(data: &InstanceData, kind: Kind, i: usize) -> Option<u32> {
 /// module doc lists what is checked.
 fn check_numbers(scene: &Scene, surface: Size, ordering: FrameOrdering, frame: &PackedFrame) {
     let numbered = ordering == FrameOrdering::Depth;
-    let quad_numbers = number_scene(scene, &frame.data, numbered);
+    let quad_numbers = number_scene(scene, frame, numbered);
     let quads = scene.quad_instances();
     let cuts: Vec<Split> = quads
         .map(|quad| split_quad(&quad, snap_clip(quad.clip, surface), surface))
@@ -374,9 +381,9 @@ fn check_numbers(scene: &Scene, surface: Size, ordering: FrameOrdering, frame: &
 }
 
 /// Walks the scene's batches with a [`Sequencer`] and checks the number written into every
-/// shadow, line and colour glyph (a glyph has none). Returns the number each scene quad must
-/// give its pieces and interior. With no numbering every number is 0.
-fn number_scene(scene: &Scene, data: &InstanceData, numbered: bool) -> Vec<u32> {
+/// shadow, glass fallback, line and colour glyph (a glyph has none). Returns the number each scene
+/// quad must give its pieces and interior. With no numbering every number is 0.
+fn number_scene(scene: &Scene, frame: &PackedFrame, numbered: bool) -> Vec<u32> {
     let mut quad_numbers = vec![0; scene.instance_counts()[kind_index(Kind::Quad)]];
     let mut sequencer = Sequencer::new();
     scene.for_each_batch(|batch| {
@@ -385,7 +392,7 @@ fn number_scene(scene: &Scene, data: &InstanceData, numbered: bool) -> Vec<u32> 
             let expected = if numbered { first + offset as u32 } else { 0 };
             if batch.kind == Kind::Quad {
                 quad_numbers[i as usize] = expected;
-            } else if let Some(written) = written_number(data, batch.kind, i as usize) {
+            } else if let Some(written) = written_number(frame, batch.kind, i as usize) {
                 assert_eq!(
                     written, expected,
                     "{:?} {i}: the packer's number",
@@ -568,7 +575,7 @@ impl Draw<'_> {
         }
         for i in batch.range.clone() {
             // A glyph batch's number is its batch's, which the recorder pushes.
-            let written = written_number(&self.frame.data, batch.kind, i as usize);
+            let written = written_number(self.frame, batch.kind, i as usize);
             set_number(target, written.unwrap_or(first));
             self.piece(target, batch.kind, i as usize);
         }
@@ -576,6 +583,10 @@ impl Draw<'_> {
 
     /// Instance `i` of `kind` drawn with no per-pixel clip test, as the clamped routing does.
     fn piece(&self, target: &mut Target, kind: Kind, i: usize) {
+        if kind == Kind::Glass {
+            clamped::draw_quad(target, &self.frame.glass_quads[i]);
+            return;
+        }
         let data = &self.frame.data;
         clamped::draw_instance(target, self.scene, data, (kind, i), self.atlases);
     }

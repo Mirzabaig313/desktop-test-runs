@@ -6,7 +6,7 @@ mod directory;
 mod face;
 
 pub use face::MAX_COLLECTION_FACES;
-pub(crate) use face::find_postscript;
+pub(crate) use face::{find_postscript, has_family_name};
 pub(crate) use probe::Detached;
 #[cfg(test)]
 pub(crate) use probe::{instance_builds, panic_on_call, parses};
@@ -122,6 +122,8 @@ pub struct Font {
     bytes: FontData,
     index: u32,
     model: probe::Model,
+    /// Whether the face is Apple Color Emoji, read once ([`Font::is_apple_color_emoji`]).
+    apple_color_emoji: std::sync::OnceLock<bool>,
 }
 
 impl Font {
@@ -151,8 +153,9 @@ impl Font {
             bytes,
             index,
             model,
+            apple_color_emoji: std::sync::OnceLock::new(),
         };
-        if font.font_ref().is_none() {
+        if font.swash_view().is_none() {
             return Err(TextError::BadFont);
         }
         Ok(font)
@@ -199,6 +202,22 @@ impl Font {
         self.model.call_at(weight, crate::weight::has_wght_axis, f)
     }
 
+    /// Whether a family name record of the face reads "Apple Color Emoji", swash's test for the
+    /// font its `sbix` placement rule is for. Read from the `name` table once, in the model's
+    /// panic boundary, then kept: `false` for a retired font and for a call that panics.
+    pub(crate) fn is_apple_color_emoji(&self) -> bool {
+        *self.apple_color_emoji.get_or_init(|| {
+            #[cfg(test)]
+            NAME_READS.with(|n| n.set(n.get() + 1));
+            self.call(|model| {
+                use read_fonts::TableProvider;
+                let names = model.tables().name();
+                names.is_ok_and(|names| has_family_name(&names, "Apple Color Emoji"))
+            })
+            .unwrap_or(false)
+        })
+    }
+
     /// The shape plans the font keeps ([`crate::shape::plans`]).
     pub(crate) fn shape_plans(&self) -> &crate::shape::plans::ShapePlans {
         self.model.plans()
@@ -232,8 +251,8 @@ impl Font {
         rustybuzz::Face::from_slice(&self.bytes, self.index)
     }
 
-    /// A plain ttf-parser view, for painting `COLR` glyphs (lighter than [`Font::face`],
-    /// which also reads the shaping tables).
+    /// A plain ttf-parser view, for the `COLR` check of [`Font::color_format`] (lighter than
+    /// a rustybuzz face, which also reads the shaping tables).
     pub(crate) fn ttf_face(&self) -> Option<ttf_parser::Face<'_>> {
         if self.is_retired() {
             return None;
@@ -243,7 +262,16 @@ impl Font {
         ttf_parser::Face::parse(&self.bytes, self.index).ok()
     }
 
+    /// A swash view of the face, for the tests' references to swash: each one is counted
+    /// (`crate::raster::swash_views`). No rasterising path makes one.
+    #[cfg(test)]
     pub(crate) fn font_ref(&self) -> Option<swash::FontRef<'_>> {
+        crate::raster::note_swash_view();
+        self.swash_view()
+    }
+
+    /// A swash view of the face, not counted: the load's check that swash reads it.
+    fn swash_view(&self) -> Option<swash::FontRef<'_>> {
         if self.is_retired() {
             return None;
         }
@@ -277,11 +305,12 @@ impl Font {
 /// paint graphs: read-fonts reads its header (14 bytes) and version, and for paint graphs the
 /// version 1 lists (see [`v1_lists_read`]).
 ///
-/// [`Font::color_format`] holds one more rule here: `ColrV1` only when the reader the `COLR`
-/// painter uses reads the table and its `CPAL`. That reader is ttf-parser's face, which refuses
-/// more than read-fonts does (a `CPAL` version past 1, no palettes, palette indices or colour
-/// records past the table, a variation store or delta set index map past the table or
-/// unreadable); asking it is the one way to match it exactly while it paints.
+/// [`Font::color_format`] holds one more rule here: `ColrV1` only when ttf-parser's face also
+/// reads the table and its `CPAL`. ttf-parser refuses more than read-fonts does (a `CPAL`
+/// version past 1, no palettes, palette indices or colour records past the table, a variation
+/// store or delta set index map past the table or unreadable). The `COLR` painter reads the
+/// table through read-fonts; the stricter rule keeps the same fonts `ColrV1` as when
+/// ttf-parser painted them.
 fn color_format_of(font: &read_fonts::model::Font) -> ColorFormat {
     use read_fonts::{ReadError, TableProvider};
     // Whether a read of a table found it, and what it needs, in the directory.
@@ -299,8 +328,8 @@ fn color_format_of(font: &read_fonts::model::Font) -> ColorFormat {
         Ok(colr) if there(&cpal) && (colr.version() == 0 || colr.num_base_glyph_records() > 0) => {
             ColorFormat::Layers
         }
-        // Version 1 with only paint graphs, which swash 0.2 cannot draw and `colr` can, with
-        // palette 0 from the `CPAL`.
+        // Version 1 with only paint graphs, which `colr` paints from the graphs, with palette 0
+        // from the `CPAL`; a font with version 0 records is painted from those, as above.
         Ok(colr) if colr.version() == 1 && cpal.is_ok() && v1_lists_read(colr) => {
             ColorFormat::ColrV1
         }
@@ -732,5 +761,17 @@ impl ColorFormat {
 
 mod guard;
 mod probe;
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread read a font's family name for the Apple test.
+    static NAME_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The reads of a font's family name for the Apple test on this thread.
+#[cfg(test)]
+pub(crate) fn name_reads() -> u64 {
+    NAME_READS.with(std::cell::Cell::get)
+}
+
 #[cfg(test)]
 mod tests;

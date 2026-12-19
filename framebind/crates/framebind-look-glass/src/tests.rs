@@ -4,15 +4,18 @@
 use framebind_core::{Density, EditBuffer, Rgba, ShadowStyle, signal, testing};
 use framebind_gallery::{Layout, gallery_with_looks};
 use framebind_render::color::to_linear_premul;
+use framebind_test::accesskit::Role;
 use framebind_test::{Finder, TestApp, TestAppConfig};
 use framebind_widgets::{
-    Accent, ButtonShape, ButtonVariant, CheckboxStyle, ChipStyle, ColorRole, Controls, GlassTokens,
-    ListStyle, LookInput, Material, MaterialRole, RadioStyle, SearchStyle, SegmentedStyle,
-    SliderStyle, SwitchStyle, TabBarStyle, Theme, ToggleShape, TopBarStyle, TypeRole, button, card,
-    column, dialog, set_look, text, text_field,
+    Accent, ButtonShape, ButtonVariant, CheckboxStyle, ChipStyle, ColorRole, Colors, Controls,
+    GlassTokens, ListStyle, LookInput, Material, MaterialRole, RadioStyle, SearchStyle,
+    SegmentedStyle, SliderStyle, SwitchStyle, TabBarStyle, Theme, ToggleShape, TopBarStyle,
+    TypeRole, button, card, column, dialog, set_look, text, text_field,
 };
 
 use crate::GLASS;
+use crate::blend::matched;
+use crate::tokens::{apple_colors, with_alpha};
 
 fn input(dark: bool, density: Density) -> LookInput {
     LookInput::new(dark, density, false, false, false)
@@ -70,7 +73,7 @@ const TOUCH_LIGHT: [Rgba; 16] = [
     c(60, 60, 67, 74),
     c(118, 118, 128, 31),
     c(120, 120, 128, 41),
-    c(0, 136, 255, 128),
+    c(0, 136, 255, 255),
     c(0, 113, 227, 255),
 ];
 const TOUCH_DARK: [Rgba; 16] = [
@@ -88,7 +91,7 @@ const TOUCH_DARK: [Rgba; 16] = [
     c(84, 84, 88, 166),
     c(118, 118, 128, 61),
     c(120, 120, 128, 82),
-    c(0, 145, 255, 128),
+    c(0, 145, 255, 255),
     c(0, 113, 227, 255),
 ];
 const COMPACT_LIGHT: [Rgba; 16] = [
@@ -106,7 +109,7 @@ const COMPACT_LIGHT: [Rgba; 16] = [
     c(0, 0, 0, 26),
     c(118, 118, 128, 31),
     c(120, 120, 128, 41),
-    c(0, 136, 255, 128),
+    c(0, 136, 255, 255),
     c(0, 113, 227, 255),
 ];
 const COMPACT_DARK: [Rgba; 16] = [
@@ -124,13 +127,13 @@ const COMPACT_DARK: [Rgba; 16] = [
     c(255, 255, 255, 31),
     c(118, 118, 128, 61),
     c(120, 120, 128, 82),
-    c(0, 145, 255, 128),
+    c(0, 145, 255, 255),
     c(0, 113, 227, 255),
 ];
 
 fn assert_colors(theme: &Theme, expected: &[Rgba; 16], what: &str) {
     for (role, want) in ROLES.into_iter().zip(expected) {
-        assert_eq!(theme.colors.get(role), *want, "{what}: {role:?}");
+        assert_draws(&theme.colors, role, *want, what);
     }
 }
 
@@ -346,6 +349,7 @@ fn compact_targets_meet_the_floor() {
     assert!(compact.control_height >= compact.min_target);
 }
 
+/// An sRGB byte in linear light, 0 to 1.
 fn channel(v: u8) -> f64 {
     let c = f64::from(v) / 255.0;
     if c <= 0.04045 {
@@ -355,20 +359,140 @@ fn channel(v: u8) -> f64 {
     }
 }
 
+/// The sRGB byte nearest to `light`: the inverse of [`channel`].
+fn byte(light: f64) -> u8 {
+    let c = if light <= 0.003_130_8 {
+        light * 12.92
+    } else {
+        1.055 * light.powf(1.0 / 2.4) - 0.055
+    };
+    (c * 255.0).round() as u8
+}
+
 fn luminance(color: Rgba) -> f64 {
     0.2126 * channel(color.0) + 0.7152 * channel(color.1) + 0.0722 * channel(color.2)
 }
 
-/// `top` laid over the opaque `base`, each channel rounded to a step, as a surface paints it.
-fn over(top: Rgba, base: Rgba) -> Rgba {
-    let alpha = f64::from(top.3) / 255.0;
-    let mix = |t: u8, b: u8| (f64::from(t) * alpha + f64::from(b) * (1.0 - alpha)).round() as u8;
+/// `top` laid over the opaque `base` with `mix`, channel by channel.
+fn laid(top: Rgba, base: Rgba, mix: impl Fn(u8, u8, f64) -> u8) -> Rgba {
+    let mix = |t, b| mix(t, b, f64::from(top.3) / 255.0);
     Rgba(
         mix(top.0, base.0),
         mix(top.1, base.1),
         mix(top.2, base.2),
         255,
     )
+}
+
+/// `top` over the opaque `base` as the renderer draws it: blended in linear light.
+fn over(top: Rgba, base: Rgba) -> Rgba {
+    laid(top, base, |t, b, alpha| {
+        byte(channel(t) * alpha + channel(b) * (1.0 - alpha))
+    })
+}
+
+/// `top` over the opaque `base` as Apple draws it: blended in sRGB.
+fn apple_over(top: Rgba, base: Rgba) -> Rgba {
+    laid(top, base, |t, b, alpha| {
+        (f64::from(t) * alpha + f64::from(b) * (1.0 - alpha)).round() as u8
+    })
+}
+
+/// The steps two opaque colours differ by, in the channel where they differ most.
+fn steps_apart(a: Rgba, b: Rgba) -> u8 {
+    let apart = [a.0.abs_diff(b.0), a.1.abs_diff(b.1), a.2.abs_diff(b.2)];
+    apart.into_iter().max().unwrap_or(0)
+}
+
+/// The surface a see-through `role` is made for: the pane under the sidebar's text, and a card under
+/// every other.
+fn usual_surface(colors: &Colors, role: ColorRole) -> Rgba {
+    match role {
+        ColorRole::OnChrome | ColorRole::OnChromeMuted => colors.chrome,
+        _ => colors.surface,
+    }
+}
+
+/// Fails unless `role` is Apple's colour `want`: the very colour when that is opaque, and else one
+/// that the renderer's linear blend draws to Apple's result, to one step of 255, on the surface
+/// the role is made for.
+fn assert_draws(colors: &Colors, role: ColorRole, want: Rgba, what: &str) {
+    let got = colors.get(role);
+    if want.3 == 255 {
+        assert_eq!(got, want, "{what}: {role:?}");
+        return;
+    }
+    let base = usual_surface(colors, role);
+    let (drawn, apple) = (over(got, base), apple_over(want, base));
+    assert!(
+        steps_apart(drawn, apple) <= 1,
+        "{what} {role:?}: {got:?} draws {drawn:?}, Apple {apple:?}"
+    );
+}
+
+/// Every role that is see-through in Apple's design.
+fn see_through(apple: &Colors) -> Vec<ColorRole> {
+    ROLES
+        .into_iter()
+        .chain(OLD_ROLES)
+        .chain(new_roles(Density::Touch, false).map(|(role, _)| role))
+        .chain([
+            ColorRole::DangerContainer,
+            ColorRole::OnDangerContainer,
+            ColorRole::Chrome,
+            ColorRole::OnChrome,
+            ColorRole::OnChromeMuted,
+            ColorRole::SidebarSelected,
+            ColorRole::OnSidebarSelected,
+            ColorRole::SidebarIcon,
+        ])
+        .filter(|role| apple.get(*role).3 < 255)
+        .collect()
+}
+
+#[test]
+fn matched_colours_draw_the_srgb_blend() {
+    let (white, card) = (rgb(255, 255, 255), rgb(50, 50, 50));
+    // Apple's black at a half on white is the grey 127; blended in linear light it would be 187.
+    assert_eq!(apple_over(c(0, 0, 0, 128), white), rgb(127, 127, 127));
+    assert_eq!(over(c(0, 0, 0, 128), white), rgb(187, 187, 187));
+    for (apple, base) in [
+        (c(0, 0, 0, 128), white),
+        (c(0, 0, 0, 1), white),
+        (c(255, 255, 255, 254), card),
+        (c(60, 60, 67, 153), white),
+        // A channel of the colour is under the surface's and the others are over it.
+        (c(0, 145, 255, 31), card),
+        (c(0, 113, 227, 179), card),
+        (c(255, 0, 0, 90), rgb(0, 0, 0)),
+    ] {
+        let drawn = over(matched(apple, base), base);
+        let want = apple_over(apple, base);
+        let apart = steps_apart(drawn, want);
+        assert!(apart <= 1, "{apple:?} on {base:?}: {drawn:?}, not {want:?}");
+    }
+    let opaque = rgb(1, 2, 3);
+    assert_eq!(matched(opaque, white), opaque);
+    let same = c(50, 50, 50, 40);
+    assert_eq!(matched(same, card), same, "nothing is drawn either way");
+}
+
+#[test]
+fn every_see_through_colour_draws_apples_result() {
+    for density in [Density::Touch, Density::Compact] {
+        for dark in [false, true] {
+            let (colors, apple) = (
+                glass(dark, density).colors,
+                apple_colors(dark, density, None),
+            );
+            let what = format!("{density:?} dark={dark}");
+            let roles = see_through(&apple);
+            assert!(roles.len() > 10, "{what}");
+            for role in roles {
+                assert_draws(&colors, role, apple.get(role), &what);
+            }
+        }
+    }
 }
 
 /// The contrast ratio of `text` on the opaque `background`, after alpha blending.
@@ -390,11 +514,11 @@ fn contrast(text: Rgba, background: Rgba) -> f64 {
 /// The white label on a pressed filled button is a transient state and is listed too. The white
 /// label on the danger fill is L27 a: Apple's `systemRed` as measured, 3.57:1 in light and
 /// 3.43:1 in dark; its hover and pressed fills are the red at alpha 217 and 179 over `Surface`.
-const EXCEPTIONS: [(Density, bool, &str, f64); 35] = [
+const EXCEPTIONS: [(Density, bool, &str, f64); 41] = [
     (Density::Touch, false, "on_primary/pressed", 2.91),
     (Density::Compact, false, "on_primary/pressed", 2.91),
     (Density::Touch, false, "muted/surface", 3.43),
-    (Density::Touch, false, "muted/background", 3.28),
+    (Density::Touch, false, "muted/background", 3.32),
     (Density::Touch, false, "muted/fallback", 3.35),
     (Density::Touch, false, "accent/surface", 3.52),
     (Density::Touch, false, "accent/background", 3.15),
@@ -402,30 +526,37 @@ const EXCEPTIONS: [(Density, bool, &str, f64); 35] = [
     (Density::Touch, false, "accent/fill on background", 2.75),
     (Density::Touch, false, "danger/surface", 3.56),
     (Density::Touch, false, "danger/background", 3.19),
-    (Density::Touch, true, "accent/fill", 3.95),
+    (Density::Touch, true, "accent/fill", 4.00),
     (Density::Compact, false, "muted/surface", 3.94),
     (Density::Compact, false, "muted/background", 3.84),
     (Density::Compact, false, "muted/fallback", 3.91),
     (Density::Compact, false, "accent/surface", 3.52),
     (Density::Compact, false, "accent/background", 2.97),
     (Density::Compact, false, "accent/fill", 3.03),
-    (Density::Compact, false, "accent/fill on background", 2.61),
+    (Density::Compact, false, "accent/fill on background", 2.59),
     (Density::Compact, false, "danger/surface", 3.56),
     (Density::Compact, false, "danger/background", 3.02),
     (Density::Compact, true, "accent/surface", 3.96),
     (Density::Compact, true, "accent/fill", 3.09),
-    (Density::Compact, true, "accent/fill on background", 3.89),
+    (Density::Compact, true, "accent/fill on background", 3.66),
     (Density::Compact, true, "danger/surface", 3.73),
     (Density::Touch, false, "on_danger/fill", 3.56),
     (Density::Touch, false, "on_danger/hover", 3.12),
     (Density::Touch, false, "on_danger/pressed", 2.63),
     (Density::Touch, true, "on_danger/fill", 3.43),
-    (Density::Touch, true, "on_danger/hover", 4.38),
+    (Density::Touch, true, "on_danger/hover", 4.36),
     (Density::Compact, false, "on_danger/fill", 3.56),
     (Density::Compact, false, "on_danger/hover", 3.12),
     (Density::Compact, false, "on_danger/pressed", 2.63),
     (Density::Compact, true, "on_danger/fill", 3.43),
-    (Density::Compact, true, "on_danger/hover", 4.21),
+    (Density::Compact, true, "on_danger/hover", 4.18),
+    // The sidebar: a white label on Apple's own blue, and the light `secondaryLabel` on the pane.
+    (Density::Touch, false, "on_selected/selected", 3.51),
+    (Density::Touch, true, "on_selected/selected", 3.23),
+    (Density::Compact, false, "on_selected/selected", 3.51),
+    (Density::Compact, true, "on_selected/selected", 3.23),
+    (Density::Touch, false, "muted/pane", 3.17),
+    (Density::Compact, false, "muted/pane", 3.78),
 ];
 
 fn recorded_ratio(density: Density, dark: bool, name: &str) -> Option<f64> {
@@ -463,6 +594,8 @@ fn text_pairs_meet_aa_contrast() {
             let t = theme.colors;
             let tonal = t.get(theme.controls.tonal_fill);
             let fill_on = |base: Rgba| over(tonal, base);
+            // What the pane draws: the glass's opaque fallback.
+            let pane = theme.materials.get(MaterialRole::Sidebar).fill(&t);
             let pairs = [
                 ("on/surface", contrast(t.on_surface, t.surface)),
                 ("on/background", contrast(t.on_surface, t.background)),
@@ -497,9 +630,122 @@ fn text_pairs_meet_aa_contrast() {
                     "on_danger/pressed",
                     contrast(t.on_danger, over(t.danger_pressed, t.surface)),
                 ),
+                ("on/pane", contrast(t.on_chrome, pane)),
+                ("muted/pane", contrast(t.on_chrome_muted, pane)),
+                (
+                    "on_selected/selected",
+                    contrast(t.on_sidebar_selected, t.sidebar_selected),
+                ),
             ];
             for (name, ratio) in pairs {
                 check_pair(density, dark, name, ratio);
+            }
+        }
+    }
+}
+
+/// How far the role that is furthest from Apple's result is from it, in steps of 255.
+type Furthest = (u8, ColorRole);
+
+/// The most steps of 255 that a see-through role is from Apple's result where it is not on a card:
+/// on the page, and on the opaque fallback of a bar or a menu, each with the role that is furthest. No
+/// see-through colour blends as Apple's on every surface. Before the colours were matched, the page
+/// alone was up to 73 steps away.
+const ELSEWHERE: [(Density, bool, Furthest, Furthest); 4] = [
+    (
+        Density::Touch,
+        false,
+        (3, ColorRole::PrimaryPressed),
+        (2, ColorRole::PrimaryPressed),
+    ),
+    (
+        Density::Touch,
+        true,
+        (19, ColorRole::AccentTintStrong),
+        (5, ColorRole::AccentTintStrong),
+    ),
+    (
+        Density::Compact,
+        false,
+        (4, ColorRole::PrimaryPressed),
+        (2, ColorRole::PrimaryPressed),
+    ),
+    (
+        Density::Compact,
+        true,
+        (11, ColorRole::AccentTintStrong),
+        (5, ColorRole::AccentTintStrong),
+    ),
+];
+
+#[test]
+fn colours_stay_near_apples_off_the_card() {
+    for (density, dark, page, bar) in ELSEWHERE {
+        let theme = glass(dark, density);
+        let (colors, apple) = (theme.colors, apple_colors(dark, density, None));
+        let furthest = |base: Rgba| {
+            see_through(&apple)
+                .into_iter()
+                .filter(|role| !matches!(role, ColorRole::OnChrome | ColorRole::OnChromeMuted))
+                .map(|role| {
+                    let drawn = over(colors.get(role), base);
+                    (steps_apart(drawn, apple_over(apple.get(role), base)), role)
+                })
+                .fold(
+                    (0, ColorRole::Scrim),
+                    |far, at| if at.0 > far.0 { at } else { far },
+                )
+        };
+        let fallback = glass_materials(&theme)[0].fallback;
+        let found = (furthest(colors.background), furthest(fallback));
+        assert_eq!(found, (page, bar), "{density:?} dark={dark}");
+    }
+}
+
+#[test]
+fn pane_colours_stay_near_apples() {
+    // What is see-through on the sidebar's pane: a row's fills, and the icon of its header's button.
+    for density in [Density::Touch, Density::Compact] {
+        for dark in [false, true] {
+            let (colors, apple) = (
+                glass(dark, density).colors,
+                apple_colors(dark, density, None),
+            );
+            for role in [ColorRole::Hover, ColorRole::FillPressed, ColorRole::Icon] {
+                let drawn = over(colors.get(role), colors.chrome);
+                let apart = steps_apart(drawn, apple_over(apple.get(role), colors.chrome));
+                assert!(
+                    apart <= 3,
+                    "{density:?} dark={dark} {role:?}: {apart} steps"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hover_stays_short_of_the_press_everywhere() {
+    // On the sidebar's pane, the page, a card and a bar. One exception, Apple's own: the dark pressed
+    // grey at `Touch` is an opaque 58, which the hover reaches on a card and passes by a little on a
+    // pane or a bar. A finger does not hover.
+    for density in [Density::Touch, Density::Compact] {
+        for dark in [false, true] {
+            let theme = glass(dark, density);
+            let t = theme.colors;
+            let bar = glass_materials(&theme)[0].fallback;
+            for base in [t.chrome, t.background, t.surface, bar] {
+                let step = |role| {
+                    let drawn = over(t.get(role), base);
+                    luminance(drawn) - luminance(base)
+                };
+                let (hover, press) = (step(ColorRole::Hover), step(ColorRole::FillPressed));
+                let share = hover / press;
+                let exempt = density == Density::Touch && dark;
+                let most = if exempt { 1.3 } else { 0.95 };
+                assert!(
+                    share > 0.2 && share < most,
+                    "{density:?} dark={dark} {base:?}: {share:.2}"
+                );
             }
         }
     }
@@ -515,8 +761,12 @@ fn danger_roles_are_apples_system_red() {
             let t = glass(dark, density).colors;
             assert_eq!(t.danger_fill, red, "{density:?} dark={dark}");
             assert_eq!(t.danger_fill, t.danger, "the fill is the danger colour");
-            assert_eq!(t.danger_hover, c(red.0, red.1, red.2, 217));
-            assert_eq!(t.danger_pressed, c(red.0, red.1, red.2, 179));
+            for (role, alpha) in [
+                (ColorRole::DangerHover, 217),
+                (ColorRole::DangerPressed, 179),
+            ] {
+                assert_draws(&t, role, c(red.0, red.1, red.2, alpha), "dimmed");
+            }
             assert_eq!(t.on_danger, rgb(255, 255, 255));
         }
     }
@@ -606,6 +856,89 @@ fn reduce_transparency_makes_glass_opaque() {
 }
 
 #[test]
+fn glass_sidebar_matches_the_mac_table() {
+    for density in [Density::Touch, Density::Compact] {
+        for (dark, pane, tint, edge, blue) in [
+            (
+                false,
+                rgb(231, 231, 232),
+                c(226, 226, 229, 128),
+                c(0, 0, 0, 18),
+                rgb(0, 136, 255),
+            ),
+            (
+                true,
+                rgb(37, 38, 40),
+                c(46, 47, 50, 115),
+                c(0, 0, 0, 71),
+                rgb(0, 145, 255),
+            ),
+        ] {
+            let what = format!("{density:?} dark={dark}");
+            let theme = glass(dark, density);
+            let t = theme.colors;
+            assert_eq!(t.chrome, pane, "{what}: the window matches the pane");
+            // The label colours as Apple draws them on the pane, opaque: they are on it alone.
+            let apple = apple_colors(dark, density, None);
+            assert_eq!(t.on_chrome, apple_over(apple.on_surface, pane), "{what}");
+            let muted = apple_over(apple.on_surface_muted, pane);
+            assert_eq!(t.on_chrome_muted, muted, "{what}");
+            assert_eq!(t.sidebar_icon, blue, "{what}: the accent");
+            assert_eq!(t.sidebar_selected, blue, "{what}: Apple's blue");
+            assert_eq!(t.on_sidebar_selected, rgb(255, 255, 255), "{what}");
+            let g = glass_of(theme.materials.get(MaterialRole::Sidebar));
+            assert_eq!((g.tint, g.tint_clear, g.fallback), (tint, tint, pane));
+            assert_eq!((g.blur_dp, g.border), (22.0, (0.5, edge)), "{what}");
+            let s = theme.controls.sidebar;
+            assert_eq!(
+                [
+                    s.width,
+                    s.row_height,
+                    s.row_radius,
+                    s.row_inset,
+                    s.pane_inset,
+                    s.content_inset,
+                    s.content_radius,
+                    s.pane_radius,
+                ],
+                [236.0, 28.0, 8.0, 10.0, 8.0, 0.0, 0.0, 8.0],
+                "{what}"
+            );
+            assert_eq!(s.hover, (ColorRole::Hover, 1.0));
+            assert!(!s.selected_lift, "a blue row casts no shadow");
+            for flags in [
+                [true, false, false],
+                [false, true, false],
+                [false, false, true],
+            ] {
+                let solid = glass_with(dark, density, flags);
+                let g = glass_of(solid.materials.get(MaterialRole::Sidebar));
+                assert_eq!((g.tint, g.blur_dp, g.fallback), (pane, 0.0, pane), "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn sidebar_row_rings_meet_three_to_one() {
+    // The row is filled with the accent, which the ring of every other control is drawn in: on
+    // this row the ring takes the label's white.
+    for density in [Density::Touch, Density::Compact] {
+        for dark in [false, true] {
+            let theme = glass(dark, density);
+            let t = theme.colors;
+            let selected = contrast(t.on_sidebar_selected, t.sidebar_selected);
+            check_new(density, dark, "ring/selected row", selected, 3.0);
+            let ring = t.get(theme.controls.sidebar.focus_role);
+            let wanted = if dark { t.primary } else { rgb(0, 113, 227) };
+            assert_eq!(ring, wanted, "{density:?} dark={dark}");
+            let other = contrast(ring, t.chrome);
+            check_new(density, dark, "ring/pane", other, 3.0);
+        }
+    }
+}
+
+#[test]
 fn power_saving_makes_glass_opaque() {
     for dark in [false, true] {
         for density in [Density::Touch, Density::Compact] {
@@ -647,9 +980,12 @@ fn the_accent_reaches_the_accent_roles() {
         let Rgba(r, g, b, _) = color;
         assert_eq!(colors.get(ColorRole::Primary), color);
         assert_eq!(colors.get(ColorRole::PrimaryFill), color);
-        assert_eq!(colors.get(ColorRole::Focus), Rgba(r, g, b, 128));
-        assert_eq!(colors.get(ColorRole::PrimaryPressed), Rgba(r, g, b, 179));
+        assert_eq!(colors.get(ColorRole::Focus), Rgba(r, g, b, 255));
+        let pressed = Rgba(r, g, b, 179);
+        assert_draws(&colors, ColorRole::PrimaryPressed, pressed, "pressed");
         assert_eq!(colors.get(ColorRole::OnPrimary), Rgba(255, 255, 255, 255));
+        assert_eq!(colors.get(ColorRole::SidebarSelected), color);
+        assert_eq!(colors.get(ColorRole::SidebarIcon), color);
     }
 }
 
@@ -672,8 +1008,30 @@ fn home(density: Density, width_px: u32, scale: f32) -> TestApp {
 /// A narrow phone viewport and a wide window of 960 dp.
 const VIEWPORTS: [(u32, f32); 2] = [(1080, 2.75), (1920, 2.0)];
 
+/// The node the page shows: a wide `Compact` window's sidebar names the same pages at its start, so
+/// of two nodes the one further in.
+fn on_page(app: &mut TestApp, find: &Finder) -> framebind_test::FoundNode {
+    let found = app.nodes(find).into_iter();
+    let further = |a: &framebind_test::FoundNode, b: &framebind_test::FoundNode| {
+        a.bounds_dp.x0.total_cmp(&b.bounds_dp.x0)
+    };
+    found.max_by(further).expect("the page shows it")
+}
+
+/// Opens the page `name` from the sidebar of a `Compact` gallery, which a narrow window shows over the
+/// page from its button. The home screen lists the pages too, after the sidebar.
+fn open_from_sidebar(app: &mut TestApp, name: &str) {
+    if !app.shows(&Finder::label("Gallery").and_role(Role::List)) {
+        app.tap(&Finder::label("Sidebar").and_role(Role::Button));
+        app.settle();
+    }
+    let rows = app.nodes(&Finder::label(name).and_role(Role::ListItem));
+    let (x, y) = rows[0].middle_dp();
+    app.tap_at(x, y);
+}
+
 fn height_of(app: &mut TestApp, label: &str) -> f64 {
-    let bounds = app.node(&Finder::label(label)).bounds_dp;
+    let bounds = on_page(app, &Finder::label(label)).bounds_dp;
     bounds.y1 - bounds.y0
 }
 
@@ -778,7 +1136,7 @@ fn glass_home_groups_take_the_group_radius() {
             // The Counter group holds Add one, the Appearance group the theme control, the
             // Pages group the List row: each in a group of the group radius.
             for label in ["Add one", "Theme choice", "List"] {
-                let node = app.node(&Finder::label(label));
+                let node = on_page(&mut app, &Finder::label(label));
                 assert!(
                     groups.iter().any(|g| holds(*g, &node, scale)),
                     "{density:?} at {width_px} px: {label} in a group of radius {radius}"
@@ -790,19 +1148,18 @@ fn glass_home_groups_take_the_group_radius() {
 
 #[test]
 fn glass_pages_rows_draw_their_tile_roles() {
-    use framebind_test::accesskit::Role;
-    // The mock-up's List blue, Gestures orange, Motion purple and Text indigo, then the five
-    // system colours in turn.
+    // The five system colours in turn, in the order of the gallery's pages.
     let table = [
         ("List", ColorRole::TileBlue),
-        ("Gestures", ColorRole::TileOrange),
-        ("Motion", ColorRole::TilePurple),
-        ("Text", ColorRole::TileIndigo),
-        ("Fields", ColorRole::TileGreen),
-        ("Plugins", ColorRole::TileBlue),
-        ("Drawing", ColorRole::TileOrange),
-        ("Widgets", ColorRole::TilePurple),
-        ("Lab", ColorRole::TileIndigo),
+        ("Lists", ColorRole::TileOrange),
+        ("Gestures", ColorRole::TilePurple),
+        ("Motion", ColorRole::TileIndigo),
+        ("Text", ColorRole::TileGreen),
+        ("Fields", ColorRole::TileBlue),
+        ("Plugins", ColorRole::TileOrange),
+        ("Drawing", ColorRole::TilePurple),
+        ("Widgets", ColorRole::TileIndigo),
+        ("Lab", ColorRole::TileGreen),
     ];
     let (width_px, scale) = VIEWPORTS[0];
     for dark in [false, true] {
@@ -829,8 +1186,43 @@ fn glass_pages_rows_draw_their_tile_roles() {
 }
 
 #[test]
+fn wide_home_draws_the_glass_sidebar_fallback() {
+    let (width_px, scale) = VIEWPORTS[1];
+    for dark in [false, true] {
+        let mut app = home(Density::Compact, width_px, scale);
+        app.app_mut().set_system_dark(dark);
+        app.settle();
+        let theme = glass(dark, Density::Compact);
+        let pane = glass_of(theme.materials.get(MaterialRole::Sidebar));
+        let (style, fill) = (theme.controls.sidebar, to_linear_premul(pane.fallback));
+        let quads = testing::instances(app.scene()).quads;
+        let found: Vec<_> = quads
+            .iter()
+            .filter(|q| q.fill == fill && q.bounds[2] == style.width * scale)
+            .collect();
+        assert_eq!(found.len(), 1, "one pane, dark {dark}");
+        assert_eq!(found[0].bounds[0], style.pane_inset * scale);
+        assert_eq!(found[0].radii, [style.pane_radius * scale; 4]);
+        assert_eq!(found[0].border_width, 0.5 * scale);
+        // The selected row is Apple's blue, with no shadow.
+        let blue = to_linear_premul(theme.colors.sidebar_selected);
+        let row = app.nodes(&Finder::label("Home"))[0].bounds_dp;
+        assert!(
+            quads
+                .iter()
+                .any(|q| q.fill == blue && q.bounds[1] == row.y0 as f32 * scale)
+        );
+        assert!(
+            testing::instances(app.scene())
+                .shadows
+                .iter()
+                .all(|s| { s.bounds[0] > (style.width + 2.0 * style.pane_inset) * scale })
+        );
+    }
+}
+
+#[test]
 fn glass_tab_pages_groups_take_the_group_radius() {
-    use framebind_test::accesskit::Role;
     // A control of each page and the role it is found by: on the Pages page two rows, on the
     // Fields page the first form row's field and the last one's, on the Lab page the Look
     // control's segment and the first report row.
@@ -848,8 +1240,17 @@ fn glass_tab_pages_groups_take_the_group_radius() {
     for (density, radius) in [(Density::Touch, 26.0), (Density::Compact, 12.0)] {
         for (width_px, scale) in VIEWPORTS {
             for (tab, controls) in pages {
+                let sidebar = density == Density::Compact;
+                // The Pages page is a tab's: the sidebar lists the pages itself.
+                if sidebar && tab == "Pages" {
+                    continue;
+                }
                 let mut app = home(density, width_px, scale);
-                app.tap(&Finder::label(tab).and_role(Role::Tab));
+                if sidebar {
+                    open_from_sidebar(&mut app, tab);
+                } else {
+                    app.tap(&Finder::label(tab).and_role(Role::Tab));
+                }
                 app.settle();
                 let groups: Vec<[f32; 4]> = testing::instances(app.scene())
                     .quads
@@ -858,7 +1259,7 @@ fn glass_tab_pages_groups_take_the_group_radius() {
                     .map(|q| q.bounds)
                     .collect();
                 for (label, role) in controls {
-                    let node = app.node(&Finder::label(label).and_role(role));
+                    let node = on_page(&mut app, &Finder::label(label).and_role(role));
                     assert!(
                         groups.iter().any(|g| holds(*g, &node, scale)),
                         "{density:?} at {width_px} px, {tab}: {label} in a group of radius {radius}"
@@ -1198,7 +1599,7 @@ fn new_roles(density: Density, dark: bool) -> [(ColorRole, Rgba); 19] {
         (_, true) => c(235, 235, 245, 77),
     };
     // The secondary label (the icon colour) and the pressed fill are the palette's own.
-    let theme = glass(dark, density).colors;
+    let apple = apple_colors(dark, density, None);
     // `systemFill`: 120, 120, 128 at 0.20 in light and 0.36 in dark on the iPhone (design 4.4);
     // the Mac's mini switch is the accent on black or white at alpha 25 (measured, L33).
     let (on, off) = match (density, dark) {
@@ -1225,10 +1626,10 @@ fn new_roles(density: Density, dark: bool) -> [(ColorRole, Rgba); 19] {
         (ColorRole::AccentTint, c(blue.0, blue.1, blue.2, 31)),
         (ColorRole::AccentTintStrong, c(blue.0, blue.1, blue.2, 51)),
         (ColorRole::OnSurfaceFaint, faint),
-        (ColorRole::Icon, theme.on_surface_muted),
+        (ColorRole::Icon, apple.on_surface_muted),
         (ColorRole::ChipOn, rgb(0, 113, 227)),
         (ColorRole::OnChipOn, rgb(255, 255, 255)),
-        (ColorRole::FillPressed, theme.surface_pressed),
+        (ColorRole::FillPressed, apple.surface_pressed),
         (ColorRole::SwitchKnob, rgb(255, 255, 255)),
         (ColorRole::SwitchOff, off),
         (ColorRole::SwitchOffHover, off),
@@ -1241,7 +1642,7 @@ fn glass_control_tokens_match_the_tables() {
         for dark in [false, true] {
             let colors = glass(dark, density).colors;
             for (role, want) in new_roles(density, dark) {
-                assert_eq!(colors.get(role), want, "{density:?} dark={dark} {role:?}");
+                assert_draws(&colors, role, want, &format!("{density:?} dark={dark}"));
             }
         }
     }
@@ -1353,8 +1754,15 @@ fn glass_display_and_number_follow_apples_styles() {
 const NEW_EXCEPTIONS: &[(Density, bool, &str, f64)] = &[
     (Density::Touch, false, "accent/tint", 3.05),
     (Density::Compact, false, "accent/tint", 3.05),
-    (Density::Compact, true, "accent/tint", 3.42),
+    (Density::Compact, true, "accent/tint", 3.46),
     (Density::Compact, false, "control_accent/background", 2.97),
+    (Density::Compact, false, "focus/background", 2.97),
+    // The sidebar's pane in light: Apple's blue as a row's icon, which stands beside its label. The
+    // focus ring of a row takes the darker blue of a filled button, 3.80:1.
+    (Density::Touch, false, "sidebar_icon/pane", 2.84),
+    (Density::Compact, false, "sidebar_icon/pane", 2.84),
+    (Density::Touch, false, "focus/track on background", 2.75),
+    (Density::Compact, false, "focus/track on background", 2.59),
     (Density::Touch, false, "switch_on/surface", 2.21),
     (Density::Touch, false, "switch_on/background", 1.98),
     (Density::Compact, false, "switch_on/background", 2.97),
@@ -1430,6 +1838,19 @@ fn control_edges_meet_three_to_one() {
             let pairs = [
                 ("control_accent/surface", t.control_accent, t.surface),
                 ("control_accent/background", t.control_accent, t.background),
+                ("focus/surface", t.focus, t.surface),
+                ("focus/background", t.focus, t.background),
+                // A segment's ring lies on the track, whose fill is see-through.
+                ("focus/track", t.focus, over(t.segment_track, t.surface)),
+                (
+                    "focus/track on background",
+                    t.focus,
+                    over(t.segment_track, t.background),
+                ),
+                // A row's icon beside its label, and the button that hides the sidebar.
+                ("sidebar_icon/pane", t.sidebar_icon, t.chrome),
+                ("icon/background", t.icon, t.background),
+                ("icon/surface", t.icon, t.surface),
                 ("switch_on/surface", t.switch_on, t.surface),
                 ("switch_on/background", t.switch_on, t.background),
                 ("switch_off/surface", t.switch_off, t.surface),
@@ -1441,6 +1862,10 @@ fn control_edges_meet_three_to_one() {
             ];
             for (name, edge, base) in pairs {
                 check_new(density, dark, name, contrast(edge, base), 3.0);
+            }
+            for glass in glass_materials(&glass(dark, density)) {
+                let ratio = contrast(t.focus, glass.fallback);
+                check_new(density, dark, "focus/fallback", ratio, 3.0);
             }
             let track = over(t.switch_off, t.surface);
             check_new(
@@ -1613,8 +2038,12 @@ fn the_accent_drives_the_glass_control_roles() {
         let color = if dark { accent.dark } else { accent.light };
         assert_eq!(themed.control_accent, color, "dark {dark}");
         assert_eq!(themed.chip_on, color, "the chip's fill is the accent");
-        assert_eq!(themed.accent_tint, c(color.0, color.1, color.2, 31));
-        assert_eq!(themed.accent_tint_strong, c(color.0, color.1, color.2, 51));
+        for (role, alpha) in [
+            (ColorRole::AccentTint, 31),
+            (ColorRole::AccentTintStrong, 51),
+        ] {
+            assert_draws(&themed, role, with_alpha(color, alpha), "the tint");
+        }
         // Apple's switch stays green and the tiles stay system colours whatever the tint.
         for role in [
             ColorRole::SwitchOn,
@@ -1725,7 +2154,7 @@ fn existing_tokens_do_not_move() {
     ] {
         let colors = glass(dark, density).colors;
         for (role, want) in OLD_ROLES.into_iter().zip(table) {
-            assert_eq!(colors.get(role), *want, "{density:?} dark={dark} {role:?}");
+            assert_draws(&colors, role, *want, &format!("{density:?} dark={dark}"));
         }
     }
     let controls = |density| {
@@ -1830,7 +2259,7 @@ const GLASS_TOUCH_LIGHT_OLD: [Rgba; 24] = [
     Rgba(60, 60, 67, 74),
     Rgba(118, 118, 128, 31),
     Rgba(120, 120, 128, 41),
-    Rgba(0, 136, 255, 128),
+    Rgba(0, 136, 255, 255),
     Rgba(0, 113, 227, 255),
     Rgba(235, 235, 235, 255),
     Rgba(255, 56, 60, 255),
@@ -1857,7 +2286,7 @@ const GLASS_TOUCH_DARK_OLD: [Rgba; 24] = [
     Rgba(84, 84, 88, 166),
     Rgba(118, 118, 128, 61),
     Rgba(120, 120, 128, 82),
-    Rgba(0, 145, 255, 128),
+    Rgba(0, 145, 255, 255),
     Rgba(0, 113, 227, 255),
     Rgba(42, 42, 43, 255),
     Rgba(255, 66, 69, 255),
@@ -1884,7 +2313,7 @@ const GLASS_COMPACT_LIGHT_OLD: [Rgba; 24] = [
     Rgba(0, 0, 0, 26),
     Rgba(118, 118, 128, 31),
     Rgba(120, 120, 128, 41),
-    Rgba(0, 136, 255, 128),
+    Rgba(0, 136, 255, 255),
     Rgba(0, 113, 227, 255),
     Rgba(235, 235, 235, 255),
     Rgba(255, 56, 60, 255),
@@ -1911,7 +2340,7 @@ const GLASS_COMPACT_DARK_OLD: [Rgba; 24] = [
     Rgba(255, 255, 255, 31),
     Rgba(118, 118, 128, 61),
     Rgba(120, 120, 128, 82),
-    Rgba(0, 145, 255, 128),
+    Rgba(0, 145, 255, 255),
     Rgba(0, 113, 227, 255),
     Rgba(42, 42, 43, 255),
     Rgba(255, 66, 69, 255),
@@ -1925,7 +2354,6 @@ const GLASS_COMPACT_DARK_OLD: [Rgba; 24] = [
 
 /// The gallery's List page with the Glass look at `density`, on a tall phone viewport.
 fn glass_list(density: Density) -> TestApp {
-    use framebind_test::accesskit::Role;
     let (width_px, scale) = VIEWPORTS[0];
     let mut app = home(density, width_px, scale);
     app.tap(&Finder::label("List").and_role(Role::ListItem));
@@ -1935,7 +2363,6 @@ fn glass_list(density: Density) -> TestApp {
 
 #[test]
 fn glass_list_rows_take_the_two_line_height() {
-    use framebind_test::accesskit::Role;
     for (density, height) in [(Density::Touch, 62.0), (Density::Compact, 42.0)] {
         let mut app = glass_list(density);
         let row = app
@@ -1958,7 +2385,6 @@ fn glass_list_rows_take_the_two_line_height() {
 
 #[test]
 fn glass_list_groups_take_the_group_radius() {
-    use framebind_test::accesskit::Role;
     let (_, scale) = VIEWPORTS[0];
     for (density, radius) in [(Density::Touch, 26.0), (Density::Compact, 12.0)] {
         let mut app = glass_list(density);
@@ -2044,8 +2470,9 @@ fn compact_switch_tracks_take_the_mac_colours() {
         } else {
             c(0, 0, 0, 25)
         };
-        assert_eq!(t.switch_off, off, "dark {dark}");
-        assert_eq!(t.get(ColorRole::SwitchOffHover), off, "dark {dark}");
+        for role in [ColorRole::SwitchOff, ColorRole::SwitchOffHover] {
+            assert_draws(&t, role, off, &format!("dark {dark}"));
+        }
         // The on track follows an app's accent, as the Mac's does.
         let themed = GLASS
             .with_accent(accent)

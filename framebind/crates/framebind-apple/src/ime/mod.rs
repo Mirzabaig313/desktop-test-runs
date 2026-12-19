@@ -96,7 +96,9 @@ pub(crate) fn capped_end(start: usize, end: usize) -> usize {
 ///
 /// A secret, masked or revealed, has `EDITOR_SECURE`, `EDITOR_NO_SUGGESTIONS` and
 /// `EDITOR_NO_WRITING_TOOLS` with the ASCII keyboard and no capitals: a reveal changes what the
-/// framework draws, not what the system does with the input, so it changes no trait. Email, URL,
+/// framework draws, not what the system does with the input, so it changes no trait. A field that
+/// allows no copy has `EDITOR_NO_SUGGESTIONS` and `EDITOR_NO_WRITING_TOOLS`: it says that its text
+/// stays in the field, and both hand the text to a service of the system. Email, URL,
 /// number and secret fields capitalize nothing. A multi-line field's Return types a newline, so
 /// its return key is the default one.
 pub(crate) fn editor_traits(config: &InputConfig) -> Traits {
@@ -118,9 +120,12 @@ pub(crate) fn editor_traits(config: &InputConfig) -> Traits {
     };
     let mut flags = 0;
     if secret {
-        flags |= EDITOR_SECURE | EDITOR_NO_WRITING_TOOLS;
+        flags |= EDITOR_SECURE;
     }
-    if secret || !config.suggestions {
+    if secret || !config.copy_allowed {
+        flags |= EDITOR_NO_WRITING_TOOLS;
+    }
+    if secret || !config.copy_allowed || !config.suggestions {
         flags |= EDITOR_NO_SUGGESTIONS;
     }
     if multiline {

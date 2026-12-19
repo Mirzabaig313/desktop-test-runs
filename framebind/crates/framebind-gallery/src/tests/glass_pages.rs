@@ -22,12 +22,13 @@ const TALL_H: u32 = 9000;
 const LAB_H: u32 = 40_000;
 
 /// The fields of the Fields page in order, as accessibility services name them.
-const FIELDS: [&str; 10] = [
+const FIELDS: [&str; 11] = [
     "Name",
     "Email",
     "Password",
     "Note",
     "Code",
+    "Digits",
     "Nickname",
     "Read only",
     "Disabled",
@@ -158,7 +159,7 @@ fn glass_pages_page_lists_every_page() {
     one(&u, Role::Heading, "Pages");
     let pages = one(&u, Role::List, "Pages");
     let (_, list) = u.nodes.iter().find(|(i, _)| *i == pages).expect("list");
-    assert_eq!(list.size_of_set(), Some(9), "one group of nine");
+    assert_eq!(list.size_of_set(), Some(10), "one group of ten");
     let titles: Vec<&str> = Page::ALL.iter().map(|page| page.title()).collect();
     assert_eq!(named(&u, &[Role::ListItem]), titles);
     // Rows as on the Glass home: List's count as its value, and no subtitle.
@@ -192,13 +193,20 @@ fn glass_fields_keep_their_names_and_order() {
     );
     assert_eq!(
         lists(&u),
-        ["Account", "Note", "States"],
-        "three inset groups"
+        ["Account", "Note", "States", "Keys"],
+        "four inset groups"
     );
     let buttons = named(&u, &[Role::Button]);
     assert!(
         buttons.iter().any(|b| b == "Continue") && buttons.iter().any(|b| b == "Disable"),
         "{buttons:?}"
+    );
+    let sliders = named(&u, &[Role::Slider]);
+    assert_eq!(sliders, ["Number"], "the Keys box");
+    assert_eq!(
+        super::accessibility::holding(&u, "0 / 20").len(),
+        1,
+        "the nickname's counter"
     );
     // A form row's label is the field's name, read once: by the field.
     for name in FIELDS {
@@ -353,6 +361,22 @@ fn glass_lab_frame_rows_open_their_frames() {
 }
 
 #[test]
+fn layout_switch_keeps_the_keys_number() {
+    let mut p = phone_in(Layout::Soft, LAB_H);
+    show_tab(&mut p, "Fields");
+    let s = crate::fields::probe().expect("the Fields page is built");
+    p.app.update(|| s.number.set(8));
+    set_layout(&mut p, Layout::Glass);
+    let u = tree(&mut p.app);
+    let (_, number) = u
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Slider && n.label() == Some("Number"))
+        .expect("the Glass tree's Keys box");
+    assert_eq!(number.value(), Some("8"), "set in Soft, shown in Glass");
+}
+
+#[test]
 fn layout_switch_keeps_the_shared_state() {
     let mut p = phone_in(Layout::Soft, LAB_H);
     show_tab(&mut p, "Fields");
@@ -363,7 +387,11 @@ fn layout_switch_keeps_the_shared_state() {
     }));
     set_layout(&mut p, Layout::Glass);
     let u = tree(&mut p.app);
-    assert_eq!(lists(&u), ["Account", "Note", "States"], "the Glass tree");
+    assert_eq!(
+        lists(&u),
+        ["Account", "Note", "States", "Keys"],
+        "the Glass tree"
+    );
     assert_eq!(
         field_value(&u, "Name"),
         "Ana",

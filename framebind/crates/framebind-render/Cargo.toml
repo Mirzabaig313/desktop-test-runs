@@ -52,6 +52,12 @@ objc2-quartz-core = { workspace = true, features = [
   "objc2-metal",
 ] }
 
+[features]
+# The glass pass's code: the Metal blur passes today. `Kind::Glass`, `GlassInstance` and
+# `Scene::push_glass` exist in every build; with the feature or without it no
+# backend runs the pass, and each draws a glass surface as its fallback quad. `framebind-core`'s `glass` feature turns it on.
+glass = []
+
 [build-dependencies]
 naga = { workspace = true, features = ["wgsl-in", "spv-out", "msl-out"] }
 

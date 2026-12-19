@@ -33,6 +33,7 @@ mod element;
 mod fling;
 mod focus_handle;
 mod gesture;
+mod glass_level;
 mod icon;
 pub mod image;
 mod input;
@@ -56,6 +57,7 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub use accessibility::EXTRA_ACTION_CLASS;
 pub use activation::EnabledValue;
 pub use animation::{
     Animated, Easing, SpringConfig, Ticker, Timer, Tween, after, frame_time, spring, ticker, tween,
@@ -75,11 +77,12 @@ pub use fling::{
 };
 pub use focus_handle::FocusHandle;
 pub use gesture::{Axis, DOUBLE_TAP_NS, LONG_PRESS_MS, PanEvent, PanPhase};
+pub use glass_level::GlassLevel;
 pub use input::{BackEdge, BackEvent, PointerButton, PointerEvent, PointerKind, PointerPhase};
 pub use path::{FillRule, MAX_PATH_POINTS, MAX_PATH_VERBS, Path};
 pub use reactive::{
     FlushReport, Memo, Runtime, Scope, Signal, app_local, create_root_scope, create_scope, effect,
-    memo, on_cleanup, signal, untrack,
+    inherited, memo, on_cleanup, signal, untrack,
 };
 pub use scroll_input::{AxisScroll, ScrollInput, ScrollInputPhase};
 pub use semantics::RangeValue;
@@ -88,6 +91,7 @@ pub use style::{
     FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, MAX_FOCUS_RING_DP, MAX_TRANSFORM_SCALE,
     MIN_TRANSFORM_SCALE, ShadowStyle, Transform, Visual,
 };
+pub use text_input::EditFilter;
 pub use text_input::FieldKeyRules;
 pub use text_input::KeyCode;
 pub use text_input::{
@@ -99,7 +103,7 @@ pub use ui_channel::{
     MAX_INBOX_VALUES, SPAWN_QUEUE_CAPACITY, SPAWN_THREADS, UI_CHANNEL_CAPACITY, UiSendError,
     UiSender, spawn, ui_channel,
 };
-pub use view::{BuildCx, Env, View};
+pub use view::{BuildCx, Env, View, provide};
 pub use warnings::{Warning, warn};
 pub use window_size::{
     MIN_EXPANDED_WIDTH_DP, MIN_EXTRA_LARGE_WIDTH_DP, MIN_LARGE_WIDTH_DP, MIN_MEDIUM_WIDTH_DP,

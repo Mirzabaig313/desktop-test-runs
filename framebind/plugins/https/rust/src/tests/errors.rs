@@ -7,10 +7,7 @@ use framebind_core::plugin::PluginError;
 
 use super::delivered;
 use super::vectors::VECTORS;
-use crate::wire::{
-    CODE_CONNECT, CODE_IO, CODE_PLATFORM_STORES, CODE_REFUSED, CODE_TIMEOUT, CODE_TLS,
-    CODE_TOO_LARGE,
-};
+use crate::wire::ErrorCode;
 use crate::{HttpsError, MAX_BODY_BYTES, RequestFault, wire};
 
 /// What a platform half's error `code` maps to; the message is the half's and never read.
@@ -120,15 +117,16 @@ fn the_error_codes_match_the_file() {
         let (number, rest) = rest.split_once(' ').expect("a number, then a name");
         let (name, _) = rest.split_once(':').expect("a name, then a colon");
         let code = match name {
-            "connect" => CODE_CONNECT,
-            "timeout" => CODE_TIMEOUT,
-            "tls" => CODE_TLS,
-            "io" => CODE_IO,
-            "too large" => CODE_TOO_LARGE,
-            "refused" => CODE_REFUSED,
-            "platform stores" => CODE_PLATFORM_STORES,
+            "connect" => ErrorCode::Connect,
+            "timeout" => ErrorCode::Timeout,
+            "tls" => ErrorCode::Tls,
+            "io" => ErrorCode::Io,
+            "too large" => ErrorCode::TooLarge,
+            "refused" => ErrorCode::Refused,
+            "platform stores" => ErrorCode::PlatformStores,
             _ => panic!("an unknown code name: {name}"),
-        };
+        }
+        .code();
         assert_eq!(number, code.to_string(), "{name}");
         found.push(code);
     }

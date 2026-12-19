@@ -18,6 +18,14 @@ mod backend;
 mod device;
 mod encode;
 mod flow;
+#[cfg_attr(
+    all(not(test), feature = "glass"),
+    expect(
+        dead_code,
+        reason = "no frame runs the glass pass, so only the tests run the blur passes"
+    )
+)]
+#[cfg(any(test, feature = "glass"))]
 mod glass;
 mod layer;
 mod layout;

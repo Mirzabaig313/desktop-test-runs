@@ -8,11 +8,13 @@ use std::rc::Rc;
 
 use framebind_core::{
     Align, BuildCx, Dimension, Direction, Edges, ElementId, EnabledValue, IconData, Justify,
-    LayoutStyle, Role, Semantics, View, Visual,
+    LayoutStyle, Rgba, Role, Semantics, View, Visual,
 };
 
 use crate::TextValue;
 use crate::containers::hidden;
+use crate::focus_ring::focus_ring;
+use crate::hover::{Hover, blended};
 use crate::look::{ThemeSource, theme_source};
 use crate::theme::{SPACE, TypeRole};
 
@@ -213,8 +215,8 @@ fn bind_track(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     });
 }
 
-/// One segment: its icon and label in a row, the focus ring around it, and the tap that
-/// chooses it.
+/// One segment: its icon and label in a row, the focus ring around it, its hover while it is not
+/// chosen, and the tap that chooses it.
 fn build_segment(cx: &mut BuildCx, shared: &Shared, index: usize, item: Segment) -> ElementId {
     let Segment {
         label,
@@ -222,20 +224,25 @@ fn build_segment(cx: &mut BuildCx, shared: &Shared, index: usize, item: Segment)
         icon_only,
     } = item;
     let seg = cx.element();
+    let lit = Lit {
+        shared: shared.clone(),
+        index,
+        hover: Hover::new(),
+    };
     let mut parts = Vec::new();
     if let Some(icon) = icon {
-        let (source, selected) = (shared.source, Rc::clone(&shared.selected));
-        let glyph = cx.icon(icon, ICON_DP, move || {
-            label_color(&source, selected() == index)
-        });
+        let glyph_lit = lit.clone();
+        let glyph = cx.icon(icon, ICON_DP, move || glyph_lit.label_color());
         cx.bind_semantics(glyph, hidden);
         parts.push(glyph);
     }
     if icon.is_none() || !icon_only {
-        parts.push(label_text(cx, shared, index, &label));
+        parts.push(label_text(cx, &lit, &label));
     }
     cx.set_children(seg, &parts);
-    bind_segment_look(cx, seg, shared);
+    let shown = lit.clone();
+    lit.hover.follow_while(cx, seg, move || shown.shows_hover());
+    bind_segment_look(cx, seg, lit);
     wire_input(cx, seg, shared, index);
     let (selected, usable) = (Rc::clone(&shared.selected), shared.clone());
     cx.bind_semantics(seg, move || Semantics {
@@ -249,38 +256,58 @@ fn build_segment(cx: &mut BuildCx, shared: &Shared, index: usize, item: Segment)
     seg
 }
 
-/// The colour of a label or an icon: the thumb's own for the chosen segment, the track's for
-/// the others.
-fn label_color(source: &ThemeSource, chosen: bool) -> framebind_core::Rgba {
-    let colors = source.get().colors;
-    if chosen {
-        colors.on_surface
-    } else {
-        colors.on_segment_track
+/// What one segment's colours follow: the choice, and the pointer over it.
+#[derive(Clone)]
+struct Lit {
+    shared: Shared,
+    index: usize,
+    hover: Hover,
+}
+
+impl Lit {
+    fn is_chosen(&self) -> bool {
+        (self.shared.selected)() == self.index
+    }
+
+    /// Whether the pointer shows on the segment: never while it is chosen, as the thumb under it is
+    /// its look.
+    fn shows_hover(&self) -> bool {
+        !self.is_chosen() && self.shared.is_usable()
+    }
+
+    /// How strongly the segment shows the pointer.
+    fn strength(&self) -> f32 {
+        self.hover.strength(self.shows_hover())
+    }
+
+    /// The colour of a label or an icon: the thumb's own for the chosen segment; the track's for
+    /// the others, and the text colour under the pointer.
+    fn label_color(&self) -> Rgba {
+        let colors = self.shared.source.get().colors;
+        if self.is_chosen() {
+            return colors.on_surface;
+        }
+        let rest = Some(colors.on_segment_track);
+        blended(rest, colors.on_surface, self.strength()).unwrap_or(colors.on_surface)
     }
 }
 
 /// The label: one line in the label type, bolder while chosen where the look says so. Its
 /// semantics are hidden, as the segment's own name says it.
-fn label_text(
-    cx: &mut BuildCx,
-    shared: &Shared,
-    index: usize,
-    label: &Reader<String>,
-) -> ElementId {
-    let (source, selected, read) = (shared.source, Rc::clone(&shared.selected), Rc::clone(label));
+fn label_text(cx: &mut BuildCx, lit: &Lit, label: &Reader<String>) -> ElementId {
+    let (lit, read) = (lit.clone(), Rc::clone(label));
     let text = cx.text(
         move || read(),
         move || {
-            let theme = source.get();
-            let chosen = selected() == index;
+            let theme = lit.shared.source.get();
+            let chosen = lit.is_chosen();
             let mut style = theme.type_scale.get(TypeRole::Label);
             if let (true, Some(weight)) = (chosen, theme.controls.segmented.selected_weight) {
                 style = style.with_weight(weight);
             }
             (
                 style.text_style().with_max_lines(Some(1)),
-                label_color(&source, chosen),
+                lit.label_color(),
             )
         },
     );
@@ -288,10 +315,10 @@ fn label_text(
     text
 }
 
-/// A segment's layout (equal share of the row, as tall as the thumb), its focus ring in the
-/// thumb's shape, and the hit area that reaches the look's target.
-fn bind_segment_look(cx: &mut BuildCx, seg: ElementId, shared: &Shared) {
-    let source = shared.source;
+/// A segment's layout (equal share of the row, as tall as the thumb), its hover fill and focus ring
+/// in the thumb's shape, and the hit area that reaches the look's target.
+fn bind_segment_look(cx: &mut BuildCx, seg: ElementId, lit: Lit) {
+    let source = lit.shared.source;
     cx.bind_layout(seg, move || {
         let style = source.get().controls.segmented;
         LayoutStyle {
@@ -313,17 +340,10 @@ fn bind_segment_look(cx: &mut BuildCx, seg: ElementId, shared: &Shared) {
     });
     cx.bind_visual(seg, move || {
         let theme = source.get();
-        let controls = theme.controls;
-        Visual::default()
-            .radii([thumb::radii(&theme).1; 4])
-            .focus_ring(theme.colors.focus)
-            .focus_ring_width(controls.focus_ring_width)
-            .focus_ring_offset(controls.focus_ring_offset)
-            .focus_ring_gap(
-                controls
-                    .focus_ring_gap
-                    .then_some(theme.colors.segment_track),
-            )
+        let visual = Visual::default()
+            .background(blended(None, theme.colors.hover, lit.strength()))
+            .radii([thumb::radii(&theme).1; 4]);
+        focus_ring(visual, &theme, theme.colors.segment_track)
     });
     cx.bind_hit_outset(seg, move || {
         let controls = source.get().controls;

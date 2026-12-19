@@ -91,7 +91,7 @@ fn home_reads_in_the_mock_ups_order() {
             &top,
             &[
                 (Role::Heading, "Gallery"),
-                (Role::Label, "9 pages and 2 plugins"),
+                (Role::Label, "10 pages and 2 plugins"),
                 (Role::Heading, "Counter"),
                 (Role::Label, "A signal, no rebuild"),
                 (Role::Label, "0"),
@@ -108,8 +108,8 @@ fn home_reads_in_the_mock_ups_order() {
         ),
         "{top:?}"
     );
-    // The rows below the fold are in the tree once the page scrolls to them: all nine, in the
-    // order of the page table, in a list of nine.
+    // The rows below the fold are in the tree once the page scrolls to them: all ten, in the
+    // order of the page table, in a list of ten.
     scroll_to_end(&mut p);
     let end = reads(&mut p);
     let titles: Vec<(Role, &str)> = Page::ALL
@@ -124,7 +124,7 @@ fn home_reads_in_the_mock_ups_order() {
         .iter()
         .find(|(id, _)| *id == list)
         .expect("the list");
-    assert_eq!(node.size_of_set(), Some(9), "a list of nine");
+    assert_eq!(node.size_of_set(), Some(10), "a list of ten");
 }
 
 #[test]
@@ -177,6 +177,12 @@ fn the_page_table_matches_the_mock_up() {
     use framebind_widgets::icons;
     let table = [
         (Page::List, "10,000 rows", icons::LIST.name, Some("10,000")),
+        (
+            Page::Lists,
+            "Mixed rows, grids, sections",
+            icons::LAYOUT_GRID.name,
+            None,
+        ),
         (Page::Gestures, "Tap, drag, fling", icons::HAND.name, None),
         (
             Page::Motion,
@@ -256,12 +262,12 @@ fn subtitle_counts_the_real_pages_and_plugins() {
         crate::home::subtitle_line(),
         format!("{} pages and {PLUGIN_COUNT} plugins", Page::ALL.len())
     );
-    assert_eq!(Page::ALL.len(), 9);
+    assert_eq!(Page::ALL.len(), 10);
     assert_eq!(PLUGIN_COUNT, 2);
     let mut p = phone();
     p.settle();
     let u = tree(&mut p.app);
-    labelled_value(&u, "9 pages and 2 plugins");
+    labelled_value(&u, "10 pages and 2 plugins");
 }
 
 #[test]
@@ -444,10 +450,13 @@ pub(super) fn ops_until_rest(p: &mut Phone, event: impl FnOnce(&mut Phone)) -> u
 /// became the layout's keyed child, one box and one keyed binding more (2026-12-14). 354 before
 /// each font kept its shape plans (2026-12-15): the one run shaped finds its plan, 29 fewer.
 /// 325 before a run's glyphs went straight into the paragraph's list, with no list of the
-/// run's own (2026-12-15): 2 fewer.
-const ADD_ONE_OPS: u64 = 323;
-/// A tap on the Reduce motion row, to the end of the knob's slide: 2 more for the same shell.
-const REDUCE_MOTION_OPS: u64 = 316;
+/// run's own (2026-12-15): 2 fewer. 323 before effect and memo reruns kept their lists' room
+/// (2026-12-17).
+const ADD_ONE_OPS: u64 = 287;
+/// A tap on the Reduce motion row, to the end of the knob's slide. 316 before effect and memo
+/// reruns kept their lists' room (2026-12-17), when each frame of the slide reran the knob's
+/// binding with lists of its own.
+const REDUCE_MOTION_OPS: u64 = 172;
 
 #[test]
 fn add_one_and_the_switch_cost_their_pinned_counts() {

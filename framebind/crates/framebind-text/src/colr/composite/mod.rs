@@ -5,7 +5,7 @@
 //! Pixels are premultiplied sRGB. The spec asks for linear-light compositing; like browsers
 //! and Skia for COLRv1, we composite the sRGB values as they are (see `gradient`).
 
-use ttf_parser::colr::CompositeMode;
+use read_fonts::model::glyph::color::CompositeMode;
 
 use super::canvas::{Canvas, Pixel};
 
@@ -41,16 +41,16 @@ pub(super) fn composite(mode: CompositeMode, src: Pixel, dst: Pixel) -> Pixel {
     };
     match mode {
         M::Clear => [0.0; 4],
-        M::Source => src,
-        M::Destination => dst,
-        M::SourceOver => porter_duff(1.0, 1.0 - sa),
-        M::DestinationOver => porter_duff(1.0 - da, 1.0),
-        M::SourceIn => porter_duff(da, 0.0),
-        M::DestinationIn => porter_duff(0.0, sa),
-        M::SourceOut => porter_duff(1.0 - da, 0.0),
-        M::DestinationOut => porter_duff(0.0, 1.0 - sa),
-        M::SourceAtop => porter_duff(da, 1.0 - sa),
-        M::DestinationAtop => porter_duff(1.0 - da, sa),
+        M::Src => src,
+        M::Dest => dst,
+        M::SrcOver => porter_duff(1.0, 1.0 - sa),
+        M::DestOver => porter_duff(1.0 - da, 1.0),
+        M::SrcIn => porter_duff(da, 0.0),
+        M::DestIn => porter_duff(0.0, sa),
+        M::SrcOut => porter_duff(1.0 - da, 0.0),
+        M::DestOut => porter_duff(0.0, 1.0 - sa),
+        M::SrcAtop => porter_duff(da, 1.0 - sa),
+        M::DestAtop => porter_duff(1.0 - da, sa),
         M::Xor => porter_duff(1.0 - da, 1.0 - sa),
         // "lighter": the sum, clamped.
         M::Plus => {
@@ -71,10 +71,13 @@ pub(super) fn composite(mode: CompositeMode, src: Pixel, dst: Pixel) -> Pixel {
         M::Difference => separable(|cb, cs| (cb - cs).abs()),
         M::Exclusion => separable(|cb, cs| cb + cs - 2.0 * cb * cs),
         M::Multiply => separable(|cb, cs| cb * cs),
-        M::Hue => non_separable(|cb, cs| set_lum(set_sat(cs, sat(cb)), lum(cb))),
-        M::Saturation => non_separable(|cb, cs| set_lum(set_sat(cb, sat(cs)), lum(cb))),
-        M::Color => non_separable(|cb, cs| set_lum(cs, lum(cb))),
-        M::Luminosity => non_separable(|cb, cs| set_lum(cb, lum(cs))),
+        M::HslHue => non_separable(|cb, cs| set_lum(set_sat(cs, sat(cb)), lum(cb))),
+        M::HslSaturation => non_separable(|cb, cs| set_lum(set_sat(cb, sat(cs)), lum(cb))),
+        M::HslColor => non_separable(|cb, cs| set_lum(cs, lum(cb))),
+        M::HslLuminosity => non_separable(|cb, cs| set_lum(cb, lum(cs))),
+        // A mode the format does not define is Clear: "If an unrecognized value is
+        // encountered, COMPOSITE_CLEAR must be used" (the `COLR` chapter).
+        M::Unknown => [0.0; 4],
     }
 }
 

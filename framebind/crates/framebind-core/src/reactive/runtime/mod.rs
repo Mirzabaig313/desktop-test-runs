@@ -25,12 +25,20 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet};
 use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use framebind_text::hash::FxHashSet;
+
 use crate::unwind::keep_first_panic;
+use room::{Peaks, Queued, enqueue};
+
+mod inherited;
+mod room;
+
+pub use inherited::inherited;
+pub(crate) use inherited::provide_to;
 
 /// Rounds one [`Runtime::flush`] runs before it gives up on effects that keep re-scheduling
 /// each other (or themselves), reports `capped` and drops the rest.
@@ -168,6 +176,10 @@ pub(crate) enum Kind {
         /// One call of a handler or ticker (see `CallScopes`): disposed before the next call,
         /// so what lives longer (an `after` timer) is owned by the scope above it instead.
         call: bool,
+        /// The values [`inherited`] finds here, at most one per type; they drop with the scope.
+        /// A boxed slice, not a `Vec`: empty (nearly every scope) it has no heap block, and it
+        /// leaves the size of a node as it is, which every signal pays for.
+        provided: Box<[Rc<dyn Any>]>,
     },
     Signal {
         /// `None` only while `update` has the value out.
@@ -185,6 +197,9 @@ pub(crate) enum Kind {
         f: Option<Box<dyn FnMut()>>,
         /// Creation order, which is the order effects run in within a flush round.
         seq: u64,
+        /// Listed in `Graph::pending`: a write that reaches it again does not list it twice.
+        /// Cleared when a round takes the queue.
+        queued: bool,
     },
 }
 
@@ -212,11 +227,11 @@ struct Node {
     /// What this memo or effect read in its last run, in the order it read them (memos are
     /// pulled in that order). `at` is the reader's index in the source's `subscribers`. A
     /// source freed meanwhile stays listed until the next run; its id is dead, so every use
-    /// skips it.
+    /// skips it. Emptied, not freed, before each run (see `Graph::unsubscribe`).
     sources: Vec<Edge>,
-    /// The ids in `sources`, once there are more than `SOURCE_SCAN_MAX` of them; cleared with
-    /// `sources`.
-    source_set: Option<HashSet<NodeId>>,
+    /// The ids in `sources`, once a run read more than `SOURCE_SCAN_MAX` of them; emptied with
+    /// `sources` and kept, so later runs index their reads in it from the first.
+    source_set: Option<FxHashSet<NodeId>>,
     /// The memos and effects that read this node in their last run, in no particular order.
     /// `at` is this node's index in the reader's `sources`.
     subscribers: Vec<Edge>,
@@ -242,6 +257,22 @@ impl Node {
 /// indices are `u32`.
 fn position(len: usize) -> u32 {
     u32::try_from(len).expect("framebind-core: more than u32::MAX entries in one list")
+}
+
+/// Puts `value` in a signal's slot. The value goes into the box itself when nothing else holds
+/// the box, so a set allocates nothing. Otherwise a new box takes its place: during the signal's
+/// own `update` the slot is empty (this value then wins and the update's result is dropped), and
+/// under a `with` the reader holds the box, which keeps the old value.
+/// Gives back what is left to drop: the old value, moved out of its box, or the old box.
+fn replace_value<T: 'static>(slot: &mut Option<Value>, value: T) -> (Option<T>, Option<Value>) {
+    if let Some(place) = slot
+        .as_mut()
+        .and_then(Rc::get_mut)
+        .and_then(|any| any.downcast_mut::<T>())
+    {
+        return (Some(std::mem::replace(place, value)), None);
+    }
+    (None, slot.replace(Rc::new(value)))
 }
 
 struct Slot {
@@ -320,11 +351,31 @@ impl Arena {
 }
 
 /// Everything behind the one `RefCell`.
+///
+/// The working lists of a write and a flush (the walk's stack and set, the queue, the round,
+/// the pull's copies) belong to the graph and keep their room between uses, as each reader's
+/// own lists do, so a write and the runs it causes allocate nothing once the lists have grown
+/// to their size. The end of each flush bounds what they keep by the most any use needed since
+/// the previous flush ended (see `room.rs`).
 #[derive(Default)]
 struct Graph {
     arena: Arena,
-    /// Effects waiting for the next flush round, keyed by creation order.
-    pending: BTreeMap<u64, NodeId>,
+    /// Effects waiting for the next flush round, in the order they were reached. Each live
+    /// effect is listed at most once (its `queued` flag); a disposed one may stay listed until
+    /// the next round or compaction drops it (see `dead_pending`).
+    pending: Vec<Queued>,
+    /// Entries of `pending` whose effect was disposed since it was listed.
+    dead_pending: usize,
+    /// The room of the round a flush runs, kept between rounds and flushes.
+    round_room: Vec<Queued>,
+    /// The walk of [`Graph::mark_subscribers`]: its stack and the memos it passed.
+    walk_stack: Vec<(NodeId, State)>,
+    walk_visited: FxHashSet<NodeId>,
+    /// The copies of a `Check` reader's sources that `update_if_necessary` pulls, one range
+    /// per call on the stack (it recurses through memos).
+    pull: Vec<NodeId>,
+    /// The most each working list needed since the last flush ended.
+    peaks: Peaks,
     next_seq: u64,
     /// Nodes visited by marking, to test that propagation stays linear.
     #[cfg(test)]
@@ -369,16 +420,15 @@ impl Graph {
     /// leave dirty memos above clean, unqueued effects). Walking the whole downstream graph needs
     /// no such invariant: every effect downstream of a write is queued by that write, so no
     /// effect can miss a change. `visited` keeps it linear in the size of that graph.
+    ///
+    /// The stack and `visited` are the graph's own, emptied after the walk and kept.
     fn mark_subscribers(&mut self, id: NodeId) {
-        let Some(node) = self.arena.get(id) else {
-            return;
-        };
-        let mut stack: Vec<(NodeId, State)> = node
-            .subscribers
-            .iter()
-            .map(|sub| (sub.node, State::Dirty))
-            .collect();
-        let mut visited: HashSet<NodeId> = HashSet::new();
+        let mut stack = std::mem::take(&mut self.walk_stack);
+        let mut visited = std::mem::take(&mut self.walk_visited);
+        if let Some(node) = self.arena.get(id) {
+            stack.extend(node.subscribers.iter().map(|sub| (sub.node, State::Dirty)));
+        }
+        let mut peak = stack.len();
         while let Some((id, state)) = stack.pop() {
             #[cfg(test)]
             {
@@ -388,29 +438,39 @@ impl Graph {
                 continue;
             };
             node.state = node.state.max(state);
-            match node.kind {
+            match &mut node.kind {
                 // Queued even when it was already marked: it may have been dropped from the
                 // queue (cap, panic). An entry that turns out clean is skipped by the flush.
-                Kind::Effect { seq, .. } => {
-                    self.pending.insert(seq, id);
-                }
+                Kind::Effect { seq, queued, .. } => enqueue(&mut self.pending, queued, *seq, id),
                 Kind::Memo { .. } => {
                     if visited.insert(id) {
                         stack.extend(node.subscribers.iter().map(|sub| (sub.node, State::Check)));
+                        peak = peak.max(stack.len());
                     }
                 }
                 Kind::Scope { .. } | Kind::Signal { .. } => {}
             }
         }
+        self.peaks.walk_stack = self.peaks.walk_stack.max(peak);
+        self.peaks.walk_visited = self.peaks.walk_visited.max(visited.len());
+        visited.clear();
+        self.walk_stack = stack;
+        self.walk_visited = visited;
     }
 
-    /// Marks `id`'s direct subscribers `Dirty` and queues the effects among them.
+    /// Marks `id`'s direct subscribers `Dirty` and queues the effects among them. Nothing here
+    /// changes `id`'s subscriber list, so it is read in place.
     fn mark_direct_subscribers(&mut self, id: NodeId) {
-        let Some(node) = self.arena.get(id) else {
-            return;
-        };
-        let subscribers: Vec<NodeId> = node.subscribers.iter().map(|sub| sub.node).collect();
-        for sub in subscribers {
+        let count = self.arena.get(id).map_or(0, |node| node.subscribers.len());
+        for i in 0..count {
+            let Some(sub) = self
+                .arena
+                .get(id)
+                .and_then(|node| node.subscribers.get(i))
+                .map(|sub| sub.node)
+            else {
+                break;
+            };
             #[cfg(test)]
             {
                 self.mark_visits += 1;
@@ -419,8 +479,8 @@ impl Graph {
                 continue;
             };
             node.state = State::Dirty;
-            if let Kind::Effect { seq, .. } = node.kind {
-                self.pending.insert(seq, sub);
+            if let Kind::Effect { seq, queued, .. } = &mut node.kind {
+                enqueue(&mut self.pending, queued, *seq, sub);
             }
         }
     }
@@ -449,7 +509,7 @@ impl Graph {
                 let found = node.sources.iter().any(|edge| edge.node == source);
                 if !found && node.sources.len() == SOURCE_SCAN_MAX {
                     // The next scan would pass the limit: index what is there, and this one.
-                    let mut set: HashSet<NodeId> =
+                    let mut set: FxHashSet<NodeId> =
                         node.sources.iter().map(|edge| edge.node).collect();
                     set.insert(source);
                     node.source_set = Some(set);
@@ -503,21 +563,12 @@ impl Graph {
         }
     }
 
-    /// Forgets what `id` read, so the next run subscribes afresh.
+    /// Forgets what `id` read, so the next run subscribes afresh. It keeps the lists' room:
+    /// `id`'s sources and the index of them are emptied in place, and each source's subscriber
+    /// list only shrinks, so a reader that reads the same sources again (an effect re-run, a
+    /// canvas each frame) subscribes with no allocation. [`Graph::trim_reader`] bounds the room
+    /// after the run.
     fn unsubscribe(&mut self, id: NodeId) {
-        let Some(node) = self.arena.get_mut(id) else {
-            return;
-        };
-        node.source_set = None;
-        for edge in std::mem::take(&mut node.sources) {
-            self.unlink(id, edge);
-        }
-    }
-
-    /// [`Graph::unsubscribe`] that keeps the lists' room: `id`'s sources and the index of
-    /// them are emptied in place, and each source's subscriber list only shrinks, so a reader
-    /// that reads the same sources again (a canvas each frame) subscribes with no allocation.
-    fn unsubscribe_in_place(&mut self, id: NodeId) {
         let count = self.arena.get(id).map_or(0, |node| node.sources.len());
         for i in 0..count {
             let Some(edge) = self
@@ -630,8 +681,10 @@ impl Graph {
             for &edge in &node.sources {
                 self.unlink(id, edge);
             }
-            if let Kind::Effect { seq, .. } = node.kind {
-                self.pending.remove(&seq);
+            // Its queue entry stays, dead (the id no longer matches), until the next round or a
+            // compaction drops it: no search here.
+            if let Kind::Effect { queued: true, .. } = node.kind {
+                self.forget_pending();
             }
             stack.extend(node.owned.into_iter().flatten());
             garbage.push(node.kind);
@@ -690,7 +743,7 @@ impl Runtime {
     /// A runtime with no nodes yet.
     pub fn new() -> Self {
         let id = NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed);
-        let mut graph = Graph::default();
+        let mut graph = Graph::with_working_room();
         graph.arena.runtime = id;
         Self {
             inner: Rc::new(RuntimeInner {
@@ -741,7 +794,10 @@ impl Runtime {
     /// panic (later ones are dropped). So one failing effect cannot starve its siblings. The
     /// effect that panicked stays alive, subscribed to what it (and the memos it read) read
     /// before the panic, and runs again when one of those changes; a memo whose function
-    /// panicked is left dirty and recomputes on its next read.
+    /// panicked is left dirty and recomputes on its next read. A cleanup of an effect's or a
+    /// memo's previous run that panics comes before the rerun has read anything: the effect is
+    /// queued again and runs in the next round, and the effects below the memo are queued and
+    /// pull it, so both subscribe afresh.
     pub fn flush(&self) -> FlushReport {
         let (report, first_panic) = self.enter(|| {
             let rt = &*self.inner;
@@ -753,14 +809,9 @@ impl Runtime {
             let mut first_panic = None;
             let mut rounds = 0;
             loop {
-                let mut batch = std::mem::take(&mut rt.graph.borrow_mut().pending);
-                {
-                    // An entry already clean (it ran later in the round that re-queued it) is not
-                    // work, and must not count as a round or trip the cap.
-                    let graph = rt.graph.borrow();
-                    batch.retain(|_, &mut id| graph.state(id).is_some_and(|s| s != State::Clean));
-                }
+                let batch = rt.graph.borrow_mut().take_round();
                 if batch.is_empty() {
+                    rt.graph.borrow_mut().end_round(batch);
                     break;
                 }
                 if rounds == MAX_FLUSH_ROUNDS {
@@ -769,25 +820,9 @@ impl Runtime {
                     break;
                 }
                 rounds += 1;
-                let mut round = RoundGuard {
-                    rt,
-                    batch,
-                    current: None,
-                };
-                while let Some((seq, id)) = round.batch.pop_first() {
-                    round.current = Some((seq, id));
-                    // One panicking effect (or memo it pulls) must not starve the others: catch
-                    // it, carry on, and re-raise the first one once the flush is done. Unwind
-                    // safety: every runtime guard has already restored the graph by the time
-                    // `catch_unwind` returns, and the effect stays as described above.
-                    match panic::catch_unwind(AssertUnwindSafe(|| rt.update_if_necessary(id))) {
-                        Ok(true) => report.effects_run = report.effects_run.saturating_add(1),
-                        Ok(false) => {}
-                        Err(payload) => keep_first_panic(&mut first_panic, payload),
-                    }
-                    round.current = None;
-                }
+                rt.run_round(batch, &mut report, &mut first_panic);
             }
+            rt.graph.borrow_mut().trim_working_lists();
             (report, first_panic)
         });
         // Re-raised outside `enter` and after `FlushGuard`, so the runtime is fully restored.
@@ -826,6 +861,59 @@ impl Runtime {
             .map(|n| n.owned.len())
             .max()
             .unwrap_or(0)
+    }
+
+    /// The largest room of any live node's source list, and of any node's set of them.
+    #[cfg(test)]
+    pub(crate) fn largest_reader_room(&self) -> (usize, usize) {
+        let graph = self.inner.graph.borrow();
+        let nodes = || graph.arena.slots.iter().filter_map(|s| s.node.as_ref());
+        let sources = nodes().map(|n| n.sources.capacity()).max().unwrap_or(0);
+        let sets = nodes()
+            .filter_map(|n| n.source_set.as_ref().map(FxHashSet::capacity))
+            .max()
+            .unwrap_or(0);
+        (sources, sets)
+    }
+
+    /// The room of the graph's working lists: the walk's stack and set, the queue, the round
+    /// and the pull's copies.
+    #[cfg(test)]
+    pub(crate) fn working_room(&self) -> [usize; 5] {
+        let graph = self.inner.graph.borrow();
+        [
+            graph.walk_stack.capacity(),
+            graph.walk_visited.capacity(),
+            graph.pending.capacity(),
+            graph.round_room.capacity(),
+            graph.pull.capacity(),
+        ]
+    }
+
+    /// The copies a pull holds now: none once every pull has returned or unwound.
+    #[cfg(test)]
+    pub(crate) fn pull_len(&self) -> usize {
+        self.inner.graph.borrow().pull.len()
+    }
+
+    /// The room of each live effect's list of run scopes.
+    #[cfg(test)]
+    pub(crate) fn effect_owned_rooms(&self) -> Vec<usize> {
+        let graph = self.inner.graph.borrow();
+        graph
+            .arena
+            .slots
+            .iter()
+            .filter_map(|s| s.node.as_ref())
+            .filter(|n| matches!(n.kind, Kind::Effect { .. }))
+            .map(|n| n.owned.capacity())
+            .collect()
+    }
+
+    /// Entries in the flush queue, disposed effects' included.
+    #[cfg(test)]
+    pub(crate) fn queue_len(&self) -> usize {
+        self.inner.graph.borrow().pending.len()
     }
 
     #[cfg(test)]
@@ -901,8 +989,9 @@ impl Drop for LeaveGuard {
 /// `catch_unwind` (a safety net: nothing inside a round is expected to panic outside it).
 struct RoundGuard<'a> {
     rt: &'a RuntimeInner,
-    batch: BTreeMap<u64, NodeId>,
-    current: Option<(u64, NodeId)>,
+    /// The round's effects not run yet, last first.
+    batch: Vec<Queued>,
+    current: Option<Queued>,
 }
 
 impl Drop for RoundGuard<'_> {
@@ -911,11 +1000,12 @@ impl Drop for RoundGuard<'_> {
             return;
         }
         // `try_`: never panic again while unwinding. On unwind no borrow is held here anyway,
-        // because every borrow is released before user code runs.
+        // because every borrow is released before user code runs. An effect listed again
+        // during the round is then listed twice; the next round keeps one (`take_round`).
         if let Ok(mut graph) = self.rt.graph.try_borrow_mut() {
             graph.pending.append(&mut self.batch);
-            if let Some((seq, id)) = self.current {
-                graph.pending.insert(seq, id);
+            if let Some(entry) = self.current {
+                graph.pending.push(entry);
             }
         }
     }
@@ -1030,9 +1120,11 @@ pub(crate) fn extension<T: Default + 'static>() -> Rc<T> {
 ///   keeps the value until that closure drops, when no runtime may be current: keep a `Weak`,
 ///   or call `app_local` again, in place of a strong clone there. The `Drop` of an app-local
 ///   value must not call `app_local` (it panics).
-/// - **User text.** Keep it in signals, not here: the app's lock path
-///   ([`App::wipe_sensitive`](crate::App::wipe_sensitive)) does not reach an app-local
-///   value, which is freed only when the app drops.
+/// - **Keys and secrets.** Keep no key material here. The value lives until the app drops, and a
+///   lock does not clear it: [`wipe_sensitive`](crate::wipe_sensitive) reaches neither an
+///   app-local value nor the app's signals. Keep a handle to a store that the lock clears, and
+///   secret text in a `Signal` of an
+///   [`EditBuffer::new_secret`](crate::EditBuffer::new_secret) that the lock sets to a new one.
 ///
 /// A read after the first allocates nothing; the first read of a type makes one `Rc`, and grows
 /// the list when its room runs out. The value
@@ -1109,9 +1201,16 @@ impl Drop for UpdateGuard<'_> {
 /// Clears a memo's `computing` flag when its function returns or panics. On a panic it also
 /// leaves the memo `Dirty`, so the next read computes it again instead of finding it clean
 /// without a value.
+///
+/// A panic before its function started (a cleanup of the previous run) leaves the memo with no
+/// sources, since the rerun forgot them first, so no write would reach its readers again. Then
+/// the guard also marks everything below the memo and queues the effects it reaches, as a write
+/// would: they pull the memo, which computes afresh and subscribes to what it reads.
 struct MemoGuard<'a> {
     rt: &'a RuntimeInner,
     id: NodeId,
+    /// The function was called.
+    started: bool,
     finished: bool,
 }
 
@@ -1127,6 +1226,9 @@ impl Drop for MemoGuard<'_> {
             if let Kind::Memo { computing, .. } = &mut node.kind {
                 *computing = false;
             }
+        }
+        if !self.started {
+            graph.mark_subscribers(self.id);
         }
     }
 }
@@ -1152,10 +1254,17 @@ impl Drop for SubscribeOnUnwind<'_> {
 
 /// Puts an effect's function back after it ran or panicked, so a panicking effect stays alive.
 /// Drops it instead (outside the borrow) when the effect was disposed meanwhile.
+///
+/// A panic before the function started (a cleanup of the previous run) leaves the effect with no
+/// sources, since the rerun forgot them first, so no write would reach it again. Then the guard
+/// also marks it `Dirty` and queues it: the next round runs it, with nothing left to dispose,
+/// and it subscribes afresh.
 struct EffectGuard<'a> {
     rt: &'a RuntimeInner,
     id: NodeId,
     f: Option<Box<dyn FnMut()>>,
+    /// The function was called.
+    started: bool,
 }
 
 impl Drop for EffectGuard<'_> {
@@ -1164,19 +1273,72 @@ impl Drop for EffectGuard<'_> {
             return;
         };
         let leftover = match self.rt.graph.try_borrow_mut() {
-            Ok(mut graph) => match graph.arena.get_mut(self.id) {
-                Some(Node {
-                    kind: Kind::Effect { f: slot, .. },
-                    ..
-                }) if slot.is_none() => {
-                    *slot = Some(f);
-                    None
+            Ok(mut graph) => {
+                let graph = &mut *graph;
+                match graph.arena.get_mut(self.id) {
+                    Some(Node {
+                        kind:
+                            Kind::Effect {
+                                f: slot,
+                                seq,
+                                queued,
+                            },
+                        state,
+                        ..
+                    }) if slot.is_none() => {
+                        *slot = Some(f);
+                        if !self.started {
+                            *state = State::Dirty;
+                            enqueue(&mut graph.pending, queued, *seq, self.id);
+                        }
+                        None
+                    }
+                    _ => Some(f),
                 }
-                _ => Some(f),
-            },
+            }
             Err(_) => Some(f),
         };
         drop(leftover);
+    }
+}
+
+/// Drops one call's range of the graph's `pull` stack, also when a memo it pulls panics.
+struct PullGuard<'a> {
+    rt: &'a RuntimeInner,
+    base: usize,
+}
+
+impl Drop for PullGuard<'_> {
+    fn drop(&mut self) {
+        let Ok(mut graph) = self.rt.graph.try_borrow_mut() else {
+            return;
+        };
+        graph.pull.truncate(self.base);
+    }
+}
+
+/// Gives an effect's or memo's emptied list of run scopes back to it, also when a cleanup of
+/// the previous run panics, so its next run scope is added without allocating.
+struct OwnedRoom<'a> {
+    rt: &'a RuntimeInner,
+    id: NodeId,
+    owned: Vec<Option<NodeId>>,
+}
+
+impl Drop for OwnedRoom<'_> {
+    fn drop(&mut self) {
+        let mut owned = std::mem::take(&mut self.owned);
+        owned.clear();
+        let Ok(mut graph) = self.rt.graph.try_borrow_mut() else {
+            return;
+        };
+        // Only into an empty list: the node is gone, or holds children made meanwhile, and
+        // then the room is dropped here (an empty list: no user code runs).
+        if let Some(node) = graph.arena.get_mut(self.id)
+            && node.owned.capacity() == 0
+        {
+            node.owned = owned;
+        }
     }
 }
 
@@ -1290,14 +1452,17 @@ impl RuntimeInner {
         drop(rejected);
     }
 
-    /// Whether `id` is a live scope that owns nothing and has no cleanups.
+    /// Whether `id` is a live scope that owns nothing, has no cleanups and keeps no provided
+    /// value.
     pub(crate) fn is_empty_scope(&self, id: NodeId) -> bool {
         match self.graph.borrow().arena.get(id) {
             Some(Node {
-                kind: Kind::Scope { cleanups, .. },
+                kind: Kind::Scope {
+                    cleanups, provided, ..
+                },
                 owned,
                 ..
-            }) => cleanups.is_empty() && owned.iter().all(Option::is_none),
+            }) => cleanups.is_empty() && provided.is_empty() && owned.iter().all(Option::is_none),
             _ => false,
         }
     }
@@ -1374,6 +1539,7 @@ impl RuntimeInner {
             Kind::Scope {
                 cleanups: Vec::new(),
                 call: false,
+                provided: Box::default(),
             },
             Some(runner),
         )
@@ -1403,9 +1569,10 @@ impl RuntimeInner {
         }
     }
 
-    /// Replaces the signal's value. Hands `value` back when the signal was disposed, for the
-    /// caller to drop outside the borrow.
-    pub(crate) fn set_signal(&self, id: NodeId, value: Value) -> Result<(), Value> {
+    /// Replaces the signal's value: in its box when no reader holds the box (no allocation),
+    /// else in a new box (see [`replace_value`]). The old value drops after the borrow. Hands
+    /// `value` back when the signal was disposed, for the caller to drop outside the borrow.
+    pub(crate) fn set_signal<T: 'static>(&self, id: NodeId, value: T) -> Result<(), T> {
         #[cfg(debug_assertions)]
         assert_writable();
         let old = {
@@ -1417,9 +1584,7 @@ impl RuntimeInner {
             else {
                 return Err(value);
             };
-            // During this signal's own `update` the slot is empty; this value then wins and the
-            // update's result is dropped.
-            let old = slot.replace(value);
+            let old = replace_value(slot, value);
             graph.mark_subscribers(id);
             old
         };
@@ -1533,31 +1698,13 @@ impl RuntimeInner {
     /// Recomputes a memo or runs an effect if a dependency really changed. Returns whether an
     /// effect ran.
     fn update_if_necessary(&self, id: NodeId) -> bool {
-        // Only a `Check` pulls its sources, in order, from a copy taken now: a source that
-        // recomputes may change this node's list. Any other state copies none, so reading an
-        // up-to-date memo touches no heap.
-        let sources = match self.graph.borrow().arena.get(id) {
-            Some(node) if node.state == State::Check => {
-                node.sources.iter().map(|edge| edge.node).collect()
-            }
-            Some(_) => Vec::new(),
+        // Only a `Check` pulls its sources. Any other state copies none, so reading an
+        // up-to-date memo touches nothing.
+        let state = self.graph.borrow().state(id);
+        match state {
+            Some(State::Check) => self.pull_sources(id),
+            Some(_) => {}
             None => return false,
-        };
-        for source in sources {
-            let is_memo = matches!(
-                self.graph.borrow().arena.get(source),
-                Some(Node {
-                    kind: Kind::Memo { .. },
-                    ..
-                })
-            );
-            if is_memo {
-                self.update_if_necessary(source);
-            }
-            // A changed memo marks us `Dirty`; the remaining sources need no pulling.
-            if self.graph.borrow().state(id) == Some(State::Dirty) {
-                break;
-            }
         }
         let is_effect = {
             let mut graph = self.graph.borrow_mut();
@@ -1577,6 +1724,45 @@ impl RuntimeInner {
         } else {
             self.recompute_memo(id);
             false
+        }
+    }
+
+    /// Brings the memos a `Check` reader read up to date, in the order it read them, until one
+    /// changed (which marks the reader `Dirty`). They are pulled from a copy taken now, since a
+    /// source that recomputes may change this reader's list: the copy is a range at the top of
+    /// the graph's `pull` stack, above the ranges of the calls this one runs inside, and is
+    /// dropped (on unwind too) when this call ends.
+    fn pull_sources(&self, id: NodeId) {
+        let (base, end) = {
+            let mut graph = self.graph.borrow_mut();
+            let graph = &mut *graph;
+            let base = graph.pull.len();
+            if let Some(node) = graph.arena.get(id) {
+                graph.pull.extend(node.sources.iter().map(|edge| edge.node));
+            }
+            graph.peaks.pull = graph.peaks.pull.max(graph.pull.len());
+            (base, graph.pull.len())
+        };
+        let _drop = PullGuard { rt: self, base };
+        for at in base..end {
+            // Present: the calls made inside this one only push and drop above `end`.
+            let Some(source) = self.graph.borrow().pull.get(at).copied() else {
+                break;
+            };
+            let is_memo = matches!(
+                self.graph.borrow().arena.get(source),
+                Some(Node {
+                    kind: Kind::Memo { .. },
+                    ..
+                })
+            );
+            if is_memo {
+                self.update_if_necessary(source);
+            }
+            // A changed memo marks us `Dirty`; the remaining sources need no pulling.
+            if self.graph.borrow().state(id) == Some(State::Dirty) {
+                break;
+            }
         }
     }
 
@@ -1604,11 +1790,14 @@ impl RuntimeInner {
         let mut guard = MemoGuard {
             rt: self,
             id,
+            started: false,
             finished: false,
         };
-        self.dispose_owned(owned);
+        self.dispose_previous_run(id, owned);
         let run_scope = self.new_run_scope(id);
+        guard.started = true;
         let new = self.with_context(Some(id), Some(run_scope), || compute());
+        self.graph.borrow_mut().trim_reader(id);
 
         let (old, eq) = match self.graph.borrow().arena.get(id) {
             Some(Node {
@@ -1670,13 +1859,16 @@ impl RuntimeInner {
             rt: self,
             id,
             f: Some(f),
+            started: false,
         };
         // The previous run's scope: its cleanups run now, then it is freed.
-        self.dispose_owned(owned);
+        self.dispose_previous_run(id, owned);
         let run_scope = self.new_run_scope(id);
+        guard.started = true;
         if let Some(f) = guard.f.as_mut() {
             self.with_context(Some(id), Some(run_scope), f);
         }
+        self.graph.borrow_mut().trim_reader(id);
         drop(guard);
         true
     }
@@ -1712,28 +1904,73 @@ impl RuntimeInner {
         });
     }
 
-    /// Disposes nodes already detached from their owner (an effect's or memo's previous run).
-    fn dispose_owned(&self, owned: Vec<Option<NodeId>>) {
-        for id in owned.into_iter().flatten() {
-            self.dispose(id);
+    /// Disposes the run scopes of `id`'s previous run, already taken out of its list, then
+    /// gives the emptied list back to `id` (see [`OwnedRoom`]). A panicking cleanup leaves the
+    /// scopes after it undisposed, as it leaves the rest of its own scope's cleanups unrun.
+    fn dispose_previous_run(&self, id: NodeId, owned: Vec<Option<NodeId>>) {
+        let room = OwnedRoom {
+            rt: self,
+            id,
+            owned,
+        };
+        for child in room.owned.iter().copied().flatten() {
+            self.dispose(child);
         }
     }
 
+    /// Runs one flush round: each effect of `batch` (last first) at most once, in creation
+    /// order, catching a panic so the others still run. Gives the emptied list back as room.
+    fn run_round(
+        &self,
+        batch: Vec<Queued>,
+        report: &mut FlushReport,
+        first_panic: &mut Option<crate::unwind::PanicPayload>,
+    ) {
+        let mut round = RoundGuard {
+            rt: self,
+            batch,
+            current: None,
+        };
+        while let Some((seq, id)) = round.batch.pop() {
+            round.current = Some((seq, id));
+            // One panicking effect (or memo it pulls) must not starve the others: catch it,
+            // carry on, and re-raise the first one once the flush is done. Unwind safety: every
+            // runtime guard has already restored the graph by the time `catch_unwind` returns,
+            // and the effect stays as `Runtime::flush` describes.
+            match panic::catch_unwind(AssertUnwindSafe(|| self.update_if_necessary(id))) {
+                Ok(true) => report.effects_run = report.effects_run.saturating_add(1),
+                Ok(false) => {}
+                Err(payload) => keep_first_panic(first_panic, payload),
+            }
+            round.current = None;
+        }
+        let batch = std::mem::take(&mut round.batch);
+        drop(round);
+        self.graph.borrow_mut().end_round(batch);
+    }
+
     /// Effects dropped by the flush cap are marked clean, so a later change queues them again.
-    fn drop_batch(&self, batch: BTreeMap<u64, NodeId>) {
+    fn drop_batch(&self, mut batch: Vec<Queued>) {
         let mut graph = self.graph.borrow_mut();
-        for id in batch.into_values() {
+        for &(_, id) in &batch {
             if let Some(node) = graph.arena.get_mut(id) {
                 node.state = State::Clean;
             }
         }
+        batch.clear();
+        graph.end_round(batch);
     }
 
-    /// Forgets what `id` read, keeping the room of its lists (see
-    /// [`Graph::unsubscribe_in_place`]): for a [`Tracker`](super::Tracker) about to collect
-    /// its reads afresh.
+    /// Forgets what `id` read, keeping the room of its lists (see [`Graph::unsubscribe`]):
+    /// for a [`Tracker`](super::Tracker) about to collect its reads afresh.
     pub(crate) fn forget_sources(&self, id: NodeId) {
-        self.graph.borrow_mut().unsubscribe_in_place(id);
+        self.graph.borrow_mut().unsubscribe(id);
+    }
+
+    /// Bounds the room of `id`'s lists by what its last collection read (see
+    /// [`Graph::trim_reader`]): for a [`Tracker`](super::Tracker) that has collected its reads.
+    pub(crate) fn trim_sources(&self, id: NodeId) {
+        self.graph.borrow_mut().trim_reader(id);
     }
 
     /// Runs `f` with the given observer and owner, restoring the previous ones afterwards.

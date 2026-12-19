@@ -93,7 +93,8 @@ keep() {
 # The candidate files, one relative path a line, into $work/candidates, and their contents under
 # $work/tree.
 if [ "$mode" = --commit ]; then
-  commit=$(git -C "$src" rev-parse --verify --quiet "$rev^{commit}") || fail "no commit $rev"
+  # A tree id works too: the content of a commit not made yet, checked here before it is made.
+  commit=$(git -C "$src" rev-parse --verify --quiet "$rev^{commit}" || git -C "$src" rev-parse --verify --quiet "$rev^{tree}") || fail "no commit or tree $rev"
   # shellcheck disable=SC2046 # one pathspec per include line, none holds a space
   git -C "$src" archive --format=tar "$commit" -- $(command cat "$work/include") \
     | tar -x -f - -C "$work/tree"

@@ -13,11 +13,15 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use super::{
     Captured, Invocation, MAX_READ_BYTES, Os, Status, System, read_answer, refuse_unsafe_batch,
     too_large,
 };
+
+/// The most links [`System::resolve`] follows in the fake before it gives up.
+const MAX_FAKE_LINK_STEPS: usize = 40;
 
 /// How a recorded invocation ran: which method of the port started it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,14 @@ pub(crate) struct FakeSystem {
     /// as a link that points nowhere does.
     dangling: BTreeSet<PathBuf>,
     input: RefCell<VecDeque<u8>>,
+    /// Links, from the path where each sits to its target, which [`System::resolve`] follows.
+    links: BTreeMap<PathBuf, PathBuf>,
+    /// Whether [`System::current_dir`] fails, as a folder removed after the tool started.
+    current_folder_unreadable: bool,
+    /// Files whose [`System::replace`] fails, as a file the user cannot write.
+    unreplaceable: BTreeSet<PathBuf>,
+    /// The durations asked of [`System::pause`], in order.
+    pauses: RefCell<Vec<Duration>>,
 }
 
 impl FakeSystem {
@@ -76,6 +88,10 @@ impl FakeSystem {
             unlistable: BTreeSet::new(),
             dangling: BTreeSet::new(),
             input: RefCell::default(),
+            links: BTreeMap::new(),
+            current_folder_unreadable: false,
+            unreplaceable: BTreeSet::new(),
+            pauses: RefCell::default(),
         }
     }
 
@@ -101,6 +117,16 @@ impl FakeSystem {
     pub(crate) fn executable(&mut self, path: &Path) -> &mut Self {
         self.put(path, Vec::new(), true);
         self
+    }
+
+    /// Whether file `path` has the executable bit itself, which [`System::set_executable`] sets
+    /// on macOS and Linux and leaves alone on Windows. [`System::is_executable`] cannot tell:
+    /// on Windows it answers true for every file.
+    pub(crate) fn has_executable_bit(&self, path: &Path) -> bool {
+        self.files
+            .borrow()
+            .get(path)
+            .is_some_and(|file| file.executable)
     }
 
     /// Creates a folder and its parents.
@@ -172,6 +198,31 @@ impl FakeSystem {
         self
     }
 
+    /// Puts a link at `path` to `target`, which [`System::resolve`] follows. The other methods do
+    /// not follow it: a test puts the files it reads at the paths the code reads.
+    pub(crate) fn link(&mut self, path: &Path, target: &Path) -> &mut Self {
+        self.links.insert(path.to_path_buf(), target.to_path_buf());
+        self
+    }
+
+    /// Takes away the link at `path`.
+    pub(crate) fn unlink(&mut self, path: &Path) -> &mut Self {
+        self.links.remove(path);
+        self
+    }
+
+    /// Makes [`System::current_dir`] fail.
+    pub(crate) fn current_folder_unreadable(&mut self) -> &mut Self {
+        self.current_folder_unreadable = true;
+        self
+    }
+
+    /// Makes [`System::replace`] of `path` fail and leave the file as it is.
+    pub(crate) fn refuse_replace(&mut self, path: &Path) -> &mut Self {
+        self.unreplaceable.insert(path.to_path_buf());
+        self
+    }
+
     /// Adds `line` and a line feed to standard input, for [`System::read_line`].
     pub(crate) fn input(&mut self, line: &str) -> &mut Self {
         let input = self.input.get_mut();
@@ -197,6 +248,11 @@ impl FakeSystem {
     /// test sees what a command wrote before it ran a tool.
     pub(crate) fn files_at_runs(&self) -> Vec<usize> {
         self.files_at_runs.borrow().clone()
+    }
+
+    /// Every pause asked for so far, in order; none of them waited.
+    pub(crate) fn pauses(&self) -> Vec<Duration> {
+        self.pauses.borrow().clone()
     }
 
     /// The path of every file, sorted.
@@ -268,7 +324,37 @@ impl System for FakeSystem {
     }
 
     fn current_dir(&self) -> io::Result<PathBuf> {
+        if self.current_folder_unreadable {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
         Ok(self.current_folder.clone())
+    }
+
+    /// Follows the links whose path starts `path`, at most [`MAX_FAKE_LINK_STEPS`] times, as a
+    /// real system refuses a loop; the result must exist.
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+        let mut resolved = path.to_path_buf();
+        for _ in 0..MAX_FAKE_LINK_STEPS {
+            let Some((from, to)) = self
+                .links
+                .iter()
+                .find(|(from, _)| resolved.starts_with(from))
+            else {
+                break;
+            };
+            let rest = resolved
+                .strip_prefix(from)
+                .expect("checked above")
+                .to_path_buf();
+            resolved = to.join(rest);
+        }
+        // `join` of an empty rest leaves a trailing separator; the components drop it.
+        let resolved: PathBuf = resolved.components().collect();
+        if self.exists(&resolved) {
+            Ok(resolved)
+        } else {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        }
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -336,6 +422,14 @@ impl System for FakeSystem {
         Ok(())
     }
 
+    fn replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        if self.unreplaceable.contains(path) {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        self.put(path, bytes.to_vec(), false);
+        Ok(())
+    }
+
     fn write_new(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         if self.exists(path) || self.dangling.contains(path) {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
@@ -369,6 +463,10 @@ impl System for FakeSystem {
 
     fn read_line(&self) -> io::Result<Option<String>> {
         read_answer(&mut *self.input.borrow_mut())
+    }
+
+    fn pause(&self, duration: Duration) {
+        self.pauses.borrow_mut().push(duration);
     }
 }
 

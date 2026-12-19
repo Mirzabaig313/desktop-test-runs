@@ -25,6 +25,10 @@
 //! [`CancelToken`](framebind_core::plugin::CancelToken) that a session cancels on sign-out or
 //! lock. It checks the request, sends it and returns the [`Response`] or the error.
 //!
+//! The [`platform`] module is the other side of the channel, for a platform half written in
+//! Rust: the request reader, its check, the reply writer and the error codes. An app does not
+//! use it.
+//!
 //! The platform half sends the request over the platform's stack, which adds to it and reads
 //! settings of the whole process. On Android the platform adds a `User-Agent` with the device's
 //! model and build when the request names none, so an app that cares sets its own; it adds
@@ -80,6 +84,7 @@ mod error;
 #[doc(hidden)]
 pub mod fuzz_entry;
 mod limits;
+pub mod platform;
 mod request;
 mod response;
 mod wire;

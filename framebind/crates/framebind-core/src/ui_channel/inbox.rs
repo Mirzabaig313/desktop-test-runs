@@ -258,10 +258,11 @@ impl UiInbox {
             if state.closed {
                 (Some(wake), None)
             } else {
-                let call = (!state.queue.is_empty()).then(|| {
-                    state.wake_asked = true;
-                    Arc::clone(&wake)
-                });
+                // The new hook was never asked, whatever the old one was: the flag restarts
+                // from what waits now, so a result that asked the old hook (a picture) asks
+                // this one when the caller runs `wake_if_ready` next.
+                state.wake_asked = !state.queue.is_empty();
+                let call = state.wake_asked.then(|| Arc::clone(&wake));
                 (state.wake.replace(wake), call)
             }
         };

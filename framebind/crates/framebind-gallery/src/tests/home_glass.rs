@@ -88,10 +88,10 @@ fn glass_home_reads_in_the_mock_ups_order() {
     assert!(in_order(&all, &want), "{all:?}");
     assert_eq!(set_size(&mut p, "Counter"), Some(2));
     assert_eq!(set_size(&mut p, "Appearance"), Some(2));
-    assert_eq!(set_size(&mut p, "Pages"), Some(9), "a list of nine");
+    assert_eq!(set_size(&mut p, "Pages"), Some(10), "a list of ten");
     // The Soft tree's subtitle with the counts is not the Glass tree's.
     assert!(
-        !all.iter().any(|(_, n)| n == "9 pages and 2 plugins"),
+        !all.iter().any(|(_, n)| n == "10 pages and 2 plugins"),
         "{all:?}"
     );
 }
@@ -173,7 +173,7 @@ fn layout_switch_keeps_the_shared_state() {
     tap_node(&mut p, Role::Switch, "Reduce motion");
     set_layout(&mut p, Layout::Soft);
     let u = tree(&mut p.app);
-    labelled_value(&u, "9 pages and 2 plugins");
+    labelled_value(&u, "10 pages and 2 plugins");
     assert_eq!(
         labelled_value(&u, "3").live(),
         Some(accesskit::Live::Polite)

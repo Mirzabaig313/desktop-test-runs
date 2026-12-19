@@ -12,6 +12,8 @@ use framebind_core::{
 };
 
 use crate::containers::{Children, hidden};
+use crate::focus_ring::hugging_focus_ring;
+use crate::hover::{Hover, blended};
 use crate::look::{ThemeSource, theme_source};
 use crate::material::MaterialRole;
 use crate::theme::{ColorRole, SPACE, Theme, TypeRole};
@@ -461,6 +463,7 @@ struct Shared {
     enabled: Option<EnabledValue>,
     selected: Option<Reader<bool>>,
     pressed: Signal<bool>,
+    hover: Hover,
     place: Signal<Place>,
 }
 
@@ -494,6 +497,7 @@ impl View for ListRow {
             enabled,
             selected,
             pressed: signal(false),
+            hover: Hover::new(),
             place: signal(Place::ALONE),
         };
         let root = cx.element();
@@ -585,7 +589,8 @@ fn bind_row_semantics(cx: &mut BuildCx, root: ElementId, shared: &Shared, words:
     });
 }
 
-/// The tap, the press fill's signal and the enabled gate. A row without a tap takes no touch.
+/// The tap, the press and hover states and the enabled gate. A row without a tap takes no touch and
+/// shows no hover.
 fn wire_input(
     cx: &mut BuildCx,
     root: ElementId,
@@ -600,6 +605,10 @@ fn wire_input(
     }
     let pressed = shared.pressed;
     cx.on_press_change(root, move |down| pressed.set(down));
+    let shown = shared.clone();
+    shared
+        .hover
+        .follow_while(cx, root, move || shown.is_enabled());
     cx.on_tap(root, on_tap);
 }
 
@@ -632,11 +641,20 @@ fn bind_row_visual(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     cx.bind_visual(root, move || {
         let theme = shared.source.get();
         let c = theme.colors;
-        let fill = match (shared.is_selected(), shared.pressed.get()) {
-            (true, true) => Some(c.accent_tint_strong),
-            (true, false) => Some(c.accent_tint),
-            (false, true) => Some(c.fill_pressed),
-            (false, false) => None,
+        let (rest, lit, pressed) = if shared.is_selected() {
+            (
+                Some(c.accent_tint),
+                c.accent_tint_strong,
+                c.accent_tint_strong,
+            )
+        } else {
+            (None, c.hover, c.fill_pressed)
+        };
+        let hover = shared.hover.strength(shared.is_enabled());
+        let fill = if shared.pressed.get() {
+            Some(pressed)
+        } else {
+            blended(rest, lit, hover)
         };
         let place = shared.place.get();
         // A row in no section (count 0), as in a virtual list, has no group corners to follow.
@@ -653,12 +671,10 @@ fn bind_row_visual(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
                 0.0
             },
         );
-        Visual::default()
+        let visual = Visual::default()
             .background(fill)
-            .radii([top, top, bottom, bottom])
-            .focus_ring(c.focus)
-            .focus_ring_width(theme.controls.focus_ring_width)
-            .focus_ring_offset(0.0)
+            .radii([top, top, bottom, bottom]);
+        hugging_focus_ring(visual, &theme)
     });
 }
 

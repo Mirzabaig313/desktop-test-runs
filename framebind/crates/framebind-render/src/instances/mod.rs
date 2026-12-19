@@ -4,7 +4,8 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::color::{Rgba, to_linear_premul};
 use crate::scene::{
-    Clipped, INSTANCE_KINDS, Kind, Quad, Scene, darken_factor, line_alpha_scale, line_half_width,
+    Clipped, Glass, INSTANCE_KINDS, Kind, Quad, Scene, darken_factor, line_alpha_scale,
+    line_half_width,
 };
 
 // Every instance carries `clip` (x, y, w, h in physical pixels); the
@@ -136,6 +137,105 @@ pub struct PictureInstance {
     pub(crate) generation: u32,
 }
 
+/// A [`Glass`] surface as the GPU reads it: 192 bytes. Colours linear premultiplied and
+/// darkened, as every instance's. No shader reads `sequence` or `flags`. `flags` holds the
+/// fallback bit, so it is the field whose change makes the bytes differ when the surface turns to
+/// its fallback; `sequence` is the paint-order number, as in [`QuadInstance`].
+#[repr(C)]
+#[derive(Pod, Zeroable, Clone, Copy, Debug)]
+pub struct GlassInstance {
+    /// x, y, w, h in physical pixels.
+    pub bounds: [f32; 4],
+    /// Corner radii: top-left, top-right, bottom-right, bottom-left, in pixels.
+    pub radii: [f32; 4],
+    /// The tint, darkened.
+    pub tint: [f32; 4],
+    /// The fallback fill, darkened.
+    pub fallback: [f32; 4],
+    /// The border colour, darkened.
+    pub border: [f32; 4],
+    /// The clip: x, y, w, h in physical pixels.
+    pub clip: [f32; 4],
+    /// The rim highlight's four stop positions, 0.0 to 1.0 from the top left corner.
+    pub highlight_at: [f32; 4],
+    /// The rim highlight's four alphas.
+    pub highlight_alpha: [f32; 4],
+    /// Where the surface's blurred backdrop sits in the backdrop target: x, y, w, h in its
+    /// texels. All 0: no backend runs the glass pass, so none is placed.
+    pub(crate) backdrop: [f32; 4],
+    /// The specular line's width in pixels and alpha, then the glow's.
+    pub bands: [f32; 4],
+    /// The saturation, the contrast, the brightness, and the lens's width in pixels.
+    pub filter: [f32; 4],
+    /// The border's width in pixels.
+    pub border_width: f32,
+    /// The paint-order number, as in [`QuadInstance`].
+    pub(crate) sequence: u32,
+    /// Bit 0: the surface draws its fallback fill only.
+    pub(crate) flags: u32,
+    _pad: f32,
+}
+
+/// The [`GlassInstance::flags`] bit of a surface that draws its fallback fill only.
+const GLASS_FALLBACK_ONLY: u32 = 1;
+
+/// A glass surface as the GPU instance it is drawn from, with no paint-order number and no
+/// place in the backdrop target.
+fn glass_instance_of(c: &Clipped<Glass>) -> GlassInstance {
+    let g = &c.item;
+    let stops = g.highlight;
+    GlassInstance {
+        bounds: g.bounds.to_array(),
+        radii: g.radii,
+        tint: instance_color(g.tint, c.darken),
+        fallback: instance_color(g.fallback, c.darken),
+        border: instance_color(g.border, c.darken),
+        clip: c.clip.to_array(),
+        highlight_at: stops.map(|s| s.position),
+        highlight_alpha: stops.map(|s| s.alpha),
+        backdrop: [0.0; 4],
+        bands: [
+            g.specular.width_px,
+            g.specular.alpha,
+            g.glow.width_px,
+            g.glow.alpha,
+        ],
+        filter: [g.saturation, g.lift.contrast, g.lift.brightness, g.lens_px],
+        border_width: g.border_width,
+        sequence: 0,
+        flags: if g.fallback_only {
+            GLASS_FALLBACK_ONLY
+        } else {
+            0
+        },
+        _pad: 0.0,
+    }
+}
+
+/// The quad a glass surface is drawn as where the pass does not run: its fallback fill and its
+/// border over its bounds and radii, under its clip and darken.
+pub(crate) fn glass_fallback_quad(c: &Clipped<Glass>) -> Clipped<Quad> {
+    let g = &c.item;
+    Clipped {
+        item: Quad {
+            bounds: g.bounds,
+            radii: g.radii,
+            fill: g.fallback,
+            border_width: g.border_width,
+            border: g.border,
+        },
+        clip: c.clip,
+        darken: c.darken,
+    }
+}
+
+/// [`glass_fallback_quad`] as the GPU reads it: byte for byte the instance of that quad pushed in
+/// the surface's place. Every backend draws each glass surface from it: the packer writes it into
+/// the ring's glass array, and the draw plan draws that array with the quad pipeline.
+pub(crate) fn glass_fallback_of(c: &Clipped<Glass>) -> QuadInstance {
+    quad_instance_of(&glass_fallback_quad(c))
+}
+
 /// The flat interior of an opaque quad as the opaque pipeline reads it: whole pixels, one
 /// colour, and the paint-order number of the quad it came from.
 #[repr(C)]
@@ -162,12 +262,13 @@ impl OpaqueInstance {
     }
 }
 
-/// Where the paint-order number sits in `kind`'s instance, in bytes; `None` for a glyph, which
-/// has no spare bytes and takes its batch's number from the push constants.
+/// Where the paint-order number sits in the instance the ring holds for `kind`, in bytes; `None`
+/// for a glyph, which has no spare bytes and takes its batch's number from the push constants.
+/// The ring holds a glass surface as its fallback quad ([`glass_fallback_of`]).
 pub(crate) fn sequence_offset(kind: Kind) -> Option<usize> {
     match kind {
         Kind::Shadow => Some(offset_of!(ShadowInstance, sequence)),
-        Kind::Quad => Some(offset_of!(QuadInstance, sequence)),
+        Kind::Glass | Kind::Quad => Some(offset_of!(QuadInstance, sequence)),
         Kind::Picture => Some(offset_of!(PictureInstance, sequence)),
         Kind::Line => Some(offset_of!(LineInstance, sequence)),
         Kind::ColorGlyph => Some(offset_of!(ColorGlyphInstance, sequence)),
@@ -199,11 +300,12 @@ pub(crate) fn quad_instance_of(c: &Clipped<Quad>) -> QuadInstance {
 }
 
 impl Scene {
-    /// How many instances of each array the scene holds, in ring order: shadows, quads,
-    /// pictures, lines, glyphs, color glyphs.
+    /// How many instances of each array the scene holds, in ring order: shadows, glass, quads,
+    /// pictures, lines, glyphs, color glyphs. Index it with [`Kind::index`].
     pub fn instance_counts(&self) -> [usize; INSTANCE_KINDS] {
         [
             self.shadows.len(),
+            self.glass.len(),
             self.quads.len(),
             self.pictures.len(),
             self.lines.len(),
@@ -217,6 +319,7 @@ impl Scene {
     pub fn instance_capacities(&self) -> [usize; INSTANCE_KINDS] {
         [
             self.shadows.capacity(),
+            self.glass.capacity(),
             self.quads.capacity(),
             self.pictures.capacity(),
             self.lines.capacity(),
@@ -239,6 +342,12 @@ impl Scene {
             sequence: 0,
             _pad: 0.0,
         })
+    }
+
+    /// The scene's glass surfaces as GPU instances, in push order; colours linear
+    /// premultiplied.
+    pub fn glass_instances(&self) -> impl ExactSizeIterator<Item = GlassInstance> + '_ {
+        self.glass.iter().map(glass_instance_of)
     }
 
     /// The scene's quads as GPU instances, in push order; colours linear premultiplied.

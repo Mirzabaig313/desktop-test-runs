@@ -1,5 +1,7 @@
 //! `Https::new`'s check of the configuration: the allowed-host list and the limits.
 
+use framebind_core::plugin::MAX_HALF_THREADS;
+
 use super::{allowing, app, make, make_in, pairs};
 use crate::{
     ConfigError, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_DEADLINE_MS, HttpsConfig, MAX_ALLOWED_HOSTS,
@@ -286,6 +288,7 @@ fn config_errors_say_fixed_sentences() {
         ConfigError::ConnectTimeout,
         ConfigError::Deadline,
         ConfigError::BodyLimit,
+        ConfigError::Concurrency,
     ];
     let sentences: Vec<String> = errors.iter().map(ToString::to_string).collect();
     for (i, sentence) in sentences.iter().enumerate() {
@@ -297,4 +300,12 @@ fn config_errors_say_fixed_sentences() {
     }
     let error: &dyn std::error::Error = &ConfigError::BadHost;
     assert!(error.source().is_none());
+}
+
+#[test]
+fn a_concurrency_refusal_names_the_bound() {
+    assert_eq!(
+        ConfigError::Concurrency.to_string(),
+        format!("the concurrency is not 1 to {MAX_HALF_THREADS}")
+    );
 }

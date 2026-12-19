@@ -136,6 +136,28 @@ pub(crate) fn curl(system: &dyn System) -> Option<PathBuf> {
     on_path(system, "curl")
 }
 
+/// `xcode-select`, `xcodebuild`, `xcrun` and `security`, the Mac's own tools, from the absolute
+/// `PATH` entries like every other lookup, so a test (and a developer) can put another one first.
+/// The Gradle plugin runs none of them.
+pub(crate) fn xcode_select(system: &dyn System) -> Option<PathBuf> {
+    on_path(system, "xcode-select")
+}
+
+/// See [`xcode_select`].
+pub(crate) fn xcodebuild(system: &dyn System) -> Option<PathBuf> {
+    on_path(system, "xcodebuild")
+}
+
+/// See [`xcode_select`].
+pub(crate) fn xcrun(system: &dyn System) -> Option<PathBuf> {
+    on_path(system, "xcrun")
+}
+
+/// See [`xcode_select`].
+pub(crate) fn security(system: &dyn System) -> Option<PathBuf> {
+    on_path(system, "security")
+}
+
 /// `adb` in the SDK's `platform-tools`, then from the absolute `PATH` entries.
 pub(crate) fn adb(system: &dyn System, sdk: Option<&Path>) -> Option<PathBuf> {
     let os = system.os();

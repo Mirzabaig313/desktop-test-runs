@@ -119,7 +119,12 @@ impl Keyboard {
 
     /// The timer fires.
     pub(super) fn fire(&mut self) -> Vec<Step> {
-        self.record(|state, mut emit| state.repeat(&mut emit))
+        self.record(|state, mut emit| state.repeat(false, &mut emit))
+    }
+
+    /// The timer fires after the focus moved to another element.
+    pub(super) fn fire_moved(&mut self) -> Vec<Step> {
+        self.record(|state, mut emit| state.repeat(true, &mut emit))
     }
 
     /// The last event the app got.
@@ -265,6 +270,16 @@ fn a_dead_key_that_joins_nothing_stays() {
 }
 
 #[test]
+fn enter_and_tab_leave_a_dead_key_typed() {
+    for (code, key) in [(CODE_ENTER, Key::Enter), (CODE_TAB, Key::Tab)] {
+        let mut keyboard = keyboard();
+        keyboard.tap(CODE_ACUTE);
+        assert_eq!(keyboard.tap(code), [types("´"), Step::Key(key)]);
+        assert!(!keyboard.state.is_waiting() && keyboard.is_wiped());
+    }
+}
+
+#[test]
 fn backspace_takes_a_dead_key_back() {
     let mut keyboard = keyboard();
     keyboard.tap(CODE_ACUTE);
@@ -365,6 +380,45 @@ fn a_bad_composed_text_types_nothing() {
 }
 
 #[test]
+fn the_library_answers_are_read_as_numbers() {
+    let accepted = COMPOSE_FEED_ACCEPTED;
+    for (result, status, fed) in [
+        (accepted, COMPOSE_NOTHING, Fed::Nothing),
+        (accepted, COMPOSE_COMPOSING, Fed::Waiting),
+        (accepted, COMPOSE_COMPOSED, Fed::Composed),
+        (accepted, COMPOSE_CANCELLED, Fed::Cancelled),
+        (COMPOSE_FEED_IGNORED, COMPOSE_COMPOSED, Fed::Ignored),
+        // Numbers a later header could add.
+        (2, COMPOSE_COMPOSED, Fed::Ignored),
+        (u32::MAX, COMPOSE_NOTHING, Fed::Ignored),
+        (accepted, 4, Fed::Cancelled),
+        (accepted, u32::MAX, Fed::Cancelled),
+    ] {
+        assert_eq!(Fed::of(result, status), fed, "{result} {status}");
+    }
+}
+
+/// A sequence the library answers with an unknown status ends, and the key is one of its own.
+#[test]
+fn an_unknown_status_leaves_no_wait() {
+    struct Unknown;
+    impl ComposeKeys for Unknown {
+        fn feed(&mut self, _: u32) -> Fed {
+            Fed::of(COMPOSE_FEED_ACCEPTED, 9)
+        }
+        fn text(&self, _: &mut [u8]) -> usize {
+            0
+        }
+        fn reset(&mut self) {}
+    }
+    let mut keyboard = keyboard();
+    keyboard.state.set_compose(Box::new(Unknown));
+    assert_eq!(keyboard.tap(CODE_ACUTE), []);
+    assert!(!keyboard.state.is_waiting());
+    assert_eq!(keyboard.tap(CODE_E), [typed('e')]);
+}
+
+#[test]
 fn what_waits_is_bounded() {
     let mut waiting = Waiting::default();
     for _ in 0..MAX_WAITING_KEYS {
@@ -417,7 +471,7 @@ fn the_decoder_makes_no_heap_operation() {
         ] {
             state.event(signal, SHOWN, emit);
         }
-        state.repeat(emit);
+        state.repeat(false, emit);
         state.event(key(CODE_RIGHT, KEY_RELEASED), SHOWN, emit);
         state.event(KeyboardSignal::Leave, SHOWN, emit);
     });

@@ -19,6 +19,28 @@ cp "$here/build-desktop.sh" "$fb/scripts/build-desktop.sh"
 cp "$here/desktop/run-container.sh" "$fb/scripts/desktop/run-container.sh"
 : >"$fb/scripts/desktop/Containerfile"
 cp "$here/../rust-toolchain.toml" "$fb/rust-toolchain.toml"
+# forge-pin.sh's functions are the real ones; run as a command it logs its arguments and exits
+# with FORGE_PIN_EXIT. forge-units.sh is a stub. The pins are the repository's, with codegen=llvm
+# until the forge section below, so the cases above it build as they did before forge.
+mkdir -p "$fb/scripts/forge"
+# shellcheck disable=SC2016 # the copy's own variables
+sed 's/^  forge_pin_main "\$@"$/  echo "$*" >>"$STUB_LOG\/forge-pin"; exit "${FORGE_PIN_EXIT:-0}"/' \
+  "$here/forge-pin.sh" >"$fb/scripts/forge-pin.sh"
+cat >"$fb/scripts/forge-units.sh" <<'STUB'
+#!/usr/bin/env bash
+printf "%s\n" "$*" >>"$STUB_LOG/forge-units"
+echo "forge-units: stub line"
+exit "${FORGE_UNITS_EXIT:-0}"
+STUB
+chmod +x "$fb/scripts/forge-pin.sh" "$fb/scripts/forge-units.sh"
+cp "$here/forge/"pin*.txt "$fb/scripts/forge/"
+write_codegen() {
+  local file
+  for file in pin.txt pin-linux-aarch64.txt pin-linux-x86_64.txt; do
+    sed "s/^codegen=.*/codegen=$1/" "$here/forge/$file" >"$fb/scripts/forge/$file"
+  done
+}
+write_codegen llvm
 
 # The stubs, written from quoted here-documents: their variables expand when a stub runs. The stub
 # cargo logs its folder, CLIPPY_CONF_DIR and arguments; `cargo build` writes the stub gallery where
@@ -27,6 +49,12 @@ cp "$here/../rust-toolchain.toml" "$fb/rust-toolchain.toml"
 cat >"$work/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 printf "%s | %s | %s\n" "$PWD" "${CLIPPY_CONF_DIR:-}" "$*" >>"$STUB_LOG/cargo"
+# The variables that decide the codegen, as this call sees them.
+for name in RUSTC_WRAPPER FRAMEBIND_FORGE_PLUGIN CARGO_PROFILE_RELEASE_LTO CARGO_TARGET_DIR RUSTFLAGS \
+  CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS \
+  RUSTC_WORKSPACE_WRAPPER FORGE_OPT FORGE_HOME __FORGE_LLVM_CODEGEN; do
+  echo "$name=${!name-<unset>}"
+done >"$STUB_LOG/cargo-env"
 if [ "$1" = clippy ]; then exit "${CLIPPY_EXIT:-0}"; fi
 triple=""
 profile=debug
@@ -66,7 +94,12 @@ n=$(($(ls "$STUB_LOG" | grep -c '^podman-') + 1))
 printf "%s\n" "$@" >"$STUB_LOG/podman-$n"
 exit "${PODMAN_EXIT:-0}"
 STUB
-chmod +x "$work/bin/cargo" "$work/bin/readelf" "$work/gallery" "$work/bin/podman"
+cat >"$work/bin/uname" <<'STUB'
+#!/usr/bin/env bash
+machine="${STUB_UNAME:-Linux aarch64}"
+if [ "$1" = -m ]; then echo "${machine#* }"; else echo "$machine"; fi
+STUB
+chmod +x "$work/bin/cargo" "$work/bin/readelf" "$work/gallery" "$work/bin/podman" "$work/bin/uname"
 export STUB_LOG="$work/log" STUB_GALLERY="$work/gallery" CARGO_TARGET_DIR="$work/target"
 export READELF="$work/bin/readelf" READELF_OUT="$fixtures/readelf-pass.txt" CHECK_OUT="$fixtures/check-pass.txt"
 mkdir -p "$STUB_LOG"
@@ -129,7 +162,8 @@ expect_gallery_stopped() {
 for args in "" "mac" "linux --frobnicate" "linux debug release" "linux --target" \
   "linux --target x86_64-pc-windows-msvc" "windows --target aarch64-unknown-linux-gnu" \
   "windows --check" "linux --check --check" "linux --allow-screenshots --allow-screenshots" \
-  "linux --target aarch64-unknown-linux-gnu --target x86_64-unknown-linux-gnu" "linux fast"; do
+  "linux --target aarch64-unknown-linux-gnu --target x86_64-unknown-linux-gnu" "linux fast" \
+  "linux --codegen" "linux --codegen gcc" "linux --codegen llvm --codegen llvm" "windows --codegen llvm"; do
   # shellcheck disable=SC2086 # each case is a list of words
   run $args
   expect_status "bad arguments exit 64 ($args)" 64
@@ -261,6 +295,111 @@ GALLERY_EXIT=3 CHECK_OUT="$fixtures/check-no-rest.txt" run linux --check
 expect_status "a run that fails to start fails" 1
 expect_err "a run that fails to start fails" "the run exited 3"
 
+# --- the Linux route on forge ---------------------------------------------------------------------
+# What a shell can export that changes the code forge writes with no error: no forge call sees it.
+flags_in_shell=(RUSTFLAGS=-Cx CARGO_ENCODED_RUSTFLAGS=-Cx CARGO_BUILD_RUSTFLAGS=-Cx
+  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Cx RUSTC_WORKSPACE_WRAPPER=/x FORGE_OPT=0
+  __FORGE_LLVM_CODEGEN=1)
+forge_home="$work/forge-home"
+# What the stub cargo of a forge call sees: the wrapper, the pin's plugin, LTO off, the forge folder
+# $1 and none of flags_in_shell.
+forge_call_env() {
+  printf '%s\n' "RUSTC_WRAPPER=$fb/scripts/forge-rustc.sh" \
+    "FRAMEBIND_FORGE_PLUGIN=$forge_home/backend/librustc_codegen_forge.so" CARGO_PROFILE_RELEASE_LTO=false \
+    "CARGO_TARGET_DIR=$1" "RUSTFLAGS=<unset>" "CARGO_ENCODED_RUSTFLAGS=<unset>" "CARGO_BUILD_RUSTFLAGS=<unset>" \
+    "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=<unset>" "RUSTC_WORKSPACE_WRAPPER=<unset>" \
+    "FORGE_OPT=<unset>" "FORGE_HOME=<unset>" "__FORGE_LLVM_CODEGEN=<unset>"
+}
+# Runs build-desktop.sh with flags_in_shell exported; sets out, err and status, as run does.
+run_forge() {
+  (
+    export FORGE_HOME="$forge_home" "${flags_in_shell[@]}"
+    run "$@"
+    echo "$status" >"$work/status"
+  )
+  status="$(command cat "$work/status")"
+  out="$(command cat "$work/out")"
+  err="$(command cat "$work/err")"
+}
+
+write_codegen forge
+gnu=aarch64-unknown-linux-gnu
+run_forge linux
+expect_status "a forge build" 0
+expect_out "a forge build" "ok forge-pin"
+expect_out "a forge build" "forge-units: stub line"
+expect_out "a forge build" "binary: $CARGO_TARGET_DIR/forge/$gnu/debug/framebind-gallery-desktop"
+# The wrapper picks forge by --target, so the build names the machine's own triple.
+if [ "$(log_of cargo)" != "$fb |  | build --locked -p framebind-gallery-desktop --target $gnu" ]; then
+  fail "a forge build names its target: cargo was '$(log_of cargo)'"
+fi
+if [ "$(log_of cargo-env)" != "$(forge_call_env "$CARGO_TARGET_DIR/forge")" ]; then
+  fail "a forge build's environment: '$(log_of cargo-env)'"
+fi
+if [ "$(log_of forge-pin)" != check ]; then fail "a forge build checks the pin once: '$(log_of forge-pin)'"; fi
+if [ "$(log_of forge-units)" != "check $CARGO_TARGET_DIR/forge/framebind-forge-units.log $gnu framebind-gallery-desktop debug" ]; then
+  fail "a forge build checks its units: '$(log_of forge-units)'"
+fi
+
+run_forge linux release --target x86_64-unknown-linux-gnu
+expect_status "a forge release build for a target" 0
+if [[ "$(log_of forge-units)" != *" x86_64-unknown-linux-gnu framebind-gallery-desktop release" ]]; then
+  fail "a forge release build checks its own units: '$(log_of forge-units)'"
+fi
+
+# cargo runs rustc in each crate's folder, so a relative CARGO_TARGET_DIR is made absolute.
+# In a subshell in the test's own folder, since run deletes that folder first.
+(cd "$work" && CARGO_TARGET_DIR=target/rel run_forge linux)
+if [ "$(log_of cargo-env | sed -n 's/^CARGO_TARGET_DIR=//p')" != "$fb/target/rel/forge" ]; then
+  fail "a relative CARGO_TARGET_DIR: '$(log_of cargo-env)'"
+fi
+
+FORGE_PIN_EXIT=2 run_forge linux
+expect_status "a failing pin check stops the build" 2
+expect_err "a failing pin check stops the build" "error: forge failed (see target/desktop/linux/forge-pin.log)"
+expect_no_cargo "a failing pin check stops the build"
+
+FORGE_UNITS_EXIT=1 run_forge linux
+expect_status "a crate not on forge fails the build" 1
+expect_err "a crate not on forge fails the build" "check failed: a crate of the binary was not compiled by forge (see target/desktop/linux/forge-units.log)"
+FORGE_UNITS_EXIT=2 run_forge linux
+expect_status "a units check that cannot run is a tool failure" 2
+CARGO_EXIT=101 run_forge linux
+expect_status "a failing forge build is a tool failure" 2
+expect_err "a failing forge build is a tool failure" "error: cargo failed (see target/desktop/linux/cargo.log)"
+if [ -e "$STUB_LOG/forge-units" ]; then fail "a failing forge build: the units were checked"; fi
+
+STUB_UNAME="Linux riscv64" run_forge linux
+expect_status "a machine without a pin builds on LLVM" 0
+STUB_UNAME="Linux riscv64" run_forge linux --codegen forge
+expect_status "a machine forge has no plugin for" 2
+expect_err "a machine forge has no plugin for" "error: no forge build for riscv64-unknown-linux-gnu (--codegen llvm builds without forge)"
+expect_no_cargo "a machine forge has no plugin for"
+
+# --codegen llvm builds once without forge: the call and its environment are those of before.
+run_forge linux --codegen llvm
+expect_status "--codegen llvm" 0
+if [ "$(log_of cargo)" != "$fb |  | build --locked -p framebind-gallery-desktop" ] || [ -e "$STUB_LOG/forge-pin" ] ||
+  [ -e "$STUB_LOG/forge-units" ]; then
+  fail "--codegen llvm builds as before forge: cargo was '$(log_of cargo)'"
+fi
+llvm_env="$(log_of cargo-env)"
+for want in "RUSTC_WRAPPER=<unset>" "FRAMEBIND_FORGE_PLUGIN=<unset>" "CARGO_PROFILE_RELEASE_LTO=<unset>" \
+  "CARGO_TARGET_DIR=$CARGO_TARGET_DIR" RUSTFLAGS=-Cx; do
+  if ! grep -qxF -- "$want" <<<"$llvm_env"; then fail "--codegen llvm keeps '$want': $llvm_env"; fi
+done
+
+write_codegen llvm
+run_forge linux --codegen forge
+expect_status "--codegen forge over an llvm pin" 0
+expect_out "--codegen forge over an llvm pin" "ok forge-pin"
+write_codegen gcc
+run linux
+expect_status "a pin with an unknown codegen" 2
+expect_err "a pin with an unknown codegen" "error: scripts/forge/pin.txt: codegen is neither forge nor llvm"
+expect_no_cargo "a pin with an unknown codegen"
+write_codegen llvm
+
 # --- the Windows route: type checks only ----------------------------------------------------------
 run windows
 expect_status "the windows route checks both targets" 0
@@ -298,6 +437,9 @@ run_args="$(log_of podman-2)"
 channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$fb/rust-toolchain.toml")"
 for want in build "RUST_TOOLCHAIN=$channel" "RUST_COMPONENTS=clippy rustfmt" \
   "RUST_TARGETS=aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-macabi aarch64-apple-ios-sim x86_64-apple-ios x86_64-pc-windows-msvc aarch64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu" \
+  "FORGE_VERSION=$(sed -n 's/^version=//p' "$here/forge/pin.txt")" \
+  "FORGE_SHA256_AARCH64=$(sed -n 's/^asset_sha256=//p' "$here/forge/pin-linux-aarch64.txt")" \
+  "FORGE_SHA256_X86_64=$(sed -n 's/^asset_sha256=//p' "$here/forge/pin-linux-x86_64.txt")" \
   "$fb/scripts/desktop/Containerfile" "framebind-desktop:$channel"; do
   if ! grep -qxF -- "$want" <<<"$build_args"; then fail "run-container builds with '$want': $build_args"; fi
 done
@@ -315,6 +457,13 @@ if [ ! -d "$fb/target" ]; then fail "run-container makes the target folder it mo
 if [ "$(tail -n 3 <<<"$run_args")" != $'scripts/build-desktop.sh\nlinux\n--check' ]; then
   fail "run-container passes the command last and whole: $run_args"
 fi
+
+mv "$fb/scripts/forge/pin-linux-x86_64.txt" "$work/pin.aside"
+run_container true
+expect_status "run-container without a machine's forge pin" 2
+expect_err "run-container without a machine's forge pin" "error: scripts/forge/ has no version or Linux asset_sha256"
+if [ -e "$STUB_LOG/podman-1" ]; then fail "run-container without a machine's forge pin: reached podman"; fi
+mv "$work/pin.aside" "$fb/scripts/forge/pin-linux-x86_64.txt"
 
 PODMAN="$work/no-podman" run_container true
 expect_status "run-container without podman" 2

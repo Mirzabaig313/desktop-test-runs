@@ -52,10 +52,10 @@ tuple_children!(A, B, C, D, E, F, G, H, I, J, K);
 tuple_children!(A, B, C, D, E, F, G, H, I, J, K, L);
 
 /// The default look's shadow for a raised surface that has no level of its own, the one
-/// [`Flex::shadow`] draws: the menu's (E2), 6 dp down with a Gaussian sigma of 10 dp, zinc 950 at
-/// 0.10 in the light theme and black at 0.50 in the dark one. A card has a line and no shadow;
-/// a menu, a snackbar and a dialog take their shadow from [`Theme::levels`]. Call it inside a
-/// binding that reads `Env.dark`.
+/// [`Flex::shadow`] draws under the default look (its raised level's): the menu's (E2), 6 dp down
+/// with a Gaussian sigma of 10 dp, zinc 950 at 0.10 in the light theme and black at 0.50 in the
+/// dark one. A card has a line and no shadow; a menu, a snackbar and a dialog take their shadow
+/// from [`Theme::levels`]. Call it inside a binding that reads `Env.dark`.
 pub fn raised_shadow_style(dark: bool) -> ShadowStyle {
     crate::soft::menu_shadow(dark)
 }
@@ -211,7 +211,10 @@ impl Flex {
         self
     }
 
-    /// A drop shadow: [`raised_shadow_style`].
+    /// A drop shadow: the raised level's of the theme around the box
+    /// ([`Levels::raised`](crate::Levels::raised)), so it follows the look and a
+    /// [`theme_override`](crate::theme_override). Under the default look it is
+    /// [`raised_shadow_style`]; a look whose raised level has no shadow draws none.
     pub fn shadow(mut self) -> Self {
         self.shadow = true;
         self
@@ -232,7 +235,6 @@ impl Flex {
 
 impl View for Flex {
     fn build(self, cx: &mut BuildCx) -> ElementId {
-        let dark = cx.env().dark;
         let source = theme_source(cx);
         let root = cx.element();
         let kids = (self.children)(cx);
@@ -261,22 +263,24 @@ impl View for Flex {
         let (radius, has_shadow) = (self.radius, self.shadow);
         if self.card {
             cx.bind_visual(root, move || {
+                let theme = source.get();
                 let explicit = Explicit {
                     background,
                     material,
                     radius,
-                    shadow: has_shadow.then(|| raised_shadow_style(dark.get())),
+                    shadow: raised_shadow(&theme, has_shadow),
                 };
-                card_visual(&source.get(), explicit)
+                card_visual(&theme, explicit)
             });
         } else if background.is_some() || material.is_some() || radius > 0.0 || has_shadow {
             cx.bind_visual(root, move || {
-                let (fill, border) = surface_paint(&source.get(), background, material);
+                let theme = source.get();
+                let (fill, border) = surface_paint(&theme, background, material);
                 Visual::default()
                     .background(fill)
                     .border(border)
                     .radii([radius; 4])
-                    .shadow(has_shadow.then(|| raised_shadow_style(dark.get())))
+                    .shadow(raised_shadow(&theme, has_shadow))
             });
         }
         root
@@ -308,6 +312,15 @@ fn card_visual(theme: &Theme, explicit: Explicit) -> Visual {
     match explicit.shadow {
         Some(shadow) => visual.shadow(shadow),
         None => visual,
+    }
+}
+
+/// The shadow of a box that asked for one (`Flex::shadow`): the raised level's of `theme`.
+fn raised_shadow(theme: &Theme, has_shadow: bool) -> Option<ShadowStyle> {
+    if has_shadow {
+        theme.levels.raised.shadow
+    } else {
+        None
     }
 }
 

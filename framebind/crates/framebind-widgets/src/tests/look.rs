@@ -380,10 +380,11 @@ fn sourced_app() -> (TestApp, Rc<Cell<Option<ThemeSource>>>) {
     (app, slot)
 }
 
-/// The heap operations of `set_look` on a page of a button and a text, warm: the runtime's own
-/// cost of the look signal's write, the theme memo's rerun and the bindings it reruns (38 before
-/// the button's hit-outset binding, which reads the theme and reruns: four more operations).
-const SWITCH_OPS: u64 = 42;
+/// The heap operations of `set_look` on a page of a button and a text, warm: the theme memo's new
+/// value. The look signal's write reuses its box and the bindings the memo reruns touch no heap
+/// (42 before they kept their lists' room, 2026-12-17, then 4 before a set reused its box,
+/// 2026-12-18; 38 before the button's hit-outset binding, which reads the theme and reruns).
+const SWITCH_OPS: u64 = 2;
 
 #[test]
 fn theme_source_get_allocates_nothing() {

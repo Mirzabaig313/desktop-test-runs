@@ -17,18 +17,18 @@ use framebind_test::{TestApp, TestAppConfig};
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// The heap operations of the write of `Env::press` with nothing that reads it: the runtime's own
-/// cost, the same as for the write alone. The hit path is a kept list and the press is a field of
+/// The heap operations of the write of `Env::press` with nothing that reads it: none, the same as
+/// for the write alone (the set reuses the signal's box; 2 before 2026-12-18). The hit path is a kept list and the press is a field of
 /// the app, so the press of the button adds none. The box can be tapped and its root can be
 /// dragged, so the press has every recognizer to look past.
-const PRESS_WRITE_OPS: u64 = 2;
+const PRESS_WRITE_OPS: u64 = 0;
 
 /// The heap operations of a release whose handler writes nothing: its call scope is used again.
 const QUIET_RELEASE_OPS: u64 = 0;
 
-/// The heap operations of the handler's signal write, which reruns one binding: the runtime's
-/// own cost, the same as for a write with no click.
-const BINDING_WRITE_OPS: u64 = 8;
+/// The heap operations of the handler's signal write in place, which reruns one binding: none,
+/// the same as for a write with no click (the runtime keeps its lists' room).
+const BINDING_WRITE_OPS: u64 = 0;
 
 /// The side of each square box, in dp: one lies below the other, from the top left corner.
 const SIDE_DP: f32 = 100.0;

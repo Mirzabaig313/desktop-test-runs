@@ -1,7 +1,8 @@
-//! The devices `adb devices` lists, the rule that picks the one ready device, and a device's
-//! properties through `adb -s <serial> shell getprop`. `doctor`'s device row and `build --abi
-//! device` read devices through this module. A serial is used to ask its device and is never
-//! printed (`-v` shows each command line); of a property, only a value from a fixed set
+//! The devices `adb devices` lists, the rule that picks the device to use, and a device's
+//! properties through `adb -s <serial> shell getprop`. `doctor`'s device row, `build --abi
+//! device` and `run` read devices through this module. A serial is used to ask its device and
+//! is never printed (`-v` shows each command line), and only a serial of [`is_serial`]'s
+//! characters is ever passed on to `adb`; of a property, only a value from a fixed set
 //! ([`ABIS`]) or a number reaches a sentence.
 
 #[cfg(test)]
@@ -16,6 +17,10 @@ pub(crate) const ABIS: [&str; 2] = ["arm64-v8a", "x86_64"];
 
 /// The property that names a device's ABI.
 pub(crate) const ABI_PROPERTY: &str = "ro.product.cpu.abi";
+
+/// The most characters of a serial the tool passes to `adb -s`; USB serials are 8 to 20 and an
+/// mDNS name is under 60.
+pub(crate) const MAX_SERIAL_CHARS: usize = 64;
 
 /// A device's state as `adb devices` prints it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +49,23 @@ pub(crate) enum NotOne {
     Unauthorized,
     /// More than one device is ready.
     Several,
+}
+
+/// Why the device to use is not clear (`run`'s choice, [`pick`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// No device is ready, and none is unauthorized.
+    NoneReady,
+    /// No ready device, or the named one, waits for USB debugging to be allowed.
+    Unauthorized,
+    /// More than one device is ready and none was named.
+    Several,
+    /// The named serial is not in the list.
+    NotAttached,
+    /// The named device is listed in a state other than `device` and `unauthorized`.
+    NotReady,
+    /// The device to use has a serial [`is_serial`] refuses, so the tool cannot pass it on.
+    OddSerial,
 }
 
 /// The device lines of `adb devices`' output: each `<serial>\t<state>` line; the header, the
@@ -98,6 +120,49 @@ pub(crate) fn the_one(listed: &[Listed]) -> Result<&Listed, NotOne> {
         }
         (None, _) => Err(NotOne::None),
     }
+}
+
+/// The device to use: the one in `listed` with serial `named` when a serial is named (it must be
+/// ready, and its serial must be exactly equal), else [`the_one`]. A serial that is not
+/// [`is_serial`] is refused whoever chose it, since it would become an argument of `adb`.
+pub(crate) fn pick<'a>(listed: &'a [Listed], named: Option<&str>) -> Result<&'a Listed, Refusal> {
+    let chosen = match named {
+        Some(serial) => {
+            let found = listed
+                .iter()
+                .find(|device| device.serial == serial)
+                .ok_or(Refusal::NotAttached)?;
+            match found.state {
+                State::Ready => found,
+                State::Unauthorized => return Err(Refusal::Unauthorized),
+                State::Other => return Err(Refusal::NotReady),
+            }
+        }
+        None => the_one(listed).map_err(|not_one| match not_one {
+            NotOne::None => Refusal::NoneReady,
+            NotOne::Unauthorized => Refusal::Unauthorized,
+            NotOne::Several => Refusal::Several,
+        })?,
+    };
+    if is_serial(&chosen.serial) {
+        Ok(chosen)
+    } else {
+        Err(Refusal::OddSerial)
+    }
+}
+
+/// Whether `text` is a serial the tool passes to `adb -s`: 1 to [`MAX_SERIAL_CHARS`] ASCII
+/// letters, digits, `.`, `_`, `:` and `-`, not starting with `-`. That covers USB serials,
+/// `emulator-5554`, `<host>:<port>` and mDNS names, and holds nothing that is an option or that
+/// a shell reads. An IPv6 serial
+/// (`[fe80::1]:5555`) is refused, as is any other form.
+pub(crate) fn is_serial(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_SERIAL_CHARS
+        && !text.starts_with('-')
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
 }
 
 /// Property `name` of device `serial`, from `adb -s <serial> shell getprop <name>` in

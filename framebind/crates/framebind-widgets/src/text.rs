@@ -13,6 +13,8 @@ pub struct Text {
     content: TextValue,
     role: TypeRole,
     color: ColorRole,
+    /// `None`: the type role's own weight.
+    weight: Option<u16>,
     max_lines: Option<u32>,
     live: LiveRegion,
     name: Option<Rc<dyn Fn() -> String>>,
@@ -35,6 +37,7 @@ impl Text {
             content,
             role: TypeRole::Body,
             color: ColorRole::OnSurface,
+            weight: None,
             max_lines: None,
             live: LiveRegion::Off,
             name: None,
@@ -50,6 +53,14 @@ impl Text {
     /// The text color; [`ColorRole::OnSurface`] by default.
     pub fn color(mut self, role: ColorRole) -> Self {
         self.color = role;
+        self
+    }
+
+    /// The font weight, in place of the one of the [style](Text::style): 400 is regular and 700
+    /// bold, held to 1..=1000. The user's bold text setting still adds to it, so the text
+    /// follows that setting with no rebuild. The size and line height stay the role's.
+    pub fn weight(mut self, weight: u16) -> Self {
+        self.weight = Some(weight);
         self
     }
 
@@ -94,6 +105,7 @@ impl View for Text {
             content,
             role,
             color,
+            weight,
             max_lines,
             live,
             name,
@@ -104,12 +116,10 @@ impl View for Text {
             move || read(),
             move || {
                 let theme = source.get();
+                let style = theme.type_scale.get(role);
+                let style = weight.map_or(style, |weight| style.with_weight(weight));
                 (
-                    theme
-                        .type_scale
-                        .get(role)
-                        .text_style()
-                        .with_max_lines(max_lines),
+                    style.text_style().with_max_lines(max_lines),
                     theme.colors.get(color),
                 )
             },

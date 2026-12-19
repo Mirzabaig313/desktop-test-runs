@@ -8,7 +8,8 @@
 #   scripts/forge-test-host.sh
 #
 # Run from any folder; it works in framebind/. The build goes to target/forge-host, never to
-# target/'s LLVM folders. forge runs only by its absolute path in $FORGE_HOME (else ~/.forge):
+# target/'s LLVM folders. On Linux it goes to target/container/forge-host, since framebind/target
+# in the container is the Mac's, and the Metal step is left out: its test exists on Apple targets. forge runs only by its absolute path in $FORGE_HOME (else ~/.forge):
 # a command named forge on PATH is another program on this Mac.
 #
 # Every step runs with forge's heap2stack pass off: FORGE_OPT_DISABLE gets heap2stack added to
@@ -34,10 +35,13 @@ host_fail() {
 # shellcheck source=forge-pin.sh
 . "$framebind_dir/scripts/forge-pin.sh"
 # The forge command sets its own internal switches for the rustc it starts; it gets none from
-# the caller's shell (forge_unset_internal).
-forge_unset_internal || host_fail "$forge_internal_refusal"
+# the caller's shell (forge_unset_internal), and no FORGE_* setting but the forge home and the
+# passes to skip, both read by this script (forge_unset_knobs).
+forge_unset_internal || host_fail "$(forge_unset_refusal __FORGE_)"
+forge_unset_knobs FORGE_HOME FORGE_OPT_DISABLE || host_fail "$(forge_unset_refusal FORGE_)"
 
 export CARGO_TARGET_DIR=target/forge-host
+case "$forge_machine" in "Linux "*) CARGO_TARGET_DIR=target/container/forge-host ;; esac
 export CARGO_INCREMENTAL=0
 export FORGE_OFFLINE=1
 export FORGE_NO_LLVM_FALLBACK=1
@@ -47,7 +51,7 @@ export FORGE_OPT_DISABLE="$opt_disable"
 plugin_hash="$(forge_pinned_plugin_hash)" ||
   host_fail "scripts/forge/pin.txt has no plugin_sha256 of 64 lowercase hexadecimal digits"
 
-log="$(mktemp -t forge-test-host)"
+log="$(mktemp "${TMPDIR:-/tmp}/forge-test-host.XXXXXX")"
 trap 'rm -f "$log"' EXIT
 
 # Runs one step: prints its name and command, runs it, then its exit code and forge's lines.
@@ -96,5 +100,8 @@ step zero-on-free forge_test --release -p framebind-host zero_on_free
 # *_heap.rs pin.
 step framebind-test forge_test --release -p framebind-test
 step secret-collapse forge_test --release -p framebind-widgets --test secret_collapse
-step metal-bound forge_test -p framebind-gallery every_frame_stays_within_the_metal_bound -- --ignored
+case "$forge_machine" in
+  "Linux "*) ;;
+  *) step metal-bound forge_test -p framebind-gallery every_frame_stays_within_the_metal_bound -- --ignored ;;
+esac
 printf '\n== every step passed\n'

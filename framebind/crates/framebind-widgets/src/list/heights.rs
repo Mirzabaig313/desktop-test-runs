@@ -68,6 +68,7 @@ impl HeightIndex {
     }
 
     /// The count of rows measured.
+    #[cfg(test)]
     pub(super) fn measured_count(&self) -> usize {
         self.measured
     }
@@ -112,6 +113,16 @@ impl HeightIndex {
             }
             self.deltas.push(sum);
         }
+    }
+
+    /// The height of a row not measured, in dp.
+    pub(super) fn estimate(&self) -> f32 {
+        self.estimate
+    }
+
+    /// Whether row `i` was measured. A row past the end was not.
+    pub(super) fn is_measured(&self, i: usize) -> bool {
+        self.heights.get(i).is_some_and(|&h| h != UNMEASURED)
     }
 
     /// Row `i`'s height in dp: measured, or the estimate. 0 for a row past the end.

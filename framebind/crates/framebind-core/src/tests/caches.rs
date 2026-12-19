@@ -168,14 +168,15 @@ fn a_recycled_scene_far_larger_than_the_last_frame_is_dropped() {
     let mut app = one_text();
     app.repaint_all();
     let drawn = app.frame(FRAME_NS).expect("frame").scene.instance_counts();
-    assert!(drawn[1] < 100, "{drawn:?}");
+    let quads_at = framebind_render::scene::Kind::Quad.index();
+    assert!(drawn[quads_at] < 100, "{drawn:?}");
     // Room for 4,000 quads: far more than the frame drew, and past the 1,024 floor.
     app.recycle_scene(quads(4_000));
     assert_eq!(app.spare_scene_room(), None, "dropped");
     // Under the floor, a spare is kept however little the frame drew.
     app.recycle_scene(quads(1_000));
     assert!(
-        app.spare_scene_room().is_some_and(|r| r[1] >= 1_000),
+        app.spare_scene_room().is_some_and(|r| r[quads_at] >= 1_000),
         "kept"
     );
 }

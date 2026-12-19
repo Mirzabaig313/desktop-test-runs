@@ -15,7 +15,7 @@ use crate::metal::NO_UNREAD_FRAME;
 use crate::metal::tests::slots::{stall_slot, unstall_slot};
 use crate::metal::tests::{CLEAR, quad, surface, with_short_waits};
 use crate::scene::Scene;
-use crate::testing::reference::{ReferenceAtlases, render};
+use crate::testing::reference::{ReferenceAtlases, fnv1a_64, render};
 
 #[test]
 fn draw_returns_the_frame_it_drew() {
@@ -38,6 +38,27 @@ fn draw_returns_the_frame_it_drew() {
         .expect("the next frame draws");
     let reference = render(&empty, black, surface(32), &ReferenceAtlases::new()).image;
     assert!(image.pixels == reference.pixels, "the new frame");
+}
+
+#[test]
+fn glass_draws_its_fallback_quad() {
+    use crate::metal::tests::assert_within_metal_bound;
+    use crate::test_support::glass_page;
+    // The frame with glass is the frame with each surface's fallback quad in its place, and the
+    // reference's within the Metal bound.
+    let Some(mut renderer) = Renderer::new(surface(96)).expect("a Metal renderer") else {
+        return;
+    };
+    let mut drawn = |scene: &Scene| {
+        renderer
+            .draw(scene, Vec::new(), CLEAR)
+            .expect("the frame draws")
+    };
+    let scene = glass_page(true);
+    let image = drawn(&scene);
+    let twin = drawn(&glass_page(false));
+    assert_eq!(fnv1a_64(&image.pixels), fnv1a_64(&twin.pixels));
+    assert_within_metal_bound("glass", &scene, Vec::new(), CLEAR, surface(96));
 }
 
 #[test]

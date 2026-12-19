@@ -35,10 +35,10 @@ use crate::wayland::client::State;
 use crate::wayland::cursor::CursorChange;
 use crate::wayland::keyboard::{KeyboardSignal, ModifierMasks};
 use crate::wayland::pointer::PointerSignal;
-use crate::wayland::seat::{Devices, ListedGlobal, PointerFocus, choose_seat};
+use crate::wayland::seat::{Devices, ListedGlobal, WindowFocus, choose_seat, keyboard_window};
 use crate::wayland::touch::TouchSignal;
 use crate::wayland::window::WindowId;
-use crate::xkb::{MappedKeymap, Xkb};
+use crate::xkb::{Xkb, read_keymap};
 
 /// No `libxkbcommon`: the window works without a keyboard.
 const NO_KEYBOARD_LINE: &str = "keyboard_error=NoLibrary";
@@ -66,7 +66,7 @@ struct Seat {
 struct Pointer {
     pointer: WlPointer,
     shape: Option<WpCursorShapeDeviceV1>,
-    focus: PointerFocus,
+    focus: WindowFocus,
 }
 
 impl Drop for Pointer {
@@ -84,7 +84,7 @@ struct Keyboard {
     /// What reads its keymaps; `None` without the library.
     xkb: Option<Xkb>,
     /// The window its last enter named, until its leave.
-    over: Option<WindowId>,
+    focus: WindowFocus,
 }
 
 impl Drop for Keyboard {
@@ -109,7 +109,7 @@ impl Seat {
             self.pointer = Some(Pointer {
                 shape: shapes.map(|shapes| shapes.get_pointer(&pointer, qh, ())),
                 pointer,
-                focus: PointerFocus::default(),
+                focus: WindowFocus::default(),
             });
         }
         if !offered.keyboard {
@@ -118,7 +118,7 @@ impl Seat {
             self.keyboard = Some(Keyboard {
                 keyboard: self.seat.get_keyboard(qh, ()),
                 xkb: Xkb::open(),
-                over: None,
+                focus: WindowFocus::default(),
             });
         }
         if !offered.touch {
@@ -256,16 +256,11 @@ impl State {
         }
     }
 
-    /// Hands one event of the keyboard to the window `over`, and one with no window of its own
-    /// to the one the process has.
-    fn keyboard_event(&mut self, over: Option<WindowId>, signal: KeyboardSignal) {
-        let window = match signal {
-            KeyboardSignal::Modifiers(_) | KeyboardSignal::RepeatInfo { .. } => {
-                Some(self.window.get_mut())
-            }
-            _ => over.and_then(|id| self.window.find(id)),
-        };
-        if let Some(window) = window {
+    /// Hands one event of the keyboard to its window (`keyboard_window`): `focused` has the
+    /// keyboard.
+    fn keyboard_event(&mut self, focused: Option<WindowId>, signal: KeyboardSignal) {
+        let target = keyboard_window(&signal, focused, self.window.id());
+        if let Some(window) = target.and_then(|id| self.window.find(id)) {
             let next = window.driver.keyboard(signal, now_ns());
             window.apply(&self.process, next);
         }
@@ -288,10 +283,9 @@ impl State {
             return;
         };
         let layout = matches!(format, WEnum::Value(KeymapFormat::XkbV1))
-            .then(|| MappedKeymap::open(file, size))
+            .then(|| read_keymap(file, size))
             .flatten()
-            // Mapped until the end of the parse.
-            .and_then(|keymap| xkb.layout(&keymap));
+            .and_then(|text| xkb.layout(&text));
         let Some(layout) = layout else {
             (window.driver.errors())(BAD_KEYMAP_LINE);
             return;
@@ -442,18 +436,17 @@ impl Dispatch<WlKeyboard, ()> for State {
             let Some(keyboard) = state.process.seat.keyboard_mut(wl_keyboard) else {
                 return;
             };
-            let before = keyboard.over;
-            match &event {
-                wl_keyboard::Event::Enter { surface, .. } => keyboard.over = window_of(surface),
-                wl_keyboard::Event::Leave { .. } => keyboard.over = None,
-                _ => {}
-            }
-            let over = keyboard.over;
-            if before != over {
-                state.keyboard_event(before, KeyboardSignal::Leave);
-            }
+            let left = match &event {
+                wl_keyboard::Event::Enter { surface, .. } => {
+                    keyboard.focus.enter(window_of(surface))
+                }
+                wl_keyboard::Event::Leave { .. } => keyboard.focus.leave(),
+                _ => None,
+            };
+            let focused = keyboard.focus.window();
+            state.keyboard_event(left, KeyboardSignal::Leave);
             if let Some(signal) = keyboard_signal(&event) {
-                state.keyboard_event(over, signal);
+                state.keyboard_event(focused, signal);
             }
         });
     }

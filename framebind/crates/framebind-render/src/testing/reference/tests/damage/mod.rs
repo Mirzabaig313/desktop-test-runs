@@ -132,6 +132,25 @@ fn a_spinner_step_equals_a_full_redraw() {
     }
 }
 
+#[test]
+fn a_glass_step_equals_a_full_redraw() {
+    // A glass surface slides off a square that stays.
+    let shots: Vec<_> = (0..10)
+        .map(|step| {
+            shot(PAPER, |s| {
+                backdrop(s);
+                hopper(s, 0);
+                let x = 10.5 + 4.0 * step as f32;
+                s.push_glass(crate::test_support::glass_at(rect(x, 16.0, 30.0, 20.0)));
+            })
+        })
+        .collect();
+    let frames = play(3, &shots);
+    for (i, frame) in frames.iter().enumerate().skip(3) {
+        assert!(frame.region.is_some(), "frame {i} is full damage");
+    }
+}
+
 /// A blinking caret in a field, in the two forms a text field can draw it. A field with a
 /// translucent fill: the caret sits over blended and antialiased pixels and the bare clear
 /// colour, so a pass that does not clear its region leaves the caret's old pixels.

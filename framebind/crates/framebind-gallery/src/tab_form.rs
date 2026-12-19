@@ -1,23 +1,24 @@
-//! The tab form: the shared navigation state and the shell around the pages.
+//! The tab form, which every window but a `Compact` one shows, and the navigation state it shares with
+//! the sidebar form (`sidebar_form`).
 //!
-//! Every window shows the narrow form for now: the bottom tab bar, and above it one keyed child
-//! per tab, each a navigator of its own whose root is the tab's page. One navigator is alive at a
-//! time (nested navigators are not supported), so a tab switch drops the pages pushed on the tab
-//! left. A page opened from a row is pushed on the shown tab's navigator and the bar stays.
+//! The tab form is the bottom tab bar, and above it one keyed child per tab, each a navigator of
+//! its own whose root is the tab's page. One navigator is alive at a time (nested navigators are not
+//! supported), so a tab switch drops the pages pushed on the tab left. A page opened from a row is
+//! pushed on the shown tab's navigator and the bar stays.
 //!
-//! [`Navigation`] holds what the shell and every page share: the page shown (`selected`, the
-//! place a wide form's sidebar reads), the tab and the layout. [`selection_of`] and [`place_of`]
-//! map between a selection and a tab. The bar hides while the soft keyboard is up
-//! (`Env::keyboard_inset` above 0), whatever has the focus.
+//! [`Navigation`] holds what the two forms and every page share: the row the sidebar selects, the
+//! tab, the layout, which form the app shows and whether the sidebar's pane shows. The form follows
+//! the density, which a host sets when it starts, so a window's size never changes it. The bar hides
+//! while the soft keyboard is up (`Env::keyboard_inset` above 0), whatever has the focus.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
-    BackEvent, BuildCx, Dimension, Direction, Edges, ElementId, IconData, LayoutStyle, Position,
-    Semantics, Signal, View, effect, memo, signal, untrack,
+    BackEvent, BuildCx, Density, Dimension, Direction, Edges, ElementId, IconData, LayoutStyle,
+    Memo, Position, Semantics, Signal, View, memo, signal,
 };
-use framebind_widgets::{Navigator, icons, navigator, tab_bar};
+use framebind_widgets::{Navigator, SidebarPane, icons, navigator, tab_bar};
 
 use crate::{Gallery, Layout, Page, counted_home, fields, home, lab, pages};
 
@@ -65,59 +66,33 @@ impl Tab {
     }
 }
 
-/// The selection that shows `pushed` over `tab`, or `tab` at its root: 0 is the home screen and a
-/// page is its place in [`Page::ALL`] plus 1. The Pages tab at its root has no row in a sidebar,
-/// so it reads as Home.
-pub(crate) fn selection_of(tab: Tab, pushed: Option<Page>) -> usize {
-    match (pushed, tab) {
-        (Some(page), _) => page.index() + 1,
-        (None, Tab::Fields) => Page::Fields.index() + 1,
-        (None, Tab::Lab) => Page::Lab.index() + 1,
-        (None, Tab::Home | Tab::Pages) => 0,
-    }
-}
-
-/// The tab, and the page pushed over its root, that show `selected`. Home, Fields and Lab have a
-/// tab of their own; any other page is pushed over the Pages page. A selection past the last page
-/// is Home.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the wide form's sidebar reads it; only the tests do until that form is built"
-    )
-)]
-pub(crate) fn place_of(selected: usize) -> (Tab, Option<Page>) {
-    let Some(page) = selected.checked_sub(1).and_then(|i| Page::ALL.get(i)) else {
-        return (Tab::Home, None);
-    };
-    match page {
-        Page::Fields => (Tab::Fields, None),
-        Page::Lab => (Tab::Lab, None),
-        other => (Tab::Pages, Some(*other)),
-    }
-}
-
 /// What the shell and every page share, made once beside the gallery's other state so it outlives
 /// each build of the shell. `Copy`; UI thread only.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Navigation {
-    /// The page shown, as [`selection_of`] numbers it. It is written when a tab is built or a
-    /// page is opened.
+    /// The sidebar's selected row: 0 is the home screen, and a page is its place in [`Page::ALL`]
+    /// plus 1.
     pub(crate) selected: Signal<usize>,
     /// The shown tab's place in [`Tab::ALL`]: the signal the tab bar chooses with.
     tab: Signal<usize>,
     /// Which tree each page shows.
     pub(crate) layout: Signal<Layout>,
+    /// Whether the app shows the sidebar form.
+    pub(crate) has_sidebar: Memo<bool>,
+    /// The sidebar's pane, with the user's choice to show it, kept while the app runs.
+    pub(crate) pane: SidebarPane,
 }
 
 impl Navigation {
-    /// The state with `tab` shown and `layout` as the layout.
-    pub(crate) fn new(tab: Tab, layout: Layout) -> Navigation {
+    /// The state on the home screen, with `layout` as the layout.
+    pub(crate) fn new(cx: &mut BuildCx, layout: Layout) -> Navigation {
+        let density = cx.env().density;
         Navigation {
-            selected: signal(selection_of(tab, None)),
-            tab: signal(tab.index()),
+            selected: signal(0),
+            tab: signal(Tab::Home.index()),
             layout: signal(layout),
+            has_sidebar: memo(move || density.get() == Density::Compact),
+            pane: SidebarPane::new(cx, signal(true)),
         }
     }
 
@@ -130,11 +105,17 @@ impl Navigation {
     pub(crate) fn show_tab(self, tab: Tab) {
         self.tab.set(tab.index());
     }
+
+    /// Selects the sidebar's row of `page`, which shows it.
+    pub(crate) fn select(self, page: Page) {
+        self.selected.set(page.index() + 1);
+    }
 }
 
 impl Gallery {
     /// Goes back from the page shown: pops a pushed page; on a tab root other than Home shows
-    /// the Home tab. False on the home screen's root, which is the platform's to go back from.
+    /// the Home tab. False on the home screen's root, which is the platform's to go back from. In
+    /// the sidebar form only a pushed page has the button that calls it.
     pub(crate) fn back(self) -> bool {
         if self.nav.pop() {
             return true;
@@ -146,33 +127,25 @@ impl Gallery {
         true
     }
 
-    /// Pushes a page on the shown tab and records it as the page shown.
-    pub(crate) fn push_page<V: View + 'static>(
-        self,
-        page: Page,
-        screen: impl FnOnce() -> V + 'static,
-    ) {
-        self.navigation
-            .selected
-            .set(selection_of(self.navigation.tab(), Some(page)));
-        self.nav.push(screen);
+    /// Whether the page being built is pushed over another, so its bar has a Back button. Read while
+    /// the page is built.
+    pub(crate) fn is_pushed(self) -> bool {
+        self.nav.can_pop().get_untracked()
     }
 }
 
-/// The shell: the shown tab's page over the tab bar, in one column that fills the window. The bar
-/// hides while the soft keyboard is up; a field focused with no soft keyboard (a hardware one, or
-/// the keyboard closed with Back) keeps it.
-pub(crate) fn shell(
+/// The tab form, for a column that fills the window: the shown tab's page over the tab bar. The
+/// bar hides while the soft keyboard is up; a field focused with no soft keyboard (a hardware one,
+/// or the keyboard closed with Back) keeps it.
+pub(crate) fn build(
     cx: &mut BuildCx,
     state: impl Fn(Navigator) -> Gallery + Copy + 'static,
     navigation: Navigation,
-) -> ElementId {
+) -> Vec<ElementId> {
     let env = cx.env();
     let (keyboard_inset, safe_area) = (env.keyboard_inset, env.safe_area);
     // A memo, so a keyboard that changes its height reruns neither the bar nor the padding.
     let keyboard_up = memo(move || keyboard_inset.get() > 0.0);
-    let root = cx.element();
-    crate::bind_fill(cx, root);
     let content = cx.element();
     cx.bind_layout(content, move || {
         // The bar keeps the bottom edge clear itself; while it is hidden the page keeps it: the
@@ -204,9 +177,7 @@ pub(crate) fn shell(
     for tab in Tab::ALL {
         bar = bar.tab(tab.label(), move |t| t.icon(tab.icon()));
     }
-    let bar = bar.build(cx);
-    cx.set_children(root, &[content, bar]);
-    root
+    vec![content, bar.build(cx)]
 }
 
 /// The shown tab and its navigator, written when the tab is built: the bar's open event needs
@@ -244,14 +215,7 @@ fn build_tab(
         ..LayoutStyle::default()
     });
     let screens = screens.build(cx);
-    // A page popped back to the tab's root is the tab's own selection again.
-    let (selected, can_pop) = (navigation.selected, nav.can_pop());
-    effect(move || {
-        if !can_pop.get() {
-            untrack(|| selected.set(selection_of(tab, None)));
-        }
-    });
-    let catcher = root_back(cx, navigation, tab, can_pop);
+    let catcher = root_back(cx, navigation, tab, nav.can_pop());
     cx.set_children(holder, &[screens, catcher]);
     holder
 }

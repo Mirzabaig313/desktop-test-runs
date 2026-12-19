@@ -20,16 +20,17 @@
 //! decoders of the pointer, touch, the cursor and the keyboard among them (`wayland::pointer`,
 //! `wayland::touch`, `wayland::cursor`, `wayland::keyboard`), build on every target, so their
 //! tests run on a Mac. So do the system's fonts (`fonts`), but for the call that finds
-//! `libfontconfig` and the checks of the font folders, and the mapping of the compositor's keymap
-//! (`xkb::keymap_file`), but for `libxkbcommon`, which reads it (`xkb::layout`, `xkb::compose`). Also on Linux, glibc's page lock constants for the shared kernel calls of
+//! `libfontconfig` and the checks of the font folders, and the read of the compositor's keymap
+//! (`xkb::keymap_file`), but for `libxkbcommon`, which parses it (`xkb::layout`,
+//! `xkb::compose`). Also on Linux, glibc's page lock constants for the shared kernel calls of
 //! `framebind_host::page_lock`, which no code installs today.
 //!
 //! `unsafe_code` is denied at the crate root. The Wayland surface's items
 //! (`wayland::surface`, the Vulkan surface of a Wayland window), and in `wayland::client` the
 //! function that hands it the Wayland pointers and its one caller, allow it on their own items,
 //! with the reason, and so do the modules of `libfontconfig`'s C calls (`fonts::fontconfig`), of
-//! `libxkbcommon`'s (`xkb::layout`, `xkb::compose`), of the keymap's `mmap`
-//! (`xkb::keymap_file`) and of the objects both libraries hand over (`owned_object`).
+//! `libxkbcommon`'s (`xkb::layout`, `xkb::compose`) and of the objects both libraries hand over
+//! (`owned_object`).
 
 #![deny(unsafe_code)]
 

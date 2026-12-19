@@ -113,10 +113,15 @@ fn tree(g: Gallery, s: ListState) -> impl View {
     .grow(1.0)
 }
 
-/// The top bar. While a row is selected its Back arrow clears the selection, as system Back does
+/// The top bar: a large title where the page is a root of the sidebar form, else the standard bar with
+/// Back. While a row is selected its Back arrow clears the selection, as system Back does
 /// (see [`back_catcher`]); the next press pops.
 pub(crate) fn bar(g: Gallery, model: ListModel) -> impl View {
-    top_bar("List").back(g.nav).on_back(move || {
+    let bar = top_bar("List");
+    if !g.is_pushed() {
+        return bar.large();
+    }
+    bar.back(g.nav).on_back(move || {
         let selecting = model.selecting();
         if selecting {
             model.clear_selection();

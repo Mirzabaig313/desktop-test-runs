@@ -655,7 +655,8 @@ fn number_of(kind: Kind, packed: &Packed, bytes: &[u8], i: u32) -> Option<u32> {
     let array = packed.arrays[kind_index(kind)];
     match kind {
         Kind::Shadow => Some(read_instance::<ShadowInstance>(bytes, array, i).sequence),
-        Kind::Quad => Some(read_instance::<QuadInstance>(bytes, array, i).sequence),
+        // A glass surface is packed as its fallback quad.
+        Kind::Quad | Kind::Glass => Some(read_instance::<QuadInstance>(bytes, array, i).sequence),
         Kind::Line => Some(read_instance::<LineInstance>(bytes, array, i).sequence),
         Kind::ColorGlyph => Some(read_instance::<ColorGlyphInstance>(bytes, array, i).sequence),
         _ => None,
@@ -796,6 +797,38 @@ fn a_picture_batch_takes_no_number() {
         firsts[3], 2,
         "the glyph batch after it shares the glyphs' number"
     );
+}
+
+#[test]
+fn a_glass_batch_numbers_each_surface() {
+    // Each surface is drawn as a quad, so it takes a number as a quad does, and the glyph
+    // batches on either side of it have numbers of their own.
+    let ink = |x: f32| Glyph {
+        bounds: rect(x, 0.0, 8.0, 8.0),
+        uv: rect(0.0, 0.0, 8.0, 8.0),
+        color: Rgba(0, 0, 0, 255),
+    };
+    let mut s = Scene::default();
+    s.push_quad(Quad {
+        bounds: rect(0.0, 0.0, 8.0, 8.0),
+        radii: [0.0; 4],
+        fill: Rgba(1, 2, 3, 255),
+        border_width: 0.0,
+        border: Rgba(0, 0, 0, 0),
+    });
+    s.push_glyph(ink(20.0));
+    // The glass starts a layer over the glyph; the glyph after it joins that layer.
+    s.push_glass(crate::test_support::glass_at(rect(40.0, 0.0, 30.0, 10.0)));
+    s.push_glass(crate::test_support::glass_at(rect(80.0, 0.0, 30.0, 10.0)));
+    s.push_glyph(ink(400.0));
+    let batches = s.batches();
+    let kinds: Vec<Kind> = batches.iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, [Kind::Quad, Kind::Glyph, Kind::Glass, Kind::Glyph]);
+    let mut sequencer = Sequencer::new();
+    let firsts: Vec<u32> = batches.iter().map(|b| sequencer.batch(b)).collect();
+    assert_eq!(firsts, [1, 2, 3, 5]);
+    let (packed, bytes) = pack_numbered(&s);
+    assert_eq!(numbers_in_draw_order(&s, &packed, &bytes), [1, 3, 4]);
 }
 
 #[test]

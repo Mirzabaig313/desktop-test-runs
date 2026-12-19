@@ -9,44 +9,89 @@ use crate::request::{Checked, Method};
 
 mod decode;
 
-#[cfg(fuzzing)]
+#[cfg(any(fuzzing, test))]
 pub(crate) use decode::decode_bytes;
-pub(crate) use decode::decode_reply;
+pub(crate) use decode::{MAX_STATUS, MIN_STATUS, decode_reply};
 
-/// The one method of the channel: send a request and answer with the reply.
-pub(crate) const SEND: u32 = 0;
+/// The one method of the channel: send a request and answer with the reply. A platform half
+/// answers any other method as unknown. Kotlin twin `HttpsPlugin.SEND`.
+pub const SEND: u32 = 0;
 
 /// The version byte that starts every message; a message of another version is refused.
-const VERSION: u8 = 1;
+pub(crate) const VERSION: u8 = 1;
 
-// The platform half's error codes, the same for every half and listed in
-// `plugins/https/wire-vectors.txt`; each answers a SEND in place of a reply. The bridge's own
-// code, -1, and any other code map to `HttpsError::Io`.
+/// The error codes a platform half answers a SEND with in place of a reply, the same for every
+/// half and listed in `plugins/https/wire-vectors.txt`. `HttpsError` reads each as the variant
+/// its doc names; the bridge's own code, -1, and any other code are `HttpsError::Io`. Kotlin
+/// twin `HttpsErrorCode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ErrorCode {
+    /// Code 1: DNS failed, the host refused the connection, or no route led to it.
+    /// `HttpsError::Connect`.
+    Connect,
+    /// Code 2: the connect bound or the deadline ran out. `HttpsError::Timeout`.
+    Timeout,
+    /// Code 3: the TLS handshake failed, an untrusted certificate included. `HttpsError::Tls`.
+    Tls,
+    /// Code 4: the connection failed or was reset, during the connect step or after it, the
+    /// response's status is outside 100 to 599, a kept header value is over
+    /// `MAX_KEPT_VALUE_BYTES` or holds a byte outside printable ASCII and tab, or the half
+    /// failed in another way. `HttpsError::Io`.
+    Io,
+    /// Code 5: the response body is over the request's body cap. `HttpsError::TooLarge`.
+    TooLarge,
+    /// Code 6: the half refused the request before any I/O.
+    /// `HttpsError::Refused(RequestFault::PlatformHalf)`.
+    Refused,
+    /// Code 7: the platform's HTTP stack is set up to store cookies or responses.
+    /// `HttpsError::PlatformStores`.
+    PlatformStores,
+}
 
-/// DNS failed, the host refused the connection, or no route led to it: `HttpsError::Connect`.
-pub(crate) const CODE_CONNECT: i32 = 1;
+impl ErrorCode {
+    /// The number on the wire, 1 to 7.
+    pub fn code(self) -> i32 {
+        match self {
+            ErrorCode::Connect => 1,
+            ErrorCode::Timeout => 2,
+            ErrorCode::Tls => 3,
+            ErrorCode::Io => 4,
+            ErrorCode::TooLarge => 5,
+            ErrorCode::Refused => 6,
+            ErrorCode::PlatformStores => 7,
+        }
+    }
 
-/// The connect bound or the deadline ran out: `HttpsError::Timeout`.
-pub(crate) const CODE_TIMEOUT: i32 = 2;
+    /// The fixed English sentence the half answers with the code; it never holds a URL, a
+    /// header or a body, and the Rust half never reads it.
+    pub fn message(self) -> &'static str {
+        match self {
+            ErrorCode::Connect => "connect failed",
+            ErrorCode::Timeout => "timed out",
+            ErrorCode::Tls => "TLS failed",
+            ErrorCode::Io => "I/O failed",
+            ErrorCode::TooLarge => "response too large",
+            ErrorCode::Refused => "request refused",
+            ErrorCode::PlatformStores => "the platform stores cookies or responses",
+        }
+    }
 
-/// The TLS handshake failed: `HttpsError::Tls`.
-pub(crate) const CODE_TLS: i32 = 3;
-
-/// The connection failed or was reset, during the connect step or after it, the response's status
-/// is outside 100 to 599, a kept header value is over `MAX_KEPT_VALUE_BYTES` or holds a byte
-/// outside printable ASCII and tab, or the half failed in another way: `HttpsError::Io`.
-pub(crate) const CODE_IO: i32 = 4;
-
-/// The response body is over the request's body cap: `HttpsError::TooLarge`.
-pub(crate) const CODE_TOO_LARGE: i32 = 5;
-
-/// The half refused the request before any I/O:
-/// `HttpsError::Refused(RequestFault::PlatformHalf)`.
-pub(crate) const CODE_REFUSED: i32 = 6;
-
-/// The platform's HTTP stack is set up to store cookies or responses:
-/// `HttpsError::PlatformStores`.
-pub(crate) const CODE_PLATFORM_STORES: i32 = 7;
+    /// The code numbered `code`, or `None` for a number outside 1 to 7.
+    pub(crate) fn from_code(code: i32) -> Option<ErrorCode> {
+        [
+            ErrorCode::Connect,
+            ErrorCode::Timeout,
+            ErrorCode::Tls,
+            ErrorCode::Io,
+            ErrorCode::TooLarge,
+            ErrorCode::Refused,
+            ErrorCode::PlatformStores,
+        ]
+        .into_iter()
+        .find(|known| known.code() == code)
+    }
+}
 
 // The body cap goes on the wire as a `u32`.
 const _: () = assert!(MAX_BODY_BYTES <= u32::MAX as usize);
@@ -93,6 +138,19 @@ fn method_byte(method: Method) -> u8 {
         Method::Patch => 3,
         Method::Delete => 4,
     }
+}
+
+/// The method of a wire byte, or `None` for a byte above 4.
+pub(crate) fn method_of_byte(byte: u8) -> Option<Method> {
+    [
+        Method::Get,
+        Method::Post,
+        Method::Put,
+        Method::Patch,
+        Method::Delete,
+    ]
+    .into_iter()
+    .find(|method| method_byte(*method) == byte)
 }
 
 /// A list's count on the wire.

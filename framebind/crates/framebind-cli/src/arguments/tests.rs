@@ -66,6 +66,7 @@ fn create_alone_takes_only_the_folder() {
             folder: PathBuf::from("apps/hello"),
             id: None,
             name: None,
+            platforms: None,
             offline: false
         })
     );
@@ -87,8 +88,60 @@ fn create_takes_a_folder_id_name_and_offline() {
             folder: PathBuf::from("hello"),
             id: Some("org.example.hello".to_owned()),
             name: Some("Hello app".to_owned()),
+            platforms: None,
             offline: true
         })
+    );
+}
+
+#[test]
+fn create_takes_platforms_as_one_unchecked_value() {
+    assert_eq!(
+        command(&["create", "hello", "--platforms", "ios,mac"]),
+        Command::Create(CreateOptions {
+            folder: PathBuf::from("hello"),
+            id: None,
+            name: None,
+            platforms: Some("ios,mac".to_owned()),
+            offline: false
+        })
+    );
+    assert_eq!(
+        command(&["create", "hello", "--platforms=bogus"]),
+        Command::Create(CreateOptions {
+            folder: PathBuf::from("hello"),
+            id: None,
+            name: None,
+            platforms: Some("bogus".to_owned()),
+            offline: false
+        })
+    );
+}
+
+#[test]
+fn platforms_is_a_create_option_only() {
+    assert_eq!(
+        refusal(&["create", "hello", "--platforms"]),
+        "--platforms needs a value"
+    );
+    assert_eq!(
+        refusal(&[
+            "create",
+            "hello",
+            "--platforms",
+            "ios",
+            "--platforms",
+            "mac"
+        ]),
+        "--platforms is given more than once"
+    );
+    assert_eq!(
+        refusal(&["doctor", "--platforms", "ios"]),
+        "an argument is not one framebind doctor takes"
+    );
+    assert_eq!(
+        refusal(&["build", "--platforms", "ios"]),
+        "an argument is not one framebind build takes"
     );
 }
 
@@ -182,6 +235,63 @@ fn add_passes_cargo_options_through_unchanged() {
             cargo_arguments: strings(&["--features", "derive", "--no-default-features"])
         })
     );
+}
+
+/// `add` chooses the crate `cargo add` changes (the views crate), so the options that point
+/// cargo at another manifest, another package or other configuration are refused in every
+/// spelling cargo takes: separate value, `=`, and short options alone or in a cluster.
+#[test]
+fn add_refuses_options_that_retarget_cargo_add() {
+    let cases: [(&[&str], &str); 14] = [
+        (&["--manifest-path", "../x/Cargo.toml"], "--manifest-path"),
+        (&["--manifest-path=../x/Cargo.toml"], "--manifest-path"),
+        (&["-m", "../x/Cargo.toml"], "--manifest-path"),
+        (&["-m../x/Cargo.toml"], "--manifest-path"),
+        (&["-nm", "../x/Cargo.toml"], "--manifest-path"),
+        (&["--package", "hello-android"], "--package"),
+        (&["--package=hello-android"], "--package"),
+        (&["--features", "derive", "--package"], "--package"),
+        (&["-p", "hello-android"], "--package"),
+        (&["-phello-android"], "--package"),
+        (&["-qp", "hello-android"], "--package"),
+        (&["--config", "net.offline=true"], "--config"),
+        (&["--config=../cargo.toml"], "--config"),
+        (&["--dry-run", "--config", "x"], "--config"),
+    ];
+    for (options, option) in cases {
+        let mut words = vec!["add", "serde"];
+        words.extend_from_slice(options);
+        assert_eq!(
+            refusal(&words),
+            format!(
+                "framebind add chooses the crate cargo add changes, so it does not pass {option} \
+                 on to cargo add"
+            ),
+            "{options:?}"
+        );
+    }
+}
+
+#[test]
+fn a_feature_value_holding_p_passes() {
+    for options in [
+        &["-F", "mp"][..],
+        &["-Fmp"],
+        &["--features=p"],
+        &["-nF", "p"],
+        &["-Zpackage"],
+    ] {
+        let mut words = vec!["add", "serde"];
+        words.extend_from_slice(options);
+        assert_eq!(
+            command(&words),
+            Command::Add(AddOptions::Crate {
+                name: "serde".to_owned(),
+                cargo_arguments: strings(options)
+            }),
+            "{options:?}"
+        );
+    }
 }
 
 #[test]
@@ -286,6 +396,7 @@ fn a_value_may_follow_an_equals_sign() {
             folder: PathBuf::from("hello"),
             id: None,
             name: Some("-dash".to_owned()),
+            platforms: None,
             offline: false
         })
     );

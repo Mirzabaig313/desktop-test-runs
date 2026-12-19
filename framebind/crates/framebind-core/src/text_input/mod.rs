@@ -9,6 +9,7 @@
 //! inside the runtime but have no `App`) queue into it through [`clipboard_copy`],
 //! [`clipboard_paste`] and [`show_keyboard`].
 
+mod filter;
 mod key_code;
 mod key_command;
 mod key_rules;
@@ -27,6 +28,7 @@ use crate::fling::{FlingAxis, FlingId};
 use crate::reactive::extension;
 use crate::reactive::{Scope, Signal, create_root_scope, effect, untrack};
 use crate::view::{BuildCx, owned};
+pub use filter::EditFilter;
 pub use key_code::KeyCode;
 pub(crate) use key_command::{KeyCommand, key_command};
 pub use key_rules::FieldKeyRules;
@@ -121,6 +123,10 @@ pub struct InputConfig {
     /// action still work, and accessibility services are told the field is read-only. False
     /// unless [`InputConfig::with_read_only`] says so.
     pub read_only: bool,
+    /// Whether the field's text may be copied or cut. Where it is false, Copy and Cut do nothing,
+    /// from a key, from the keyboard's menu and from the platform's. True unless
+    /// [`InputConfig::with_copy_allowed`] says otherwise. A secret keeps its own rules either way.
+    pub copy_allowed: bool,
 }
 
 impl InputConfig {
@@ -141,6 +147,7 @@ impl InputConfig {
             suggestions,
             capitalize,
             read_only: false,
+            copy_allowed: true,
         }
     }
 
@@ -176,6 +183,21 @@ impl InputConfig {
     #[must_use]
     pub const fn with_read_only(self, read_only: bool) -> InputConfig {
         InputConfig { read_only, ..self }
+    }
+
+    /// With [`InputConfig::copy_allowed`] set: whether the field's text may be copied or cut.
+    #[must_use]
+    pub const fn with_copy_allowed(self, copy_allowed: bool) -> InputConfig {
+        InputConfig {
+            copy_allowed,
+            ..self
+        }
+    }
+
+    /// Whether the field refuses the menu action `action`, whoever asks for it: Copy and Cut where
+    /// it [allows no copy](InputConfig::copy_allowed).
+    pub(crate) fn refuses_menu(&self, action: MenuAction) -> bool {
+        !self.copy_allowed && matches!(action, MenuAction::Copy | MenuAction::Cut)
     }
 
     /// What the keyboard is told for this config over a buffer that is, or is not, a secret
@@ -525,8 +547,9 @@ impl fmt::Debug for ImeSelection {
 /// length and selection of a field of a secret kind.
 #[derive(Clone, PartialEq)]
 pub enum PlatformRequest {
-    /// Focus moved to a field, its config changed, or its text changed other than by the
-    /// keyboard: (re)start input with this config and selection.
+    /// Focus moved to a field, its config changed, its text changed other than by the
+    /// keyboard, or its [edit filter](EditFilter) changed the keyboard's commit or composition:
+    /// (re)start input with this config and selection.
     StartInput {
         /// What the keyboard is told about the field.
         config: InputConfig,
@@ -1018,6 +1041,9 @@ pub(crate) struct ImeState {
     /// when it ends up where it was, since the keyboard may expect it elsewhere (a caret it
     /// placed inside a grapheme is rounded).
     pub pending: bool,
+    /// The edit filter changed a keyboard edit, so the keyboard's idea of the text is wrong:
+    /// the next report restarts input.
+    pub restart: bool,
     /// The x Up and Down aim for, valid while the caret is still where the last of them put it
     /// in the same text, so any other move or edit drops it.
     pub goal: Option<Goal>,

@@ -1,6 +1,8 @@
-//! Which seat the host takes, and the devices in its capabilities.
+//! Which seat the host takes, the devices in its capabilities, and which window a device's
+//! events go to.
 
 use super::*;
+use crate::wayland::keyboard::ModifierMasks;
 
 fn seat(name: u32, version: u32) -> ListedGlobal<'static> {
     ListedGlobal {
@@ -49,7 +51,7 @@ fn capabilities_name_the_devices() {
 #[test]
 fn a_leave_goes_to_the_window_left() {
     let (one, two) = (WindowId::FIRST, WindowId::OTHER);
-    let mut focus = PointerFocus::default();
+    let mut focus = WindowFocus::default();
     assert_eq!(focus.leave(), None, "over no window");
     assert_eq!(focus.enter(Some(one)), None);
     assert_eq!(focus.window(), Some(one));
@@ -60,4 +62,35 @@ fn a_leave_goes_to_the_window_left() {
     focus.enter(Some(one));
     assert_eq!(focus.leave(), Some(one));
     assert_eq!((focus.window(), focus.leave()), (None, None), "once");
+}
+
+#[test]
+fn a_key_goes_to_the_focused_window() {
+    let (one, two) = (WindowId::FIRST, WindowId::OTHER);
+    let key = KeyboardSignal::Key { code: 30, state: 1 };
+    let masks = KeyboardSignal::Modifiers(ModifierMasks::default());
+    let pace = KeyboardSignal::RepeatInfo {
+        rate: 25,
+        delay_ms: 600,
+    };
+    for signal in [key, KeyboardSignal::Enter, KeyboardSignal::Leave] {
+        assert_eq!(
+            keyboard_window(&signal, Some(two), one),
+            Some(two),
+            "{signal:?}"
+        );
+        assert_eq!(
+            keyboard_window(&signal, None, one),
+            None,
+            "{signal:?}: no focus"
+        );
+    }
+    for signal in [masks, pace] {
+        assert_eq!(keyboard_window(&signal, None, one), Some(one), "{signal:?}");
+        assert_eq!(
+            keyboard_window(&signal, Some(two), one),
+            Some(one),
+            "{signal:?}"
+        );
+    }
 }

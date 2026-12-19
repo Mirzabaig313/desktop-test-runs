@@ -16,10 +16,10 @@ use crate::{
     icons, secret_field, set_look, text_field,
 };
 
-const SCALE: f32 = 2.0;
+pub(super) const SCALE: f32 = 2.0;
 /// Room above and below the control, so a tap over its outset lands on the column and not on
 /// the window's edge.
-const MARGIN: f32 = 20.0;
+pub(super) const MARGIN: f32 = 20.0;
 
 /// Glass's controls: 44 dp targets with 34.5 dp controls at `Touch`, 24 dp with 24 dp at
 /// `Compact` (the values of the iPhone and Mac tables).
@@ -32,25 +32,25 @@ fn glass_like(input: LookInput, base: Theme) -> Theme {
     base.with_controls(controls)
 }
 
-const GLASS_LIKE: Look = DEFAULT_LOOK.with_adjust(glass_like);
+pub(super) const GLASS_LIKE: Look = DEFAULT_LOOK.with_adjust(glass_like);
 
 /// A look and a density with the target and the height its controls have, and the reach
 /// of the outset the wiring gives them: half of the difference, at least 0.
-struct Case {
-    name: &'static str,
-    look: Look,
-    density: Density,
-    target: f32,
-    height: f32,
+pub(super) struct Case {
+    pub(super) name: &'static str,
+    pub(super) look: Look,
+    pub(super) density: Density,
+    pub(super) target: f32,
+    pub(super) height: f32,
 }
 
 impl Case {
-    fn reach(&self) -> f32 {
+    pub(super) fn reach(&self) -> f32 {
         ((self.target - self.height) / 2.0).max(0.0)
     }
 }
 
-const CASES: [Case; 4] = [
+pub(super) const CASES: [Case; 4] = [
     Case {
         name: "Soft Touch",
         look: DEFAULT_LOOK,
@@ -102,7 +102,7 @@ struct Fixture {
     find: Finder,
 }
 
-fn config() -> TestAppConfig {
+pub(super) fn config() -> TestAppConfig {
     TestAppConfig {
         width_px: 800,
         height_px: 1600,

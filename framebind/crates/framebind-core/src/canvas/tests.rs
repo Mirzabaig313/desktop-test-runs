@@ -174,7 +174,7 @@ fn an_empty_paint_draws_nothing() {
     let frame = app.frame(0).expect("the first frame");
     // Nothing: the root's background is the clear colour, not a quad.
     assert_eq!(frame.clear, ROOT_BG);
-    assert_eq!(frame.scene.instance_counts(), [0; 6]);
+    assert_eq!(frame.scene.instance_counts(), [0; 7]);
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn bad_geometry_is_dropped() {
     });
     let frame = app.frame(0).expect("the first frame");
     // The root's background is the clear colour, not a quad: nothing at all.
-    assert_eq!(frame.scene.instance_counts(), [0; 6], "nothing drawn");
+    assert_eq!(frame.scene.instance_counts(), [0; 7], "nothing drawn");
     assert!(!clipped.get(), "a bad clip runs nothing inside it");
 }
 

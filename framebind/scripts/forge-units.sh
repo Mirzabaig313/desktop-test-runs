@@ -2,8 +2,9 @@
 # Checks that every crate linked into a forge library was compiled by forge (spec
 # docs/specs/2026-12-14-forge-codegen.md, section 4.1, "The units log").
 #
-#   scripts/forge-units.sh check <log> <target> <package> <profile>
+#   scripts/forge-units.sh check <log> <target> <package> <profile> [<workspace>]
 #
+# <workspace> is the folder of <package>'s Cargo workspace, this repository's framebind/ without it.
 # <log> is $CARGO_TARGET_DIR/framebind-forge-units.log, written by forge-rustc.sh. <profile> is the
 # folder cargo writes the build to (release, debug for the dev profile, android-dev); only lines of
 # that target and that profile count, so the lines another profile's build wrote into the same
@@ -12,7 +13,8 @@
 # `cargo tree --target <target> -e normal,no-proc-macro --prefix none --format "{lib} {p}"`:
 # proc-macros and their host dependencies run on the build machine and are not linked. Each crate
 # needs a "forge <crate> <target> <metadata> <profile>" line for each version of it that is linked
-# (one -C metadata a version), or an "llvm <crate> <target> <metadata> <profile> listed" line and
+# (one -C metadata a version; a binary package, which has no {lib}, counts under its own name with
+# underscores, as rustc names its crate), or an "llvm <crate> <target> <metadata> <profile> listed" line and
 # an entry in llvm_units of scripts/forge/pin.txt. A forge line counts only when its sixth field,
 # the FORGE_OPT_DISABLE=<value> its unit was compiled with, holds heap2stack as one of its names:
 # the wrapper's flags marker refuses such a folder only when cargo compiles a unit in it, and a
@@ -29,7 +31,7 @@ set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/forge-pin.sh"
 
 units_usage() {
-  echo "usage: scripts/forge-units.sh check <log> <target> <package> <profile>" >&2
+  echo "usage: scripts/forge-units.sh check <log> <target> <package> <profile> [<workspace>]" >&2
   echo "  <target> is one of: $forge_triples" >&2
   exit 64
 }
@@ -39,13 +41,14 @@ units_fail() {
   exit 1
 }
 
-if [ $# -ne 5 ] || [ "$1" != check ] || [ -z "$5" ]; then
+if [ $# -lt 5 ] || [ $# -gt 6 ] || [ "$1" != check ] || [ -z "$5" ]; then
   units_usage
 fi
 log="$2"
 target="$3"
 package="$4"
 profile="$5"
+workspace="${6:-$forge_framebind_dir}"
 is_forge_triple "$target" || units_usage
 [ -f "$log" ] || units_fail "no units log at $log: build with the forge wrapper first"
 [ -s "$log" ] || units_fail "the units log is empty: delete target/forge and build again"
@@ -54,7 +57,7 @@ plugin_hash="$(pin_value plugin_sha256)" ||
   units_fail "scripts/forge/pin.txt has no plugin_sha256 line"
 tree_file="$(mktemp "${TMPDIR:-/tmp}/forge-units.XXXXXX")"
 trap 'rm -f "$tree_file"' EXIT
-if ! (cd "$forge_framebind_dir" && cargo tree --locked --offline --target "$target" \
+if ! (cd "$workspace" && cargo tree --locked --offline --target "$target" \
   -e normal,no-proc-macro --prefix none --format '{lib} {p}' -p "$package") >"$tree_file" 2>/dev/null; then
   echo "forge-units: cargo tree failed for $package and $target" >&2
   exit 2
@@ -79,8 +82,10 @@ verdicts="$(awk -v target="$target" -v profile="$profile" -v listed=",$listed," 
   }
   {
     sub(/ \(\*\)$/, "")
-    if ($0 ~ /^ / || $0 == "" || package[$0]++) next
-    versions[$1]++
+    if ($0 == "" || package[$0]++) next
+    name = $1
+    if ($0 ~ /^ /) gsub(/-/, "_", name)
+    versions[name]++
   }
   END {
     for (name in versions) {

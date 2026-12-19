@@ -382,7 +382,8 @@ fn glass_list_at_rest_wants_no_frame() {
 
 /// A scroll step of a few dp that builds no row, in heap operations: the offset's change, which
 /// runs every binding that follows the scroll (a binding of the tree that allocates adds to it).
-const SCROLL_EVENT_OPS: u64 = 34;
+/// 34 before effect reruns kept their lists' room (2026-12-17).
+const SCROLL_EVENT_OPS: u64 = 2;
 /// The frame that draws that step. The Soft List's same frame costs 14 (2026-12-14): the
 /// scroll's own work in core and the virtual list, not the Glass tree's.
 const SCROLL_FRAME_OPS: u64 = 15;

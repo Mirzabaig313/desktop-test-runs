@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The RUSTC_WRAPPER of forge builds (spec docs/specs/2026-12-14-forge-codegen.md, section 4.1).
 # Cargo runs `forge-rustc.sh <rustc> <arguments>...` for every rustc call. Every call runs
-# without the inherited variables whose names start with __FORGE_ (forge's internal switches).
+# without the inherited variables whose names start with __FORGE_ (forge's internal switches),
+# and in a forge build without every FORGE_* one but FORGE_OPT_DISABLE (forge-pin.sh,
+# forge_unset_knobs).
 # With FRAMEBIND_FORGE_PLUGIN unset or empty, every call runs otherwise unchanged. With it set
 # to the plugin's absolute path, a call runs on forge only when it compiles a target unit of a
 # forge triple: its arguments hold --target with one of the triples of forge-pin.sh and
@@ -16,9 +18,10 @@
 # cargo rebuilds no unit for a changed environment variable that the compiler does not record,
 # nor for a plugin whose bytes changed at the same path. So the first forge call writes
 # $CARGO_TARGET_DIR/framebind-forge-flags, one line "FORGE_OPT_DISABLE=<value>
-# plugin_sha256=<hash>", the hash being plugin_sha256 of scripts/forge/pin.txt. Before that first
-# write the call hashes the plugin itself (about 0.1 s, once a folder) and stops when it is not
-# the pin's: build-android.sh and build-apple.sh run forge-pin.sh check before they set
+# plugin_sha256=<hash>", the hash being the pin's plugin_sha256 (scripts/forge/pin.txt, on Linux
+# the machine's pin-linux-<machine>.txt). Before that first write the call hashes the plugin itself
+# (about 0.1 s, once a folder) and stops when it is not the pin's: build-android.sh,
+# build-apple.sh and build-desktop.sh run forge-pin.sh check before they set
 # FRAMEBIND_FORGE_PLUGIN, and a build run by hand runs no check. Later calls read the hash from the pin. A forge call stops when
 # that file holds another line: with other flags, or with the same flags and another plugin hash
 # or none (a folder marked before the hash was recorded); or when it is missing and the units log
@@ -49,11 +52,12 @@ wrapper_fail() {
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/forge-pin.sh"
 # No call keeps an inherited forge switch (forge-pin.sh, forge_unset_internal), whatever it
 # decides below.
-forge_unset_internal || wrapper_fail "$forge_internal_refusal"
+forge_unset_internal || wrapper_fail "$(forge_unset_refusal __FORGE_)"
 plugin="${FRAMEBIND_FORGE_PLUGIN:-}"
 if [ -z "$plugin" ]; then
   exec "$@"
 fi
+forge_unset_knobs FORGE_OPT_DISABLE || wrapper_fail "$(forge_unset_refusal FORGE_)"
 
 case "$plugin" in
   /*) ;;

@@ -1,12 +1,16 @@
-//! The entry for the `https_reply` fuzz target in `fuzz/`: a thin function that takes bytes and
-//! runs the crate-private reply decoder, the reader of a platform half's reply, which is outside
-//! input. The module exists only when cargo-fuzz builds with `--cfg fuzzing`, so the public-API
-//! list and the stable build never see it.
+//! The entries for the `https_reply` and `https_request` fuzz targets in `fuzz/`: thin functions
+//! that take bytes and run the crate-private reply decoder, the reader of a platform half's
+//! reply, and the platform half's request reader and check, both readers of outside input. The
+//! module exists only when cargo-fuzz builds with `--cfg fuzzing`, so the public-API list and
+//! the stable build never see it.
 
 use zeroize::Zeroizing;
 
-use crate::limits::{MAX_BODY_BYTES, MAX_KEPT_HEADERS, MAX_KEPT_VALUE_BYTES};
-use crate::wire;
+use crate::limits::{
+    MAX_BODY_BYTES, MAX_HEADERS, MAX_KEPT_HEADERS, MAX_KEPT_VALUE_BYTES, MAX_URL_BYTES,
+};
+use crate::platform::{AllowedHosts, decode_request};
+use crate::{Method, wire};
 
 /// The kept names a request may carry, as many as `MAX_KEPT_HEADERS`; an input keeps the first
 /// few of them.
@@ -63,5 +67,50 @@ pub fn https_reply(bytes: &[u8]) {
                     .all(|b| b == b'\t' || (0x20..=0x7e).contains(&b))
             );
         }
+    }
+}
+
+/// The allowed hosts of the request check: the default configuration of
+/// `plugins/https/wire-vectors.txt`, so the seeds of the request lines pass it.
+const ALLOWED: [&str; 2] = ["api.example.com", "api.example.com:8443"];
+
+/// Reads `bytes` as a SEND request, as a platform half written in Rust reads one, and checks
+/// what decodes against `ALLOWED`. `fuzz/seed-https-vectors.sh` writes the seeds from the
+/// `request-` and `unsent-` lines.
+///
+/// A request that decodes has at most `MAX_HEADERS` headers and `MAX_KEPT_HEADERS` kept names
+/// and a host with no ASCII upper-case letter; one that also passes the check has an allowed
+/// host and port, a URL of at most `MAX_URL_BYTES`, no body on a `GET`, a body within a cap of
+/// at most `MAX_BODY_BYTES`, and header values of printable ASCII and tab.
+pub fn https_request(bytes: &[u8]) {
+    let Ok(request) = decode_request(bytes) else {
+        return;
+    };
+    assert!(request.headers().len() <= MAX_HEADERS);
+    assert!(request.kept().len() <= MAX_KEPT_HEADERS);
+    assert!(!request.host().bytes().any(|b| b.is_ascii_uppercase()));
+    let hosts = AllowedHosts::new(&ALLOWED).expect("valid entries");
+    if request.check(&hosts).is_err() {
+        return;
+    }
+    assert_eq!(request.host(), "api.example.com");
+    assert!(request.port() == 443 || request.port() == 8_443);
+    let url = request.url();
+    assert!(url.len() <= MAX_URL_BYTES);
+    assert!(url.starts_with("https://api.example.com"));
+    let cap = usize::try_from(request.max_body_bytes()).expect("a u32 fits a usize");
+    assert!((1..=MAX_BODY_BYTES).contains(&cap));
+    if let Some(body) = request.body() {
+        assert!(request.method() != Method::Get);
+        assert!(body.len() <= cap);
+    }
+    for (_, value) in request.headers() {
+        // Checked byte by byte here, not with the check's own predicate, so a fault in it
+        // shows.
+        assert!(
+            value
+                .iter()
+                .all(|&b| b == b'\t' || (0x20..=0x7e).contains(&b))
+        );
     }
 }

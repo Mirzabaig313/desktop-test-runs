@@ -2471,5 +2471,7 @@ fn handle_across_a_scroll_edge_is_cut() {
     assert_ne!(h.selection(), 0..5, "the part inside is the handle");
 }
 
+mod filter;
 mod scaled;
+mod secondary_click;
 mod secondary_press;

@@ -1,33 +1,45 @@
-//! COLRv1 color glyphs (OpenType `COLR` version 1) drawn on the CPU.
+//! `colrpaint`: COLR color glyphs (OpenType `COLR`) drawn on the CPU; it becomes a crate of
+//! its own after 0.1.0.
 //!
-//! ttf-parser walks a glyph's paint graph (`Face::paint_color_glyph`) and calls a
-//! [`Painter`]; [`ColrRaster`] is that painter. It keeps a premultiplied `f32` RGBA canvas,
-//! a stack of offscreen layers for `PaintComposite`, a stack of clip coverage masks (glyph
-//! outlines and clip boxes, intersected) and a stack of transforms. Paths are rasterised to
-//! antialiased coverage by zeno; gradients are evaluated at each pixel centre.
+//! read-fonts walks a glyph's paint graph, or its version 0 layers (each a glyph outline filled
+//! with one palette color), (`ColorGlyph::paint`) and calls a [`PaintSink`]; [`ColrRaster`] is
+//! that sink. It keeps a premultiplied `f32` RGBA canvas, a stack of
+//! offscreen layers for `PaintComposite`, a stack of clip coverage masks (glyph outlines and
+//! clip boxes, intersected) and a stack of transforms. Paths are rasterised to antialiased
+//! coverage by zeno; gradients are evaluated at each pixel centre.
 //!
-//! Coordinates: the painter receives font units (y up). `font_to_px` maps them to the
-//! canvas (y down), and the transforms of the paint graph compose inside it. Outlines are
-//! transformed into pixel space before rasterising; a gradient maps each pixel centre back
-//! into its own font space through the inverse of the transform current when it is painted.
+//! Coordinates: the sink receives font units (y up). `font_to_px` maps them to the canvas
+//! (y down), and the transforms of the paint graph compose inside it. Outlines are drawn by
+//! read-fonts in font units and transformed into pixel space before rasterising; a gradient
+//! maps each pixel centre back into its own font space through the inverse of the transform
+//! current when it is painted.
 //!
-//! Colors: palette 0 (resolved by ttf-parser, which also multiplies a stop's or a solid's
-//! alpha into the palette alpha); the foreground (palette index 0xFFFF) is whatever the caller
-//! passes to `paint_color_glyph`. Interpolation and compositing are premultiplied sRGB, as
-//! browsers and Skia do for COLRv1 (the spec asks for linear light).
+//! Colors: read-fonts hands over a palette index and an alpha. The raster resolves the index
+//! in palette 0 ([`ColrRaster::with_palette`]) and the foreground (index 0xFFFF) as opaque
+//! black, and multiplies the alpha into the color's 8-bit alpha, truncated to a whole value.
+//! An index the palette does not hold degrades the drawing.
+//! Interpolation and compositing are premultiplied sRGB, as browsers and Skia do for COLRv1
+//! (the spec asks for linear light).
+//!
+//! Gradients come in read-fonts' form: stops sorted and normalised to 0..1, a linear gradient
+//! as two points (the third point of the table already applied), a sweep in clockwise
+//! degrees, which [`gradient`] turns back to the table's counter-clockwise ones.
 //!
 //! Layers composite over the whole canvas, without re-applying the clips that enclose them
 //! (see `pop_layer` for when that differs from compositing within the clip).
 //!
 //! Robustness: nesting is capped at [`MAX_DEPTH`] per stack and the offscreen buffers at
-//! [`MAX_STACK_BYTES`]. A push past either cap, or a transform that is not finite, is ignored
-//! together with its matching pop, and so is every push nested inside it; nothing is painted
-//! until it is popped (a graph that deep, or that broken, is not trusted to draw sensibly).
-//! Non-finite geometry paints nothing. Each of these sets [`ColrRaster::degraded`]. A glyph
-//! whose walk would visit too many paints is never walked (see [`budget`]); should a walk
-//! still make more than [`MAX_PAINT_CALLS`] calls, the painter ignores the rest and reports
-//! itself degraded, so the pixel work stays bounded either way. A canvas of zero size, larger than [`MAX_SIDE`], or with a non-finite
-//! `font_to_px` is a no-op whose [`ColrRaster::finish`] is empty.
+//! [`MAX_STACK_BYTES`]. A push past either cap or a transform that is not finite is ignored
+//! together with its matching pop, and so is every push nested inside it; nothing is painted until it is popped (a graph
+//! that deep, or that broken, is not trusted to draw sensibly). Non-finite geometry paints
+//! nothing. An outline of more than [`MAX_OUTLINE_POINTS`] points, one that needs more working
+//! memory than the painter grants, one past the glyph's outline budget, or one whose
+//! flattening makes more than [`MAX_FLATTEN_POINTS`] points is not drawn. Each of these sets
+//! [`ColrRaster::degraded`]. A glyph whose walk would visit too many paints is never walked
+//! (see [`budget`]); should a walk still make more than [`MAX_PAINT_CALLS`] calls, the sink
+//! ignores the rest and reports itself degraded, so the pixel work stays bounded either way. A
+//! canvas of zero size, larger than [`MAX_SIDE`], or with a non-finite `font_to_px` is a no-op
+//! whose [`ColrRaster::finish`] is empty.
 
 mod budget;
 mod canvas;
@@ -36,14 +48,18 @@ mod glyph;
 mod gradient;
 mod path;
 
-pub(crate) use glyph::{ColrGlyph, draw};
+pub(crate) use glyph::{ColrGlyph, Records, draw};
+#[cfg(test)]
+pub(crate) use glyph::{MAX_CHARSTRING_OUTLINES, MAX_COLOR_GLYPH_POINTS};
 
-use ttf_parser::colr::{ClipBox, CompositeMode, Paint, Painter};
-use ttf_parser::{GlyphId, OutlineBuilder, Transform};
+use read_fonts::model::glyph::color::{Brush, Color, CompositeMode, PaintSink};
+use read_fonts::model::glyph::outline::PathSink;
+use read_fonts::types::{BoundingBox, GlyphId, Matrix};
 
+use crate::raster::outline::MAX_OUTLINE_POINTS;
 use canvas::Canvas;
-use gradient::{ColorLine, Geometry, Gradient, sweep_degrees};
-use path::{Path, PathBuilder};
+use gradient::Gradient;
+use path::{MAX_FLATTEN_POINTS, Path, PathBuilder, Rows};
 
 /// The largest canvas side drawn: the color atlas rejects glyphs of 1024 px or more.
 pub(crate) const MAX_SIDE: u32 = 1023;
@@ -55,15 +71,22 @@ pub(crate) const MAX_DEPTH: usize = 64;
 /// counted): 64 layers of a 48 px glyph take 2.4 MB, a 1023 px glyph fits 4 layers.
 pub(crate) const MAX_STACK_BYTES: usize = 64 << 20;
 
-/// The palette color glyphs are drawn with.
-const PALETTE: u16 = 0;
-
-/// The most [`Painter`] calls one drawing takes: a paint makes at most four (a composite
-/// pushes and pops two layers), so a walk within [`budget::MAX_PAINT_VISITS`] stays under it.
+/// The most [`PaintSink`] calls one drawing takes. read-fonts makes at most four calls per
+/// paint it visits, and two more for a clip box at the root, so a walk within
+/// [`budget::MAX_PAINT_VISITS`] stays under it. A composite is one visit and four calls (two
+/// layers pushed and popped); a PaintGlyph over a PaintTransform over a gradient is three
+/// visits and five calls (the clip, the transform, the fill, and the two pops).
 pub(crate) const MAX_PAINT_CALLS: u64 = 4 * budget::MAX_PAINT_VISITS + 16;
 
+/// The palette index that means the foreground ("the text color").
+const FOREGROUND_INDEX: u16 = 0xFFFF;
+
+/// What the foreground paints with: opaque black, as for COLR version 0 layers. Color glyphs
+/// are never tinted with the text color.
+const FOREGROUND: [u8; 4] = [0, 0, 0, 255];
+
 /// A 2D affine transform: `(x, y)` maps to `(a·x + c·y + e, b·x + d·y + f)`, the layout of
-/// ttf-parser's [`Transform`] and the `COLR` Affine2x3 (xx, yx, xy, yy, dx, dy).
+/// read-fonts' [`Matrix`] and the `COLR` Affine2x3 (xx, yx, xy, yy, dx, dy).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Affine {
     pub a: f32,
@@ -137,36 +160,54 @@ impl Affine {
     }
 }
 
-impl From<Transform> for Affine {
-    fn from(t: Transform) -> Self {
+impl From<Matrix<f32>> for Affine {
+    fn from(m: Matrix<f32>) -> Self {
         Affine {
-            a: t.a,
-            b: t.b,
-            c: t.c,
-            d: t.d,
-            e: t.e,
-            f: t.f,
+            a: m.xx,
+            b: m.yx,
+            c: m.xy,
+            d: m.yy,
+            e: m.dx,
+            f: m.dy,
         }
     }
 }
 
-/// Where glyph outlines come from: the font's `Face` (see its impl), or synthetic shapes in
-/// tests. The raster holds a reference for the duration of one paint.
-pub(crate) trait GlyphOutlines {
-    /// Emits the outline of `glyph` in font units; false when it has none.
-    fn outline(&self, glyph: GlyphId, builder: &mut dyn OutlineBuilder) -> bool;
+/// What an outline source found for a glyph.
+enum OutlineFound {
+    /// The outline was drawn into the sink.
+    Drawn,
+    /// The glyph has no outline, or it could not be read: it covers nothing.
+    Absent,
+    /// The outline needs more working memory than the painter grants, or the glyph's outline
+    /// budget is spent: it is not drawn, or not kept.
+    Refused,
 }
 
-impl GlyphOutlines for ttf_parser::Face<'_> {
-    fn outline(&self, glyph: GlyphId, builder: &mut dyn OutlineBuilder) -> bool {
-        self.outline_glyph(glyph, builder).is_some()
+/// Where glyph outlines come from: the font's model ([`glyph::ModelOutlines`]), or synthetic shapes
+/// in tests. The raster holds it for the duration of one paint. It also keeps the colour
+/// glyph's outline budget, which the outlines it draws and the points their flattening makes
+/// both spend.
+trait GlyphOutlines {
+    /// Draws the outline of `glyph` in font units into `sink`.
+    fn outline(&mut self, glyph: GlyphId, sink: &mut dyn PathSink) -> OutlineFound;
+
+    /// The points left in the budget for flattening; unbounded unless the source keeps a
+    /// budget.
+    fn points_left(&self) -> usize {
+        usize::MAX
+    }
+
+    /// Spends `points` of the budget.
+    fn spend(&mut self, points: usize) {
+        let _ = points;
     }
 }
 
 /// Pushes ignored and still waiting for their pops: past a cap, not finite, or nested inside
-/// another ignored push (of any stack). ttf-parser nests every push and pop across all
-/// three stacks, so once one push is ignored, all pushes until its pop are too, and each
-/// stack's counter matches its own pops.
+/// another ignored push (of any stack). read-fonts nests every push and pop across all three
+/// stacks, so once one push is ignored, all pushes until its pop are too, and each stack's
+/// counter matches its own pops.
 #[derive(Default)]
 struct Ignored {
     layers: usize,
@@ -174,15 +215,17 @@ struct Ignored {
     transforms: usize,
 }
 
-/// A [`Painter`] that draws a COLR paint graph into a premultiplied RGBA canvas.
+/// A [`PaintSink`] that draws a COLR paint graph into a premultiplied RGBA canvas.
 ///
-/// Build it with [`ColrRaster::new`] and [`ColrRaster::with_outlines`] (the face, for
-/// `PaintGlyph` outlines), pass it to `Face::paint_color_glyph`, then take the pixels with
+/// Build it with [`ColrRaster::new`], [`ColrRaster::with_palette`] and
+/// [`ColrRaster::with_outlines`], pass it to `ColorGlyph::paint`, then take the pixels with
 /// [`ColrRaster::finish`].
 pub(crate) struct ColrRaster<'f> {
     width: u32,
     height: u32,
-    outlines: Option<&'f dyn GlyphOutlines>,
+    /// Palette 0's colors.
+    palette: &'f [Color],
+    outlines: Option<&'f mut (dyn GlyphOutlines + 'f)>,
     base: Canvas,
     /// Offscreen layers and the mode each composites onto the one below with.
     layers: Vec<(CompositeMode, Canvas)>,
@@ -193,16 +236,16 @@ pub(crate) struct ColrRaster<'f> {
     ignored: Ignored,
     /// Something could not be drawn faithfully (see [`ColrRaster::degraded`]).
     degraded: bool,
-    /// The last outline, until a clip or a paint uses it.
-    pending: Option<Path>,
     scratch: zeno::Scratch,
-    /// [`Painter`] calls so far (see [`MAX_PAINT_CALLS`]).
+    /// [`PaintSink`] calls so far (see [`MAX_PAINT_CALLS`]).
     calls: u64,
+    /// Which way zeno walks the paths' shapes.
+    rows: Rows,
 }
 
 impl<'f> ColrRaster<'f> {
-    /// A transparent `width` x `height` canvas. `font_to_px` maps font units (y up) to pixels
-    /// (y down), so it normally has a negative `d`.
+    /// A transparent `width` x `height` canvas with no palette and no outlines. `font_to_px`
+    /// maps font units (y up) to pixels (y down), so it normally has a negative `d`.
     pub(crate) fn new(width: u32, height: u32, font_to_px: Affine) -> Self {
         let usable = width > 0
             && height > 0
@@ -213,6 +256,7 @@ impl<'f> ColrRaster<'f> {
         ColrRaster {
             width,
             height,
+            palette: &[],
             outlines: None,
             base: Canvas::new(width, height),
             layers: Vec::new(),
@@ -220,26 +264,40 @@ impl<'f> ColrRaster<'f> {
             transforms: vec![font_to_px],
             ignored: Ignored::default(),
             degraded: !usable,
-            pending: None,
             scratch: zeno::Scratch::new(),
             calls: 0,
+            rows: Rows::TopDown,
         }
     }
 
-    /// Counts one [`Painter`] call; true when the budget is spent, which degrades the drawing
-    /// and makes every later call a no-op (the result is thrown away then).
+    /// The colors palette indices name: the font's palette 0.
+    pub(crate) fn with_palette(mut self, palette: &'f [Color]) -> Self {
+        self.palette = palette;
+        self
+    }
+
+    /// The glyph outlines clips and glyph fills refer to. Without them every outline is
+    /// empty.
+    fn with_outlines(mut self, outlines: &'f mut (dyn GlyphOutlines + 'f)) -> Self {
+        self.outlines = Some(outlines);
+        self
+    }
+
+    /// Rasterises every path y up, as swash rasterised `COLR` version 0 layers, so their
+    /// coverage is swash's. Only for a drawing whose transform is `font_to_px` alone: a version 0
+    /// glyph's paint has no transform.
+    fn bottom_up(mut self) -> Self {
+        self.rows = Rows::BottomUp;
+        self
+    }
+
+    /// Counts one [`PaintSink`] call; true when the budget is spent, which degrades the
+    /// drawing and makes every later call a no-op (the result is thrown away then).
     fn spent(&mut self) -> bool {
         self.calls += 1;
         let spent = self.calls > MAX_PAINT_CALLS;
         self.degraded |= spent;
         spent
-    }
-
-    /// The glyph outlines `PaintGlyph` (and COLRv0 layers) refer to. Without them every
-    /// outline is empty.
-    pub(crate) fn with_outlines(mut self, outlines: &'f dyn GlyphOutlines) -> Self {
-        self.outlines = Some(outlines);
-        self
     }
 
     /// The pixels: premultiplied sRGB RGBA8, row-major, `width * height * 4` bytes (empty for
@@ -258,9 +316,8 @@ impl<'f> ColrRaster<'f> {
         self.base.to_rgba8()
     }
 
-    /// Paints a gradient into the current region (the pending outline, else the clips).
+    /// Paints a gradient into the current clip region.
     pub(crate) fn paint_gradient(&mut self, gradient: &Gradient) {
-        let pending = self.pending.take();
         if self.is_empty() || self.skip_paint() {
             return;
         }
@@ -275,7 +332,7 @@ impl<'f> ColrRaster<'f> {
         let Some(to_font) = self.current().invert() else {
             return;
         };
-        self.fill(pending, |x, y| {
+        self.fill_clip(|x, y| {
             let (fx, fy) = to_font.apply(x as f32 + 0.5, y as f32 + 0.5);
             shader.at(fx, fy)
         });
@@ -285,9 +342,12 @@ impl<'f> ColrRaster<'f> {
     /// glyph's plain outline): the canvas was unusable (zero size, over [`MAX_SIDE`], or a
     /// non-finite `font_to_px`), a push was ignored (past [`MAX_DEPTH`] or
     /// [`MAX_STACK_BYTES`], or a non-finite transform), a paint was skipped inside an ignored
-    /// push, or an outline, clip box or gradient had non-finite numbers. A gradient the spec
-    /// says not to draw (ill-formed or degenerate) is drawn faithfully as nothing and does not
-    /// count.
+    /// push, a color index was not in the palette, an outline was over
+    /// [`MAX_OUTLINE_POINTS`], its working memory or the glyph's outline budget, its
+    /// flattening over [`MAX_FLATTEN_POINTS`], or an outline, clip box or gradient had
+    /// non-finite numbers. A gradient
+    /// the spec says not to draw (ill-formed or degenerate) is drawn faithfully as nothing and
+    /// does not count.
     pub(crate) fn degraded(&self) -> bool {
         self.degraded
     }
@@ -325,35 +385,68 @@ impl<'f> ColrRaster<'f> {
         depth < MAX_DEPTH && self.stack_bytes() + bytes <= MAX_STACK_BYTES
     }
 
+    /// The premultiplied color of palette 0's `index` (the foreground for 0xFFFF) with
+    /// `alpha` multiplied into its 8-bit alpha, truncated to a whole value; `None` when the
+    /// palette has no such entry.
+    fn color(&self, index: u16, alpha: f32) -> Option<canvas::Pixel> {
+        let [r, g, b, a] = if index == FOREGROUND_INDEX {
+            FOREGROUND
+        } else {
+            let c = self.palette.get(usize::from(index))?;
+            [c.red, c.green, c.blue, c.alpha]
+        };
+        // A float-to-int cast saturates: NaN and negative alphas give 0, large ones 255.
+        let a = ((f32::from(a) / 255.0) * alpha * 255.0) as u8;
+        Some(canvas::premultiply([r, g, b, a]))
+    }
+
+    /// The path of `glyph`'s outline under the current transform; empty, and the drawing
+    /// degraded, when the outline cannot be kept. Its flattening may make at most
+    /// [`MAX_FLATTEN_POINTS`] points, and no more than the outline budget has left; what it
+    /// makes is spent from that budget.
+    fn glyph_path(&mut self, glyph: GlyphId) -> Path {
+        let mut builder = PathBuilder::new(self.current(), self.width, self.height);
+        let Some(outlines) = self.outlines.as_deref_mut() else {
+            return Path::empty();
+        };
+        let path = match outlines.outline(glyph, &mut builder) {
+            OutlineFound::Drawn => {
+                let path = builder.finish(MAX_FLATTEN_POINTS.min(outlines.points_left()));
+                outlines.spend(path.flattened());
+                path
+            }
+            OutlineFound::Absent => Path::empty(),
+            OutlineFound::Refused => {
+                self.degraded = true;
+                Path::empty()
+            }
+        };
+        self.degraded |= !path.is_usable();
+        path
+    }
+
     /// `path`'s coverage within the current clip.
     fn clipped_coverage(&mut self, path: &Path) -> Vec<u8> {
-        let mut mask = path.coverage(self.width, self.height, &mut self.scratch);
+        let mut mask = path.coverage(self.width, self.height, &mut self.scratch, self.rows);
         if let Some(clip) = self.clips.last() {
             canvas::intersect(&mut mask, clip);
         }
         mask
     }
 
-    /// Draws `shade` source-over onto the current layer, within the pending outline if there
-    /// is one, and within the clips.
-    fn fill(
-        &mut self,
-        pending: Option<Path>,
-        shade: impl FnMut(usize, usize) -> Option<canvas::Pixel>,
-    ) {
-        let mut owned = pending.map(|path| self.clipped_coverage(&path));
-        let coverage = owned.as_deref().or(self.clips.last().map(Vec::as_slice));
+    /// Draws `shade` source-over onto the current layer, within the clips.
+    fn fill_clip(&mut self, shade: impl FnMut(usize, usize) -> Option<canvas::Pixel>) {
+        let coverage = self.clips.last().map(Vec::as_slice);
         let target = match self.layers.last_mut() {
             Some((_, canvas)) => canvas,
             None => &mut self.base,
         };
         target.fill(coverage, shade);
-        if let Some(mask) = &mut owned {
-            crate::atlas::wipe(mask);
-        }
     }
 
-    fn push_clip_path(&mut self, path: &Path) {
+    /// Pushes a clip of the coverage `path` gives: ignored, and the drawing degraded, past
+    /// the caps or inside an ignored push.
+    fn push_clip_path(&mut self, path: impl FnOnce(&mut Self) -> Path) {
         let bytes = self.width as usize * self.height as usize;
         if self.is_empty() {
             return;
@@ -363,8 +456,21 @@ impl<'f> ColrRaster<'f> {
             self.degraded = true;
             return;
         }
-        let mask = self.clipped_coverage(path);
+        let path = path(self);
+        let mask = self.clipped_coverage(&path);
         self.clips.push(mask);
+    }
+
+    /// `brush`'s gradient with its colors resolved; `None` when a stop's color is not in the
+    /// palette (and for a solid, which is no gradient).
+    fn gradient(&self, brush: Brush<'_>) -> Option<Gradient> {
+        let (stops, extend) = gradient::stops_of(&brush)?;
+        let colors = stops
+            .iter()
+            .take(gradient::MAX_STOPS)
+            .map(|s| Some((s.offset, self.color(s.palette_index, s.alpha)?)));
+        let stops: Option<Vec<_>> = colors.collect();
+        Gradient::from_brush(&brush, stops?, extend)
     }
 }
 
@@ -378,156 +484,8 @@ impl Drop for ColrRaster<'_> {
     }
 }
 
-impl<'a> Painter<'a> for ColrRaster<'_> {
-    /// Keeps the outline for the next `push_clip` or `paint`, which uses it up: a paint after
-    /// a nested `PaintGlyph` has been popped fills the clip region, not that stale outline.
-    fn outline_glyph(&mut self, glyph_id: GlyphId) {
-        if self.spent() {
-            return;
-        }
-        if self.is_empty() {
-            return;
-        }
-        let mut builder = PathBuilder::new(self.current(), self.width, self.height);
-        let path = match self.outlines {
-            Some(outlines) if outlines.outline(glyph_id, &mut builder) => builder.finish(),
-            _ => Path::empty(),
-        };
-        self.degraded |= !path.is_finite();
-        self.pending = Some(path);
-    }
-
-    /// Fills the pending outline (COLRv0 layers) or, without one, the clip region (COLRv1).
-    fn paint(&mut self, paint: Paint<'a>) {
-        if self.spent() {
-            return;
-        }
-        let gradient = match paint {
-            Paint::Solid(color) => {
-                let pending = self.pending.take();
-                if self.is_empty() || self.skip_paint() {
-                    return;
-                }
-                let color = canvas::premultiply(color);
-                self.fill(pending, |_, _| Some(color));
-                return;
-            }
-            Paint::LinearGradient(g) => Gradient {
-                geometry: Geometry::Linear {
-                    p0: (g.x0, g.y0),
-                    p1: (g.x1, g.y1),
-                    p2: (g.x2, g.y2),
-                },
-                line: ColorLine::new(g.stops(PALETTE, &[]), g.extend),
-            },
-            Paint::RadialGradient(g) => Gradient {
-                geometry: Geometry::Radial {
-                    c0: (g.x0, g.y0),
-                    r0: g.r0,
-                    c1: (g.x1, g.y1),
-                    r1: g.r1,
-                },
-                line: ColorLine::new(g.stops(PALETTE, &[]), g.extend),
-            },
-            Paint::SweepGradient(g) => Gradient {
-                geometry: Geometry::Sweep {
-                    center: (g.center_x, g.center_y),
-                    start: sweep_degrees(g.start_angle),
-                    end: sweep_degrees(g.end_angle),
-                },
-                line: ColorLine::new(g.stops(PALETTE, &[]), g.extend),
-            },
-        };
-        self.paint_gradient(&gradient);
-    }
-
-    /// Intersects the clip with the pending outline (an empty clip without one).
-    fn push_clip(&mut self) {
-        if self.spent() {
-            return;
-        }
-        let path = self.pending.take().unwrap_or_else(Path::empty);
-        self.push_clip_path(&path);
-    }
-
-    /// Intersects the clip with a box in the current font space.
-    fn push_clip_box(&mut self, clipbox: ClipBox) {
-        if self.spent() {
-            return;
-        }
-        let ClipBox {
-            x_min,
-            y_min,
-            x_max,
-            y_max,
-        } = clipbox;
-        let corners = [
-            (x_min, y_min),
-            (x_max, y_min),
-            (x_max, y_max),
-            (x_min, y_max),
-        ];
-        let path = Path::polygon(&corners, self.current(), self.width, self.height);
-        self.degraded |= !path.is_finite();
-        self.push_clip_path(&path);
-    }
-
-    fn pop_clip(&mut self) {
-        if self.spent() {
-            return;
-        }
-        if self.ignored.clips > 0 {
-            self.ignored.clips -= 1;
-        } else if let Some(mut clip) = self.clips.pop() {
-            crate::atlas::wipe(&mut clip);
-        }
-    }
-
-    fn push_layer(&mut self, mode: CompositeMode) {
-        if self.spent() {
-            return;
-        }
-        if self.is_empty() {
-            return;
-        }
-        let bytes =
-            self.width as usize * self.height as usize * std::mem::size_of::<canvas::Pixel>();
-        if self.suppressed() || !self.fits(self.layers.len(), bytes) {
-            self.ignored.layers += 1;
-            self.degraded = true;
-            return;
-        }
-        self.layers
-            .push((mode, Canvas::new(self.width, self.height)));
-    }
-
-    /// Composites the top layer onto the one below (or the canvas) with its mode, over the
-    /// whole canvas: the clips enclosing the layer are not applied again. Its content was
-    /// clipped when painted, and clipping again would square the coverage of antialiased
-    /// edges. ttf-parser wraps every `PaintComposite` in its own SrcOver layer, so the source
-    /// and its backdrop lie under the same clips. Within that order this is exact for
-    /// SrcOver, Src, Dest and every blend mode. The intersection-type modes (Clear, SrcIn,
-    /// DestIn, SrcOut, DestOut, SrcAtop, DestAtop, Xor) can differ from compositing within
-    /// the clip by a one-pixel antialiased fringe along the clip edge.
-    fn pop_layer(&mut self) {
-        if self.spent() {
-            return;
-        }
-        if self.ignored.layers > 0 {
-            self.ignored.layers -= 1;
-            return;
-        }
-        let Some((mode, src)) = self.layers.pop() else {
-            return;
-        };
-        let dst = match self.layers.last_mut() {
-            Some((_, canvas)) => canvas,
-            None => &mut self.base,
-        };
-        composite::composite_canvas(mode, &src, dst);
-    }
-
-    fn push_transform(&mut self, transform: Transform) {
+impl PaintSink for ColrRaster<'_> {
+    fn push_transform(&mut self, transform: Matrix<f32>) {
         if self.spent() {
             return;
         }
@@ -549,6 +507,116 @@ impl<'a> Painter<'a> for ColrRaster<'_> {
         } else if self.transforms.len() > 1 {
             self.transforms.pop();
         }
+    }
+
+    /// Intersects the clip with the glyph's outline (an empty clip when it has none).
+    fn push_clip_glyph(&mut self, glyph: GlyphId) {
+        if self.spent() {
+            return;
+        }
+        self.push_clip_path(|raster| raster.glyph_path(glyph));
+    }
+
+    /// Intersects the clip with a box in the current font space.
+    fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
+        if self.spent() {
+            return;
+        }
+        let BoundingBox {
+            x_min,
+            y_min,
+            x_max,
+            y_max,
+        } = clip_box;
+        let corners = [
+            (x_min, y_min),
+            (x_max, y_min),
+            (x_max, y_max),
+            (x_min, y_max),
+        ];
+        self.push_clip_path(|raster| {
+            let path = Path::polygon(&corners, raster.current(), raster.width, raster.height);
+            raster.degraded |= !path.is_usable();
+            path
+        });
+    }
+
+    fn pop_clip(&mut self) {
+        if self.spent() {
+            return;
+        }
+        if self.ignored.clips > 0 {
+            self.ignored.clips -= 1;
+        } else if let Some(mut clip) = self.clips.pop() {
+            crate::atlas::wipe(&mut clip);
+        }
+    }
+
+    /// Fills the clip region with `brush`.
+    fn fill(&mut self, brush: Brush<'_>) {
+        if self.spent() || self.is_empty() {
+            return;
+        }
+        if let Brush::Solid {
+            palette_index,
+            alpha,
+        } = brush
+        {
+            if self.skip_paint() {
+                return;
+            }
+            let Some(color) = self.color(palette_index, alpha) else {
+                self.degraded = true;
+                return;
+            };
+            self.fill_clip(|_, _| Some(color));
+            return;
+        }
+        match self.gradient(brush) {
+            Some(gradient) => self.paint_gradient(&gradient),
+            None => self.degraded = true,
+        }
+    }
+
+    fn push_layer(&mut self, mode: CompositeMode) {
+        if self.spent() || self.is_empty() {
+            return;
+        }
+        let bytes =
+            self.width as usize * self.height as usize * std::mem::size_of::<canvas::Pixel>();
+        if self.suppressed() || !self.fits(self.layers.len(), bytes) {
+            self.ignored.layers += 1;
+            self.degraded = true;
+            return;
+        }
+        self.layers
+            .push((mode, Canvas::new(self.width, self.height)));
+    }
+
+    /// Composites the top layer onto the one below (or the canvas) with its mode, over the
+    /// whole canvas: the clips enclosing the layer are not applied again. Its content was
+    /// clipped when painted, and clipping again would square the coverage of antialiased
+    /// edges. read-fonts wraps every `PaintComposite` in its own SrcOver layer, so the source
+    /// and its backdrop lie under the same clips. Within that order this is exact for
+    /// SrcOver, Src, Dest and every blend mode. The intersection-type modes (Clear, SrcIn,
+    /// DestIn, SrcOut, DestOut, SrcAtop, DestAtop, Xor) can differ from compositing within
+    /// the clip by a one-pixel antialiased fringe along the clip edge.
+    fn pop_layer(&mut self) {
+        if self.spent() {
+            return;
+        }
+        if self.ignored.layers > 0 {
+            self.ignored.layers -= 1;
+            return;
+        }
+        let Some((mode, src)) = self.layers.pop() else {
+            return;
+        };
+        let dst = match self.layers.last_mut() {
+            Some((_, canvas)) => canvas,
+            None => &mut self.base,
+        };
+        composite::composite_canvas(mode, &src, dst);
     }
 }
 

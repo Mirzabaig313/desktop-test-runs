@@ -17,9 +17,9 @@ use super::super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED};
 use super::{MAX_METAL_CHANNEL_DELTA, level_counts, with_gpu};
 use crate::backend::RenderError;
 use crate::geometry::Size;
+use crate::glass::{LevelPlan, level_plan, level_size};
 use crate::test_support::painted;
 use crate::testing::reference::Image;
-use crate::testing::reference::glass::plan::{LevelPlan, level_plan, level_size};
 use crate::testing::reference::glass::{blur, first_level};
 
 /// The bytes of one pixel of an `RGBA8Unorm_sRGB` texture.

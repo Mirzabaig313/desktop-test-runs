@@ -3,7 +3,9 @@
 
 use accesskit::{Action, Live, NodeId, Role, TreeUpdate};
 use framebind_core::{BackEvent, Scene, testing};
+use framebind_test::TestApp;
 
+use super::super::motion_page::{button, lines, page};
 use super::super::{FRAME_NS, MS, Phone, phone, visible_glyphs};
 use super::{act, checked, is_chosen, labelled, one, scroll_through, summary, tree};
 use crate::widgets;
@@ -543,4 +545,71 @@ fn open_dialog_keeps_the_platform_motion() {
     p.settle();
     let u = tree(&mut p.app);
     one(&u, Role::Dialog, "Delete note?");
+}
+
+/// A screen tall enough that the whole page is in the accessibility tree.
+const TALL_PX: u32 = 40_000;
+
+/// The shared value card: each panel reads the value of its own `provide`, so a change of the
+/// first panel's leaves the second one's, beside it, as it is.
+#[test]
+fn one_panels_value_leaves_the_other() {
+    let mut app = page(TALL_PX, widgets::screen);
+    let place = |app: &mut TestApp, line: &str| {
+        let found = lines(app, line);
+        assert_eq!(found.len(), 1, "one {line:?}");
+        found[0].bounds().expect("a text with bounds")
+    };
+    let first = place(&mut app, "Value 1");
+    let second = place(&mut app, "Value 10");
+    assert_eq!(first.y0, second.y0, "side by side");
+    assert!(first.x1 < second.x0, "{first:?} {second:?}");
+
+    for value in ["Value 2", "Value 3"] {
+        app.accessibility_click(&button("Change first"));
+        app.settle();
+        assert_eq!(place(&mut app, value).x0, first.x0, "the first panel's");
+        assert_eq!(place(&mut app, "Value 10"), second, "the second one stays");
+    }
+}
+
+/// Rule 11 on the whole page, after the buttons of its cards were used and the snackbars have
+/// gone: a frame makes nothing and none is asked for. Search is left out: two buttons
+/// have that name.
+#[test]
+fn widgets_page_at_rest_wants_no_frame() {
+    let mut app = page(TALL_PX, widgets::screen);
+    app.assert_steady();
+    for name in [
+        "Change first",
+        "Add",
+        "Edit",
+        "Delete",
+        "Refresh",
+        "Step",
+        "Unknown",
+        "Step",
+        "Spinner",
+        "Spinner",
+        "Open dialog",
+        "Cancel",
+        "Open island dialog",
+        "Cancel",
+        "Show snackbar",
+        "With action",
+        "Save",
+        "Add note",
+        "Try again",
+        "Stronger",
+        "Filled",
+        "Tonal",
+        "Text",
+    ] {
+        app.accessibility_click(&button(name));
+        app.settle();
+    }
+    // A snackbar with a button stays for 10 s.
+    app.advance_ms(11_000);
+    app.settle();
+    app.assert_steady();
 }

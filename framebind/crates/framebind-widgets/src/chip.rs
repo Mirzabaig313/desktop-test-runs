@@ -12,6 +12,8 @@ use framebind_core::{Rgba, TextStyle};
 use crate::TextValue;
 use crate::button::DISABLED_OPACITY;
 use crate::containers::hidden;
+use crate::focus_ring::focus_ring;
+use crate::hover::{Hover, blended, quiet_hover};
 use crate::look::{ThemeSource, theme_source};
 use crate::scroll::scroll_view;
 use crate::theme::{ColorRole, RADIUS, Theme, TypeRole};
@@ -98,7 +100,7 @@ impl Chip {
             usable: enabled,
             has_tap: on_tap.is_some(),
         };
-        let pressed = signal(false);
+        let (pressed, hover) = (signal(false), Hover::new());
         let root = cx.element();
         let mut parts = Vec::with_capacity(2);
         if let Some(icon) = icon {
@@ -111,11 +113,13 @@ impl Chip {
         parts.push(text);
         cx.set_children(root, &parts);
         bind_layout(cx, root, source);
-        bind_visual(cx, root, &state, source, pressed);
+        bind_visual(cx, root, &state, source, pressed, hover);
         if let Some(value) = enabled {
             cx.bind_enabled(root, value);
         }
         cx.on_press_change(root, move |down| pressed.set(down));
+        let shown = state.clone();
+        hover.follow_while(cx, root, move || shown.shows_hover());
         if let Some(f) = on_tap {
             cx.on_tap(root, f);
         }
@@ -151,6 +155,11 @@ struct State {
 impl State {
     fn is_usable(&self) -> bool {
         self.has_tap && self.usable.is_none_or(EnabledValue::get)
+    }
+
+    /// Whether the pointer shows on the chip: a chosen one keeps its fill.
+    fn shows_hover(&self) -> bool {
+        self.is_usable() && !(self.selected)()
     }
 }
 
@@ -220,38 +229,39 @@ fn bind_layout(cx: &mut BuildCx, root: ElementId, source: ThemeSource) {
 }
 
 /// The chip's look: the chip-on fill and line while chosen, the look's chip fill with the
-/// `Outline` line otherwise, the pressed fill while a press lasts, the look's focus ring, and
-/// [`DISABLED_OPACITY`] for a chosen chip that is not usable (an unchosen one shows it in its
-/// label). The hover fill of look task 5 goes in the unchosen chip's `background` here.
+/// `Outline` line otherwise, the pressed fill while a press lasts, the hover fill of an
+/// unchosen chip under the pointer, the look's focus ring, and [`DISABLED_OPACITY`] for a chosen
+/// chip that is not usable (an unchosen one shows it in its label).
 fn bind_visual(
     cx: &mut BuildCx,
     root: ElementId,
     state: &State,
     source: ThemeSource,
     pressed: framebind_core::Signal<bool>,
+    hover: Hover,
 ) {
     let state = state.clone();
     cx.bind_visual(root, move || {
         let theme = source.get();
         let (colors, controls) = (theme.colors, theme.controls);
         let chosen = (state.selected)();
+        let hover = hover.strength(state.shows_hover());
         let (fill, line) = if chosen {
             (colors.chip_on, colors.chip_on)
         } else if pressed.get() && state.is_usable() {
             (colors.fill_pressed, colors.outline)
         } else {
-            (colors.get(controls.chip.fill), colors.outline)
+            let rest = Some(colors.get(controls.chip.fill));
+            let lit = quiet_hover(&colors, controls.chip.fill, colors.fill_pressed);
+            (blended(rest, lit, hover).unwrap_or(lit), colors.outline)
         };
         let faded = chosen && !state.is_usable();
-        Visual::default()
+        let visual = Visual::default()
             .background(fill)
             .border((controls.border_width > 0.0).then_some((controls.border_width, line)))
             .radii([RADIUS.full; 4])
-            .focus_ring(colors.focus)
-            .focus_ring_width(controls.focus_ring_width)
-            .focus_ring_offset(controls.focus_ring_offset)
-            .focus_ring_gap(controls.focus_ring_gap.then_some(colors.surface))
-            .opacity(if faded { DISABLED_OPACITY } else { 1.0 })
+            .opacity(if faded { DISABLED_OPACITY } else { 1.0 });
+        focus_ring(visual, &theme, colors.surface)
     });
 }
 

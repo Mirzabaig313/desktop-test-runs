@@ -29,8 +29,9 @@ pub(crate) const HELP: &str = concat!(
     "commands:\n",
     "  doctor [--fix] [--offline]\n",
     "      checks this machine and, inside an app's folder, the app\n",
-    "  create <folder> [--id <application id>] [--name <label>] [--offline]\n",
-    "      writes a new app into <folder>\n",
+    "  create <folder> [--id <application id>] [--name <label>] [--platforms <list>] [--offline]\n",
+    "      writes a new app into <folder>; --platforms takes android, ios and mac joined by commas",
+    " (all three by default)\n",
     "  build [debug|release] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots]",
     " [-- <Gradle arguments>]\n",
     "      builds the app's APK\n",
@@ -95,13 +96,15 @@ pub(crate) struct DoctorOptions {
     pub(crate) offline: bool,
 }
 
-/// `create <folder> [--id <id>] [--name <label>] [--offline]`. The id and the label are
-/// checked by `create`, not here.
+/// `create <folder> [--id <id>] [--name <label>] [--platforms <list>] [--offline]`. The id, the
+/// label and the platforms are checked by `create`, not here.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CreateOptions {
     pub(crate) folder: PathBuf,
     pub(crate) id: Option<String>,
     pub(crate) name: Option<String>,
+    /// The platforms the app builds for, as given: `android`, `ios` and `mac` joined by commas.
+    pub(crate) platforms: Option<String>,
     /// Leave `Cargo.lock` for the first build.
     pub(crate) offline: bool,
 }
@@ -258,7 +261,7 @@ const DOCTOR: Spec = Spec {
 const CREATE: Spec = Spec {
     command: "create",
     flags: &["--offline"],
-    values: &["--id", "--name"],
+    values: &["--id", "--name", "--platforms"],
 };
 
 const BUILD: Spec = Spec {
@@ -360,12 +363,14 @@ fn create(options: &[String]) -> Result<CreateOptions, Failure> {
     let mut folder = None;
     let mut id = None;
     let mut name = None;
+    let mut platforms = None;
     let mut offline = false;
     for word in words(&CREATE, options)? {
         match word {
             Word::Positional(given) if folder.is_none() => folder = Some(PathBuf::from(given)),
             Word::Value("--id", value) => id = Some(value),
             Word::Value("--name", value) => name = Some(value),
+            Word::Value("--platforms", value) => platforms = Some(value),
             Word::Flag("--offline") => offline = true,
             _ => return Err(not_taken(CREATE.command)),
         }
@@ -375,6 +380,7 @@ fn create(options: &[String]) -> Result<CreateOptions, Failure> {
         folder,
         id,
         name,
+        platforms,
         offline,
     })
 }
@@ -456,10 +462,43 @@ fn add(options: &[String]) -> Result<AddOptions, Failure> {
             "framebind add takes a crate or --plugin <folder>, not both",
         ));
     }
+    if let Some(option) = rest.iter().find_map(|word| retargeting_option(word)) {
+        return Err(Failure::bad_arguments(format!(
+            "framebind add chooses the crate cargo add changes, so it does not pass {option} on \
+             to cargo add"
+        )));
+    }
     Ok(AddOptions::Crate {
         name: first.clone(),
         cargo_arguments: rest.to_vec(),
     })
+}
+
+/// The `cargo add` options that would point it at another manifest, another package of the
+/// workspace or other configuration, each by its long name.
+const RETARGETING_OPTIONS: [&str; 3] = ["--manifest-path", "--package", "--config"];
+
+/// The long name of the retargeting option `word` gives, in any spelling cargo takes: the long
+/// name alone or with `=value`, or `-m` or `-p` as a short option alone, with its value joined,
+/// or inside a cluster of flags (`-nm`, `-qp`). In a cluster, `-F` and `-Z` take the rest of
+/// the word as their value, so `-Fmp` names features, not a package.
+fn retargeting_option(word: &str) -> Option<&'static str> {
+    if let Some(long) = word.strip_prefix("--") {
+        let name = long.split('=').next().unwrap_or_default();
+        return RETARGETING_OPTIONS
+            .into_iter()
+            .find(|option| option.strip_prefix("--") == Some(name));
+    }
+    let cluster = word.strip_prefix('-')?;
+    for short in cluster.chars() {
+        match short {
+            'm' => return Some(RETARGETING_OPTIONS[0]),
+            'p' => return Some(RETARGETING_OPTIONS[1]),
+            'F' | 'Z' => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn add_needs_a_crate() -> Failure {

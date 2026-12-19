@@ -1,9 +1,9 @@
 //! Glyph outlines and clip boxes as pixel-space paths, rasterised to 8-bit coverage by zeno.
 
-use ttf_parser::OutlineBuilder;
-use zeno::{Command, Mask, Point, Scratch};
+use read_fonts::model::glyph::outline::PathSink;
+use zeno::{Command, Mask, Origin, Point, Scratch, Transform};
 
-use super::Affine;
+use super::{Affine, MAX_OUTLINE_POINTS};
 
 /// How far outside the canvas, in pixels, a point handed to zeno may lie.
 ///
@@ -28,30 +28,40 @@ const MARGIN: f32 = 1.0;
 /// stray further, which only happens with extreme transforms.
 const MAX_FLATTEN_SEGMENTS: usize = 256;
 
-/// A path in pixel space, or a marker that its source had a non-finite coordinate (it then
-/// covers nothing).
+/// The most points one path is flattened into when it leaves the canvas box: four times
+/// [`MAX_OUTLINE_POINTS`], about 4 MiB of points in the flattening's lists. They are counted
+/// before any list is made; a path past them is not usable (it covers nothing). Under a huge
+/// transform every curve takes [`MAX_FLATTEN_SEGMENTS`] segments, so an outline within
+/// [`MAX_OUTLINE_POINTS`] could otherwise be flattened into 8 Mi points, about 270 MB.
+pub(crate) const MAX_FLATTEN_POINTS: usize = 262_144;
+
+/// A path in pixel space, or a marker that its source could not be kept: a coordinate was
+/// not finite, or it had more than [`MAX_OUTLINE_POINTS`] points (it then covers nothing).
 pub(super) struct Path {
     commands: Vec<Command>,
-    finite: bool,
+    usable: bool,
+    /// The points its flattening made: 0 for a path inside the canvas box.
+    flattened: usize,
 }
 
 impl Path {
-    /// False when a coordinate was not finite (the path then covers nothing).
-    pub(super) fn is_finite(&self) -> bool {
-        self.finite
+    /// False when a coordinate was not finite or the source had too many points (the path
+    /// then covers nothing).
+    pub(super) fn is_usable(&self) -> bool {
+        self.usable
     }
 
-    /// The bytes its commands hold, spare capacity included: what dropping it overwrites.
-    #[cfg(test)]
-    pub(super) fn held_bytes(&self) -> usize {
-        self.commands.capacity() * std::mem::size_of::<Command>()
+    /// The points flattening the path made (0 when it lay inside the canvas box).
+    pub(super) fn flattened(&self) -> usize {
+        self.flattened
     }
 
     /// The empty path: covers nothing.
     pub(super) fn empty() -> Self {
         Path {
             commands: Vec::new(),
-            finite: true,
+            usable: true,
+            flattened: 0,
         }
     }
 
@@ -72,19 +82,42 @@ impl Path {
             b.line_to(x, y);
         }
         b.close();
-        b.finish()
+        b.finish(MAX_FLATTEN_POINTS)
     }
 
-    /// Non-zero winding coverage over a `width` x `height` canvas, one byte per pixel.
-    pub(super) fn coverage(&self, width: u32, height: u32, scratch: &mut Scratch) -> Vec<u8> {
+    /// Non-zero winding coverage over a `width` x `height` canvas, one byte per pixel, its
+    /// rows top first. `rows` says which way zeno walks the shape (see [`Rows`]).
+    pub(super) fn coverage(
+        &self,
+        width: u32,
+        height: u32,
+        scratch: &mut Scratch,
+        rows: Rows,
+    ) -> Vec<u8> {
         let mut mask = vec![0u8; width as usize * height as usize];
-        if self.finite && !self.commands.is_empty() {
-            Mask::with_scratch(&self.commands, scratch)
-                .size(width, height)
-                .render_into(&mut mask, None);
+        if self.usable && !self.commands.is_empty() {
+            let mut render = Mask::with_scratch(&self.commands, scratch);
+            render.size(width, height);
+            if rows == Rows::BottomUp {
+                // y' = height - y, exact for the values a canvas holds; zeno then writes
+                // the rows of that y-up shape bottom first.
+                let flip = Transform::new(1.0, 0.0, 0.0, -1.0, 0.0, height as f32);
+                render.transform(Some(flip)).origin(Origin::BottomLeft);
+            }
+            render.render_into(&mut mask, None);
         }
         mask
     }
+}
+
+/// Which way zeno walks a path's shape. Its coverage is not symmetric under a flip: a shape
+/// and its mirror image differ by a level or two at antialiased edges.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rows {
+    /// The canvas's own y-down shape.
+    TopDown,
+    /// The shape flipped to y up, as swash rasterised a glyph's layers.
+    BottomUp,
 }
 
 /// A glyph's outline is overwritten when the path goes: its shape tells which glyph, and so
@@ -111,7 +144,10 @@ fn overwrite(commands: &mut Vec<Command>) {
     commands.clear();
 }
 
-/// Collects a glyph outline (font units, from ttf-parser) into a pixel-space [`Path`].
+/// Collects a glyph outline (font units, from read-fonts) into a pixel-space [`Path`]. It
+/// keeps at most [`MAX_OUTLINE_POINTS`] points and twice as many commands, the bound of the
+/// grey outlines' pen: a `CFF` charstring has no point bound in read-fonts. Past either the
+/// path is not usable, and nothing more is kept.
 pub(super) struct PathBuilder {
     transform: Affine,
     path: Path,
@@ -119,6 +155,8 @@ pub(super) struct PathBuilder {
     max: (f32, f32),
     /// Whether every point so far lies inside that box.
     inside: bool,
+    /// The points taken so far.
+    points: usize,
 }
 
 impl PathBuilder {
@@ -129,25 +167,49 @@ impl PathBuilder {
             path: Path::empty(),
             max: (width as f32 + MARGIN, height as f32 + MARGIN),
             inside: true,
+            points: 0,
         }
     }
 
-    pub(super) fn finish(self) -> Path {
+    /// The path, flattened and clipped to the canvas box when it leaves it. Flattening it
+    /// into more than `limit` points (counted first, before any list is made) leaves it not
+    /// usable.
+    pub(super) fn finish(self, limit: usize) -> Path {
         let mut path = self.path;
-        if !path.finite {
+        if path.usable && !self.inside {
+            let points = flattened_points(&path.commands, self.max, limit);
+            if points <= limit {
+                let clipped = clip_to_box(&path.commands, self.max);
+                let mut whole = std::mem::replace(&mut path.commands, clipped);
+                overwrite(&mut whole);
+                path.flattened = points;
+            } else {
+                path.usable = false;
+            }
+        }
+        if !path.usable {
             overwrite(&mut path.commands);
-        } else if !self.inside {
-            let clipped = clip_to_box(&path.commands, self.max);
-            let mut whole = std::mem::replace(&mut path.commands, clipped);
-            overwrite(&mut whole);
         }
         path
+    }
+
+    /// Whether a command with `points` more points fits the bounds; marks the path not
+    /// usable when it does not.
+    fn fits(&mut self, points: usize) -> bool {
+        self.points += points;
+        let fits = self.path.usable
+            && self.points <= MAX_OUTLINE_POINTS
+            && self.path.commands.len() < 2 * MAX_OUTLINE_POINTS;
+        if !fits {
+            self.path.usable = false;
+        }
+        fits
     }
 
     fn point(&mut self, x: f32, y: f32) -> Point {
         let (px, py) = self.transform.apply(x, y);
         if !(px.is_finite() && py.is_finite()) {
-            self.path.finite = false;
+            self.path.usable = false;
             return Point::new(0.0, 0.0);
         }
         if !(-MARGIN..=self.max.0).contains(&px) || !(-MARGIN..=self.max.1).contains(&py) {
@@ -190,7 +252,7 @@ fn clip_to_box(commands: &[Command], max: (f32, f32)) -> Vec<Command> {
                     contour.push(current);
                 }
                 let (p0, c, p) = (current, wide(c), wide(p));
-                let n = segments(&[p0, c, p]);
+                let n = curve_points(&[p0, c, p], max);
                 for i in 1..=n {
                     let t = i as f64 / n as f64;
                     let u = 1.0 - t;
@@ -206,7 +268,7 @@ fn clip_to_box(commands: &[Command], max: (f32, f32)) -> Vec<Command> {
                     contour.push(current);
                 }
                 let (p0, c1, c2, p) = (current, wide(c1), wide(c2), wide(p));
-                let n = segments(&[p0, c1, c2, p]);
+                let n = curve_points(&[p0, c1, c2, p], max);
                 for i in 1..=n {
                     let t = i as f64 / n as f64;
                     let u = 1.0 - t;
@@ -226,6 +288,64 @@ fn clip_to_box(commands: &[Command], max: (f32, f32)) -> Vec<Command> {
     }
     flush(&mut contour, &mut out, max);
     out
+}
+
+/// The points `clip_to_box` makes of `commands`, counted without making them; past `limit`
+/// it stops counting and answers more than `limit`. Each contour also counts its first point
+/// again after a close, so this is never less than what is made.
+fn flattened_points(commands: &[Command], max: (f32, f32), limit: usize) -> usize {
+    let mut points = 0usize;
+    let mut current: P = (0.0, 0.0);
+    let mut start: P = (0.0, 0.0);
+    for command in commands {
+        points = points.saturating_add(match *command {
+            Command::MoveTo(p) => {
+                current = wide(p);
+                start = current;
+                1
+            }
+            Command::LineTo(p) => {
+                current = wide(p);
+                1
+            }
+            Command::QuadTo(c, p) => {
+                let n = curve_points(&[current, wide(c), wide(p)], max);
+                current = wide(p);
+                n
+            }
+            Command::CurveTo(c1, c2, p) => {
+                let n = curve_points(&[current, wide(c1), wide(c2), wide(p)], max);
+                current = wide(p);
+                n
+            }
+            Command::Close => {
+                current = start;
+                1
+            }
+        });
+        if points > limit {
+            break;
+        }
+    }
+    points
+}
+
+/// The points a curve with this control polygon is flattened into: 1 (its chord) when every
+/// control point lies outside one side of the box from (-MARGIN, -MARGIN) to `max`. The curve
+/// lies in its control points' hull, so it and its chord both lie outside that side, where
+/// clipping to the box replaces either with the same stretch of the box's edge.
+fn curve_points(polygon: &[P], max: (f32, f32)) -> usize {
+    let lo = -f64::from(MARGIN);
+    let (hx, hy) = (f64::from(max.0), f64::from(max.1));
+    let outside = |side: fn(P, f64) -> bool, edge: f64| polygon.iter().all(|&p| side(p, edge));
+    if outside(|p, e| p.0 < e, lo)
+        || outside(|p, e| p.0 > e, hx)
+        || outside(|p, e| p.1 < e, lo)
+        || outside(|p, e| p.1 > e, hy)
+    {
+        return 1;
+    }
+    segments(polygon)
 }
 
 /// How many segments to flatten a curve with this control polygon into.
@@ -248,6 +368,8 @@ fn flush(contour: &mut Vec<P>, out: &mut Vec<Command>, max: (f32, f32)) {
     let lo = -f64::from(MARGIN);
     let (hx, hy) = (f64::from(max.0), f64::from(max.1));
     let mut poly = std::mem::take(contour);
+    #[cfg(test)]
+    FLATTENED.with(|n| n.set(n.get() + poly.len()));
     // Sutherland-Hodgman against each side of the box. The box is convex, so the winding
     // number of every point inside it is unchanged.
     poly = clip_side(&poly, |p| p.0 >= lo, |a, b| at_x(a, b, lo));
@@ -301,33 +423,56 @@ fn at_y(a: P, b: P, y: f64) -> P {
     (a.0 + t * (b.0 - a.0), y)
 }
 
-impl OutlineBuilder for PathBuilder {
+impl PathSink for PathBuilder {
     fn move_to(&mut self, x: f32, y: f32) {
-        let p = self.point(x, y);
-        self.path.commands.push(Command::MoveTo(p));
+        if self.fits(1) {
+            let p = self.point(x, y);
+            self.path.commands.push(Command::MoveTo(p));
+        }
     }
 
     fn line_to(&mut self, x: f32, y: f32) {
-        let p = self.point(x, y);
-        self.path.commands.push(Command::LineTo(p));
+        if self.fits(1) {
+            let p = self.point(x, y);
+            self.path.commands.push(Command::LineTo(p));
+        }
     }
 
-    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        let c = self.point(x1, y1);
-        let p = self.point(x, y);
-        self.path.commands.push(Command::QuadTo(c, p));
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        if self.fits(2) {
+            let c = self.point(cx0, cy0);
+            let p = self.point(x, y);
+            self.path.commands.push(Command::QuadTo(c, p));
+        }
     }
 
-    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        let c1 = self.point(x1, y1);
-        let c2 = self.point(x2, y2);
-        let p = self.point(x, y);
-        self.path.commands.push(Command::CurveTo(c1, c2, p));
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        if self.fits(3) {
+            let c1 = self.point(cx0, cy0);
+            let c2 = self.point(cx1, cy1);
+            let p = self.point(x, y);
+            self.path.commands.push(Command::CurveTo(c1, c2, p));
+        }
     }
 
     fn close(&mut self) {
-        self.path.commands.push(Command::Close);
+        if self.fits(0) {
+            self.path.commands.push(Command::Close);
+        }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many points this thread's flattening made.
+    static FLATTENED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The points this thread's flattening made, for tests that check nothing past a bound was
+/// made.
+#[cfg(test)]
+pub(super) fn flattened_so_far() -> usize {
+    FLATTENED.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]

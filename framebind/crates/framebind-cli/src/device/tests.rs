@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use super::{Listed, NotOne, State, abi_of, list, parse, property, the_one};
+use super::{
+    Listed, MAX_SERIAL_CHARS, NotOne, Refusal, State, abi_of, is_serial, list, parse, pick,
+    property, the_one,
+};
 use crate::system::fake::FakeSystem;
 use crate::system::{Captured, Os};
 
@@ -120,5 +123,71 @@ fn only_the_two_built_abis_are_known() {
     assert_eq!(abi_of("x86_64"), Some("x86_64"));
     for other in ["armeabi-v7a", "x86", "", "arm64-v8a "] {
         assert_eq!(abi_of(other), None, "{other}");
+    }
+}
+
+fn picked(listed: &[Listed], named: Option<&str>) -> Result<String, Refusal> {
+    pick(listed, named).map(|one| one.serial.clone())
+}
+
+#[test]
+fn a_named_ready_device_is_the_choice_among_several() {
+    let parsed = [listed("a", State::Ready), listed("b", State::Ready)];
+    assert_eq!(picked(&parsed, Some("b")), Ok("b".to_owned()));
+    assert_eq!(picked(&parsed, None), Err(Refusal::Several));
+}
+
+#[test]
+fn a_named_device_that_is_not_ready_is_refused() {
+    let parsed = [
+        listed("a", State::Ready),
+        listed("locked", State::Unauthorized),
+        listed("gone", State::Other),
+    ];
+    assert_eq!(picked(&parsed, Some("nope")), Err(Refusal::NotAttached));
+    assert_eq!(picked(&parsed, Some("locked")), Err(Refusal::Unauthorized));
+    assert_eq!(picked(&parsed, Some("gone")), Err(Refusal::NotReady));
+    assert_eq!(
+        picked(&parsed, Some("A")),
+        Err(Refusal::NotAttached),
+        "a serial matches exactly"
+    );
+}
+
+#[test]
+fn no_name_takes_the_one_device_rule() {
+    assert_eq!(picked(&[], None), Err(Refusal::NoneReady));
+    let locked = [listed("locked", State::Unauthorized)];
+    assert_eq!(picked(&locked, None), Err(Refusal::Unauthorized));
+    let one = [listed("old", State::Other), listed("R5CT", State::Ready)];
+    assert_eq!(picked(&one, None), Ok("R5CT".to_owned()));
+}
+
+#[test]
+fn a_serial_the_tool_cannot_pass_on_is_refused() {
+    for odd in ["-x", "a b", "a;b", "a$b", "", "a\u{e9}", "a\"b", "a`b"] {
+        let parsed = [listed(odd, State::Ready)];
+        assert_eq!(picked(&parsed, None), Err(Refusal::OddSerial), "{odd:?}");
+        assert_eq!(
+            picked(&parsed, Some(odd)),
+            Err(Refusal::OddSerial),
+            "{odd:?}"
+        );
+    }
+    let long = "a".repeat(MAX_SERIAL_CHARS + 1);
+    assert!(!is_serial(&long));
+    assert!(is_serial(&long[1..]));
+}
+
+#[test]
+fn the_serials_adb_prints_are_accepted() {
+    for usual in [
+        "R5CT1234ABC",
+        "emulator-5554",
+        "192.168.1.20:5555",
+        "adb-R5CT-x1y2._adb-tls-connect._tcp",
+        "0123456789ABCDEF",
+    ] {
+        assert!(is_serial(usual), "{usual}");
     }
 }

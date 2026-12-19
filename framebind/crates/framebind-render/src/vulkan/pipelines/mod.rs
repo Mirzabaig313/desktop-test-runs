@@ -291,11 +291,11 @@ impl Pipelines {
 
     /// The pipeline that draws `kind` from `set`: a null handle for a kind of the position or
     /// the clamped set before [`Self::create_position_set`] or [`Self::create_clamped_set`] has
-    /// made it, and in every set for a picture, which no pipeline draws. `VulkanBackend` chooses
-    /// either set only after that call succeeded, and the draw plan draws no picture batch, so a
-    /// draw does not meet the null handle. In the clamped set the line is the one with no clip test,
-    /// which draws only a line that lies inside its clip: a draw of lines takes
-    /// [`Self::line_pipeline`], by each line's route.
+    /// made it, and in every set for glass and a picture, which have no pipeline. `VulkanBackend`
+    /// chooses either set only after that call succeeded, and the draw plan draws a glass batch
+    /// with the quad's pipeline and no picture batch, so a draw does not meet the null handle. In
+    /// the clamped set the line is the one with no clip test, which draws only a line that lies
+    /// inside its clip: a draw of lines takes [`Self::line_pipeline`], by each line's route.
     pub fn pipeline(&self, set: PipelineSet, kind: Kind) -> vk::Pipeline {
         let variant = |variants: &[SetVariant], slots: &[vk::Pipeline]| {
             variants
@@ -313,6 +313,8 @@ impl Pipelines {
         }
         match kind {
             Kind::Shadow => self.shadow,
+            // No glass pipeline is made: the draw plan draws glass with the quad's.
+            Kind::Glass => vk::Pipeline::null(),
             Kind::Quad => self.quad,
             // No picture pipeline is made: the draw plan draws no picture batch.
             Kind::Picture => vk::Pipeline::null(),

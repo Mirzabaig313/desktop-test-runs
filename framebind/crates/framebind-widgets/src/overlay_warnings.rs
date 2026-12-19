@@ -7,7 +7,8 @@
 //!
 //! The same list of dialogs also serves the dialog's exit: a dialog that is on its way out
 //! must not dim or take touches over a dialog that is open, so one that opens (or is open)
-//! ends the other's exit at once ([`end_dialog_exits`], [`a_dialog_shows`]).
+//! ends the other's exit at once ([`end_dialog_exits`], [`a_dialog_shows`]). And it says whether a
+//! control beside a dialog's page has to wait for it ([`held_by_dialog`]).
 //!
 //! Each is a `framebind_core::warn` for the host's log, as `DialogButtonsCut` is. The state
 //! they read is kept per app ([`OverlayChecks`], in `app_local`): a dialog of an app that is
@@ -17,7 +18,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use framebind_core::{after, app_local, warn};
+use framebind_core::{BuildCx, ElementId, after, app_local, warn};
 
 /// The app's dialogs whose state is still held, and its scroll views building content now.
 #[derive(Default)]
@@ -86,6 +87,15 @@ fn any_dialog(test: impl Fn(&DialogState) -> bool) -> bool {
 /// Whether a dialog of this app shows.
 pub(crate) fn a_dialog_shows() -> bool {
     any_dialog(|s| s.shown.get())
+}
+
+/// A test of whether a dialog that shows holds the user back from `e`. A dialog covers its own box,
+/// the page, and not a tab bar or a sidebar beside it, so a control there asks before it acts. A
+/// control inside the dialog is not held back, nor is one by a dialog whose page is covered. Ask in a
+/// handler: with no dialog open it reads a short list, and else it walks the element tree.
+pub(crate) fn held_by_dialog(cx: &BuildCx, e: ElementId) -> impl Fn() -> bool + 'static {
+    let behind = cx.behind_modal(e);
+    move || a_dialog_shows() && behind()
 }
 
 /// Ends the exit of every dialog of this app that is on its way out (see [`DialogState::end_exit`]).

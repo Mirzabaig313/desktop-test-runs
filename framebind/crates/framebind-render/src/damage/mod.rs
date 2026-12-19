@@ -99,6 +99,7 @@ use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
 use crate::instances::{
     ColorGlyphInstance, GlyphInstance, LineInstance, QuadInstance, ShadowInstance,
+    glass_fallback_of,
 };
 use crate::scene::{
     Bounds, Clipped, Kind, LINE_FEATHER_PAD, Line, Scene, Shadow, line_half_width, shadow_extent,
@@ -191,7 +192,7 @@ impl Region {
     /// Adds `rect`. An empty one and one inside a rectangle already held change nothing; with
     /// the region full, `rect` merges into the rectangle it enlarges least (the first of
     /// equals), which then holds both.
-    fn add(&mut self, rect: PixelRect) {
+    pub(crate) fn add(&mut self, rect: PixelRect) {
         if is_empty(&rect) || self.rects().iter().any(|held| contains(held, &rect)) {
             return;
         }
@@ -583,13 +584,8 @@ impl InstanceSink for FrameWalk<'_> {
         if self.skipped || position >= MAX_DAMAGE_INSTANCES {
             return;
         }
-        let snapped = snap_clip(clip.to_array(), self.surface);
         let hash = hash_instance(kind, bytes_of(instance));
-        let nan_clip = clip.to_array().iter().any(|v| v.is_nan());
-        let extent = match reach {
-            Some(reach) if !nan_clip => extent_of(reach, &snapped, self.surface),
-            _ => whole(self.surface),
-        };
+        let extent = clipped_extent(clip, reach, self.surface);
         if self.compare {
             self.compare_at(position, hash, extent);
         }
@@ -655,6 +651,17 @@ impl FrameWalk<'_> {
     }
 }
 
+/// Where an instance drawn under `clip` with `reach` changes pixels on a surface of `surface`:
+/// `reach` snapped out to whole pixels and cut to the clip snapped to pixels; the whole surface
+/// for a NaN in the clip or no reach (a NaN in the instance).
+pub(crate) fn clipped_extent(clip: Rect, reach: Option<Bounds>, surface: Size) -> PixelRect {
+    let nan_clip = clip.to_array().iter().any(|v| v.is_nan());
+    match reach {
+        Some(reach) if !nan_clip => extent_of(reach, &snap_clip(clip.to_array(), surface), surface),
+        _ => whole(surface),
+    }
+}
+
 /// Whether `bounds` covers more than [`MAX_DAMAGE_PERCENT`] of a surface of `surface` pixels.
 fn exceeds_percent(bounds: &PixelRect, surface: Size) -> bool {
     let surface = u64::from(surface.w) * u64::from(surface.h);
@@ -684,8 +691,17 @@ pub(crate) fn walk_scene(walk: &mut impl InstanceSink, scene: &Scene) {
                     let c = &scene.quads[i];
                     give(walk, Kind::Quad, quads.next(), c, rect_reach(c.item.bounds));
                 }
-                // No backend draws pictures, so none is given: a frame with pictures counts
-                // fewer instances than its scene has and ends as full damage.
+                // The walk hashes what a surface is drawn as. Every backend draws the fallback quad,
+                // so its damage is that quad's, and a change of the tint, blur, lens, saturation,
+                // lift or highlight alone is none. A surface drawn as glass is given as its placed
+                // `GlassInstance` instead, whose bytes hold them all.
+                Kind::Glass => {
+                    let c = &scene.glass[i];
+                    let quad = Some(glass_fallback_of(c));
+                    give(walk, Kind::Glass, quad, c, rect_reach(c.item.bounds));
+                }
+                // No backend draws pictures, so none is given: a frame with one counts fewer
+                // instances than its scene has and ends as full damage.
                 Kind::Picture => {}
                 Kind::Line => {
                     let c = &scene.lines[i];
@@ -727,7 +743,7 @@ fn give<T: Pod, P>(
 
 /// The hash of one instance: its kind's tag and its bytes. The tag matters because two kinds
 /// can have the same size (`ShadowInstance` and `GlyphInstance` are both 64 bytes).
-fn hash_instance(kind: Kind, instance: &[u8]) -> u64 {
+pub(crate) fn hash_instance(kind: Kind, instance: &[u8]) -> u64 {
     #[cfg(test)]
     {
         HASHES.with(|hashes| hashes.set(hashes.get() + 1));
@@ -751,7 +767,7 @@ pub(crate) fn rect_reach(r: Rect) -> Option<Bounds> {
 }
 
 /// A shadow's reach: its bounds grown by the blur.
-fn shadow_reach(s: &Shadow) -> Option<Bounds> {
+pub(crate) fn shadow_reach(s: &Shadow) -> Option<Bounds> {
     if s.blur.is_nan() {
         return None;
     }
@@ -760,7 +776,7 @@ fn shadow_reach(s: &Shadow) -> Option<Bounds> {
 
 /// A line's reach: the box of its rotated quad, the segment's box grown by the half-width
 /// and the feather pad along each axis of the quad's turn.
-fn line_reach(l: &Line) -> Option<Bounds> {
+pub(crate) fn line_reach(l: &Line) -> Option<Bounds> {
     if l.from.iter().chain(&l.to).any(|v| v.is_nan()) || l.width.is_nan() {
         return None;
     }

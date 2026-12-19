@@ -152,7 +152,7 @@ fn metal_excess(reference: &Image, image: &Image) -> (u64, u8) {
 /// Draws `scene` on a fresh renderer of `surface`, renders the reference from the same
 /// `uploads`, and panics when a pixel differs by more than [`MAX_METAL_CHANNEL_DELTA`]. The
 /// message holds `name` and two counts, never a pixel or a position (rule 7).
-pub(super) fn assert_within_metal_bound(
+pub(crate) fn assert_within_metal_bound(
     name: &str,
     scene: &Scene,
     uploads: Vec<TextureUpload>,
@@ -310,7 +310,7 @@ fn a_dropped_renderer_wipes_its_buffers() {
 
 /// A scene with every kind the position shaders draw on a 64 by 64 surface: a quad, a shadow, a
 /// line, a nearest glyph (bounds and source the same size), a scaled glyph (bounds twice the
-/// source) and a colour glyph.
+/// source) and a colour glyph; and a glass surface, drawn as its fallback quad.
 pub(super) fn every_kind_scene() -> Scene {
     let rect = |x: f32, y: f32, w: f32, h: f32| Rect { x, y, w, h };
     let source = rect(0.0, 0.0, 8.0, 8.0);
@@ -349,6 +349,7 @@ pub(super) fn every_kind_scene() -> Scene {
         uv: source,
         opacity: 255,
     });
+    scene.push_glass(crate::test_support::glass_at(rect(44.0, 4.0, 16.0, 12.0)));
     scene
 }
 

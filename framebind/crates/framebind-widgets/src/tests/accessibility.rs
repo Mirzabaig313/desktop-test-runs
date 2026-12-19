@@ -36,7 +36,7 @@ pub(super) fn all(u: &TreeUpdate, role: Role) -> Vec<(NodeId, &Node)> {
 }
 
 /// The one node of `role`.
-pub(super) fn only(u: &TreeUpdate, role: Role) -> (NodeId, &Node) {
+pub(crate) fn only(u: &TreeUpdate, role: Role) -> (NodeId, &Node) {
     let found = all(u, role);
     assert_eq!(found.len(), 1, "one {role:?} in {:?}", summary(u));
     found[0]
@@ -69,7 +69,7 @@ pub(super) fn summary(u: &TreeUpdate) -> Vec<(Role, Option<&str>, Option<&str>)>
 }
 
 /// Runs `action` on `id`, as a service does.
-pub(super) fn act(app: &mut App, id: NodeId, action: Action) -> bool {
+pub(crate) fn act(app: &mut App, id: NodeId, action: Action) -> bool {
     app.accessibility_action(ActionRequest {
         action,
         target_tree: TreeId::ROOT,

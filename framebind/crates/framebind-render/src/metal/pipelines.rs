@@ -16,8 +16,8 @@ use super::layout::vertex_descriptor;
 use super::{METAL_ALLOCATION_FAILED, device_error};
 use crate::backend::RenderError;
 use crate::pipelines::{
-    COLOR_GLYPH_LAYOUT, GLYPH_LAYOUT, InstanceLayout, LINE_LAYOUT, PICTURE_LAYOUT, QUAD_LAYOUT,
-    SHADOW_LAYOUT,
+    COLOR_GLYPH_LAYOUT, GLASS_LAYOUT, GLYPH_LAYOUT, InstanceLayout, LINE_LAYOUT, PICTURE_LAYOUT,
+    QUAD_LAYOUT, SHADOW_LAYOUT,
 };
 use crate::scene::Kind;
 
@@ -61,6 +61,7 @@ pub(crate) type PipelineState = ProtocolObject<dyn MTLRenderPipelineState>;
 pub(crate) fn layout_of(kind: Kind) -> &'static InstanceLayout {
     match kind {
         Kind::Shadow => &SHADOW_LAYOUT,
+        Kind::Glass => &GLASS_LAYOUT,
         Kind::Quad => &QUAD_LAYOUT,
         Kind::Picture => &PICTURE_LAYOUT,
         Kind::Line => &LINE_LAYOUT,
@@ -139,7 +140,7 @@ pub(crate) fn make_pipeline(
 }
 
 /// The function `name` of `library`; one it lacks is `Device(METAL_ALLOCATION_FAILED)`.
-fn entry_point(
+pub(super) fn entry_point(
     library: &ProtocolObject<dyn MTLLibrary>,
     name: &str,
 ) -> Result<Retained<ProtocolObject<dyn MTLFunction>>, RenderError> {
@@ -175,7 +176,7 @@ impl Pipelines {
         })
     }
 
-    /// The pipeline of `kind`, or `None` for a kind with no pipeline (a picture).
+    /// The pipeline of `kind`, or `None` for a kind with no pipeline (glass, a picture).
     pub(crate) fn state(&self, kind: Kind) -> Option<&PipelineState> {
         let at = MSL_SOURCES.iter().position(|&(k, ..)| k == kind)?;
         self.states.get(at).map(|state| &**state)

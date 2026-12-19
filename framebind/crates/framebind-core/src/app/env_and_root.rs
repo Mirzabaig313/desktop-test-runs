@@ -9,6 +9,7 @@ use super::{follow_reduce_motion, follow_theme};
 use crate::Density;
 use crate::element::{ElementId, Tree};
 use crate::fling::{FlingConfig, host_flings};
+use crate::glass_level::{GlassLevel, follow_glass_level};
 use crate::reactive::{Scope, create_root_scope, create_scope, effect, signal};
 use crate::view::{BuildCx, Env, View};
 use crate::window_size::WindowSize;
@@ -33,8 +34,11 @@ pub(super) fn build_env_and_root<V: View>(
             reduce_motion: signal(false),
             system_reduce_motion: signal(false),
             reduce_motion_override: signal(None),
+            glass_level: signal(GlassLevel::DEFAULT),
+            glass_level_override: signal(None),
             reduce_transparency: signal(false),
             increase_contrast: signal(false),
+            secret_copies: signal(true),
             density: signal(Density::default()),
             fling: signal(FlingConfig::default()),
             frame_stats: signal(String::new()),
@@ -49,6 +53,7 @@ pub(super) fn build_env_and_root<V: View>(
         };
         follow_theme(env);
         follow_reduce_motion(env);
+        follow_glass_level(env);
         // Before the view is built: a host fling started in its build reads the curve.
         host_flings().set_env(env.fling, env.foreground);
         // The accessibility tree carries the focus, which changes no box: mark it

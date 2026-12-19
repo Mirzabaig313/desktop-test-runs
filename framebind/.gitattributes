@@ -3,3 +3,23 @@
 crates/framebind-widgets/assets/lucide/*.svg text eol=lf
 crates/framebind-widgets/src/icons/mod.rs text eol=lf
 scripts/gen-icons.ts text eol=lf
+
+# The Gradle wrapper keeps its bytes on every checkout: the Unix script with LF, so it runs after a
+# checkout on Windows, and the Windows script with its CRLF lines, stored and checked out as they
+# are (`-text`: with `text eol=crlf` Git would store the file with LF and show the repository's
+# own `gradlew.bat`, which holds CRLF, as changed). The wrapper's properties file is LF too, so
+# a checkout with `core.autocrlf` keeps it equal to the template's copy. The template of
+# `framebind create` embeds the files byte for byte (its tests compare them), so its folder is LF,
+# its batch file `-text` and its wrapper JAR binary; later lines win.
+android/gradlew text eol=lf
+android/gradlew.bat -text
+android/gradle/wrapper/*.jar binary
+android/gradle/wrapper/gradle-wrapper.properties text eol=lf
+crates/framebind-cli/src/create/templates/** text eol=lf
+crates/framebind-cli/src/create/templates/android/gradlew.bat -text
+crates/framebind-cli/src/create/templates/**/*.jar binary
+
+# The Apple app shell: the template of `framebind create` holds a byte-for-byte copy of it, and
+# a drift test compares the two, so both stay LF on a checkout with `core.autocrlf` (every file
+# of the shell is text).
+apple/FramebindHost/** text eol=lf

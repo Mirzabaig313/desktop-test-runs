@@ -4,6 +4,7 @@ mod adjust;
 mod dispose_on_unwind;
 mod keys;
 mod merge;
+mod provide;
 mod secondary_click;
 
 use std::cell::RefCell;
@@ -16,6 +17,7 @@ use framebind_render::color::Rgba;
 use framebind_render::report::FrameReport;
 use framebind_text::{IconData, TextStyle};
 
+use crate::accessibility;
 use crate::canvas::{Canvas, Painter};
 use crate::cursor::Cursor;
 use crate::density::Density;
@@ -26,6 +28,7 @@ use crate::element::{
 };
 use crate::fling::FlingConfig;
 use crate::gesture::{Axis, PanEvent};
+use crate::glass_level::GlassLevel;
 use crate::input::BackEvent;
 #[cfg(debug_assertions)]
 use crate::reactive::reads_below;
@@ -38,6 +41,8 @@ use crate::style::{Transform, Visual};
 use crate::text_input::{Key, Modifiers};
 use crate::window_size::WindowSize;
 use dispose_on_unwind::DisposeOnUnwind;
+
+pub use provide::provide;
 
 /// Something that builds a part of the element tree, once (a component function runs once;
 /// later changes reach only the bindings that read the changed signal).
@@ -175,6 +180,16 @@ pub struct Env {
     /// The app's own reduce-motion choice, `None` (follow the system) at start. The app writes
     /// it, for example from a settings switch; [`Env::reduce_motion`] follows it.
     pub reduce_motion_override: Signal<Option<bool>>,
+    /// How tinted glass is drawn, [`GlassLevel::DEFAULT`] at start, for a look to read.
+    /// It is always `glass_level_override.unwrap_or(GlassLevel::DEFAULT)`; a direct write is
+    /// undone at the next flush, and an override equal to the level writes nothing and asks
+    /// for no frame. No host sets a system value for it.
+    pub glass_level: Signal<GlassLevel>,
+    /// The app's own glass level, `None` (the default level) at start. The app writes it, for
+    /// example from a settings slider through [`GlassLevel::from_fraction`];
+    /// [`Env::glass_level`] follows it. Write it only when it changes: an equal write asks for
+    /// no frame, but reruns the effect that keeps the level (no heap operation).
+    pub glass_level_override: Signal<Option<GlassLevel>>,
     /// Whether the user asked the system to make translucent surfaces opaque, false at start.
     /// A look then draws every see-through surface as a solid one. Set with
     /// [`App::set_reduce_transparency`](crate::App::set_reduce_transparency).
@@ -183,6 +198,11 @@ pub struct Env {
     /// uses stronger borders and text colours. Set with
     /// [`App::set_increase_contrast`](crate::App::set_increase_contrast).
     pub increase_contrast: Signal<bool>,
+    /// Whether the platform's clipboard takes the copy of a shown secret, true at start. Where it
+    /// does not (a Mac, whose clipboard other apps can keep), the host drops such a copy, and a
+    /// widget offers none. Set with
+    /// [`App::set_secret_copies`](crate::App::set_secret_copies).
+    pub secret_copies: Signal<bool>,
     /// How close together a look sets its controls, [`Density::Touch`] at start. Set with
     /// [`App::set_density`](crate::App::set_density).
     pub density: Signal<Density>,
@@ -1044,12 +1064,16 @@ impl BuildCx<'_> {
 
     /// Makes the elements inside `e` one Tab stop (`on`), or one stop each again (`!on`).
     ///
-    /// - Tab and Shift+Tab pass the whole group in one step.
+    /// - Tab and Shift+Tab pass the whole group in one step. They page no scroller that the group
+    ///   holds, nor one that is the group.
     /// - A Tab move into the group from outside lands on the member whose
     ///   [`Semantics::selected`] is true, or the [`Role::Radio`](crate::Role::Radio) whose
-    ///   [`Semantics::toggled`] is true, else on its first member (the last, going backwards).
+    ///   [`Semantics::toggled`] is true, also when a scroller has it out of view: the focus
+    ///   scrolls it in. With no such member it lands on the first one (the last, going
+    ///   backwards).
     /// - Up, Down, Left and Right move inside the group, in the focus order, and stop at its
-    ///   ends: they do not wrap, leave the group or page a scroll view. Arrows from outside a
+    ///   ends: they do not wrap, leave the group or page a scroll view. A member that a
+    ///   scroller has out of view is scrolled in by the focus. Arrows from outside a
     ///   group are plain moves.
     /// - Enter, Space and clicks are unchanged, and so is the accessibility tree: a service
     ///   still reaches every member.
@@ -1213,6 +1237,24 @@ impl BuildCx<'_> {
                 return false;
             };
             tree.try_borrow().is_ok_and(|tree| tree.within(e, root))
+        }
+    }
+
+    /// A test of whether a shown [modal](crate::Semantics::modal) element holds the user back from `e`:
+    /// true while the modal element that counts, the one drawn last, does not hold `e`. A modal
+    /// element that is hidden or faded out, or that a covered screen holds, does not count. The
+    /// framework keeps the keyboard and accessibility services inside the modal element by itself; a
+    /// touch reaches what the modal element does not cover, so a control beside it asks here. By the
+    /// element tree as it is when the test runs, which it walks: ask in a handler, not in a binding.
+    /// False when the tree cannot be read then, as for [`BuildCx::within`].
+    pub fn behind_modal(&self, e: ElementId) -> impl Fn() -> bool + 'static {
+        let tree = self.weak();
+        move || {
+            tree.upgrade().is_some_and(|tree| {
+                tree.try_borrow().is_ok_and(|tree| {
+                    accessibility::modal_in_tree(&tree).is_some_and(|modal| !tree.within(e, modal))
+                })
+            })
         }
     }
 
@@ -1459,8 +1501,10 @@ impl BuildCx<'_> {
     /// and when they change the layout it is laid out again (at most 3 rounds per frame, see
     /// [`FrameOutput::effects_capped`](crate::FrameOutput::effects_capped)).
     ///
-    /// Layout feedback must settle within 3 rounds per frame: effects that keep moving the
-    /// layout (a size bound to itself) are cut off there, and the frame reports it.
+    /// Layout feedback settles best within the 3 rounds of one frame. Effects that still move
+    /// the layout then are cut off, the frame reports it, and the next frame goes on from
+    /// there, for at most 8 frames in a row: feedback that never settles (a size bound to
+    /// itself) rests after them, with this signal at an older frame than the last layout's.
     ///
     /// One signal per element, made on the first call in `e`'s scope and disposed with `e`, so
     /// read it only from `e`'s scope or a scope below it: anything that outlives `e` would read

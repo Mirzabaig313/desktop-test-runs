@@ -1,13 +1,13 @@
 //! The glass pass's blur on Metal: the down and up pipelines of the dual Kawase blur, the level
-//! textures, and the passes of a level plan over a half-size source. Only the tests build it: no
-//! frame draws glass, so the source is a texture the caller fills.
+//! textures, and the passes of a level plan over a half-size source. The `glass` feature and the
+//! tests build it; no frame runs the pass, so only the tests run it, on a texture they fill.
 //!
 //! Every level is a private `RGBA8Unorm_sRGB` texture, the format whose rounding the reference
 //! blur models (`testing/reference/glass/mod.rs`). A pass is a render pass of one triangle over
 //! its target, which it writes whole, so the target's old pixels are never loaded. The up passes
 //! write each level back in place: the level's down content is read before, by the pass down
 //! from it, and Metal's hazard tracking keeps the passes of one command buffer in order.
-#![cfg(test)]
+#![cfg(any(test, feature = "glass"))]
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -16,21 +16,20 @@ use std::ptr::NonNull;
 use bytemuck::{Pod, Zeroable, bytes_of};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLFunction, MTLLibrary,
-    MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLSamplerState, MTLSize, MTLStorageMode,
-    MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+    MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLLoadAction,
+    MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLSamplerState, MTLSize, MTLStorageMode, MTLStoreAction,
+    MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 
 use super::device::Device;
 use super::pipelines::slots::{ATLAS_TEXTURE, LINEAR_SAMPLER, PUSH_BUFFER};
-use super::pipelines::{PipelineState, compile_library};
+use super::pipelines::{PipelineState, compile_library, entry_point};
 use super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED, device_error};
 use crate::backend::RenderError;
 use crate::geometry::Size;
-use crate::testing::reference::glass::plan::{LevelPlan, MAX_BLUR_LEVELS, Pass, level_size};
+use crate::glass::{LevelPlan, MAX_BLUR_LEVELS, Pass, level_size};
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
@@ -72,22 +71,12 @@ pub(crate) struct BlurTargets {
     output: Texture,
 }
 
-/// The function `name` of `library`; one it lacks is `Device(METAL_ALLOCATION_FAILED)`.
-fn function(
-    library: &ProtocolObject<dyn MTLLibrary>,
-    name: &str,
-) -> Result<Retained<ProtocolObject<dyn MTLFunction>>, RenderError> {
-    library
-        .newFunctionWithName(&NSString::from_str(name))
-        .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
-}
-
 /// The pipeline of `source`'s `vs_main` and `fs_main`, writing one [`LEVEL_FORMAT`] attachment
 /// with blending off: a pass replaces its target's pixels.
 fn blur_pipeline(device: &Device, source: &str) -> Result<Retained<PipelineState>, RenderError> {
     let library = compile_library(device, source)?;
-    let vertex = function(&library, "vs_main")?;
-    let fragment = function(&library, "fs_main")?;
+    let vertex = entry_point(&library, "vs_main")?;
+    let fragment = entry_point(&library, "fs_main")?;
     let descriptor = MTLRenderPipelineDescriptor::new();
     descriptor.setVertexFunction(Some(&*vertex));
     descriptor.setFragmentFunction(Some(&*fragment));

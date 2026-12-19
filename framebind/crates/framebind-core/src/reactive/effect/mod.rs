@@ -22,6 +22,7 @@ pub fn effect(f: impl FnMut() + 'static) {
         let kind = Kind::Effect {
             f: Some(Box::new(f)),
             seq: rt.next_seq(),
+            queued: false,
         };
         let id = rt.create(kind, rt.current_owner());
         rt.run_effect(id);
@@ -53,6 +54,7 @@ pub(crate) fn tracker(on_change: impl FnMut() + 'static) -> Tracker {
         let kind = Kind::Effect {
             f: Some(Box::new(on_change)),
             seq: rt.next_seq(),
+            queued: false,
         };
         Tracker {
             id: rt.create(kind, rt.current_owner()),
@@ -78,7 +80,11 @@ impl Tracker {
                 rt.forget_sources(id);
             }
             let owner = owner.map(Scope::id).filter(|&o| rt.is_alive(o));
-            rt.with_context(observer, owner, f)
+            let value = rt.with_context(observer, owner, f);
+            if let Some(id) = observer {
+                rt.trim_sources(id);
+            }
+            value
         })
     }
 

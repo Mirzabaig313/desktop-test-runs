@@ -120,7 +120,7 @@ fn intersect(a: Box4, b: Box4) -> Box4 {
 
 /// Whether `b` shows nothing inside `clip`: no overlap with an area. A zero-size box counts
 /// as inside when its point is inside (its children may still show).
-fn outside(b: Box4, clip: Box4) -> bool {
+pub(crate) fn outside(b: Box4, clip: Box4) -> bool {
     let w = (b.0 + b.2).min(clip.0 + clip.2) - b.0.max(clip.0);
     let h = (b.1 + b.3).min(clip.1 + clip.3) - b.1.max(clip.1);
     w < 0.0 || h < 0.0 || (w == 0.0 && b.2 > 0.0) || (h == 0.0 && b.3 > 0.0)

@@ -27,7 +27,9 @@ const LIST: usize = 0;
 /// box and one keyed binding more (2026-12-14). 9,744 before each font kept its shape plans
 /// (2026-12-15): the 31 shaped runs find their plans, 29 fewer each. 8,845 before a run's glyphs
 /// went straight into the paragraph's list (2026-12-15): 2 fewer for each of the 31 runs.
-const CHIP_OPS: u64 = 8_783;
+/// 8,783 before each row and chip held its hover strength and handler (2026-12-16). 8,847 before
+/// effect and memo reruns kept their lists' room (2026-12-17).
+const CHIP_OPS: u64 = 8_530;
 /// The second key typed in the search field, from the key to the settled frame: the matching ids
 /// found again against the text and the frames that draw it. Core's keyed children and the
 /// virtual list keep their rows in `std` hash maps, whose order changes from one process to the
@@ -41,7 +43,10 @@ const CHIP_OPS: u64 = 8_783;
 /// and one keyed binding more (2026-12-14). 8,698 in three runs since each font keeps its shape
 /// plans (2026-12-15): the 23 shaped runs find their plans, 29 fewer each. 8,652 in three runs
 /// since a run's glyphs go straight into the paragraph's list (2026-12-15): 2 fewer a run.
-const KEY_OPS: u64 = 8_652;
+/// 8,715 since each row and chip holds its hover strength and handler (2026-12-16), as the chip's pin.
+/// 8,438 in three runs since effect and memo reruns keep their lists' room (2026-12-17), and
+/// 8,410 in three runs since a signal's set reuses its box (2026-12-18).
+const KEY_OPS: u64 = 8_410;
 /// How far a run's count may be from [`KEY_OPS`]. A search that formatted each title would add
 /// at least 10,000.
 const KEY_OPS_SLACK: u64 = 6;

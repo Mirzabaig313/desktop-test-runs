@@ -14,10 +14,10 @@ use crate::{HttpsConfig, Method, Request, RequestFault, wire};
 pub(super) const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
 /// The prefix of a request line's name.
-const REQUEST_PREFIX: &str = "request-";
+pub(super) const REQUEST_PREFIX: &str = "request-";
 
 /// The prefix of an unsent request line's name.
-const UNSENT_PREFIX: &str = "unsent-";
+pub(super) const UNSENT_PREFIX: &str = "unsent-";
 
 /// The `name => hex` lines of the file, in file order.
 pub(super) fn lines() -> Vec<(&'static str, &'static str)> {
@@ -55,7 +55,7 @@ fn body(request: Request, bytes: &[u8]) -> Request {
 }
 
 /// The request each line's comment states, under the default configuration.
-fn request_named(name: &str) -> Option<Request> {
+pub(super) fn request_named(name: &str) -> Option<Request> {
     let items = "https://api.example.com/v1/items/7";
     Some(match name {
         "request-get-no-body" => {
@@ -90,7 +90,7 @@ fn request_named(name: &str) -> Option<Request> {
 }
 
 /// The file's `limits` configuration.
-fn limits_config() -> HttpsConfig {
+pub(super) fn limits_config() -> HttpsConfig {
     HttpsConfig {
         connect_timeout_ms: 5_000,
         deadline_ms: 20_000,

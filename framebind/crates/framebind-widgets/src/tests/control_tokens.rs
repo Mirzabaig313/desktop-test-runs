@@ -880,7 +880,12 @@ fn existing_tokens_do_not_move() {
             "{name} touch controls"
         );
         let compact = soft(dark, Density::Compact);
-        assert_old_colors(&compact.colors, table, name);
+        // One role moved at `Compact`: `Hover` is `SurfacePressed` at 0.6 there since the widgets
+        // draw it (`the_compact_hover_is_weaker_than_a_press` in `soft.rs`); it was opaque.
+        let hover = compact.colors.surface_pressed;
+        assert_eq!(compact.colors.hover, rgba(hover.0, hover.1, hover.2, 153));
+        let unmoved = compact.colors.with_role(ColorRole::Hover, hover);
+        assert_old_colors(&unmoved, table, name);
         assert_eq!(
             old_controls(&compact.controls),
             (

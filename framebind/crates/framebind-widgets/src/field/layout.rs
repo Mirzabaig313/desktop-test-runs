@@ -1,16 +1,18 @@
 //! The field's box and its viewport: the placeholder, the layout, the border and the clip.
 
 use framebind_core::{
-    Align, BuildCx, Dimension, Direction, Edges, LayoutFrame, LayoutStyle, Offsets, Position,
-    Signal, Transform, Visual,
+    Align, BuildCx, Cursor, Dimension, Direction, Edges, ElementId, EnabledValue, LayoutFrame,
+    LayoutStyle, Offsets, Position, Rgba, Signal, Transform, Visual,
 };
 
-use super::enabled::box_opacity;
+use super::enabled::{box_opacity, is_enabled};
 use super::error::room_below;
 use super::{Parts, Reader};
-use crate::containers::hidden;
+use crate::containers::{fill_parent, hidden};
 use crate::controls::{Reach, bind_target_reach};
-use crate::theme::{RADIUS, SPACE, Theme, TypeRole};
+use crate::hover::{Hover, blended};
+use crate::look::ThemeSource;
+use crate::theme::{ColorRole, Colors, RADIUS, SPACE, Theme, TypeRole};
 
 /// The viewport's children: the placeholder (if the app gave one), then the text.
 pub(super) fn fill_viewport(cx: &mut BuildCx, p: Parts, placeholder: Option<Reader>) {
@@ -73,6 +75,34 @@ fn vertical_padding(theme: &Theme) -> f32 {
     ((theme.controls.control_height - line) / 2.0).clamp(0.0, SPACE.m)
 }
 
+/// A cover over the field's text, under its buttons, that a disabled field puts under the pointer,
+/// so the cursor there is the default one: the field's own is set once, at the build. Input passes
+/// through it while the field is enabled, and a disabled field takes none.
+pub(super) fn build_cursor_cover(
+    cx: &mut BuildCx,
+    enabled: EnabledValue,
+    source: ThemeSource,
+) -> ElementId {
+    let cover = cx.element();
+    cx.bind_layout(cover, fill_parent);
+    cx.bind_semantics(cover, hidden);
+    cx.set_cursor(cover, Cursor::Default);
+    cx.bind_pass_through(cover, move || enabled.get());
+    // The field is hit this far past its box, and so is the cover over it.
+    bind_target_reach(cx, cover, source, Reach::Vertical);
+    cover
+}
+
+/// The colour of an unfocused box's border in `role`: a field's own goes to `FieldBorderHover` at the
+/// strength `hover`, and another role keeps its colour.
+fn border_color(c: &Colors, role: ColorRole, hover: f32) -> Rgba {
+    let rest = c.get(role);
+    if role != ColorRole::FieldBorder {
+        return rest;
+    }
+    blended(Some(rest), c.field_border_hover, hover).unwrap_or(rest)
+}
+
 /// The box's layout (with the room its error line takes below it), border (1 dp `FieldBorder`,
 /// 2 dp `Primary` while focused) and opacity (dimmed while disabled), the text's, and the viewport's clip and
 /// scroll.
@@ -127,14 +157,19 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
         shrink: 0.0,
         ..LayoutStyle::default()
     });
+    let hover = Hover::new();
+    let shows_hover = move || is_enabled(enabled) && !focused.get();
+    hover.follow_while(cx, field, shows_hover);
+    cx.set_cursor(field, Cursor::Text);
     cx.bind_visual(field, move || {
         let theme = source.get();
         let c = theme.colors;
+        let edge = |role| border_color(&c, role, hover.strength(shows_hover()));
         let (fill, radius, border) = if search {
             let look = theme.controls.search;
             let border = look.border.map(|role| match focused.get() {
                 true => (2.0, c.primary),
-                false => (theme.controls.border_width, c.get(role)),
+                false => (theme.controls.border_width, edge(role)),
             });
             let radius = if look.capsule {
                 RADIUS.full
@@ -146,7 +181,7 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
             let border = if focused.get() {
                 (2.0, c.primary)
             } else {
-                (1.0, c.field_border)
+                (1.0, edge(ColorRole::FieldBorder))
             };
             (c.surface, theme.radius.m, Some(border))
         };

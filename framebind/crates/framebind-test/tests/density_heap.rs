@@ -20,9 +20,11 @@ const INK: Rgba = Rgba(20, 20, 20, 255);
 const LIGHT: Rgba = Rgba(240, 240, 240, 255);
 const DARK: Rgba = Rgba(30, 30, 30, 255);
 
-/// The heap operations of a signal write that reruns one binding: the runtime's own cost, which
-/// a flung or sprung value pays every frame too (rule 11 allows it; `docs/architecture.md` §8).
-const BINDING_WRITE_OPS: u64 = 10;
+/// The heap operations of a signal write that reruns one binding: none. The new value takes the
+/// old one's place in its box (`Signal::set`), and the write's walk and the binding's rerun
+/// touch no heap, as the runtime keeps its lists' room (`reactive_heap.rs`,
+/// `docs/architecture.md` §8; 10 before 2026-12-17, then 2, the box, before 2026-12-18).
+const BINDING_WRITE_OPS: u64 = 0;
 
 /// A box whose fill follows the density, a second box whose fill follows a plain flag (the
 /// control), and a text, painted and at rest.

@@ -365,9 +365,10 @@ fn gpu_energy_list_frame_meter() {
             meter.print(name, dark);
             check_list_baseline(&meter, offset > 0.0);
             let c = &meter.cost;
-            // The cost model has no picture class, and the List draws no picture.
+            // The cost model has no picture or glass class, and the List draws neither.
             let counts = [
                 c.shadow.instances,
+                0,
                 meter.quads().instances,
                 0,
                 c.line.instances,

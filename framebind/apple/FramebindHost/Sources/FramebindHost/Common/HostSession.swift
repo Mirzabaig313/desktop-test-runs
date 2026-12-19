@@ -29,8 +29,9 @@ struct ScrollSample {
 }
 
 /// One hardware key press as `framebind_host_key` takes it: the code, the character, the
-/// modifier bits, and whether it is a repeat of a key already held (the shell sends false:
-/// UIKit sends `pressesBegan` once for a held key). `soft` is for keys the text system makes
+/// modifier bits, and whether it is a repeat of a key already held (the UIKit shell sends false,
+/// since UIKit sends `pressesBegan` once for a held key; the AppKit shell sends `isARepeat`).
+/// `soft` is for keys the text system makes
 /// (a soft Backspace); a hardware press is never soft.
 struct KeySample {
     let key: Int32
@@ -99,14 +100,56 @@ final class HostSession {
 
     private var handle: framebind_host_t = 0
     private var checkTimer: Timer?
+    /// The view given to `attachAccessibility`, as the address Rust hands back for "the view
+    /// itself". It is compared, never read.
+    private var accessibilityView: UnsafeMutableRawPointer?
     private var checkSeconds = 0.0
 
     var hasHost: Bool { handle != 0 }
 
+    /// What the owner does after a delivery the wake hook posted: the argument is
+    /// `framebind_host_deliver`'s answer, true when a frame is wanted. `HostSceneDelegate` (UIKit)
+    /// and `HostApp` (AppKit) set it to their after-call step; while it is nil the delivery still
+    /// runs and the answer is dropped, so what it changed waits for the next frame or input.
+    var onWake: ((Bool) -> Void)?
+
+    /// A live session, held weakly: the registry never keeps a session alive.
+    private final class Entry {
+        weak var session: HostSession?
+        init(_ session: HostSession) { self.session = session }
+    }
+
+    /// The live sessions by handle. Main thread only: filled at create, emptied at `destroy()`.
+    private static var live: [framebind_host_t: Entry] = [:]
+
+    /// The live session `handle` names, nil for one that ended.
+    static func session(for handle: framebind_host_t) -> HostSession? {
+        live[handle]?.session
+    }
+
+    /// The wake hook Rust calls from any thread: it captures nothing and only posts one delivery
+    /// to the main queue. The block looks the handle up there, so a wake that comes after
+    /// `destroy()` finds no session, and Rust refuses the ended handle too.
+    static let wakeHook: framebind_wake_fn = { handle in
+        DispatchQueue.main.async { HostSession.session(for: handle)?.deliverFromWake() }
+    }
+
     init() {
         guard framebind_host_abi_version() == UInt32(FRAMEBIND_HOST_ABI_VERSION) else { return }
         handle = Self.createHost()
-        if handle != 0 { _ = framebind_host_set_device(handle, Self.device) }
+        guard handle != 0 else { return }
+        _ = framebind_host_set_device(handle, Self.device)
+        // Registered before the hook is set: setting it may call it at once for a value the
+        // app's build sent, and the block it posts looks the session up.
+        Self.live[handle] = Entry(self)
+        _ = framebind_host_set_wake(handle, Self.wakeHook)
+    }
+
+    /// The delivery a wake posted: runs what waits for the main thread, then hands the owner
+    /// whether a frame is wanted.
+    private func deliverFromWake() {
+        let wanted = framebind_host_deliver(handle)
+        onWake?(wanted)
     }
 
     /// What this process runs on, for `framebind_host_set_device`: an iPhone or iPad running its
@@ -183,7 +226,8 @@ final class HostSession {
     }
 
     /// Whether a two-finger horizontal swipe may go back (`framebind_host_trackpad_back`). The host
-    /// starts with it off; only the Mac Catalyst scene turns it on, once, at connect.
+    /// starts with it off. The Mac Catalyst scene turns it on once, at connect; the native Mac
+    /// follows the user's "Swipe between pages" setting; the iPhone never turns it on.
     func setTrackpadBack(_ on: Bool) {
         framebind_host_trackpad_back(handle, on)
     }
@@ -232,6 +276,17 @@ final class HostSession {
     /// The cursor the element under the pointer asks for, a `FRAMEBIND_CURSOR_*` code.
     var cursor: Int32 { framebind_host_cursor(handle) }
 
+    /// A secondary click at the given position in physical pixels, the whole of it in one call
+    /// (`framebind_host_secondary_click`). True when the app wants a frame.
+    @discardableResult
+    func secondaryClick(xPixels: Float, yPixels: Float, timeNanoseconds: Int64) -> Bool {
+        framebind_host_secondary_click(handle, xPixels, yPixels, timeNanoseconds)
+    }
+
+    /// The items of a menu bar that do something now, `FRAMEBIND_MENU_ENABLED_*` bits
+    /// (`framebind_host_menu_enabled`).
+    var menuEnabled: UInt32 { framebind_host_menu_enabled(handle) }
+
     /// One wheel step or trackpad scroll phase. True when the app wants a frame.
     @discardableResult
     func scroll(_ sample: ScrollSample) -> Bool {
@@ -265,7 +320,8 @@ final class HostSession {
         return (answer & Int32(FRAMEBIND_KEY_HANDLED) != 0, answer & Int32(FRAMEBIND_KEY_FRAME) != 0)
     }
 
-    /// The shell tells Rust whether its text input view is first responder (`framebind_host_text_view`).
+    /// The shell tells Rust whether its text input is held (`framebind_host_text_view`): UIKit's
+    /// text input view is first responder, or AppKit's host view holds it for a focused field.
     func textView(held: Bool) {
         framebind_host_text_view(handle, held)
     }
@@ -381,6 +437,52 @@ final class HostSession {
         return offset >= 0 ? Int(offset) : nil
     }
 
+    /// Connects the app's accessibility tree to the view that draws it
+    /// (`framebind_host_accessibility_attach`). Rust keeps both as addresses, so the owner keeps
+    /// `view` and `context` until `destroy()` has returned. `hook` is called on the main thread
+    /// with `context`, and only posts one after-call step to the main queue. False when Rust
+    /// refuses (a second attach, a view that is no `UIView`, the native Mac's library).
+    func attachAccessibility(
+        view: AnyObject, hook: framebind_accessibility_hook_fn, context: AnyObject
+    ) -> Bool {
+        let address = Unmanaged.passUnretained(view).toOpaque()
+        let attached = framebind_host_accessibility_attach(
+            handle, address, hook, Unmanaged.passUnretained(context).toOpaque())
+        if attached { accessibilityView = address }
+        return attached
+    }
+
+    /// Whether an assistive technology runs now (`framebind_host_accessibility_appear`). Rust
+    /// calls the hook when something follows from it, so no after-call step is needed.
+    func accessibilityAppear(running: Bool) {
+        framebind_host_accessibility_appear(handle, running)
+    }
+
+    /// The view's accessibility elements (`framebind_host_accessibility_elements`), nil when Rust
+    /// has none to give now. Rust's array is autoreleased: it is taken unretained.
+    func accessibilityElements() -> [Any]? {
+        guard let array = framebind_host_accessibility_elements(handle) else { return nil }
+        return Unmanaged<NSArray>.fromOpaque(array).takeUnretainedValue() as [AnyObject]
+    }
+
+    /// The accessibility element at a point in the view's points
+    /// (`framebind_host_accessibility_hit_test`), nil for none and for the view itself, which
+    /// is no element (Rust answers it when the whole page is one). It is taken unretained, as the
+    /// elements are.
+    func accessibilityHitTest(x: Double, y: Double) -> Any? {
+        guard let element = framebind_host_accessibility_hit_test(handle, x, y),
+            element != accessibilityView
+        else { return nil }
+        return Unmanaged<AnyObject>.fromOpaque(element).takeUnretainedValue()
+    }
+
+    /// Runs the actions the accessibility elements queued and posts the notifications
+    /// (`framebind_host_accessibility_flush`): the first step after every call into the host and
+    /// every frame. True when an action ran, and the app then wants a frame.
+    func flushAccessibility() -> Bool {
+        framebind_host_accessibility_flush(handle)
+    }
+
     /// Ends every gesture. True when the app wants a frame.
     @discardableResult
     func cancelTouches(timeNanoseconds: Int64) -> Bool {
@@ -406,6 +508,9 @@ final class HostSession {
     func destroy() {
         checkTimer?.invalidate()
         checkTimer = nil
+        onWake = nil
+        Self.live[handle] = nil
+        accessibilityView = nil
         framebind_host_destroy(handle)
         handle = 0
     }

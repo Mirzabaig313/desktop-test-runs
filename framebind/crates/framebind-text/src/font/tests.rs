@@ -367,17 +367,36 @@ fn font_with_range(table: &[u8; 4], start: u16, end: u16) -> Vec<u8> {
     crate::test_support::with_table(&crate::test_support::latin_bytes(), table, &lookups)
 }
 
+/// A backwards coverage range is refused only where overflow checks are on (the `dev`,
+/// `android-dev` and test profiles, which all set `debug-assertions` too): rustybuzz 0.20.1
+/// subtracts the range's ends in an unsigned type, and the face check (`font/guard.rs`) turns
+/// that overflow panic into `BadFont`. A release build wraps instead. The wrapped difference is
+/// at least `mask_bits - 1`, so `hb_set_digest_bits_pattern_t::add_range` sets the digest to
+/// "may hold every glyph" and returns: no panic, no loop and no read follow, and the font shapes
+/// as a font with a well-formed range does. Release therefore opens such a font rather than
+/// refusing it by a walk of every lookup type's coverage tables, which rustybuzz's removal
+/// (R-OSS-4) makes unnecessary.
 #[test]
-fn a_backwards_coverage_range_is_a_bad_font() {
-    // rustybuzz 0.20.1 panics on this range in a build with overflow checks (the `android-dev`
-    // profile and tests); a release build wraps and does not.
+fn a_backwards_coverage_range_is_harmless() {
     for table in [b"GSUB", b"GPOS"] {
         for (start, end) in [(1000, 0), (1, 0), (0x8000, 0x7FFF)] {
-            let bytes = font_with_range(table, start, end);
-            assert!(
-                matches!(Font::from_bytes(bytes, 0), Err(TextError::BadFont)),
-                "{table:?} range {start}..={end}"
-            );
+            let opened = Font::from_bytes(font_with_range(table, start, end), 0);
+            if cfg!(debug_assertions) {
+                assert!(
+                    matches!(opened, Err(TextError::BadFont)),
+                    "{table:?} range {start}..={end}"
+                );
+            } else {
+                let font =
+                    opened.unwrap_or_else(|e| panic!("{table:?} range {start}..={end}: {e}"));
+                let sound = Font::from_bytes(font_with_range(table, 5, 5), 0).expect("well formed");
+                let text = "Network";
+                assert_eq!(
+                    crate::shape::shape(&font, text, 24.0),
+                    crate::shape::shape(&sound, text, 24.0),
+                    "{table:?} range {start}..={end}"
+                );
+            }
         }
         assert!(Font::from_bytes(font_with_range(table, 0, 1000), 0).is_ok());
         assert!(Font::from_bytes(font_with_range(table, 5, 5), 0).is_ok());

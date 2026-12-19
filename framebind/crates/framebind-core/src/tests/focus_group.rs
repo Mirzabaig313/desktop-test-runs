@@ -1,9 +1,13 @@
 //! Focus groups ([`BuildCx::set_focus_group`]): a group is one Tab stop, entered at its selected
 //! member, and the arrow keys move inside it.
 
-use super::{painter, sized, slot, take};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use super::{FRAME_NS, painter, sized, slot, take};
 use crate::{
-    App, BuildCx, ElementId, Env, Key, KeyEvent, Modifiers, Role, Semantics, Signal, signal,
+    App, BuildCx, ElementId, Env, Key, KeyEvent, LayoutStyle, Modifiers, Role, ScrollStep,
+    Semantics, Signal, Transform, Visual, signal,
 };
 
 const SHIFT: Modifiers = Modifiers {
@@ -268,4 +272,288 @@ fn outermost_group_wins_over_a_nested_one() {
     app.update(|| env.focus.set(Some(c)));
     assert!(press(&mut app, Key::Tab, Modifiers::default()));
     assert_eq!(app.update(|| env.focus.get_untracked()), Some(after));
+}
+
+/// Where the focus group of [`scrolled`] is: around the scroller, or the scroller itself.
+#[derive(Clone, Copy, Debug)]
+enum GroupAt {
+    Around,
+    Scroller,
+}
+
+/// [`app`] with the members in a scroller 60 dp tall that shows the first of them and half of the
+/// next, pages by 60 dp and brings a focused member into view. Also how often it paged, and how far
+/// down it is.
+fn scrolled(at: GroupAt, selected: Option<usize>) -> (App, Built, Rc<Cell<u32>>, Rc<Cell<f32>>) {
+    let (pages, shown) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0.0)));
+    let made = slot::<(Env, [ElementId; 5], Signal<Option<usize>>)>();
+    let (m, p, at_dp) = (made.clone(), pages.clone(), shown.clone());
+    let mut app = App::new(painter(), move || {
+        move |cx: &mut BuildCx| {
+            let (selected, offset) = (signal(selected), signal(0.0_f32));
+            let (root, around, scroller) = (cx.element(), cx.element(), cx.element());
+            let content = cx.element();
+            cx.bind_layout(scroller, || sized(100.0, 60.0));
+            cx.bind_visual(scroller, || Visual::default().clip(true));
+            cx.bind_transform(scroller, move || {
+                at_dp.set(offset.get());
+                Transform::translate(0.0, -offset.get())
+            });
+            cx.on_scroll_page(scroller, move |step| {
+                let by = if step == ScrollStep::Forward {
+                    60.0
+                } else {
+                    -60.0
+                };
+                let now = offset.get_untracked();
+                let to = (now + by).clamp(0.0, 60.0);
+                offset.set(to);
+                p.set(p.get() + u32::from(to != now));
+                to != now
+            });
+            cx.on_reveal(scroller, move |top, bottom| {
+                let now = offset.get_untracked();
+                let to = now + top.min(0.0) + (bottom - 60.0).max(0.0);
+                offset.set(to.clamp(0.0, 60.0));
+            });
+            let before = tappable(cx, None);
+            let ms = [0, 1, 2].map(|i| tappable(cx, Some((i, selected))));
+            for e in ms {
+                cx.bind_layout(e, || LayoutStyle {
+                    shrink: 0.0,
+                    ..sized(100.0, 40.0)
+                });
+            }
+            cx.set_children(content, &ms);
+            cx.bind_layout(content, || LayoutStyle {
+                shrink: 0.0,
+                ..LayoutStyle::default()
+            });
+            cx.set_children(scroller, &[content]);
+            cx.set_children(around, &[scroller]);
+            let group = match at {
+                GroupAt::Around => around,
+                GroupAt::Scroller => scroller,
+            };
+            cx.set_focus_group(group, true);
+            let after = tappable(cx, None);
+            cx.set_children(root, &[before, around, after]);
+            let all = [before, ms[0], ms[1], ms[2], after];
+            m.set(Some((cx.env(), all, selected)));
+            root
+        }
+    });
+    app.set_viewport(400, 400, 1.0);
+    app.frame(0).expect("first frame");
+    let (env, [before, m0, m1, m2, after], selected) = take(&made);
+    let built = Built {
+        env,
+        before,
+        members: [m0, m1, m2],
+        after,
+        selected,
+    };
+    (app, built, pages, shown)
+}
+
+#[test]
+fn tab_leaves_a_scrolled_group_in_one_step() {
+    for at in [GroupAt::Around, GroupAt::Scroller] {
+        let (mut app, b, pages, _) = scrolled(at, None);
+        let [m0, ..] = b.members;
+        focus_on(&mut app, &b, m0);
+        assert!(press(&mut app, Key::Tab, Modifiers::default()));
+        app.frame(FRAME_NS);
+        assert_eq!(focus(&mut app, &b), Some(b.after), "{at:?}");
+        assert_eq!(pages.get(), 0, "{at:?}: it paged nothing");
+        focus_on(&mut app, &b, m0);
+        assert!(press(&mut app, Key::Tab, SHIFT));
+        assert_eq!(focus(&mut app, &b), Some(b.before), "{at:?}: and back");
+    }
+}
+
+#[test]
+fn tab_enters_at_a_member_out_of_view() {
+    for at in [GroupAt::Around, GroupAt::Scroller] {
+        for (from_after, mods) in [(false, Modifiers::default()), (true, SHIFT)] {
+            let (mut app, b, _, shown) = scrolled(at, Some(2));
+            let last = b.members[2];
+            let start = if from_after { b.after } else { b.before };
+            focus_on(&mut app, &b, start);
+            assert!(press(&mut app, Key::Tab, mods));
+            assert_eq!(focus(&mut app, &b), Some(last), "{at:?}");
+            for i in 1..4 {
+                app.frame(i * FRAME_NS);
+            }
+            assert_eq!(shown.get(), 60.0, "{at:?}: brought into view");
+            assert!(press(&mut app, Key::Tab, Modifiers::default()));
+            assert_eq!(focus(&mut app, &b), Some(b.after), "{at:?}: one step out");
+        }
+    }
+}
+
+#[test]
+fn arrow_reaches_a_member_out_of_view() {
+    for at in [GroupAt::Around, GroupAt::Scroller] {
+        let (mut app, b, pages, shown) = scrolled(at, None);
+        let [m0, m1, m2] = b.members;
+        // The first two show at the top, and the last two at the end.
+        focus_on(&mut app, &b, m1);
+        for (key, to, dp) in [
+            (Key::Down, m2, 60.0),
+            (Key::Up, m1, 24.0),
+            (Key::Up, m0, 0.0),
+        ] {
+            assert!(press(&mut app, key, Modifiers::default()), "{at:?} {key:?}");
+            assert_eq!(focus(&mut app, &b), Some(to), "{at:?} {key:?}");
+            for i in 1..4 {
+                app.frame(i * FRAME_NS);
+            }
+            assert!(
+                (shown.get() - dp).abs() <= 20.0,
+                "{at:?} {key:?}: {}",
+                shown.get()
+            );
+        }
+        assert!(!press(&mut app, Key::Up, Modifiers::default()), "the end");
+        assert_eq!(pages.get(), 0);
+    }
+}
+
+#[test]
+fn member_no_scroller_shows_is_not_entered() {
+    // The chosen member lies past the edge of a box that cuts it and scrolls nothing. A page that
+    // scrolls around that box moves the box, and the member stays cut.
+    for page_scrolls in [false, true] {
+        let made = slot::<(Env, [ElementId; 3])>();
+        let m = made.clone();
+        let mut app = App::new(painter(), move || {
+            move |cx: &mut BuildCx| {
+                let selected = signal(Some(1));
+                let (root, group) = (cx.element(), cx.element());
+                let before = tappable(cx, None);
+                let ms = [0, 1].map(|i| tappable(cx, Some((i, selected))));
+                cx.set_children(group, &ms);
+                for e in ms {
+                    cx.bind_layout(e, || LayoutStyle {
+                        shrink: 0.0,
+                        ..sized(100.0, 40.0)
+                    });
+                }
+                cx.bind_layout(group, || sized(100.0, 40.0));
+                cx.bind_visual(group, || Visual::default().clip(true));
+                cx.set_focus_group(group, true);
+                cx.set_children(root, &[before, group]);
+                if page_scrolls {
+                    cx.on_reveal(root, |_, _| {});
+                }
+                m.set(Some((cx.env(), [before, ms[0], ms[1]])));
+                root
+            }
+        });
+        app.set_viewport(400, 400, 1.0);
+        app.frame(0).expect("first frame");
+        let (env, [before, first, _]) = take(&made);
+        app.update(|| env.focus.set(Some(before)));
+        assert!(press(&mut app, Key::Tab, Modifiers::default()));
+        let now = app.update(|| env.focus.get_untracked());
+        assert_eq!(now, Some(first), "the page scrolls: {page_scrolls}");
+        assert!(!press(&mut app, Key::Down, Modifiers::default()), "an end");
+    }
+}
+
+#[test]
+fn arrow_behind_a_modal_enters_it() {
+    // The focus stays on a member that a scroller could show more of, when a modal comes over it.
+    let made = slot::<(Env, Signal<bool>, [ElementId; 2])>();
+    let m = made.clone();
+    let mut app = App::new(painter(), move || {
+        move |cx: &mut BuildCx| {
+            let (shown, selected) = (signal(false), signal(None));
+            let (root, list, modal) = (cx.element(), cx.element(), cx.element());
+            let ms = [0, 1].map(|i| tappable(cx, Some((i, selected))));
+            for e in ms {
+                cx.bind_layout(e, || LayoutStyle {
+                    shrink: 0.0,
+                    ..sized(100.0, 40.0)
+                });
+            }
+            cx.bind_layout(list, || sized(100.0, 40.0));
+            cx.bind_visual(list, || Visual::default().clip(true));
+            cx.on_reveal(list, |_, _| {});
+            cx.set_children(list, &ms);
+            cx.set_focus_group(list, true);
+            let inside = tappable(cx, None);
+            cx.set_children(modal, &[inside]);
+            cx.bind_semantics(modal, move || Semantics {
+                modal: shown.get(),
+                ..Semantics::default()
+            });
+            cx.set_children(root, &[list, modal]);
+            m.set(Some((cx.env(), shown, [ms[0], inside])));
+            root
+        }
+    });
+    app.set_viewport(400, 400, 1.0);
+    app.frame(0).expect("first frame");
+    let (env, shown, [member, inside]) = take(&made);
+    app.update(|| shown.set(true));
+    app.frame(FRAME_NS);
+    for key in [Key::Down, Key::Up] {
+        app.update(|| env.focus.set(Some(member)));
+        assert!(press(&mut app, key, Modifiers::default()), "{key:?}");
+        let now = app.update(|| env.focus.get_untracked());
+        assert_eq!(now, Some(inside), "{key:?}: into the modal, not behind it");
+    }
+}
+
+#[test]
+fn tab_that_paged_enters_at_the_chosen_member() {
+    // A page 60 dp tall shows its first control alone; the group under it has its chosen member out
+    // of view in a scroller of its own.
+    let made = slot::<(Env, ElementId, ElementId)>();
+    let m = made.clone();
+    let mut app = App::new(painter(), move || {
+        move |cx: &mut BuildCx| {
+            let (selected, paged) = (signal(Some(1)), signal(0.0_f32));
+            let (root, page, list) = (cx.element(), cx.element(), cx.element());
+            for e in [page, list] {
+                cx.bind_visual(e, || Visual::default().clip(true));
+                cx.bind_layout(e, || LayoutStyle {
+                    shrink: 0.0,
+                    ..sized(100.0, 60.0)
+                });
+            }
+            cx.bind_transform(page, move || Transform::translate(0.0, -paged.get()));
+            cx.on_scroll_page(page, move |_| {
+                let moves = paged.get_untracked() == 0.0;
+                paged.set(60.0);
+                moves
+            });
+            cx.on_reveal(list, |_, _| {});
+            let first = tappable(cx, None);
+            let ms = [0, 1].map(|i| tappable(cx, Some((i, selected))));
+            for e in [first, ms[0], ms[1]] {
+                cx.bind_layout(e, || LayoutStyle {
+                    shrink: 0.0,
+                    ..sized(100.0, 60.0)
+                });
+            }
+            cx.set_children(list, &ms);
+            cx.set_focus_group(list, true);
+            cx.set_children(page, &[first, list]);
+            cx.set_children(root, &[page]);
+            m.set(Some((cx.env(), first, ms[1])));
+            root
+        }
+    });
+    app.set_viewport(400, 400, 1.0);
+    app.frame(0).expect("first frame");
+    let (env, first, chosen) = take(&made);
+    app.update(|| env.focus.set(Some(first)));
+    assert!(press(&mut app, Key::Tab, Modifiers::default()));
+    let now = app.update(|| env.focus.get_untracked());
+    assert_eq!(now, Some(first), "it paged");
+    app.frame(FRAME_NS);
+    assert_eq!(app.update(|| env.focus.get_untracked()), Some(chosen));
 }

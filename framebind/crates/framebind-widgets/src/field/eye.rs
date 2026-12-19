@@ -4,13 +4,15 @@
 use std::rc::Rc;
 
 use framebind_core::{
-    Align, BuildCx, Dimension, Direction, Edges, ElementId, Env, Justify, LayoutStyle, Offsets,
-    Position, Role, Semantics, Signal, Visual, effect, signal,
+    Align, BuildCx, Cursor, Dimension, Direction, Edges, ElementId, EnabledValue, Env, Justify,
+    LayoutStyle, Offsets, Position, Role, Semantics, Signal, Visual, effect, signal,
 };
 
 use super::{Parts, TextField, is_enabled};
 use crate::containers::hidden;
 use crate::controls::{Reach, bind_target_reach};
+use crate::focus_ring::focus_ring;
+use crate::hover::{Hover, blended};
 use crate::look::ThemeSource;
 use crate::text_value::TextValue;
 use crate::theme::{RADIUS, SPACE, TypeRole};
@@ -89,7 +91,7 @@ pub(super) fn build_eye(
         disabled: !is_enabled(enabled),
         ..Semantics::default()
     });
-    style_eye(cx, eye, source);
+    style_eye(cx, eye, source, enabled);
     // No tap and no pressed look while the field is disabled.
     if let Some(value) = enabled {
         cx.bind_enabled(eye, value);
@@ -142,21 +144,29 @@ fn word(
     label
 }
 
-/// The eye's pressed look, focus ring and place: at the field's trailing edge, as tall as the
-/// box and as wide as its words need, at least the look's smallest target. Its tap area reaches
-/// the target above and below too.
-fn style_eye(cx: &mut BuildCx, eye: ElementId, source: ThemeSource) {
-    // Its label, the pressed background while a finger is on it (as a text button),
-    // and its focus ring from the keyboard.
-    let pressed = signal(false);
+/// The eye's pressed and hovered look, focus ring and place: at the field's trailing edge, as tall
+/// as the box and as wide as its words need, at least the look's smallest target. Its tap area
+/// reaches the target above and below too.
+fn style_eye(cx: &mut BuildCx, eye: ElementId, source: ThemeSource, enabled: Option<EnabledValue>) {
+    // Its label, the pressed background while a finger is on it and the hover one under a
+    // pointer (as a text button), and its focus ring from the keyboard.
+    let (pressed, hover) = (signal(false), Hover::new());
     cx.on_press_change(eye, move |down| pressed.set(down));
+    hover.follow_while(cx, eye, move || is_enabled(enabled));
+    // A button, not text: the field's own cursor ends here.
+    cx.set_cursor(eye, Cursor::Default);
     bind_target_reach(cx, eye, source, Reach::Vertical);
     cx.bind_visual(eye, move || {
-        let c = source.get().colors;
-        Visual::default()
-            .background(pressed.get().then_some(c.surface_pressed))
-            .radii([RADIUS.full; 4])
-            .focus_ring(c.primary)
+        let theme = source.get();
+        let c = theme.colors;
+        let hover = hover.strength(is_enabled(enabled));
+        let fill = if pressed.get() {
+            Some(c.surface_pressed)
+        } else {
+            blended(None, c.hover, hover)
+        };
+        let visual = Visual::default().background(fill).radii([RADIUS.full; 4]);
+        focus_ring(visual, &theme, c.surface)
     });
     cx.bind_layout(eye, move || LayoutStyle {
         position: Position::Absolute,

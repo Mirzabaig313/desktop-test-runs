@@ -15,6 +15,7 @@
 //! | Coverage | A pixel is covered when its centre `(n + 0.5, m + 0.5)` lies inside the rectangle, left and top edges included, right and bottom excluded (a negative size covers the other way) | The inside test on vertex positions snapped to the device's sub-pixel grid (`subPixelPrecisionBits`, often 8). For a centre exactly on an edge, the Vulkan specification (Rasterization, Basic Polygon Rasterization) requires only that exactly one of two polygons sharing the edge covers it, not which one; that the device includes left and top edges is not confirmed | Differs for an edge within 1/256 px of a pixel centre, and possibly for a centre exactly on an edge; both arms of an A/B share it |
 //! | Clip | The `outside_clip` test, at the pixel centre. The clamped routing of stage 1 draws only the pixels of the clip snapped to whole pixels (`clip/mod.rs`) for a quad, a shadow and a glyph, with no test per pixel; a line draws with no test when its quad lies inside the snapped clip (`lines/mod.rs`) and keeps the test when it crosses | The same test in the fragment shader. The clamped shaders clamp each corner to the snapped clip in the vertex stage and do not test; `line_clamped` does not test either, and draws only the lines that lie inside | Equal in form. The clamp's pixels are the test's pixels by the argument in `clip/mod.rs`; the GPU's rasteriser holding a clamped edge exactly is not modelled |
 //! | Quads | The fragment maths of `quad.wgsl` in `f32`, with `local` computed from the pixel centre (position-derived) | `local` interpolated from the vertices, with the interpolator's rounding; the vertex positions snap to the sub-pixel grid while `local` is interpolated from the unsnapped values | Equal in exact arithmetic. The GPU's rounding is not modelled, and neither is the snap: at a fractional edge the snapped edge and the unsnapped `local` disagree by up to about 1/512 px, about half an 8-bit step on an antialiasing ramp |
+//! | Glass | The fallback quad (`instances::glass_fallback_of`) in the surface's place, as a quad | The same: no backend runs the glass pass, so each draws the fallback quad with the quad pipeline | As quads |
 //! | Shadows | The fragment maths of `shadow.wgsl` in `f32`, with `local` computed from the pixel centre; `exp` and `sqrt` from the platform's maths library | Before stage 0b: `local` interpolated from the vertices; the GPU's `exp` and `sqrt` have their own tolerance | Equal in exact arithmetic; the GPU's rounding is not modelled, and the golden hashes of a shadow bind to the host's maths library |
 //! | Lines | `line.wgsl`'s maths at the pixel centre, for the pixel centres inside the line's rotated quad (the bounding box holds more, which have coverage 0 and no fragment on a GPU) | The same maths in the rotated quad | Equal in form |
 //! | Shadow of negative height | The column's `clamp` as `min(max(e, low), high)`, which is `high` for `low > high`: nothing is drawn | WGSL leaves `clamp` undefined for `low > high`, and a GPU may return the median | Not claimed equal there |
@@ -76,6 +77,7 @@ use crate::color::{Rgba, to_linear_premul};
 use crate::geometry::{Rect, Size};
 use crate::instances::{
     ColorGlyphInstance, GlyphInstance, LineInstance, QuadInstance, ShadowInstance,
+    glass_fallback_of,
 };
 use crate::scene::{Kind, Scene};
 use crate::testing::{InstanceData, instances};
@@ -189,7 +191,7 @@ fn draw_scene(target: &mut Target, scene: &Scene, atlases: &ReferenceAtlases, ro
             let (kind, i) = (batch.kind, i as usize);
             match routing {
                 Routing::FragmentClip(coordinates) => {
-                    draw_instance(target, &data, kind, i, atlases, coordinates);
+                    draw_instance(target, scene, &data, (kind, i), atlases, coordinates);
                 }
                 Routing::Clamped => {
                     clamped::draw_instance(target, scene, &data, (kind, i), atlases)
@@ -199,22 +201,26 @@ fn draw_scene(target: &mut Target, scene: &Scene, atlases: &ReferenceAtlases, ro
     });
 }
 
-/// One instance drawn with the clip tested per pixel.
+/// Instance `i` of `kind` (`at` is the kind and the index) drawn with the clip tested per pixel.
+/// `scene` holds the glass surfaces, each drawn as its fallback quad.
 fn draw_instance(
     target: &mut Target,
+    scene: &Scene,
     data: &InstanceData,
-    kind: Kind,
-    i: usize,
+    at: (Kind, usize),
     atlases: &ReferenceAtlases,
     coordinates: Coordinates,
 ) {
+    let (kind, i) = at;
     match (kind, coordinates) {
         (Kind::Shadow, Coordinates::Position) => draw_shadow(target, &data.shadows[i]),
         (Kind::Shadow, Coordinates::Interpolated) => {
             coordinates::draw_shadow(target, &data.shadows[i]);
         }
-        (Kind::Quad, Coordinates::Position) => draw_quad(target, &data.quads[i]),
-        (Kind::Quad, Coordinates::Interpolated) => coordinates::draw_quad(target, &data.quads[i]),
+        (Kind::Quad, coordinates) => draw_quad_at(target, &data.quads[i], coordinates),
+        (Kind::Glass, coordinates) => {
+            draw_quad_at(target, &glass_fallback_of(&scene.glass[i]), coordinates);
+        }
         // No renderer draws pictures, and neither does the reference.
         (Kind::Picture, _) => {}
         (Kind::Line, _) => draw_line(target, &data.lines[i]),
@@ -242,6 +248,14 @@ fn draw_shadow(target: &mut Target, shadow: &ShadowInstance) {
             target.write(x, y, color, false);
         }
     });
+}
+
+/// `quad` drawn with the clip tested per pixel and its coordinates as `coordinates` says.
+fn draw_quad_at(target: &mut Target, quad: &QuadInstance, coordinates: Coordinates) {
+    match coordinates {
+        Coordinates::Position => draw_quad(target, quad),
+        Coordinates::Interpolated => coordinates::draw_quad(target, quad),
+    }
 }
 
 fn draw_quad(target: &mut Target, quad: &QuadInstance) {

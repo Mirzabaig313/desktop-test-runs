@@ -446,8 +446,8 @@ fn the_list_scene_is_the_meters_list() {
         // and 364 scrolled.
         // Dropping the end check of a selected row moved the times and left the counts as they
         // were.
-        assert_eq!(counts("top"), [0, 25, 0, 0, 283, 0], "top");
-        assert_eq!(counts("scrolled"), [0, 27, 0, 0, 364, 0], "scrolled");
+        assert_eq!(counts("top"), [0, 0, 25, 0, 0, 283, 0], "top");
+        assert_eq!(counts("scrolled"), [0, 0, 27, 0, 0, 364, 0], "scrolled");
         assert!(
             fingerprint(named(&f, "scrolled")) != fingerprint(named(&f, "scrolled 1 px down")),
             "1 px apart"

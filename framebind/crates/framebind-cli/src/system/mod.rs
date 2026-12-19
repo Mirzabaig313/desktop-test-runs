@@ -32,6 +32,7 @@ use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub(crate) use real::RealSystem;
 
@@ -66,8 +67,9 @@ impl Os {
     pub(crate) const ALL: [Self; 3] = [Self::MacOs, Self::Linux, Self::Windows];
 }
 
-/// One run of a tool: its absolute path, its arguments, its working folder, and the variables
-/// set and removed on top of the tool's own environment.
+/// One run of a tool: its absolute path, its arguments, its working folder, the variables set
+/// and removed on top of the tool's own environment, and whether a streamed run shares the
+/// tool's standard input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Invocation {
     program: PathBuf,
@@ -75,6 +77,8 @@ pub(crate) struct Invocation {
     folder: PathBuf,
     variables_set: Vec<(String, OsString)>,
     variables_removed: Vec<String>,
+    /// Set by [`Invocation::without_input`].
+    input_closed: bool,
 }
 
 impl Invocation {
@@ -87,6 +91,7 @@ impl Invocation {
             folder: folder.into(),
             variables_set: Vec::new(),
             variables_removed: Vec::new(),
+            input_closed: false,
         }
     }
 
@@ -112,6 +117,18 @@ impl Invocation {
     pub(crate) fn remove(mut self, name: &str) -> Self {
         self.variables_removed.push(name.to_owned());
         self
+    }
+
+    /// Gives a streamed run no standard input, so it reads nothing the developer typed or piped
+    /// to the tool. [`System::run`] and [`System::capture_output`] never give one.
+    pub(crate) fn without_input(mut self) -> Self {
+        self.input_closed = true;
+        self
+    }
+
+    /// Whether a streamed run reads the tool's own standard input.
+    pub(crate) fn reads_input(&self) -> bool {
+        !self.input_closed
     }
 
     pub(crate) fn program(&self) -> &Path {
@@ -212,6 +229,11 @@ pub(crate) trait System {
     /// `ErrorKind::FileTooLarge`.
     fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
 
+    /// The real path of `path`: absolute, with every link followed and no `.` or `..` left, as
+    /// `std::fs::canonicalize` gives it (on Windows a junction is followed too). Nothing at the
+    /// path, or at a link's target, is `ErrorKind::NotFound`.
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf>;
+
     /// Whether anything exists at `path`.
     fn exists(&self, path: &Path) -> bool;
 
@@ -234,11 +256,18 @@ pub(crate) trait System {
     /// result's `error` is empty.
     fn capture_output(&self, invocation: &Invocation) -> io::Result<Captured>;
 
-    /// Runs `invocation` on the tool's own terminal: its output reaches the developer unchanged.
+    /// Runs `invocation` on the tool's own terminal: its output reaches the developer unchanged,
+    /// and it reads the tool's standard input unless it was made [`Invocation::without_input`].
     fn stream(&self, invocation: &Invocation) -> io::Result<Status>;
 
     /// Writes `bytes` to `path`, replacing a file there.
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// Replaces the file at `path` with `bytes` whole: the bytes go to a new temporary file in
+    /// the same folder, which is then renamed over `path`, so a failure leaves the old file or
+    /// the new one, never a part of either, and removes the temporary file. The new file keeps
+    /// the old one's permissions; a file that is a link or read-only is refused and left as it is.
+    fn replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
 
     /// Writes `bytes` to a new file at `path`. Anything already there, a file, a folder or a
     /// link (which is not followed, even when it points nowhere), is refused with
@@ -254,6 +283,10 @@ pub(crate) trait System {
     /// One line of standard input, read by [`read_answer`]: at most [`MAX_INPUT_LINE_BYTES`]
     /// of it kept, the rest of the line read and dropped; none at the end of input.
     fn read_line(&self) -> io::Result<Option<String>>;
+
+    /// Waits for `duration` between two tries of one step. The fake records the duration and
+    /// returns at once, so no test waits on a clock.
+    fn pause(&self, duration: Duration);
 }
 
 /// Prints `invocation`'s command line on standard error when `-v` was given, so standard

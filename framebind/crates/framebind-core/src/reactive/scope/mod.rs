@@ -35,6 +35,7 @@ fn new_scope_kind() -> Kind {
     Kind::Scope {
         cleanups: Vec::new(),
         call: false,
+        provided: Box::default(),
     }
 }
 
@@ -237,6 +238,7 @@ impl CallScopes {
             let kind = Kind::Scope {
                 cleanups: Vec::new(),
                 call: true,
+                provided: Box::default(),
             };
             rt.create(kind, self.owner.map(|owner| owner.id))
         });

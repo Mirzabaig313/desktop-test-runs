@@ -8,6 +8,7 @@
 
 use accesskit::{Action, Live, Node, NodeId, Point, Rect, Role, Toggled};
 use accesskit_consumer::Tree;
+use framebind_core::EXTRA_ACTION_CLASS;
 use framebind_host::testing::heap;
 
 use super::super::{
@@ -120,6 +121,85 @@ fn extra_action_buttons_become_custom_actions() {
         "a leaf hides its descendants"
     );
     assert_eq!(actions_of(&tree), [(C, "Delete".to_owned())]);
+}
+
+/// The button the core makes for an extra action, over the owner's box.
+fn extra_action(label: &str) -> Node {
+    let mut node = button(label, BOX);
+    node.set_class_name(EXTRA_ACTION_CLASS);
+    node
+}
+
+/// An element of role `owner` with the extra actions [`D`] "Delete" and [`E`] "Archive", whose
+/// other children are `others`, with `nested` somewhere below those, all over the same box.
+fn owner_of_extras(owner: Role, others: Vec<(NodeId, Node)>, nested: Vec<(NodeId, Node)>) -> Tree {
+    let mut kids: Vec<NodeId> = others.iter().map(|(id, _)| *id).collect();
+    kids.extend([D, E]);
+    let mut nodes = vec![
+        window(&[A]),
+        (A, node_with(owner, |n| n.set_children(kids))),
+        (D, extra_action("Delete")),
+        (E, extra_action("Archive")),
+    ];
+    nodes.extend(others);
+    nodes.extend(nested);
+    build(nodes)
+}
+
+/// The middle of [`BOX`], where every node of [`owner_of_extras`] is.
+fn middle() -> Point {
+    Point::new((BOX.x0 + BOX.x1) / 2.0, (BOX.y0 + BOX.y1) / 2.0)
+}
+
+fn children_of(tree: &Tree, id: NodeId) -> Vec<NodeId> {
+    with(tree, id, |n| {
+        element_children(n).map(|c| c.locate().0).collect()
+    })
+}
+
+#[test]
+fn a_lone_leaf_takes_its_owners_extra_actions() {
+    // The owner is a group, or a generic container, which is no node of UIKit's tree.
+    for owner in [Role::Group, Role::GenericContainer] {
+        let tree = owner_of_extras(owner, vec![(B, button("Row", BOX))], vec![]);
+        assert_eq!(rule_of(&tree, D), ElementRule::Hidden, "{owner:?}");
+        assert_eq!(rule_of(&tree, E), ElementRule::Hidden, "{owner:?}");
+        let actions: Vec<(NodeId, String)> = with(&tree, B, |n| custom_actions(n).collect());
+        assert_eq!(
+            actions,
+            [(D, "Delete".to_owned()), (E, "Archive".to_owned())],
+            "{owner:?}"
+        );
+        let above = if owner == Role::Group { A } else { ROOT };
+        assert_eq!(children_of(&tree, above), [B], "{owner:?}");
+        assert_eq!(hit(&tree, middle()), Some(B), "{owner:?}");
+    }
+}
+
+#[test]
+fn an_extra_action_with_no_lone_leaf_stays() {
+    // Two other elements: neither can speak for the owner.
+    let tree = owner_of_extras(
+        Role::Group,
+        vec![(B, button("One", BOX)), (C, button("Two", BOX))],
+        vec![],
+    );
+    assert_eq!(children_of(&tree, A), [B, C, D, E]);
+    assert_eq!(rule_of(&tree, D), ElementRule::Leaf);
+    for leaf in [B, C] {
+        assert_eq!(with(&tree, leaf, |n| custom_actions(n).count()), 0);
+    }
+    assert_eq!(hit(&tree, middle()), Some(C), "the element, not the action");
+    // One other child, a container: its own elements are more than one thing.
+    let list = node_with(Role::List, |n| n.set_children(vec![C]));
+    let inside = vec![(C, button("In", BOX))];
+    let tree = owner_of_extras(Role::Group, vec![(B, list)], inside);
+    assert_eq!(rule_of(&tree, B), ElementRule::Container);
+    assert_eq!(children_of(&tree, A), [B, D, E]);
+    assert_eq!(with(&tree, C, |n| custom_actions(n).count()), 0);
+    // No other child.
+    let tree = owner_of_extras(Role::Group, vec![], vec![]);
+    assert_eq!(children_of(&tree, A), [D, E]);
 }
 
 #[test]

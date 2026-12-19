@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 framebind-core = { path = "../framebind-core", version = "0.1.0" }
 framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
-# The motion helpers. The crate exports no item today, so no page uses it.
+# The Motion page shows the motion helpers.
 framebind-motion = { path = "../framebind-motion", version = "0.1.0" }
 # The Plugins page drives the demo plugin.
 framebind-plugin-demo = { path = "../../plugins/demo/rust", version = "0.1.0" }

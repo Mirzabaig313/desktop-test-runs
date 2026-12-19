@@ -31,17 +31,46 @@ pub enum Method {
 }
 
 /// The only scheme a URL may have, in lower case.
-const SCHEME: &str = "https://";
+pub(crate) const SCHEME: &str = "https://";
 
 /// The request headers the platform's HTTP stack writes itself from the URL and the body; an
 /// app that sets one could make the request say something else than what is sent.
 const FRAMING_HEADERS: [&str; 4] = ["host", "content-length", "transfer-encoding", "connection"];
 
 /// The header a request with a body must carry.
-const CONTENT_TYPE: &str = "content-type";
+pub(crate) const CONTENT_TYPE: &str = "content-type";
 
 /// One request header: the name as the app gave it and the value, wiped on drop.
 pub(crate) type Header = (String, Zeroizing<String>);
+
+/// A request header as its name and its value's bytes: what the header checks read, from a
+/// `Request`'s headers and from a request a platform half read off the wire alike.
+pub(crate) trait HeaderView {
+    /// The name as the request gives it.
+    fn name(&self) -> &str;
+    /// The value's bytes.
+    fn value(&self) -> &[u8];
+}
+
+impl HeaderView for Header {
+    fn name(&self) -> &str {
+        &self.0
+    }
+
+    fn value(&self) -> &[u8] {
+        self.1.as_bytes()
+    }
+}
+
+impl HeaderView for (&str, &[u8]) {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn value(&self) -> &[u8] {
+        self.1
+    }
+}
 
 /// One request: method, URL, headers, the response headers to keep, an optional body.
 ///
@@ -166,13 +195,18 @@ pub(crate) fn check<'a>(
     let url = parse_url(&request.url)?;
     let allowed = config
         .hosts
-        .iter()
-        .find(|allowed| allowed.host == *url.host && allowed.port == url.port)
+        .find(&url.host, u32::from(url.port))
         .ok_or(RequestFault::Host)?;
-    check_headers(&request.headers)?;
-    check_kept(&request.kept)?;
+    if !are_headers(&request.headers) {
+        return Err(RequestFault::Header);
+    }
+    if !are_kept_names(&request.kept) {
+        return Err(RequestFault::KeptHeader);
+    }
     let body = request.body.as_ref().map(|body| body.as_slice());
-    check_body(request.method, body, config.max_body_bytes)?;
+    if !is_body_allowed(request.method, body, config.max_body_bytes) {
+        return Err(RequestFault::Body);
+    }
     if body.is_some() && !has_header(&request.headers, CONTENT_TYPE) {
         return Err(RequestFault::Header);
     }
@@ -221,13 +255,17 @@ fn parse_url(url: &str) -> Result<ParsedUrl<'_>, RequestFault> {
 }
 
 /// A path and query that starts with one `/` (not `//`, which a client may read as a new
-/// host), holds only printable ASCII other than space and `\` (which some parsers read as
-/// `/`), and has no dot segment before its query.
-fn is_path(path: &str) -> bool {
+/// host), holds only printable ASCII other than space, `\` (which some parsers read as `/`)
+/// and `#` (a fragment), and has no dot segment before its query. `parse_url` refuses a `#`
+/// anywhere in a URL before this runs; a path a platform half reads off the wire meets the `#`
+/// here. The Kotlin twin is `RequestCheck.isPath`.
+pub(crate) fn is_path(path: &str) -> bool {
     let before_query = path.split('?').next().unwrap_or(path);
     path.starts_with('/')
         && !path.starts_with("//")
-        && path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && b != b'\\' && b != b'#')
         && !before_query.split('/').any(is_dot_segment)
 }
 
@@ -244,54 +282,48 @@ fn is_dot_segment(segment: &str) -> bool {
 }
 
 /// The header checks: the count, the bytes together, each name and value, no repeated name
-/// and no framing header.
-fn check_headers(headers: &[Header]) -> Result<(), RequestFault> {
+/// and no framing header. The Kotlin twin is `RequestCheck.areHeaders`.
+pub(crate) fn are_headers<H: HeaderView>(headers: &[H]) -> bool {
     if headers.len() > MAX_HEADERS {
-        return Err(RequestFault::Header);
+        return false;
     }
     let bytes: usize = headers
         .iter()
-        .map(|(name, value)| name.len() + value.len())
+        .map(|header| header.name().len() + header.value().len())
         .sum();
     if bytes > MAX_HEADER_BYTES {
-        return Err(RequestFault::Header);
+        return false;
     }
-    for (i, (name, value)) in headers.iter().enumerate() {
+    headers.iter().enumerate().all(|(i, header)| {
+        let name = header.name();
         let framing = has_name(FRAMING_HEADERS.iter().copied(), name);
-        if !is_token(name) || !is_header_value(value) || framing || has_header(&headers[..i], name)
-        {
-            return Err(RequestFault::Header);
-        }
-    }
-    Ok(())
+        is_token(name)
+            && is_header_value(header.value())
+            && !framing
+            && !has_header(&headers[..i], name)
+    })
 }
 
 /// The kept-name checks: the count, each name a token of at most `MAX_KEPT_NAME_BYTES`, no
-/// repeated name.
-fn check_kept(kept: &[String]) -> Result<(), RequestFault> {
+/// repeated name. The Kotlin twin is `RequestCheck.areKeptNames`.
+pub(crate) fn are_kept_names<S: AsRef<str>>(kept: &[S]) -> bool {
     if kept.len() > MAX_KEPT_HEADERS {
-        return Err(RequestFault::KeptHeader);
+        return false;
     }
-    for (i, name) in kept.iter().enumerate() {
-        let repeated = has_name(kept[..i].iter().map(String::as_str), name);
-        if !is_token(name) || name.len() > MAX_KEPT_NAME_BYTES || repeated {
-            return Err(RequestFault::KeptHeader);
-        }
-    }
-    Ok(())
+    kept.iter().enumerate().all(|(i, name)| {
+        let name = name.as_ref();
+        let repeated = has_name(kept[..i].iter().map(AsRef::as_ref), name);
+        is_token(name) && name.len() <= MAX_KEPT_NAME_BYTES && !repeated
+    })
 }
 
 /// No body on a `GET`, since the platform's stack turns a `GET` with a body into a `POST`, and
 /// a body of at most `max_body_bytes`.
-fn check_body(
-    method: Method,
-    body: Option<&[u8]>,
-    max_body_bytes: usize,
-) -> Result<(), RequestFault> {
+pub(crate) fn is_body_allowed(method: Method, body: Option<&[u8]>, max_body_bytes: usize) -> bool {
     match body {
-        Some(_) if method == Method::Get => Err(RequestFault::Body),
-        Some(body) if body.len() > max_body_bytes => Err(RequestFault::Body),
-        _ => Ok(()),
+        Some(_) if method == Method::Get => false,
+        Some(body) => body.len() <= max_body_bytes,
+        None => true,
     }
 }
 
@@ -305,8 +337,8 @@ fn deadline_ms(deadline: Duration) -> Result<u32, RequestFault> {
 }
 
 /// Whether `headers` names `name`, ASCII case-insensitive.
-fn has_header(headers: &[Header], name: &str) -> bool {
-    has_name(headers.iter().map(|(seen, _)| seen.as_str()), name)
+pub(crate) fn has_header<H: HeaderView>(headers: &[H], name: &str) -> bool {
+    has_name(headers.iter().map(HeaderView::name), name)
 }
 
 /// Whether `names` holds `name`, ASCII case-insensitive, as HTTP compares field names.
@@ -323,11 +355,12 @@ fn is_token(name: &str) -> bool {
 }
 
 /// A header value of printable ASCII (0x20 to 0x7E) and tab only, so no CR or LF can end the
-/// header early. The reply decoder holds a kept response header's value to the same set.
-pub(crate) fn is_header_value(value: &str) -> bool {
+/// header early. The reply decoder and the reply writer hold a kept response header's value to
+/// the same set.
+pub(crate) fn is_header_value(value: &[u8]) -> bool {
     value
-        .bytes()
-        .all(|b| b == b'\t' || (b' '..=b'~').contains(&b))
+        .iter()
+        .all(|&b| b == b'\t' || (b' '..=b'~').contains(&b))
 }
 
 #[cfg(test)]

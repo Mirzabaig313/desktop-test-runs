@@ -24,16 +24,16 @@ const SCRIPT_RELEASE_LINE: [&str; 3] = [
 
 /// An app at `/work/hello` (Windows: `C:\work\hello`, the current folder) with every tool,
 /// its lock, and the plugin line at the tool's version.
-struct Machine {
-    os: Os,
-    fake: FakeSystem,
-    app: PathBuf,
+pub(crate) struct Machine {
+    pub(crate) os: Os,
+    pub(crate) fake: FakeSystem,
+    pub(crate) app: PathBuf,
     sdk: PathBuf,
     cargo: PathBuf,
 }
 
 impl Machine {
-    fn new(os: Os) -> Self {
+    pub(crate) fn new(os: Os) -> Self {
         let (app, sdk, cargo_bin) = match os {
             Os::Windows => (r"C:\work\hello", r"C:\sdk", r"C:\Users\me\.cargo\bin"),
             _ => ("/work/hello", "/sdk", "/home/me/.cargo/bin"),
@@ -93,7 +93,7 @@ impl Machine {
         machine
     }
 
-    fn text(&self, path: &Path) -> String {
+    pub(crate) fn text(&self, path: &Path) -> String {
         path.to_str().expect("a test path is UTF-8").to_owned()
     }
 
@@ -110,13 +110,13 @@ impl Machine {
             .join(exe_name(self.os, "zipalign"))
     }
 
-    fn adb(&self) -> PathBuf {
+    pub(crate) fn adb(&self) -> PathBuf {
         self.sdk
             .join("platform-tools")
             .join(exe_name(self.os, "adb"))
     }
 
-    fn apk(&self, profile: &str) -> PathBuf {
+    pub(crate) fn apk(&self, profile: &str) -> PathBuf {
         self.app
             .join("android")
             .join("app")
@@ -133,13 +133,13 @@ impl Machine {
             .replace_answer(&cargo, arguments, Captured::exited(code, "", ""));
     }
 
-    fn answer_gradle(&mut self, arguments: &[&str], code: i32) {
+    pub(crate) fn answer_gradle(&mut self, arguments: &[&str], code: i32) {
         let gradlew = self.text(&self.gradlew());
         self.fake
             .replace_answer(&gradlew, arguments, Captured::exited(code, "", ""));
     }
 
-    fn answer_adb(&mut self, arguments: &[&str], output: &str) {
+    pub(crate) fn answer_adb(&mut self, arguments: &[&str], output: &str) {
         let adb = self.text(&self.adb());
         self.fake
             .replace_answer(&adb, arguments, Captured::exited(0, output, ""));
@@ -150,7 +150,7 @@ impl Machine {
     }
 
     /// Each run's program file name and arguments, in order.
-    fn runs(&self) -> Vec<(String, Vec<String>)> {
+    pub(crate) fn runs(&self) -> Vec<(String, Vec<String>)> {
         self.fake.invocations().iter().map(described).collect()
     }
 
@@ -171,7 +171,7 @@ impl Machine {
     }
 }
 
-fn described(invocation: &Invocation) -> (String, Vec<String>) {
+pub(crate) fn described(invocation: &Invocation) -> (String, Vec<String>) {
     let name = invocation
         .program()
         .to_string_lossy()

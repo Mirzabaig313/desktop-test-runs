@@ -13,7 +13,7 @@ use framebind_core::{
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
-use super::premul;
+use super::{premul, quads};
 use crate::{
     CheckboxStyle, DEFAULT_LOOK, Look, LookInput, Theme, checkbox, column, set_look, theme,
 };
@@ -106,10 +106,6 @@ fn fixture_in(kind: Kind, look: Look, config: TestAppConfig) -> Fixture {
 fn key(app: &mut TestApp, key: Key) -> bool {
     app.app_mut()
         .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
-fn quads(app: &TestApp) -> Vec<QuadInstance> {
-    testing::instances(app.scene()).quads
 }
 
 fn glyphs(app: &TestApp) -> Vec<[f32; 4]> {
@@ -440,10 +436,7 @@ fn a_disabled_checkbox_is_drawn_at_45_percent() {
 
 /// Moves the pointer, with no button down, to `(x, y)` dp.
 fn hover(f: &mut Fixture, x: f64, y: f64) {
-    let now = f.app.now_ns();
-    f.app
-        .app_mut()
-        .hover(x as f32 * SCALE, y as f32 * SCALE, now);
+    f.app.hover(x as f32, y as f32);
 }
 
 #[test]
@@ -460,7 +453,7 @@ fn hovered_box_draws_the_hover_border() {
     let on = box_quad(&f.app, Density::Touch);
     assert_eq!(on.fill, premul(c.control_accent), "a checked box keeps it");
     set(&mut f, false, false);
-    f.app.app_mut().hover_end();
+    f.app.hover_end();
     f.app.settle();
     let rest = box_quad(&f.app, Density::Touch);
     assert_eq!(
@@ -576,14 +569,15 @@ fn checkbox_at_rest_wants_no_frame() {
     }
 }
 
-/// The heap operations of a press and a release that toggle the box (the signal writes and the
-/// bindings they rerun: 6 of them are the node's semantics, its label `String` among them), and
-/// of the frame that draws the change, once a first toggle has drawn each mark. The frame's one
-/// operation is the mark canvas's repaint: with a canvas that reads no state the frame costs 0,
-/// and with the node's state held fixed it still costs 1, so it is not the label. Found by running
-/// the test once.
-const TOGGLE_EVENT_OPS: u64 = 47;
-const TOGGLE_FRAME_OPS: u64 = 1;
+/// The heap operations of a press and a release that toggle the box (the signal writes, and the
+/// node's semantics with its label `String`; the bindings the writes rerun touch no heap), and
+/// of the frame that draws the change, once a first toggle has drawn each mark: none, as the
+/// mark canvas's repaint keeps its read list. Found by running the test once. 47 before the box
+/// read its hover strength only while it is empty, then 46 and 1 before effect and memo reruns
+/// kept their lists' room (2026-12-17; the frame's 1 was the mark canvas's read list, dropped
+/// by the canvas's rerun and grown again by its paint).
+const TOGGLE_EVENT_OPS: u64 = 8;
+const TOGGLE_FRAME_OPS: u64 = 0;
 
 #[test]
 fn a_toggle_costs_its_pinned_count() {

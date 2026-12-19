@@ -5,7 +5,7 @@
 //! driver, and none is `Send`. Each is counted by the library, and each [`Owned`] gives its one
 //! reference back.
 
-use std::ffi::c_int;
+use std::ffi::{CStr, c_int};
 use std::ptr;
 
 use framebind_core::Modifiers;
@@ -16,7 +16,7 @@ use xkbcommon_dl::{
 };
 
 use super::compose::XkbCompose;
-use super::keymap_file::MappedKeymap;
+use super::locale::compose_locale;
 use crate::owned_object::Owned;
 use crate::wayland::keyboard::{KeyLayout, ModifierMasks, PressedKey, keys};
 
@@ -50,43 +50,65 @@ impl Xkb {
         Some(Xkb { library, context })
     }
 
-    /// The layout of the compositor's keymap, or `None` when it does not parse.
-    pub(crate) fn layout(&self, keymap: &MappedKeymap) -> Option<XkbLayout> {
+    /// The layout of the compositor's keymap `text`, or `None` when it does not parse.
+    pub(crate) fn layout(&self, text: &[u8]) -> Option<XkbLayout> {
         let library = self.library;
-        // SAFETY: the context is live (`self.context`), and `keymap` has `len` readable bytes
-        // from `start` while it is borrowed, so for the whole call. The library reads no byte
-        // past them and keeps no pointer to them: its scanner copies what it takes. The keymap
-        // returned, or null, is the caller's, and `xkb_keymap_unref` gives it back.
+        // SAFETY: the context is live (`self.context`), and `text` is borrowed for the whole call,
+        // which reads its `len` bytes and no byte past them, and keeps no pointer to them: its
+        // scanner copies what it takes. The keymap returned, or null, is the caller's, and
+        // `xkb_keymap_unref` gives it back.
         let keymap = unsafe {
             Owned::new(
                 (library.xkb_keymap_new_from_buffer)(
                     self.context.as_ptr(),
-                    keymap.start(),
-                    keymap.len(),
+                    text.as_ptr().cast(),
+                    text.len(),
                     xkb_keymap_format::XKB_KEYMAP_FORMAT_TEXT_V1,
                     xkb_keymap_compile_flags::XKB_KEYMAP_COMPILE_NO_FLAGS,
                 ),
                 *library.xkb_keymap_unref,
             )
         }?;
-        // SAFETY: the keymap is live (`keymap` owns it), and the state takes a reference of its
-        // own. The state returned, or null, is the caller's, and `xkb_state_unref` gives it back.
-        let state = unsafe {
-            Owned::new(
-                (library.xkb_state_new)(keymap.as_ptr()),
-                *library.xkb_state_unref,
-            )
-        }?;
-        Some(XkbLayout {
+        let state = new_state(library, &keymap)?;
+        let unshifted = new_state(library, &keymap)?;
+        // SAFETY: the keymap is live (`keymap`), and the name is NUL-terminated. A keymap with no
+        // Shift answers `XKB_MOD_INVALID`, past every bit.
+        let shift = unsafe {
+            (library.xkb_keymap_mod_get_index)(keymap.as_ptr(), XKB_MOD_NAME_SHIFT.as_ptr().cast())
+        };
+        let mut layout = XkbLayout {
             library,
             state,
+            unshifted,
             keymap,
-        })
+            shift_mask: 1_u32.checked_shl(shift),
+            group: 0,
+            latin: false,
+        };
+        layout.decide_latin();
+        Some(layout)
     }
 
     /// The compose table of the user's locale, or `None` where it has none.
     pub(crate) fn compose(&self) -> Option<XkbCompose> {
-        XkbCompose::new(&self.context)
+        self.compose_in(&compose_locale(|name| std::env::var_os(name)))
+    }
+
+    /// The compose table of `locale`, or `None` where it has none.
+    pub(super) fn compose_in(&self, locale: &CStr) -> Option<XkbCompose> {
+        XkbCompose::new(&self.context, locale)
+    }
+}
+
+/// A new state of `keymap`, with no modifier in effect.
+fn new_state(library: &'static XkbCommon, keymap: &Owned<xkb_keymap>) -> Option<Owned<xkb_state>> {
+    // SAFETY: the keymap is live (its owner is borrowed), and the state takes a reference of its
+    // own. The state returned, or null, is the caller's, and `xkb_state_unref` gives it back.
+    unsafe {
+        Owned::new(
+            (library.xkb_state_new)(keymap.as_ptr()),
+            *library.xkb_state_unref,
+        )
     }
 }
 
@@ -94,7 +116,15 @@ impl Xkb {
 pub(crate) struct XkbLayout {
     library: &'static XkbCommon,
     state: Owned<xkb_state>,
+    /// The same modifiers but Shift: a key whose keysym differs there had it chosen by Shift.
+    unshifted: Owned<xkb_state>,
     keymap: Owned<xkb_keymap>,
+    /// Shift's bit in the masks; `None` for a keymap without it.
+    shift_mask: Option<u32>,
+    /// The layout in effect, of those the keymap has.
+    group: u32,
+    /// Whether that layout is Latin (`keys::holds_latin_letters`).
+    latin: bool,
 }
 
 impl XkbLayout {
@@ -112,6 +142,34 @@ impl XkbLayout {
             )
         };
         active > 0
+    }
+
+    /// The layout in effect.
+    fn effective_group(&self) -> u32 {
+        // SAFETY: the state is live (`self.state`); the call reads a number of it.
+        unsafe {
+            (self.library.xkb_state_serialize_layout)(
+                self.state.as_ptr(),
+                xkb_state_component::XKB_STATE_LAYOUT_EFFECTIVE,
+            )
+        }
+    }
+
+    /// Decides whether the layout in effect is Latin, from the base characters of its letter
+    /// places: 26 keys, once for each keymap and each change of the layout.
+    fn decide_latin(&mut self) {
+        self.group = self.effective_group();
+        self.latin = keys::holds_latin_letters(|code| {
+            let keycode = code.checked_add(XKB_OVER_EVDEV)?;
+            self.character(self.base_symbol(keycode))
+        });
+    }
+
+    /// The keysym `state` gives the key `keycode`, or `NoSymbol`.
+    fn symbol_in(&self, state: &Owned<xkb_state>, keycode: u32) -> u32 {
+        // SAFETY: the state is live (its owner is borrowed); a keycode the keymap does not have
+        // gives no symbol.
+        unsafe { (self.library.xkb_state_key_get_one_sym)(state.as_ptr(), keycode) }
     }
 
     /// The keysym the key `keycode` has with no modifier in effect, or 0.
@@ -153,18 +211,24 @@ impl KeyLayout for XkbLayout {
             locked,
             group,
         } = masks;
-        // SAFETY: the state is live (`self.state`). The library drops the bits of modifiers the
-        // keymap does not have and brings the layout into its range.
-        unsafe {
-            (self.library.xkb_state_update_mask)(
-                self.state.as_ptr(),
-                depressed,
-                latched,
-                locked,
-                0,
-                0,
-                group,
-            );
+        let no_shift = !self.shift_mask.unwrap_or(0);
+        for (state, keep) in [(&self.state, u32::MAX), (&self.unshifted, no_shift)] {
+            // SAFETY: the state is live (`self`). The library drops the bits of modifiers the
+            // keymap does not have and brings the layout into its range.
+            unsafe {
+                (self.library.xkb_state_update_mask)(
+                    state.as_ptr(),
+                    depressed & keep,
+                    latched & keep,
+                    locked & keep,
+                    0,
+                    0,
+                    group,
+                );
+            }
+        }
+        if self.effective_group() != self.group {
+            self.decide_latin();
         }
     }
 
@@ -181,21 +245,22 @@ impl KeyLayout for XkbLayout {
     /// into a control character, which no shortcut is named by.
     fn key(&self, code: u32) -> Option<PressedKey> {
         let keycode = code.checked_add(XKB_OVER_EVDEV)?;
-        // SAFETY: the state is live (`self.state`); a keycode the keymap does not have gives no
-        // symbol.
-        let symbol =
-            unsafe { (self.library.xkb_state_key_get_one_sym)(self.state.as_ptr(), keycode) };
+        let symbol = self.symbol_in(&self.state, keycode);
         if symbol == keysyms::NoSymbol {
             return None;
         }
         // SAFETY: the keymap is live (`self.keymap`); a keycode it does not have does not repeat.
         let repeats =
             unsafe { (self.library.xkb_keymap_key_repeats)(self.keymap.as_ptr(), keycode) };
+        let shift_used =
+            self.has(XKB_MOD_NAME_SHIFT) && self.symbol_in(&self.unshifted, keycode) != symbol;
         Some(PressedKey {
             symbol,
             character: self.character(symbol),
             base: self.character(self.base_symbol(keycode)),
             repeats: repeats > 0,
+            latin: self.latin,
+            shift_used,
         })
     }
 }
@@ -227,6 +292,7 @@ const _: () = {
         (keys::END, keysyms::End),
         (keys::INSERT, keysyms::Insert),
         (keys::MENU, keysyms::Menu),
+        (keys::KP_SPACE, keysyms::KP_Space),
         (keys::KP_TAB, keysyms::KP_Tab),
         (keys::KP_ENTER, keysyms::KP_Enter),
         (keys::KP_HOME, keysyms::KP_Home),
@@ -239,6 +305,8 @@ const _: () = {
         (keys::KP_END, keysyms::KP_End),
         (keys::KP_INSERT, keysyms::KP_Insert),
         (keys::KP_DELETE, keysyms::KP_Delete),
+        (keys::KP_0, keysyms::KP_0),
+        (keys::KP_EQUAL, keysyms::KP_Equal),
         (keys::F1, keysyms::F1),
         (keys::F10, keysyms::F10),
         (keys::F24, keysyms::F24),

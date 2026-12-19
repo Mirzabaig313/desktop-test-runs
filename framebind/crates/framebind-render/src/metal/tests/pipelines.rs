@@ -48,6 +48,7 @@ fn position_pipelines_build_from_msl() {
             pipelines.state(Kind::Picture).is_none(),
             "no picture pipeline"
         );
+        assert!(pipelines.state(Kind::Glass).is_none(), "no glass pipeline");
         assert!(!std::ptr::eq(pipelines.nearest(), pipelines.linear()));
     });
 }

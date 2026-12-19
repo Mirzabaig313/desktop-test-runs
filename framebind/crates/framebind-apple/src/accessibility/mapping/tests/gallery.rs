@@ -107,7 +107,7 @@ fn home_controls_reach_voiceover_with_labels() {
 }
 
 /// A Home row opens a page through its click, so VoiceOver reads it as a button. The List page's
-/// rows answer a click too (they select the row), and Delete is a button of its own.
+/// rows answer a click too (they select the row).
 #[test]
 fn rows_that_open_or_select_are_buttons() {
     let mut shown = Shown::sized(2.0, 1600.0);
@@ -136,33 +136,34 @@ fn rows_that_open_or_select_are_buttons() {
 }
 
 #[test]
-fn list_rows_list_their_delete_button() {
+fn list_rows_offer_delete_as_an_action() {
     // A row is a list item that opens through its click, a leaf element. The core hangs the swipe
-    // row's Delete beside it as a button of its own, read right after the row: the way a
-    // VoiceOver user reaches it, since a custom action of the row is not offered.
+    // row's Delete beside it, over the row's whole box: it is the row's one custom action, no
+    // element of its own, and a hit anywhere on the row finds the row.
     let mut shown = Shown::page(2.0, "List");
     let tree = shown.tree();
     let elements = reachable(&tree);
-    let rows: Vec<usize> = elements
+    assert!(
+        elements
+            .iter()
+            .all(|(_, _, l)| l.as_deref() != Some("Delete")),
+        "no Delete is a stop of its own"
+    );
+    let rows: Vec<NodeId> = elements
         .iter()
-        .enumerate()
-        .filter(|(_, (id, _, label))| {
+        .filter(|(id, _, label)| {
             with(&tree, *id, |n| n.role() == Role::ListItem)
                 && label.as_deref().is_some_and(|l| l.starts_with("Row "))
         })
-        .map(|(at, _)| at)
+        .map(|(id, _, _)| *id)
         .collect();
     assert!(rows.len() >= 3, "several rows are on the page");
-    for at in rows.into_iter().take(3) {
-        let (row, rule, _) = &elements[at];
-        assert_eq!(*rule, ElementRule::Leaf, "the row");
-        assert!(with(&tree, *row, |n| custom_actions(n).count()) == 0);
-        let (delete, rule, name) = &elements[at + 1];
-        assert_eq!(
-            (*rule, name.as_deref()),
-            (ElementRule::Leaf, Some("Delete"))
-        );
-        assert_eq!(with(&tree, *delete, |n| n.role()), Role::Button);
+    for row in rows.into_iter().take(3) {
+        assert_eq!(with(&tree, row, ElementRule::of), ElementRule::Leaf);
+        let actions: Vec<(NodeId, String)> = with(&tree, row, |n| custom_actions(n).collect());
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].1, "Delete");
+        assert_eq!(hit(&tree, center_px(&tree, row)), Some(row));
     }
 }
 

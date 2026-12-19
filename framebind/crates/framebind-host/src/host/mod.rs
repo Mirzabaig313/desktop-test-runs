@@ -127,8 +127,8 @@ pub trait AccessibilitySync {
 }
 
 /// An [`AccessibilitySync`] for a host with no accessibility adapter: it hands nothing to a
-/// screen reader, builds no tree and has no deadline. The Apple host uses it until its adapter
-/// exists, and the tests of this crate use it.
+/// screen reader, builds no tree and has no deadline. The Linux host and the native Mac's library
+/// use it, and the tests of this crate.
 pub struct NoAccessibility;
 
 impl AccessibilitySync for NoAccessibility {
@@ -1051,7 +1051,7 @@ impl HostCore {
     }
 
     /// Copies `report`, the one the statistics step read, into the app, when the backend makes
-    /// one. Two heap operations (the signal's write).
+    /// one. No heap operation: the signal's write reuses its box.
     pub(crate) fn write_report_to_app(&mut self, report: Option<FrameReport>) {
         if let Some(report) = report {
             self.app.set_frame_report(report);

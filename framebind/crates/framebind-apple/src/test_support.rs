@@ -258,6 +258,14 @@ thread_local! {
     static HOOK_CALLS: Cell<u32> = const { Cell::new(0) };
     static HOOKS_UNDER_BORROW: Cell<u32> = const { Cell::new(0) };
     static OTHER_HOOK_CALLS: Cell<u32> = const { Cell::new(0) };
+    static ON_POST: Cell<Option<fn()>> = const { Cell::new(None) };
+}
+
+/// What [`FakePort`] runs at each post on this thread, as UIKit may ask an element or the view
+/// while a notification is posted; `None` for nothing. The export tests of the Mac host set it.
+#[cfg(not(target_os = "ios"))]
+pub fn on_post(act: Option<fn()>) {
+    ON_POST.set(act);
 }
 
 fn note(change: impl FnOnce(&mut FakeLog)) {
@@ -371,6 +379,9 @@ impl ElementPort for FakePort {
             log.last_layout = Some(posting.layout());
             log.removed += posting.plan().removed().len();
         });
+        if let Some(act) = ON_POST.get() {
+            act();
+        }
     }
 }
 

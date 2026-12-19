@@ -13,7 +13,7 @@
 //! the next key makes it a character, and is dropped when no such key comes.
 
 use framebind_core::image::Zeroizing;
-use framebind_core::{App, ImeEdit, PlatformRequest};
+use framebind_core::{App, ElementId, ImeEdit, PlatformRequest};
 use framebind_host::host::{AccentHold, HostCore, TypingField};
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
@@ -31,6 +31,9 @@ pub(super) struct KeyboardInput {
     /// The field a dead key waits in, as the last key left it. Another one means that something
     /// else happened to it since.
     waits_in: Option<TypingField>,
+    /// The element that had the focus when the last key went down, before the app took the key,
+    /// which may move the focus (Enter on a button that focuses a field).
+    pressed_on: Option<ElementId>,
 }
 
 impl KeyboardInput {
@@ -91,6 +94,9 @@ impl<W: SurfaceWindow> Driver<W> {
             in_field: self.core.typing_field().is_some(),
             repeats: !self.suspended,
         };
+        if signal.is_press() {
+            self.keyboard.pressed_on = self.core.focused_element();
+        }
         let mut wanted = None;
         self.keyboard
             .state
@@ -115,15 +121,17 @@ impl<W: SurfaceWindow> Driver<W> {
         self.keyboard.state.set_compose(compose);
     }
 
-    /// The held key's timer fired: the key once more, however late it is.
+    /// The held key's timer fired: the key once more, however late it is, unless the focus moved
+    /// since its press (`KeyboardState::repeat`).
     pub(crate) fn key_repeated(&mut self, now_ns: i64) -> NextWake {
         if self.closed {
             return NextWake::Unchanged;
         }
         let mut wanted = None;
+        let focus_moved = self.keyboard.pressed_on != self.core.focused_element();
         self.keyboard
             .state
-            .repeat(&mut carry_out(&mut self.core, &mut wanted));
+            .repeat(focus_moved, &mut carry_out(&mut self.core, &mut wanted));
         self.after_key(wanted, now_ns)
     }
 

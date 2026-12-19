@@ -138,6 +138,7 @@ fn clear_keeps_capacity() {
         s.push_glyph(glyph_at(r));
         s.push_color_glyph(color_glyph_at(r));
         s.push_picture(picture_at(r));
+        s.push_glass(crate::test_support::glass_at(r));
         s.push_line(Line {
             from: [r.x, r.y],
             to: [r.x + r.w, r.y],
@@ -149,8 +150,8 @@ fn clear_keeps_capacity() {
         s.pop_clip();
     }
     let before = s.capacities();
-    assert!(before[..7].iter().all(|&c| c >= 64), "{before:?}");
-    assert!(before[7] > 0);
+    assert!(before[..8].iter().all(|&c| c >= 64), "{before:?}");
+    assert!(before[8] > 0);
     s.clear();
     assert_eq!(s.capacities(), before);
 }
@@ -295,18 +296,18 @@ fn a_shadow_with_a_nan_blur_or_radius_is_dropped() {
     // WGSL leaves NaN undefined, so the shader could not draw it any one way.
     let mut s = Scene::default();
     s.push_shadow(shadow_at(rect(0.0, 0.0, 4.0, 4.0), f32::NAN));
-    assert_eq!(s.instance_counts(), [0; 6]);
+    assert_eq!(s.instance_counts(), [0; 7]);
     s.push_shadow(Shadow {
         radius: f32::NAN,
         ..shadow_at(rect(0.0, 0.0, 4.0, 4.0), 1.0)
     });
-    assert_eq!(s.instance_counts(), [0; 6], "a NaN radius");
+    assert_eq!(s.instance_counts(), [0; 7], "a NaN radius");
     // An infinite blur's extent has a NaN far edge (-inf + inf): dropped as well.
     s.push_shadow(shadow_at(rect(0.0, 0.0, 4.0, 4.0), f32::INFINITY));
-    assert_eq!(s.instance_counts(), [0; 6]);
+    assert_eq!(s.instance_counts(), [0; 7]);
     // A negative blur is kept: a hard edge, as blur 0.
     s.push_shadow(shadow_at(rect(0.0, 0.0, 4.0, 4.0), -1.0));
-    assert_eq!(s.instance_counts(), [1, 0, 0, 0, 0, 0]);
+    assert_eq!(s.instance_counts(), [1, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -319,20 +320,20 @@ fn a_quad_with_a_nan_radius_or_border_width_is_dropped() {
             radii,
             ..quad_at(rect(0.0, 0.0, 10.0, 10.0))
         });
-        assert_eq!(s.instance_counts(), [0; 6], "NaN radius {i}");
+        assert_eq!(s.instance_counts(), [0; 7], "NaN radius {i}");
     }
     s.push_quad(Quad {
         border_width: f32::NAN,
         ..quad_at(rect(0.0, 0.0, 10.0, 10.0))
     });
-    assert_eq!(s.instance_counts(), [0; 6], "NaN border width");
+    assert_eq!(s.instance_counts(), [0; 7], "NaN border width");
     // Infinite and negative values are numbers: kept.
     s.push_quad(Quad {
         radii: [f32::INFINITY, -1.0, 0.0, 0.0],
         border_width: f32::INFINITY,
         ..quad_at(rect(0.0, 0.0, 10.0, 10.0))
     });
-    assert_eq!(s.instance_counts(), [0, 1, 0, 0, 0, 0]);
+    assert_eq!(s.instance_counts(), [0, 0, 1, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -1164,6 +1165,7 @@ fn an_ordinary_line_is_stored_bit_for_bit() {
 
 mod clear_color;
 mod darken;
+mod glass;
 mod kinds;
 mod picture;
 mod shadow_cap;

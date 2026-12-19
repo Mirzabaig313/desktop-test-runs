@@ -17,6 +17,7 @@ mod config;
 mod decode;
 mod errors;
 mod logging;
+mod platform;
 mod request;
 mod vectors;
 

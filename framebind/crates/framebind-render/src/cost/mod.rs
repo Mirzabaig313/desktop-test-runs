@@ -23,6 +23,7 @@ use crate::clip::{PixelRect, snap_clip};
 use crate::geometry::{Rect, Size};
 use crate::instances::{
     ColorGlyphInstance, GlyphInstance, LineInstance, QuadInstance, ShadowInstance,
+    glass_fallback_quad,
 };
 use crate::lines::{LineRoute, extra_line_draws};
 use crate::pack::opaque::{FrameOrdering, RunCount, Split, frame_ordering};
@@ -32,6 +33,7 @@ use crate::scene::{
     line_half_width, shadow_extent,
 };
 
+pub use self::glass::GlassCost;
 use self::opaque::{Region, RunTally};
 
 /// The instances of one class and the area they shade.
@@ -113,6 +115,10 @@ pub struct FrameCost {
     /// Runs of instances under one clip in a batch: a run ends where the clip, intersected
     /// with the surface, changes, and every batch starts one.
     pub clip_runs: usize,
+    /// What the glass pass would cost for the scene's glass surfaces. No backend runs the pass:
+    /// the classes, counts and areas above hold each surface as the fallback quad it is drawn as,
+    /// and none of this.
+    pub glass: GlassCost,
 }
 
 impl FrameCost {
@@ -134,6 +140,7 @@ impl FrameCost {
             batches: 0,
             draws: 0,
             clip_runs: 0,
+            glass: GlassCost::new(),
         }
     }
 
@@ -413,6 +420,14 @@ impl FrameCost {
             }
             // No backend draws pictures, so a picture costs nothing.
             Kind::Picture => scene.pictures[i].clip,
+            // Drawn as its fallback quad, which the packer never cuts; the pass it would run is
+            // priced apart.
+            Kind::Glass => {
+                let quad = glass_fallback_quad(&scene.glass[i]);
+                self.add_quad(&quad, view, None);
+                self.add_glass(i, view);
+                quad.clip
+            }
             Kind::Line => {
                 let l = &scene.lines[i];
                 self.add_line(&l.item, l.clip, view);
@@ -692,6 +707,7 @@ fn shoelace(points: &[[f64; 2]]) -> f64 {
     twice.abs() / 2.0
 }
 
+mod glass;
 mod opaque;
 
 #[cfg(test)]

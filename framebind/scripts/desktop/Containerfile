@@ -1,7 +1,7 @@
 # The Linux image of the desktop checks, for Podman (desktop spec section 19.3, D-TEST-14). Built
 # and run by scripts/desktop/run-container.sh, which passes the three RUST_ arguments from
-# rust-toolchain.toml. Debian 13 (trixie), arm64 on an Apple silicon Mac and amd64 on an x86_64
-# machine: the digest is the multi-platform index of debian:trixie-slim, read from Docker Hub's
+# rust-toolchain.toml and the three FORGE_ arguments from scripts/forge/. Debian 13 (trixie),
+# arm64 on an Apple silicon Mac and amd64 on an x86_64 machine: the digest is the multi-platform index of debian:trixie-slim, read from Docker Hub's
 # registry on 2026-12-15. The Debian packages are not pinned: apt takes trixie's current version of
 # each when the image is built.
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
@@ -52,3 +52,25 @@ RUN set -eu; \
     if [ -n "$RUST_COMPONENTS" ]; then rustup component add --toolchain "$RUST_TOOLCHAIN" $RUST_COMPONENTS; fi; \
     rustup target add --toolchain "$RUST_TOOLCHAIN" $RUST_TARGETS; \
     rustc --version
+
+# forge, the codegen backend build-desktop.sh loads, in the layout of `forge-pin.sh install`, which
+# this step does not run: the SHA-256 is the repository's pin, read from the release's signed sums.
+# The marker beside the plugin names the rustc it loads into. /opt and / are root's and not
+# group-writable, which forge-pin.sh check asks of every folder above the plugin.
+ARG FORGE_VERSION
+ARG FORGE_SHA256_AARCH64
+ARG FORGE_SHA256_X86_64
+ENV FORGE_HOME=/opt/forge
+RUN set -eu; \
+    case "$(uname -m)" in \
+        aarch64) sha="$FORGE_SHA256_AARCH64" ;; \
+        x86_64) sha="$FORGE_SHA256_X86_64" ;; \
+        *) echo "error: no forge checksum for $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL -o /tmp/forge.tar.gz \
+        "https://github.com/0xtlt/forge/releases/download/v$FORGE_VERSION/forge-v$FORGE_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz"; \
+    echo "$sha  /tmp/forge.tar.gz" | sha256sum -c -; \
+    mkdir "$FORGE_HOME"; \
+    tar -xzf /tmp/forge.tar.gz --no-same-owner -C "$FORGE_HOME"; \
+    rm /tmp/forge.tar.gz; \
+    { rustc -vV; echo "toolchain: $RUST_TOOLCHAIN"; } >"$FORGE_HOME/backend/librustc_codegen_forge.rustc-version"

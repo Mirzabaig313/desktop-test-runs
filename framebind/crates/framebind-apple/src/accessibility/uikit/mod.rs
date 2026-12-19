@@ -27,7 +27,7 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 
 use super::{ElementPort, Posting, Target};
-pub(crate) use container::UikitShared;
+pub(crate) use container::{UikitShared, is_view};
 pub(crate) use element::Element;
 
 /// The element port of the iPhone and Mac Catalyst: it makes an element for a node when UIKit
@@ -38,8 +38,9 @@ pub(crate) use element::Element;
 /// (+0) or the host view itself (not retained), or null. Both are null off the main thread and
 /// once the glue is gone.
 ///
-/// The address `AppleAccessibility::attach` is given with this port must be a `UIView`: the
-/// elements retain it as one, for their container and their frames.
+/// The address `AppleAccessibility::attach` is given with this port must be a `UIView`
+/// ([`is_view`], which the host asks first): the elements retain it as one, for their container
+/// and their frames.
 #[derive(Default)]
 pub(crate) struct UikitPort {
     shared: Weak<UikitShared>,

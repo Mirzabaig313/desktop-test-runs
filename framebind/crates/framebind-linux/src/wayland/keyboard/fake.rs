@@ -8,7 +8,7 @@ use framebind_core::Modifiers;
 
 use super::keys::{
     ALT_L, BACKSPACE, CONTROL_L, DEAD_ACUTE, DEAD_CIRCUMFLEX, DELETE, F1, INSERT, ISO_LEFT_TAB,
-    ISO_LEVEL3_SHIFT, MULTI_KEY, RETURN, RIGHT, SHIFT_L, TAB,
+    ISO_LEVEL3_SHIFT, KP_0, KP_INSERT, MULTI_KEY, RETURN, RIGHT, SHIFT_L, TAB,
 };
 use super::{ComposeKeys, Fed, KeyLayout, ModifierMasks, PressedKey};
 
@@ -30,6 +30,7 @@ pub(crate) const CODE_ALT: u32 = 56;
 pub(crate) const CODE_SPACE: u32 = 57;
 pub(crate) const CODE_F5: u32 = 63;
 pub(crate) const CODE_F10: u32 = 68;
+pub(crate) const CODE_KP_0: u32 = 82;
 pub(crate) const CODE_ALT_GR: u32 = 100;
 pub(crate) const CODE_RIGHT: u32 = 106;
 pub(crate) const CODE_INSERT: u32 = 110;
@@ -40,6 +41,7 @@ pub(crate) const CODE_MULTI: u32 = 127;
 pub(crate) const SHIFT: u32 = 1;
 pub(crate) const CONTROL: u32 = 1 << 2;
 pub(crate) const ALT: u32 = 1 << 3;
+pub(crate) const NUM_LOCK: u32 = 1 << 4;
 pub(crate) const LOGO: u32 = 1 << 6;
 pub(crate) const LEVEL3: u32 = 1 << 7;
 
@@ -90,6 +92,9 @@ fn entry(code: u32, held: u32) -> Option<(u32, Option<char>, Option<char>)> {
         CODE_RIGHT => named(RIGHT),
         CODE_INSERT => named(INSERT),
         CODE_DELETE => Some((DELETE, Some('\u{7F}'), Some('\u{7F}'))),
+        // The pc keypad: Num Lock gives the digit, and Shift takes Num Lock back.
+        CODE_KP_0 if (held & NUM_LOCK != 0) != shift => Some((KP_0, Some('0'), None)),
+        CODE_KP_0 => named(KP_INSERT),
         _ => None,
     }
 }
@@ -110,12 +115,16 @@ impl KeyLayout for FakeLayout {
     }
 
     fn key(&self, code: u32) -> Option<PressedKey> {
-        let (symbol, character, base) = entry(code, self.masks.get().depressed)?;
+        let held = self.masks.get().depressed;
+        let (symbol, character, base) = entry(code, held)?;
+        let unshifted = entry(code, held & !SHIFT).map(|(symbol, ..)| symbol);
         Some(PressedKey {
             symbol,
             character,
             base,
             repeats: !matches!(code, CODE_SHIFT | CODE_CONTROL | CODE_ALT | CODE_ALT_GR),
+            latin: true,
+            shift_used: held & SHIFT != 0 && unshifted != Some(symbol),
         })
     }
 }

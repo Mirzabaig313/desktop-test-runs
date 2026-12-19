@@ -67,6 +67,7 @@ fn text_input_at(cx: &mut BuildCx, top: Signal<f32>, below: Signal<f32>) -> Elem
                 suggestions: true,
                 capitalize: Capitalize::Sentences,
                 read_only: false,
+                copy_allowed: true,
             }),
             on_action: None,
             on_menu: None,

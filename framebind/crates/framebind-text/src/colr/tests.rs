@@ -1,6 +1,8 @@
-use ttf_parser::colr::{ColorStop, CompositeMode, GradientExtend, Paint, Painter};
-use ttf_parser::{GlyphId, OutlineBuilder, RectF, RgbaColor, Transform};
+use read_fonts::model::glyph::color::{Brush, Color, CompositeMode, Extend, PaintSink};
+use read_fonts::model::glyph::outline::PathSink;
+use read_fonts::types::{BoundingBox, GlyphId, Matrix};
 
+use super::glyph::ModelOutlines;
 use super::gradient::{ColorLine, Geometry, Gradient};
 use super::*;
 
@@ -21,22 +23,67 @@ impl Shapes {
 }
 
 impl GlyphOutlines for Shapes {
-    fn outline(&self, glyph: GlyphId, builder: &mut dyn OutlineBuilder) -> bool {
-        let Some(contours) = self.0.get(usize::from(glyph.0)) else {
-            return false;
+    fn outline(&mut self, glyph: GlyphId, sink: &mut dyn PathSink) -> OutlineFound {
+        let Some(contours) = self.0.get(glyph.to_u32() as usize) else {
+            return OutlineFound::Absent;
         };
         for contour in contours {
             let mut points = contour.iter();
             if let Some(&(x, y)) = points.next() {
-                builder.move_to(x, y);
+                sink.move_to(x, y);
             }
             for &(x, y) in points {
-                builder.line_to(x, y);
+                sink.line_to(x, y);
             }
-            builder.close();
+            sink.close();
         }
-        !contours.is_empty()
+        if contours.is_empty() {
+            OutlineFound::Absent
+        } else {
+            OutlineFound::Drawn
+        }
     }
+}
+
+/// An outline source whose every outline needs more working memory than it may have.
+struct Refusing;
+
+impl GlyphOutlines for Refusing {
+    fn outline(&mut self, _: GlyphId, _: &mut dyn PathSink) -> OutlineFound {
+        OutlineFound::Refused
+    }
+}
+
+fn gid(n: u32) -> GlyphId {
+    GlyphId::new(n)
+}
+
+/// The straight sRGB colors the painter tests paint with, as palette 0.
+const PALETTE: &[Color] = &[
+    rgba(255, 0, 0, 255),
+    rgba(0, 255, 0, 128),
+    rgba(10, 20, 30, 255),
+    rgba(0, 0, 255, 255),
+    rgba(0, 255, 0, 255),
+    rgba(255, 255, 255, 255),
+    rgba(51, 179, 230, 128),
+    rgba(204, 102, 51, 153),
+    rgba(255, 0, 0, 128),
+    rgba(0, 0, 0, 255),
+];
+
+const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color {
+    Color {
+        blue,
+        green,
+        red,
+        alpha,
+    }
+}
+
+/// A raster over [`PALETTE`].
+fn raster<'f>(width: u32, height: u32, font_to_px: Affine) -> ColrRaster<'f> {
+    ColrRaster::new(width, height, font_to_px).with_palette(PALETTE)
 }
 
 /// One font unit per pixel, y up, the font origin at the bottom-left pixel corner.
@@ -62,19 +109,86 @@ fn near(got: [u8; 4], want: [u8; 4], tolerance: u8) -> bool {
         .all(|(&g, w)| g.abs_diff(w) <= tolerance)
 }
 
-fn solid(r: u8, g: u8, b: u8, a: u8) -> Paint<'static> {
-    Paint::Solid(RgbaColor::new(r, g, b, a))
-}
-
-fn stop(offset: f32, r: u8, g: u8, b: u8, a: u8) -> ColorStop {
-    ColorStop {
-        stop_offset: offset,
-        color: RgbaColor::new(r, g, b, a),
+/// A solid fill with a color of [`PALETTE`].
+fn solid(r: u8, g: u8, b: u8, a: u8) -> Brush<'static> {
+    let palette_index = PALETTE
+        .iter()
+        .position(|c| [c.red, c.green, c.blue, c.alpha] == [r, g, b, a])
+        .expect("a color of the test palette") as u16;
+    Brush::Solid {
+        palette_index,
+        alpha: 1.0,
     }
 }
 
+fn translate(dx: f32, dy: f32) -> Matrix<f32> {
+    Matrix {
+        dx,
+        dy,
+        ..Matrix::default()
+    }
+}
+
+fn scale(xx: f32, yy: f32) -> Matrix<f32> {
+    Matrix {
+        xx,
+        yy,
+        ..Matrix::default()
+    }
+}
+
+/// A rotation by `turns` half turns (the `COLR` angle unit), counter-clockwise, as read-fonts
+/// computes it.
+fn rotate(turns: f32) -> Matrix<f32> {
+    let (sin, cos) = (
+        (turns * 180.0).to_radians().sin(),
+        (turns * 180.0).to_radians().cos(),
+    );
+    Matrix {
+        xx: cos,
+        yx: sin,
+        xy: -sin,
+        yy: cos,
+        ..Matrix::default()
+    }
+}
+
+/// A skew by `x_turns` and `y_turns` half turns, as read-fonts computes it.
+fn skew(x_turns: f32, y_turns: f32) -> Matrix<f32> {
+    Matrix {
+        xy: -(x_turns * 180.0).to_radians().tan(),
+        yx: (y_turns * 180.0).to_radians().tan(),
+        ..Matrix::default()
+    }
+}
+
+fn matrix(xx: f32, yx: f32, xy: f32, yy: f32, dx: f32, dy: f32) -> Matrix<f32> {
+    Matrix {
+        xx,
+        yx,
+        xy,
+        yy,
+        dx,
+        dy,
+    }
+}
+
+fn clip_box(x_min: f32, y_min: f32, x_max: f32, y_max: f32) -> BoundingBox<f32> {
+    BoundingBox {
+        x_min,
+        y_min,
+        x_max,
+        y_max,
+    }
+}
+
+/// A gradient stop: its offset and its straight RGBA color, premultiplied.
+fn stop(offset: f32, r: u8, g: u8, b: u8, a: u8) -> (f32, canvas::Pixel) {
+    (offset, canvas::premultiply([r, g, b, a]))
+}
+
 /// Black at 0 to white at 1, opaque.
-fn black_to_white(extend: GradientExtend) -> ColorLine {
+fn black_to_white(extend: Extend) -> ColorLine {
     ColorLine::new(
         [stop(0.0, 0, 0, 0, 255), stop(1.0, 255, 255, 255, 255)],
         extend,
@@ -83,7 +197,7 @@ fn black_to_white(extend: GradientExtend) -> ColorLine {
 
 /// A canvas filled by one gradient (no outline, no clip), as RGBA8.
 fn gradient_canvas(w: u32, h: u32, geometry: Geometry, line: ColorLine) -> Vec<u8> {
-    let mut r = ColrRaster::new(w, h, flip(h));
+    let mut r = raster(w, h, flip(h));
     r.paint_gradient(&Gradient { geometry, line });
     r.finish()
 }
@@ -101,11 +215,10 @@ fn centre(x: u32, y: u32, h: u32) -> (f32, f32) {
 
 #[test]
 fn solid_square_fills_exact_pixels() {
-    let glyphs = Shapes::rects(&[(2.0, 2.0, 6.0, 5.0)]);
-    // COLRv0 style: an outline, then a paint of it.
-    let mut r = ColrRaster::new(8, 8, flip(8)).with_outlines(&glyphs);
-    r.outline_glyph(GlyphId(1));
-    r.paint(solid(255, 0, 0, 255));
+    let mut glyphs = Shapes::rects(&[(2.0, 2.0, 6.0, 5.0)]);
+    // A glyph filled whole (a version 0 layer, or a PaintGlyph over a solid).
+    let mut r = raster(8, 8, flip(8)).with_outlines(&mut glyphs);
+    r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
     let out = r.finish();
     assert_eq!(out.len(), 8 * 8 * 4);
     for y in 0..8 {
@@ -116,44 +229,130 @@ fn solid_square_fills_exact_pixels() {
             assert_eq!(px(&out, 8, x, y), want, "pixel {x},{y}");
         }
     }
-    // COLRv1 style: the outline becomes a clip and the paint fills the clip. The output is
-    // premultiplied.
-    let mut r = ColrRaster::new(8, 8, flip(8)).with_outlines(&glyphs);
-    r.outline_glyph(GlyphId(1));
-    r.push_clip();
-    r.paint(solid(0, 255, 0, 128));
+    // The outline as a clip, and a fill of the clip. The output is premultiplied.
+    let mut r = raster(8, 8, flip(8)).with_outlines(&mut glyphs);
+    r.push_clip_glyph(gid(1));
+    r.fill(solid(0, 255, 0, 128));
     r.pop_clip();
     let out = r.finish();
     assert_eq!(px(&out, 8, 2, 3), [0, 128, 0, 128]);
     assert_eq!(px(&out, 8, 5, 5), [0, 128, 0, 128]);
     assert_eq!(px(&out, 8, 6, 5), [0; 4]);
     assert_eq!(px(&out, 8, 2, 2), [0; 4]);
-    // A paint with no outline and no clip fills the canvas.
-    let mut r = ColrRaster::new(3, 2, flip(2));
-    r.paint(solid(10, 20, 30, 255));
+    // A fill with no clip fills the canvas.
+    let mut r = raster(3, 2, flip(2));
+    r.fill(solid(10, 20, 30, 255));
     assert!(r.finish().chunks(4).all(|p| p == [10, 20, 30, 255]));
+}
+
+#[test]
+fn palette_alpha_truncates_and_foreground_is_black() {
+    let palette = [rgba(200, 100, 50, 255), rgba(0, 0, 255, 200)];
+    let fill = |brush: Brush<'_>| {
+        let mut r = ColrRaster::new(1, 1, flip(1)).with_palette(&palette);
+        r.fill(brush);
+        (r.degraded(), r.finish())
+    };
+    // Palette 0's color, its alpha times the paint's, truncated to a whole 8-bit value:
+    // 255 × 0.5 is 127, then premultiplied.
+    let (degraded, out) = fill(Brush::Solid {
+        palette_index: 0,
+        alpha: 0.5,
+    });
+    assert!(!degraded);
+    assert_eq!(out, [100, 50, 25, 127]);
+    let (_, out) = fill(Brush::Solid {
+        palette_index: 1,
+        alpha: 1.0,
+    });
+    assert_eq!(out, [0, 0, 200, 200]);
+    // Index 0xFFFF is the foreground: opaque black, with the paint's alpha.
+    let (degraded, out) = fill(Brush::Solid {
+        palette_index: 0xFFFF,
+        alpha: 1.0,
+    });
+    assert!(!degraded);
+    assert_eq!(out, [0, 0, 0, 255]);
+    let (_, out) = fill(Brush::Solid {
+        palette_index: 0xFFFF,
+        alpha: 0.25,
+    });
+    assert_eq!(out, [0, 0, 0, 63]);
+    // An index past the palette paints nothing and degrades the drawing.
+    let (degraded, out) = fill(Brush::Solid {
+        palette_index: 2,
+        alpha: 1.0,
+    });
+    assert!(degraded);
+    assert_eq!(out, [0; 4]);
+    // So does a gradient with such a stop, or an extend mode the format does not define.
+    let stops = [
+        read_fonts::model::glyph::color::ColorStop {
+            offset: 0.0,
+            palette_index: 0,
+            alpha: 1.0,
+        },
+        read_fonts::model::glyph::color::ColorStop {
+            offset: 1.0,
+            palette_index: 7,
+            alpha: 1.0,
+        },
+    ];
+    let linear = |color_stops, extend| Brush::LinearGradient {
+        p0: read_fonts::types::Point::new(0.0, 0.0),
+        p1: read_fonts::types::Point::new(1.0, 0.0),
+        color_stops,
+        extend,
+    };
+    let (degraded, out) = fill(linear(&stops[..], Extend::Pad));
+    assert!(degraded);
+    assert_eq!(out, [0; 4]);
+    let (degraded, out) = fill(linear(&stops[..1], Extend::Pad));
+    assert!(!degraded);
+    assert_eq!(out, [200, 100, 50, 255]);
+    // An extend mode the format does not define is pad, as the `COLR` chapter asks
+    // ("applications should use EXTEND_PAD by default"): past the last stop (t = 2 at the
+    // pixel's centre) the last stop's color, where repeat gives the first's.
+    let two = [
+        read_fonts::model::glyph::color::ColorStop {
+            offset: 0.0,
+            palette_index: 0,
+            alpha: 1.0,
+        },
+        read_fonts::model::glyph::color::ColorStop {
+            offset: 1.0,
+            palette_index: 1,
+            alpha: 1.0,
+        },
+    ];
+    let short = |extend| Brush::LinearGradient {
+        p0: read_fonts::types::Point::new(0.0, 0.0),
+        p1: read_fonts::types::Point::new(0.25, 0.0),
+        color_stops: &two[..],
+        extend,
+    };
+    let (degraded, out) = fill(short(Extend::Unknown));
+    assert!(!degraded);
+    assert_eq!(out, [0, 0, 200, 200]);
+    assert_eq!(fill(short(Extend::Pad)).1, out);
+    assert_eq!(fill(short(Extend::Repeat)).1, [200, 100, 50, 255]);
 }
 
 #[test]
 fn scratch_canvases_and_masks_are_wiped() {
     use crate::atlas::wiped_by;
-    let glyphs = Shapes::rects(&[(0.0, 0.0, 2.0, 2.0)]);
+    let mut glyphs = Shapes::rects(&[(0.0, 0.0, 2.0, 2.0)]);
     // A 4 x 4 canvas: 16 coverage bytes per mask, 16 x 16 bytes per f32 canvas.
     let (mask, canvas) = (16, 16 * 16);
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
-    // The pending outline's commands go (overwritten) once a clip or a paint uses it.
-    let outline = |r: &ColrRaster<'_>| r.pending.as_ref().map_or(0, Path::held_bytes);
-    r.outline_glyph(GlyphId(1));
-    let used = outline(&r);
-    assert!(used > 0);
-    assert_eq!(wiped_by(|| r.push_clip()), used, "the clip is kept");
-    r.push_layer(CompositeMode::SourceOver);
-    r.outline_glyph(GlyphId(1));
-    let used = outline(&r);
-    let wiped = wiped_by(|| r.paint(solid(255, 0, 0, 255)));
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
+    // A clip glyph's outline commands go (overwritten) once its coverage is made.
+    let outline = wiped_by(|| r.push_clip_glyph(gid(1)));
+    assert!(outline > 0, "the outline goes, the clip is kept");
+    r.push_layer(CompositeMode::SrcOver);
+    let wiped = wiped_by(|| r.fill_glyph(gid(1), None, solid(255, 0, 0, 255)));
     assert_eq!(
         wiped,
-        mask + used,
+        outline + mask,
         "the outline and its coverage, once filled"
     );
     assert_eq!(
@@ -170,29 +369,28 @@ fn scratch_canvases_and_masks_are_wiped() {
         "the pixels themselves go to the atlas"
     );
     // Dropped unfinished (a degraded glyph): the open clip and layer go too.
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
-    r.outline_glyph(GlyphId(1));
-    r.push_clip();
-    r.push_layer(CompositeMode::SourceOver);
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
+    r.push_clip_glyph(gid(1));
+    r.push_layer(CompositeMode::SrcOver);
     assert_eq!(wiped_by(|| drop(r)), mask + 2 * canvas);
 }
 
 #[test]
 fn transform_translate_scale_rotate_skew_compose() {
     // Affine algebra: `outer.compose(inner)` applies `inner` first.
-    let t = Affine::from(Transform::new_translate(3.0, -2.0));
-    let s = Affine::from(Transform::new_scale(2.0, 0.5));
+    let t = Affine::from(translate(3.0, -2.0));
+    let s = Affine::from(scale(2.0, 0.5));
     let ts = t.compose(s);
     assert_eq!(ts.apply(1.0, 4.0), (5.0, 0.0));
     assert_eq!(s.compose(t).apply(1.0, 4.0), (8.0, 1.0));
-    let rot = Affine::from(Transform::new_rotate(0.5));
+    let rot = Affine::from(rotate(0.5));
     let (x, y) = rot.apply(1.0, 0.0);
     assert!(
         x.abs() < 1e-6 && (y - 1.0).abs() < 1e-6,
         "90° is counter-clockwise"
     );
-    let skew = Affine::from(Transform::new_skew(0.25, 0.0));
-    let (x, y) = skew.apply(0.0, 2.0);
+    let skewed = Affine::from(skew(0.25, 0.0));
+    let (x, y) = skewed.apply(0.0, 2.0);
     assert!(
         (x + 2.0).abs() < 1e-5 && (y - 2.0).abs() < 1e-6,
         "x' = x - tan(45°)·y"
@@ -210,37 +408,40 @@ fn transform_translate_scale_rotate_skew_compose() {
     assert!((x - 0.25).abs() < 1e-5 && (y + 3.0).abs() < 1e-5);
     let (x, y) = m.compose(inv).apply(9.0, 4.0);
     assert!((x - 9.0).abs() < 1e-4 && (y - 4.0).abs() < 1e-4);
-    assert_eq!(Affine::from(Transform::new_scale(0.0, 1.0)).invert(), None);
+    assert_eq!(Affine::from(scale(0.0, 1.0)).invert(), None);
+    // read-fonts' matrix fields map to the affine's (xx, yx, xy, yy, dx, dy).
+    let m = Affine::from(matrix(1.0, 2.0, 3.0, 4.0, 5.0, 6.0));
+    assert_eq!(m.apply(1.0, 0.0), (6.0, 8.0));
+    assert_eq!(m.apply(0.0, 1.0), (8.0, 10.0));
 
-    let glyphs = Shapes::rects(&[
+    let mut glyphs = Shapes::rects(&[
         (0.0, 0.0, 2.0, 2.0),
         (8.0, 8.0, 12.0, 10.0),
         (8.0, 0.0, 10.0, 2.0),
     ]);
-    // ttf-parser's 90° rotation has cos = -4e-8, not 0: allow one level at the edges.
+    // A 90° rotation in f32 has cos = -4e-8, not 0: allow one level at the edges.
     let on = |out: &[u8], x, y| px(out, 16, x, y)[3] >= 254;
     let off = |out: &[u8], x, y| px(out, 16, x, y)[3] <= 1;
+    let white = || solid(255, 255, 255, 255);
 
     // Translate then scale: the inner scale applies first. Font (4..8, 4..8).
-    let mut r = ColrRaster::new(16, 16, flip(16)).with_outlines(&glyphs);
-    r.push_transform(Transform::new_translate(4.0, 4.0));
-    r.push_transform(Transform::new_scale(2.0, 2.0));
-    r.outline_glyph(GlyphId(1));
-    r.paint(solid(255, 255, 255, 255));
+    let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
+    r.push_transform(translate(4.0, 4.0));
+    r.push_transform(scale(2.0, 2.0));
+    r.fill_glyph(gid(1), None, white());
     r.pop_transform();
     r.pop_transform();
     let out = r.finish();
     assert!(on(&out, 4, 8) && on(&out, 7, 11));
     assert!(off(&out, 3, 9) && off(&out, 8, 9) && off(&out, 5, 7) && off(&out, 5, 12));
 
-    // Rotation by 90° about (8, 8), as ttf-parser emits PaintRotateAroundCenter:
-    // font (8..12, 8..10) turns into (6..8, 8..12), pixel rows 4..8.
-    let mut r = ColrRaster::new(16, 16, flip(16)).with_outlines(&glyphs);
-    r.push_transform(Transform::new_translate(8.0, 8.0));
-    r.push_transform(Transform::new_rotate(0.5));
-    r.push_transform(Transform::new_translate(-8.0, -8.0));
-    r.outline_glyph(GlyphId(2));
-    r.paint(solid(255, 255, 255, 255));
+    // Rotation by 90° about (8, 8): font (8..12, 8..10) turns into (6..8, 8..12), pixel
+    // rows 4..8.
+    let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
+    r.push_transform(translate(8.0, 8.0));
+    r.push_transform(rotate(0.5));
+    r.push_transform(translate(-8.0, -8.0));
+    r.fill_glyph(gid(2), None, white());
     for _ in 0..3 {
         r.pop_transform();
     }
@@ -250,21 +451,19 @@ fn transform_translate_scale_rotate_skew_compose() {
 
     // Skew by 45° in x: x' = x - y, so font (8..10, 0..2) leans left. At font y 1..2
     // (pixel row 14) it spans x 6..9 at the least, 7..8 always.
-    let mut r = ColrRaster::new(16, 16, flip(16)).with_outlines(&glyphs);
-    r.push_transform(Transform::new_skew(0.25, 0.0));
-    r.outline_glyph(GlyphId(3));
-    r.paint(solid(255, 255, 255, 255));
+    let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
+    r.push_transform(skew(0.25, 0.0));
+    r.fill_glyph(gid(3), None, white());
     r.pop_transform();
     let out = r.finish();
     assert!(on(&out, 7, 14));
     assert!(off(&out, 9, 14) && off(&out, 5, 14));
 
     // After the pops the transform is the plain font-to-pixel one again.
-    let mut r = ColrRaster::new(16, 16, flip(16)).with_outlines(&glyphs);
-    r.push_transform(Transform::new_scale(4.0, 4.0));
+    let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
+    r.push_transform(scale(4.0, 4.0));
     r.pop_transform();
-    r.outline_glyph(GlyphId(1));
-    r.paint(solid(255, 255, 255, 255));
+    r.fill_glyph(gid(1), None, white());
     let out = r.finish();
     assert!(on(&out, 1, 15) && off(&out, 2, 15) && off(&out, 1, 13));
 }
@@ -272,10 +471,9 @@ fn transform_translate_scale_rotate_skew_compose() {
 #[test]
 fn y_axis_is_flipped() {
     // The upper half in font units (y up) is the top rows in pixels (y down).
-    let glyphs = Shapes::rects(&[(0.0, 2.0, 4.0, 4.0)]);
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
-    r.outline_glyph(GlyphId(1));
-    r.paint(solid(0, 0, 255, 255));
+    let mut glyphs = Shapes::rects(&[(0.0, 2.0, 4.0, 4.0)]);
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
+    r.fill_glyph(gid(1), None, solid(0, 0, 255, 255));
     let out = r.finish();
     for x in 0..4 {
         assert_eq!(px(&out, 4, x, 0), [0, 0, 255, 255]);
@@ -286,15 +484,14 @@ fn y_axis_is_flipped() {
 }
 
 #[test]
-fn linear_gradient_p2_rotation_rule() {
-    // p0p2 at 45°: colors are constant along lines parallel to it, and p1 is projected
-    // onto the perpendicular through p0, at (2, -2). So t = (x - y) / 4, not x / 4.
+fn linear_gradient_runs_from_p0_to_p1() {
+    // read-fonts hands a linear gradient over as two points, p1 already projected: t is the
+    // position along p0p1, so colors are constant at right angles to it. Here t = (x - y)/4.
     let geometry = Geometry::Linear {
         p0: (0.0, 0.0),
-        p1: (4.0, 0.0),
-        p2: (4.0, 4.0),
+        p1: (2.0, -2.0),
     };
-    let out = gradient_canvas(8, 8, geometry, black_to_white(GradientExtend::Pad));
+    let out = gradient_canvas(8, 8, geometry, black_to_white(Extend::Pad));
     for y in 0..8 {
         for x in 0..8 {
             let (fx, fy) = centre(x, y, 8);
@@ -306,35 +503,27 @@ fn linear_gradient_p2_rotation_rule() {
             );
         }
     }
-    // Ill-formed: p0 = p1, p0 = p2, or p1 on the line p0p2. Nothing is drawn.
-    for (p1, p2) in [
-        ((0.0, 0.0), (4.0, 4.0)),
-        ((4.0, 0.0), (0.0, 0.0)),
-        ((2.0, 2.0), (4.0, 4.0)),
-    ] {
-        let geometry = Geometry::Linear {
-            p0: (0.0, 0.0),
-            p1,
-            p2,
-        };
-        let out = gradient_canvas(4, 4, geometry, black_to_white(GradientExtend::Pad));
-        assert!(out.iter().all(|&b| b == 0), "{p1:?} {p2:?}");
-    }
+    // Degenerate: p0 = p1. Nothing is drawn.
+    let geometry = Geometry::Linear {
+        p0: (1.0, 1.0),
+        p1: (1.0, 1.0),
+    };
+    let out = gradient_canvas(4, 4, geometry, black_to_white(Extend::Pad));
+    assert!(out.iter().all(|&b| b == 0));
 }
 
 #[test]
 fn linear_extend_pad_repeat_reflect() {
-    // p0p2 vertical, so p1 needs no projection: t = x / 4 at pixel centres.
+    // t = x / 4 at pixel centres.
     let geometry = Geometry::Linear {
         p0: (0.0, 0.0),
         p1: (4.0, 0.0),
-        p2: (0.0, 4.0),
     };
     type Expected = fn(f32) -> f32;
-    let cases: [(GradientExtend, Expected); 3] = [
-        (GradientExtend::Pad, |t| t.clamp(0.0, 1.0)),
-        (GradientExtend::Repeat, |t| t - t.floor()),
-        (GradientExtend::Reflect, |t| {
+    let cases: [(Extend, Expected); 3] = [
+        (Extend::Pad, |t| t.clamp(0.0, 1.0)),
+        (Extend::Repeat, |t| t - t.floor()),
+        (Extend::Reflect, |t| {
             let m = t.rem_euclid(2.0);
             if m > 1.0 { 2.0 - m } else { m }
         }),
@@ -355,9 +544,8 @@ fn linear_extend_pad_repeat_reflect() {
     let geometry = Geometry::Linear {
         p0: (16.0, 0.0),
         p1: (12.0, 0.0),
-        p2: (16.0, 4.0),
     };
-    let out = gradient_canvas(16, 1, geometry, black_to_white(GradientExtend::Repeat));
+    let out = gradient_canvas(16, 1, geometry, black_to_white(Extend::Repeat));
     for x in 0..16 {
         let t = (16.0 - (x as f32 + 0.5)) / 4.0;
         assert!(near(px(&out, 16, x, 0), grey(t - t.floor()), 1), "x {x}");
@@ -418,7 +606,7 @@ fn radial_two_circle_including_contained_and_r0_zero() {
     ];
     for (c0, r0, c1, r1) in cases {
         let geometry = Geometry::Radial { c0, r0, c1, r1 };
-        let out = gradient_canvas(16, 16, geometry, black_to_white(GradientExtend::Pad));
+        let out = gradient_canvas(16, 16, geometry, black_to_white(Extend::Pad));
         let mut empty = 0;
         for y in 0..16 {
             for x in 0..16 {
@@ -445,7 +633,7 @@ fn radial_two_circle_including_contained_and_r0_zero() {
         c1: (8.0, 8.0),
         r1: 4.0,
     };
-    let out = gradient_canvas(16, 16, geometry, black_to_white(GradientExtend::Repeat));
+    let out = gradient_canvas(16, 16, geometry, black_to_white(Extend::Repeat));
     let (fx, fy) = centre(14, 8, 16);
     let t = ((fx - 8.0).hypot(fy - 8.0)) / 4.0;
     assert!(near(px(&out, 16, 14, 8), grey(t - t.floor()), 2));
@@ -457,7 +645,7 @@ fn radial_two_circle_including_contained_and_r0_zero() {
             c1,
             r1,
         };
-        let out = gradient_canvas(16, 16, geometry, black_to_white(GradientExtend::Pad));
+        let out = gradient_canvas(16, 16, geometry, black_to_white(Extend::Pad));
         assert!(out.iter().all(|&b| b == 0));
     }
 }
@@ -469,7 +657,7 @@ fn sweep_counter_clockwise_in_font_space() {
         start: 0.0,
         end: 360.0,
     };
-    let out = gradient_canvas(16, 16, geometry, black_to_white(GradientExtend::Pad));
+    let out = gradient_canvas(16, 16, geometry, black_to_white(Extend::Pad));
     let angle_t = |x, y| {
         let (fx, fy) = centre(x, y, 16);
         (fy - 8.0).atan2(fx - 8.0).to_degrees().rem_euclid(360.0) / 360.0
@@ -490,19 +678,13 @@ fn sweep_counter_clockwise_in_font_space() {
         start: 90.0,
         end: 0.0,
     };
-    let out = gradient_canvas(16, 16, geometry, black_to_white(GradientExtend::Pad));
+    let out = gradient_canvas(16, 16, geometry, black_to_white(Extend::Pad));
     assert!(near(px(&out, 16, 11, 4), grey(0.5), 1));
     // Pad: straight down (about 274°) is t = (274 - 90) / (0 - 90) < 0, the start color.
     assert!(near(px(&out, 16, 8, 14), grey(0.0), 1));
 
-    // ttf-parser hands over the stored F2DOT14 value; the angle has a bias of 1.0.
-    assert_eq!(sweep_degrees(-1.0), 0.0);
-    assert_eq!(sweep_degrees(0.0), 180.0);
-    assert_eq!(sweep_degrees(0.25), 225.0);
-    assert_eq!(sweep_degrees(1.0), 360.0);
-
     // Equal angles with repeat or reflect are ill-formed: nothing is drawn.
-    for extend in [GradientExtend::Repeat, GradientExtend::Reflect] {
+    for extend in [Extend::Repeat, Extend::Reflect] {
         let geometry = Geometry::Sweep {
             center: (8.0, 8.0),
             start: 90.0,
@@ -514,15 +696,26 @@ fn sweep_counter_clockwise_in_font_space() {
                 .all(|&b| b == 0)
         );
     }
-    // With pad: the start color below that angle, the end color at and above it.
+    // With pad (read-fonts hands equal angles over with the stops reversed): the last stop
+    // below that angle, the first at and above it.
     let geometry = Geometry::Sweep {
         center: (8.0, 8.0),
         start: 90.0,
         end: 90.0,
     };
-    let out = gradient_canvas(16, 16, geometry, black_to_white(GradientExtend::Pad));
-    assert_eq!(px(&out, 16, 12, 6), [0, 0, 0, 255]);
-    assert_eq!(px(&out, 16, 4, 6), [255, 255, 255, 255]);
+    let out = gradient_canvas(16, 16, geometry, black_to_white(Extend::Pad));
+    assert_eq!(px(&out, 16, 12, 6), [255, 255, 255, 255]);
+    assert_eq!(px(&out, 16, 4, 6), [0, 0, 0, 255]);
+    // On the angle itself (straight up from a centre at x = 8.5): the first stop, as the font's
+    // last stop applies there.
+    let geometry = Geometry::Sweep {
+        center: (8.5, 8.0),
+        start: 90.0,
+        end: 90.0,
+    };
+    let out = gradient_canvas(16, 16, geometry, black_to_white(Extend::Pad));
+    assert_eq!(px(&out, 16, 8, 2), [0, 0, 0, 255]);
+    assert_eq!(px(&out, 16, 9, 2), [255, 255, 255, 255]);
 }
 
 #[test]
@@ -531,7 +724,6 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
     let geometry = Geometry::Linear {
         p0: (0.0, 0.0),
         p1: (4.0, 0.0),
-        p2: (0.0, 4.0),
     };
     let red = (255, 0, 0, 255);
     let green = (0, 255, 0, 255);
@@ -547,7 +739,7 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
             s(0.5, green),
             s(0.5, blue),
         ],
-        GradientExtend::Pad,
+        Extend::Pad,
     );
     let out = gradient_canvas(16, 1, geometry, line);
     assert_eq!(px(&out, 16, 1, 0), [255, 0, 0, 255], "t 0.375");
@@ -565,16 +757,16 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
             extend,
         )
     };
-    let out = gradient_canvas(16, 1, geometry, bw(GradientExtend::Pad));
+    let out = gradient_canvas(16, 1, geometry, bw(Extend::Pad));
     assert!(near(px(&out, 16, 1, 0), grey((0.375 + 1.0) / 3.0), 1));
     assert!(near(px(&out, 16, 6, 0), grey((1.625 + 1.0) / 3.0), 1));
     assert_eq!(px(&out, 16, 12, 0), [255, 255, 255, 255], "t 3.125 pads");
-    let out = gradient_canvas(16, 1, geometry, bw(GradientExtend::Repeat));
+    let out = gradient_canvas(16, 1, geometry, bw(Extend::Repeat));
     assert!(
         near(px(&out, 16, 15, 0), grey(1.875 / 3.0), 1),
         "t 3.875 is 0.875 a period on"
     );
-    let out = gradient_canvas(16, 1, geometry, bw(GradientExtend::Reflect));
+    let out = gradient_canvas(16, 1, geometry, bw(Extend::Reflect));
     assert!(
         near(px(&out, 16, 15, 0), grey(1.0 - 1.875 / 3.0), 1),
         "reflected"
@@ -582,11 +774,11 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
 
     // All stops at one offset: pad splits there; repeat and reflect draw nothing.
     let split = |extend| ColorLine::new([s(0.5, red), s(0.5, blue)], extend);
-    let out = gradient_canvas(16, 1, geometry, split(GradientExtend::Pad));
+    let out = gradient_canvas(16, 1, geometry, split(Extend::Pad));
     assert_eq!(px(&out, 16, 1, 0), [255, 0, 0, 255]);
     assert_eq!(px(&out, 16, 2, 0), [0, 0, 255, 255]);
     assert!(
-        gradient_canvas(16, 1, geometry, split(GradientExtend::Repeat))
+        gradient_canvas(16, 1, geometry, split(Extend::Repeat))
             .iter()
             .all(|&b| b == 0)
     );
@@ -596,15 +788,15 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
         16,
         1,
         geometry,
-        ColorLine::new([s(0.3, green)], GradientExtend::Repeat),
+        ColorLine::new([s(0.3, green)], Extend::Repeat),
     );
     assert!(out.chunks(4).all(|p| p == [0, 255, 0, 255]));
-    let out = gradient_canvas(16, 1, geometry, ColorLine::new([], GradientExtend::Pad));
+    let out = gradient_canvas(16, 1, geometry, ColorLine::new([], Extend::Pad));
     assert!(out.iter().all(|&b| b == 0));
 
     // Interpolation is in premultiplied color: from opaque red to transparent, the color
     // does not darken towards black, it only fades.
-    let fade = ColorLine::new([s(0.0, red), stop(1.0, 0, 0, 255, 0)], GradientExtend::Pad);
+    let fade = ColorLine::new([s(0.0, red), stop(1.0, 0, 0, 255, 0)], Extend::Pad);
     let out = gradient_canvas(16, 1, geometry, fade);
     let mid = px(&out, 16, 1, 0); // t 0.375
     assert!(near(mid, [159, 0, 0, 159], 1), "{mid:?}");
@@ -612,27 +804,20 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
 
 #[test]
 fn clip_glyph_and_clip_box_intersect() {
-    let glyphs = Shapes::rects(&[(0.0, 0.0, 10.0, 16.0), (6.0, 0.0, 16.0, 16.0)]);
-    let mut r = ColrRaster::new(16, 16, flip(16)).with_outlines(&glyphs);
-    r.push_clip_box(RectF {
-        x_min: 0.0,
-        y_min: 4.0,
-        x_max: 16.0,
-        y_max: 12.0,
-    });
-    r.outline_glyph(GlyphId(1));
-    r.push_clip();
-    r.outline_glyph(GlyphId(2));
-    r.push_clip();
-    r.paint(solid(255, 0, 0, 255));
+    let mut glyphs = Shapes::rects(&[(0.0, 0.0, 10.0, 16.0), (6.0, 0.0, 16.0, 16.0)]);
+    let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
+    r.push_clip_box(clip_box(0.0, 4.0, 16.0, 12.0));
+    r.push_clip_glyph(gid(1));
+    r.push_clip_glyph(gid(2));
+    r.fill(solid(255, 0, 0, 255));
     r.pop_clip();
-    // The inner outline was used up by its clip: this fills glyph 1 within the box.
-    r.paint(solid(0, 255, 0, 255));
+    // Glyph 1 within the box.
+    r.fill(solid(0, 255, 0, 255));
     r.pop_clip();
     r.pop_clip();
     // No clips left: this fills everything that is still empty (below the others).
-    r.push_layer(CompositeMode::DestinationOver);
-    r.paint(solid(0, 0, 255, 255));
+    r.push_layer(CompositeMode::DestOver);
+    r.fill(solid(0, 0, 255, 255));
     r.pop_layer();
     let out = r.finish();
     for y in 0..16 {
@@ -647,19 +832,12 @@ fn clip_glyph_and_clip_box_intersect() {
         }
     }
 
-    // The red paint is clipped by both glyphs and the box.
-    let mut r = ColrRaster::new(16, 16, flip(16)).with_outlines(&glyphs);
-    r.push_clip_box(RectF {
-        x_min: 0.0,
-        y_min: 4.0,
-        x_max: 16.0,
-        y_max: 12.0,
-    });
-    r.outline_glyph(GlyphId(1));
-    r.push_clip();
-    r.outline_glyph(GlyphId(2));
-    r.push_clip();
-    r.paint(solid(255, 0, 0, 255));
+    // The red fill is clipped by both glyphs and the box.
+    let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
+    r.push_clip_box(clip_box(0.0, 4.0, 16.0, 12.0));
+    r.push_clip_glyph(gid(1));
+    r.push_clip_glyph(gid(2));
+    r.fill(solid(255, 0, 0, 255));
     let out = r.finish();
     for y in 0..16 {
         for x in 0..16 {
@@ -671,11 +849,10 @@ fn clip_glyph_and_clip_box_intersect() {
 
     // A clip pushed inside a layer is popped before the layer composites, and the layer's
     // content keeps its clip.
-    let mut r = ColrRaster::new(16, 16, flip(16)).with_outlines(&glyphs);
-    r.push_layer(CompositeMode::SourceOver);
-    r.outline_glyph(GlyphId(1));
-    r.push_clip();
-    r.paint(solid(255, 255, 255, 255));
+    let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
+    r.push_layer(CompositeMode::SrcOver);
+    r.push_clip_glyph(gid(1));
+    r.fill(solid(255, 255, 255, 255));
     r.pop_clip();
     r.pop_layer();
     let out = r.finish();
@@ -690,16 +867,16 @@ fn layers_composite_with_every_mode() {
     // Compositing and Blending Level 1 formulas (in f64, rounded).
     let expected = [
         (CompositeMode::Clear, [0, 0, 0, 0]),
-        (CompositeMode::Source, [122, 61, 31, 153]),
-        (CompositeMode::Destination, [26, 90, 115, 128]),
-        (CompositeMode::SourceOver, [133, 97, 77, 204]),
-        (CompositeMode::DestinationOver, [87, 120, 131, 204]),
-        (CompositeMode::SourceIn, [61, 31, 15, 77]),
-        (CompositeMode::DestinationIn, [15, 54, 69, 77]),
-        (CompositeMode::SourceOut, [61, 30, 15, 76]),
-        (CompositeMode::DestinationOut, [10, 36, 46, 51]),
-        (CompositeMode::SourceAtop, [72, 67, 62, 128]),
-        (CompositeMode::DestinationAtop, [76, 84, 85, 153]),
+        (CompositeMode::Src, [122, 61, 31, 153]),
+        (CompositeMode::Dest, [26, 90, 115, 128]),
+        (CompositeMode::SrcOver, [133, 97, 77, 204]),
+        (CompositeMode::DestOver, [87, 120, 131, 204]),
+        (CompositeMode::SrcIn, [61, 31, 15, 77]),
+        (CompositeMode::DestIn, [15, 54, 69, 77]),
+        (CompositeMode::SrcOut, [61, 30, 15, 76]),
+        (CompositeMode::DestOut, [10, 36, 46, 51]),
+        (CompositeMode::SrcAtop, [72, 67, 62, 128]),
+        (CompositeMode::DestAtop, [76, 84, 85, 153]),
         (CompositeMode::Xor, [71, 66, 61, 127]),
         (CompositeMode::Plus, [148, 151, 146, 255]),
         (CompositeMode::Screen, [136, 129, 132, 204]),
@@ -713,24 +890,23 @@ fn layers_composite_with_every_mode() {
         (CompositeMode::Difference, [117, 90, 115, 204]),
         (CompositeMode::Exclusion, [123, 108, 118, 204]),
         (CompositeMode::Multiply, [83, 88, 75, 204]),
-        (CompositeMode::Hue, [142, 102, 79, 204]),
-        (CompositeMode::Saturation, [91, 119, 127, 204]),
-        (CompositeMode::Color, [138, 103, 83, 204]),
-        (CompositeMode::Luminosity, [81, 115, 125, 204]),
+        (CompositeMode::HslHue, [142, 102, 79, 204]),
+        (CompositeMode::HslSaturation, [91, 119, 127, 204]),
+        (CompositeMode::HslColor, [138, 103, 83, 204]),
+        (CompositeMode::HslLuminosity, [81, 115, 125, 204]),
     ];
     assert_eq!(expected.len(), 28);
-    let glyphs = Shapes::rects(&[(0.0, 0.0, 2.0, 2.0)]);
+    let mut glyphs = Shapes::rects(&[(0.0, 0.0, 2.0, 2.0)]);
     for (mode, want) in expected {
-        // What ttf-parser emits for PaintGlyph(PaintComposite(source, mode, backdrop)).
-        let mut r = ColrRaster::new(2, 2, flip(2)).with_outlines(&glyphs);
-        r.outline_glyph(GlyphId(1));
-        r.push_clip();
-        r.push_layer(CompositeMode::SourceOver);
-        r.paint(solid(51, 179, 230, 128));
+        // What read-fonts sends for PaintGlyph(PaintComposite(source, mode, backdrop)).
+        let mut r = raster(2, 2, flip(2)).with_outlines(&mut glyphs);
+        r.push_clip_glyph(gid(1));
+        r.push_layer(CompositeMode::SrcOver);
+        r.fill(solid(51, 179, 230, 128));
         r.push_layer(mode);
-        r.paint(solid(204, 102, 51, 153));
-        r.pop_layer();
-        r.pop_layer();
+        r.fill(solid(204, 102, 51, 153));
+        r.pop_layer_with_mode(mode);
+        r.pop_layer_with_mode(CompositeMode::SrcOver);
         r.pop_clip();
         let out = r.finish();
         for p in out.chunks(4) {
@@ -738,14 +914,24 @@ fn layers_composite_with_every_mode() {
             assert!(near(got, want, 1), "{mode:?}: {got:?} vs {want:?}");
         }
     }
+    // A mode the format does not define is Clear, as the `COLR` chapter asks ("If an
+    // unrecognized value is encountered, COMPOSITE_CLEAR must be used"): the backdrop and the
+    // source both go, and the drawing is not degraded.
+    let mut r = raster(2, 2, flip(2));
+    r.fill(solid(0, 0, 255, 255));
+    r.push_layer(CompositeMode::Unknown);
+    r.fill(solid(255, 0, 0, 255));
+    r.pop_layer();
+    assert!(!r.degraded());
+    assert!(r.finish().iter().all(|&b| b == 0));
 }
 
 #[test]
 fn antialiased_edges_partial_coverage() {
-    let glyphs = Shapes::rects(&[(0.0, 0.0, 2.5, 4.0), (0.0, 0.0, 4.0, 2.5)]);
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
-    r.outline_glyph(GlyphId(1));
-    r.paint(solid(255, 255, 255, 255));
+    let mut glyphs = Shapes::rects(&[(0.0, 0.0, 2.5, 4.0), (0.0, 0.0, 4.0, 2.5)]);
+    let white = || solid(255, 255, 255, 255);
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
+    r.fill_glyph(gid(1), None, white());
     let out = r.finish();
     assert_eq!(px(&out, 4, 1, 0), [255; 4]);
     assert!(
@@ -756,11 +942,9 @@ fn antialiased_edges_partial_coverage() {
     assert_eq!(px(&out, 4, 3, 0), [0; 4]);
 
     // Coverage multiplies: half a clip edge times half an outline edge is a quarter.
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
-    r.outline_glyph(GlyphId(1));
-    r.push_clip();
-    r.outline_glyph(GlyphId(2));
-    r.paint(solid(255, 255, 255, 255));
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
+    r.push_clip_glyph(gid(1));
+    r.fill_glyph(gid(2), None, white());
     r.pop_clip();
     let out = r.finish();
     // Pixel (2, 1) is font x 2..3, y 2..3: half inside each rectangle.
@@ -774,13 +958,12 @@ fn antialiased_edges_partial_coverage() {
     assert_eq!(px(&out, 4, 1, 2), [255; 4]);
 
     // A diagonal edge gives graded coverage.
-    let tri = Shapes(vec![
+    let mut tri = Shapes(vec![
         Vec::new(),
         vec![vec![(0.0, 0.0), (8.0, 0.0), (0.0, 8.0)]],
     ]);
-    let mut r = ColrRaster::new(8, 8, flip(8)).with_outlines(&tri);
-    r.outline_glyph(GlyphId(1));
-    r.paint(solid(255, 255, 255, 255));
+    let mut r = raster(8, 8, flip(8)).with_outlines(&mut tri);
+    r.fill_glyph(gid(1), None, white());
     let out = r.finish();
     // On the diagonal each pixel is half covered.
     for x in 0..8 {
@@ -794,8 +977,8 @@ fn antialiased_edges_partial_coverage() {
 
 #[test]
 fn nan_and_huge_inputs_never_panic() {
-    let glyphs = Shapes::rects(&[(0.0, 0.0, 8.0, 8.0), (-1e30, -1e30, 1e30, 1e30)]);
-    let nan_glyph = Shapes(vec![
+    let mut glyphs = Shapes::rects(&[(0.0, 0.0, 8.0, 8.0), (-1e30, -1e30, 1e30, 1e30)]);
+    let mut nan_glyph = Shapes(vec![
         Vec::new(),
         vec![vec![(0.0, 0.0), (f32::NAN, 3.0), (0.0, 8.0)]],
     ]);
@@ -805,88 +988,69 @@ fn nan_and_huge_inputs_never_panic() {
     // A NaN in the font-to-pixel transform: nothing can be placed, nothing is drawn.
     let mut bad = flip(8);
     bad.a = f32::NAN;
-    let mut r = ColrRaster::new(8, 8, bad).with_outlines(&glyphs);
-    r.outline_glyph(GlyphId(1));
-    r.paint(white());
+    let mut r = raster(8, 8, bad).with_outlines(&mut glyphs);
+    r.fill_glyph(gid(1), None, white());
     r.paint_gradient(&Gradient {
         geometry: Geometry::Sweep {
             center: (4.0, 4.0),
             start: 0.0,
             end: 360.0,
         },
-        line: black_to_white(GradientExtend::Pad),
+        line: black_to_white(Extend::Pad),
     });
     assert_eq!(filled(&r.finish()), 0);
 
     // NaN and infinite transforms are skipped with their pops, and draw nothing inside.
     for t in [
-        Transform::new(f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0),
-        Transform::new(f32::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0),
-        Transform::new(1e30, 0.0, 0.0, 1e30, 0.0, 0.0),
+        matrix(f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0),
+        matrix(f32::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0),
+        matrix(1e30, 0.0, 0.0, 1e30, 0.0, 0.0),
     ] {
-        let mut r = ColrRaster::new(8, 8, flip(8)).with_outlines(&glyphs);
-        r.push_transform(Transform::new_scale(1e20, 1e20));
+        let mut r = raster(8, 8, flip(8)).with_outlines(&mut glyphs);
+        r.push_transform(scale(1e20, 1e20));
         r.push_transform(t);
-        r.outline_glyph(GlyphId(1));
-        r.paint(white());
+        r.fill_glyph(gid(1), None, white());
         r.pop_transform();
         r.pop_transform();
-        r.outline_glyph(GlyphId(1));
-        r.paint(solid(255, 0, 0, 255));
+        r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
         let out = r.finish();
         assert!(out.chunks(4).all(|p| p == [255, 0, 0, 255]), "{t:?}");
     }
 
     // Huge but finite geometry: a rectangle far larger than the canvas covers it.
-    let mut r = ColrRaster::new(8, 8, flip(8)).with_outlines(&glyphs);
-    r.outline_glyph(GlyphId(2));
-    r.paint(white());
+    let mut r = raster(8, 8, flip(8)).with_outlines(&mut glyphs);
+    r.fill_glyph(gid(2), None, white());
     assert_eq!(filled(&r.finish()), 64);
-    let mut r = ColrRaster::new(8, 8, flip(8)).with_outlines(&glyphs);
-    r.push_transform(Transform::new_scale(32767.0, 32767.0));
-    r.push_transform(Transform::new_scale(32767.0, 32767.0));
-    r.outline_glyph(GlyphId(1));
-    r.push_clip();
-    r.paint(white());
+    let mut r = raster(8, 8, flip(8)).with_outlines(&mut glyphs);
+    r.push_transform(scale(32767.0, 32767.0));
+    r.push_transform(scale(32767.0, 32767.0));
+    r.push_clip_glyph(gid(1));
+    r.fill(white());
     r.pop_clip();
     r.pop_transform();
     r.pop_transform();
     let _ = r.finish();
 
     // An outline with a NaN point fills nothing, as a clip too.
-    let mut r = ColrRaster::new(8, 8, flip(8)).with_outlines(&nan_glyph);
-    r.outline_glyph(GlyphId(1));
-    r.paint(white());
-    r.outline_glyph(GlyphId(1));
-    r.push_clip();
-    r.paint(white());
+    let mut r = raster(8, 8, flip(8)).with_outlines(&mut nan_glyph);
+    r.fill_glyph(gid(1), None, white());
+    r.push_clip_glyph(gid(1));
+    r.fill(white());
     r.pop_clip();
     // Glyphs with no outline, or unknown, likewise.
-    r.outline_glyph(GlyphId(0));
-    r.paint(white());
-    r.outline_glyph(GlyphId(500));
-    r.push_clip();
-    r.paint(white());
+    r.fill_glyph(gid(0), None, white());
+    r.push_clip_glyph(gid(500));
+    r.fill(white());
     r.pop_clip();
     assert_eq!(filled(&r.finish()), 0);
 
     // NaN and infinite clip boxes.
-    let mut r = ColrRaster::new(8, 8, flip(8));
-    r.push_clip_box(RectF {
-        x_min: f32::NAN,
-        y_min: 0.0,
-        x_max: 4.0,
-        y_max: 4.0,
-    });
-    r.paint(white());
+    let mut r = raster(8, 8, flip(8));
+    r.push_clip_box(clip_box(f32::NAN, 0.0, 4.0, 4.0));
+    r.fill(white());
     r.pop_clip();
-    r.push_clip_box(RectF {
-        x_min: f32::NEG_INFINITY,
-        y_min: 0.0,
-        x_max: f32::INFINITY,
-        y_max: 4.0,
-    });
-    r.paint(white());
+    r.push_clip_box(clip_box(f32::NEG_INFINITY, 0.0, f32::INFINITY, 4.0));
+    r.fill(white());
     r.pop_clip();
     assert_eq!(filled(&r.finish()), 0);
 
@@ -895,12 +1059,14 @@ fn nan_and_huge_inputs_never_panic() {
         Geometry::Linear {
             p0: (f32::NAN, 0.0),
             p1: (4.0, 0.0),
-            p2: (0.0, 4.0),
         },
         Geometry::Linear {
             p0: (0.0, 0.0),
             p1: (1e-30, 0.0),
-            p2: (0.0, 1e30),
+        },
+        Geometry::Linear {
+            p0: (0.0, 0.0),
+            p1: (1e30, 1e30),
         },
         Geometry::Radial {
             c0: (0.0, 0.0),
@@ -925,27 +1091,22 @@ fn nan_and_huge_inputs_never_panic() {
             end: 1e30,
         },
     ] {
-        for extend in [
-            GradientExtend::Pad,
-            GradientExtend::Repeat,
-            GradientExtend::Reflect,
-        ] {
+        for extend in [Extend::Pad, Extend::Repeat, Extend::Reflect] {
             let _ = gradient_canvas(8, 8, geometry, black_to_white(extend));
         }
     }
     let huge_stops = ColorLine::new(
         [stop(-1e30, 0, 0, 0, 255), stop(1e30, 255, 255, 255, 255)],
-        GradientExtend::Repeat,
+        Extend::Repeat,
     );
     let geometry = Geometry::Linear {
         p0: (0.0, 0.0),
         p1: (4.0, 0.0),
-        p2: (0.0, 4.0),
     };
     let _ = gradient_canvas(8, 8, geometry, huge_stops);
     let nan_stops = ColorLine::new(
         [stop(f32::NAN, 0, 0, 0, 255), stop(1.0, 255, 255, 255, 255)],
-        GradientExtend::Pad,
+        Extend::Pad,
     );
     assert_eq!(filled(&gradient_canvas(8, 8, geometry, nan_stops)), 0);
 
@@ -957,24 +1118,23 @@ fn nan_and_huge_inputs_never_panic() {
         (MAX_SIDE + 1, 4),
         (100_000, 100_000),
     ] {
-        let mut r = ColrRaster::new(w, h, flip(h)).with_outlines(&glyphs);
-        r.outline_glyph(GlyphId(1));
-        r.push_clip();
+        let mut r = raster(w, h, flip(h)).with_outlines(&mut glyphs);
+        r.push_clip_glyph(gid(1));
         r.push_layer(CompositeMode::Xor);
-        r.paint(white());
+        r.fill(white());
         r.pop_layer();
         r.pop_clip();
         assert!(r.finish().is_empty(), "{w}x{h}");
     }
 
     // Pops with nothing pushed, and pushes never popped.
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     r.pop_clip();
     r.pop_layer();
     r.pop_transform();
-    r.paint(solid(0, 0, 255, 255));
-    r.push_layer(CompositeMode::Source);
-    r.paint(solid(255, 0, 0, 128));
+    r.fill(solid(0, 0, 255, 255));
+    r.push_layer(CompositeMode::Src);
+    r.fill(solid(255, 0, 0, 128));
     let out = r.finish();
     assert!(
         out.chunks(4).all(|p| p == [128, 0, 0, 128]),
@@ -983,33 +1143,32 @@ fn nan_and_huge_inputs_never_panic() {
 }
 
 #[test]
-fn painter_calls_past_the_budget_are_ignored() {
-    let mut r = ColrRaster::new(4, 4, flip(4));
+fn sink_calls_past_the_budget_are_ignored() {
+    let mut r = raster(4, 4, flip(4));
     for _ in 0..MAX_PAINT_CALLS / 2 {
-        r.push_transform(Transform::default());
+        r.push_transform(Matrix::default());
         r.pop_transform();
     }
     assert!(!r.degraded());
-    r.paint(solid(255, 0, 0, 255));
+    r.fill(solid(255, 0, 0, 255));
     assert!(r.degraded(), "over the budget");
     assert!(r.finish().iter().all(|&b| b == 0), "nothing painted");
 }
 
 #[test]
 fn deep_nesting_is_capped() {
-    let glyphs = Shapes::rects(&[(0.0, 0.0, 4.0, 4.0)]);
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
+    let mut glyphs = Shapes::rects(&[(0.0, 0.0, 4.0, 4.0)]);
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     for _ in 0..1000 {
-        r.push_layer(CompositeMode::SourceOver);
-        r.outline_glyph(GlyphId(1));
-        r.push_clip();
-        r.push_transform(Transform::new_translate(0.0, 0.0));
+        r.push_layer(CompositeMode::SrcOver);
+        r.push_clip_glyph(gid(1));
+        r.push_transform(translate(0.0, 0.0));
     }
     assert!(r.layers.len() <= MAX_DEPTH, "{}", r.layers.len());
     assert!(r.clips.len() <= MAX_DEPTH);
     assert!(r.transforms.len() <= MAX_DEPTH + 1);
     // Below the cap nothing is drawn (the graph is too deep to trust).
-    r.paint(solid(255, 0, 0, 255));
+    r.fill(solid(255, 0, 0, 255));
     for _ in 0..1000 {
         r.pop_transform();
         r.pop_clip();
@@ -1017,15 +1176,15 @@ fn deep_nesting_is_capped() {
     }
     assert!(r.layers.is_empty() && r.clips.is_empty() && r.transforms.len() == 1);
     // Balanced again: drawing works.
-    r.paint(solid(0, 255, 0, 255));
+    r.fill(solid(0, 255, 0, 255));
     let out = r.finish();
     assert!(out.chunks(4).all(|p| p == [0, 255, 0, 255]));
 
     // The offscreen memory is bounded as well as the depth: at the largest canvas only a
     // few layers fit the budget.
-    let mut r = ColrRaster::new(MAX_SIDE, MAX_SIDE, flip(MAX_SIDE));
+    let mut r = raster(MAX_SIDE, MAX_SIDE, flip(MAX_SIDE));
     for _ in 0..MAX_DEPTH {
-        r.push_layer(CompositeMode::SourceOver);
+        r.push_layer(CompositeMode::SrcOver);
     }
     assert!(r.layers.len() < MAX_DEPTH);
     assert!(r.stack_bytes() <= MAX_STACK_BYTES);
@@ -1033,46 +1192,45 @@ fn deep_nesting_is_capped() {
 
 #[test]
 fn pushes_nested_in_an_ignored_push_stay_ignored() {
-    let glyphs = Shapes::rects(&[(0.0, 0.0, 4.0, 4.0)]);
+    let mut glyphs = Shapes::rects(&[(0.0, 0.0, 4.0, 4.0)]);
     let red = || solid(255, 0, 0, 255);
-    // Transform: the translate nested in a NaN transform is ignored too, so the paint
-    // after its pop is still inside the NaN subtree.
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
-    r.push_transform(Transform::new(f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0));
-    r.push_transform(Transform::new_translate(1.0, 0.0));
-    r.paint(red());
+    // Transform: the translate nested in a NaN transform is ignored too, so the fill after
+    // its pop is still inside the NaN subtree.
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
+    r.push_transform(matrix(f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0));
+    r.push_transform(translate(1.0, 0.0));
+    r.fill(red());
     r.pop_transform();
-    r.paint(red());
+    r.fill(red());
     r.pop_transform();
     assert!(r.finish().iter().all(|&b| b == 0), "transform");
 
     // Clip: a layer nested under a clip past the depth cap is ignored too, so its Clear
     // never reaches the canvas.
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
-    r.paint(solid(0, 0, 255, 255));
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
+    r.fill(solid(0, 0, 255, 255));
     for _ in 0..=MAX_DEPTH {
-        r.outline_glyph(GlyphId(1));
-        r.push_clip();
+        r.push_clip_glyph(gid(1));
     }
     r.push_layer(CompositeMode::Clear);
-    r.paint(red());
+    r.fill(red());
     r.pop_layer();
-    r.paint(red());
+    r.fill(red());
     for _ in 0..=MAX_DEPTH {
         r.pop_clip();
     }
     assert!(r.finish().chunks(4).all(|p| p == [0, 0, 255, 255]), "clip");
 
-    // Layer: past the depth cap, nested layers and the paints between their pops are
+    // Layer: past the depth cap, nested layers and the fills between their pops are
     // ignored with it.
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     for _ in 0..=MAX_DEPTH {
-        r.push_layer(CompositeMode::SourceOver);
+        r.push_layer(CompositeMode::SrcOver);
     }
-    r.push_layer(CompositeMode::SourceOver);
-    r.paint(red());
+    r.push_layer(CompositeMode::SrcOver);
+    r.fill(red());
     r.pop_layer();
-    r.paint(red());
+    r.fill(red());
     for _ in 0..=MAX_DEPTH {
         r.pop_layer();
     }
@@ -1081,61 +1239,49 @@ fn pushes_nested_in_an_ignored_push_stay_ignored() {
 
 #[test]
 fn degraded_reports_what_could_not_be_drawn() {
-    let glyphs = Shapes::rects(&[(0.0, 0.0, 4.0, 4.0)]);
-    let nan_glyph = Shapes(vec![
+    let mut glyphs = Shapes::rects(&[(0.0, 0.0, 4.0, 4.0)]);
+    let mut nan_glyph = Shapes(vec![
         Vec::new(),
         vec![vec![(0.0, 0.0), (f32::NAN, 3.0), (0.0, 4.0)]],
     ]);
-    let red = || solid(255, 0, 0, 255);
     // A faithful draw is not degraded, even with a gradient the spec says not to draw.
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
-    r.outline_glyph(GlyphId(1));
-    r.push_clip();
-    r.paint(red());
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
+    r.push_clip_glyph(gid(1));
+    r.fill(solid(255, 0, 0, 255));
     r.paint_gradient(&Gradient {
         geometry: Geometry::Linear {
             p0: (0.0, 0.0),
             p1: (0.0, 0.0),
-            p2: (0.0, 4.0),
         },
-        line: black_to_white(GradientExtend::Pad),
+        line: black_to_white(Extend::Pad),
     });
     r.pop_clip();
     assert!(!r.degraded());
+    drop(r);
 
     type Step = fn(&mut ColrRaster<'_>);
     let cases: [(&str, Step); 7] = [
         ("non-finite transform", |r| {
-            r.push_transform(Transform::new(f32::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0));
+            r.push_transform(matrix(f32::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0));
             r.pop_transform();
         }),
         ("layer depth cap", |r| {
             for _ in 0..=MAX_DEPTH {
-                r.push_layer(CompositeMode::SourceOver);
+                r.push_layer(CompositeMode::SrcOver);
             }
         }),
         ("clip depth cap", |r| {
             for _ in 0..=MAX_DEPTH {
-                r.push_clip_box(RectF {
-                    x_min: 0.0,
-                    y_min: 0.0,
-                    x_max: 4.0,
-                    y_max: 4.0,
-                });
+                r.push_clip_box(clip_box(0.0, 0.0, 4.0, 4.0));
             }
         }),
         ("transform depth cap", |r| {
             for _ in 0..=MAX_DEPTH {
-                r.push_transform(Transform::new_translate(0.0, 0.0));
+                r.push_transform(translate(0.0, 0.0));
             }
         }),
         ("non-finite clip box", |r| {
-            r.push_clip_box(RectF {
-                x_min: f32::NAN,
-                y_min: 0.0,
-                x_max: 4.0,
-                y_max: 4.0,
-            });
+            r.push_clip_box(clip_box(f32::NAN, 0.0, 4.0, 4.0));
             r.pop_clip();
         }),
         ("non-finite gradient", |r| {
@@ -1146,7 +1292,7 @@ fn degraded_reports_what_could_not_be_drawn() {
                     c1: (2.0, 2.0),
                     r1: 2.0,
                 },
-                line: black_to_white(GradientExtend::Pad),
+                line: black_to_white(Extend::Pad),
             });
         }),
         ("non-finite stop", |r| {
@@ -1156,31 +1302,37 @@ fn degraded_reports_what_could_not_be_drawn() {
                     start: 0.0,
                     end: 360.0,
                 },
-                line: ColorLine::new([stop(f32::INFINITY, 0, 0, 0, 255)], GradientExtend::Pad),
+                line: ColorLine::new([stop(f32::INFINITY, 0, 0, 0, 255)], Extend::Pad),
             });
         }),
     ];
     for (name, step) in cases {
-        let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&glyphs);
+        let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
         step(&mut r);
         assert!(r.degraded(), "{name}");
     }
-    // A paint skipped inside an ignored subtree.
-    let mut r = ColrRaster::new(4, 4, flip(4));
+    // A fill skipped inside an ignored subtree.
+    let mut r = raster(4, 4, flip(4));
     for _ in 0..MAX_DEPTH {
-        r.push_layer(CompositeMode::SourceOver);
+        r.push_layer(CompositeMode::SrcOver);
     }
     assert!(!r.degraded(), "at the cap, not past it");
     // A layer dropped by the memory budget.
-    let mut r = ColrRaster::new(MAX_SIDE, MAX_SIDE, flip(MAX_SIDE));
+    let mut r = raster(MAX_SIDE, MAX_SIDE, flip(MAX_SIDE));
     for _ in 0..5 {
-        r.push_layer(CompositeMode::SourceOver);
+        r.push_layer(CompositeMode::SrcOver);
     }
     assert!(r.layers.len() < 5 && r.degraded(), "budget");
     // An outline with a NaN point.
-    let mut r = ColrRaster::new(4, 4, flip(4)).with_outlines(&nan_glyph);
-    r.outline_glyph(GlyphId(1));
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut nan_glyph);
+    r.push_clip_glyph(gid(1));
     assert!(r.degraded(), "NaN outline");
+    // An outline that needs more working memory than the painter grants.
+    let mut refusing = Refusing;
+    let mut r = raster(4, 4, flip(4)).with_outlines(&mut refusing);
+    r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
+    assert!(r.degraded(), "refused memory");
+    assert!(r.finish().iter().all(|&b| b == 0));
     // A canvas that cannot be drawn at all.
     for (w, h, to_px) in [
         (0, 4, flip(4)),
@@ -1199,11 +1351,107 @@ fn degraded_reports_what_could_not_be_drawn() {
 }
 
 #[test]
+fn outlines_past_the_point_bound_degrade() {
+    use crate::raster::outline::MAX_OUTLINE_POINTS;
+    // One contour of `n` points on a circle of radius 6 around (8, 8).
+    let ring = |n: usize| {
+        let points = (0..n)
+            .map(|k| {
+                let a = k as f32 / n as f32 * std::f32::consts::TAU;
+                (8.0 + 6.0 * a.cos(), 8.0 + 6.0 * a.sin())
+            })
+            .collect();
+        Shapes(vec![Vec::new(), vec![points]])
+    };
+    // At the bound the outline is drawn.
+    let mut glyphs = ring(MAX_OUTLINE_POINTS);
+    let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
+    r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
+    assert!(!r.degraded());
+    assert_eq!(px(&r.finish(), 16, 8, 8), [255, 0, 0, 255]);
+    // One point more and it is not kept: nothing is drawn, and the drawing is degraded.
+    let mut glyphs = ring(MAX_OUTLINE_POINTS + 1);
+    let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
+    r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
+    assert!(r.degraded());
+    assert!(r.finish().iter().all(|&b| b == 0));
+}
+
+/// Glyph 1: one contour of `quads` quadratic curves swinging between font x -1 and 1 through
+/// y 1 and -1, with an outline budget of `budget` points.
+struct Swinging {
+    quads: usize,
+    budget: usize,
+}
+
+impl GlyphOutlines for Swinging {
+    fn outline(&mut self, _: GlyphId, sink: &mut dyn PathSink) -> OutlineFound {
+        sink.move_to(-1.0, 0.0);
+        for k in 0..self.quads {
+            let (x, y) = if k % 2 == 0 { (1.0, 1.0) } else { (-1.0, -1.0) };
+            sink.quad_to(0.0, y, x, 0.0);
+        }
+        sink.close();
+        OutlineFound::Drawn
+    }
+
+    fn points_left(&self) -> usize {
+        self.budget
+    }
+
+    fn spend(&mut self, points: usize) {
+        self.budget = self.budget.saturating_sub(points);
+    }
+}
+
+#[test]
+fn flattening_spends_the_glyph_outline_budget() {
+    // At 2^20 px per unit every curve crosses the 16 px canvas and takes 256 segments: one
+    // clip of 1,000 curves flattens into 256,002 points. A budget of 300,000 takes one such
+    // clip; the second finds 43,998 points left, makes none and degrades the drawing.
+    let s = 1_048_576.0;
+    let to_px = Affine {
+        a: s,
+        b: 0.0,
+        c: 0.0,
+        d: -s,
+        e: 8.0,
+        f: 8.0,
+    };
+    let mut curves = Swinging {
+        quads: 1_000,
+        budget: 300_000,
+    };
+    let before = path::flattened_so_far();
+    let mut r = raster(16, 16, to_px).with_outlines(&mut curves);
+    r.push_clip_glyph(gid(1));
+    assert!(!r.degraded());
+    let first = path::flattened_so_far() - before;
+    r.push_clip_glyph(gid(1));
+    assert!(r.degraded(), "the budget is spent");
+    assert_eq!(
+        path::flattened_so_far() - before,
+        first,
+        "the second made no point"
+    );
+    drop(r);
+    assert_eq!(curves.budget, 300_000 - 256_002);
+    // A clip past the bound of one path is refused whatever the budget.
+    let mut curves = Swinging {
+        quads: 1_100,
+        budget: usize::MAX,
+    };
+    let mut r = raster(16, 16, to_px).with_outlines(&mut curves);
+    r.push_clip_glyph(gid(1));
+    assert!(r.degraded());
+}
+
+#[test]
 fn far_geometry_is_clipped_not_bent() {
     // The edge (-100000, 0) to (500, 1000) crosses y = 990 near x = -502, so on that row
     // the shape to its left covers nothing at x >= 0. Clamping each axis to ±4096 px (as
     // before) moved the far end to (-4096, 0) and bent the edge right across x 0..454.
-    let shape = Shapes(vec![
+    let mut shape = Shapes(vec![
         Vec::new(),
         vec![vec![
             (-100_000.0, 0.0),
@@ -1211,9 +1459,8 @@ fn far_geometry_is_clipped_not_bent() {
             (-100_000.0, 1000.0),
         ]],
     ]);
-    let mut r = ColrRaster::new(512, 1000, Affine::IDENTITY).with_outlines(&shape);
-    r.outline_glyph(GlyphId(1));
-    r.paint(solid(255, 255, 255, 255));
+    let mut r = raster(512, 1000, Affine::IDENTITY).with_outlines(&mut shape);
+    r.fill_glyph(gid(1), None, solid(255, 255, 255, 255));
     assert!(!r.degraded());
     let out = r.finish();
     for x in 0..=454 {
@@ -1266,9 +1513,120 @@ fn color_line(extend: u8, stops: &[(f32, u16, f32)]) -> Vec<u8> {
     t
 }
 
+/// A gradient paint of `format` whose color line follows its `fields` (the geometry, after
+/// the format byte and the color line's Offset24).
+fn gradient_paint(format: u8, fields: &[i16], line: &[u8]) -> Vec<u8> {
+    let at = 4 + 2 * fields.len() as u32;
+    let mut p = vec![format];
+    p.extend(&at.to_be_bytes()[1..]);
+    for f in fields {
+        p.extend(f.to_be_bytes());
+    }
+    p.extend(line);
+    p
+}
+
+/// The Latin fixture with a `COLR` table of `bases` and a `CPAL` of `colors`.
+fn colr_font(bases: &[(u16, Vec<u8>)], colors: &[[u8; 4]]) -> Vec<u8> {
+    use crate::test_support::{cpal_table, latin_bytes, with_table};
+    let colr = with_table(&latin_bytes(), b"COLR", &colr_v1(bases));
+    with_table(&colr, b"CPAL", &cpal_table(colors))
+}
+
+/// Glyph `glyph` of `bytes` painted by read-fonts into a `w` x `h` raster at `to_px`, with
+/// palette 0 and the font's own outlines: the pixels, and whether the drawing is degraded.
+fn paint_from_font(bytes: &[u8], glyph: u16, w: u32, h: u32, to_px: Affine) -> (Vec<u8>, bool) {
+    let model = read_fonts::model::Font::new(bytes.to_vec(), 0).expect("model");
+    let palette = model.palettes().get(0).expect("palette 0").colors();
+    let mut scratch = crate::raster::outline::OutlineScratch::default();
+    let mut outlines = ModelOutlines::new(&model, &mut scratch);
+    let mut r = ColrRaster::new(w, h, to_px)
+        .with_palette(palette)
+        .with_outlines(&mut outlines);
+    model
+        .color_glyphs()
+        .get(GlyphId::new(u32::from(glyph)))
+        .expect("a color glyph")
+        .paint(&mut r)
+        .expect("painted");
+    let degraded = r.degraded();
+    (r.finish(), degraded)
+}
+
+/// Black (palette 0) at offset 0 to white (palette 1) at 1, with `extend`.
+const BW: [[u8; 4]; 2] = [[0, 0, 0, 255], [255, 255, 255, 255]];
+
+#[test]
+fn three_point_linear_gradients_are_projected() {
+    // p0p2 at 45°: colors are constant along lines parallel to it, and p1 is projected onto
+    // the perpendicular through p0, at (2, -2). So t = (x - y) / 4, not x / 4.
+    let line = color_line(0, &[(0.0, 0, 1.0), (1.0, 1, 1.0)]);
+    let linear =
+        |p1: (i16, i16), p2: (i16, i16)| gradient_paint(4, &[0, 0, p1.0, p1.1, p2.0, p2.1], &line);
+    let bytes = colr_font(&[(1, linear((4, 0), (4, 4)))], &BW);
+    let (out, degraded) = paint_from_font(&bytes, 1, 8, 8, flip(8));
+    assert!(!degraded);
+    for y in 0..8 {
+        for x in 0..8 {
+            let (fx, fy) = centre(x, y, 8);
+            let want = grey((fx - fy) / 4.0);
+            assert!(
+                near(px(&out, 8, x, y), want, 1),
+                "pixel {x},{y}: {:?} vs {want:?}",
+                px(&out, 8, x, y)
+            );
+        }
+    }
+    // Ill-formed: p0 = p1, p0 = p2, or p1 on the line p0p2. read-fonts hands each over as a
+    // solid fill of the first stop's color.
+    for (p1, p2) in [((0, 0), (4, 4)), ((4, 0), (0, 0)), ((2, 2), (4, 4))] {
+        let bytes = colr_font(&[(1, linear(p1, p2))], &BW);
+        let (out, _) = paint_from_font(&bytes, 1, 4, 4, flip(4));
+        assert!(out.chunks(4).all(|p| p == [0, 0, 0, 255]), "{p1:?} {p2:?}");
+    }
+}
+
+#[test]
+fn sweep_angles_from_a_font_keep_their_direction() {
+    let sweep = |start: f32, end: f32, extend: u8| {
+        let mut p = vec![8, 0, 0, 12];
+        p.extend(8i16.to_be_bytes());
+        p.extend(8i16.to_be_bytes());
+        // The stored angles have a bias of 1.0: -1.0 is 0°, 1.0 is 360°.
+        p.extend(f2dot14(start / 180.0 - 1.0));
+        p.extend(f2dot14(end / 180.0 - 1.0));
+        p.extend(color_line(extend, &[(0.0, 0, 1.0), (1.0, 1, 1.0)]));
+        p
+    };
+    let paint = |p: Vec<u8>| paint_from_font(&colr_font(&[(1, p)], &BW), 1, 16, 16, flip(16)).0;
+    // 0° to 360°, counter-clockwise in font space: small angles (up and to the right on
+    // screen) are dark, angles near 360° (down and to the right) light.
+    let out = paint(sweep(0.0, 360.0, 0));
+    let angle_t = |x, y| {
+        let (fx, fy) = centre(x, y, 16);
+        (fy - 8.0).atan2(fx - 8.0).to_degrees().rem_euclid(360.0) / 360.0
+    };
+    for y in 0..16 {
+        for x in 0..16 {
+            assert!(near(px(&out, 16, x, y), grey(angle_t(x, y)), 1), "{x},{y}");
+        }
+    }
+    // Start larger than end: the color line runs clockwise. 90° → 0°: at 45°, t = 0.5, and
+    // straight down pads to the start color.
+    let out = paint(sweep(90.0, 0.0, 0));
+    assert!(near(px(&out, 16, 11, 4), grey(0.5), 1));
+    assert!(near(px(&out, 16, 8, 14), grey(0.0), 1));
+    // Equal angles: with repeat nothing is drawn; with pad the start color below that
+    // angle and the end color above it.
+    assert!(paint(sweep(90.0, 90.0, 1)).iter().all(|&b| b == 0));
+    let out = paint(sweep(90.0, 90.0, 0));
+    assert_eq!(px(&out, 16, 12, 6), [0, 0, 0, 255]);
+    assert_eq!(px(&out, 16, 4, 6), [255, 255, 255, 255]);
+}
+
 #[test]
 fn paints_a_colrv1_graph_from_a_font() {
-    use crate::test_support::{cpal_table, latin_bytes, latin_glyph, with_table};
+    use crate::test_support::latin_glyph;
     // Glyph 1: a sweep gradient around (16, 16) from 0° (red) to 360° (blue), stored
     // with the angle bias (-1.0 and 1.0). Glyph 2: the outline of "I" in palette red at
     // half alpha.
@@ -1284,15 +1642,13 @@ fn paints_a_colrv1_graph_from_a_font() {
     glyph.extend([2]);
     glyph.extend(0u16.to_be_bytes());
     glyph.extend(f2dot14(0.5));
-    let colr = colr_v1(&[(1, sweep), (2, glyph)]);
-    let cpal = cpal_table(&[[255, 0, 0, 255], [0, 0, 255, 255]]);
-    let bytes = with_table(&with_table(&latin_bytes(), b"COLR", &colr), b"CPAL", &cpal);
-    let face = ttf_parser::Face::parse(&bytes, 0).expect("face");
+    let bytes = colr_font(
+        &[(1, sweep), (2, glyph)],
+        &[[255, 0, 0, 255], [0, 0, 255, 255]],
+    );
 
-    let mut r = ColrRaster::new(32, 32, flip(32)).with_outlines(&face);
-    face.paint_color_glyph(GlyphId(1), 0, RgbaColor::new(0, 0, 0, 255), &mut r)
-        .expect("painted");
-    let out = r.finish();
+    let (out, degraded) = paint_from_font(&bytes, 1, 32, 32, flip(32));
+    assert!(!degraded);
     // Just above +x (screen: right, a little up) is the start: red. Just below it is the
     // end: blue. Straight left (180°) is halfway: premultiplied purple.
     assert!(
@@ -1311,8 +1667,11 @@ fn paints_a_colrv1_graph_from_a_font() {
         px(&out, 32, 1, 15)
     );
 
-    // The glyph clip comes from the face's real outline, scaled to 32 px per 1000 units.
-    let scale = 32.0 / f32::from(face.units_per_em());
+    // The glyph clip comes from the font's real outline, scaled to 32 px per 1000 units.
+    let upem = read_fonts::model::Font::new(bytes.clone(), 0)
+        .expect("model")
+        .units_per_em();
+    let scale = 32.0 / f32::from(upem);
     let to_px = Affine {
         a: scale,
         b: 0.0,
@@ -1321,10 +1680,7 @@ fn paints_a_colrv1_graph_from_a_font() {
         e: 0.0,
         f: 28.0,
     };
-    let mut r = ColrRaster::new(32, 32, to_px).with_outlines(&face);
-    face.paint_color_glyph(GlyphId(2), 0, RgbaColor::new(0, 0, 0, 255), &mut r)
-        .expect("painted");
-    let out = r.finish();
+    let (out, _) = paint_from_font(&bytes, 2, 32, 32, to_px);
     let painted: Vec<&[u8]> = out.chunks(4).filter(|p| p[3] > 0).collect();
     assert!(painted.len() > 20, "the I is drawn: {}", painted.len());
     assert!(painted.len() < 32 * 32 / 2, "and only the I");

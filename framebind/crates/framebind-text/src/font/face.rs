@@ -4,7 +4,7 @@
 //! inside a collection file. The scan reads each face's `name` table and its `fvar` named
 //! instances, so a chain entry can say "the face called `.PingFangUITextSC-Regular`".
 
-use read_fonts::tables::name::Name;
+use read_fonts::tables::name::{Name, NameRecord};
 use read_fonts::types::{NameId, Tag};
 use read_fonts::{FileRef, FontRead, FontRef};
 
@@ -69,6 +69,14 @@ fn scan(data: &[u8], name: &str) -> Option<u32> {
     by_instance
 }
 
+/// Whether a family name record (name id 1) of `names` reads `family`. It allocates nothing.
+pub(crate) fn has_family_name(names: &Name<'_>, family: &str) -> bool {
+    let strings = names.string_data().as_bytes();
+    names.name_record().iter().any(|record| {
+        record.name_id() == NameId::FAMILY_NAME && record_reads(strings, record, family)
+    })
+}
+
 /// The bytes of `face`'s table `tag`, if it has one.
 fn table<'a>(face: &FontRef<'a>, tag: &[u8; 4]) -> Option<&'a [u8]> {
     face.table_data(Tag::new(tag)).map(|data| data.as_bytes())
@@ -81,24 +89,28 @@ fn matching_ids(names: &Name<'_>, name: &str) -> Vec<u16> {
     let mut ids: Vec<u16> = names
         .name_record()
         .iter()
-        .filter(|record| {
-            let at = record.string_offset().to_u32() as usize;
-            let Some(text) = strings.get(at..at + usize::from(record.length())) else {
-                return false;
-            };
-            match (record.platform_id(), record.encoding_id()) {
-                // Unicode, and Windows' symbol and BMP encodings: UTF-16BE.
-                (0, _) | (3, 0 | 1) => utf16_be_is(text, name),
-                // PostScript names are ASCII, which Mac Roman shares.
-                (1, _) => text == name.as_bytes(),
-                _ => false,
-            }
-        })
+        .filter(|record| record_reads(strings, record, name))
         .map(|record| record.name_id().to_u16())
         .collect();
     ids.sort_unstable();
     ids.dedup();
     ids
+}
+
+/// Whether `record`'s string in the table's `strings` is `name`. A record whose string runs past
+/// the table reads nothing.
+fn record_reads(strings: &[u8], record: &NameRecord, name: &str) -> bool {
+    let at = record.string_offset().to_u32() as usize;
+    let Some(text) = strings.get(at..at + usize::from(record.length())) else {
+        return false;
+    };
+    match (record.platform_id(), record.encoding_id()) {
+        // Unicode, and Windows' symbol and BMP encodings: UTF-16BE.
+        (0, _) | (3, 0 | 1) => utf16_be_is(text, name),
+        // PostScript names are ASCII, which Mac Roman shares.
+        (1, _) => text == name.as_bytes(),
+        _ => false,
+    }
 }
 
 /// Whether the UTF-16BE `bytes` spell `name`.

@@ -9,3 +9,5 @@
 # The framework's own licence files stay out (third-party licences travel with their files).
 framebind/plugins/*LICENSE-MIT
 framebind/plugins/*LICENSE-APACHE
+# Names a private app's crate in its test data; no test run here needs it.
+framebind/scripts/forge-units-test.sh

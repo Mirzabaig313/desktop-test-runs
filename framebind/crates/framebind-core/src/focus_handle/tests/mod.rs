@@ -42,6 +42,7 @@ fn config() -> InputConfig {
         suggestions: true,
         capitalize: Capitalize::Sentences,
         read_only: false,
+        copy_allowed: true,
     }
 }
 

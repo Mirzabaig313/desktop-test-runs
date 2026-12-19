@@ -15,7 +15,7 @@ use framebind_core::{
 };
 
 use crate::TextValue;
-use crate::button::{ButtonVariant, button};
+use crate::button::{ButtonVariant, OnContainer, button};
 use crate::containers::{fill_parent, raised_sheet};
 use crate::look::theme_source;
 use crate::scroll::{finite, rubber, unrubber};
@@ -546,6 +546,7 @@ fn sheet_buttons(
                 let (edge, label, sh) = (*edge, Rc::clone(label), Rc::clone(&sh));
                 button(move || label())
                     .variant(ButtonVariant::Plain)
+                    .on_container(OnContainer::SHEET)
                     .on_tap(move || {
                         // Closed first: the action may remove the row.
                         close(true);

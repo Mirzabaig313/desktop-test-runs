@@ -22,7 +22,7 @@ const VIEWPORT_DP: f32 = 2_400.0 / 2.75;
 
 /// The heap operations of a frame in the middle of an animated scroll that builds no row: the
 /// offset signal and the offset shown are written, as on a fling frame.
-const ANIMATED_FRAME_OPS: u64 = 22;
+const ANIMATED_FRAME_OPS: u64 = 0;
 
 /// A value the root's build hands out to the test.
 type Slot<T> = Rc<Cell<Option<T>>>;
@@ -698,7 +698,7 @@ fn animate_to_stops_a_host_glide() {
             .on_phase(p.listener())
     });
     flick(&mut v.app, 600.0, 20.0);
-    let id = the_host_fling(&mut v.app);
+    let id = the_host_fling(v.app.app_mut());
     v.call(|h| h.animate_to(0.0));
     let stops: Vec<_> = v
         .app

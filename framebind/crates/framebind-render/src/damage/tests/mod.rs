@@ -677,3 +677,30 @@ fn a_nan_extent_is_the_whole_surface() {
     // And the stored extent is the whole surface, which the damage alone does not show.
     assert_eq!(unpack(tracker.extents[0]), px(0, 0, 400, 400));
 }
+
+#[test]
+fn glass_damages_as_its_fallback_quad() {
+    // The walk is given the quad a glass surface is drawn as: a frame that holds one is a region
+    // from its second frame, of the pixels that quad changes.
+    let page = |bounds: Rect, change: fn(&mut crate::scene::Glass)| {
+        let mut scene = squares(&[(0.0, 0.0, RED)]);
+        let mut glass = crate::test_support::glass_at(bounds);
+        change(&mut glass);
+        scene.push_glass(glass);
+        scene
+    };
+    let bar = rect(100.0, 100.0, 80.0, 40.0);
+    let still = page(bar, |_| {});
+    let mut tracker = DamageTracker::new();
+    assert_eq!(frame(&mut tracker, &still), Damage::Full);
+    assert_eq!(rects(frame(&mut tracker, &still)), []);
+    // Its tint is not drawn; its fallback fill is.
+    let tinted = page(bar, |g| g.tint = BLUE);
+    assert_eq!(rects(frame(&mut tracker, &tinted)), []);
+    let filled = page(bar, |g| g.fallback = BLUE);
+    let was = px(100, 100, 80, 40);
+    assert_eq!(rects(frame(&mut tracker, &filled)), [was]);
+    let moved = page(rect(200.0, 100.0, 80.0, 40.0), |g| g.fallback = BLUE);
+    let damage = rects(frame(&mut tracker, &moved));
+    assert_eq!(damage, [was, px(200, 100, 80, 40)]);
+}

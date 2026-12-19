@@ -49,6 +49,8 @@ set -eu
 printf 'FORGE_OPT_DISABLE=%s\n' "${FORGE_OPT_DISABLE-<unset>}" >"$STUB_RAN"
 # The names (never the values) of the __FORGE_* variables rustc runs with, one a line.
 compgen -e | grep '^__FORGE' >"$STUB_RAN.internal" || true
+# The names of the FORGE_* variables it runs with, the same way.
+compgen -e | grep '^FORGE_' >"$STUB_RAN.knobs" || true
 echo "RUSTC_BOOTSTRAP=${RUSTC_BOOTSTRAP-<unset>}"
 for a in "$@"; do printf '%s\n' "$a"; done
 STUB
@@ -135,6 +137,16 @@ rm -f "$log"
 run_wrapper plain unit-staticlib-darwin "${forge_env[@]}" >/dev/null
 check "on: the darwin unit logs one forge line" "$(cat "$log")" \
   "forge framebind_gallery_apple aarch64-apple-darwin $(fixture_metadata unit-staticlib-darwin) debug $marked"
+
+# Both Linux desktop triples are forge triples, the gallery's binary crate included.
+for triple in aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+  sed -e "s/aarch64-linux-android/$triple/g" -e 's/^lib$/bin/' "$fixtures/unit-lib-android.args" >"$work/linux.args"
+  rm -f "$log"
+  out="$(run_wrapper plain "$work/linux.args" "${forge_env[@]}")"
+  check "on: $triple runs on forge" "$(printf '%s\n' "$out" | sed -n '1p;$p' | tr '\n' ' ')$(grep -c -- '^-Zcodegen-backend=' <<<"$out")" \
+    "RUSTC_BOOTSTRAP=1 exit=0 1"
+  check "on: $triple logs a forge line" "$([ ! -f "$log" ] || awk '{ print $1, $3 }' "$log")" "forge $triple"
+done
 
 # Every other call passes through unchanged, and an inherited RUSTC_BOOTSTRAP does not reach it.
 for f in version print-host print-target probe-proc-macro2 probe-thiserror build-script proc-macro \
@@ -274,6 +286,34 @@ done
 out="$(run_wrapper plain unit-lib-android FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$work/internal-forge" __FORGE_LLVM_CODEGEN=1)"
 check "internal: a forge call still loads the plugin" "$(printf '%s\n' "$out" | tail -2 | head -1)" "-Zcodegen-backend=$plugin"
 
+# The FORGE_* names the stub rustc ran with, separated by spaces, or "none" when it did not run.
+knobs_seen() {
+  if [ -e "$ran" ]; then
+    printf '%s' "$(tr '\n' ' ' <"$ran.knobs")"
+  else
+    echo none
+  fi
+}
+
+# A forge build keeps no FORGE_* variable of the caller's but FORGE_OPT_DISABLE: the others change
+# the code forge writes with no error (0.2.2's FORGE_NO_FAST_O0 at opt-level 0, FORGE_OPT,
+# FORGE_LTO), and neither the marker nor the units log records them. With the plugin unset every
+# call keeps its environment.
+knob_env=(FORGE_NO_FAST_O0=1 FORGE_OPT=0 FORGE_LTO=1 FORGE_A_NEW_KNOB=1 FORGE_OPT_DISABLE=dse)
+for case in "a forge call|unit-lib-android|on|FORGE_OPT_DISABLE " \
+  "an LLVM call|host-lib|on|FORGE_OPT_DISABLE " \
+  "the plugin unset|unit-lib-android|off|FORGE_A_NEW_KNOB FORGE_LTO FORGE_NO_FAST_O0 FORGE_OPT FORGE_OPT_DISABLE "; do
+  IFS='|' read -r name f mode want <<<"$case"
+  dir="$work/knobs-$cases"
+  case "$mode" in
+    off) out="$(run_wrapper plain "$f" CARGO_TARGET_DIR="$dir" "${knob_env[@]}")" ;;
+    *) out="$(run_wrapper plain "$f" FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$dir" "${knob_env[@]}")" ;;
+  esac
+  check "knobs: $name runs" "$(printf '%s\n' "$out" | tail -1)" exit=0
+  check "knobs: $name gets the FORGE_ names it should" "$(knobs_seen)" "$want"
+  check "knobs: $name prints nothing" "$(wc -c <"$work/stderr" | tr -d ' ')" 0
+done
+
 # The first forge call writes the marker; the calls that stay on LLVM write none.
 dir="$work/marker-first"
 for f in version host-lib handmade-unit-x86_64-android proc-macro; do
@@ -354,6 +394,12 @@ for f in unit-lib-android version; do
 done
 out="$(run_wrapper plain unit-lib-android CARGO_TARGET_DIR="$work/target" '__FORGE_A.B=secret-value')"
 check "refused: an invalid __FORGE_ name, plugin unset: exits non-zero" "$(exit_kind "$(printf '%s\n' "$out" | tail -1)")" nonzero
+# The same for a FORGE_ name in a forge build.
+out="$(run_wrapper plain unit-lib-android FRAMEBIND_FORGE_PLUGIN="$plugin" CARGO_TARGET_DIR="$work/target" 'FORGE_A.B=secret-value')"
+check "refused: an invalid FORGE_ name: exits non-zero" "$(exit_kind "$(printf '%s\n' "$out" | tail -1)")" nonzero
+check "refused: an invalid FORGE_ name: runs no rustc" "$([ -e "$ran" ] && echo ran || echo none)" none
+check "refused: an invalid FORGE_ name: one fixed line" "$(command cat "$work/stderr")" \
+  "forge-rustc: an inherited variable whose name starts with FORGE_ cannot be unset: remove it"
 dir="$work/marker-none"
 mkdir -p "$dir"
 printf 'forge framebind_text aarch64-linux-android 0123 release\n' >"$dir/framebind-forge-units.log"

@@ -11,13 +11,15 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Check, Level, Report, Row, hints};
+use super::{Check, Install, Level, Report, Row, apple, hints};
 use crate::device::{self, State};
 use crate::exit::Failure;
 use crate::pins::{
-    ANDROID_TARGETS, BUILD_TOOLS_VERSION, CARGO_NDK_VERSION, FRAMEWORK_VERSION, JDK_MAJOR, MIN_SDK,
-    NDK_VERSION, PLATFORM_LEVEL, RUST_VERSION,
+    ANDROID_TARGETS, APPLE_TARGETS, BUILD_TOOLS_VERSION, CARGO_NDK_VERSION, FRAMEWORK_VERSION,
+    JDK_MAJOR, MIN_SDK, NDK_VERSION, PLATFORM_LEVEL, RUST_VERSION, apple_targets,
 };
+use crate::project::apple::AppleSettings;
+use crate::project::platforms::Platforms;
 use crate::project::version::{self, PluginVersion, is_version};
 use crate::project::{self, App, Sdk, SdkSource, properties};
 use crate::system::{Captured, Invocation, Os, System, announce};
@@ -37,12 +39,16 @@ const REVISION_KEY: &str = "Pkg.Revision";
 const KEYS_READABLE: &str = "app.android.id, app.android.project, app.android.module and \
                              app.rust.workspace are readable";
 
+/// What the Apple settings row says when the file reads: every value is checked as it is read.
+const APPLE_KEYS_READABLE: &str = "apple.platforms, apple.id, apple.name, apple.team and \
+                                   apple.crate are readable";
+
 /// The machine as the checks see it: the port, the folders tools run in, and the Rust tools
 /// every Rust row shares.
-struct Machine<'a> {
-    system: &'a dyn System,
+pub(super) struct Machine<'a> {
+    pub(super) system: &'a dyn System,
     verbose: bool,
-    os: Os,
+    pub(super) os: Os,
     /// The current folder, where `java`, `adb` and `curl` run.
     folder: PathBuf,
     /// The app's Rust workspace inside an app (so its `rust-toolchain.toml` applies), else the
@@ -50,9 +56,55 @@ struct Machine<'a> {
     rust_folder: PathBuf,
     cargo: Option<PathBuf>,
     rustup: Option<PathBuf>,
+    /// The platforms of the app the current folder is in; none outside an app and in one whose
+    /// manifest cannot be read, where every row runs.
+    platforms: Option<Platforms>,
 }
 
 impl Machine<'_> {
+    /// Whether the Android rows apply: outside an app, or in one that builds for Android.
+    pub(super) fn android(&self) -> bool {
+        self.platforms.is_none_or(|platforms| platforms.android)
+    }
+
+    /// Whether the app builds for the iPhone (outside an app: yes).
+    pub(super) fn ios(&self) -> bool {
+        self.platforms.is_none_or(|platforms| platforms.ios)
+    }
+
+    /// Whether the app builds for the Mac (outside an app: yes).
+    pub(super) fn mac(&self) -> bool {
+        self.platforms.is_none_or(|platforms| platforms.mac)
+    }
+
+    /// Whether the Apple rows apply on a Mac: outside an app, or in one that builds for the
+    /// iPhone or the Mac.
+    pub(super) fn apple(&self) -> bool {
+        self.platforms.is_none_or(Platforms::apple)
+    }
+
+    /// The Apple Rust targets the app needs: all three outside an app, else those of its
+    /// platforms.
+    pub(super) fn apple_targets(&self) -> Vec<&'static str> {
+        match self.platforms {
+            None => APPLE_TARGETS.to_vec(),
+            Some(platforms) => apple_targets(platforms.ios, platforms.mac),
+        }
+    }
+
+    /// The targets a new pinned toolchain is given: Android's when the app builds for Android,
+    /// and on a Mac the Apple targets of its platforms.
+    fn new_toolchain_targets(&self) -> Vec<&'static str> {
+        let mut targets = Vec::new();
+        if self.android() {
+            targets.extend(ANDROID_TARGETS);
+        }
+        if self.os == Os::MacOs && self.apple() {
+            targets.extend(self.apple_targets());
+        }
+        targets
+    }
+
     /// Runs a Rust tool with the plugin's environment and captures what it prints; none when it
     /// cannot start.
     fn rust(&self, program: &Path, arguments: &[&str]) -> Option<Captured> {
@@ -64,7 +116,7 @@ impl Machine<'_> {
     }
 
     /// Runs another tool (`java`, `adb`, `curl`) and captures what it prints.
-    fn tool(&self, program: &Path, arguments: &[&str]) -> Option<Captured> {
+    pub(super) fn tool(&self, program: &Path, arguments: &[&str]) -> Option<Captured> {
         let invocation = Invocation::new(program, &self.folder).args(arguments.iter().copied());
         self.capture(&invocation)
     }
@@ -80,19 +132,82 @@ enum AppState {
     Outside,
     Broken(Failure),
     Found(App),
+    /// An app with no `framebind-app.properties`: it has no Android half, and its Cargo
+    /// workspace is its own folder.
+    NoAndroid(NoAndroid),
+}
+
+/// What `doctor` reads of an app with no Android half.
+struct NoAndroid {
+    rust_workspace: PathBuf,
+}
+
+/// The app's Apple settings, `framebind-apple.properties`.
+enum AppleState {
+    /// The app has no such file: no Apple half.
+    Missing,
+    Settings(AppleSettings),
+    Broken(Failure),
+}
+
+impl AppState {
+    /// The app's Cargo workspace, when the app is known.
+    fn rust_workspace(&self) -> Option<&Path> {
+        match self {
+            Self::Found(app) => Some(&app.rust_workspace),
+            Self::NoAndroid(app) => Some(&app.rust_workspace),
+            Self::Outside | Self::Broken(_) => None,
+        }
+    }
+}
+
+impl AppleState {
+    /// The Apple platforms the file names; both when it cannot be read, so that its own row
+    /// fails and the Apple rows still run.
+    fn platforms(&self) -> Platforms {
+        match self {
+            Self::Missing => Platforms {
+                android: false,
+                ios: false,
+                mac: false,
+            },
+            Self::Settings(settings) => settings.platforms,
+            Self::Broken(_) => Platforms {
+                android: false,
+                ios: true,
+                mac: true,
+            },
+        }
+    }
+}
+
+/// The platforms an app builds for, from the files it holds: android with
+/// `framebind-app.properties`, the rest from the Apple settings; none outside an app.
+fn layout_platforms(
+    system: &dyn System,
+    located: Option<&Path>,
+    apple: &AppleState,
+) -> Option<Platforms> {
+    let folder = located?;
+    let apple = apple.platforms();
+    Some(Platforms {
+        android: system.is_file(&folder.join(project::MANIFEST_FILE)),
+        ..apple
+    })
 }
 
 /// Runs every check, in the report's order. Only a current folder that cannot be read stops it
 /// (exit 2); every other problem is a row.
 pub(super) fn report(system: &dyn System, verbose: bool, offline: bool) -> Result<Report, Failure> {
-    let app = app_state(system)?;
+    let located = project::locate(system)?;
+    let app = app_state(system, located.as_deref())?;
+    let apple = apple_state(system, located.as_deref());
     let folder = system
         .current_dir()
         .map_err(|_| Failure::setup("the current folder cannot be read"))?;
-    let rust_folder = match &app {
-        AppState::Found(app) => app.rust_workspace.clone(),
-        AppState::Outside | AppState::Broken(_) => folder.clone(),
-    };
+    let rust_folder = app
+        .rust_workspace()
+        .map_or_else(|| folder.clone(), Path::to_path_buf);
     let cargo = tools::cargo(system);
     let machine = Machine {
         system,
@@ -102,21 +217,66 @@ pub(super) fn report(system: &dyn System, verbose: bool, offline: bool) -> Resul
         rust_folder,
         rustup: tools::rustup(system, cargo.as_deref()),
         cargo,
+        platforms: layout_platforms(system, located.as_deref(), &apple),
     };
-    let (mut rows, toolchain_ok) = rust_rows(&machine, &app);
-    rows.push(jdk_row(&machine));
+    let rust = rust_rows(&machine, &app);
+    let mut rows = rust.rows;
+    rows.push(if machine.android() {
+        jdk_row(&machine)
+    } else {
+        Row::not_in_platforms(Check::Jdk, "android")
+    });
     rows.extend(android_rows(&machine, &app));
+    rows.extend(apple::rows(
+        &machine,
+        &rust.channel,
+        &rust.installed_targets,
+    ));
     rows.extend(registry_rows(&machine, offline));
-    rows.extend(app_rows(&machine, &app, toolchain_ok));
+    rows.extend(app_rows(&machine, &app, rust.toolchain_ok));
+    rows.extend(apple_settings_row(&apple));
     Ok(Report { rows })
 }
 
-/// The app at or above the current folder. Its two folders must exist: a tool cannot run in a
-/// Rust workspace that is not there, and the Gradle root's files would read as missing, so a
-/// missing folder is the manifest row's failure and no row runs a tool in it.
-fn app_state(system: &dyn System) -> Result<AppState, Failure> {
-    if project::locate(system)?.is_none() {
+/// The app's Apple settings, read where the app's files are.
+fn apple_state(system: &dyn System, located: Option<&Path>) -> AppleState {
+    let Some(folder) = located else {
+        return AppleState::Missing;
+    };
+    match project::apple::read_apple(system, folder) {
+        Ok(Some(settings)) => AppleState::Settings(settings),
+        Ok(None) => AppleState::Missing,
+        Err(failure) => AppleState::Broken(failure),
+    }
+}
+
+/// The Apple settings row, for an app that has the file.
+fn apple_settings_row(apple: &AppleState) -> Option<Row> {
+    match apple {
+        AppleState::Missing => None,
+        AppleState::Settings(_) => Some(Row::ok(Check::AppleSettings, APPLE_KEYS_READABLE)),
+        AppleState::Broken(failure) => Some(Row::fail(
+            Check::AppleSettings,
+            failure
+                .message()
+                .unwrap_or("framebind-apple.properties cannot be read"),
+            hints::apple_settings(),
+        )),
+    }
+}
+
+/// The app at or above the current folder (`located`: the folder of its first file). Its two
+/// folders must exist: a tool cannot run in a Rust workspace that is not there, and the Gradle
+/// root's files would read as missing, so a missing folder is the manifest row's failure and no
+/// row runs a tool in it. An app with no `framebind-app.properties` has no Android half.
+fn app_state(system: &dyn System, located: Option<&Path>) -> Result<AppState, Failure> {
+    let Some(folder) = located else {
         return Ok(AppState::Outside);
+    };
+    if !system.is_file(&folder.join(project::MANIFEST_FILE)) {
+        return Ok(AppState::NoAndroid(NoAndroid {
+            rust_workspace: folder.to_path_buf(),
+        }));
     }
     let app = match project::find(system) {
         Ok(app) => app,
@@ -135,27 +295,59 @@ fn app_state(system: &dyn System) -> Result<AppState, Failure> {
     Ok(AppState::Found(app))
 }
 
-/// The rustup, toolchain, targets, cargo and cargo-ndk rows, and whether the toolchain is
-/// installed (the app's version check needs it too).
-fn rust_rows(machine: &Machine<'_>, app: &AppState) -> (Vec<Row>, bool) {
+/// What the Rust rows found: the rows, whether the toolchain is installed (the app's version
+/// check needs it too), the toolchain checked, and its installed targets, which the Android and
+/// the Apple rows both read.
+struct RustRows {
+    rows: Vec<Row>,
+    toolchain_ok: bool,
+    channel: Channel,
+    installed_targets: InstalledTargets,
+}
+
+/// The targets `rustup target list --installed` printed for the toolchain checked, or the
+/// sentence of the warning that says why they were not read. One call serves every row that
+/// needs them.
+pub(super) type InstalledTargets = Result<Vec<String>, &'static str>;
+
+/// The rustup, toolchain, Android targets, cargo and cargo-ndk rows.
+fn rust_rows(machine: &Machine<'_>, app: &AppState) -> RustRows {
     let channel = channel(machine.system, app);
     let rustup = rustup_row(machine);
     let toolchain = toolchain_row(machine, channel.as_ref());
     let toolchain_ok = toolchain.level == Level::Ok;
     let channel = channel.unwrap_or_else(Channel::pin);
-    let targets = targets_row(machine, &channel, toolchain_ok);
+    let installed_targets = installed_targets(machine, &channel, toolchain_ok);
+    let (targets, cargo_ndk) = if machine.android() {
+        (
+            targets_row(
+                machine,
+                Check::Targets,
+                &channel,
+                &installed_targets,
+                &ANDROID_TARGETS,
+            ),
+            cargo_ndk_row(machine, &channel.name, toolchain_ok),
+        )
+    } else {
+        (
+            Row::not_in_platforms(Check::Targets, "android"),
+            Row::not_in_platforms(Check::CargoNdk, "android"),
+        )
+    };
     let cargo = cargo_row(machine);
-    let cargo_ndk = cargo_ndk_row(machine, &channel.name, toolchain_ok);
-    (
-        vec![rustup, toolchain, targets, cargo, cargo_ndk],
+    RustRows {
+        rows: vec![rustup, toolchain, targets, cargo, cargo_ndk],
         toolchain_ok,
-    )
+        channel,
+        installed_targets,
+    }
 }
 
 /// The toolchain the Rust rows check: the tool's pin, or the one an app's
 /// `rust-toolchain.toml` names. The app's channel is passed to rustup and never printed, so a
 /// custom or host-suffixed name works as rustup and the build accept it.
-struct Channel {
+pub(super) struct Channel {
     name: String,
     from_app: bool,
 }
@@ -167,6 +359,13 @@ impl Channel {
             from_app: false,
         }
     }
+
+    /// Whether this is the tool's pin, by name, wherever it was read: `--fix` installs the pin
+    /// alone, passing the tool's own constant, so a channel read from a file never reaches
+    /// rustup's arguments.
+    fn is_pin(&self) -> bool {
+        self.name == RUST_VERSION
+    }
 }
 
 /// The longest channel name the tool passes to rustup.
@@ -176,11 +375,10 @@ const MAX_CHANNEL_BYTES: usize = 64;
 /// workspace, as rustup finds it), else the tool's pin; none when the file has no `channel`
 /// line the tool reads (see [`channel_in`]).
 fn channel(system: &dyn System, app: &AppState) -> Option<Channel> {
-    let AppState::Found(app) = app else {
+    let Some(workspace) = app.rust_workspace() else {
         return Some(Channel::pin());
     };
-    let Some(file) = app
-        .rust_workspace
+    let Some(file) = workspace
         .ancestors()
         .map(|folder| folder.join(TOOLCHAIN_FILE))
         .find(|file| system.is_file(file))
@@ -196,8 +394,11 @@ fn channel(system: &dyn System, app: &AppState) -> Option<Channel> {
 }
 
 /// The value of a `channel = "<value>"` or `channel = '<value>'` line; a line scan, since the
-/// tool parses no TOML. A value is read when it is 1 to [`MAX_CHANNEL_BYTES`] visible ASCII
-/// characters with no quote or backslash, so it reaches rustup as one plain argument.
+/// tool parses no TOML. A value is read when it is 1 to [`MAX_CHANNEL_BYTES`] of rustup's
+/// toolchain-name characters (ASCII letters, digits, `.`, `_` and `-`) and starts with a letter
+/// or a digit, so it reaches rustup as one plain name: never a path, which rustup reads as a
+/// custom toolchain's folder (a `RUSTUP_TOOLCHAIN` probe would then run that folder's `cargo`),
+/// and never an option.
 fn channel_in(line: &str) -> Option<&str> {
     let after_key = line.trim().strip_prefix("channel")?;
     let after_equals = after_key.trim_start().strip_prefix('=')?.trim_start();
@@ -206,11 +407,11 @@ fn channel_in(line: &str) -> Option<&str> {
         .next()
         .filter(|quote| matches!(quote, '"' | '\''))?;
     let (value, _) = after_equals[1..].split_once(quote)?;
-    let plain = !value.is_empty()
-        && value.len() <= MAX_CHANNEL_BYTES
+    let plain = value.len() <= MAX_CHANNEL_BYTES
+        && value.starts_with(|first: char| first.is_ascii_alphanumeric())
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b'\'' | b'\\'));
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
     plain.then_some(value)
 }
 
@@ -285,28 +486,34 @@ fn toolchain_row(machine: &Machine<'_>, channel: Option<&Channel>) -> Row {
         channel.name.as_str()
     };
     if installed {
-        Row::ok(Check::Toolchain, shown)
-    } else if channel.from_app {
-        Row::fail(
-            Check::Toolchain,
-            format!("{shown} is not installed"),
-            hints::app_toolchain(),
-        )
-    } else {
-        Row::fail(
-            Check::Toolchain,
-            format!("{shown} is not installed"),
-            hints::toolchain(&channel.name),
-        )
+        return Row::ok(Check::Toolchain, shown);
     }
+    let fix = if channel.from_app {
+        hints::app_toolchain()
+    } else {
+        hints::toolchain(&channel.name)
+    };
+    let row = Row::fail(Check::Toolchain, format!("{shown} is not installed"), fix);
+    if !channel.is_pin() {
+        return row;
+    }
+    row.with_install(Install::Toolchain {
+        rustup: rustup.clone(),
+        folder: machine.rust_folder.clone(),
+        targets: machine.new_toolchain_targets(),
+    })
 }
 
-fn targets_row(machine: &Machine<'_>, channel: &Channel, toolchain_ok: bool) -> Row {
+fn installed_targets(
+    machine: &Machine<'_>,
+    channel: &Channel,
+    toolchain_ok: bool,
+) -> InstalledTargets {
     let Some(rustup) = &machine.rustup else {
-        return Row::warn(Check::Targets, "not checked: needs rustup");
+        return Err("not checked: needs rustup");
     };
     if !toolchain_ok {
-        return Row::warn(Check::Targets, "not checked: needs the Rust toolchain");
+        return Err("not checked: needs the Rust toolchain");
     }
     let arguments = [
         "target",
@@ -315,30 +522,64 @@ fn targets_row(machine: &Machine<'_>, channel: &Channel, toolchain_ok: bool) -> 
         "--toolchain",
         &channel.name,
     ];
-    let Some(captured) = machine
+    machine
         .rust(rustup, &arguments)
         .filter(|captured| captured.status.succeeded())
-    else {
-        return Row::warn(Check::Targets, "not checked: rustup target list failed");
+        .map(|captured| {
+            captured
+                .output_lines()
+                .iter()
+                .map(|line| line.trim().to_owned())
+                .collect()
+        })
+        .ok_or("not checked: rustup target list failed")
+}
+
+/// The row of the Rust targets `wanted` (Android's or Apple's) of the toolchain checked, read
+/// from `installed`.
+pub(super) fn targets_row(
+    machine: &Machine<'_>,
+    check: Check,
+    channel: &Channel,
+    installed: &InstalledTargets,
+    wanted: &[&'static str],
+) -> Row {
+    let installed = match installed {
+        Ok(installed) => installed,
+        Err(why) => return Row::warn(check, *why),
     };
-    let installed = captured.output_lines();
-    let missing: Vec<&str> = ANDROID_TARGETS
-        .into_iter()
-        .filter(|target| !installed.iter().any(|line| line.trim() == *target))
+    let missing: Vec<&'static str> = wanted
+        .iter()
+        .copied()
+        .filter(|target| !installed.iter().any(|line| line == target))
         .collect();
     if missing.is_empty() {
-        return Row::ok(Check::Targets, ANDROID_TARGETS.join(" and "));
+        return Row::ok(check, names_list(wanted));
     }
     let fix = if channel.from_app {
         hints::app_targets(&missing)
     } else {
         hints::targets(&channel.name, &missing)
     };
-    Row::fail(
-        Check::Targets,
-        format!("missing: {}", missing.join(", ")),
-        fix,
-    )
+    let row = Row::fail(check, format!("missing: {}", missing.join(", ")), fix);
+    let rustup = match (&machine.rustup, channel.is_pin()) {
+        (Some(rustup), true) => rustup,
+        _ => return row,
+    };
+    row.with_install(Install::Targets {
+        rustup: rustup.clone(),
+        folder: machine.rust_folder.clone(),
+        missing,
+    })
+}
+
+/// `a and b`, or `a, b and c`.
+pub(super) fn names_list(names: &[&str]) -> String {
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
 }
 
 fn cargo_row(machine: &Machine<'_>) -> Row {
@@ -356,8 +597,24 @@ fn cargo_ndk_row(machine: &Machine<'_>, channel: &str, toolchain_ok: bool) -> Ro
     let Some(cargo) = &machine.cargo else {
         return Row::warn(Check::CargoNdk, "not checked: needs cargo");
     };
+    let pinned = channel == RUST_VERSION;
+    // `cargo install` works only on a toolchain that is there or that `--fix` installs first
+    // (the pin), and it writes to `<home>/.cargo/bin` (`CARGO_HOME` is read by neither this
+    // tool nor the plugin), where cargo-ndk is found only when this cargo sits there too.
+    let installable = (toolchain_ok || pinned) && in_cargo_home(machine.system, cargo);
+    let fail = |found: String| {
+        let row = Row::fail(Check::CargoNdk, found, hints::cargo_ndk());
+        if !installable {
+            return row;
+        }
+        row.with_install(Install::CargoNdk {
+            cargo: cargo.clone(),
+            folder: machine.rust_folder.clone(),
+            pinned,
+        })
+    };
     if tools::cargo_ndk(machine.system, cargo).is_none() {
-        return Row::fail(Check::CargoNdk, "not in cargo's folder", hints::cargo_ndk());
+        return fail("not in cargo's folder".to_owned());
     }
     if !toolchain_ok {
         return Row::warn(Check::CargoNdk, "not checked: needs the Rust toolchain");
@@ -369,27 +626,19 @@ fn cargo_ndk_row(machine: &Machine<'_>, channel: &str, toolchain_ok: bool) -> Ro
         Some(captured) if captured.status.succeeded() => {
             cargo_ndk_version(&String::from_utf8_lossy(&captured.output))
         }
-        _ => {
-            return Row::fail(
-                Check::CargoNdk,
-                "cargo ndk --version failed",
-                hints::cargo_ndk(),
-            );
-        }
+        _ => return fail("cargo ndk --version failed".to_owned()),
     };
     match found {
         Some(version) if version == CARGO_NDK_VERSION => Row::ok(Check::CargoNdk, version),
-        Some(version) => Row::fail(
-            Check::CargoNdk,
-            format!("{version}; needs {CARGO_NDK_VERSION}"),
-            hints::cargo_ndk(),
-        ),
-        None => Row::fail(
-            Check::CargoNdk,
-            "cargo ndk --version printed no version this tool reads",
-            hints::cargo_ndk(),
-        ),
+        Some(version) => fail(format!("{version}; needs {CARGO_NDK_VERSION}")),
+        None => fail("cargo ndk --version printed no version this tool reads".to_owned()),
     }
+}
+
+/// Whether `cargo` is in `<home>/.cargo/bin`, the folder `cargo install` writes to.
+fn in_cargo_home(system: &dyn System, cargo: &Path) -> bool {
+    tools::home(system)
+        .is_some_and(|home| cargo.parent() == Some(home.join(".cargo").join("bin").as_path()))
 }
 
 /// The first `x.y.z` (three runs of digits joined by dots) in `text`: `cargo ndk --version`'s
@@ -449,9 +698,20 @@ pub(super) fn jdk_major(line: &str) -> Option<u32> {
 
 /// The SDK, command-line tools, packages, licences and device rows.
 fn android_rows(machine: &Machine<'_>, app: &AppState) -> Vec<Row> {
+    if !machine.android() {
+        return [
+            Check::Sdk,
+            Check::CommandLineTools,
+            Check::Packages,
+            Check::Licences,
+            Check::Device,
+        ]
+        .map(|check| Row::not_in_platforms(check, "android"))
+        .into();
+    }
     let gradle_root = match app {
         AppState::Found(app) => Some(app.android_project.as_path()),
-        AppState::Outside | AppState::Broken(_) => None,
+        AppState::Outside | AppState::Broken(_) | AppState::NoAndroid(_) => None,
     };
     let (sdk_row, sdk) = sdk_row(machine, gradle_root);
     let Some(sdk) = sdk else {
@@ -464,8 +724,12 @@ fn android_rows(machine: &Machine<'_>, app: &AppState) -> Vec<Row> {
             device_row(machine, None),
         ];
     };
-    let packages = packages_row(machine, &sdk);
     let licences = licences_row(machine, &sdk);
+    // sdkmanager installs a package only under an accepted licence, and `--fix` never accepts
+    // one, so it offers no package while the licence row fails.
+    let installer =
+        tools::sdkmanager(machine.system, &sdk.folder).filter(|_| licences.level == Level::Ok);
+    let packages = packages_row(machine, &sdk, installer);
     let needed = packages.level == Level::Fail || licences.level == Level::Fail;
     vec![
         sdk_row,
@@ -513,7 +777,7 @@ fn sdk_row(machine: &Machine<'_>, gradle_root: Option<&Path>) -> (Row, Option<Sd
     (Row::ok(Check::Sdk, format!("from {named}")), Some(sdk))
 }
 
-fn is_folder(system: &dyn System, path: &Path) -> bool {
+pub(super) fn is_folder(system: &dyn System, path: &Path) -> bool {
     system.exists(path) && !system.is_file(path)
 }
 
@@ -576,7 +840,8 @@ fn sdk_packages() -> [Package; 4] {
     ]
 }
 
-fn packages_row(machine: &Machine<'_>, sdk: &Sdk) -> Row {
+/// The packages row; `installer` is the `sdkmanager` that `--fix` may run for the missing ones.
+fn packages_row(machine: &Machine<'_>, sdk: &Sdk, installer: Option<PathBuf>) -> Row {
     let packages = sdk_packages();
     let mut problems = Vec::new();
     let mut to_install = Vec::new();
@@ -593,11 +858,20 @@ fn packages_row(machine: &Machine<'_>, sdk: &Sdk) -> Row {
             .collect();
         return Row::ok(Check::Packages, names.join(", "));
     }
-    Row::fail(
+    let row = Row::fail(
         Check::Packages,
         problems.join("; "),
         hints::packages(&to_install),
-    )
+    );
+    let Some(sdkmanager) = installer else {
+        return row;
+    };
+    row.with_install(Install::Packages {
+        sdkmanager,
+        source: sdk.source,
+        folder: machine.folder.clone(),
+        names: to_install.into_iter().map(str::to_owned).collect(),
+    })
 }
 
 /// What is wrong with `package` in the SDK at `sdk`, as a sentence; none when it is there at
@@ -851,6 +1125,9 @@ fn app_rows(machine: &Machine<'_>, app: &AppState, toolchain_ok: bool) -> Vec<Ro
             Row::ok(Check::AppManifest, KEYS_READABLE),
             wrapper_row(machine, app),
         ],
+        AppState::NoAndroid(_) => [Check::AppVersion, Check::AppManifest, Check::AppWrapper]
+            .map(|check| Row::not_in_platforms(check, "android"))
+            .into(),
     }
 }
 

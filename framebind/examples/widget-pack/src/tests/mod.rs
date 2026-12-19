@@ -112,8 +112,8 @@ fn build_sparkline(initial: Vec<f32>) -> Built<Signal<Vec<f32>>> {
     }
 }
 
-/// `[shadows, quads, pictures, lines, glyphs, color glyphs]` of a fresh frame.
-fn counts(app: &mut App) -> [usize; 6] {
+/// `[shadows, glass, quads, pictures, lines, glyphs, color glyphs]` of a fresh frame.
+fn counts(app: &mut App) -> [usize; 7] {
     app.repaint_all();
     app.frame(0).expect("frame").scene.instance_counts()
 }
@@ -225,7 +225,7 @@ fn strength_meter_fills_one_segment_per_point() {
     assert_eq!(scene.glyphs.len(), "Strong".len());
 
     b.app.update(|| b.input.set(0));
-    let [_, quads, _, _, glyphs, _] = counts(&mut b.app);
+    let [_, _, quads, _, _, glyphs, _] = counts(&mut b.app);
     assert_eq!(quads, 4, "four empty segments");
     assert_eq!(glyphs, "Tooweak".len(), "the space draws no glyph");
     let scene = b.app.frame(0);
@@ -437,7 +437,7 @@ fn sparkline_draws_one_segment_per_pair_of_values() {
 #[test]
 fn sparkline_with_no_values_draws_nothing_and_says_so() {
     let mut b = build_sparkline(Vec::new());
-    assert_eq!(counts(&mut b.app), [0; 6]);
+    assert_eq!(counts(&mut b.app), [0; 7]);
     assert_eq!(
         nodes(&mut b.app, accesskit::Role::Image, "Trend"),
         [(Some("No data".to_owned()), false)]
