@@ -70,10 +70,18 @@ jobs:
           $hadSystem = Test-Path $system
           $beside = if ($icd) { Join-Path $icd.DirectoryName "vulkan-1.dll" } else { "" }
           $hasBeside = $beside -and (Test-Path $beside)
-          Write-Output "::notice title=Vulkan loader::System32 has one: $hadSystem; beside the manifest: $hasBeside"
-          if (-not $hadSystem -and $hasBeside) {
-            Copy-Item $beside $system
-            Write-Output "::notice title=Vulkan loader::copied $beside into System32"
+          $systemVersion = if ($hadSystem) { [version](Get-Item $system).VersionInfo.FileVersionRaw } else { $null }
+          $besideVersion = if ($hasBeside) { [version](Get-Item $beside).VersionInfo.FileVersionRaw } else { $null }
+          Write-Output "::notice title=Vulkan loader::System32: $hadSystem ($systemVersion); beside the manifest: $hasBeside ($besideVersion)"
+          # An old loader in System32 answers Vulkan 1.0; the renderer needs 1.1. The runner is thrown
+          # away after the job, so its System32 copy may be replaced by Chrome's newer one.
+          if ($hasBeside -and (-not $hadSystem -or $besideVersion -gt $systemVersion)) {
+            if ($hadSystem) {
+              takeown /f $system | Out-Null
+              icacls $system /grant "*S-1-5-32-544:F" | Out-Null
+            }
+            Copy-Item $beside $system -Force
+            Write-Output "::notice title=Vulkan loader::System32 now has $([version](Get-Item $system).VersionInfo.FileVersionRaw)"
           }
       - name: Test
         run: |
