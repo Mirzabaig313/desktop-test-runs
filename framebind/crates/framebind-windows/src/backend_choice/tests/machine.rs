@@ -104,14 +104,26 @@ fn vulkan_presents_cleared_frames_in_a_window() {
     let surface = unsafe { window.window_ref().surface() };
     let config = RendererConfig::new();
     let mut order = StartOrder::new(BackendPreference::Default, None);
+    // Each refusal's full error goes into the failure message only (never into a line), so a run on
+    // a machine without a working driver says which part refused.
+    let refusals = RefCell::new(Vec::new());
     let made = order.start(
-        |choice| make_backend(choice, &surface, size, &config),
+        |choice| {
+            let made = make_backend(choice, &surface, size, &config);
+            if let Err(refusal) = &made {
+                refusals
+                    .borrow_mut()
+                    .push(format!("{choice:?}: {refusal:?}"));
+            }
+            made
+        },
         &*log,
     );
     let started = made.unwrap_or_else(|refusal| {
         panic!(
-            "no backend: {}; lines {:?}",
+            "no backend: {}; refusals {:?}; lines {:?}",
             refusal.kind(),
+            refusals.borrow(),
             lines(&recorded)
         )
     });

@@ -64,6 +64,17 @@ jobs:
           } else {
             Write-Output "::notice title=Vulkan driver::no SwiftShader manifest found"
           }
+          # The Vulkan loader itself: the real runtime puts vulkan-1.dll in System32. Say where one is,
+          # and copy Chrome's beside its manifest into System32 when System32 has none.
+          $system = Join-Path $env:SystemRoot "System32\vulkan-1.dll"
+          $hadSystem = Test-Path $system
+          $beside = if ($icd) { Join-Path $icd.DirectoryName "vulkan-1.dll" } else { "" }
+          $hasBeside = $beside -and (Test-Path $beside)
+          Write-Output "::notice title=Vulkan loader::System32 has one: $hadSystem; beside the manifest: $hasBeside"
+          if (-not $hadSystem -and $hasBeside) {
+            Copy-Item $beside $system
+            Write-Output "::notice title=Vulkan loader::copied $beside into System32"
+          }
       - name: Test
         run: |
           set -o pipefail

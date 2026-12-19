@@ -71,3 +71,5 @@ framebind/android/gradle/wrapper/gradle-wrapper.properties
 framebind/apple/Gallery/PrivacyInfo.xcprivacy
 framebind/apple/Gallery/Assets.xcassets/Contents.json
 framebind/apple/Gallery/Assets.xcassets/AppIcon.appiconset/Contents.json
+# Files the Android crates include at build time (found by sync.sh's include check).
+framebind/android/host/src/main/java/dev/framebind/host/HostValues.kt

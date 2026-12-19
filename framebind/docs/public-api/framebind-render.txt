@@ -194,16 +194,21 @@ metal/backend.rs: MetalBackend::gpu_family
 metal/backend.rs: MetalBackend::new
 metal/backend.rs: struct MetalBackend
 metal/mod.rs: use self::backend::MetalBackend
+renderer_config/mod.rs: BackendPreference::Default
+renderer_config/mod.rs: BackendPreference::Direct3D
+renderer_config/mod.rs: BackendPreference::Vulkan
 renderer_config/mod.rs: IdentityCheck::Clamp
 renderer_config/mod.rs: IdentityCheck::Coordinates
 renderer_config/mod.rs: IdentityCheck::Opaque
 renderer_config/mod.rs: IdentityCheck::Partial
 renderer_config/mod.rs: IdentityCheck::SelfCheck
 renderer_config/mod.rs: RendererConfig::allows_lab_override
+renderer_config/mod.rs: RendererConfig::backend_preference
 renderer_config/mod.rs: RendererConfig::is_stage_on
 renderer_config/mod.rs: RendererConfig::new
 renderer_config/mod.rs: RendererConfig::stage_choice
 renderer_config/mod.rs: RendererConfig::wants_frame_report
+renderer_config/mod.rs: RendererConfig::with_backend_preference
 renderer_config/mod.rs: RendererConfig::with_depth
 renderer_config/mod.rs: RendererConfig::with_frame_report
 renderer_config/mod.rs: RendererConfig::with_identity_check
@@ -223,6 +228,7 @@ renderer_config/mod.rs: StageChoice::Default
 renderer_config/mod.rs: StageChoice::Off
 renderer_config/mod.rs: StageChoice::On
 renderer_config/mod.rs: const MAX_REPLAY_PASSES
+renderer_config/mod.rs: enum BackendPreference
 renderer_config/mod.rs: enum IdentityCheck
 renderer_config/mod.rs: enum RendererStage
 renderer_config/mod.rs: enum RetentionCheck
