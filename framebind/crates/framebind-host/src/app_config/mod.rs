@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use framebind_core::plugin::PlatformHalf;
-use framebind_core::{App, Density, FlingCurve, Rgba, View};
+use framebind_core::{App, Density, FlingCurve, HostValues, Locale, Rgba, SystemAccent, View};
 use framebind_render::renderer_config::RendererConfig;
 use framebind_text::TextPainter;
 
@@ -47,16 +47,21 @@ pub enum LabScreen {
     Https,
 }
 
+/// Builds an app around the root an app gave for a lab screen, with the host's text painter and
+/// the host's values.
+type LabRootBuild = Box<dyn FnOnce(LabScreen, TextPainter, HostValues) -> App>;
+
 /// What an app gives the host. Build it with [`AppConfig::new`]; it is `#[non_exhaustive]`, so
 /// fields can be added without a break.
 #[non_exhaustive]
 pub struct AppConfig {
-    /// Builds the app's [`App`] around its root view, with the host's text painter.
-    root: Box<dyn FnOnce(TextPainter) -> App>,
+    /// Builds the app's [`App`] around its root view, with the host's text painter and the
+    /// host's values.
+    root: Box<dyn FnOnce(TextPainter, HostValues) -> App>,
     /// Builds the app's [`App`] around the root the app gave for a lab screen, set by
     /// [`AppConfig::with_lab_root`]. The host uses it in place of `root` when the lab property
     /// names a screen.
-    lab_root: Option<Box<dyn FnOnce(LabScreen, TextPainter) -> App>>,
+    lab_root: Option<LabRootBuild>,
     /// Which allocator `app!` installed, as the `app!` line wrote it.
     zero_on_free: ZeroOnFreeChoice,
     /// What the app asks of the renderer; [`RendererConfig::new`] unless the app set it.
@@ -77,6 +82,9 @@ pub struct AppConfig {
     /// The halves given past [`MAX_PLATFORM_HALVES`], dropped as they came; the host logs one
     /// refusal line for each when it starts.
     halves_past_bound: usize,
+    /// What the host knows at start ([`AppConfig::with_host_values`]); [`HostValues::new`]
+    /// unless the host set them.
+    host_values: HostValues,
 }
 
 /// The most platform halves one app registers ([`AppConfig::platform_half`]). Past it a half
@@ -99,7 +107,7 @@ impl AppConfig {
     /// `app!` emits replaces that with the choice its line wrote.
     pub fn new<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> AppConfig {
         AppConfig {
-            root: Box::new(move |text| App::new(text, root)),
+            root: Box::new(move |text, values| App::with_host_values(text, values, root)),
             lab_root: None,
             zero_on_free: ZeroOnFreeChoice::NotDeclared,
             renderer: RendererConfig::new(),
@@ -109,6 +117,7 @@ impl AppConfig {
             page_colors: None,
             platform_halves: Vec::new(),
             halves_past_bound: 0,
+            host_values: HostValues::new(),
         }
     }
 
@@ -193,8 +202,8 @@ impl AppConfig {
         mut self,
         root: impl FnOnce(LabScreen) -> V + 'static,
     ) -> AppConfig {
-        self.lab_root = Some(Box::new(move |screen, text| {
-            App::new(text, move || root(screen))
+        self.lab_root = Some(Box::new(move |screen, text, values| {
+            App::with_host_values(text, values, move || root(screen))
         }));
         self
     }
@@ -229,7 +238,7 @@ impl AppConfig {
         let Some(lab_root) = self.lab_root.take() else {
             return (self, 1);
         };
-        self.root = Box::new(move |text| lab_root(screen, text));
+        self.root = Box::new(move |text, values| lab_root(screen, text, values));
         (self, 0)
     }
 
@@ -373,6 +382,35 @@ impl AppConfig {
         self
     }
 
+    /// With what the host knows when it starts: the app's folders, the device and the app's
+    /// version ([`HostValues`]). A platform host calls it on the app's config before
+    /// [`HostCore::new`], which hands the values to the app before its root view is built, so
+    /// [`app_folders`](framebind_core::app_folders),
+    /// [`device_info`](framebind_core::device_info) and
+    /// [`app_version`](framebind_core::app_version) answer from them in the root's build, the
+    /// lab root's included. A config without this call gives the app [`HostValues::new`], and
+    /// those readers answer `None`. A later call replaces the values of an earlier one, and the
+    /// call may come before or after the lab property is applied.
+    ///
+    /// An app has no reason to call it: the host fills the values from the platform.
+    ///
+    /// ```
+    /// use framebind_core::{AppVersion, HostValues};
+    /// use framebind_host::AppConfig;
+    ///
+    /// let version = AppVersion::new("1.0", 1).expect("short, printable");
+    /// let config = AppConfig::new(framebind_gallery::gallery)
+    ///     .with_host_values(HostValues::new().with_app_version(version));
+    /// # let _ = config;
+    /// ```
+    ///
+    /// [`HostCore::new`]: crate::host::HostCore::new
+    #[must_use]
+    pub fn with_host_values(mut self, values: HostValues) -> AppConfig {
+        self.host_values = values;
+        self
+    }
+
     /// The registered halves, taken out before the app is built.
     pub(crate) fn take_platform_halves(&mut self) -> PlatformHalves {
         PlatformHalves {
@@ -419,8 +457,15 @@ impl AppConfig {
     }
 
     /// Builds the app around its root view.
+    /// The start values of `Env::locale` and `Env::system_accent` the app is built with: the
+    /// host values' (`with_host_values`), else `Locale::UNDETERMINED` and no accent.
+    pub(crate) fn start_env(&self) -> (Locale, Option<SystemAccent>) {
+        let locale = self.host_values.locale().unwrap_or(Locale::UNDETERMINED);
+        (locale, self.host_values.system_accent())
+    }
+
     pub(crate) fn build(self, text: TextPainter) -> App {
-        (self.root)(text)
+        (self.root)(text, self.host_values)
     }
 }
 

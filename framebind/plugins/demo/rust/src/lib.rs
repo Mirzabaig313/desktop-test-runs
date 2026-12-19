@@ -7,10 +7,15 @@
 //! 1. [`device_info`]: no payload; replies `str model, str os_version, str app_version`.
 //! 2. [`fail`]: no payload; always fails with `Plugin { code: 7, message: "demo failure" }`.
 //! 3. [`slow`]: `u32 millis`; replies (empty) after that long, unless cancelled.
+//! 4. [`access`] and [`request_access`]: `bool ask`; replies `u8 state`, the
+//!    [`PermissionState`] of the permission to post notifications. The worked example of a
+//!    plugin that needs a permission.
 //!
 //! Event 1 ([`on_tick`]): `u64` seconds since listening began, once a second while listened to.
 
-use framebind_core::plugin::{CallHandle, Channel, Payload, PluginError, Reader, Writer};
+use framebind_core::plugin::{
+    CallHandle, Channel, Payload, PermissionState, PluginError, Reader, Writer,
+};
 
 /// The demo plugin's channel.
 pub const CHANNEL: Channel = Channel::new("framebind.demo");
@@ -18,6 +23,7 @@ pub const CHANNEL: Channel = Channel::new("framebind.demo");
 const DEVICE_INFO: u32 = 1;
 const FAIL: u32 = 2;
 const SLOW: u32 = 3;
+const NOTIFICATIONS_ACCESS: u32 = 4;
 
 const TICK: u32 = 1;
 
@@ -81,6 +87,56 @@ pub fn slow(millis: u32, on_reply: impl FnOnce(Result<(), PluginError>) + 'stati
     CHANNEL.call(SLOW, w.finish(), move |r| on_reply(r.and_then(empty)))
 }
 
+/// Method 4, asked to read: the state of the permission to post notifications, without asking
+/// the user. Sends `bool ask` `false`; the reply is one byte, the state's
+/// [`PermissionState::to_wire`] code, read with [`PermissionState::from_wire`].
+///
+/// On Android the permission is `POST_NOTIFICATIONS`, which the plugin's manifest declares, and
+/// a read never answers [`PermissionState::Blocked`] (see its doc): only [`request_access`]
+/// does. Below API 33, where the permission does not exist, both answer
+/// [`PermissionState::Granted`] without asking. A reply that is not one byte naming a state is
+/// [`PluginError::BadMessage`]. UI thread,
+/// inside the runtime; the call belongs to the calling scope as [`Channel::call`] says.
+///
+/// # Panics
+///
+/// Outside [`Runtime::enter`](framebind_core::Runtime::enter), as [`Channel::call`] does.
+pub fn access(on_reply: impl FnOnce(Result<PermissionState, PluginError>) + 'static) -> CallHandle {
+    notifications_access(false, on_reply)
+}
+
+/// Method 4, asked to request: the state of the permission to post notifications, after the
+/// system's dialog when one is needed. Sends `bool ask` `true`; the reply is as [`access`]'s.
+///
+/// Answers [`PermissionState::Granted`] at once when the permission is granted,
+/// [`PermissionState::NotDeclared`] without asking when the app's manifest lacks it, and
+/// otherwise what the dialog gives: `Granted`, `Denied`, or `Blocked` when the system shows no
+/// dialog any more. On `Blocked` only the app's settings page changes it:
+/// [`framebind_core::open_app_settings`] opens it. A reply that is not one byte naming a state
+/// is [`PluginError::BadMessage`]. UI thread, inside the runtime; the call belongs to the
+/// calling scope as [`Channel::call`] says.
+///
+/// # Panics
+///
+/// Outside [`Runtime::enter`](framebind_core::Runtime::enter), as [`Channel::call`] does.
+pub fn request_access(
+    on_reply: impl FnOnce(Result<PermissionState, PluginError>) + 'static,
+) -> CallHandle {
+    notifications_access(true, on_reply)
+}
+
+/// Method 4 with `ask`: read only (`false`) or request (`true`).
+fn notifications_access(
+    ask: bool,
+    on_reply: impl FnOnce(Result<PermissionState, PluginError>) + 'static,
+) -> CallHandle {
+    let mut w = Writer::new();
+    w.bool(ask);
+    CHANNEL.call(NOTIFICATIONS_ACCESS, w.finish(), move |r| {
+        on_reply(r.and_then(|p| decode_state(&p)));
+    })
+}
+
 /// Event 1, u64 seconds since listening began, once a second while listened to.
 ///
 /// Listens for as long as the calling scope lives (see [`Channel::listen`]); the native side
@@ -121,6 +177,14 @@ fn decode_device_info(payload: &Payload) -> Result<DeviceInfo, PluginError> {
     };
     r.finish().map_err(|_| PluginError::BadMessage)?;
     Ok(info)
+}
+
+/// A reply of one byte that names a [`PermissionState`].
+fn decode_state(payload: &Payload) -> Result<PermissionState, PluginError> {
+    let mut r = Reader::new(payload);
+    let byte = r.u8().map_err(|_| PluginError::BadMessage)?;
+    r.finish().map_err(|_| PluginError::BadMessage)?;
+    PermissionState::from_wire(byte)
 }
 
 /// A reply that carries nothing.

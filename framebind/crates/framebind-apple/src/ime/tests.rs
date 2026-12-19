@@ -790,3 +790,24 @@ fn a_field_without_copy_keeps_its_text_from_the_system() {
         "no secure entry: it is no secret"
     );
 }
+
+#[test]
+fn host_actions_produce_no_apple_request() {
+    // The Apple shell carries none of them out yet: each is dropped, and a link's or a share's
+    // text is wiped first.
+    let mut last = None;
+    let before = wipes();
+    let url = PlatformRequest::OpenUrl {
+        url: "https://example.org".into(),
+    };
+    assert!(encode(url, &mut last, None).is_none());
+    let share = PlatformRequest::ShareText { text: "x".into() };
+    assert!(encode(share, &mut last, None).is_none());
+    assert_eq!(wipes() - before, 2, "the link and the text are wiped");
+    let before = wipes();
+    let haptic = PlatformRequest::Haptic(framebind_core::Haptic::Tap);
+    assert!(encode(haptic, &mut last, None).is_none());
+    assert!(encode(PlatformRequest::OpenAppSettings, &mut last, None).is_none());
+    assert_eq!(wipes() - before, 0, "no text, nothing to wipe");
+    assert_eq!(last, None, "no traits were told");
+}

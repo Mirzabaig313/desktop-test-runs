@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use framebind_core::plugin::{Outgoing, TestNative, Writer};
+use framebind_core::plugin::{Outgoing, PermissionState, TestNative, Writer};
 use framebind_core::{App, BuildCx, TextPainter, create_scope};
 use framebind_text::Font;
 
@@ -277,4 +277,50 @@ fn the_channel_is_not_sensitive_and_takes_one_mebibyte() {
     assert!(!sensitive);
     assert_eq!(payload.len(), DEFAULT_MESSAGE_LIMIT);
     assert_eq!(*seen.borrow(), [Err(PluginError::TooLarge)]);
+}
+
+/// Each state's reply byte, as the Kotlin half writes it, read back to the state; `access` asks
+/// with `false` and `request_access` with `true`, on method 4.
+#[test]
+fn notification_access_decodes_each_state() {
+    let states = [
+        PermissionState::Granted,
+        PermissionState::Denied,
+        PermissionState::Blocked,
+        PermissionState::NotDeclared,
+    ];
+    for state in states {
+        for ask in [false, true] {
+            let mut app = app();
+            let native = TestNative::install(&mut app);
+            native.answer(CHANNEL.name(), move |m, p| {
+                assert_eq!(m, 4);
+                assert_eq!(p, [u8::from(ask)]);
+                Ok(vec![state.to_wire()])
+            });
+            let seen = log();
+            let s = record(&seen);
+            if ask {
+                app.update(|| request_access(s));
+            } else {
+                app.update(|| access(s));
+            }
+            app.deliver_plugin();
+            assert_eq!(*seen.borrow(), [Ok(state)]);
+        }
+    }
+}
+
+#[test]
+fn a_bad_state_reply_is_a_bad_message() {
+    for reply in [vec![], vec![0], vec![5], vec![1, 0]] {
+        let mut app = app();
+        let native = TestNative::install(&mut app);
+        native.answer(CHANNEL.name(), move |_, _| Ok(reply.clone()));
+        let seen = log();
+        let s = record(&seen);
+        app.update(|| request_access(s));
+        app.deliver_plugin();
+        assert_eq!(*seen.borrow(), [Err(PluginError::BadMessage)]);
+    }
 }

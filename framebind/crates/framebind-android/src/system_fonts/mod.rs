@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use framebind_core::Locale;
 use framebind_text::{Font, FontCollection, FontData, TextError};
 
 use framebind_host::mapped_file::{MAX_FONT_BYTES, map_font};
@@ -23,15 +24,13 @@ const MAX_XML_BYTES: u64 = 1 << 20;
 /// The longest font file name `fonts.xml` may give, the usual file-system limit; a longer
 /// name is refused and its font is not loaded.
 const MAX_FONT_FILE_NAME_BYTES: usize = 255;
-/// The longest system locale tag taken as the font list's preferred language; a longer tag
-/// is ignored, as an unknown locale is.
-const MAX_LOCALE_TAG_BYTES: usize = 64;
 
-/// Whether the system locale's tag from Java is used to order the fallback fonts: a BCP 47
-/// tag is short ASCII, so an empty, undetermined (`und`) or non-ASCII tag is not, nor one
-/// longer than [`MAX_LOCALE_TAG_BYTES`].
+/// Whether the system locale's tag from Java is used to order the fallback fonts: a tag
+/// [`Locale::parse`] takes (the rule `Env::locale` follows, so the two agree), other than the
+/// undetermined `und`. An empty, non-ASCII or malformed tag (`en_GB`, `en--GB`) is not, nor
+/// one longer than [`MAX_LOCALE_TAG_BYTES`](framebind_core::MAX_LOCALE_TAG_BYTES).
 pub(crate) fn is_usable_locale_tag(tag: &str) -> bool {
-    !tag.is_empty() && tag.len() <= MAX_LOCALE_TAG_BYTES && tag.is_ascii() && tag != "und"
+    Locale::parse(tag).is_some_and(|locale| locale != Locale::UNDETERMINED)
 }
 
 /// Where the fonts came from, for the log.

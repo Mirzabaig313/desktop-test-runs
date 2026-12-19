@@ -170,6 +170,39 @@ impl Model {
         drop(replaced);
     }
 
+    /// Replaces the model with one parsed again from `bytes`, and drops the weight instances:
+    /// the caches harfrust and read-fonts keep inside the old model (code points and glyphs
+    /// of recently shaped text, in slots with no call that clears them) go with it, and the
+    /// next call builds them again. A retired model stays retired. A parse that fails or
+    /// panics retires the font, as any call into the model does (the bytes passed the load
+    /// probe and cannot change, so this does not happen to a font that loaded).
+    pub(super) fn renew(&self, bytes: &FontData, index: u32) {
+        if self.is_retired() {
+            return;
+        }
+        let owner: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(Checked(bytes.clone()));
+        let Some(Some(built)) = catching(|| model::Font::new(owner, index)) else {
+            self.retire();
+            return;
+        };
+        #[cfg(test)]
+        RENEWALS.with(|n| n.set(n.get() + 1));
+        let old = {
+            let mut slot = self.lock();
+            slot.as_mut().map(|kept| {
+                std::mem::replace(
+                    kept,
+                    Kept {
+                        font: built,
+                        varies: None,
+                        instances: Instances::default(),
+                    },
+                )
+            })
+        };
+        drop(old);
+    }
+
     /// Whether a call panicked: the model is gone.
     pub(super) fn is_retired(&self) -> bool {
         self.retired.load(Ordering::Acquire)
@@ -266,6 +299,18 @@ fn fire_seam() {
         Some(n) => PANIC_AFTER.with(|p| p.set(Some(n - 1))),
         None => {}
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many models this thread replaced.
+    static RENEWALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many models this thread replaced ([`Model::renew`]).
+#[cfg(test)]
+pub(crate) fn renewals() -> u64 {
+    RENEWALS.with(std::cell::Cell::get)
 }
 
 /// Counts one parse of a font's bytes on this thread.

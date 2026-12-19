@@ -65,7 +65,12 @@ internal class PluginBridge private constructor(
     private val nanoTime: () -> Long,
     /** Tests only: runs in [shutdown] right after the gate is shut. */
     private val afterGateShut: (() -> Unit)?,
+    /** The refusal record of [PluginHost.requestPermissionState]. */
+    refusals: RefusalRecord,
 ) {
+    /** The permission reads; the declared set is read here, once, as the bridge starts. */
+    private val permissions = PermissionRules(platform, refusals)
+
     /** One plugin, with the state the bridge keeps for it. */
     private inner class Entry(val plugin: Plugin) : PluginHost {
         val executor: Executor = executors.forCalls(plugin)
@@ -139,6 +144,38 @@ internal class PluginBridge private constructor(
                     return@execute
                 }
                 permissionResults[code] = result
+                platform.requestPermission(permission, code)
+            }
+        }
+
+        override fun permissionState(permission: String): Int = permissions.check(permission)
+
+        override fun requestPermissionState(permission: String, result: (state: Int) -> Unit) {
+            main.execute {
+                if (shut.get()) return@execute
+                val now = permissions.answerWithoutAsking(permission)
+                if (now != null) {
+                    quietly { result(now) }
+                    return@execute
+                }
+                val code = allocateCode()
+                if (code == null) {
+                    // Every code is pending: answered as not granted, never asked.
+                    quietly { result(PermissionState.DENIED) }
+                    return@execute
+                }
+                val before = permissions.rationaleBefore(permission)
+                permissionResults[code] = { granted ->
+                    // The state first, so a failing read or record write still answers: the
+                    // plugin's call would wait for ever without its result.
+                    val state = try {
+                        permissions.answer(permission, granted, before)
+                    } catch (e: Throwable) {
+                        if (e is VirtualMachineError) throw e
+                        if (granted) PermissionState.GRANTED else PermissionState.DENIED
+                    }
+                    quietly { result(state) }
+                }
                 platform.requestPermission(permission, code)
             }
         }
@@ -674,7 +711,9 @@ internal class PluginBridge private constructor(
          *
          * [random] picks the first request code, [nanoTime] times [shutdown]'s budget and
          * [afterGateShut] runs inside [shutdown] right after the gate is shut: test seams, left
-         * at their defaults in production.
+         * at their defaults in production. [refusals] is the refusal record of
+         * [PluginHost.requestPermissionState]; null (production) is the host's private
+         * preferences file, opened from [PluginPlatform.activity] at its first use.
          */
         fun start(
             plugins: List<Plugin>,
@@ -685,6 +724,7 @@ internal class PluginBridge private constructor(
             random: Random = Random.Default,
             nanoTime: () -> Long = System::nanoTime,
             afterGateShut: (() -> Unit)? = null,
+            refusals: RefusalRecord? = null,
             open: () -> RustPluginQueue?,
         ): PluginBridge? {
             val seen = HashSet<String>()
@@ -704,9 +744,10 @@ internal class PluginBridge private constructor(
             }
             val native = open() ?: return null
             val executors = PluginExecutors(plugins, concurrencies, main, backgroundFor)
+            val record = refusals ?: PreferencesRefusalRecord { platform.activity }
             val bridge = PluginBridge(
                 plugins, native, main, executors, platform, joinTimeoutMs, random, nanoTime,
-                afterGateShut,
+                afterGateShut, record,
             )
             bridge.begin()
             return bridge

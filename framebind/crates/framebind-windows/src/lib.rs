@@ -22,7 +22,8 @@
 //! - `keys` maps virtual keys to the app's keys, and says who gets a key;
 //! - `tsf_map` is the text store's lock bookkeeping, and its calls as keyboard edits;
 //! - `clipboard` and `background` decide when a clip is cleared and when the app masks;
-//! - `surface` is the Vulkan surface of a window.
+//! - `surface` is the Vulkan surface of a window, and makes its Vulkan backend;
+//! - `backend_choice` is the order the backends are tried in, and the lines it logs.
 //!
 //! Its lines go to standard error. A release build linked for the `windows` subsystem has no
 //! standard error, so there its lines and the panic hook's are lost.
@@ -39,6 +40,14 @@ use framebind_host::app_config::{start_declared_app, write_stderr_line};
 use framebind_host::host::Log;
 use framebind_host::{AppConfig, ZeroOnFreeChoice};
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the tests reach it: no app is joined to the window"
+    )
+)]
+mod backend_choice;
 #[cfg_attr(
     not(test),
     expect(

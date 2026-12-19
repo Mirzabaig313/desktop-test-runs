@@ -7,6 +7,7 @@ import android.os.Looper
 import dev.framebind.host.plugin.DecodeException
 import dev.framebind.host.plugin.MessageReader
 import dev.framebind.host.plugin.MessageWriter
+import dev.framebind.host.plugin.PermissionState
 import dev.framebind.host.plugin.Plugin
 import dev.framebind.host.plugin.PluginCall
 import dev.framebind.host.plugin.PluginHost
@@ -23,8 +24,19 @@ import dev.framebind.host.plugin.PluginHost
  *
  * The slow replies and the tick are posted through [posting]: the main looper in the app, a
  * manual queue in a unit test.
+ *
+ * Method 4 is the worked example of a plugin that needs a permission: it answers the state of
+ * `POST_NOTIFICATIONS`, which the module's manifest declares, through
+ * [PluginHost.permissionState] and [PluginHost.requestPermissionState]. Below API 33 that
+ * permission does not exist and notifications post without it: there the demo answers
+ * `GRANTED` without asking, since the base would read Android's refusal of an unknown
+ * permission.
  */
-class DemoPlugin internal constructor(private val posting: Posting) : Plugin {
+class DemoPlugin internal constructor(
+    private val posting: Posting,
+    /** The phone's API level: `Build.VERSION.SDK_INT` in the app, set by a unit test. */
+    private val sdkLevel: Int = Build.VERSION.SDK_INT,
+) : Plugin {
     /** The plugin on the main looper. */
     constructor() : this(MainLooperPosting())
 
@@ -86,6 +98,7 @@ class DemoPlugin internal constructor(private val posting: Posting) : Plugin {
             METHOD_DEVICE_INFO -> deviceInfo(call)
             METHOD_FAIL -> call.error(7, "demo failure")
             METHOD_SLOW -> slow(call)
+            METHOD_NOTIFICATIONS_ACCESS -> notificationsAccess(call)
             else -> call.unknownMethod()
         }
     }
@@ -166,6 +179,29 @@ class DemoPlugin internal constructor(private val posting: Posting) : Plugin {
         posting.post(millis, reply)
     }
 
+    /**
+     * Method 4: payload `bool ask`. Replies one byte, a [PermissionState] code: the state now
+     * when `ask` is false; when it is true, the state after the system's dialog, if one is
+     * needed.
+     */
+    private fun notificationsAccess(call: PluginCall) {
+        val ask = try {
+            MessageReader(call.payload).run { bool().also { finish() } }
+        } catch (e: DecodeException) {
+            return call.badMessage()
+        }
+        val host = host ?: return call.error(1, "detached")
+        if (sdkLevel < RUNTIME_PERMISSION_API) {
+            // The permission does not exist there, and notifications post without it.
+            return call.reply(stateReply(PermissionState.GRANTED))
+        }
+        if (!ask) return call.reply(stateReply(host.permissionState(POST_NOTIFICATIONS)))
+        host.requestPermissionState(POST_NOTIFICATIONS) { state -> call.reply(stateReply(state)) }
+    }
+
+    /** One byte, the state's code, which the Rust half reads with `PermissionState::from_wire`. */
+    private fun stateReply(state: Int) = MessageWriter().u8(state).finish()
+
     companion object {
         /**
          * The channel's name, the Rust `framebind_plugin_demo::CHANNEL`'s. Public constants of
@@ -182,6 +218,11 @@ class DemoPlugin internal constructor(private val posting: Posting) : Plugin {
         private const val METHOD_DEVICE_INFO = 1
         private const val METHOD_FAIL = 2
         private const val METHOD_SLOW = 3
+        private const val METHOD_NOTIFICATIONS_ACCESS = 4
+
+        /** `Manifest.permission.POST_NOTIFICATIONS`, a runtime permission from API 33. */
+        private const val POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+        private const val RUNTIME_PERMISSION_API = 33
         private const val EVENT_TICK = 1
         private const val MAX_SLOW_MILLIS = 10_000L
         private const val TICK_MILLIS = 1_000L

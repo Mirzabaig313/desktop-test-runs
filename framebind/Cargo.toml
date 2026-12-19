@@ -30,8 +30,12 @@ members = [
     "crates/framebind-windows",
     # Widgets and a plugin wrapper built from the public API only, as an outside crate would.
     "examples/widget-pack",
+    # The connectivity plugin's Rust half; its Kotlin half is the Gradle module :plugin-connectivity.
+    "plugins/connectivity/rust",
     # The demo plugin's Rust half; its Kotlin half is the Gradle module :plugin-demo.
     "plugins/demo/rust",
+    # The file picker plugin's Rust half; its Kotlin half is the Gradle module :plugin-file-picker.
+    "plugins/file-picker/rust",
     # The HTTPS plugin's platform half on Apple systems, in Rust over NSURLSession.
     "plugins/https/apple",
     # The HTTPS plugin's Rust half; its Kotlin half is the Gradle module :plugin-https.

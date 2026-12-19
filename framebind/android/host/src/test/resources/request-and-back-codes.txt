@@ -23,6 +23,11 @@ REQUEST_SHOW_KEYBOARD = 6
 REQUEST_FLING_START = 7
 REQUEST_FLING_STOP = 8
 REQUEST_RESTART_INPUT = 9
+# The host actions: a link and a share carry their text, a haptic its kind's number.
+REQUEST_OPEN_URL = 10
+REQUEST_SHARE_TEXT = 11
+REQUEST_HAPTIC = 12
+REQUEST_OPEN_APP_SETTINGS = 13
 
 # Slots of a request's numbers, by kind.
 # START_INPUT, RESTART_INPUT and SELECTION_CHANGED, in UTF-16 units (composing -1 without one).
@@ -41,6 +46,18 @@ SLOT_FLING_ID = 1
 SLOT_FLING_SPEED_PX = 2
 SLOT_FLING_AXIS = 3
 SLOT_FLING_UP_NS = 4
+# HAPTIC: the kind's number.
+SLOT_HAPTIC_KIND = 1
+
+# A haptic's kind numbers, one per `Haptic` in its order.
+HAPTIC_TAP = 0
+HAPTIC_LONG_PRESS = 1
+HAPTIC_SELECTION = 2
+HAPTIC_TOGGLE_ON = 3
+HAPTIC_TOGGLE_OFF = 4
+HAPTIC_CONFIRM = 5
+HAPTIC_REJECT = 6
+HAPTIC_THRESHOLD = 7
 
 # `nativeBack` kinds.
 BACK_STARTED = 0

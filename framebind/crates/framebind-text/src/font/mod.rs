@@ -9,7 +9,7 @@ pub use face::MAX_COLLECTION_FACES;
 pub(crate) use face::{find_postscript, has_family_name};
 pub(crate) use probe::Detached;
 #[cfg(test)]
-pub(crate) use probe::{instance_builds, panic_on_call, parses};
+pub(crate) use probe::{instance_builds, panic_on_call, parses, renewals};
 
 use directory::Directory;
 
@@ -216,6 +216,11 @@ impl Font {
             })
             .unwrap_or(false)
         })
+    }
+
+    /// Parses the font's model again and drops its weight instances (see `probe::Model::renew`).
+    pub(crate) fn renew_model(&self) {
+        self.model.renew(&self.bytes, self.index);
     }
 
     /// The shape plans the font keeps ([`crate::shape::plans`]).

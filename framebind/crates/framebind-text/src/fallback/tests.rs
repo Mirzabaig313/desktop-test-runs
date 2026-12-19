@@ -1423,3 +1423,17 @@ fn runs_split_where_font_or_script_changes() {
     // The runs cover the text in order: the font runs of `itemise` are their union.
     assert_eq!(c.itemise(text), vec![(0..10, cjk), (10..14, 0)]);
 }
+
+/// A wiped carry is an empty one. Whether the bytes under a `None` are zero cannot be read
+/// without `unsafe`; the free-spy binary `framebind-test/tests/text_wipe.rs` guards that a
+/// cache entry leaves no stale payload.
+#[test]
+fn a_wiped_carry_is_empty() {
+    let mut carry = Carry {
+        text: Some(3),
+        any: Some(4),
+        script: Some(harfrust::Script::LATIN),
+    };
+    carry.wipe();
+    assert_eq!(carry, Carry::default());
+}

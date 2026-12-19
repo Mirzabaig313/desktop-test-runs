@@ -10,7 +10,7 @@ use super::App;
 use crate::Scene;
 use crate::element::wipe;
 use crate::reactive::extension;
-use crate::text_input::{ImeEdit, PlatformRequest};
+use crate::text_input::{ImeEdit, wipe_request};
 use zeroize::Zeroizing;
 // Named only by the doc links.
 #[cfg(doc)]
@@ -127,12 +127,10 @@ impl App {
     }
 
     /// Wipes the text of every request the host has not taken: a copy of a revealed secret
-    /// queued just before the app closed.
+    /// queued just before the app closed, a link or a shared text.
     pub(super) fn wipe_queued_copies(&self) {
         for request in self.outbox.take() {
-            if let PlatformRequest::Copy { mut text, .. } = request {
-                wipe(&mut text);
-            }
+            wipe_request(request);
         }
     }
 

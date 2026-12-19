@@ -23,6 +23,7 @@ app.rs: TestApp::settle
 app.rs: TestApp::settle_within
 app.rs: TestApp::update
 app.rs: TestApp::with_decoder
+app.rs: TestApp::with_host_values
 app.rs: TestApp::with_native
 app.rs: TestAppConfig.height_px
 app.rs: TestAppConfig.painter

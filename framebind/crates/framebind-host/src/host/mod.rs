@@ -15,6 +15,7 @@ use framebind_core::{
     App, BackEdge, BackEvent, Density, Edges, ImeEdit, PlatformRequest, PointerEvent, PointerKind,
     PointerPhase, Rgba,
 };
+use framebind_core::{Locale, SystemAccent};
 use framebind_render::backend::{FramePacket, RenderBackend};
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
@@ -206,6 +207,15 @@ pub struct HostCore {
     /// How close together the app sets its controls, as last forwarded to it (see
     /// [`HostCore::control_density`]).
     control_density: Density,
+    /// The locale last forwarded to the app (see [`HostCore::locale`]); at start the one the
+    /// app was built with.
+    locale: Locale,
+    /// The accent last forwarded to the app (see [`HostCore::system_accent`]); at start the one
+    /// the app was built with.
+    system_accent: Option<SystemAccent>,
+    /// Whether the app takes input while shown, as last forwarded to it (see
+    /// [`HostCore::active`]); true at start, as the app's own value is.
+    active: bool,
     /// System bar insets in physical px: left, top, right, bottom.
     pub(crate) insets: [u32; 4],
     /// The soft keyboard's height in physical px, 0 while none is shown (see
@@ -304,6 +314,7 @@ impl HostCore {
         let obscured = ObscuredFilter::new(config.accepts_obscured_touches());
         let obscured_buttons = ObscuredFilter::new(config.accepts_obscured_touches());
         let page_colors = config.page_colors();
+        let (locale, system_accent) = config.start_env();
         let mut app = config.build(TextPainter::with_collection(fonts));
         let plugins = QueueNative::new(app.plugin_bridge());
         let halves = if shell == ShellPlugins::Queue
@@ -351,6 +362,9 @@ impl HostCore {
             reduce_transparency: false,
             increase_contrast: false,
             control_density: Density::Touch,
+            locale,
+            system_accent,
+            active: true,
             insets: [0; 4],
             keyboard_px: 0,
             frame_due: false,
@@ -860,6 +874,48 @@ impl HostCore {
         }
         self.increase_contrast = on;
         self.app.set_increase_contrast(on);
+        true
+    }
+
+    /// The system's locale ([`Env::locale`](framebind_core::Env::locale)), checked by the
+    /// caller with [`Locale::parse`], on each change; its start value goes in
+    /// [`HostValues::with_locale`](framebind_core::HostValues::with_locale). Only a change
+    /// reaches the app; the first call compares with the start value. Returns true when it
+    /// changed, as [`HostCore::power_saving`] does.
+    pub fn locale(&mut self, locale: Locale) -> bool {
+        if self.locale == locale {
+            return false;
+        }
+        self.locale = locale;
+        self.app.set_locale(locale);
+        true
+    }
+
+    /// The platform's accent colour
+    /// ([`Env::system_accent`](framebind_core::Env::system_accent)), `None` when it has none,
+    /// on each change; its start value goes in
+    /// [`HostValues::with_system_accent`](framebind_core::HostValues::with_system_accent). Only
+    /// a change reaches the app; the first call compares with the start value. Returns true
+    /// when it changed, as [`HostCore::power_saving`] does.
+    pub fn system_accent(&mut self, accent: Option<SystemAccent>) -> bool {
+        if self.system_accent == accent {
+            return false;
+        }
+        self.system_accent = accent;
+        self.app.set_system_accent(accent);
+        true
+    }
+
+    /// Whether the app takes input while shown ([`App::set_active`]): false while a system
+    /// dialog covers it or the recent apps show, true again after (Android's `onPause` and
+    /// `onResume`). [`HostCore::foreground`] stays the background's call. Only a change reaches
+    /// the app. Returns true when it changed, as [`HostCore::power_saving`] does.
+    pub fn active(&mut self, active: bool) -> bool {
+        if active == self.active {
+            return false;
+        }
+        self.active = active;
+        self.app.set_active(active);
         true
     }
 

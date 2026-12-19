@@ -1205,6 +1205,41 @@ fn wipe_is_clear_text_caches_and_clear_glyphs() {
     }
 }
 
+/// Whether the font's model has no shaping data yet: harfrust keeps its caches of code points
+/// and glyphs in a slot of the model that no call clears. Asking fills an empty slot with a
+/// value harfrust cannot read, so this ends a test that shapes with the font again.
+fn shaping_data_is_empty(font: &Font) -> bool {
+    use std::cell::Cell;
+    let built = Cell::new(false);
+    font.call(|model| {
+        let fill = || -> Box<dyn std::any::Any + Send + Sync> {
+            built.set(true);
+            Box::new(())
+        };
+        let _ = read_fonts::model::_font_interop::_get_or_init_shaping_data(model, fill);
+    })
+    .expect("the font reads");
+    built.get()
+}
+
+/// The wipe builds each font's model again: the caches harfrust keeps inside it (the last code
+/// points and glyphs it shaped) go with the old model, and the next layout makes them anew.
+#[test]
+fn the_wipe_builds_the_fonts_model_again() {
+    let mut p = TextPainter::new(font());
+    p.layout("hunter2", &TextStyle::new(17.0), None);
+    let primary = p.fonts().font(0).expect("the primary font");
+    assert!(!shaping_data_is_empty(primary), "shaping filled its caches");
+    let before = crate::font::renewals();
+    p.wipe();
+    assert_eq!(crate::font::renewals(), before + 1);
+    let primary = p.fonts().font(0).expect("the primary font");
+    assert!(
+        shaping_data_is_empty(primary),
+        "the old model's caches are gone"
+    );
+}
+
 /// The wipe frees the tables keyed by what was shown (each glyph and icon drawn, a hash of
 /// each paragraph laid out, the glyphs that did not fit), so their memory goes back to the
 /// allocator, which wipes it: a cleared table keeps its old keys in place.
@@ -2575,4 +2610,69 @@ fn glyph_miss_time() {
         "COLRv1, Noto subset, {} glyphs at 48 px: {each:?}",
         ids.len()
     );
+}
+
+/// Prints what `TextPainter::wipe` costs a painter over each font, and what the first layout
+/// after it costs, against the same without the model's renewal (`clear_text_caches` and
+/// `clear_glyphs`, which `wipe` is made of): the renewal parses the font's model again, and the
+/// layout after it builds harfrust's caches and the weight instances anew. Run it with
+/// `cargo test -p framebind-text --release wipe_and_first_layout_time -- --ignored --nocapture`.
+#[test]
+#[ignore = "a benchmark: run in release with --nocapture"]
+fn wipe_and_first_layout_time() {
+    let fonts: [(&str, Option<Vec<u8>>, &str); 4] = [
+        (
+            "M+ 1p, full",
+            Some(crate::test_support::full_bytes()),
+            TEXT_PAGE[0],
+        ),
+        (
+            "SF (SFNS.ttf)",
+            system_font("/System/Library/Fonts/SFNS.ttf"),
+            "The quick brown fox jumps over the lazy dog, 0123456789.",
+        ),
+        (
+            "Arial Unicode",
+            system_font("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
+            "The quick brown fox jumps over the lazy dog, 0123456789.",
+        ),
+        (
+            "Apple Color Emoji",
+            system_font("/System/Library/Fonts/Apple Color Emoji.ttc"),
+            "\u{1F600}\u{1F44D}\u{1F389}\u{1F680}",
+        ),
+    ];
+    let rounds = if cfg!(debug_assertions) { 1 } else { 200 };
+    for (name, bytes, text) in fonts {
+        let Some(bytes) = bytes else { continue };
+        let font = Font::from_bytes(bytes, 0).expect("font");
+        let mut painter = TextPainter::new(font);
+        let style = TextStyle::new(17.0);
+        // [wipe, layout after it] for the full wipe, then for the same without the renewal.
+        let mut totals = [[std::time::Duration::ZERO; 2]; 2];
+        for _ in 0..rounds {
+            for (which, full) in [true, false].into_iter().enumerate() {
+                painter.layout(text, &style, None);
+                let t = std::time::Instant::now();
+                if full {
+                    painter.wipe();
+                } else {
+                    painter.clear_text_caches();
+                    painter.clear_glyphs();
+                }
+                totals[which][0] += t.elapsed();
+                let t = std::time::Instant::now();
+                painter.layout(text, &style, None);
+                totals[which][1] += t.elapsed();
+            }
+        }
+        let us = |d: std::time::Duration| d.as_secs_f64() * 1e6 / f64::from(rounds);
+        println!(
+            "{name}: wipe {:.1} us, layout after {:.1} us; without the renewal: {:.1} us and {:.1} us",
+            us(totals[0][0]),
+            us(totals[0][1]),
+            us(totals[1][0]),
+            us(totals[1][1]),
+        );
+    }
 }

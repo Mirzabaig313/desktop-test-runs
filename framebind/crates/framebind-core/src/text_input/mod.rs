@@ -25,6 +25,7 @@ use crate::animation::after;
 use crate::editable::Editable;
 use crate::element::{ActionHandler, ElementId, MenuHandler, wipe};
 use crate::fling::{FlingAxis, FlingId};
+use crate::host_actions::{Haptic, MAX_PENDING_PER_KIND};
 use crate::reactive::extension;
 use crate::reactive::{Scope, Signal, create_root_scope, effect, untrack};
 use crate::view::{BuildCx, owned};
@@ -607,6 +608,26 @@ pub enum PlatformRequest {
         /// The fling of the [`PlatformRequest::FlingStart`] to stop.
         id: FlingId,
     },
+    /// Open `url` with the app that handles it. Queued by [`open_url`](crate::open_url), which
+    /// checked it: printable ASCII, at most [`MAX_URL_BYTES`](crate::MAX_URL_BYTES), a scheme of
+    /// [`URL_SCHEMES`](crate::URL_SCHEMES), written in lower case. A host repeats the scheme
+    /// check before it opens it.
+    OpenUrl {
+        /// The link.
+        url: String,
+    },
+    /// Show the platform's share sheet with `text`. Queued by
+    /// [`share_text`](crate::share_text): not empty, no NUL, at most
+    /// [`MAX_SHARE_TEXT_BYTES`](crate::MAX_SHARE_TEXT_BYTES).
+    ShareText {
+        /// The text to share.
+        text: String,
+    },
+    /// Play this haptic. Queued by [`haptic`](crate::haptic).
+    Haptic(Haptic),
+    /// Open the app's own page of the system settings. Queued by
+    /// [`open_app_settings`](crate::open_app_settings).
+    OpenAppSettings,
 }
 
 impl fmt::Debug for PlatformRequest {
@@ -642,6 +663,15 @@ impl fmt::Debug for PlatformRequest {
             PlatformRequest::FlingStop { id } => {
                 f.debug_struct("FlingStop").field("id", id).finish()
             }
+            PlatformRequest::OpenUrl { url } => {
+                f.debug_struct("OpenUrl").field("len", &url.len()).finish()
+            }
+            PlatformRequest::ShareText { text } => f
+                .debug_struct("ShareText")
+                .field("len", &text.len())
+                .finish(),
+            PlatformRequest::Haptic(kind) => f.debug_tuple("Haptic").field(kind).finish(),
+            PlatformRequest::OpenAppSettings => f.write_str("OpenAppSettings"),
         }
     }
 }
@@ -805,6 +835,9 @@ pub(crate) struct Outbox {
     timers: Cell<Option<Scope>>,
     /// The last [`clipboard_cut`], waiting for the platform to confirm its copy.
     cut: RefCell<Option<PendingCut>>,
+    /// [`Env::foreground`](crate::Env::foreground), registered by the app as it builds its env;
+    /// `None` in a runtime with no app, which counts as the background.
+    foreground: Cell<Option<Signal<bool>>>,
 }
 
 /// A cut whose text goes once its copy is on the clipboard: what was selected, and in which
@@ -826,6 +859,48 @@ impl Outbox {
 
     pub(crate) fn take(&self) -> Vec<PlatformRequest> {
         std::mem::take(&mut *self.requests.borrow_mut())
+    }
+
+    /// Queues `r` last and takes out the pending request of its kind, which it hands back for
+    /// the caller to wipe: at most [`MAX_PENDING_PER_KIND`] of a kind queued this way wait.
+    // Takes out one request, so it keeps the bound only while `MAX_PENDING_PER_KIND` is 1; a
+    // larger bound needs this to take out the oldest past it.
+    pub(crate) fn replace_kind(&self, r: PlatformRequest) -> Option<PlatformRequest> {
+        let kind = std::mem::discriminant(&r);
+        let mut requests = self.requests.borrow_mut();
+        let old = requests
+            .iter()
+            .position(|q| std::mem::discriminant(q) == kind)
+            .map(|i| requests.remove(i));
+        debug_assert!(
+            requests
+                .iter()
+                .filter(|q| std::mem::discriminant(*q) == kind)
+                .count()
+                < MAX_PENDING_PER_KIND,
+            "a kind queued here is queued nowhere else"
+        );
+        requests.push(r);
+        old
+    }
+
+    /// Drops every pending request that `picks` picks, its text wiped first.
+    pub(crate) fn drop_where(&self, picks: fn(&PlatformRequest) -> bool) {
+        for r in self.requests.borrow_mut().extract_if(.., |r| picks(r)) {
+            wipe_request(r);
+        }
+    }
+
+    /// Registers [`Env::foreground`](crate::Env::foreground), which
+    /// [`in_foreground`](Self::in_foreground) reads.
+    pub(crate) fn set_foreground(&self, foreground: Signal<bool>) {
+        self.foreground.set(Some(foreground));
+    }
+
+    /// Whether the app is in the foreground, read untracked; false in a runtime with no app.
+    /// Reads a signal: call it with no borrow held.
+    pub(crate) fn in_foreground(&self) -> bool {
+        self.foreground.get().and_then(|f| f.try_get_untracked()) == Some(true)
     }
 
     /// The pending cut, if its copy is the one with `serial`. Taken either way only when it
@@ -879,6 +954,26 @@ impl Outbox {
         let serial = self.serial.get() + 1;
         self.serial.set(serial);
         serial
+    }
+}
+
+impl Drop for Outbox {
+    /// A request no host took goes with the app: its text (a copy's, a link's, a share's) is
+    /// wiped first.
+    fn drop(&mut self) {
+        for r in self.requests.get_mut().drain(..) {
+            wipe_request(r);
+        }
+    }
+}
+
+/// Drops `r`, wiping the text it holds first: a copy's, a link's or a share's.
+pub(crate) fn wipe_request(r: PlatformRequest) {
+    match r {
+        PlatformRequest::Copy { mut text, .. }
+        | PlatformRequest::OpenUrl { url: mut text }
+        | PlatformRequest::ShareText { mut text } => wipe(&mut text),
+        _ => {}
     }
 }
 

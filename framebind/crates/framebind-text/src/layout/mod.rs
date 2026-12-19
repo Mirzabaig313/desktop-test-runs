@@ -69,7 +69,7 @@ pub struct TextPainter {
     color_atlas: Option<GlyphAtlas>,
     /// [`Font::color_format`] by font id, read on first use (a font id never changes font).
     color_formats: Vec<Option<ColorFormat>>,
-    /// swash's context and the outline path's scratch, kept between glyphs.
+    /// The outline path's scratch, kept between glyphs.
     raster: RasterScratch,
     /// Initial and largest side of the color atlas.
     color_atlas_sizes: (u32, u32),
@@ -606,30 +606,34 @@ impl TextPainter {
     /// Wipes and drops every shaped paragraph kept from earlier layouts, and frees the table
     /// of text hashes that found them. They hold copies of the text that was laid out (text
     /// without [`TextStyle::sensitive`] set, which is never kept), so the host calls this
-    /// under memory pressure, and [`Self::wipe`] calls it on
-    /// lock, sign-out and a move to the background. It also replaces the shaper's kept buffer,
-    /// which holds the last plain text's glyphs: the old buffer is dropped, not zeroed here,
-    /// and its memory goes back to the app's allocator (which zeroes it under the default
-    /// `ZeroOnFree`). And it drops the shape plans of every font of the painter's collection,
+    /// under memory pressure (`framebind-core`'s `App::clear_text_caches` calls [`Self::wipe`] for
+    /// it), and [`Self::wipe`] calls it on lock, sign-out and a move to the background. It also replaces the shaper's kept buffer,
+    /// which holds the last plain text's glyphs: its items are zeroed first, then the buffer is
+    /// dropped and its memory goes back to the app's allocator. And it drops the shape plans of every font of the painter's collection,
     /// whose scripts tell what kinds of text were shaped. Layouts the host itself keeps are its
     /// own to drop.
     pub fn clear_text_caches(&mut self) {
         self.paras.forget();
         // The shaper's buffer holds the last plain run's glyphs (ids that the font's `cmap`
-        // maps back to the text): a new one replaces it, and the old one's blocks go back to
-        // the app's allocator, which zeroes them under `ZeroOnFree`.
+        // maps back to the text): its items are zeroed, then a new buffer replaces it, which
+        // also gives the memory back.
+        self.shaper.wipe();
         self.shaper = Shaper::new();
         self.fonts.clear_shape_plans();
     }
 
     /// Wipes what the painter keeps of the text it laid out and drew, for an app's lock, sign-out
     /// and move to the background: [`Self::clear_text_caches`] (every shaped paragraph, wiped, and
-    /// the shaper's buffer, dropped), then [`Self::clear_glyphs`] (both atlases wiped, with a clear
-    /// queued for each GPU texture). The next frame lays out and rasterises what it draws again.
+    /// the shaper's buffer, zeroed and dropped), then [`Self::clear_glyphs`] (both atlases wiped,
+    /// with a clear queued for each GPU texture, and the outline rasteriser's lists wiped and its
+    /// zeno scratch replaced), then each font's model parsed again, which drops the caches
+    /// harfrust keeps in it (the last code points and glyphs it shaped) and the weight instances.
+    /// The next frame lays out and rasterises what it draws again, and builds those anew.
     /// Layouts the host itself keeps are its own to drop.
     pub fn wipe(&mut self) {
         self.clear_text_caches();
         self.clear_glyphs();
+        self.fonts.renew_models();
     }
 
     /// Forgets every rasterised glyph and icon and wipes both atlases, which go back to their
@@ -637,7 +641,8 @@ impl TextPainter {
     /// and icons drawn are freed, not cleared: the set of glyphs drawn is a
     /// fingerprint of the text shown (for a CJK note, close to its characters), so it goes
     /// with the paragraphs. The outline rasteriser's kept points, verbs and working memory,
-    /// which hold the last glyph's outline, are overwritten and freed. The next frame
+    /// which hold the last glyph's outline, are overwritten and freed; zeno's scratch, which no
+    /// call can overwrite, is replaced. The next frame
     /// rasterises what it draws again; the atlas generation changes, so a scene built across
     /// the call is built once more.
     pub fn clear_glyphs(&mut self) {

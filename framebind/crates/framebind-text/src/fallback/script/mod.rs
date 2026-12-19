@@ -26,6 +26,7 @@ use std::ops::Range;
 
 use harfrust::Script;
 use unicode_segmentation::GraphemeCursor;
+use zeroize::Zeroize;
 
 /// What itemising leaves for the text after it: the font of the last text cluster (not
 /// neutral, not emoji) and of the last cluster of any kind, and the last strong script (see
@@ -37,6 +38,23 @@ pub(crate) struct Carry {
     pub text: Option<u32>,
     pub any: Option<u32>,
     pub script: Option<harfrust::Script>,
+}
+
+impl Carry {
+    /// Overwrites both fonts and the script with defined values, and leaves the carry empty.
+    /// An `Option` that is `None` keeps the bytes of the last `Some` in its payload, and the
+    /// compiler need not store a `None` over them: each payload is written zero through
+    /// `zeroize` (a volatile write) while it is `Some`, then the option is emptied.
+    pub(crate) fn wipe(&mut self) {
+        for font in [&mut self.text, &mut self.any] {
+            *font = Some(0);
+            font.zeroize();
+        }
+        self.script = Some(Script::COMMON);
+        zeroize::optimization_barrier(&*self);
+        self.script = None;
+        zeroize::optimization_barrier(&*self);
+    }
 }
 
 impl std::fmt::Debug for Carry {

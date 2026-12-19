@@ -4,7 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Density, Dimension, ElementId, LayoutStyle, Rgba, Signal, View, signal, testing,
+    BuildCx, Density, Dimension, ElementId, LayoutStyle, Rgba, Signal, SystemAccent, View, signal,
+    testing,
 };
 use framebind_test::{Finder, TestApp, heap};
 
@@ -215,6 +216,15 @@ fn with_accent_reaches_every_accent_role() {
             assert_eq!(themed.get(role), base.get(role), "{role:?}, dark {dark}");
         }
     }
+}
+
+#[test]
+fn system_accent_converts_to_an_accent() {
+    let accent: Accent = SystemAccent::new(ACCENT_LIGHT, ACCENT_DARK).into();
+    assert_eq!(accent, Accent::new(ACCENT_LIGHT, ACCENT_DARK));
+    let look = DEFAULT_LOOK.with_accent(accent);
+    assert_eq!(look.theme(input(false)).colors.primary, ACCENT_LIGHT);
+    assert_eq!(look.theme(input(true)).colors.primary, ACCENT_DARK);
 }
 
 fn surface_from_primary(_: LookInput, base: Theme) -> Theme {

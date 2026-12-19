@@ -30,6 +30,8 @@ use crate::fling::FlingConfig;
 use crate::gesture::{Axis, PanEvent};
 use crate::glass_level::GlassLevel;
 use crate::input::BackEvent;
+use crate::lifecycle::Lifecycle;
+use crate::locale::Locale;
 #[cfg(debug_assertions)]
 use crate::reactive::reads_below;
 use crate::reactive::{
@@ -38,6 +40,7 @@ use crate::reactive::{
 use crate::scroll_input::AxisScroll;
 use crate::semantics::{A11yAction, ScrollStep, Semantics};
 use crate::style::{Transform, Visual};
+use crate::system_accent::SystemAccent;
 use crate::text_input::{Key, Modifiers};
 use crate::window_size::WindowSize;
 use dispose_on_unwind::DisposeOnUnwind;
@@ -264,6 +267,25 @@ pub struct Env {
     /// with [`App::set_foreground`](crate::App::set_foreground) when the app goes to the
     /// background and comes back, so widgets can hide what should not stay on screen there.
     pub foreground: Signal<bool>,
+    /// Where the app stands in its lifecycle, [`Lifecycle::Active`] at start, as
+    /// [`Env::foreground`] is true at start: `Background` while the app is not in the
+    /// foreground, else `Active` or `Inactive` by the platform's last
+    /// [`App::set_active`](crate::App::set_active).
+    /// [`App::set_foreground`](crate::App::set_foreground) writes it in the same flush as
+    /// [`Env::foreground`]. Only a change writes it.
+    pub lifecycle: Signal<Lifecycle>,
+    /// The device's language and region, as the host gave it at start
+    /// ([`HostValues::with_locale`](crate::HostValues::with_locale)), else
+    /// [`Locale::UNDETERMINED`]. Set on a change with
+    /// [`App::set_locale`](crate::App::set_locale), which writes only a change.
+    pub locale: Signal<Locale>,
+    /// The platform's accent colour, as the host gave it at start
+    /// ([`HostValues::with_system_accent`](crate::HostValues::with_system_accent)), else
+    /// `None`: a platform with no accent setting, or a host that reads none. Set on a change
+    /// with [`App::set_system_accent`](crate::App::set_system_accent), which refuses an accent
+    /// that is not opaque. A look uses it only when the app passes it on (`framebind-widgets`:
+    /// `look.with_accent(accent.into())`). A direct write of the signal is not checked.
+    pub system_accent: Signal<Option<SystemAccent>>,
     /// The element the user last pressed, `None` at start: written on every touch `Down`
     /// with the element its press goes to (the nearest one on the hit path with a tap or
     /// press handler, else the innermost element hit, else `None` for a touch on nothing),

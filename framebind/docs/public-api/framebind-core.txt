@@ -71,15 +71,18 @@ app/host_settings.rs: App::set_frame_report
 app/host_settings.rs: App::set_frame_stats
 app/host_settings.rs: App::set_increase_contrast
 app/host_settings.rs: App::set_keyboard_inset
+app/host_settings.rs: App::set_locale
 app/host_settings.rs: App::set_power_saving
 app/host_settings.rs: App::set_reduce_motion
 app/host_settings.rs: App::set_reduce_transparency
 app/host_settings.rs: App::set_safe_area
 app/host_settings.rs: App::set_secret_copies
+app/host_settings.rs: App::set_system_accent
 app/host_settings.rs: App::set_system_dark
 app/host_settings.rs: App::set_toolkit_name
 app/host_settings.rs: App::set_viewport
 app/host_settings.rs: App::shows_frame_stats
+app/host_values.rs: App::with_host_values
 app/hover/mod.rs: App::cursor
 app/hover/mod.rs: App::hover
 app/hover/mod.rs: App::hover_end
@@ -94,6 +97,7 @@ app/images.rs: App::set_keep_pictures_in_background
 app/images.rs: App::take_picture_uploads
 app/ime_geometry.rs: App::ime_offset_at
 app/ime_geometry.rs: App::ime_rect
+app/lifecycle.rs: App::set_active
 app/mod.rs: App::accessibility_action
 app/mod.rs: App::accessibility_tree
 app/mod.rs: App::accessibility_urgency
@@ -279,6 +283,64 @@ glass_level.rs: GlassLevel::TINTED
 glass_level.rs: GlassLevel::fraction
 glass_level.rs: GlassLevel::from_fraction
 glass_level.rs: struct GlassLevel
+host_actions/mod.rs: ActionError::Background
+host_actions/mod.rs: ActionError::BadText
+host_actions/mod.rs: ActionError::Empty
+host_actions/mod.rs: ActionError::SchemeNotAllowed
+host_actions/mod.rs: ActionError::TooLong
+host_actions/mod.rs: Haptic::Confirm
+host_actions/mod.rs: Haptic::LongPress
+host_actions/mod.rs: Haptic::Reject
+host_actions/mod.rs: Haptic::Selection
+host_actions/mod.rs: Haptic::Tap
+host_actions/mod.rs: Haptic::Threshold
+host_actions/mod.rs: Haptic::ToggleOff
+host_actions/mod.rs: Haptic::ToggleOn
+host_actions/mod.rs: const MAX_SHARE_TEXT_BYTES
+host_actions/mod.rs: const MAX_URL_BYTES
+host_actions/mod.rs: const URL_SCHEMES
+host_actions/mod.rs: enum ActionError
+host_actions/mod.rs: enum Haptic
+host_actions/mod.rs: fn haptic
+host_actions/mod.rs: fn open_app_settings
+host_actions/mod.rs: fn open_url
+host_actions/mod.rs: fn share_text
+host_values/mod.rs: AppFolders::cache
+host_values/mod.rs: AppFolders::files
+host_values/mod.rs: AppFolders::new
+host_values/mod.rs: AppFolders::no_backup
+host_values/mod.rs: AppVersion::build
+host_values/mod.rs: AppVersion::name
+host_values/mod.rs: AppVersion::new
+host_values/mod.rs: DeviceInfo::maker
+host_values/mod.rs: DeviceInfo::model
+host_values/mod.rs: DeviceInfo::new
+host_values/mod.rs: DeviceInfo::os_level
+host_values/mod.rs: DeviceInfo::os_name
+host_values/mod.rs: DeviceInfo::os_version
+host_values/mod.rs: HostValueError::PathHasNul
+host_values/mod.rs: HostValueError::PathTooLong
+host_values/mod.rs: HostValueError::RelativePath
+host_values/mod.rs: HostValueError::TextNotPrintable
+host_values/mod.rs: HostValueError::TextTooLong
+host_values/mod.rs: HostValues::locale
+host_values/mod.rs: HostValues::new
+host_values/mod.rs: HostValues::system_accent
+host_values/mod.rs: HostValues::with_app_version
+host_values/mod.rs: HostValues::with_device
+host_values/mod.rs: HostValues::with_folders
+host_values/mod.rs: HostValues::with_locale
+host_values/mod.rs: HostValues::with_system_accent
+host_values/mod.rs: const MAX_DEVICE_TEXT_BYTES
+host_values/mod.rs: const MAX_FOLDER_PATH_BYTES
+host_values/mod.rs: enum HostValueError
+host_values/mod.rs: fn app_folders
+host_values/mod.rs: fn app_version
+host_values/mod.rs: fn device_info
+host_values/mod.rs: struct AppFolders
+host_values/mod.rs: struct AppVersion
+host_values/mod.rs: struct DeviceInfo
+host_values/mod.rs: struct HostValues
 image/cache/mod.rs: use stats::ImageStats
 image/cache/stats.rs: ImageStats.bytes_held
 image/cache/stats.rs: ImageStats.decode_p50_us
@@ -465,12 +527,34 @@ lib.rs: use gesture::LONG_PRESS_MS
 lib.rs: use gesture::PanEvent
 lib.rs: use gesture::PanPhase
 lib.rs: use glass_level::GlassLevel
+lib.rs: use host_actions::ActionError
+lib.rs: use host_actions::Haptic
+lib.rs: use host_actions::MAX_SHARE_TEXT_BYTES
+lib.rs: use host_actions::MAX_URL_BYTES
+lib.rs: use host_actions::URL_SCHEMES
+lib.rs: use host_actions::haptic
+lib.rs: use host_actions::open_app_settings
+lib.rs: use host_actions::open_url
+lib.rs: use host_actions::share_text
+lib.rs: use host_values::AppFolders
+lib.rs: use host_values::AppVersion
+lib.rs: use host_values::DeviceInfo
+lib.rs: use host_values::HostValueError
+lib.rs: use host_values::HostValues
+lib.rs: use host_values::MAX_DEVICE_TEXT_BYTES
+lib.rs: use host_values::MAX_FOLDER_PATH_BYTES
+lib.rs: use host_values::app_folders
+lib.rs: use host_values::app_version
+lib.rs: use host_values::device_info
 lib.rs: use input::BackEdge
 lib.rs: use input::BackEvent
 lib.rs: use input::PointerButton
 lib.rs: use input::PointerEvent
 lib.rs: use input::PointerKind
 lib.rs: use input::PointerPhase
+lib.rs: use lifecycle::Lifecycle
+lib.rs: use locale::Locale
+lib.rs: use locale::MAX_LOCALE_TAG_BYTES
 lib.rs: use path::FillRule
 lib.rs: use path::MAX_PATH_POINTS
 lib.rs: use path::MAX_PATH_VERBS
@@ -507,6 +591,7 @@ lib.rs: use style::MIN_TRANSFORM_SCALE
 lib.rs: use style::ShadowStyle
 lib.rs: use style::Transform
 lib.rs: use style::Visual
+lib.rs: use system_accent::SystemAccent
 lib.rs: use text_input::Capitalize
 lib.rs: use text_input::EditFilter
 lib.rs: use text_input::EnterAction
@@ -548,6 +633,18 @@ lib.rs: use window_size::MIN_LARGE_WIDTH_DP
 lib.rs: use window_size::MIN_MEDIUM_WIDTH_DP
 lib.rs: use window_size::WidthClass
 lib.rs: use window_size::WindowSize
+lifecycle.rs: Lifecycle::Active
+lifecycle.rs: Lifecycle::Background
+lifecycle.rs: Lifecycle::Inactive
+lifecycle.rs: enum Lifecycle
+locale.rs: Locale::UNDETERMINED
+locale.rs: Locale::language
+locale.rs: Locale::parse
+locale.rs: Locale::region
+locale.rs: Locale::script
+locale.rs: Locale::tag
+locale.rs: const MAX_LOCALE_TAG_BYTES
+locale.rs: struct Locale
 path/mod.rs: FillRule::EvenOdd
 path/mod.rs: FillRule::NonZero
 path/mod.rs: Path::bounds
@@ -697,10 +794,18 @@ plugin/mod.rs: use half::HalfReply
 plugin/mod.rs: use half::MAX_HALF_THREADS
 plugin/mod.rs: use half::PlatformHalf
 plugin/mod.rs: use payload::Payload
+plugin/mod.rs: use permission::PermissionState
 plugin/mod.rs: use testing::TestNative
 plugin/payload.rs: Payload::into_vec
 plugin/payload.rs: Payload::is_sensitive
 plugin/payload.rs: struct Payload
+plugin/permission.rs: PermissionState::Blocked
+plugin/permission.rs: PermissionState::Denied
+plugin/permission.rs: PermissionState::Granted
+plugin/permission.rs: PermissionState::NotDeclared
+plugin/permission.rs: PermissionState::from_wire
+plugin/permission.rs: PermissionState::to_wire
+plugin/permission.rs: enum PermissionState
 plugin/testing.rs: TestNative::answer
 plugin/testing.rs: TestNative::install
 plugin/testing.rs: TestNative::install_with
@@ -882,6 +987,10 @@ style/mod.rs: const MIN_TRANSFORM_SCALE
 style/mod.rs: struct ShadowStyle
 style/mod.rs: struct Transform
 style/mod.rs: struct Visual
+system_accent.rs: SystemAccent.dark
+system_accent.rs: SystemAccent.light
+system_accent.rs: SystemAccent::new
+system_accent.rs: struct SystemAccent
 testing/mod.rs: AppCounts.layout_nodes
 testing/mod.rs: AppCounts.layout_passes
 testing/mod.rs: AppCounts.live_elements
@@ -1136,9 +1245,13 @@ text_input/mod.rs: PlatformRequest::ClearClipboard
 text_input/mod.rs: PlatformRequest::Copy
 text_input/mod.rs: PlatformRequest::FlingStart
 text_input/mod.rs: PlatformRequest::FlingStop
+text_input/mod.rs: PlatformRequest::Haptic
 text_input/mod.rs: PlatformRequest::HideKeyboard
+text_input/mod.rs: PlatformRequest::OpenAppSettings
+text_input/mod.rs: PlatformRequest::OpenUrl
 text_input/mod.rs: PlatformRequest::Paste
 text_input/mod.rs: PlatformRequest::SelectionChanged
+text_input/mod.rs: PlatformRequest::ShareText
 text_input/mod.rs: PlatformRequest::ShowKeyboard
 text_input/mod.rs: PlatformRequest::StartInput
 text_input/mod.rs: TextInputConfig.buffer
@@ -1242,6 +1355,8 @@ view/mod.rs: Env.glass_level
 view/mod.rs: Env.glass_level_override
 view/mod.rs: Env.increase_contrast
 view/mod.rs: Env.keyboard_inset
+view/mod.rs: Env.lifecycle
+view/mod.rs: Env.locale
 view/mod.rs: Env.power_saving
 view/mod.rs: Env.press
 view/mod.rs: Env.reduce_motion
@@ -1251,6 +1366,7 @@ view/mod.rs: Env.safe_area
 view/mod.rs: Env.scale
 view/mod.rs: Env.secret_copies
 view/mod.rs: Env.show_frame_stats
+view/mod.rs: Env.system_accent
 view/mod.rs: Env.system_dark
 view/mod.rs: Env.system_reduce_motion
 view/mod.rs: Env.window_size

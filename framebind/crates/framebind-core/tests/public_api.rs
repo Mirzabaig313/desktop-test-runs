@@ -37,6 +37,7 @@ mod paths {
         MAX_KEPT_ENCODED_BYTES, MAX_PENDING_IMAGES, MAX_SOURCE_PIXELS, MAX_SOURCE_SIDE_PX,
         Zeroizing,
     };
+    use framebind_core::plugin::PermissionState;
     use framebind_core::plugin::codec::{DecodeError, Reader, Writer};
     use framebind_core::plugin::testing::TestNative;
     use framebind_core::plugin::{
@@ -69,6 +70,15 @@ mod paths {
         locked_memory, provide, reveal_focus_again, show_keyboard, spawn, spring, ticker, tween,
         ui_channel, warn, wipe_sensitive,
     };
+    use framebind_core::{
+        ActionError, Haptic, MAX_SHARE_TEXT_BYTES, MAX_URL_BYTES, URL_SCHEMES, haptic,
+        open_app_settings, open_url, share_text,
+    };
+    use framebind_core::{
+        AppFolders, AppVersion, DeviceInfo, HostValueError, HostValues, MAX_DEVICE_TEXT_BYTES,
+        MAX_FOLDER_PATH_BYTES, app_folders, app_version, device_info,
+    };
+    use framebind_core::{Lifecycle, Locale, MAX_LOCALE_TAG_BYTES, SystemAccent};
 }
 
 #[test]

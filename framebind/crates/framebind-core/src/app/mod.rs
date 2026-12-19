@@ -9,10 +9,12 @@ mod filter;
 mod handlers;
 mod hit_path;
 mod host_settings;
+mod host_values;
 mod hover;
 mod images;
 mod ime_geometry;
 mod layout_rounds;
+mod lifecycle;
 mod plugins;
 mod pointer_buttons;
 mod scroll;
@@ -43,6 +45,7 @@ use crate::element::{DownCall, Element, ElementId, Elements, TextAdjust, Tree, w
 use crate::fling::{HostFlings, host_flings};
 use crate::focus_handle::{self, Applied};
 use crate::gesture::{Action, Arena, Axis, PanEvent, TimerKind, participants};
+use crate::host_values::HostValues;
 use crate::input::{BackEvent, PointerEvent, PointerPhase, SLOP_DP};
 use crate::paint::{self, Hit, Lift, Placement};
 use crate::plugin::{PluginUi, plugin_ui};
@@ -262,6 +265,9 @@ pub struct App {
     images: crate::image::cache::ImageCache,
     /// What keys do in a field on the host's platform (see [`App::set_field_key_rules`]).
     field_key_rules: FieldKeyRules,
+    /// The host's last [`App::set_active`], true at start: the lifecycle on the return to the
+    /// foreground, which `Env::lifecycle` cannot hold while it reads `Background`.
+    active: bool,
 }
 
 /// The [`reveal_focus_again`] request, kept in the runtime so a handler can make it.
@@ -397,10 +403,22 @@ impl App {
     /// (`Scope::current()` there), a child of the private scope that owns the env signals; both
     /// live as long as the app unless user code disposes the view scope, which removes the view.
     pub fn new<V: View>(text: TextPainter, root: impl FnOnce() -> V) -> App {
+        App::with_host_values(text, HostValues::new(), root)
+    }
+
+    /// The body of [`App::with_host_values`]: [`App::new`]'s build, with `values` kept before
+    /// the root's.
+    fn build_with_values<V: View>(
+        text: TextPainter,
+        values: HostValues,
+        root: impl FnOnce() -> V,
+    ) -> App {
         let rt = Runtime::new();
         // First, so the view's build can make calls, and on the UI thread, which the bridge
         // records.
         let plugins = rt.enter(plugin_ui);
+        // Before the root's build, which may read them.
+        rt.enter(|| crate::host_values::store(values));
         let tree = Rc::new(RefCell::new(Tree::new()));
         let (env_scope, env, root_id) = rt.enter(|| build_env_and_root(&tree, root));
         {
@@ -470,6 +488,7 @@ impl App {
             buttons: PointerButtons::default(),
             images,
             field_key_rules: FieldKeyRules::new(),
+            active: true,
         };
         app.flush();
         app
@@ -3181,6 +3200,8 @@ impl Drop for App {
     /// flight goes on. A panic in the native side's `Drop` during the bridge's close skips
     /// the inbox's close here: the inbox closes when it drops, as the app's fields drop during
     /// that unwind.
+    ///
+    /// A link's or a shared text's request the host never took is wiped with the copies.
     fn drop(&mut self) {
         self.wipe_queued_copies();
         self.plugins.bridge.close();

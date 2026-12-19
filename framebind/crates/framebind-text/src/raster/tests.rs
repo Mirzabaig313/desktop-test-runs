@@ -366,6 +366,45 @@ fn wipe_overwrites_and_frees_the_kept_outline() {
     assert_eq!(scratch.held_bytes(), 0);
 }
 
+/// zeno keeps the cells and rows of the last shape it filled in lists no call overwrites, so the
+/// wipe gives the painter a new scratch and the old blocks go back to the allocator.
+#[test]
+fn wipe_replaces_zenos_scratch() {
+    let mut scratch = OutlineScratch::default();
+    let before = outline::zeno_renewals();
+    scratch.wipe();
+    assert_eq!(outline::zeno_renewals(), before + 1);
+}
+
+/// A list that outgrows its block moves to a new one and wipes the old, so growing leaves no
+/// block of the outline for the allocator.
+#[test]
+fn the_pen_wipes_the_blocks_growth_leaves() {
+    let mut scratch = OutlineScratch::default();
+    let (lists, bytes) = crate::wrap::list_wipes();
+    circle(&mut scratch, 200);
+    let (grown, wiped) = crate::wrap::list_wipes();
+    // 200 points and 201 verbs: each list outgrows its first block of 64 items twice.
+    assert_eq!(grown - lists, 4);
+    let point = std::mem::size_of::<zeno::Point>();
+    let verb = std::mem::size_of::<zeno::Verb>();
+    assert_eq!(wiped - bytes, (64 + 128) * (point + verb));
+}
+
+/// The working memory read-fonts is lent is wiped before it grows, so the old block that is
+/// freed holds no glyph's working data, and what it hands out next reads zero.
+#[test]
+fn the_working_memory_is_wiped_before_it_grows() {
+    let mut scratch = OutlineScratch::default();
+    scratch.memory(1000).expect("fits").fill(0xAB);
+    let (lists, bytes) = crate::wrap::list_wipes();
+    let grown = scratch.memory(5000).expect("fits");
+    assert!(grown.iter().all(|&b| b == 0), "the old bytes are gone");
+    let (after, wiped) = crate::wrap::list_wipes();
+    assert_eq!(after - lists, 1);
+    assert!(wiped - bytes >= 1000);
+}
+
 /// Each edge of a 10 px square moves out by the strength, whichever way the square winds:
 /// FreeType's rule moves every point by the strength and then along the corner's bisector,
 /// so the square grows by twice the strength towards the top and the right.
@@ -1169,4 +1208,25 @@ fn a_panic_in_a_strike_retires_the_font() {
     panic_on_call(0);
     assert!(strike_at(&font, o, 32.0).is_none());
     assert!(font.is_retired());
+}
+
+/// A contour the outline left open gets its closing verb: when the verb list is exactly full,
+/// the push grows it, and the block it leaves is wiped like any other growth.
+#[test]
+fn the_closing_verb_wipes_the_block_growth_leaves() {
+    let mut scratch = OutlineScratch::default();
+    {
+        let mut pen = scratch.pen();
+        pen.move_to(1.0, 1.0);
+        for i in 1..64 {
+            pen.line_to(1.0 + (i % 8) as f32, 1.0 + (i % 5) as f32);
+        }
+    }
+    let (lists, _) = crate::wrap::list_wipes();
+    assert!(matches!(
+        outline::fill(&mut scratch, settings(17.0, 1024)),
+        Drawn::Coverage(_) | Drawn::Blank
+    ));
+    let (after, _) = crate::wrap::list_wipes();
+    assert_eq!(after - lists, 1, "the 64 verbs filled their block");
 }

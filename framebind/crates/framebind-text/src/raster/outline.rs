@@ -19,6 +19,7 @@ use zeno::{Format, Mask, Origin, Point, Scratch, Vector, Verb};
 use super::embolden::embolden;
 use crate::atlas::Bitmap;
 use crate::font::Detached;
+use crate::wrap::{reserve_wiped, wipe_vec};
 
 /// The most working memory read-fonts may ask for to draw one outline, in bytes. A `glyf`
 /// outline at read-fonts' own bound of 65,536 points (`read_fonts::limits::MAX_OUTLINE_POINTS`)
@@ -65,15 +66,17 @@ impl OutlineScratch {
 
     /// Overwrites the kept points, verbs and working memory, spare room included, and frees
     /// them: they hold the last glyph's outline, which tells which glyph, and so which text, was
-    /// drawn. zeno's scratch is left: its API reaches none of what it keeps.
+    /// drawn. zeno's scratch keeps the cells of the last shape it filled in lists that no call
+    /// overwrites, so it is replaced and the old one's blocks go back to the allocator.
     pub(crate) fn wipe(&mut self) {
-        overwrite(&mut self.points, Point::ZERO);
-        overwrite(&mut self.verbs, Verb::Close);
-        overwrite(&mut self.memory, 0);
+        wipe_list(&mut self.points, Point::ZERO);
+        wipe_list(&mut self.verbs, Verb::Close);
+        wipe_list(&mut self.memory, 0);
         self.points = Vec::new();
         self.verbs = Vec::new();
         self.memory = Vec::new();
         self.overflowed = false;
+        self.zeno = renewed_scratch();
     }
 
     /// The bytes of working memory kept.
@@ -91,19 +94,36 @@ impl OutlineScratch {
     }
 }
 
-/// Writes `value` over every slot of `values`, spare room included, and leaves it empty. zeno's
-/// `Point` and `Verb` have no `zeroize` support, and this crate can add none (neither the trait
-/// nor the types are ours), so this is a plain overwrite that `black_box` keeps the compiler
-/// from dropping as dead stores, as `colr/path/mod.rs` does for its commands.
-fn overwrite<T: Copy>(values: &mut Vec<T>, value: T) {
-    let capacity = values.capacity();
-    values.clear();
-    // Within capacity: no reallocation, so every slot of this allocation is written.
-    values.resize(capacity, value);
-    std::hint::black_box(&mut *values);
+/// Overwrites every slot of `values`, spare room included, with `zero` ([`wipe_vec`], the one
+/// way the text crate wipes a list) and leaves it empty. zeno's `Point`, `Verb` and `Command`
+/// have no `zeroize` support, and this crate can add none (neither the trait nor the types are
+/// ours). Counted in bytes for `crate::atlas::wiped_by`, which pins the outline lists.
+pub(crate) fn wipe_list<T: Copy>(values: &mut Vec<T>, zero: T) {
     #[cfg(test)]
-    crate::atlas::count_wiped(capacity * std::mem::size_of::<T>());
+    crate::atlas::count_wiped(values.capacity() * std::mem::size_of::<T>());
+    wipe_vec(values, zero);
     values.clear();
+}
+
+/// A scratch of zeno's with nothing in it. zeno keeps the cells and rows of the last shape it
+/// filled in private lists that no call overwrites, so [`OutlineScratch::wipe`] replaces the
+/// whole value and the old one's blocks go back to the allocator.
+fn renewed_scratch() -> Scratch {
+    #[cfg(test)]
+    ZENO_RENEWALS.with(|n| n.set(n.get() + 1));
+    Scratch::new()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread replaced a zeno scratch.
+    static ZENO_RENEWALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The zeno scratches this thread replaced.
+#[cfg(test)]
+pub(crate) fn zeno_renewals() -> u64 {
+    ZENO_RENEWALS.with(std::cell::Cell::get)
 }
 
 /// A pen over emptied lists.
@@ -127,6 +147,11 @@ fn start<'a>(
 fn grown(memory: &mut Vec<u8>, size: usize) -> Option<&mut [u8]> {
     if size > MAX_OUTLINE_MEMORY_BYTES {
         return None;
+    }
+    // The block that is outgrown holds the last glyph's working data: it is zeroed before
+    // `resize` frees it for a larger one. What read-fonts is handed is zero, as it was new.
+    if memory.capacity() > 0 && size > memory.capacity() {
+        wipe_vec(memory, 0);
     }
     if memory.len() < size {
         memory.resize(size, 0);
@@ -209,6 +234,7 @@ pub(super) fn fill(scratch: &mut OutlineScratch, settings: OutlineSettings) -> D
     }
     // swash closed a contour the outline left open.
     if verbs.last().is_some_and(|v| *v != Verb::Close) {
+        reserve_wiped(verbs, 1, Verb::Close);
         verbs.push(Verb::Close);
     }
     if points.is_empty() {
@@ -303,6 +329,8 @@ impl Pen<'_> {
     /// Adds `verb` with its `points`, when they fit.
     fn add(&mut self, verb: Verb, points: &[(f32, f32)]) {
         if self.fits(points.len()) {
+            reserve_wiped(self.points, points.len(), Point::ZERO);
+            reserve_wiped(self.verbs, 1, Verb::Close);
             self.points
                 .extend(points.iter().map(|&(x, y)| Point::new(x, y)));
             self.verbs.push(verb);

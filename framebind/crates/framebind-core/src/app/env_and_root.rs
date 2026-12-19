@@ -10,7 +10,11 @@ use crate::Density;
 use crate::element::{ElementId, Tree};
 use crate::fling::{FlingConfig, host_flings};
 use crate::glass_level::{GlassLevel, follow_glass_level};
+use crate::host_values::{start_locale, start_system_accent};
+use crate::lifecycle::Lifecycle;
+use crate::locale::Locale;
 use crate::reactive::{Scope, create_root_scope, create_scope, effect, signal};
+use crate::text_input::outbox;
 use crate::view::{BuildCx, Env, View};
 use crate::window_size::WindowSize;
 
@@ -49,6 +53,9 @@ pub(super) fn build_env_and_root<V: View>(
             font_scale: signal(1.0),
             focus: signal(None),
             foreground: signal(true),
+            lifecycle: signal(Lifecycle::Active),
+            locale: signal(start_locale().unwrap_or(Locale::UNDETERMINED)),
+            system_accent: signal(start_system_accent()),
             press: signal(None),
         };
         follow_theme(env);
@@ -56,6 +63,8 @@ pub(super) fn build_env_and_root<V: View>(
         follow_glass_level(env);
         // Before the view is built: a host fling started in its build reads the curve.
         host_flings().set_env(env.fling, env.foreground);
+        // Before the view is built too: a host action asked for in its build reads it.
+        outbox().set_foreground(env.foreground);
         // The accessibility tree carries the focus, which changes no box: mark it
         // out of date on every focus change, and urgent (a screen reader follows it).
         let tree = Rc::downgrade(tree);

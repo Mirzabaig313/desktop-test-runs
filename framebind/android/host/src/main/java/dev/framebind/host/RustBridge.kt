@@ -1,5 +1,6 @@
 package dev.framebind.host
 
+import android.content.res.AssetManager
 import android.os.Bundle
 import android.view.Choreographer
 import android.view.Surface
@@ -13,10 +14,34 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 object RustBridge {
     /**
-     * Returns a host handle, or 0 if the font could not be loaded or the app failed to start
-     * (logged as `font_error=…` or `render_error=AppInit`).
+     * Main thread, once, from [HostActivity.onCreate]. Returns a host handle, or 0 if the font
+     * could not be loaded or the app failed to start (logged as `font_error=…` or
+     * `render_error=AppInit`). [info] holds the host values by slot ([HostValues.info]: the
+     * app's folders, its version name, the OS version, maker and model; null where unknown),
+     * [versionCode] is `PackageInfo.longVersionCode`, [osLevel] `Build.VERSION.SDK_INT`, and
+     * [accentLight] and [accentDark] the platform's accent pair as ARGB colours, [hasAccent]
+     * false when it has none ([HostValues.accent]). Rust reads the locale itself, checks every
+     * part, and leaves out one it refuses with one fixed `host_values=Refused` line naming its
+     * slot or part, never its value; the rest reach the app before its first screen is built.
      */
-    @JvmStatic external fun nativeCreate(fontPath: String): Long
+    @JvmStatic external fun nativeCreate(
+        fontPath: String,
+        info: Array<String?>,
+        versionCode: Long,
+        osLevel: Int,
+        accentLight: Int,
+        accentDark: Int,
+        hasAccent: Boolean,
+    ): Long
+
+    /**
+     * Main thread, once, from [HostActivity.onCreate] right after a non-zero [nativeCreate]: hands
+     * the app's [assets] to Rust, which reads the APK's `assets/` folder through its native
+     * manager (`framebind-android/src/assets/`, `jni_exports/assets.rs`) and keeps a global
+     * reference to it until [nativeDestroy]. A dead [handle], a null or wrong object and a second
+     * call install nothing; Rust logs one fixed `asset_error=` line.
+     */
+    @JvmStatic external fun nativeSetAssets(handle: Long, assets: AssetManager)
 
     /**
      * The display density (`DisplayMetrics.density`), the user's text size
@@ -281,9 +306,10 @@ object RustBridge {
     @JvmStatic external fun nativeCopied(host: Long, serial: Long): Boolean
 
     /**
-     * The next platform request: `[kind, a, b, c, d]` in `out` (length 5), its text (a copy's)
-     * as the return. Kind -1 when there is none. `kind` is one of [HostActivity]'s
-     * `REQUEST_*` constants. Drain after every call into the host.
+     * Main thread. The next platform request: `[kind, a, b, c, d]` in `out` (length 5), its
+     * text (a copy's, a link to open, a text to share) as the return. Kind -1 when there is
+     * none. `kind` is one of [HostActivity]'s `REQUEST_*` constants. Drain after every call
+     * into the host.
      */
     @JvmStatic external fun nativeTakeRequest(host: Long, out: LongArray): String?
 
@@ -295,6 +321,34 @@ object RustBridge {
      * frame until `true` comes. Main thread.
      */
     @JvmStatic external fun nativeForeground(host: Long, foreground: Boolean)
+
+    /**
+     * Main thread, from `onResume` (true) and `onPause` (false): whether the app takes input
+     * while shown (`Env::lifecycle` reads `Inactive` while false and the app is started). True
+     * when it changed, so a frame is wanted.
+     */
+    @JvmStatic external fun nativeActive(host: Long, active: Boolean): Boolean
+
+    /**
+     * Main thread, from [HostActivity]'s configuration step: Rust reads the system locale again
+     * (`Locale.getDefault().toLanguageTag()`) and passes a changed one to the app
+     * (`Env::locale`); a tag it refuses changes nothing. True when it changed, so a frame is
+     * wanted.
+     */
+    @JvmStatic external fun nativeLocale(host: Long): Boolean
+
+    /**
+     * Main thread, from [HostActivity]'s configuration step: the platform's accent pair as ARGB
+     * colours ([HostValues.accent]), [has] false when it has none. A colour that is not opaque
+     * is refused and the app gets none (`Env::system_accent`). True when it changed, so a frame
+     * is wanted.
+     */
+    @JvmStatic external fun nativeSystemAccent(
+        host: Long,
+        light: Int,
+        dark: Int,
+        has: Boolean,
+    ): Boolean
 
     /**
      * Whether the UI should use less ([PowerSaving]): the battery saver is on or the device is

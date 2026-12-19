@@ -51,6 +51,30 @@ fn outline_commands_are_overwritten_when_let_go_of() {
     assert!(!path.expect("finished").commands.is_empty());
 }
 
+/// Flattening a path that leaves the canvas works in lists that hold its points: the contour,
+/// the polygons each side of the box clips, the commands and the clipped commands. Each is
+/// wiped when it is let go of, and so is each block left behind when one outgrows its room.
+#[test]
+fn flattening_wipes_every_list_it_lets_go_of() {
+    use crate::wrap::list_wipes;
+    let (lists, _) = list_wipes();
+    let mut b = PathBuilder::new(Affine::IDENTITY, 16, 16);
+    b.move_to(0.0, 0.0);
+    // A zig-zag across the right edge of the box: every edge crosses it, so the clipped
+    // polygon has hundreds of points.
+    for i in 0..300 {
+        b.line_to(if i % 2 == 0 { 4.0 } else { 30.0 }, (i / 2 % 14) as f32);
+    }
+    b.close();
+    let path = b.finish(MAX_FLATTEN_POINTS);
+    assert!(path.is_usable() && path.flattened() > 64);
+    let (after, _) = list_wipes();
+    // The 301 commands outgrow a block of 64 three times (and the whole unclipped list is wiped
+    // when the clipped one replaces it); the contour of 301 points does the same, and ends
+    // wiped with the two polygons; the clipped commands outgrow it again.
+    assert!(after - lists >= 12, "{} lists", after - lists);
+}
+
 #[test]
 fn a_contour_fully_outside_the_canvas_is_dropped() {
     let mut b = PathBuilder::new(Affine::IDENTITY, 16, 16);

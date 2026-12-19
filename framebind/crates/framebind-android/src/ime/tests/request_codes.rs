@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::ime::*;
 use framebind_core::{
-    Capitalize, EnterAction, FlingAxis, FlingId, ImeSelection, InputConfig, InputKind,
+    Capitalize, EnterAction, FlingAxis, FlingId, Haptic, ImeSelection, InputConfig, InputKind,
     PlatformRequest,
 };
 use framebind_host::host::{BACK_CANCELLED, BACK_INVOKED, BACK_PROGRESS, BACK_STARTED, EDGE_NONE};
@@ -57,6 +57,13 @@ fn rust_codes() -> BTreeMap<&'static str, i64> {
         ("REQUEST_FLING_START", REQUEST_FLING_START.into()),
         ("REQUEST_FLING_STOP", REQUEST_FLING_STOP.into()),
         ("REQUEST_RESTART_INPUT", REQUEST_RESTART_INPUT.into()),
+        ("REQUEST_OPEN_URL", REQUEST_OPEN_URL.into()),
+        ("REQUEST_SHARE_TEXT", REQUEST_SHARE_TEXT.into()),
+        ("REQUEST_HAPTIC", REQUEST_HAPTIC.into()),
+        (
+            "REQUEST_OPEN_APP_SETTINGS",
+            REQUEST_OPEN_APP_SETTINGS.into(),
+        ),
         ("SLOT_SELECTION_START", slot(SLOT_SELECTION_START)),
         ("SLOT_SELECTION_END", slot(SLOT_SELECTION_END)),
         ("SLOT_COMPOSING_START", slot(SLOT_COMPOSING_START)),
@@ -71,6 +78,15 @@ fn rust_codes() -> BTreeMap<&'static str, i64> {
         ("SLOT_FLING_SPEED_PX", slot(SLOT_FLING_SPEED_PX)),
         ("SLOT_FLING_AXIS", slot(SLOT_FLING_AXIS)),
         ("SLOT_FLING_UP_NS", slot(SLOT_FLING_UP_NS)),
+        ("SLOT_HAPTIC_KIND", slot(SLOT_HAPTIC_KIND)),
+        ("HAPTIC_TAP", HAPTIC_TAP),
+        ("HAPTIC_LONG_PRESS", HAPTIC_LONG_PRESS),
+        ("HAPTIC_SELECTION", HAPTIC_SELECTION),
+        ("HAPTIC_TOGGLE_ON", HAPTIC_TOGGLE_ON),
+        ("HAPTIC_TOGGLE_OFF", HAPTIC_TOGGLE_OFF),
+        ("HAPTIC_CONFIRM", HAPTIC_CONFIRM),
+        ("HAPTIC_REJECT", HAPTIC_REJECT),
+        ("HAPTIC_THRESHOLD", HAPTIC_THRESHOLD),
         ("BACK_STARTED", BACK_STARTED.into()),
         ("BACK_PROGRESS", BACK_PROGRESS.into()),
         ("BACK_CANCELLED", BACK_CANCELLED.into()),
@@ -200,6 +216,60 @@ fn each_request_number_sits_in_its_named_slot() {
     );
 }
 
+/// The four host actions: each kind has its code, a haptic its kind's number in its slot, and
+/// no other number is set.
+#[test]
+fn host_actions_encode_with_their_codes() {
+    let url = PlatformRequest::OpenUrl {
+        url: "https://example.org".into(),
+    };
+    assert_eq!(numbers(url), expected(REQUEST_OPEN_URL, &[]));
+    let share = PlatformRequest::ShareText { text: "x".into() };
+    assert_eq!(numbers(share), expected(REQUEST_SHARE_TEXT, &[]));
+    assert_eq!(
+        numbers(PlatformRequest::OpenAppSettings),
+        expected(REQUEST_OPEN_APP_SETTINGS, &[])
+    );
+    let kinds = [
+        (Haptic::Tap, HAPTIC_TAP),
+        (Haptic::LongPress, HAPTIC_LONG_PRESS),
+        (Haptic::Selection, HAPTIC_SELECTION),
+        (Haptic::ToggleOn, HAPTIC_TOGGLE_ON),
+        (Haptic::ToggleOff, HAPTIC_TOGGLE_OFF),
+        (Haptic::Confirm, HAPTIC_CONFIRM),
+        (Haptic::Reject, HAPTIC_REJECT),
+        (Haptic::Threshold, HAPTIC_THRESHOLD),
+    ];
+    for (i, (kind, number)) in kinds.into_iter().enumerate() {
+        assert_eq!(
+            number,
+            i64::try_from(i).expect("small"),
+            "{kind:?}: 0 to 7 in order"
+        );
+        assert_eq!(
+            numbers(PlatformRequest::Haptic(kind)),
+            expected(REQUEST_HAPTIC, &[(SLOT_HAPTIC_KIND, number)]),
+            "{kind:?}"
+        );
+    }
+}
+
+/// A link's and a share's text go to Kotlin with the request; the others carry none.
+#[test]
+fn a_link_and_a_share_carry_their_text() {
+    let url = encode(
+        PlatformRequest::OpenUrl {
+            url: "mailto:a@example.org".into(),
+        },
+        1.0,
+    );
+    assert_eq!(url.text.as_deref(), Some("mailto:a@example.org"));
+    let share = encode(PlatformRequest::ShareText { text: "hi".into() }, 1.0);
+    assert_eq!(share.text.as_deref(), Some("hi"));
+    assert_eq!(encode(PlatformRequest::OpenAppSettings, 1.0).text, None);
+    assert_eq!(encode(PlatformRequest::Haptic(Haptic::Tap), 1.0).text, None);
+}
+
 /// The Rust sources that hold the shared codes, for the completeness check.
 const REQUEST_RS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ime/request.rs"));
 const HOST_CORE_RS: &str = include_str!(concat!(
@@ -228,7 +298,7 @@ fn constants_named(source: &'static str, prefixes: &[&str]) -> Vec<&'static str>
 #[test]
 fn every_request_slot_and_back_code_is_in_the_shared_list() {
     let shared = shared_list();
-    let found: Vec<&str> = constants_named(REQUEST_RS, &["REQUEST_", "SLOT_"])
+    let found: Vec<&str> = constants_named(REQUEST_RS, &["REQUEST_", "SLOT_", "HAPTIC_"])
         .into_iter()
         .chain(constants_named(HOST_CORE_RS, &["BACK_", "EDGE_NONE"]))
         .collect();

@@ -344,7 +344,8 @@ pub(crate) fn is_refused(request: &Request, on_iphone: bool) -> bool {
 }
 
 /// `r` as the shell reads it, or `None` for a platform fling, which this host never starts (it
-/// runs the decay itself).
+/// runs the decay itself), and for a host action (a link, a share, a haptic, the settings page),
+/// which the shell does not carry out: a link's or a share's text is wiped.
 ///
 /// - A start of input is `REQUEST_START_INPUT` when the focus moved and `REQUEST_RESTART_INPUT`
 ///   when the field that had it changed its config or text. Both carry the selection and the
@@ -403,5 +404,16 @@ pub(crate) fn encode(
             request
         }
         PlatformRequest::FlingStart { .. } | PlatformRequest::FlingStop { .. } => return None,
+        // The host actions: the shell carries none of them out yet, so each is dropped, a
+        // link's or a share's text wiped first.
+        PlatformRequest::OpenUrl { mut url } => {
+            wipe(&mut url);
+            return None;
+        }
+        PlatformRequest::ShareText { mut text } => {
+            wipe(&mut text);
+            return None;
+        }
+        PlatformRequest::Haptic(_) | PlatformRequest::OpenAppSettings => return None,
     })
 }

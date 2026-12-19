@@ -5,7 +5,8 @@ use std::cell::Cell;
 use std::fmt;
 
 use framebind_core::{
-    BuildCx, Density, Env, Memo, Rgba, Signal, app_local, create_root_scope, memo, signal,
+    BuildCx, Density, Env, Memo, Rgba, Signal, SystemAccent, app_local, create_root_scope, memo,
+    signal,
 };
 
 use crate::soft::soft_theme;
@@ -27,6 +28,16 @@ impl Accent {
     /// An accent of `light` in the light theme and `dark` in the dark one.
     pub const fn new(light: Rgba, dark: Rgba) -> Self {
         Self { light, dark }
+    }
+}
+
+/// The platform's accent ([`Env::system_accent`](framebind_core::Env::system_accent)) as the
+/// app's, so a look follows it: `look.with_accent(accent.into())`. Both colours are opaque when
+/// the accent came from `Env::system_accent`, whose host setter refuses a see-through one; an
+/// accent the app makes with [`SystemAccent::new`] converts unchecked.
+impl From<SystemAccent> for Accent {
+    fn from(accent: SystemAccent) -> Accent {
+        Accent::new(accent.light, accent.dark)
     }
 }
 

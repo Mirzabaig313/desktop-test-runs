@@ -8,6 +8,9 @@
 //! [`StageChoice::Off`] opts out. A new [`RendererConfig`] turns on the stages in the Default
 //! state ([`RendererStage::PositionCoordinates`], [`RendererStage::ClampedClip`],
 //! [`RendererStage::OpaquePath`] and [`RendererStage::PresentTiming`]) and measures nothing.
+//!
+//! On a platform with more than one backend the config also names the one an app prefers
+//! ([`BackendPreference`]).
 
 /// The most replay passes the lab draws per frame (see [`RendererConfig::with_replay_passes`]).
 /// The lab property's `replay` key checks against it too, so there is one number.
@@ -82,6 +85,16 @@ pub enum RendererStage {
     /// the host sent no time with, present as without the stage. Default state: on unless the
     /// choice is [`StageChoice::Off`], which keeps every present free of a time.
     PresentTiming,
+    /// Draws pictures from `R8G8B8A8_SRGB` textures, whose sampler decodes each texel before it
+    /// filters, with picture shaders that decode nothing, in place of `R8G8B8A8_UNORM` textures
+    /// whose shaders divide by alpha, decode and multiply again. The two draw the same opaque
+    /// pixels; at partial alpha this form decodes premultiplied channels, so an edge reads a little
+    /// darker. It is one of the two colour forms a lab run measures against each other. The stage
+    /// needs no other stage. It needs the lab override: the Vulkan backend uses the form only when
+    /// the config allows the lab override ([`RendererConfig::with_lab_override`]) and the choice is
+    /// `On`; without the override the choice is ignored. Metal has no such form and counts one
+    /// `RendererStageNeeds` warning when the stage is chosen `On`. Lab state: off unless chosen.
+    PictureSrgbTexture,
 }
 
 /// An app's choice for one [`RendererStage`].
@@ -178,6 +191,29 @@ pub enum RetentionCheck {
     Look,
 }
 
+/// The backend an app would rather draw with, on a platform that has more than one: Windows,
+/// with Direct3D 11 and Vulkan. Every other platform has one backend (Vulkan on Android and
+/// Linux, Metal on Apple systems) and ignores it.
+///
+/// On Windows the host tries the backends in an order, and the next one when a backend cannot
+/// start; it logs each one it gives up. The preference chooses the order, and the lab override's
+/// `backend` key replaces it. Direct3D 11 is not built yet, so a Windows host starts on Vulkan
+/// today whatever the preference says.
+///
+/// The enum is `#[non_exhaustive]`: a later backend adds a variant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BackendPreference {
+    /// The platform's own order. On Windows: Direct3D 11 on the GPU, then Vulkan, then
+    /// Direct3D 11 on WARP, the software renderer of Windows. Measurements may change this order.
+    #[default]
+    Default,
+    /// Direct3D 11 first, then Vulkan, then WARP, whatever the platform's order becomes.
+    Direct3D,
+    /// Vulkan first, then Direct3D 11 on the GPU, then WARP.
+    Vulkan,
+}
+
 impl RendererStage {
     /// Whether `StageChoice::Default` turns this stage on, by the stage's state.
     const fn on_by_default(self) -> bool {
@@ -187,6 +223,7 @@ impl RendererStage {
             | RendererStage::OpaquePath
             | RendererStage::PresentTiming => true,
             RendererStage::PartialRedraw => false,
+            RendererStage::PictureSrgbTexture => false,
         }
     }
 }
@@ -227,6 +264,7 @@ pub struct RendererConfig {
     partial_redraw: StageChoice,
     opaque_path: StageChoice,
     present_timing: StageChoice,
+    picture_srgb_texture: StageChoice,
     frame_report: bool,
     lab_override: bool,
     /// 0 is off.
@@ -237,6 +275,7 @@ pub struct RendererConfig {
     /// `None` leaves it to the device.
     depth: Option<bool>,
     incremental_present: bool,
+    backend_preference: BackendPreference,
 }
 
 impl RendererConfig {
@@ -250,6 +289,7 @@ impl RendererConfig {
             partial_redraw: StageChoice::Default,
             opaque_path: StageChoice::Default,
             present_timing: StageChoice::Default,
+            picture_srgb_texture: StageChoice::Default,
             frame_report: false,
             lab_override: false,
             replay_passes: 0,
@@ -257,6 +297,7 @@ impl RendererConfig {
             retention_check: None,
             depth: None,
             incremental_present: false,
+            backend_preference: BackendPreference::Default,
         }
     }
 
@@ -269,6 +310,7 @@ impl RendererConfig {
             RendererStage::PartialRedraw => self.partial_redraw = choice,
             RendererStage::OpaquePath => self.opaque_path = choice,
             RendererStage::PresentTiming => self.present_timing = choice,
+            RendererStage::PictureSrgbTexture => self.picture_srgb_texture = choice,
         }
         self
     }
@@ -364,6 +406,22 @@ impl RendererConfig {
         self
     }
 
+    /// With `preference` as the backend the app would rather draw with, on a platform that has
+    /// more than one ([`BackendPreference`]). A later call replaces it. It changes no stage.
+    #[must_use]
+    pub const fn with_backend_preference(
+        mut self,
+        preference: BackendPreference,
+    ) -> RendererConfig {
+        self.backend_preference = preference;
+        self
+    }
+
+    /// The backend the app would rather draw with ([`RendererConfig::with_backend_preference`]).
+    pub const fn backend_preference(&self) -> BackendPreference {
+        self.backend_preference
+    }
+
     /// Whether incremental present was asked for. Not checked against the lab override.
     #[cfg_attr(
         all(not(test), target_os = "ios"),
@@ -425,6 +483,7 @@ impl RendererConfig {
             RendererStage::PartialRedraw => self.partial_redraw,
             RendererStage::OpaquePath => self.opaque_path,
             RendererStage::PresentTiming => self.present_timing,
+            RendererStage::PictureSrgbTexture => self.picture_srgb_texture,
         }
     }
 

@@ -4,6 +4,8 @@ use read_fonts::model::glyph::outline::PathSink;
 use zeno::{Command, Mask, Origin, Point, Scratch, Transform};
 
 use super::{Affine, MAX_OUTLINE_POINTS};
+use crate::raster::outline::wipe_list;
+use crate::wrap::{reserve_wiped, wipe_vec};
 
 /// How far outside the canvas, in pixels, a point handed to zeno may lie.
 ///
@@ -124,24 +126,8 @@ pub(super) enum Rows {
 /// which text, was drawn.
 impl Drop for Path {
     fn drop(&mut self) {
-        overwrite(&mut self.commands);
+        wipe_list(&mut self.commands, Command::Close);
     }
-}
-
-/// Overwrites every slot of `commands`, spare capacity included, and leaves it empty. zeno's
-/// `Command` has no `zeroize` support, and this crate cannot add it (neither the trait nor the
-/// type is ours) nor write through a pointer (`forbid(unsafe_code)`). So this is a plain
-/// overwrite that `black_box` keeps the compiler from dropping as dead stores: a best effort,
-/// not `zeroize`'s volatile guarantee.
-fn overwrite(commands: &mut Vec<Command>) {
-    let capacity = commands.capacity();
-    commands.clear();
-    // Within capacity: no reallocation, so every slot of this allocation is written.
-    commands.resize(capacity, Command::Close);
-    std::hint::black_box(&mut *commands);
-    #[cfg(test)]
-    crate::atlas::count_wiped(capacity * std::mem::size_of::<Command>());
-    commands.clear();
 }
 
 /// Collects a glyph outline (font units, from read-fonts) into a pixel-space [`Path`]. It
@@ -181,14 +167,14 @@ impl PathBuilder {
             if points <= limit {
                 let clipped = clip_to_box(&path.commands, self.max);
                 let mut whole = std::mem::replace(&mut path.commands, clipped);
-                overwrite(&mut whole);
+                wipe_list(&mut whole, Command::Close);
                 path.flattened = points;
             } else {
                 path.usable = false;
             }
         }
         if !path.usable {
-            overwrite(&mut path.commands);
+            wipe_list(&mut path.commands, Command::Close);
         }
         path
     }
@@ -204,6 +190,12 @@ impl PathBuilder {
             self.path.usable = false;
         }
         fits
+    }
+
+    /// Adds `command` to the path's list, which wipes the block it leaves when it outgrows it.
+    fn keep(&mut self, command: Command) {
+        reserve_wiped(&mut self.path.commands, 1, Command::Close);
+        self.path.commands.push(command);
     }
 
     fn point(&mut self, x: f32, y: f32) -> Point {
@@ -225,38 +217,75 @@ fn wide(p: Point) -> P {
     (f64::from(p.x), f64::from(p.y))
 }
 
+/// The lists a flattening works in. They hold the points of the outline being clipped, which
+/// tell what text was drawn, so each is wiped when the flattening ends, and a list that
+/// outgrows its room wipes the block it leaves ([`reserve_wiped`]).
+#[derive(Default)]
+struct Flattening {
+    /// The contour being collected, its curves flattened.
+    contour: Vec<P>,
+    /// The two polygons the four sides of the box clip in turn, each from the one before.
+    polygons: [Vec<P>; 2],
+}
+
+/// A point of no value, for the lists of [`P`] to be wiped with.
+const NO_POINT: P = (0.0, 0.0);
+
+impl Flattening {
+    /// Adds `p` to the contour.
+    fn keep(&mut self, p: P) {
+        keep_point(&mut self.contour, p);
+    }
+}
+
+impl Drop for Flattening {
+    fn drop(&mut self) {
+        for list in std::iter::once(&mut self.contour).chain(&mut self.polygons) {
+            if list.capacity() > 0 {
+                wipe_vec(list, NO_POINT);
+            }
+        }
+    }
+}
+
+/// Adds `p` to `list`, which wipes the block it leaves when it outgrows it.
+fn keep_point(list: &mut Vec<P>, p: P) {
+    reserve_wiped(list, 1, NO_POINT);
+    list.push(p);
+}
+
 /// `commands` as closed polygons inside the box from (-MARGIN, -MARGIN) to `max`: curves
 /// flattened, every contour clipped to the box.
 fn clip_to_box(commands: &[Command], max: (f32, f32)) -> Vec<Command> {
     let mut out = Vec::new();
-    let mut contour: Vec<P> = Vec::new();
+    let mut work = Flattening::default();
     let mut current: P = (0.0, 0.0);
     let mut start: P = (0.0, 0.0);
     for command in commands {
         match *command {
             Command::MoveTo(p) => {
-                flush(&mut contour, &mut out, max);
+                flush(&mut work, &mut out, max);
                 current = wide(p);
                 start = current;
-                contour.push(current);
+                work.keep(current);
             }
             Command::LineTo(p) => {
-                if contour.is_empty() {
-                    contour.push(current);
+                if work.contour.is_empty() {
+                    work.keep(current);
                 }
                 current = wide(p);
-                contour.push(current);
+                work.keep(current);
             }
             Command::QuadTo(c, p) => {
-                if contour.is_empty() {
-                    contour.push(current);
+                if work.contour.is_empty() {
+                    work.keep(current);
                 }
                 let (p0, c, p) = (current, wide(c), wide(p));
                 let n = curve_points(&[p0, c, p], max);
                 for i in 1..=n {
                     let t = i as f64 / n as f64;
                     let u = 1.0 - t;
-                    contour.push((
+                    work.keep((
                         u * u * p0.0 + 2.0 * u * t * c.0 + t * t * p.0,
                         u * u * p0.1 + 2.0 * u * t * c.1 + t * t * p.1,
                     ));
@@ -264,8 +293,8 @@ fn clip_to_box(commands: &[Command], max: (f32, f32)) -> Vec<Command> {
                 current = p;
             }
             Command::CurveTo(c1, c2, p) => {
-                if contour.is_empty() {
-                    contour.push(current);
+                if work.contour.is_empty() {
+                    work.keep(current);
                 }
                 let (p0, c1, c2, p) = (current, wide(c1), wide(c2), wide(p));
                 let n = curve_points(&[p0, c1, c2, p], max);
@@ -273,7 +302,7 @@ fn clip_to_box(commands: &[Command], max: (f32, f32)) -> Vec<Command> {
                     let t = i as f64 / n as f64;
                     let u = 1.0 - t;
                     let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-                    contour.push((
+                    work.keep((
                         a * p0.0 + b * c1.0 + c * c2.0 + d * p.0,
                         a * p0.1 + b * c1.1 + c * c2.1 + d * p.1,
                     ));
@@ -281,12 +310,12 @@ fn clip_to_box(commands: &[Command], max: (f32, f32)) -> Vec<Command> {
                 current = p;
             }
             Command::Close => {
-                flush(&mut contour, &mut out, max);
+                flush(&mut work, &mut out, max);
                 current = start;
             }
         }
     }
-    flush(&mut contour, &mut out, max);
+    flush(&mut work, &mut out, max);
     out
 }
 
@@ -362,21 +391,25 @@ fn segments(polygon: &[P]) -> usize {
     }
 }
 
-/// Clips the closed polygon `contour` to the box from (-MARGIN, -MARGIN) to `max` and
-/// appends it to `out`.
-fn flush(contour: &mut Vec<P>, out: &mut Vec<Command>, max: (f32, f32)) {
+/// Clips the closed polygon the work's contour holds to the box from (-MARGIN, -MARGIN) to
+/// `max` and appends it to `out`, then empties the contour (its points stay in its block until
+/// the flattening ends).
+fn flush(work: &mut Flattening, out: &mut Vec<Command>, max: (f32, f32)) {
     let lo = -f64::from(MARGIN);
     let (hx, hy) = (f64::from(max.0), f64::from(max.1));
-    let mut poly = std::mem::take(contour);
+    let Flattening {
+        contour,
+        polygons: [a, b],
+    } = work;
     #[cfg(test)]
-    FLATTENED.with(|n| n.set(n.get() + poly.len()));
-    // Sutherland-Hodgman against each side of the box. The box is convex, so the winding
-    // number of every point inside it is unchanged.
-    poly = clip_side(&poly, |p| p.0 >= lo, |a, b| at_x(a, b, lo));
-    poly = clip_side(&poly, |p| p.0 <= hx, |a, b| at_x(a, b, hx));
-    poly = clip_side(&poly, |p| p.1 >= lo, |a, b| at_y(a, b, lo));
-    poly = clip_side(&poly, |p| p.1 <= hy, |a, b| at_y(a, b, hy));
-    if poly.len() >= 3 {
+    FLATTENED.with(|n| n.set(n.get() + contour.len()));
+    // Sutherland-Hodgman against each side of the box, the result of one into the list the next
+    // reads. The box is convex, so the winding number of every point inside it is unchanged.
+    clip_side(contour, a, |p| p.0 >= lo, |p, q| at_x(p, q, lo));
+    clip_side(a, b, |p| p.0 <= hx, |p, q| at_x(p, q, hx));
+    clip_side(b, a, |p| p.1 >= lo, |p, q| at_y(p, q, lo));
+    clip_side(a, b, |p| p.1 <= hy, |p, q| at_y(p, q, hy));
+    if b.len() >= 3 {
         // Intersections are on the box's edge up to rounding; clamp that away.
         let point = |p: P| {
             Point::new(
@@ -384,31 +417,35 @@ fn flush(contour: &mut Vec<P>, out: &mut Vec<Command>, max: (f32, f32)) {
                 (p.1 as f32).clamp(-MARGIN, max.1),
             )
         };
-        out.push(Command::MoveTo(point(poly[0])));
-        out.extend(poly[1..].iter().map(|&p| Command::LineTo(point(p))));
+        reserve_wiped(out, b.len() + 1, Command::Close);
+        out.push(Command::MoveTo(point(b[0])));
+        out.extend(b[1..].iter().map(|&p| Command::LineTo(point(p))));
         out.push(Command::Close);
     }
+    contour.clear();
 }
 
-fn clip_side(poly: &[P], inside: impl Fn(P) -> bool, cross: impl Fn(P, P) -> P) -> Vec<P> {
-    let mut out = Vec::with_capacity(poly.len() + 4);
+/// Clips the closed polygon `poly` to one side of the box: `out` is emptied and takes the part
+/// of `poly` that is `inside`, with each edge that crosses `cross`ed at the side.
+fn clip_side(poly: &[P], out: &mut Vec<P>, inside: impl Fn(P) -> bool, cross: impl Fn(P, P) -> P) {
+    out.clear();
+    reserve_wiped(out, poly.len() + 4, NO_POINT);
     let Some(&last) = poly.last() else {
-        return out;
+        return;
     };
     let mut prev = last;
     for &cur in poly {
         match (inside(prev), inside(cur)) {
-            (true, true) => out.push(cur),
-            (true, false) => out.push(cross(prev, cur)),
+            (true, true) => keep_point(out, cur),
+            (true, false) => keep_point(out, cross(prev, cur)),
             (false, true) => {
-                out.push(cross(prev, cur));
-                out.push(cur);
+                keep_point(out, cross(prev, cur));
+                keep_point(out, cur);
             }
             (false, false) => {}
         }
         prev = cur;
     }
-    out
 }
 
 /// The point on segment `ab` at x = `x` (a and b are on opposite sides of it).
@@ -427,14 +464,14 @@ impl PathSink for PathBuilder {
     fn move_to(&mut self, x: f32, y: f32) {
         if self.fits(1) {
             let p = self.point(x, y);
-            self.path.commands.push(Command::MoveTo(p));
+            self.keep(Command::MoveTo(p));
         }
     }
 
     fn line_to(&mut self, x: f32, y: f32) {
         if self.fits(1) {
             let p = self.point(x, y);
-            self.path.commands.push(Command::LineTo(p));
+            self.keep(Command::LineTo(p));
         }
     }
 
@@ -442,7 +479,7 @@ impl PathSink for PathBuilder {
         if self.fits(2) {
             let c = self.point(cx0, cy0);
             let p = self.point(x, y);
-            self.path.commands.push(Command::QuadTo(c, p));
+            self.keep(Command::QuadTo(c, p));
         }
     }
 
@@ -451,13 +488,13 @@ impl PathSink for PathBuilder {
             let c1 = self.point(cx0, cy0);
             let c2 = self.point(cx1, cy1);
             let p = self.point(x, y);
-            self.path.commands.push(Command::CurveTo(c1, c2, p));
+            self.keep(Command::CurveTo(c1, c2, p));
         }
     }
 
     fn close(&mut self) {
         if self.fits(0) {
-            self.path.commands.push(Command::Close);
+            self.keep(Command::Close);
         }
     }
 }

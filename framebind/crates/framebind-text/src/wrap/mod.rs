@@ -49,10 +49,12 @@ pub struct TextStyle {
     /// and chunk. A style that stops being sensitive makes later layouts plain and cacheable again.
     /// The [`TextLayout`] wipes itself when it drops, and the painter's own working copies (each
     /// paragraph's glyphs, clusters, grapheme boundaries, break opportunities and positions, and
-    /// each chunk's run) are wiped before the layout returns. These copies are not reached and rely
-    /// on the app's global allocator zeroing what it frees: the shaper's buffer (a sensitive layout
-    /// shapes in one of its own, dropped when the layout returns, not zeroed before) and harfrust's
-    /// own working lists, which its API does not expose; each font's run before a paragraph's runs
+    /// each chunk's run) are wiped before the layout returns, and so is the shaper's buffer: a
+    /// sensitive layout shapes in one of its own, which is zeroed over the items it showed before
+    /// each run and when the layout returns. These copies are not reached and rely on the app's
+    /// global allocator zeroing what it frees: what harfrust keeps that its API does not expose
+    /// (a digest and a glyph set, and a run that outgrows the room the buffer was given up front,
+    /// twice the text and 8 items); each font's run before a paragraph's runs
     /// are joined, and the itemiser's run ranges; the byte offsets where the paragraphs and the
     /// chunks of a long paragraph end; the old blocks a list leaves when it grows while the layout
     /// is built (for example the line list, a paragraph's boundary lists, a joined run); on a panic
@@ -425,7 +427,33 @@ pub(crate) fn wipe_vec<T: Copy>(v: &mut Vec<T>, zero: T) {
     // Keeps the writes from being removed as dead stores before the free that follows.
     zeroize::optimization_barrier(v.as_slice());
     #[cfg(test)]
-    count_wipe(Wiped::List);
+    count_list_wipe(size_of_val(v.as_slice()));
+}
+
+/// The least room, in items, [`reserve_wiped`] gives a list: lists of glyph shapes start big
+/// enough that most outlines never grow them.
+const MIN_WIPED_ROOM: usize = 64;
+
+/// Makes room in `v` for `more` more items. A list that is full moves to a block of its own and
+/// the old block is wiped ([`wipe_vec`]) before it is freed, so growing leaves no block of glyph
+/// shapes, which tell what text was drawn, to the allocator. `Vec`'s own growth would free the
+/// old block as it is. The new room is at least double the old and [`MIN_WIPED_ROOM`] items.
+pub(crate) fn reserve_wiped<T: Copy>(v: &mut Vec<T>, more: usize, zero: T) {
+    if v.capacity() - v.len() >= more {
+        return;
+    }
+    let doubled = v.capacity().saturating_mul(2);
+    let room = v
+        .len()
+        .saturating_add(more)
+        .max(doubled)
+        .max(MIN_WIPED_ROOM);
+    let mut bigger = Vec::with_capacity(room);
+    bigger.extend_from_slice(v);
+    if v.capacity() > 0 {
+        wipe_vec(v, zero);
+    }
+    *v = bigger;
 }
 
 /// x of the last caret stop at or before `byte` on `line` (the first stop when there is none).
@@ -547,7 +575,7 @@ pub(crate) fn layout(
     // kept buffer never holds its glyphs.
     let mut own = None;
     let shaper = if style.sensitive {
-        own.insert(Shaper::new())
+        own.insert(Shaper::sensitive())
     } else {
         shaper
     };
@@ -686,12 +714,27 @@ impl Drop for Cached {
                     p.wipe();
                 }
             }
-            Shaped::Run(r, _) => {
+            Shaped::Run(r, carry) => {
                 if let Some(r) = Arc::get_mut(r) {
                     r.wipe();
                 }
+                carry.wipe();
             }
         }
+        // A `Paragraph` kind keeps the stale bytes of the chunk it shares its room with, which
+        // were once a text's own (the fonts and script its text before left). A defined chunk
+        // is written first and its carry wiped, so no payload byte is left in the entry.
+        self.kind = Kind::Chunk {
+            ends_paragraph: false,
+            carry: Carry::default(),
+            context: (0, 0),
+        };
+        if let Kind::Chunk { carry, .. } = &mut self.kind {
+            carry.wipe();
+        }
+        zeroize::optimization_barrier(&self.kind);
+        self.kind = Kind::Paragraph;
+        zeroize::optimization_barrier(&self.value);
     }
 }
 
@@ -749,7 +792,7 @@ impl ParaCache {
             return;
         };
         let size = &mut self.size;
-        bucket.retain(|c| {
+        retain_wiping(bucket, |c| {
             let same = *c.text == *text && c.kind.bucket() == kind.bucket();
             if same {
                 *size -= c.value.size();
@@ -789,17 +832,16 @@ impl ParaCache {
 
     fn insert(&mut self, text: &str, shape: ShapeKey, kind: Kind, value: Shaped) {
         self.size += value.size();
-        self.entries
-            .entry(ParaCache::key(text, kind))
-            .or_default()
-            .push(Cached {
-                text: text.into(),
-                shape,
-                kind,
-                value,
-                used: self.tick,
-                used_seq: self.seq,
-            });
+        let bucket = self.entries.entry(ParaCache::key(text, kind)).or_default();
+        reserve_entries(bucket, 1);
+        bucket.push(Cached {
+            text: text.into(),
+            shape,
+            kind,
+            value,
+            used: self.tick,
+            used_seq: self.seq,
+        });
     }
 
     /// Over [`MAX_CACHED_BOUNDS`], drops the least recently used entries down to three
@@ -827,7 +869,7 @@ impl ParaCache {
             cutoff = used + 1;
         }
         self.entries.retain(|_, bucket| {
-            bucket.retain(|c| c.used >= cutoff);
+            retain_wiping(bucket, |c| c.used >= cutoff);
             !bucket.is_empty()
         });
         self.size = self
@@ -839,7 +881,7 @@ impl ParaCache {
         if self.size > 2 * MAX_CACHED_BOUNDS {
             let seq = self.seq;
             self.entries.retain(|_, bucket| {
-                bucket.retain(|c| c.used_seq == seq);
+                retain_wiping(bucket, |c| c.used_seq == seq);
                 !bucket.is_empty()
             });
             self.size = self
@@ -1650,6 +1692,75 @@ thread_local! {
     /// path wipes.
     static WIPES: std::cell::Cell<[usize; WIPED_KINDS]> =
         const { std::cell::Cell::new([0; WIPED_KINDS]) };
+}
+
+/// Zeroes the room of `v` past its length: the slots a `retain` moved entries down from, or an
+/// `append` moved them out of, still hold bitwise copies of entries that are alive elsewhere or
+/// were dropped (and wiped) in place. The entries are not `Copy`, so [`wipe_vec`] cannot reach
+/// them: each slot is overwritten with zero bytes (`MaybeUninit::zeroed`, no `unsafe`), and the
+/// barrier keeps the writes from being removed as dead stores before the block is freed.
+fn wipe_spare<T>(v: &mut Vec<T>) {
+    let spare = v.spare_capacity_mut();
+    if spare.is_empty() {
+        return;
+    }
+    for slot in spare.iter_mut() {
+        *slot = std::mem::MaybeUninit::zeroed();
+    }
+    zeroize::optimization_barrier(&*spare);
+    #[cfg(test)]
+    count_list_wipe(std::mem::size_of_val(&*spare));
+}
+
+/// `v.retain(keep)`, then the room it leaves is zeroed when anything was removed
+/// ([`wipe_spare`]).
+fn retain_wiping<T>(v: &mut Vec<T>, keep: impl FnMut(&T) -> bool) {
+    let before = v.len();
+    v.retain(keep);
+    if v.len() < before {
+        wipe_spare(v);
+    }
+}
+
+/// Makes room in `v` for `more` more entries that are not `Copy`: when it has none the
+/// entries move to a larger block and the room the old block keeps is zeroed ([`wipe_spare`])
+/// before it is freed, where `Vec`'s growth would free it with the entries' bytes in it.
+fn reserve_entries<T>(v: &mut Vec<T>, more: usize) {
+    if v.capacity() - v.len() >= more {
+        return;
+    }
+    let room = v
+        .len()
+        .saturating_add(more)
+        .max(v.capacity().saturating_mul(2))
+        .max(4);
+    let mut bigger = Vec::with_capacity(room);
+    bigger.append(v);
+    wipe_spare(v);
+    *v = bigger;
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes [`wipe_vec`] overwrote on this thread, spare room included.
+    static LIST_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one list wiped (test builds only): `bytes` is its whole block.
+#[cfg(test)]
+fn count_list_wipe(bytes: usize) {
+    count_wipe(Wiped::List);
+    let _ = LIST_BYTES.try_with(|b| b.set(b.get() + bytes));
+}
+
+/// The lists [`wipe_vec`] wiped on this thread so far and the bytes of their blocks, for the
+/// tests of the rasteriser's lists.
+#[cfg(test)]
+pub(crate) fn list_wipes() -> (usize, usize) {
+    (
+        wipes()[Wiped::List as usize],
+        LIST_BYTES.with(std::cell::Cell::get),
+    )
 }
 
 /// What a wipe overwrote, for the test counter.

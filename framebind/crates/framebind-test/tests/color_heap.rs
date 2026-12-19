@@ -44,16 +44,20 @@ const SHOWN: &str = "\u{1F680}";
 /// The frame that first shows [`SHOWN`] at 32 px: the repaint, its quad, the emoji painted on
 /// the CPU and its atlas upload. The counts here were recorded again on 2026-12-17, when effect
 /// reruns came to keep their lists' room (344 and 11 before, the 8 of the clip's binding), and on
-/// 2026-12-18, when a set came to reuse its box (336 and 3 before, the 2 of the reveal's write).
-const FIRST_COLOR_MISS_OPS: u64 = 334;
+/// 2026-12-18, when a set came to reuse its box (336 and 3 before, the 2 of the reveal's write),
+/// and on 2026-12-19 (334 before), when the lists a clip is flattened in and the outline's
+/// commands came to start with room for 64 items and wipe the block they leave when they grow:
+/// one block where `Vec` grew through 4, 8, 16 and 32.
+const FIRST_COLOR_MISS_OPS: u64 = 250;
 
 /// The frame after it, which shows [`SHOWN`] again in another place: an atlas hit.
 const CACHED_COLOR_OPS: u64 = 1;
 
 /// The frame that first shows "O" of [`LAYERED`] at 32 px: the repaint, its quad, the four
 /// layers painted on the CPU (the canvas, a coverage mask and a path per layer, the bounds
-/// pass's list) and the atlas upload.
-const FIRST_LAYERED_MISS_OPS: u64 = 57;
+/// pass's list) and the atlas upload. 57 before 2026-12-19, when each layer's path began to
+/// start with room for 64 commands.
+const FIRST_LAYERED_MISS_OPS: u64 = 44;
 
 /// The frame after it, which shows "O" again: an atlas hit.
 const CACHED_LAYERED_OPS: u64 = 1;

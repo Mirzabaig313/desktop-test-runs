@@ -929,6 +929,129 @@ fn a_wipe_leaves_the_kept_buffer_empty() {
     assert!(painter.kept_shaper().glyph_ids().is_empty());
 }
 
+/// What a shaper's wipe leaves: every item the buffer held reads zero, and it shows as many
+/// as the most it held (the text's characters, which a ligature makes more than its glyphs).
+#[test]
+fn a_wiped_shaper_holds_only_zeros() {
+    let mut shaper = Shaper::sensitive();
+    let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+    let text = "office, fiffle: hunter2";
+    let run = shape_run(&mut shaper, &font(), 0, text, config);
+    assert!(!run.glyphs.is_empty());
+    assert!(
+        shaper.glyph_ids().iter().any(|&id| id != 0),
+        "the run left glyphs"
+    );
+    take_wiped_buffers();
+    shaper.wipe();
+    assert_eq!(take_wiped_buffers().len(), 1);
+    let items = shaper.glyph_ids();
+    assert!(items.len() >= text.chars().count(), "{} items", items.len());
+    assert!(items.iter().all(|&id| id == 0));
+}
+
+/// A sensitive layout shapes in a buffer of its own, which is zeroed when the layout returns.
+#[test]
+fn a_sensitive_layout_leaves_a_zero_buffer() {
+    use crate::wrap::TextStyle;
+    let mut painter = crate::TextPainter::new(font());
+    let secret = TextStyle {
+        sensitive: true,
+        ..TextStyle::default()
+    };
+    let text = "hunter2 and more";
+    take_wiped_buffers();
+    painter.layout(text, &secret, None);
+    let wiped = take_wiped_buffers();
+    assert!(wiped.iter().all(|&(_, used)| used == 0), "{wiped:?}");
+    let longest = wiped.iter().map(|&(items, _)| items).max();
+    assert!(longest >= Some(text.chars().count()), "{wiped:?}");
+}
+
+/// A longer run grows harfrust's lists, which frees the blocks they had: the buffer is wiped
+/// between runs, before the new run's text is pushed in.
+#[test]
+fn a_sensitive_shaper_wipes_before_each_run() {
+    let mut shaper = Shaper::sensitive();
+    let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+    shape_run(&mut shaper, &font(), 0, "ab", config);
+    take_wiped_buffers();
+    shape_run(
+        &mut shaper,
+        &font(),
+        0,
+        "a much longer second run of text",
+        config,
+    );
+    let wiped = take_wiped_buffers();
+    let first = wiped.first().copied();
+    assert!(
+        first.is_some_and(|(items, used)| items >= 2 && used == 0),
+        "{wiped:?}"
+    );
+}
+
+/// A panic that unwinds through a layout skips any call made after the shaping: the buffer wipes
+/// itself when it drops.
+#[test]
+fn a_sensitive_shaper_is_wiped_on_unwind() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let text = "hunter2";
+    let unwound = catch_unwind(AssertUnwindSafe(|| {
+        let mut shaper = Shaper::sensitive();
+        let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+        shape_run(&mut shaper, &font(), 0, text, config);
+        take_wiped_buffers();
+        panic!("the shaper's owner unwinds");
+    }));
+    assert!(unwound.is_err());
+    let wiped = take_wiped_buffers();
+    assert!(
+        wiped
+            .iter()
+            .any(|&(items, used)| items >= text.len() && used == 0),
+        "{wiped:?}"
+    );
+}
+
+/// A sensitive run's buffer is made with room for twice its text and a little more before the
+/// text is pushed in, so harfrust's own growth while it shapes rarely frees a block that holds
+/// the run; the wipe zeroes all of that room. A plain run is not given any.
+#[test]
+fn a_sensitive_run_has_room_before_shaping() {
+    let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
+    let before = reserved_runs();
+    shape_run(&mut Shaper::new(), &font(), 0, "plain", config);
+    assert_eq!(reserved_runs(), before);
+    let mut shaper = Shaper::sensitive();
+    let text = "hunter2";
+    shape_run(&mut shaper, &font(), 0, text, config);
+    assert_eq!(reserved_runs(), before + 1);
+    take_wiped_buffers();
+    shaper.wipe();
+    let wiped = take_wiped_buffers();
+    let room = 2 * text.chars().count() + SENSITIVE_ROOM_SLACK;
+    assert_eq!(wiped, [(room, 0)]);
+}
+
+/// The painter's kept buffer, which holds the last plain run, is wiped before it is dropped.
+#[test]
+fn clearing_the_text_caches_wipes_the_kept_buffer() {
+    use crate::wrap::TextStyle;
+    let mut painter = crate::TextPainter::new(font());
+    let text = "plain text";
+    painter.layout(text, &TextStyle::default(), None);
+    take_wiped_buffers();
+    painter.clear_text_caches();
+    let wiped = take_wiped_buffers();
+    assert!(
+        wiped
+            .iter()
+            .any(|&(items, used)| items >= text.len() && used == 0),
+        "{wiped:?}"
+    );
+}
+
 /// Emoji take the script of the text before them (they are Common), so an emoji font's run
 /// may be shaped as Latin, Devanagari or Arabic: each gives the glyphs the shaper's own guess
 /// (no script) gives.

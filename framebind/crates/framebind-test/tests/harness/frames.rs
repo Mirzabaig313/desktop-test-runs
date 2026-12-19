@@ -222,3 +222,24 @@ fn debug_prints_the_viewport_and_no_content() {
     );
     assert!(config.contains("painter: false"), "{config}");
 }
+
+#[test]
+fn test_app_takes_host_values() {
+    use framebind_core::{AppFolders, HostValues, app_folders};
+
+    let dir = std::env::temp_dir();
+    let folders = AppFolders::new(dir.join("files"), dir.join("cache"), dir.join("no_backup"))
+        .expect("absolute, short, no NUL");
+    let seen = Rc::new(Cell::new(None));
+    let out = Rc::clone(&seen);
+    let app = TestApp::with_host_values(HostValues::new().with_folders(folders), move || {
+        out.set(app_folders().map(|f| f.no_backup().to_path_buf()));
+        move |cx: &mut BuildCx| cx.element()
+    });
+    assert_eq!(
+        app.now_ns(),
+        FRAME_NS,
+        "the first frame is drawn, as `new` draws it"
+    );
+    assert_eq!(seen.take(), Some(dir.join("no_backup")));
+}

@@ -409,11 +409,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "framebind-plugin-connectivity"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-test",
+]
+
+[[package]]
 name = "framebind-plugin-demo"
 version = "0.1.0"
 dependencies = [
  "framebind-core",
  "framebind-text",
+]
+
+[[package]]
+name = "framebind-plugin-file-picker"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-test",
+ "zeroize",
 ]
 
 [[package]]

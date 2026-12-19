@@ -1,0 +1,150 @@
+//! The start order on a real window: Direct3D 11 is not built, so the default order gives it up
+//! and starts Vulkan, which draws cleared frames into the window. On GitHub's Windows machine
+//! that is SwiftShader, a Vulkan driver on the CPU, under the system's Vulkan loader.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use framebind_host::host::Log;
+use framebind_host::host::viewport::Viewport;
+use framebind_host::testing::{lines, recording_log};
+use framebind_host::vsync_arm::NextWake;
+use framebind_render::backend::{FramePacket, RenderBackend};
+use framebind_render::color::Rgba;
+use framebind_render::scene::Scene;
+
+use super::*;
+use crate::event_loop::waits::Waits;
+use crate::window::win32::{Window, declare_dpi_awareness};
+use crate::window::{Answer, WindowAsk, WindowClient, WindowEvent};
+
+/// How many frames the test presents before the window closes.
+const FRAMES: u64 = 3;
+
+/// What the client saw, for the test to read after the close.
+#[derive(Default)]
+struct Seen {
+    /// The first size the window told.
+    size: Option<Viewport>,
+    /// The frame drawn in `close`, just before the backend was dropped: a window already gone
+    /// would make it fail with `SurfaceLost`.
+    last_frame: Option<Result<u64, &'static str>>,
+}
+
+/// A client that holds the backend once the test made it, and drops it when the window closes.
+struct Client {
+    seen: Rc<RefCell<Seen>>,
+    backend: Rc<RefCell<Option<Box<dyn RenderBackend>>>>,
+}
+
+impl WindowClient for Client {
+    fn event(&mut self, event: WindowEvent, _now_ns: i64) -> Answer {
+        if let WindowEvent::Sized(viewport) = event {
+            self.seen.borrow_mut().size.get_or_insert(viewport);
+        }
+        let ask = match event {
+            WindowEvent::CloseAsked => WindowAsk::Close,
+            _ => WindowAsk::Nothing,
+        };
+        Answer::new(NextWake::Nothing, ask)
+    }
+
+    fn close(self: Box<Self>) -> i32 {
+        // The duty of `Win32Surface::new`: the backend goes while the window is still there.
+        let backend = self.backend.borrow_mut().take();
+        if let Some(mut backend) = backend {
+            let drawn = backend
+                .draw(cleared())
+                .map_err(|error| Refusal::Render(error).kind());
+            self.seen.borrow_mut().last_frame = Some(drawn.map(|_| backend.presented_frames()));
+            drop(backend);
+        }
+        0
+    }
+}
+
+fn cleared() -> FramePacket {
+    FramePacket {
+        scene: Scene::default(),
+        uploads: Vec::new(),
+        clear: Rgba(32, 96, 160, 255),
+    }
+}
+
+#[test]
+#[expect(
+    unsafe_code,
+    reason = "the window's surface, for a backend the client drops"
+)]
+fn vulkan_presents_cleared_frames_in_a_window() {
+    assert!(declare_dpi_awareness(), "the process has another awareness");
+    let waits = Rc::new(Waits::new().unwrap_or_else(|| panic!("no event or no timer")));
+    let (recorded, log) = recording_log();
+    let log: Log = Arc::new(log);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let slot = Rc::new(RefCell::new(None));
+    let (client_seen, client_slot) = (Rc::clone(&seen), Rc::clone(&slot));
+    let window = Window::open("framebind-vulkan", &waits, &log, |_| {
+        Box::new(Client {
+            seen: client_seen,
+            backend: client_slot,
+        })
+    });
+    let window = window.unwrap_or_else(|failure| panic!("no window: {failure:?}"));
+    window.start();
+    let size = seen.borrow().size.unwrap_or_else(|| panic!("no size"));
+    let size = Size {
+        w: size.width_px,
+        h: size.height_px,
+    };
+
+    // SAFETY: the backend made with it goes into the client, which drops it in `close`, and the
+    // window is destroyed only after `close` returned (`WindowState::close`).
+    let surface = unsafe { window.window_ref().surface() };
+    let config = RendererConfig::new();
+    let mut order = StartOrder::new(BackendPreference::Default, None);
+    let made = order.start(
+        |choice| make_backend(choice, &surface, size, &config),
+        &*log,
+    );
+    let started = made.unwrap_or_else(|refusal| {
+        panic!(
+            "no backend: {}; lines {:?}",
+            refusal.kind(),
+            lines(&recorded)
+        )
+    });
+    assert_eq!(started.choice, BackendChoice::Vulkan);
+    let mut backend = started.backend;
+    for _ in 0..FRAMES {
+        let drawn = backend.draw(cleared());
+        assert!(drawn.is_ok(), "{:?}", drawn.map(|_| ()));
+    }
+    let presented = backend.presented_frames();
+    let warnings = backend.take_warnings();
+    *slot.borrow_mut() = Some(backend);
+    window.close();
+
+    // What a run on GitHub's machine shows: the order's lines and the frames on screen.
+    println!("lines {:?} presented {presented}", lines(&recorded));
+    assert_eq!(
+        lines(&recorded)
+            .into_iter()
+            .filter(|line| line.starts_with("render_"))
+            .collect::<Vec<_>>(),
+        [
+            "render_fallback=Direct3D11 reason=NotBuilt",
+            "render_backend=Vulkan"
+        ]
+    );
+    assert!(presented >= 1, "no frame of {FRAMES} reached the screen");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let last = seen.borrow().last_frame;
+    // `SurfaceLost` here would mean the window went before the backend.
+    assert!(
+        matches!(last, Some(Ok(_))),
+        "the last frame before the drop: {last:?}"
+    );
+    assert_eq!(window.exit_code(), Some(0));
+}

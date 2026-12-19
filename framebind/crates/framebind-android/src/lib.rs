@@ -17,8 +17,10 @@
 //! this call's env and objects; they are re-wrapped for it in this file and never outlive the
 //! call. Outside tests, `unsafe` in this crate is in the JNI exports (`jni_exports`, its `fling.rs`,
 //! `keyboard.rs` and its `choreographer` folder, which calls the NDK's choreographer, whose functions it finds
-//! with `dlsym`), `logcat.rs` (liblog), `boot_time/mod.rs` (`clock_gettime`),
-//! `image_decoder/platform.rs` (the NDK's `AImageDecoder`) and
+//! with `dlsym`, and `assets.rs`, the Java `AssetManager`'s reference and native manager),
+//! `logcat.rs` (liblog), `boot_time/mod.rs` (`clock_gettime`),
+//! `image_decoder/platform.rs` (the NDK's `AImageDecoder`), `assets/platform.rs` (the NDK's
+//! `AAssetManager` and `AAsset` calls) and
 //! `vulkan_surface/mod.rs` (the Vulkan surface of an `ANativeWindow`); `app!` emits
 //! `#[unsafe(no_mangle)]` into the app's crate.
 //!
@@ -47,6 +49,16 @@
 )]
 mod accessibility;
 mod app_macro;
+// The read's steps and checks are built on every target, so the host tests run them; the calls
+// into the NDK and the JNI export that installs them are Android-only.
+#[cfg_attr(
+    not(any(target_os = "android", test)),
+    expect(
+        dead_code,
+        reason = "reached only by the Android-only NDK calls, the JNI export and tests"
+    )
+)]
+mod assets;
 mod boot_time;
 #[cfg_attr(
     not(target_os = "android"),
@@ -131,13 +143,14 @@ mod jni_exports {
 
     use accesskit_android::PlatformAction;
     use accesskit_android::jni as jni21;
+    use framebind_core::HostValues;
     use framebind_render::backend::{RenderBackend, RenderError};
     use framebind_render::geometry::Size;
     use framebind_render::renderer_config::RendererConfig;
     use framebind_render::vulkan::VulkanBackend;
-    use framebind_text::TextError;
     use framebind_text::unwind::drop_panic_payload;
-    use jni::objects::{JByteArray, JClass, JIntArray, JLongArray, JObject, JString};
+    use framebind_text::{FontCollection, TextError};
+    use jni::objects::{JByteArray, JClass, JIntArray, JLongArray, JObject, JObjectArray, JString};
     use jni::sys::{self, JNI_FALSE, JNI_TRUE, jboolean, jfloat, jint, jlong, jobject, jstring};
     use jni::{Env, EnvUnowned};
     use ndk::native_window::NativeWindow;
@@ -156,6 +169,7 @@ mod jni_exports {
     use zeroize::{Zeroize, Zeroizing};
 
     use crate::accessibility;
+    use crate::host::values::{AccentArgb, CreateValues};
     use crate::host::{Host, PointerSample, init_guarded};
     use crate::image_decoder::AndroidDecoder;
     use crate::ime;
@@ -166,8 +180,10 @@ mod jni_exports {
     use crate::vulkan_surface::AndroidSurface;
     use locale::system_locale;
 
+    mod assets;
     mod choreographer;
     mod fling;
+    mod host_values;
     mod keyboard;
     mod locale;
 
@@ -233,6 +249,11 @@ mod jni_exports {
         /// The vsync callback of API 33 and later, once `nativeVsyncStart` started it
         /// (`choreographer`).
         vsync: Option<Arc<choreographer::Vsync>>,
+        /// The asset reader's owner, once `nativeSetAssets` installed it. Declared after
+        /// `host`: fields drop in order, so the app's drop closes its image pool first, then
+        /// this closes the reader, waits for the reads inside the NDK's calls and deletes the
+        /// reference to the Java `AssetManager`, on this (the main) thread.
+        assets: Option<assets::HeldAssets>,
     }
 
     impl Drop for App {
@@ -243,6 +264,7 @@ mod jni_exports {
                 vsync.shut_down();
             }
             self.surface.release(self.host.core_mut());
+            self.host.core_mut().app_mut().set_asset_reader(None);
         }
     }
 
@@ -391,11 +413,23 @@ mod jni_exports {
     /// waits on a 32 MB file on the UI thread (O-M29). Until a file arrives its text shows the
     /// primary font's `.notdef`; `Host::frame` keeps frames coming while one is owed and lays
     /// the text out again when it comes.
+    ///
+    /// `info` (the slots of `HostValues.kt`), `version_code`, `os_level` and the accent pair
+    /// are the host values Kotlin read; with the system locale read here, each part is checked
+    /// (`host::values::host_values`), a refused part is left out with one fixed log line that
+    /// names its slot or part, and the rest reach the app before its root is built
+    /// (`AppConfig::with_host_values`).
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeCreate<'caller>(
         mut env: EnvUnowned<'caller>,
         _class: JClass<'caller>,
         font_path: JString<'caller>,
+        info: JObjectArray<'caller, JString<'caller>>,
+        version_code: jlong,
+        os_level: jint,
+        accent_light: jint,
+        accent_dark: jint,
+        has_accent: jboolean,
     ) -> jlong {
         guarded("nativeCreate", 0, || {
             // First, so that a panic anywhere below, the app's build included, prints its
@@ -405,15 +439,31 @@ mod jni_exports {
             crate::page_lock::install();
             let found = env
                 .with_env_no_catch(|env| -> jni::errors::Result<_> {
-                    // The locale first: it leaves no Java exception pending.
-                    let lang = system_locale(env);
-                    Ok((font_path.try_to_string(env).ok(), lang))
+                    // The locale and the info array first: neither leaves a Java exception
+                    // pending.
+                    let tag = system_locale(env);
+                    let slots = host_values::read_info(env, &info);
+                    Ok((font_path.try_to_string(env).ok(), tag, slots))
                 })
                 .into_outcome();
-            let jni::Outcome::Ok((path, lang)) = found else {
+            let jni::Outcome::Ok((path, tag, slots)) = found else {
                 logcat::error("font_error=BadPath");
                 return 0;
             };
+            let values = crate::host::values::host_values(
+                &CreateValues {
+                    info: slots.as_deref(),
+                    version_code,
+                    os_level,
+                    locale_tag: tag.as_deref(),
+                    accent: AccentArgb {
+                        light: accent_light,
+                        dark: accent_dark,
+                        has: has_accent,
+                    },
+                },
+                &logcat::error,
+            );
             let single = || match &path {
                 Some(path) => system_fonts::load_font_file(Path::new(path)),
                 None => {
@@ -427,56 +477,62 @@ mod jni_exports {
             let fonts = system_fonts::load_in_background(
                 Path::new(FONTS_XML),
                 Path::new(FONTS_DIR),
-                lang.as_deref(),
+                tag.as_deref()
+                    .filter(|t| system_fonts::is_usable_locale_tag(t)),
                 single,
                 || {},
             );
             match fonts {
                 Ok((fonts, source)) => {
                     logcat::info(source.log_line());
-                    let log: crate::host::Log = Arc::new(logcat::info);
-                    let errors: crate::host::Log = Arc::new(logcat::error);
-                    // A panic while building the app is not a font problem: it is logged as
-                    // `render_error=AppInit`, and Kotlin shows its generic start-up message.
-                    // A config that does not come from `app!` is refused before it is built
-                    // (`check_zero_on_free`), with its own fixed line and the same message.
-                    let started = init_guarded(&errors, || {
-                        // SAFETY: `app!`'s expansion defines this symbol with this
-                        // declaration's exact signature, returning this crate's `AppConfig`
-                        // through `$crate`; a definition written by hand needs
-                        // `#[unsafe(no_mangle)]`, and its author takes on the same signature.
-                        // One rustc builds the app crate and this crate into one library, so
-                        // the types and the Rust ABI agree. If nothing defines the symbol, the
-                        // library fails to link (`-Wl,--no-undefined`) or to load, and this
-                        // call never runs.
-                        let config = unsafe { __framebind_android_app() };
-                        check_zero_on_free(config, &logcat::info).map(|config| {
-                            let config = config_with_lab_property(config, &logcat::info);
-                            Host::new(fonts, log, config)
-                        })
-                    });
-                    let mut host = match started {
-                        Some(Ok(host)) => host,
-                        Some(Err(refusal)) => {
-                            logcat::error(refusal.log_line());
-                            return 0;
-                        }
-                        None => return 0,
-                    };
-                    host.set_frame_stats_logged(frame_stats_switch());
-                    let app = host.core_mut().app_mut();
-                    app.set_image_decoder(Some(Arc::new(AndroidDecoder)));
-                    hand_out(App {
-                        host,
-                        surface: SurfaceSlot::default(),
-                        vsync: None,
-                    })
+                    start_app(fonts, values)
                 }
                 Err(e) => {
                     logcat::error(&format!("font_error={e:?}"));
                     0
                 }
             }
+        })
+    }
+
+    /// Builds the app with `fonts` and `values` and hands out its host (`hand_out`); 0 when it
+    /// could not start.
+    fn start_app(fonts: FontCollection, values: HostValues) -> jlong {
+        let log: crate::host::Log = Arc::new(logcat::info);
+        let errors: crate::host::Log = Arc::new(logcat::error);
+        // A panic while building the app is not a font problem: it is logged as
+        // `render_error=AppInit`, and Kotlin shows its generic start-up message. A config that
+        // does not come from `app!` is refused before it is built (`check_zero_on_free`), with
+        // its own fixed line and the same message.
+        let started = init_guarded(&errors, || {
+            // SAFETY: `app!`'s expansion defines this symbol with this declaration's exact
+            // signature, returning this crate's `AppConfig` through `$crate`; a definition
+            // written by hand needs `#[unsafe(no_mangle)]`, and its author takes on the same
+            // signature. One rustc builds the app crate and this crate into one library, so the
+            // types and the Rust ABI agree. If nothing defines the symbol, the library fails to
+            // link (`-Wl,--no-undefined`) or to load, and this call never runs.
+            let config = unsafe { __framebind_android_app() };
+            check_zero_on_free(config, &logcat::info).map(|config| {
+                let config = config_with_lab_property(config, &logcat::info);
+                Host::new(fonts, log, config.with_host_values(values))
+            })
+        });
+        let mut host = match started {
+            Some(Ok(host)) => host,
+            Some(Err(refusal)) => {
+                logcat::error(refusal.log_line());
+                return 0;
+            }
+            None => return 0,
+        };
+        host.set_frame_stats_logged(frame_stats_switch());
+        let app = host.core_mut().app_mut();
+        app.set_image_decoder(Some(Arc::new(AndroidDecoder)));
+        hand_out(App {
+            host,
+            surface: SurfaceSlot::default(),
+            vsync: None,
+            assets: None,
         })
     }
 
@@ -980,8 +1036,9 @@ mod jni_exports {
     }
 
     /// The next platform request: `[kind, a, b, c, d]` (`Request::numbers`) in `out`, whose
-    /// length is at least `ime::REQUEST_ARRAY_LENGTH`, and, for a copy, its text as the return.
-    /// Kind `ime::REQUEST_NONE` when there is none. A bad `out` takes nothing.
+    /// length is at least `ime::REQUEST_ARRAY_LENGTH`, and, for a request that carries a text
+    /// (a copy's text, a link to open, a text to share), that text as the return. Kind
+    /// `ime::REQUEST_NONE` when there is none. A bad `out` takes nothing.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeTakeRequest<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -1013,10 +1070,11 @@ mod jni_exports {
             }) {
                 return ptr::null_mut();
             }
-            // The request (and with it a copy's text) is wiped when it drops, after this.
+            // The request (and with it a copy's text, a link or a shared text) is wiped when it
+            // drops, after this.
             match request.as_ref().and_then(|r| r.text.as_deref()) {
-                // Null only when Java is out of memory: Kotlin then skips this copy. Not
-                // retried, as the clipboard would be the last thing to fix in that state.
+                // Null only when Java is out of memory: Kotlin then skips this copy, link or
+                // share. Not retried, as these would be the last things to fix in that state.
                 // SAFETY: this call's env.
                 Some(text) => unsafe { java_string(env.as_raw(), text) },
                 None => ptr::null_mut(),

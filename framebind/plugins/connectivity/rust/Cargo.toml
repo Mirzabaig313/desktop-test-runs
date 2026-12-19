@@ -1,0 +1,31 @@
+[package]
+name = "framebind-plugin-connectivity"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
+license.workspace = true
+description = "Network state for Framebind apps: whether the device is online, whether the network is metered, and its kind."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "connectivity", "network", "plugin"]
+categories = ["network-programming", "gui"]
+
+# What the app's build checks against its manifest and the plugin's platform half: the channel,
+# whether its messages are sensitive, and the largest message.
+[package.metadata.framebind]
+kind = "plugin"
+channel = "framebind.connectivity"
+sensitive = false
+max-message = 64
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+
+# `framebind-test` is the harness the tests build an app and a fake platform half with.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+[lints]
+workspace = true

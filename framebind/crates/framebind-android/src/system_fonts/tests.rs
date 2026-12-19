@@ -1,4 +1,5 @@
 use super::*;
+use framebind_core::MAX_LOCALE_TAG_BYTES;
 
 /// framebind-text's checked-in fixtures: a Latin-only font and a fonts.xml modelled on Android 14.
 fn fixtures() -> PathBuf {
@@ -50,12 +51,15 @@ fn only_short_ascii_locale_tags_are_used() {
     for ok in ["ja-JP", "zh-Hant-TW", "en"] {
         assert!(is_usable_locale_tag(ok), "{ok}");
     }
-    for bad in ["", "und", "caf\u{e9}"] {
+    // The font list takes the tags `Locale::parse` takes, so it and `Env::locale` agree: an
+    // underscore, an empty subtag and a subtag past 8 characters are not tags.
+    for bad in ["", "und", "caf\u{e9}", "en_GB", "en--GB", "abcdefghi"] {
         assert!(!is_usable_locale_tag(bad), "{bad:?}");
     }
-    let longest = "a".repeat(MAX_LOCALE_TAG_BYTES);
+    let longest = format!("{}a", "abcdefgh-".repeat(7));
+    assert_eq!(longest.len(), MAX_LOCALE_TAG_BYTES);
     assert!(is_usable_locale_tag(&longest), "a tag at the bound");
-    let past = "a".repeat(MAX_LOCALE_TAG_BYTES + 1);
+    let past = format!("{longest}a");
     assert!(
         !is_usable_locale_tag(&past),
         "a tag one byte past the bound"
