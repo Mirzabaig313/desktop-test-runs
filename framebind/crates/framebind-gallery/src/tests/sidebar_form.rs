@@ -352,7 +352,8 @@ fn lab_start_opens_lab_on_back() {
     assert!(app.back(BackEvent::Invoked));
     settle_app(&mut app, &mut now);
     let found = rows(&tree(&mut app)).expect("the sidebar");
-    assert_eq!(found.last(), Some(&("Lab".to_owned(), true)));
+    let selected: Vec<_> = found.iter().filter(|(_, on)| *on).collect();
+    assert_eq!(selected, [&("Lab".to_owned(), true)]);
 }
 
 #[test]

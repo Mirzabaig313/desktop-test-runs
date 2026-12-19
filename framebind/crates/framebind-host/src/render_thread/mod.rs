@@ -558,8 +558,6 @@ struct Shown {
     seq: u64,
 }
 
-/// Whether the backend goes on after `result`: an out-of-date swapchain is recreated by the
-/// next draw or present, so the packet and the purge still go.
 /// The fixed word a host's line names `error` by: `Unsupported`, `SurfaceLost`, `OutOfDate`,
 /// `Device`, or `Other` for a kind added later. Never the error's text or code, so a line such as
 /// `render_error=<kind>` says what failed and nothing the device or driver reported. The desktop
@@ -574,6 +572,8 @@ pub fn error_kind(error: &RenderError) -> &'static str {
     }
 }
 
+/// Whether the backend goes on after `result`: an out-of-date swapchain is recreated by the
+/// next draw or present, so the packet and the purge still go.
 fn goes_on(result: &Result<(), RenderError>) -> bool {
     matches!(result, Ok(()) | Err(RenderError::OutOfDate))
 }

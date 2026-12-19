@@ -1,5 +1,5 @@
 //! The Pages page, the Glass tree: the large title in the content, so it scrolls away with it,
-//! over one inset group of the ten pages, each row as on the Glass home screen (its tile, its
+//! over one inset group of the eleven pages, each row as on the Glass home screen (its tile, its
 //! title, its count as its value where `Page::count` has one, List's and Plugins', a chevron).
 //!
 //! It is a view only: the rows are the Glass home screen's Pages group, over `Page`'s table.

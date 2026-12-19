@@ -235,6 +235,9 @@ empty_state.rs: EmptyState::icon
 empty_state.rs: EmptyState::message
 empty_state.rs: fn empty_state
 empty_state.rs: struct EmptyState
+expander/mod.rs: Expander::expanded
+expander/mod.rs: fn expander
+expander/mod.rs: struct Expander
 field/enabled.rs: TextField::enabled
 field/error.rs: TextField::error
 field/eye.rs: TextField::reveal_label
@@ -405,6 +408,8 @@ lib.rs: use dialog::DialogMotion
 lib.rs: use dialog::dialog
 lib.rs: use empty_state::EmptyState
 lib.rs: use empty_state::empty_state
+lib.rs: use expander::Expander
+lib.rs: use expander::expander
 lib.rs: use field::TextField
 lib.rs: use field::secret_field
 lib.rs: use field::text_field

@@ -28,8 +28,10 @@ const LIST: usize = 0;
 /// (2026-12-15): the 31 shaped runs find their plans, 29 fewer each. 8,845 before a run's glyphs
 /// went straight into the paragraph's list (2026-12-15): 2 fewer for each of the 31 runs.
 /// 8,783 before each row and chip held its hover strength and handler (2026-12-16). 8,847 before
-/// effect and memo reruns kept their lists' room (2026-12-17).
-const CHIP_OPS: u64 = 8_530;
+/// effect and memo reruns kept their lists' room (2026-12-17). 8,530 before the home screen under
+/// the page had an eleventh row, the Desktop row (2026-12-19); which operation that row adds to
+/// the tap was not traced.
+const CHIP_OPS: u64 = 8_531;
 /// The second key typed in the search field, from the key to the settled frame: the matching ids
 /// found again against the text and the frames that draw it. Core's keyed children and the
 /// virtual list keep their rows in `std` hash maps, whose order changes from one process to the

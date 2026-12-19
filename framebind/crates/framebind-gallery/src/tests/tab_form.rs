@@ -456,8 +456,9 @@ fn tab_form_at_rest_wants_no_frame() {
 /// since each widget that can be tapped holds its hover strength and handler (2026-12-16). 5,635
 /// since a tab no longer writes the page it shows for another form to read (2026-12-17). 5,382
 /// since effect and memo reruns keep their lists' room (2026-12-17). 5,348 since a set reuses
-/// its signal's box (2026-12-18).
-const TAB_SWITCH_OPS: u64 = 5348;
+/// its signal's box (2026-12-18). 5,695 since the Pages page has an eleventh row, the Desktop row
+/// (2026-12-19).
+const TAB_SWITCH_OPS: u64 = 5695;
 
 #[test]
 fn tab_switch_costs_its_pinned_count() {

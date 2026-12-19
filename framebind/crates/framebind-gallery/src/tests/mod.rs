@@ -539,8 +539,8 @@ fn home_controls_stay_where_the_scripts_tap() {
     ];
     assert_eq!(got, before);
     // 80 dp more than before the tab bar, which takes that much of the page; 69 dp (a row and its
-    // separator) more since the Lists row.
-    assert_eq!(range, 479.2727, "the home screen's height");
+    // separator) more since the Lists row, and 69 more since the Desktop row.
+    assert_eq!(range, 548.2727, "the home screen's height");
 }
 
 #[test]
@@ -1120,6 +1120,7 @@ fn field_boxes(scene: &Scene) -> Vec<[f32; 4]> {
         .collect()
 }
 
+mod desktop_page;
 mod dialog_motion;
 mod dim;
 mod drawing_page;
@@ -1316,9 +1317,9 @@ mod accessibility {
         );
         // Each page, and whether it fits on the phone: the list never ends, the Lists page has
         // no row yet, and the Motion, Text,
-        // Fields, Plugins (since its Live update card came), Drawing (since its Icons card came)
-        // and Widgets (since its "From an outside crate" card came) pages are taller than the
-        // phone.
+        // Fields, Plugins (since its Live update card came), Drawing (since its Icons card came),
+        // Widgets (since its "From an outside crate" card came) and Desktop (since its Expanders
+        // card came) pages are taller than the phone.
         let pages = [
             ("List", false),
             ("Lists", true),
@@ -1330,6 +1331,7 @@ mod accessibility {
             ("Drawing", false),
             ("Widgets", false),
             ("Lab", false),
+            ("Desktop", false),
         ];
         for (page, (title, fits)) in pages.into_iter().enumerate() {
             p.open(page);
@@ -1360,6 +1362,7 @@ mod accessibility {
         }
         for title in [
             "List", "Gestures", "Motion", "Text", "Fields", "Plugins", "Drawing", "Widgets", "Lab",
+            "Desktop",
         ] {
             assert!(
                 trees
@@ -1392,6 +1395,7 @@ mod accessibility {
             .expect("the Pages list");
         for title in [
             "List", "Gestures", "Motion", "Text", "Fields", "Plugins", "Drawing", "Widgets", "Lab",
+            "Desktop",
         ] {
             let found = trees.iter().find_map(|u| {
                 let id = labelled(u, Role::ListItem, title).first().copied()?;
@@ -1411,7 +1415,7 @@ mod accessibility {
         let last = trees.last().expect("one at least");
         assert!(act(
             &mut p.app,
-            one(last, Role::ListItem, "Lab"),
+            one(last, Role::ListItem, "Desktop"),
             Action::Click
         ));
         p.settle();
@@ -1425,7 +1429,7 @@ mod accessibility {
     fn page_rows_stay_in_the_tree_while_the_home_screen_scrolls() {
         let titles = [
             "List", "Lists", "Gestures", "Motion", "Text", "Fields", "Plugins", "Drawing",
-            "Widgets", "Lab",
+            "Widgets", "Lab", "Desktop",
         ];
         // 1200 px for the page, and the tab bar under it.
         let height = 1200 + (super::BAR_DP * super::SCALE) as u32;

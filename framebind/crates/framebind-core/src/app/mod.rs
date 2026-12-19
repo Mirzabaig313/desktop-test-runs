@@ -1433,6 +1433,10 @@ impl App {
     ///   and [`Adjust::Decrement`](crate::Adjust::Decrement); `SetValue` with a number calls it
     ///   with [`Adjust::Set`](crate::Adjust::Set) of the number clamped into the range. None of
     ///   them moves the focus.
+    /// - **`Expand`** and **`Collapse`** reach what the tree offers them on: a
+    ///   [disclosure](crate::Semantics::expanded) that is not disabled and has something a click
+    ///   runs, Expand while it is closed and Collapse while it is open. Each runs what `Click`
+    ///   runs, which toggles it.
     /// - **`SetTextSelection`** on a text input selects between its two ends, positions in
     ///   text runs of that input in the last tree, mapped to bytes by those runs (a masked
     ///   secret's bullets map to its graphemes). An index past a run's end is the run's end.
@@ -1445,6 +1449,7 @@ impl App {
     /// hidden or faded out since); another tree; any action on a disabled element's node or on
     /// one of its extra actions (or a page of a disabled scroller); a `Click` or `Focus` on what
     /// is neither clickable nor focusable, or a text input whose buffer is gone; an
+    /// `Expand` or `Collapse` on what opens nothing or is already in that state; an
     /// `Increment`, `Decrement` or `SetValue` on an element with no adjust handler or no usable
     /// range, or while its [enabled value](BuildCx::bind_enabled) reads false; a `SetValue`
     /// whose number is not finite (NaN or an infinity); any other action, or data that does
@@ -1484,6 +1489,19 @@ impl App {
             (A::Focus, Part::Element, None) => {
                 self.a11y_focus(e);
                 true
+            }
+            // Offered by `accessibility::expand_action`, so a stale request is refused.
+            (action @ (A::Expand | A::Collapse), Part::Element, None)
+                if self
+                    .tree
+                    .borrow()
+                    .elements
+                    .get(e)
+                    .and_then(accessibility::expand_action)
+                    == Some(action) =>
+            {
+                self.note_press(Some(e));
+                self.a11y_click(e)
             }
             (A::ScrollUp | A::ScrollLeft, Part::Element, _) if page => {
                 self.a11y_scroll(e, ScrollStep::Back)

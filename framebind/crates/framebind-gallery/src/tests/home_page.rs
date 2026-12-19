@@ -91,7 +91,7 @@ fn home_reads_in_the_mock_ups_order() {
             &top,
             &[
                 (Role::Heading, "Gallery"),
-                (Role::Label, "10 pages and 2 plugins"),
+                (Role::Label, "11 pages and 2 plugins"),
                 (Role::Heading, "Counter"),
                 (Role::Label, "A signal, no rebuild"),
                 (Role::Label, "0"),
@@ -108,15 +108,25 @@ fn home_reads_in_the_mock_ups_order() {
         ),
         "{top:?}"
     );
-    // The rows below the fold are in the tree once the page scrolls to them: all ten, in the
-    // order of the page table, in a list of ten.
+    // The rows below the fold are in the tree once the page scrolls to them. The rows at the top
+    // begin the page table and the rows at the end close it, in its order; between them every
+    // page is read, and the list says it holds eleven.
     scroll_to_end(&mut p);
     let end = reads(&mut p);
-    let titles: Vec<(Role, &str)> = Page::ALL
-        .iter()
-        .map(|page| (Role::ListItem, page.title()))
-        .collect();
-    assert!(in_order(&end, &titles), "{end:?}");
+    let rows = |read: &[(Role, String)]| -> Vec<String> {
+        read.iter()
+            .filter(|(role, _)| *role == Role::ListItem)
+            .map(|(_, title)| title.clone())
+            .collect()
+    };
+    let (first, last) = (rows(&top), rows(&end));
+    let titles: Vec<String> = Page::ALL.iter().map(|p| p.title().to_owned()).collect();
+    assert!(titles.starts_with(&first), "{first:?}");
+    assert!(titles.ends_with(&last), "{last:?}");
+    assert!(
+        first.len() + last.len() >= titles.len(),
+        "{first:?} {last:?}"
+    );
     let u = tree(&mut p.app);
     let list = one(&u, Role::List, "Pages");
     let (_, node) = u
@@ -124,7 +134,7 @@ fn home_reads_in_the_mock_ups_order() {
         .iter()
         .find(|(id, _)| *id == list)
         .expect("the list");
-    assert_eq!(node.size_of_set(), Some(10), "a list of ten");
+    assert_eq!(node.size_of_set(), Some(11), "a list of eleven");
 }
 
 #[test]
@@ -149,9 +159,9 @@ fn pages_rows_open_their_pages() {
 #[test]
 fn page_rows_read_the_page_table() {
     let mut p = phone();
-    scroll_to_end(&mut p);
-    let u = tree(&mut p.app);
     for page in Page::ALL {
+        p.show_page_row(page.title());
+        let u = tree(&mut p.app);
         let id = one(&u, Role::ListItem, page.title());
         let (_, node) = u.nodes.iter().find(|(i, _)| *i == id).expect("the row");
         let want = match page.count() {
@@ -170,8 +180,8 @@ fn page_rows_read_the_page_table() {
 }
 
 /// The mock-up's rows, as the table gives them: title, subtitle, symbol and figure for the six
-/// pages the mock-up draws, and the same for the three it does not (the subtitles of those are
-/// this gallery's own words).
+/// pages the mock-up draws, and the same for the others (the subtitles of those are this
+/// gallery's own words).
 #[test]
 fn the_page_table_matches_the_mock_up() {
     use framebind_widgets::icons;
@@ -221,6 +231,12 @@ fn the_page_table_matches_the_mock_up() {
             icons::FLASK_CONICAL.name,
             None,
         ),
+        (
+            Page::Desktop,
+            "Menus, tooltips, shortcuts",
+            icons::MENU.name,
+            None,
+        ),
     ];
     assert_eq!(table.len(), Page::ALL.len());
     for ((page, subtitle, icon, figure), listed) in table.into_iter().zip(Page::ALL) {
@@ -262,12 +278,12 @@ fn subtitle_counts_the_real_pages_and_plugins() {
         crate::home::subtitle_line(),
         format!("{} pages and {PLUGIN_COUNT} plugins", Page::ALL.len())
     );
-    assert_eq!(Page::ALL.len(), 10);
+    assert_eq!(Page::ALL.len(), 11);
     assert_eq!(PLUGIN_COUNT, 2);
     let mut p = phone();
     p.settle();
     let u = tree(&mut p.app);
-    labelled_value(&u, "10 pages and 2 plugins");
+    labelled_value(&u, "11 pages and 2 plugins");
 }
 
 #[test]

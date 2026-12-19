@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! The widget gallery: a screen stack that exercises the framework on a phone.
 //!
-//! In a `Compact` window, a desktop's, the gallery is a sidebar of Home and the ten pages with the
+//! In a `Compact` window, a desktop's, the gallery is a sidebar of Home and the eleven pages with the
 //! selected page beside it (the sidebar form, `sidebar_form`): a row opens its page as the root of a
 //! new navigator, the home screen's Pages rows select a sidebar row, and a button above the page hides
 //! and shows the sidebar. In a window narrower than 640 dp the sidebar is hidden, the page stays as
@@ -19,7 +19,7 @@
 //! The List, Pages, Fields and Lab pages also have a tree for each [`Layout`]; the List, Fields
 //! and Lab trees share one state, so a row deleted, text typed or a run made in one shows in the
 //! other. Each Glass tree has inset groups: on the List page (`list_glass`) the rows under time
-//! headers, with the bar and Back of the Soft tree; on the Pages page (`pages_glass`) the ten
+//! headers, with the bar and Back of the Soft tree; on the Pages page (`pages_glass`) the eleven
 //! pages as on the Glass home screen; on the Fields page (`fields_glass`) "Account", "Note" and
 //! "States", the fields in form rows (a label, then the field) in the Soft tree's order; on the
 //! Lab page (`lab::glass`) "Look", "Frame", one group for each scene, "Calibration" and "Runs".
@@ -70,7 +70,11 @@
 //!   [`gallery_on_island_dialog`] on the same frame with the dialog in the island motion and
 //!   [`gallery_on_transition`] on its "S7 Transition: feed" frame and
 //!   [`gallery_on_transition_blended_dim`] on the same frame with the navigator's dim drawn as a
-//!   blended black layer; the last four have working buttons.
+//!   blended black layer; the last four have working buttons;
+//! - **Desktop:** "Menus, tooltips, shortcuts": one card for each group of desktop widgets, the
+//!   first holding widgets the gallery already has (a list with rows, chips, a slider and a
+//!   field) to try with a mouse, a trackpad and the keys (`desktop`). One tree serves both
+//!   layouts.
 //!
 //! A page opened from a row has a top bar with a Back button; the Home, Pages, Fields and Lab
 //! tabs show their page with a large title. The line with the frame statistics the host sends is
@@ -103,6 +107,7 @@ use framebind_widgets::{
 };
 
 mod control_states;
+mod desktop;
 mod drawing;
 mod fields;
 mod fields_glass;
@@ -469,10 +474,11 @@ enum Page {
     Drawing,
     Widgets,
     Lab,
+    Desktop,
 }
 
 impl Page {
-    const ALL: [Page; 10] = [
+    const ALL: [Page; 11] = [
         Page::List,
         Page::Lists,
         Page::Gestures,
@@ -483,6 +489,7 @@ impl Page {
         Page::Drawing,
         Page::Widgets,
         Page::Lab,
+        Page::Desktop,
     ];
 
     fn title(self) -> &'static str {
@@ -497,6 +504,7 @@ impl Page {
             Page::Drawing => "Drawing",
             Page::Widgets => "Widgets",
             Page::Lab => "Lab",
+            Page::Desktop => "Desktop",
         }
     }
 
@@ -513,6 +521,7 @@ impl Page {
             Page::Drawing => "Canvas, charts and icons",
             Page::Widgets => "Controls and dialogs",
             Page::Lab => "The renderer's scene set",
+            Page::Desktop => "Menus, tooltips, shortcuts",
         }
     }
 
@@ -534,6 +543,7 @@ impl Page {
             Page::Drawing => icons::PENCIL,
             Page::Widgets => icons::LAYERS,
             Page::Lab => icons::FLASK_CONICAL,
+            Page::Desktop => icons::MENU,
         }
     }
 
@@ -583,6 +593,7 @@ impl Page {
             Page::Drawing => Box::new(drawing::screen(g)),
             Page::Widgets => Box::new(widgets::screen(g)),
             Page::Lab => Box::new(lab::pushed(g)),
+            Page::Desktop => Box::new(desktop::screen(g)),
         }
     }
 

@@ -917,6 +917,7 @@ semantics/mod.rs: ScrollStep::Back
 semantics/mod.rs: ScrollStep::Forward
 semantics/mod.rs: Semantics.disabled
 semantics/mod.rs: Semantics.error
+semantics/mod.rs: Semantics.expanded
 semantics/mod.rs: Semantics.focus_ring
 semantics/mod.rs: Semantics.hidden
 semantics/mod.rs: Semantics.label

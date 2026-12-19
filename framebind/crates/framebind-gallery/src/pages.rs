@@ -1,5 +1,5 @@
 //! The Pages page, the Pages tab's root. Its root shows the Soft tree here or the Glass tree
-//! (`pages_glass.rs`), by the gallery's layout. The Soft tree: a large title over the ten pages
+//! (`pages_glass.rs`), by the gallery's layout. The Soft tree: a large title over the eleven pages
 //! as one grouped list, each row as on the home screen.
 
 use framebind_core::View;

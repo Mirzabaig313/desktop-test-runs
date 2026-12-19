@@ -30,6 +30,7 @@ mod control_styles;
 mod controls;
 mod dialog;
 mod empty_state;
+mod expander;
 mod field;
 mod focus_ring;
 mod grouped_list;
@@ -86,6 +87,7 @@ pub use controls::{
 };
 pub use dialog::{Dialog, DialogMotion, dialog};
 pub use empty_state::{EmptyState, empty_state};
+pub use expander::{Expander, expander};
 pub use field::{TextField, secret_field, text_field};
 pub use grouped_list::{ListRow, ListSection, list_row, list_row_height, list_section};
 pub use icon::{Icon, icon};

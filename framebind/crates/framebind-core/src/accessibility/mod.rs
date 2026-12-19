@@ -348,6 +348,9 @@ fn set_flags(node: &mut Node, semantics: &Semantics, modal: bool) {
     if let Some(selected) = semantics.selected {
         node.set_selected(selected);
     }
+    if let Some(expanded) = semantics.expanded {
+        node.set_expanded(expanded);
+    }
     if semantics.live == LiveRegion::Polite {
         node.set_live(accesskit::Live::Polite);
     }
@@ -408,6 +411,9 @@ fn add_actions(
         node.add_action(Action::Focus);
     } else if stop || adjustable(element) {
         node.add_action(Action::Focus);
+    }
+    if let Some(action) = expand_action(element) {
+        node.add_action(action);
     }
     if adjust_range(element).is_some() {
         node.add_action(Action::Increment);
@@ -650,6 +656,19 @@ pub(crate) fn focusable(element: &Element, input_alive: bool) -> bool {
 /// handler alone only shows a pressed look). Disabled or not.
 pub(crate) fn runs_on_click(element: &Element) -> bool {
     element.on_activate.is_some() || element.on_tap.is_some() || element.on_tap_at.is_some()
+}
+
+/// What a service may ask of a [disclosure](crate::Semantics::expanded): Expand while it is
+/// closed, Collapse while it is open, each carried out as a click. `None` for an element that
+/// opens nothing, a text input, a disabled element, or one with nothing a click runs.
+pub(crate) fn expand_action(element: &Element) -> Option<Action> {
+    if disabled(element) || element.text_input.is_some() || !runs_on_click(element) {
+        return None;
+    }
+    match element.semantics.as_ref()?.expanded? {
+        true => Some(Action::Collapse),
+        false => Some(Action::Expand),
+    }
 }
 
 /// Whether `element` is adjustable ([`BuildCx::on_adjust`](crate::BuildCx::on_adjust)) and not

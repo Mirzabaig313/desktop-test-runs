@@ -168,6 +168,14 @@ pub struct Semantics {
     /// validation error). Services read it as an error of the element, not as its name. Never
     /// put the element's own text in it.
     pub error: Option<String>,
+    /// Whether the element shows the part it opens and closes, for a disclosure (an expander's
+    /// row, a tree row, a button that opens a menu): `Some(true)` open, `Some(false)` closed,
+    /// `None` for an element that opens nothing. The node carries AccessKit's expanded state and
+    /// offers its expand action on a closed one and its collapse action on an open one, which
+    /// [`App::accessibility_action`](crate::App::accessibility_action) runs as a click, so the
+    /// element's click handler toggles it; a disabled element offers neither. No host exposes
+    /// the state or the actions; the element works through Click. `None` by default.
+    pub expanded: Option<bool>,
 }
 
 impl Default for Semantics {
@@ -189,6 +197,7 @@ impl Default for Semantics {
             focus_ring: true,
             modal: false,
             error: None,
+            expanded: None,
         }
     }
 }
@@ -213,6 +222,7 @@ impl fmt::Debug for Semantics {
             focus_ring,
             modal,
             error,
+            expanded,
         } = self;
         let len = |text: &Option<String>| text.as_ref().map(String::len);
         f.debug_struct("Semantics")
@@ -231,6 +241,7 @@ impl fmt::Debug for Semantics {
             .field("focus_ring", focus_ring)
             .field("modal", modal)
             .field("error_len", &len(error))
+            .field("expanded", expanded)
             .finish()
     }
 }

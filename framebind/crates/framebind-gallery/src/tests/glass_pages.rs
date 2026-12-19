@@ -159,7 +159,7 @@ fn glass_pages_page_lists_every_page() {
     one(&u, Role::Heading, "Pages");
     let pages = one(&u, Role::List, "Pages");
     let (_, list) = u.nodes.iter().find(|(i, _)| *i == pages).expect("list");
-    assert_eq!(list.size_of_set(), Some(10), "one group of ten");
+    assert_eq!(list.size_of_set(), Some(11), "one group of eleven");
     let titles: Vec<&str> = Page::ALL.iter().map(|page| page.title()).collect();
     assert_eq!(named(&u, &[Role::ListItem]), titles);
     // Rows as on the Glass home: List's count as its value, and no subtitle.

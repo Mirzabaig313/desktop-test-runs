@@ -29,7 +29,7 @@ fn list_items(p: &mut Phone, list: &str) -> (Vec<String>, Option<usize>) {
 
 #[test]
 fn lists_page_is_after_list_on_home() {
-    assert_eq!(Page::ALL.len(), 10);
+    assert_eq!(Page::ALL.len(), 11);
     assert_eq!(&Page::ALL[..2], &[Page::List, Page::Lists]);
     assert_eq!(Page::Lists.title(), "Lists");
     assert_eq!(Page::Lists.subtitle(), "Mixed rows, grids, sections");
@@ -38,13 +38,11 @@ fn lists_page_is_after_list_on_home() {
 
     // The rows below the fold are in the tree once Home scrolls to them.
     let mut p = phone();
-    let offset = p.g.home_offset;
-    p.app.update(|| offset.set(1e6));
-    p.settle();
+    p.show_page_row("Lists");
     let (titles, size) = list_items(&mut p, "Pages");
     let list = titles.iter().position(|t| t == "List").expect("List row");
     assert_eq!(titles[list + 1], "Lists", "{titles:?}");
-    assert_eq!(size, Some(10), "a list of ten");
+    assert_eq!(size, Some(11), "a list of eleven");
 }
 
 #[test]

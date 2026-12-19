@@ -2944,6 +2944,7 @@ fn panicking_action_handlers_are_kept() {
 // ---- keyboard focus ----------------------------------------------------------------
 
 mod error;
+mod expanded;
 mod keys;
 mod merge;
 mod ring_disabled;

@@ -714,8 +714,9 @@ fn a_changed_sync_counts_its_heap() {
 /// The heap operations of a sync after one label changed on Home, recorded on the first run:
 /// 386, then 390 since Home has a tree for each layout (2026-12-14: the layout's box and its
 /// keyed binding are four more nodes the consumer reads), then 401 since Home lists a tenth page
-/// (2026-12-16: the Lists row's nodes, which the consumer reads too).
-const CHANGED_SYNC_OPS: u64 = 401;
+/// (2026-12-16: the Lists row's nodes, which the consumer reads too), then 412 since Home lists an
+/// eleventh page (2026-12-19: the Desktop row's nodes).
+const CHANGED_SYNC_OPS: u64 = 412;
 
 #[test]
 fn a_flushed_action_counts_its_heap() {
