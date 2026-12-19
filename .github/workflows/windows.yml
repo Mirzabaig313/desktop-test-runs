@@ -51,6 +51,19 @@ jobs:
           restore-keys: |
             windows-cargo-
 
+      # The runner's Vulkan loader finds no driver by itself: SwiftShader ships with Chrome and Edge
+      # but is not registered, so the loader is pointed at its manifest for the machine tests.
+      - name: Point the Vulkan loader at SwiftShader
+        shell: pwsh
+        run: |
+          $icd = Get-ChildItem -Path "C:\Program Files\Google\Chrome\Application", "C:\Program Files (x86)\Microsoft\Edge\Application" -Filter vk_swiftshader_icd.json -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($icd) {
+            "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "VK_ICD_FILENAMES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Output "::notice title=Vulkan driver::$($icd.FullName)"
+          } else {
+            Write-Output "::notice title=Vulkan driver::no SwiftShader manifest found"
+          }
       - name: Test
         run: |
           set -o pipefail
