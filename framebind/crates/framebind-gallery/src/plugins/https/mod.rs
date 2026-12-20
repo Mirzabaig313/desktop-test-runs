@@ -15,16 +15,14 @@
 
 pub(crate) mod lab;
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use framebind_core::plugin::CancelToken;
-use framebind_core::{LiveRegion, View, on_cleanup, signal, spawn};
+use framebind_core::{LiveRegion, View, signal, spawn};
 use framebind_plugin_https::{Https, HttpsConfig, HttpsError, Method, Request};
 use framebind_widgets::{SPACE, button, card};
 use zeroize::Zeroizing;
 
-use super::{WAITING, result_line};
+use super::{Calls, WAITING, result_line};
 use crate::card_header;
 
 /// The card's line before the first tap.
@@ -144,48 +142,6 @@ fn client(host: &str) -> Option<Https> {
 fn get(host: &str, size: Size) -> Request {
     let url = Zeroizing::new(format!("https://{host}{}", size.path()));
     Request::new(Method::Get, url)
-}
-
-/// The call in flight of one button: its token, which the next start and the end of the scope
-/// cancel, and a count of starts, so the value of a call a newer one replaced is not shown.
-struct Calls {
-    token: RefCell<Option<CancelToken>>,
-    started: Cell<u32>,
-}
-
-impl Calls {
-    /// Calls whose token is cancelled when the current scope ends.
-    fn scoped() -> Rc<Calls> {
-        let calls = Rc::new(Calls {
-            token: RefCell::new(None),
-            started: Cell::new(0),
-        });
-        let ending = Rc::clone(&calls);
-        on_cleanup(move || ending.cancel());
-        calls
-    }
-
-    /// Cancels the call before, and gives the new call's token and number.
-    fn start(&self) -> (CancelToken, u32) {
-        self.cancel();
-        let token = CancelToken::new();
-        *self.token.borrow_mut() = Some(token.clone());
-        let number = self.started.get().wrapping_add(1);
-        self.started.set(number);
-        (token, number)
-    }
-
-    /// Whether call `number` is the newest.
-    fn is_newest(&self, number: u32) -> bool {
-        self.started.get() == number
-    }
-
-    fn cancel(&self) {
-        let token = self.token.borrow_mut().take();
-        if let Some(token) = token {
-            token.cancel();
-        }
-    }
 }
 
 /// The card: "Send request" sends one `GET` of the small reply to `host`, and the line shows

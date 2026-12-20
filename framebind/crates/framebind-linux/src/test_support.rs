@@ -3,8 +3,8 @@
 use framebind_host::AppConfig;
 use framebind_text::{Font, FontCollection};
 
-use crate::driver::testing;
 use crate::shell_input::LinuxInput;
+use framebind_host::driver::testing;
 
 const FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
 

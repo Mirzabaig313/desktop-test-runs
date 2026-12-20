@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::driver::Configure;
+use framebind_host::driver::Configure;
 
 /// The states array as the compositor sends it.
 fn states(of: &[u32]) -> Vec<u8> {

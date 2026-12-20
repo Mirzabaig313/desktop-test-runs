@@ -3,7 +3,7 @@
 //! `framebind_host::host::viewport::viewport_from_window`, which refuses a negative side, a side
 //! past `MAX_SURFACE_SIDE_PX` and a bad scale (guideline 38).
 
-use framebind_host::host::viewport::{Viewport, viewport_from_window};
+use crate::host::viewport::{Viewport, viewport_from_window};
 
 /// The width a window opens at when the compositor leaves it to the app (desktop spec §12).
 pub(crate) const DEFAULT_WIDTH_DP: i32 = 1024;
@@ -13,13 +13,13 @@ pub(crate) const DEFAULT_HEIGHT_DP: i32 = 720;
 
 /// What one `xdg_toplevel.configure` asks for, as the driver takes it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Configure {
+pub struct Configure {
     /// The width in surface pixels, 0 when the compositor leaves it to the app.
-    pub(crate) width: i32,
+    pub width: i32,
     /// The height, as the width.
-    pub(crate) height: i32,
+    pub height: i32,
     /// The window is suspended: nothing repaints it, so it draws nothing and asks for no tick.
-    pub(crate) suspended: bool,
+    pub suspended: bool,
 }
 
 /// What a configure did to the window's size.

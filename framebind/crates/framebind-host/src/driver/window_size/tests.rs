@@ -1,4 +1,4 @@
-use framebind_host::host::viewport::{MAX_SURFACE_SIDE_PX, Viewport};
+use crate::host::viewport::{MAX_SURFACE_SIDE_PX, Viewport};
 
 use super::*;
 

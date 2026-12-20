@@ -14,13 +14,13 @@ use framebind_host::testing::heap;
 use framebind_text::{EditBuffer, TextStyle};
 
 use super::*;
-use crate::driver::testing::{FRAME_NS, suspended};
 use crate::shell_input::seat::SeatEvents;
 use crate::test_support::{Fixture, fixture_of};
 use crate::wayland::keyboard::ModifierMasks;
 use crate::wayland::keyboard::fake::*;
 use crate::wayland::pointer::PointerSignal;
 use crate::wayland::seat::Devices;
+use framebind_host::driver::testing::{FRAME_NS, suspended};
 
 const INK: Rgba = Rgba(20, 20, 20, 255);
 const RELEASED: u32 = 0;

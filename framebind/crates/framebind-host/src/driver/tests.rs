@@ -9,18 +9,18 @@ use std::time::Duration;
 
 use framebind_core::plugin::{Channel, HalfCall, HalfReply, PlatformHalf};
 use framebind_core::{BuildCx, Density, FlingCurve, Signal};
-use framebind_host::AppConfig;
-use framebind_host::host::{HostCore, Log};
-use framebind_host::surface::SurfaceWindow;
-use framebind_host::testing::{FakeBackend, heap, lines, recording_log};
-use framebind_host::vsync_arm::NextWake;
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
 
 use super::testing::{self, FRAME_NS, TestInput, TestWindow, never, sized, suspended};
 use super::window_size::{DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
 use super::{Configure, DISPATCH_PANIC_EXIT_CODE, Driver, guard_dispatch};
+use crate::AppConfig;
+use crate::host::{HostCore, Log};
+use crate::surface::SurfaceWindow;
 use crate::test_support::fonts;
+use crate::testing::{FakeBackend, heap, lines, recording_log};
+use crate::vsync_arm::NextWake;
 
 /// A hang guard only.
 const WAIT: Duration = Duration::from_secs(10);

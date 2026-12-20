@@ -5,7 +5,7 @@
 
 use framebind_host::host::HostCore;
 
-use crate::driver::ShellInput;
+use framebind_host::driver::ShellInput;
 use keyboard::KeyboardInput;
 use seat::SeatInput;
 

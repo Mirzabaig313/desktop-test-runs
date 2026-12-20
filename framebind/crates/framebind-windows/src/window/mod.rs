@@ -3,12 +3,11 @@
 //! **The seam is [`WindowClient`].** The window tells its client what happened, one
 //! [`WindowEvent`] at a time, and the client answers what Windows does next ([`Answer`]: the next
 //! wake, and at most one thing to do to the window). Nothing in this crate implements it outside
-//! the tests, so no window opens. What fills it is a small adapter over the desktop driver, which
-//! is `framebind-linux`'s `driver::Driver` today. The driver as it is does not take every event:
-//! its `configure` takes no scale (Wayland's size comes unscaled), its `new` sets Linux's field
-//! keys, and nothing in it masks the app. So the move of the driver to `framebind-host` gives
-//! `Configure` a scale and makes the field key rules an argument of `new`, and the adapter does
-//! this:
+//! the tests, so no window opens. What fills it is a small adapter over the desktop driver,
+//! `framebind_host::driver::Driver`. The driver as it is does not take every event: its
+//! `configure` takes no scale (Wayland's size comes unscaled), its `new` sets Linux's field keys,
+//! and nothing in it masks the app. The adapter needs a scale in `Configure` and the field key
+//! rules as an argument of `new`; the driver has neither. The adapter does this:
 //!
 //! | Event | The adapter |
 //! | --- | --- |

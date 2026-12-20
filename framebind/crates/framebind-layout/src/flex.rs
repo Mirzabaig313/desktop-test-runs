@@ -136,10 +136,10 @@ fn stretched(s: &LayoutStyle, cs: &LayoutStyle, pct_cross: Option<f32>) -> bool 
 /// The cross size an in-flow child with style `cs` takes while its main size is found: the
 /// size its line would stretch it to (`limit`, the cross space offered less its margins, held
 /// to its cross limits). A child with an aspect ratio takes it so its main size follows from
-/// it. A child that holds a child with a ratio (`holds`) takes it so it is measured at
-/// the cross size it is laid out at: a ratio box that grows, or has a percentage size, then
-/// gives the child the size it has in the layout. `None` for any other child, without that
-/// space, or when the child is not stretched.
+/// it. A child that holds a box with a ratio (`holds`, see [`holds_ratio`]) takes it so it is
+/// measured at the cross size it is laid out at: a ratio box that grows, or has a percentage
+/// size, or sits in a box that grows, then gives the child the size it has in the layout.
+/// `None` for any other child, without that space, or when the child is not stretched.
 fn ratio_cross(
     s: &LayoutStyle,
     cs: &LayoutStyle,
@@ -155,14 +155,54 @@ fn ratio_cross(
     Some(clamp(limit, min, max))
 }
 
-/// Whether `id` has an in-flow child with an aspect ratio.
-fn holds_ratio(t: &LayoutTree, id: NodeId) -> bool {
-    t.node(id).is_some_and(|n| {
-        n.children.iter().any(|&c| {
-            let cs = style_of(t, c);
-            cs.position == Position::Relative && cs.aspect_ratio.is_some()
-        })
-    })
+/// Whether `id` has an in-flow descendant with an aspect ratio, reached through in-flow
+/// boxes. Not only children: a ratio box in a cell that grows in a row takes its width from
+/// the row's, so the row must be measured at the width it is stretched to.
+fn holds_ratio(t: &mut LayoutTree, id: NodeId) -> bool {
+    holds_ratio_within(t, id, MAX_DEPTH).0
+}
+
+/// [`holds_ratio`] looking at most `levels` levels down, and whether that bound cut the
+/// search. An answer the bound did not cut is a fact of the subtree, kept on the node until
+/// the node or a descendant is dirtied, so a layout pass asks each subtree once.
+fn holds_ratio_within(t: &mut LayoutTree, id: NodeId, levels: usize) -> (bool, bool) {
+    let Some(node) = t.node(id) else {
+        return (false, false);
+    };
+    if let Some(known) = node.holds_ratio {
+        return (known, false);
+    }
+    let count = node.children.len();
+    let (mut found, mut cut) = (false, false);
+    for i in 0..count {
+        let Some(&c) = t.node(id).and_then(|n| n.children.get(i)) else {
+            break;
+        };
+        let cs = style_of(t, c);
+        if cs.position != Position::Relative {
+            continue;
+        }
+        if cs.aspect_ratio.is_some() {
+            found = true;
+            break;
+        }
+        if levels <= 1 {
+            cut |= t.node(c).is_some_and(|n| !n.children.is_empty());
+            continue;
+        }
+        let (below, below_cut) = holds_ratio_within(t, c, levels - 1);
+        cut |= below_cut;
+        if below {
+            found = true;
+            break;
+        }
+    }
+    if (found || !cut)
+        && let Some(node) = t.node_mut(id)
+    {
+        node.holds_ratio = Some(found);
+    }
+    (found, cut && !found)
 }
 
 fn swap<T>(row: bool, a: T, b: T) -> (T, T) {
@@ -546,7 +586,12 @@ fn flow(
             None => {
                 let limit = avail_cross.map(|a| (a - cm).max(0.0));
                 let (aw, ah) = swap(row, None, limit);
-                let holds = cs.aspect_ratio.is_none() && holds_ratio(t, kid);
+                // The walk runs only where `ratio_cross` would use its answer.
+                let (_, pct_cross) = swap(row, pct.0, pct.1);
+                let holds = cs.aspect_ratio.is_none()
+                    && limit.is_some()
+                    && stretched(&s, &cs, pct_cross)
+                    && holds_ratio(t, kid);
                 let (fw, fh) = swap(row, None, ratio_cross(&s, &cs, pct, limit, holds));
                 let (w, h) = child_size(t, kid, pct, (aw, ah), (fw, fh), cx, depth + 1);
                 swap(row, w, h).0
@@ -830,8 +875,9 @@ fn layout_children(
     let (cmain, ccross) = swap(row, cw, ch);
     let (pad_main, pad_cross) = swap(row, s.padding.start, s.padding.top);
 
+    let avail = flow_space(t, id, s, (w, h), cx, depth);
     // `main` is `cmain`: a frame's size is already finite and in range.
-    let (items, main) = flow(t, id, pct, pct, (Some(cmain), wraps(s)), cx, depth);
+    let (items, main) = flow(t, id, pct, avail, (Some(cmain), wraps(s)), cx, depth);
 
     if wraps(s) && !items.is_empty() && line_end(t, &items, 0, main, s.gap) < items.len() {
         place_lines(
@@ -864,6 +910,62 @@ fn layout_children(
         }
         layout_absolute(t, kid, &cs, (w, h), cx, depth + 1);
     }
+}
+
+/// The space [`layout_children`] offers the children of `id` (style `s`, border box `(w, h)`,
+/// at `depth`) while their main sizes are found: its content box, or that box with no cross
+/// size when the cross size is its content's own. That is so for a box laid along its
+/// parent's main axis, with no cross size of its own, that holds a ratio child, and whose
+/// frame has the cross size its content measures with none offered. Offered that size, the
+/// ratio child would take it as its cross size and grow its main size, and its cross size
+/// with it, past what the box was measured for; offered none, as when the box was measured,
+/// measure and layout agree.
+fn flow_space(
+    t: &mut LayoutTree,
+    id: NodeId,
+    s: &LayoutStyle,
+    (w, h): (f32, f32),
+    cx: &mut Pass<'_>,
+    depth: usize,
+) -> O2 {
+    let row = s.direction == Direction::Row;
+    let (ph, pv) = pad_sum(s);
+    let content = (Some((w - ph).max(0.0)), Some((h - pv).max(0.0)));
+    let Some(parent) = t.node(id).and_then(|n| n.parent) else {
+        return content;
+    };
+    let ps = style_of(t, parent);
+    let pct = t.node(parent).map_or((None, None), |n| {
+        let (pph, ppv) = pad_sum(&ps);
+        (
+            Some((n.frame.w - pph).max(0.0)),
+            Some((n.frame.h - ppv).max(0.0)),
+        )
+    });
+    let (cross_dim, cross_pct) = if row {
+        (s.height, pct.1)
+    } else {
+        (s.width, pct.0)
+    };
+    let along_parent_main = ps.direction != s.direction && s.position == Position::Relative;
+    let ratio_child = t.node(id).is_some_and(|n| {
+        n.children.iter().any(|&c| {
+            let cs = style_of(t, c);
+            cs.position == Position::Relative && cs.aspect_ratio.is_some()
+        })
+    });
+    if !along_parent_main || !ratio_child || resolve(cross_dim, cross_pct).is_some() {
+        return content;
+    }
+    let (main, cross) = swap(row, w, h);
+    let (aw, ah) = swap(row, Some(main), None);
+    let (mw, mh) = intrinsic(t, id, (aw, ah), (aw, ah), cx, depth);
+    let (min, max) = Limits::of(s, pct).axis(row, false);
+    if clamp(swap(row, mh, mw).0, min, max) != cross {
+        return content;
+    }
+    let (content_main, _) = swap(row, content.0, content.1);
+    swap(row, content_main, None)
 }
 
 /// Places `items`, the in-flow children of a container at `depth` with style `s`, on one line

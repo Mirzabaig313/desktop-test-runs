@@ -12,12 +12,12 @@ use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 
 use super::LinuxInput;
-use crate::driver::Driver;
 use crate::wayland::cursor::{CursorChange, shape_of};
 use crate::wayland::input::{InputStep, Moment};
 use crate::wayland::pointer::{PointerSignal, PointerState};
 use crate::wayland::seat::Devices;
 use crate::wayland::touch::{TouchSignal, TouchState};
+use framebind_host::driver::Driver;
 
 /// What the shell keeps of the seat's pointer and touches.
 #[derive(Default)]

@@ -9,7 +9,7 @@
 //!   spec §13.3);
 //! - the arming of the frame source ([`VsyncArm`]): a frame callback draws only when a frame
 //!   was wanted (`docs/host-contract.md` §3);
-//! - the size step ([`WindowSize`]) and the surface slot, whose first configure makes the
+//! - the size step (`WindowSize`) and the surface slot, whose first configure makes the
 //!   backend and draws the first frame at once: a Wayland compositor need not send a frame
 //!   callback to a surface with no buffer yet. It is the one frame no tick draws. A later
 //!   configure only sets the size and asks for a tick, because Mesa's FIFO present waits, with
@@ -27,27 +27,26 @@
 //! logged as `panic=dispatch`, closes the window once, and never unwinds into the OS's C code
 //! (desktop spec §14.9).
 
+use crate::boundary::guard_callback;
+use crate::host::viewport::Viewport;
+use crate::host::{HostCore, Log, NoAccessibility};
+use crate::surface::{SurfaceSlot, SurfaceWindow};
+use crate::vsync_arm::{NextWake, VsyncArm};
 use framebind_core::image::Zeroizing;
 use framebind_core::{Density, FieldKeyRules, FlingCurve, PlatformRequest};
-use framebind_host::boundary::guard_callback;
-use framebind_host::host::viewport::Viewport;
-use framebind_host::host::{HostCore, Log, NoAccessibility};
-use framebind_host::surface::{SurfaceSlot, SurfaceWindow};
-use framebind_host::vsync_arm::{NextWake, VsyncArm};
 use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 
-pub(crate) use window_size::Configure;
+pub use window_size::Configure;
 use window_size::{Configured, WindowSize};
 
-#[cfg(test)]
-pub(crate) mod testing;
+pub mod testing;
 mod window_size;
 
 /// The exit code after a panic in a handler of the event loop closed the window: Rust's own
 /// code for a process whose main thread panicked.
-pub(crate) const DISPATCH_PANIC_EXIT_CODE: i32 = 101;
+pub const DISPATCH_PANIC_EXIT_CODE: i32 = 101;
 
 /// The entry name a panic in a handler of the event loop logs: `panic=dispatch`.
 const DISPATCH_ENTRY: &str = "dispatch";
@@ -58,7 +57,7 @@ pub(crate) const UNSCALED: f32 = 1.0;
 
 /// What a desktop shell keeps of one window's input beside the driver: the presses, the held key
 /// and the dead key that are open, and how it takes the app's platform requests.
-pub(crate) trait ShellInput: Default {
+pub trait ShellInput: Default {
     /// Ends everything that is open, with no tap and no fling, then does what
     /// [`ShellInput::after_app_call`] does. True when a frame is wanted.
     fn end(&mut self, core: &mut HostCore) -> bool;
@@ -71,10 +70,10 @@ pub(crate) trait ShellInput: Default {
 
 /// The app in its window (module docs). `W` is the shell's window, which the surface slot drops
 /// after the render thread has stopped; `I` is the shell's input over it.
-pub(crate) struct Driver<W: SurfaceWindow, I: ShellInput> {
-    pub(crate) core: HostCore,
+pub struct Driver<W: SurfaceWindow, I: ShellInput> {
+    pub core: HostCore,
     /// The shell's input over the window.
-    pub(crate) shell_input: I,
+    pub shell_input: I,
     surface: SurfaceSlot<W>,
     arm: VsyncArm,
     size: WindowSize,
@@ -93,7 +92,7 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// the desktop's control density, the fling of an app that chose `fling`
     /// ([`HostCore::run_own_flings`]: Linux has no scroller of its own) and what keys do in a
     /// field on Linux ([`FieldKeyRules`]) before the first frame.
-    pub(crate) fn new(mut core: HostCore, fling: FlingCurve, errors: Log) -> Driver<W, I> {
+    pub fn new(mut core: HostCore, fling: FlingCurve, errors: Log) -> Driver<W, I> {
         core.control_density(Density::Compact);
         core.run_own_flings(fling);
         core.field_key_rules(
@@ -134,7 +133,7 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// cancels the timer. A refused size, or the same size and state again, changes nothing and
     /// allocates nothing. A failed `make` returns its error with nothing attached and the window
     /// dropped.
-    pub(crate) fn configure<E>(
+    pub fn configure<E>(
         &mut self,
         asked: Configure,
         now_ns: i64,
@@ -178,7 +177,7 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// A tick of the frame source at `now_ns`: one frame when the source was armed, nothing
     /// otherwise. A tick that comes while the window is suspended draws nothing: the return
     /// asks for another.
-    pub(crate) fn tick(&mut self, now_ns: i64) -> NextWake {
+    pub fn tick(&mut self, now_ns: i64) -> NextWake {
         if self.closed {
             return NextWake::Unchanged;
         }
@@ -195,12 +194,12 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     }
 
     /// How many ticks handed no frame to the renderer: wakes of the process that showed nothing.
-    pub(crate) fn empty_ticks(&self) -> u64 {
+    pub fn empty_ticks(&self) -> u64 {
         self.empty_ticks
     }
 
     /// The deadline timer fired: one tick asked for, or nothing new.
-    pub(crate) fn deadline_reached(&mut self) -> NextWake {
+    pub fn deadline_reached(&mut self) -> NextWake {
         if self.closed || self.suspended {
             return NextWake::Unchanged;
         }
@@ -209,7 +208,7 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
 
     /// A wake at `now_ns`: the plugin replies, events and `ui_channel` values waiting for the UI
     /// thread are delivered, and a frame is asked for when one ran.
-    pub(crate) fn wake(&mut self, now_ns: i64) -> NextWake {
+    pub fn wake(&mut self, now_ns: i64) -> NextWake {
         if self.closed {
             return NextWake::Unchanged;
         }
@@ -220,7 +219,7 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// What wakes the app next after a call into it that is not a frame, from whether it wanted
     /// a frame. Before the window has a surface nothing is asked: the first configure draws.
     /// Nor while it is suspended: the return asks for a tick.
-    pub(crate) fn input(&mut self, wanted: bool, now_ns: i64) -> NextWake {
+    pub fn input(&mut self, wanted: bool, now_ns: i64) -> NextWake {
         let wanted = self.shell_input.after_app_call(&mut self.core) | wanted;
         if self.closed || self.suspended || !self.surface.is_attached() {
             return NextWake::Unchanged;
@@ -240,7 +239,7 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// The close path, once: the plugin queue is closed (calls in flight end with
     /// `HostGone`), the render thread stops and drops the backend, and only then the window
     /// goes. The shell drops its own objects and the connection after this returns.
-    pub(crate) fn close(&mut self) {
+    pub fn close(&mut self) {
         if !std::mem::replace(&mut self.closed, true) {
             self.core.plugin_native().close();
         }
@@ -252,7 +251,7 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// Ends the event loop with `code`, the input that is open and the window, in that order.
     /// The first code given wins, and it is set before app code runs, so a panic there does not
     /// lose it.
-    pub(crate) fn finish(&mut self, code: i32) {
+    pub fn finish(&mut self, code: i32) {
         self.exit.get_or_insert(code);
         if !self.closed {
             self.end_input();
@@ -261,42 +260,42 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     }
 
     /// The process's exit code once the event loop is to end.
-    pub(crate) fn exit_code(&self) -> Option<i32> {
+    pub fn exit_code(&self) -> Option<i32> {
         self.exit
     }
 
     /// Sets the wake hook of the app and of its plugins' platform halves
     /// (`docs/host-contract.md` §3 step 8). A wake already owed calls it at once.
-    pub(crate) fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+    pub fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         self.core.set_wake(wake);
     }
 
     /// Whether the app is at rest: no frame wanted, no deadline set and no key repeating.
-    pub(crate) fn is_at_rest(&self) -> bool {
+    pub fn is_at_rest(&self) -> bool {
         !self.arm.is_armed()
             && self.core.next_deadline_ns(&self.accessibility).is_none()
             && !self.shell_input.is_repeating()
     }
 
     /// Whether the window was closed.
-    pub(crate) fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         self.closed
     }
 
     /// Whether the window is suspended: nothing repaints it.
-    pub(crate) fn is_suspended(&self) -> bool {
+    pub fn is_suspended(&self) -> bool {
         self.suspended
     }
 
     /// The window's last accepted size, `None` before any.
-    pub(crate) fn viewport(&self) -> Option<Viewport> {
+    pub fn viewport(&self) -> Option<Viewport> {
         self.size.last()
     }
 
     /// Ends everything that is open, with no tap and no fling: a held key, a dead key, the
     /// presses and the scroll. Returns whether a frame is wanted; the caller decides what wakes
     /// the app next.
-    pub(crate) fn end_input(&mut self) -> bool {
+    pub fn end_input(&mut self) -> bool {
         self.shell_input.end(&mut self.core)
     }
 }
@@ -310,7 +309,7 @@ impl<W: SurfaceWindow, I: ShellInput> Drop for Driver<W, I> {
 }
 
 /// What [`guard_dispatch`] needs of the state a handler runs on: the error log and the close.
-pub(crate) trait Guarded {
+pub trait Guarded {
     /// The log the guard's `panic=` line goes to.
     fn errors(&self) -> Log;
     /// Closes the window after a panic left the app's state untrusted, and ends the event loop
@@ -333,7 +332,7 @@ impl<W: SurfaceWindow, I: ShellInput> Guarded for Driver<W, I> {
 /// Runs a handler of the event loop on `state` inside the boundary guard: a panic is logged
 /// as `panic=dispatch` (never its message) and closes the window, and does not unwind out. No
 /// heap operation without a panic.
-pub(crate) fn guard_dispatch<S: Guarded>(state: &mut S, body: impl FnOnce(&mut S)) {
+pub fn guard_dispatch<S: Guarded>(state: &mut S, body: impl FnOnce(&mut S)) {
     let errors = state.errors();
     let finished = guard_callback(&*errors, DISPATCH_ENTRY, false, || {
         body(state);
@@ -345,8 +344,8 @@ pub(crate) fn guard_dispatch<S: Guarded>(state: &mut S, body: impl FnOnce(&mut S
     }
 }
 
-/// Lets go of every request waiting in `core`'s queue ([`drop_request`]).
-pub(crate) fn drop_requests(core: &mut HostCore) {
+/// Lets go of every request waiting in `core`'s queue (`drop_request`).
+pub fn drop_requests(core: &mut HostCore) {
     while let Some((request, _)) = core.next_request() {
         drop_request(request);
     }

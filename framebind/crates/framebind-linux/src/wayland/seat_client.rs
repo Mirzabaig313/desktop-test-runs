@@ -29,7 +29,6 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1:
     self, WpCursorShapeManagerV1,
 };
 
-use crate::driver::{Guarded, guard_dispatch};
 use crate::event_loop::now_ns;
 use crate::shell_input::keyboard::KeyboardEvents;
 use crate::shell_input::seat::SeatEvents;
@@ -41,6 +40,7 @@ use crate::wayland::seat::{Devices, ListedGlobal, WindowFocus, choose_seat, keyb
 use crate::wayland::touch::TouchSignal;
 use crate::wayland::window::WindowId;
 use crate::xkb::{Xkb, read_keymap};
+use framebind_host::driver::{Guarded, guard_dispatch};
 
 /// No `libxkbcommon`: the window works without a keyboard.
 const NO_KEYBOARD_LINE: &str = "keyboard_error=NoLibrary";

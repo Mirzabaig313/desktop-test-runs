@@ -12,10 +12,10 @@ use framebind_host::AppConfig;
 use framebind_host::testing::heap;
 
 use super::*;
-use crate::driver::guard_dispatch;
-use crate::driver::testing::{FRAME_NS, suspended};
 use crate::test_support::{Fixture, fixture_of, gallery};
 use crate::wayland::cursor::{SHAPE_DEFAULT, SHAPE_TEXT};
+use framebind_host::driver::guard_dispatch;
+use framebind_host::driver::testing::{FRAME_NS, suspended};
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
@@ -719,7 +719,7 @@ fn a_panic_while_input_ends_closes_the_window() {
         });
         assert_eq!(
             fixture.driver.exit_code(),
-            Some(crate::driver::DISPATCH_PANIC_EXIT_CODE)
+            Some(framebind_host::driver::DISPATCH_PANIC_EXIT_CODE)
         );
         assert!(fixture.driver.is_closed());
         let lines = fixture.lines();

@@ -10,9 +10,9 @@
 //!   polls the descriptors. It builds the `HostCore` at start and hands it to the driver; from
 //!   then on it decodes each event into plain numbers, calls only the driver, and carries out
 //!   what the driver answers.
-//! - The driver (`driver`) takes those numbers and answers what the shell does next: ask the
-//!   compositor for a frame, set or cancel the deadline timer. It owns the arming of the frame
-//!   source, the size step (`driver::window_size`), the surface slot and the shell's input
+//! - The driver (`framebind_host::driver`) takes those numbers and answers what the shell does
+//!   next: ask the compositor for a frame, set or cancel the deadline timer. It owns the arming
+//!   of the frame source, the size step, the surface slot and the shell's input
 //!   (`shell_input`), which holds what of the seat and the keyboard is open.
 //! - `HostCore`, inside the driver, is the app.
 //!
@@ -43,14 +43,6 @@
     )
 )]
 mod check;
-#[cfg_attr(
-    not(any(target_os = "linux", test)),
-    expect(
-        dead_code,
-        reason = "reached only by the Linux event loop and the tests"
-    )
-)]
-mod driver;
 #[cfg_attr(
     not(any(target_os = "linux", test)),
     expect(

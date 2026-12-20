@@ -1335,7 +1335,13 @@ mod accessibility {
         ];
         for (page, (title, fits)) in pages.into_iter().enumerate() {
             p.open(page);
-            let trees = scroll_through(&mut p, title, 12);
+            // The Plugins page is the tallest: its last card, File, is many pages down.
+            let steps = if title == "Plugins" { 40 } else { 12 };
+            let trees = scroll_through(&mut p, title, steps);
+            if title == "Plugins" {
+                let last = trees.last().expect("one tree at least");
+                one(last, Role::Button, "Pick");
+            }
             if fits {
                 assert_eq!(trees.len(), 1, "{title} fits: no page to scroll to");
             } else {
@@ -1841,6 +1847,7 @@ mod accessibility {
     #[derive(Debug, Clone)]
     struct PluginCall {
         id: u64,
+        channel: &'static str,
         method: u32,
         sensitive: bool,
         payload: Vec<u8>,
@@ -1856,12 +1863,14 @@ mod accessibility {
                 // `Outgoing` wipes its payload when it drops, so the test copies it out.
                 Outgoing::Call {
                     id,
+                    channel,
                     method,
                     sensitive,
                     ref payload,
                     ..
                 } => Some(PluginCall {
                     id,
+                    channel,
                     method,
                     sensitive,
                     payload: payload.clone(),
@@ -1873,6 +1882,35 @@ mod accessibility {
 
     /// The Plugins page's index among the home screen's page buttons.
     const PLUGINS: usize = 6;
+
+    /// The connectivity plugin's channel, which the Plugins page's Connectivity card asks and
+    /// listens on whenever the page is shown.
+    const CONNECTIVITY: &str = "framebind.connectivity";
+
+    /// What the native side received since the last look, without the Connectivity card's
+    /// messages, for the tests of the page's other cards.
+    fn without_connectivity(native: &TestNative) -> Vec<Outgoing> {
+        native
+            .take()
+            .into_iter()
+            .filter(|m| {
+                !matches!(
+                    m,
+                    Outgoing::Listen {
+                        channel: CONNECTIVITY
+                    } | Outgoing::Unlisten {
+                        channel: CONNECTIVITY
+                    } | Outgoing::Call {
+                        channel: CONNECTIVITY,
+                        ..
+                    } | Outgoing::Cancel {
+                        channel: CONNECTIVITY,
+                        ..
+                    }
+                )
+            })
+            .collect()
+    }
 
     /// Clicks the one button named `name`, as a service does, and settles.
     fn click(p: &mut Phone, name: &str) {
@@ -1969,7 +2007,7 @@ mod accessibility {
         let native = TestNative::install(&mut p.app);
         p.open(PLUGINS);
         assert_eq!(
-            native.take(),
+            without_connectivity(&native),
             [Outgoing::Listen {
                 channel: "framebind.demo"
             }]
@@ -1981,7 +2019,7 @@ mod accessibility {
         // Back on the page, it listens again and counts from 0.
         p.open(PLUGINS);
         assert_eq!(
-            native.take(),
+            without_connectivity(&native),
             [Outgoing::Listen {
                 channel: "framebind.demo"
             }]
@@ -1995,7 +2033,7 @@ mod accessibility {
         // Slow, then Cancel: the native side gets the cancel.
         click(p, "Slow (5 s)");
         assert_eq!(line(p, "Slow"), "waiting…");
-        let sent = native.take();
+        let sent = without_connectivity(native);
         let [
             Outgoing::Call {
                 id,
@@ -2012,7 +2050,7 @@ mod accessibility {
         click(p, "Cancel");
         assert_eq!(line(p, "Slow"), "cancelled");
         assert_eq!(
-            native.take(),
+            without_connectivity(native),
             [Outgoing::Cancel {
                 id,
                 channel: "framebind.demo"
@@ -2024,7 +2062,7 @@ mod accessibility {
         assert_eq!(line(p, "Slow"), "cancelled");
         // A second Cancel has nothing left to cancel.
         click(p, "Cancel");
-        assert_eq!(native.take(), []);
+        assert_eq!(without_connectivity(native), []);
     }
 
     /// The Plugins page: a second tap on a button cancels its first call.
@@ -2032,7 +2070,7 @@ mod accessibility {
         // A second tap on a button cancels its first call: they do not pile up.
         click(p, "Device info");
         click(p, "Device info");
-        let sent = native.take();
+        let sent = without_connectivity(native);
         assert!(
             matches!(
                 sent.as_slice(),
@@ -2051,7 +2089,7 @@ mod accessibility {
     fn leaving_cancels_the_slow_call_and_unlistens(p: &mut Phone, native: &TestNative) {
         // Leaving the page with a Slow call pending cancels it, and the listener goes last.
         click(p, "Slow (5 s)");
-        let sent = native.take();
+        let sent = without_connectivity(native);
         let [
             Outgoing::Call {
                 id: slow_id,
@@ -2075,7 +2113,7 @@ mod accessibility {
         ));
         p.settle();
         assert_eq!(p.depth(), 1);
-        let sent = native.take();
+        let sent = without_connectivity(native);
         assert_eq!(
             sent.last(),
             Some(&Outgoing::Unlisten {
@@ -2108,5 +2146,6 @@ mod accessibility {
     mod https_card;
     mod live_update_page;
     mod notice_card;
+    mod platform_cards;
     mod widgets_page;
 }

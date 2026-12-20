@@ -10,7 +10,7 @@
 //! finger takes it out instead ([`AccentHold`]).
 //!
 //! [`SeatEvents::devices`]: super::seat::SeatEvents::devices
-//! [`ShellInput::after_app_call`]: crate::driver::ShellInput::after_app_call
+//! [`ShellInput::after_app_call`]: framebind_host::driver::ShellInput::after_app_call
 //!
 //! A secret field shows nothing of a dead key, masked or revealed: the accent is held here until
 //! the next key makes it a character, and is dropped when no such key comes.
@@ -21,11 +21,11 @@ use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 
 use super::LinuxInput;
-use crate::driver::{Driver, drop_requests};
 use crate::event_loop::TimerSetting;
 use crate::wayland::keyboard::{
     ComposeKeys, KeyLayout, KeyStep, KeyboardSignal, KeyboardState, Typing,
 };
+use framebind_host::driver::{Driver, drop_requests};
 
 /// What the shell keeps of the keyboard.
 #[derive(Default)]

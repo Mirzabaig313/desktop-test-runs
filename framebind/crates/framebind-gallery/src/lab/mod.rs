@@ -62,7 +62,7 @@ pub(crate) mod sequence;
 pub(crate) use page::builds;
 pub(crate) use page::{pushed, screen};
 
-use look::LookSwitch;
+pub(crate) use look::LookSwitch;
 use sequence::{SEQUENCE_STEPS, SEQUENCE_TURNS, SequenceResult, log_result, new_sequence};
 
 /// How many frames a run steps: the lab's replay window.
@@ -226,6 +226,11 @@ impl LabState {
     /// The frame on the whole surface, tracked.
     pub(crate) fn shown(self) -> Option<Choice> {
         self.shown.get()
+    }
+
+    /// The Look control's looks and choice, which the Plugins page's accent switch shares.
+    pub(crate) fn looks(self) -> LookSwitch {
+        self.looks
     }
 }
 
