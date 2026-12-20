@@ -35,17 +35,6 @@ pub(crate) const NO_DEVICE_EXIT_CODE: i32 = 3;
 )]
 pub(crate) const NO_DISPLAY_EXIT_CODE: i32 = 4;
 
-/// The exit code after a panic in a handler of the event loop closed the window: Rust's own
-/// code for a process whose main thread panicked.
-#[cfg_attr(
-    not(any(target_os = "linux", test)),
-    expect(
-        dead_code,
-        reason = "reached only by the Linux event loop and the tests"
-    )
-)]
-pub(crate) const DISPATCH_PANIC_EXIT_CODE: i32 = 101;
-
 /// The error line of `display=x11`.
 #[cfg_attr(
     not(any(target_os = "linux", test)),

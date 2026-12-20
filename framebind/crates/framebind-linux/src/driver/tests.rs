@@ -11,142 +11,30 @@ use framebind_core::plugin::{Channel, HalfCall, HalfReply, PlatformHalf};
 use framebind_core::{BuildCx, Density, FlingCurve, Signal};
 use framebind_host::AppConfig;
 use framebind_host::host::{HostCore, Log};
-use framebind_host::plugin_native::QueueNative;
 use framebind_host::surface::SurfaceWindow;
-use framebind_host::testing::{FakeBackend, Probe, heap, lines, recording_log};
+use framebind_host::testing::{FakeBackend, heap, lines, recording_log};
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
-use framebind_render::renderer_config::RendererConfig;
 
-use super::{Driver, guard_dispatch};
-use crate::run::DISPATCH_PANIC_EXIT_CODE;
+use super::testing::{self, FRAME_NS, TestInput, TestWindow, never, sized, suspended};
+use super::window_size::{DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
+use super::{Configure, DISPATCH_PANIC_EXIT_CODE, Driver, guard_dispatch};
 use crate::test_support::fonts;
-use crate::wayland::window::{Configure, DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
 
-pub(super) const FRAME_NS: i64 = 16_666_667;
-/// The most frames a test draws to bring the gallery to rest.
-const MAX_SETTLE_FRAMES: u32 = 200;
 /// A hang guard only.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// The shell's window as the tests see it: when it drops, it writes one line to the log saying
-/// whether the backend and the plugin queue were gone first.
-pub(super) struct TestWindow {
-    id: u32,
-    backend_dropped: Arc<AtomicBool>,
-    queue: Arc<QueueNative>,
-    log: Log,
+/// The driver's fixture with the tests' input.
+type Fixture = testing::Fixture<TestInput>;
+
+/// A driver of `config`'s app with the tests' input.
+fn fixture_of(config: AppConfig) -> Fixture {
+    testing::fixture_of(fonts(), config)
 }
 
-impl SurfaceWindow for TestWindow {
-    fn same_window(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-impl Drop for TestWindow {
-    fn drop(&mut self) {
-        // A closed queue refuses the wake and `wait` returns `None`; an open one returns the
-        // wake at once, so this never blocks.
-        self.queue.wake();
-        let queue_closed = self.queue.wait().is_none();
-        let backend_dropped = self.backend_dropped.load(Ordering::SeqCst);
-        (self.log)(&format!(
-            "window_dropped backend_dropped={backend_dropped} queue_closed={queue_closed}"
-        ));
-    }
-}
-
-/// A shown window's configure of `width` by `height`.
-fn sized(width: i32, height: i32) -> Configure {
-    Configure {
-        width,
-        height,
-        suspended: false,
-    }
-}
-
-/// A configure that keeps the size and suspends the window, or shows it again.
-pub(super) fn suspended(suspended: bool) -> Configure {
-    Configure {
-        suspended,
-        ..sized(0, 0)
-    }
-}
-
-/// A driver of `config`'s app, its log, and the window the shell hands it at the first
-/// configure.
-pub(super) struct Fixture {
-    pub(super) driver: Driver<TestWindow>,
-    lines: Arc<Mutex<Vec<String>>>,
-    window: Option<TestWindow>,
-    probe: Option<Probe>,
-}
-
-pub(super) fn fixture_of(config: AppConfig) -> Fixture {
-    let (lines, log) = recording_log();
-    let log: Log = Arc::new(log);
-    let core = HostCore::new(fonts(), Arc::clone(&log), config);
-    let (fake, probe) = FakeBackend::new();
-    let window = TestWindow {
-        id: 1,
-        backend_dropped: Arc::clone(&probe.was_dropped),
-        queue: core.plugin_native(),
-        log: Arc::clone(&log),
-    };
-    let mut driver = Driver::new(core, FlingCurve::Host, log);
-    let next = driver
-        .configure(sized(0, 0), 0, &mut Some(window), move |_, _, _| {
-            Ok::<_, RenderError>(Box::new(fake) as Box<dyn RenderBackend>)
-        })
-        .expect("the fake backend starts");
-    let mut fixture = Fixture {
-        driver,
-        lines,
-        window: None,
-        probe: Some(probe),
-    };
-    fixture.settle(next, FRAME_NS);
-    fixture
-}
-
-pub(super) fn gallery() -> Fixture {
+fn gallery() -> Fixture {
     fixture_of(AppConfig::new(framebind_gallery::gallery))
-}
-
-impl Fixture {
-    /// Answers each tick the driver asks for until it asks for none.
-    pub(super) fn settle(&mut self, mut next: NextWake, mut now_ns: i64) {
-        for _ in 0..MAX_SETTLE_FRAMES {
-            if next != NextWake::Vsync {
-                return;
-            }
-            next = self.driver.tick(now_ns);
-            now_ns += FRAME_NS;
-        }
-        panic!("the app did not come to rest");
-    }
-
-    /// A configure of the attached window.
-    pub(super) fn configure(&mut self, asked: Configure, now_ns: i64) -> NextWake {
-        self.driver
-            .configure(asked, now_ns, &mut None, never)
-            .expect("no backend is made")
-    }
-
-    fn submitted(&self) -> u64 {
-        self.driver.core.submitted_frames()
-    }
-
-    pub(super) fn lines(&self) -> Vec<String> {
-        lines(&self.lines)
-    }
-}
-
-/// A backend factory a configure of a known size never calls.
-fn never(_: &TestWindow, _: Size, _: &RendererConfig) -> Result<Box<dyn RenderBackend>, ()> {
-    unreachable!("an attached driver makes no second backend")
 }
 
 #[test]
@@ -363,7 +251,7 @@ impl Drop for PanickingWindow {
 }
 
 /// A driver of the gallery whose close panics.
-fn panicking_close() -> Driver<PanickingWindow> {
+fn panicking_close() -> Driver<PanickingWindow, TestInput> {
     let (_, log) = recording_log();
     let log: Log = Arc::new(log);
     let config = AppConfig::new(framebind_gallery::gallery);
@@ -417,7 +305,7 @@ fn a_backend_that_fails_releases_the_window() {
         queue: core.plugin_native(),
         log: Arc::clone(&log),
     };
-    let mut driver = Driver::new(core, FlingCurve::Host, log);
+    let mut driver: Driver<_, TestInput> = Driver::new(core, FlingCurve::Host, log);
     let made = driver.configure(sized(0, 0), 0, &mut Some(window), |_, _, _| {
         Err::<Box<dyn RenderBackend>, _>(RenderError::SurfaceLost)
     });
@@ -494,7 +382,7 @@ fn waiting_for_a_half() -> (Fixture, HalfReply, Rc<Cell<u32>>) {
 }
 
 /// Sets a wake hook on `driver` that counts its calls.
-fn count_wakes(driver: &mut Driver<TestWindow>) -> Arc<AtomicUsize> {
+fn count_wakes(driver: &mut Driver<TestWindow, TestInput>) -> Arc<AtomicUsize> {
     let wakes = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&wakes);
     driver.set_wake(Arc::new(move || {

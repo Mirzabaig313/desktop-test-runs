@@ -60,15 +60,18 @@ use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 use crate::check::{
     CHECK_POLL_MS, CheckCounts, CheckRun, CheckStep, check_requested, read_cpu_ticks,
 };
-use crate::driver::{Driver, Guarded, guard_dispatch};
+use crate::driver::{Configure, Driver, Guarded, guard_dispatch};
 use crate::event_loop::{DeadlineTimer, Descriptors, SocketStep, TimerSetting, now_ns};
 use crate::fonts::system_fonts;
 use crate::run::{NO_DEVICE_EXIT_CODE, NO_DISPLAY_EXIT_CODE};
+use crate::shell_input::LinuxInput;
+use crate::shell_input::keyboard::KeyboardEvents;
+use crate::shell_input::seat::SeatEvents;
 use crate::wake::WakeLatch;
 use crate::wayland::frames::{FrameSource, Ticks, WaylandFrames};
 use crate::wayland::seat_client::SeatClient;
 use crate::wayland::surface::{WaylandSurface, vulkan_log_line};
-use crate::wayland::window::{Configure, OnlyWindow, WindowId, app_name, is_suspended};
+use crate::wayland::window::{OnlyWindow, WindowId, app_name, is_suspended};
 
 /// No Wayland connection, or one without the window's globals.
 const NO_DISPLAY_LINE: &str = "start_error=NoDisplay";
@@ -115,7 +118,7 @@ pub(super) struct State {
 /// What belongs to one window.
 pub(super) struct WindowState {
     /// First, so it drops before the rest.
-    pub(super) driver: Driver<WaylandWindow>,
+    pub(super) driver: Driver<WaylandWindow, LinuxInput>,
     /// The window until the first configure hands it to the driver.
     window: Option<WaylandWindow>,
     frames: FrameSource<WaylandFrames>,
@@ -336,7 +339,7 @@ fn open_window(
     conn: &Connection,
     globals: &GlobalList,
     queue: &EventQueue<State>,
-    driver: Driver<WaylandWindow>,
+    driver: Driver<WaylandWindow, LinuxInput>,
     descriptors: Descriptors,
 ) -> Option<State> {
     let qh = queue.handle();

@@ -17,8 +17,8 @@
 //!   twice would hold the render thread, and the close waits for that thread;
 //! - whether the window is suspended (`xdg_toplevel`'s state): then nothing is drawn and no tick
 //!   is asked for until it is shown again;
-//! - the seat's input over the window (`input`): what is open of it ends with the window's
-//!   suspension and its close;
+//! - the shell's input over the window ([`ShellInput`]): what is open of it ends with the
+//!   window's suspension and its close;
 //! - the close path ([`Driver::close`]): the plugin queue closed, the render thread stopped,
 //!   then the window dropped, in that order, once; and the process's exit code
 //!   ([`Driver::finish`]).
@@ -27,8 +27,10 @@
 //! logged as `panic=dispatch`, closes the window once, and never unwinds into the OS's C code
 //! (desktop spec §14.9).
 
-use framebind_core::{Density, FieldKeyRules, FlingCurve};
+use framebind_core::image::Zeroizing;
+use framebind_core::{Density, FieldKeyRules, FlingCurve, PlatformRequest};
 use framebind_host::boundary::guard_callback;
+use framebind_host::host::viewport::Viewport;
 use framebind_host::host::{HostCore, Log, NoAccessibility};
 use framebind_host::surface::{SurfaceSlot, SurfaceWindow};
 use framebind_host::vsync_arm::{NextWake, VsyncArm};
@@ -36,13 +38,16 @@ use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 
-use crate::run::DISPATCH_PANIC_EXIT_CODE;
-use crate::wayland::window::{Configure, Configured, WindowSize};
-use input::SeatInput;
-use keyboard::KeyboardInput;
+pub(crate) use window_size::Configure;
+use window_size::{Configured, WindowSize};
 
-mod input;
-mod keyboard;
+#[cfg(test)]
+pub(crate) mod testing;
+mod window_size;
+
+/// The exit code after a panic in a handler of the event loop closed the window: Rust's own
+/// code for a process whose main thread panicked.
+pub(crate) const DISPATCH_PANIC_EXIT_CODE: i32 = 101;
 
 /// The entry name a panic in a handler of the event loop logs: `panic=dispatch`.
 const DISPATCH_ENTRY: &str = "dispatch";
@@ -51,16 +56,29 @@ const DISPATCH_ENTRY: &str = "dispatch";
 /// so a surface pixel is a physical pixel.
 pub(crate) const UNSCALED: f32 = 1.0;
 
+/// What a desktop shell keeps of one window's input beside the driver: the presses, the held key
+/// and the dead key that are open, and how it takes the app's platform requests.
+pub(crate) trait ShellInput: Default {
+    /// Ends everything that is open, with no tap and no fling, then does what
+    /// [`ShellInput::after_app_call`] does. True when a frame is wanted.
+    fn end(&mut self, core: &mut HostCore) -> bool;
+    /// What follows every call into the app, a frame included. True when a frame is wanted. No
+    /// heap operation of its own.
+    fn after_app_call(&mut self, core: &mut HostCore) -> bool;
+    /// Whether a held key repeats on a timer of the shell's, so the app is not at rest.
+    fn is_repeating(&self) -> bool;
+}
+
 /// The app in its window (module docs). `W` is the shell's window, which the surface slot drops
-/// after the render thread has stopped.
-pub(crate) struct Driver<W: SurfaceWindow> {
+/// after the render thread has stopped; `I` is the shell's input over it.
+pub(crate) struct Driver<W: SurfaceWindow, I: ShellInput> {
     pub(crate) core: HostCore,
+    /// The shell's input over the window.
+    pub(crate) shell_input: I,
     surface: SurfaceSlot<W>,
     arm: VsyncArm,
     size: WindowSize,
     suspended: bool,
-    seat: SeatInput,
-    keyboard: KeyboardInput,
     /// The ticks that handed no frame to the renderer.
     empty_ticks: u64,
     accessibility: NoAccessibility,
@@ -70,12 +88,12 @@ pub(crate) struct Driver<W: SurfaceWindow> {
     exit: Option<i32>,
 }
 
-impl<W: SurfaceWindow> Driver<W> {
+impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// The driver of `core`'s app, with no window yet; `errors` takes the guard's lines. It sets
     /// the desktop's control density, the fling of an app that chose `fling`
     /// ([`HostCore::run_own_flings`]: Linux has no scroller of its own) and what keys do in a
     /// field on Linux ([`FieldKeyRules`]) before the first frame.
-    pub(crate) fn new(mut core: HostCore, fling: FlingCurve, errors: Log) -> Driver<W> {
+    pub(crate) fn new(mut core: HostCore, fling: FlingCurve, errors: Log) -> Driver<W, I> {
         core.control_density(Density::Compact);
         core.run_own_flings(fling);
         core.field_key_rules(
@@ -85,12 +103,11 @@ impl<W: SurfaceWindow> Driver<W> {
         );
         Driver {
             core,
+            shell_input: I::default(),
             surface: SurfaceSlot::default(),
             arm: VsyncArm::new(),
             size: WindowSize::default(),
             suspended: false,
-            seat: SeatInput::default(),
-            keyboard: KeyboardInput::default(),
             empty_ticks: 0,
             accessibility: NoAccessibility,
             errors,
@@ -204,7 +221,7 @@ impl<W: SurfaceWindow> Driver<W> {
     /// a frame. Before the window has a surface nothing is asked: the first configure draws.
     /// Nor while it is suspended: the return asks for a tick.
     pub(crate) fn input(&mut self, wanted: bool, now_ns: i64) -> NextWake {
-        let wanted = self.after_app_call() | wanted;
+        let wanted = self.shell_input.after_app_call(&mut self.core) | wanted;
         if self.closed || self.suspended || !self.surface.is_attached() {
             return NextWake::Unchanged;
         }
@@ -215,7 +232,7 @@ impl<W: SurfaceWindow> Driver<W> {
     /// One frame at `now_ns`, and what wakes the app after it.
     fn draw(&mut self, now_ns: i64) -> NextWake {
         let drawn = self.core.frame(now_ns, &mut self.accessibility);
-        let wanted = self.after_app_call() | drawn;
+        let wanted = self.shell_input.after_app_call(&mut self.core) | drawn;
         let deadline_ns = self.core.next_deadline_ns(&self.accessibility);
         self.arm.after_frame(wanted, deadline_ns, now_ns)
     }
@@ -258,17 +275,33 @@ impl<W: SurfaceWindow> Driver<W> {
     pub(crate) fn is_at_rest(&self) -> bool {
         !self.arm.is_armed()
             && self.core.next_deadline_ns(&self.accessibility).is_none()
-            && !self.keyboard.is_repeating()
+            && !self.shell_input.is_repeating()
     }
 
     /// Whether the window was closed.
-    #[cfg(test)]
     pub(crate) fn is_closed(&self) -> bool {
         self.closed
     }
+
+    /// Whether the window is suspended: nothing repaints it.
+    pub(crate) fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
+    /// The window's last accepted size, `None` before any.
+    pub(crate) fn viewport(&self) -> Option<Viewport> {
+        self.size.last()
+    }
+
+    /// Ends everything that is open, with no tap and no fling: a held key, a dead key, the
+    /// presses and the scroll. Returns whether a frame is wanted; the caller decides what wakes
+    /// the app next.
+    pub(crate) fn end_input(&mut self) -> bool {
+        self.shell_input.end(&mut self.core)
+    }
 }
 
-impl<W: SurfaceWindow> Drop for Driver<W> {
+impl<W: SurfaceWindow, I: ShellInput> Drop for Driver<W, I> {
     /// The close path, so the window outlives the render thread however the driver goes: after
     /// the close, a panic that unwinds out of the event loop, or a close a panic cut short.
     fn drop(&mut self) {
@@ -285,7 +318,7 @@ pub(crate) trait Guarded {
     fn close_after_panic(&mut self);
 }
 
-impl<W: SurfaceWindow> Guarded for Driver<W> {
+impl<W: SurfaceWindow, I: ShellInput> Guarded for Driver<W, I> {
     fn errors(&self) -> Log {
         self.errors.clone()
     }
@@ -309,6 +342,22 @@ pub(crate) fn guard_dispatch<S: Guarded>(state: &mut S, body: impl FnOnce(&mut S
     if !finished {
         // The close runs app code too (the plugin queue's close, the render thread's stop).
         guard_callback(&*errors, DISPATCH_ENTRY, (), || state.close_after_panic());
+    }
+}
+
+/// Lets go of every request waiting in `core`'s queue ([`drop_request`]).
+pub(crate) fn drop_requests(core: &mut HostCore) {
+    while let Some((request, _)) = core.next_request() {
+        drop_request(request);
+    }
+}
+
+/// Lets go of a request the host has no service for: the clipboard and the input method. A
+/// request left in the queue would stay there, one for each key typed.
+fn drop_request(request: PlatformRequest) {
+    if let PlatformRequest::Copy { text, .. } = request {
+        // It may be a revealed password.
+        drop(Zeroizing::new(text));
     }
 }
 

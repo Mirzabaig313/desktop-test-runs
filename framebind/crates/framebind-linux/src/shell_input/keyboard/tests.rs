@@ -13,8 +13,10 @@ use framebind_host::AppConfig;
 use framebind_host::testing::heap;
 use framebind_text::{EditBuffer, TextStyle};
 
-use super::super::tests::{FRAME_NS, Fixture, fixture_of, suspended};
 use super::*;
+use crate::driver::testing::{FRAME_NS, suspended};
+use crate::shell_input::seat::SeatEvents;
+use crate::test_support::{Fixture, fixture_of};
 use crate::wayland::keyboard::ModifierMasks;
 use crate::wayland::keyboard::fake::*;
 use crate::wayland::pointer::PointerSignal;
@@ -272,7 +274,7 @@ impl Window {
 
     /// Whether a dead key waits, here or in the compose table.
     fn waits(&self) -> bool {
-        let waits = self.fixture.driver.keyboard.state.is_waiting();
+        let waits = self.fixture.driver.shell_input.keyboard.state.is_waiting();
         assert_eq!(waits, !self.table.borrow().sequence.is_empty());
         waits
     }

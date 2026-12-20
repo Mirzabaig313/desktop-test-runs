@@ -31,6 +31,8 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1:
 
 use crate::driver::{Guarded, guard_dispatch};
 use crate::event_loop::now_ns;
+use crate::shell_input::keyboard::KeyboardEvents;
+use crate::shell_input::seat::SeatEvents;
 use crate::wayland::client::State;
 use crate::wayland::cursor::CursorChange;
 use crate::wayland::keyboard::{KeyboardSignal, ModifierMasks};

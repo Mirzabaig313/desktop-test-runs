@@ -12,7 +12,8 @@
 //!   what the driver answers.
 //! - The driver (`driver`) takes those numbers and answers what the shell does next: ask the
 //!   compositor for a frame, set or cancel the deadline timer. It owns the arming of the frame
-//!   source, the size step, the surface slot and the input that is open (`driver::input`).
+//!   source, the size step (`driver::window_size`), the surface slot and the shell's input
+//!   (`shell_input`), which holds what of the seat and the keyboard is open.
 //! - `HostCore`, inside the driver, is the app.
 //!
 //! The Wayland surface (`wayland::surface`), the frame source (`wayland::frames`, with the rule
@@ -75,6 +76,14 @@ mod owned_object;
 #[cfg(target_os = "linux")]
 mod page_lock;
 mod run;
+#[cfg_attr(
+    not(any(target_os = "linux", test)),
+    expect(
+        dead_code,
+        reason = "reached only by the Linux event loop and the tests"
+    )
+)]
+mod shell_input;
 #[cfg_attr(
     not(any(target_os = "linux", test)),
     expect(
