@@ -5,15 +5,17 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use framebind_core::{
-    Axis, AxisScroll, BuildCx, Direction, ElementId, FlingAxis, FlingConfig, FlingSample,
-    HostFling, LayoutFrame, LayoutStyle, PanEvent, PanPhase, Role, Semantics, Signal, Ticker,
-    Transform, View, Visual, effect, host_fling, reveal_focus_again, signal, ticker, untrack,
+    Axis, AxisScroll, BuildCx, Direction, Edges, ElementId, FlingAxis, FlingConfig, FlingSample,
+    HostFling, LayoutFrame, LayoutStyle, PanEvent, PanPhase, Role, ScrollStep, Semantics, Signal,
+    Ticker, Transform, View, Visual, effect, host_fling, reveal_focus_again, signal, ticker,
+    untrack,
 };
 
+use super::bar::{self, BarView};
 use super::handle::ScrollHandle;
 use super::phase::{PhaseListener, PhaseReport};
 use super::physics::{LastMove, Scroll};
-use super::{BuildSemantics, RowCall, ScrollView, Size, finite};
+use super::{BuildSemantics, RowCall, ScrollBar, ScrollView, Size, finite};
 use crate::focus_ring::focus_ring;
 use crate::look::theme_source;
 
@@ -171,9 +173,30 @@ impl View for ScrollView {
         let kids = crate::overlay_warnings::building_scroll_content(|| {
             (self.content)(cx, viewport, shared.shown)
         });
-        lay_out(cx, (viewport, content), &kids, self.size, horizontal);
-        dress_viewport(cx, viewport, self.semantics);
         let fling = step_each_frame(&shared);
+        let control = Rc::new(Control {
+            shared: shared.clone(),
+            fling,
+            reduce_motion: cx.env().reduce_motion,
+            row_call: None,
+        });
+        let bar_view = BarView {
+            viewport,
+            content,
+            shown: shared.shown,
+            horizontal,
+            control,
+        };
+        lay_out(
+            cx,
+            (viewport, content),
+            self.size,
+            horizontal,
+            self.scroll_bar,
+        );
+        // The bar last, so it paints over the content.
+        put_in_content(cx, content, kids, self.scroll_bar, bar_view);
+        dress_viewport(cx, viewport, self.semantics);
         bind_handle(cx, self.handle, &shared, fling, self.row_call);
         if let Some(hook) = self.scroll_hook {
             hook.bind(&shared);
@@ -191,29 +214,78 @@ impl View for ScrollView {
     }
 }
 
-/// Puts `kids` in the content box and the content in the viewport, and lays them out along
-/// the axis.
+/// Puts the content in the viewport, and lays them out along the axis. The content leaves room at
+/// its end edge for a scroll bar that stays ([`bar::lasting_width`]): a layout change on a look or
+/// density switch only.
 fn lay_out(
     cx: &mut BuildCx,
     (viewport, content): (ElementId, ElementId),
-    kids: &[ElementId],
     size: Size,
     horizontal: bool,
+    choice: ScrollBar,
 ) {
     let direction = if horizontal {
         Direction::Row
     } else {
         Direction::Column
     };
-    cx.set_children(content, kids);
     cx.set_children(viewport, &[content]);
     cx.bind_layout(viewport, move || size.layout(direction));
+    let (source, density) = (theme_source(cx), cx.env().density);
     // Its full length along the axis (it never shrinks), stretched across it.
-    cx.bind_layout(content, move || LayoutStyle {
-        direction,
-        shrink: 0.0,
-        ..LayoutStyle::default()
+    cx.bind_layout(content, move || {
+        let gutter = if choice == ScrollBar::Never {
+            0.0
+        } else {
+            bar::lasting_width(choice, density.get(), source)
+        };
+        let padding = if horizontal {
+            Edges {
+                bottom: gutter,
+                ..Edges::default()
+            }
+        } else {
+            Edges {
+                end: gutter,
+                ..Edges::default()
+            }
+        };
+        LayoutStyle {
+            direction,
+            shrink: 0.0,
+            padding,
+            ..LayoutStyle::default()
+        }
     });
+}
+
+/// Puts `kids` in the content box, with the bar for `choice` after them where it can show. With
+/// [`ScrollBar::Look`] the bar follows the density: the children are bound, and a switch builds
+/// the bar or drops it while `kids`, built outside the binding, stay as they are.
+fn put_in_content(
+    cx: &mut BuildCx,
+    content: ElementId,
+    mut kids: Vec<ElementId>,
+    choice: ScrollBar,
+    view: BarView,
+) {
+    match choice {
+        ScrollBar::Never => cx.set_children(content, &kids),
+        ScrollBar::Always => {
+            kids.push(bar::build(cx, choice, view));
+            cx.set_children(content, &kids);
+        }
+        _ => {
+            let density = cx.env().density;
+            cx.bind_children(content, move |cx| {
+                let mut children = kids.clone();
+                if bar::can_show(choice, density.get()) {
+                    children.push(bar::build(cx, choice, view.clone()));
+                }
+                children
+            });
+        }
+    }
 }
 
 /// The viewport's clip and focus ring, its delayed press highlights, and what it tells
@@ -331,6 +403,11 @@ impl Control {
     pub(crate) fn call_row(&self, index: usize) -> Option<f32> {
         let row_call = self.row_call.as_ref()?;
         untrack(|| row_call(index))
+    }
+
+    /// Pages back or forward, as an accessibility page does. Whether it moved.
+    pub(crate) fn page(&self, step: ScrollStep) -> bool {
+        page(&self.shared, self.fling, step)
     }
 }
 
@@ -640,17 +717,20 @@ fn reveal_on_ask(cx: &mut BuildCx, viewport: ElementId, shared: &Rc<Shared>, fli
 /// An accessibility page jumps a page and stops any motion.
 fn page_on_ask(cx: &mut BuildCx, viewport: ElementId, shared: &Rc<Shared>, fling: Ticker) {
     let sh = shared.clone();
-    cx.on_scroll_page(viewport, move |step| {
-        let moved = sh.change(|scroll| scroll.page(step));
-        if moved {
-            // The user moved on: a reveal refused before is not done over this.
-            sh.refused.set(None);
-            fling.stop();
-            sh.publish();
-        }
-        sh.tell_phase();
-        moved
-    });
+    cx.on_scroll_page(viewport, move |step| page(&sh, fling, step));
+}
+
+/// Jumps a page back or forward (see `Scroll::page`) and stops any motion. Whether it moved.
+fn page(sh: &Shared, fling: Ticker, step: ScrollStep) -> bool {
+    let moved = sh.change(|scroll| scroll.page(step));
+    if moved {
+        // The user moved on: a reveal refused before is not done over this.
+        sh.refused.set(None);
+        fling.stop();
+        sh.publish();
+    }
+    sh.tell_phase();
+    moved
 }
 
 /// Tells accessibility services where it is scrolled, and clamps the offset when the content

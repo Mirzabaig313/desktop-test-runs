@@ -25,7 +25,7 @@ use framebind_core::{
 };
 
 use crate::scroll::{RowCall, finite, scroll_view_over};
-use crate::{ScrollHandle, ScrollPhase};
+use crate::{ScrollBar, ScrollHandle, ScrollPhase};
 
 mod anchor;
 mod heights;
@@ -74,6 +74,7 @@ pub struct VirtualList {
     mount: MountRows,
     on_phase: Option<Box<dyn FnMut(ScrollPhase)>>,
     handle: Option<ScrollHandle>,
+    scroll_bar: ScrollBar,
 }
 
 /// A vertical list of `len()` rows, each `row_height` dp tall, in a [`scroll_view`](crate::scroll_view)
@@ -127,6 +128,7 @@ pub fn virtual_list<V: View + 'static>(
         mount: Box::new(|cx, m| mount_rows(cx, m, |i| i)),
         on_phase: None,
         handle: None,
+        scroll_bar: ScrollBar::Look,
     }
 }
 
@@ -220,6 +222,16 @@ impl VirtualList {
         self.handle = Some(handle);
         self
     }
+
+    /// Whether the list draws a scroll bar, as [`ScrollView::scroll_bar`](crate::ScrollView::scroll_bar)
+    /// does: by default as the look and the density say. The thumb is as long as the share of the
+    /// rows' height that shows; in a [measured](VirtualList::measured) list that height holds an
+    /// estimate for each row that has not been measured, so the thumb's length changes as rows
+    /// come in and are measured.
+    pub fn scroll_bar(mut self, bar: ScrollBar) -> Self {
+        self.scroll_bar = bar;
+        self
+    }
 }
 
 /// The rows to build, `first..end`, for the viewport `viewport` dp tall at `offset`: the ones it
@@ -251,6 +263,7 @@ impl View for VirtualList {
             mount,
             on_phase,
             handle,
+            scroll_bar,
         } = self;
         let offset = offset.unwrap_or_else(|| signal(0.0));
         let place = if measured {
@@ -307,7 +320,7 @@ impl View for VirtualList {
             },
             semantics,
         );
-        let view = view.offset(offset);
+        let view = view.offset(offset).scroll_bar(scroll_bar);
         let view = match on_phase {
             Some(f) => view.on_phase(f),
             None => view,

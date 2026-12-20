@@ -1525,6 +1525,7 @@ fn app_jump_beats_a_culled_fields_retry_while_the_finger_rests() {
     assert_eq!(app.update(move || offset.get_untracked()), 300.0);
 }
 
+mod bar;
 mod decay;
 mod handle;
 mod phase;

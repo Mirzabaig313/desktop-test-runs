@@ -13,8 +13,8 @@
 use framebind_core::{Density, Rgba, ShadowStyle};
 
 use crate::control_styles::{
-    CheckboxStyle, ChipStyle, ListStyle, RadioStyle, SliderStyle, SwitchStyle, TOUCH_SEARCH,
-    TOUCH_SWITCH, TOUCH_TAB_BAR, TopBarStyle,
+    CheckboxStyle, ChipStyle, ListStyle, RadioStyle, ScrollBarStyle, SliderStyle, SwitchStyle,
+    TOUCH_SEARCH, TOUCH_SWITCH, TOUCH_TAB_BAR, TopBarStyle,
 };
 use crate::controls::{ButtonShape, Controls, FOCUS_RING_DP, SegmentedStyle, TOUCH_CONTROLS};
 use crate::level::{Level, Levels};
@@ -243,6 +243,12 @@ const RADIO_COMPACT: RadioStyle = RadioStyle::new(16.0, 1.5, 6.0);
 /// A 4 dp track and a 14 dp thumb that is 16 while pressed (proposed: the design draws no slider).
 const SLIDER_COMPACT: SliderStyle = SliderStyle::new(4.0, 14.0, 16.0);
 
+/// A bar that stays (proposed: the design draws no scroll bar): an 8 dp `Outline` thumb 2 dp from
+/// the edges, at least 24 dp long, with no track.
+const SCROLL_BAR_COMPACT: ScrollBarStyle = ScrollBarStyle::new(8.0, 2.0, 24.0)
+    .with_fades(false)
+    .with_thumb_role(ColorRole::Outline);
+
 /// `Hover` at `Compact` as a share of `SurfacePressed`. A button with no fill of its own presses to
 /// `SurfacePressed`, so its hover is a step weaker. `Touch`, which no pointer hovers, keeps the two
 /// equal.
@@ -263,7 +269,8 @@ const CONTROLS_COMPACT: Controls =
         .with_search(TOUCH_SEARCH)
         .with_checkbox(CHECKBOX_COMPACT)
         .with_radio(RADIO_COMPACT)
-        .with_slider(SLIDER_COMPACT);
+        .with_slider(SLIDER_COMPACT)
+        .with_scroll_bar(SCROLL_BAR_COMPACT);
 
 /// The shadow of a raised surface: zinc 950 at `light_alpha` in the light theme, black at
 /// `dark_alpha` in the dark one.

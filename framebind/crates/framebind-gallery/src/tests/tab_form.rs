@@ -457,8 +457,9 @@ fn tab_form_at_rest_wants_no_frame() {
 /// since a tab no longer writes the page it shows for another form to read (2026-12-17). 5,382
 /// since effect and memo reruns keep their lists' room (2026-12-17). 5,348 since a set reuses
 /// its signal's box (2026-12-18). 5,695 since the Pages page has an eleventh row, the Desktop row
-/// (2026-12-19).
-const TAB_SWITCH_OPS: u64 = 5695;
+/// (2026-12-19). 5,709 since a scroll view at `Touch` binds its children to the density, to
+/// build its scroll bar on a switch to `Compact` (2026-12-20).
+const TAB_SWITCH_OPS: u64 = 5709;
 
 #[test]
 fn tab_switch_costs_its_pinned_count() {
@@ -485,8 +486,10 @@ fn tab_switch_costs_its_pinned_count() {
 /// (2026-12-16); 7,099 since a pop no longer writes the page shown for another form to read; 7,103
 /// since the search field answers a right click and the context-menu key: three handlers and where
 /// its menu opens (2026-12-17); 5,998 since effect and memo reruns keep their lists'
-/// room (2026-12-17); 5,886 since a set reuses its signal's box (2026-12-18).
-const RETAP_POP_OPS: u64 = 5886;
+/// room (2026-12-17); 5,886 since a set reuses its signal's box (2026-12-18); 5,893 since a scroll
+/// view at `Touch` binds its children to the density, to build its scroll bar on a switch to
+/// `Compact` (2026-12-20).
+const RETAP_POP_OPS: u64 = 5893;
 
 #[test]
 fn retap_pop_costs_its_pinned_count() {

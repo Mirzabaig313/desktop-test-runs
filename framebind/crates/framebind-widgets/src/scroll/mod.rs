@@ -9,6 +9,7 @@
 //! ([`FlingCurve::Host`](framebind_core::FlingCurve::Host)), which follows the platform's clock
 //! through the host's reports.
 
+mod bar;
 mod decay;
 mod glide;
 mod handle;
@@ -21,6 +22,7 @@ use framebind_core::{BuildCx, Dimension, Direction, ElementId, LayoutStyle, Sema
 
 use crate::containers::Children;
 
+pub use bar::ScrollBar;
 pub use handle::ScrollHandle;
 use phase::PhaseListener;
 pub use phase::ScrollPhase;
@@ -59,6 +61,7 @@ pub struct ScrollView {
     handle: Option<ScrollHandle>,
     row_call: Option<RowCall>,
     scroll_hook: Option<ScrollHook>,
+    scroll_bar: ScrollBar,
 }
 
 /// A vertical scroll view over `content`, stacked top to bottom ([`ScrollView::horizontal`]
@@ -116,6 +119,15 @@ pub struct ScrollView {
 ///   axis, page it when the focus would leave it while it has more that way, then focus what
 ///   came into view. With no control showing inside, it takes the focus itself (a `Primary`
 ///   ring), so text alone still scrolls by keys.
+/// - **Scroll bar** ([`ScrollView::scroll_bar`]): a bar along its end edge (its bottom edge when it
+///   scrolls sideways) shows where it is scrolled, as the look draws it
+///   ([`Controls::scroll_bar`](crate::Controls::scroll_bar)): a thin bar that fades after
+///   scrolling and lies over the content's edge, or one that stays and takes room beside the
+///   content. A drag of the thumb scrolls the view, and a click on the track beside the thumb
+///   pages it as an accessibility page does. It shows only while there is something to scroll,
+///   and lets input through while it does not show. With [`ScrollBar::Look`], the default, the
+///   view has a bar at `Density::Compact` and none at `Density::Touch`, where it builds none;
+///   [`ScrollBar::Always`] has one at every density and [`ScrollBar::Never`] none.
 /// - To accessibility services it is a scroll view that tells them where it is scrolled
 ///   ([`BuildCx::bind_scroll_position`]) and pages ([`BuildCx::on_scroll_page`]): a page jumps one
 ///   viewport less 48 dp (at most half a viewport is kept, in a short one), clamped to the
@@ -131,6 +143,7 @@ pub fn scroll_view<C: Children + 'static>(content: C) -> ScrollView {
         handle: None,
         row_call: None,
         scroll_hook: None,
+        scroll_bar: ScrollBar::Look,
     }
 }
 
@@ -151,6 +164,7 @@ pub(crate) fn scroll_view_over(
         handle: None,
         row_call: None,
         scroll_hook: None,
+        scroll_bar: ScrollBar::Look,
     }
 }
 
@@ -231,6 +245,15 @@ impl ScrollView {
     /// them.
     pub fn handle(mut self, handle: ScrollHandle) -> Self {
         self.handle = Some(handle);
+        self
+    }
+
+    /// Whether the view draws a scroll bar: [`ScrollBar::Look`] (the default) as the look and the
+    /// density say, [`ScrollBar::Always`] a bar that stays at any density, [`ScrollBar::Never`]
+    /// none. A bar that stays takes room beside the content; one that fades lies over it. The bar
+    /// is hidden from accessibility services, which scroll the view through its own pages.
+    pub fn scroll_bar(mut self, bar: ScrollBar) -> Self {
+        self.scroll_bar = bar;
         self
     }
 

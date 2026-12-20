@@ -79,8 +79,9 @@ pub use checkbox::{Checkbox, checkbox};
 pub use chip::{Chip, ChipRow, MAX_CHIPS, chip, chip_row};
 pub use containers::{Children, Flex, card, column, divider, raised_shadow_style, row, spacer};
 pub use control_styles::{
-    CheckboxStyle, ChipStyle, DEFAULT_SIDEBAR_STYLE, ListStyle, RadioStyle, SearchStyle,
-    SidebarStyle, SliderStyle, SwitchStyle, TabBarStyle, TopBarStyle,
+    CheckboxStyle, ChipStyle, DEFAULT_SCROLL_BAR_STYLE, DEFAULT_SIDEBAR_STYLE, ListStyle,
+    RadioStyle, ScrollBarStyle, SearchStyle, SidebarStyle, SliderStyle, SwitchStyle, TabBarStyle,
+    TopBarStyle,
 };
 pub use controls::{
     ButtonShape, Controls, SegmentedStyle, TOUCH_CONTROLS, TOUCH_SEGMENTED, ToggleShape,
@@ -108,6 +109,7 @@ pub use notice::{Notice, NoticeTone, notice};
 pub use progress::{ProgressBar, Spinner, progress_bar, spinner};
 pub use radio::{MAX_RADIOS, Radio, RadioGroup, radio, radio_group};
 pub use scaffold::{Scaffold, scaffold};
+pub use scroll::ScrollBar;
 pub use scroll::ScrollHandle;
 pub use scroll::ScrollPhase;
 pub use scroll::{ScrollView, scroll_view};

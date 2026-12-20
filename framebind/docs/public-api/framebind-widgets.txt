@@ -91,6 +91,16 @@ control_styles.rs: RadioStyle.line_width
 control_styles.rs: RadioStyle.size
 control_styles.rs: RadioStyle::new
 control_styles.rs: RadioStyle::with_border_role
+control_styles.rs: ScrollBarStyle.fades
+control_styles.rs: ScrollBarStyle.inset
+control_styles.rs: ScrollBarStyle.min_thumb
+control_styles.rs: ScrollBarStyle.thickness
+control_styles.rs: ScrollBarStyle.thumb_role
+control_styles.rs: ScrollBarStyle.track_role
+control_styles.rs: ScrollBarStyle::new
+control_styles.rs: ScrollBarStyle::with_fades
+control_styles.rs: ScrollBarStyle::with_thumb_role
+control_styles.rs: ScrollBarStyle::with_track_role
 control_styles.rs: SearchStyle.border
 control_styles.rs: SearchStyle.capsule
 control_styles.rs: SearchStyle.fill
@@ -152,11 +162,13 @@ control_styles.rs: TopBarStyle.height
 control_styles.rs: TopBarStyle.large_height
 control_styles.rs: TopBarStyle.title_inset
 control_styles.rs: TopBarStyle::new
+control_styles.rs: const DEFAULT_SCROLL_BAR_STYLE
 control_styles.rs: const DEFAULT_SIDEBAR_STYLE
 control_styles.rs: struct CheckboxStyle
 control_styles.rs: struct ChipStyle
 control_styles.rs: struct ListStyle
 control_styles.rs: struct RadioStyle
+control_styles.rs: struct ScrollBarStyle
 control_styles.rs: struct SearchStyle
 control_styles.rs: struct SidebarStyle
 control_styles.rs: struct SliderStyle
@@ -177,6 +189,7 @@ controls.rs: Controls.list
 controls.rs: Controls.min_target
 controls.rs: Controls.radio
 controls.rs: Controls.row_height
+controls.rs: Controls.scroll_bar
 controls.rs: Controls.search
 controls.rs: Controls.segmented
 controls.rs: Controls.separator_width
@@ -194,6 +207,7 @@ controls.rs: Controls::with_chip
 controls.rs: Controls::with_focus_ring_gap
 controls.rs: Controls::with_list
 controls.rs: Controls::with_radio
+controls.rs: Controls::with_scroll_bar
 controls.rs: Controls::with_search
 controls.rs: Controls::with_segmented
 controls.rs: Controls::with_sidebar
@@ -388,9 +402,11 @@ lib.rs: use containers::row
 lib.rs: use containers::spacer
 lib.rs: use control_styles::CheckboxStyle
 lib.rs: use control_styles::ChipStyle
+lib.rs: use control_styles::DEFAULT_SCROLL_BAR_STYLE
 lib.rs: use control_styles::DEFAULT_SIDEBAR_STYLE
 lib.rs: use control_styles::ListStyle
 lib.rs: use control_styles::RadioStyle
+lib.rs: use control_styles::ScrollBarStyle
 lib.rs: use control_styles::SearchStyle
 lib.rs: use control_styles::SidebarStyle
 lib.rs: use control_styles::SliderStyle
@@ -462,6 +478,7 @@ lib.rs: use radio::radio
 lib.rs: use radio::radio_group
 lib.rs: use scaffold::Scaffold
 lib.rs: use scaffold::scaffold
+lib.rs: use scroll::ScrollBar
 lib.rs: use scroll::ScrollHandle
 lib.rs: use scroll::ScrollPhase
 lib.rs: use scroll::ScrollView
@@ -525,6 +542,7 @@ list/mod.rs: VirtualList::key
 list/mod.rs: VirtualList::measured
 list/mod.rs: VirtualList::offset
 list/mod.rs: VirtualList::on_phase
+list/mod.rs: VirtualList::scroll_bar
 list/mod.rs: fn virtual_list
 list/mod.rs: struct VirtualList
 look.rs: Accent.dark
@@ -617,6 +635,10 @@ scaffold.rs: Scaffold::snackbars
 scaffold.rs: Scaffold::top_bar
 scaffold.rs: fn scaffold
 scaffold.rs: struct Scaffold
+scroll/bar/mod.rs: ScrollBar::Always
+scroll/bar/mod.rs: ScrollBar::Look
+scroll/bar/mod.rs: ScrollBar::Never
+scroll/bar/mod.rs: enum ScrollBar
 scroll/handle.rs: ScrollHandle::animate_to
 scroll/handle.rs: ScrollHandle::animate_to_row
 scroll/handle.rs: ScrollHandle::jump_to
@@ -629,8 +651,10 @@ scroll/mod.rs: ScrollView::handle
 scroll/mod.rs: ScrollView::horizontal
 scroll/mod.rs: ScrollView::offset
 scroll/mod.rs: ScrollView::on_phase
+scroll/mod.rs: ScrollView::scroll_bar
 scroll/mod.rs: fn scroll_view
 scroll/mod.rs: struct ScrollView
+scroll/mod.rs: use bar::ScrollBar
 scroll/mod.rs: use handle::ScrollHandle
 scroll/mod.rs: use phase::ScrollPhase
 scroll/phase.rs: ScrollPhase::Animating

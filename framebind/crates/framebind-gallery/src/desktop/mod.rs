@@ -16,6 +16,7 @@ use crate::{Gallery, top_bar};
 
 pub(crate) mod existing;
 mod expanders;
+mod scroll_bars;
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -49,6 +50,8 @@ pub(crate) const CARDS: &[Card] = &[
     existing::CARD,
     // Two expanders under the line that reads them.
     expanders::CARD,
+    // Three scrolling columns: the look's bar, a bar that stays, and none.
+    scroll_bars::CARD,
 ];
 
 /// Runs in the screen's own scope.

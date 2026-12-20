@@ -294,7 +294,8 @@ fn a_density_switch_leaves_steady_frames_and_rest() {
 }
 
 /// A page of a measured list, a slider and a field lives through a change of density:
-/// each takes the new sizes, no row is built again and no element is made.
+/// each takes the new sizes and no row is built again. The list's scroll bar is the only
+/// element made: its three elements at `Compact`, none at `Touch`.
 #[test]
 fn a_list_lives_through_a_density_change() {
     let built = Rc::new(Cell::new(0_u32));
@@ -350,6 +351,7 @@ fn a_list_lives_through_a_density_change() {
             .any(|(id, n)| *id == field.id && kept(n));
         assert!(text, "{density:?}: the field keeps its text");
         assert_eq!(built.get(), rows, "{density:?}: no row is built again");
-        assert_eq!(app.counts().live_elements, elements, "{density:?}");
+        let bar = if density == Density::Compact { 3 } else { 0 };
+        assert_eq!(app.counts().live_elements, elements + bar, "{density:?}");
     }
 }

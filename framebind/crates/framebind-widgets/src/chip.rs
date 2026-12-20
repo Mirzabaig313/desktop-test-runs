@@ -15,7 +15,7 @@ use crate::containers::hidden;
 use crate::focus_ring::focus_ring;
 use crate::hover::{Hover, blended, quiet_hover};
 use crate::look::{ThemeSource, theme_source};
-use crate::scroll::scroll_view;
+use crate::scroll::{ScrollBar, scroll_view};
 use crate::theme::{ColorRole, RADIUS, Theme, TypeRole};
 
 /// The most chips a [`chip_row`] shows. Chips past it are left out: more filters than this
@@ -298,7 +298,12 @@ impl ChipRow {
 
 impl View for ChipRow {
     fn build(self, cx: &mut BuildCx) -> ElementId {
-        scroll_view((Strip(self),)).horizontal().fit().build(cx)
+        // No bar: one that stays would lie over the lower half of the chips and take their taps.
+        scroll_view((Strip(self),))
+            .horizontal()
+            .fit()
+            .scroll_bar(ScrollBar::Never)
+            .build(cx)
     }
 }
 

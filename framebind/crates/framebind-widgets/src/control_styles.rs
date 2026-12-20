@@ -1,6 +1,6 @@
 //! The metrics of the controls a look sizes per density, in dp: the switch, the grouped list, the
-//! bottom bar, the chip, the top bar, the search field, the checkbox, the radio, the slider and
-//! the sidebar. A look sets one of each per density in
+//! bottom bar, the chip, the top bar, the search field, the checkbox, the radio, the slider, the
+//! sidebar and the scroll bar. A look sets one of each per density in
 //! [`Controls`](crate::Controls); a widget reads it from
 //! [`Theme::controls`](crate::Theme::controls). The default look's `Touch` values are the
 //! `TOUCH_*` constants here; they are what [`Controls::new`](crate::Controls::new) sets.
@@ -601,3 +601,68 @@ pub const DEFAULT_SIDEBAR_STYLE: SidebarStyle =
     SidebarStyle::new(236.0, 30.0, 7.0, 8.0, 0.0, 6.0, 8.0)
         .with_hover(ColorRole::FillPressed, 0.55)
         .with_selected_lift();
+
+/// The metrics of a scroll view's bar, in dp: a thumb along the viewport's end edge (its bottom
+/// edge for a horizontal view), as long as the share of the content that shows, and never shorter
+/// than [`ScrollBarStyle::min_thumb`]. A look sets one per density in
+/// [`Controls::scroll_bar`](crate::Controls::scroll_bar); with
+/// [`ScrollBar::Look`](crate::ScrollBar::Look) the bar shows at `Density::Compact` only. More
+/// fields may come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ScrollBarStyle {
+    /// The thumb's size across the axis.
+    pub thickness: f32,
+    /// The space between the thumb and the viewport's edges, across the axis and at both ends.
+    pub inset: f32,
+    /// The shortest thumb.
+    pub min_thumb: f32,
+    /// Whether the bar fades out once the view stops scrolling (an overlay bar), or stays.
+    pub fades: bool,
+    /// The colour role of the thumb.
+    pub thumb_role: ColorRole,
+    /// The colour role of the track behind the thumb; `None` draws none.
+    pub track_role: Option<ColorRole>,
+}
+
+impl ScrollBarStyle {
+    /// A bar with these sizes that fades, its thumb in `OnSurfaceMuted`, with no track. Change
+    /// those with [`ScrollBarStyle::with_fades`], [`ScrollBarStyle::with_thumb_role`] and
+    /// [`ScrollBarStyle::with_track_role`].
+    pub const fn new(thickness: f32, inset: f32, min_thumb: f32) -> Self {
+        Self {
+            thickness,
+            inset,
+            min_thumb,
+            fades: true,
+            thumb_role: ColorRole::OnSurfaceMuted,
+            track_role: None,
+        }
+    }
+
+    /// This style with [`ScrollBarStyle::fades`] set.
+    #[must_use]
+    pub const fn with_fades(mut self, fades: bool) -> Self {
+        self.fades = fades;
+        self
+    }
+
+    /// This style with [`ScrollBarStyle::thumb_role`] set.
+    #[must_use]
+    pub const fn with_thumb_role(mut self, role: ColorRole) -> Self {
+        self.thumb_role = role;
+        self
+    }
+
+    /// This style with a track in the colour of `role` behind the thumb.
+    #[must_use]
+    pub const fn with_track_role(mut self, role: ColorRole) -> Self {
+        self.track_role = Some(role);
+        self
+    }
+}
+
+/// The default scroll bar, the same at both densities (proposed, after the Mac's overlay
+/// scroller): a 6 dp thumb 3 dp from the edges, at least 24 dp long, that fades, with no track.
+/// [`ScrollBar::Look`](crate::ScrollBar::Look) shows it at `Density::Compact` only.
+pub const DEFAULT_SCROLL_BAR_STYLE: ScrollBarStyle = ScrollBarStyle::new(6.0, 3.0, 24.0);

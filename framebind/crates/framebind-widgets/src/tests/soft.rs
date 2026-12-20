@@ -321,7 +321,13 @@ fn soft_controls_match_touch_and_compact() {
         // The checkbox, the radio and the slider (`control_tokens.rs` has the numbers).
         .with_checkbox(crate::CheckboxStyle::new(16.0, 4.0, 1.5, 2.0))
         .with_radio(crate::RadioStyle::new(16.0, 1.5, 6.0))
-        .with_slider(crate::SliderStyle::new(4.0, 14.0, 16.0));
+        .with_slider(crate::SliderStyle::new(4.0, 14.0, 16.0))
+        // A scroll bar that stays (`control_tokens.rs` has no scroll bar: proposed).
+        .with_scroll_bar(
+            crate::ScrollBarStyle::new(8.0, 2.0, 24.0)
+                .with_fades(false)
+                .with_thumb_role(ColorRole::Outline),
+        );
     for dark in [false, true] {
         // 9.6.6: the secondary button is white in the light theme and `Fill` in the dark one.
         let tonal = if dark {
