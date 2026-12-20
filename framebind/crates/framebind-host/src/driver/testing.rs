@@ -11,7 +11,7 @@ use crate::plugin_native::QueueNative;
 use crate::surface::SurfaceWindow;
 use crate::testing::{FakeBackend, Probe, lines, recording_log};
 use crate::vsync_arm::NextWake;
-use framebind_core::FlingCurve;
+use framebind_core::{FieldKeyRules, FlingCurve};
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
@@ -25,6 +25,11 @@ use super::{Configure, Driver, ShellInput};
 pub const FRAME_NS: i64 = 16_666_667;
 /// The most frames a test draws to bring the gallery to rest.
 const MAX_SETTLE_FRAMES: u32 = 200;
+/// The field keys of the fixture's driver: the clipboard keys and Alt shortcuts, as both desktop
+/// shells give.
+pub const FIELD_KEYS: FieldKeyRules = FieldKeyRules::new()
+    .with_clipboard_keys(true)
+    .with_alt_shortcuts(true);
 /// The shell's window as the tests see it: when it drops, it writes one line to the log saying
 /// whether the backend and the plugin queue were gone first.
 pub struct TestWindow {
@@ -32,6 +37,24 @@ pub struct TestWindow {
     pub(crate) backend_dropped: Arc<AtomicBool>,
     pub(crate) queue: Arc<QueueNative>,
     pub(crate) log: Log,
+}
+
+impl TestWindow {
+    /// The window `id`, which reads `backend_dropped` and `queue` when it drops and writes its
+    /// line to `log`.
+    pub fn new(
+        id: u32,
+        backend_dropped: Arc<AtomicBool>,
+        queue: Arc<QueueNative>,
+        log: Log,
+    ) -> TestWindow {
+        TestWindow {
+            id,
+            backend_dropped,
+            queue,
+            log,
+        }
+    }
 }
 
 impl SurfaceWindow for TestWindow {
@@ -53,12 +76,12 @@ impl Drop for TestWindow {
     }
 }
 
-/// A shown window's configure of `width` by `height`.
+/// A shown window's configure of `width` by `height`, unscaled.
 pub(crate) fn sized(width: i32, height: i32) -> Configure {
     Configure {
         width,
         height,
-        suspended: false,
+        ..Configure::default()
     }
 }
 
@@ -87,9 +110,19 @@ pub struct Fixture<I: ShellInput> {
     pub(crate) probe: Option<Probe>,
 }
 
-/// A driver of `config`'s app over the fake backend with `fonts`, its window attached by the
-/// first configure and the app brought to rest.
-pub fn fixture_of<I: ShellInput>(fonts: FontCollection, config: AppConfig) -> Fixture<I> {
+/// A driver of `config`'s app over the fake backend with `fonts` and the shell's `input`, with
+/// [`FIELD_KEYS`], its window attached by the first configure and the app brought to rest.
+pub fn fixture_of<I: ShellInput>(fonts: FontCollection, config: AppConfig, input: I) -> Fixture<I> {
+    fixture_with(fonts, config, FIELD_KEYS, input)
+}
+
+/// [`fixture_of`] with the field keys `field_keys`.
+pub fn fixture_with<I: ShellInput>(
+    fonts: FontCollection,
+    config: AppConfig,
+    field_keys: FieldKeyRules,
+    input: I,
+) -> Fixture<I> {
     let (lines, log) = recording_log();
     let log: Log = Arc::new(log);
     let core = HostCore::new(fonts, Arc::clone(&log), config);
@@ -100,7 +133,7 @@ pub fn fixture_of<I: ShellInput>(fonts: FontCollection, config: AppConfig) -> Fi
         queue: core.plugin_native(),
         log: Arc::clone(&log),
     };
-    let mut driver = Driver::new(core, FlingCurve::Host, log);
+    let mut driver = Driver::new(core, FlingCurve::Host, field_keys, input, log);
     let next = driver
         .configure(sized(0, 0), 0, &mut Some(window), move |_, _, _| {
             Ok::<_, RenderError>(Box::new(fake) as Box<dyn RenderBackend>)
@@ -159,7 +192,6 @@ pub(crate) fn never(
 /// The input of a shell with no input: nothing is ever open, and the app's platform requests are
 /// let go.
 #[cfg(test)]
-#[derive(Default)]
 pub(crate) struct TestInput;
 
 #[cfg(test)]

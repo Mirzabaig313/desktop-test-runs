@@ -1,25 +1,41 @@
-//! The checked step from a window's configure to its size: the two sides the compositor sends,
-//! each 0 when it leaves that side to the app, become the viewport through
+//! The checked step from a window's configure to its size: the two sides and the scale the shell
+//! reads from the OS, each side 0 when the OS leaves it to the app, become the viewport through
 //! `framebind_host::host::viewport::viewport_from_window`, which refuses a negative side, a side
 //! past `MAX_SURFACE_SIDE_PX` and a bad scale (guideline 38).
 
+use super::UNSCALED;
 use crate::host::viewport::{Viewport, viewport_from_window};
 
-/// The width a window opens at when the compositor leaves it to the app (desktop spec §12).
+/// The width a window opens at when the OS leaves it to the app (desktop spec §12).
 pub(crate) const DEFAULT_WIDTH_DP: i32 = 1024;
 
-/// The height a window opens at when the compositor leaves it to the app.
+/// The height a window opens at when the OS leaves it to the app.
 pub(crate) const DEFAULT_HEIGHT_DP: i32 = 720;
 
-/// What one `xdg_toplevel.configure` asks for, as the driver takes it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What one configure of the window asks for, as the driver takes it: Wayland's
+/// `xdg_toplevel.configure`, or the size, scale and state a Windows window has.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Configure {
-    /// The width in surface pixels, 0 when the compositor leaves it to the app.
+    /// The width in surface pixels, 0 when the OS leaves it to the app.
     pub width: i32,
     /// The height, as the width.
     pub height: i32,
+    /// Physical pixels per dp; a value `viewport_from_window` refuses keeps the window's size.
+    pub scale: f32,
     /// The window is suspended: nothing repaints it, so it draws nothing and asks for no tick.
     pub suspended: bool,
+}
+
+impl Default for Configure {
+    /// Both sides left to the app, [`UNSCALED`], shown.
+    fn default() -> Configure {
+        Configure {
+            width: 0,
+            height: 0,
+            scale: UNSCALED,
+            suspended: false,
+        }
+    }
 }
 
 /// What a configure did to the window's size.

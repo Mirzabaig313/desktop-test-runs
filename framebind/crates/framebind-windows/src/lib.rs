@@ -3,140 +3,151 @@
 //!
 //! The crate builds on every target, so its pure parts are tested on any machine: only the OS
 //! calls are `cfg(target_os = "windows")`. [`run`] holds the start: the panic hook, the app's
-//! config from its `app!` line and the start-up check. It starts nothing, so on Windows it returns
-//! at once with the closed code.
+//! config from its `app!` line and the start-up check; then `start` opens the app's window and
+//! runs it until it closes.
 //!
-//! The parts of the window are here, reached by the tests only, since nothing joins them to an
-//! app:
-//!
-//! - `window` is the window, its state and its close path. Its module docs describe the seam an
-//!   app is joined at (`WindowClient`), and which calls of Windows run the window procedure;
+//! - `start` is the start's steps, the window's title and the lab channel's backend;
+//! - `window` is the window, its state, its close path and the app's client of it
+//!   (`window::adapter`, over the desktop driver). Its module docs describe the seam
+//!   (`WindowClient`), and which calls of Windows run the window procedure;
+//! - `input` is the shell's input beside the driver;
+//! - `held_backend` is the backend the close drops on the render thread before it joins it;
 //! - `event_loop` is the one wait over the wake event, the deadline timer and the messages, and
 //!   `wake` the latch that makes several wakes one;
 //! - `vsync` is the thread that ticks with the compositor, while a tick is asked for;
-//! - `fonts` is the system's fonts, through DirectWrite.
+//! - `fonts` is the system's fonts, through DirectWrite;
+//! - `check` is the check run (`--check`), and `log_sink` where every line goes.
 //!
 //! And its decisions as functions of plain numbers:
 //!
-//! - `messages` decodes the window's pointer, wheel, key, character, size and DPI messages;
+//! - `messages` decodes the window's pointer, wheel, key, character, size, DPI and focus
+//!   messages;
 //! - `keys` maps virtual keys to the app's keys, and says who gets a key;
 //! - `tsf_map` is the text store's lock bookkeeping, and its calls as keyboard edits;
 //! - `clipboard` and `background` decide when a clip is cleared and when the app masks;
 //! - `surface` is the Vulkan surface of a window, and makes its Vulkan backend;
 //! - `backend_choice` is the order the backends are tried in, and the lines it logs.
 //!
-//! Its lines go to standard error. A release build linked for the `windows` subsystem has no
-//! standard error, so there its lines and the panic hook's are lost.
+//! Its lines go to standard error when the process has one, and to the debugger's output always
+//! (`log_sink`), the panic hook's too.
 //!
 //! `unsafe_code` is denied at the crate root. The items of the Win32 surface (`surface`) allow it
 //! on themselves, with the reason, and so do the modules that call Windows: `window::win32`,
-//! `event_loop::waits`, `vsync::clock`, and of `fonts` `direct_write`, `probe_text` and `files`.
+//! `event_loop::waits`, `vsync::clock`, of `fonts` `direct_write`, `probe_text` and `files`,
+//! `log_sink::output` and `start::win32`.
 
 #![deny(unsafe_code)]
 
 use std::sync::Arc;
 
-use framebind_host::app_config::{start_declared_app, write_stderr_line};
+use framebind_host::app_config::start_declared_app;
 use framebind_host::host::Log;
 use framebind_host::{AppConfig, ZeroOnFreeChoice};
 
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod backend_choice;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod background;
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
+)]
+mod check;
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
+        reason = "the input messages' parts wait for the window's input; on another target the \
+                  Windows start is not built"
     )
 )]
 mod clipboard;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod event_loop;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod fonts;
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
+)]
+mod held_backend;
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
+)]
+mod input;
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
+        reason = "the input messages' parts wait for the window's input; on another target the \
+                  Windows start is not built"
     )
 )]
 mod keys;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
-mod messages;
+mod log_sink;
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
+        reason = "the input messages' parts wait for the window's input; on another target the \
+                  Windows start is not built"
     )
+)]
+mod messages;
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
+)]
+mod start;
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod surface;
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
+        reason = "the input messages' parts wait for the window's input; on another target the \
+                  Windows start is not built"
     )
 )]
 mod tsf_map;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod vsync;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod wake;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests reach it: no app is joined to the window"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod window;
 
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
 
@@ -147,24 +158,22 @@ static COUNTING: framebind_host::testing::heap::Counting<std::alloc::System> =
     framebind_host::testing::heap::Counting::new(std::alloc::System);
 
 /// Runs the app an `app!` line declared and returns the process's exit code: installs the panic
-/// hook, takes the config from `config` with the line's `choice` and checks it, then runs the
-/// event loop until the window closes. A refused start returns
+/// hook, takes the config from `config` with the line's `choice` and checks it, then opens the
+/// window and runs the event loop until it closes. A refused start returns
 /// [`START_REFUSED_EXIT_CODE`](framebind_host::app_config::START_REFUSED_EXIT_CODE) after one
-/// fixed line.
+/// fixed line. Every line goes where `log_sink` writes.
 pub fn run(config: fn() -> AppConfig, choice: ZeroOnFreeChoice) -> i32 {
     // Tests set no panic hook, since it would hide a failing test's message.
     #[cfg(not(test))]
-    framebind_host::app_config::install_stderr_panic_hook();
-    let errors: Log = Arc::new(write_stderr_line);
-    start_declared_app(config, choice, &write_stderr_line, &errors, event_loop)
+    log_sink::install_panic_hook();
+    let errors: Log = Arc::new(log_sink::write_line);
+    start_declared_app(config, choice, &log_sink::write_line, &errors, event_loop)
 }
 
-/// The event loop, empty: there is no window, surface or frame. It drops the config and reports a
-/// closed window.
+/// The event loop: the app's window until it closes (`start`).
 #[cfg(target_os = "windows")]
-fn event_loop(config: AppConfig, _errors: &Log) -> i32 {
-    drop(config);
-    framebind_host::app_config::CLOSED_EXIT_CODE
+fn event_loop(config: AppConfig, errors: &Log) -> i32 {
+    start::win32::start(config, errors)
 }
 
 /// A target with no Windows event loop: the crate builds there for the workspace's checks and its

@@ -8,11 +8,14 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use framebind_core::plugin::{Channel, HalfCall, HalfReply, PlatformHalf};
-use framebind_core::{BuildCx, Density, FlingCurve, Signal};
+use framebind_core::{
+    BuildCx, Density, FieldKeyRules, FlingCurve, Key, KeyEvent, Modifiers, Signal, View, signal,
+};
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
+use framebind_text::EditBuffer;
 
-use super::testing::{self, FRAME_NS, TestInput, TestWindow, never, sized, suspended};
+use super::testing::{self, FIELD_KEYS, FRAME_NS, TestInput, TestWindow, never, sized, suspended};
 use super::window_size::{DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
 use super::{Configure, DISPATCH_PANIC_EXIT_CODE, Driver, guard_dispatch};
 use crate::AppConfig;
@@ -30,7 +33,7 @@ type Fixture = testing::Fixture<TestInput>;
 
 /// A driver of `config`'s app with the tests' input.
 fn fixture_of(config: AppConfig) -> Fixture {
-    testing::fixture_of(fonts(), config)
+    testing::fixture_of(fonts(), config, TestInput)
 }
 
 fn gallery() -> Fixture {
@@ -256,7 +259,7 @@ fn panicking_close() -> Driver<PanickingWindow, TestInput> {
     let log: Log = Arc::new(log);
     let config = AppConfig::new(framebind_gallery::gallery);
     let core = HostCore::new(fonts(), Arc::clone(&log), config);
-    let mut driver = Driver::new(core, FlingCurve::Host, log);
+    let mut driver = Driver::new(core, FlingCurve::Host, FIELD_KEYS, TestInput, log);
     let (fake, _) = FakeBackend::new();
     driver
         .configure(sized(0, 0), 0, &mut Some(PanickingWindow), |_, _, _| {
@@ -305,7 +308,8 @@ fn a_backend_that_fails_releases_the_window() {
         queue: core.plugin_native(),
         log: Arc::clone(&log),
     };
-    let mut driver: Driver<_, TestInput> = Driver::new(core, FlingCurve::Host, log);
+    let mut driver: Driver<_, TestInput> =
+        Driver::new(core, FlingCurve::Host, FIELD_KEYS, TestInput, log);
     let made = driver.configure(sized(0, 0), 0, &mut Some(window), |_, _, _| {
         Err::<Box<dyn RenderBackend>, _>(RenderError::SurfaceLost)
     });
@@ -438,4 +442,101 @@ fn a_stale_deadline_asks_for_nothing() {
         NextWake::Unchanged,
         "no timer was set at rest"
     );
+}
+
+/// A configure of `width` by `height` at `scale`, shown.
+fn scaled(width: i32, height: i32, scale: f32) -> Configure {
+    Configure {
+        scale,
+        ..sized(width, height)
+    }
+}
+
+#[test]
+fn the_scale_reaches_the_app() {
+    let mut fixture = gallery();
+    assert_eq!(fixture.driver.core.density(), super::UNSCALED);
+    let at = FRAME_NS * 300;
+    let next = fixture.configure(scaled(2048, 1440, 2.0), at);
+    assert_eq!(next, NextWake::Vsync);
+    assert_eq!(fixture.driver.core.density(), 2.0);
+    fixture.settle(next, at + FRAME_NS);
+    assert_eq!(fixture.driver.size(), Some(Size { w: 2048, h: 1440 }));
+}
+
+#[test]
+fn a_new_scale_at_the_same_size_redraws() {
+    let mut fixture = gallery();
+    let at = FRAME_NS * 300;
+    let before = fixture.submitted();
+    let next = fixture.configure(scaled(1024, 720, 1.25), at);
+    assert_eq!(next, NextWake::Vsync, "the app lays out at the new scale");
+    assert_eq!(fixture.driver.core.density(), 1.25);
+    fixture.settle(next, at + FRAME_NS);
+    assert!(fixture.submitted() > before);
+    let again = fixture.configure(scaled(1024, 720, 1.25), at + FRAME_NS * 100);
+    assert_eq!(again, NextWake::Unchanged, "the same scale again");
+}
+
+#[test]
+fn a_refused_scale_keeps_the_window() {
+    let mut fixture = gallery();
+    for scale in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        let next = fixture.configure(scaled(1024, 720, scale), FRAME_NS * 300);
+        assert_eq!(next, NextWake::Unchanged, "scale {scale}");
+        assert_eq!(fixture.driver.core.density(), super::UNSCALED);
+    }
+}
+
+/// A driver of an app whose root is one field, with the shell's `field_keys`, the field focused,
+/// and the field's buffer.
+fn field_fixture(field_keys: FieldKeyRules) -> (Fixture, Signal<EditBuffer>) {
+    let kept: Rc<Cell<Option<Signal<EditBuffer>>>> = Rc::default();
+    let root = Rc::clone(&kept);
+    let config = AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            let buffer = signal(EditBuffer::new(""));
+            root.set(Some(buffer));
+            framebind_widgets::text_field(buffer).build(cx)
+        }
+    });
+    let mut fixture = testing::fixture_with(fonts(), config, field_keys, TestInput);
+    let buffer = kept.get().expect("the root was built");
+    assert!(
+        fixture
+            .driver
+            .core
+            .key_event(KeyEvent::new(Key::Tab, Modifiers::default())),
+        "Tab focuses the field"
+    );
+    (fixture, buffer)
+}
+
+/// What the field of `field_fixture` holds after Alt+X, with `field_keys`.
+fn after_alt_x(field_keys: FieldKeyRules) -> String {
+    let (mut fixture, buffer) = field_fixture(field_keys);
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    fixture
+        .driver
+        .core
+        .key_event(KeyEvent::new(Key::Char('x'), alt));
+    fixture
+        .driver
+        .core
+        .app_mut()
+        .update(|| buffer.with(|b| b.text().to_owned()))
+}
+
+#[test]
+fn the_shells_field_keys_reach_the_app() {
+    assert_eq!(
+        after_alt_x(FieldKeyRules::new()),
+        "x",
+        "typed without the rule"
+    );
+    let shortcuts = FieldKeyRules::new().with_alt_shortcuts(true);
+    assert_eq!(after_alt_x(shortcuts), "", "a shortcut, no text");
 }

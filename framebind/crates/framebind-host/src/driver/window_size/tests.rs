@@ -62,3 +62,17 @@ fn the_same_size_again_is_no_change() {
     size.configure(800, 600, 1.0);
     assert_eq!(size.configure(800, 600, 1.0), Configured::Same);
 }
+
+#[test]
+fn a_default_configure_is_unscaled_and_shown() {
+    let asked = Configure::default();
+    assert_eq!((asked.width, asked.height), (0, 0));
+    assert_eq!(asked.scale, UNSCALED);
+    assert!(!asked.suspended);
+    let mut size = WindowSize::default();
+    assert_eq!(
+        size.configure(asked.width, asked.height, asked.scale),
+        Configured::Resized(viewport(1024, 720)),
+        "a shell that starts from the default configure draws"
+    );
+}

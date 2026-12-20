@@ -1,20 +1,22 @@
 //! The loop's handles on Windows: the wake event, the deadline timer, the wait over them and the
-//! thread's messages, and the frame clock.
+//! thread's messages, and the frame clock; the close's wait for the render thread
+//! ([`ReleaseEvent`]); and the process's CPU time.
 
 use std::cell::Cell;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::{Arc, OnceLock};
 
-use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{FILETIME, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer, CreateEventW,
-    CreateWaitableTimerExW, INFINITE, SetEvent, SetWaitableTimer, TIMER_ALL_ACCESS,
-    WaitForSingleObject,
+    CreateWaitableTimerExW, GetCurrentProcess, GetProcessTimes, INFINITE, SetEvent,
+    SetWaitableTimer, TIMER_ALL_ACCESS, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
-    PeekMessageW, QS_ALLINPUT, TranslateMessage,
+    DispatchMessageW, MSG, MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS, MWMO_INPUTAVAILABLE,
+    MsgWaitForMultipleObjectsEx, PM_NOREMOVE, PM_QS_SENDMESSAGE, PM_REMOVE, PeekMessageW,
+    QS_ALLINPUT, QS_SENDMESSAGE, TranslateMessage,
 };
 
 use super::{Ready, TimerSetting, Woken};
@@ -142,6 +144,92 @@ pub(crate) fn now_ns() -> i64 {
     // SAFETY: as above.
     let _ = unsafe { QueryPerformanceCounter(&mut count) };
     counter_ns(u64::try_from(count).unwrap_or(0), frequency)
+}
+
+/// The event a backend's release sets, from the thread that dropped it, and the close's wait for
+/// it on the UI thread. It resets itself when a wait takes it, so a set left by an earlier
+/// backend ends one wait only; the caller looks at its release after each.
+pub(crate) struct ReleaseEvent {
+    /// Shared with the signals, which can outlive the window on the render thread.
+    event: Arc<OwnedHandle>,
+}
+
+impl ReleaseEvent {
+    /// An unnamed event of this process, not set, or `None` when Windows has none left.
+    pub(crate) fn new() -> Option<ReleaseEvent> {
+        // SAFETY: no attributes and no name; an auto-reset event that starts not set.
+        let made = unsafe { CreateEventW(None, false, false, None) }.ok()?;
+        // SAFETY: made by the call above and given to nobody else.
+        let event = unsafe { owned(made) };
+        Some(ReleaseEvent {
+            event: Arc::new(event),
+        })
+    }
+
+    /// The signal a release calls: one `SetEvent`, from any thread, which sends no message.
+    pub(crate) fn signal(&self) -> Box<dyn Fn() + Send + Sync> {
+        let event = Arc::clone(&self.event);
+        Box::new(move || {
+            // SAFETY: the closure holds the event open.
+            let _ = unsafe { SetEvent(handle(&event)) };
+        })
+    }
+
+    /// Waits until the event is set, and while it waits lets each message another thread sends
+    /// this one run (`PeekMessageW` with `PM_QS_SENDMESSAGE`, which runs the sent messages and
+    /// leaves the posted ones in the queue): a render thread whose graphics driver sends the
+    /// window a message gets its answer. False when the wait failed.
+    ///
+    /// **This runs window procedures,** for sent messages only. Nothing of a window is borrowed
+    /// when it is called: the closing client is out of its window's state.
+    pub(crate) fn wait_sent(&self) -> bool {
+        let handles = [handle(&self.event)];
+        loop {
+            // SAFETY: the event is open for the whole call.
+            let answer = unsafe {
+                MsgWaitForMultipleObjectsEx(
+                    Some(&handles),
+                    INFINITE,
+                    QS_SENDMESSAGE,
+                    MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS::default(),
+                )
+            };
+            match answer.0 {
+                0 => return true,
+                1 => {
+                    let mut message = MSG::default();
+                    // SAFETY: `message` takes one message and outlives the call; with
+                    // `PM_NOREMOVE` and `PM_QS_SENDMESSAGE` the call runs the sent messages and
+                    // takes nothing out of the queue.
+                    let _ = unsafe {
+                        PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE)
+                    };
+                }
+                _ => return false,
+            }
+        }
+    }
+}
+
+/// The process's kernel and user time so far, each in units of 100 ns, or `None` when Windows
+/// does not answer.
+pub(crate) fn process_times() -> Option<(u64, u64)> {
+    let (mut created, mut exited) = (FILETIME::default(), FILETIME::default());
+    let (mut kernel, mut user) = (FILETIME::default(), FILETIME::default());
+    // SAFETY: the process's own pseudo handle, and four times that outlive the call.
+    unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    }
+    .ok()?;
+    let units =
+        |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    Some((units(kernel), units(user)))
 }
 
 /// Takes over `handle`, which is closed on drop.

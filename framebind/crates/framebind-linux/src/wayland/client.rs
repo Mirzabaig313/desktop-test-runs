@@ -63,15 +63,15 @@ use crate::check::{
 use crate::event_loop::{DeadlineTimer, Descriptors, SocketStep, TimerSetting, now_ns};
 use crate::fonts::system_fonts;
 use crate::run::{NO_DEVICE_EXIT_CODE, NO_DISPLAY_EXIT_CODE};
-use crate::shell_input::LinuxInput;
 use crate::shell_input::keyboard::KeyboardEvents;
 use crate::shell_input::seat::SeatEvents;
+use crate::shell_input::{FIELD_KEYS, LinuxInput};
 use crate::wake::WakeLatch;
 use crate::wayland::frames::{FrameSource, Ticks, WaylandFrames};
 use crate::wayland::seat_client::SeatClient;
 use crate::wayland::surface::{WaylandSurface, vulkan_log_line};
 use crate::wayland::window::{OnlyWindow, WindowId, app_name, is_suspended};
-use framebind_host::driver::{Configure, Driver, Guarded, guard_dispatch};
+use framebind_host::driver::{Configure, Driver, Guarded, UNSCALED, guard_dispatch};
 
 /// No Wayland connection, or one without the window's globals.
 const NO_DISPLAY_LINE: &str = "start_error=NoDisplay";
@@ -293,7 +293,13 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     let Some(core) = init_guarded(errors, || HostCore::new(fonts, errors.clone(), config)) else {
         return START_REFUSED_EXIT_CODE;
     };
-    let driver = Driver::new(core, fling, errors.clone());
+    let driver = Driver::new(
+        core,
+        fling,
+        FIELD_KEYS,
+        LinuxInput::default(),
+        errors.clone(),
+    );
     let Some(mut state) = open_window(&conn, &globals, &queue, driver, descriptors) else {
         errors(NO_DISPLAY_LINE);
         return NO_DISPLAY_EXIT_CODE;
@@ -616,6 +622,7 @@ impl Dispatch<XdgToplevel, WindowId> for State {
                     window.pending = Configure {
                         width,
                         height,
+                        scale: UNSCALED,
                         suspended: is_suspended(&states),
                     };
                 }

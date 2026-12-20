@@ -68,6 +68,13 @@ impl Refusal {
 /// A backend that started, and which one it is.
 pub(crate) struct Started<B> {
     pub(crate) backend: B,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "read by `fall_back` only, which waits for a first frame that can fail"
+        )
+    )]
     pub(crate) choice: BackendChoice,
 }
 
@@ -120,6 +127,13 @@ impl StartOrder {
     /// Gives up `started`, which failed later with `refusal` (its first frame, say): drops it,
     /// then starts the backends after it as [`StartOrder::start`] does. With none after it,
     /// `refusal` comes back unlogged.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the window gives up no backend after its start: Direct3D 11 is not built"
+        )
+    )]
     pub(crate) fn fall_back<B>(
         &mut self,
         started: Started<B>,

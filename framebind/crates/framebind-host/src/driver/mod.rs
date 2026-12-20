@@ -1,31 +1,32 @@
 //! The driver between a desktop window and the app: it takes what the shell decoded from the
-//! OS (a configure's size, a frame callback, the deadline timer, a wake) as plain numbers, runs
-//! the app, and answers what the shell does next with its frame source and its timer
+//! OS (a configure's size and scale, a frame tick, the deadline timer, a wake) as plain numbers,
+//! runs the app, and answers what the shell does next with its frame source and its timer
 //! ([`NextWake`]). It holds no OS object of its own: the shell's window is the `W` of its surface
 //! slot, so the driver's tests run on any machine with the fake backend.
 //!
 //! What it owns:
 //! - the app, in [`HostCore`], with the control density set to [`Density::Compact`] (desktop
-//!   spec §13.3);
-//! - the arming of the frame source ([`VsyncArm`]): a frame callback draws only when a frame
-//!   was wanted (`docs/host-contract.md` §3);
-//! - the size step (`WindowSize`) and the surface slot, whose first configure makes the
-//!   backend and draws the first frame at once: a Wayland compositor need not send a frame
-//!   callback to a surface with no buffer yet. It is the one frame no tick draws. A later
-//!   configure only sets the size and asks for a tick, because Mesa's FIFO present waits, with
-//!   no limit, for the compositor to show the frame before it: a hidden window that presented
-//!   twice would hold the render thread, and the close waits for that thread;
-//! - whether the window is suspended (`xdg_toplevel`'s state): then nothing is drawn and no tick
-//!   is asked for until it is shown again;
+//!   spec §13.3) and the field keys the shell names ([`FieldKeyRules`]);
+//! - the arming of the frame source ([`VsyncArm`]): a tick draws only when a frame was wanted
+//!   (`docs/host-contract.md` §3);
+//! - the size step (`WindowSize`), the scale the app lays out at, and the surface slot, whose
+//!   first configure makes the backend and draws the first frame at once: a compositor need not
+//!   tick a surface with no frame yet (Wayland's frame callback), and a shell may wait for that
+//!   frame before it shows the window. It is the one frame no tick draws. A later configure only
+//!   sets the size and asks for a tick, because a present that waits for the compositor (Mesa's
+//!   FIFO on Wayland) can wait with no limit for a hidden window: a window that presented twice
+//!   while hidden would hold the render thread, and the close waits for that thread;
+//! - whether the window is suspended (hidden, minimised, or on an output that is off, as the
+//!   shell reads it): then nothing is drawn and no tick is asked for until it is shown again;
 //! - the shell's input over the window ([`ShellInput`]): what is open of it ends with the
 //!   window's suspension and its close;
 //! - the close path ([`Driver::close`]): the plugin queue closed, the render thread stopped,
 //!   then the window dropped, in that order, once; and the process's exit code
 //!   ([`Driver::finish`]).
 //!
-//! Every handler the shell runs for the OS goes through [`guard_dispatch`], so a panic in it is
-//! logged as `panic=dispatch`, closes the window once, and never unwinds into the OS's C code
-//! (desktop spec §14.9).
+//! Every handler the shell runs for the OS goes through a guard ([`guard_dispatch`], or the
+//! shell's own), so a panic in it is logged, closes the window once, and never unwinds into the
+//! OS's C code (desktop spec §14.9).
 
 use crate::boundary::guard_callback;
 use crate::host::viewport::Viewport;
@@ -51,13 +52,14 @@ pub const DISPATCH_PANIC_EXIT_CODE: i32 = 101;
 /// The entry name a panic in a handler of the event loop logs: `panic=dispatch`.
 const DISPATCH_ENTRY: &str = "dispatch";
 
-/// A desktop window's scale until the host reads the output's: the host sets no buffer scale,
-/// so a surface pixel is a physical pixel.
-pub(crate) const UNSCALED: f32 = 1.0;
+/// The scale of a window whose surface pixel is a physical pixel: a shell that sets no buffer
+/// scale (Wayland today) gives it with every configure.
+pub const UNSCALED: f32 = 1.0;
 
 /// What a desktop shell keeps of one window's input beside the driver: the presses, the held key
-/// and the dead key that are open, and how it takes the app's platform requests.
-pub trait ShellInput: Default {
+/// and the dead key that are open, and how it takes the app's platform requests. The shell makes
+/// it and hands it to [`Driver::new`].
+pub trait ShellInput {
     /// Ends everything that is open, with no tap and no fling, then does what
     /// [`ShellInput::after_app_call`] does. True when a frame is wanted.
     fn end(&mut self, core: &mut HostCore) -> bool;
@@ -80,6 +82,8 @@ pub struct Driver<W: SurfaceWindow, I: ShellInput> {
     suspended: bool,
     /// The ticks that handed no frame to the renderer.
     empty_ticks: u64,
+    /// What the app was last told of the system's text settings, which a new scale repeats.
+    settings: TextSettings,
     accessibility: NoAccessibility,
     errors: Log,
     closed: bool,
@@ -88,26 +92,29 @@ pub struct Driver<W: SurfaceWindow, I: ShellInput> {
 }
 
 impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
-    /// The driver of `core`'s app, with no window yet; `errors` takes the guard's lines. It sets
-    /// the desktop's control density, the fling of an app that chose `fling`
-    /// ([`HostCore::run_own_flings`]: Linux has no scroller of its own) and what keys do in a
-    /// field on Linux ([`FieldKeyRules`]) before the first frame.
-    pub fn new(mut core: HostCore, fling: FlingCurve, errors: Log) -> Driver<W, I> {
+    /// The driver of `core`'s app, with no window yet, over the shell's `input`; `errors` takes
+    /// the guard's lines. It sets the desktop's control density, the fling of an app that chose
+    /// `fling` ([`HostCore::run_own_flings`]: the desktops have no scroller of their own) and
+    /// what keys do in a field on the shell's platform (`field_keys`) before the first frame.
+    pub fn new(
+        mut core: HostCore,
+        fling: FlingCurve,
+        field_keys: FieldKeyRules,
+        input: I,
+        errors: Log,
+    ) -> Driver<W, I> {
         core.control_density(Density::Compact);
         core.run_own_flings(fling);
-        core.field_key_rules(
-            FieldKeyRules::new()
-                .with_clipboard_keys(true)
-                .with_alt_shortcuts(true),
-        );
+        core.field_key_rules(field_keys);
         Driver {
             core,
-            shell_input: I::default(),
+            shell_input: input,
             surface: SurfaceSlot::default(),
             arm: VsyncArm::new(),
             size: WindowSize::default(),
             suspended: false,
             empty_ticks: 0,
+            settings: TextSettings::default(),
             accessibility: NoAccessibility,
             errors,
             closed: false,
@@ -128,8 +135,8 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// What a configure asks for, applied at `now_ns` on the frame clock. The first one takes
     /// the shell's `window`, attaches a backend `make` creates for it and draws a frame at once,
     /// whatever its state: a window with no frame is shown nowhere. A later one with a new size
-    /// resizes, and the next tick draws the size (module docs), also when the size came while
-    /// the window was suspended. A window that becomes suspended ends the input that is open and
+    /// or scale resizes, and the next tick draws it (module docs), also when it came while the
+    /// window was suspended. A new scale reaches the app before the size, so it lays out once. A window that becomes suspended ends the input that is open and
     /// cancels the timer. A refused size, or the same size and state again, changes nothing and
     /// allocates nothing. A failed `make` returns its error with nothing attached and the window
     /// dropped.
@@ -149,8 +156,9 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
         }
         let mut resized = false;
         if let Configured::Resized(viewport) =
-            self.size.configure(asked.width, asked.height, UNSCALED)
+            self.size.configure(asked.width, asked.height, asked.scale)
         {
+            self.rescale(viewport.scale);
             let size = Size {
                 w: viewport.width_px,
                 h: viewport.height_px,
@@ -226,6 +234,31 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
         }
         let deadline_ns = self.core.next_deadline_ns(&self.accessibility);
         self.arm.after_input(wanted, deadline_ns, now_ns)
+    }
+
+    /// Tells the app `scale` when it is not the one it lays out at: with the system's text
+    /// settings as they were, since `HostCore::config` sets them together. A scale of
+    /// [`UNSCALED`] for an app that has it makes no call.
+    fn rescale(&mut self, scale: f32) {
+        if scale == self.core.density() {
+            return;
+        }
+        let TextSettings {
+            font_scale,
+            font_weight_adjustment,
+            dark,
+        } = self.settings;
+        self.core
+            .config(scale, font_scale, font_weight_adjustment, dark, |_, _| {});
+    }
+
+    /// The app goes to the background (`foreground` false: masked, its text wiped, as
+    /// `HostCore::foreground` does) or comes back. The shell suspends the window beside it with
+    /// a configure: this draws no tick of its own.
+    pub fn foreground(&mut self, foreground: bool) {
+        if !self.closed {
+            self.core.foreground(foreground, &mut self.accessibility);
+        }
     }
 
     /// One frame at `now_ns`, and what wakes the app after it.
@@ -305,6 +338,25 @@ impl<W: SurfaceWindow, I: ShellInput> Drop for Driver<W, I> {
     /// the close, a panic that unwinds out of the event loop, or a close a panic cut short.
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+/// The system's text settings as `HostCore::config` takes them beside the scale, at the values
+/// `HostCore::new` starts with. No shell reads them from its system yet.
+#[derive(Clone, Copy, Debug)]
+struct TextSettings {
+    font_scale: f32,
+    font_weight_adjustment: i32,
+    dark: bool,
+}
+
+impl Default for TextSettings {
+    fn default() -> TextSettings {
+        TextSettings {
+            font_scale: 1.0,
+            font_weight_adjustment: 0,
+            dark: false,
+        }
     }
 }
 

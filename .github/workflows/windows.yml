@@ -98,6 +98,21 @@ jobs:
           "$python" ../tools/annotate.py "$RUNNER_TEMP/test.log"
           exit "$status"
 
+      - name: Desktop check run
+        # Builds the gallery (a debug build keeps its console, so its lines reach standard error),
+        # runs it with --check and reads its two lines with build-desktop.sh's own reader: a
+        # presented frame, then a rest with no frame and no CPU tick, then exit 0.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          cargo build --locked -p framebind-gallery-desktop
+          status=0
+          timeout 60 target/debug/framebind-gallery-desktop.exe --check > "$RUNNER_TEMP/check.log" 2>&1 || status=$?
+          echo "::notice title=Check run (exit $status)::$(tail -30 "$RUNNER_TEMP/check.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          source <(sed -n '/^read_check_verdict()/,/^}/p' scripts/build-desktop.sh)
+          verdict="$(read_check_verdict "$RUNNER_TEMP/check.log")"
+          echo "verdict: $verdict"
+          [ "$status" = 0 ] && [ "${verdict%% *}" = pass ]
       - name: Clippy
         # Also after a failed test step, so one run reports both.
         if: ${{ !cancelled() }}

@@ -1,0 +1,57 @@
+//! The window's title and the lab channel's backend.
+
+use std::path::Path;
+
+use framebind_host::AppConfig;
+use framebind_host::lab_property::BackendChoice;
+use framebind_host::testing::{lines, recording_log};
+use framebind_render::renderer_config::RendererConfig;
+
+use super::{lab_config, window_title};
+
+#[test]
+fn the_title_is_the_programs_name() {
+    let program = Path::new("C:/Apps/framebind-gallery-desktop.exe");
+    assert_eq!(window_title(Some(program)), "framebind-gallery-desktop");
+}
+
+#[test]
+fn a_program_with_no_name_gets_the_fallback() {
+    assert_eq!(window_title(None), "Framebind");
+    assert_eq!(window_title(Some(Path::new("/"))), "Framebind");
+}
+
+fn lab_app() -> AppConfig {
+    AppConfig::new(framebind_gallery::gallery)
+        .with_renderer(RendererConfig::new().with_lab_override(true))
+}
+
+#[test]
+fn the_lab_value_names_the_backend() {
+    let (recorded, info) = recording_log();
+    let read = || Some(b"backend=vulkan".to_vec());
+    let (_, backend) = lab_config(lab_app(), read, &info);
+    assert_eq!(backend, Some(BackendChoice::Vulkan));
+    assert!(lines(&recorded).is_empty());
+}
+
+#[test]
+fn an_app_without_the_override_never_reads_it() {
+    let (_, info) = recording_log();
+    let plain = AppConfig::new(framebind_gallery::gallery);
+    let read = || -> Option<Vec<u8>> { panic!("read without the override") };
+    let (_, backend) = lab_config(plain, read, &info);
+    assert_eq!(backend, None);
+}
+
+#[test]
+fn a_refused_pair_is_counted_not_quoted() {
+    let (recorded, info) = recording_log();
+    let read = || Some(b"backend=metal".to_vec());
+    let (_, backend) = lab_config(lab_app(), read, &info);
+    assert_eq!(backend, None);
+    assert_eq!(lines(&recorded), ["warning=RendererProp count=1"]);
+}
+
+#[cfg(target_os = "windows")]
+mod machine;

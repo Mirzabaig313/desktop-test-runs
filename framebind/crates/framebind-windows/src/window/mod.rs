@@ -2,20 +2,19 @@
 //!
 //! **The seam is [`WindowClient`].** The window tells its client what happened, one
 //! [`WindowEvent`] at a time, and the client answers what Windows does next ([`Answer`]: the next
-//! wake, and at most one thing to do to the window). Nothing in this crate implements it outside
-//! the tests, so no window opens. What fills it is a small adapter over the desktop driver,
-//! `framebind_host::driver::Driver`. The driver as it is does not take every event: its
-//! `configure` takes no scale (Wayland's size comes unscaled), its `new` sets Linux's field keys,
-//! and nothing in it masks the app. The adapter needs a scale in `Configure` and the field key
-//! rules as an argument of `new`; the driver has neither. The adapter does this:
+//! wake, and at most one thing to do to the window). The app's client is [`adapter::DriverClient`],
+//! over the desktop driver (`framebind_host::driver::Driver`) with the Windows input
+//! (`crate::input::WindowsInput`). It does this:
 //!
 //! | Event | The adapter |
 //! | --- | --- |
-//! | [`Sized`](WindowEvent::Sized) | the driver's `configure` with the size and the scale; the first one makes the backend from [`WindowRef::surface`](win32::WindowRef::surface) of the window the adapter was made with |
+//! | [`Sized`](WindowEvent::Sized) | the driver's `configure` with the size and the scale; the first one makes the backend in the start order (`crate::backend_choice`) from the window it was made with, draws, and asks for the window to be shown |
 //! | [`Moved`](WindowEvent::Moved) | `HostCore::foreground(false)` for the background, which masks the app and wipes its text, and `foreground(true)` back, beside the driver's suspended flag, which stops the frames |
 //! | [`Tick`](WindowEvent::Tick), [`Deadline`](WindowEvent::Deadline), [`Wake`](WindowEvent::Wake) | `tick`, `deadline_reached`, `wake` |
-//! | [`CloseAsked`](WindowEvent::CloseAsked) | answers [`Close`](WindowAsk::Close), and nothing else; the answer to any event asks for it too once the app has set an exit code |
-//! | [`WindowClient::close`] | the driver's `finish` with the closed code (the app's own code wins), which closes it, then returns `exit_code` |
+//! | [`InputLost`](WindowEvent::InputLost) | the driver's `end_input`: what is open of the input ends |
+//! | [`Check`](WindowEvent::Check) | a step of the check run, with `--check` |
+//! | [`CloseAsked`](WindowEvent::CloseAsked) | answers [`Close`](WindowAsk::Close), and nothing else; the answer to any event asks for it too once the app has an exit code |
+//! | [`WindowClient::close`] | the backend dropped on the render thread while this thread lets the messages sent to it run, then the driver's `finish` with the closed code (an earlier code wins), which stops the render thread, then returns its exit code |
 //!
 //! **Windows is called only after the client returned.** Some calls send messages to the window
 //! before they return, and its procedure would find the client borrowed. So the client cannot
@@ -28,28 +27,35 @@
 //! | `SetWindowPos` | `WM_WINDOWPOSCHANGED`, and from it `WM_SIZE` and `WM_DPICHANGED` | at the start, before the state; then for a suggested rectangle, with nothing borrowed |
 //! | `ShowWindow` | `WM_SHOWWINDOW`, `WM_SIZE`, the activation and focus messages | after the client's answer |
 //! | `DestroyWindow` | `WM_DESTROY`, `WM_NCDESTROY`, the focus messages | after [`WindowClient::close`] returned and the client is gone |
-//! | `DispatchMessageW`, `PeekMessageW` | whatever waits, a message another thread sent too | from the loop, with nothing borrowed |
+//! | `DispatchMessageW`, `PeekMessageW` | whatever waits, a message another thread sent too | from the loop, with nothing borrowed, and in the close's wait for the render thread, with the client taken out |
 //! | `DefWindowProcW` | depends on the message; for a drag of the frame it runs a loop of its own | last in the procedure, with nothing borrowed |
+//! | `MessageBoxW` | runs a loop of its own | after the window is gone |
 //!
-//! Every other call sends nothing: `SetEvent`, the timer's and the vsync thread's calls,
-//! `PostMessageW` (it queues), `GetClientRect`, `GetDpiForWindow` and `IsIconic`.
+//! Every other call sends nothing: `SetEvent`, the timers' and the vsync thread's calls,
+//! `PostMessageW` (it queues), `GetClientRect`, `GetDpiForWindow`, `IsIconic` and the painting
+//! of the background (`FillRect`).
 //! A message that comes while the client runs all the same, because a graphics driver or an input
 //! method sent it, is held and told right after ([`state::Held`]).
 //!
 //! **The close path** is one function ([`state::WindowState::close`]): the client closes, which
-//! stops the render thread and drops every backend; the vsync thread ends; then the window is
+//! drops every backend and stops the render thread; the vsync thread ends; then the window is
 //! destroyed. [`WindowClient::close`] takes the client itself, so nothing of it outlives the call.
 //! A close that comes while the client runs (the vsync thread ended, or something destroyed the
 //! window) is held, and carried out as soon as the client returns.
 //!
-//! Not here: the window's background before its first frame, its theme, its icon and cursor, its
-//! input, and the settings it follows.
+//! **The background** before the first frame is the app's page colour ([`WindowClient::background`]),
+//! painted in `WM_ERASEBKGND`; once a frame was presented the window paints nothing of its own.
+//!
+//! Not here: the window's theme, its icon and cursor, the input of W2's messages, and the settings
+//! it follows.
 
 use framebind_host::host::viewport::Viewport;
 use framebind_host::vsync_arm::NextWake;
+use framebind_render::color::Rgba;
 
 use crate::background::AppMove;
 
+pub(crate) mod adapter;
 pub(crate) mod sizing;
 pub(crate) mod state;
 pub(crate) mod table;
@@ -67,10 +73,13 @@ pub(crate) const WM_DESTROY: u32 = 0x0002;
 /// The window's own message (`WM_APP`): the vsync thread has news. It carries nothing, since any
 /// process of the session can post it: the window asks the thread's own record.
 pub(crate) const WM_VSYNC: u32 = 0x8000;
-
-/// The exit code after a panic closed the window: Rust's own code for a process whose main thread
-/// panicked, as the Linux host's.
-pub(crate) const PANIC_EXIT_CODE: i32 = 101;
+/// Windows asks the window to paint its background; `wparam` is the drawing context.
+pub(crate) const WM_ERASEBKGND: u32 = 0x0014;
+/// A timer of the window's fired; `wparam` is the timer's id.
+pub(crate) const WM_TIMER: u32 = 0x0113;
+/// The id of the check run's timer (`SetTimer`). Any process can post a `WM_TIMER` with it, which
+/// makes one step of a check that runs, early; without `--check` it does nothing.
+pub(crate) const CHECK_TIMER_ID: usize = 1;
 
 /// The exit code when Windows refuses the window, its timer or its wait, as the Linux host's
 /// without a display.
@@ -97,6 +106,11 @@ pub(crate) enum WindowEvent {
     /// The user wants the window closed. It stays until the client asks for it
     /// ([`WindowAsk::Close`]).
     CloseAsked,
+    /// What is open of the input ends: the window lost the focus or was deactivated, or a modal
+    /// loop of Windows' own begins (`WM_CANCELMODE`) (`messages::window::input_lost`).
+    InputLost,
+    /// The check run's timer fired.
+    Check,
 }
 
 /// How a window is shown.
@@ -106,8 +120,16 @@ pub(crate) enum ShowAs {
     /// from minimised is to what it was before.
     Shown,
     /// Not on the screen and not in the taskbar.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the app asks for no hidden window yet")
+    )]
     Hidden,
     /// In the taskbar only.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the app asks for no minimised window yet")
+    )]
     Minimised,
 }
 
@@ -129,6 +151,13 @@ pub(crate) const fn show_command(how: ShowAs, minimised: bool) -> i32 {
     }
 }
 
+/// `color` as a GDI colour (`COLORREF`: red in the low byte, then green, then blue); the
+/// window's background is opaque, so the alpha is left out.
+pub(crate) const fn colorref(color: Rgba) -> u32 {
+    let Rgba(red, green, blue, _) = color;
+    (blue as u32) << 16 | (green as u32) << 8 | red as u32
+}
+
 /// What the client wants done to the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WindowAsk {
@@ -139,6 +168,11 @@ pub(crate) enum WindowAsk {
     Show(ShowAs),
     /// The close path.
     Close,
+    /// The check run's timer, once, in this many ms.
+    CheckIn {
+        /// The wait.
+        delay_ms: u32,
+    },
 }
 
 /// What a client answers to an event.
@@ -164,11 +198,18 @@ pub(crate) trait WindowClient {
     /// a message (module docs).
     fn event(&mut self, event: WindowEvent, now_ns: i64) -> Answer;
 
+    /// The colour the window paints its background with before a frame covers it, or `None` to
+    /// paint nothing. Read after each event, so it is never read while the client runs.
+    fn background(&self) -> Option<Rgba> {
+        None
+    }
+
     /// The window goes: stops the render thread, drops every backend that draws into the window,
     /// and returns the process's exit code. The window is still there while it runs, and is
     /// destroyed right after, so this is where the duty of `Win32Surface::new` is kept.
     ///
-    /// The render thread must not wait for the window's thread meanwhile: no message is run
-    /// before this returns, so a call that sends the window one from there never ends.
+    /// The render thread may send the window a message meanwhile, from a graphics driver's call:
+    /// the client waits for it in a way that lets such messages run, and only joins it once the
+    /// backends are gone.
     fn close(self: Box<Self>) -> i32;
 }

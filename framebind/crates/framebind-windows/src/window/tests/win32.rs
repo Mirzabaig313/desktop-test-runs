@@ -352,7 +352,10 @@ fn a_panic_in_a_real_window_closes_it() {
     rig.seen.borrow_mut().panics = true;
     set_outer_size(at, 400, 300);
     assert!(!is_window(at));
-    assert_eq!(rig.window.exit_code(), Some(PANIC_EXIT_CODE));
+    assert_eq!(
+        rig.window.exit_code(),
+        Some(framebind_host::driver::DISPATCH_PANIC_EXIT_CODE)
+    );
     let lines = lines(&rig.lines);
     let panics = lines.iter().filter(|line| *line == "panic=wnd_proc");
     assert_eq!(panics.count(), 1, "{} lines", lines.len());

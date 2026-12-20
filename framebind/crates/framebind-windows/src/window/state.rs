@@ -10,18 +10,22 @@
 use std::cell::{Cell, RefCell};
 
 use framebind_host::boundary::guard_callback;
+use framebind_host::driver::DISPATCH_PANIC_EXIT_CODE;
 use framebind_host::host::Log;
 use framebind_host::host::viewport::Viewport;
 use framebind_host::vsync_arm::NextWake;
+use framebind_render::color::Rgba;
 
 use super::sizing::Sizing;
 use super::{
-    Answer, LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, PANIC_EXIT_CODE, ShowAs, WM_CLOSE, WM_DESTROY,
-    WM_VSYNC, WindowAsk, WindowClient, WindowEvent,
+    Answer, CHECK_TIMER_ID, LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, ShowAs, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_TIMER, WM_VSYNC, WindowAsk, WindowClient, WindowEvent,
 };
 use crate::background::{AppMove, Background};
 use crate::event_loop::TimerSetting;
-use crate::messages::window::{SizeChange, WM_DPICHANGED, WM_SIZE, WindowRect, dpi_change, size};
+use crate::messages::window::{
+    SizeChange, WM_DPICHANGED, WM_SIZE, WindowRect, dpi_change, input_lost, size,
+};
 use crate::vsync::VsyncNews;
 
 /// The entry name of a panic in the client's close: `panic=window_close`.
@@ -34,6 +38,12 @@ pub(crate) trait WindowCalls {
     fn now_ns(&self) -> i64;
     /// Sets, cancels or keeps the deadline timer; false when Windows refuses.
     fn set_timer(&self, setting: TimerSetting) -> bool;
+    /// Sets the check run's timer (`SetTimer`, [`CHECK_TIMER_ID`]) to fire in `delay_ms`; false
+    /// when Windows refuses. It posts, so it sends nothing.
+    fn set_check_timer(&self, delay_ms: u32) -> bool;
+    /// Paints the drawing area through the drawing context `wparam` names with `color`. A context
+    /// that is not one is refused by Windows, and nothing is painted.
+    fn erase(&self, context: usize, color: Rgba);
     /// Asks the vsync thread for one tick.
     fn ask_tick(&self);
     /// What the vsync thread has to say, taken.
@@ -61,6 +71,8 @@ pub(crate) struct Held {
     deadline: bool,
     tick: bool,
     close_asked: bool,
+    input_lost: bool,
+    check: bool,
     close: Option<HeldClose>,
 }
 
@@ -83,20 +95,25 @@ impl Held {
             WindowEvent::Deadline => self.deadline = true,
             WindowEvent::Tick => self.tick = true,
             WindowEvent::CloseAsked => self.close_asked = true,
+            WindowEvent::InputLost => self.input_lost = true,
+            WindowEvent::Check => self.check = true,
         }
     }
 
     /// The next event, the order being: the move and the size, so what follows sees them, then
-    /// what can change the app, then the tick that draws it, then the close.
+    /// the end of the input, then what can change the app, then the tick that draws it, then the
+    /// check, then the close.
     pub(crate) fn take(&mut self) -> Option<WindowEvent> {
         let flag = |flag: &mut bool, event| std::mem::take(flag).then_some(event);
         self.moved
             .take()
             .map(WindowEvent::Moved)
             .or_else(|| self.sized.take().map(WindowEvent::Sized))
+            .or_else(|| flag(&mut self.input_lost, WindowEvent::InputLost))
             .or_else(|| flag(&mut self.wake, WindowEvent::Wake))
             .or_else(|| flag(&mut self.deadline, WindowEvent::Deadline))
             .or_else(|| flag(&mut self.tick, WindowEvent::Tick))
+            .or_else(|| flag(&mut self.check, WindowEvent::Check))
             .or_else(|| flag(&mut self.close_asked, WindowEvent::CloseAsked))
     }
 
@@ -119,6 +136,8 @@ pub(crate) struct WindowState<C> {
     held: Cell<Held>,
     sizing: Cell<Sizing>,
     background: RefCell<Background>,
+    /// What the client last said to paint the background with ([`WindowClient::background`]).
+    page: Cell<Option<Rgba>>,
     /// The process's exit code, once the window is closed.
     exit: Cell<Option<i32>>,
     pub(super) calls: C,
@@ -138,6 +157,7 @@ impl<C: WindowCalls> WindowState<C> {
             held: Cell::default(),
             sizing: Cell::new(Sizing::new(dpi)),
             background: RefCell::new(Background::new()),
+            page: Cell::new(None),
             exit: Cell::new(None),
             calls,
             errors,
@@ -145,12 +165,20 @@ impl<C: WindowCalls> WindowState<C> {
     }
 
     /// One message of the window's: the procedure's answer, or `None` when it is Windows' to
-    /// handle (`DefWindowProcW`).
+    /// handle (`DefWindowProcW`). A message that ends the input is told and still goes to
+    /// Windows, which has its own steps for it (the focus, a modal loop's end).
     pub(crate) fn message(&self, msg: u32, wparam: usize, lparam: isize) -> Option<isize> {
+        if input_lost(msg, wparam) {
+            self.deliver(WindowEvent::InputLost);
+            return None;
+        }
         match msg {
             WM_SIZE => return self.size_message(wparam, lparam),
             WM_DPICHANGED => self.dpi_message(wparam, lparam),
             WM_VSYNC => self.vsync_message(),
+            WM_ERASEBKGND => return self.erase_message(wparam),
+            WM_TIMER if wparam == CHECK_TIMER_ID => self.deliver(WindowEvent::Check),
+            WM_TIMER => return None,
             // Not passed on: Windows would destroy the window, and the client has its say first.
             WM_CLOSE => self.deliver(WindowEvent::CloseAsked),
             // Somebody else destroys the window, or the close path below does.
@@ -163,6 +191,14 @@ impl<C: WindowCalls> WindowState<C> {
     /// The process's exit code, once the window is closed.
     pub(crate) fn exit_code(&self) -> Option<i32> {
         self.exit.get()
+    }
+
+    /// Starts the check run's timer, `delay_ms` from now; a refusal closes the window as a
+    /// refused deadline timer does.
+    pub(crate) fn check_in(&self, delay_ms: u32) {
+        if !self.calls.set_check_timer(delay_ms) {
+            self.fail();
+        }
     }
 
     /// The drawing area's size as Windows gives it, for a window whose messages had no state to
@@ -195,8 +231,8 @@ impl<C: WindowCalls> WindowState<C> {
     }
 
     /// Runs `body`, the work of one message or one wait, inside the boundary guard: a panic logs
-    /// `panic=<entry>`, closes the window with [`PANIC_EXIT_CODE`], since the client's state is
-    /// not trusted after it, and gives `None`.
+    /// `panic=<entry>`, closes the window with [`DISPATCH_PANIC_EXIT_CODE`], since the client's
+    /// state is not trusted after it, and gives `None`.
     pub(crate) fn guarded<T>(
         &self,
         entry: &'static str,
@@ -205,7 +241,7 @@ impl<C: WindowCalls> WindowState<C> {
         let done = guard_callback(&*self.errors, entry, None, || Some(body(self)));
         if done.is_none() {
             guard_callback(&*self.errors, entry, (), || {
-                self.close_with(Some(PANIC_EXIT_CODE));
+                self.close_with(Some(DISPATCH_PANIC_EXIT_CODE));
             });
         }
         done
@@ -240,13 +276,16 @@ impl<C: WindowCalls> WindowState<C> {
     }
 
     /// The client's answer to the next event held, or `None` with none left, with the client
-    /// running already, or with no client.
+    /// running already, or with no client. The background it asks for is kept after each event.
     fn ask_client(&self) -> Option<Answer> {
         let mut client = self.client.try_borrow_mut().ok()?;
+        let client = client.as_mut()?;
         let mut held = self.held.get();
         let event = held.take();
         self.held.set(held);
-        Some(client.as_mut()?.event(event?, self.calls.now_ns()))
+        let answer = client.event(event?, self.calls.now_ns());
+        self.page.set(client.background());
+        Some(answer)
     }
 
     fn carry_out(&self, answer: Answer) {
@@ -262,7 +301,20 @@ impl<C: WindowCalls> WindowState<C> {
             WindowAsk::Nothing => {}
             WindowAsk::Show(how) => self.calls.show(how),
             WindowAsk::Close => self.close(),
+            WindowAsk::CheckIn { delay_ms } => self.check_in(delay_ms),
         }
+    }
+
+    /// Paints the background the client asks for, and answers that it is painted; with none,
+    /// Windows paints what its class has, which is nothing. A client that runs is not asked: what
+    /// it said after its last event is painted.
+    fn erase_message(&self, context: usize) -> Option<isize> {
+        let color = match self.client.try_borrow() {
+            Ok(client) => client.as_ref()?.background(),
+            Err(_) => self.page.get(),
+        }?;
+        self.calls.erase(context, color);
+        Some(1)
     }
 
     fn size_message(&self, wparam: usize, lparam: isize) -> Option<isize> {
@@ -317,7 +369,7 @@ impl<C: WindowCalls> WindowState<C> {
             VsyncNews::Nothing => {}
             VsyncNews::Tick => self.deliver(WindowEvent::Tick),
             // No tick would come again: a window that cannot draw is no use.
-            VsyncNews::Ended => self.close_with(Some(PANIC_EXIT_CODE)),
+            VsyncNews::Ended => self.close_with(Some(DISPATCH_PANIC_EXIT_CODE)),
         }
     }
 
@@ -352,7 +404,7 @@ impl<C: WindowCalls> WindowState<C> {
         let Some(client) = taken else {
             return false;
         };
-        let closed = guard_callback(&*self.errors, CLOSE_ENTRY, PANIC_EXIT_CODE, || {
+        let closed = guard_callback(&*self.errors, CLOSE_ENTRY, DISPATCH_PANIC_EXIT_CODE, || {
             client.close()
         });
         self.exit.set(Some(close.code.unwrap_or(closed)));

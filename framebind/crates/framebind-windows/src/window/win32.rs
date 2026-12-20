@@ -14,10 +14,12 @@ use std::num::NonZero;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use framebind_host::app_config::write_stderr_line;
 use framebind_host::boundary::guard_callback;
 use framebind_host::host::Log;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use framebind_host::surface::SurfaceWindow;
+use framebind_render::color::Rgba;
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentProcess;
@@ -28,18 +30,19 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW,
-    IsIconic, LoadCursorW, PostMessageW, RegisterClassExW, SHOW_WINDOW_CMD, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_NCDESTROY, WNDCLASSEXW,
-    WS_OVERLAPPEDWINDOW,
+    IsIconic, LoadCursorW, MB_ICONERROR, MB_OK, MessageBoxW, PostMessageW, RegisterClassExW,
+    SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow,
+    WINDOW_EX_STYLE, WM_NCDESTROY, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::sizing::default_client_px;
 use super::state::{WindowCalls, WindowState};
 use super::table::WindowTable;
-use super::{ShowAs, WM_VSYNC, WindowClient, WindowEvent, show_command};
+use super::{CHECK_TIMER_ID, ShowAs, WM_VSYNC, WindowClient, WindowEvent, colorref, show_command};
 use crate::event_loop::TimerSetting;
 use crate::event_loop::waits::{Waits, now_ns};
+use crate::log_sink::write_line;
 use crate::messages::window::WindowRect;
 use crate::surface::Win32Surface;
 use crate::vsync::clock::SystemClock;
@@ -87,6 +90,16 @@ impl WindowRef {
         self.hwnd.get()
     }
 }
+
+impl SurfaceWindow for WindowRef {
+    fn same_window(&self, other: &Self) -> bool {
+        self.hwnd == other.hwnd
+    }
+}
+
+/// The sentence of the start-up failure's message box: no backend draws into the window.
+const NO_DEVICE_SENTENCE: PCWSTR =
+    w!("This app cannot start: no graphics device on this computer can draw its window.");
 
 /// Why there is no window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +183,12 @@ impl Window {
         self.state.guarded(LOOP_ENTRY, |state| state.deliver(event));
     }
 
+    /// Starts the check run's timer, `delay_ms` from now.
+    pub(crate) fn check_in(&self, delay_ms: u32) {
+        self.state
+            .guarded(LOOP_ENTRY, |state| state.check_in(delay_ms));
+    }
+
     /// Closes the window because the loop's wait failed.
     pub(crate) fn fail(&self) {
         self.state.guarded(LOOP_ENTRY, WindowState::fail);
@@ -222,6 +241,36 @@ impl WindowCalls for Win32Calls {
 
     fn set_timer(&self, setting: TimerSetting) -> bool {
         self.waits.set_timer(setting)
+    }
+
+    fn set_check_timer(&self, delay_ms: u32) -> bool {
+        let Some(at) = self.at.get() else {
+            return false;
+        };
+        // SAFETY: the window is this thread's and not destroyed (`at`). It posts `WM_TIMER` later
+        // and sends nothing; no routine is called.
+        unsafe { SetTimer(Some(at.hwnd()), CHECK_TIMER_ID, delay_ms, None) != 0 }
+    }
+
+    fn erase(&self, context: usize, color: Rgba) {
+        let Some(at) = self.at.get() else {
+            return;
+        };
+        let mut area = RECT::default();
+        // SAFETY: `area` takes the four numbers; a window that is gone is refused.
+        if unsafe { GetClientRect(at.hwnd(), &mut area) }.is_err() {
+            return;
+        }
+        let context = HDC(std::ptr::with_exposed_provenance_mut(context));
+        // SAFETY: the brush is made, used once and deleted here. The drawing context is the
+        // message's: Windows refuses one that is not a context, and nothing is painted then.
+        unsafe {
+            let brush = CreateSolidBrush(COLORREF(colorref(color)));
+            if !brush.is_invalid() {
+                FillRect(context, &area, brush);
+                let _ = DeleteObject(brush.into());
+            }
+        }
     }
 
     fn ask_tick(&self) {
@@ -314,7 +363,7 @@ extern "system" fn window_procedure(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let answer = guard_callback(&write_stderr_line, PROCEDURE_ENTRY, None, || {
+    let answer = guard_callback(&write_line, PROCEDURE_ENTRY, None, || {
         let state = state_of(hwnd)?;
         let answer = state.guarded(PROCEDURE_ENTRY, |state| {
             state.message(msg, wparam.0, lparam.0)
@@ -451,6 +500,21 @@ fn destroy(at: WindowRef) {
     let _ = unsafe { DestroyWindow(at.hwnd()) };
 }
 
+/// Tells the user, in a box of Windows' own, that the app cannot start because no backend draws
+/// into its window; `title` is the window's. It runs a loop of its own until the box is closed, so
+/// it is called after the window is gone.
+pub(crate) fn tell_start_failure(title: &str) {
+    // SAFETY: both texts live through the call, and the box has no owner window.
+    let _ = unsafe {
+        MessageBoxW(
+            None,
+            NO_DEVICE_SENTENCE,
+            &HSTRING::from(title),
+            MB_OK | MB_ICONERROR,
+        )
+    };
+}
+
 /// The drawing area's width and height; zeros for a window that is gone.
 pub(super) fn client_size(at: WindowRef) -> (u32, u32) {
     let mut rect = RECT::default();
@@ -487,6 +551,13 @@ pub(super) fn send(at: WindowRef, msg: u32, wparam: usize, lparam: isize) {
     // SAFETY: the messages the tests send are handled by `WindowState::message`, which follows no
     // address, or carry none.
     unsafe { SendMessageW(at.hwnd(), msg, Some(WPARAM(wparam)), Some(LPARAM(lparam))) };
+}
+
+/// Sends the window `WM_NULL` and waits for its answer, as a graphics driver's call on another
+/// thread may: the window procedure answers it with Windows' own.
+#[cfg(test)]
+pub(crate) fn send_null(at: WindowRef) {
+    send(at, 0, 0, 0);
 }
 
 /// Whether the window is there.

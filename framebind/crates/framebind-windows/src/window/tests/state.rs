@@ -4,16 +4,20 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
+use framebind_host::driver::DISPATCH_PANIC_EXIT_CODE;
 use framebind_host::host::Log;
 use framebind_host::host::viewport::Viewport;
 use framebind_host::testing::{heap, lines, recording_log};
 use framebind_host::vsync_arm::NextWake;
+use framebind_render::color::Rgba;
 
 use super::super::state::*;
 use super::super::*;
 use crate::background::AppMove;
 use crate::event_loop::TimerSetting;
-use crate::messages::window::{WM_DPICHANGED, WM_SIZE, WindowRect};
+use crate::messages::window::{
+    WM_ACTIVATE, WM_CANCELMODE, WM_DPICHANGED, WM_KILLFOCUS, WM_SIZE, WindowRect,
+};
 use crate::vsync::VsyncNews;
 
 /// One thing that happened, in order: a call of the client, or a call of Windows.
@@ -27,6 +31,8 @@ enum Step {
     Show(ShowAs),
     EndVsync,
     Destroy,
+    CheckTimer(u32),
+    Erase(usize, Rgba),
 }
 
 /// What happened in a test, shared by the client and the calls.
@@ -43,7 +49,10 @@ struct Record {
     close_panics: Cell<bool>,
     news: Cell<VsyncNews>,
     timer_works: Cell<bool>,
+    check_timer_works: Cell<bool>,
     rect: Cell<[i32; 4]>,
+    /// What the client says to paint the background with.
+    page: Cell<Option<Rgba>>,
 }
 
 impl Record {
@@ -82,6 +91,15 @@ impl WindowCalls for FakeCalls {
     fn set_timer(&self, setting: TimerSetting) -> bool {
         self.0.push(Step::Timer(setting));
         self.0.timer_works.get()
+    }
+
+    fn set_check_timer(&self, delay_ms: u32) -> bool {
+        self.0.push(Step::CheckTimer(delay_ms));
+        self.0.check_timer_works.get()
+    }
+
+    fn erase(&self, context: usize, color: Rgba) {
+        self.0.push(Step::Erase(context, color));
     }
 
     fn ask_tick(&self) {
@@ -128,6 +146,10 @@ impl WindowClient for FakeClient {
         answers.remove(0)
     }
 
+    fn background(&self) -> Option<Rgba> {
+        self.0.page.get()
+    }
+
     fn close(self: Box<Self>) -> i32 {
         self.0.push(Step::ClientClosed);
         assert!(!self.0.close_panics.get(), "the close panics");
@@ -149,7 +171,9 @@ fn window() -> (Window, Rc<Record>, Arc<Mutex<Vec<String>>>) {
         close_panics: Cell::new(false),
         news: Cell::new(VsyncNews::Nothing),
         timer_works: Cell::new(true),
+        check_timer_works: Cell::new(true),
         rect: Cell::new([0; 4]),
+        page: Cell::new(None),
     });
     let (logged, log) = recording_log();
     let log: Log = Arc::new(log);
@@ -376,7 +400,7 @@ fn an_end_while_the_client_runs_is_kept() {
     let mut expected = vec![Step::Event(WindowEvent::Wake)];
     expected.extend(CLOSED);
     assert_eq!(record.take(), expected);
-    assert_eq!(window.exit_code(), Some(PANIC_EXIT_CODE));
+    assert_eq!(window.exit_code(), Some(DISPATCH_PANIC_EXIT_CODE));
 }
 
 #[test]
@@ -421,7 +445,7 @@ fn a_panic_in_a_handler_closes_once() {
     let mut expected = vec![sized(800, 600, 1.0)];
     expected.extend(CLOSED);
     assert_eq!(record.take(), expected);
-    assert_eq!(window.exit_code(), Some(PANIC_EXIT_CODE));
+    assert_eq!(window.exit_code(), Some(DISPATCH_PANIC_EXIT_CODE));
     window.close();
     assert_eq!(record.take(), []);
 }
@@ -433,7 +457,7 @@ fn a_panicking_close_still_destroys_the_window() {
     window.close();
     assert_eq!(record.take(), CLOSED);
     assert_eq!(lines(&logged), ["panic=window_close"]);
-    assert_eq!(window.exit_code(), Some(PANIC_EXIT_CODE));
+    assert_eq!(window.exit_code(), Some(DISPATCH_PANIC_EXIT_CODE));
 }
 
 #[test]
@@ -453,7 +477,7 @@ fn an_ended_vsync_thread_closes_the_window() {
     record.news.set(VsyncNews::Ended);
     window.message(WM_VSYNC, 0, 0);
     assert_eq!(record.take(), CLOSED);
-    assert_eq!(window.exit_code(), Some(PANIC_EXIT_CODE));
+    assert_eq!(window.exit_code(), Some(DISPATCH_PANIC_EXIT_CODE));
 }
 
 #[test]
@@ -490,4 +514,105 @@ fn a_tick_makes_no_heap_operation() {
         }
     });
     assert_eq!(ops, 0);
+}
+
+const PAGE: Rgba = Rgba(250, 248, 245, 255);
+
+#[test]
+fn the_background_is_painted_while_the_client_asks() {
+    let (window, record, _) = window();
+    assert_eq!(
+        window.message(WM_ERASEBKGND, 77, 0),
+        None,
+        "nothing told yet"
+    );
+    record.page.set(Some(PAGE));
+    window.deliver(WindowEvent::Wake);
+    assert_eq!(window.message(WM_ERASEBKGND, 77, 0), Some(1));
+    record.page.set(None);
+    window.deliver(WindowEvent::Wake);
+    assert_eq!(
+        window.message(WM_ERASEBKGND, 77, 0),
+        None,
+        "a frame covers it"
+    );
+    assert_eq!(
+        record.take(),
+        [
+            Step::Event(WindowEvent::Wake),
+            Step::Erase(77, PAGE),
+            Step::Event(WindowEvent::Wake),
+        ]
+    );
+}
+
+#[test]
+fn an_erase_while_the_client_runs_paints_the_kept_colour() {
+    let (window, record, _) = window();
+    record.page.set(Some(PAGE));
+    window.deliver(WindowEvent::Wake);
+    record.page.set(None);
+    record.inside.set(Some((WM_ERASEBKGND, 5, 0)));
+    window.deliver(WindowEvent::Wake);
+    assert_eq!(
+        record.take(),
+        [
+            Step::Event(WindowEvent::Wake),
+            Step::Event(WindowEvent::Wake),
+            Step::Erase(5, PAGE),
+        ]
+    );
+}
+
+#[test]
+fn losing_the_focus_tells_the_client_and_windows() {
+    let (window, record, _) = window();
+    const WA_ACTIVE: usize = 1;
+    assert_eq!(window.message(WM_KILLFOCUS, 0, 0), None);
+    assert_eq!(window.message(WM_CANCELMODE, 0, 0), None);
+    assert_eq!(window.message(WM_ACTIVATE, 0, 0), None);
+    assert_eq!(window.message(WM_ACTIVATE, WA_ACTIVE, 0), None);
+    assert_eq!(record.take(), [Step::Event(WindowEvent::InputLost); 3]);
+}
+
+#[test]
+fn only_the_check_timer_reaches_the_client() {
+    let (window, record, _) = window();
+    assert_eq!(window.message(WM_TIMER, CHECK_TIMER_ID, 0), Some(0));
+    assert_eq!(window.message(WM_TIMER, CHECK_TIMER_ID + 1, 0), None);
+    assert_eq!(record.take(), [Step::Event(WindowEvent::Check)]);
+}
+
+#[test]
+fn a_check_answer_sets_its_timer() {
+    let (window, record, _) = window();
+    let again = Answer::new(NextWake::Unchanged, WindowAsk::CheckIn { delay_ms: 100 });
+    record.answers.borrow_mut().push(again);
+    window.deliver(WindowEvent::Check);
+    assert_eq!(
+        record.take(),
+        [Step::Event(WindowEvent::Check), Step::CheckTimer(100)]
+    );
+}
+
+#[test]
+fn a_refused_check_timer_closes_the_window() {
+    let (window, record, logged) = window();
+    record.check_timer_works.set(false);
+    window.check_in(100);
+    assert_eq!(lines(&logged), ["start_error=EventLoop"]);
+    assert_eq!(window.exit_code(), Some(LOOP_FAILED_EXIT_CODE));
+}
+
+#[test]
+fn held_input_ends_before_the_wake() {
+    let mut held = Held::default();
+    held.hold(WindowEvent::Wake);
+    held.hold(WindowEvent::Check);
+    held.hold(WindowEvent::InputLost);
+    held.hold(WindowEvent::InputLost);
+    assert_eq!(held.take(), Some(WindowEvent::InputLost));
+    assert_eq!(held.take(), Some(WindowEvent::Wake));
+    assert_eq!(held.take(), Some(WindowEvent::Check));
+    assert_eq!(held.take(), None);
 }

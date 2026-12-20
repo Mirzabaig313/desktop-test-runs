@@ -3,7 +3,7 @@
 use framebind_host::AppConfig;
 use framebind_text::{Font, FontCollection};
 
-use crate::shell_input::LinuxInput;
+use crate::shell_input::{FIELD_KEYS, LinuxInput};
 use framebind_host::driver::testing;
 
 const FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
@@ -18,7 +18,7 @@ pub(crate) type Fixture = testing::Fixture<LinuxInput>;
 
 /// A driver of `config`'s app with the Linux shell's input.
 pub(crate) fn fixture_of(config: AppConfig) -> Fixture {
-    testing::fixture_of(fonts(), config)
+    testing::fixture_with(fonts(), config, FIELD_KEYS, LinuxInput::default())
 }
 
 /// A driver of the gallery with the Linux shell's input.
