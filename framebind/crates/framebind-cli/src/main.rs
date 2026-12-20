@@ -7,6 +7,7 @@
 mod add;
 mod apk;
 mod arguments;
+mod binary;
 mod create;
 mod device;
 mod doctor;

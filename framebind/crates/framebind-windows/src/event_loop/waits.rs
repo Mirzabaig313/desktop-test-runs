@@ -14,9 +14,8 @@ use windows::Win32::System::Threading::{
     SetWaitableTimer, TIMER_ALL_ACCESS, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, MSG, MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS, MWMO_INPUTAVAILABLE,
-    MsgWaitForMultipleObjectsEx, PM_NOREMOVE, PM_QS_SENDMESSAGE, PM_REMOVE, PeekMessageW,
-    QS_ALLINPUT, QS_SENDMESSAGE, TranslateMessage,
+    DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_NOREMOVE,
+    PM_QS_SENDMESSAGE, PM_REMOVE, PeekMessageW, QS_ALLINPUT, QS_SENDMESSAGE, TranslateMessage,
 };
 
 use super::{Ready, TimerSetting, Woken};
@@ -191,7 +190,8 @@ impl ReleaseEvent {
                     Some(&handles),
                     INFINITE,
                     QS_SENDMESSAGE,
-                    MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS::default(),
+                    // A sent message that came before the wait ends it too.
+                    MWMO_INPUTAVAILABLE,
                 )
             };
             match answer.0 {

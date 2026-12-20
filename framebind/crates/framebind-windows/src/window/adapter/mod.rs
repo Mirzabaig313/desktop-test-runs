@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use framebind_host::app_config::CLOSED_EXIT_CODE;
+use framebind_host::driver::check::{CheckRun, CheckStep};
 use framebind_host::driver::{Configure, Driver, Guarded};
 use framebind_host::host::viewport::Viewport;
 use framebind_host::lab_property::BackendChoice;
@@ -21,7 +22,7 @@ use framebind_render::renderer_config::RendererConfig;
 use super::{Answer, ShowAs, WindowAsk, WindowClient, WindowEvent};
 use crate::backend_choice::{Refusal, StartOrder};
 use crate::background::AppMove;
-use crate::check::{CheckCounts, CheckRun, CheckStep};
+
 use crate::held_backend::{Release, hold};
 use crate::input::WindowsInput;
 
@@ -42,6 +43,8 @@ pub(crate) trait ClientCalls<W> {
         size: Size,
         config: &RendererConfig,
     ) -> Result<Box<dyn RenderBackend>, Refusal>;
+    /// No backend of the start order started: the window closes with [`NO_DEVICE_EXIT_CODE`].
+    fn no_backend(&self);
     /// The signal a [`Release`] calls, from any thread, once its backend is gone.
     fn release_signal(&self) -> Box<dyn Fn() + Send + Sync>;
     /// Waits until `release` says its backend is gone, letting every message sent to this thread
@@ -114,6 +117,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
                 // A fixed word, never the error's text.
                 errors(&format!("render_error={}", refusal.kind()));
                 self.failed.get_or_insert(NO_DEVICE_EXIT_CODE);
+                self.calls.no_backend();
                 (NextWake::Unchanged, WindowAsk::Close)
             }
         }
@@ -146,12 +150,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
         let Some(check) = self.check.as_mut() else {
             return WindowAsk::Nothing;
         };
-        let counts = CheckCounts {
-            presented: self.driver.core.presented_frames(),
-            submitted: self.driver.core.submitted_frames(),
-            empty_ticks: self.driver.empty_ticks(),
-            at_rest: self.driver.is_at_rest(),
-        };
+        let counts = self.driver.check_counts();
         let errors = self.driver.errors();
         let calls = &self.calls;
         match check.timer_fired(counts, || calls.cpu_ticks(), &*errors) {

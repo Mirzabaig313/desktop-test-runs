@@ -26,11 +26,11 @@ use framebind_render::renderer_config::{BackendPreference, RendererConfig};
 use super::{ClientCalls, DriverClient, NO_DEVICE_EXIT_CODE};
 use crate::backend_choice::{Refusal, StartOrder};
 use crate::background::AppMove;
-use crate::check::{CHECK_POLL_MS, CHECK_REST_WINDOW_MS, CheckRun};
 use crate::held_backend::Release;
 use crate::input::{FIELD_KEYS, WindowsInput};
 use crate::test_support::fonts;
 use crate::window::{ShowAs, WindowAsk, WindowClient, WindowEvent};
+use framebind_host::driver::check::{CHECK_POLL_MS, CHECK_REST_WINDOW_MS, CheckRun};
 
 /// A hang guard only.
 const WAIT: Duration = Duration::from_secs(10);
@@ -44,6 +44,8 @@ struct FakeCalls {
     on_release: Mutex<Receiver<()>>,
     /// How many times the close waited.
     waits: Arc<AtomicUsize>,
+    /// Whether the client said no backend started.
+    no_backend: Rc<Cell<bool>>,
     cpu_ticks: Cell<u64>,
 }
 
@@ -64,6 +66,10 @@ impl ClientCalls<TestWindow> for FakeCalls {
                 Err(Refusal::NotBuilt)
             }
         }
+    }
+
+    fn no_backend(&self) {
+        self.no_backend.set(true);
     }
 
     fn release_signal(&self) -> Box<dyn Fn() + Send + Sync> {
@@ -93,6 +99,7 @@ struct Rig {
     logged: Arc<Mutex<Vec<String>>>,
     probe: Probe,
     waits: Arc<AtomicUsize>,
+    no_backend: Rc<Cell<bool>>,
 }
 
 fn rig_with(vulkan: bool, check: Option<CheckRun>) -> Rig {
@@ -113,12 +120,14 @@ fn rig_of(config: AppConfig, vulkan: bool, check: Option<CheckRun>) -> Rig {
     let driver = Driver::new(core, FlingCurve::Host, FIELD_KEYS, WindowsInput::new(), log);
     let (released, on_release) = mpsc::channel();
     let waits = Arc::default();
+    let no_backend = Rc::default();
     let calls = FakeCalls {
         backend: Mutex::new(Some(fake)),
         vulkan,
         released: Mutex::new(released),
         on_release: Mutex::new(on_release),
         waits: Arc::clone(&waits),
+        no_backend: Rc::clone(&no_backend),
         cpu_ticks: Cell::new(0),
     };
     let order = StartOrder::new(BackendPreference::Default, None);
@@ -128,6 +137,7 @@ fn rig_of(config: AppConfig, vulkan: bool, check: Option<CheckRun>) -> Rig {
         logged,
         probe,
         waits,
+        no_backend,
     }
 }
 
@@ -150,6 +160,7 @@ fn the_first_size_draws_and_asks_to_show() {
     let mut rig = rig();
     let answer = rig.client.event(sized(1024, 720, 1.0), 0);
     assert_eq!(answer.ask, WindowAsk::Show(ShowAs::Shown));
+    assert!(!rig.no_backend.get());
     assert!(
         rig.client.driver.core.submitted_frames() >= 1,
         "drawn first"
@@ -193,6 +204,7 @@ fn no_backend_closes_with_the_device_code() {
             "render_error=NotBuilt",
         ]
     );
+    assert!(rig.no_backend.get(), "the start tells the user");
     let later = rig.client.event(WindowEvent::Wake, AT);
     assert_eq!(later.ask, WindowAsk::Close, "every answer asks for it");
     assert_eq!(rig.client.close(), NO_DEVICE_EXIT_CODE);

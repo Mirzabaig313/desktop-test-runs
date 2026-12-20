@@ -7,7 +7,7 @@ use framebind_host::lab_property::BackendChoice;
 use framebind_host::testing::{lines, recording_log};
 use framebind_render::renderer_config::RendererConfig;
 
-use super::{lab_config, window_title};
+use super::{apartment_entered, lab_config, window_title};
 
 #[test]
 fn the_title_is_the_programs_name() {
@@ -51,6 +51,19 @@ fn a_refused_pair_is_counted_not_quoted() {
     let (_, backend) = lab_config(lab_app(), read, &info);
     assert_eq!(backend, None);
     assert_eq!(lines(&recorded), ["warning=RendererProp count=1"]);
+}
+
+#[test]
+fn every_success_enters_the_apartment() {
+    const S_OK: i32 = 0;
+    const S_FALSE: i32 = 1;
+    const RPC_E_CHANGED_MODE: i32 = 0x8001_0106_u32.cast_signed();
+    assert!(apartment_entered(S_OK));
+    assert!(
+        apartment_entered(S_FALSE),
+        "the thread had one: it is ended once more"
+    );
+    assert!(!apartment_entered(RPC_E_CHANGED_MODE));
 }
 
 #[cfg(target_os = "windows")]

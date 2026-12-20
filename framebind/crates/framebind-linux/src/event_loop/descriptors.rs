@@ -32,7 +32,7 @@ pub(crate) struct Ready {
     pub(crate) timer: bool,
     /// The held key's timer.
     pub(crate) repeat: bool,
-    /// The check run's timer (`crate::check`), never set without one.
+    /// The check run's timer (`framebind_host::driver::check`), never set without one.
     pub(crate) check: bool,
 }
 

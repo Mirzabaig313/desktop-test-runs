@@ -34,11 +34,13 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Gdi",              # WNDCLASSEXW's brush, with which RegisterClassExW comes
     "Win32_Security",                  # the attributes CreateEventW and CreateWaitableTimerExW take
     "Win32_Storage_FileSystem",        # GetDriveTypeW, whether a font is on a disk of this machine
-    "Win32_System_Diagnostics_Debug",  # ReadProcessMemory, for an address in a message
+    "Win32_System_Com",                # CoInitializeEx, the UI thread's apartment
+    "Win32_System_Diagnostics_Debug",  # ReadProcessMemory, for an address in a message; OutputDebugStringW
     "Win32_System_LibraryLoader",      # GetModuleHandleW, LoadLibraryExW, GetProcAddress
     "Win32_System_Performance",        # QueryPerformanceCounter
+    "Win32_System_RemoteDesktop",      # WTSRegisterSessionNotification, the session lock's messages
     "Win32_System_SystemInformation",  # GetSystemWindowsDirectoryW
-    "Win32_System_Threading",          # the wake event and the deadline timer
+    "Win32_System_Threading",          # the wake, release and timer handles; GetProcessTimes
     "Win32_UI_HiDpi",                  # the DPI awareness and the window's DPI
     "Win32_UI_WindowsAndMessaging",    # the window, its messages and the loop's wait
 ] }

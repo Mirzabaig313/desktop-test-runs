@@ -17,9 +17,8 @@ use framebind_render::backend::{
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::{BackendPreference, RendererConfig};
 
-use super::super::win32::{run_window, wait_for_release};
+use super::super::win32::{Apartment, run_window, wait_for_release};
 use crate::backend_choice::{Refusal, StartOrder};
-use crate::check::CheckRun;
 use crate::event_loop::waits::{ReleaseEvent, Waits};
 use crate::held_backend::Release;
 use crate::input::{FIELD_KEYS, WindowsInput};
@@ -27,6 +26,7 @@ use crate::test_support::fonts;
 use crate::window::WindowClient;
 use crate::window::adapter::{ClientCalls, DriverClient};
 use crate::window::win32::{Window, WindowRef, declare_dpi_awareness, send_null};
+use framebind_host::driver::check::CheckRun;
 
 /// The gallery on GitHub's machine: SwiftShader's Vulkan, found through the loader in System32.
 /// It prints its log, which holds `render_backend=Vulkan`, `presented=<n>` with n of 1 or more,
@@ -37,7 +37,9 @@ fn the_gallery_presents_on_vulkan_and_rests() {
     let (recorded, log) = recording_log();
     let errors: Log = Arc::new(log);
     let config = AppConfig::new(framebind_gallery::gallery);
-    let code = run_window(config, &errors, "framebind-test", Some(CheckRun::new()));
+    let ended = run_window(config, &errors, "framebind-test", Some(CheckRun::new()));
+    let code = ended.code;
+    assert!(!ended.no_backend);
     let logged = lines(&recorded);
     println!("{}", logged.join("\n"));
     assert_eq!(code, 0, "{logged:?}");
@@ -131,6 +133,8 @@ impl ClientCalls<WindowRef> for SendingCalls {
         }))
     }
 
+    fn no_backend(&self) {}
+
     fn release_signal(&self) -> Box<dyn Fn() + Send + Sync> {
         self.release.signal()
     }
@@ -184,4 +188,26 @@ fn a_message_from_the_render_thread_does_not_hang_the_close() {
     drop(ended);
     guard.join().expect("the guard thread");
     assert_eq!(window.exit_code(), Some(0), "{:?}", lines(&recorded));
+}
+
+/// A thread enters its apartment, enters it again (`S_FALSE`), and ends it once for each, with no
+/// line written.
+#[test]
+fn a_thread_enters_its_apartment_twice_and_ends_it() {
+    std::thread::spawn(|| {
+        let (recorded, log) = recording_log();
+        let errors: Log = Arc::new(log);
+        let first = Apartment::enter(&errors);
+        let second = Apartment::enter(&errors);
+        assert!(
+            first.is_some() && second.is_some(),
+            "{:?}",
+            lines(&recorded)
+        );
+        drop(second);
+        drop(first);
+        assert!(lines(&recorded).is_empty());
+    })
+    .join()
+    .expect("no panic on the apartment's thread");
 }

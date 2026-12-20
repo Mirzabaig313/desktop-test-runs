@@ -12,10 +12,7 @@ use framebind_host::app_config::write_stderr_line;
 use framebind_host::panic_hook::{PanicLine, install_in};
 
 #[cfg(target_os = "windows")]
-#[expect(
-    unsafe_code,
-    reason = "OutputDebugStringW and std's handle of standard error"
-)]
+#[expect(unsafe_code, reason = "OutputDebugStringW")]
 mod output;
 
 #[cfg(test)]

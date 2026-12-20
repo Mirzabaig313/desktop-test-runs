@@ -57,9 +57,7 @@ use wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::{self, XdgToplevel};
 use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 
-use crate::check::{
-    CHECK_POLL_MS, CheckCounts, CheckRun, CheckStep, check_requested, read_cpu_ticks,
-};
+use crate::check::read_cpu_ticks;
 use crate::event_loop::{DeadlineTimer, Descriptors, SocketStep, TimerSetting, now_ns};
 use crate::fonts::system_fonts;
 use crate::run::{NO_DEVICE_EXIT_CODE, NO_DISPLAY_EXIT_CODE};
@@ -71,6 +69,7 @@ use crate::wayland::frames::{FrameSource, Ticks, WaylandFrames};
 use crate::wayland::seat_client::SeatClient;
 use crate::wayland::surface::{WaylandSurface, vulkan_log_line};
 use crate::wayland::window::{OnlyWindow, WindowId, app_name, is_suspended};
+use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, CheckStep, check_requested};
 use framebind_host::driver::{Configure, Driver, Guarded, UNSCALED, guard_dispatch};
 
 /// No Wayland connection, or one without the window's globals.
@@ -208,12 +207,7 @@ impl State {
     /// closes the window.
     fn check_fired(&mut self) {
         let driver = &mut self.window.get_mut().driver;
-        let counts = CheckCounts {
-            presented: driver.core.presented_frames(),
-            submitted: driver.core.submitted_frames(),
-            empty_ticks: driver.empty_ticks(),
-            at_rest: driver.is_at_rest(),
-        };
+        let counts = driver.check_counts();
         let Some(check) = self.process.check.as_mut() else {
             return;
         };

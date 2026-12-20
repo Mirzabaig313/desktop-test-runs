@@ -540,3 +540,16 @@ fn the_shells_field_keys_reach_the_app() {
     let shortcuts = FieldKeyRules::new().with_alt_shortcuts(true);
     assert_eq!(after_alt_x(shortcuts), "", "a shortcut, no text");
 }
+
+#[test]
+fn the_check_reads_the_drivers_counts() {
+    let mut fixture = gallery();
+    let before = fixture.driver.empty_ticks();
+    // A tick at rest draws nothing.
+    fixture.driver.tick(FRAME_NS * 300);
+    let counts = fixture.driver.check_counts();
+    assert_eq!(counts.empty_ticks, before + 1);
+    assert_eq!(counts.submitted, fixture.submitted());
+    assert_eq!(counts.presented, fixture.driver.core.presented_frames());
+    assert!(counts.at_rest);
+}

@@ -2,11 +2,11 @@
 //!
 //! It holds the key route ([`KeyRoute`]), whose kept half of a character must not join what is
 //! typed into another field, and the element that had the focus after the last call into the app.
-//! The pointer's presses and the keys' messages come with the window's input messages, which this
-//! host does not take yet: nothing feeds the route here, so nothing is open between two calls.
+//! This host does not take the window's pointer and key messages: nothing feeds the route, so
+//! nothing is open between two calls.
 //!
 //! **The app's platform requests** are let go after every call into it (`drop_requests`): this
-//! host has no clipboard or text service yet. A request is never carried out inside a call of the
+//! host has no clipboard and no text service. A request is never carried out inside a call of the
 //! trait, since the core is borrowed there and some of Windows' calls send the window a message at
 //! once (`EmptyClipboard`, the text services): a host that serves them keeps them here, their text
 //! wiped, and the window carries them out after its client returned.

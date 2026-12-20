@@ -5,18 +5,12 @@ use std::sync::Arc;
 use framebind_host::AppConfig;
 use framebind_host::ZeroOnFreeChoice;
 use framebind_host::app_config::{start_declared_app, write_stderr_line};
+use framebind_host::driver::lab_channel;
 use framebind_host::host::Log;
-use framebind_host::lab_property::{DisplayChoice, merge};
+use framebind_host::lab_property::DisplayChoice;
 
 #[cfg(test)]
 mod tests;
-
-/// The environment variable that carries the lab channel on the desktops (desktop spec §4.4),
-/// read only when the app allows the lab override. The value follows the lab property's rules:
-/// at most 91 bytes of printable ASCII, known keys only, and a refused pair is counted on the
-/// `warning=RendererProp count=<n>` line, never quoted.
-#[cfg(target_os = "linux")]
-const LAB_VARIABLE: &str = "FRAMEBIND_RENDERER";
 
 /// The exit code of a Linux app with no Vulkan device that presents to its window: the backend
 /// did not start (`render_error=<kind>`; desktop spec §6.5).
@@ -99,7 +93,7 @@ fn event_loop(config: AppConfig, errors: &Log) -> i32 {
 fn read_lab_variable() -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStringExt;
 
-    std::env::var_os(LAB_VARIABLE).map(OsStringExt::into_vec)
+    std::env::var_os(lab_channel::LAB_VARIABLE).map(OsStringExt::into_vec)
 }
 
 /// Starts the display the lab channel names: Wayland through `wayland`, unless the value asks
@@ -129,9 +123,7 @@ fn open_display(
     }
 }
 
-/// `config` with the lab value applied, and the display it names. `read` runs only for an app
-/// that allows the lab override; an unset variable is an empty value. Ignored pairs go to
-/// `info` as one count (`AppConfig::apply_lab_property`).
+/// `config` with the lab value applied, and the display it names (`lab_channel::lab_config`).
 #[cfg_attr(
     not(any(target_os = "linux", test)),
     expect(
@@ -144,11 +136,6 @@ fn lab_config(
     read: impl FnOnce() -> Option<Vec<u8>>,
     info: &dyn Fn(&str),
 ) -> (AppConfig, Option<DisplayChoice>) {
-    if !config.renderer().allows_lab_override() {
-        return (config, None);
-    }
-    let value = read().unwrap_or_default();
-    // `apply_lab_property` drops the desktop keys, so the display is read from the merge.
-    let display = merge(config.renderer(), &value).display;
-    (config.apply_lab_property(&value, info), display)
+    let (config, choices) = lab_channel::lab_config(config, read, info);
+    (config, choices.display)
 }

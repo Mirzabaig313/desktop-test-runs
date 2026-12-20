@@ -46,7 +46,7 @@
 //! **The background** before the first frame is the app's page colour ([`WindowClient::background`]),
 //! painted in `WM_ERASEBKGND`; once a frame was presented the window paints nothing of its own.
 //!
-//! Not here: the window's theme, its icon and cursor, the input of W2's messages, and the settings
+//! Not here: the window's theme, its icon and cursor, its pointer and key messages, and the settings
 //! it follows.
 
 use framebind_host::host::viewport::Viewport;
@@ -122,13 +122,13 @@ pub(crate) enum ShowAs {
     /// Not on the screen and not in the taskbar.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the app asks for no hidden window yet")
+        expect(dead_code, reason = "nothing asks for a hidden window")
     )]
     Hidden,
     /// In the taskbar only.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the app asks for no minimised window yet")
+        expect(dead_code, reason = "nothing asks for a minimised window")
     )]
     Minimised,
 }

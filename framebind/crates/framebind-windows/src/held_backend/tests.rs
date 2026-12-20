@@ -4,8 +4,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use framebind_host::testing::{FakeBackend, Probe, heap};
-use framebind_render::backend::{Backend, RenderBackend, RenderError};
+use framebind_render::backend::{
+    Backend, FramePacket, FrameStats, Purge, RenderBackend, RenderError, Warning,
+};
 use framebind_render::geometry::Size;
 
 use super::{HeldBackend, Release, hold};
@@ -90,4 +94,62 @@ fn reading_a_held_backend_makes_no_heap_operation() {
         let _ = backend.presented_frames();
     });
     assert_eq!(ops, 0);
+}
+
+/// A backend whose drop panics.
+struct PanickingDrop;
+
+impl Drop for PanickingDrop {
+    fn drop(&mut self) {
+        panic!("the backend's drop panics");
+    }
+}
+
+impl Backend for PanickingDrop {
+    fn resize(&mut self, _size: Size) -> Result<(), RenderError> {
+        Ok(())
+    }
+
+    fn draw(&mut self, _frame: FramePacket) -> Result<FrameStats, RenderError> {
+        Ok(FrameStats::default())
+    }
+
+    fn purge(&mut self, _purge: Purge) -> Result<(), RenderError> {
+        Ok(())
+    }
+}
+
+impl RenderBackend for PanickingDrop {
+    fn take_warnings(&mut self) -> Vec<Warning> {
+        Vec::new()
+    }
+
+    fn stale(&self) -> bool {
+        false
+    }
+
+    fn redraw(&mut self) -> Result<FrameStats, RenderError> {
+        Ok(FrameStats::default())
+    }
+
+    fn presented_frames(&self) -> u64 {
+        0
+    }
+}
+
+#[test]
+fn a_drop_that_panics_still_releases_the_close() {
+    let signals = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&signals);
+    let signal = Box::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+    let (backend, release) = hold(Box::new(PanickingDrop), signal);
+    let call = release.drop_call();
+    let caught = catch_unwind(AssertUnwindSafe(|| call()));
+    assert!(caught.is_err(), "the drop panicked");
+    assert!(release.is_released(), "the close's wait ends");
+    assert_eq!(signals.load(Ordering::SeqCst), 1);
+    drop(backend);
+    assert_eq!(signals.load(Ordering::SeqCst), 1, "released once");
 }

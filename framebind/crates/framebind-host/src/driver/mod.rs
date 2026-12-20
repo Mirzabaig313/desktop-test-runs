@@ -11,8 +11,8 @@
 //!   (`docs/host-contract.md` §3);
 //! - the size step (`WindowSize`), the scale the app lays out at, and the surface slot, whose
 //!   first configure makes the backend and draws the first frame at once: a compositor need not
-//!   tick a surface with no frame yet (Wayland's frame callback), and a shell may wait for that
-//!   frame before it shows the window. It is the one frame no tick draws. A later configure only
+//!   tick a surface that has shown no frame (Wayland's frame callback), and a shell may wait for
+//!   that frame before it shows the window. It is the one frame no tick draws. A later configure only
 //!   sets the size and asks for a tick, because a present that waits for the compositor (Mesa's
 //!   FIFO on Wayland) can wait with no limit for a hidden window: a window that presented twice
 //!   while hidden would hold the render thread, and the close waits for that thread;
@@ -39,9 +39,12 @@ use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 
+use check::CheckCounts;
 pub use window_size::Configure;
 use window_size::{Configured, WindowSize};
 
+pub mod check;
+pub mod lab_channel;
 pub mod testing;
 mod window_size;
 
@@ -92,10 +95,11 @@ pub struct Driver<W: SurfaceWindow, I: ShellInput> {
 }
 
 impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
-    /// The driver of `core`'s app, with no window yet, over the shell's `input`; `errors` takes
-    /// the guard's lines. It sets the desktop's control density, the fling of an app that chose
-    /// `fling` ([`HostCore::run_own_flings`]: the desktops have no scroller of their own) and
-    /// what keys do in a field on the shell's platform (`field_keys`) before the first frame.
+    /// The driver of `core`'s app over the shell's `input`, with no window before its first
+    /// configure; `errors` takes the guard's lines. It sets the desktop's control density, the
+    /// fling of an app that chose `fling` ([`HostCore::run_own_flings`]: the desktops have no
+    /// scroller of their own) and what keys do in a field on the shell's platform (`field_keys`)
+    /// before the first frame.
     pub fn new(
         mut core: HostCore,
         fling: FlingCurve,
@@ -136,10 +140,10 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// the shell's `window`, attaches a backend `make` creates for it and draws a frame at once,
     /// whatever its state: a window with no frame is shown nowhere. A later one with a new size
     /// or scale resizes, and the next tick draws it (module docs), also when it came while the
-    /// window was suspended. A new scale reaches the app before the size, so it lays out once. A window that becomes suspended ends the input that is open and
-    /// cancels the timer. A refused size, or the same size and state again, changes nothing and
-    /// allocates nothing. A failed `make` returns its error with nothing attached and the window
-    /// dropped.
+    /// window was suspended. A new scale reaches the app before the size, so it lays out once. A
+    /// window that becomes suspended ends the input that is open and cancels the timer. A refused
+    /// size, or the same size and state again, changes nothing and allocates nothing. A failed
+    /// `make` returns its error with nothing attached and the window dropped.
     pub fn configure<E>(
         &mut self,
         asked: Configure,
@@ -204,6 +208,16 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// How many ticks handed no frame to the renderer: wakes of the process that showed nothing.
     pub fn empty_ticks(&self) -> u64 {
         self.empty_ticks
+    }
+
+    /// What the check run reads when its timer fires (`check`).
+    pub fn check_counts(&self) -> CheckCounts {
+        CheckCounts {
+            presented: self.core.presented_frames(),
+            submitted: self.core.submitted_frames(),
+            empty_ticks: self.empty_ticks,
+            at_rest: self.is_at_rest(),
+        }
     }
 
     /// The deadline timer fired: one tick asked for, or nothing new.
@@ -342,7 +356,7 @@ impl<W: SurfaceWindow, I: ShellInput> Drop for Driver<W, I> {
 }
 
 /// The system's text settings as `HostCore::config` takes them beside the scale, at the values
-/// `HostCore::new` starts with. No shell reads them from its system yet.
+/// `HostCore::new` starts with. No shell reads them from its system.
 #[derive(Clone, Copy, Debug)]
 struct TextSettings {
     font_scale: f32,

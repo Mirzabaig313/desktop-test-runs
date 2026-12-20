@@ -7,18 +7,20 @@
 //!
 //! 1. The client hands the render thread a surface call (`HostCore::surface_call`) that drops the
 //!    backend there, between frames, and the UI thread waits for the drop in a wait that lets the
-//!    messages sent to it run (`event_loop::waits::wait_sent`, on Windows).
+//!    messages sent to it run (`ReleaseEvent::wait_sent` in `event_loop::waits`, on Windows).
 //! 2. Then the driver's close stops the render thread, which holds an empty [`HeldBackend`] and
 //!    joins at once.
 //!
-//! The backend sits in a [`Release`] the render thread and the client share. Only the render
-//! thread locks it: [`HeldBackend`]'s calls and the surface call both run there. The lock is held
-//! for one call of the backend, never across a drop: [`Release::drop_backend`] takes the backend
-//! out under it and drops it after.
+//! The backend sits in a [`Release`] the render thread and the client share. The render thread
+//! locks it: [`HeldBackend`]'s calls and the surface call both run there. The one other lock is
+//! the UI thread's drop of the [`HeldBackend`] when the render thread could not be spawned, and
+//! no render thread runs then. The lock is held for one call of the backend, never across a drop:
+//! [`Release::drop_backend`] takes the backend out under it and drops it after.
 //!
 //! Each way the backend goes marks the release and calls its signal once: the surface call, the
-//! render thread's own drop of its backend (a failed backend, the thread's end), or a render
-//! thread that never started.
+//! render thread's own drop of its backend (a failed backend, the thread's end), or the UI
+//! thread's drop of a backend whose render thread never started. A drop guard does both, so a
+//! backend whose drop panics still releases the close's wait.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -56,22 +58,37 @@ impl Release {
         Arc::new(move || release.drop_backend())
     }
 
-    /// Takes the backend out and drops it, on the calling thread, once.
+    /// Takes the backend out and drops it, on the calling thread, once. The release is marked and
+    /// signalled after the drop, also when the drop panics.
     fn drop_backend(&self) {
-        let taken = self.lock().take();
-        if let Some(backend) = taken {
+        let mut taken = self.lock().take();
+        if taken.is_none() {
+            return;
+        }
+        // Declared before the backend, so an unwind drops the backend first, then marks.
+        let _released = Released(self);
+        let backend = taken.take();
+        if let Some(backend) = &backend {
             self.presented
                 .store(backend.presented_frames(), Ordering::Relaxed);
-            drop(backend);
-            self.released.store(true, Ordering::Release);
-            (self.signal)();
         }
+        drop(backend);
     }
 
     /// The render thread's lock. A panic in a backend's call poisons it; the backend is still
     /// there to drop, and no other code runs under the lock.
     fn lock(&self) -> MutexGuard<'_, Option<Box<dyn RenderBackend>>> {
         self.backend.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Marks its release and calls the release's signal when it drops, on unwind too.
+struct Released<'a>(&'a Release);
+
+impl Drop for Released<'_> {
+    fn drop(&mut self) {
+        self.0.released.store(true, Ordering::Release);
+        (self.0.signal)();
     }
 }
 
