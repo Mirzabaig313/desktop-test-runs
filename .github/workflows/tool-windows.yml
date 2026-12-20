@@ -1,0 +1,199 @@
+name: tool windows
+
+# The `framebind` tool on Windows: its own tests on every push, and one command of the tool on a
+# scratch app when started by hand. The command is a choice from a fixed list; its value is only
+# compared in `if:` expressions and never reaches a shell, so each step runs a fixed command line.
+
+on:
+  push:
+    paths-ignore:
+      - ".github/workflows/picture.yml"
+      - ".github/workflows/probe.yml"
+      - "tools/picture.*"
+      - "tools/virtual-mouse.py"
+      - "tools/emit-picture.sh"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "The tool command to run on a scratch app"
+        type: choice
+        required: true
+        default: version
+        options:
+          - version
+          - create
+          - doctor-offline
+          - build
+          - build-release
+          - header-dump
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tool-windows-${{ github.ref }}-${{ github.event_name }}-${{ inputs.command }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # rustup reads the channel, components and targets of framebind/rust-toolchain.toml.
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      # The stub tests (tests/stub.rs) are Unix only; the rest run here.
+      - name: Test the tool
+        run: |
+          set -o pipefail
+          status=0
+          cargo test --locked --no-fail-fast -p framebind-cli 2>&1 | tee "$RUNNER_TEMP/test.log" || status=$?
+          python="$(command -v python3 || command -v python)"
+          "$python" ../tools/annotate.py "$RUNNER_TEMP/test.log"
+          exit "$status"
+
+  command:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      - name: Refuse a command outside the list
+        if: ${{ !contains(fromJSON('["version","create","doctor-offline","build","build-release","header-dump"]'), inputs.command) }}
+        working-directory: .
+        run: |
+          echo "::error title=Command::not one of the listed commands"
+          exit 1
+
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      # actions/cache/restore v6.1.0: the cache windows.yml saves, read only, so these runs add no
+      # entry that could push windows.yml's out of the repository's cache.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo
+            framebind/target
+          key: windows-cargo-${{ hashFiles('framebind/rust-toolchain.toml', 'framebind/Cargo.lock') }}
+          restore-keys: |
+            windows-cargo-
+
+      # The tool from the copied tree, on PATH (as a Windows path) for the steps after this one;
+      # the scratch app goes in the runner's temporary folder.
+      - name: Build the tool
+        run: |
+          cargo build --locked -p framebind-cli
+          cygpath -w "$PWD/target/debug" >>"$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/apps"
+
+      - name: framebind --version
+        if: ${{ inputs.command == 'version' }}
+        working-directory: ${{ runner.temp }}/apps
+        run: |
+          status=0
+          framebind --version >"$RUNNER_TEMP/command.log" 2>&1 || status=$?
+          echo "$status" >"$RUNNER_TEMP/command.status"
+
+      # --offline: the framework's crates are on no registry here, so create leaves the lock.
+      - name: framebind create
+        if: ${{ inputs.command == 'create' || inputs.command == 'doctor-offline' || inputs.command == 'build' || inputs.command == 'build-release' }}
+        working-directory: ${{ runner.temp }}/apps
+        run: |
+          status=0
+          framebind create hello-app --offline >"$RUNNER_TEMP/command.log" 2>&1 || status=$?
+          echo "$status" >"$RUNNER_TEMP/command.status"
+          if [ "$status" -eq 0 ]; then
+            echo "--- files written" >>"$RUNNER_TEMP/command.log"
+            (cd hello-app && find . -type f | LC_ALL=C sort) >>"$RUNNER_TEMP/command.log"
+          fi
+
+      # The steps below run on the app create wrote; when create failed, its log is the report.
+      - name: framebind doctor --offline
+        if: ${{ inputs.command == 'doctor-offline' }}
+        working-directory: ${{ runner.temp }}/apps
+        run: |
+          [ "$(command cat "$RUNNER_TEMP/command.status")" = 0 ] || exit 0
+          status=0
+          (cd hello-app && framebind doctor --offline) >"$RUNNER_TEMP/command.log" 2>&1 || status=$?
+          echo "$status" >"$RUNNER_TEMP/command.status"
+
+      - name: framebind build windows
+        if: ${{ inputs.command == 'build' }}
+        working-directory: ${{ runner.temp }}/apps
+        run: |
+          [ "$(command cat "$RUNNER_TEMP/command.status")" = 0 ] || exit 0
+          status=0
+          (cd hello-app && framebind build windows) >"$RUNNER_TEMP/command.log" 2>&1 || status=$?
+          echo "$status" >"$RUNNER_TEMP/command.status"
+
+      - name: framebind build windows release
+        if: ${{ inputs.command == 'build-release' }}
+        working-directory: ${{ runner.temp }}/apps
+        run: |
+          [ "$(command cat "$RUNNER_TEMP/command.status")" = 0 ] || exit 0
+          status=0
+          (cd hello-app && framebind build windows release) >"$RUNNER_TEMP/command.log" 2>&1 || status=$?
+          echo "$status" >"$RUNNER_TEMP/command.status"
+
+      # The desktop gallery's release exe: its first 4,096 bytes as hex, for the PE reader's test.
+      - name: Header dump of the desktop gallery
+        if: ${{ inputs.command == 'header-dump' }}
+        run: |
+          binary=target/release/framebind-gallery-desktop.exe
+          if ! cargo build --locked --release -p framebind-gallery-desktop >"$RUNNER_TEMP/build.log" 2>&1; then
+            tail -40 "$RUNNER_TEMP/build.log" >"$RUNNER_TEMP/command.log"
+            echo 1 >"$RUNNER_TEMP/command.status"
+            exit 0
+          fi
+          {
+            echo "file: $binary, $(wc -c <"$binary") bytes, sha256 $(sha256sum "$binary" | cut -d' ' -f1)"
+            echo "source: $(tr '\n' ' ' <../SOURCE)"
+            echo "--- od -A x -t x1 -N 4096"
+            od -A x -t x1 -N 4096 "$binary"
+          } >"$RUNNER_TEMP/command.log" 2>&1
+          echo 0 >"$RUNNER_TEMP/command.status"
+
+      # The log in full in the job's log, and as one annotation the run page and the API show.
+      - name: Report
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: |
+          status=$(command cat "$RUNNER_TEMP/command.status" 2>/dev/null || echo missing)
+          # No log when a step before the command failed (the guard, the build of the tool).
+          [ -f "$RUNNER_TEMP/command.log" ] || echo "(no log: a step before the command failed)" >"$RUNNER_TEMP/command.log"
+          command cat "$RUNNER_TEMP/command.log"
+          body=$(head -c 60000 "$RUNNER_TEMP/command.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::notice title=Command (exit $status)::$body"
+          [ "$status" = 0 ]
