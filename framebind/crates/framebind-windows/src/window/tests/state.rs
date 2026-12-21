@@ -11,7 +11,6 @@ use framebind_host::testing::{heap, lines, recording_log};
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
 
-use super::super::input::{InputAnswer, InputMessage, InputReads, PointerReading, Readings};
 use super::super::state::*;
 use super::super::*;
 use crate::background::AppMove;
@@ -34,8 +33,6 @@ enum Step {
     Destroy,
     CheckTimer(u32),
     Erase(usize, Rgba),
-    Input,
-    Cursor(u16),
 }
 
 /// What happened in a test, shared by the client and the calls.
@@ -56,9 +53,6 @@ struct Record {
     rect: Cell<[i32; 4]>,
     /// What the client says to paint the background with.
     page: Cell<Option<Rgba>>,
-    /// The cursor the client asks for, and whether it takes an input message.
-    cursor: Cell<framebind_core::Cursor>,
-    takes_input: Cell<bool>,
 }
 
 impl Record {
@@ -135,48 +129,6 @@ impl WindowCalls for FakeCalls {
     fn destroy(&self) {
         self.0.send_back(Step::Destroy);
     }
-
-    fn set_cursor(&self, system_cursor: u16) {
-        self.0.push(Step::Cursor(system_cursor));
-    }
-}
-
-/// Windows' answers about the input: a mouse at (40, 30) on a client area at (10, 10).
-impl InputReads for FakeCalls {
-    fn pointer_readings(&self, id: u16, _history: bool, into: &mut Readings) {
-        if id == 1 {
-            into.push(PointerReading {
-                pointer_type: 4,
-                flags: 0x0002,
-                at: crate::messages::ScreenPoint { x_px: 40, y_px: 30 },
-                ..PointerReading::default()
-            });
-        }
-    }
-
-    fn client_origin(&self) -> Option<crate::messages::ScreenPoint> {
-        Some(crate::messages::ScreenPoint { x_px: 10, y_px: 10 })
-    }
-
-    fn mouse_is_pointer(&self) -> bool {
-        true
-    }
-
-    fn message_position(&self) -> crate::messages::ScreenPoint {
-        crate::messages::ScreenPoint::default()
-    }
-
-    fn modifiers(&self) -> framebind_core::Modifiers {
-        framebind_core::Modifiers::default()
-    }
-
-    fn base_character(&self, _virtual_key: u16) -> Option<char> {
-        None
-    }
-
-    fn wheel_units(&self, _horizontal: bool) -> u32 {
-        3
-    }
 }
 
 struct FakeClient(Rc<Record>);
@@ -196,26 +148,6 @@ impl WindowClient for FakeClient {
 
     fn background(&self) -> Option<Rgba> {
         self.0.page.get()
-    }
-
-    fn input(&mut self, _message: InputMessage, now_ns: i64) -> InputAnswer {
-        assert_eq!(now_ns, 7, "the frame clock's time");
-        self.0.push(Step::Input);
-        self.0.send(&self.0.inside);
-        let mut answers = self.0.answers.borrow_mut();
-        let answer = if answers.is_empty() {
-            Answer::new(NextWake::Unchanged, WindowAsk::Nothing)
-        } else {
-            answers.remove(0)
-        };
-        InputAnswer {
-            taken: self.0.takes_input.get(),
-            answer,
-        }
-    }
-
-    fn cursor(&self) -> framebind_core::Cursor {
-        self.0.cursor.get()
     }
 
     fn close(self: Box<Self>) -> i32 {
@@ -242,8 +174,6 @@ fn window() -> (Window, Rc<Record>, Arc<Mutex<Vec<String>>>) {
         check_timer_works: Cell::new(true),
         rect: Cell::new([0; 4]),
         page: Cell::new(None),
-        cursor: Cell::new(framebind_core::Cursor::Default),
-        takes_input: Cell::new(true),
     });
     let (logged, log) = recording_log();
     let log: Log = Arc::new(log);
@@ -685,174 +615,4 @@ fn held_input_ends_before_the_wake() {
     assert_eq!(held.take(), Some(WindowEvent::Wake));
     assert_eq!(held.take(), Some(WindowEvent::Check));
     assert_eq!(held.take(), None);
-}
-
-/// A key message, as the window decodes it.
-fn key_message() -> InputMessage {
-    let message = crate::messages::key::key(0x0100, 0x09, 1).expect("a key");
-    InputMessage::Key {
-        message,
-        mods: framebind_core::Modifiers::default(),
-        base: None,
-    }
-}
-
-const WM_SETCURSOR: u32 = 0x0020;
-/// `WM_SETCURSOR`'s `lparam` over the client area, and over the caption.
-const OVER_CLIENT: isize = 1;
-const OVER_CAPTION: isize = 2;
-const ARROW: u16 = 32512;
-const BEAM: u16 = 32513;
-
-#[test]
-fn an_input_message_is_answered_as_the_client_says() {
-    let (window, record, _) = window();
-    assert_eq!(window.input(key_message()), Some(0));
-    record.takes_input.set(false);
-    assert_eq!(window.input(key_message()), None, "to Windows");
-    assert_eq!(record.take(), [Step::Input, Step::Input]);
-}
-
-#[test]
-fn an_input_answer_is_carried_out() {
-    let (window, record, _) = window();
-    record
-        .answers
-        .borrow_mut()
-        .push(Answer::new(NextWake::Vsync, WindowAsk::Close));
-    let _ = window.input(key_message());
-    let mut expected = vec![
-        Step::Input,
-        Step::AskTick,
-        Step::Timer(TimerSetting::Cancel),
-    ];
-    expected.extend(CLOSED);
-    assert_eq!(record.take(), expected);
-}
-
-#[test]
-fn the_cursor_shows_over_the_client_area_only() {
-    let (window, record, _) = window();
-    record.cursor.set(framebind_core::Cursor::Text);
-    let _ = window.input(key_message());
-    record.take();
-    assert_eq!(window.message(WM_SETCURSOR, 0, OVER_CLIENT), Some(1));
-    assert_eq!(record.take(), [Step::Cursor(BEAM)]);
-    assert_eq!(
-        window.message(WM_SETCURSOR, 0, OVER_CAPTION),
-        None,
-        "Windows' own"
-    );
-    assert!(record.take().is_empty());
-}
-
-#[test]
-fn a_new_cursor_shows_at_once_while_the_pointer_is_inside() {
-    let (window, record, _) = window();
-    window.message(WM_SETCURSOR, 0, OVER_CLIENT);
-    assert_eq!(record.take(), [Step::Cursor(ARROW)]);
-    record.cursor.set(framebind_core::Cursor::Text);
-    let _ = window.input(key_message());
-    assert_eq!(record.take(), [Step::Input, Step::Cursor(BEAM)]);
-    let _ = window.input(key_message());
-    assert_eq!(record.take(), [Step::Input], "unchanged");
-    // The mouse leaves the window: a later change waits until it is back.
-    window.message(WM_SIZE, RESTORED, sides(800, 600));
-    window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0);
-    window.message(WM_POINTERLEAVE, MOUSE_HOVER, 0);
-    record.take();
-    record.cursor.set(framebind_core::Cursor::Pointer);
-    let _ = window.input(key_message());
-    assert_eq!(record.take(), [Step::Input]);
-}
-
-const WM_POINTERUPDATE: u32 = 0x0245;
-const WM_POINTERUP: u32 = 0x0247;
-const WM_POINTERLEAVE: u32 = 0x024A;
-/// The `wparam` of the mouse's message (pointer 1, in range), and of a pointer Windows does not
-/// know (pointer 9).
-const MOUSE_HOVER: usize = 1 | 0x0002 << 16;
-const UNKNOWN_HOVER: usize = 9 | 0x0002 << 16;
-
-#[test]
-fn the_cursor_is_set_on_a_hover_with_no_cursor_message() {
-    let (window, record, _) = window();
-    window.message(WM_SIZE, RESTORED, sides(800, 600));
-    record.take();
-    window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0);
-    assert_eq!(record.take(), [Step::Input, Step::Cursor(ARROW)]);
-    window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0);
-    assert_eq!(record.take(), [Step::Input], "set already");
-    record.cursor.set(framebind_core::Cursor::Text);
-    window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0);
-    assert_eq!(record.take(), [Step::Input, Step::Cursor(BEAM)]);
-}
-
-#[test]
-fn another_pointers_leave_keeps_the_mouse_inside() {
-    let (window, record, _) = window();
-    window.message(WM_SIZE, RESTORED, sides(800, 600));
-    window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0);
-    window.message(WM_POINTERLEAVE, UNKNOWN_HOVER, 0);
-    record.take();
-    record.cursor.set(framebind_core::Cursor::Text);
-    let _ = window.input(key_message());
-    assert_eq!(record.take(), [Step::Input, Step::Cursor(BEAM)]);
-}
-
-#[test]
-fn a_lift_while_the_client_runs_ends_the_input() {
-    let (window, record, _) = window();
-    record.inside.set(Some((WM_POINTERUP, MOUSE_HOVER, 0)));
-    window.message(WM_SIZE, RESTORED, sides(800, 600));
-    let steps = record.take();
-    assert_eq!(steps.first(), Some(&sized(800, 600, 1.0)));
-    assert!(
-        steps.contains(&Step::Event(WindowEvent::InputLost)),
-        "the press ends: {steps:?}"
-    );
-    assert!(!steps.contains(&Step::Input), "the lift was not told");
-}
-
-#[test]
-fn a_pointer_message_reaches_the_client_once_it_has_a_size() {
-    let (window, record, _) = window();
-    let answer = window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0);
-    assert_eq!(answer, Some(0), "every pointer message is answered");
-    assert!(record.take().is_empty(), "no size: not told");
-    window.message(WM_SIZE, RESTORED, sides(800, 600));
-    record.take();
-    assert_eq!(window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0), Some(0));
-    assert_eq!(record.take(), [Step::Input, Step::Cursor(ARROW)]);
-    // A pointer Windows does not know of: a message another process made up.
-    assert_eq!(window.message(WM_POINTERUPDATE, UNKNOWN_HOVER, 0), Some(0));
-    assert!(record.take().is_empty());
-}
-
-#[test]
-fn input_while_the_client_runs_goes_to_windows() {
-    let (window, record, _) = window();
-    // A key message sent while the client takes the size.
-    record.inside.set(Some((0x0100, 0x09, 1)));
-    window.message(WM_SIZE, RESTORED, sides(800, 600));
-    assert_eq!(
-        record.take(),
-        [sized(800, 600, 1.0)],
-        "the key was not told"
-    );
-    assert!(window.is_client_free());
-}
-
-#[test]
-fn an_input_message_makes_no_heap_operation() {
-    let (window, _record, _) = window();
-    window.message(WM_SIZE, RESTORED, sides(800, 600));
-    let _ = window.input(key_message());
-    // The record keeps its room: nothing is taken from it here.
-    let _serial = heap::exclusive();
-    let ops = heap::ops_here(|| {
-        window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0);
-        window.message(0x0100, 0x09, 1);
-    });
-    assert_eq!(ops, 0);
 }

@@ -89,8 +89,12 @@ mod held_backend;
 )]
 mod input;
 #[cfg_attr(
-    not(any(test, target_os = "windows")),
-    expect(dead_code, reason = "reached by the Windows start and the tests only")
+    not(test),
+    expect(
+        dead_code,
+        reason = "the input messages' parts wait for the window's input; on another target the \
+                  Windows start is not built"
+    )
 )]
 mod keys;
 #[cfg_attr(
@@ -99,8 +103,12 @@ mod keys;
 )]
 mod log_sink;
 #[cfg_attr(
-    not(any(test, target_os = "windows")),
-    expect(dead_code, reason = "reached by the Windows start and the tests only")
+    not(test),
+    expect(
+        dead_code,
+        reason = "the input messages' parts wait for the window's input; on another target the \
+                  Windows start is not built"
+    )
 )]
 mod messages;
 #[cfg_attr(

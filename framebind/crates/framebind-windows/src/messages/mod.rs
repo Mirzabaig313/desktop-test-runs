@@ -7,9 +7,7 @@
 //! The Win32 constants are written out here, each under its Win32 name, because the
 //! decoders build on every target and the Windows bindings on Windows alone.
 
-pub(crate) mod buttons;
 pub(crate) mod character;
-pub(crate) mod cursor;
 pub(crate) mod key;
 pub(crate) mod pointer;
 pub(crate) mod wheel;

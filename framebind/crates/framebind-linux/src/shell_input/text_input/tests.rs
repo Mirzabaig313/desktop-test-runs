@@ -667,3 +667,44 @@ fn nothing_of_a_secret_is_read() {
     assert!(view.surrounding.is_none() && view.rectangle.is_none());
     assert!(caret_rectangle(&window.fixture.driver.core).is_none());
 }
+
+#[test]
+fn the_caret_stays_put_at_fractional_scales() {
+    let mut window = window();
+    window.commit("abc");
+    window.done(1);
+    let at_one = caret_rectangle(&window.fixture.driver.core).expect("a caret at scale 1");
+    let box_at_one = window
+        .fixture
+        .driver
+        .core
+        .app()
+        .ime_rect(3, 3)
+        .expect("its box");
+    // The shell's own scale step: the default size in dp, at the compositor's 120ths.
+    let mut window_scale = crate::wayland::scale::WindowScale::new(true);
+    let outputs = crate::wayland::outputs::Outputs::default();
+    for (step, scale_120ths) in [150_u32, 180].into_iter().enumerate() {
+        assert!(window_scale.fractional_scale(scale_120ths));
+        let asked = framebind_host::driver::Configure::default();
+        let configure = window_scale.configure(asked, &outputs).configure;
+        let scale = configure.scale;
+        let at = T + FRAME_NS * (10 + 10 * i64::try_from(step).expect("small"));
+        let next = window.fixture.configure(configure, at);
+        window.fixture.settle(next, at + FRAME_NS);
+        let core = &window.fixture.driver.core;
+        assert_eq!(core.density(), scale, "the app lays out at {scale}");
+        let scaled_box = core.app().ime_rect(3, 3).expect("its box");
+        assert!(
+            scaled_box[3] > box_at_one[3],
+            "the box in px grows with the scale"
+        );
+        let rect = caret_rectangle(core).expect("a caret");
+        for (side, (now, then)) in rect.iter().zip(at_one).enumerate() {
+            assert!(
+                (now - then).abs() <= 1,
+                "side {side} at {scale}: {now} in surface units, {then} at scale 1"
+            );
+        }
+    }
+}

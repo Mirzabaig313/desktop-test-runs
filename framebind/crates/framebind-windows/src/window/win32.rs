@@ -14,7 +14,6 @@ use std::num::NonZero;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use framebind_core::Modifiers;
 use framebind_host::boundary::guard_callback;
 use framebind_host::host::Log;
 use framebind_host::surface::SurfaceWindow;
@@ -37,16 +36,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use super::input::{InputReads, Readings};
 use super::sizing::default_client_px;
 use super::state::{WindowCalls, WindowState};
 use super::table::WindowTable;
 use super::{CHECK_TIMER_ID, ShowAs, WM_VSYNC, WindowClient, WindowEvent, colorref, show_command};
 use crate::event_loop::TimerSetting;
 use crate::event_loop::waits::{Waits, now_ns};
-use crate::input::win32 as input;
 use crate::log_sink::write_line;
-use crate::messages::ScreenPoint;
 use crate::messages::window::WindowRect;
 use crate::surface::Win32Surface;
 use crate::vsync::clock::SystemClock;
@@ -83,7 +79,7 @@ impl WindowRef {
         unsafe { Win32Surface::new(self.hinstance, self.hwnd) }
     }
 
-    pub(crate) fn hwnd(self) -> HWND {
+    fn hwnd(self) -> HWND {
         HWND(std::ptr::with_exposed_provenance_mut(
             self.hwnd.get().cast_unsigned(),
         ))
@@ -346,40 +342,6 @@ impl WindowCalls for Win32Calls {
         if let Some(at) = self.at.take() {
             destroy(at);
         }
-    }
-
-    fn set_cursor(&self, system_cursor: u16) {
-        input::show_cursor(system_cursor);
-    }
-}
-
-impl InputReads for Win32Calls {
-    fn pointer_readings(&self, id: u16, history: bool, into: &mut Readings) {
-        input::pointer_readings(id, history, into);
-    }
-
-    fn client_origin(&self) -> Option<ScreenPoint> {
-        input::client_origin(self.at.get()?.hwnd())
-    }
-
-    fn mouse_is_pointer(&self) -> bool {
-        input::mouse_is_pointer()
-    }
-
-    fn message_position(&self) -> ScreenPoint {
-        input::message_position()
-    }
-
-    fn modifiers(&self) -> Modifiers {
-        input::modifiers_held()
-    }
-
-    fn base_character(&self, virtual_key: u16) -> Option<char> {
-        input::key_character(virtual_key)
-    }
-
-    fn wheel_units(&self, horizontal: bool) -> u32 {
-        input::wheel_units(horizontal)
     }
 }
 

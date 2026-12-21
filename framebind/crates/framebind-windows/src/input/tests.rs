@@ -15,7 +15,9 @@ const HIGH: usize = 0xD83D;
 const LOW: usize = 0xDE02;
 
 fn typed(input: &mut super::WindowsInput, unit: usize) -> Option<KeyStep> {
-    input.keys.character(WM_CHAR, unit, 1, Modifiers::default())
+    input
+        .keys
+        .character(WM_CHAR, unit, 1, Modifiers::default(), false)
 }
 
 #[test]

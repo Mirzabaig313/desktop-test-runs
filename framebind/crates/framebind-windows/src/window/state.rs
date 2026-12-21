@@ -16,8 +16,6 @@ use framebind_host::host::viewport::Viewport;
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
 
-use super::cursor::CursorPlace;
-use super::input::{InputMessage, InputReads, decode};
 use super::sizing::Sizing;
 use super::{
     Answer, CHECK_TIMER_ID, LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, ShowAs, WM_CLOSE, WM_DESTROY,
@@ -25,8 +23,6 @@ use super::{
 };
 use crate::background::{AppMove, Background};
 use crate::event_loop::TimerSetting;
-use crate::messages::cursor::{over_client, system_cursor};
-use crate::messages::pointer::{PointerStep, is_pointer_message};
 use crate::messages::window::{
     SizeChange, WM_DPICHANGED, WM_SIZE, WindowRect, dpi_change, input_lost, size,
 };
@@ -35,9 +31,9 @@ use crate::vsync::VsyncNews;
 /// The entry name of a panic in the client's close: `panic=window_close`.
 const CLOSE_ENTRY: &str = "window_close";
 
-/// What the state asks of Windows, for its one window, beside what it reads of the input. Those
-/// marked so can send the window a message before they return.
-pub(crate) trait WindowCalls: InputReads {
+/// What the state asks of Windows, for its one window. Those marked so can send the window a
+/// message before they return.
+pub(crate) trait WindowCalls {
     /// The frame clock.
     fn now_ns(&self) -> i64;
     /// Sets, cancels or keeps the deadline timer; false when Windows refuses.
@@ -63,9 +59,6 @@ pub(crate) trait WindowCalls: InputReads {
     fn show(&self, how: ShowAs);
     /// Destroys the window. **Sends messages.**
     fn destroy(&self);
-    /// Shows the system cursor of that number (`messages::cursor::system_cursor`). It sends
-    /// nothing.
-    fn set_cursor(&self, system_cursor: u16);
 }
 
 /// Events that came while the client ran: the newest of each kind, so their number is bounded.
@@ -147,8 +140,6 @@ pub(crate) struct WindowState<C> {
     page: Cell<Option<Rgba>>,
     /// The process's exit code, once the window is closed.
     exit: Cell<Option<i32>>,
-    /// The mouse's place and the cursor set last (`super::cursor`).
-    cursor: Cell<CursorPlace>,
     pub(super) calls: C,
     errors: Log,
 }
@@ -168,7 +159,6 @@ impl<C: WindowCalls> WindowState<C> {
             background: RefCell::new(Background::new()),
             page: Cell::new(None),
             exit: Cell::new(None),
-            cursor: Cell::new(CursorPlace::new()),
             calls,
             errors,
         }
@@ -178,25 +168,9 @@ impl<C: WindowCalls> WindowState<C> {
     /// handle (`DefWindowProcW`). A message that ends the input is told and still goes to
     /// Windows, which has its own steps for it (the focus, a modal loop's end).
     pub(crate) fn message(&self, msg: u32, wparam: usize, lparam: isize) -> Option<isize> {
-        #[cfg(test)]
-        super::seen::note(msg, lparam);
         if input_lost(msg, wparam) {
             self.deliver(WindowEvent::InputLost);
             return None;
-        }
-        if let Some(inside) = over_client(msg, lparam) {
-            return self.cursor_message(inside);
-        }
-        let told = self.sizing.get().told();
-        let now_ns = self.calls.now_ns();
-        let decoded = decode((msg, wparam, lparam), &self.calls, told, now_ns);
-        let answer = decoded.and_then(|input| self.input(input));
-        // Windows leaves an app that takes only some pointer messages undefined: all are answered.
-        if is_pointer_message(msg) {
-            return Some(0);
-        }
-        if decoded.is_some() {
-            return answer;
         }
         match msg {
             WM_SIZE => return self.size_message(wparam, lparam),
@@ -242,38 +216,6 @@ impl<C: WindowCalls> WindowState<C> {
         let mut held = self.held.get();
         held.hold(event);
         self.held.set(held);
-        self.run_held();
-    }
-
-    /// Tells the client one input message, and answers it: `Some(0)` when the client took it,
-    /// `None` when it is Windows' to handle (a pointer message is answered by [`Self::message`]
-    /// all the same). One that comes while the client runs is not told: it cannot wait, and the
-    /// client cannot be asked. A pointer's lift or cancel among them holds the end of the input
-    /// (`WindowEvent::InputLost`), so no press stays open. The events held meanwhile run after it.
-    /// A mouse's pointer message first tells the cursor where the mouse is.
-    ///
-    /// No heap operation of its own.
-    pub(crate) fn input(&self, message: InputMessage) -> Option<isize> {
-        if let InputMessage::Pointer { message, samples } = &message {
-            self.update_cursor(|place| place.pointer(message, samples.as_slice().last()));
-        }
-        let answer = {
-            let Ok(mut client) = self.client.try_borrow_mut() else {
-                self.hold_lost_lift(&message);
-                return None;
-            };
-            let client = client.as_mut()?;
-            let answer = client.input(message, self.calls.now_ns());
-            self.after_client(&**client);
-            answer
-        };
-        self.carry_out(answer.answer);
-        self.run_held();
-        answer.taken.then_some(0)
-    }
-
-    /// The events held, each told and its answer carried out, and a held close.
-    fn run_held(&self) {
         loop {
             // The client is free from here on in each turn: a call that sends a message back
             // finds it so.
@@ -342,45 +284,8 @@ impl<C: WindowCalls> WindowState<C> {
         let event = held.take();
         self.held.set(held);
         let answer = client.event(event?, self.calls.now_ns());
-        self.after_client(&**client);
-        Some(answer)
-    }
-
-    /// What is read of the client after each call: the background and the cursor. A new cursor
-    /// shows at once while the pointer is over the client area.
-    fn after_client(&self, client: &dyn WindowClient) {
         self.page.set(client.background());
-        let cursor = client.cursor();
-        if let Some(set) = self.update_cursor(|place| place.asked(cursor)) {
-            self.calls.set_cursor(system_cursor(set));
-        }
-    }
-
-    fn update_cursor<T>(&self, change: impl FnOnce(&mut CursorPlace) -> T) -> T {
-        let mut place = self.cursor.get();
-        let done = change(&mut place);
-        self.cursor.set(place);
-        done
-    }
-
-    /// A pointer's lift or cancel that came while the client ran, which it cannot be told: the
-    /// input ends once it returns, so no press stays open.
-    fn hold_lost_lift(&self, message: &InputMessage) {
-        let InputMessage::Pointer { message, .. } = message else {
-            return;
-        };
-        if matches!(message.step, PointerStep::Up | PointerStep::Cancel) {
-            let mut held = self.held.get();
-            held.hold(WindowEvent::InputLost);
-            self.held.set(held);
-        }
-    }
-
-    /// Windows asks which cursor shows: the app's over the client area; its own elsewhere.
-    fn cursor_message(&self, inside: bool) -> Option<isize> {
-        let set = self.update_cursor(|place| place.set_cursor_message(inside))?;
-        self.calls.set_cursor(system_cursor(set));
-        Some(1)
+        Some(answer)
     }
 
     fn carry_out(&self, answer: Answer) {

@@ -2,7 +2,6 @@
 //! (`win32`).
 
 mod background;
-mod input;
 mod show;
 mod sizing;
 mod state;
