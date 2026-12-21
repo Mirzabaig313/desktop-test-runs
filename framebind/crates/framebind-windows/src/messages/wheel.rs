@@ -58,6 +58,26 @@ pub(crate) fn wheel(msg: u32, wparam: usize, lparam: isize) -> Option<WheelMessa
 }
 
 impl WheelMessage {
+    /// A wheel's turn of `delta` (120 a notch), where the pointer is `at`: what a pointer wheel
+    /// message's own record says, or an old wheel message with the position Windows kept for it.
+    pub(crate) const fn new(horizontal: bool, delta: i16, at: ScreenPoint) -> WheelMessage {
+        WheelMessage {
+            horizontal,
+            delta,
+            at,
+        }
+    }
+
+    /// Whether the wheel was tilted, or a horizontal one turned.
+    pub(crate) fn is_horizontal(self) -> bool {
+        self.horizontal
+    }
+
+    /// How far, 120 a notch.
+    pub(crate) fn delta(self) -> i16 {
+        self.delta
+    }
+
     /// The scroll step for the app, over a client area whose corner is at `origin` on the
     /// screen; `None` when it moves nothing or a setting is out of range.
     ///

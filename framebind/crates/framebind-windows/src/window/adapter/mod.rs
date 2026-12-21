@@ -19,12 +19,16 @@ use framebind_render::color::Rgba;
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 
+use super::input::{InputAnswer, InputMessage};
 use super::{Answer, ShowAs, WindowAsk, WindowClient, WindowEvent};
 use crate::backend_choice::{Refusal, StartOrder};
 use crate::background::AppMove;
 
 use crate::held_backend::{Release, hold};
 use crate::input::WindowsInput;
+use crate::input::keyboard::KeyboardEvents;
+use crate::input::pointer::PointerEvents;
+use framebind_core::Cursor;
 
 #[cfg(test)]
 mod tests;
@@ -175,8 +179,56 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
             WindowEvent::Check => (NextWake::Unchanged, self.check_step()),
             WindowEvent::CloseAsked => (NextWake::Unchanged, WindowAsk::Close),
         };
-        let ending = self.failed.is_some() || self.driver.exit_code().is_some();
-        Answer::new(next, if ending { WindowAsk::Close } else { ask })
+        self.answer(next, ask)
+    }
+
+    /// A pointer or wheel message the window took is answered by the window, so Windows makes no
+    /// mouse message of it; a key or character goes to Windows when the app left it.
+    fn input(&mut self, message: InputMessage, now_ns: i64) -> InputAnswer {
+        let driver = &mut self.driver;
+        let (taken, next) = match message {
+            InputMessage::Pointer { message, samples } => {
+                let next = driver.pointer(message, samples.as_slice(), now_ns);
+                (next.is_some(), next)
+            }
+            InputMessage::Wheel {
+                wheel,
+                settings,
+                origin,
+            } => {
+                let next = driver.wheel(wheel, settings, origin, now_ns);
+                (next.is_some(), next)
+            }
+            InputMessage::Key {
+                message,
+                mods,
+                base,
+            } => {
+                let answer = driver.key(message, mods, base, now_ns);
+                (answer.taken, Some(answer.next))
+            }
+            InputMessage::Character {
+                msg,
+                wparam,
+                lparam,
+                mods,
+            } => {
+                let answer = driver.character(msg, wparam, lparam, mods, now_ns);
+                (
+                    answer.is_some_and(|answer| answer.taken),
+                    answer.map(|answer| answer.next),
+                )
+            }
+        };
+        let next = next.unwrap_or(NextWake::Unchanged);
+        InputAnswer {
+            taken,
+            answer: self.answer(next, WindowAsk::Nothing),
+        }
+    }
+
+    fn cursor(&self) -> Cursor {
+        self.driver.core.cursor()
     }
 
     /// The app's page colour until a frame was presented: a window shown before its first
@@ -203,6 +255,14 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         }
         self.driver.finish(self.failed.unwrap_or(CLOSED_EXIT_CODE));
         self.driver.exit_code().unwrap_or(CLOSED_EXIT_CODE)
+    }
+}
+
+impl<W: SurfaceWindow, C> DriverClient<W, C> {
+    /// `ask`, or the close once the app has an exit code or its start failed.
+    fn answer(&self, next: NextWake, ask: WindowAsk) -> Answer {
+        let ending = self.failed.is_some() || self.driver.exit_code().is_some();
+        Answer::new(next, if ending { WindowAsk::Close } else { ask })
     }
 }
 

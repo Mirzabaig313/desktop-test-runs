@@ -6,6 +6,7 @@ use framebind_host::host::{
 };
 
 use super::super::ScreenPoint;
+use super::super::buttons::OtherButtons;
 use super::super::pointer::*;
 use super::{position, words};
 
@@ -109,6 +110,7 @@ fn a_pointer_message_decodes_its_id_and_position() {
             }),
             first_button: true,
             primary: false,
+            other_buttons: OtherButtons::NONE,
         })
     );
     assert!(message(WM_POINTERDOWN, 7, PRESSED | PRIMARY).primary);
@@ -416,4 +418,39 @@ fn the_performance_counter_becomes_nanoseconds() {
     assert_eq!(counter_ns(1 << 40, 10_000_000), 109_951_162_777_600);
     assert_eq!(counter_ns(5, 0), 0, "no clock is no time");
     assert_eq!(counter_ns(u64::MAX, 1), 0, "past an i64 is no time");
+}
+
+#[test]
+fn a_mouse_with_another_button_down_hovers() {
+    let mut table = PointerTable::new();
+    let right_drag = message(WM_POINTERUPDATE, 1, IN_RANGE | IN_CONTACT | SECOND_BUTTON);
+    let route = table.route(right_drag, input(PT_MOUSE));
+    assert!(matches!(route.press, PressCall::Nothing));
+    assert_eq!(hovered(route), (3.0, 4.0, 50));
+    assert!(!table.is_pressed());
+}
+
+#[test]
+fn a_first_button_pressed_after_another_presses() {
+    let mut table = PointerTable::new();
+    let right = message(WM_POINTERDOWN, 1, IN_RANGE | IN_CONTACT | SECOND_BUTTON);
+    let _ = table.route(right, input(PT_MOUSE));
+    let both = IN_RANGE | IN_CONTACT | FIRST_BUTTON | SECOND_BUTTON;
+    let route = table.route(message(WM_POINTERUPDATE, 1, both), input(PT_MOUSE));
+    let sample = touch(route);
+    assert_eq!((sample.action, sample.pointer), (ACTION_DOWN, 0));
+    assert!(table.is_pressed());
+}
+
+#[test]
+fn the_mouse_keeps_one_id_for_its_buttons() {
+    let mut table = PointerTable::new();
+    assert_eq!(table.mouse_pointer(9), Some(0), "the lowest free place");
+    press(&mut table, 4, PT_TOUCH);
+    press(&mut table, 9, PT_MOUSE);
+    assert_eq!(table.mouse_pointer(9), Some(1), "its first button's place");
+    for id in 10..40 {
+        press(&mut table, id, PT_TOUCH);
+    }
+    assert_eq!(table.mouse_pointer(77), None, "every place taken");
 }

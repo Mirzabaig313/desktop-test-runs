@@ -36,6 +36,12 @@ struct Seen {
     window_at_close: Option<bool>,
     /// How many times the client closed.
     closes: u32,
+    /// The input messages the client was told; it takes the wheel and Left, and nothing else.
+    inputs: u32,
+    /// The wheel's turns it was told.
+    wheels: u32,
+    /// The key messages it was told.
+    keys: u32,
 }
 
 struct Client {
@@ -65,6 +71,32 @@ impl WindowClient for Client {
         }
     }
 
+    fn input(&mut self, message: input::InputMessage, _now_ns: i64) -> input::InputAnswer {
+        const VK_LEFT: u16 = 0x25;
+        let mut seen = self.seen.borrow_mut();
+        seen.inputs += 1;
+        let taken = match message {
+            input::InputMessage::Wheel { .. } => {
+                seen.wheels += 1;
+                true
+            }
+            input::InputMessage::Key { message, .. } => {
+                seen.keys += 1;
+                message.virtual_key == VK_LEFT
+            }
+            _ => false,
+        };
+        input::InputAnswer {
+            taken,
+            answer: Answer::new(NextWake::Unchanged, WindowAsk::Nothing),
+        }
+    }
+
+    /// The beam, so the window's cursor is not the arrow any window shows.
+    fn cursor(&self) -> framebind_core::Cursor {
+        framebind_core::Cursor::Text
+    }
+
     fn close(self: Box<Self>) -> i32 {
         let mut seen = self.seen.borrow_mut();
         seen.window_at_close = Some(is_window(self.window));
@@ -83,6 +115,8 @@ struct Rig {
 fn open(first: Option<WindowAsk>, ticks_left: Option<u32>) -> Rig {
     // Before the process's first window, whichever test makes it.
     assert!(declare_dpi_awareness(), "the process has another awareness");
+    // As the start does: the first test's call takes it for the process.
+    let _ = crate::input::win32::take_mouse_as_pointer();
     let seen = Rc::new(RefCell::new(Seen {
         first,
         ticks_left,
@@ -359,4 +393,183 @@ fn a_panic_in_a_real_window_closes_it() {
     let lines = lines(&rig.lines);
     let panics = lines.iter().filter(|line| *line == "panic=wnd_proc");
     assert_eq!(panics.count(), 1, "{} lines", lines.len());
+}
+
+#[test]
+fn a_made_up_pointer_message_reaches_no_client() {
+    const WM_POINTERDOWN: u32 = 0x0246;
+    let rig = open(None, None);
+    rig.window.start();
+    // A pointer id no device has, in range and in contact, with its first button: what any
+    // process of the session can send.
+    let made_up = 0x7777 | 0x0016 << 16;
+    send(rig.window.window_ref(), WM_POINTERDOWN, made_up, 0);
+    assert_eq!(
+        rig.seen.borrow().inputs,
+        0,
+        "Windows does not know the pointer"
+    );
+    rig.window.close();
+}
+
+#[test]
+fn alt_f4_closes() {
+    const WM_SYSKEYDOWN: u32 = 0x0104;
+    const VK_F4: u16 = 0x73;
+    const VK_MENU: u16 = 0x12;
+    /// One press, the scan code of F4, and Alt held (the context bit).
+    const ALT_F4: isize = 1 | 0x3E << 16 | 1 << 29;
+    let closed = |rig: &Rig| rig.window.exit_code().is_some();
+    // First what any process can send: whether Windows reads the message's Alt bit or the keys
+    // really held. Printed, not asserted: Microsoft does not say.
+    let sent = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
+    sent.window.start();
+    send(
+        sent.window.window_ref(),
+        WM_SYSKEYDOWN,
+        usize::from(VK_F4),
+        ALT_F4,
+    );
+    assert_eq!(sent.seen.borrow().keys, 1, "the client was asked first");
+    pump_until(&sent, 10, closed);
+    println!("sent_alt_f4_closes={}", closed(&sent));
+    sent.window.close();
+    // Then the user's keys, to the window in front.
+    let rig = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
+    rig.window.start();
+    in_front_with_the_keys(&rig);
+    let strokes = [
+        (VK_MENU, false),
+        (VK_F4, false),
+        (VK_F4, true),
+        (VK_MENU, true),
+    ];
+    assert!(
+        crate::input::win32::user::keys(&strokes),
+        "SendInput refused"
+    );
+    pump_until(&rig, 100, closed);
+    assert!(rig.seen.borrow().keys >= 1, "the keys reached the client");
+    let asked = rig.events().contains(&WindowEvent::CloseAsked);
+    assert!(asked, "Windows turned the key it was left into the close");
+    assert_eq!(
+        rig.window.exit_code(),
+        Some(0),
+        "the client closed on the ask"
+    );
+}
+
+/// Runs `turns` turns of the loop at most, each ended by the deadline timer 10 ms on if nothing
+/// else comes first, until `done` holds: no turn waits for ever.
+fn pump_until(rig: &Rig, turns: u32, done: impl Fn(&Rig) -> bool) {
+    let latch = WakeLatch::new(|| {});
+    for _ in 0..turns {
+        if done(rig) {
+            return;
+        }
+        assert!(rig.waits.set_timer(TimerSetting::Fire {
+            due_100ns: -100_000
+        }));
+        if !run_turn(&rig.window, &rig.waits, &latch) {
+            return;
+        }
+    }
+}
+
+/// The window brought to the front and the cursor put on the centre of its client area; prints
+/// the window, the one in front and the one with the keyboard's focus.
+fn in_front_with_the_cursor_inside(rig: &Rig) {
+    use windows::Win32::Foundation::POINT;
+
+    let at = rig.window.window_ref();
+    let (width, height) = client_size(at);
+    let corner = crate::input::win32::client_origin(at.hwnd()).expect("the client area's place");
+    let centre = POINT {
+        x: corner.x_px + (width / 2) as i32,
+        y: corner.y_px + (height / 2) as i32,
+    };
+    crate::input::win32::user::front_with_cursor_at(at.hwnd(), centre);
+    pump_until(rig, 20, |_| false);
+    let (front, focus) = crate::input::win32::user::front_and_focus();
+    println!(
+        "window={:?} foreground={front:?} focus={focus:?}",
+        at.hwnd()
+    );
+}
+
+/// As [`in_front_with_the_cursor_inside`], for keys: the test fails here unless the window is in
+/// front with the keyboard's focus, where the keys it sends go.
+fn in_front_with_the_keys(rig: &Rig) {
+    in_front_with_the_cursor_inside(rig);
+    let hwnd = rig.window.window_ref().hwnd();
+    let (front, focus) = crate::input::win32::user::front_and_focus();
+    assert_eq!(front, hwnd, "the window is in front");
+    assert_eq!(focus, hwnd, "the window has the keyboard's focus");
+}
+
+#[test]
+fn the_wheel_reaches_the_app() {
+    let rig = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
+    rig.window.start();
+    in_front_with_the_cursor_inside(&rig);
+    assert!(crate::input::win32::user::wheel(120), "SendInput refused");
+    pump_until(&rig, 100, |rig| rig.seen.borrow().wheels > 0);
+    println!("wheel_message={:#x}", crate::window::seen::last_wheel());
+    assert_eq!(rig.seen.borrow().wheels, 1, "one turn of the wheel");
+    rig.window.close();
+}
+
+#[test]
+fn the_cursor_is_set() {
+    const IDC_IBEAM: u16 = 32513;
+    let rig = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
+    rig.window.start();
+    let before = crate::window::seen::cursor_messages();
+    in_front_with_the_cursor_inside(&rig);
+    assert!(crate::input::win32::user::nudge(), "SendInput refused");
+    let beam = |_: &Rig| crate::input::win32::user::cursor_shows(IDC_IBEAM);
+    pump_until(&rig, 100, beam);
+    let came = crate::window::seen::cursor_messages() > before;
+    println!("set_cursor_over_client={came}");
+    assert!(
+        crate::input::win32::user::cursor_shows(IDC_IBEAM),
+        "the beam shows"
+    );
+    rig.window.close();
+}
+
+#[test]
+fn alt_left_taken_starts_no_menu_loop() {
+    const VK_MENU: u16 = 0x12;
+    const VK_LEFT: u16 = 0x25;
+    const VK_ESCAPE: u16 = 0x1B;
+    let rig = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
+    rig.window.start();
+    in_front_with_the_keys(&rig);
+    let before = crate::window::seen::menu_loops();
+    // A menu loop is modal and would hold this thread: another thread ends one with Escape.
+    let (finished, finish) = channel::<()>();
+    let guard = std::thread::spawn(move || {
+        if finish.recv_timeout(WAIT) == Err(RecvTimeoutError::Timeout) {
+            let _ = crate::input::win32::user::keys(&[(VK_ESCAPE, false), (VK_ESCAPE, true)]);
+        }
+    });
+    let strokes = [
+        (VK_MENU, false),
+        (VK_LEFT, false),
+        (VK_LEFT, true),
+        (VK_MENU, true),
+    ];
+    assert!(
+        crate::input::win32::user::keys(&strokes),
+        "SendInput refused"
+    );
+    pump_until(&rig, 50, |_| false);
+    drop(finished);
+    guard.join().unwrap_or_else(|_| panic!("the guard thread"));
+    assert_eq!(crate::window::seen::menu_loops(), before, "no menu loop");
+    let keys = rig.seen.borrow().keys;
+    println!("keys_told={keys}");
+    assert!(keys >= 1, "the keys reached the client");
+    rig.window.close();
 }

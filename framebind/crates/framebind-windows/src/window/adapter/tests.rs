@@ -300,11 +300,11 @@ fn losing_the_focus_ends_the_input() {
     let mut rig = rig();
     let _ = rig.client.event(sized(1024, 720, 1.0), 0);
     let keys = &mut rig.client.driver.shell_input.keys;
-    let high = keys.character(WM_CHAR, 0xD83D, 1, Modifiers::default(), false);
+    let high = keys.character(WM_CHAR, 0xD83D, 1, Modifiers::default());
     assert_eq!(high, Some(KeyStep::Stop), "a kept half");
     let _ = rig.client.event(WindowEvent::InputLost, AT);
     let keys = &mut rig.client.driver.shell_input.keys;
-    let low = keys.character(WM_CHAR, 0xDE02, 1, Modifiers::default(), false);
+    let low = keys.character(WM_CHAR, 0xDE02, 1, Modifiers::default());
     assert_eq!(low, Some(KeyStep::PassOn), "the half was forgotten");
 }
 
@@ -413,4 +413,73 @@ fn a_steady_tick_makes_no_heap_operation() {
         let _ = rig.client.background();
     });
     assert_eq!(ops, 0, "a tick, its answer and the background's read");
+}
+
+/// A key message of `virtual_key` with `mods`, as the window decodes it.
+fn key_input(msg: u32, virtual_key: u16, mods: Modifiers) -> crate::window::input::InputMessage {
+    let message = crate::messages::key::key(msg, usize::from(virtual_key), 1).expect("a key");
+    crate::window::input::InputMessage::Key {
+        message,
+        mods,
+        base: None,
+    }
+}
+
+#[test]
+fn a_key_the_app_takes_is_answered_and_others_go_to_windows() {
+    const WM_KEYDOWN: u32 = 0x0100;
+    const WM_SYSKEYDOWN: u32 = 0x0104;
+    const VK_TAB: u16 = 0x09;
+    const VK_F4: u16 = 0x73;
+    let mut rig = rig();
+    let early = rig
+        .client
+        .input(key_input(WM_KEYDOWN, VK_TAB, Modifiers::default()), 0);
+    assert!(!early.taken, "no window size, no input");
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let tab = rig
+        .client
+        .input(key_input(WM_KEYDOWN, VK_TAB, Modifiers::default()), AT);
+    assert!(tab.taken, "the focus moves");
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    let alt_f4 = rig.client.input(key_input(WM_SYSKEYDOWN, VK_F4, alt), AT);
+    assert!(!alt_f4.taken, "Windows closes the window");
+}
+
+#[test]
+fn a_pointer_message_is_answered_by_the_window() {
+    use crate::messages::pointer::{PointerInput, WM_POINTERUPDATE, pointer};
+    use crate::window::input::{InputMessage, Samples};
+
+    let mut rig = rig();
+    let message = pointer(WM_POINTERUPDATE, 1 | 0x0002 << 16, 0).expect("a pointer message");
+    let mut samples = Samples::new();
+    samples.push(PointerInput {
+        pointer_type: 4,
+        x_px: 10.0,
+        y_px: 10.0,
+        client_px: (1024.0, 720.0),
+        time_ns: AT,
+    });
+    let hover = InputMessage::Pointer { message, samples };
+    assert!(
+        !rig.client.input(hover, 0).taken,
+        "no window size, no input"
+    );
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    assert!(rig.client.input(hover, AT).taken);
+}
+
+#[test]
+fn input_after_the_app_ended_asks_for_the_close() {
+    let mut rig = rig();
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    rig.client.driver.finish(5);
+    let answer = rig
+        .client
+        .input(key_input(0x0100, 0x09, Modifiers::default()), AT);
+    assert_eq!(answer.answer.ask, WindowAsk::Close);
 }

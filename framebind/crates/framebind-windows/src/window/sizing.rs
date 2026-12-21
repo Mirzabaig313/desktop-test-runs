@@ -41,6 +41,11 @@ impl Sizing {
         self.scale = scale;
     }
 
+    /// The size and scale the client was told last.
+    pub(crate) fn told(&self) -> Option<Viewport> {
+        self.told
+    }
+
     /// The size and scale to tell the client, once: `None` when it knows them, before the first
     /// size, and for a size out of range, which the client never learns of.
     pub(crate) fn take_change(&mut self) -> Option<Viewport> {

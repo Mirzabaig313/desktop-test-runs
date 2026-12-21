@@ -8,6 +8,7 @@ use framebind_host::host::{
     TOOL_TYPE_MOUSE, TOOL_TYPE_STYLUS,
 };
 
+use super::buttons::OtherButtons;
 use super::{ScreenPoint, high_word, low_word};
 
 pub(crate) const WM_POINTERUPDATE: u32 = 0x0245;
@@ -15,6 +16,8 @@ pub(crate) const WM_POINTERDOWN: u32 = 0x0246;
 pub(crate) const WM_POINTERUP: u32 = 0x0247;
 pub(crate) const WM_POINTERLEAVE: u32 = 0x024A;
 pub(crate) const WM_POINTERCAPTURECHANGED: u32 = 0x024C;
+pub(crate) const WM_POINTERWHEEL: u32 = 0x024E;
+pub(crate) const WM_POINTERHWHEEL: u32 = 0x024F;
 
 /// The flags in the high word of `wparam`.
 const POINTER_MESSAGE_FLAG_INCONTACT: u16 = 0x0004;
@@ -60,6 +63,35 @@ pub(crate) struct PointerMessage {
     pub(crate) first_button: bool,
     /// The primary pointer of its kind: for touch the first finger down, while no other is.
     pub(crate) primary: bool,
+    /// The mouse's other buttons that are down.
+    pub(crate) other_buttons: OtherButtons,
+}
+
+/// Whether `msg` is one of the pointer messages, the two wheels' among them: the window answers
+/// each itself, since Windows leaves what an app does with only some of them undefined.
+pub(crate) fn is_pointer_message(msg: u32) -> bool {
+    matches!(
+        msg,
+        WM_POINTERUPDATE
+            | WM_POINTERDOWN
+            | WM_POINTERUP
+            | WM_POINTERLEAVE
+            | WM_POINTERCAPTURECHANGED
+            | WM_POINTERWHEEL
+            | WM_POINTERHWHEEL
+    )
+}
+
+/// Decodes a pointer wheel message (`WM_POINTERWHEEL`, `WM_POINTERHWHEEL`): the pointer's id and
+/// whether the wheel is horizontal. The delta and the position are the pointer's own record's
+/// (`POINTER_INFO.InputData`, `ptPixelLocation`), never the message's. `None` for any other.
+pub(crate) fn pointer_wheel(msg: u32, wparam: usize) -> Option<(u16, bool)> {
+    let horizontal = match msg {
+        WM_POINTERWHEEL => false,
+        WM_POINTERHWHEEL => true,
+        _ => return None,
+    };
+    Some((low_word(wparam), horizontal))
 }
 
 /// Decodes one pointer message; `None` for any other.
@@ -81,13 +113,14 @@ pub(crate) fn pointer(msg: u32, wparam: usize, lparam: isize) -> Option<PointerM
         at: (msg != WM_POINTERCAPTURECHANGED).then(|| ScreenPoint::from_lparam(lparam)),
         first_button: flags & POINTER_MESSAGE_FLAG_FIRSTBUTTON != 0,
         primary: flags & POINTER_MESSAGE_FLAG_PRIMARY != 0,
+        other_buttons: OtherButtons::from_flags(flags),
     })
 }
 
 /// What the message does not carry, from `GetPointerInfo`: one sample of the pointer. A move
 /// that stands for several samples (`GetPointerInfoHistory`) is routed once for each, oldest
 /// first.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PointerInput {
     /// `POINTER_INFO.pointerType`; any other number once the pointer is gone.
     pub(crate) pointer_type: i32,
@@ -103,7 +136,7 @@ pub(crate) struct PointerInput {
 impl PointerInput {
     /// Whether the position is inside the client area: a captured mouse can be released
     /// outside it.
-    fn is_in_client(self) -> bool {
+    pub(crate) fn is_in_client(self) -> bool {
         let (width_px, height_px) = self.client_px;
         (0.0..width_px).contains(&self.x_px) && (0.0..height_px).contains(&self.y_px)
     }
@@ -199,9 +232,17 @@ impl PointerTable {
     /// cancelled. A pressed mouse stays pressed, since a drag goes on outside the window; when
     /// its lift is lost, its next sample with no button down ends the press.
     pub(crate) fn route(&mut self, message: PointerMessage, input: PointerInput) -> PointerRoute {
+        let mouse_type = tool_type(input.pointer_type) == Some(TOOL_TYPE_MOUSE);
         let place = match (message.step, self.place_of(message.id)) {
             (PointerStep::Down, _) => return self.press(message, input),
-            (PointerStep::Hover, None) => return PointerRoute::hover(hover(input)),
+            // The first button that goes down while another one is comes as an update.
+            (PointerStep::Move, None) if mouse_type && message.first_button => {
+                return self.press(message, input);
+            }
+            // A mouse with only another button down is not pressed: it hovers.
+            (PointerStep::Hover | PointerStep::Move, None) => {
+                return PointerRoute::hover(hover(input));
+            }
             (PointerStep::Leave, None) => return PointerRoute::hover(HoverCall::End),
             (_, None) => return PointerRoute::NOTHING,
             (_, Some(place)) => place,
@@ -326,6 +367,25 @@ impl PointerTable {
             input.y_px,
             input.time_ns,
         ))
+    }
+
+    /// Whether Windows' pointer `id` holds a press.
+    pub(crate) fn holds(&self, id: u16) -> bool {
+        self.place_of(id).is_some()
+    }
+
+    /// Whether a pointer is pressed.
+    pub(crate) fn is_pressed(&self) -> bool {
+        self.places.iter().any(Option::is_some)
+    }
+
+    /// The host's id of the mouse `id` for a button other than the first: the place its first
+    /// button holds, else the lowest place free; `None` with every place taken.
+    pub(crate) fn mouse_pointer(&self, id: u16) -> Option<i32> {
+        let place = self
+            .place_of(id)
+            .or_else(|| self.places.iter().position(Option::is_none))?;
+        i32::try_from(place).ok()
     }
 
     fn place_of(&self, id: u16) -> Option<usize> {
