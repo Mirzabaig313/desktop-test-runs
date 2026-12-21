@@ -2,6 +2,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+mod cff2;
 mod directory;
 mod face;
 
@@ -20,10 +21,11 @@ use directory::Directory;
 pub enum TextError {
     /// The font file could not be read.
     Io(std::io::ErrorKind),
-    /// The bytes are not a usable font: unparseable, a face index past the file's faces, or
-    /// table counts or variation data that do not fit the file, or tables on which a parser or
-    /// the shaper panics while the font is opened (its face or font model built, a short text
-    /// shaped once).
+    /// The bytes are not a usable font: unparseable, no SFNT table directory (a bare `CFF` table
+    /// or a Type 1 font), a face index past the file's faces, no readable `head`, `hhea` or
+    /// `maxp`, units per em outside 16 to 16,384, table counts or variation data that do not fit
+    /// the file, or tables on which a parser or the shaper panics while the font is opened (its
+    /// font model built, a short text shaped once).
     BadFont,
     /// `fonts.xml` is malformed or names no usable default font, or the primary font of a chain
     /// ([`FontCollection::from_chain`](crate::FontCollection::from_chain)) cannot be read or
@@ -110,11 +112,9 @@ impl fmt::Debug for FontData {
 }
 
 /// A font and the bytes it reads ([`FontData`]). It keeps one font model, built when it is
-/// opened, which shaping, line metrics, coverage, the colour format, weight decisions and
-/// outlines read, and the model's instances at the weights it shaped or drew at; the views of
-/// the older crates (`COLR` painting, color bitmaps and `COLR` v0 layers) borrow the bytes and
-/// are created on demand (parsing the table directory is cheap). Faces of one collection file
-/// (`.ttc`) share the file's bytes.
+/// opened, which shaping, line metrics, coverage, the colour format, weight decisions, outlines,
+/// `COLR` painting and color bitmaps read, and the model's instances at the weights it shaped or
+/// drew at. Faces of one collection file (`.ttc`) share the file's bytes.
 ///
 /// A call into the model that panics retires the font: from then on it parses nothing, shapes
 /// every run to no glyphs and rasterises nothing.
@@ -145,9 +145,6 @@ impl Font {
         if !collection_fits(&bytes) || catch_read(|| tables_fit(&bytes, index)) != Some(true) {
             return Err(TextError::BadFont);
         }
-        if !guard::shaper_face_builds(&bytes, index) {
-            return Err(TextError::BadFont);
-        }
         let model = probe::Model::load(&bytes, index).ok_or(TextError::BadFont)?;
         let font = Font {
             bytes,
@@ -155,7 +152,7 @@ impl Font {
             model,
             apple_color_emoji: std::sync::OnceLock::new(),
         };
-        if font.swash_view().is_none() {
+        if font.call(core_tables_read) != Some(true) {
             return Err(TextError::BadFont);
         }
         Ok(font)
@@ -202,9 +199,10 @@ impl Font {
         self.model.call_at(weight, crate::weight::has_wght_axis, f)
     }
 
-    /// Whether a family name record of the face reads "Apple Color Emoji", swash's test for the
-    /// font its `sbix` placement rule is for. Read from the `name` table once, in the model's
-    /// panic boundary, then kept: `false` for a retired font and for a call that panics.
+    /// Whether a family name record of the face reads "Apple Color Emoji", the font the `sbix`
+    /// placement rule of `raster/strike.rs` is for. Read from the `name` table once, in the
+    /// model's panic boundary, then kept: `false` for a retired font and for a call that
+    /// panics.
     pub(crate) fn is_apple_color_emoji(&self) -> bool {
         *self.apple_color_emoji.get_or_init(|| {
             #[cfg(test)]
@@ -245,64 +243,32 @@ impl Font {
         );
     }
 
-    /// A rustybuzz view, for tests that compare with the old crates.
-    #[cfg(test)]
-    pub(crate) fn face(&self) -> Option<rustybuzz::Face<'_>> {
-        if self.is_retired() {
-            return None;
-        }
-        #[cfg(test)]
-        probe::count_parse();
-        rustybuzz::Face::from_slice(&self.bytes, self.index)
-    }
-
-    /// A plain ttf-parser view, for the `COLR` check of [`Font::color_format`] (lighter than
-    /// a rustybuzz face, which also reads the shaping tables).
-    pub(crate) fn ttf_face(&self) -> Option<ttf_parser::Face<'_>> {
-        if self.is_retired() {
-            return None;
-        }
-        #[cfg(test)]
-        probe::count_parse();
-        ttf_parser::Face::parse(&self.bytes, self.index).ok()
-    }
-
-    /// A swash view of the face, for the tests' references to swash: each one is counted
-    /// (`crate::raster::swash_views`). No rasterising path makes one.
-    #[cfg(test)]
-    pub(crate) fn font_ref(&self) -> Option<swash::FontRef<'_>> {
-        crate::raster::note_swash_view();
-        self.swash_view()
-    }
-
-    /// A swash view of the face, not counted: the load's check that swash reads it.
-    fn swash_view(&self) -> Option<swash::FontRef<'_>> {
-        if self.is_retired() {
-            return None;
-        }
-        #[cfg(test)]
-        probe::count_parse();
-        swash::FontRef::from_index(&self.bytes, usize::try_from(self.index).ok()?)
-    }
-
     /// How the font's color glyphs can be drawn, read from its model's tables in its panic
     /// boundary: [`ColorFormat::Mono`] for a retired font.
     pub(crate) fn color_format(&self) -> ColorFormat {
-        let painted = || {
-            self.ttf_face()
-                .is_some_and(|face| face.tables().colr.is_some())
-        };
-        self.call(|model| match color_format_of(model) {
-            ColorFormat::ColrV1 if !painted() => ColorFormat::UnreadableColr,
-            format => format,
-        })
-        .unwrap_or(ColorFormat::Mono)
+        self.call(color_format_of).unwrap_or(ColorFormat::Mono)
     }
 }
 
+/// Whether `head`, `hhea` and `maxp` read and `head`'s units per em are within 16..=16384, the
+/// range of [`units_per_em`] (which the model answers with a default of its own where `head`
+/// says 0, so the table is read here). Every face the framework opened needed these while
+/// ttf-parser read the fonts, and a face without them has no sound metrics: it is refused.
+fn core_tables_read(font: &read_fonts::model::Font) -> bool {
+    use read_fonts::TableProvider;
+    let tables = font.tables();
+    let Ok(head) = tables.head() else {
+        return false;
+    };
+    (16..=16384).contains(&head.units_per_em())
+        && tables.hhea().is_ok()
+        && tables.selected_maxp().is_ok()
+}
+
 /// The colour format of `font`'s tables, in this order: color bitmaps (`sbix`, or `CBDT` with
-/// `CBLC`), `COLR` version 0 layers with a `CPAL`, `COLR` version 1 that read-fonts reads with a
-/// `CPAL` it reads, a `COLR` that cannot be painted, none.
+/// `CBLC`), a `COLR` with version 0 records and a `CPAL`, `COLR` version 1 that read-fonts reads
+/// with a `CPAL` it reads, a `COLR` that cannot be painted, none. Which of a glyph's records is
+/// painted is decided per glyph ([`crate::colr::Records`]).
 ///
 /// A table counts as there when the directory names it within the file, read or not; `sbix`
 /// also needs a `maxp` that reads (read-fonts reads `sbix` by the glyph count, and a `maxp` it
@@ -310,12 +276,10 @@ impl Font {
 /// paint graphs: read-fonts reads its header (14 bytes) and version, and for paint graphs the
 /// version 1 lists (see [`v1_lists_read`]).
 ///
-/// [`Font::color_format`] holds one more rule here: `ColrV1` only when ttf-parser's face also
-/// reads the table and its `CPAL`. ttf-parser refuses more than read-fonts does (a `CPAL`
-/// version past 1, no palettes, palette indices or colour records past the table, a variation
-/// store or delta set index map past the table or unreadable). The `COLR` painter reads the
-/// table through read-fonts; the stricter rule keeps the same fonts `ColrV1` as when
-/// ttf-parser painted them.
+/// The `COLR` painter reads the table through read-fonts, so a table read-fonts reads is
+/// painted: a `CPAL` of any version it reads, with no palettes or with palette indices or colour
+/// records past the table, and a variation store or delta set index map past the table. A paint
+/// that cannot be read where a glyph is drawn leaves that glyph to its outline.
 fn color_format_of(font: &read_fonts::model::Font) -> ColorFormat {
     use read_fonts::{ReadError, TableProvider};
     // Whether a read of a table found it, and what it needs, in the directory.
@@ -334,7 +298,7 @@ fn color_format_of(font: &read_fonts::model::Font) -> ColorFormat {
             ColorFormat::Layers
         }
         // Version 1 with only paint graphs, which `colr` paints from the graphs, with palette 0
-        // from the `CPAL`; a font with version 0 records is painted from those, as above.
+        // from the `CPAL`; a font with version 0 records is `Layers`, as above.
         Ok(colr) if colr.version() == 1 && cpal.is_ok() && v1_lists_read(colr) => {
             ColorFormat::ColrV1
         }
@@ -419,19 +383,18 @@ pub(crate) fn os2(font: &read_fonts::model::Font) -> Option<read_fonts::tables::
 /// has `cmap`'s format, and the shaper maps through it first). Real fonts have at most ten
 /// (one per platform and encoding). A work bound, not a guard against a panic: with the check
 /// off, `cmap` tables of 65, 2,000 and 65,535 records open and shape with no panic in
-/// read-fonts, harfrust, ttf-parser or swash (checked 2026-12-12). It keeps the walks over the
-/// records of both tables short: read-fonts' choice of a subtable, made for the shaper and
-/// again for the coverage scan ([`crate::fallback`]), and ttf-parser's lookups.
+/// read-fonts and harfrust (checked 2026-12-12). It keeps the walks over the records of both
+/// tables short: read-fonts' choice of a subtable, made for the shaper and again for the
+/// coverage scan ([`crate::fallback`]).
 const MAX_CMAP_RECORDS: u16 = 64;
 
 /// Whether the face count of a font collection's header fits the file: its list of face
 /// offsets (4 bytes each, after a 12-byte header) lies within `bytes`. A file that is no
 /// collection fits. Read from the raw header, so it runs before any parser reads a collection's
 /// directory, and before the scan for a PostScript name. With the check off, a count of
-/// `u32::MAX` trips ttf-parser's debug assertion while the shaper's face check builds its face
-/// (caught there, so the font is refused), and read-fonts refuses the file without a panic
-/// (checked 2026-12-12). It protects ttf-parser, which reads every loaded face until the old
-/// crates leave.
+/// `u32::MAX` is refused by read-fonts without a panic (checked 2026-12-12): the check is a
+/// cheap refusal of a header that lies, before read-fonts reads the file, and guards no known
+/// panic.
 pub(crate) fn collection_fits(bytes: &[u8]) -> bool {
     bytes.get(..4) != Some(b"ttcf")
         || be32(bytes, 8)
@@ -440,40 +403,37 @@ pub(crate) fn collection_fits(bytes: &[u8]) -> bool {
 
 /// The tags whose tables the pre-pass checks.
 const CHECKED_TAGS: [&[u8; 4]; 9] = [
-    b"cmap", b"DMAP", b"COLR", b"fvar", b"CFF2", b"HVAR", b"VVAR", b"MVAR", b"GDEF",
+    b"cmap", b"DMAP", b"COLR", b"CFF2", b"fvar", b"HVAR", b"VVAR", b"MVAR", b"GDEF",
 ];
 
-/// Whether every reader takes face `index` of `bytes` from one directory
-/// ([`directory::lists_agree`]), which names each checked tag at most
-/// [`directory::MAX_TABLES_PER_TAG`] times, and its tables pass [`counts_fit`] and
-/// [`variation_stores_fit`], from one read of the directory.
+/// Whether face `index` of `bytes` has an SFNT directory that names each checked tag at most
+/// [`directory::MAX_TABLES_PER_TAG`] times, and whose tables pass [`counts_fit`],
+/// [`variation_stores_fit`] and [`cff2::region_indexes_fit`], from one read of the directory.
 fn tables_fit(bytes: &[u8], index: u32) -> bool {
-    if !directory::lists_agree(bytes, index) {
-        return false;
-    }
     let directory = Directory::read(bytes, index);
-    directory.few_of_each(&CHECKED_TAGS)
+    // read-fonts also opens a bare `CFF` table as a font, which is no format the framework
+    // reads: a face needs its SFNT directory.
+    directory.is_read()
+        && directory.few_of_each(&CHECKED_TAGS)
         && counts_fit(&directory)
         && variation_stores_fit(&directory)
+        && directory.tables(b"CFF2").all(cff2::region_indexes_fit)
 }
 
 /// Whether every `cmap` and `DMAP` table has at most [`MAX_CMAP_RECORDS`] encoding records,
-/// and the 32-bit counts of the variable-length lists we and ttf-parser read fit their tables:
+/// and the 32-bit counts of the variable-length lists we read fit their tables:
 /// the groups of each format 12 and 13 subtable of either table, the selector records and the
 /// two kinds of UVS table of each format 14 subtable, and the BaseGlyphList, LayerList and
 /// ClipList of a version 1 `COLR` table. Checked on every table of the tag in the face's
 /// [`Directory`], before any parser sees the tables (the collection header's own count is
-/// checked first, by [`collection_fits`]). A face whose directory cannot be read passes here
-/// and is refused by the parsers.
+/// checked first, by [`collection_fits`]). A face whose directory cannot be read is refused
+/// before this runs, by [`tables_fit`].
 ///
-/// What each count protects now (each fixture read with its check off, 2026-12-12): read-fonts
-/// and harfrust read every fixture without a panic. A count near `u32::MAX` trips ttf-parser's
-/// debug assertion (its stream offsets are checked against `u32::MAX`): in `cmap` 12, 13 and
-/// 14 records where rustybuzz builds its face (the shaper's face check, which catches it), and
-/// in a `COLR` list where ttf-parser builds any face with a `CPAL` (the weight check, the size
-/// check before rasterising, the `COLR` painter, so outside a panic boundary too). Counts that
-/// only run past the table, and `u32::MAX` Default and Non-Default UVS counts, open and draw
-/// with no panic. The `COLR` budget ([`crate::colr`]) reads the lists raw and relies on them.
+/// What each count protects (each fixture read with its check off, 2026-12-12): read-fonts and
+/// harfrust read every fixture without a panic, a count near `u32::MAX` included. The checks
+/// keep the counts the raw readers rely on within their tables: `Coverage::of` reads the groups
+/// of formats 12 and 13, and the `COLR` budget ([`crate::colr`]) reads the lists raw. The
+/// format 14 and the other counts are refusals of tables that lie about their size.
 fn counts_fit(directory: &Directory<'_>) -> bool {
     directory.tables(b"cmap").all(cmap_counts_fit)
         && directory.tables(b"DMAP").all(cmap_counts_fit)
@@ -517,7 +477,7 @@ fn fits(t: &[u8], at: usize, head: u64, stride: u64, count: u32) -> bool {
 
 /// Whether the counts of the `cmap` subtable at `at` fit `cmap`: the groups of a format 12 or
 /// 13 subtable, or the lists of a format 14 one. Another format has no count checked here, and
-/// a subtable whose header is cut off passes: ttf-parser refuses it.
+/// a subtable whose header is cut off passes: read-fonts refuses it.
 fn subtable_counts_fit(cmap: &[u8], at: usize) -> bool {
     match be16(cmap, at) {
         Some(12 | 13) => be32(cmap, at + 12).is_none_or(|count| fits(cmap, at, 16, 12, count)),
@@ -529,9 +489,8 @@ fn subtable_counts_fit(cmap: &[u8], at: usize) -> bool {
 /// Whether the counts of the format 14 (Unicode variation sequences) subtable at `at` fit
 /// `cmap`: its selector records (11 bytes each, after a 10-byte header), and for each record the
 /// count of its Default UVS table (4-byte ranges) and of its Non-Default UVS table (5-byte
-/// mappings), both counted from the subtable's start and read by ttf-parser as the face is
-/// looked up. The records are checked first, so the walk is as long as the table is, and
-/// nothing is allocated.
+/// mappings), both counted from the subtable's start. The records are checked first, so the walk
+/// is as long as the table is, and nothing is allocated.
 fn format_14_counts_fit(cmap: &[u8], at: usize) -> bool {
     let Some(records) = be32(cmap, at + 6) else {
         return true;
@@ -553,30 +512,27 @@ fn format_14_counts_fit(cmap: &[u8], at: usize) -> bool {
     })
 }
 
-/// Whether the item variation stores ttf-parser reads deltas from can be read without
-/// overflowing its arithmetic: those of every `HVAR` and `VVAR` (advances), `MVAR` (metrics),
-/// `GDEF` (variable positioning) and `COLR` (variable paints) in the face's [`Directory`]. It
-/// reads them whenever the face has an `fvar`, at the default coordinates too, and for a store
-/// adds a row's word and byte delta counts and doubles them for long words in `u16`,
-/// multiplies a region index by the region list's axis count in `u16`, and subtracts region
-/// coordinates in `i16`: a store that overflows any of these would panic a debug build. Such a
-/// font is refused whole, as [`counts_fit`] refuses one: ttf-parser reaches the stores even for
-/// a face drawn as static, so text in it goes to the next fallback font.
+/// Whether the item variation stores of every `HVAR` and `VVAR` (advances), `MVAR` (metrics),
+/// `GDEF` (variable positioning) and `COLR` (variable paints) in the face's [`Directory`] are
+/// within the spec's ranges: a store that adds a row's word and byte delta counts and doubles
+/// them for long words past `u16`, multiplies a region index by the region list's axis count
+/// past `u16`, or has region coordinates that subtract past `i16`, is refused whole, as
+/// [`counts_fit`] refuses a font, so text in it goes to the next fallback font.
 ///
-/// With the check off (2026-12-12), read-fonts and harfrust read each overflowing store and
-/// shape at 100 to 900 with no panic; ttf-parser's face overflows on four of the five (its
-/// advances and metrics), and rustybuzz's on the `MVAR` one. It protects ttf-parser, which
-/// reads every loaded face (the weight check, the size check before rasterising, the `COLR`
-/// painter) until the old crates leave.
+/// Each of these stores overflowed the `u16` and `i16` arithmetic of ttf-parser, the reader the
+/// check was written for. With the check off (2026-12-12), read-fonts and harfrust read each
+/// overflowing store and shape at 100 to 900 with no panic, so it refuses fonts that break the
+/// spec and no longer keeps a known panic out.
 ///
 /// A store is checked against the spec, which keeps all of that in range: region coordinates
 /// within -1..=1, a region list whose regions times axes (plus the face's axes, which the walk
 /// adds) fits `u16`, and for each data subtable at most as many word deltas as region indexes,
 /// region indexes below the region count, and rows that fit `u16` and the table. Each distinct
 /// data subtable is checked once, and they must not overlap, which keeps the work within the
-/// store's length. A
-/// store that ttf-parser would not read at all (a table it refuses, an offset past the table,
-/// another format) passes. A variable CFF2 face is refused: its store is not read here.
+/// store's length. A store the checked tables do not read (a table too short, an offset of 0 or
+/// past the table, another format) passes. The store of a `CFF2` table, in its top DICT, is not
+/// checked against these ranges: read-fonts' CFF reader (`ps/cff`) reads it, inside the font
+/// model's panic boundary, and [`cff2`] bounds the region indexes it names.
 fn variation_stores_fit(directory: &Directory<'_>) -> bool {
     // The most axes any `fvar` names: the store check is the stricter for more.
     let axes = directory
@@ -584,15 +540,8 @@ fn variation_stores_fit(directory: &Directory<'_>) -> bool {
         .filter_map(|t| be16(t, 8))
         .max()
         .unwrap_or(0);
-    // ttf-parser evaluates a CFF2 face's store (in its top DICT, which this does not read) for
-    // every face with an `fvar`, at the default coordinates too. Android's system fonts are
-    // `glyf` or CFF, so nothing is lost; the move to harfrust and skrifa (see the review
-    // backlog) should allow these faces again.
-    if directory.has(b"CFF2") && directory.has(b"fvar") {
-        return false;
-    }
-    // Each table ttf-parser reads a store from, and where in it the store starts (none for an
-    // offset of 0 where ttf-parser reads that as no store).
+    // Each table a store is read from, and where in it the store starts (none for an offset of
+    // 0, which is no store).
     let mut stores: Vec<(&[u8], Option<usize>)> = Vec::new();
     for tag in [b"HVAR", b"VVAR"] {
         // Version 1.0, then the store's offset (read even when 0).
@@ -627,7 +576,7 @@ fn variation_stores_fit(directory: &Directory<'_>) -> bool {
 /// spec's ranges (see [`variation_stores_fit`]). `axes` is the face's axis count.
 fn store_fits(s: &[u8], axes: u16) -> bool {
     const ONE: i16 = 16384;
-    // ttf-parser reads no store from these.
+    // These hold no store to check.
     let (Some(1), Some(regions_at), Some(count)) = (be16(s, 0), be32(s, 2), be16(s, 6)) else {
         return true;
     };
@@ -639,7 +588,7 @@ fn store_fits(s: &[u8], axes: u16) -> bool {
     else {
         return true;
     };
-    // ttf-parser refuses a list whose regions times axes overflow u16, or that runs past it.
+    // A list whose regions times axes overflow u16, or that runs past the store, is no list.
     let records = u32::from(region_axes) * u32::from(region_count);
     if records > u32::from(u16::MAX) {
         return true;
@@ -689,7 +638,7 @@ fn store_fits(s: &[u8], axes: u16) -> bool {
         if words > indexes {
             return false;
         }
-        // A row's length, as ttf-parser computes it in u16.
+        // A row's length, as the spec gives it: it must fit u16.
         let row = (u32::from(words) + u32::from(indexes)) << u32::from(long);
         if row > u32::from(u16::MAX) {
             return false;
@@ -740,8 +689,9 @@ pub(crate) enum ColorFormat {
     Mono,
     /// Color bitmaps (`sbix`, or `CBDT` with `CBLC`): PNG or raw RGBA strikes, scaled to size.
     Bitmap,
-    /// `COLR` version 0 layers with a `CPAL` palette (in a version 0 table, or in a later one
-    /// that also has version 0 records).
+    /// A `COLR` with version 0 records and a `CPAL` palette (in a version 0 table, or in a later
+    /// one that also has version 0 records): each glyph is painted from its version 1 paint
+    /// graph where it has one, else from its version 0 layers.
     Layers,
     /// `COLR` version 1 with no version 0 records, a `CPAL` and no color bitmaps: its paint
     /// graphs are drawn by [`crate::colr`].
@@ -764,7 +714,6 @@ impl ColorFormat {
     }
 }
 
-mod guard;
 mod probe;
 #[cfg(test)]
 thread_local! {

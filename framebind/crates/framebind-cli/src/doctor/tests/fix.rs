@@ -14,7 +14,7 @@ use crate::doctor::fix::package_install;
 use crate::exit::{Failure, Outcome};
 use crate::pins::{ANDROID_TARGETS, CARGO_NDK_VERSION, NDK_VERSION, RUST_VERSION};
 use crate::system::fake::{FakeSystem, RunMode};
-use crate::system::{Captured, ErrorTo, Invocation, Os, Status, System, is_batch_safe};
+use crate::system::{Captured, ErrorTo, Followed, Invocation, Os, Status, System, is_batch_safe};
 use crate::tools::batch_name;
 
 const FIX: DoctorOptions = DoctorOptions {
@@ -260,6 +260,14 @@ impl System for Watched<'_> {
         each: &mut dyn FnMut(&str),
     ) -> io::Result<Captured> {
         self.fake.run_lines(invocation, error, each)
+    }
+
+    fn follow(&self, app: &Invocation, log: &Invocation) -> io::Result<Followed> {
+        self.fake.follow(app, log)
+    }
+
+    fn supervise(&self, tool: &Invocation) -> io::Result<Status> {
+        self.fake.supervise(tool)
     }
 
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {

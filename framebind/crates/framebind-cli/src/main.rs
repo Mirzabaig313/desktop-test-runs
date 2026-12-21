@@ -69,7 +69,10 @@ fn dispatch(command: Command, verbose: bool, system: &dyn System) -> Result<(), 
             apk::run(&options, verbose, system)
         }
         Command::Build(options) => apple::run(&options, verbose, system),
-        Command::Run(options) => run::run(&options, verbose, system),
+        Command::Run(options) if options.platform == Platform::Android => {
+            run::run(&options, verbose, system)
+        }
+        Command::Run(options) => apple::run_app(&options, verbose, system),
         Command::Add(options) => add::run(&options, verbose, system),
     }
 }

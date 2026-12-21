@@ -76,12 +76,20 @@ fn declared_functions(build: &Build<'_>, app: &AppleApp) -> Result<Vec<String>, 
     Ok(names)
 }
 
+/// What a route made: the file it prints (an `.ipa`, a `.zip` or an `.app`), the app bundle that
+/// file holds or is, and the executable inside the bundle, for `run`.
+pub(super) struct Made {
+    pub(super) file: PathBuf,
+    pub(super) bundle: PathBuf,
+    pub(super) executable: PathBuf,
+}
+
 /// The iPhone route: the `.ipa`.
 pub(super) fn build_ios(
     build: &Build<'_>,
     app: &AppleApp,
     signing: &Signing,
-) -> Result<PathBuf, Failure> {
+) -> Result<Made, Failure> {
     let bundle = build
         .out
         .join("Payload")
@@ -118,7 +126,11 @@ pub(super) fn build_ios(
         .arg("Payload");
     build.run_tool("zip", zip)?;
     build.ok("zip")?;
-    Ok(ipa)
+    Ok(Made {
+        file: ipa,
+        bundle,
+        executable,
+    })
 }
 
 /// The simulator route: one arm64 slice, in one `.app`, and its zip. The Mac build is Apple
@@ -128,7 +140,7 @@ pub(super) fn build_simulator(
     build: &Build<'_>,
     app: &AppleApp,
     signing: &Signing,
-) -> Result<PathBuf, Failure> {
+) -> Result<Made, Failure> {
     let bundle = build.out.join(format!("{}.app", app.executable));
     let executable = bundle.join(&app.executable);
     let sdk = show_sdk(build, "iphonesimulator")?;
@@ -161,7 +173,11 @@ pub(super) fn build_simulator(
         .arg(&zip);
     build.run_tool("ditto", ditto)?;
     build.ok("zip")?;
-    Ok(zip)
+    Ok(Made {
+        file: zip,
+        bundle,
+        executable,
+    })
 }
 
 /// The Mac route: the `.app`. A Mac is not on Apple's required-reason list, so no manifest is
@@ -170,7 +186,7 @@ pub(super) fn build_mac(
     build: &Build<'_>,
     app: &AppleApp,
     signing: &Signing,
-) -> Result<PathBuf, Failure> {
+) -> Result<Made, Failure> {
     let bundle = build.out.join(format!("{}.app", app.executable));
     let executable = bundle.join("Contents/MacOS").join(&app.executable);
     let sdk = show_sdk(build, "macosx")?;
@@ -194,7 +210,11 @@ pub(super) fn build_mac(
     sign_and_check(build, &bundle, Platform::Mac, signing, &app.settings.id)?;
     checks::check_build_version(build, &executable, PLATFORM_MAC, MAC_MINIMUM, None)?;
     build.ok("otool")?;
-    Ok(bundle)
+    Ok(Made {
+        file: bundle.clone(),
+        bundle,
+        executable,
+    })
 }
 
 fn make_folder(build: &Build<'_>, folder: &Path) -> Result<(), Failure> {

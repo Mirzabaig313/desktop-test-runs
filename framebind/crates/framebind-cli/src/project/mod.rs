@@ -107,7 +107,8 @@ pub(crate) fn find(system: &dyn System) -> Result<App, Failure> {
     if !system.is_file(&manifest) {
         return Err(Failure::setup(
             "framebind-app.properties is not in this app's folder, and this command works on \
-             the Android half (the app has framebind-apple.properties only)",
+             the Android half (the app has framebind-apple.properties only); for its Apple \
+             half name a platform: framebind run or framebind build with mac, ios-sim or ios",
         ));
     }
     let properties = read_properties(system, &manifest, MANIFEST_FILE)?;

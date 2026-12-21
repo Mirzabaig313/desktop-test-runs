@@ -434,14 +434,16 @@ fn the_readme_follows_the_platforms() {
     let apple = app_for("ios,mac");
     let readme = text(&apple, "README.md");
     assert!(readme.contains("Its platforms are ios,mac"));
-    assert!(!readme.contains("framebind run") && !readme.contains("namespace"));
+    // Android's row of the commands table is the bare `framebind run`.
+    assert!(!readme.contains("`framebind run`") && !readme.contains("namespace"));
     assert!(
         !readme.contains("framebind add"),
         "add refuses an app with no Android half"
     );
     assert!(readme.contains("`crates/hello-app-apple`") && readme.contains("apple.team"));
     assert!(readme.contains("framebind build ios-sim"));
-    assert!(readme.contains("does not run the Apple half"));
+    assert!(readme.contains("framebind run mac") && readme.contains("framebind run ios-sim"));
+    assert!(!readme.contains("does not run the Apple half"));
 }
 
 fn app_with_id(list: &str, id: &str) -> Vec<Rendered> {

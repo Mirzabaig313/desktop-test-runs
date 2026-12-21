@@ -122,6 +122,22 @@ jobs:
           echo "::notice title=Window identity (exit $status)::$sent"
           [ "$status" = 0 ] && grep -q 'set_title("Framebind Gallery")' target/desktop/linux/check.log && grep -q 'set_app_id("dev.framebind.gallery")' target/desktop/linux/check.log
 
+      - name: Window scale
+        # The gallery's check run on the scale-1 weston, then on a second headless weston at scale 2:
+        # the window's log names the scale it drew at, in 120ths, and still rests after its frame.
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          scripts/build-desktop.sh linux --check > "$RUNNER_TEMP/scale1.log" 2>&1 || status=$?
+          cp target/desktop/linux/check.log "$RUNNER_TEMP/check-scale1.log"
+          nohup weston --backend=headless --socket=wayland-2 --scale=2 > "$RUNNER_TEMP/weston2.log" 2>&1 &
+          for _ in $(seq 1 100); do [ -S "$XDG_RUNTIME_DIR/wayland-2" ] && break; sleep 0.1; done
+          WAYLAND_DISPLAY=wayland-2 scripts/build-desktop.sh linux --check > "$RUNNER_TEMP/scale2.log" 2>&1 || status=$?
+          cp target/desktop/linux/check.log "$RUNNER_TEMP/check-scale2.log"
+          lines() { grep -E 'scale_120ths=|presented=|rest_frames=' "$1" | tr '\n' ' '; }
+          echo "::notice title=Window scale (exit $status)::scale 1: $(lines "$RUNNER_TEMP/check-scale1.log")%0Ascale 2: $(lines "$RUNNER_TEMP/check-scale2.log")%0Aweston 2: $(tail -3 "$RUNNER_TEMP/weston2.log" | tr '\n' ' ')"
+          [ "$status" = 0 ] && grep -q 'scale_120ths=120' "$RUNNER_TEMP/check-scale1.log" && grep -q 'scale_120ths=240' "$RUNNER_TEMP/check-scale2.log"
+
       - name: Golden lines against the Mac's
         # Writes this target's lines into the checkout only, and reports how they differ.
         if: ${{ !cancelled() }}

@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn no_swapchain_asks_for_present_scaling() {
+    let source = include_str!("swapchain.rs");
+    let create_info = concat!("Swapchain", "PresentScaling");
+    assert!(
+        !source.contains(create_info),
+        "the Linux host owns the Wayland surface's viewport"
+    );
+    assert!(
+        !source.contains(concat!("push", "_next")),
+        "nothing is chained onto the swapchain's create info"
+    );
+}
+
+#[test]
 fn vulkan_errors_map_to_render_errors() {
     assert!(matches!(
         vk_err(vk::Result::ERROR_SURFACE_LOST_KHR),

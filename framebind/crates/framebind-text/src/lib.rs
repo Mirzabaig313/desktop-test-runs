@@ -368,8 +368,8 @@ pub(crate) mod test_support {
         t
     }
 
-    /// A `COLR` table of version 1 with no base glyphs and no paint data (all offsets zero,
-    /// which ttf-parser does not read; see [`colr_v1_list_table`]).
+    /// A `COLR` table of version 1 with no base glyphs and no paint data (all offsets zero; see
+    /// [`colr_v1_list_table`]).
     pub fn colr_v1_table() -> Vec<u8> {
         let mut t = Vec::new();
         // version, numBaseGlyphRecords, baseGlyphRecordsOffset, layerRecordsOffset,
@@ -386,8 +386,7 @@ pub(crate) mod test_support {
     }
 
     /// [`colr_v1_table`] with a BaseGlyphList of these (glyph, paint offset) records, the
-    /// offsets relative to the list (one past the table paints nothing), so ttf-parser reads
-    /// it.
+    /// offsets relative to the list (one past the table paints nothing).
     pub fn colr_v1_list_table(records: &[(u16, u32)]) -> Vec<u8> {
         let mut t = colr_v1_table();
         let list = t.len() as u32;
@@ -430,15 +429,35 @@ pub(crate) mod test_support {
             .collect()
     }
 
+    /// The glyph id of `c` in `font`, when its `cmap` maps it.
+    pub fn glyph_of(font: &Font, c: char) -> Option<u16> {
+        font.call(|model| {
+            let glyph = model.charmap().map_unicode(c)?;
+            u16::try_from(glyph.to_u32()).ok()
+        })
+        .flatten()
+    }
+
     /// The glyph id of `c` in the Latin fixture.
     pub fn latin_glyph(c: char) -> u16 {
-        latin_font()
-            .call(|model| {
-                let glyph = model.charmap().map_unicode(c)?;
-                u16::try_from(glyph.to_u32()).ok()
-            })
-            .flatten()
-            .expect("in the fixture")
+        glyph_of(&latin_font(), c).expect("in the fixture")
+    }
+
+    /// A request to rasterise `glyph` at 32 px, in the first sub-pixel bucket, as a font of
+    /// `format` draws it at `weight`, for a grey bitmap of up to 1,024 px.
+    pub fn request_at_32px(
+        glyph: u16,
+        weight: u16,
+        format: crate::font::ColorFormat,
+    ) -> crate::raster::RasterRequest {
+        crate::raster::RasterRequest {
+            glyph,
+            px: 32.0,
+            bucket: 0,
+            weight,
+            format,
+            max_grey_px: 1024,
+        }
     }
 
     /// The Latin fixture with a `cmap` mapping the space to " " and each of [`EMOJI`] to the
@@ -688,7 +707,20 @@ pub(crate) mod test_support {
         v0: &[(u16, u16, u16)],
         v0_layers: &[(u16, u16)],
     ) -> Vec<u8> {
-        use crate::test_support::{cpal_table, latin_bytes, with_table};
+        colr_font_over(&latin_bytes(), records, paints, layers, v0, v0_layers)
+    }
+
+    /// [`colr_font_with`] over `base`, a font of the Latin fixture's glyphs (a font with another
+    /// `cmap`, for instance).
+    pub fn colr_font_over(
+        base: &[u8],
+        records: &[(u16, u32)],
+        paints: &[u8],
+        layers: &[u32],
+        v0: &[(u16, u16, u16)],
+        v0_layers: &[(u16, u16)],
+    ) -> Vec<u8> {
+        use crate::test_support::{cpal_table, with_table};
         let v0_at = 34u32;
         let v0_layers_at = v0_at + 6 * v0.len() as u32;
         let base_list = v0_layers_at + 4 * v0_layers.len() as u32;
@@ -722,7 +754,7 @@ pub(crate) mod test_support {
             t.extend((paints_at - layer_list + l).to_be_bytes());
         }
         t.extend(paints);
-        let colr = with_table(&latin_bytes(), b"COLR", &t);
+        let colr = with_table(base, b"COLR", &t);
         with_table(&colr, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]))
     }
 

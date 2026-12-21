@@ -69,12 +69,20 @@ const LOCK_LEFT: &str = "Cargo.lock is left for the first framebind build (--off
 /// Printed once `cargo generate-lockfile` has made the lock.
 const LOCK_MADE: &str = "Wrote Cargo.lock.\n";
 
-/// The last lines: what to run next, for an app that builds for Android.
-const NEXT_STEPS: &str = "Next, go to the new app's folder and run:\n  framebind doctor\n  \
-    framebind run\n";
+/// The first of the last lines: what to check before the first run.
+const NEXT_STEPS: &str = "Next, go to the new app's folder and run:\n  framebind doctor\n";
 
-/// The last lines for an app with no Android half, which `framebind run` does not take.
-const NEXT_STEPS_APPLE: &str = "Next, go to the new app's folder and run:\n  framebind doctor\n";
+/// The line that runs the app: Android's `run` with no platform for an app that builds for
+/// Android, else the Mac for an app with a Mac part, else the iOS Simulator.
+fn run_step(platforms: Platforms) -> &'static str {
+    if platforms.android {
+        "  framebind run\n"
+    } else if platforms.mac {
+        "  framebind run mac\n"
+    } else {
+        "  framebind run ios-sim\n"
+    }
+}
 
 /// Runs `create`, printing its lines on standard output as each step ends.
 pub(crate) fn run(
@@ -123,11 +131,7 @@ fn create(
         make_lock(system, verbose, &root)?;
         print(LOCK_MADE)?;
     }
-    print(if platforms.android {
-        NEXT_STEPS
-    } else {
-        NEXT_STEPS_APPLE
-    })
+    print(&format!("{NEXT_STEPS}{}", run_step(platforms)))
 }
 
 /// `--platforms` as the platforms it names; every platform when it is not given. A list that is

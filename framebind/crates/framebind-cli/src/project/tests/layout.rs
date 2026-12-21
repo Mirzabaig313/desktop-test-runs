@@ -66,7 +66,8 @@ fn android_commands_refuse_an_apple_only_app() {
     assert_eq!(
         setup_message(find(&fake(&["framebind-apple.properties"]))),
         "framebind-app.properties is not in this app's folder, and this command works on the \
-         Android half (the app has framebind-apple.properties only)"
+         Android half (the app has framebind-apple.properties only); for its Apple half name a \
+         platform: framebind run or framebind build with mac, ios-sim or ios"
     );
 }
 

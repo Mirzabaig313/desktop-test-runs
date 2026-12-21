@@ -761,10 +761,22 @@ fn emoji_outline_fallback_is_recorded() {
     let Some(font) = emoji_ui_font() else {
         return;
     };
-    let face = font.ttf_face().expect("a face");
+    use crate::raster::{Raster, RasterScratch, rasterise};
+    use crate::test_support::{glyph_of, request_at_32px};
+    let mut scratch = RasterScratch::default();
     for emoji in ['\u{1F600}', '\u{1F44D}', '\u{2764}'] {
-        let glyph = face.glyph_index(emoji).expect("a glyph");
-        assert!(face.glyph_bounding_box(glyph).is_some(), "{emoji:?}");
+        let glyph = glyph_of(&font, emoji).expect("a glyph");
+        let request = request_at_32px(
+            glyph,
+            crate::weight::REGULAR,
+            crate::font::ColorFormat::Mono,
+        );
+        let look = crate::weight::Raster::default();
+        let drawn = rasterise(&font, &mut scratch, &request, &look);
+        assert!(
+            matches!(drawn, Some(Raster::Grey(b)) if b.w > 0),
+            "{emoji:?}"
+        );
     }
 }
 
@@ -788,8 +800,9 @@ fn system_faces() -> [(String, u32); 10] {
 
 /// The [`system_faces`], with what their `cmap` covers (the ranges' count, their code points
 /// and their hash, `fallback::tests::coverage_summary`'s line) and their colour format, or
-/// `None` where the face does not open (SFIndia's face 1 is a variable `CFF2` face).
-/// Recorded on macOS 27.3.
+/// `None` where the face does not open. Recorded on macOS 27.3; SFIndia's two faces are variable
+/// `CFF2` faces, recorded when they began to open (they were `None` while the pre-pass refused
+/// such a face).
 #[test]
 #[ignore = "reads large system font files"]
 fn system_face_coverage_is_pinned() {
@@ -799,8 +812,8 @@ fn system_face_coverage_is_pinned() {
         Some(((5378, 13861, 0x9da6d3ea54e8b296), Mono)),
         Some(((5378, 13861, 0x9da6d3ea54e8b296), Mono)),
         Some(((3003, 34555, 0xde784c8b3a561de3), Mono)),
-        None,
-        None,
+        Some(((20, 101, 0xe049143ee6a7ae8f), Mono)),
+        Some(((7, 136, 0x2825f5129e4f92a6), Mono)),
         Some(((3593, 18067, 0xd49dd1981845df0), Mono)),
         Some(((11, 98, 0xd5b228b24d887f1b), Mono)),
         Some(((157, 1469, 0x6d36ca5b21477880), Bitmap)),

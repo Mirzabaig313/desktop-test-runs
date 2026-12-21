@@ -1,6 +1,9 @@
 //! Strike tables for the tests: `CBLC` and `CBDT` with one strike of several glyphs, and `sbix`
 //! with several strikes, each entry's bytes given whole, so a test can make a header lie; and a
-//! single face's tables taken apart and put together again, and a `name` table.
+//! single face's tables taken apart and put together again, a `name` table, and a Latin font
+//! with `CFF ` outlines.
+
+use crate::test_support::latin_bytes;
 
 /// One glyph's bitmap in a `CBDT` strike: small metrics with the width and height as given (a
 /// PNG's own are at bytes 16 to 23), then its data: for image format 17 the data's length and
@@ -204,4 +207,103 @@ pub(crate) fn name_table(family: &str) -> Vec<u8> {
     }
     t.extend(text);
     t
+}
+
+/// A Type 2 charstring number: the one-byte, two-byte and `28` (16-bit) forms.
+pub(crate) fn cs_number(v: i32) -> Vec<u8> {
+    match v {
+        -107..=107 => vec![(v + 139) as u8],
+        108..=1131 => vec![(((v - 108) >> 8) + 247) as u8, ((v - 108) & 0xFF) as u8],
+        -1131..=-108 => vec![(((-v - 108) >> 8) + 251) as u8, ((-v - 108) & 0xFF) as u8],
+        _ => {
+            let mut b = vec![28];
+            b.extend((v as i16).to_be_bytes());
+            b
+        }
+    }
+}
+
+/// A square of 500 units at (100, 100), as a Type 2 charstring.
+pub(crate) fn square_charstring() -> Vec<u8> {
+    let mut c = Vec::new();
+    for (args, op) in [
+        (&[100, 100][..], 21u8),
+        (&[500, 0][..], 5),
+        (&[0, 500][..], 5),
+        (&[-500, 0][..], 5),
+    ] {
+        for &a in args {
+            c.extend(cs_number(a));
+        }
+        c.push(op);
+    }
+    c.push(14);
+    c
+}
+
+/// A `CFF ` INDEX of `items`, with 4-byte offsets.
+pub(crate) fn cff_index(items: &[Vec<u8>]) -> Vec<u8> {
+    if items.is_empty() {
+        return vec![0, 0];
+    }
+    let mut out = (items.len() as u16).to_be_bytes().to_vec();
+    out.push(4);
+    let mut at = 1u32;
+    out.extend(at.to_be_bytes());
+    for item in items {
+        at += item.len() as u32;
+        out.extend(at.to_be_bytes());
+    }
+    for item in items {
+        out.extend(item);
+    }
+    out
+}
+
+/// The Latin fixture with `CFF ` outlines in place of `glyf`: every glyph is `endchar` (no
+/// outline) but those `charstrings` names, which take the given Type 2 charstring.
+pub(crate) fn cff_font(charstrings: &[(u16, Vec<u8>)]) -> Vec<u8> {
+    let mut tables: Vec<_> = tables(&latin_bytes())
+        .into_iter()
+        .filter(|t| &t.0 != b"glyf" && &t.0 != b"loca")
+        .collect();
+    let maxp = tables.iter().position(|t| &t.0 == b"maxp").expect("maxp");
+    let glyphs = be16(&tables[maxp].1, 4) as u16;
+    let mut maxp_05 = 0x0000_5000u32.to_be_bytes().to_vec();
+    maxp_05.extend(glyphs.to_be_bytes());
+    tables[maxp].1 = maxp_05;
+    let strings: Vec<Vec<u8>> = (0..glyphs)
+        .map(|g| {
+            charstrings
+                .iter()
+                .find(|c| c.0 == g)
+                .map_or(vec![14], |c| c.1.clone())
+        })
+        .collect();
+    let int = |v: u32| {
+        let mut b = vec![29];
+        b.extend(v.to_be_bytes());
+        b
+    };
+    // Header, Name INDEX ("F"), Top DICT INDEX (one 17-byte dict), String and Global Subr
+    // INDEXes (empty): 36 bytes, then the CharStrings INDEX, then an empty Private DICT.
+    let charstrings_at = 36u32;
+    let index = cff_index(&strings);
+    let private_at = charstrings_at + index.len() as u32;
+    let mut dict = int(charstrings_at);
+    dict.push(17);
+    dict.extend(int(0));
+    dict.extend(int(private_at));
+    dict.push(18);
+    let mut cff = vec![1, 0, 4, 1];
+    cff.extend([0, 1, 1, 1, 2, b'F']);
+    cff.extend([0, 1, 1, 1, 1 + dict.len() as u8]);
+    cff.extend(dict);
+    cff.extend([0, 0, 0, 0]);
+    assert_eq!(cff.len(), charstrings_at as usize);
+    cff.extend(index);
+    tables.push((*b"CFF ", cff));
+    let mut font = font_of(tables);
+    font[..4].copy_from_slice(b"OTTO");
+    font
 }

@@ -1,10 +1,14 @@
 //! What an `xdg_toplevel.configure` says beyond the size (the driver's `window_size` takes the
 //! two sides): whether the window is suspended. Also the window's id ([`WindowId`]), by which an
-//! event finds the state of the window it is for ([`OnlyWindow`]), and its name ([`app_name`]).
+//! event finds the state of the window it is for ([`OnlyWindow`]), and its title and app id
+//! ([`window_names`]).
 
 use std::path::Path;
 
-/// The longest window title and app id the host sets, in bytes.
+use framebind_host::app_config::WindowIdentity;
+
+/// The longest program file name the host takes as the window's title and app id, in bytes,
+/// when the app named no [`WindowIdentity`].
 const MAX_APP_NAME_BYTES: usize = 64;
 
 /// The title and app id of a program with no usable file name.
@@ -74,8 +78,9 @@ pub(crate) fn is_suspended(states: &[u8]) -> bool {
 
 /// The window's title and app id: the file name of the program at `program`, when it is 1 to
 /// [`MAX_APP_NAME_BYTES`] bytes of ASCII letters, digits, `.`, `_` and `-`, and
-/// [`FALLBACK_APP_NAME`] otherwise. An app names no title of its own today, and the app id
-/// matches the binary's name, as a desktop entry's `StartupWMClass` does by default.
+/// [`FALLBACK_APP_NAME`] otherwise: the name of a window whose app named no
+/// [`WindowIdentity`]. The app id then matches the binary's name, as a desktop entry's
+/// `StartupWMClass` does by default.
 pub(crate) fn app_name(program: Option<&Path>) -> String {
     let name = program
         .and_then(Path::file_name)
@@ -88,6 +93,22 @@ pub(crate) fn app_name(program: Option<&Path>) -> String {
         })
         .unwrap_or(FALLBACK_APP_NAME);
     name.to_owned()
+}
+
+/// The toplevel's title and app id: the app's `identity` when it named one that passes its
+/// checks (the host refused a bad one at start, so one is never sent), else the program's file
+/// name at `program` for both ([`app_name`]).
+pub(crate) fn window_names(
+    identity: Option<WindowIdentity>,
+    program: Option<&Path>,
+) -> (String, String) {
+    match identity.filter(WindowIdentity::is_valid) {
+        Some(identity) => (identity.title().to_owned(), identity.app_id().to_owned()),
+        None => {
+            let name = app_name(program);
+            (name.clone(), name)
+        }
+    }
 }
 
 #[cfg(test)]

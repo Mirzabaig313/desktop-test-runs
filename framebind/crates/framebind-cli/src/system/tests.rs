@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 use super::fake::{FakeSystem, RunMode, TempFolder, non_utf8_argument};
 use super::{
-    Captured, ErrorTo, Invocation, MAX_CAPTURE_BYTES, MAX_INPUT_LINE_BYTES, MAX_LINE_BYTES,
-    MAX_READ_BYTES, Os, RealSystem, Status, System, read_answer, read_capped, read_lines,
+    Captured, ErrorTo, FirstEnd, Invocation, MAX_CAPTURE_BYTES, MAX_INPUT_LINE_BYTES,
+    MAX_LINE_BYTES, MAX_READ_BYTES, Os, RealSystem, Status, System, read_answer, read_capped,
+    read_lines,
 };
 
 #[test]
@@ -724,4 +725,45 @@ fn the_real_port_makes_a_file_for_its_owner_alone() {
     RealSystem.remove_file(&file).expect("removed");
     assert!(!file.exists());
     RealSystem.remove_file(&file).expect("already removed");
+}
+
+#[test]
+fn the_fake_follows_the_log_then_the_app() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.answer("/usr/bin/log", &["stream"], Captured::exited(0, "", ""));
+    fake.answer("/app/hello", &[], Captured::exited(3, "", ""));
+    let log = Invocation::new("/usr/bin/log", "/work").arg("stream");
+    let app = Invocation::new("/app/hello", "/work");
+    let followed = fake.follow(&app, &log).expect("both answered");
+    assert_eq!(followed.first, FirstEnd::App);
+    assert_eq!(followed.app.code, Some(3));
+    assert_eq!(followed.log.code, Some(0));
+    assert_eq!(
+        fake.recorded(),
+        [(RunMode::Followed, log), (RunMode::Followed, app)],
+        "the log is started first"
+    );
+}
+
+#[test]
+fn the_fake_ends_with_a_failed_log() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.answer("/usr/bin/log", &[], Captured::exited(2, "", ""));
+    fake.answer("/app/hello", &[], Captured::exited(0, "", ""));
+    let log = Invocation::new("/usr/bin/log", "/work");
+    let app = Invocation::new("/app/hello", "/work");
+    assert_eq!(
+        fake.follow(&app, &log).expect("both answered").first,
+        FirstEnd::Log
+    );
+}
+
+#[test]
+fn the_fake_refuses_an_unsafe_batch_follow() {
+    let fake = FakeSystem::new(Os::Windows);
+    let batch = Invocation::new("C:\\t\\tool.bat", "C:\\").arg("a&b");
+    let app = Invocation::new("C:\\app.exe", "C:\\");
+    let error = fake.follow(&app, &batch).expect_err("refused");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert!(fake.recorded().is_empty());
 }

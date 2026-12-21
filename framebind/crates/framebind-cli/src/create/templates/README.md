@@ -20,7 +20,7 @@ Run them in this folder.
 {{/android}}
 {{#apple}}
 
-On a Mac, `framebind build ios` makes an `.ipa`, `framebind build ios-sim` a zip for the iOS Simulator and `framebind build mac` an `.app`, for the platforms `framebind-apple.properties` lists, signed ad hoc unless `--sign <identity>` names an identity. This version of framebind does not run the Apple half.
+On a Mac, `framebind build ios` makes an `.ipa`, `framebind build ios-sim` a zip for the iOS Simulator and `framebind build mac` an `.app`, for the platforms `framebind-apple.properties` lists, signed ad hoc unless `--sign <identity>` names an identity. `framebind run mac` builds and starts the Mac app and follows its log; `framebind run ios-sim` installs and starts the app in an iOS Simulator you have booted and follows its log; `framebind run ios --device <name or identifier> --sign <identity> --profile <file>` installs and starts it on a connected iPhone (a device runs only a signed app, and `xcrun devicectl list devices` lists the identifiers).
 {{/apple}}
 
 ## Layout

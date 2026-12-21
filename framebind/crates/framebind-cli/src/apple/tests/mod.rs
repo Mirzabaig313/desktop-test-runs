@@ -4,6 +4,7 @@
 //! sequence with what the build ran.
 
 mod checks;
+mod launch;
 mod profile;
 mod refusals;
 mod routes;
@@ -14,7 +15,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use super::{Console, build};
-use crate::arguments::{BuildOptions, Platform, Profile};
+use crate::arguments::{BuildOptions, Platform, Profile, RunOptions};
 use crate::exit::Failure;
 use crate::pins::FRAMEWORK_VERSION;
 use crate::system::fake::FakeSystem;
@@ -89,6 +90,7 @@ impl Mac {
             .current_folder(APP);
         for tool in [
             "xcrun", "nm", "otool", "strings", "codesign", "plutil", "zip", "ditto", "security",
+            "log",
         ] {
             fake.executable(&path(&format!("/usr/bin/{tool}")));
         }
@@ -167,6 +169,27 @@ impl Mac {
         let console = Recorder::default();
         let outcome = build(options, verbose, &self.fake, &console);
         (outcome, console)
+    }
+}
+
+impl Mac {
+    /// Runs `run` on the machine and returns its outcome and what it printed.
+    pub(super) fn launch(
+        &self,
+        options: &RunOptions,
+        verbose: bool,
+    ) -> (Result<(), Failure>, Recorder) {
+        let console = Recorder::default();
+        let outcome = super::launch::launch(options, verbose, &self.fake, &console);
+        (outcome, console)
+    }
+}
+
+/// The options of a debug run for `platform`, ad hoc, with no device.
+pub(super) fn run_options(platform: Platform) -> RunOptions {
+    RunOptions {
+        platform,
+        ..RunOptions::default()
     }
 }
 

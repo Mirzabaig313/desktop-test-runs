@@ -1,9 +1,8 @@
-//! The heap operations of opening one font: the pre-pass, the old crates' checks and the font
-//! model with its load probe (the model built and a short text shaped once). The font-crate
-//! move re-records them when it changes what an open does, and reads the first shaping's cold
-//! count (`shaping_heap.rs`) together with them: the probe does part of the first shaping's
-//! work at the open. The counting allocator is this binary's global allocator, so it is its own
-//! test binary.
+//! The heap operations of opening one font: the pre-pass and the font model with its load probe
+//! (the model built and a short text shaped once). A change to what an open does re-records
+//! them, and reads the first shaping's cold count (`shaping_heap.rs`) together with them: the
+//! probe does part of the first shaping's work at the open. The counting allocator is this
+//! binary's global allocator, so it is its own test binary.
 
 use framebind_test::FIXTURE_FONT;
 use framebind_test::heap::{CountingAllocator, count};
@@ -16,13 +15,16 @@ static HEAP: CountingAllocator = CountingAllocator;
 const FULL_FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
 
 /// The heap operations of `Font::from_bytes` on the fixture font (M+ 1p, Latin only). Recorded
-/// 2026-12-12 (debug, aarch64-apple-darwin; the guard on rustybuzz 0.20.1, swash 0.2.10, the
-/// model on read-fonts 0.47.0 and harfrust 0.16.2): 40 of them are the probe's shaping.
-const LATIN_OPEN_OPS: u64 = 56;
+/// 2026-12-21 (debug, aarch64-apple-darwin; the model on read-fonts 0.47.0 and harfrust
+/// 0.16.2): 40 of them are the probe's shaping. It was 56 (2026-12-12) while an open also built
+/// a rustybuzz 0.20.1 face, as a check that no table panics it, and a swash 0.2.10 view of the
+/// font; those left with the crates, and the 10 operations were theirs.
+const LATIN_OPEN_OPS: u64 = 46;
 
 /// The heap operations of `Font::from_bytes` on [`FULL_FONT`], recorded as
-/// [`LATIN_OPEN_OPS`]: 68 of them are the probe's shaping.
-const FULL_OPEN_OPS: u64 = 104;
+/// [`LATIN_OPEN_OPS`]: 68 of them are the probe's shaping. It was 104: the rustybuzz face reads
+/// every `GSUB` and `GPOS` lookup, which the full font has more of, so 30 were theirs.
+const FULL_OPEN_OPS: u64 = 74;
 
 /// The heap operations of opening face 0 of `bytes`; the copy of the bytes is made before
 /// counting and the font is dropped after it.

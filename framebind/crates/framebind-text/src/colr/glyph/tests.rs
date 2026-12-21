@@ -497,15 +497,18 @@ fn the_bounds_pass_stops_at_the_call_budget() {
 }
 
 #[test]
-fn the_layers_path_paints_version_0_records_only() {
+fn the_layers_path_paints_either_version() {
     let (o, i) = (latin_glyph('O'), latin_glyph('I'));
     let mut scratch = OutlineScratch::default();
-    // "O" has only a paint graph, "I" only layers.
+    // "O" has only a paint graph, "I" only layers: each is painted from the record it has.
     let bytes = layered_font(o, 1);
     let layered = draw_layers_in(&bytes, o, 32.0, &mut scratch);
-    assert!(matches!(layered, ColrGlyph::NotColor), "{layered:?}");
+    assert!(matches!(layered, ColrGlyph::Drawn { .. }), "{layered:?}");
     let layered = draw_layers_in(&bytes, i, 32.0, &mut scratch);
     assert!(matches!(layered, ColrGlyph::Drawn { .. }), "{layered:?}");
+    // A glyph with neither is no color glyph.
+    let plain = draw_layers_in(&bytes, latin_glyph('H'), 32.0, &mut scratch);
+    assert!(matches!(plain, ColrGlyph::NotColor), "{plain:?}");
     // A font with layers and no `CPAL`, and one with no `COLR`: a strike font's layers are an
     // optional source, so neither has a color glyph there.
     let colr = crate::test_support::colr_table(0, &[(o, &[(o, 0xFFFF)])]);
@@ -515,6 +518,24 @@ fn the_layers_path_paints_version_0_records_only() {
         let drawn = draw_layers_in(&bytes, o, 32.0, &mut scratch);
         assert!(matches!(drawn, ColrGlyph::NotColor), "{drawn:?}");
     }
+}
+
+#[test]
+fn an_unreadable_paint_falls_to_layers() {
+    let i = latin_glyph('I');
+    let mut scratch = OutlineScratch::default();
+    // "I" has a version 1 record whose paint lies past the table, and one version 0 layer.
+    let with_layers =
+        crate::test_support::colr_font_with(&[(i, 0x00FF_FFFF)], &[], &[], &[(i, 0, 1)], &[(i, 0)]);
+    let drawn = draw_layers_in(&with_layers, i, 32.0, &mut scratch);
+    assert!(matches!(drawn, ColrGlyph::Drawn { .. }), "{drawn:?}");
+    // With no layers behind it the `Layers` source has no color glyph (the outline is drawn),
+    // where the paint graph source calls the record a broken color glyph.
+    let alone = crate::test_support::colr_font_with(&[(i, 0x00FF_FFFF)], &[], &[], &[], &[]);
+    let drawn = draw_layers_in(&alone, i, 32.0, &mut scratch);
+    assert!(matches!(drawn, ColrGlyph::NotColor), "{drawn:?}");
+    let drawn = draw_in(&alone, i, 32.0);
+    assert!(matches!(drawn, ColrGlyph::Failed), "{drawn:?}");
 }
 
 #[test]

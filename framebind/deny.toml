@@ -32,7 +32,9 @@ confidence-threshold = 0.93
 ignore = true
 
 [bans]
-# Known duplicates today: jni 0.21/0.22, syn 2/3, thiserror 1/2.
+# Known duplicates today (`cargo deny check`): jni 0.21/0.22 (so jni-sys 0.3/0.4), syn 2/3,
+# thiserror 1/2 (so thiserror-impl), windows-link 0.2/0.101 and windows-sys 0.45/0.61/0.101. The
+# font crates are one version each (read-fonts, font-types, zeno).
 multiple-versions = "warn"
 wildcards = "deny"
 # Workspace path dependencies carry no version while every crate is publish = false. Before
@@ -42,11 +44,6 @@ allow-wildcard-paths = true
 [advisories]
 yanked = "deny"
 ignore = [
-  # Maintainer decision 2026-11-12: move framebind-text to harfrust + skrifa before the
-  # framework is open-sourced (backlog, "Unmaintained font crates"). Neither advisory reports a
-  # vulnerability; remove these lines with the migration.
-  { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained; harfrust migration is in the backlog" },
-  { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained; skrifa migration is in the backlog" },
   # The maintainer's yes, 2026-12-20 ("Allow both"): the Linux host's D-Bus client.
   { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained only, merged into zbus 6; accesskit_unix 0.24 needs zbus ^5.19 and zbus 6 needs Rust 1.89; remove when accesskit_unix moves to zbus 6" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained only, merged into zbus 6; accesskit_unix 0.24 needs zbus ^5.19 and zbus 6 needs Rust 1.89; remove when accesskit_unix moves to zbus 6" },

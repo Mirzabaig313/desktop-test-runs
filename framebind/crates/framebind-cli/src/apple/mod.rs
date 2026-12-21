@@ -22,6 +22,7 @@ mod archive;
 mod bundle;
 mod checks;
 mod fstat;
+mod launch;
 mod privacy;
 mod profile;
 mod routes;
@@ -34,6 +35,7 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
+pub(crate) use launch::run as run_app;
 pub(crate) use steps::{Console, Terminal};
 
 use crate::arguments::{BuildOptions, Platform, Profile};
@@ -42,6 +44,7 @@ use crate::pins::FRAMEWORK_VERSION;
 use crate::project::apple::{APPLE_FILE, AppleSettings, read_apple};
 use crate::project::{self, version};
 use crate::system::{Os, System};
+use routes::Made;
 use signing::Signing;
 use steps::{Build, Tools};
 
@@ -145,6 +148,12 @@ fn swift_files_in(system: &dyn System, folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// An app built for a platform: its settings and what the route made.
+struct Built {
+    app: AppleApp,
+    made: Made,
+}
+
 /// Builds the app for the platform the options name and prints the result's path.
 pub(crate) fn run(
     options: &BuildOptions,
@@ -161,6 +170,16 @@ pub(crate) fn build(
     system: &dyn System,
     console: &dyn Console,
 ) -> Result<(), Failure> {
+    build_app(options, verbose, system, console).map(drop)
+}
+
+/// [`build`] that hands back what it built, for `run`, which installs the bundle.
+fn build_app(
+    options: &BuildOptions,
+    verbose: bool,
+    system: &dyn System,
+    console: &dyn Console,
+) -> Result<Built, Failure> {
     if system.os() != Os::MacOs {
         return Err(Failure::setup(NEEDS_A_MAC));
     }
@@ -188,13 +207,14 @@ pub(crate) fn build(
     };
     targets::check_installed(&build, &routes::rust_targets(options.platform))?;
     build.clear_out()?;
-    let (word, artifact) = match options.platform {
+    let (word, made) = match options.platform {
         Platform::Ios => ("IPA", routes::build_ios(&build, &app, &signing)?),
         Platform::IosSim => ("ZIP", routes::build_simulator(&build, &app, &signing)?),
         Platform::Mac => ("APP", routes::build_mac(&build, &app, &signing)?),
         Platform::Android => unreachable!("an Android build goes to the apk module"),
     };
-    build.console_line(&format!("{word}: {}", artifact.display()))
+    build.console_line(&format!("{word}: {}", made.file.display()))?;
+    Ok(Built { app, made })
 }
 
 /// The tools a route runs and its folder's name under `target/apple/`.

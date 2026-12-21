@@ -21,6 +21,7 @@
     )
 )]
 
+mod follow;
 mod real;
 
 #[cfg(test)]
@@ -226,6 +227,24 @@ pub(crate) enum ErrorTo {
     Terminal,
 }
 
+/// Which of the two tools of [`System::follow`] ended first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FirstEnd {
+    /// The app ended (or was ended from outside); the log was stopped.
+    App,
+    /// The log ended; the app was stopped.
+    Log,
+}
+
+/// How a [`System::follow`] ended: which tool ended first, and how each ended. The tool that
+/// was stopped ended by a signal, so its `code` is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Followed {
+    pub(crate) first: FirstEnd,
+    pub(crate) app: Status,
+    pub(crate) log: Status,
+}
+
 /// What the tool asks of the operating system. The real port is [`RealSystem`]; tests use the
 /// fake in `fake.rs`.
 pub(crate) trait System {
@@ -283,6 +302,21 @@ pub(crate) trait System {
     /// Runs `invocation` on the tool's own terminal: its output reaches the developer unchanged,
     /// and it reads the tool's standard input unless it was made [`Invocation::without_input`].
     fn stream(&self, invocation: &Invocation) -> io::Result<Status>;
+
+    /// Runs `log`, then `app`, together on the tool's own terminal (both without standard
+    /// input), until one of them ends; the other is stopped, and both are waited for, so no
+    /// process of the run is left behind. The log starts first, so the app's first lines are in
+    /// it. A tool that cannot start is an error, and the one that did start is stopped.
+    ///
+    /// The tool has no signal handler, so a Ctrl-C reaches the run as the end of the tool itself.
+    /// The real port keeps a guard process that stops both tools when the tool ends in any way,
+    /// a signal sent to the tool alone included.
+    fn follow(&self, app: &Invocation, log: &Invocation) -> io::Result<Followed>;
+
+    /// Runs `tool` on the tool's own terminal like [`System::stream`], with no standard input,
+    /// in a process group of its own and under the same guard as [`System::follow`]: a signal
+    /// that ends the tool alone ends `tool` too.
+    fn supervise(&self, tool: &Invocation) -> io::Result<Status>;
 
     /// Writes `bytes` to `path`, replacing a file there.
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;

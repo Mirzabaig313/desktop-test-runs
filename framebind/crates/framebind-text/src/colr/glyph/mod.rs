@@ -45,15 +45,17 @@ const MAX_PAINT_PIXELS: u64 = 256 << 20;
 /// Padding around the bounds of a paint graph, in pixels.
 const PAD: f32 = 1.0;
 
-/// Which of a glyph's `COLR` records is painted.
+/// How a glyph's `COLR` records are found. Each paints a glyph from its version 1 paint graph
+/// where it has one that reads, else from its version 0 layers (read-fonts' choice), so a font
+/// that has both versions paints each glyph from the version it gives that glyph. They differ
+/// in what a glyph without a usable record gives.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Records {
-    /// Its version 1 paint graph where it has one that reads, else its version 0 layers
-    /// (read-fonts' choice): a `ColrV1` font's glyphs.
+    /// A `ColrV1` font's glyphs: a record whose paint does not read is a broken color glyph.
     Graph,
-    /// Its version 0 layers only: the glyphs of a `Layers` font, and the second source of a
-    /// `Bitmap` font. A font that has both versions is painted from version 0 throughout, as
-    /// swash painted it.
+    /// The glyphs of a `Layers` font, and the second source of a `Bitmap` font, which may have
+    /// no `COLR` or no `CPAL`: a glyph with no record that reads is a plain one, drawn from its
+    /// outline.
     Layers,
 }
 
@@ -315,15 +317,13 @@ fn find(
             Ok((color, raw))
         }
         Records::Layers => {
-            // Layers are drawn only from a font with a `COLR` and a `CPAL`, as swash drew them:
-            // a strike font may have neither, and its glyphs then go on to their outlines.
+            // `COLR` glyphs are drawn only from a font with a `COLR` and a `CPAL`, as swash drew
+            // them: a strike font may have neither, and its glyphs then go on to their outlines.
             let no_cpal = matches!(font.tables().cpal(), Err(ReadError::TableIsMissing(_)));
             let raw = colr_bytes(font)
                 .filter(|_| !no_cpal)
                 .ok_or(ColrGlyph::NotColor)?;
-            let color = glyphs
-                .get_with_version(id, ColorVersion::V0)
-                .ok_or(ColrGlyph::NotColor)?;
+            let color = glyphs.get(id).ok_or(ColrGlyph::NotColor)?;
             Ok((color, raw))
         }
     }

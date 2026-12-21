@@ -2074,12 +2074,13 @@ fn table_of(bytes: &[u8], tag: &[u8; 4]) -> Vec<u8> {
     bytes[at..at + len].to_vec()
 }
 
-/// The line metrics written out from the font model follow ttf-parser 0.25.1's rule, read on
-/// the same bytes: `hhea`, `USE_TYPO_METRICS` in an `OS/2` of version 4 or later (ignored
-/// before, and an `OS/2` shorter than its version, or of a version past 5, ignored whole), and the typographic and
-/// then Windows values where `hhea`'s are 0, a Windows descent past `i16` included.
+/// The line metrics written out from the font model follow the rule ttf-parser 0.25.1 applied,
+/// whose answers on these fonts are pinned here: `hhea`, `USE_TYPO_METRICS` in an `OS/2` of
+/// version 4 or later (ignored before, and an `OS/2` shorter than its version, or of a version
+/// past 5, ignored whole), and the typographic and then Windows values where `hhea`'s are 0, a
+/// Windows descent past `i16` included. Each answer is (ascender, descender, units per em).
 #[test]
-fn vertical_metrics_follow_ttf_parsers_rule() {
+fn vertical_metrics_follow_the_hhea_then_os2_rule() {
     use crate::test_support::latin_bytes;
     // OS/2: version 0, fsSelection 62, sTypoAscender 68, sTypoDescender 70, usWinAscent 74,
     // usWinDescent 76. hhea: ascender 4, descender 6. The fixture's OS/2 is version 1, 86
@@ -2102,10 +2103,22 @@ fn vertical_metrics_follow_ttf_parsers_rule() {
         with_u16(&b, b"OS/2", 76, descent)
     };
     let cases = [
-        ("as shipped", base.clone()),
-        ("typographic, version 4", os2_of_version(4, 0x0080)),
-        ("typographic flag, version 3", os2_of_version(3, 0x0080)),
-        ("version 6, unknown", os2_of_version(6, 0x0080)),
+        ("as shipped", base.clone(), (1075, -320)),
+        (
+            "typographic, version 4",
+            os2_of_version(4, 0x0080),
+            (900, -300),
+        ),
+        (
+            "typographic flag, version 3",
+            os2_of_version(3, 0x0080),
+            (1075, -320),
+        ),
+        (
+            "version 6, unknown",
+            os2_of_version(6, 0x0080),
+            (1075, -320),
+        ),
         (
             "version 4 in 86 bytes",
             with_u16(
@@ -2114,16 +2127,20 @@ fn vertical_metrics_follow_ttf_parsers_rule() {
                 0,
                 4,
             ),
+            (1075, -320),
         ),
-        ("hhea zero", no_hhea(&typo(&base, 800, -200))),
-        ("hhea and typographic zero", win(&no_hhea(&base), 250)),
+        ("hhea zero", no_hhea(&typo(&base, 800, -200)), (800, -200)),
+        (
+            "hhea and typographic zero",
+            win(&no_hhea(&base), 250),
+            (1100, -250),
+        ),
     ];
     let mut seen = std::collections::HashSet::new();
-    for (what, bytes) in cases {
-        let face = ttf_parser::Face::parse(&bytes, 0).expect("face");
-        let want = (face.ascender(), face.descender(), face.units_per_em());
-        let font = Font::from_bytes(bytes.clone(), 0).expect("font");
-        assert_eq!(font.call(vertical_metrics).flatten(), Some(want), "{what}");
+    for (what, bytes, (ascender, descender)) in cases {
+        let font = Font::from_bytes(bytes, 0).expect("font");
+        let want = Some((ascender, descender, 1000));
+        assert_eq!(font.call(vertical_metrics).flatten(), want, "{what}");
         seen.insert(want);
     }
     assert_eq!(seen.len(), 4, "the cases reach four rules: {seen:?}");

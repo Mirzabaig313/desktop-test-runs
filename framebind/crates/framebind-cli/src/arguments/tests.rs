@@ -202,13 +202,7 @@ fn every_abi_in_the_list_parses() {
 
 #[test]
 fn run_alone_is_debug_without_a_device() {
-    assert_eq!(
-        command(&["run"]),
-        Command::Run(RunOptions {
-            profile: Profile::Debug,
-            device: None
-        })
-    );
+    assert_eq!(command(&["run"]), Command::Run(RunOptions::default()));
 }
 
 #[test]
@@ -217,7 +211,8 @@ fn run_takes_release_and_a_device() {
         command(&["run", "release", "--device", "R5CT1234"]),
         Command::Run(RunOptions {
             profile: Profile::Release,
-            device: Some("R5CT1234".to_owned())
+            device: Some("R5CT1234".to_owned()),
+            ..RunOptions::default()
         })
     );
 }
@@ -782,4 +777,115 @@ fn a_detached_dash_is_an_identity_and_an_option_is_not() {
         refusal(&["build", "ios", "--sign=-", "--profile=p"]),
         "--profile needs --sign with a named identity, not -"
     );
+}
+
+fn run_options(words: &[&str]) -> RunOptions {
+    match command(words) {
+        Command::Run(options) => options,
+        other => panic!("{words:?} parsed as {other:?}"),
+    }
+}
+
+#[test]
+fn run_with_no_platform_is_android() {
+    let options = run_options(&["run", "release"]);
+    assert_eq!(options.platform, Platform::Android);
+    assert_eq!(options.profile, Profile::Release);
+    assert_eq!(options.sign, None);
+    assert_eq!(options.provisioning_profile, None);
+}
+
+#[test]
+fn run_takes_each_platform_and_a_profile() {
+    for (word, platform) in [
+        ("ios", Platform::Ios),
+        ("ios-sim", Platform::IosSim),
+        ("mac", Platform::Mac),
+    ] {
+        let options = run_options(&["run", word]);
+        assert_eq!(options.platform, platform, "{word}");
+        assert_eq!(options.profile, Profile::Debug, "{word}");
+        assert_eq!(
+            run_options(&["run", "release", word]),
+            run_options(&["run", word, "release"])
+        );
+        assert_eq!(
+            run_options(&["run", word, "release"]).profile,
+            Profile::Release
+        );
+    }
+}
+
+#[test]
+fn run_ios_parses_without_an_identity() {
+    let options = run_options(&["run", "ios", "--device", "My iPhone"]);
+    assert_eq!(options.platform, Platform::Ios);
+    assert_eq!(options.device.as_deref(), Some("My iPhone"));
+    assert_eq!(options.sign, None);
+}
+
+#[test]
+fn run_passes_the_signing_options_where_they_apply() {
+    let ios = run_options(&[
+        "run",
+        "ios",
+        "--sign",
+        "Id",
+        "--profile",
+        "p.mobileprovision",
+    ]);
+    assert_eq!(ios.sign.as_deref(), Some("Id"));
+    assert_eq!(
+        ios.provisioning_profile,
+        Some(PathBuf::from("p.mobileprovision"))
+    );
+    let mac = run_options(&["run", "mac", "--sign=-"]);
+    assert_eq!(mac.sign.as_deref(), Some("-"));
+}
+
+#[test]
+fn run_refuses_what_the_platform_does_not_take() {
+    assert_eq!(
+        refusal(&["run", "--sign", "Id"]),
+        "--sign and --profile are for the Apple builds"
+    );
+    assert_eq!(
+        refusal(&["run", "ios", "--sign", "Id"]),
+        "an iPhone build takes --sign and --profile together"
+    );
+    assert_eq!(
+        refusal(&["run", "ios-sim", "--profile", "p"]),
+        "the simulator build is signed ad hoc and takes no --sign or --profile"
+    );
+    assert_eq!(
+        refusal(&["run", "mac", "--sign", "Id", "--profile", "p"]),
+        "a Mac build takes --sign and no --profile"
+    );
+    assert_eq!(
+        refusal(&["run", "mac", "--device", "x"]),
+        "a Mac run has no device; --device is for an iPhone or a simulator"
+    );
+    assert_eq!(
+        refusal(&["run", "ios", "mac"]),
+        "the platform is given more than once"
+    );
+}
+
+#[test]
+fn a_run_refusal_never_quotes_what_was_typed() {
+    for words in [
+        &["run", "mac", "--device", "SECRET-DEVICE"][..],
+        &["run", "ios", "--sign", "SECRET-NAME"][..],
+        &["run", "--sign", "SECRET-NAME"][..],
+    ] {
+        let sentence = refusal(words);
+        assert!(!sentence.contains("SECRET"), "{sentence}");
+    }
+}
+
+#[test]
+fn run_debug_output_names_no_identity() {
+    let shown = format!("{:?}", command(&["run", "mac", "--sign=SECRET-NAME"]));
+    assert!(!shown.contains("SECRET"), "{shown}");
+    assert!(shown.contains("<identity>"));
 }

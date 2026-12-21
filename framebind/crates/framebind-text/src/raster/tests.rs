@@ -3,7 +3,9 @@ use read_fonts::model::glyph::outline::PathSink;
 use super::outline::{
     self, Drawn, MAX_OUTLINE_MEMORY_BYTES, MAX_OUTLINE_POINTS, OutlineScratch, OutlineSettings,
 };
-use super::png::tests::fonts::{be16, be32, font_of, name_table, tables};
+use super::png::tests::fonts::{
+    be16, be32, cff_font, font_of, name_table, square_charstring, tables,
+};
 use super::*;
 use crate::font::panic_on_call;
 use crate::test_support::{colr_font_with, composite_bomb, latin_bytes, latin_glyph};
@@ -579,9 +581,8 @@ fn a_font_retired_while_drawing_is_reported_once() {
 }
 
 #[test]
-fn the_grey_path_never_calls_swash() {
+fn the_grey_path_draws_outlines() {
     let font = crate::test_support::latin_font();
-    let before = swash_views();
     for c in ['H', 'a', 'g'] {
         let raster = rasterise_alone(
             &font,
@@ -589,16 +590,14 @@ fn the_grey_path_never_calls_swash() {
         );
         assert!(matches!(raster, Some(Raster::Grey(b)) if b.w > 0), "{c}");
     }
-    assert_eq!(swash_views(), before);
 }
 
 #[test]
-fn the_layers_path_never_calls_swash() {
+fn the_layers_path_draws_either_table_version() {
     use crate::test_support::colr_font_bytes;
     for version in [0, 1] {
         let font = Font::from_bytes(colr_font_bytes(version), 0).expect("font");
         assert_eq!(font.color_format(), ColorFormat::Layers);
-        let before = swash_views();
         let drawn = rasterise_alone(
             &font,
             &request(latin_glyph('O'), 32.0, ColorFormat::Layers, 1024),
@@ -607,7 +606,6 @@ fn the_layers_path_never_calls_swash() {
             matches!(drawn, Some(Raster::Color(b)) if b.w > 0),
             "version {version}"
         );
-        assert_eq!(swash_views(), before, "version {version}");
     }
 }
 
@@ -629,6 +627,29 @@ fn strike_fonts_fall_to_layers_then_outline() {
     let opaque: Vec<&[u8]> = layers.data.chunks(4).filter(|p| p[3] == 255).collect();
     assert!(!opaque.is_empty() && opaque.iter().all(|p| p[..3] == [255, 0, 0]));
     assert!(matches!(at(h), Some(Raster::Grey(b)) if b.w > 0));
+}
+
+#[test]
+fn strike_fonts_paint_graphs_after_the_strike() {
+    use crate::test_support::{
+        SOLID, cbdt_font_bytes, colr_v1_list_table, cpal_table, glyph_over, with_table,
+    };
+    // The strike holds "O"; "H" has a version 1 paint graph (a red fill of "O"), "I" nothing.
+    let (o, i, h) = (latin_glyph('O'), latin_glyph('I'), latin_glyph('H'));
+    let mut colr = colr_v1_list_table(&[(h, 10)]);
+    colr.extend(glyph_over(&SOLID));
+    let with_colr = with_table(&cbdt_font_bytes(false, 2, 5), b"COLR", &colr);
+    let bytes = with_table(&with_colr, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]));
+    let font = Font::from_bytes(bytes, 0).expect("font");
+    assert_eq!(font.color_format(), ColorFormat::Bitmap);
+    let at = |glyph| rasterise_alone(&font, &request(glyph, 32.0, ColorFormat::Bitmap, 1024));
+    assert!(matches!(at(o), Some(Raster::Color(b)) if b.w > 0));
+    let Some(Raster::Color(graph)) = at(h) else {
+        panic!("H is drawn from its paint graph");
+    };
+    let opaque: Vec<&[u8]> = graph.data.chunks(4).filter(|p| p[3] == 255).collect();
+    assert!(!opaque.is_empty() && opaque.iter().all(|p| p[..3] == [255, 0, 0]));
+    assert!(matches!(at(i), Some(Raster::Grey(b)) if b.w > 0));
 }
 
 #[test]
@@ -685,8 +706,8 @@ fn broken_layers_draw_the_outline() {
         with_table(&bytes, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]))
     };
     let fonts = [
-        // A layer whose glyph is past the font's glyphs: it has no outline. swash had no
-        // layers for the glyph then, and drew its outline.
+        // A layer whose glyph is past the font's glyphs: it has no outline, so the glyph draws
+        // its own outline.
         with_colr(&colr_table(0, &[(o, &[(o, 0), (past, 0)])])),
         // A palette index past palette 0.
         with_colr(&colr_table(0, &[(o, &[(o, 5)])])),
@@ -708,113 +729,7 @@ fn broken_layers_draw_the_outline() {
             matches!(raster, Some(Raster::Grey(b)) if b.w > 0),
             "font {n}"
         );
-        if n == 0 {
-            let look = weight::Raster::default();
-            assert!(
-                swash_layers(&font, o, 32.0, &look).is_none(),
-                "swash has no layers"
-            );
-        }
     }
-}
-
-/// A Type 2 charstring number: the one-byte, two-byte and `28` (16-bit) forms.
-fn cs_number(v: i32) -> Vec<u8> {
-    match v {
-        -107..=107 => vec![(v + 139) as u8],
-        108..=1131 => vec![(((v - 108) >> 8) + 247) as u8, ((v - 108) & 0xFF) as u8],
-        -1131..=-108 => vec![(((-v - 108) >> 8) + 251) as u8, ((-v - 108) & 0xFF) as u8],
-        _ => {
-            let mut b = vec![28];
-            b.extend((v as i16).to_be_bytes());
-            b
-        }
-    }
-}
-
-/// A square of 500 units at (100, 100), as a Type 2 charstring.
-fn square_charstring() -> Vec<u8> {
-    let mut c = Vec::new();
-    for (args, op) in [
-        (&[100, 100][..], 21u8),
-        (&[500, 0][..], 5),
-        (&[0, 500][..], 5),
-        (&[-500, 0][..], 5),
-    ] {
-        for &a in args {
-            c.extend(cs_number(a));
-        }
-        c.push(op);
-    }
-    c.push(14);
-    c
-}
-
-/// A `CFF ` INDEX of `items`, with 4-byte offsets.
-fn cff_index(items: &[Vec<u8>]) -> Vec<u8> {
-    if items.is_empty() {
-        return vec![0, 0];
-    }
-    let mut out = (items.len() as u16).to_be_bytes().to_vec();
-    out.push(4);
-    let mut at = 1u32;
-    out.extend(at.to_be_bytes());
-    for item in items {
-        at += item.len() as u32;
-        out.extend(at.to_be_bytes());
-    }
-    for item in items {
-        out.extend(item);
-    }
-    out
-}
-
-/// The Latin fixture with `CFF ` outlines in place of `glyf`: every glyph is `endchar` (no
-/// outline) but those `charstrings` names, which take the given Type 2 charstring.
-fn cff_font(charstrings: &[(u16, Vec<u8>)]) -> Vec<u8> {
-    let mut tables: Vec<_> = tables(&latin_bytes())
-        .into_iter()
-        .filter(|t| &t.0 != b"glyf" && &t.0 != b"loca")
-        .collect();
-    let maxp = tables.iter().position(|t| &t.0 == b"maxp").expect("maxp");
-    let glyphs = be16(&tables[maxp].1, 4) as u16;
-    let mut maxp_05 = 0x0000_5000u32.to_be_bytes().to_vec();
-    maxp_05.extend(glyphs.to_be_bytes());
-    tables[maxp].1 = maxp_05;
-    let strings: Vec<Vec<u8>> = (0..glyphs)
-        .map(|g| {
-            charstrings
-                .iter()
-                .find(|c| c.0 == g)
-                .map_or(vec![14], |c| c.1.clone())
-        })
-        .collect();
-    let int = |v: u32| {
-        let mut b = vec![29];
-        b.extend(v.to_be_bytes());
-        b
-    };
-    // Header, Name INDEX ("F"), Top DICT INDEX (one 17-byte dict), String and Global Subr
-    // INDEXes (empty): 36 bytes, then the CharStrings INDEX, then an empty Private DICT.
-    let charstrings_at = 36u32;
-    let index = cff_index(&strings);
-    let private_at = charstrings_at + index.len() as u32;
-    let mut dict = int(charstrings_at);
-    dict.push(17);
-    dict.extend(int(0));
-    dict.extend(int(private_at));
-    dict.push(18);
-    let mut cff = vec![1, 0, 4, 1];
-    cff.extend([0, 1, 1, 1, 2, b'F']);
-    cff.extend([0, 1, 1, 1, 1 + dict.len() as u8]);
-    cff.extend(dict);
-    cff.extend([0, 0, 0, 0]);
-    assert_eq!(cff.len(), charstrings_at as usize);
-    cff.extend(index);
-    tables.push((*b"CFF ", cff));
-    let mut font = font_of(tables);
-    font[..4].copy_from_slice(b"OTTO");
-    font
 }
 
 #[test]
@@ -902,9 +817,8 @@ fn strike_at(font: &Font, glyph: u16, px: f32) -> Option<Raster> {
 }
 
 #[test]
-fn the_strike_path_never_calls_swash() {
+fn the_strike_path_draws_at_any_size() {
     let font = strike_fixture();
-    let before = swash_views();
     for px in [32.0, 16.0, 40.0] {
         let drawn = strike_at(&font, latin_glyph('O'), px);
         assert!(
@@ -912,7 +826,6 @@ fn the_strike_path_never_calls_swash() {
             "{px} px"
         );
     }
-    assert_eq!(swash_views(), before);
 }
 
 /// The decoder's rows are wiped after the bitmap is made, and at a scale the decoded image and
@@ -1113,8 +1026,9 @@ fn sbix_dupes_draw_their_glyph() {
     assert_eq!(b.data, solid(9, [0, 255, 0, 255]));
 }
 
-/// swash chose a strike with the size truncated to whole pixels: at 20.5 px the strike of 20
-/// ppem (red), scaled up, not the one of 26 (blue). Both sides compared with swash.
+/// A strike is chosen with the size truncated to whole pixels, as swash chose it: at 20.5 px the
+/// strike of 20 ppem (red), scaled up, not the one of 26 (blue). Its size and place are pinned
+/// from swash's output, which the strike path matched.
 #[test]
 fn strikes_are_chosen_by_the_whole_pixel_size() {
     use super::png::tests::fonts::SbixEntry;
@@ -1127,26 +1041,25 @@ fn strikes_are_chosen_by_the_whole_pixel_size() {
         (20, &[SbixEntry::png(o, &red)]),
         (26, &[SbixEntry::png(o, &blue)]),
     ]);
-    for (px, rgb) in [
-        (20.5, [255, 0, 0]),
-        (20.0, [255, 0, 0]),
-        (21.0, [0, 0, 255]),
+    // The pixel size, the colour at the centre, and the bitmap's (w, h, left, top).
+    for (px, rgb, place) in [
+        (20.5, [255, 0, 0], (20, 20, 0, 20)),
+        (20.0, [255, 0, 0], (20, 20, 0, 20)),
+        (21.0, [0, 0, 255], (21, 21, 0, 21)),
     ] {
         let Some(Raster::Color(b)) = strike_at(&font, o, px) else {
             panic!("drawn in colour at {px}");
         };
         let centre = ((b.h / 2 * b.w + b.w / 2) * 4) as usize;
         assert_eq!(b.data[centre..centre + 3], rgb, "{px} px");
-        let want = swash_strike(&font, o, px).expect("swash draws it");
-        let place = |b: &Bitmap| (b.w, b.h, b.left, b.top);
-        assert_eq!(place(&b), place(&want), "{px} px");
-        assert_eq!(b.data, want.data, "{px} px");
+        assert_eq!((b.w, b.h, b.left, b.top), place, "{px} px");
     }
 }
 
-/// swash lowers Apple Color Emoji's `sbix` glyphs, whose vertical origin offset is 0, by 100
-/// font units at the strike's size: the Latin fixture (1,000 units per em) named so draws its
-/// 32 ppem glyph with its top 3 px lower; another family, or an offset other than 0, keeps it.
+/// Apple Color Emoji's `sbix` glyphs, whose vertical origin offset is 0, are lowered by 100 font
+/// units at the strike's size, as swash lowered them: the Latin fixture (1,000 units per em)
+/// named so draws its 32 ppem glyph with its top 3 px lower; another family, or an offset other
+/// than 0, keeps it.
 #[test]
 fn apple_color_emoji_strikes_are_lowered() {
     use super::png::tests::fonts::{SbixEntry, sbix_strikes};
@@ -1169,12 +1082,6 @@ fn apple_color_emoji_strikes_are_lowered() {
         let Some(Raster::Color(b)) = strike_at(&font, o, 32.0) else {
             panic!("drawn in colour");
         };
-        let want = swash_strike(&font, o, 32.0).expect("swash draws it");
-        assert_eq!(
-            (b.left, b.top),
-            (want.left, want.top),
-            "{family} {origin:?}"
-        );
         (b.left, b.top)
     };
     assert_eq!(top("Apple Color Emoji", (0, 0)), (0, 8 - 3));

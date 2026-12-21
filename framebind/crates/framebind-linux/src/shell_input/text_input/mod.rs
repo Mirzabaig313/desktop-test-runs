@@ -249,8 +249,8 @@ fn field_view(core: &HostCore) -> FieldView {
 }
 
 /// The caret's rectangle in the focused field, in surface-local units: its box in px over the
-/// window's px per dp (`HostCore::density`), 1 while the host sets no buffer scale. `None` for a
-/// secret or without a field.
+/// window's px per dp (`HostCore::density`), which is the window's scale (`wayland::scale`).
+/// `None` for a secret or without a field.
 fn caret_rectangle(core: &HostCore) -> Option<[i32; 4]> {
     let app = core.app();
     if no_field_to_read(app) {

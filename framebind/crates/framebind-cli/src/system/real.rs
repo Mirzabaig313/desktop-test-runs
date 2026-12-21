@@ -10,8 +10,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use super::{
-    Captured, ErrorTo, Invocation, MAX_CAPTURE_BYTES, MAX_READ_BYTES, Os, Status, System,
-    read_answer, read_capped, read_lines, refuse_unsafe_batch, too_large,
+    Captured, ErrorTo, Followed, Invocation, MAX_CAPTURE_BYTES, MAX_READ_BYTES, Os, Status, System,
+    follow, read_answer, read_capped, read_lines, refuse_unsafe_batch, too_large,
 };
 
 /// The machine the tool runs on.
@@ -102,6 +102,14 @@ impl System for RealSystem {
         Ok(Status {
             code: status.code(),
         })
+    }
+
+    fn follow(&self, app: &Invocation, log: &Invocation) -> io::Result<Followed> {
+        follow::follow(app, log)
+    }
+
+    fn supervise(&self, tool: &Invocation) -> io::Result<Status> {
+        follow::supervise(tool)
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -266,7 +274,7 @@ fn lines(
     })
 }
 
-fn command(invocation: &Invocation) -> Command {
+pub(super) fn command(invocation: &Invocation) -> Command {
     let mut command = Command::new(invocation.program());
     command
         .args(invocation.arguments())

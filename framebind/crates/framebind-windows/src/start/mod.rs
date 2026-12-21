@@ -1,5 +1,6 @@
-//! The start of the app's window on Windows, after `run`'s checks: the window's title, the lab
-//! channel's backend, and on Windows the start itself (`win32`), in this order:
+//! The start of the app's window on Windows, after `run`'s checks: the window's title (the
+//! app's [`WindowIdentity`] title, else the program's file name), the lab channel's backend,
+//! and on Windows the start itself (`win32`), in this order:
 //!
 //! 1. the process's DPI awareness, its first call of Windows' window functions;
 //! 2. the UI thread's COM apartment, single-threaded (`CoInitializeEx` with
@@ -21,6 +22,7 @@
 use std::path::Path;
 
 use framebind_host::AppConfig;
+use framebind_host::app_config::WindowIdentity;
 use framebind_host::driver::lab_channel;
 use framebind_host::lab_property::BackendChoice;
 
@@ -37,9 +39,14 @@ mod tests;
 /// The title of a window whose program has no file name of its own.
 const FALLBACK_TITLE: &str = "Framebind";
 
-/// The window's title: the file name of the program at `program`, without its extension, or
-/// [`FALLBACK_TITLE`]. An app names no title of its own today.
-pub(crate) fn window_title(program: Option<&Path>) -> String {
+/// The window's title: the title of the app's `identity` when it named one that passes its
+/// checks (the host refused a bad one at start, so one is never set), else the file name of the
+/// program at `program`, without its extension, or [`FALLBACK_TITLE`]. Windows has no app id of
+/// the app's: the taskbar groups windows by the program's path.
+pub(crate) fn window_title(identity: Option<WindowIdentity>, program: Option<&Path>) -> String {
+    if let Some(identity) = identity.filter(WindowIdentity::is_valid) {
+        return identity.title().to_owned();
+    }
     program
         .and_then(Path::file_stem)
         .and_then(|name| name.to_str())

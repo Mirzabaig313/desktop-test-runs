@@ -40,7 +40,10 @@ pub(crate) const HELP: &str = concat!(
     " ad hoc signed unless --sign is given (an iPhone takes --sign with --profile, a Mac --sign",
     " alone)\n",
     "  run [debug|release] [--device <serial>]\n",
-    "      builds, installs and starts the app on a device, then follows its log\n",
+    "      builds, installs and starts the app on an Android device, then follows its log\n",
+    "  run ios|ios-sim|mac [debug|release] [--device <id>] [--sign <identity> [--profile <file>]]\n",
+    "      builds the app and runs it on a connected iPhone (needs --sign and --profile), in the booted",
+    " iOS Simulator, or on this Mac, then follows its log; --device names an iPhone or a simulator\n",
     "  add <crate> [cargo add options]\n",
     "  add --plugin <folder>\n",
     "      adds a Rust package, or a plugin package from a local folder\n",
@@ -187,11 +190,47 @@ pub(crate) struct BuildOptions {
     pub(crate) provisioning_profile: Option<PathBuf>,
 }
 
-/// `run [debug|release] [--device <serial>]`.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// `run [ios|ios-sim|mac] [debug|release] [--device <id>] [--sign <identity>] [--profile <file>]`.
+/// With no platform the app runs on an Android device and `--device` is its serial; with an
+/// Apple one `--device` names an iPhone or a simulator and the signing options are `build`'s.
+/// `Debug` prints no identity name.
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct RunOptions {
+    pub(crate) platform: Platform,
     pub(crate) profile: Profile,
+    /// `--device`: an Android serial, an iPhone's name or identifier, or a simulator's UDID. Only
+    /// the tool that asks the device reads it.
     pub(crate) device: Option<String>,
+    /// `--sign`: the signing identity's name, which only `codesign` reads.
+    pub(crate) sign: Option<String>,
+    /// `--profile`: the provisioning profile file, as given.
+    pub(crate) provisioning_profile: Option<PathBuf>,
+}
+
+impl RunOptions {
+    /// The options of the build a run starts with: the same platform, build type and signing.
+    pub(crate) fn build_options(&self) -> BuildOptions {
+        BuildOptions {
+            platform: self.platform,
+            profile: self.profile,
+            sign: self.sign.clone(),
+            provisioning_profile: self.provisioning_profile.clone(),
+            ..BuildOptions::default()
+        }
+    }
+}
+
+impl std::fmt::Debug for RunOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RunOptions")
+            .field("platform", &self.platform)
+            .field("profile", &self.profile)
+            .field("device", &self.device.as_ref().map(|_| "<device>"))
+            .field("sign", &self.sign.as_ref().map(|_| "<identity>"))
+            .field("provisioning_profile", &self.provisioning_profile)
+            .finish()
+    }
 }
 
 /// `add <crate> [cargo add options]` or `add --plugin <folder>`.
@@ -324,7 +363,7 @@ const BUILD: Spec = Spec {
 const RUN: Spec = Spec {
     command: "run",
     flags: &[],
-    values: &["--device"],
+    values: &["--device", "--sign", "--profile"],
 };
 
 /// The refusal of an empty argument, such as `framebind create ""`.
@@ -459,26 +498,17 @@ fn set_profile(profile: &mut Option<Profile>, word: &str, command: &str) -> Resu
 
 fn build(options: &[String], gradle_arguments: Vec<String>) -> Result<BuildOptions, Failure> {
     let mut profile = None;
+    let mut platform = None;
     let mut abi_given = false;
     let mut parsed = BuildOptions {
         gradle_arguments,
         ..BuildOptions::default()
     };
-    let mut platform_given = false;
     for word in words(&BUILD, options)? {
         match word {
-            Word::Positional(given) => match Platform::from_word(&given) {
-                Some(platform) if !platform_given => {
-                    platform_given = true;
-                    parsed.platform = platform;
-                }
-                Some(_) => {
-                    return Err(Failure::bad_arguments(
-                        "the platform is given more than once",
-                    ));
-                }
-                None => set_profile(&mut profile, &given, BUILD.command)?,
-            },
+            Word::Positional(given) => {
+                platform_or_profile(&given, &mut platform, &mut profile, BUILD.command)?;
+            }
             Word::Value("--abi", value) => {
                 abi_given = true;
                 parsed.abi = Abi::from_word(&value).ok_or_else(|| {
@@ -493,9 +523,28 @@ fn build(options: &[String], gradle_arguments: Vec<String>) -> Result<BuildOptio
             _ => return Err(not_taken(BUILD.command)),
         }
     }
+    parsed.platform = platform.unwrap_or_default();
     parsed.profile = profile.unwrap_or_default();
     check_platform_options(&parsed, abi_given)?;
     Ok(parsed)
+}
+
+/// A positional word of `build` or `run`: the platform or the build type, each once.
+fn platform_or_profile(
+    word: &str,
+    platform: &mut Option<Platform>,
+    profile: &mut Option<Profile>,
+    command: &str,
+) -> Result<(), Failure> {
+    let Some(given) = Platform::from_word(word) else {
+        return set_profile(profile, word, command);
+    };
+    match platform.replace(given) {
+        None => Ok(()),
+        Some(_) => Err(Failure::bad_arguments(
+            "the platform is given more than once",
+        )),
+    }
 }
 
 /// The options `build` takes with each platform: the Android ones with none, `--sign` and
@@ -529,19 +578,31 @@ fn check_platform_options(parsed: &BuildOptions, abi_given: bool) -> Result<(), 
 }
 
 fn run(options: &[String]) -> Result<RunOptions, Failure> {
+    let mut parsed = RunOptions::default();
     let mut profile = None;
-    let mut device = None;
+    let mut platform = None;
     for word in words(&RUN, options)? {
         match word {
-            Word::Positional(given) => set_profile(&mut profile, &given, RUN.command)?,
-            Word::Value("--device", value) => device = Some(value),
+            Word::Positional(given) => {
+                platform_or_profile(&given, &mut platform, &mut profile, RUN.command)?;
+            }
+            Word::Value("--device", value) => parsed.device = Some(value),
+            Word::Value("--sign", value) => parsed.sign = Some(value),
+            Word::Value("--profile", value) => {
+                parsed.provisioning_profile = Some(PathBuf::from(value));
+            }
             _ => return Err(not_taken(RUN.command)),
         }
     }
-    Ok(RunOptions {
-        profile: profile.unwrap_or_default(),
-        device,
-    })
+    parsed.platform = platform.unwrap_or_default();
+    parsed.profile = profile.unwrap_or_default();
+    if parsed.platform == Platform::Mac && parsed.device.is_some() {
+        return Err(Failure::bad_arguments(
+            "a Mac run has no device; --device is for an iPhone or a simulator",
+        ));
+    }
+    check_platform_options(&parsed.build_options(), false)?;
+    Ok(parsed)
 }
 
 fn is_plugin_option(word: &str) -> bool {

@@ -115,6 +115,7 @@ fn options(device: Option<&str>) -> RunOptions {
     RunOptions {
         profile: Profile::Debug,
         device: device.map(str::to_owned),
+        ..RunOptions::default()
     }
 }
 
@@ -325,7 +326,7 @@ fn release_builds_and_installs_the_release_apk() {
     answer_device(&mut machine, SERIAL, "arm64-v8a", "release");
     let release = RunOptions {
         profile: Profile::Release,
-        device: None,
+        ..RunOptions::default()
     };
     assert_eq!(go(&machine, &release).0, Ok(()));
     let install = adb_runs(&machine)

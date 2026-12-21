@@ -2,7 +2,7 @@
 //! Outlines are drawn by [`outline`] (read-fonts' outlines into zeno), `COLR` paint graphs and
 //! version 0 layers by [`crate::colr`] (read-fonts' paint walk into the framework's painter),
 //! and the color bitmaps of `CBDT` and `sbix` strikes by [`strike`] (the framework's own PNG
-//! decoder, [`png`]). No path here calls swash; the tests compare with it.
+//! decoder, [`png`]).
 
 mod embolden;
 pub(crate) mod outline;
@@ -10,13 +10,6 @@ pub(crate) mod png;
 mod resample;
 mod strike;
 mod wiped;
-
-#[cfg(test)]
-use swash::scale::image::Image;
-#[cfg(test)]
-use swash::scale::{Render, ScaleContext, Source, StrikeWith};
-#[cfg(test)]
-use swash::zeno::{Format, Vector};
 
 use crate::atlas::Bitmap;
 use crate::colr::{self, ColrGlyph};
@@ -62,9 +55,10 @@ pub(crate) struct RasterRequest {
 
 /// Rasterises one glyph, unhinted, offset by the sub-pixel bucket, at the request's weight and
 /// emboldened as far as `look` says ([`weight::raster`]). Strike fonts try their color bitmap,
-/// then their `COLR` version 0 layers, then the outline; `Layers` fonts their layers, then the
-/// outline; COLRv1 fonts their paint graph, then the outline (see [`crate::colr`]); other
-/// fonts the outline alone, as coverage. A glyph with nothing to draw gives an empty grey
+/// then their `COLR` records, then the outline; `Layers` fonts their `COLR` records, then the
+/// outline; COLRv1 fonts their paint graph, then the outline (see [`crate::colr`], which paints
+/// a glyph from version 1 where it has a graph, else version 0); other fonts the outline alone,
+/// as coverage. A glyph with nothing to draw gives an empty grey
 /// bitmap so the atlas remembers it ([`Raster::Missing`] when its color failed too). `None`
 /// when the font is retired, or retires while its glyph is read.
 pub(crate) fn rasterise(
@@ -121,9 +115,9 @@ enum ColorOutcome {
 }
 
 /// `request`'s glyph from its font's color sources, in order: a strike font's bitmap
-/// ([`strike`]), then its `COLR` version 0 layers; a `Layers` font's layers; a COLRv1 font's
-/// paint graph. A strike font whose bitmap cannot be read and has no layers has failed: its
-/// outline is next, else it is missing. `None` when the font is retired.
+/// ([`strike`]), then its `COLR` records; a `Layers` font's `COLR` records; a COLRv1 font's
+/// paint graph. A strike font whose bitmap cannot be read and has no `COLR` record has failed:
+/// its outline is next, else it is missing. `None` when the font is retired.
 fn color_raster(
     font: &Font,
     scratch: &mut RasterScratch,
@@ -188,17 +182,6 @@ pub(crate) fn blank_bitmap() -> Bitmap {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn bitmap(image: Image) -> Bitmap {
-    Bitmap {
-        w: image.placement.width,
-        h: image.placement.height,
-        left: image.placement.left,
-        top: image.placement.top,
-        data: image.data,
-    }
-}
-
 /// Premultiplied RGBA to straight RGBA, in place.
 fn unpremultiply(rgba: &mut [u8]) {
     for px in rgba.as_chunks_mut::<4>().0 {
@@ -211,109 +194,6 @@ fn unpremultiply(rgba: &mut [u8]) {
             }
         }
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How many swash views of a font this thread made (`Font::font_ref`), the only way a
-    /// rasterising path could reach swash.
-    static SWASH_VIEWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Counts a swash view of a font made on this thread.
-#[cfg(test)]
-pub(crate) fn note_swash_view() {
-    SWASH_VIEWS.with(|n| n.set(n.get() + 1));
-}
-
-/// The swash views of a font this thread made: the references of the differential tests
-/// ([`swash_grey`], [`swash_layers`], [`swash_strike`]) make one each, and no rasterising path
-/// makes any (a font's load checks that swash reads it without counting).
-#[cfg(test)]
-pub(crate) fn swash_views() -> u64 {
-    SWASH_VIEWS.with(std::cell::Cell::get)
-}
-
-/// `glyph` of `font` drawn by swash as the grey path drew it before the outline path (an
-/// outline alone, unhinted, at `look`'s coordinates and synthetic bold, shifted by the
-/// sub-pixel bucket): the reference of the differential tests, which leave with swash. `None`
-/// when swash has no outline for it.
-#[cfg(test)]
-pub(crate) fn swash_grey(
-    font: &Font,
-    glyph: u16,
-    px: f32,
-    bucket: u8,
-    look: &weight::Raster,
-) -> Option<Bitmap> {
-    let mut ctx = ScaleContext::new();
-    let mut scaler = ctx
-        .builder(font.font_ref()?)
-        .size(px)
-        .hint(false)
-        .normalized_coords(&look.coords)
-        .build();
-    let offset = Vector::new(f32::from(bucket) / f32::from(SUBPIXEL_BUCKETS), 0.0);
-    let image = Render::new(&[Source::Outline])
-        .format(Format::Alpha)
-        .offset(offset)
-        .embolden(look.embolden)
-        .render(&mut scaler, glyph)?;
-    let bmp = bitmap(image);
-    Some(if bmp.w == 0 || bmp.h == 0 {
-        blank_bitmap()
-    } else {
-        bmp
-    })
-}
-
-/// `glyph` of `font` drawn by swash from its `COLR` version 0 layers, as the color path drew
-/// it before the layers went through [`crate::colr`] (palette 0, the foreground black, at
-/// `look`'s coordinates, never emboldened), in straight RGBA: the reference of the version 0
-/// differential, which leaves with swash. `None` when swash has no layers for it.
-#[cfg(test)]
-pub(crate) fn swash_layers(
-    font: &Font,
-    glyph: u16,
-    px: f32,
-    look: &weight::Raster,
-) -> Option<Bitmap> {
-    let mut ctx = ScaleContext::new();
-    let mut scaler = ctx
-        .builder(font.font_ref()?)
-        .size(px)
-        .hint(false)
-        .normalized_coords(&look.coords)
-        .build();
-    let image = Render::new(&[Source::ColorOutline(0)])
-        .format(Format::Alpha)
-        .default_color([0, 0, 0, 255])
-        .render(&mut scaler, glyph)?;
-    let mut bmp = bitmap(image);
-    if bmp.w == 0 || bmp.h == 0 {
-        return Some(blank_bitmap());
-    }
-    unpremultiply(&mut bmp.data);
-    Some(bmp)
-}
-
-/// `glyph` of `font` drawn by swash from its color bitmap at `px`, as the color path drew it
-/// before the strikes went through [`strike`] (the strike chosen by swash's best fit, never
-/// emboldened or offset), in straight RGBA: the reference of the strike differential, which
-/// leaves with swash. `None` when swash has no bitmap for it.
-#[cfg(test)]
-pub(crate) fn swash_strike(font: &Font, glyph: u16, px: f32) -> Option<Bitmap> {
-    let mut ctx = ScaleContext::new();
-    let mut scaler = ctx.builder(font.font_ref()?).size(px).hint(false).build();
-    let image = Render::new(&[Source::ColorBitmap(StrikeWith::BestFit)])
-        .format(Format::Alpha)
-        .render(&mut scaler, glyph)?;
-    let bmp = bitmap(image);
-    Some(if bmp.w == 0 || bmp.h == 0 {
-        blank_bitmap()
-    } else {
-        bmp
-    })
 }
 
 #[cfg(test)]

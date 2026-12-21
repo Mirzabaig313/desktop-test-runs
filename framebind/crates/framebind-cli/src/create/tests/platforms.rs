@@ -202,13 +202,21 @@ fn every_host_writes_the_same_paths_and_bytes() {
 
 #[test]
 fn next_steps_name_commands_that_work() {
-    let fake = machine(Os::MacOs, 0);
-    let printed = make_app(&with_platforms("ios,mac"), false, &fake).expect("created");
-    assert!(printed.contains("framebind doctor"), "{printed}");
-    assert!(!printed.contains("framebind run"), "{printed}");
-    let fake = machine(Os::MacOs, 0);
-    let printed = make_app(&with_platforms("android,ios"), false, &fake).expect("created");
-    assert!(printed.contains("framebind run"), "{printed}");
+    for (list, run) in [
+        ("ios,mac", "  framebind run mac\n"),
+        ("mac", "  framebind run mac\n"),
+        ("ios", "  framebind run ios-sim\n"),
+        ("android", "  framebind run\n"),
+        ("android,ios", "  framebind run\n"),
+        ("android,ios,mac", "  framebind run\n"),
+    ] {
+        let fake = machine(Os::MacOs, 0);
+        let printed = make_app(&with_platforms(list), false, &fake).expect("created");
+        assert!(
+            printed.ends_with(&format!("  framebind doctor\n{run}")),
+            "{list}: {printed}"
+        );
+    }
 }
 
 #[test]

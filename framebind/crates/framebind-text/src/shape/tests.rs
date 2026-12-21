@@ -35,7 +35,11 @@ fn variable_face_advances_widen_with_the_weight() {
     let at = |f: &Font, w: u16| run(f, "Network", 32.0, w, false).advance;
     // 700 is 0.6 of the way from the default (400) to 900: each of the seven glyphs gains
     // 0.6 of the delta, in units of 1/1000 em at 32 px.
-    let upem = vf.face().expect("face").units_per_em() as f32;
+    let upem = f32::from(
+        vf.call(crate::font::units_per_em)
+            .flatten()
+            .expect("a head"),
+    );
     let gain = 7.0 * (0.6 * f32::from(ADVANCE_AT_900)).round() * 32.0 / upem;
     let widened = at(&vf, BOLD) - at(&vf, REGULAR);
     assert!((widened - gain).abs() < 0.01, "{widened} {gain}");

@@ -26,7 +26,6 @@ use crate::event_loop::run::run_loop;
 use crate::event_loop::waits::{ReleaseEvent, Waits, process_times};
 use crate::fonts::system_fonts;
 use crate::held_backend::Release;
-use crate::input::win32::take_mouse_as_pointer;
 use crate::input::{FIELD_KEYS, WindowsInput};
 use crate::wake::WakeLatch;
 use crate::window::adapter::{ClientCalls, DriverClient};
@@ -36,9 +35,6 @@ use crate::window::{LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, WindowClient};
 /// This Windows refused per-monitor awareness (version 2): every display is drawn at the scale
 /// Windows gives the process, and Windows stretches the window on the others.
 const DPI_UNAWARE_LINE: &str = "limit=dpi_awareness";
-
-/// The line when Windows refuses the mouse as a pointer: the mouse then reaches no app.
-const MOUSE_NOT_POINTER_LINE: &str = "limit=mouse_in_pointer";
 
 /// The UI thread could not be made a single-threaded COM apartment: it is one of another kind.
 const COM_APARTMENT_LINE: &str = "warning=ComApartment";
@@ -52,7 +48,10 @@ const RELEASE_WAIT_FAILED_LINE: &str = "close_error=ReleaseWait";
 pub(crate) fn start(config: AppConfig, errors: &Log) -> i32 {
     let check = check_requested(std::env::args_os()).then(CheckRun::new);
     let checking = check.is_some();
-    let title = window_title(std::env::current_exe().ok().as_deref());
+    let title = window_title(
+        config.window_identity(),
+        std::env::current_exe().ok().as_deref(),
+    );
     let ended = run_window(config, errors, &title, check);
     // A box in a check run would wait for a click that never comes.
     if ended.no_backend && !checking {
@@ -81,10 +80,6 @@ pub(crate) fn run_window(
     // the awareness is taken before any window.
     if !declare_dpi_awareness() {
         errors(DPI_UNAWARE_LINE);
-    }
-    // Before any window, as the awareness: the process has one answer.
-    if !take_mouse_as_pointer() {
-        errors(MOUSE_NOT_POINTER_LINE);
     }
     // The first value here, so it ends after everything else.
     let _apartment = Apartment::enter(errors);

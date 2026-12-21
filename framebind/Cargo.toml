@@ -90,9 +90,9 @@ bytemuck = { version = "=1.25.2", features = ["derive"] }
 # close, and `StreamExt`, over zbus's signal streams. The version zbus 5.19.0 already builds;
 # nothing more is compiled. Linux targets only. Apache-2.0 OR MIT.
 futures-lite = { version = "=2.7.0", default-features = false, features = ["std"] }
-# framebind-text shaping: the shaper the font move (D-TEXT-10, D-TEXT-11) puts in place of
-# rustybuzz (unmaintained), on read-fonts' font model, with work bounds across lookups and
-# buffers left reusable after a panic; it shapes each font's load probe (`font/probe.rs`).
+# framebind-text shaping, on read-fonts' font model (D-TEXT-10, D-TEXT-11), with work bounds
+# across lookups and buffers left reusable after a panic; it shapes each font's load probe
+# (`font/probe.rs`).
 # Default features. 0.16.2 is the latest release (2026-11-27). MIT.
 harfrust = "=0.16.2"
 jni = "=0.22.4"
@@ -126,8 +126,8 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false }
 # (`scripts/check-target-deps.sh`). Without default features. Zlib OR Apache-2.0 OR MIT.
 objc2-ui-kit = { version = "=0.3.2", default-features = false }
 # framebind-text font reading: the font model (`read_fonts::model::Font`) every font keeps
-# (`font/probe.rs`), which harfrust shapes with; the reads of ttf-parser (unmaintained) and swash
-# move onto it in the font move (D-TEXT-10, D-TEXT-11). The version harfrust 0.16.2 needs;
+# (`font/probe.rs`), which harfrust shapes with and which outlines, `COLR` paint graphs and
+# color bitmaps are read from (D-TEXT-10, D-TEXT-11). The version harfrust 0.16.2 needs;
 # forbids `unsafe`. Default features. 0.47.0 is the latest release (2026-11-10). MIT OR
 # Apache-2.0.
 read-fonts = "=0.47.0"
@@ -137,12 +137,6 @@ read-fonts = "=0.47.0"
 # `fs` the rights and mount of a font folder (`access`, `statvfs`). 1.1.6 is the latest release
 # (2026-10-27). Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "event", "fs", "time"] }
-rustybuzz = "=0.20.1"
-swash = "=0.2.10"
-# framebind-text COLRv1 painter (`colr`): the `Painter` trait, palettes and outlines. Already
-# shipped through rustybuzz; same version, and its default features are a subset of the ones
-# rustybuzz turns on, so nothing more is compiled.
-ttf-parser = "=0.25.1"
 # framebind-text line breaking: UAX #14 break opportunities (spaces, hyphens, between CJK
 # ideographs, mandatory breaks). Pure tables, no dependencies. 0.1.5 is the latest release
 # (2023-07, Apache-2.0).
@@ -175,8 +169,8 @@ windows = { version = "=0.62.2", default-features = false }
 # linked. Linux targets only (`cfg(target_os = "linux")`). Without its `x11` feature. 0.4.2 is
 # the latest release (2024-02-11). MIT.
 xkbcommon-dl = "=0.4.2"
-# framebind-text COLRv1 painter (`colr`): antialiased path coverage. Already shipped through
-# swash; same version, and its default features (`eval`, `std`) are the ones swash turns on.
+# framebind-text rasteriser: antialiased path coverage for outlines (`raster/outline.rs`) and
+# for the `COLR` painter (`colr`). Default features (`eval`, `std`).
 zeno = "=0.3.3"
 # framebind-linux D-Bus client (D-DESKTOP-06, desktop spec §10.1): the settings portal now, and
 # logind and AT-SPI through `accesskit_unix` later, on the host's one `framebind-dbus` thread.

@@ -14,9 +14,7 @@ use crate::clipboard::{Clipboard, WM_DESTROYCLIPBOARD};
 use crate::keys::route::{KeyRoute, KeyStep};
 use crate::keys::{base_character, modifiers};
 
-mod buttons;
 mod character;
-mod cursor;
 mod key;
 mod pointer;
 mod wheel;
@@ -99,7 +97,7 @@ fn decoding_a_message_allocates_nothing() {
             decoded += i32::from(matches!(step, KeyStep::App(_)));
         }
         route.clear();
-        let typed = route.character(WM_SYSCHAR, 0x71, 1, control);
+        let typed = route.character(WM_SYSCHAR, 0x71, 1, control, false);
         decoded += i32::from(matches!(typed, Some(KeyStep::App(_))));
         decoded += i32::from(background.message(WM_SIZE, 1, 0).is_some());
         decoded += i32::from(clipboard.message(WM_DESTROYCLIPBOARD, 0).is_some());

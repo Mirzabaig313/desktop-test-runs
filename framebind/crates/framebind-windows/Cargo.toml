@@ -42,8 +42,6 @@ windows = { workspace = true, features = [
     "Win32_System_SystemInformation",  # GetSystemWindowsDirectoryW
     "Win32_System_Threading",          # the wake, release and timer handles; GetProcessTimes
     "Win32_UI_HiDpi",                  # the DPI awareness and the window's DPI
-    "Win32_UI_Input_KeyboardAndMouse", # the modifiers held, the keyboard layout's characters
-    "Win32_UI_Input_Pointer",          # the mouse as a pointer; each pointer's type, place and time
     "Win32_UI_WindowsAndMessaging",    # the window, its messages and the loop's wait
 ] }
 

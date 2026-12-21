@@ -16,6 +16,17 @@ fn raster_at(bytes: &[u8], weight: u16, px: f32, color: bool) -> Raster {
         .expect("the font reads")
 }
 
+/// The normalized coordinate (F2Dot14) of `bytes`' one axis at `weight`, as rasterising reads it:
+/// that of the face's instance at the weight when it has a usable axis, none otherwise.
+fn coords_at(bytes: &[u8], weight: u16) -> Vec<i16> {
+    let first = font(bytes)
+        .call_at(weight, |model| {
+            model.normalized_coords().first().map(|c| c.to_bits())
+        })
+        .expect("the font reads");
+    first.into_iter().collect()
+}
+
 /// `bytes` with its `OS/2` weight class set to `weight`.
 fn with_os2_weight(bytes: &[u8], weight: u16) -> Vec<u8> {
     let mut out = bytes.to_vec();
@@ -57,7 +68,7 @@ fn static_faces_are_emboldened_from_600_when_two_grades_lighter() {
     }
     for w in [600, BOLD, MAX, u16::MAX] {
         let r = raster_at(&bytes, w, 48.0, false);
-        assert_eq!(r.coords, Vec::<i16>::new(), "no axis to set");
+        assert_eq!(coords_at(&bytes, w), Vec::<i16>::new(), "no axis to set");
         assert_eq!(
             r.embolden, 1.0,
             "{w}: a 24th of 48 px in all, a 48th a side"
@@ -95,21 +106,16 @@ fn variable_faces_are_set_on_their_axis() {
     // the font model, truncated 0.6 x 16384 to 9830; shaping has used 9831 since it moved to
     // the model.
     let bold = raster_at(&bytes, BOLD, 48.0, false);
-    assert_eq!(bold.coords, [9831]);
+    assert_eq!(coords_at(&bytes, BOLD), [9831]);
     assert_eq!(bold.embolden, 0.0, "the axis reaches it");
     // 1000 is past the axis's end, so the end, which is within two grades.
-    assert_eq!(
-        raster_at(&bytes, MAX, 48.0, false),
-        Raster {
-            coords: vec![16384],
-            embolden: 0.0
-        }
-    );
-    assert_eq!(raster_at(&bytes, 100, 48.0, false).coords, [-16384]);
+    assert_eq!(raster_at(&bytes, MAX, 48.0, false), Raster::default());
+    assert_eq!(coords_at(&bytes, MAX), [16384]);
+    assert_eq!(coords_at(&bytes, 100), [-16384]);
     // An axis that ends two grades short of the weight is set to its end and emboldened.
     let short = with_wght_axis(100, 400, 500);
     let r = raster_at(&short, BOLD, 48.0, false);
-    assert_eq!(r.coords, [16384]);
+    assert_eq!(coords_at(&short, BOLD), [16384]);
     assert_eq!(r.embolden, 1.0);
     // Shaping shapes with the same instance.
     let shaping = font(&bytes).call(|model| instance(model, BOLD).normalized_coords()[0].to_bits());
@@ -133,7 +139,7 @@ fn broken_axes_leave_the_face_static() {
         for w in [MIN, REGULAR, BOLD, MAX] {
             raster_at(&bytes, w, 48.0, false);
         }
-        assert_eq!(raster_at(&bytes, BOLD, 48.0, false).coords, want);
+        assert_eq!(coords_at(&bytes, BOLD), want);
     }
     // An `avar` map that does not run from -1 to 1 overflowed ttf-parser's `i16` sums, and
     // ttf-parser interpolated between records in `i32`, which a record outside -1..=1 or out
@@ -150,21 +156,17 @@ fn broken_axes_leave_the_face_static() {
     ] {
         let bytes = with_table(&fvar, b"avar", &avar_table(&map));
         for w in [MIN, 100, BOLD, MAX] {
-            let coords = raster_at(&bytes, w, 48.0, false).coords;
+            let coords = coords_at(&bytes, w);
             assert!(coords.is_empty(), "{map:?} {w}");
         }
     }
     // A well-formed map is used.
     let map = [(-16384, -16384), (0, 0), (8192, 12288), (16384, 16384)];
     let bytes = with_table(&fvar, b"avar", &avar_table(&map));
-    assert_eq!(
-        raster_at(&bytes, 650, 48.0, false).coords,
-        [12288],
-        "0.5 maps to 0.75"
-    );
+    assert_eq!(coords_at(&bytes, 650), [12288], "0.5 maps to 0.75");
     // An empty map leaves the axis as it is.
     let bytes = with_table(&fvar, b"avar", &avar_table(&[]));
-    assert_eq!(raster_at(&bytes, BOLD, 48.0, false).coords, [9831]);
+    assert_eq!(coords_at(&bytes, BOLD), [9831]);
 }
 
 #[test]
@@ -174,13 +176,8 @@ fn faces_without_hvar_are_static() {
     // one, emboldened.
     let bytes = with_table(&latin_bytes(), b"fvar", &fvar_table(100, 400, 900));
     assert!(!font(&bytes).call(has_wght_axis).expect("the font reads"));
-    assert_eq!(
-        raster_at(&bytes, BOLD, 48.0, false),
-        Raster {
-            coords: Vec::new(),
-            embolden: 1.0
-        }
-    );
+    assert_eq!(raster_at(&bytes, BOLD, 48.0, false).embolden, 1.0);
+    assert!(coords_at(&bytes, BOLD).is_empty());
 }
 
 /// A variable face keeps an instance per weight it shaped at, at most

@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::{
-    Captured, ErrorTo, Invocation, MAX_READ_BYTES, Os, Status, System, read_answer,
-    refuse_unsafe_batch, too_large,
+    Captured, ErrorTo, FirstEnd, Followed, Invocation, MAX_READ_BYTES, Os, Status, System,
+    read_answer, refuse_unsafe_batch, too_large,
 };
 
 /// The most links [`System::resolve`] follows in the fake before it gives up.
@@ -34,6 +34,10 @@ pub(crate) enum RunMode {
     Streamed,
     /// [`System::run_lines`]: standard output read line by line.
     Lines,
+    /// [`System::follow`]: run beside another tool until one of the two ends.
+    Followed,
+    /// [`System::supervise`]: one tool on the terminal under the guard.
+    Supervised,
 }
 
 /// A run's program and arguments, the key of the answer table.
@@ -513,6 +517,30 @@ impl System for FakeSystem {
 
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         Ok(self.answer_for(invocation, RunMode::Streamed)?.status)
+    }
+
+    /// Records the log, then the app, as [`RunMode::Followed`] and answers each with its
+    /// queued answer's status. The app ends first unless the log's answer is a failure, which
+    /// stands for a log that stopped before the app did; the tool that did not end first has
+    /// its status as answered (a real one was stopped by a signal, which the answer cannot
+    /// tell).
+    fn follow(&self, app: &Invocation, log: &Invocation) -> io::Result<Followed> {
+        let log_status = self.answer_for(log, RunMode::Followed)?.status;
+        let app_status = self.answer_for(app, RunMode::Followed)?.status;
+        let first = if log_status.succeeded() {
+            FirstEnd::App
+        } else {
+            FirstEnd::Log
+        };
+        Ok(Followed {
+            first,
+            app: app_status,
+            log: log_status,
+        })
+    }
+
+    fn supervise(&self, tool: &Invocation) -> io::Result<Status> {
+        Ok(self.answer_for(tool, RunMode::Supervised)?.status)
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
