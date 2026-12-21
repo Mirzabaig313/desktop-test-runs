@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use framebind_host::AppConfig;
-use framebind_host::app_config::WindowIdentity;
 use framebind_host::lab_property::BackendChoice;
 use framebind_host::testing::{lines, recording_log};
 use framebind_render::renderer_config::RendererConfig;
@@ -13,36 +12,13 @@ use super::{apartment_entered, lab_config, window_title};
 #[test]
 fn the_title_is_the_programs_name() {
     let program = Path::new("C:/Apps/framebind-gallery-desktop.exe");
-    assert_eq!(
-        window_title(None, Some(program)),
-        "framebind-gallery-desktop"
-    );
-}
-
-#[test]
-fn the_window_title_is_the_identity() {
-    let program = Path::new("C:/Apps/framebind-gallery-desktop.exe");
-    let identity = WindowIdentity::new("Framebind Gallery", "dev.framebind.gallery");
-    assert_eq!(
-        window_title(Some(identity), Some(program)),
-        "Framebind Gallery"
-    );
-}
-
-#[test]
-fn a_bad_identity_is_never_the_title() {
-    let program = Path::new("C:/Apps/framebind-gallery-desktop.exe");
-    let bad = WindowIdentity::new("A & B", "dev.framebind.gallery");
-    assert_eq!(
-        window_title(Some(bad), Some(program)),
-        "framebind-gallery-desktop"
-    );
+    assert_eq!(window_title(Some(program)), "framebind-gallery-desktop");
 }
 
 #[test]
 fn a_program_with_no_name_gets_the_fallback() {
-    assert_eq!(window_title(None, None), "Framebind");
-    assert_eq!(window_title(None, Some(Path::new("/"))), "Framebind");
+    assert_eq!(window_title(None), "Framebind");
+    assert_eq!(window_title(Some(Path::new("/"))), "Framebind");
 }
 
 fn lab_app() -> AppConfig {

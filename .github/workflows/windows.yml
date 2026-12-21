@@ -128,6 +128,16 @@ jobs:
           named="$(read_title | tr -d '\r')"
           echo "::notice title=Window identity::plain=[$plain] named=[$named]"
           [ -n "$plain" ] && [ "$plain" != "Framebind Gallery" ] && [ "$named" = "Framebind Gallery" ]
+      - name: Input machine tests
+        # The real-window input tests alone, one at a time, with their printed lines: which message
+        # carried the wheel, and whether WM_SETCURSOR came over the client area.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          status=0
+          cargo test --locked -p framebind-windows --lib window::tests::win32:: -- --nocapture --test-threads=1 > "$RUNNER_TEMP/input.log" 2>&1 || status=$?
+          echo "::notice title=Input machine tests (exit $status)::$(grep -E 'wheel_message=|set_cursor_over_client=|^test .*(ok|FAILED)$|panicked' "$RUNNER_TEMP/input.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit "$status"
       - name: Clippy
         # Also after a failed test step, so one run reports both.
         if: ${{ !cancelled() }}

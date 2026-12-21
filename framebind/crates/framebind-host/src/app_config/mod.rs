@@ -85,9 +85,6 @@ pub struct AppConfig {
     /// What the host knows at start ([`AppConfig::with_host_values`]); [`HostValues::new`]
     /// unless the host set them.
     host_values: HostValues,
-    /// The window's title and app id ([`AppConfig::with_window_identity`]); the desktop hosts
-    /// name the window after the program's file when there is none.
-    window_identity: Option<WindowIdentity>,
 }
 
 /// The most platform halves one app registers ([`AppConfig::platform_half`]). Past it a half
@@ -121,7 +118,6 @@ impl AppConfig {
             platform_halves: Vec::new(),
             halves_past_bound: 0,
             host_values: HostValues::new(),
-            window_identity: None,
         }
     }
 
@@ -415,46 +411,6 @@ impl AppConfig {
         self
     }
 
-    /// With the title the desktop hosts give the app's window, and the app id the Linux host
-    /// gives it (the Wayland toplevel's), in place of the program's file name. A later call
-    /// replaces an earlier one. The Android and Apple hosts do not read it.
-    ///
-    /// The host checks both values when it starts ([`WindowIdentity`] gives the rules) and
-    /// refuses a bad one with the fixed line `start_error=BadWindowIdentity` and
-    /// [`START_REFUSED_EXIT_CODE`], naming no value. An app made by `framebind create` gets its
-    /// identity from `framebind-desktop.properties` through `framebind_desktop::app!`; one set
-    /// here wins over that one.
-    ///
-    /// ```
-    /// use framebind_host::AppConfig;
-    /// use framebind_host::app_config::WindowIdentity;
-    ///
-    /// let config = AppConfig::new(framebind_gallery::gallery)
-    ///     .with_window_identity(WindowIdentity::new("Framebind Gallery", "dev.framebind.gallery"));
-    /// # let _ = config;
-    /// ```
-    #[must_use]
-    pub fn with_window_identity(mut self, identity: WindowIdentity) -> AppConfig {
-        self.window_identity = Some(identity);
-        self
-    }
-
-    /// The window's title and app id the app named, if it named them.
-    pub fn window_identity(&self) -> Option<WindowIdentity> {
-        self.window_identity
-    }
-
-    /// With `declared`, the identity an `app!` line read at compile time, when the app named
-    /// none itself. Called only by the function `framebind_desktop::app!` emits.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn __with_declared_identity(mut self, declared: Option<WindowIdentity>) -> AppConfig {
-        if self.window_identity.is_none() {
-            self.window_identity = declared;
-        }
-        self
-    }
-
     /// The registered halves, taken out before the app is built.
     pub(crate) fn take_platform_halves(&mut self) -> PlatformHalves {
         PlatformHalves {
@@ -553,11 +509,6 @@ pub enum ZeroOnFreeChoice {
 /// The log line the host writes at start when the app turned zeroing on free off.
 pub(crate) const ZERO_ON_FREE_OFF_LINE: &str = "zero_on_free=off";
 
-mod identity;
-
-use identity::BAD_WINDOW_IDENTITY_LINE;
-pub use identity::{MAX_APP_ID_BYTES, MAX_WINDOW_TITLE_BYTES, MIN_APP_ID_BYTES, WindowIdentity};
-
 /// Why the host refuses to start an app before building it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartRefusal {
@@ -598,9 +549,7 @@ pub fn check_zero_on_free(
 pub const CLOSED_EXIT_CODE: i32 = 0;
 
 /// The exit code of a desktop app the host refused before building it: its config panicked
-/// (`render_error=AppInit`), does not come from an `app!` line (`render_error=AppNotDeclared`)
-/// or names a bad [`WindowIdentity`] (`start_error=BadWindowIdentity`). A desktop host returns it
-/// too when the system gives it no font (`start_error=NoFonts`).
+/// (`render_error=AppInit`) or does not come from an `app!` line (`render_error=AppNotDeclared`).
 pub const START_REFUSED_EXIT_CODE: i32 = 2;
 
 /// The exit code of a desktop app built for a target with no desktop host (macOS, through
@@ -630,11 +579,9 @@ pub fn declared_config(
     }
 }
 
-/// A desktop host's start, after its panic hook: [`declared_config`], the check of the config's
-/// [`WindowIdentity`] when it has one (a bad one writes `start_error=BadWindowIdentity` on
-/// `errors`), then `event_loop` with the config. It returns the event loop's exit code, or
-/// [`START_REFUSED_EXIT_CODE`] when the config is refused, in which case the event loop never
-/// runs.
+/// A desktop host's start, after its panic hook: [`declared_config`], then `event_loop` with the
+/// config it returns. It returns the event loop's exit code, or [`START_REFUSED_EXIT_CODE`] when
+/// the config is refused, in which case the event loop never runs.
 pub fn start_declared_app(
     config: fn() -> AppConfig,
     choice: ZeroOnFreeChoice,
@@ -642,17 +589,10 @@ pub fn start_declared_app(
     errors: &Log,
     event_loop: fn(AppConfig, &Log) -> i32,
 ) -> i32 {
-    let Some(config) = declared_config(config, choice, info, errors) else {
-        return START_REFUSED_EXIT_CODE;
-    };
-    if config
-        .window_identity()
-        .is_some_and(|identity| !identity.is_valid())
-    {
-        errors(BAD_WINDOW_IDENTITY_LINE);
-        return START_REFUSED_EXIT_CODE;
+    match declared_config(config, choice, info, errors) {
+        Some(config) => event_loop(config, errors),
+        None => START_REFUSED_EXIT_CODE,
     }
-    event_loop(config, errors)
 }
 
 /// Writes one fixed line to standard error: the desktop hosts' log sink. A failed write has

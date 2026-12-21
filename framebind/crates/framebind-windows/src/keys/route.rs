@@ -76,21 +76,19 @@ impl KeyRoute {
         self.drops = true;
     }
 
-    /// The step of a character message with `mods` held, where `field_focused` says whether a
-    /// text field takes the keys (`App::input_config` answers one). `None` for another message, and for a dead key's, whose
-    /// character comes later: both go to `DefWindowProcW`.
+    /// The step of a character message with `mods` held. `None` for another message, and for a
+    /// dead key's, whose character comes later: both go to `DefWindowProcW`.
     ///
-    /// A character typed with Alt goes to the app only while no field has the focus. A focused
-    /// field types a character with Alt as text, since another platform's keyboard makes
-    /// accented letters that way; here it is a shortcut, and Alt+Space is the window menu's. So
-    /// it goes to Windows, and an app's Alt shortcuts rest while a field has the focus.
+    /// A character typed with Alt goes to the app first, a field's focus or not: the Windows
+    /// driver's field keys make it a shortcut there and no text (`crate::input::FIELD_KEYS`), so
+    /// when no shortcut takes it, `App::key_event` answers false and it goes to Windows, where
+    /// Alt+Space opens the window menu.
     pub(crate) fn character(
         &mut self,
         msg: u32,
         wparam: usize,
         lparam: isize,
         mods: Modifiers,
-        field_focused: bool,
     ) -> Option<KeyStep> {
         if !matches!(msg, WM_CHAR | WM_SYSCHAR | WM_DEADCHAR | WM_SYSDEADCHAR) {
             return None;
@@ -100,7 +98,6 @@ impl KeyRoute {
             return Some(KeyStep::Stop);
         }
         Some(match self.characters.take(msg, wparam, lparam)? {
-            CharacterStep::Typed { system: true, .. } if field_focused => KeyStep::PassOn,
             CharacterStep::Typed {
                 character,
                 repeat,

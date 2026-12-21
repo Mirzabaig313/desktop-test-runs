@@ -57,14 +57,24 @@ pub(crate) fn key(msg: u32, wparam: usize, lparam: isize) -> Option<KeyMessage> 
     let virtual_key = u16::try_from(wparam)
         .ok()
         .filter(|key| (1..=LAST_VIRTUAL_KEY).contains(key))?;
+    let (scan_code, extended) = key_place(lparam);
     Some(KeyMessage {
         virtual_key,
-        scan_code: (lparam >> SCAN_CODE_SHIFT & 0xFF) as u8,
-        extended: lparam & EXTENDED_BIT != 0,
+        scan_code,
+        extended,
         repeat: !released && was_down(lparam),
         released,
         system,
     })
+}
+
+/// The scan code and the extended bit of a key or character message's `lparam`: where its key
+/// is on the keyboard.
+pub(crate) fn key_place(lparam: isize) -> (u8, bool) {
+    (
+        (lparam >> SCAN_CODE_SHIFT & 0xFF) as u8,
+        lparam & EXTENDED_BIT != 0,
+    )
 }
 
 /// Whether the key of a key or character message was already down before it.

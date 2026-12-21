@@ -1,7 +1,6 @@
 use std::path::Path;
 
 use super::*;
-use framebind_host::app_config::WindowIdentity;
 use framebind_host::driver::Configure;
 
 /// The states array as the compositor sends it.
@@ -64,41 +63,4 @@ fn an_event_for_an_unknown_window_is_dropped() {
     *window.find(WindowId::FIRST).expect("the open window") = asked;
     assert_eq!(*window.get(), asked, "its own event reaches it");
     assert_eq!(*window.get_mut(), asked);
-}
-
-#[test]
-fn the_toplevel_gets_the_identity() {
-    let identity = WindowIdentity::new("Framebind Gallery", "dev.framebind.gallery");
-    let program = Path::new("/opt/app/framebind-gallery-desktop");
-    assert_eq!(
-        window_names(Some(identity), Some(program)),
-        (
-            "Framebind Gallery".to_owned(),
-            "dev.framebind.gallery".to_owned()
-        )
-    );
-}
-
-#[test]
-fn the_file_name_is_the_fallback() {
-    let program = Path::new("/opt/app/framebind-gallery-desktop");
-    let name = "framebind-gallery-desktop".to_owned();
-    assert_eq!(window_names(None, Some(program)), (name.clone(), name));
-    let fallback = FALLBACK_APP_NAME.to_owned();
-    assert_eq!(window_names(None, None), (fallback.clone(), fallback));
-}
-
-#[test]
-fn a_bad_identity_is_never_sent() {
-    let program = Path::new("/opt/app/framebind-gallery-desktop");
-    let name = "framebind-gallery-desktop".to_owned();
-    for bad in [
-        WindowIdentity::new("A & B", "dev.framebind.gallery"),
-        WindowIdentity::new("Gallery", "gallery"),
-    ] {
-        assert_eq!(
-            window_names(Some(bad), Some(program)),
-            (name.clone(), name.clone())
-        );
-    }
 }
