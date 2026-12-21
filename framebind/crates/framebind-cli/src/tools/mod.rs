@@ -158,6 +158,19 @@ pub(crate) fn security(system: &dyn System) -> Option<PathBuf> {
     on_path(system, "security")
 }
 
+/// One of the Mac's own tools the Apple build runs (`nm`, `otool`, `strings`, `codesign`,
+/// `plutil`, `zip`, `ditto`), from the absolute `PATH` entries like `xcrun`.
+pub(crate) fn apple_tool(system: &dyn System, name: &str) -> Option<PathBuf> {
+    on_path(system, name)
+}
+
+/// `PlistBuddy`, which sits in `/usr/libexec` and is on no `PATH`: an absolute `PATH` entry
+/// that has it comes first, so a test can put another one there.
+pub(crate) fn plist_buddy(system: &dyn System) -> Option<PathBuf> {
+    on_path(system, "PlistBuddy")
+        .or_else(|| runnable(system, PathBuf::from("/usr/libexec/PlistBuddy")))
+}
+
 /// `adb` in the SDK's `platform-tools`, then from the absolute `PATH` entries.
 pub(crate) fn adb(system: &dyn System, sdk: Option<&Path>) -> Option<PathBuf> {
     let os = system.os();

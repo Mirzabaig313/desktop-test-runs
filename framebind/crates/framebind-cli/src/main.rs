@@ -6,6 +6,7 @@
 
 mod add;
 mod apk;
+mod apple;
 mod arguments;
 mod binary;
 mod create;
@@ -21,7 +22,7 @@ mod tools;
 
 use std::process::ExitCode;
 
-use arguments::{Action, Command, Request};
+use arguments::{Action, Command, Platform, Request};
 use exit::{Failure, Outcome};
 use system::{RealSystem, System};
 
@@ -64,7 +65,10 @@ fn dispatch(command: Command, verbose: bool, system: &dyn System) -> Result<(), 
     match command {
         Command::Doctor(options) => doctor::run(&options, verbose, system),
         Command::Create(options) => create::run(&options, verbose, system),
-        Command::Build(options) => apk::run(&options, verbose, system),
+        Command::Build(options) if options.platform == Platform::Android => {
+            apk::run(&options, verbose, system)
+        }
+        Command::Build(options) => apple::run(&options, verbose, system),
         Command::Run(options) => run::run(&options, verbose, system),
         Command::Add(options) => add::run(&options, verbose, system),
     }

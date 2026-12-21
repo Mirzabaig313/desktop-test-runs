@@ -113,6 +113,21 @@ jobs:
           verdict="$(read_check_verdict "$RUNNER_TEMP/check.log")"
           echo "verdict: $verdict"
           [ "$status" = 0 ] && [ "${verdict%% *}" = pass ]
+      - name: Window identity
+        # The title a build gives the window: the file name with no identity, the given title
+        # with FRAMEBIND_DESKTOP_TITLE and FRAMEBIND_DESKTOP_APP_ID set when it was compiled.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          read_title() {
+            pwsh -NoProfile -Command '$p = Start-Process target/debug/framebind-gallery-desktop.exe -PassThru; $t = ""; for ($i = 0; $i -lt 150 -and $t -eq ""; $i++) { Start-Sleep -Milliseconds 200; $p.Refresh(); $t = $p.MainWindowTitle }; Stop-Process -Id $p.Id -Force; $t'
+          }
+          cargo build --locked -p framebind-gallery-desktop
+          plain="$(read_title | tr -d '\r')"
+          FRAMEBIND_DESKTOP_TITLE="Framebind Gallery" FRAMEBIND_DESKTOP_APP_ID=dev.framebind.gallery cargo build --locked -p framebind-gallery-desktop
+          named="$(read_title | tr -d '\r')"
+          echo "::notice title=Window identity::plain=[$plain] named=[$named]"
+          [ -n "$plain" ] && [ "$plain" != "Framebind Gallery" ] && [ "$named" = "Framebind Gallery" ]
       - name: Clippy
         # Also after a failed test step, so one run reports both.
         if: ${{ !cancelled() }}

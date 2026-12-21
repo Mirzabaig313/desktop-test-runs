@@ -48,7 +48,10 @@ const RELEASE_WAIT_FAILED_LINE: &str = "close_error=ReleaseWait";
 pub(crate) fn start(config: AppConfig, errors: &Log) -> i32 {
     let check = check_requested(std::env::args_os()).then(CheckRun::new);
     let checking = check.is_some();
-    let title = window_title(std::env::current_exe().ok().as_deref());
+    let title = window_title(
+        config.window_identity(),
+        std::env::current_exe().ok().as_deref(),
+    );
     let ended = run_window(config, errors, &title, check);
     // A box in a check run would wait for a click that never comes.
     if ended.no_backend && !checking {

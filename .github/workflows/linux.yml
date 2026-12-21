@@ -111,6 +111,17 @@ jobs:
           if [ -f target/desktop/linux/check.log ]; then note "The window's own log" target/desktop/linux/check.log; fi
           exit "$status"
 
+      - name: Window identity
+        # Builds the gallery with FRAMEBIND_DESKTOP_TITLE and FRAMEBIND_DESKTOP_APP_ID set and
+        # reads, from the client's own protocol log, the title and app id it sends to weston.
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          FRAMEBIND_DESKTOP_TITLE="Framebind Gallery" FRAMEBIND_DESKTOP_APP_ID=dev.framebind.gallery WAYLAND_DEBUG=client scripts/build-desktop.sh linux --check > "$RUNNER_TEMP/identity.log" 2>&1 || status=$?
+          sent="$(grep -oE 'xdg_toplevel(#|@)[0-9]+\.set_(title|app_id)\("[^"]*"\)' target/desktop/linux/check.log | sort -u | tr '\n' ' ')"
+          echo "::notice title=Window identity (exit $status)::$sent"
+          [ "$status" = 0 ] && grep -q 'set_title("Framebind Gallery")' target/desktop/linux/check.log && grep -q 'set_app_id("dev.framebind.gallery")' target/desktop/linux/check.log
+
       - name: Golden lines against the Mac's
         # Writes this target's lines into the checkout only, and reports how they differ.
         if: ${{ !cancelled() }}

@@ -2,8 +2,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::{
-    Abi, Action, AddOptions, BuildOptions, Command, CreateOptions, DoctorOptions, Profile, Request,
-    RunOptions, parse,
+    Abi, Action, AddOptions, BuildOptions, Command, CreateOptions, DoctorOptions, Platform,
+    Profile, Request, RunOptions, parse,
 };
 use crate::exit::{Failure, Outcome};
 
@@ -165,7 +165,8 @@ fn build_alone_is_debug_on_arm64() {
             profile: Profile::Debug,
             abi: Abi::Arm64V8a,
             allow_screenshots: false,
-            gradle_arguments: Vec::new()
+            gradle_arguments: Vec::new(),
+            ..BuildOptions::default()
         })
     );
 }
@@ -178,7 +179,8 @@ fn build_takes_release_abi_and_screenshots() {
             profile: Profile::Release,
             abi: Abi::X86_64,
             allow_screenshots: true,
-            gradle_arguments: Vec::new()
+            gradle_arguments: Vec::new(),
+            ..BuildOptions::default()
         })
     );
 }
@@ -629,4 +631,155 @@ fn not_utf8() -> OsString {
 fn not_utf8() -> OsString {
     use std::os::windows::ffi::OsStringExt;
     OsString::from_wide(&[u16::from(b'a'), 0xd800])
+}
+
+fn build_options(words: &[&str]) -> BuildOptions {
+    match command(words) {
+        Command::Build(options) => options,
+        other => panic!("{words:?} parsed as {other:?}"),
+    }
+}
+
+#[test]
+fn build_with_no_platform_is_android() {
+    let options = build_options(&["build", "release"]);
+    assert_eq!(options.platform, Platform::Android);
+    assert_eq!(options.sign, None);
+    assert_eq!(options.provisioning_profile, None);
+}
+
+#[test]
+fn the_three_apple_platforms_parse_with_a_profile() {
+    for (word, platform) in [
+        ("ios", Platform::Ios),
+        ("ios-sim", Platform::IosSim),
+        ("mac", Platform::Mac),
+    ] {
+        let options = build_options(&["build", word]);
+        assert_eq!(options.platform, platform, "{word}");
+        assert_eq!(options.profile, Profile::Debug, "{word}");
+        let options = build_options(&["build", "release", word]);
+        assert_eq!(options.platform, platform, "{word}");
+        assert_eq!(options.profile, Profile::Release, "{word}");
+    }
+}
+
+#[test]
+fn a_mac_takes_an_identity_both_ways() {
+    let options = build_options(&["build", "mac", "--sign", "Some Identity"]);
+    assert_eq!(options.sign.as_deref(), Some("Some Identity"));
+    let options = build_options(&["build", "mac", "--sign=-"]);
+    assert_eq!(options.sign.as_deref(), Some("-"));
+}
+
+#[test]
+fn an_iphone_takes_an_identity_with_its_profile() {
+    let options = build_options(&[
+        "build",
+        "ios",
+        "--sign",
+        "Id",
+        "--profile",
+        "p.mobileprovision",
+    ]);
+    assert_eq!(options.sign.as_deref(), Some("Id"));
+    assert_eq!(
+        options.provisioning_profile,
+        Some(PathBuf::from("p.mobileprovision"))
+    );
+}
+
+#[test]
+fn an_apple_platform_refuses_the_android_options() {
+    for words in [
+        &["build", "ios", "--abi", "all"][..],
+        &["build", "mac", "--allow-screenshots"][..],
+        &["build", "ios-sim", "--", "-x"][..],
+    ] {
+        assert_eq!(
+            refusal(words),
+            "--abi, --allow-screenshots and the arguments after -- are for the Android build"
+        );
+    }
+}
+
+#[test]
+fn signing_options_go_where_the_build_takes_them() {
+    let android = "--sign and --profile are for the Apple builds";
+    assert_eq!(refusal(&["build", "--sign", "Id"]), android);
+    assert_eq!(refusal(&["build", "--profile", "p"]), android);
+    let together = "an iPhone build takes --sign and --profile together";
+    assert_eq!(refusal(&["build", "ios", "--sign", "Id"]), together);
+    assert_eq!(refusal(&["build", "ios", "--profile", "p"]), together);
+    let ad_hoc = "the simulator build is signed ad hoc and takes no --sign or --profile";
+    assert_eq!(refusal(&["build", "ios-sim", "--sign", "Id"]), ad_hoc);
+    assert_eq!(
+        refusal(&["build", "ios-sim", "--sign", "Id", "--profile", "p"]),
+        ad_hoc
+    );
+    assert_eq!(
+        refusal(&["build", "mac", "--sign", "Id", "--profile", "p"]),
+        "a Mac build takes --sign and no --profile"
+    );
+    assert_eq!(
+        refusal(&["build", "mac", "--profile", "p"]),
+        "a Mac build takes --sign and no --profile"
+    );
+}
+
+#[test]
+fn two_platforms_or_two_identities_are_refused() {
+    assert_eq!(
+        refusal(&["build", "ios", "mac"]),
+        "the platform is given more than once"
+    );
+    assert_eq!(
+        refusal(&["build", "mac", "--sign", "a", "--sign", "b"]),
+        "--sign is given more than once"
+    );
+}
+
+#[test]
+fn a_refusal_never_quotes_the_identity() {
+    for words in [
+        &["build", "ios-sim", "--sign", "SECRET-NAME"][..],
+        &["build", "--sign", "SECRET-NAME"][..],
+        &["build", "ios", "--sign", "SECRET-NAME"][..],
+        &[
+            "build",
+            "mac",
+            "--sign",
+            "SECRET-NAME",
+            "--profile",
+            "SECRET-PATH",
+        ][..],
+    ] {
+        let sentence = refusal(words);
+        assert!(!sentence.contains("SECRET"), "{sentence}");
+    }
+}
+
+#[test]
+fn debug_output_names_no_identity() {
+    let options = build_options(&["build", "mac", "--sign=SECRET-NAME"]);
+    let shown = format!(
+        "{options:?} {:?}",
+        command(&["build", "mac", "--sign=SECRET-NAME"])
+    );
+    assert!(!shown.contains("SECRET"), "{shown}");
+    assert!(shown.contains("<identity>"));
+}
+
+#[test]
+fn a_detached_dash_is_an_identity_and_an_option_is_not() {
+    let options = build_options(&["build", "mac", "--sign", "-"]);
+    assert_eq!(options.sign.as_deref(), Some("-"));
+    assert_eq!(
+        refusal(&["build", "mac", "--sign=--deep"]),
+        "--sign takes an identity, not an option"
+    );
+    assert_eq!(
+        refusal(&["build", "ios", "--sign=-", "--profile=p"]),
+        "--profile needs --sign with a named identity, not -"
+    );
 }

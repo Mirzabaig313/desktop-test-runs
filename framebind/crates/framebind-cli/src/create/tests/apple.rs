@@ -440,7 +440,8 @@ fn the_readme_follows_the_platforms() {
         "add refuses an app with no Android half"
     );
     assert!(readme.contains("`crates/hello-app-apple`") && readme.contains("apple.team"));
-    assert!(readme.contains("does not build or run it"));
+    assert!(readme.contains("framebind build ios-sim"));
+    assert!(readme.contains("does not run the Apple half"));
 }
 
 fn app_with_id(list: &str, id: &str) -> Vec<Rendered> {

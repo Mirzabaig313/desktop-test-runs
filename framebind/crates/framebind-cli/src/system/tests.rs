@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use super::fake::{FakeSystem, RunMode, TempFolder, non_utf8_argument};
 use super::{
-    Captured, Invocation, MAX_CAPTURE_BYTES, MAX_INPUT_LINE_BYTES, MAX_READ_BYTES, Os, RealSystem,
-    Status, System, read_answer, read_capped,
+    Captured, ErrorTo, Invocation, MAX_CAPTURE_BYTES, MAX_INPUT_LINE_BYTES, MAX_LINE_BYTES,
+    MAX_READ_BYTES, Os, RealSystem, Status, System, read_answer, read_capped, read_lines,
 };
 
 #[test]
@@ -561,4 +561,167 @@ fn a_linked_file_is_not_replaced() {
             .file_type()
             .is_symlink()
     );
+}
+
+/// Every line `read_lines` hands over, as owned text.
+fn lines_of(mut input: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    read_lines(&mut input, &mut |line| found.push(line.to_owned())).expect("read");
+    found
+}
+
+#[test]
+fn lines_come_without_their_endings() {
+    assert_eq!(lines_of(b"a\r\nb\n\nc"), ["a", "b", "", "c"]);
+    assert!(lines_of(b"").is_empty());
+    assert_eq!(lines_of(b"\xffz\n"), ["\u{fffd}z"]);
+}
+
+#[test]
+fn an_overlong_line_is_cut() {
+    let mut input = vec![b'x'; MAX_LINE_BYTES * 3 + 7];
+    input.extend(b"\nnext\n");
+    let found = lines_of(&input);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].len(), MAX_LINE_BYTES);
+    assert_eq!(found[1], "next");
+}
+
+#[test]
+fn a_line_at_the_bound_stays_whole() {
+    let mut input = vec![b'y'; MAX_LINE_BYTES - 1];
+    input.extend(b"\nz\n");
+    let found = lines_of(&input);
+    assert_eq!(found, ["y".repeat(MAX_LINE_BYTES - 1), "z".to_owned()]);
+}
+
+#[test]
+fn the_fake_answers_line_by_line() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.answer(
+        "/usr/bin/nm",
+        &["-u", "/a.out"],
+        Captured::exited(0, "one\ntwo\n", "warning\n"),
+    );
+    let invocation = Invocation::new("/usr/bin/nm", "/work").args(["-u", "/a.out"]);
+    let mut found = Vec::new();
+    let kept = fake
+        .run_lines(&invocation, ErrorTo::Kept, &mut |line| {
+            found.push(line.to_owned());
+        })
+        .expect("answered");
+    assert_eq!(found, ["one", "two"]);
+    assert!(kept.status.succeeded());
+    assert!(kept.output.is_empty());
+    assert_eq!(kept.error_lines(), ["warning"]);
+    let terminal = fake
+        .run_lines(&invocation, ErrorTo::Terminal, &mut |_| {})
+        .expect("answered");
+    assert!(terminal.error.is_empty());
+    assert_eq!(fake.recorded().len(), 2);
+}
+
+#[test]
+fn the_real_port_reads_lines() {
+    let folder = TempFolder::new("lines");
+    let mut count = 0_usize;
+    let kept = RealSystem
+        .run_lines(
+            &Invocation::new(this_test_binary(), folder.path()).arg("--help"),
+            ErrorTo::Kept,
+            &mut |_| count += 1,
+        )
+        .expect("the test binary runs");
+    assert!(kept.status.succeeded());
+    assert!(count > 0);
+    let refused = RealSystem
+        .run_lines(
+            &Invocation::new(this_test_binary(), folder.path()).arg("--no-such-option"),
+            ErrorTo::Kept,
+            &mut |_| {},
+        )
+        .expect("the test binary runs");
+    assert!(!refused.status.succeeded());
+    assert!(!refused.error.is_empty());
+}
+
+#[test]
+fn the_real_port_removes_a_folder() {
+    let folder = TempFolder::new("remove");
+    let target = folder.path().join("out");
+    std::fs::create_dir_all(target.join("inner")).expect("folders");
+    std::fs::write(target.join("inner/file"), b"x").expect("file");
+    RealSystem.remove_dir_all(&target).expect("removed");
+    assert!(!target.exists());
+    RealSystem
+        .remove_dir_all(&target)
+        .expect("a folder that is not there is already removed");
+}
+
+/// Unix only, as making a link needs `std::os::unix::fs::symlink`.
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_unlinked_not_followed() {
+    let folder = TempFolder::new("remove-link");
+    let kept = folder.path().join("kept");
+    std::fs::create_dir_all(&kept).expect("folder");
+    std::fs::write(kept.join("file"), b"x").expect("file");
+    let link = folder.path().join("link");
+    std::os::unix::fs::symlink(&kept, &link).expect("a link");
+    RealSystem.remove_dir_all(&link).expect("removed");
+    assert!(std::fs::symlink_metadata(&link).is_err());
+    assert!(kept.join("file").is_file());
+}
+
+#[test]
+fn the_fake_removes_a_folder() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.file(Path::new("/app/out/a/b.txt"), b"x")
+        .file(Path::new("/app/out2/c.txt"), b"y");
+    fake.remove_dir_all(Path::new("/app/out")).expect("removed");
+    assert!(!fake.exists(Path::new("/app/out")));
+    assert!(!fake.exists(Path::new("/app/out/a/b.txt")));
+    assert!(fake.is_file(Path::new("/app/out2/c.txt")));
+}
+
+#[test]
+fn the_fake_keeps_private_files_apart_and_removes_them() {
+    let fake = FakeSystem::new(Os::MacOs);
+    let secret = Path::new("/app/.secret");
+    fake.write_private(secret, b"x").expect("written");
+    assert!(fake.is_private(secret));
+    assert_eq!(
+        fake.write_private(secret, b"y").expect_err("exists").kind(),
+        ErrorKind::AlreadyExists
+    );
+    fake.write(Path::new("/app/plain"), b"z").expect("written");
+    assert!(!fake.is_private(Path::new("/app/plain")));
+    fake.remove_file(secret).expect("removed");
+    assert!(!fake.exists(secret));
+    fake.remove_file(secret).expect("already removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_real_port_makes_a_file_for_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = TempFolder::new("private");
+    let file = folder.path().join("secret");
+    RealSystem.write_private(&file, b"team").expect("written");
+    let mode = std::fs::metadata(&file)
+        .expect("exists")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(std::fs::read(&file).expect("read"), b"team");
+    assert_eq!(
+        RealSystem
+            .write_private(&file, b"again")
+            .expect_err("exists")
+            .kind(),
+        ErrorKind::AlreadyExists
+    );
+    RealSystem.remove_file(&file).expect("removed");
+    assert!(!file.exists());
+    RealSystem.remove_file(&file).expect("already removed");
 }

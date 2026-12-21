@@ -46,6 +46,10 @@ pub(crate) const MAX_READ_BYTES: u64 = 1024 * 1024;
 /// the rest is read and dropped, so a talkative tool never blocks on a full pipe.
 pub(crate) const MAX_CAPTURE_BYTES: usize = 1024 * 1024;
 
+/// The most bytes of one line [`System::run_lines`] hands over; the rest of a longer line is read
+/// and dropped, so no single line grows without bound.
+pub(crate) const MAX_LINE_BYTES: usize = 64 * 1024;
+
 /// The most bytes [`System::read_line`] reads for one answer to a prompt.
 pub(crate) const MAX_INPUT_LINE_BYTES: u64 = 1024;
 
@@ -213,6 +217,15 @@ fn lines(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// Where a standard error goes in [`System::run_lines`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ErrorTo {
+    /// Kept in the result, up to [`MAX_CAPTURE_BYTES`].
+    Kept,
+    /// The tool's own terminal, unchanged.
+    Terminal,
+}
+
 /// What the tool asks of the operating system. The real port is [`RealSystem`]; tests use the
 /// fake in `fake.rs`.
 pub(crate) trait System {
@@ -256,6 +269,17 @@ pub(crate) trait System {
     /// result's `error` is empty.
     fn capture_output(&self, invocation: &Invocation) -> io::Result<Captured>;
 
+    /// Runs `invocation` with no standard input and hands each line of its standard output, up to
+    /// [`MAX_LINE_BYTES`] of it, to `each` as it is read, so an output of any size (a symbol
+    /// table, a disassembly) is seen whole and never held. Standard error goes where `error`
+    /// says; the result's `output` is empty and its `error` empty for [`ErrorTo::Terminal`].
+    fn run_lines(
+        &self,
+        invocation: &Invocation,
+        error: ErrorTo,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Captured>;
+
     /// Runs `invocation` on the tool's own terminal: its output reaches the developer unchanged,
     /// and it reads the tool's standard input unless it was made [`Invocation::without_input`].
     fn stream(&self, invocation: &Invocation) -> io::Result<Status>;
@@ -276,6 +300,19 @@ pub(crate) trait System {
 
     /// Creates folder `path` and its missing parents.
     fn create_dir_all(&self, path: &Path) -> io::Result<()>;
+
+    /// Writes `bytes` to a new file at `path` that only its owner can read or write (mode 0600
+    /// on macOS and Linux), for text the tool must keep off other users' reach, such as a
+    /// provisioning profile's entitlements. Anything already there is refused with
+    /// `ErrorKind::AlreadyExists`, as [`System::write_new`] does.
+    fn write_private(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// Removes file `path`; a file that is not there is already removed.
+    fn remove_file(&self, path: &Path) -> io::Result<()>;
+
+    /// Removes folder `path` and everything in it; nothing there is already done. A link at
+    /// `path` is removed itself and never followed.
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()>;
 
     /// Gives file `path` the executable bits on macOS and Linux; does nothing on Windows.
     fn set_executable(&self, path: &Path) -> io::Result<()>;
@@ -311,6 +348,41 @@ pub(crate) fn read_capped(reader: &mut impl Read, max: usize) -> io::Result<Vec<
         };
         let room = max.saturating_sub(kept.len());
         kept.extend_from_slice(&chunk[..count.min(room)]);
+    }
+}
+
+/// Hands each line of `input` to `each`, without its line ending (`\n`, `\r\n`) and decoded
+/// leniently. A line longer than [`MAX_LINE_BYTES`] is cut there and the rest of it read and
+/// dropped, so the next line is whole.
+pub(crate) fn read_lines(input: &mut impl BufRead, each: &mut dyn FnMut(&str)) -> io::Result<()> {
+    let bound = u64::try_from(MAX_LINE_BYTES).unwrap_or(u64::MAX);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = input.by_ref().take(bound).read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok(());
+        }
+        if !line.ends_with(b"\n") && line.len() >= MAX_LINE_BYTES {
+            drop_rest_of_line(input)?;
+        }
+        let text = String::from_utf8_lossy(&line);
+        each(text.trim_end_matches(['\n', '\r']));
+    }
+}
+
+/// Reads and drops what is left of a line.
+fn drop_rest_of_line(input: &mut impl BufRead) -> io::Result<()> {
+    let mut dropped = Vec::new();
+    loop {
+        dropped.clear();
+        let count = input
+            .by_ref()
+            .take(MAX_INPUT_LINE_BYTES)
+            .read_until(b'\n', &mut dropped)?;
+        if count == 0 || dropped.ends_with(b"\n") {
+            return Ok(());
+        }
     }
 }
 

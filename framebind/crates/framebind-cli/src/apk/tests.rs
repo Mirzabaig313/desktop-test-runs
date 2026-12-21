@@ -213,6 +213,7 @@ fn the_gradle_line_matches_the_script() {
         abi: Abi::X86_64,
         allow_screenshots: true,
         gradle_arguments: Vec::new(),
+        ..BuildOptions::default()
     };
     assert_eq!(machine.build(&options), Ok(machine.apk("release")));
     let gradle = machine.gradle_run().expect("Gradle ran");

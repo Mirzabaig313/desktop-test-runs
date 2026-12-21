@@ -35,7 +35,7 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 
 use framebind_host::AppConfig;
-use framebind_host::app_config::{CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE};
+use framebind_host::app_config::{CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, WindowIdentity};
 use framebind_host::host::init::init_guarded;
 use framebind_host::host::{HostCore, Log};
 use framebind_host::render_thread::error_kind;
@@ -76,7 +76,7 @@ use crate::wayland::decorations::Decorations;
 use crate::wayland::frames::{FrameSource, Ticks, WaylandFrames};
 use crate::wayland::seat_client::SeatClient;
 use crate::wayland::surface::{WaylandSurface, vulkan_log_line};
-use crate::wayland::window::{OnlyWindow, WindowId, app_name, is_suspended};
+use crate::wayland::window::{OnlyWindow, WindowId, is_suspended, window_names};
 use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, CheckStep, check_requested};
 use framebind_host::driver::{Configure, Driver, Guarded, UNSCALED, guard_dispatch};
 
@@ -313,6 +313,7 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
         return NO_DISPLAY_EXIT_CODE;
     };
     let fling = config.fling_curve();
+    let identity = config.window_identity();
     let Some(core) = init_guarded(errors, || HostCore::new(fonts, errors.clone(), config)) else {
         return START_REFUSED_EXIT_CODE;
     };
@@ -323,7 +324,8 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
         LinuxInput::default(),
         errors.clone(),
     );
-    let Some(mut state) = open_window(&conn, &globals, &queue, driver, descriptors) else {
+    let Some(mut state) = open_window(&conn, &globals, &queue, driver, descriptors, identity)
+    else {
         errors(NO_DISPLAY_LINE);
         return NO_DISPLAY_EXIT_CODE;
     };
@@ -366,14 +368,16 @@ fn connect() -> Option<(Connection, GlobalList, EventQueue<State>)> {
     Some((conn, globals, queue))
 }
 
-/// The window's objects and the state the handlers run on, or `None` when the compositor lacks
-/// `wl_compositor` or `xdg_wm_base`.
+/// The window's objects and the state the handlers run on, the toplevel named by the app's
+/// `identity` or the program's file name ([`window_names`]), or `None` when the compositor
+/// lacks `wl_compositor` or `xdg_wm_base`.
 fn open_window(
     conn: &Connection,
     globals: &GlobalList,
     queue: &EventQueue<State>,
     driver: Driver<WaylandWindow, LinuxInput>,
     descriptors: Descriptors,
+    identity: Option<WindowIdentity>,
 ) -> Option<State> {
     let qh = queue.handle();
     let display = NonNull::new(conn.backend().display_ptr().cast::<c_void>())?;
@@ -393,9 +397,9 @@ fn open_window(
     );
     let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, id);
     let toplevel = xdg_surface.get_toplevel(&qh, id);
-    let name = app_name(std::env::current_exe().ok().as_deref());
-    toplevel.set_title(name.clone());
-    toplevel.set_app_id(name);
+    let (title, app_id) = window_names(identity, std::env::current_exe().ok().as_deref());
+    toplevel.set_title(title);
+    toplevel.set_app_id(app_id);
     let frame_toplevel = toplevel.clone();
     let decoration = decorations.map(|manager| {
         let decoration = manager.get_toplevel_decoration(&toplevel, &qh, id);

@@ -20,7 +20,7 @@ Run them in this folder.
 {{/android}}
 {{#apple}}
 
-This version of framebind writes the Apple half of the app and does not build or run it.
+On a Mac, `framebind build ios` makes an `.ipa`, `framebind build ios-sim` a zip for the iOS Simulator and `framebind build mac` an `.app`, for the platforms `framebind-apple.properties` lists, signed ad hoc unless `--sign <identity>` names an identity. This version of framebind does not run the Apple half.
 {{/apple}}
 
 ## Layout
@@ -55,7 +55,7 @@ A release build is signed with the debug key. A store build needs your own signi
 
 ## Before you publish: Apple
 
-The bundle identifier is `{{apple_id}}`: Apple's identifiers hold letters, digits, hyphens and periods only, so the application id's underscores are hyphens. An id under `com.example` is refused by app stores: set your own in `framebind-apple.properties` (`apple.id`) and in `CFBundleIdentifier` of each `Info.plist` under `apple/App`, or make the app again with `framebind create <folder> --id <your id>`.
+The bundle identifier is `{{apple_id}}`: Apple's identifiers hold letters, digits, hyphens and periods only, so the application id's underscores are hyphens. An id under `com.example` is refused by app stores: set your own in `framebind-apple.properties` (`apple.id`; the build writes it, and `apple.name`, into each bundle's `Info.plist`), or make the app again with `framebind create <folder> --id <your id>`.
 
 No signing identity, provisioning profile or team id is in these files: `apple.team` is empty. `apple/App/PrivacyInfo.xcprivacy` holds Framebind's declarations, and the app adds its own.
 {{/apple}}

@@ -35,6 +35,10 @@ pub(crate) const HELP: &str = concat!(
     "  build [debug|release] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots]",
     " [-- <Gradle arguments>]\n",
     "      builds the app's APK\n",
+    "  build ios|ios-sim|mac [debug|release] [--sign <identity> [--profile <file>]]\n",
+    "      builds the app for an iPhone (.ipa), the iOS Simulator (.zip) or the Mac (.app), on a Mac;",
+    " ad hoc signed unless --sign is given (an iPhone takes --sign with --profile, a Mac --sign",
+    " alone)\n",
     "  run [debug|release] [--device <serial>]\n",
     "      builds, installs and starts the app on a device, then follows its log\n",
     "  add <crate> [cargo add options]\n",
@@ -141,14 +145,46 @@ impl Abi {
     }
 }
 
-/// `build [debug|release] [--abi <abi>] [--allow-screenshots] [-- <Gradle arguments>]`.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// What `build` makes: the Android APK, or an Apple app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Platform {
+    #[default]
+    Android,
+    /// An `.ipa` for an iPhone.
+    Ios,
+    /// A `.zip` of the app for the iOS Simulator.
+    IosSim,
+    /// A Mac `.app`.
+    Mac,
+}
+
+impl Platform {
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "ios" => Some(Self::Ios),
+            "ios-sim" => Some(Self::IosSim),
+            "mac" => Some(Self::Mac),
+            _ => None,
+        }
+    }
+}
+
+/// `build [ios|ios-sim|mac] [debug|release] [--abi <abi>] [--allow-screenshots]
+/// [--sign <identity>] [--profile <file>] [-- <Gradle arguments>]`. The Android options go with
+/// no platform, `--sign` and `--profile` with an Apple one, as `build` checks. `Debug` prints no
+/// identity name.
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct BuildOptions {
+    pub(crate) platform: Platform,
     pub(crate) profile: Profile,
     pub(crate) abi: Abi,
     pub(crate) allow_screenshots: bool,
     /// Everything after `--`, unchanged.
     pub(crate) gradle_arguments: Vec<String>,
+    /// `--sign`: the signing identity's name, which only `codesign` reads.
+    pub(crate) sign: Option<String>,
+    /// `--profile`: the provisioning profile file, as given.
+    pub(crate) provisioning_profile: Option<PathBuf>,
 }
 
 /// `run [debug|release] [--device <serial>]`.
@@ -169,6 +205,21 @@ pub(crate) enum AddOptions {
     },
     /// A plugin package in a local folder.
     Plugin { folder: PathBuf },
+}
+
+impl std::fmt::Debug for BuildOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BuildOptions")
+            .field("platform", &self.platform)
+            .field("profile", &self.profile)
+            .field("abi", &self.abi)
+            .field("allow_screenshots", &self.allow_screenshots)
+            .field("gradle_arguments", &self.gradle_arguments)
+            .field("sign", &self.sign.as_ref().map(|_| "<identity>"))
+            .field("provisioning_profile", &self.provisioning_profile)
+            .finish()
+    }
 }
 
 /// Parses the arguments after the program name.
@@ -267,7 +318,7 @@ const CREATE: Spec = Spec {
 const BUILD: Spec = Spec {
     command: "build",
     flags: &["--allow-screenshots"],
-    values: &["--abi"],
+    values: &["--abi", "--sign", "--profile"],
 };
 
 const RUN: Spec = Spec {
@@ -314,8 +365,9 @@ fn words(spec: &Spec, options: &[String]) -> Result<Vec<Word>, Failure> {
 }
 
 /// One option, `--name`, `--name value` or `--name=value`. A value given apart may not start
-/// with `-`, so `--id --offline` reads as a missing value; `--name=-x` passes such a value. An
-/// empty value is no value, in either form.
+/// with `-` unless it is a bare `-` (the ad-hoc identity), so `--id --offline` reads as a missing
+/// value; `--name=-x` passes such a value, except `--sign=--x`, which would be an option for
+/// `codesign`. An empty value is no value, in either form.
 fn option_word(
     spec: &Spec,
     option: &str,
@@ -337,12 +389,17 @@ fn option_word(
     let value = match inline {
         Some(value) => value,
         None => match rest.next() {
-            Some(value) if !value.starts_with('-') => value.as_str(),
+            Some(value) if !value.starts_with('-') || value == "-" => value.as_str(),
             _ => "",
         },
     };
     if value.is_empty() {
         return Err(Failure::bad_arguments(format!("{key} needs a value")));
+    }
+    if *key == "--sign" && value.starts_with("--") {
+        return Err(Failure::bad_arguments(
+            "--sign takes an identity, not an option",
+        ));
     }
     Ok(Word::Value(key, value.to_owned()))
 }
@@ -402,24 +459,73 @@ fn set_profile(profile: &mut Option<Profile>, word: &str, command: &str) -> Resu
 
 fn build(options: &[String], gradle_arguments: Vec<String>) -> Result<BuildOptions, Failure> {
     let mut profile = None;
+    let mut abi_given = false;
     let mut parsed = BuildOptions {
         gradle_arguments,
         ..BuildOptions::default()
     };
+    let mut platform_given = false;
     for word in words(&BUILD, options)? {
         match word {
-            Word::Positional(given) => set_profile(&mut profile, &given, BUILD.command)?,
+            Word::Positional(given) => match Platform::from_word(&given) {
+                Some(platform) if !platform_given => {
+                    platform_given = true;
+                    parsed.platform = platform;
+                }
+                Some(_) => {
+                    return Err(Failure::bad_arguments(
+                        "the platform is given more than once",
+                    ));
+                }
+                None => set_profile(&mut profile, &given, BUILD.command)?,
+            },
             Word::Value("--abi", value) => {
+                abi_given = true;
                 parsed.abi = Abi::from_word(&value).ok_or_else(|| {
                     Failure::bad_arguments("--abi takes arm64-v8a, x86_64, all or device")
                 })?;
+            }
+            Word::Value("--sign", value) => parsed.sign = Some(value),
+            Word::Value("--profile", value) => {
+                parsed.provisioning_profile = Some(PathBuf::from(value));
             }
             Word::Flag("--allow-screenshots") => parsed.allow_screenshots = true,
             _ => return Err(not_taken(BUILD.command)),
         }
     }
     parsed.profile = profile.unwrap_or_default();
+    check_platform_options(&parsed, abi_given)?;
     Ok(parsed)
+}
+
+/// The options `build` takes with each platform: the Android ones with none, `--sign` and
+/// `--profile` as the platform's signing takes them (an iPhone both, a Mac the identity alone,
+/// the simulator neither). The sentences quote no value.
+fn check_platform_options(parsed: &BuildOptions, abi_given: bool) -> Result<(), Failure> {
+    let signing = parsed.sign.is_some() || parsed.provisioning_profile.is_some();
+    let refused = match parsed.platform {
+        Platform::Android if signing => "--sign and --profile are for the Apple builds",
+        Platform::Android => return Ok(()),
+        _ if abi_given || parsed.allow_screenshots || !parsed.gradle_arguments.is_empty() => {
+            "--abi, --allow-screenshots and the arguments after -- are for the Android build"
+        }
+        Platform::IosSim if signing => {
+            "the simulator build is signed ad hoc and takes no --sign or --profile"
+        }
+        Platform::Ios
+            if parsed.sign.as_deref() == Some("-") && parsed.provisioning_profile.is_some() =>
+        {
+            "--profile needs --sign with a named identity, not -"
+        }
+        Platform::Ios if parsed.sign.is_some() != parsed.provisioning_profile.is_some() => {
+            "an iPhone build takes --sign and --profile together"
+        }
+        Platform::Mac if parsed.provisioning_profile.is_some() => {
+            "a Mac build takes --sign and no --profile"
+        }
+        _ => return Ok(()),
+    };
+    Err(Failure::bad_arguments(refused))
 }
 
 fn run(options: &[String]) -> Result<RunOptions, Failure> {

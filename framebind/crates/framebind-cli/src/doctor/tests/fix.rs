@@ -14,7 +14,7 @@ use crate::doctor::fix::package_install;
 use crate::exit::{Failure, Outcome};
 use crate::pins::{ANDROID_TARGETS, CARGO_NDK_VERSION, NDK_VERSION, RUST_VERSION};
 use crate::system::fake::{FakeSystem, RunMode};
-use crate::system::{Captured, Invocation, Os, Status, System, is_batch_safe};
+use crate::system::{Captured, ErrorTo, Invocation, Os, Status, System, is_batch_safe};
 use crate::tools::batch_name;
 
 const FIX: DoctorOptions = DoctorOptions {
@@ -253,6 +253,15 @@ impl System for Watched<'_> {
         self.fake.capture_output(invocation)
     }
 
+    fn run_lines(
+        &self,
+        invocation: &Invocation,
+        error: ErrorTo,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Captured> {
+        self.fake.run_lines(invocation, error, each)
+    }
+
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         self.events.borrow_mut().push("ran");
         if self.start_fails {
@@ -275,6 +284,18 @@ impl System for Watched<'_> {
 
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         self.fake.create_dir_all(path)
+    }
+
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+        self.fake.remove_dir_all(path)
+    }
+
+    fn write_private(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.fake.write_private(path, bytes)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        self.fake.remove_file(path)
     }
 
     fn set_executable(&self, path: &Path) -> io::Result<()> {

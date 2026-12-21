@@ -84,6 +84,7 @@ fn launch(
         abi: Abi::Device,
         allow_screenshots: false,
         gradle_arguments: Vec::new(),
+        ..BuildOptions::default()
     };
     let apk = apk::assemble(system, verbose, &prepared, &build, &[abi])?;
     let target = Target {

@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::{
-    Captured, Invocation, MAX_READ_BYTES, Os, Status, System, read_answer, refuse_unsafe_batch,
-    too_large,
+    Captured, ErrorTo, Invocation, MAX_READ_BYTES, Os, Status, System, read_answer,
+    refuse_unsafe_batch, too_large,
 };
 
 /// The most links [`System::resolve`] follows in the fake before it gives up.
@@ -32,6 +32,8 @@ pub(crate) enum RunMode {
     OutputCaptured,
     /// [`System::stream`]: both on the terminal.
     Streamed,
+    /// [`System::run_lines`]: standard output read line by line.
+    Lines,
 }
 
 /// A run's program and arguments, the key of the answer table.
@@ -42,6 +44,10 @@ struct FakeFile {
     bytes: Vec<u8>,
     executable: bool,
 }
+
+/// A watched file as an invocation started: its bytes and whether it was private; none when it
+/// was not there.
+pub(crate) type Noted = Option<(Vec<u8>, bool)>;
 
 /// The fake system. Setters take `&mut self` and return it for chaining; the port's methods
 /// take `&self` and keep their changes behind `RefCell`s.
@@ -70,6 +76,16 @@ pub(crate) struct FakeSystem {
     unreplaceable: BTreeSet<PathBuf>,
     /// The durations asked of [`System::pause`], in order.
     pauses: RefCell<Vec<Duration>>,
+    /// Files a tool leaves when it runs with exactly these arguments, as `actool` leaves
+    /// `Assets.car`: written each time the run is answered.
+    effects: HashMap<AnswerKey, Vec<(PathBuf, Vec<u8>)>>,
+    /// The files made with [`System::write_private`].
+    private: RefCell<BTreeSet<PathBuf>>,
+    /// Every path [`System::read`] was asked for, in order.
+    reads: RefCell<Vec<PathBuf>>,
+    /// Files whose bytes and privacy are noted as each invocation starts.
+    watched: Vec<PathBuf>,
+    snapshots: RefCell<Vec<Vec<Noted>>>,
 }
 
 impl FakeSystem {
@@ -92,6 +108,11 @@ impl FakeSystem {
             current_folder_unreadable: false,
             unreplaceable: BTreeSet::new(),
             pauses: RefCell::default(),
+            effects: HashMap::new(),
+            private: RefCell::default(),
+            reads: RefCell::default(),
+            watched: Vec::new(),
+            snapshots: RefCell::default(),
         }
     }
 
@@ -154,6 +175,26 @@ impl FakeSystem {
             .entry(key)
             .or_default()
             .push_back(captured);
+        self
+    }
+
+    /// Makes every run of `program` with exactly `arguments` leave the file `path` holding
+    /// `bytes`, as a tool that writes its output does.
+    pub(crate) fn effect(
+        &mut self,
+        program: &str,
+        arguments: &[&str],
+        path: &Path,
+        bytes: &[u8],
+    ) -> &mut Self {
+        let key = (
+            PathBuf::from(program),
+            arguments.iter().map(OsString::from).collect(),
+        );
+        self.effects
+            .entry(key)
+            .or_default()
+            .push((path.to_path_buf(), bytes.to_vec()));
         self
     }
 
@@ -250,6 +291,29 @@ impl FakeSystem {
         self.files_at_runs.borrow().clone()
     }
 
+    /// Whether the file at `path` was made with [`System::write_private`].
+    pub(crate) fn is_private(&self, path: &Path) -> bool {
+        self.private.borrow().contains(path)
+    }
+
+    /// Notes the bytes of `path` and whether it is private as each invocation starts, so a test
+    /// sees a file a tool is given before the command that made it goes away.
+    pub(crate) fn watch(&mut self, path: &Path) -> &mut Self {
+        self.watched.push(path.to_path_buf());
+        self
+    }
+
+    /// For each invocation so far, in order, what each watched file held when it started: its
+    /// bytes and whether it was private, or none when it was not there.
+    pub(crate) fn watched_at_runs(&self) -> Vec<Vec<Noted>> {
+        self.snapshots.borrow().clone()
+    }
+
+    /// Every path [`System::read`] was asked for so far, in order.
+    pub(crate) fn reads(&self) -> Vec<PathBuf> {
+        self.reads.borrow().clone()
+    }
+
     /// Every pause asked for so far, in order; none of them waited.
     pub(crate) fn pauses(&self) -> Vec<Duration> {
         self.pauses.borrow().clone()
@@ -288,10 +352,24 @@ impl FakeSystem {
         self.files_at_runs
             .borrow_mut()
             .push(self.files.borrow().len());
+        let noted = self
+            .watched
+            .iter()
+            .map(|path| {
+                let files = self.files.borrow();
+                files
+                    .get(path)
+                    .map(|file| (file.bytes.clone(), self.private.borrow().contains(path)))
+            })
+            .collect();
+        self.snapshots.borrow_mut().push(noted);
         let key = (
             invocation.program().to_path_buf(),
             invocation.arguments().to_vec(),
         );
+        for (path, bytes) in self.effects.get(&key).into_iter().flatten() {
+            self.put(path, bytes.clone(), false);
+        }
         let mut answers = self.answers.borrow_mut();
         let queued = answers.get_mut(&key).filter(|queued| !queued.is_empty());
         match queued {
@@ -358,6 +436,7 @@ impl System for FakeSystem {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.reads.borrow_mut().push(path.to_path_buf());
         let files = self.files.borrow();
         let file = files
             .get(path)
@@ -413,6 +492,25 @@ impl System for FakeSystem {
         Ok(captured)
     }
 
+    /// The answer's standard output goes line by line to `each`; its standard error is kept or
+    /// dropped as the real port does.
+    fn run_lines(
+        &self,
+        invocation: &Invocation,
+        error: ErrorTo,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Captured> {
+        let mut captured = self.answer_for(invocation, RunMode::Lines)?;
+        for line in captured.output_lines() {
+            each(&line);
+        }
+        captured.output.clear();
+        if error == ErrorTo::Terminal {
+            captured.error.clear();
+        }
+        Ok(captured)
+    }
+
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         Ok(self.answer_for(invocation, RunMode::Streamed)?.status)
     }
@@ -438,6 +536,18 @@ impl System for FakeSystem {
         Ok(())
     }
 
+    fn write_private(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.write_new(path, bytes)?;
+        self.private.borrow_mut().insert(path.to_path_buf());
+        Ok(())
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        self.files.borrow_mut().remove(path);
+        self.private.borrow_mut().remove(path);
+        Ok(())
+    }
+
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         if path
             .ancestors()
@@ -446,6 +556,16 @@ impl System for FakeSystem {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
         }
         self.add_folders(path);
+        Ok(())
+    }
+
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+        self.files
+            .borrow_mut()
+            .retain(|file, _| !file.starts_with(path));
+        self.folders
+            .borrow_mut()
+            .retain(|folder| !folder.starts_with(path));
         Ok(())
     }
 
