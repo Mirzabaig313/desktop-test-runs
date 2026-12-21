@@ -7,10 +7,10 @@ use super::UNSCALED;
 use crate::host::viewport::{Viewport, viewport_from_window};
 
 /// The width a window opens at when the OS leaves it to the app (desktop spec §12).
-pub const DEFAULT_WIDTH_DP: i32 = 1024;
+pub(crate) const DEFAULT_WIDTH_DP: i32 = 1024;
 
 /// The height a window opens at when the OS leaves it to the app.
-pub const DEFAULT_HEIGHT_DP: i32 = 720;
+pub(crate) const DEFAULT_HEIGHT_DP: i32 = 720;
 
 /// What one configure of the window asks for, as the driver takes it: Wayland's
 /// `xdg_toplevel.configure`, or the size, scale and state a Windows window has.

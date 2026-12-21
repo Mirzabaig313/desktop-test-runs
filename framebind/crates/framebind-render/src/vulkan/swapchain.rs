@@ -117,11 +117,6 @@ impl Swapchain {
             caps.supported_transforms.as_raw(),
             caps.current_transform.as_raw(),
         ));
-        // Nothing is chained onto this create info, and never a request for present scaling
-        // (`VK_EXT_swapchain_maintenance1`): on Wayland the Linux host owns the surface's
-        // `wp_viewport`, and a WSI that made its own for present scaling would end the
-        // connection with `viewport_exists`. Mesa's Wayland WSI makes none and reports no
-        // present scaling; `tests.rs` holds this file to it.
         let info = vk::SwapchainCreateInfoKHR::default()
             .surface(gpu.surface)
             .min_image_count(choose_image_count(
