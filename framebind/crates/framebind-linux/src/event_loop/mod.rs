@@ -1,7 +1,9 @@
 //! The Linux event loop's descriptors (desktop spec §5.4, D-DESKTOP-06): one `poll` on
-//! `rustix` over the display's descriptor, the wake `eventfd`, one deadline `timerfd` and one for
-//! the repeat of a held key. No thread and no periodic timer: at rest the loop sleeps in `poll`
-//! until the compositor, the wake hook or the deadline has something.
+//! `rustix` over the display's descriptor, the wake `eventfd`, one deadline `timerfd`, one for
+//! the repeat of a held key and one for the clear of a sensitive clip, on `CLOCK_BOOTTIME`. No
+//! periodic timer: at rest the loop sleeps in `poll` until the compositor, the wake hook or a
+//! timer has something. The clipboard's transfers have threads of their own
+//! (`wayland::clipboard`), which wake the loop when a paste's read ends.
 //!
 //! The timer's setting for each [`NextWake`] is a pure step ([`TimerSetting::of`]), tested on
 //! any machine; the descriptors themselves are Linux-only.
@@ -11,7 +13,7 @@ use std::io::ErrorKind;
 use framebind_host::vsync_arm::NextWake;
 
 #[cfg(target_os = "linux")]
-pub(crate) use descriptors::{Descriptors, now_ns};
+pub(crate) use descriptors::{Descriptors, boot_ms, boot_ns, now_ns};
 
 const NS_PER_MS: i64 = 1_000_000;
 const MS_PER_S: u32 = 1_000;

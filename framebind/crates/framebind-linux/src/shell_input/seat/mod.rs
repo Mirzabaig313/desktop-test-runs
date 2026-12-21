@@ -66,6 +66,11 @@ pub(crate) trait SeatEvents {
     /// the pointer is not over the window. The shell asks after every call that reached the app
     /// and after every frame, since a layout change moves what is under a pointer that did not.
     fn cursor_change(&mut self) -> Option<CursorChange>;
+
+    /// Holds `shape` over the app's cursor while the pointer is over a resize edge of the
+    /// window's own frame, or lets go with `None`; then what to set, as
+    /// [`SeatEvents::cursor_change`] answers.
+    fn hold_cursor(&mut self, shape: Option<u32>) -> Option<CursorChange>;
 }
 
 impl<W: SurfaceWindow> SeatEvents for Driver<W, LinuxInput> {
@@ -127,6 +132,11 @@ impl<W: SurfaceWindow> SeatEvents for Driver<W, LinuxInput> {
     fn cursor_change(&mut self) -> Option<CursorChange> {
         let shape = shape_of(self.core.cursor());
         self.shell_input.seat.pointer.cursor.change_to(shape)
+    }
+
+    fn hold_cursor(&mut self, shape: Option<u32>) -> Option<CursorChange> {
+        self.shell_input.seat.pointer.cursor.hold(shape);
+        self.cursor_change()
     }
 }
 

@@ -25,7 +25,7 @@ use crate::event_loop::TimerSetting;
 use crate::wayland::keyboard::{
     ComposeKeys, KeyLayout, KeyStep, KeyboardSignal, KeyboardState, Typing,
 };
-use framebind_host::driver::{Driver, drop_requests};
+use framebind_host::driver::Driver;
 
 /// What the shell keeps of the keyboard.
 #[derive(Default)]
@@ -56,15 +56,14 @@ impl KeyboardInput {
     }
 
     /// What follows every call into the app, a frame included: a dead key ends when something
-    /// happened to its field, and the app's requests are taken. Returns whether a frame is wanted
-    /// for it. No heap operation of its own.
+    /// happened to its field. Returns whether a frame is wanted for it. No heap operation of its
+    /// own.
     pub(super) fn after_app_call(&mut self, core: &mut HostCore) -> bool {
         let mut wanted = None;
         if self.state.is_waiting() && self.waits_in != core.typing_field() {
             let mut emit = carry_out(core, &mut wanted);
             self.state.end_waiting(&mut emit);
         }
-        drop_requests(core);
         wanted.unwrap_or(false)
     }
 }
@@ -133,11 +132,14 @@ impl<W: SurfaceWindow> KeyboardEvents for Driver<W, LinuxInput> {
             self.shell_input.keyboard.pressed_on = self.core.focused_element();
         }
         let mut wanted = None;
-        self.shell_input.keyboard.state.event(
-            signal,
-            typing,
-            &mut carry_out(&mut self.core, &mut wanted),
-        );
+        let (input, core) = (&mut self.shell_input, &mut self.core);
+        input.keyboard.state.event(signal, typing, &mut |step| {
+            // A step that acts keeps the input method's preedit first; a modifier makes none.
+            if let Some(kept) = input.text_input.keep_preedit(core) {
+                wanted = Some(wanted.unwrap_or(false) | kept);
+            }
+            carry_out(core, &mut wanted)(step);
+        });
         after_key(self, wanted, now_ns)
     }
 

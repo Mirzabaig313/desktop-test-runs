@@ -29,7 +29,7 @@ pub(crate) mod scroll;
 
 /// The evdev codes of a mouse's buttons (`linux/input-event-codes.h`). A mouse's two thumb
 /// buttons are `BTN_SIDE` and `BTN_EXTRA` on most, and `BTN_BACK` and `BTN_FORWARD` on some.
-const BTN_LEFT: u32 = 0x110;
+pub(crate) const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
 const BTN_SIDE: u32 = 0x113;

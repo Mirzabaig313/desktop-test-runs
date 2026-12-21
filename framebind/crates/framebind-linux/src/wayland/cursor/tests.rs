@@ -63,3 +63,32 @@ fn an_unknown_cursor_code_keeps_the_last_cursor() {
     cursor.change_to(Some(SHAPE_TEXT));
     assert_eq!(cursor.change_to(None), None, "the text beam stays");
 }
+
+#[test]
+fn a_held_shape_shows_over_the_apps() {
+    let mut cursor = CursorState::default();
+    cursor.entered(3);
+    assert_eq!(cursor.change_to(Some(SHAPE_TEXT)), change(3, SHAPE_TEXT));
+    cursor.hold(Some(25));
+    assert_eq!(cursor.change_to(Some(SHAPE_TEXT)), change(3, 25));
+    assert_eq!(
+        cursor.change_to(Some(SHAPE_POINTER)),
+        None,
+        "the held shape shows"
+    );
+    cursor.hold(None);
+    assert_eq!(
+        cursor.change_to(Some(SHAPE_POINTER)),
+        change(3, SHAPE_POINTER)
+    );
+}
+
+#[test]
+fn a_leave_lets_go_of_the_held_shape() {
+    let mut cursor = CursorState::default();
+    cursor.entered(3);
+    cursor.hold(Some(25));
+    cursor.left();
+    cursor.entered(4);
+    assert_eq!(cursor.change_to(Some(SHAPE_TEXT)), change(4, SHAPE_TEXT));
+}

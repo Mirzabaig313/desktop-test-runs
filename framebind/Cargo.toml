@@ -74,6 +74,10 @@ accesskit_android = "=0.9.1"
 # (itself only ever a dev-dependency), so every harness tree is checked. Same AccessKit release
 # as the Android adapter's. MIT OR Apache-2.0.
 accesskit_consumer = "=0.39.2"
+# framebind-linux D-Bus thread: the timer that bounds the start (`Timer::after`). The version
+# zbus 5.19.0 already builds with `async-io`; nothing more is compiled. Linux targets only.
+# Apache-2.0 OR MIT.
+async-io = "=2.7.0"
 ash = { version = "=0.38.0", features = ["loaded"] }
 # framebind-plugin-https-apple: Objective-C blocks, for `NSURLSession`'s completion handlers, the
 # body's deallocator and `enumerateByteRangesUsingBlock:`. Apple targets only
@@ -82,6 +86,10 @@ ash = { version = "=0.38.0", features = ["loaded"] }
 # default features. MIT.
 block2 = { version = "=0.6.2", default-features = false }
 bytemuck = { version = "=1.25.2", features = ["derive"] }
+# framebind-linux D-Bus thread: `FutureExt::or`, which races each wait against the host's
+# close, and `StreamExt`, over zbus's signal streams. The version zbus 5.19.0 already builds;
+# nothing more is compiled. Linux targets only. Apache-2.0 OR MIT.
+futures-lite = { version = "=2.7.0", default-features = false, features = ["std"] }
 # framebind-text shaping: the shaper the font move (D-TEXT-10, D-TEXT-11) puts in place of
 # rustybuzz (unmaintained), on read-fonts' font model, with work bounds across lookups and
 # buffers left reusable after a panic; it shapes each font's load probe (`font/probe.rs`).
@@ -170,6 +178,14 @@ xkbcommon-dl = "=0.4.2"
 # framebind-text COLRv1 painter (`colr`): antialiased path coverage. Already shipped through
 # swash; same version, and its default features (`eval`, `std`) are the ones swash turns on.
 zeno = "=0.3.3"
+# framebind-linux D-Bus client (D-DESKTOP-06, desktop spec §10.1): the settings portal now, and
+# logind and AT-SPI through `accesskit_unix` later, on the host's one `framebind-dbus` thread.
+# Linux targets only (`cfg(target_os = "linux")`). The version `accesskit_unix` 0.24.1 resolves
+# (`^5.19`; every `accesskit_unix` release asks for zbus 5). Its `async-io` executor alone, the
+# one `accesskit_unix` asks for: no `blocking-api` (the thread drives the async API itself, so
+# the close can end it during any wait) and no `tokio`. 5.19.0 is the latest 5.x release
+# (zbus 6 needs Rust 1.89). MIT.
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
 zeroize = "=1.9.1"
 
 # Lints every framework crate opts into with `[lints] workspace = true` (AGENTS.md guideline 57):

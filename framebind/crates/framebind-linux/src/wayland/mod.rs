@@ -1,10 +1,15 @@
-//! The Wayland window: its Vulkan surface, its frame source, its configure step and what the
-//! seat's pointer and touches become for the app, built on every target, and on Linux the client
-//! that connects, opens the window and runs it on the event loop, with the seat's devices.
+//! The Wayland window: its Vulkan surface, its frame source, its configure step, what the seat's
+//! pointer and touches and the input method's text input become for the app and the clipboard's
+//! decisions, built on every target, and on Linux the client that connects, opens the window and
+//! runs it on the event loop, with the seat's devices, its text input and the clipboard's objects.
 
 #[cfg(target_os = "linux")]
 mod client;
+pub(crate) mod clipboard;
 pub(crate) mod cursor;
+#[cfg(target_os = "linux")]
+mod decoration_client;
+pub(crate) mod decorations;
 #[cfg_attr(
     all(test, not(target_os = "linux")),
     expect(
@@ -20,6 +25,7 @@ pub(crate) mod seat;
 #[cfg(target_os = "linux")]
 mod seat_client;
 pub(crate) mod surface;
+pub(crate) mod text_input;
 pub(crate) mod touch;
 pub(crate) mod window;
 

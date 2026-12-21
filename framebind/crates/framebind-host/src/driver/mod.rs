@@ -231,11 +231,32 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     /// A wake at `now_ns`: the plugin replies, events and `ui_channel` values waiting for the UI
     /// thread are delivered, and a frame is asked for when one ran.
     pub fn wake(&mut self, now_ns: i64) -> NextWake {
+        self.wake_after(false, now_ns)
+    }
+
+    /// [`Driver::wake`] after the shell told the app something of its own at the same wake (the
+    /// system's settings): `told` is whether that wants a frame, and one answer covers both.
+    pub fn wake_after(&mut self, told: bool, now_ns: i64) -> NextWake {
         if self.closed {
             return NextWake::Unchanged;
         }
         let ran = self.core.deliver_plugin();
-        self.input(ran, now_ns)
+        self.input(ran | told, now_ns)
+    }
+
+    /// The system's text settings: the font scale and the dark setting, told to the app at the
+    /// scale it lays out at and kept, so a later scale repeats them. True when the app's changed.
+    pub fn set_text_settings(&mut self, font_scale: f32, dark: bool) -> bool {
+        self.settings.font_scale = font_scale;
+        self.settings.dark = dark;
+        let TextSettings {
+            font_scale,
+            font_weight_adjustment,
+            dark,
+        } = self.settings;
+        let density = self.core.density();
+        self.core
+            .config(density, font_scale, font_weight_adjustment, dark, |_, _| {})
     }
 
     /// What wakes the app next after a call into it that is not a frame, from whether it wanted
@@ -356,7 +377,7 @@ impl<W: SurfaceWindow, I: ShellInput> Drop for Driver<W, I> {
 }
 
 /// The system's text settings as `HostCore::config` takes them beside the scale, at the values
-/// `HostCore::new` starts with. No shell reads them from its system.
+/// `HostCore::new` starts with until the shell sets them ([`Driver::set_text_settings`]).
 #[derive(Clone, Copy, Debug)]
 struct TextSettings {
     font_scale: f32,
@@ -417,9 +438,10 @@ pub fn drop_requests(core: &mut HostCore) {
     }
 }
 
-/// Lets go of a request the host has no service for: the clipboard and the input method. A
-/// request left in the queue would stay there, one for each key typed.
-fn drop_request(request: PlatformRequest) {
+/// Lets go of a request the host has no service for: on Windows every request, the clipboard's
+/// and the input method's among them; on Linux what the text input and the clipboard did not
+/// take. A request left in the queue would stay there, one for each key typed.
+pub fn drop_request(request: PlatformRequest) {
     if let PlatformRequest::Copy { text, .. } = request {
         // It may be a revealed password.
         drop(Zeroizing::new(text));

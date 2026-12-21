@@ -19,8 +19,9 @@
 //! The Wayland surface (`wayland::surface`), the frame source (`wayland::frames`, with the rule
 //! that the render thread alone makes requests on the `wl_surface`) and the pure steps, the
 //! decoders of the pointer, touch, the cursor and the keyboard among them (`wayland::pointer`,
-//! `wayland::touch`, `wayland::cursor`, `wayland::keyboard`), build on every target, so their
-//! tests run on a Mac. So do the system's fonts (`fonts`), but for the call that finds
+//! `wayland::touch`, `wayland::cursor`, `wayland::keyboard`), and the input method's text input
+//! but for its Wayland objects (`wayland::text_input`), build on every target, so their tests run
+//! on a Mac. So do the system's fonts (`fonts`), but for the call that finds
 //! `libfontconfig` and the checks of the font folders, and the read of the compositor's keymap
 //! (`xkb::keymap_file`), but for `libxkbcommon`, which parses it (`xkb::layout`,
 //! `xkb::compose`). Also on Linux, glibc's page lock constants for the shared kernel calls of
@@ -43,6 +44,14 @@
     )
 )]
 mod check;
+#[cfg_attr(
+    not(any(target_os = "linux", test)),
+    expect(
+        dead_code,
+        reason = "reached only by the Linux event loop and the tests"
+    )
+)]
+mod dbus;
 #[cfg_attr(
     not(any(target_os = "linux", test)),
     expect(
@@ -106,8 +115,9 @@ pub use run::run;
 #[cfg(test)]
 mod test_support;
 
-/// The tests of this crate count heap operations over the system allocator.
+/// The tests of this crate count heap operations over the system allocator, and, while
+/// `free_spy::watch` runs, the blocks freed holding a marker text.
 #[cfg(test)]
 #[global_allocator]
-static COUNTING: framebind_host::testing::heap::Counting<std::alloc::System> =
-    framebind_host::testing::heap::Counting::new(std::alloc::System);
+static COUNTING: framebind_host::testing::heap::Counting<framebind_test::free_spy::FreeSpy> =
+    framebind_host::testing::heap::Counting::new(framebind_test::free_spy::FreeSpy);

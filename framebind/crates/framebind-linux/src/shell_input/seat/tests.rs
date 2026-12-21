@@ -530,6 +530,27 @@ fn the_cursor_follows_the_app() {
 }
 
 #[test]
+fn a_held_cursor_wins_over_the_apps() {
+    let mut window = window();
+    let held = window.fixture.driver.hold_cursor(Some(25));
+    assert_eq!(held, None, "the pointer is elsewhere");
+    window.enter(ON);
+    let held = window.fixture.driver.hold_cursor(Some(25));
+    assert_eq!(
+        held.map(|change| (change.serial, change.shape)),
+        Some((3, 25))
+    );
+    let again = window.fixture.driver.cursor_change();
+    assert_eq!(again, None, "the edge's shape stays");
+    let free = window.fixture.driver.hold_cursor(None);
+    assert_eq!(
+        free.map(|change| change.shape),
+        Some(SHAPE_TEXT),
+        "the app's again"
+    );
+}
+
+#[test]
 fn pointer_motion_makes_no_heap_operation() {
     let mut fixture = gallery();
     let driver = &mut fixture.driver;

@@ -26,15 +26,20 @@ framebind-text = { path = "../framebind-text", version = "0.1.0" }
 # The Wayland connection, the event loop's descriptors and the keyboard's layout: Linux only
 # (D-SCOPE-11).
 [target.'cfg(target_os = "linux")'.dependencies]
+async-io = { workspace = true }
+futures-lite = { workspace = true }
 rustix = { workspace = true }
 wayland-backend = { workspace = true }
 wayland-client = { workspace = true }
 wayland-protocols = { workspace = true }
 xkbcommon-dl = { workspace = true }
+zbus = { workspace = true }
 
 [dev-dependencies]
 # The tests give `run` the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
+# `free_spy`, under the tests' counting allocator: the input method's text is wiped.
+framebind-test = { path = "../framebind-test" }
 
 [lints]
 workspace = true

@@ -7,7 +7,11 @@
 //! kept until the leave. A touch's down names its surface, and its later events are for the
 //! window that holds its id. A keyboard's keys are for the window its last enter named, as a
 //! pointer's events are; its keymap and its pace come before any enter, and go to the window the
-//! process has. The serial of a press is not kept: nothing here uses one.
+//! process has. The serials of the seat's presses are kept from the same events, the last press
+//! of a key, a button or a finger ([`SeatClient::last_press`]) for the requests that need one, a
+//! copy among them, and the buttons and fingers still held for the window's own frame
+//! (`decoration_client`), whose move, resize and window menu name one. The seat's data device is
+//! the clipboard's.
 //!
 //! An object the host has released may still have events in the queue. They are dropped, so a
 //! device that went away opens nothing again.
@@ -34,9 +38,11 @@ use crate::shell_input::keyboard::KeyboardEvents;
 use crate::shell_input::seat::SeatEvents;
 use crate::wayland::client::State;
 use crate::wayland::cursor::CursorChange;
+use crate::wayland::decorations::{SeatSerial, route_serial};
 use crate::wayland::keyboard::{KeyboardSignal, ModifierMasks};
 use crate::wayland::pointer::PointerSignal;
 use crate::wayland::seat::{Devices, ListedGlobal, WindowFocus, choose_seat, keyboard_window};
+use crate::wayland::text_input::client::TextInputClient;
 use crate::wayland::touch::TouchSignal;
 use crate::wayland::window::WindowId;
 use crate::xkb::{Xkb, read_keymap};
@@ -47,11 +53,15 @@ const NO_KEYBOARD_LINE: &str = "keyboard_error=NoLibrary";
 /// The compositor's keymap was refused: its format, its size or its text. The last one stays.
 const BAD_KEYMAP_LINE: &str = "keyboard_error=Keymap";
 
-/// The seat of the process and what draws its cursor.
+/// The seat of the process, what draws its cursor and its text input.
 pub(super) struct SeatClient {
+    /// First, so its text input goes before the seat.
+    pub(super) text_input: TextInputClient,
     /// `None` on a compositor without the protocol: the cursor stays as it is.
     shapes: Option<WpCursorShapeManagerV1>,
     seat: Option<Seat>,
+    /// The serial of the seat's last press of a key, a button or a finger.
+    last_press: Option<u32>,
 }
 
 /// The seat the host takes its input from.
@@ -149,8 +159,10 @@ impl SeatClient {
     /// The seat and the cursor protocol of `globals`, each where the compositor has it.
     pub(super) fn new(globals: &GlobalList, qh: &QueueHandle<State>) -> SeatClient {
         let mut client = SeatClient {
+            text_input: TextInputClient::new(globals, qh),
             shapes: globals.bind(qh, 1..=1, ()).ok(),
             seat: None,
+            last_press: None,
         };
         client.take_seat(globals.registry(), globals.contents(), qh);
         client
@@ -180,6 +192,15 @@ impl SeatClient {
             keyboard: None,
             touch: None,
         });
+        if let Some(seat) = &self.seat {
+            self.text_input.seat_taken(&seat.seat, qh);
+        }
+    }
+
+    /// The serial of the seat's last press of a key, a button or a finger; `None` before the first
+    /// and after the seat went.
+    pub(super) fn last_press(&self) -> Option<u32> {
+        self.last_press
     }
 
     /// Shows the cursor of `change`, where the compositor has the protocol.
@@ -189,6 +210,11 @@ impl SeatClient {
         if let (Some(device), Ok(shape)) = (device, Shape::try_from(change.shape)) {
             device.set_shape(change.serial, shape);
         }
+    }
+
+    /// The seat of the presses the window's requests name, while there is one.
+    pub(super) fn wl_seat(&self) -> Option<&WlSeat> {
+        self.seat.as_ref().map(|seat| &seat.seat)
     }
 
     /// The pointer held, when `pointer` is it and not one released before.
@@ -221,15 +247,39 @@ impl State {
             .take_if(|seat| seat.name == name)
             .is_some();
         if gone {
+            self.process.seat.last_press = None;
+            self.process.clipboard.seat_gone();
             self.devices_changed(Devices::default());
+            self.text_input_gone();
         }
     }
 
     /// The seat has exactly `offered`: what a lost device left open ends.
     fn devices_changed(&mut self, offered: Devices) {
         let window = self.window.get_mut();
+        window.decorations.devices(offered);
         let next = window.driver.devices(offered, now_ns());
         window.apply(&self.process, next);
+    }
+
+    /// One event of the seat that carries a press's serial or ends a press, for the window
+    /// `over`: a press's serial is kept as the seat's last ([`SeatClient::last_press`]), and the
+    /// window's own frame keeps the presses still held (`decoration_client`), through
+    /// `decorations::route_serial`, which builds and is tested on every target. True when the
+    /// frame took the press, one on a resize edge, which the app is not told.
+    fn seat_serial(&mut self, over: Option<WindowId>, event: SeatSerial) -> bool {
+        let mut window = over.and_then(|id| self.window.find(id));
+        let frame = window.as_deref_mut().map(|window| {
+            let viewport = window.driver.viewport();
+            (&mut window.decorations, viewport)
+        });
+        let Some(call) = route_serial(event, &mut self.process.seat.last_press, frame) else {
+            return false;
+        };
+        if let Some(window) = window {
+            window.carry_out(self.process.seat.wl_seat(), call);
+        }
+        true
     }
 
     /// Hands one event of the pointer to the window `over`; nothing without one.
@@ -298,7 +348,7 @@ impl State {
 }
 
 /// The window `surface` is of, or `None` for a surface the host did not make.
-fn window_of(surface: &WlSurface) -> Option<WindowId> {
+pub(super) fn window_of(surface: &WlSurface) -> Option<WindowId> {
     surface.data::<WindowId>().copied()
 }
 
@@ -322,6 +372,7 @@ impl Dispatch<WlSeat, ()> for State {
             };
             let had_keyboard = seat.keyboard.is_some();
             seat.hold(offered, client.shapes.as_ref(), qh);
+            state.process.clipboard.use_seat(wl_seat);
             state.devices_changed(offered);
             if offered.keyboard && !had_keyboard {
                 state.keyboard_came();
@@ -350,10 +401,31 @@ impl Dispatch<WlPointer, ()> for State {
             };
             let over = pointer.focus.window();
             state.pointer_event(left, PointerSignal::Leave);
+            state.frame_follows_pointer(left, over, &event);
+            if let Some(serial) = button_serial(&event)
+                && state.seat_serial(over, serial)
+            {
+                return;
+            }
             if let Some(signal) = pointer_signal(&event) {
                 state.pointer_event(over, signal);
             }
+            state.frame_cursor(over);
         });
+    }
+}
+
+/// The serial's part of a pointer `event`: a button's press or its release.
+fn button_serial(event: &wl_pointer::Event) -> Option<SeatSerial> {
+    match *event {
+        wl_pointer::Event::Button {
+            serial,
+            button,
+            state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+            ..
+        } => Some(SeatSerial::Press { serial, button }),
+        wl_pointer::Event::Button { button, .. } => Some(SeatSerial::Release { button }),
+        _ => None,
     }
 }
 
@@ -446,6 +518,14 @@ impl Dispatch<WlKeyboard, ()> for State {
                 _ => None,
             };
             let focused = keyboard.focus.window();
+            if let wl_keyboard::Event::Key {
+                serial,
+                state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+                ..
+            } = event
+            {
+                state.seat_serial(focused, SeatSerial::Key { serial });
+            }
             state.keyboard_event(left, KeyboardSignal::Leave);
             if let Some(signal) = keyboard_signal(&event) {
                 state.keyboard_event(focused, signal);
@@ -497,12 +577,14 @@ impl Dispatch<WlTouch, ()> for State {
             if !state.process.seat.holds_touch(wl_touch) {
                 return;
             }
-            let window = match &event {
-                wl_touch::Event::Down { surface, .. } => {
-                    window_of(surface).and_then(|id| state.window.find(id))
-                }
-                _ => Some(state.window.get_mut()),
+            let id = match &event {
+                wl_touch::Event::Down { surface, .. } => window_of(surface),
+                _ => Some(state.window.id()),
             };
+            if let Some(serial) = touch_serial(&event) {
+                state.seat_serial(id, serial);
+            }
+            let window = id.and_then(|id| state.window.find(id));
             let (Some(window), Some(signal)) = (window, touch_signal(&event)) else {
                 return;
             };
@@ -511,6 +593,16 @@ impl Dispatch<WlTouch, ()> for State {
             }
         });
     }
+}
+
+/// The serial's part of a `wl_touch` event: a touch's down, its up or the cancel of every touch.
+fn touch_serial(event: &wl_touch::Event) -> Option<SeatSerial> {
+    Some(match *event {
+        wl_touch::Event::Down { serial, id, .. } => SeatSerial::TouchDown { serial, id },
+        wl_touch::Event::Up { id, .. } => SeatSerial::TouchUp { id },
+        wl_touch::Event::Cancel => SeatSerial::TouchCancel,
+        _ => return None,
+    })
 }
 
 /// The plain numbers of one `wl_touch` event; `None` for one that has none to hand on.
