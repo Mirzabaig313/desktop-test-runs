@@ -426,10 +426,16 @@ fn a_secret_under_another_owner_is_refused() {
     let (window, port) = window();
     // Windows reports a sequence number of 0 to a process that may not read it.
     port.reports.set(Some((OURS, 0)));
+    FAILED_STEP.with(|failed| failed.set(None));
     let answers = window.serve(copy("secret", true, 1), &port);
     assert_eq!(answers.copied, None);
     assert_eq!(port.take().last(), Some(&Asked::Close));
     assert!(port.formats().is_empty(), "emptied in the same open");
+    assert_eq!(
+        FAILED_STEP.with(std::cell::Cell::take),
+        Some(("refused: the report does not name our window", 0)),
+        "the machine tests' record names the step"
+    );
 }
 
 #[test]

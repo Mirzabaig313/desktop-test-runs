@@ -38,6 +38,22 @@ pub(crate) mod win32;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+thread_local! {
+    /// The last step of the clipboard that failed on this thread, with Windows' last error after
+    /// it (0 for a decision of the host's), so a machine test names where a copy stopped.
+    pub(crate) static FAILED_STEP: std::cell::Cell<Option<(&'static str, u32)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Records, in tests only, that `step` failed with the last error `code`. Nothing otherwise.
+pub(crate) fn note_failed_step(step: &'static str, code: u32) {
+    #[cfg(test)]
+    FAILED_STEP.with(|failed| failed.set(Some((step, code))));
+    #[cfg(not(test))]
+    let _ = (step, code);
+}
+
 pub(crate) const WM_RENDERFORMAT: u32 = 0x0305;
 pub(crate) const WM_RENDERALLFORMATS: u32 = 0x0306;
 pub(crate) const WM_DESTROYCLIPBOARD: u32 = 0x0307;

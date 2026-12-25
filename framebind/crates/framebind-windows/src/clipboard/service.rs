@@ -185,6 +185,9 @@ impl ClipboardService {
                 .copied(serial, sensitive, report, now_ns);
             copied == Copied::Kept
         };
+        if placed && !kept {
+            super::note_failed_step("refused: the report does not name our window", 0);
+        }
         if !kept {
             // A sensitive copy that is refused, or a half-placed one, does not stay: the empty
             // sends `WM_DESTROYCLIPBOARD`, which wipes the host's copy.

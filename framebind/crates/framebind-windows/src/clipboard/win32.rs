@@ -7,7 +7,9 @@
 //! its text is copied into a buffer that wipes on drop.
 
 use framebind_core::image::Zeroizing;
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::Win32::Foundation::{
+    ERROR_SUCCESS, GetLastError, GlobalFree, HANDLE, HGLOBAL, HWND, SetLastError,
+};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner,
     GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -20,8 +22,30 @@ use windows::Win32::UI::WindowsAndMessaging::{InSendMessageEx, KillTimer, SetTim
 use windows::core::{PCWSTR, w};
 
 use super::{
-    CF_UNICODETEXT, CLIP_TIMER_ID, ClipboardPort, Format, paste_text, paste_units, text_units,
+    CF_UNICODETEXT, CLIP_TIMER_ID, ClipboardPort, Format, note_failed_step, paste_text,
+    paste_units, text_units,
 };
+
+/// Records, in tests only, that `step` failed and Windows' last error after it.
+fn failed(step: &'static str) {
+    // SAFETY: no argument; it reads this thread's last error.
+    note_failed_step(step, unsafe { GetLastError() }.0);
+}
+
+/// The name of `format`'s `SetClipboardData` step, for [`failed`] (the format's data, or a
+/// failure of `GlobalAlloc`, `GlobalLock` or `RegisterClipboardFormatW` before it, is the step
+/// that names itself).
+const fn place_step(format: Format) -> &'static str {
+    match format {
+        Format::ExcludeFromMonitors => {
+            "SetClipboardData(ExcludeClipboardContentFromMonitorProcessing)"
+        }
+        Format::NoHistory => "SetClipboardData(CanIncludeInClipboardHistory)",
+        Format::NoCloud => "SetClipboardData(CanUploadToCloudClipboard)",
+        Format::Text => "SetClipboardData(CF_UNICODETEXT)",
+        Format::TextLater => "SetClipboardData(CF_UNICODETEXT, NULL)",
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -64,10 +88,14 @@ fn registered_name(format: Format) -> Option<PCWSTR> {
 pub(super) fn block_of(count: usize, units: impl Iterator<Item = u16>) -> Option<HGLOBAL> {
     let bytes = count.checked_mul(2)?;
     // SAFETY: a plain allocation; the block is ours until `SetClipboardData` takes it.
-    let block = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) }.ok()?;
+    let Ok(block) = (unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) }) else {
+        failed("GlobalAlloc");
+        return None;
+    };
     // SAFETY: `block` was just made and is not freed; a null answer is checked below.
     let at = unsafe { GlobalLock(block) }.cast::<u16>();
     if at.is_null() {
+        failed("GlobalLock");
         free(block);
         return None;
     }
@@ -110,14 +138,55 @@ pub(super) fn wipe(block: HGLOBAL) {
 }
 
 /// Hands `block` to the clipboard as `format_id`; a block it refuses is freed.
-fn set_block(format_id: u32, block: HGLOBAL) -> bool {
+fn set_block(format: Format, format_id: u32, block: HGLOBAL) -> bool {
     // SAFETY: the clipboard is open for our window (the port's caller opens it, or the app that
     // pastes holds it open for `WM_RENDERFORMAT`). On success the block is the system's.
     let taken = unsafe { SetClipboardData(format_id, Some(HANDLE(block.0))) }.is_ok();
     if !taken {
+        // Read before the wipe and the free change the last error.
+        failed(place_step(format));
         free(block);
     }
     taken
+}
+
+/// `SetClipboardData` of `format`, with `text` for [`Format::Text`]; false when Windows did not
+/// take it.
+fn place_format(format: Format, text: &[u8]) -> bool {
+    match format {
+        Format::TextLater => {
+            // Delayed rendering succeeds with a NULL handle, the same answer as a failure, which
+            // the `windows` crate turns into `Err`: the last error, cleared before the call,
+            // tells them apart (`SetClipboardData` on learn.microsoft.com: the return value is
+            // "the handle to the data", and with `hMem` NULL there is none).
+            // SAFETY: no pointer; it sets this thread's last error.
+            unsafe { SetLastError(ERROR_SUCCESS) };
+            // SAFETY: the clipboard is open for our window; no data is delayed rendering.
+            let answer = unsafe { SetClipboardData(CF_UNICODETEXT, None) };
+            // SAFETY: no argument.
+            let placed = answer.is_ok() || unsafe { GetLastError() } == ERROR_SUCCESS;
+            if !placed {
+                failed(place_step(format));
+            }
+            placed
+        }
+        Format::Text => text_units(text)
+            .and_then(|(count, units)| block_of(count, units))
+            .is_some_and(|block| set_block(format, CF_UNICODETEXT, block)),
+        _ => {
+            let Some(name) = registered_name(format) else {
+                return false;
+            };
+            // SAFETY: `name` is a NUL-terminated literal.
+            let format_id = unsafe { RegisterClipboardFormatW(name) };
+            if format_id == 0 {
+                failed("RegisterClipboardFormatW");
+                return false;
+            }
+            // A `DWORD` 0, which each of the three is given.
+            block_of(2, [0, 0].into_iter()).is_some_and(|block| set_block(format, format_id, block))
+        }
+    }
 }
 
 impl ClipboardPort for Win32Clipboard {
@@ -138,13 +207,21 @@ impl ClipboardPort for Win32Clipboard {
 
     fn open(&self) -> bool {
         // SAFETY: the window is this thread's; a window that is gone is refused.
-        unsafe { OpenClipboard(Some(self.hwnd())) }.is_ok()
+        let opened = unsafe { OpenClipboard(Some(self.hwnd())) }.is_ok();
+        if !opened {
+            failed("OpenClipboard");
+        }
+        opened
     }
 
     fn empty(&self) -> bool {
         // SAFETY: called with the clipboard open for our window. It sends `WM_DESTROYCLIPBOARD`
         // to the clip's owner, which may be our window: the caller holds no borrow of its state.
-        unsafe { EmptyClipboard() }.is_ok()
+        let emptied = unsafe { EmptyClipboard() }.is_ok();
+        if !emptied {
+            failed("EmptyClipboard");
+        }
+        emptied
     }
 
     fn close(&self) {
@@ -161,26 +238,7 @@ impl ClipboardPort for Win32Clipboard {
     }
 
     fn place(&self, format: Format, text: &[u8]) -> bool {
-        match format {
-            Format::TextLater => {
-                // SAFETY: the clipboard is open for our window; no data is delayed rendering.
-                unsafe { SetClipboardData(CF_UNICODETEXT, None) }.is_ok()
-            }
-            Format::Text => text_units(text)
-                .and_then(|(count, units)| block_of(count, units))
-                .is_some_and(|block| set_block(CF_UNICODETEXT, block)),
-            _ => {
-                let Some(name) = registered_name(format) else {
-                    return false;
-                };
-                // SAFETY: `name` is a NUL-terminated literal.
-                let format_id = unsafe { RegisterClipboardFormatW(name) };
-                // A `DWORD` 0, which each of the three is given.
-                format_id != 0
-                    && block_of(2, [0, 0].into_iter())
-                        .is_some_and(|block| set_block(format_id, block))
-            }
-        }
+        place_format(format, text)
     }
 
     fn read_text(&self) -> Option<Zeroizing<Vec<u16>>> {

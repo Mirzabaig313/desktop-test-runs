@@ -116,16 +116,19 @@ impl Rig {
     }
 
     fn copy(&self, text: &str, sensitive: bool, serial: u64) {
+        super::super::FAILED_STEP.with(|failed| failed.set(None));
         self.ask(PlatformRequest::Copy {
             text: text.to_owned(),
             sensitive,
             serial,
         });
-        assert_eq!(
-            self.script.borrow().copied.last(),
-            Some(&serial),
-            "confirmed"
-        );
+        let confirmed = self.script.borrow().copied.last() == Some(&serial);
+        if !confirmed {
+            // The step that failed and `GetLastError` after it; numbers and names only.
+            let failed = super::super::FAILED_STEP.with(std::cell::Cell::take);
+            eprintln!("copy_failed_step={failed:?}");
+        }
+        assert!(confirmed, "confirmed");
     }
 }
 
