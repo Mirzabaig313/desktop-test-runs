@@ -1,14 +1,19 @@
 //! What the Metal renderer keeps for the frame report (`MetalBackend::frame_report`): whether
 //! the app asked for one, the render thread's time to record and commit the last draw, and the
 //! GPU time of the last command buffer whose status was `Completed`, of a frame and of its glass
-//! pass.
+//! pass. The glass pass's times are read without a report too, for its budget
+//! (`glass/session/mod.rs`).
 
 use std::cell::{Cell, RefCell};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLCommandBuffer, MTLCommandBufferStatus};
+
+use crate::glass::GlassTime;
+#[cfg(test)]
+use crate::glass::session::ToldTimes;
 
 type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 
@@ -29,14 +34,15 @@ struct LastSpan {
 impl LastSpan {
     /// Takes `buffer`, which a slot wait saw signalled. The kept buffer of an earlier wait is read
     /// first if it has completed, then `buffer` is read if it has completed, else kept (replacing the
-    /// earlier one) for a later call or for [`LastSpan::ns`].
-    fn take(&self, buffer: CommandBuffer) {
-        self.read_kept();
+    /// earlier one) for a later call or for [`LastSpan::ns`]. The times it read, the earlier buffer's
+    /// first.
+    fn take(&self, buffer: CommandBuffer) -> [Option<u64>; 2] {
+        let earlier = self.read_kept();
         if is_completed(&buffer) {
-            self.note(&buffer);
-        } else {
-            *self.unread.borrow_mut() = Some(buffer);
+            return [earlier, self.note(&buffer)];
         }
+        *self.unread.borrow_mut() = Some(buffer);
+        [earlier, None]
     }
 
     /// The time of the last buffer that was read, in nanoseconds, or `None` before one was. A buffer
@@ -49,20 +55,21 @@ impl LastSpan {
         self.ns.get()
     }
 
-    /// Reads the kept buffer if it has completed; a buffer still running stays kept.
-    fn read_kept(&self) {
+    /// Reads the kept buffer if it has completed, and returns its time; a buffer still running stays
+    /// kept.
+    fn read_kept(&self) -> Option<u64> {
         let mut kept = self.unread.borrow_mut();
-        if kept.as_deref().is_some_and(is_completed)
-            && let Some(buffer) = kept.take()
-        {
-            self.note(&buffer);
+        if !kept.as_deref().is_some_and(is_completed) {
+            return None;
         }
+        kept.take().and_then(|buffer| self.note(&buffer))
     }
 
-    /// Reads the times of `buffer`, a buffer whose status is `Completed`.
-    fn note(&self, buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
+    /// Reads the time of `buffer`, a buffer whose status is `Completed`.
+    fn note(&self, buffer: &ProtocolObject<dyn MTLCommandBuffer>) -> Option<u64> {
         let span = gpu_span_ns(buffer.GPUStartTime(), buffer.GPUEndTime());
         self.ns.set(keep_earlier(self.ns.get(), span));
+        span
     }
 
     /// Waits for the kept buffer to complete and reads it: a test's way to get a time without a
@@ -77,13 +84,21 @@ impl LastSpan {
 }
 
 /// The report's numbers. The switch is the config's `wants_frame_report`: with it off no time is
-/// read from a command buffer and the backend makes no report.
+/// read from a frame's command buffer, a glass pass's only for the budget, and the backend makes no
+/// report.
 #[derive(Default)]
 pub(super) struct Timing {
     on: bool,
     render_ns: u64,
     frame: LastSpan,
     glass: LastSpan,
+    /// When the frame of the glass buffer last taken was drawn: the one `glass` keeps, if it keeps one.
+    glass_drawn: Cell<Option<Instant>>,
+    /// A glass time that a report read before the budget counted it.
+    uncounted: Cell<Option<GlassTime>>,
+    /// Tests: every glass time read from here on, in place of the GPU's.
+    #[cfg(test)]
+    pub(super) told_glass: Option<ToldTimes>,
 }
 
 impl Timing {
@@ -117,11 +132,28 @@ impl Timing {
         }
     }
 
-    /// [`Timing::take_buffer`] for the command buffer of a frame's glass pass.
-    pub(super) fn take_glass_buffer(&self, buffer: CommandBuffer) {
-        if self.on {
-            self.glass.take(buffer);
+    /// [`Timing::take_buffer`] for the command buffer of a frame's glass pass, when the report is on or
+    /// the pass is `timed`; its frame was drawn at `drawn`. The times no earlier call returned, in the
+    /// order of their frames: each buffer's is returned once, or never when the GPU reported none or the
+    /// buffer was replaced before it completed.
+    pub(super) fn take_glass_buffer(
+        &self,
+        buffer: CommandBuffer,
+        drawn: Instant,
+        timed: bool,
+    ) -> [Option<GlassTime>; 2] {
+        if !self.on && !timed {
+            return [None; 2];
         }
+        #[cfg(test)]
+        if let Some(told) = &self.told_glass {
+            return [Some(told.next()), None];
+        }
+        let kept_drawn = self.glass_drawn.replace(Some(drawn));
+        let [earlier, this] = self.glass.take(buffer);
+        // A report that read the kept buffer left none for `take`: one of the two is `None`.
+        let earlier = glass_time(kept_drawn, earlier).or(self.uncounted.take());
+        [earlier, glass_time(Some(drawn), this)]
     }
 
     /// The GPU time of the last frame's command buffer that was read ([`LastSpan::ns`]).
@@ -131,6 +163,9 @@ impl Timing {
 
     /// The GPU time of the last glass pass's command buffer that was read.
     pub(super) fn glass_gpu_ns(&self) -> Option<u64> {
+        if let Some(time) = glass_time(self.glass_drawn.get(), self.glass.read_kept()) {
+            self.uncounted.set(Some(time));
+        }
         self.glass.ns()
     }
 
@@ -140,6 +175,13 @@ impl Timing {
         self.frame.finish_kept();
         self.glass.finish_kept();
     }
+}
+
+fn glass_time(drawn: Option<Instant>, gpu_ns: Option<u64>) -> Option<GlassTime> {
+    Some(GlassTime {
+        drawn: drawn?,
+        gpu_ns: gpu_ns?,
+    })
 }
 
 fn is_completed(buffer: &ProtocolObject<dyn MTLCommandBuffer>) -> bool {

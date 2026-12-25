@@ -1,8 +1,9 @@
 //! `Https::new`'s check of the configuration: the allowed-host list and the limits.
 
 use framebind_core::plugin::MAX_HALF_THREADS;
+use framebind_test::TestApp;
 
-use super::{allowing, app, make, make_in, pairs};
+use super::{allowing, make, make_in, pairs};
 use crate::{
     ConfigError, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_DEADLINE_MS, HttpsConfig, MAX_ALLOWED_HOSTS,
     MAX_BODY_BYTES, MAX_CONNECT_TIMEOUT_MS, MAX_DEADLINE_MS,
@@ -27,7 +28,7 @@ fn host_of(bytes: usize) -> String {
 
 /// Asserts that each entry alone is accepted.
 fn assert_accepted(entries: &[&str]) {
-    let mut app = app();
+    let mut app = TestApp::bare();
     for entry in entries {
         let made = make_in(&mut app, allowing(&[entry]));
         assert!(made.is_ok(), "{entry:?} is accepted: {made:?}");
@@ -36,7 +37,7 @@ fn assert_accepted(entries: &[&str]) {
 
 /// Asserts that each entry alone is refused as `BadHost`.
 fn assert_bad_hosts(entries: &[&str]) {
-    let mut app = app();
+    let mut app = TestApp::bare();
     for entry in entries {
         let made = make_in(&mut app, allowing(&[entry]));
         assert_eq!(

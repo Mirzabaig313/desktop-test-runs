@@ -6,20 +6,21 @@
 use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use accesskit::Role;
-use framebind_core::Warning;
-use framebind_core::plugin::{PluginError, TestNative, Writer};
+use framebind_core::plugin::{PluginError, TestNative};
+use framebind_core::{Signal, Warning, signal};
 use framebind_test::TestApp;
-use framebind_widgets::{SPACE, column};
+use framebind_widgets::{SPACE, column, show_when};
 
 use super::{
     PLUGINS, Phone, PluginCall, button_finder, click, line, line_text, phone, plugin_calls,
     press_button, scroll_through,
 };
-use crate::plugins::https::lab::{REQUESTS, runs_card};
+use crate::plugins::https::lab::{REQUESTS, START_WAIT_MS, runs_card};
 use crate::plugins::https::{self, Size, https_card};
+use crate::tests::support::https_reply;
 
 const CHANNEL: &str = "framebind.https";
 
@@ -54,17 +55,9 @@ fn ticking_clock() -> Duration {
     })
 }
 
-/// A reply with `status`, no kept header and [`BODY`] (the plugin's wire, version 1).
-fn reply(status: u32) -> Vec<u8> {
-    let mut w = Writer::new();
-    w.u8(1).u32(status).list_len(0);
-    w.bytes(BODY);
-    w.finish()
-}
-
 /// The platform half answering every call 200 with [`BODY`].
 fn answers_200(native: &TestNative) {
-    native.answer(CHANNEL, |_, _| Ok(reply(200)));
+    native.answer(CHANNEL, |_, _| Ok(https_reply(200, BODY)));
 }
 
 /// The platform half failing every call with code 1, a connect failure.
@@ -88,10 +81,11 @@ fn card_app(
     )
 }
 
-/// The runs card alone, on the fake clock, with `TestNative` answering as `set_answers` says.
+/// The runs card alone, on the fake clock and with a start wait that takes no time, with
+/// `TestNative` answering as `set_answers` says.
 fn runs_app(set_answers: impl FnOnce(&TestNative)) -> (TestApp, Arc<TestNative>) {
     TestApp::with_native(
-        || column((runs_card(HOST, ticking_clock),)).padding(SPACE.l),
+        || column((runs_card(HOST, ticking_clock, |_| {}),)).padding(SPACE.l),
         set_answers,
     )
 }
@@ -261,6 +255,120 @@ fn a_failed_run_stops_at_the_first_error() {
         warned(&warnings, "HttpsRequests"),
         None,
         "nothing is logged"
+    );
+    app.assert_at_rest();
+}
+
+#[test]
+fn each_run_waits_once_before_its_clock() {
+    let start_wait = Duration::from_millis(START_WAIT_MS.into());
+    for size in Size::ALL {
+        let (tx, waits) = mpsc::channel();
+        // Tells of each wait with the clock's reads so far on the worker's thread.
+        let wait = move |time: Duration| {
+            let _ = tx.send((time, CLOCK.with(|clock| clock.get().1)));
+        };
+        let (mut app, _native) = TestApp::with_native(
+            move || column((runs_card(HOST, ticking_clock, wait),)).padding(SPACE.l),
+            answers_200,
+        );
+        run_and_wait(&mut app, size);
+        let waits: Vec<_> = waits.try_iter().collect();
+        assert_eq!(waits, [(start_wait, 0)], "{}", size.name());
+    }
+}
+
+#[test]
+fn leaving_during_the_wait_sends_nothing() {
+    let (parked, entered) = mpsc::channel();
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Arc::new(Mutex::new(gate));
+    let wait = move |_: Duration| {
+        let _ = parked.send(());
+        let gate = gate.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = gate.recv_timeout(HANG_GUARD);
+    };
+    let open: Cell<Option<Signal<bool>>> = Cell::new(None);
+    // Taken by the one build, so only the screen and its run hold the wait's sender.
+    let wait = Cell::new(Some(wait));
+    let (mut app, native) = TestApp::with_native(
+        || {
+            let shown = signal(true);
+            open.set(Some(shown));
+            let screen = move || {
+                let wait = wait.take().expect("built once");
+                runs_card(HOST, ticking_clock, wait)
+            };
+            column((show_when(move || shown.get(), screen),)).padding(SPACE.l)
+        },
+        answers_200,
+    );
+    press_button(&mut app, Size::Small.button());
+    entered
+        .recv_timeout(HANG_GUARD)
+        .expect("the run reaches its wait within the hang guard");
+    assert_eq!(run_line(&mut app, Size::Small), "https size=1mib running");
+    assert!(plugin_calls(&native).is_empty(), "no request in the wait");
+    let shown = open.get().expect("the root was built");
+    app.update(|| shown.set(false));
+    app.settle();
+    release.send(()).expect("the run waits at the gate");
+    // The screen is gone, so the run holds the last sender: it ends when the run does.
+    assert_eq!(
+        entered.recv_timeout(HANG_GUARD),
+        Err(mpsc::RecvTimeoutError::Disconnected),
+        "the run ends within the hang guard"
+    );
+    assert!(plugin_calls(&native).is_empty(), "nothing sent after it");
+    app.assert_at_rest();
+}
+
+/// The id of the next call that reaches the fake native side, which holds it unanswered. The
+/// call is made on a pool thread, which wakes nothing on the UI thread, so the test looks until
+/// it is there.
+fn next_call(native: &TestNative) -> u64 {
+    let since = Instant::now();
+    loop {
+        if let Some(call) = plugin_calls(native).into_iter().next() {
+            return call.id;
+        }
+        assert!(since.elapsed() < HANG_GUARD, "a call within the hang guard");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn a_replaced_run_shows_only_the_newest_runs_value() {
+    let (mut app, native) = runs_app(|_| {});
+    let woken = wake_channel(&mut app);
+    let running = "https size=1mib running";
+    press_button(&mut app, Size::Small.button());
+    let first = next_call(&native);
+    while woken.try_recv().is_ok() {}
+    // The second tap cancels the first run, whose request is still unanswered, and starts a
+    // second run. The first run ends cancelled, and its value is the only one sent to the UI
+    // thread: the second run's request waits for its answer.
+    press_button(&mut app, Size::Small.button());
+    let second = next_call(&native);
+    woken
+        .recv_timeout(HANG_GUARD)
+        .expect("the first run's value arrives within the hang guard");
+    app.settle();
+    assert_eq!(
+        run_line(&mut app, Size::Small),
+        running,
+        "the replaced run's end is not shown"
+    );
+    // The first request's answer comes late, after its cancel, and changes nothing; the second
+    // run's requests are answered.
+    answers_200(&native);
+    let bridge = app.app().plugin_bridge();
+    bridge.reply(first, Ok(https_reply(200, BODY)));
+    bridge.reply(second, Ok(https_reply(200, BODY)));
+    let done = wait_until_changed(&mut app, &woken, running, |app| run_line(app, Size::Small));
+    assert!(
+        done.starts_with("https size=1mib requests="),
+        "the second run's value: {done}"
     );
     app.assert_at_rest();
 }

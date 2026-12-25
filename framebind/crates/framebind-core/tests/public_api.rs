@@ -26,6 +26,7 @@ mod paths {
     use framebind_core::EXTRA_ACTION_CLASS;
     use framebind_core::FieldKeyRules;
     use framebind_core::KeyCode;
+    use framebind_core::MAX_PAINTER_IMAGES;
     use framebind_core::PointerButton;
     use framebind_core::RangeValue;
     use framebind_core::image::{
@@ -84,6 +85,7 @@ mod paths {
         GLASS_LARGE_DP, GLASS_SMALL_DP, GlassModel, GlassOutline, GlassRim, GlassShadow,
         GlassStyle, MAX_GLASS_SECRETS,
     };
+    use framebind_core::{Image, ImageFit, ImageState};
     use framebind_core::{Lifecycle, Locale, MAX_LOCALE_TAG_BYTES, SystemAccent};
 }
 

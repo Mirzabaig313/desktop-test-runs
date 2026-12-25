@@ -13,7 +13,7 @@ use super::Card;
 pub(super) const CARD: Card = Card {
     title: "Scroll bars",
     hint: "drag a thumb, click a track, scroll",
-    body: body_boxed,
+    body,
 };
 
 /// How many lines each column holds.
@@ -21,18 +21,14 @@ const LINES: usize = 60;
 /// How tall each column's view is, in dp.
 const VIEW_DP: f32 = 240.0;
 
-fn body_boxed() -> Box<dyn View> {
-    Box::new(body())
-}
-
 /// The card: the three columns in a row, each under its caption.
-fn body() -> impl View {
-    card((row((
+fn body() -> Box<dyn View> {
+    Box::new(card((row((
         lines("Look", ScrollBar::Look),
         lines("Always", ScrollBar::Always),
         lines("Never", ScrollBar::Never),
     ))
-    .gap(SPACE.m),))
+    .gap(SPACE.m),)))
 }
 
 /// One scroll view of [`LINES`] lines with `bar`, under the caption `name`.

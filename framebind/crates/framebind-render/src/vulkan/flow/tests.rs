@@ -110,6 +110,7 @@ impl Sink {
             }
             Step::Draw { .. } => self.draws += 1,
             Step::GlyphBase(_) => {}
+            Step::Texture(_) => {}
         }
     }
 }
@@ -213,6 +214,10 @@ impl FakeOps {
             counts: packed.arrays.map(|(_, count)| count),
             runs: &self.runs,
             routes: &self.routes,
+            textures: crate::draw_plan::PictureTextures {
+                pictures: &self.scene.pictures,
+                held: crate::backend::SlotSet::new(),
+            },
         };
         plan_draws(&plan, &self.batches, &mut |step| self.sink.take(step));
     }
@@ -349,6 +354,7 @@ impl FrameOps for FakeOps {
         self.submits.pop_front().unwrap_or(Ok(()))?;
         Ok(FrameStats {
             record_and_submit_us: 7,
+            ..FrameStats::default()
         })
     }
 

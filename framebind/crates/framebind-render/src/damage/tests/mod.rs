@@ -4,6 +4,7 @@ use crate::scene::{ColorGlyph, Glyph, Line, NO_CLIP, Quad, Shadow};
 use crate::test_support::{lens_of, rect};
 use crate::testing::reference::{Image, ReferenceAtlases, render};
 
+mod picture;
 mod saturation;
 mod skip_run;
 mod timing;
@@ -703,6 +704,31 @@ fn glass_damages_as_its_fallback_quad() {
     let moved = page(rect(200.0, 100.0, 80.0, 40.0), |g| g.fallback = BLUE);
     let damage = rects(frame(&mut tracker, &moved));
     assert_eq!(damage, [was, px(200, 100, 80, 40)]);
+}
+
+#[test]
+fn the_switch_to_fallbacks_damages_every_surface() {
+    use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
+    let mut scene = squares(&[(0.0, 0.0, RED)]);
+    for y in [100.0, 200.0] {
+        scene.push_glass(crate::test_support::glass_at(rect(100.0, y, 80.0, 40.0)));
+    }
+    let mut plan = GlassPlan::new();
+    plan.make(&scene, facts(), &mut BackdropKeys::new());
+    let mut tracker = DamageTracker::new();
+    let mut damage_as = |form: GlassForm| {
+        let total = scene.instance_counts().iter().sum();
+        let mut walk = tracker.begin(facts(), total);
+        walk_scene(&mut walk, &scene, form);
+        let damage = walk.finish();
+        tracker.commit();
+        damage
+    };
+    assert_eq!(damage_as(GlassForm::Pass(&plan)), Damage::Full);
+    assert_eq!(rects(damage_as(GlassForm::Pass(&plan))), []);
+    let switched = rects(damage_as(GlassForm::Fallback));
+    assert_eq!(switched, [px(100, 100, 80, 40), px(100, 200, 80, 40)]);
+    assert_eq!(rects(damage_as(GlassForm::Fallback)), []);
 }
 
 #[test]

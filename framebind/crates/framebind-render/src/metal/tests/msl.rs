@@ -155,3 +155,59 @@ fn glass_msl_binds_its_three_targets() {
         assert!(wgsl.contains(&format!("@group(0) @binding({binding}) var {name}")));
     }
 }
+
+/// The MSL of the picture shaders, `(name, text)`, as `build.rs` writes it: no pipeline of the
+/// backend draws them, so only the tests embed them.
+pub(super) const PICTURE_MSL: [(&str, &str); 2] = [
+    (
+        "picture_position",
+        include_str!(concat!(env!("OUT_DIR"), "/picture_position.metal")),
+    ),
+    (
+        "picture_position_srgb",
+        include_str!(concat!(env!("OUT_DIR"), "/picture_position_srgb.metal")),
+    ),
+];
+
+#[test]
+fn picture_msl_uses_the_slot_table() {
+    assert_eq!(
+        PICTURE_MSL.map(|(name, _)| name),
+        prelude::MSL_PICTURE_SHADERS
+    );
+    let count = layout_of(Kind::Picture).attrs.len();
+    assert_eq!(count, 6);
+    for (name, source) in PICTURE_MSL {
+        for slot in 0..count as u8 {
+            let marker = slot_text("attribute", slot);
+            assert_eq!(source.matches(&marker).count(), 1, "{name}: {marker}");
+        }
+        assert_eq!(source.matches("[[attribute(").count(), count, "{name}");
+        let vertex = parameters(source, "vs_main");
+        assert!(vertex.contains("[[stage_in]]"), "{name}: vs_main stage_in");
+        assert!(
+            vertex.contains(&slot_text("buffer", slots::PUSH_BUFFER)),
+            "{name}: vs_main push buffer"
+        );
+        let fragment = parameters(source, "fs_main");
+        for (attribute, slot) in [
+            ("texture", slots::ATLAS_TEXTURE),
+            ("sampler", slots::NEAREST_SAMPLER),
+            ("sampler", slots::LINEAR_SAMPLER),
+        ] {
+            assert!(
+                fragment.contains(&slot_text(attribute, slot)),
+                "{name}: fs_main {attribute} {slot}"
+            );
+        }
+        assert!(
+            !fragment.contains("[[buffer("),
+            "{name}: the main pass pushes to the vertex stage alone"
+        );
+        // Metal's clip space is y-up: the prelude's `to_clip` is in.
+        assert!(source.contains(", -(clip_1.y)"), "{name}: the clip y");
+    }
+    // Form S has no decode; form U has it.
+    assert!(PICTURE_MSL[0].1.contains("srgb_decode"));
+    assert!(!PICTURE_MSL[1].1.contains("srgb_decode"));
+}

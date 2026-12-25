@@ -68,9 +68,8 @@ impl Scaffold {
         self
     }
 
-    /// Adds a view after the body, outside the scroll view: a [`dialog`](crate::dialog()), whose
-    /// scrim then covers the bar and the body, since a dialog covers the box it is built in. Each
-    /// call adds one view, in order.
+    /// Adds a view after the body, outside the scroll view: a [`dialog`](crate::dialog()), which
+    /// covers the window. Each call adds one view, in order.
     pub fn overlay(mut self, v: impl View + 'static) -> Self {
         self.overlays.push(Box::new(v));
         self

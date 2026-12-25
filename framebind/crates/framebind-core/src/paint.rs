@@ -13,10 +13,10 @@
 
 use std::rc::Rc;
 
-use framebind_layout::Edges;
+use framebind_layout::{Edges, LayoutFrame};
 use framebind_render::color::Rgba;
 use framebind_render::geometry::Rect;
-use framebind_render::scene::{Quad, Scene, Shadow, shadow_spread};
+use framebind_render::scene::{Picture, Quad, Scene, Shadow, shadow_spread};
 use framebind_text::hash::FxHashSet;
 use framebind_text::{TextLayout, TextPainter};
 
@@ -25,10 +25,13 @@ use crate::editable::{self, EditPlace};
 use crate::element::{Element, ElementId, TextAdjust, TextContent, Tree};
 use crate::glass_secrets::SecretRects;
 use crate::icon::{self, IconContent};
+use crate::image::cache::{Drawn as Found, ImageCache, ask_for};
 use crate::style::{
     FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, GlassStyle, MAX_FOCUS_RING_DP, PlainVisual,
     Transform, clamped_edges, compose_darken, darken, fade, length, offset, opacity,
 };
+use crate::view::{ImageContent, ImageFit, ImageState, fit_picture};
+use crate::warnings::Warnings;
 
 #[cfg(doc)]
 use crate::style::Visual;
@@ -191,6 +194,9 @@ pub(crate) struct Walk {
     put_off: Vec<Paint>,
     /// The secrets painted so far, which no glass painted after them shows.
     secrets: SecretRects,
+    /// The image elements whose picture's state the walk found changed, for the app to publish
+    /// after the paint ([`Walk::image_changes`]).
+    image_changes: Vec<ElementId>,
 }
 
 impl Walk {
@@ -199,6 +205,13 @@ impl Walk {
         self.stack = Vec::new();
         self.put_off = Vec::new();
         self.secrets.begin();
+        self.image_changes = Vec::new();
+    }
+
+    /// The image elements whose state the last paint found changed: the app publishes each
+    /// element's state ([`ImageContent::state`]) and empties the list, which keeps its room.
+    pub(crate) fn image_changes(&mut self) -> &mut Vec<ElementId> {
+        &mut self.image_changes
     }
 
     /// The room the lists keep, in entries.
@@ -206,6 +219,14 @@ impl Walk {
     pub(crate) fn capacity(&self) -> usize {
         self.stack.capacity() + self.put_off.capacity()
     }
+}
+
+/// What the walk draws with: the text painter, and the app's image cache with the warnings its
+/// draws count, for image elements.
+pub(crate) struct Painters<'a> {
+    pub text: &'a mut TextPainter,
+    pub images: &'a mut ImageCache,
+    pub warnings: &'a Warnings,
 }
 
 /// Paints the tree from its root into `scene` and fills `hits` (cleared first) with every
@@ -238,7 +259,7 @@ impl Walk {
 /// every element's paint are unchanged.
 pub(crate) fn paint(
     tree: &mut Tree,
-    text: &mut TextPainter,
+    painters: Painters<'_>,
     scene: &mut Scene,
     surface: (f32, f32),
     clear: Rgba,
@@ -262,12 +283,21 @@ pub(crate) fn paint(
         stack,
         put_off,
         secrets,
+        image_changes,
     } = walk;
     secrets.begin();
     start_walk(hits, unpainted, stack, put_off, *root);
+    let Painters {
+        text,
+        images,
+        warnings,
+    } = painters;
     let mut cx = Painting {
         scene,
         text,
+        images,
+        warnings,
+        image_changes,
         hits,
         stack,
         secrets,
@@ -296,7 +326,11 @@ pub(crate) fn paint(
         };
         if element.on_top && !p.lifted {
             // Painted after the tree, so no ancestor's darken reaches it.
-            put_off.push(Paint { darken: 0.0, ..p });
+            put_off.push(if element.covers_window {
+                at_window(&p, layout.frame(element.node))
+            } else {
+                Paint { darken: 0.0, ..p }
+            });
             continue;
         }
         let f = layout.frame(element.node);
@@ -310,6 +344,20 @@ pub(crate) fn paint(
     }
     cx.push_ring_now();
     cx.set_darken(0.0);
+}
+
+/// `p`, an element that covers the window laid out at `frame` in its parent, to paint from the
+/// window's corner at its laid-out size, with no clip.
+fn at_window(p: &Paint, frame: LayoutFrame) -> Paint {
+    Paint {
+        // Its frame's place is added to this.
+        origin: (-frame.x, -frame.y),
+        zoom: 1.0,
+        clip: None,
+        scroller: None,
+        darken: 0.0,
+        ..*p
+    }
 }
 
 /// Readies the walk's lists for a paint from `root`: `hits` and the lists emptied, what was
@@ -394,6 +442,10 @@ struct PaintedBox {
 struct Painting<'a> {
     scene: &'a mut Scene,
     text: &'a mut TextPainter,
+    images: &'a mut ImageCache,
+    warnings: &'a Warnings,
+    /// See [`Walk::image_changes`].
+    image_changes: &'a mut Vec<ElementId>,
     hits: &'a mut Vec<Hit>,
     stack: &'a mut Vec<Step>,
     secrets: &'a mut SecretRects,
@@ -475,6 +527,12 @@ impl Painting<'_> {
             && h > 0.0
         {
             self.paint_icon(&icon, element.style.padding, &at);
+        }
+        if let Some(image) = element.image.as_deref_mut()
+            && w > 0.0
+            && h > 0.0
+        {
+            self.paint_image(id, image, (v.radii, element.style.padding), &at);
         }
         if let Some(canvas) = element.canvas.as_mut()
             && w > 0.0
@@ -763,25 +821,80 @@ impl Painting<'_> {
     /// The element's icon in its content box (its laid-out size in dp, inside `padding_edges`),
     /// at its opacity and zoom.
     fn paint_icon(&mut self, icon: &IconContent, padding_edges: Edges, at: &PaintedBox) {
-        let (z, (x, y, _, _)) = (at.drawn.zoom, at.drawn.own);
-        let (w, h) = at.drawn.size;
-        let ps = self.scale * z;
-        // In the content box, as text is.
-        let p = clamped_edges(padding_edges);
-        let rect = Rect {
-            x: (x + p.start * z) * self.scale,
-            y: (y + p.top * z) * self.scale,
-            w: (w - p.start - p.end).max(0.0) * ps,
-            h: (h - p.top - p.bottom).max(0.0) * ps,
-        };
+        let rect = self.content_px(padding_edges, at);
         icon::draw(
             self.scene,
             self.text,
             &icon.data,
             rect,
-            z,
+            at.drawn.zoom,
             fade(icon.color, at.op),
         );
+    }
+
+    /// The content box (inside `padding_edges`) of an element painted as `at`, in physical px
+    /// as drawn: where text, an icon and a picture go.
+    fn content_px(&self, padding_edges: Edges, at: &PaintedBox) -> Rect {
+        let (z, (x, y, _, _)) = (at.drawn.zoom, at.drawn.own);
+        let (w, h) = at.drawn.size;
+        let ps = self.scale * z;
+        let p = clamped_edges(padding_edges);
+        Rect {
+            x: (x + p.start * z) * self.scale,
+            y: (y + p.top * z) * self.scale,
+            w: (w - p.start - p.end).max(0.0) * ps,
+            h: (h - p.top - p.bottom).max(0.0) * ps,
+        }
+    }
+
+    /// Image element `id`'s picture, fitted into its content box (inside the padding of
+    /// `radii_padding`) with the element's corner radii, at its opacity: one picture once the
+    /// cache has it on the GPU, nothing before. Every paint that gives it a box of some area
+    /// draws it in the cache, which marks it drawn and starts its decode; a state the cache
+    /// answers that differs from the element's last is noted for the app to publish.
+    fn paint_image(
+        &mut self,
+        id: ElementId,
+        image: &mut ImageContent,
+        (radii, padding_edges): ([f32; 4], Edges),
+        at: &PaintedBox,
+    ) {
+        let rect = self.content_px(padding_edges, at);
+        if !(rect.w > 0.0 && rect.h > 0.0) {
+            return;
+        }
+        // A covering decode is as large as Cover draws the picture, past the box on one axis.
+        let cover = image.fit == ImageFit::Cover;
+        let found = self.images.draw(
+            image.image.handle(),
+            ask_for(rect.w, rect.h),
+            cover,
+            self.warnings,
+        );
+        let state = ImageState::from(found);
+        if state != image.drawn {
+            image.drawn = state;
+            self.image_changes.push(id);
+        }
+        let Found::Shown(picture) = found else {
+            return;
+        };
+        let opacity = (at.op * 255.0).round().clamp(0.0, 255.0) as u8;
+        if opacity == 0 {
+            return;
+        }
+        let texels = (picture.width_px as f32, picture.height_px as f32);
+        let (bounds, uv) = fit_picture(image.fit, rect, texels);
+        let s = self.scale * at.drawn.zoom;
+        self.scene.push_picture(Picture {
+            bounds,
+            uv,
+            radii: radii.map(|r| length(r) * s),
+            opacity,
+            texture: picture.slot,
+            generation: picture.generation,
+            opaque: picture.opaque,
+        });
     }
 
     /// The element's canvas, its paint callback run clipped to its box. Its painter maps dp
@@ -799,7 +912,8 @@ impl Painting<'_> {
             opacity: at.op,
             adjust: self.adjust,
         };
-        canvas.paint(self.scene, self.text, place);
+        let images = (&mut *self.images, self.warnings);
+        canvas.paint(self.scene, self.text, images, place);
         self.scene.pop_clip();
     }
 
@@ -928,6 +1042,7 @@ fn draws(element: &Element) -> bool {
     element.text.is_some()
         || element.canvas.is_some()
         || element.icon.is_some()
+        || element.image.is_some()
         || element.glass.is_some()
         || element.visual.background.is_some()
         || element.visual.border.is_some()

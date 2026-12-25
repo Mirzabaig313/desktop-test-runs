@@ -1,8 +1,8 @@
 //! Warnings for the three overlay traps, which come from the framework having no
 //! window-level overlay layer (open item O-62, `docs/specs/2026-11-13-components-plugins-future.md`
-//! "A window-level overlay layer"): a dialog built inside a scroll view (its scrim covers
-//! only the dialog's own box), a snackbar shown while a dialog is open (it paints above the scrim but cannot
-//! be reached), and a dialog that opens while another is open (a chained dialog built before
+//! "A window-level overlay layer"): a dialog built inside a scroll view (it goes
+//! when the box around it is scrolled out of view, and is still open), a snackbar shown while a
+//! dialog is open (it paints above the scrim but cannot be reached), and a dialog that opens while another is open (a chained dialog built before
 //! its opener leaves the focus on nothing when it closes).
 //!
 //! The same list of dialogs also serves the dialog's exit: a dialog that is on its way out
@@ -89,10 +89,11 @@ pub(crate) fn a_dialog_shows() -> bool {
     any_dialog(|s| s.shown.get())
 }
 
-/// A test of whether a dialog that shows holds the user back from `e`. A dialog covers its own box,
-/// the page, and not a tab bar or a sidebar beside it, so a control there asks before it acts. A
-/// control inside the dialog is not held back, nor is one by a dialog whose page is covered. Ask in a
-/// handler: with no dialog open it reads a short list, and else it walks the element tree.
+/// A test of whether a dialog that shows holds the user back from `e`. A touch is
+/// aimed at what the last frame painted, so one made as the dialog opens can still reach a tab bar or
+/// a sidebar beside its page, and a control there asks before it acts. A control inside the dialog is
+/// not held back, nor is one by a dialog whose page is covered. Ask in a handler: with no dialog open
+/// it reads a short list, and else it walks the element tree.
 pub(crate) fn held_by_dialog(cx: &BuildCx, e: ElementId) -> impl Fn() -> bool + 'static {
     let behind = cx.behind_modal(e);
     move || a_dialog_shows() && behind()

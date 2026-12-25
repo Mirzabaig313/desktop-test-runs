@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use framebind_core::{App, Rgba, Scene};
 use framebind_render::geometry::Size;
@@ -131,6 +131,37 @@ fn panic_message<T>(work: impl FnOnce() -> T) -> Result<T, String> {
             .or_else(|| payload.downcast_ref::<String>().cloned());
         message.unwrap_or_else(|| "a scene panicked with no message".to_owned())
     })
+}
+
+/// Every frame of the set, `measure` drawing the frames of each scene job, in the order of the
+/// jobs; the first job that panics gives the error, as in [`each_scene_job`].
+fn every_frame<T: Send>(
+    measure: impl Fn(SceneId, Config, bool) -> Vec<T> + Sync,
+) -> Result<Vec<T>, String> {
+    Ok(each_scene_job(measure)?.into_iter().flatten().collect())
+}
+
+/// The frames `cell` holds, made by `draw` on the first call: each file keeps a cell of its own,
+/// so the set is drawn once for all the tests of that file. A scene that panics leaves one stored
+/// error, and every test that reads the cell fails with its message without drawing again.
+fn drawn_once<T>(
+    cell: &'static OnceLock<Result<Vec<T>, String>>,
+    draw: impl FnOnce() -> Result<Vec<T>, String>,
+) -> &'static [T] {
+    match cell.get_or_init(draw) {
+        Ok(all) => all,
+        Err(message) => panic!("a scene of the set failed to draw: {message}"),
+    }
+}
+
+/// One frame of a job as a failure message names it: scene, frame, configuration and theme.
+fn frame_key(id: SceneId, frame: &str, config: Config, dark: bool) -> String {
+    format!(
+        "{} | {frame} | {} | {}",
+        id.name(),
+        config.name,
+        theme_name(dark)
+    )
 }
 
 /// A scene shown in an `App`, the handles its frames move, and the frame clock.

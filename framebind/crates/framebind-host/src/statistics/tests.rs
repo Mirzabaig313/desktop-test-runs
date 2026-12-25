@@ -54,3 +54,36 @@ fn frame_stats_are_logged_in_a_debug_build_or_when_asked() {
         assert!(!frame_stats_logged(false, other), "{other:?}");
     }
 }
+
+#[test]
+fn the_images_line_names_every_field() {
+    let mut stats = ImageStats::default();
+    stats.decodes = 36;
+    stats.decode_p50_us = 4_100;
+    stats.decode_p95_us = 9_800;
+    stats.bytes_held = 1_048_576;
+    stats.evictions = 2;
+    assert_eq!(
+        images_line(&stats).as_deref(),
+        Some("images=36 decode_p50_us=4100 decode_p95_us=9800 bytes_held=1048576 evictions=2")
+    );
+}
+
+#[test]
+fn no_images_line_before_any_picture() {
+    assert_eq!(images_line(&ImageStats::default()), None);
+    let mut stats = ImageStats::default();
+    stats.evictions = 1;
+    assert!(images_line(&stats).is_some(), "an eviction alone is news");
+}
+
+#[test]
+fn the_longest_images_line_is_140_bytes() {
+    let mut stats = ImageStats::default();
+    stats.decodes = u64::MAX;
+    stats.decode_p50_us = u32::MAX;
+    stats.decode_p95_us = u32::MAX;
+    stats.bytes_held = usize::MAX;
+    stats.evictions = u64::MAX;
+    assert_eq!(images_line(&stats).map(|line| line.len()), Some(140));
+}

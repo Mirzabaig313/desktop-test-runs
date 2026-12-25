@@ -48,6 +48,8 @@ use crate::event_loop::TimerSetting;
 use crate::event_loop::waits::{Waits, now_ns};
 use crate::input::win32 as input;
 use crate::log_sink::write_line;
+use crate::manipulation::ManipulationPort;
+use crate::manipulation::win32::Win32Manipulation;
 use crate::messages::ScreenPoint;
 use crate::messages::window::WindowRect;
 use crate::surface::Win32Surface;
@@ -164,6 +166,7 @@ impl Window {
             waits: Rc::clone(waits),
             vsync: RefCell::new(None),
             clipboard: Win32Clipboard::new(at.key()),
+            manipulation: Win32Manipulation::start(at.hwnd(), errors),
         };
         let nudge = move || post(at, WM_VSYNC);
         let vsync = VsyncSource::start(SystemClock::find(errors), errors.clone(), nudge)
@@ -240,6 +243,8 @@ struct Win32Calls {
     /// Until the close. Borrowed for one call of its own only, which runs nothing of a window's.
     vsync: RefCell<Option<VsyncSource>>,
     clipboard: Win32Clipboard,
+    /// Ended in the close path, before the window is destroyed.
+    manipulation: Win32Manipulation,
 }
 
 impl WindowCalls for Win32Calls {
@@ -359,6 +364,10 @@ impl WindowCalls for Win32Calls {
     fn clipboard(&self) -> &dyn ClipboardPort {
         &self.clipboard
     }
+
+    fn manipulation(&self) -> &dyn ManipulationPort {
+        &self.manipulation
+    }
 }
 
 impl InputReads for Win32Calls {
@@ -396,6 +405,7 @@ impl Drop for Win32Calls {
     /// other one drops.
     fn drop(&mut self) {
         self.end_vsync();
+        self.manipulation.end();
         self.destroy();
     }
 }

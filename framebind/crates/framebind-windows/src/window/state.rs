@@ -29,6 +29,9 @@ use crate::clipboard::{
     CLIP_TIMER_ID, ClipboardPort, NoClipboard, PBT_APMRESUMEAUTOMATIC, WM_POWERBROADCAST,
 };
 use crate::event_loop::TimerSetting;
+use crate::manipulation::{
+    DM_POINTERHITTEST, Manipulation, ManipulationPort, NoManipulation, touchpad_contact,
+};
 use crate::messages::cursor::{over_client, system_cursor};
 use crate::messages::pointer::{PointerStep, is_pointer_message};
 use crate::messages::window::{
@@ -74,6 +77,11 @@ pub(crate) trait WindowCalls: InputReads {
     /// The window's clipboard; with none, nothing is copied, cleared or read.
     fn clipboard(&self) -> &dyn ClipboardPort {
         &NoClipboard
+    }
+
+    /// The window's DirectManipulation viewport; with none, a touchpad scrolls as wheel steps.
+    fn manipulation(&self) -> &dyn ManipulationPort {
+        &NoManipulation
     }
 }
 
@@ -159,6 +167,8 @@ pub(crate) struct WindowState<C> {
     /// The mouse's place and the cursor set last (`super::cursor`).
     cursor: Cell<CursorPlace>,
     clipboard: ClipboardService,
+    /// The touchpad's manipulation, and whether its pump runs (`crate::manipulation`).
+    manipulation: Cell<Manipulation>,
     pub(super) calls: C,
     errors: Log,
 }
@@ -180,6 +190,7 @@ impl<C: WindowCalls> WindowState<C> {
             exit: Cell::new(None),
             cursor: Cell::new(CursorPlace::new()),
             clipboard: ClipboardService::new(calls.clipboard().window()),
+            manipulation: Cell::new(Manipulation::new()),
             calls,
             errors,
         }
@@ -200,6 +211,9 @@ impl<C: WindowCalls> WindowState<C> {
         }
         if let Some(inside) = over_client(msg, lparam) {
             return self.cursor_message(inside);
+        }
+        if msg == DM_POINTERHITTEST {
+            return self.hit_test(wparam);
         }
         let told = self.sizing.get().told();
         let now_ns = self.calls.now_ns();
@@ -529,10 +543,60 @@ impl<C: WindowCalls> WindowState<C> {
         self.carry_out(answer);
     }
 
+    /// Windows asks whether a pointer's contact is the window's to manipulate: a touchpad's goes
+    /// to the viewport, put at the content's centre first unless a manipulation runs, and the pump
+    /// starts. Any other, and one the viewport refuses, is Windows' (`None`).
+    fn hit_test(&self, wparam: usize) -> Option<isize> {
+        let (id, at) = touchpad_contact(wparam, &self.calls)?;
+        let port = self.calls.manipulation();
+        let mut manipulation = self.manipulation.get();
+        let centre = if manipulation.is_running() {
+            None
+        } else {
+            port.reset()
+        };
+        if !port.contact(id) {
+            return None;
+        }
+        manipulation.contact(at, self.calls.now_ns(), centre);
+        self.manipulation.set(manipulation);
+        self.calls.ask_tick();
+        Some(0)
+    }
+
+    /// While a manipulation runs, on each tick: the viewport's `Update`, then the scroll phases of
+    /// its news, told to the client with the viewport's call over, and the next tick asked for.
+    /// When a run ends, the viewport goes back to the content's centre. Nothing at rest.
+    fn pump(&self) {
+        let mut manipulation = self.manipulation.get();
+        if !manipulation.is_pumping() {
+            return;
+        }
+        let port = self.calls.manipulation();
+        let now_ns = self.calls.now_ns();
+        let was_running = manipulation.is_running();
+        let scrolls = manipulation.step(port.update(), now_ns);
+        if was_running && !manipulation.is_running() {
+            // Back to the centre; the next contact reads the centre's transform again.
+            let _ = port.reset();
+        }
+        let again = manipulation.tick_done(now_ns);
+        self.manipulation.set(manipulation);
+        for scroll in scrolls.iter() {
+            let _ = self.input(InputMessage::Touchpad(scroll));
+        }
+        if again {
+            self.calls.ask_tick();
+        }
+    }
+
     fn vsync_message(&self) {
         match self.calls.vsync_news() {
             VsyncNews::Nothing => {}
-            VsyncNews::Tick => self.deliver(WindowEvent::Tick),
+            VsyncNews::Tick => {
+                self.pump();
+                self.deliver(WindowEvent::Tick);
+            }
             // No tick would come again: a window that cannot draw is no use.
             VsyncNews::Ended => self.close_with(Some(DISPATCH_PANIC_EXIT_CODE)),
         }
@@ -576,6 +640,8 @@ impl<C: WindowCalls> WindowState<C> {
             client.close()
         });
         self.exit.set(Some(close.code.unwrap_or(closed)));
+        // The viewport goes while the window is still there.
+        self.calls.manipulation().end();
         self.calls.set_timer(TimerSetting::Cancel);
         self.calls.end_vsync();
         true

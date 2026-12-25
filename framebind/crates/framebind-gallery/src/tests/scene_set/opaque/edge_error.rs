@@ -12,7 +12,7 @@ use framebind_render::geometry::Size;
 use framebind_render::scene::shadow_spread;
 use framebind_render::testing::reference::{OpaqueOrdering, render_ordered};
 
-use super::super::Shown;
+use super::super::{Shown, frame_key};
 use super::RUNS;
 use crate::scene_set::{Config, SceneId};
 
@@ -80,6 +80,7 @@ fn drawn_area(scene: &Scene, surface: Size) -> f64 {
         c.glyph,
         c.color_glyph,
         c.line,
+        c.picture,
     ]
     .iter()
     .map(|class| class.area_px)
@@ -130,12 +131,7 @@ fn measure(id: SceneId, frame_name: &str, config: Config, dark: bool) -> EdgeErr
     );
     let drawn = drawn_area(&scene, surface);
     EdgeError {
-        key: format!(
-            "{} | {frame_name} | {} | {}",
-            id.name(),
-            config.name,
-            if dark { "dark" } else { "light" }
-        ),
+        key: frame_key(id, frame_name, config, dark),
         drawn,
         fragments: rendered.hidden_under_interiors + rendered.pass_b_passed,
         estimate: (drawn.round() as u64).saturating_sub(rendered.pass_b_passed),

@@ -7,6 +7,8 @@ use std::sync::Arc;
 use framebind_render::backend::{SlotSet, TextureUpload};
 
 use super::App;
+#[cfg(doc)]
+use crate::BuildCx;
 #[cfg(test)]
 use crate::image::cache::ImageCache;
 use crate::image::{AssetReader, FileReader, ImageDecoder, ImageStats};
@@ -85,7 +87,8 @@ impl App {
 
     /// The renderer refused the creates of `slots` (the host's call with each frame's failed
     /// slots): each picture is decoded and sent once more when next drawn, and fails
-    /// [`ImageError::OutOfMemory`] the second time.
+    /// [`ImageError::OutOfMemory`] the second time. A frame is wanted after it, so the elements
+    /// that draw those pictures show the change.
     pub fn pictures_failed(&mut self, slots: SlotSet) {
         self.images.failed(slots);
     }
@@ -93,6 +96,37 @@ impl App {
     /// What the image cache did, for the host's `images=` log line. It allocates nothing.
     pub fn image_stats(&self) -> ImageStats {
         self.images.stats()
+    }
+
+    /// After a paint: writes the state each image element's paint found changed into the
+    /// element's signal ([`BuildCx::image_state`]), then runs the effects it drives. A paint
+    /// that changed none costs nothing here, and the list keeps its room (guideline 47).
+    pub(super) fn publish_image_states(&mut self) {
+        let mut wrote = false;
+        let count = self.walk.image_changes().len();
+        for i in 0..count {
+            let id = self.walk.image_changes()[i];
+            let found = {
+                let tree = self.tree.borrow();
+                let image = tree.elements.get(id).and_then(|e| e.image.as_deref());
+                image.map(|image| (image.state, image.drawn))
+            };
+            let Some((signal, state)) = found else {
+                continue;
+            };
+            // No tree borrow is held here: `set` only queues effects, which run at the flush.
+            wrote |= self.rt.enter(|| {
+                let changed = signal.try_with(|old| *old != state) == Some(true);
+                if changed {
+                    signal.set(state);
+                }
+                changed
+            });
+        }
+        self.walk.image_changes().clear();
+        if wrote {
+            self.flush();
+        }
     }
 
     /// The image cache, for tests.

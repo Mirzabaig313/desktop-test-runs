@@ -1100,7 +1100,8 @@ fn dialog_fixture(width: f32) -> DialogFixture {
             keep.set(Some((open, selected)));
             let covered = column((
                 button("Beneath").on_tap(|| {}),
-                dialog(open, "Sure?", text("It goes")),
+                // A tap on the scrim, which covers the pane too, changes nothing.
+                dialog(open, "Sure?", text("It goes")).dismissible(false),
             ))
             .grow(1.0);
             let page = column((sidebar_button("Sidebar", pane), covered)).grow(1.0);
@@ -1125,6 +1126,15 @@ impl DialogFixture {
     fn show_dialog(&mut self, shows: bool) {
         let open = self.open;
         self.app.update(|| open.set(shows));
+        self.app.settle();
+    }
+
+    /// Opens the dialog and taps a point before a frame paints it: the tap is aimed at what the last
+    /// frame showed, so it lands beside the dialog's page.
+    fn open_and_tap_at_once(&mut self, (x, y): (f32, f32)) {
+        let open = self.open;
+        self.app.update(|| open.set(true));
+        self.app.tap_at(x, y);
         self.app.settle();
     }
 
@@ -1153,7 +1163,8 @@ impl DialogFixture {
 fn rows_wait_while_a_dialog_shows() {
     let mut f = dialog_fixture(WIDTH as f32);
     let list = f.app.node(&row("List")).middle_dp();
-    f.show_dialog(true);
+    f.open_and_tap_at_once(list);
+    assert_eq!(f.selected(), 0);
     f.press_at(list);
     assert_eq!(f.selected(), 0);
     assert!(f.app.shows(&Finder::label("Sure?")), "the dialog stays");
@@ -1168,7 +1179,7 @@ fn button_waits_while_a_dialog_shows() {
         let mut f = dialog_fixture(width);
         let beside = f.app.shows(&pane());
         let at = f.app.node(&toggle()).middle_dp();
-        f.show_dialog(true);
+        f.open_and_tap_at_once(at);
         let before = focused(&mut f.app);
         f.press_at(at);
         assert!(!hide_by_key(&mut f.app), "{width}: nor does the key");

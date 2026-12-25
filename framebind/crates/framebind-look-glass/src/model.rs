@@ -271,6 +271,84 @@ pub(crate) fn anchors(dark: bool, material: GlassMaterial) -> [[GlassModel; 2]; 
     }
 }
 
+/// One anchor of the glass in an inactive window: a tone over one blurred read, with no lens, no part
+/// of the content as it is and no light at the rim.
+const fn inactive(tone: [f32; 4], blur_dp: f32) -> GlassModel {
+    GlassModel::new(
+        tone,
+        [0.0; 2],
+        blur_dp,
+        0.0,
+        [(0.0, 0.0); 2],
+        GlassRim::NONE,
+    )
+}
+
+/// Dark Regular in an inactive window, fitted to captures at the slider's 0, 0.5 and 1, each `[small,
+/// large]`. The mean error is 2 levels; the largest is 2 on a grey and 25 on a
+/// colour, a full green at 0 and 0.5.
+const DARK_INACTIVE: [[GlassModel; 2]; 3] = [
+    [
+        inactive([0.082, 1.021, -0.397, 1.094], 5.0),
+        inactive([0.081, 1.016, -0.547, 0.947], 8.0),
+    ],
+    [
+        inactive([0.083, 1.019, -0.397, 1.09], 10.0),
+        inactive([0.081, 1.011, -0.646, 0.94], 12.5),
+    ],
+    [
+        inactive([0.101, 0.542, -0.229, 0.502], 15.5),
+        inactive([0.099, 0.543, -0.356, 0.416], 16.5),
+    ],
+];
+
+/// Light Regular in an inactive window, as [`DARK_INACTIVE`]: the tone is one at every size. The mean
+/// error is 1 to 2 levels; the largest is 1 on a grey and 18 on a colour, a full blue at 0.
+const LIGHT_INACTIVE: [[GlassModel; 2]; 3] = [
+    [
+        inactive([0.403, 0.552, -0.031, 1.133], 7.5),
+        inactive([0.403, 0.552, -0.031, 1.133], 10.0),
+    ],
+    [
+        inactive([0.522, 0.448, -0.03, 0.802], 11.5),
+        inactive([0.522, 0.448, -0.03, 0.802], 13.5),
+    ],
+    [
+        inactive([0.701, 0.279, -0.017, 0.471], 15.5),
+        inactive([0.701, 0.279, -0.017, 0.471], 15.5),
+    ],
+];
+
+/// Clear in an inactive window, `[small, large]`, at every slider value: its tone does not move with
+/// the slider, and its blur is captured at 0.5 alone. Unlike the active Clear it is one glass in dark
+/// and another in light.
+const fn clear_inactive(dark: bool) -> [GlassModel; 2] {
+    let tone = if dark {
+        [0.099, 0.693, 0.018, 0.953]
+    } else {
+        [0.279, 0.694, -0.018, 0.798]
+    };
+    [inactive(tone, 11.5), inactive(tone, 19.5)]
+}
+
+/// [`anchors`] for a window that is not the active one, as macOS 27.3 draws its glass there. `Blur`,
+/// which Apple does not have, is Regular's.
+pub(crate) fn inactive_anchors(dark: bool, material: GlassMaterial) -> [[GlassModel; 2]; 5] {
+    if matches!(material, GlassMaterial::Clear) {
+        return [clear_inactive(dark); 5];
+    }
+    let [low, middle, high] = if dark { DARK_INACTIVE } else { LIGHT_INACTIVE };
+    let between =
+        |a: [GlassModel; 2], b: [GlassModel; 2]| [0, 1].map(|size| a[size].mix(b[size], 0.5));
+    [
+        low,
+        between(low, middle),
+        middle,
+        between(middle, high),
+        high,
+    ]
+}
+
 /// Apple's glass of `material` in dark or light at `slider` (0, the clear end, to 1, the most
 /// tinted; outside it the nearer end, NaN the clear end): the small and the large model, each
 /// mixed linearly between the two anchors around the slider.

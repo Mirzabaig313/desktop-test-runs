@@ -45,6 +45,7 @@ FAKE_WM_SIZE=$'Physical size: 1268x2756\r'
 FAKE_TIMESTATS="$fx/timestats-list-gallery.txt"
 FAKE_LAYERS="$fx/layers-gallery.txt"
 FAKE_LOGCAT="$fx/host-log-gallery.txt"   # the gallery's Framebind log lines
+FAKE_TWIN_LOGCAT="$fx/handmade-twin-log-images-compose.txt"   # the Compose twin's images= lines
 FAKE_GFXINFO="$fx/gfxinfo-twin.txt"
 # The return start (return:list): the output of `cat /proc/uptime; am start -W ...; cat /proc/uptime`
 # and the --latency poll that every poll after it gets ($work/returned marks that it ran).
@@ -188,6 +189,7 @@ adb() {
     "shell dumpsys meminfo 1 | head -n 2") fake_clock ;;
     "shell date '+%m-%d %H:%M:%S.000'") echo "11-16 16:57:13.000" ;;
     "logcat -d -T 11-16 16:57:13.000 -s Framebind:I") command cat "$FAKE_LOGCAT" ;;
+    "logcat -d -T 11-16 16:57:13.000 -s ComposeTwin:I") command cat "$FAKE_TWIN_LOGCAT" ;;
     "shell dumpsys gfxinfo "*) command cat "$FAKE_GFXINFO" ;;
     "devices") printf 'List of devices attached\nA1\tdevice\n' ;;
     "shell getprop debug.framebind.renderer") command cat "$work/renderer" 2>/dev/null || true ;;
@@ -627,6 +629,22 @@ check report-gpu "$(parse_report_gpu <"$fx/handmade-host-log-report-gallery.txt"
 check report-gpu-none "$(parse_report_gpu <"$fx/host-log-gallery.txt")" "samples=0"
 check report-gpu-all-unknown "$(parse_report_gpu <<<$'I Framebind: report ui_ns=1 render_ns=2 gpu_ns=-- replay_median_ns=--')" "samples=0"
 check report-gpu-one "$(parse_report_gpu <<<$'I Framebind: report ui_ns=1 render_ns=2 gpu_ns=1500000 replay_median_ns=--')" "samples=1 gpu_p50=1.5 gpu_p90=1.5 gpu_p99=1.5"
+# The gallery's images= lines (2026-12-20): the first line of the handmade log is the one the host
+# test the_images_line_logs_with_frames printed (framebind-host); the others follow its format. A
+# `retention images=` line between them is not read.
+check images-stats "$(parse_images_stats <"$fx/handmade-host-log-images-gallery.txt")" \
+  "lines=3 decodes=30 decode_p50_us=3900 decode_p95_us=9100 bytes_held_max=1048576 evictions=2"
+check images-stats-none "$(parse_images_stats <"$fx/host-log-gallery.txt")" ""
+check images-stats-retention-only "$(parse_images_stats <<<$'I Framebind: retention images=3 usage=31 kept=1 differing=0')" ""
+check images-stats-crlf "$(parse_images_stats <<<$'images=2 decode_p50_us=5 decode_p95_us=7 bytes_held=64 evictions=1\r')" \
+  "lines=1 decodes=2 decode_p50_us=5 decode_p95_us=7 bytes_held_max=64 evictions=1"
+# The Compose twin's images= lines (2026-12-23, the images plan's twin page): its Images page logs
+# the gallery's line field for field under the tag ComposeTwin (ImagesModel.kt), so the same
+# reader takes them. The handmade log follows the line ImagesModelTest pins.
+check images-stats-twin "$(parse_images_stats <"$fx/handmade-twin-log-images-compose.txt")" \
+  "lines=3 decodes=40 decode_p50_us=4000 decode_p95_us=9500 bytes_held_max=6291456 evictions=3"
+check host-stats-images-unchanged "$(parse_host_stats <"$fx/handmade-host-log-images-gallery.txt")" \
+  "lines=3 frames_min=120 ui_avg_us=853 ui_p99_us=2429 render_avg_us=368 render_p99_us=1563"
 misc="$(command cat "$fx/misc.txt")"
 check display-default "$(display_state "$(section_misc 'wm size' <<<"$misc")" "$(section_misc 'wm density' <<<"$misc")")" "size=1268x2756 density=520 default=yes"
 check display-override "$(display_state $'Physical size: 1268x2756\nOverride size: 1080x2348' 'Physical density: 520')" "size=1080x2348 density=520 default=no"
@@ -1114,9 +1132,99 @@ for t in compose flutter; do
   run_scenario page:feed "$t" 1
   check "feed-$t-launch" "$(grep -c "^shell am start -W -n $(app_pkg "$t")/.MainActivity --es open feed\$" "$work/log")" 1
   check "feed-$t-no-property" "$(grep -c 'setprop\|getprop debug.framebind' "$work/log" || true)" 0
+  check "feed-$t-no-twin-log" "$(grep -c 'ComposeTwin' "$work/log" || true)" 0
   check "feed-$t-flings" "$(inputs_sent) $(grep -c 'input swipe [0-9 ]* 300;' "$work/log" || true)" "10 10"
   check "feed-$t-rows" "$(awk -F '\t' '$5 != "page:feed" || $2 != "'"$t"'"' "$RAW" | wc -l | tr -d ' ') $(grep -c 'w2_' "$RAW" || true)" "0 0"
 done
+
+# page:images (2026-12-19): the Images page. The gallery opens on it through open=images, the
+# Compose twin through `--es open images`; the platform-views and Flutter twins have none. The dump
+# must hold the hero's label; the window is ten of page:list's flings, forward and back in turn.
+check page-images "$(page_attrs images)" "Images 40 input_images 10 0 1"
+check images-report-value "$(gallery_report_value page:images) $(page_lab_key images)" "report=0,open=images images"
+check images-scenario "$(scenario_list page:images) $(scenario_list all | grep -c 'images' || true) $(default_runs page:images)" "page:images 0 5"
+check images-apps "$(APPS="gallery twin" status check_heavy_page_apps page:images 2>"$work/refused") $(grep -c 'platform-views twin has no Images page' "$work/refused") $(APPS="gallery compose" status check_heavy_page_apps page:images) $(APPS="gallery compose" status check_third_app page:images) $(APPS="gallery flutter" status check_third_app page:images 2>"$work/refused") $(grep -c 'Flutter twin has no Images page' "$work/refused")" "no 1 yes yes no 1"
+FAKE_DUMP="$fx/handmade-ui-dump-images-gallery.xml"
+reset_fake
+check images-shown "$(status check_page_shown images)" yes
+FAKE_DUMP="$fx/ui-dump-home-gallery.xml"
+check images-not-shown-home "$(status check_page_shown images 2>"$work/refused") $(grep -c "the Images page is not shown (no 'Mountain by a lake' in the UI dump)" "$work/refused")" "no 1"
+images_flings=""
+for _ in 1 2 3 4 5; do images_flings="${images_flings}input swipe 634 2067 634 689 100,input swipe 634 689 634 2067 100,"; done
+# The gallery: property, launch, page check, ten flings, one window.
+RAW="$work/images.tsv"
+: >"$RAW"
+reset_fake
+setn clock4 8000
+: >"$work/renderer"
+FAKE_WINDOW="$wg"
+FAKE_DUMP="$fx/handmade-ui-dump-images-gallery.xml"
+CLOCK_OFFSET=289983602
+use_app gallery
+run_scenario page:images gallery 1
+check images-gallery-launch "$(awk '/^shell setprop debug.framebind.renderer report=0,open=images$/ { printf "set " } /^shell am start -W/ { printf "start " } /^shell setprop debug.framebind.renderer .{2}$/ { printf "clear " }' "$work/log")" "set start clear "
+check images-gallery-rows "$(awk -F '\t' '$5 != "page:images"' "$RAW" | wc -l | tr -d ' ') $(grep -c 'w2_\|renderer_stage' "$RAW" || true) $(inputs_sent)" "0 0 10"
+check images-gallery-flings "$(grep -oE 'input swipe [0-9 ]+[0-9]' "$work/log" | tr '\n' ',')" "$images_flings"
+# No Images page on the screen: the run stops before any input, with the property cleared.
+reset_fake
+setn clock4 8000
+FAKE_DUMP="$fx/ui-dump-home-gallery.xml"
+check images-missing-stops "$(status run_scenario page:images gallery 1 2>/dev/null) $(grep -c 'input swipe' "$work/log" || true)|$(command cat "$work/renderer")" "no 0|"
+# The Compose twin: the intent extra, no property.
+FAKE_DUMP="$fx/handmade-ui-dump-images-gallery.xml"
+FAKE_WINDOW="$wt"
+CLOCK_OFFSET="$(parse_clock_offset < <(section clock-before "$wt"))"
+LAYER_OVERRIDE_COMPOSE="compose layer#1"
+: >"$RAW"
+reset_fake
+setn clock4 8000
+use_app compose
+run_scenario page:images compose 1
+check images-compose-launch "$(grep -c "^shell am start -W -n $(app_pkg compose)/.MainActivity --es open images\$" "$work/log") $(grep -c 'setprop\|getprop debug.framebind' "$work/log" || true) $(inputs_sent)" "1 0 10"
+check images-compose-log-read "$(grep -c '^logcat -d -T 11-16 16:57:13.000 -s ComposeTwin:I$' "$work/log") $(grep -c 'Framebind:I' "$work/log" || true)" "1 0"
+check images-compose-rows "$(awk -F '\t' '$2 == "compose" && $6 ~ /^images_/ { printf "%s=%s ", $6, $7 }' "$RAW")" \
+  "images_lines=3 images_decodes=40 images_evictions=3 images_decode_p50_us=4000 images_decode_p95_us=9500 images_bytes_held_max=6291456 "
+
+# An A/B stage arm (2026-12-19), as battery-ab.sh's: `gallery:<key>=<value>` in --apps is the
+# gallery with that renderer switch added to its value in every scenario; the app column stays
+# `gallery`, each gallery run adds a renderer_stage row, and the raw file name ends in the switch.
+check arm-parse "$(parse_apps gallery:picture_atlas=1,compose && echo "$APPS|$GALLERY_STAGE")" "gallery compose|picture_atlas=1"
+check arm-parse-srgb "$(parse_apps compose,gallery:picture_srgb=1 && echo "$APPS|$GALLERY_STAGE")" "compose gallery|picture_srgb=1"
+check arm-parse-plain "$(parse_apps gallery,twin && echo "$APPS|$GALLERY_STAGE")" "gallery twin|"
+for bad in gallery:open=s2 gallery:report=1 gallery:Picture=1 gallery:picture_atlas gallery:picture_atlas= gallery:=1 'gallery:a=1=2' gallery:a-b=1; do
+  check "arm-refused-$bad" "$(status parse_apps "$bad,compose" 2>"$work/refused") $(grep -c 'is not a gallery arm' "$work/refused")" "no 1"
+done
+check arm-two-galleries "$(status parse_apps gallery,gallery:picture_atlas=1 2>"$work/refused") $(grep -c 'name the gallery once' "$work/refused")" "no 1"
+check arm-report-values "$(GALLERY_STAGE=picture_atlas=1; for s in page:images page:list page:list-gpu; do gallery_report_value "$s"; done | tr '\n' ' ')" "report=0,open=images,picture_atlas=1 report=0,picture_atlas=1 report=1,picture_atlas=1 "
+check arm-raw-file "$(GALLERY_STAGE=picture_srgb=1 APPS="gallery compose" raw_file page:images)" \
+  "$framebind_dir/benchmarks/results/android/raw/$(date +%F)-compose-page-images-picture_srgb-1.tsv"
+check arm-fits "$(GALLERY_STAGE=picture_atlas=1 status check_stage_fits "page:images page:list") $(GALLERY_STAGE="a_$(printf 'b%.0s' $(seq 1 80))=1" status check_stage_fits page:images 2>"$work/refused") $(grep -c 'longer than 91 bytes' "$work/refused")" "yes no 1"
+RAW="$work/images-arm.tsv"
+: >"$RAW"
+reset_fake
+setn clock4 8000
+: >"$work/renderer"
+FAKE_WINDOW="$wg"
+CLOCK_OFFSET=289983602
+use_app gallery
+GALLERY_STAGE=picture_atlas=1
+run_scenario page:images gallery 1
+GALLERY_STAGE=""
+check arm-gallery-run "$(grep -c '^shell setprop debug.framebind.renderer report=0,open=images,picture_atlas=1$' "$work/log") $(awk -F '\t' '$6 == "renderer_stage" { print $2, $7 }' "$RAW")" "1 gallery picture_atlas=1"
+# A switch the gallery ignored (it logs warning=RendererProp after its start): the arm stops
+# before any input or row, with the property cleared.
+: >"$RAW"
+reset_fake
+setn clock4 8000
+: >"$work/renderer"
+saved_logcat="$FAKE_LOGCAT"
+FAKE_LOGCAT="$fx/handmade-host-log-ignored-gallery.txt"
+GALLERY_STAGE=picture_atlas=1
+check arm-ignored-stops "$(status run_scenario page:images gallery 1 2>"$work/refused") $(grep -c 'the gallery ignored its renderer switch picture_atlas=1' "$work/refused") $(grep -c 'input swipe' "$work/log" || true) $(wc -l <"$RAW" | tr -d ' ')|$(command cat "$work/renderer")" "no 1 0 0|"
+# The same log with no switch: nothing is read at the start, and the run goes on.
+GALLERY_STAGE=""
+check arm-plain-not-checked "$(status check_stage_applied "11-16 16:57:13.000")" yes
+FAKE_LOGCAT="$saved_logcat"
 
 # page:sheets and page:transition (2026-11-30): the other two heavy screens. The gallery opens on
 # them through the lab keys open=s3 and open=s7, the twins through `--es open sheets|transition`,
@@ -1265,15 +1373,20 @@ reset_fake
 : >"$work/renderer"
 FAKE_DUMP_SEQ="$d_https $d_https $d_https_done"
 use_app gallery
+SLEEP_LOG="$work/log"
 check https-gallery-run "$(status run_scenario page:https gallery 1)" yes
+SLEEP_LOG=""
 check https-gallery-launch "$(gallery_prop_order report=0,open=https)" "set start clear "
 check https-gallery-taps "$(tap_log)" "input tap 204 772,input tap 214 1212,"
 check https-gallery-rows "$(awk -F '\t' '$5 == "page:https" && $6 ~ /^https_/ { printf "%s=%s %s,", $6, $7, $8 }' "$RAW")" \
   "https_1mib_median_us=41000 us,https_1mib_min_us=38000 us,https_1mib_max_us=95000 us,https_1mib_requests=10 count,https_1mib_body_bytes=1048576 bytes,https_1mib_pss_peak_kb=$(parse_pss <"$fx/meminfo-gallery.txt") kb,https_32mib_median_us=812000 us,https_32mib_min_us=790000 us,https_32mib_max_us=1100000 us,https_32mib_requests=10 count,https_32mib_body_bytes=33554432 bytes,https_32mib_pss_peak_kb=$(parse_pss <"$fx/meminfo-gallery.txt") kb,"
 check https-gallery-settled "$(awk -F '\t' '$5 == "page:https" && $6 == "pss_kb"' "$RAW" | wc -l | tr -d ' ')" 1
 check https-gallery-focus "$(unchecked_inputs)" 0
-# PSS is sampled from right after each tap: the next phone call after a tap is a meminfo read.
-check https-gallery-sample-after-tap "$(awk '/input tap / { t = 1; next } t { print ($0 == "shell dumpsys meminfo dev.framebind.gallery") ? "meminfo" : $0; t = 0 }' "$work/log" | grep -v '^shell dumpsys window$' | tr '\n' ' ')" "meminfo meminfo "
+# PSS is sampled from right after the apps' own wait: after each tap the script waits that long,
+# and its next phone call is a meminfo read.
+check https-gallery-sample-after-wait "$(awk '/input tap / { t = 2; next } t { sub(/^shell dumpsys meminfo dev.framebind.gallery$/, "meminfo"); print; t-- }' "$work/log" | tr '\n' ',')" "sleep 1.5,meminfo,sleep 1.5,meminfo,"
+# The wait is the one both apps make between a tap and the first timed request.
+check https-start-wait "$(awk -v s="$HTTPS_START_WAIT_S" 'BEGIN { print s * 1000 }') $(sed -n 's/_//g; s/^pub(crate) const STARTWAITMS: u32 = \([0-9]*\);$/\1/p' "$here/../crates/framebind-gallery/src/plugins/https/lab.rs") $(sed -n 's/_//g; s/^ *const val STARTWAITMS = \([0-9]*\)L$/\1/p' "$here/../benchmarks/android-compose/app/src/main/java/dev/framebind/composetwin/HttpsModel.kt")" "1500 1500 1500"
 # A dump only after every third read: one result per size, so three reads each; the dumps are the
 # check of both labels before the first run, one before each tap and one result per size.
 check https-gallery-samples "$(grep -c '^shell dumpsys meminfo dev.framebind.gallery$' "$work/log") $(grep -c '^shell uiautomator dump' "$work/log")" "7 5"

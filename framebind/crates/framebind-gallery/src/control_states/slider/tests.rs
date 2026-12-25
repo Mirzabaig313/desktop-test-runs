@@ -3,21 +3,13 @@
 
 use accesskit::Role;
 use framebind_core::{Key, KeyEvent, Modifiers};
-use framebind_test::{Finder, TestApp, TestAppConfig};
-use framebind_widgets::column;
+use framebind_test::{Finder, TestApp};
 
 use super::slider_card;
+use crate::control_states::tests::card_app;
 
 fn app() -> TestApp {
-    TestApp::from_config(
-        TestAppConfig {
-            width_px: 800,
-            height_px: 1600,
-            scale: 2.0,
-            ..TestAppConfig::default()
-        },
-        || column((slider_card(),)),
-    )
+    card_app(slider_card, 1600)
 }
 
 fn find(name: &str) -> Finder {
@@ -70,27 +62,4 @@ fn the_disabled_slider_refuses_a_drag() {
     app.drag((b.x1 as f32 - 30.0, y), (b.x0 as f32 + 30.0, y), 6);
     app.settle();
     assert_eq!(app.value_of(&find("Brightness")).as_deref(), Some("60%"));
-}
-
-#[test]
-fn the_card_is_steady_at_rest() {
-    let mut app = app();
-    app.settle();
-    app.assert_steady();
-    app.assert_at_rest();
-}
-
-#[test]
-fn the_widgets_page_section_holds_the_card() {
-    let mut app = TestApp::from_config(
-        TestAppConfig {
-            width_px: 800,
-            height_px: 9600,
-            scale: 2.0,
-            ..TestAppConfig::default()
-        },
-        crate::control_states::section,
-    );
-    app.settle();
-    assert!(app.shows(&find("Volume")), "the section builds the card");
 }

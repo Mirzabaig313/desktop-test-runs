@@ -135,9 +135,10 @@ fn element_keeps_its_glass_apart() {
         sizes.1 > 2 * sizes.0,
         "the glass is the larger part: {sizes:?}"
     );
-    // 1,720, and 8 for the pointer to a text field's menu keys, from AR7 (committed in a1368f85,
-    // 2026-12-22).
-    assert!(size_of::<Element>() <= 1_728, "{}", size_of::<Element>());
+    // 1,720, 8 for the pointer to a text field's menu keys, from AR7 (committed in a1368f85,
+    // 2026-12-22), 8 for the pointer to an image element's content, and 8 for whether a canvas
+    // warned of its pictures.
+    assert!(size_of::<Element>() <= 1_744, "{}", size_of::<Element>());
 }
 
 #[test]

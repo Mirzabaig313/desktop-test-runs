@@ -354,14 +354,14 @@ fn read_array<T: Pod>(bytes: &[u8], (offset, count): (u64, u32)) -> Vec<T> {
 }
 
 /// The paint-order number written into instance `i` of `kind`; `None` for a glyph, which has no
-/// room for it, and for a picture, which is not packed.
+/// room for it.
 fn written_number(frame: &PackedFrame, kind: Kind, i: usize) -> Option<u32> {
     let data = &frame.data;
     match kind {
         Kind::Shadow => Some(data.shadows[i].sequence),
         Kind::Quad => Some(data.quads[i].sequence),
         Kind::Glass => Some(frame.glass_quads[i].sequence),
-        Kind::Picture => None,
+        Kind::Picture => Some(data.pictures[i].sequence),
         Kind::Line => Some(data.lines[i].sequence),
         Kind::ColorGlyph => Some(data.color_glyphs[i].sequence),
         Kind::Glyph => None,

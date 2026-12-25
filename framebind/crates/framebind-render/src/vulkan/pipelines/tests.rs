@@ -376,7 +376,11 @@ fn the_clamped_set_picks_its_own_pipelines() {
     for (i, slot) in p.clamped.iter_mut().enumerate() {
         *slot = handle(20 + i as u64);
     }
+    // The picture's is part of it too.
+    assert!(!p.has_clamped_set());
+    p.pictures.put(PictureVariant::Clamped, handle(29));
     assert!(p.has_clamped_set());
+    assert_eq!(p.pipeline(PipelineSet::Clamped, Kind::Picture), handle(29));
     for (i, variant) in CLAMPED_VARIANTS.iter().enumerate() {
         assert_eq!(
             p.pipeline(PipelineSet::Clamped, variant.kind),
@@ -402,6 +406,51 @@ fn the_clamped_set_picks_its_own_pipelines() {
     assert_eq!(p.pipeline(PipelineSet::Position, Kind::Quad), handle(11));
     assert_eq!(p.pipeline(PipelineSet::Position, Kind::Line), handle(3));
     assert_eq!(p.pipeline(PipelineSet::Interpolated, Kind::Quad), handle(2));
+}
+
+#[test]
+fn each_set_and_pass_b_has_its_picture_pipeline() {
+    use ash::vk::Handle;
+    let handle = |n: u64| vk::Pipeline::from_raw(n);
+    let mut p = Pipelines::null();
+    // None before its set is made.
+    for set in [
+        PipelineSet::Interpolated,
+        PipelineSet::Position,
+        PipelineSet::Clamped,
+    ] {
+        assert_eq!(
+            p.pipeline(set, Kind::Picture),
+            vk::Pipeline::null(),
+            "{set:?}"
+        );
+    }
+    for (n, variant) in [
+        PictureVariant::Interpolated,
+        PictureVariant::Position,
+        PictureVariant::Clamped,
+        PictureVariant::Depth,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        p.pictures.put(variant, handle(40 + n as u64));
+    }
+    assert_eq!(
+        p.pipeline(PipelineSet::Interpolated, Kind::Picture),
+        handle(40)
+    );
+    assert_eq!(p.pipeline(PipelineSet::Position, Kind::Picture), handle(41));
+    assert_eq!(p.pipeline(PipelineSet::Clamped, Kind::Picture), handle(42));
+    let set = PipelineSet::Clamped;
+    assert_eq!(
+        p.pipeline_for(PipelineRef::Kind(set, Kind::Picture)),
+        handle(42)
+    );
+    assert_eq!(
+        p.pipeline_for(PipelineRef::PassB(Kind::Picture)),
+        handle(43)
+    );
 }
 
 #[test]

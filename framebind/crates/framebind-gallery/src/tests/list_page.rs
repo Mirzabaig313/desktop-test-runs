@@ -10,9 +10,10 @@ use framebind_core::{BackEvent, Key, KeyEvent, Modifiers, PointerPhase};
 use framebind_render::color::to_linear_premul;
 use framebind_widgets::{default_theme, list_row_height};
 
-use super::accessibility::{act, tree};
+use super::accessibility::{act, has_node, says, tree};
 use super::home_page::ops_until_rest;
-use super::{H, MS, Phone, SCALE, W, node_box, phone, quads};
+use super::support::{long_press_row, row_box, swipe_delete};
+use super::{H, Phone, SCALE, W, node_box, phone, quads};
 use crate::list;
 use crate::list_data::Filter;
 
@@ -107,10 +108,6 @@ fn row(p: &mut Phone, title: &str) -> Row {
     row
 }
 
-fn row_box(p: &mut Phone, title: &str) -> [f32; 4] {
-    node_box(p, Role::ListItem, title)
-}
-
 /// How many rows the list holds, as its accessibility node says.
 fn list_len(p: &mut Phone) -> usize {
     let u = tree(&mut p.app);
@@ -121,21 +118,6 @@ fn list_len(p: &mut Phone) -> usize {
         .collect();
     assert_eq!(lists.len(), 1, "one list on the page");
     lists[0].1.size_of_set().expect("the list says its size")
-}
-
-/// Whether the tree reads `text` out as a label or a value: a snackbar's message is a text.
-fn says(p: &mut Phone, text: &str) -> bool {
-    tree(&mut p.app)
-        .nodes
-        .iter()
-        .any(|(_, n)| n.label() == Some(text) || n.value() == Some(text))
-}
-
-fn has(p: &mut Phone, role: Role, label: &str) -> bool {
-    tree(&mut p.app)
-        .nodes
-        .iter()
-        .any(|(_, n)| n.role() == role && n.label() == Some(label))
 }
 
 fn is_selected(p: &mut Phone, title: &str) -> Option<bool> {
@@ -164,25 +146,6 @@ fn search(p: &mut Phone, text: &str) {
 fn choose(p: &mut Phone, chip: &str) {
     let b = node_box(p, Role::Button, chip);
     p.tap(b);
-    p.settle();
-}
-
-/// A swipe to the right across the row named `title`, as the old List page's test made it.
-fn swipe_delete(p: &mut Phone, title: &str) {
-    let b = row_box(p, title);
-    let y = b[1] + b[3] / 2.0;
-    p.drag((40.0 * SCALE, y), (360.0 * SCALE, y), 10, 16);
-    p.settle();
-}
-
-/// A press on the row named `title`, held until the long press fires, then lifted.
-fn long_press(p: &mut Phone, title: &str) {
-    let b = row_box(p, title);
-    let (x, y) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
-    p.touch(PointerPhase::Down, x, y, 400);
-    p.now += 500 * MS;
-    p.app.frame(p.now);
-    p.touch(PointerPhase::Up, x, y, 16);
     p.settle();
 }
 
@@ -327,10 +290,10 @@ fn clearing_search_shows_every_row() {
 fn swipe_delete_shows_the_undo_snackbar() {
     let mut p = list_phone();
     swipe_delete(&mut p, "Row 1");
-    assert!(!has(&mut p, Role::ListItem, "Row 1"), "Row 1 went");
+    assert!(!has_node(&mut p, Role::ListItem, "Row 1"), "Row 1 went");
     assert_eq!(list_len(&mut p), 9_999);
     assert!(says(&mut p, "Row 1 deleted"), "the snackbar says so");
-    assert!(has(&mut p, Role::Button, "Undo"), "and offers Undo");
+    assert!(has_node(&mut p, Role::Button, "Undo"), "and offers Undo");
     assert_eq!(&titles(&mut p)[..2], ["Row 2", "Row 3"]);
 }
 
@@ -359,7 +322,7 @@ fn undo_puts_the_row_back_in_place() {
         );
     }
     assert!(
-        !has(&mut p, Role::Button, "Undo"),
+        !has_node(&mut p, Role::Button, "Undo"),
         "the snackbar closes with the tap"
     );
 }
@@ -406,7 +369,7 @@ fn long_press_selects_and_tap_toggles() {
     // With nothing selected a tap selects nothing.
     tap_row(&mut p, "Row 1");
     assert_eq!(is_selected(&mut p, "Row 1"), Some(false));
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     assert_eq!(is_selected(&mut p, "Row 2"), Some(true));
     // Now a tap toggles, and a swipe-free list keeps both.
     tap_row(&mut p, "Row 3");
@@ -450,7 +413,7 @@ fn enter_and_an_accessibility_click_toggle_the_selection() {
 #[test]
 fn back_clears_the_selection_first() {
     let mut p = list_phone();
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     tap_row(&mut p, "Row 3");
     assert!(p.app.back(BackEvent::Invoked), "back is handled");
     p.settle();
@@ -481,7 +444,7 @@ fn time_gap_dp(p: &mut Phone, title: &str) -> f32 {
 fn a_selected_row_keeps_no_room_for_an_end_check() {
     let mut p = list_phone();
     let at_rest = time_gap_dp(&mut p, "Row 3");
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     // The row's end check and its room are gone: the avatar's check says it is selected, and
     // the time sits at the row's padding on every row, as it did before the row was selected.
     // The times differ in their digits, so the gaps agree to within a digit's side bearing.
@@ -498,7 +461,7 @@ fn a_selected_row_keeps_no_room_for_an_end_check() {
 #[test]
 fn back_arrow_clears_the_selection_first() {
     let mut p = list_phone();
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     tap_row(&mut p, "Row 3");
     let back = node_box(&mut p, Role::Button, "Back");
     p.tap(back);
@@ -515,7 +478,7 @@ fn back_arrow_clears_the_selection_first() {
 #[test]
 fn a_deleted_row_leaves_the_selection() {
     let mut p = list_phone();
-    long_press(&mut p, "Row 1");
+    long_press_row(&mut p, "Row 1");
     swipe_delete(&mut p, "Row 1");
     // Nothing is selected now: a tap selects nothing, and Back pops at once.
     tap_row(&mut p, "Row 2");
@@ -659,7 +622,7 @@ fn row_height_follows_font_scale() {
 fn list_page_at_rest_wants_no_frame() {
     let mut p = list_phone();
     assert!(p.frame().is_none(), "at rest");
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     assert!(p.frame().is_none(), "with a row selected");
     swipe_delete(&mut p, "Row 4");
     // The snackbar runs a timer of its own for 10 s and then rests.
@@ -670,16 +633,16 @@ fn list_page_at_rest_wants_no_frame() {
 #[test]
 fn the_bar_goes_while_search_has_focus() {
     let mut p = list_phone();
-    assert!(has(&mut p, Role::Tab, "Home"), "the bar shows");
+    assert!(has_node(&mut p, Role::Tab, "Home"), "the bar shows");
     focus_search(&mut p);
     assert!(
-        has(&mut p, Role::Tab, "Home"),
+        has_node(&mut p, Role::Tab, "Home"),
         "the focus alone keeps the bar: no keyboard inset yet"
     );
     p.keyboard(300.0);
     p.settle();
     assert!(
-        !has(&mut p, Role::Tab, "Home"),
+        !has_node(&mut p, Role::Tab, "Home"),
         "the bar goes under the keyboard"
     );
 }

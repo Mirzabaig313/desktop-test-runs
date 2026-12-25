@@ -2,20 +2,19 @@
 //! the card shows the picked file's name, type, size and the 32-bit sum of its bytes, which the
 //! phone check compares with the twin's direct read of the same file.
 //!
-//! The pick runs on a pool thread ([`spawn`]), where the sum is made and the picked file is
-//! dropped, which wipes its bytes; only the name, the type and two numbers reach the UI thread.
-//! A second tap cancels the pick before it, and leaving the page cancels the pick in flight.
+//! The pick runs on a pool thread ([`framebind_core::spawn`]), where the sum is made and the
+//! picked file is dropped, which wipes its bytes; only the name, the type and two numbers reach
+//! the UI thread. A second tap cancels the pick before it, and leaving the page cancels the pick
+//! in flight.
 
-use std::rc::Rc;
-
-use framebind_core::{LiveRegion, View, signal, spawn};
+use framebind_core::plugin::CancelToken;
+use framebind_core::{LiveRegion, View, signal};
 use framebind_plugin_file_picker::{FilePicker, PickError, PickOptions, PickedFile};
-use framebind_widgets::{SPACE, button, card, column};
+use framebind_widgets::{SPACE, button, card, column, text};
 
 use super::rebuilt;
 use crate::card_header;
 use crate::plugins::Calls;
-use crate::plugins::result_line;
 
 /// The card's line before a pick, and after a pick the user closed.
 const NO_FILE: &str = "No file picked";
@@ -63,18 +62,14 @@ pub(crate) fn file_card() -> impl View {
     let calls = Calls::scoped();
     let picker = FilePicker::new();
     let pick = move || {
-        let (token, number) = calls.start();
         let picker = picker.clone();
-        let work = move || shown_after(picker.pick(&PickOptions::new(), &token));
-        let calls = Rc::clone(&calls);
+        let work = move |token: CancelToken| shown_after(picker.pick(&PickOptions::new(), &token));
         let done = move |after: Option<FileShown>| {
-            if let Some(after) = after
-                && calls.is_newest(number)
-            {
+            if let Some(after) = after {
                 shown.set(after);
             }
         };
-        if !spawn(work, done) {
+        if !calls.spawn_newest(work, done) {
             shown.set(FileShown::Status(NOT_STARTED));
         }
     };
@@ -124,9 +119,11 @@ fn file_lines(shown: &FileShown) -> Box<dyn View> {
     match shown {
         FileShown::Status(line) => {
             let line = *line;
-            Box::new(result_line("File", LiveRegion::Polite, move || {
-                line.to_owned()
-            }))
+            Box::new(
+                text(move || line.to_owned())
+                    .name("File")
+                    .live(LiveRegion::Polite),
+            )
         }
         FileShown::Read(file) => {
             let name = format!("Name: {}", file.name);
@@ -135,10 +132,12 @@ fn file_lines(shown: &FileShown) -> Box<dyn View> {
             let sum = format!("Sum: {}", file.sum);
             Box::new(
                 column((
-                    result_line("Name", LiveRegion::Polite, move || name.clone()),
-                    result_line("Type", LiveRegion::Off, move || file_type.clone()),
-                    result_line("Size", LiveRegion::Off, move || size.clone()),
-                    result_line("Sum", LiveRegion::Off, move || sum.clone()),
+                    text(move || name.clone())
+                        .name("Name")
+                        .live(LiveRegion::Polite),
+                    text(move || file_type.clone()).name("Type"),
+                    text(move || size.clone()).name("Size"),
+                    text(move || sum.clone()).name("Sum"),
                 ))
                 .gap(SPACE.s),
             )

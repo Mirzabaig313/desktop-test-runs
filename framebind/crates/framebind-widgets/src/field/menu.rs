@@ -115,8 +115,23 @@ pub(crate) struct Controls {
     pub read_only: Option<Memo<bool>>,
     /// Whether the platform takes the copy of a shown secret.
     pub secret_copies: Signal<bool>,
+    /// Whether the platform shows a handle under a plain caret
+    /// ([`Env::caret_handle`](framebind_core::Env)).
+    pub has_caret_handle: Signal<bool>,
     /// Copy and Cut may be offered ([`TextField::allow_copy`](crate::TextField::allow_copy)).
     pub copy_allowed: bool,
+}
+
+impl Controls {
+    /// A touch placed the caret (`placed`), or selected: the caret handle shows, or goes. Where the
+    /// platform has none it never shows, and neither does it in a read-only field, which has no
+    /// caret to place.
+    pub(crate) fn show_caret_handle(&self, placed: bool) {
+        let shows = placed
+            && self.has_caret_handle.get_untracked()
+            && !untrack(|| is_read_only(self.read_only));
+        Touch::put(self.touch.caret_handle, shows);
+    }
 }
 
 /// The handles and the menu of `field`, as children for its box (after its other children).

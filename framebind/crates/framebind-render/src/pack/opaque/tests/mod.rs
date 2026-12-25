@@ -758,9 +758,9 @@ fn glyph_batches_in_a_row_share_a_number() {
 }
 
 #[test]
-fn a_picture_batch_takes_no_number() {
-    // No picture is packed, so none asks for a number: the batches around a picture batch
-    // number as if it were not there, a glyph batch after it included.
+fn each_picture_takes_its_own_number() {
+    // A picture is packed with its number, as a quad is: one for each picture, and the glyph
+    // batch after them takes the next.
     let picture = |x: f32| crate::scene::Picture {
         bounds: rect(x, 0.0, 8.0, 8.0),
         uv: rect(0.0, 0.0, 8.0, 8.0),
@@ -793,11 +793,7 @@ fn a_picture_batch_takes_no_number() {
     assert_eq!(kinds, [Kind::Quad, Kind::Glyph, Kind::Picture, Kind::Glyph]);
     let mut sequencer = Sequencer::new();
     let firsts: Vec<u32> = batches.iter().map(|b| sequencer.batch(b)).collect();
-    assert_eq!(firsts[..2], [1, 2]);
-    assert_eq!(
-        firsts[3], 2,
-        "the glyph batch after it shares the glyphs' number"
-    );
+    assert_eq!(firsts, [1, 2, 3, 5], "pictures 3 and 4, then the glyphs");
 }
 
 #[test]

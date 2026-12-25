@@ -2,97 +2,33 @@
 
 use std::thread;
 
-use framebind_core::plugin::{BlockingChannel, Outgoing, PluginError, TestNative};
+use framebind_test::TestApp;
+use framebind_test::plugin::{
+    assert_blocking_limit, assert_channel_contract, assert_channel_limit,
+};
 
-use super::{LONG, allowing, app, make_in};
+use super::{allowing, make_in};
 use crate::limits::{REPLY_BESIDE_BODY_BYTES, REQUEST_BESIDE_BODY_BYTES};
-use crate::{CHANNEL, Https, MAX_BODY_BYTES, MAX_MESSAGE_BYTES};
-
-/// Calls `channel` from another thread (a blocking call on the UI thread trips a debug
-/// assertion) with a payload of `at_limit` bytes and one of a byte more: their results, with the
-/// payload dropped.
-fn call_at_and_over(
-    channel: BlockingChannel,
-    at_limit: usize,
-) -> (Result<(), PluginError>, Result<(), PluginError>) {
-    thread::spawn(move || {
-        let over = channel.call(1, vec![0; at_limit + 1], LONG).map(drop);
-        let at = channel.call(1, vec![0; at_limit], LONG).map(drop);
-        (at, over)
-    })
-    .join()
-    .expect("the caller returns")
-}
-
-/// The calls `native` got since the last take: channel, sensitive flag and payload length.
-fn calls_sent(native: &TestNative) -> Vec<(&'static str, bool, usize)> {
-    native
-        .take()
-        .into_iter()
-        .filter_map(|message| match message {
-            Outgoing::Call {
-                channel,
-                sensitive,
-                ref payload,
-                ..
-            } => Some((channel, sensitive, payload.len())),
-            _ => None,
-        })
-        .collect()
-}
+use crate::{CHANNEL, Https, MAX_BODY_BYTES, MAX_MESSAGE_BYTES, wire};
 
 #[test]
 fn the_channel_is_sensitive_with_its_limit() {
-    let mut app = app();
-    let native = app.install_native(|native| native.answer(CHANNEL.name(), |_, _| Ok(vec![])));
-    let blocking = app.update(|| CHANNEL.blocking());
-    let (at, over) = call_at_and_over(blocking, MAX_MESSAGE_BYTES);
-    assert_eq!(over, Err(PluginError::TooLarge));
-    assert_eq!(at, Ok(()));
-    assert_eq!(
-        calls_sent(&native),
-        [("framebind.https", true, MAX_MESSAGE_BYTES)],
-        "only the message at the limit is sent, marked sensitive"
-    );
+    assert_channel_limit(&mut TestApp::bare(), CHANNEL, wire::SEND);
 }
 
 #[test]
 fn the_client_calls_on_the_plugin_channel() {
-    let mut app = app();
-    let native = app.install_native(|native| native.answer(CHANNEL.name(), |_, _| Ok(vec![])));
+    let mut app = TestApp::bare();
     let https = make_in(&mut app, allowing(&["api.example.com"])).expect("accepted");
-    let (at, over) = call_at_and_over(https.channel.clone(), MAX_MESSAGE_BYTES);
-    assert_eq!(over, Err(PluginError::TooLarge));
-    assert_eq!(at, Ok(()));
-    assert_eq!(
-        calls_sent(&native),
-        [("framebind.https", true, MAX_MESSAGE_BYTES)]
-    );
-}
-
-/// The `[package.metadata.framebind]` table of the crate's manifest, up to the next table.
-fn metadata_table() -> &'static str {
-    let manifest = include_str!("../../Cargo.toml");
-    let (_, table) = manifest
-        .split_once("[package.metadata.framebind]\n")
-        .expect("the manifest has the table");
-    table.split("\n[").next().expect("split yields a piece")
+    assert_blocking_limit(&mut app, https.channel.clone(), CHANNEL, wire::SEND);
 }
 
 #[test]
 fn the_metadata_matches_the_channel() {
-    let table = metadata_table();
-    let lines: Vec<&str> = table.lines().filter(|line| line.contains(" = ")).collect();
-    assert_eq!(
-        lines,
-        [
-            "kind = \"plugin\"".to_owned(),
-            format!("channel = \"{}\"", CHANNEL.name()),
-            "sensitive = true".to_owned(),
-            format!("max-message = {MAX_MESSAGE_BYTES}"),
-        ]
-    );
+    assert_channel_contract(CHANNEL, include_str!("../../Cargo.toml"));
     assert_eq!(CHANNEL.name(), "framebind.https");
+    assert!(CHANNEL.is_sensitive());
+    assert_eq!(CHANNEL.message_limit(), MAX_MESSAGE_BYTES);
 }
 
 #[test]
@@ -106,7 +42,7 @@ fn the_framing_sums_are_pinned() {
 #[test]
 fn the_client_is_clone_send_and_sync() {
     fn shareable<T: Clone + Send + Sync + 'static>(_: &T) {}
-    let https = make_in(&mut app(), allowing(&["api.example.com"])).expect("accepted");
+    let https = make_in(&mut TestApp::bare(), allowing(&["api.example.com"])).expect("accepted");
     shareable(&https);
     let copy = https.clone();
     let hosts = thread::spawn(move || copy.config.hosts.len())
@@ -118,7 +54,7 @@ fn the_client_is_clone_send_and_sync() {
 #[test]
 fn debug_shows_the_channel_and_host_count() {
     let https = make_in(
-        &mut app(),
+        &mut TestApp::bare(),
         allowing(&["api.example.com", "cdn.example.com:8443"]),
     )
     .expect("accepted");

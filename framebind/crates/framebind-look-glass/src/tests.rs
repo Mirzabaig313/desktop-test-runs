@@ -521,10 +521,13 @@ fn every_see_through_colour_draws_apples_result() {
     }
 }
 
-/// The contrast ratio of `text` on the opaque `background`, after alpha blending.
+/// The contrast ratio of `text` on the opaque `background`, after alpha blending, as the `f64`
+/// the tests' thresholds are written in.
 fn contrast(text: Rgba, background: Rgba) -> f64 {
-    let (a, b) = (luminance(over(text, background)), luminance(background));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    f64::from(framebind_widgets::contrast_ratio(
+        over(text, background),
+        background,
+    ))
 }
 
 /// The pairs below 4.5:1 that Apple's own colours make (the light secondary text, the accent as
@@ -885,6 +888,111 @@ fn reduce_transparency_makes_glass_frosted() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn blur_unavailable_makes_look_opaque() {
+    for dark in [false, true] {
+        for density in [Density::Touch, Density::Compact] {
+            for reduce in [false, true] {
+                let input = LookInput::new(dark, density, reduce, false, false);
+                let none = GLASS.theme(input.with_backdrop_blur_available(false));
+                assert!(is_opaque(&none), "dark {dark} {density:?} reduce {reduce}");
+                // As with power saving: the same opaque surfaces.
+                let saving = glass_with(dark, density, [reduce, false, true]);
+                assert_eq!(glass_tokens(&none), glass_tokens(&saving));
+            }
+        }
+    }
+}
+
+/// The five tones a style's anchors give `grey`, 0 to 255, on a small surface.
+fn greys(tokens: &GlassTokens, grey: f32) -> [f32; 5] {
+    tokens.anchors.map(|style| {
+        let [q0, q1, q2, _] = style.small.tone;
+        let y = grey / 255.0;
+        255.0 * (q0 + q1 * y + q2 * y * y)
+    })
+}
+
+#[test]
+fn inactive_window_draws_apples_inactive_glass() {
+    // Greys 0, 85, 170 and 255 under macOS 27.3's glass in an inactive window at the slider's 0, 0.5
+    // and 1, read off the captures the tables were fitted to.
+    type Rows = [[f32; 4]; 3];
+    let regular: [(bool, Rows); 2] = [
+        (
+            true,
+            [
+                [20.0, 97.0, 151.0, 180.0],
+                [21.0, 97.0, 151.0, 180.0],
+                [26.0, 65.0, 91.0, 106.0],
+            ],
+        ),
+        (
+            false,
+            [
+                [102.0, 149.0, 193.0, 236.0],
+                [133.0, 170.0, 206.0, 240.0],
+                [179.0, 202.0, 224.0, 246.0],
+            ],
+        ),
+    ];
+    for (dark, rows) in regular {
+        let input = input(dark, Density::Touch).with_window_active(false);
+        let theme = GLASS.theme(input);
+        assert!(!is_opaque(&theme), "dark {dark}: still glass");
+        for tokens in glass_tokens(&theme) {
+            for (i, grey) in [0.0, 85.0, 170.0, 255.0].into_iter().enumerate() {
+                let drawn = greys(&tokens, grey);
+                for (row, anchor) in rows.iter().zip([0, 2, 4]) {
+                    let off = (drawn[anchor] - row[i]).abs();
+                    assert!(
+                        off <= 2.0,
+                        "dark {dark}, grey {grey}, anchor {anchor}: {off}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn inactive_glass_has_no_lens_light_or_shadow() {
+    for dark in [false, true] {
+        for material in [
+            GlassMaterial::Regular,
+            GlassMaterial::Clear,
+            GlassMaterial::Blur,
+        ] {
+            let input = input(dark, Density::Touch).with_glass_material(material);
+            let active = glass_tokens(&GLASS.theme(input));
+            let inactive = glass_tokens(&GLASS.theme(input.with_window_active(false)));
+            for (tokens, active) in inactive.iter().zip(&active) {
+                for (style, active) in tokens.anchors.iter().zip(&active.anchors) {
+                    assert_eq!((style.shadow, style.fallback), (None, active.fallback));
+                    for m in [style.small, style.large] {
+                        assert_eq!((m.lens, m.mix), ([(0.0, 0.0); 2], [0.0; 2]));
+                        assert_eq!((m.rim.line, m.rim.glow), ([0.0; 2], [0.0; 2]));
+                        assert!(m.blur_dp >= 5.0, "{m:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn display_settings_beat_an_inactive_window() {
+    for flags in [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+    ] {
+        let input = LookInput::new(true, Density::Compact, flags[0], flags[1], flags[2]);
+        let inactive = GLASS.theme(input.with_window_active(false));
+        assert_eq!(inactive, GLASS.theme(input), "{flags:?}");
     }
 }
 

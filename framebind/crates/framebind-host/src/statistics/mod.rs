@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 
+use framebind_core::image::ImageStats;
+
 /// Number of frames the window keeps.
 pub const WINDOW: usize = 120;
 
@@ -10,6 +12,23 @@ pub const WINDOW: usize = 120;
 /// `FRAME_STATS_PROPERTY` reads exactly `1` (`property` is its value, empty when unset).
 pub fn frame_stats_logged(debug_build: bool, property: &[u8]) -> bool {
     debug_build || property == b"1"
+}
+
+/// The `images=` line the host logs with the `frames=` line, once a second, from the image
+/// cache's statistics ([`App::image_stats`](framebind_core::App::image_stats)): numbers and fixed
+/// keys only, `images=<decodes> decode_p50_us=<n> decode_p95_us=<n> bytes_held=<n>
+/// evictions=<n>`. `None` while the cache has done nothing (an app with no pictures), so such an
+/// app logs no line. At most 140 bytes: the keys, spaces and signs take 60, `decodes`,
+/// `bytes_held` and `evictions` (`u64`, `usize`) at most 20 digits each, and the two percentiles
+/// (`u32`) at most 10 each.
+pub fn images_line(stats: &ImageStats) -> Option<String> {
+    if *stats == ImageStats::default() {
+        return None;
+    }
+    Some(format!(
+        "images={} decode_p50_us={} decode_p95_us={} bytes_held={} evictions={}",
+        stats.decodes, stats.decode_p50_us, stats.decode_p95_us, stats.bytes_held, stats.evictions
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

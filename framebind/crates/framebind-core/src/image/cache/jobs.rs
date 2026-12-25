@@ -28,8 +28,9 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use super::super::{
-    AssetReader, DecodeAsk, DecodedImage, FileReader, ImageDecoder, ImageError,
-    LARGE_DECODE_PIXELS, MAX_ENCODED_IMAGE_BYTES, MAX_IMAGE_DECODE_THREADS,
+    AssetReader, DecodeAsk, DecodedImage, FileReader, ImageDecoder, ImageError, ImageHeader,
+    LARGE_DECODE_PIXELS, MAX_DECODED_IMAGE_BYTES, MAX_ENCODED_IMAGE_BYTES,
+    MAX_IMAGE_DECODE_THREADS, MAX_IMAGE_SIDE_PX,
 };
 use super::source::Source;
 use crate::plugin::CancelToken;
@@ -284,6 +285,9 @@ pub(super) struct Job {
     pub(super) kept: Option<Arc<Zeroizing<Vec<u8>>>>,
     pub(super) ports: Ports,
     pub(super) ask: DecodeAsk,
+    /// An element draws the picture with `Cover`: the decode covers the ask's box (see
+    /// [`covering`]).
+    pub(super) cover: bool,
     pub(super) cancel: CancelToken,
     /// The keep switch was on when the job started.
     pub(super) keep: bool,
@@ -376,12 +380,15 @@ impl Job {
             None
         };
         check(&self.cancel)?;
-        let image = self.timed(spent, || decoder.decode(encoded, self.ask, &self.cancel))?;
+        let ask = if self.cover {
+            covering(header, self.ask)
+        } else {
+            self.ask
+        };
+        let image = self.timed(spent, || decoder.decode(encoded, ask, &self.cancel))?;
         // The threat model relies on the output being sized by the ask: a larger one is
         // refused, its pixels wiped as it drops.
-        if image.width_px() > self.ask.max_width_px()
-            || image.height_px() > self.ask.max_height_px()
-        {
+        if image.width_px() > ask.max_width_px() || image.height_px() > ask.max_height_px() {
             return Err(ImageError::TooManyPixels);
         }
         check(&self.cancel)?;
@@ -412,6 +419,29 @@ impl Encoded<'_> {
             Encoded::Borrowed(bytes) => bytes,
         }
     }
+}
+
+/// The ask that covers `ask`'s box with the picture of `header`'s sides, as `Cover` draws it:
+/// the source scaled by the larger of the two side ratios, never above 1, each side rounded up,
+/// then both sides scaled down together to fit [`MAX_IMAGE_SIDE_PX`] and
+/// [`MAX_DECODED_IMAGE_BYTES`].
+pub(super) fn covering(header: ImageHeader, ask: DecodeAsk) -> DecodeAsk {
+    let (sw, sh) = (f64::from(header.width_px()), f64::from(header.height_px()));
+    let scale = (f64::from(ask.max_width_px()) / sw)
+        .max(f64::from(ask.max_height_px()) / sh)
+        .min(1.0);
+    let (w, h) = ((sw * scale).ceil(), (sh * scale).ceil());
+    let side_fit = f64::from(MAX_IMAGE_SIDE_PX) / w.max(h);
+    let bytes_fit = (MAX_DECODED_IMAGE_BYTES as f64 / (w * h * 4.0)).sqrt();
+    let fit = side_fit.min(bytes_fit).min(1.0);
+    let (w, h) = if fit < 1.0 {
+        ((w * fit).floor(), (h * fit).floor())
+    } else {
+        (w, h)
+    };
+    // Each within 1 to 32,768 here, so the casts are exact; `DecodeAsk::new` keeps them
+    // within 1 to 4,096.
+    DecodeAsk::new(w as u32, h as u32)
 }
 
 /// `from_rgba`'s copy into a create's own buffer, on the pool thread.

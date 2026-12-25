@@ -21,7 +21,9 @@ use std::mem::size_of;
 
 use crate::clip::{PixelRect, snap_clip};
 use crate::draw_plan::GlassForm;
+use crate::draw_plan::picture_runs;
 use crate::geometry::{Rect, Size};
+use crate::instances::PictureInstance;
 use crate::instances::{
     ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, QuadInstance, ShadowInstance,
     glass_fallback_quad,
@@ -33,6 +35,8 @@ use crate::scene::{
     Bounds, Clipped, ColorGlyph, Glyph, Kind, LINE_FEATHER_PAD, Line, Quad, Scene, Shadow,
     line_half_width, shadow_extent,
 };
+
+use crate::scene::Picture;
 
 pub use self::glass::GlassCost;
 use self::opaque::{Region, RunTally};
@@ -65,7 +69,7 @@ impl ClassCost {
 ///
 /// Areas are in square physical pixels, counted as continuous areas and not as the fragments
 /// a GPU runs; the [module](crate::cost) states the limits. Every
-/// instance the frame draws is in exactly one of the seven shaded classes, and [`hidden`](Self::hidden)
+/// instance the frame draws is in exactly one of the eight shaded classes, and [`hidden`](Self::hidden)
 /// is the area taken out of them. New fields may be added, so
 /// outside this crate a value is made with [`FrameCost::new`] and its fields are set.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -86,6 +90,10 @@ pub struct FrameCost {
     pub color_glyph: ClassCost,
     /// Lines, over the shader's rotated rectangle.
     pub line: ClassCost,
+    /// Pictures, over their rectangles: the rounded quad's coverage and a texture read. No
+    /// calibration scene measures this class, so the gallery's model prices it with a stand-in
+    /// weight, the rounded quad's.
+    pub picture: ClassCost,
     /// Rasterised on the surface but outside the instance's clip, so discarded; its
     /// instances are those with any such area.
     pub outside_clip: ClassCost,
@@ -107,8 +115,9 @@ pub struct FrameCost {
     pub instance_bytes: u64,
     /// The scene's batches.
     pub batches: usize,
-    /// Draw calls: one per batch, and under the clamped pipelines one more for each change of
-    /// route among the lines of a batch ([`Scene::cost_for`]). Under stage 2 the quads are drawn
+    /// Draw calls: one per batch, one more for each change of slot among the pictures of a batch,
+    /// and under the clamped pipelines one more for each change of route among the lines of a
+    /// batch ([`Scene::cost_for`]). Under stage 2 the quads are drawn
     /// by run, not by batch, as the draw plan draws them: a run that reaches into the next quad
     /// batch is one draw. Each run with strips or whole quads is one draw; in runs each run with
     /// an interior is one more, and with depth the interiors are one more draw in all.
@@ -135,6 +144,7 @@ impl FrameCost {
             glyph: ClassCost::new(0, 0.0),
             color_glyph: ClassCost::new(0, 0.0),
             line: ClassCost::new(0, 0.0),
+            picture: ClassCost::new(0, 0.0),
             outside_clip: ClassCost::new(0, 0.0),
             hidden: ClassCost::new(0, 0.0),
             surface_px: 0.0,
@@ -162,6 +172,7 @@ impl FrameCost {
             self.glyph,
             self.color_glyph,
             self.line,
+            self.picture,
         ]
         .iter()
         .map(|class| class.area_px)
@@ -296,6 +307,11 @@ impl Scene {
             } else if !(quad_batch && tally.is_some()) {
                 cost.draws += 1;
             }
+            // A picture batch draws once for each run of one slot, as the draw plan draws it.
+            if batch.kind == Kind::Picture {
+                let runs = picture_runs(&self.pictures, batch.range.clone()).count();
+                cost.draws += runs.saturating_sub(1);
+            }
             let end = batch.range.end as usize;
             for i in batch.range {
                 if let (false, Some(tally)) = (quad_batch, tally.as_mut()) {
@@ -411,6 +427,7 @@ enum Class {
     Glyph,
     ColorGlyph,
     Line,
+    Picture,
 }
 
 impl FrameCost {
@@ -435,8 +452,11 @@ impl FrameCost {
                 self.add_quad(q, view, cut);
                 q.clip
             }
-            // No backend draws pictures, so a picture costs nothing.
-            Kind::Picture => scene.pictures[i].clip,
+            Kind::Picture => {
+                let p = &scene.pictures[i];
+                self.add_picture(&p.item, p.clip, view);
+                p.clip
+            }
             // Drawn as its fallback quad, which the packer never cuts, or as glass, whose pixels are
             // in the pass's own numbers. Those are the model of a frame that does not run the pass
             // too; one that does holds none for a surface its plan did not place.
@@ -533,6 +553,14 @@ impl FrameCost {
         });
     }
 
+    fn add_picture(&mut self, p: &Picture, clip: Rect, view: View) {
+        let areas = rect_areas(p.bounds, clip, view);
+        self.record::<PictureInstance>(Class::Picture, areas);
+        self.hide(Class::Picture, view, || {
+            Region::Rect(kept_bounds(p.bounds, clip, view))
+        });
+    }
+
     /// Counts one instance of type `T` in `class`, with its `(clipped, raster)` areas: the
     /// clipped area is shaded in the class, the rest of the raster area is outside the clip.
     fn record<T>(&mut self, class: Class, (clipped, raster): (f64, f64)) {
@@ -554,6 +582,7 @@ impl FrameCost {
             Class::Glyph => &mut self.glyph,
             Class::ColorGlyph => &mut self.color_glyph,
             Class::Line => &mut self.line,
+            Class::Picture => &mut self.picture,
         }
     }
 }

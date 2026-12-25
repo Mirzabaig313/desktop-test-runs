@@ -13,6 +13,7 @@ use std::ops::Range;
 
 use bytemuck::Pod;
 
+use crate::backend::TextureSlot;
 use crate::damage::{
     Damage, DamageTracker, FrameFacts, FrameWalk, InstanceSink, PlacedGlass, walk_scene,
 };
@@ -182,10 +183,9 @@ const _: () = assert!(STRIDES[PLACED_GLASS_ARRAY] == GLASS_LAYOUT.stride as u64)
 /// How many instances of each scene array `scene` has, `opaque` interiors, and the surfaces `glass`
 /// draws as glass, in ring order; none for the pictures, which no backend draws.
 fn wanted_counts(scene: &Scene, opaque: u32, glass: GlassForm<'_>) -> [u32; ARRAYS] {
-    let mut counts = scene
+    let counts = scene
         .instance_counts()
         .map(|n| u32::try_from(n).unwrap_or(u32::MAX));
-    counts[kind_index(Kind::Picture)] = 0;
     std::array::from_fn(|k| match k {
         OPAQUE_ARRAY => opaque,
         PLACED_GLASS_ARRAY => glass.placed_count(),
@@ -339,20 +339,21 @@ fn put_by_kind(
     counts: [u32; ARRAYS],
     write: &mut impl FnMut(u64, &[u8]),
 ) {
-    let [shadows, glass, quads, lines, glyphs, color_glyphs] = [
+    let [shadows, glass, quads, pictures, lines, glyphs, color_glyphs] = [
         Kind::Shadow,
         Kind::Glass,
         Kind::Quad,
+        Kind::Picture,
         Kind::Line,
         Kind::Glyph,
         Kind::ColorGlyph,
     ]
     .map(|kind| (counts[kind_index(kind)], starts[kind_index(kind)]));
-    // No picture is packed (`wanted_counts`).
     put(scene.shadow_instances(), shadows.0, shadows.1, write);
     let fallbacks = scene.glass.iter().map(glass_fallback_of);
     put(fallbacks, glass.0, glass.1, write);
     put(scene.quad_instances(), quads.0, quads.1, write);
+    put(scene.picture_instances(), pictures.0, pictures.1, write);
     put(scene.line_instances(), lines.0, lines.1, write);
     put(scene.glyph_instances(), glyphs.0, glyphs.1, write);
     put(
@@ -507,13 +508,33 @@ impl<W: FnMut(u64, &[u8])> InstanceSink for DrawOrderPacker<'_, W> {
             walk.placed_glass(surface, clip, reach);
         }
     }
+
+    /// Writes the picture with its own number at the picture array's next slot. A picture ends the
+    /// open run, as any instance of another kind than a quad does, so quads on either side of it
+    /// keep their order.
+    fn picture(
+        &mut self,
+        instance: &PictureInstance,
+        slot: TextureSlot,
+        clip: Rect,
+        reach: Option<Bounds>,
+    ) {
+        let number = self.sequencer.as_mut().map(|s| s.number_for(Kind::Picture));
+        if let Some(split) = &mut self.split {
+            split.other_kind();
+        }
+        self.put_plain(Kind::Picture, bytemuck::bytes_of(instance), number);
+        if let Some(walk) = &mut self.walk {
+            walk.picture(instance, slot, clip, reach);
+        }
+    }
 }
 
 /// The largest instance a packer stamps a number into: the glass surface's, the biggest of the kinds.
 const MAX_STAMPED_BYTES: usize = size_of::<GlassInstance>();
 
-/// [`pack_with`], with each shadow, glass fallback, quad, line and colour glyph carrying its
-/// paint-order number ([`Sequencer`]), for the opaque path's depth test. The instances are
+/// [`pack_with`], with each shadow, glass fallback, quad, picture, line and colour glyph carrying
+/// its paint-order number ([`Sequencer`]), for the opaque path's depth test. The instances are
 /// written in the scene's draw order, so the numbers rise in paint order whichever array an
 /// instance is in; the bytes are the ones [`pack_with`] writes except the numbers. The damage
 /// hash covers an instance without its number (equal hashes in a position mean equal kinds

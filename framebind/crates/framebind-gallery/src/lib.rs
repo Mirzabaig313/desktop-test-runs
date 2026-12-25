@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! The widget gallery: a screen stack that exercises the framework on a phone.
 //!
-//! In a `Compact` window, a desktop's, the gallery is a sidebar of Home and the eleven pages with the
+//! In a `Compact` window, a desktop's, the gallery is a sidebar of Home and the twelve pages with the
 //! selected page beside it (the sidebar form, `sidebar_form`): a row opens its page as the root of a
 //! new navigator, the home screen's Pages rows select a sidebar row, and a button above the page hides
 //! and shows the sidebar. In a window narrower than 640 dp the sidebar is hidden, the page stays as
@@ -19,7 +19,7 @@
 //! The List, Pages, Fields and Lab pages also have a tree for each [`Layout`]; the List, Fields
 //! and Lab trees share one state, so a row deleted, text typed or a run made in one shows in the
 //! other. Each Glass tree has inset groups: on the List page (`list_glass`) the rows under time
-//! headers, with the bar and Back of the Soft tree; on the Pages page (`pages_glass`) the eleven
+//! headers, with the bar and Back of the Soft tree; on the Pages page (`pages_glass`) the twelve
 //! pages as on the Glass home screen; on the Fields page (`fields_glass`) "Account", "Note" and
 //! "States", the fields in form rows (a label, then the field) in the Soft tree's order; on the
 //! Lab page (`lab::glass`) "Look", "Frame", one group for each scene, "Calibration" and "Runs".
@@ -64,17 +64,20 @@
 //!   redraw (`lab`), and a Look control (a segmented control) that installs the look
 //!   [`gallery_with_looks`] was given for "Glass", with the Glass [`Layout`], or `SOFT` for
 //!   "Soft", with the Soft one. It is not compared against the native twins.
-//!   [`gallery_on_small_change_at_rest`] starts the gallery on the Lab page's "S6 Small
-//!   change: at rest" frame, [`gallery_on_card_feed`] on its "S2 Card feed: top" frame,
-//!   [`gallery_on_stacked_sheets`] on its "S3 Stacked sheets: sheet" frame,
-//!   [`gallery_on_island_dialog`] on the same frame with the dialog in the island motion and
-//!   [`gallery_on_transition`] on its "S7 Transition: feed" frame and
-//!   [`gallery_on_transition_blended_dim`] on the same frame with the navigator's dim drawn as a
-//!   blended black layer; the last four have working buttons;
+//!   [`LabStart`] starts the gallery on the Lab page's "S6 Small change: at rest" frame, its
+//!   "S2 Card feed: top" frame, its "S3 Stacked sheets: sheet" frame, the same frame with the
+//!   dialog in the island motion, its "S7 Transition: feed" frame, or the same frame with the
+//!   navigator's dim drawn as a blended black layer; the last four have working buttons;
 //! - **Desktop:** "Menus, tooltips, shortcuts": one card for each group of desktop widgets, the
 //!   first holding widgets the gallery already has (a list with rows, chips, a slider and a
 //!   field) to try with a mouse, a trackpad and the keys (`desktop`). One tree serves both
-//!   layouts.
+//!   layouts;
+//! - **Images:** a hero, the 36 photos of the app's assets as rows of three thumbnails, two
+//!   pictures bundled in the library, a picture with transparent edges over colour, avatars with
+//!   photos, illustrations, three photos drawn on a canvas, a picture fetched over the network
+//!   (only on [`images_lab`], given a host), and a card of hostile files made in code and
+//!   refused (`images`). One tree serves both layouts; [`images_lab`] is the page as a screen of
+//!   its own.
 //!
 //! A page opened from a row has a top bar with a Back button; the Home, Pages, Fields and Lab
 //! tabs show their page with a large title. The line with the frame statistics the host sends is
@@ -95,15 +98,14 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::rc::Rc;
 
 use framebind_core::{
-    Align, BuildCx, Direction, ElementId, Env, IconData, LayoutStyle, LiveRegion, Role, Semantics,
-    Signal, View, Visual, signal, untrack,
+    Align, BuildCx, Direction, ElementId, Env, IconData, LayoutStyle, Signal, View, Visual, signal,
+    untrack,
 };
 use framebind_widgets::{
-    ButtonVariant, ColorRole, DEFAULT_LOOK, Look, Navigator, SPACE, TextValue, TypeRole, button,
-    icons, row, set_look, spacer, text, theme_source,
+    Children, ColorRole, DEFAULT_LOOK, Flex, Look, Navigator, SPACE, TextValue, TopBar, TypeRole,
+    card, divider, icons, row, set_look, spacer, text, theme_source,
 };
 
 mod control_states;
@@ -115,6 +117,7 @@ mod gestures;
 mod home;
 mod home_glass;
 mod home_glass_control;
+mod images;
 mod lab;
 mod layout;
 mod list;
@@ -137,6 +140,8 @@ use tab_form::Navigation;
 // The renderer's scene set, which the tests and the lab page both build from.
 mod scene_set;
 
+#[cfg(test)]
+mod build_counts;
 #[cfg(test)]
 mod tests;
 
@@ -227,107 +232,70 @@ pub fn gallery_with_looks(start: Look, glass: Look, layout: Layout) -> impl View
     gallery_starting(None, start, glass, layout)
 }
 
-/// The gallery started on the Lab page's frame "S6 Small change: at rest", shown on the whole
-/// surface as that page shows it (not as its "Run S6 × 30" sequence): the scene runs its 20
-/// frames, then rests with only S6's spinner stepping at its own deadlines. Back from it opens
-/// the Lab page, as from any frame the page shows. The lab app's lab root builds it for
-/// `open=s6` in the lab property `debug.framebind.renderer`.
-pub fn gallery_on_small_change_at_rest() -> impl View {
-    gallery_on(lab::Choice::s6_at_rest())
+/// A screen the lab app starts on in place of the plain gallery: the lab root's choice for the
+/// key `open` of the lab property `debug.framebind.renderer`. Each app crate maps the host's
+/// `LabScreen` to it in one `match`, since the gallery does not depend on the host; a screen the
+/// app does not map gets its plain gallery. [`LabStart::root`] builds the start with the default
+/// look, and [`LabStart::root_with_looks`] with the looks [`gallery_with_looks`] takes.
+///
+/// The first six start the gallery on a frame of the Lab page, shown on the whole surface as that
+/// page shows it; Back from the frame opens the Lab page, as from any frame the page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabStart {
+    /// `open=s6`: the frame "S6 Small change: at rest" (not its "Run S6 × 30" sequence): the
+    /// scene runs its 20 frames, then rests with only S6's spinner stepping at its own deadlines.
+    SmallChangeAtRest,
+    /// `open=s2`: the frame "S2 Card feed: top": the scene runs its 20 frames, then rests with no
+    /// timer, and a drag or a fling scrolls the feed like any scroll view.
+    CardFeed,
+    /// `open=s3`: the frame "S3 Stacked sheets: sheet": the card feed with the opaque sheet over
+    /// its lower 60%, and the dialog closed. Unlike the Lab page's own frame it is interactive:
+    /// the sheet's "Done" button opens the dialog and the dialog's "Close" button closes it, for a
+    /// benchmark workload. Back closes an open dialog, then opens the Lab page.
+    StackedSheets,
+    /// `open=s9`: the frame "S3 Stacked sheets: sheet" with the dialog in the island motion: the
+    /// sheet's "Done" button opens the dialog, which grows out of a pill, and its "Close" button
+    /// closes it, for a benchmark workload. Back closes an open dialog, then opens the Lab page.
+    IslandDialog,
+    /// `open=s7`: the frame "S7 Transition: feed": a navigator whose root is the card feed at its
+    /// top. Unlike the Lab page's own frame it is interactive: each card's "Open" button pushes
+    /// the text page with the navigator's own transition, and the system back pops it; another
+    /// back opens the Lab page.
+    Transition,
+    /// `open=s7,dim=blend`: [`LabStart::Transition`] with the navigator's dim drawn as a
+    /// translucent black layer over the page below, not as a darkened page: the way it drew the
+    /// dim before it darkened the page, for a lab run that compares the two in one build.
+    TransitionBlendedDim,
+    /// `open=https`: [`https_lab`] with the start look, sending to [`MEASURE_HOST`], the measure
+    /// server the lab build trusts.
+    Https,
+    /// `open=images`: [`images_lab`] with the start look and [`MEASURE_HOST`] as its picture
+    /// host, for `compare.sh`'s `page:images`.
+    Images,
 }
 
-/// The gallery started on the Lab page's frame "S2 Card feed: top", shown on the whole surface
-/// as that page shows it: the scene runs its 20 frames, then rests with no timer, and a drag or
-/// a fling scrolls the feed like any scroll view. Back from it opens the Lab page. The lab app's
-/// lab root builds it for `open=s2` in the lab property `debug.framebind.renderer`.
-pub fn gallery_on_card_feed() -> impl View {
-    gallery_on(lab::Choice::s2_top())
-}
+impl LabStart {
+    /// The start with the default look, as [`gallery`] has it.
+    pub fn root(self) -> Box<dyn View> {
+        self.root_with_looks(DEFAULT_LOOK, DEFAULT_LOOK, Layout::Soft)
+    }
 
-/// The gallery started on the Lab page's frame "S3 Stacked sheets: sheet", shown on the whole
-/// surface as that page shows it: the card feed with the opaque sheet over its lower 60%, and the
-/// dialog closed. Unlike the Lab page's own frame it is interactive: the sheet's "Done" button
-/// opens the dialog and the dialog's "Close" button closes it, for a benchmark workload. Back
-/// closes an open dialog, then opens the Lab page. The lab app's lab root builds it for `open=s3`
-/// in the lab property `debug.framebind.renderer`.
-pub fn gallery_on_stacked_sheets() -> impl View {
-    gallery_on(lab::Choice::s3_sheet())
-}
-
-/// The gallery started on the Lab page's frame "S3 Stacked sheets: sheet" with the dialog in the
-/// island motion, shown on the whole surface: the sheet is shown and the dialog closed, the
-/// sheet's "Done" button opens the dialog, which grows out of a pill, and its "Close" button
-/// closes it, for a benchmark workload. Back closes an open dialog, then opens the Lab page. The
-/// lab app's lab root builds it for `open=s9` in the lab property `debug.framebind.renderer`.
-pub fn gallery_on_island_dialog() -> impl View {
-    gallery_on(lab::Choice::s9_sheet())
-}
-
-/// The gallery started on the Lab page's frame "S7 Transition: feed", shown on the whole surface
-/// as that page shows it: a navigator whose root is the card feed at its top. Unlike the Lab
-/// page's own frame it is interactive: each card's "Open" button pushes the text page with the
-/// navigator's own transition, and the system back pops it; another back opens the Lab page.
-/// The lab app's lab root builds it for `open=s7` in the lab property
-/// `debug.framebind.renderer`.
-pub fn gallery_on_transition() -> impl View {
-    gallery_on(lab::Choice::s7_feed())
-}
-
-/// [`gallery_on_transition`] with the navigator's dim drawn as a translucent black layer over
-/// the page below, not as a darkened page: the way it drew the dim before it darkened the
-/// page, for a lab run that compares the two in one build. The lab app's lab root builds it for
-/// `open=s7,dim=blend` in the lab property `debug.framebind.renderer`.
-pub fn gallery_on_transition_blended_dim() -> impl View {
-    gallery_on(lab::Choice::s7_feed_blended_dim())
-}
-
-/// [`gallery_on_small_change_at_rest`] with `start` as its look and `glass` behind the Lab page's "Glass" button, as
-/// [`gallery_with_looks`] takes them.
-pub fn gallery_on_small_change_at_rest_with_looks(
-    start: Look,
-    glass: Look,
-    layout: Layout,
-) -> impl View {
-    gallery_starting(Some(lab::Choice::s6_at_rest()), start, glass, layout)
-}
-
-/// [`gallery_on_card_feed`] with `start` as its look and `glass` behind the Lab page's "Glass" button, as
-/// [`gallery_with_looks`] takes them.
-pub fn gallery_on_card_feed_with_looks(start: Look, glass: Look, layout: Layout) -> impl View {
-    gallery_starting(Some(lab::Choice::s2_top()), start, glass, layout)
-}
-
-/// [`gallery_on_stacked_sheets`] with `start` as its look and `glass` behind the Lab page's "Glass" button, as
-/// [`gallery_with_looks`] takes them.
-pub fn gallery_on_stacked_sheets_with_looks(start: Look, glass: Look, layout: Layout) -> impl View {
-    gallery_starting(Some(lab::Choice::s3_sheet()), start, glass, layout)
-}
-
-/// [`gallery_on_island_dialog`] with `start` as its look and `glass` behind the Lab page's "Glass" button, as
-/// [`gallery_with_looks`] takes them.
-pub fn gallery_on_island_dialog_with_looks(start: Look, glass: Look, layout: Layout) -> impl View {
-    gallery_starting(Some(lab::Choice::s9_sheet()), start, glass, layout)
-}
-
-/// [`gallery_on_transition`] with `start` as its look and `glass` behind the Lab page's "Glass" button, as
-/// [`gallery_with_looks`] takes them.
-pub fn gallery_on_transition_with_looks(start: Look, glass: Look, layout: Layout) -> impl View {
-    gallery_starting(Some(lab::Choice::s7_feed()), start, glass, layout)
-}
-
-/// [`gallery_on_transition_blended_dim`] with `start` as its look and `glass` behind the Lab page's "Glass" button, as
-/// [`gallery_with_looks`] takes them.
-pub fn gallery_on_transition_blended_dim_with_looks(
-    start: Look,
-    glass: Look,
-    layout: Layout,
-) -> impl View {
-    gallery_starting(
-        Some(lab::Choice::s7_feed_blended_dim()),
-        start,
-        glass,
-        layout,
-    )
+    /// The start with `start` as its look and `glass` behind the Lab page's "Glass" button, as
+    /// [`gallery_with_looks`] takes them. The HTTPS and Images screens have no Lab page: they take
+    /// `start` alone.
+    pub fn root_with_looks(self, start: Look, glass: Look, layout: Layout) -> Box<dyn View> {
+        let frame = match self {
+            LabStart::SmallChangeAtRest => lab::Choice::s6_at_rest(),
+            LabStart::CardFeed => lab::Choice::s2_top(),
+            LabStart::StackedSheets => lab::Choice::s3_sheet(),
+            LabStart::IslandDialog => lab::Choice::s9_sheet(),
+            LabStart::Transition => lab::Choice::s7_feed(),
+            LabStart::TransitionBlendedDim => lab::Choice::s7_feed_blended_dim(),
+            LabStart::Https => return Box::new(https_lab(MEASURE_HOST, start)),
+            LabStart::Images => return Box::new(images_lab(start, Some(MEASURE_HOST))),
+        };
+        Box::new(gallery_starting(Some(frame), start, glass, layout))
+    }
 }
 
 /// The measure server of the HTTPS plugin's comparison, `host:port`: a TLS server on the Mac
@@ -348,9 +316,15 @@ pub fn https_lab(host: &'static str, look: Look) -> impl View {
     plugins::https::lab::screen(host, look)
 }
 
-/// The gallery with the default look, started on the lab frame `start`.
-fn gallery_on(start: lab::Choice) -> impl View {
-    gallery_starting(Some(start), DEFAULT_LOOK, DEFAULT_LOOK, Layout::Soft)
+/// The Images page as a screen of its own, with `look` installed: its title over its list of
+/// pictures, with no tab bar and no gallery under it; system Back leaves the app. The pictures
+/// come from the app's assets through the host's asset reader and decoder, and the network card's
+/// from `host` (`host` or `host:port`) through the HTTPS plugin; with no host the card sends
+/// nothing. The lab app's lab root builds it for `open=images` in the lab property
+/// `debug.framebind.renderer`, for `compare.sh`'s `page:images`, with the host of the measure
+/// server its build trusts. The page opened from Home has no picture host.
+pub fn images_lab(look: Look, host: Option<&'static str>) -> impl View {
+    images::lab(look, host)
 }
 
 /// The gallery, with the lab frame `frame` on the whole surface when there is one, the look
@@ -434,27 +408,10 @@ fn bind_fill(cx: &mut BuildCx, e: ElementId) {
     });
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread built the home screen.
-    static HOME_BUILDS: Cell<u32> = const { Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn home_builds() -> u32 {
-    HOME_BUILDS.with(Cell::get)
-}
-
-#[cfg(test)]
-pub(crate) use pages::builds as pages_builds;
-
 /// The home screen, counted when the tests build it: a look switch must not build it again.
 #[cfg(test)]
 fn counted_home(home: impl View) -> impl View {
-    move |cx: &mut BuildCx| -> ElementId {
-        HOME_BUILDS.with(|builds| builds.set(builds.get() + 1));
-        home.build(cx)
-    }
+    build_counts::counted(build_counts::Tree::Home, home)
 }
 
 #[cfg(not(test))]
@@ -476,10 +433,11 @@ enum Page {
     Widgets,
     Lab,
     Desktop,
+    Images,
 }
 
 impl Page {
-    const ALL: [Page; 11] = [
+    const ALL: [Page; 12] = [
         Page::List,
         Page::Lists,
         Page::Gestures,
@@ -491,6 +449,7 @@ impl Page {
         Page::Widgets,
         Page::Lab,
         Page::Desktop,
+        Page::Images,
     ];
 
     fn title(self) -> &'static str {
@@ -506,6 +465,7 @@ impl Page {
             Page::Widgets => "Widgets",
             Page::Lab => "Lab",
             Page::Desktop => "Desktop",
+            Page::Images => "Images",
         }
     }
 
@@ -523,6 +483,7 @@ impl Page {
             Page::Widgets => "Controls and dialogs",
             Page::Lab => "The renderer's scene set",
             Page::Desktop => "Menus, tooltips, shortcuts",
+            Page::Images => "Photos, avatars, illustrations",
         }
     }
 
@@ -545,6 +506,7 @@ impl Page {
             Page::Widgets => icons::LAYERS,
             Page::Lab => icons::FLASK_CONICAL,
             Page::Desktop => icons::MENU,
+            Page::Images => icons::IMAGE,
         }
     }
 
@@ -595,6 +557,7 @@ impl Page {
             Page::Widgets => Box::new(widgets::screen(g)),
             Page::Lab => Box::new(lab::pushed(g)),
             Page::Desktop => Box::new(desktop::screen(g)),
+            Page::Images => Box::new(images::screen(g)),
         }
     }
 
@@ -619,54 +582,11 @@ fn color_line(color: Option<bool>) -> String {
     .to_owned()
 }
 
-/// A page's top bar: a Back button that goes back from it, and its title. A page that is a root of
-/// the sidebar form has nothing to go back to: it has the large title alone, as a tab's root has.
-fn top_bar(g: Gallery, title: &'static str) -> Box<dyn View> {
-    if !g.is_pushed() {
-        return Box::new(framebind_widgets::top_bar(title).large());
-    }
-    let bar = row((
-        button("Back")
-            .variant(ButtonVariant::Tonal)
-            .on_tap(move || {
-                g.back();
-            }),
-        text(title).style(TypeRole::Headline),
-    ))
-    .align(Align::Center)
-    .gap(SPACE.m)
-    // The same 16 dp side margin as the page's cards, so Back lines up with them.
-    .padding_xy(SPACE.l, SPACE.s);
-    Box::new(bar)
-}
-
-/// A count that a tap changes, in Title type: [`count_line_styled`].
-fn count_line(content: impl Fn() -> String + 'static) -> impl View {
-    count_line_styled(TypeRole::Title, content)
-}
-
-/// A count that a tap changes, in the type role `style`. To accessibility services it is a label
-/// that is announced when it changes, not a heading: it names no section.
-fn count_line_styled(style: TypeRole, content: impl Fn() -> String + 'static) -> impl View {
-    move |cx: &mut BuildCx| -> ElementId {
-        let content = Rc::new(content);
-        let read = Rc::clone(&content);
-        let e = cx.element();
-        let line = text(move || read()).style(style).build(cx);
-        cx.set_children(e, &[line]);
-        cx.bind_semantics(e, move || Semantics {
-            role: Role::Label,
-            value: Some(content()),
-            live: LiveRegion::Polite,
-            ..Semantics::default()
-        });
-        // The box reads it; the text in it is not read a second time.
-        cx.bind_semantics(line, || Semantics {
-            hidden: true,
-            ..Semantics::default()
-        });
-        e
-    }
+/// The top bar of a page that is pushed from a row, or that is a root of the sidebar form:
+/// [`page_bar`](layout::page_bar), with Back when the navigator has a page to go back to
+/// ([`Gallery::is_pushed`]).
+fn top_bar(g: Gallery, title: &'static str) -> TopBar {
+    layout::page_bar(g, title, g.is_pushed())
 }
 
 /// A card's title, with a short status on the right.
@@ -681,4 +601,26 @@ fn card_header(title: &'static str, status: impl Into<TextValue>) -> impl View {
     ))
     .align(Align::Center)
     .gap(SPACE.s)
+}
+
+/// A card whose rows reach its edges: `lines` padded `SPACE.l`, then a line across the card and
+/// `rows`, with no padding and no gap of the card's own. A row has its own side padding; anything
+/// else in `rows` brings its own.
+fn edge_card<R: Children + 'static>(lines: Flex, rows: R) -> Flex {
+    card(EdgeCardParts { lines, rows }).padding(0.0).gap(0.0)
+}
+
+/// What an [`edge_card`] holds, built in order as its children.
+struct EdgeCardParts<R> {
+    lines: Flex,
+    rows: R,
+}
+
+impl<R: Children> Children for EdgeCardParts<R> {
+    fn build_all(self, cx: &mut BuildCx) -> Vec<ElementId> {
+        let lines = self.lines.padding(SPACE.l).build(cx);
+        let line = divider().build(cx);
+        let rows = self.rows.build_all(cx);
+        [lines, line].into_iter().chain(rows).collect()
+    }
 }

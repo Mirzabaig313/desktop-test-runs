@@ -1,6 +1,8 @@
 // Shared by every shader: build.rs (and the layout test) prepend this file
-// textually to shadow.wgsl, quad.wgsl, line.wgsl, glyph.wgsl and
-// color_glyph.wgsl.
+// textually to shadow.wgsl, quad.wgsl, line.wgsl, glyph.wgsl, color_glyph.wgsl
+// and the picture shaders (picture.wgsl and its variants, composed in
+// compose.rs). For a picture shader `atlas_size` is its slot texture's width
+// and height in texels, and it reads no other word but `viewport`.
 
 // Push constant block, 48 bytes, the same layout for every pipeline.
 // Both sizes are in physical pixels; `atlas_size` is the side of the atlas

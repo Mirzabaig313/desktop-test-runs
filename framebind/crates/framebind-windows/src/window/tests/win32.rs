@@ -110,6 +110,8 @@ struct Rig {
     waits: Rc<Waits>,
     seen: Rc<RefCell<Seen>>,
     lines: Arc<std::sync::Mutex<Vec<String>>>,
+    /// The thread's COM apartment, as the start enters it: ended after the window is gone.
+    _apartment: Option<crate::start::win32::Apartment>,
     /// Held until the window above is gone: fields drop in their order.
     _alone: std::sync::MutexGuard<'static, ()>,
 }
@@ -129,6 +131,7 @@ fn open(first: Option<WindowAsk>, ticks_left: Option<u32>) -> Rig {
     let waits = Rc::new(Waits::new().unwrap_or_else(|| panic!("no event or no timer")));
     let (recorded, log) = recording_log();
     let log: Log = Arc::new(log);
+    let apartment = crate::start::win32::Apartment::enter(&log);
     let client_seen = Rc::clone(&seen);
     let window = Window::open("framebind-test", &waits, &log, |window| {
         Box::new(Client {
@@ -142,6 +145,7 @@ fn open(first: Option<WindowAsk>, ticks_left: Option<u32>) -> Rig {
         waits,
         seen,
         lines: recorded,
+        _apartment: apartment,
         _alone: alone,
     }
 }
@@ -304,6 +308,44 @@ fn ticks_reach_the_window_until_it_closes() {
     // The answer to the sixth tick, at none left, closes.
     assert_eq!(ticks, 6, "{} events", events.len());
     assert!(!is_window(rig.window.window_ref()));
+}
+
+/// Prints `direct_manipulation=` and whether the viewport was made. GitHub's machine has no
+/// touchpad, so no contact comes: this proves the making, the release and the quiet pump only.
+#[test]
+fn the_manager_starts_and_ends_with_the_window() {
+    use std::sync::atomic::Ordering;
+
+    use crate::manipulation::win32::{LIVE_VIEWPORTS, UPDATES};
+
+    let handlers = || crate::manipulation::handler::LIVE_HANDLERS.load(Ordering::Relaxed);
+    let rig = open(None, Some(30));
+    let refused = lines(&rig.lines)
+        .iter()
+        .any(|line| line == "limit=direct_manipulation");
+    println!("direct_manipulation={}", !refused);
+    assert!(!refused, "this Windows has DirectManipulation");
+    assert_eq!(
+        LIVE_VIEWPORTS.load(Ordering::Relaxed),
+        1,
+        "one viewport for the window"
+    );
+    assert_eq!(handlers(), 1, "one handler, held by the viewport's owner");
+    let updates = UPDATES.load(Ordering::Relaxed);
+    rig.window.start();
+    assert_eq!(rig.run(), 0, "30 ticks, then the close");
+    assert_eq!(
+        UPDATES.load(Ordering::Relaxed),
+        updates,
+        "no contact, no Update on a tick"
+    );
+    assert!(!is_window(rig.window.window_ref()));
+    assert_eq!(
+        LIVE_VIEWPORTS.load(Ordering::Relaxed),
+        0,
+        "released with the window"
+    );
+    assert_eq!(handlers(), 0, "the handler's last reference went");
 }
 
 #[test]

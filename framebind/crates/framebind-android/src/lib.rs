@@ -157,6 +157,7 @@ mod jni_exports {
 
     use framebind_core::plugin::PluginError;
     use framebind_host::app_config::check_zero_on_free;
+    use framebind_host::files::HostFiles;
     use framebind_host::handles;
     use framebind_host::lab_property::{LAB_PROPERTY, MAX_PROP_VALUE_BYTES};
     use framebind_host::plugin_native::{
@@ -528,6 +529,7 @@ mod jni_exports {
         host.set_frame_stats_logged(frame_stats_switch());
         let app = host.core_mut().app_mut();
         app.set_image_decoder(Some(Arc::new(AndroidDecoder)));
+        app.set_file_reader(Some(Arc::new(HostFiles::new())));
         hand_out(App {
             host,
             surface: SurfaceSlot::default(),

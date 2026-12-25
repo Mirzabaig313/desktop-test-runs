@@ -83,6 +83,7 @@ mod error;
 #[cfg(fuzzing)]
 #[doc(hidden)]
 pub mod fuzz_entry;
+mod image;
 mod limits;
 pub mod platform;
 mod request;
@@ -91,6 +92,7 @@ mod wire;
 
 pub use config::HttpsConfig;
 pub use error::{ConfigError, HttpsError, RequestFault};
+pub use image::image_loader;
 pub use limits::{
     DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_DEADLINE_MS, MAX_ALLOWED_HOSTS, MAX_BODY_BYTES,
     MAX_CONNECT_TIMEOUT_MS, MAX_DEADLINE_MS, MAX_HEADER_BYTES, MAX_HEADERS, MAX_KEPT_HEADERS,

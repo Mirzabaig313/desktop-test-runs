@@ -9,11 +9,11 @@ use std::rc::Rc;
 use framebind_core::plugin::{PermissionState, PluginError};
 use framebind_core::{LiveRegion, Signal, View, open_app_settings, signal};
 use framebind_plugin_demo::{access, request_access};
-use framebind_widgets::{SPACE, button, card};
+use framebind_widgets::{SPACE, button, card, text};
 
 use super::rebuilt;
 use crate::card_header;
-use crate::plugins::{Pending, cancel, result_line};
+use crate::plugins::{Pending, restart};
 
 /// What the card knows of the permission: nothing before the first answer, then the last
 /// answer.
@@ -25,22 +25,20 @@ pub(crate) fn permission_card() -> impl View {
     let pending = Pending::default();
     let check = {
         let pending = Rc::clone(&pending);
-        move || {
-            cancel(&pending);
-            *pending.borrow_mut() = Some(access(move |answer| state.set(Some(answer))));
-        }
+        move || restart(&pending, || access(move |answer| state.set(Some(answer))))
     };
     let ask = move || {
-        cancel(&pending);
-        *pending.borrow_mut() = Some(request_access(move |answer| state.set(Some(answer))));
+        restart(&pending, || {
+            request_access(move |answer| state.set(Some(answer)))
+        })
     };
     card((
         card_header("Permission", "notifications"),
         // Named apart from the live update card's "Access" line on the same page; its text is
         // the twin's.
-        result_line("Notification access", LiveRegion::Polite, move || {
-            format!("Access: {}", state.with(access_word))
-        }),
+        text(move || format!("Access: {}", state.with(access_word)))
+            .name("Notification access")
+            .live(LiveRegion::Polite),
         button("Check notification access").on_tap(check),
         button("Ask for access").on_tap(ask),
         rebuilt(move || -> Option<Box<dyn View>> {

@@ -1199,16 +1199,27 @@ impl App {
         let surface = (self.viewport.0 as f32 / s, self.viewport.1 as f32 / s);
         // In the runtime: a canvas's paint callback reads signals.
         let text = &mut self.text;
+        let (images, warnings) = (&mut self.images, &self.warnings);
         // Into the spare list, swapped with the last paint's below: both keep their room.
         let (walk, hits) = (&mut self.walk, &mut self.spare_hits);
         self.rt.enter(|| {
-            paint::paint(&mut tree, text, &mut scene, surface, clear, walk, hits);
+            let painters = paint::Painters {
+                text: &mut *text,
+                images: &mut *images,
+                warnings,
+            };
+            paint::paint(&mut tree, painters, &mut scene, surface, clear, walk, hits);
         });
         if text.atlas_generation() != generation {
             // `Scene::clear` forgot the clear colour; the walk tells the scene again.
             scene.clear();
             self.rt.enter(|| {
-                paint::paint(&mut tree, text, &mut scene, surface, clear, walk, hits);
+                let painters = paint::Painters {
+                    text: &mut *text,
+                    images: &mut *images,
+                    warnings,
+                };
+                paint::paint(&mut tree, painters, &mut scene, surface, clear, walk, hits);
             });
         }
         tree.paint_dirty = false;
@@ -1222,6 +1233,7 @@ impl App {
         // Before `wants_next` is read: a hover handler may write a signal.
         self.recheck_hover();
         self.publish_edit_geometry();
+        self.publish_image_states();
         self.finish_pending_step();
         self.reveal_focus(true);
         self.last_drawn = scene.instance_counts();
@@ -3313,6 +3325,9 @@ fn reveal_request(
     let mut steps = 0;
     let (target_id, target) = loop {
         let el = tree.elements.get(cur)?;
+        if el.covers_window {
+            return None; // drawn at the window's corner: no scroller around it moves it
+        }
         let parent_id = el.parent?;
         let parent = tree.elements.get(parent_id)?;
         let f = tree.layout.frame(el.node);

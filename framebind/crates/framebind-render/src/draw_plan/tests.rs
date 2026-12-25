@@ -124,10 +124,39 @@ impl Frame {
             counts: self.packed.arrays.map(|(_, count)| count),
             runs: &self.runs,
             routes: &self.routes,
+            textures: PictureTextures {
+                pictures: &self.scene.pictures,
+                held: SlotSet::new(),
+            },
         };
         let mut steps = Vec::new();
         plan_draws(&plan, &self.scene.batches(), &mut |step| steps.push(step));
         steps
+    }
+
+    /// The steps of the frame under the clamped set with both atlases, the slots of `held`
+    /// holding a texture, and what the plan found besides.
+    fn steps_holding(&self, held: &[u32]) -> (Vec<Step>, PlannedFrame) {
+        let mut slots = SlotSet::new();
+        for &slot in held {
+            slots.insert(TextureSlot::new(slot));
+        }
+        let plan = DrawPlan {
+            layout: self.layout(),
+            set: CLAMPED,
+            atlases: BOTH,
+            glass: GlassForm::Fallback,
+            counts: self.packed.arrays.map(|(_, count)| count),
+            runs: &self.runs,
+            routes: &self.routes,
+            textures: PictureTextures {
+                pictures: &self.scene.pictures,
+                held: slots,
+            },
+        };
+        let mut steps = Vec::new();
+        let planned = plan_draws(&plan, &self.scene.batches(), &mut |step| steps.push(step));
+        (steps, planned)
     }
 }
 
@@ -163,6 +192,7 @@ fn drawn_slots(steps: &[Step], array: usize) -> Vec<u32> {
                 slots.extend(first..first + count);
             }
             Step::Draw { .. } | Step::GlyphBase(_) => {}
+            Step::Texture(_) => {}
         }
     }
     slots
@@ -379,7 +409,7 @@ fn cost_draws_equal_the_plan_around_glass() {
 }
 
 #[test]
-fn a_picture_batch_records_no_step() {
+fn a_picture_batch_takes_its_own_number() {
     let mut scene = Scene::default();
     glyph(&mut scene, 0.0, 0.0);
     // Over the glyph: a new layer, with the next glyph in it.
@@ -396,16 +426,14 @@ fn a_picture_batch_records_no_step() {
     let frame = Frame::split(scene, FrameOrdering::Depth);
     let kinds: Vec<Kind> = frame.scene.batches().iter().map(|b| b.kind).collect();
     assert_eq!(kinds, [Kind::Glyph, Kind::Picture, Kind::Glyph]);
-    let steps = frame.steps(BOTH);
-    let pictures = kind_index(Kind::Picture);
-    assert!(
-        steps
-            .iter()
-            .all(|step| !matches!(step, Step::Bind { array, .. } if *array == pictures)),
+    let (steps, _) = frame.steps_holding(&[0]);
+    assert_eq!(
+        drawn_slots(&steps, kind_index(Kind::Picture)),
+        [0],
         "{steps:?}"
     );
-    // No picture takes a number: the glyph batch after it shares the glyphs' number.
-    assert_eq!(bases(&steps), [1, 1]);
+    // The picture takes number 2, so the glyph batch after it takes 3.
+    assert_eq!(bases(&steps), [1, 3]);
 }
 
 #[test]
@@ -1096,6 +1124,10 @@ fn a_glass_batch_splits_by_layer_and_form() {
             counts,
             runs: &[],
             routes: &routes,
+            textures: PictureTextures {
+                pictures: &scene.pictures,
+                held: SlotSet::new(),
+            },
         };
         let mut steps = Vec::new();
         plan_draws(&plan, &scene.batches(), &mut |step| steps.push(step));
@@ -1132,4 +1164,249 @@ fn a_glass_batch_splits_by_layer_and_form() {
         draw(0..5),
     ];
     assert_eq!(steps(counts, FrameLayout::Depth), whole);
+}
+
+/// A picture of slot `slot`, an 8 px square at (`x`, `y`).
+fn picture(scene: &mut Scene, x: f32, y: f32, slot: u32) {
+    scene.push_picture(crate::scene::Picture {
+        bounds: rect(x, y, 8.0, 8.0),
+        uv: rect(0.0, 0.0, 8.0, 8.0),
+        radii: [0.0; 4],
+        opacity: 255,
+        texture: TextureSlot::new(slot),
+        generation: 1,
+        opaque: false,
+    });
+}
+
+/// A quad, then pictures of `slots` side by side over it: one picture batch.
+fn pictures_over_a_card(slots: &[u32]) -> Scene {
+    let mut scene = Scene::default();
+    quad(&mut scene, rect(0.0, 0.0, 200.0, 20.0), 255);
+    for (i, &slot) in slots.iter().enumerate() {
+        picture(&mut scene, 10.0 * i as f32, 0.0, slot);
+    }
+    scene
+}
+
+const PICTURES: usize = Kind::Picture.index();
+
+fn picture_bind() -> Step {
+    bind(PipelineRef::Kind(CLAMPED, Kind::Picture), PICTURES)
+}
+
+/// The steps from the picture batch's bind on.
+fn from_picture_bind(steps: &[Step]) -> &[Step] {
+    let at = steps.iter().position(|step| *step == picture_bind());
+    at.map_or(&[], |at| &steps[at..])
+}
+
+#[test]
+fn a_slot_change_splits_the_batch() {
+    let frame = Frame::plain(pictures_over_a_card(&[1, 1, 2]));
+    let kinds: Vec<Kind> = frame.scene.batches().iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, [Kind::Quad, Kind::Picture]);
+    let (steps, planned) = frame.steps_holding(&[1, 2]);
+    assert_eq!(
+        from_picture_bind(&steps),
+        [
+            picture_bind(),
+            Step::Texture(TextureSlot::new(1)),
+            draw(0..2),
+            Step::Texture(TextureSlot::new(2)),
+            draw(2..3),
+        ],
+        "{steps:?}"
+    );
+    assert_eq!(planned, PlannedFrame::default());
+}
+
+#[test]
+fn one_slot_draws_in_one_run() {
+    let frame = Frame::plain(pictures_over_a_card(&[4, 4, 4]));
+    let (steps, planned) = frame.steps_holding(&[4]);
+    assert_eq!(
+        from_picture_bind(&steps),
+        [
+            picture_bind(),
+            Step::Texture(TextureSlot::new(4)),
+            draw(0..3)
+        ],
+        "{steps:?}"
+    );
+    assert_eq!(planned.warning(), None);
+}
+
+#[test]
+fn a_missing_slot_draws_nothing_and_warns_once() {
+    let mut scene = pictures_over_a_card(&[3, 1, 3]);
+    // Over the pictures: a glyph, then a second picture batch with slot 3 again.
+    glyph(&mut scene, 0.0, 0.0);
+    picture(&mut scene, 0.0, 0.0, 3);
+    let frame = Frame::plain(scene);
+    let kinds: Vec<Kind> = frame.scene.batches().iter().map(|b| b.kind).collect();
+    assert_eq!(
+        kinds,
+        [Kind::Quad, Kind::Picture, Kind::Glyph, Kind::Picture]
+    );
+    let (steps, planned) = frame.steps_holding(&[1]);
+    assert_eq!(drawn_slots(&steps, PICTURES), [1], "{steps:?}");
+    let textures: Vec<Step> = steps
+        .iter()
+        .copied()
+        .filter(|step| matches!(step, Step::Texture(_)))
+        .collect();
+    assert_eq!(textures, [Step::Texture(TextureSlot::new(1))]);
+    let missing: Vec<u32> = planned
+        .missing_pictures
+        .iter()
+        .map(TextureSlot::index)
+        .collect();
+    assert_eq!(missing, [3], "slot 3 is marked once for its three pictures");
+    assert_eq!(planned.warning(), Some(WARN_PICTURE_MISSING));
+}
+
+#[test]
+fn a_frame_with_every_texture_has_no_warning() {
+    let frame = Frame::plain(pictures_over_a_card(&[0, 127]));
+    let (steps, planned) = frame.steps_holding(&[0, 127]);
+    assert_eq!(drawn_slots(&steps, PICTURES), [0, 1]);
+    assert_eq!(planned.warning(), None);
+}
+
+#[test]
+fn pictures_draw_in_pass_b_with_depth() {
+    let frame = Frame::split(pictures_over_a_card(&[2]), FrameOrdering::Depth);
+    let (steps, _) = frame.steps_holding(&[2]);
+    let pass_b = bind(PipelineRef::PassB(Kind::Picture), PICTURES);
+    let at = steps.iter().position(|step| *step == pass_b);
+    let tail = at.map_or(&[][..], |at| &steps[at..]);
+    assert_eq!(
+        tail,
+        [pass_b, Step::Texture(TextureSlot::new(2)), draw(0..1)],
+        "{steps:?}"
+    );
+}
+
+#[test]
+fn planning_pictures_allocates_nothing() {
+    let frame = Frame::plain(pictures_over_a_card(&[1, 1, 2, 3, 1]));
+    let batches = frame.scene.batches();
+    let mut held = SlotSet::new();
+    held.insert(TextureSlot::new(1));
+    held.insert(TextureSlot::new(2));
+    let plan = DrawPlan {
+        layout: frame.layout(),
+        set: CLAMPED,
+        atlases: BOTH,
+        glass: GlassForm::Fallback,
+        counts: frame.packed.arrays.map(|(_, count)| count),
+        runs: &frame.runs,
+        routes: &frame.routes,
+        textures: PictureTextures {
+            pictures: &frame.scene.pictures,
+            held,
+        },
+    };
+    let textures = Cell::new(0);
+    let mut planned = PlannedFrame::default();
+    let ops = crate::alloc_count::heap_ops(|| {
+        planned = plan_draws(&plan, &batches, &mut |step| {
+            if matches!(step, Step::Texture(_)) {
+                textures.set(textures.get() + 1);
+            }
+        });
+    });
+    assert_eq!(ops, 0);
+    assert_eq!(textures.get(), 3, "slots 1, 2 and 1 again");
+    assert_eq!(planned.warning(), Some(WARN_PICTURE_MISSING));
+}
+
+#[test]
+fn a_slot_past_the_bound_still_warns() {
+    use crate::backend::MAX_PICTURE_TEXTURES;
+    // The scene drops a picture of such a slot, so the plan is given one directly: the set has no
+    // place for the slot, and the frame warns all the same.
+    let frame = Frame::plain(pictures_over_a_card(&[1, 1]));
+    let pictures: Vec<Clipped<Picture>> = frame
+        .scene
+        .pictures
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let p = &c.item;
+            let slot = if i == 1 {
+                TextureSlot::new(MAX_PICTURE_TEXTURES)
+            } else {
+                p.texture
+            };
+            let item = Picture {
+                bounds: p.bounds,
+                uv: p.uv,
+                radii: p.radii,
+                opacity: p.opacity,
+                texture: slot,
+                generation: p.generation,
+                opaque: p.opaque,
+            };
+            Clipped {
+                item,
+                clip: c.clip,
+                darken: c.darken,
+            }
+        })
+        .collect();
+    let mut held = SlotSet::new();
+    held.insert(TextureSlot::new(1));
+    let plan = DrawPlan {
+        layout: frame.layout(),
+        set: CLAMPED,
+        atlases: BOTH,
+        glass: GlassForm::Fallback,
+        counts: frame.packed.arrays.map(|(_, count)| count),
+        runs: &frame.runs,
+        routes: &frame.routes,
+        textures: PictureTextures {
+            pictures: &pictures,
+            held,
+        },
+    };
+    let mut steps = Vec::new();
+    let planned = plan_draws(&plan, &frame.scene.batches(), &mut |step| steps.push(step));
+    assert_eq!(drawn_slots(&steps, PICTURES), [0], "{steps:?}");
+    assert!(planned.missing_pictures.is_empty(), "no place in the set");
+    assert_eq!(planned.warning(), Some(WARN_PICTURE_MISSING));
+}
+
+#[test]
+fn the_cost_model_draws_what_the_plan_draws_with_pictures() {
+    use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
+    let clamped = RendererConfig::new()
+        .with_stage(RendererStage::PositionCoordinates, StageChoice::On)
+        .with_stage(RendererStage::ClampedClip, StageChoice::On)
+        .with_stage(RendererStage::OpaquePath, StageChoice::Off);
+    let depth = clamped.with_stage(RendererStage::OpaquePath, StageChoice::On);
+    let runs = depth.with_lab_override(true).with_depth(false);
+    let scene = || {
+        let mut scene = pictures_over_a_card(&[1, 1, 2, 3, 1]);
+        glyph(&mut scene, 0.0, 0.0);
+        picture(&mut scene, 0.0, 0.0, 2);
+        opaque(&mut scene, 4.0, 4.0, 30.0);
+        scene
+    };
+    let frames = [
+        (Frame::plain(scene()), &clamped),
+        (Frame::split(scene(), FrameOrdering::Depth), &depth),
+        (Frame::split(scene(), FrameOrdering::Runs), &runs),
+    ];
+    for (frame, config) in frames {
+        let (steps, planned) = frame.steps_holding(&[1, 2, 3]);
+        assert_eq!(planned.warning(), None);
+        let drawn = steps
+            .iter()
+            .filter(|step| matches!(step, Step::Draw { .. }))
+            .count();
+        let modelled = frame.scene.cost_for(SURFACE, config).draws;
+        assert_eq!(modelled, drawn, "{:?}", frame.layout());
+    }
 }

@@ -7,10 +7,10 @@ use std::ptr::NonNull;
 use objc2::Message;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
-use objc2_metal::{MTLDevice, MTLGPUFamily, MTLPixelFormat};
+use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::CAMetalLayer;
 
-use super::device::{Device, Gpu, SharedBuffer};
+use super::device::{Device, Gpu, SharedBuffer, apple_family};
 use super::layer::LayerOutput;
 use super::pipelines::Pipelines;
 use super::render_core::RenderCore;
@@ -37,10 +37,6 @@ const LAYER_FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm_sRGB;
 
 /// The `Unsupported` text of a layer property that reads back other than it was set.
 const LAYER_UNSUPPORTED: &str = "metal layer";
-
-/// The highest GPU family `gpu_family` asks the device about: `MTLGPUFamily::Apple10`, the last
-/// one the bindings name. A device of a later family reads as this value.
-const TOP_GPU_FAMILY: u32 = 10;
 
 /// The renderer for a window's `CAMetalLayer`: it draws each frame into the layer's next
 /// drawable and presents it. The render thread owns it, as it owns the Vulkan backend on
@@ -106,11 +102,7 @@ impl MetalBackend {
     /// supports none (the host logs it as `metal=apple<n>`). It asks about families up to
     /// `Apple10`, the last one the bindings name, so a later family reads as 10.
     pub fn gpu_family(&self) -> u32 {
-        let device = &self.renderer.core.gpu.device;
-        (1..=TOP_GPU_FAMILY)
-            .rev()
-            .find(|&n| device.supportsFamily(MTLGPUFamily(1000 + n as isize)))
-            .unwrap_or(0)
+        apple_family(&self.renderer.core.gpu.device)
     }
 
     /// [`MetalBackend::new`] for a pointer that may be null, which is `SurfaceLost`: the
@@ -149,6 +141,7 @@ impl MetalBackend {
         let mut core = RenderCore::new(gpu, pipelines, ring);
         core.flow.set_size(size);
         core.set_report(config.wants_frame_report());
+        core.glass.limit_on(&core.gpu.device, &mut core.warnings);
         if asks_for_a_stage_metal_lacks(config) {
             core.warnings.note(WARN_STAGE_NEEDS);
         }
@@ -253,6 +246,7 @@ pub(super) fn asks_for_a_stage_metal_lacks(config: &RendererConfig) -> bool {
         || on(RendererStage::ClampedClip)
         || on(RendererStage::OpaquePath)
         || on(RendererStage::PartialRedraw)
+        || on(RendererStage::PictureSrgbTexture)
 }
 
 impl Backend for MetalBackend {
@@ -353,6 +347,11 @@ impl MetalBackend {
         self.renderer.drop_after_failed_wait();
     }
 
+    /// The renderer's core.
+    pub(super) fn core(&mut self) -> &mut RenderCore {
+        &mut self.renderer.core
+    }
+
     /// The textures of the glass pass's targets.
     pub(super) fn glass_textures(
         &self,
@@ -385,6 +384,11 @@ impl PurgeOps for MetalBackend {
 
     fn wait_idle(&mut self) -> Result<(), RenderError> {
         self.renderer.core.wait_all_slots()
+    }
+
+    /// Metal holds no picture texture: it drops every picture step it is given.
+    unsafe fn free_released_pictures(&mut self) -> Result<(), RenderError> {
+        Ok(())
     }
 
     unsafe fn wipe_ring_and_staging(&mut self) {

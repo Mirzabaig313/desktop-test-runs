@@ -200,11 +200,11 @@ impl Surface {
 /// A curve may give white more than 1, which is drawn as 1. The overlay lies over what is drawn: with it
 /// the curve ends at 1 for white, or the part past 1 would take away from the step seen there.
 #[derive(Clone, Copy, Debug)]
-struct ToneLayer {
-    grey: f32,
-    alpha: f32,
+pub(crate) struct ToneLayer {
+    pub(crate) grey: f32,
+    pub(crate) alpha: f32,
     /// How much of the overlay is there, 0 to 1: the part past white goes as it comes.
-    strength: f32,
+    pub(crate) strength: f32,
 }
 
 impl ToneLayer {
@@ -229,7 +229,7 @@ impl ToneLayer {
 
     /// `model` with this laid over its toned colour: `(1 - alpha) tone + alpha grey`, the tone brought
     /// down to 1 for white by its square term, which leaves dark backdrops as they are.
-    fn on(self, mut model: GlassModel) -> GlassModel {
+    pub(crate) fn on(self, mut model: GlassModel) -> GlassModel {
         let [q0, q1, q2, _] = model.tone;
         model.tone[2] -= self.strength * (q0 + q1 + q2 - 1.0).max(0.0);
         let [q0, q1, q2, s] = model.tone.map(|q| q * (1.0 - self.alpha));

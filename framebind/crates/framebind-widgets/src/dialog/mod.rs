@@ -6,7 +6,7 @@ use std::rc::Rc;
 use framebind_core::{
     Align, Axis, BackEvent, BuildCx, Dimension, Direction, Edges, ElementId, Justify, LayoutStyle,
     Offsets, Position, Role, Semantics, Signal, SpringConfig, Ticker, Transform, Urgency, View,
-    Visual, announce, memo, on_cleanup, ticker, untrack, warn,
+    Visual, WindowSize, announce, memo, on_cleanup, ticker, untrack, warn,
 };
 
 use crate::TextValue;
@@ -82,24 +82,25 @@ pub enum DialogMotion {
     /// - A body that draws into the card's padding can show outside the shape for a few frames.
     /// - The shape starts at a fixed place, below the safe area's top; it does not follow a
     ///   camera cutout or the control that opened the dialog.
-    /// - In a box laid out 0 by 0 it has no place to draw the shape: a few frames after an open
+    /// - In a window of 0 by 0 it has no place to draw the shape: a few frames after an open
     ///   or a close it ends that motion at once, open and at rest or closed.
     Island,
 }
 
 /// A modal dialog, shown while `open` holds true: a `Surface` card at most 560 dp wide,
 /// centred inside the safe area, with `title` (Headline type), `body` below it and its
-/// [actions](Dialog::button) at the end, over a `Scrim` that covers the dialog's box.
+/// [actions](Dialog::button) at the end, over a `Scrim` that covers the window.
 ///
-/// Build it in a box that covers the window, the root box of a screen (outside any scroll
-/// view): it takes no room there, and covers the screen when it shows. The framework has no
-/// window-level overlay, so the scrim covers the dialog's own box and no more, and the card is
-/// centred in that box (inside the safe area). In a smaller box, such as a clipping scroll
-/// view, the scrim covers only that box and the rest of the screen stays visible and takes
-/// touches, while the dialog still hides the whole screen from accessibility services, so a
-/// touch outside the box reaches content that a screen reader cannot. A dialog built while a
-/// scroll view builds its content raises a `DialogInScrollView` warning; one built later
-/// inside a scroll view, by `bind_children` under it, raises none.
+/// It takes no room where it is built, and when it shows its scrim covers the whole window, the
+/// strips under the system bars and a bar beside the page included, and its card is centred in the
+/// window, also from inside a padded page: an app does nothing for it. Build it outside any scroll
+/// view all the same: one built in the content of a scroll view goes, scrim and card, when the box
+/// around it is scrolled wholly out of view, as a wheel over the scrim can do. The page can then be
+/// read and touched again, while `open` stays true: Back is still the dialog's, and a tab bar or a
+/// sidebar still waits for it. Accessibility services may leave its card out where it lies outside the
+/// view. A dialog built while a scroll view builds its content raises a
+/// `DialogInScrollView` warning; one built later inside a scroll view, by `bind_children` under
+/// it, raises none.
 ///
 /// Do not show a [snackbar](crate::Snackbar) while it is open: one shown then paints above
 /// the scrim and takes touches, but is behind the modal dialog for accessibility services and
@@ -297,6 +298,22 @@ impl MotionState {
     }
 }
 
+/// An absolute box as large as the window, for an element that covers it
+/// ([`BuildCx::set_covers_window`]).
+fn window_box(size: WindowSize) -> LayoutStyle {
+    LayoutStyle {
+        position: Position::Absolute,
+        inset: Offsets {
+            top: Some(0.0),
+            start: Some(0.0),
+            ..Offsets::default()
+        },
+        width: Dimension::Dp(size.width),
+        height: Dimension::Dp(size.height),
+        ..LayoutStyle::default()
+    }
+}
+
 /// An absolute box `inset` dp inside its parent's box on every side (negative: outside).
 fn inset(by: f32) -> LayoutStyle {
     LayoutStyle {
@@ -324,7 +341,7 @@ impl View for Dialog {
             island_spring,
         } = self;
         let env = cx.env();
-        let (focus, safe_area) = (env.focus, env.safe_area);
+        let (focus, safe_area, window) = (env.focus, env.safe_area, env.window_size);
         let motion = match choice {
             DialogMotion::Platform => MotionState::Platform(Motion::new()),
             DialogMotion::Island => MotionState::Island(Island::new(island_spring)),
@@ -336,11 +353,11 @@ impl View for Dialog {
         cx.bind_layout(layer, || inset(0.0));
         cx.set_pass_through(layer, true);
 
-        // What shows while it is open, above everything else.
+        // What shows while it is open, above everything else and over the whole window.
         let overlay = cx.element();
-        cx.bind_layout(overlay, || inset(0.0));
+        cx.bind_layout(overlay, move || window_box(window.get()));
         cx.set_pass_through(overlay, true);
-        cx.set_on_top(overlay, true);
+        cx.set_covers_window(overlay, true);
         if let MotionState::Platform(platform) = &motion {
             // The one opacity the scrim and the card fade with.
             let shown = Rc::clone(platform);
@@ -395,7 +412,7 @@ fn scrim_look(theme: &Theme) -> Visual {
     Visual::default().background(theme.colors.scrim)
 }
 
-/// The scrim: it covers the dialog's box around the card, and every touch on it is the dialog's.
+/// The scrim: it covers the window around the card, and every touch on it is the dialog's.
 /// With the island (`settled` given) it draws its own look only at rest.
 fn build_scrim(
     cx: &mut BuildCx,

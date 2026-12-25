@@ -657,6 +657,32 @@ fn glass_tokens(material: GlassMaterial, tier: Tier, dark: bool) -> GlassTokens 
     )
 }
 
+/// `style` with the edge of glass in an inactive window, measured on macOS 27.3: the active glass's
+/// line, which in dark goes all round Regular and is stronger round Clear, there being no bright rim.
+fn with_inactive_edge(
+    style: GlassStyle,
+    material: GlassMaterial,
+    tier: Tier,
+    dark: bool,
+) -> GlassStyle {
+    let clear = matches!(material, GlassMaterial::Clear);
+    match (tier, clear, dark) {
+        (Tier::Panel, ..) | (_, _, false) => with_edge(style, material, tier, dark),
+        (_, true, true) => style.with_outline(0.5, -0.25, 0.78),
+        (_, false, true) => style.with_outline(0.5, 0.4, 0.9),
+    }
+}
+
+/// The glass of a window that is not the active one, as macOS draws it: still glass, with no lens, no
+/// light at the rim and no shadow of its own ([`model::inactive_anchors`]).
+fn inactive_glass(material: GlassMaterial, tier: Tier, dark: bool) -> GlassTokens {
+    let base = GlassStyle::new(tint(material, tier, dark), fallback(tier, dark));
+    let base = with_inactive_edge(base, material, tier, dark);
+    GlassTokens::from_anchors(
+        model::inactive_anchors(dark, material).map(|[small, large]| base.with_model(small, large)),
+    )
+}
+
 /// Reduce Transparency's blur: Regular's widest, its large surfaces' in dark.
 const FROSTED_BLUR_DP: f32 = 34.0;
 
@@ -680,7 +706,7 @@ fn frosted(tier: Tier, dark: bool) -> GlassTokens {
 }
 
 /// The opaque fallback fill in place of glass: with Increase Contrast, which gives it a 1 dp edge,
-/// and with power saving.
+/// with power saving, and where the platform blurs nothing.
 fn opaque(tier: Tier, input: LookInput) -> GlassTokens {
     let fill = fallback(tier, input.dark);
     let style = GlassStyle::new(fill, fill);
@@ -691,13 +717,17 @@ fn opaque(tier: Tier, input: LookInput) -> GlassTokens {
     })
 }
 
-/// A glass surface of `tier`. The settings of the device win over the app's choices: Increase
-/// Contrast and power saving over Reduce Transparency, and all three over the material.
+/// A glass surface of `tier`. The settings of the device win over the app's choices: what makes it
+/// opaque (Increase Contrast, power saving, a platform that blurs nothing) over Reduce Transparency,
+/// that over an inactive window, and all of them over the material.
 fn glass_surface(tier: Tier, input: LookInput) -> Material {
-    Material::Glass(if input.increase_contrast || input.power_saving {
+    let is_opaque = input.increase_contrast || input.power_saving || !input.backdrop_blur_available;
+    Material::Glass(if is_opaque {
         opaque(tier, input)
     } else if input.reduce_transparency {
         frosted(tier, input.dark)
+    } else if !input.window_active {
+        inactive_glass(input.glass_material, tier, input.dark)
     } else {
         glass_tokens(input.glass_material, tier, input.dark)
     })

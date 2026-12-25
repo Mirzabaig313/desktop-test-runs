@@ -29,8 +29,10 @@ pub mod free_spy;
 pub mod heap;
 pub mod images;
 mod native;
+pub mod plugin;
 mod pointer;
 mod steady;
+pub mod wire_vectors;
 
 /// The tree's types, so a test needs no `accesskit` dependency of its own.
 pub use accesskit;

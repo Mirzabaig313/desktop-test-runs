@@ -5,7 +5,7 @@ use std::sync::Arc;
 use accesskit::TreeUpdate;
 use framebind_core::image::ImageDecoder;
 use framebind_core::plugin::TestNative;
-use framebind_core::{App, Edges, FrameOutput, HostValues, Scene, TextPainter, View};
+use framebind_core::{App, BuildCx, Edges, FrameOutput, HostValues, Scene, TextPainter, View};
 
 use crate::font::painter;
 
@@ -105,6 +105,12 @@ impl TestApp {
     /// An app showing `root`'s view, at [`TestAppConfig::default`].
     pub fn new<V: View>(root: impl FnOnce() -> V) -> TestApp {
         TestApp::from_config(TestAppConfig::default(), root)
+    }
+
+    /// An app whose root is one empty element, at [`TestAppConfig::default`], with no native
+    /// side: for a test of a plugin's calls, which needs a runtime and a bridge but no view.
+    pub fn bare() -> TestApp {
+        TestApp::new(|| |cx: &mut BuildCx| cx.element())
     }
 
     /// An app showing `root`'s view, set up by `config`. It sets the viewport and the safe

@@ -93,6 +93,23 @@ fn a_release_then_create_replaces_the_slot() {
 }
 
 #[test]
+fn a_forgotten_slot_takes_a_create_again() {
+    // The backend failed the slot's create on the GPU: the cache takes the slot back with no
+    // release and may create into it again.
+    let mut plan = plan_with_used(1);
+    plan.forget(TextureSlot::new(0));
+    let mut pending = Vec::new();
+    let warnings = queue(&mut plan, &mut pending, vec![create(0, 1, 1)]);
+    assert_eq!(warnings, [] as [&str; 0]);
+    assert_eq!(steps(&pending), [(0, true)]);
+    // A release of it, with nothing queued since, is refused as of a free slot.
+    let mut plan = plan_with_used(1);
+    plan.forget(TextureSlot::new(0));
+    let warnings = queue(&mut plan, &mut Vec::new(), vec![release(0)]);
+    assert_eq!(warnings, [WARN_PICTURE_UPLOAD_INVALID]);
+}
+
+#[test]
 fn a_create_into_a_used_slot_is_dropped() {
     let mut plan = plan_with_used(1);
     let mut pending = Vec::new();

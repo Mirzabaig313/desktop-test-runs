@@ -49,6 +49,7 @@
 use std::ops::Range;
 
 use crate::backend::Atlas;
+use crate::backend::{SlotSet, TextureSlot};
 use crate::frame::{AtlasUse, PassPlan};
 use crate::geometry::Size;
 use crate::lines::{LineRoute, LineRoutes};
@@ -59,6 +60,7 @@ use crate::pack::{
 };
 use crate::pipelines::{PipelineSet, RenderPassUse};
 use crate::scene::{Batch, Kind, Scene, kind_index};
+use crate::scene::{Clipped, Picture};
 
 #[cfg(any(test, feature = "glass"))]
 #[cfg_attr(
@@ -594,7 +596,10 @@ impl PipelineRef {
     /// The layout, push constants and descriptor set of this pipeline's bind. They follow the
     /// scene kind the pipeline draws: a glyph kind samples its own atlas through the glyph
     /// layout; every other pipeline, the flat opaque ones included, samples nothing, uses the
-    /// plain layout and pushes the viewport only (its atlas size is the grey one, unread).
+    /// plain layout and pushes the viewport only (its atlas size is the grey one, unread). A
+    /// picture samples its slot's texture through the glyph layout with no atlas set: each
+    /// [`Step::Texture`] binds the slot's set and pushes the texture's size, so the grey atlas
+    /// size the bind pushes is unread.
     pub(crate) fn binding(self) -> Binding {
         let kind = match self {
             PipelineRef::Kind(_, kind) | PipelineRef::PassB(kind) => Some(kind),
@@ -609,8 +614,9 @@ impl PipelineRef {
                 None
             }
         };
+        let textured = sampled.is_some() || kind == Some(Kind::Picture);
         Binding {
-            layout: if sampled.is_some() {
+            layout: if textured {
                 BindLayout::Glyph
             } else {
                 BindLayout::Plain
@@ -629,6 +635,10 @@ pub(crate) enum Step {
     Bind { pipeline: PipelineRef, array: usize },
     /// Push the paint-order number of the grey glyph batch about to be drawn.
     GlyphBase(u32),
+    /// Bind the texture of picture slot `slot` for the bound picture pipeline, and push its width
+    /// and height as the atlas size, for the draws that follow until the next step of this kind.
+    /// It comes after the bind and before each run of pictures of one slot.
+    Texture(TextureSlot),
     /// Draw `count` instances of the bound array from instance `first`.
     Draw { first: u32, count: u32 },
 }
@@ -671,11 +681,82 @@ pub(crate) struct DrawPlan<'a> {
     pub(crate) runs: &'a [Run],
     /// The routes of the frame's lines, when the clamped set routes them.
     pub(crate) routes: &'a LineRoutes,
+    /// The slots of the frame's pictures, and which of them hold a texture.
+    pub(crate) textures: PictureTextures<'a>,
+}
+
+/// Counted once for a frame in which a picture's slot holds no texture: nothing is drawn for that
+/// picture, and its slot is one of [`PlannedFrame::missing_pictures`].
+pub(crate) const WARN_PICTURE_MISSING: &str = "PictureMissing";
+
+/// Where a frame's pictures take their texels from, as the draw plan reads it.
+#[derive(Clone, Copy)]
+pub(crate) struct PictureTextures<'a> {
+    /// The scene's pictures in push order: a picture batch's range indexes them. A picture past
+    /// the list draws nothing.
+    pub(crate) pictures: &'a [Clipped<Picture>],
+    /// The slots that hold a texture the backend can bind. A picture of any other slot draws
+    /// nothing.
+    pub(crate) held: SlotSet,
+}
+
+/// What [`plan_draws`] found besides the steps it gave.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PlannedFrame {
+    /// The slots of the pictures that drew nothing because their slot holds no texture: the slots
+    /// the frame marks failed. A slot at or past [`crate::backend::MAX_PICTURE_TEXTURES`] has no
+    /// place in the set; [`Self::any_missing`] still counts it.
+    pub(crate) missing_pictures: SlotSet,
+    /// Whether any picture drew nothing for want of a texture, its slot in the set or not.
+    pub(crate) any_missing: bool,
+}
+
+#[cfg_attr(
+    all(not(test), target_os = "ios"),
+    expect(
+        dead_code,
+        reason = "on iOS the Vulkan backend, the one backend that counts the warning, is not built"
+    )
+)]
+impl PlannedFrame {
+    /// The frame's one warning for its missing pictures, however many pictures and slots it
+    /// has; `None` when every picture found its texture.
+    pub(crate) fn warning(self) -> Option<&'static str> {
+        self.any_missing.then_some(WARN_PICTURE_MISSING)
+    }
+}
+
+/// The runs of `range` (a picture batch's range of `pictures`) whose pictures share one slot, each
+/// with that slot, in order. A picture past `pictures` ends the runs.
+pub(crate) fn picture_runs(
+    pictures: &[Clipped<Picture>],
+    range: Range<u32>,
+) -> impl Iterator<Item = (TextureSlot, Range<u32>)> + '_ {
+    let end = range
+        .end
+        .min(u32::try_from(pictures.len()).unwrap_or(u32::MAX));
+    let slot_of = move |i: u32| pictures[i as usize].item.texture;
+    let mut next = range.start;
+    std::iter::from_fn(move || {
+        if next >= end {
+            return None;
+        }
+        let (slot, first) = (slot_of(next), next);
+        next += 1;
+        while next < end && slot_of(next) == slot {
+            next += 1;
+        }
+        Some((slot, first..next))
+    })
 }
 
 /// Gives each step of the frame to `emit`, in order: pass A for a depth frame, then every batch
-/// of `batches`. It allocates nothing.
-pub(crate) fn plan_draws(plan: &DrawPlan<'_>, batches: &[Batch], emit: &mut impl FnMut(Step)) {
+/// of `batches`. It allocates nothing. It returns the slots of the pictures it drew nothing for.
+pub(crate) fn plan_draws(
+    plan: &DrawPlan<'_>,
+    batches: &[Batch],
+    emit: &mut impl FnMut(Step),
+) -> PlannedFrame {
     let sequencer = (plan.layout == FrameLayout::Depth).then(Sequencer::new);
     let mut walk = Walk {
         plan,
@@ -683,10 +764,16 @@ pub(crate) fn plan_draws(plan: &DrawPlan<'_>, batches: &[Batch], emit: &mut impl
         bound: None,
         sequencer,
         next_run: 0,
+        missing: SlotSet::new(),
+        any_missing: false,
     };
     walk.pass_a();
     for batch in batches {
         walk.batch(batch);
+    }
+    PlannedFrame {
+        missing_pictures: walk.missing,
+        any_missing: walk.any_missing,
     }
 }
 
@@ -700,6 +787,10 @@ struct Walk<'a, F> {
     sequencer: Option<Sequencer>,
     /// The first run no quad batch has drawn.
     next_run: usize,
+    /// The slots of the pictures drawn as nothing, for want of a texture.
+    missing: SlotSet,
+    /// Whether any picture was drawn as nothing, a slot past the set's bound included.
+    any_missing: bool,
 }
 
 impl<F: FnMut(Step)> Walk<'_, F> {
@@ -724,6 +815,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         match batch.kind {
             Kind::Quad if split => self.quad_runs(batch),
             Kind::Line => self.lines(batch),
+            Kind::Picture => self.pictures(batch),
             Kind::Glass if self.plan.layout != FrameLayout::Depth => self.glass(batch),
             _ => self.instances(batch, base),
         }
@@ -734,9 +826,8 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         match kind {
             Kind::Glyph => self.plan.atlases.grey,
             Kind::ColorGlyph => self.plan.atlases.color,
-            // No backend has picture textures, so a picture batch draws nothing.
-            Kind::Picture => false,
-            Kind::Shadow | Kind::Glass | Kind::Quad | Kind::Line => true,
+            // A picture's texture is its slot's, which each run checks for itself.
+            Kind::Shadow | Kind::Glass | Kind::Quad | Kind::Picture | Kind::Line => true,
         }
     }
 
@@ -773,6 +864,25 @@ impl<F: FnMut(Step)> Walk<'_, F> {
             (self.emit)(Step::GlyphBase(base));
         }
         self.draw(range);
+    }
+
+    /// A batch of pictures: for each run of one slot, the slot's texture, then one draw. A run
+    /// whose slot holds no texture draws nothing and its slot is marked missing.
+    fn pictures(&mut self, batch: &Batch) {
+        let Some(range) = self.kept(batch) else {
+            return;
+        };
+        let textures = self.plan.textures;
+        for (slot, run) in picture_runs(textures.pictures, range) {
+            if !textures.held.contains(slot) {
+                self.missing.insert(slot);
+                self.any_missing = true;
+                continue;
+            }
+            self.bind(self.pipeline_of(Kind::Picture), kind_index(Kind::Picture));
+            (self.emit)(Step::Texture(slot));
+            self.draw(run);
+        }
     }
 
     /// A batch of glass in the colour-only pass: one draw for each run of surfaces drawn as glass from

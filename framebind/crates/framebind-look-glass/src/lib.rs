@@ -26,8 +26,11 @@
 //! widgets ask the renderer for glass on those surfaces; a backend without the glass pass draws
 //! each as its fallback fill. The `Blur` material is Regular's model with no lens and no rim
 //! light. With Reduce Transparency the glass is Regular's most tinted anchor with a wide blur and no
-//! sharp read, at every level; with Increase Contrast or power saving the tokens are opaque
-//! and the surface is a plain fill, and Increase Contrast also gives it a 1 dp border.
+//! sharp read, at every level; with Increase Contrast or power saving, or where the platform blurs
+//! nothing, the tokens are opaque
+//! and the surface is a plain fill, and Increase Contrast also gives it a 1 dp border. In a window that
+//! is not the active one ([`Env::window_active`](framebind_core::Env::window_active)) the glass is
+//! macOS's own there: one blur under a tone, with no lens, no rim light and no shadow of its own.
 //!
 //! An app's accent goes through [`Look::with_accent`](framebind_widgets::Look::with_accent): it
 //! replaces `Primary` and `PrimaryFill`, and the focus ring, the pressed fill and a sidebar's

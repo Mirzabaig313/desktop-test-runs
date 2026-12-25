@@ -185,6 +185,7 @@ fn the_line_has_one_key_per_field() {
         glyph,
         color_glyph,
         line,
+        picture,
         outside_clip,
         hidden,
         surface_px,
@@ -229,6 +230,7 @@ fn the_line_has_one_key_per_field() {
         ("line", line),
         ("outside_clip", outside_clip),
         ("hidden", hidden),
+        ("picture", picture),
     ] {
         // Named in full, so a field added to a class is a compile error here too.
         let ClassCost { instances, area_px } = class;

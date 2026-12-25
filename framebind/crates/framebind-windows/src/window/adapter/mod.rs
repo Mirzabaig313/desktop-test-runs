@@ -200,6 +200,10 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
                 let next = driver.wheel(wheel, settings, origin, now_ns);
                 (next.is_some(), next)
             }
+            InputMessage::Touchpad(scroll) => {
+                let next = driver.touchpad(scroll, now_ns);
+                (next.is_some(), next)
+            }
             InputMessage::Key {
                 message,
                 mods,

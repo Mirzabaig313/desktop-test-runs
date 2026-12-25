@@ -7,8 +7,9 @@ use framebind_core::testing::{self, AppCounts};
 use framebind_core::{BackEvent, ClassCost, FrameReport, Key, KeyEvent, Modifiers, Scene};
 use framebind_widgets::default_theme;
 
-use super::accessibility::{act, holding, one, tree};
+use super::accessibility::{act, holding, line_holding, one, tree};
 use super::scene_set::Shown;
+use super::support::refresh;
 use super::{FRAME_NS, H, Phone, SCALE, W, phone, quads, settle_app_with_clear};
 use crate::lab::{REPORT_WAIT_MS, RUN_FRAMES};
 use crate::scene_set::{Calibration, Config, SceneId, Step, Timer};
@@ -116,30 +117,13 @@ fn list_pages(p: &mut Phone) -> Vec<TreeUpdate> {
     trees
 }
 
-/// The text of the one label that holds `needle`.
-fn line(u: &TreeUpdate, needle: &str) -> String {
-    let found = holding(u, needle);
-    assert_eq!(found.len(), 1, "one line holds {needle:?}");
-    let (_, node) = u
-        .nodes
-        .iter()
-        .find(|(id, _)| *id == found[0])
-        .expect("node");
-    node.value().or(node.label()).expect("text").to_owned()
-}
-
 fn run_counter(p: &mut Phone) -> String {
-    line(&tree(&mut p.app), "Frames run")
+    line_holding(&tree(&mut p.app), "Frames run")
 }
 
 /// Whether the lab page shows the list of frames: its prompt is on the page.
 fn shows_chooser(p: &mut Phone) -> bool {
     !holding(&tree(&mut p.app), "Choose a frame").is_empty()
-}
-
-/// Leaving a scene builds a new navigator: the phone's handle must follow.
-fn refresh(p: &mut Phone) {
-    p.g = crate::probe().expect("the gallery's shell is built");
 }
 
 /// Everything a scene hands the renderer except atlas coordinates, which depend on what the
@@ -528,7 +512,7 @@ fn a_timed_out_run_keeps_no_old_numbers() {
     leave(&mut p, SceneId::CardFeed, 0);
     let u = tree(&mut p.app);
     assert_eq!(
-        line(&u, "Last run"),
+        line_holding(&u, "Last run"),
         "Last run, S2 Card feed: top: ui -- ms · render -- ms · gpu -- ms · replay -- ms"
     );
 }
@@ -590,7 +574,7 @@ fn a_scene_runs_numbers_reach_the_list() {
     leave(&mut p, SceneId::CardFeed, 0);
     let u = tree(&mut p.app);
     assert_eq!(
-        line(&u, "Last run"),
+        line_holding(&u, "Last run"),
         "Last run, S2 Card feed: top: ui 0.51 ms · render 0.12 ms · gpu 0.09 ms · replay 0.20 ms"
     );
 }

@@ -1090,8 +1090,8 @@ fn the_card_follows_the_dark_theme() {
     p.app.set_system_dark(true);
     scroll_to_the_card(&mut p);
     let scene = p.settle();
-    // The page has Back in view, and Cancel above the card; the card adds the tonal buttons
-    // below its first row.
+    // Cancel above the card, and the card's tonal buttons below its first row (the bar's Back is
+    // an icon button, with no fill).
     assert!(tonal(&scene, true).len() >= 8, "{:?}", tonal(&scene, true));
     assert_eq!(
         tonal(&scene, false),

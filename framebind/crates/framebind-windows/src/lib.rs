@@ -100,6 +100,11 @@ mod log_sink;
     not(any(test, target_os = "windows")),
     expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
+mod manipulation;
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
+)]
 mod messages;
 #[cfg_attr(
     not(any(test, target_os = "windows")),

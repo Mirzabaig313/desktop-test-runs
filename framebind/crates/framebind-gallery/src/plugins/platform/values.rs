@@ -4,15 +4,13 @@
 
 use framebind_core::{
     Align, AppFolders, AppVersion, BuildCx, DeviceInfo, Dimension, ElementId, LayoutStyle,
-    Lifecycle, LiveRegion, Rgba, Semantics, View, Visual, app_folders, app_version, device_info,
-    effect,
+    Lifecycle, Rgba, Semantics, View, Visual, app_folders, app_version, device_info, effect,
 };
-use framebind_widgets::{RADIUS, SPACE, card, column, row, switch_row};
+use framebind_widgets::{RADIUS, SPACE, column, row, switch_row, text};
 
 use super::rebuilt;
-use crate::card_header;
 use crate::lab::LookSwitch;
-use crate::plugins::result_line;
+use crate::{card_header, edge_card};
 
 /// The side of an accent swatch, in dp, the twin's `SWATCH_DP`.
 const SWATCH_DP: f32 = 24.0;
@@ -29,38 +27,35 @@ pub(crate) fn values_card(looks: LookSwitch) -> impl View {
         let folders = format!("Folders: {}", folders_text(app_folders().as_ref()));
         let version = format!("App version: {}", version_text(app_version().as_ref()));
         let device = format!("Device: {}", device_text(device_info().as_ref()));
-        card((
-            card_header("Platform values", "host values"),
-            result_line("Locale", LiveRegion::Off, move || {
-                format!("Locale: {}", env.locale.get().tag())
-            }),
-            result_line("Lifecycle", LiveRegion::Off, move || {
-                format!("Lifecycle: {}", lifecycle_word(env.lifecycle.get()))
-            }),
-            result_line("Folders", LiveRegion::Off, move || folders.clone()),
-            result_line("App version", LiveRegion::Off, move || version.clone()),
-            result_line("Device", LiveRegion::Off, move || device.clone()),
-            rebuilt(move || -> Option<Box<dyn View>> {
-                Some(match env.system_accent.get() {
-                    Some(accent) => Box::new(
-                        column((
-                            accent_line("Accent light", accent.light),
-                            accent_line("Accent dark", accent.dark),
-                        ))
-                        .gap(SPACE.s),
-                    ),
-                    None => Box::new(result_line("Accent", LiveRegion::Off, || {
-                        format!("Accent: {NONE}")
-                    })),
-                })
-            }),
-            switch_row("Use system accent")
+        edge_card(
+            column((
+                card_header("Platform values", "host values"),
+                text(move || format!("Locale: {}", env.locale.get().tag())).name("Locale"),
+                text(move || format!("Lifecycle: {}", lifecycle_word(env.lifecycle.get())))
+                    .name("Lifecycle"),
+                text(move || folders.clone()).name("Folders"),
+                text(move || version.clone()).name("App version"),
+                text(move || device.clone()).name("Device"),
+                rebuilt(move || -> Option<Box<dyn View>> {
+                    Some(match env.system_accent.get() {
+                        Some(accent) => Box::new(
+                            column((
+                                accent_line("Accent light", accent.light),
+                                accent_line("Accent dark", accent.dark),
+                            ))
+                            .gap(SPACE.s),
+                        ),
+                        None => Box::new(text(|| format!("Accent: {NONE}")).name("Accent")),
+                    })
+                }),
+            ))
+            .gap(SPACE.s),
+            (switch_row("Use system accent")
                 .toggled(move || looks.uses_system_accent())
                 .on_change(move |on| {
                     looks.use_system_accent(on, env.system_accent.get_untracked());
-                }),
-        ))
-        .gap(SPACE.s)
+                }),),
+        )
         .build(cx)
     }
 }
@@ -129,9 +124,7 @@ fn hex(color: Rgba) -> String {
 fn accent_line(name: &'static str, color: Rgba) -> impl View {
     row((
         swatch(color),
-        result_line(name, LiveRegion::Off, move || {
-            format!("{name}: {}", hex(color))
-        }),
+        text(move || format!("{name}: {}", hex(color))).name(name),
     ))
     .align(Align::Center)
     .gap(SPACE.s)

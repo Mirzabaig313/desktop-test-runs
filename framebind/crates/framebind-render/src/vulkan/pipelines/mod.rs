@@ -14,6 +14,7 @@ use self::pass_b::{
     PASS_B_CLIP_TESTED_LINE, PASS_B_VARIANTS,
 };
 use super::depth::create_depth_pass;
+use super::pictures::{PicturePipelines, PictureVariant};
 use super::vk_err;
 use crate::backend::{Atlas, RenderError};
 use crate::draw_plan::PipelineRef;
@@ -23,6 +24,7 @@ use crate::pipelines::{
     PUSH_CONSTANT_BYTES, PipelineSet, QUAD_LAYOUT, RenderPassUse, SHADOW_LAYOUT,
 };
 use crate::scene::Kind;
+use crate::shaders::PictureForm;
 use crate::shaders::{
     COLOR_GLYPH, COLOR_GLYPH_CLAMPED, COLOR_GLYPH_POSITION, GLYPH, GLYPH_CLAMPED, GLYPH_POSITION,
     LINE, LINE_CLAMPED, OPAQUE, QUAD, QUAD_CLAMPED, QUAD_POSITION, SHADOW, SHADOW_CLAMPED,
@@ -143,6 +145,8 @@ pub(crate) struct Pipelines {
     /// Pass B's pipelines, parallel to [`PASS_B_VARIANTS`]; null until
     /// [`Self::create_depth_groups`] makes them.
     pass_b: [vk::Pipeline; PASS_B_VARIANTS.len()],
+    /// The picture pipeline of each set and of pass B, each made with its set or group.
+    pictures: PicturePipelines,
     /// The nearest-texel sampler of an atlas set's binding 1.
     sampler: vk::Sampler,
     /// The linear sampler of an atlas set's binding 2, for glyphs drawn scaled.
@@ -173,6 +177,7 @@ impl Pipelines {
             depth_pass: vk::RenderPass::null(),
             opaque_depth: vk::Pipeline::null(),
             pass_b: [vk::Pipeline::null(); PASS_B_VARIANTS.len()],
+            pictures: PicturePipelines::null(PictureForm::Unorm),
             sampler: vk::Sampler::null(),
             linear_sampler: vk::Sampler::null(),
             pool: vk::DescriptorPool::null(),
@@ -181,10 +186,18 @@ impl Pipelines {
         }
     }
 
+    /// The render pass, today's pipelines, the interpolated picture pipeline in `form` and the
+    /// atlases' sets; the other sets, and their picture pipelines, come later.
+    ///
     /// # Safety
     /// `device` must be valid.
-    pub unsafe fn new(device: &ash::Device, format: vk::Format) -> Result<Self, RenderError> {
+    pub unsafe fn new(
+        device: &ash::Device,
+        format: vk::Format,
+        form: PictureForm,
+    ) -> Result<Self, RenderError> {
         let mut p = Self::null();
+        p.pictures = PicturePipelines::null(form);
         // SAFETY: valid device (caller); on error every handle made so far is
         // destroyed (destroying a null handle is a no-op) and never used.
         match unsafe { p.fill(device, format) } {
@@ -285,15 +298,45 @@ impl Pipelines {
                 &COLOR_GLYPH_LAYOUT,
                 state,
             )?;
+            self.make_picture(d, self.render_pass, PictureVariant::Interpolated, state)?;
         }
         Ok(())
     }
 
+    /// Makes the picture pipeline of `variant` in `render_pass` with the glyph layout and
+    /// `state`, in the form chosen at start. One that exists already is kept.
+    ///
+    /// # Safety
+    /// `d` made the render pass and the layouts, and `state` fits `render_pass` (depth state only
+    /// in the depth pass).
+    unsafe fn make_picture(
+        &mut self,
+        d: &ash::Device,
+        render_pass: vk::RenderPass,
+        variant: PictureVariant,
+        state: FixedState,
+    ) -> Result<(), RenderError> {
+        if self.pictures.get(variant) != vk::Pipeline::null() {
+            return Ok(());
+        }
+        let words = self.pictures.words(variant);
+        let layout = PicturePipelines::layout(variant);
+        // SAFETY: the caller's duty. Every picture shader reads the glyph atlases' set (texture at
+        // 0, the two samplers at 1 and 2) and the 48-byte push block from the vertex stage, and
+        // takes `PICTURE_LAYOUT`, or `PICTURE_DEPTH_LAYOUT` for pass B, as its inputs
+        // (`picture_inputs_follow_the_instance_layout` in `tests/shader_layout.rs`,
+        // `the_depth_picture_layout_adds_only_the_sequence`), so the glyph layout fits it.
+        let pipeline =
+            unsafe { create_pipeline(d, render_pass, self.glyph_layout, words, layout, state) }?;
+        self.pictures.put(variant, pipeline);
+        Ok(())
+    }
+
     /// The pipeline that draws `kind` from `set`: a null handle for a kind of the position or
-    /// the clamped set before [`Self::create_position_set`] or [`Self::create_clamped_set`] has
-    /// made it, and in every set for glass and a picture, which have no pipeline. `VulkanBackend`
-    /// chooses either set only after that call succeeded, and the draw plan draws a glass batch
-    /// with the quad's pipeline and no picture batch, so a draw does not meet the null handle. In
+    /// the clamped set (the picture's among them) before [`Self::create_position_set`] or
+    /// [`Self::create_clamped_set`] has made it, and in every set for glass, which has no
+    /// pipeline. `VulkanBackend` chooses either set only after that call succeeded, and the draw
+    /// plan draws a glass batch with the quad's pipeline, so a draw does not meet the null handle. In
     /// the clamped set the line is the one with no clip test, which draws only a line that lies
     /// inside its clip: a draw of lines takes [`Self::line_pipeline`], by each line's route.
     pub fn pipeline(&self, set: PipelineSet, kind: Kind) -> vk::Pipeline {
@@ -316,12 +359,17 @@ impl Pipelines {
             // No glass pipeline is made: the draw plan draws glass with the quad's.
             Kind::Glass => vk::Pipeline::null(),
             Kind::Quad => self.quad,
-            // No picture pipeline is made: the draw plan draws no picture batch.
-            Kind::Picture => vk::Pipeline::null(),
+            Kind::Picture => self.picture_pipeline(set),
             Kind::Line => self.line,
             Kind::Glyph => self.glyph,
             Kind::ColorGlyph => self.color_glyph,
         }
+    }
+
+    /// The picture pipeline of the colour-only pass's `set`: a null handle before its set was
+    /// made.
+    fn picture_pipeline(&self, set: PipelineSet) -> vk::Pipeline {
+        self.pictures.for_set(set)
     }
 
     /// The pipeline that draws a line of `route` in `pass`. In the colour-only pass, under the
@@ -356,6 +404,7 @@ impl Pipelines {
             PipelineRef::Line(route, pass) => self.line_pipeline(route, pass),
             // No glass pipeline is made: this backend's frames draw every surface as its fallback.
             PipelineRef::Glass { .. } => vk::Pipeline::null(),
+            PipelineRef::PassB(Kind::Picture) => self.pictures.get(PictureVariant::Depth),
             PipelineRef::PassB(kind) => PASS_B_VARIANTS
                 .iter()
                 .position(|variant| variant.kind == kind)
@@ -368,6 +417,7 @@ impl Pipelines {
     /// Whether every pipeline of the clamped set exists.
     pub fn has_clamped_set(&self) -> bool {
         self.clamped.iter().all(|p| *p != vk::Pipeline::null())
+            && self.pictures.get(PictureVariant::Clamped) != vk::Pipeline::null()
     }
 
     /// Makes the position set beside today's pipelines, in the same render pass and with the
@@ -379,15 +429,17 @@ impl Pipelines {
     /// command buffer may be recording a draw that replaces these pipelines (none does: they
     /// are only added).
     pub unsafe fn create_position_set(&mut self, d: &ash::Device) -> Result<(), RenderError> {
+        let state = group_plan(PipelineGroup::Position).state;
         // SAFETY: the caller's contract; `position` is parallel to `POSITION_VARIANTS`.
         unsafe {
             create_variants(
                 d,
                 (self.render_pass, self.plain_layout, self.glyph_layout),
-                group_plan(PipelineGroup::Position).state,
+                state,
                 &POSITION_VARIANTS,
                 &mut self.position,
-            )
+            )?;
+            self.make_picture(d, self.render_pass, PictureVariant::Position, state)
         }
     }
 
@@ -398,15 +450,17 @@ impl Pipelines {
     /// As [`Self::create_position_set`]: `d` must be the device the render pass and the layouts
     /// were made on, and nothing recorded may be replaced (the call only adds pipelines).
     pub unsafe fn create_clamped_set(&mut self, d: &ash::Device) -> Result<(), RenderError> {
+        let state = group_plan(PipelineGroup::Clamped).state;
         // SAFETY: the caller's contract; `clamped` is parallel to `CLAMPED_VARIANTS`.
         unsafe {
             create_variants(
                 d,
                 (self.render_pass, self.plain_layout, self.glyph_layout),
-                group_plan(PipelineGroup::Clamped).state,
+                state,
                 &CLAMPED_VARIANTS,
                 &mut self.clamped,
-            )
+            )?;
+            self.make_picture(d, self.render_pass, PictureVariant::Clamped, state)
         }
     }
 
@@ -461,6 +515,7 @@ impl Pipelines {
         self.depth_pass != vk::RenderPass::null()
             && self.opaque_depth != vk::Pipeline::null()
             && self.pass_b.iter().all(|p| *p != vk::Pipeline::null())
+            && self.pictures.get(PictureVariant::Depth) != vk::Pipeline::null()
     }
 
     /// Makes the colour-plus-depth render pass for `colour_format` and the pipelines made for
@@ -499,7 +554,17 @@ impl Pipelines {
             // `depth_pass` has an attachment for (`depth_pass_plan`'s attachment 1).
             unsafe { self.make_depth_group(d, entry, row.state) }?;
         }
-        Ok(())
+        // Pass B's picture pipeline, with pass B's state.
+        // SAFETY: the caller's contract; pass B's state has a depth test, which `depth_pass` has
+        // an attachment for.
+        unsafe {
+            self.make_picture(
+                d,
+                self.depth_pass,
+                PictureVariant::Depth,
+                group_plan(PipelineGroup::PassB).state,
+            )
+        }
     }
 
     /// Makes the pipelines of `entry` in the depth pass with `state`: a `One` entry is
@@ -591,7 +656,33 @@ impl Pipelines {
     /// No pending command buffer may use the set (the caller waits for the
     /// device to be idle), and `view` must stay alive while the set is used.
     pub unsafe fn bind_atlas(&self, d: &ash::Device, atlas: Atlas, view: vk::ImageView) {
-        let set = self.set_for(atlas);
+        // SAFETY: the caller's duty.
+        unsafe { self.write_texture_set(d, self.set_for(atlas), view) };
+    }
+
+    /// The descriptor set layout of the atlases' sets, which the picture sets share.
+    pub(super) fn texture_set_layout(&self) -> vk::DescriptorSetLayout {
+        self.set_layout
+    }
+
+    /// The pool sizes of `sets` sets of the atlases' layout.
+    pub(super) fn texture_pool_sizes(&self, sets: u32) -> Vec<vk::DescriptorPoolSize> {
+        atlas_pool_sizes(sets)
+    }
+
+    /// Writes `set`, a set of the atlases' layout, to name `view` (in
+    /// `SHADER_READ_ONLY_OPTIMAL`) at binding 0 and the nearest and linear samplers at bindings 1
+    /// and 2.
+    ///
+    /// # Safety
+    /// `set` is a set of this device of the atlases' layout, and no pending command buffer binds
+    /// it.
+    pub(super) unsafe fn write_texture_set(
+        &self,
+        d: &ash::Device,
+        set: vk::DescriptorSet,
+        view: vk::ImageView,
+    ) {
         let image = [vk::DescriptorImageInfo {
             sampler: vk::Sampler::null(),
             image_view: view,
@@ -643,6 +734,7 @@ impl Pipelines {
                 d.destroy_pipeline(pipeline, None);
             }
             d.destroy_pipeline(self.opaque_depth, None);
+            self.pictures.destroy(d);
             d.destroy_render_pass(self.depth_pass, None);
             d.destroy_pipeline(self.opaque_runs, None);
             for pipeline in self.clamped.into_iter().chain(self.position) {

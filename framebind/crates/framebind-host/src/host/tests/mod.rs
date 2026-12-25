@@ -30,6 +30,7 @@ mod frame_report;
 mod hover;
 mod key_input;
 mod keyboard;
+mod pictures;
 mod present_time;
 mod purge;
 mod touch;

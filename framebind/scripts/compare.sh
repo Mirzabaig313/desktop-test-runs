@@ -11,9 +11,17 @@
 #                          [--raw <file>]
 #       Scenarios: launch, settled, rest, background, page:<list|gestures|motion|text|fields|
 #       plugins|drawing|widgets|widgets-stepped|list-gpu|feed|sheets|sheets-island|transition|
-#       https>, return:list, battery, size, all (every one but battery, return:list,
-#       page:list-gpu, page:feed, page:sheets, page:sheets-island, page:transition and
-#       page:https).
+#       https|images>, return:list, battery, size, all (every one but battery, return:list,
+#       page:list-gpu, page:feed, page:sheets, page:sheets-island, page:transition,
+#       page:https and page:images).
+#       An arm of an A/B stage, as battery-ab.sh's arms: the gallery in --apps may carry one
+#       renderer switch, `gallery:<key>=<value>` (for example `--apps gallery:picture_atlas=1,compose`),
+#       added to the gallery's renderer value in every scenario of the run; the key is lower-case
+#       letters, digits and `_`, never `open` or `report`, and the whole value stays within the
+#       property's 91 bytes. A gallery that logs `warning=RendererProp` (a pair it ignored) after
+#       its start stops the arm before any row. The app column still reads `gallery`; each gallery
+#       run gains a `renderer_stage` row, and the run's raw file name ends in the switch
+#       (<date>-<scenario>-<key>-<value>.tsv), so the rows of two arms never share a file.
 #       Raw rows are appended to benchmarks/results/android/raw/<date>-<scenario>.tsv, or to
 #       the --raw file. Font scale and display size are recorded with every row. The battery
 #       scenario reads batterystats before and after its window and records the difference; it
@@ -94,19 +102,33 @@
 # gallery opens on its HTTPS lab screen with report=0,open=https, the Compose twin on its HTTPS
 # page with `--es open https`. The labels "Run 1 MiB" and "Run 32 MiB" must be on screen. For each
 # size in turn the script reads its button's place from a UI dump taken just before the tap (a
-# finished run line wraps onto more lines and moves the buttons below it), taps the button, then
-# reads `dumpsys meminfo` back to back from right after the tap (the peak PSS during the run) and
-# takes a UI dump after every third read, until the size's line holds a result. The peak is
-# coarse: each read takes a few hundred ms and runs code in the app, and the dumps fall inside
-# the run, alike for both apps. Each app
-# sends 10 requests one after another and times each from the call to the bytes in hand (Rust's
-# Response, the twin's ByteArray); its line `https size=<1mib|32mib> requests=10 body_bytes=<n>
+# finished run line wraps onto more lines and moves the buttons below it), taps the button, waits
+# HTTPS_START_WAIT_S (since 2026-12-24 each app waits as long between the tap and its first
+# request, so the press feedback, which keeps the CPU clock up, ends first), then reads `dumpsys
+# meminfo` back to back (the peak PSS during the run) and takes a UI dump after every third read,
+# until the size's line holds a result. The peak is coarse: each read takes a few hundred ms and
+# runs code in the app, and the dumps fall inside the run, alike for both apps. Each app sends 10
+# requests one after another and times each from the call to the bytes in hand (Rust's Response,
+# the twin's ByteArray); its line `https size=<1mib|32mib> requests=10 body_bytes=<n>
 # median_us=<n> min_us=<n> max_us=<n>` is the same in both apps, read from the dump's text or
 # content description (parse_https_line). Rows per size: https_<size>_median_us and
 # https_<size>_pss_peak_kb (judged), https_<size>_min_us, _max_us, _requests and _body_bytes
 # (information). After HTTPS_SETTLE_S the memory rows of read_memory are the settled reading. A
 # line `failed=<word>`, or none within HTTPS_MAX_SAMPLES reads, stops the run. Compose only (the
 # platform-views and Flutter twins have no HTTPS page); not part of `all`; 10 runs by default.
+#
+# The Images page (page:images, 2026-12-19): the gallery opens on
+# its Images page as a screen of its own with report=0,open=images, the Compose twin on its
+# Images page with `--es open images` (the platform-views and Flutter twins
+# have none and are refused). The UI dump must hold the hero's label "Mountain by a lake". The
+# window is page:list's: 40 s, ten flings 4 s apart over the thumbnails, forward on the even ones
+# and back on the odd, so the list stays in range; the same frame and CPU rows. Not part of
+# `all`. The gallery's `images=` lines (framebind-host's statistics::images_line, once a second
+# with the `frames=` line once its image cache has done anything) are read from the same logcat
+# read as the `frames=` lines (frame_window, parse_images_stats), in every scenario whose window
+# has such a line, and the twin's, the same line under the tag ComposeTwin, in this scenario.
+# Both become the information rows images_lines, images_decodes, images_decode_p50_us, images_decode_p95_us,
+# images_bytes_held_max and images_evictions.
 #
 # The first frame after a return (return:list, 2026-12-10, part S task 19, G1 and G5): launch, open
 # the List page, send the app Home, wait RETURN_AWAY_S (10 s: past the gallery's wipe and purge on
@@ -889,6 +911,25 @@ parse_host_stats() {
       printf "lines=%d frames_min=%d ui_avg_us=%d ui_p99_us=%d render_avg_us=%d render_p99_us=%d\n", n, fmin, median(ua, n), up, median(ra, n), rp
     }'
 }
+# The gallery's `images=<decodes> decode_p50_us=<n> decode_p95_us=<n> bytes_held=<n>
+# evictions=<n>` lines (logcat): the number of lines; the last line's decodes and evictions
+# (counts since the app started) and its decode_p50_us and decode_p95_us (the cache's own
+# percentiles of its last 64 decodes); the largest bytes_held. Nothing when there is none. Only
+# a line whose message starts with images= counts, so the lab's `retention images=` lines do not.
+parse_images_stats() {
+  tr -d '\r' | awk '
+    function val(k,   i, s) { i = index($0, " " k "="); if (i == 0) return ""; s = substr($0, i + length(k) + 2); sub(/ .*$/, "", s); return s + 0 }
+    /(^|: )images=[0-9]/ {
+      n++
+      s = $0; sub(/^.*images=/, "", s); sub(/ .*$/, "", s); decodes = s + 0
+      p50 = val("decode_p50_us"); p95 = val("decode_p95_us"); evictions = val("evictions")
+      held = val("bytes_held"); if (n == 1 || held > held_max) held_max = held
+    }
+    END {
+      if (n == 0) exit
+      printf "lines=%d decodes=%d decode_p50_us=%d decode_p95_us=%d bytes_held_max=%d evictions=%d\n", n, decodes, p50, p95, held_max, evictions
+    }'
+}
 # `dumpsys gfxinfo <pkg>` (the twin's HWUI frames): the first 50th, 90th and 99th percentiles, ms.
 parse_gfxinfo() {
   tr -d '\r' | awk '
@@ -1466,12 +1507,13 @@ frame_window() {
   esac
   p="$(app_pkg "$app")"
   W_FRAMES="" W_PERIOD_MIN="" W_PERIOD_MAX="" W_SUSPECT="" W_TICKS="" W_ELAPSED_CS=""
-  W_TIMESTATS="" W_VOTE="" W_INTERNAL="" W_MISMATCH="" W_GPU=""
+  W_TIMESTATS="" W_VOTE="" W_INTERNAL="" W_MISMATCH="" W_GPU="" W_IMAGES=""
   adb shell dumpsys SurfaceFlinger --timestats -clear >/dev/null
   if [ "$app" = gallery ]; then
     t0="$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"
   elif reads_gfxinfo "$app"; then
     adb shell dumpsys gfxinfo "$p" reset >/dev/null
+    if twin_logs_images "$app"; then t0="$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"; fi
   fi
   pid="$(app_pid)"
   if [ -z "$pid" ]; then
@@ -1535,11 +1577,22 @@ frame_window() {
     log="$(adb logcat -d -T "$t0" -s Framebind:I)" || log=""
     W_INTERNAL="$(parse_host_stats <<<"$log")"
     W_GPU="$(parse_report_gpu <<<"$log")"
+    W_IMAGES="$(parse_images_stats <<<"$log")"
   elif reads_gfxinfo "$app"; then
     out="$(adb shell dumpsys gfxinfo "$p")" || out=""
     W_INTERNAL="$(parse_gfxinfo <<<"$out")"
     W_GPU="$(parse_gfxinfo_gpu <<<"$out")"
+    if [ -n "$t0" ]; then
+      log="$(adb logcat -d -T "$t0" -s ComposeTwin:I)" || log=""
+      W_IMAGES="$(parse_images_stats <<<"$log")"
+    fi
   fi
+}
+# Whether app $1 logs `images=` lines in this scenario: the Compose twin's Images page logs the
+# gallery's line, field for field, under the tag ComposeTwin (benchmarks/android-compose,
+# ImagesModel.kt), so page:images reads both apps with parse_images_stats.
+twin_logs_images() {
+  [ "$1" = compose ] && [ "${sc:-}" = page:images ]
 }
 # The statistics of one window from what frame_window gathered (A_* globals): the baseline poll,
 # the polls, the input records, /proc at both ends, the clock offset (empty: unknown) and the
@@ -1600,10 +1653,11 @@ raw_header_ok() {
 # The raw file of scenario $1: --raw, or the day's file of the scenario; a run with the Compose
 # app has a file of its own, so its rows never share a set with the twin's.
 raw_file() {
-  local part=""
+  local part="" stage=""
   if uses_compose; then part="compose-"; fi
   if uses_flutter; then part="flutter-"; fi
-  echo "${raw_out:-$framebind_dir/benchmarks/results/android/raw/$(date +%F)-$part${1//:/-}.tsv}"
+  if [ -n "${GALLERY_STAGE:-}" ]; then stage="-${GALLERY_STAGE//=/-}"; fi
+  echo "${raw_out:-$framebind_dir/benchmarks/results/android/raw/$(date +%F)-$part${1//:/-}$stage.tsv}"
 }
 # Whether the Compose app is one of APPS.
 uses_compose() {
@@ -1647,6 +1701,12 @@ check_third_app() {
           return 1
         fi
         ;;
+      page:images)
+        if uses_flutter; then
+          echo "error: the Flutter twin has no Images page; page:images runs against Compose (--apps gallery,compose)" >&2
+          return 1
+        fi
+        ;;
       page:list-gpu)
         if uses_flutter; then
           echo "error: Flutter has no gfxinfo (HWUI draws none of its frames), so page:list-gpu has no Flutter side" >&2
@@ -1654,7 +1714,7 @@ check_third_app() {
         fi
         ;;
       *)
-        echo "error: the $name app has no '$sc' scenario; its scenarios are launch, settled, rest, background, page:list, return:list, page:feed, page:sheets, page:sheets-island (Compose only), page:transition, page:https (Compose only), page:list-gpu (Compose and the platform-views twin, not Flutter), battery, size" >&2
+        echo "error: the $name app has no '$sc' scenario; its scenarios are launch, settled, rest, background, page:list, return:list, page:feed, page:sheets, page:sheets-island (Compose only), page:transition, page:https (Compose only), page:images (Compose only), page:list-gpu (Compose and the platform-views twin, not Flutter), battery, size" >&2
         return 1
         ;;
     esac
@@ -1664,6 +1724,16 @@ check_third_app() {
 # platform-views twin (it has Home, List and Fields only): refuses a run of the scenarios $1 that
 # names one of them together with it. Prints why.
 check_heavy_page_apps() {
+  case " $1 " in
+    *" page:images "*)
+      case " $APPS " in
+        *" twin "*)
+          echo "error: the platform-views twin has no Images page; page:images runs against Compose (--apps gallery,compose)" >&2
+          return 1
+          ;;
+      esac
+      ;;
+  esac
   case " $1 " in
     *" page:https "*)
       case " $APPS " in
@@ -1687,6 +1757,14 @@ check_heavy_page_apps() {
 emit() {
   if [ -z "$5" ] || [ "$5" = NA ]; then return 0; fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$1" "$VARIANT" "$2" "$3" "$4" "$5" "$6" "${COND:-$BLANK_COND}" "$INVOCATION" >>"$RAW"
+}
+# The images rows of one window (W_IMAGES), the gallery's and the Compose twin's alike. Empty, so
+# no row, while the window has no images= line.
+emit_images() {
+  local app="$1" run="$2" sc="$3" pre="$4" k
+  for k in lines decodes evictions; do emit "$app" "$run" "$sc" "${pre}images_$k" "$(kv "$k" <<<"${W_IMAGES:-}")" count; done
+  for k in decode_p50_us decode_p95_us; do emit "$app" "$run" "$sc" "${pre}images_$k" "$(kv "$k" <<<"${W_IMAGES:-}")" us; done
+  emit "$app" "$run" "$sc" "${pre}images_bytes_held_max" "$(kv bytes_held_max <<<"${W_IMAGES:-}")" bytes
 }
 emit_window() {
   local app="$1" run="$2" sc="$3" pre="$4" frames pct per_frame tick k
@@ -1728,7 +1806,9 @@ emit_window() {
     emit "$app" "$run" "$sc" "${pre}host_lines" "$(kv lines <<<"$W_INTERNAL")" count
     emit "$app" "$run" "$sc" "${pre}host_frames_min" "$(kv frames_min <<<"$W_INTERNAL")" count
     for k in ui_avg_us ui_p99_us render_avg_us render_p99_us; do emit "$app" "$run" "$sc" "${pre}$k" "$(kv "$k" <<<"$W_INTERNAL")" us; done
+    emit_images "$app" "$run" "$sc" "$pre"
   elif reads_gfxinfo "$app"; then
+    emit_images "$app" "$run" "$sc" "$pre"
     emit "$app" "$run" "$sc" "${pre}gfx_p50_ms" "$(kv p50 <<<"$W_INTERNAL")" ms
     emit "$app" "$run" "$sc" "${pre}gfx_p90_ms" "$(kv p90 <<<"$W_INTERNAL")" ms
     emit "$app" "$run" "$sc" "${pre}gfx_p99_ms" "$(kv p99 <<<"$W_INTERNAL")" ms
@@ -1841,12 +1921,29 @@ use_app() {
 }
 # Cold start; sets LAUNCH ("TotalTime WaitTime") and CUR_LAYER. Extra arguments go to am start.
 launch_app() {
-  local out
+  local out t0=""
   adb shell am force-stop "$pkg"
   sleep 2
+  if [ "$CUR_APP" = gallery ] && [ -n "$GALLERY_STAGE" ]; then
+    t0="$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"
+  fi
   out="$(adb shell am start -W -n "$pkg/$(app_activity "$CUR_APP")" "$@")" || { echo "error: am start failed" >&2; return 1; }
+  check_stage_applied "$t0" || return 1
   LAUNCH="$(parse_am_start <<<"$out")"
   CUR_LAYER="$(app_layer "$CUR_APP")" || return 1
+}
+# Stops a gallery arm whose renderer switch the host ignored: the host logs
+# `warning=RendererProp count=<n>` when it ignores pairs of its renderer value, and an arm whose
+# switch did not apply must not record rows as if it had. Reads the gallery's log since $1, the
+# phone's clock before the start; nothing to check for another app or a gallery with no switch.
+check_stage_applied() {
+  local log
+  if [ "$CUR_APP" != gallery ] || [ -z "$GALLERY_STAGE" ]; then return 0; fi
+  log="$(adb logcat -d -T "$1" -s Framebind:I)" || log=""
+  if grep -q 'warning=RendererProp' <<<"$log"; then
+    echo "error: the gallery ignored its renderer switch $GALLERY_STAGE (warning=RendererProp); this arm records no rows" >&2
+    return 1
+  fi
 }
 # Launch, List, three flings, Back: the app on its home screen with the List page freed.
 reach_settled() {
@@ -1977,6 +2074,15 @@ input_feed() {
   for ((i = 0; i < 10; i++)); do
     at_offset $((i * 4))
     if [ $((i % 2)) -eq 0 ]; then fling_feed || return 1; else fling_feed_back || return 1; fi
+  done
+}
+# The Images page's flings, ten 4 s apart like the List's: page:list's swipe forward on the even
+# ones, its reverse on the odd, so the thumbnails stay in range.
+input_images() {
+  local i
+  for ((i = 0; i < 10; i++)); do
+    at_offset $((i * 4))
+    if [ $((i % 2)) -eq 0 ]; then fling || return 1; else fling_down || return 1; fi
   done
 }
 input_list_second() {
@@ -2130,6 +2236,7 @@ page_lab_key() {
     sheets-island) echo s9 ;;
     transition) echo s7 ;;
     https) echo https ;;
+    images) echo images ;;
   esac
 }
 # Launches app $1 on page $2: the twins' extra for a heavy page (launch_app stops the app first,
@@ -2151,6 +2258,7 @@ check_page_shown() {
     sheets) check_shown "sheets page" Done ;;
     sheets-island) check_shown "island sheets page" Done ;;
     transition) check_shown feed "Card 1" Open ;;
+    images) check_shown "Images page" "$IMAGES_HERO" ;;
   esac
 }
 # Sheets: resolves "Done", taps it, takes a second dump (the dialog is another window, so its
@@ -2213,6 +2321,7 @@ page_attrs() {
   case "$1" in
     list) echo "List 40 input_list 10 0 1" ;;
     feed) echo "Feed 40 input_feed 10 0 1" ;;
+    images) echo "Images 40 input_images 10 0 1" ;;
     sheets) echo "Sheets 40 input_sheets 20 0 0" ;;
     sheets-island) echo "Sheets 40 input_sheets 20 0 0" ;;
     transition) echo "Transition 40 input_transition 20 0 0" ;;
@@ -2313,7 +2422,12 @@ save_burst_summary() {
 
 # --- The HTTPS plugin against a direct call: page:https (2026-12-12) -------------------------------
 HTTPS_SIZES="1mib 32mib"
-# PSS samples of one size's run: back to back from right after the tap, with no wait between
+# The wait both apps make between a tap and the first timed request (the gallery's START_WAIT_MS,
+# the Compose twin's HttpsModel.START_WAIT_MS), in seconds. The script waits it out too: samples
+# taken in it would see no request, and the first UI dump, which takes a second or more, could
+# cover a whole 1 MiB run and leave its peak unread.
+HTTPS_START_WAIT_S=1.5
+# PSS samples of one size's run: back to back from right after that wait, with no wait between
 # them, and a UI dump after every HTTPS_DUMP_EVERY-th sample to see whether the run ended. Ten
 # requests of 32 MiB through adb reverse take seconds, far under this bound.
 HTTPS_MAX_SAMPLES=540
@@ -2353,7 +2467,7 @@ https_line_final() {
 }
 # Reads size $2's button from a fresh UI dump and taps it (the line of a finished size wraps onto
 # more lines and moves the buttons below it, so a place read before the first run goes stale),
-# samples PSS from right after the tap and looks at the UI every HTTPS_DUMP_EVERY samples until
+# waits HTTPS_START_WAIT_S, as the app does, samples PSS from then on and looks at the UI every HTTPS_DUMP_EVERY samples until
 # its line holds a result; emits the size's rows for app $1, run $3. Fails on a failed run or when
 # no result comes. The peak is coarse: `dumpsys meminfo` takes a few hundred ms per sample and
 # runs code in the app, and the UI dumps fall inside the run, alike for both apps.
@@ -2362,6 +2476,7 @@ https_run_size() {
   label="$(https_button "$size")"
   resolve_labels "$label" || return 1
   tap_label "$label" || return 1
+  sleep "$HTTPS_START_WAIT_S"
   for ((i = 1; i <= HTTPS_MAX_SAMPLES; i++)); do
     mem="$(adb shell dumpsys meminfo "$pkg")" || { echo "error: dumpsys meminfo failed" >&2; return 1; }
     pss="$(parse_pss <<<"$mem")"
@@ -2427,9 +2542,9 @@ uses_renderer_prop() {
 # value of battery-ab.sh's feed workload).
 gallery_report_value() {
   case "$1" in
-    page:list-gpu) echo "report=1" ;;
-    page:feed | page:sheets | page:sheets-island | page:transition | page:https) echo "report=0,open=$(page_lab_key "${1#page:}")" ;;
-    *) echo "report=0" ;;
+    page:list-gpu) echo "report=1${GALLERY_STAGE:+,$GALLERY_STAGE}" ;;
+    page:feed | page:sheets | page:sheets-island | page:transition | page:https | page:images) echo "report=0,open=$(page_lab_key "${1#page:}")${GALLERY_STAGE:+,$GALLERY_STAGE}" ;;
+    *) echo "report=0${GALLERY_STAGE:+,$GALLERY_STAGE}" ;;
   esac
 }
 # The longest value the lab property takes (battery-ab-device.sh: MAX_PROP_BYTES).
@@ -2589,6 +2704,55 @@ RUN_STARTED=0
 TIMESTATS_ON=0
 TIMESTATS_WAS_OFF=1
 APPS="gallery twin"
+# The renderer switch of the gallery's arm (`gallery:<key>=<value>` in --apps), empty for none.
+GALLERY_STAGE=""
+# The hero's label on the Images page (crates/framebind-gallery/src/images/photos.rs, HERO_LABEL).
+IMAGES_HERO="Mountain by a lake"
+# Whether $1 is a gallery arm's renderer switch: one `<key>=<value>` of lower-case letters,
+# digits and `_`, whose key is not one the script sets itself (open, report).
+gallery_stage_ok() {
+  local key="${1%%=*}" value="${1#*=}"
+  case "$1" in *=*=* | *[!a-z0-9_=]* | '') return 1 ;; *=*) ;; *) return 1 ;; esac
+  case "$key" in '' | open | report) return 1 ;; esac
+  [ -n "$value" ]
+}
+# The --apps value $1 (comma-separated) to APPS and GALLERY_STAGE: `gallery:<switch>` is the
+# gallery with that renderer switch. Prints why and fails on a bad switch or a second gallery.
+parse_apps() {
+  local entry list="" galleries=0
+  GALLERY_STAGE=""
+  for entry in $(tr ',' ' ' <<<"$1"); do
+    case "$entry" in
+      gallery:*)
+        if ! gallery_stage_ok "${entry#gallery:}"; then
+          echo "error: '$entry' is not a gallery arm; write gallery:<key>=<value> with lower-case letters, digits and _ (not open or report)" >&2
+          return 1
+        fi
+        GALLERY_STAGE="${entry#gallery:}"
+        entry=gallery
+        ;;
+    esac
+    if [ "$entry" = gallery ]; then galleries=$((galleries + 1)); fi
+    list="$list${list:+ }$entry"
+  done
+  if [ "$galleries" -gt 1 ]; then
+    echo "error: name the gallery once in --apps (one arm a run; run the other arm on its own)" >&2
+    return 1
+  fi
+  APPS="$list"
+}
+# Stops unless the gallery's renderer value of every scenario of $1 fits the property.
+check_stage_fits() {
+  local sc value
+  if [ -z "$GALLERY_STAGE" ]; then return 0; fi
+  for sc in $1; do
+    value="$(gallery_report_value "$sc")"
+    if [ "${#value}" -gt "$MAX_RENDERER_PROP_BYTES" ]; then
+      echo "error: the gallery's renderer value for $sc ($value) is longer than $MAX_RENDERER_PROP_BYTES bytes" >&2
+      return 1
+    fi
+  done
+}
 cleanup() {
   local done_list=""
   if [ "$RUN_STARTED" != 1 ]; then return 0; fi
@@ -2693,6 +2857,9 @@ run_scenario() {
   if [ "$app" = gallery ]; then set_renderer_report "$(gallery_report_value "$sc")" || return 1; fi
   dispatch_scenario "$sc" "$app" "$run" || st=$?
   if [ "$app" = gallery ]; then clear_renderer_prop || return 1; fi
+  if [ "$st" -eq 0 ] && [ "$app" = gallery ] && [ -n "$GALLERY_STAGE" ]; then
+    emit "$app" "$run" "$sc" renderer_stage "$GALLERY_STAGE" text
+  fi
   return "$st"
 }
 dispatch_scenario() {
@@ -2714,7 +2881,7 @@ cmd_run() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --runs) runs="$2"; shift 2 ;;
-      --apps) APPS="$(tr ',' ' ' <<<"$2")"; shift 2 ;;
+      --apps) parse_apps "$2" || exit 2; shift 2 ;;
       --variant) VARIANT="$2"; shift 2 ;;
       --no-compile) compile=0; shift ;;
       --raw) raw_out="$2"; shift 2 ;;
@@ -2736,6 +2903,7 @@ cmd_run() {
   case "$VARIANT" in release | debug) ;; *) echo "error: --variant is release or debug" >&2; exit 2 ;; esac
   check_third_app "$(scenario_list "$scenario")" || exit 2
   check_heavy_page_apps "$(scenario_list "$scenario")" || exit 2
+  check_stage_fits "$(scenario_list "$scenario")" || exit 2
   for app in $APPS; do
     app_pkg "$app" >/dev/null || exit 2
     apk="$(app_apk "$app" "$VARIANT")"
@@ -2833,7 +3001,7 @@ cmd_build() {
 # the picker on a device with the app in front.
 cmd_layers() {
   local app out p
-  if [ "${1:-}" = --apps ]; then APPS="$(tr ',' ' ' <<<"${2:-}")"; fi
+  if [ "${1:-}" = --apps ]; then parse_apps "${2:-}" || exit 2; fi
   check_device
   out="$(adb shell dumpsys SurfaceFlinger --list)"
   for app in $APPS; do

@@ -343,6 +343,8 @@ impl<O: Output> Drop for Renderer<O> {
             // Metal retains what a running command buffer uses, so these go whether or not the
             // GPU is idle.
             self.core.slots = Default::default();
+            // The timing may keep a command buffer too.
+            self.core.timing = Default::default();
             // SAFETY: this is the renderer's drop, which runs once, and no field is used after
             // it: `gpu` and `pipelines` are dropped here and nowhere else.
             unsafe {

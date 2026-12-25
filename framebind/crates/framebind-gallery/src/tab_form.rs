@@ -99,7 +99,8 @@ impl Navigation {
         }
     }
 
-    /// The tab shown, tracked.
+    /// The tab shown, tracked. The tests read it.
+    #[cfg(test)]
     pub(crate) fn tab(self) -> Tab {
         Tab::from_index(self.tab.get())
     }
@@ -116,20 +117,6 @@ impl Navigation {
 }
 
 impl Gallery {
-    /// Goes back from the page shown: pops a pushed page; on a tab root other than Home shows
-    /// the Home tab. False on the home screen's root, which is the platform's to go back from. In
-    /// the sidebar form only a pushed page has the button that calls it.
-    pub(crate) fn back(self) -> bool {
-        if self.nav.pop() {
-            return true;
-        }
-        if self.navigation.tab() == Tab::Home {
-            return false;
-        }
-        self.navigation.show_tab(Tab::Home);
-        true
-    }
-
     /// Whether the page being built is pushed over another, so its bar has a Back button. Read while
     /// the page is built.
     pub(crate) fn is_pushed(self) -> bool {

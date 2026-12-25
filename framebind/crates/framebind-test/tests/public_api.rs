@@ -13,6 +13,13 @@ mod surface;
 mod paths {
     use framebind_test::heap::{CountingAllocator, count, is_installed};
     use framebind_test::images::{FakeAssets, FakeDecoder, Gate};
+    use framebind_test::plugin::{
+        SentCall, assert_blocking_limit, assert_channel_contract, assert_channel_limit,
+        assert_no_logging, delivered, sent_calls,
+    };
+    use framebind_test::wire_vectors::{
+        Vector, VectorError, hex_bytes, hex_field, hex_text, pairs, sections, text_field,
+    };
     use framebind_test::{
         FIXTURE_FONT, FRAME_NS, Finder, FoundNode, MAX_SETTLE_FRAMES, TestApp, TestAppConfig,
         TestNative, accesskit, painter,

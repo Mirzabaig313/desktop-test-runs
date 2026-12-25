@@ -39,7 +39,9 @@ mod icon;
 mod icon_button;
 pub mod icons;
 mod illustration;
+mod image;
 mod labelled;
+mod legible;
 mod level;
 mod list;
 mod look;
@@ -97,10 +99,12 @@ pub use illustration::{
     DEFAULT_ILLUSTRATION_DP, Illustration, MAX_ILLUSTRATION_LAYERS, MAX_ILLUSTRATION_MASK_PX,
     illustration,
 };
+pub use image::{ImageView, image};
 pub use labelled::{Labelled, labelled};
 pub use level::{Level, Levels};
 pub use list::{VirtualList, virtual_list};
 pub use look::{Accent, DEFAULT_LOOK, Look, LookInput, SOFT, ThemeSource, set_look, theme_source};
+pub use look::{contrast_ratio, contrast_ratio_linear};
 pub use material::{GlassTokens, Material, MaterialRole, Materials};
 #[doc(hidden)]
 pub use navigator::navigator_with_blended_dim;

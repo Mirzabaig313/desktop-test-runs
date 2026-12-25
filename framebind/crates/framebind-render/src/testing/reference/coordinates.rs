@@ -17,7 +17,9 @@
 //! order of operations and precision. A scene that passes the bound here is not a claim about
 //! a GPU.
 
+use super::pictures::PictureTexture;
 use super::raster::for_each_covered;
+use super::shaders::{PictureVarying, picture_fs_main_at};
 use super::shaders::{
     color_glyph_fs_main, color_glyph_vs_main, glyph_fs_main, glyph_vs_main, quad_fs_main_at,
     quad_vs_main, shadow_flat_outputs, shadow_fs_main_at, shadow_vs_main,
@@ -192,4 +194,26 @@ pub(super) fn draw_color_glyph(
         false,
         |centre, uv| color_glyph_fs_main(&varying, centre, uv, atlas),
     );
+}
+
+/// A picture with `local` and its texel position both interpolated from the strip's corners, as
+/// the interpolating `vs_main` of `picture.wgsl` writes them: two varyings, each the barycentric
+/// sum over the same triangle.
+pub(super) fn draw_picture(
+    target: &mut Target,
+    varying: &PictureVarying,
+    rect: Rect,
+    texture: &PictureTexture,
+) {
+    let viewport = [target.width() as f32, target.height() as f32];
+    let positions = STRIP_CORNERS.map(|c| rasteriser_position(corner_pixel(rect, c), viewport));
+    let locals = STRIP_CORNERS.map(|c| varying.corner_local(c));
+    let texels = STRIP_CORNERS.map(|c| varying.corner_texel(c));
+    for_each_covered(rect, target.size(), |x, y, centre| {
+        let local = interpolate_strip(&positions, &locals, centre);
+        let texel = interpolate_strip(&positions, &texels, centre);
+        if let Some(color) = picture_fs_main_at(varying, centre, local, texel, texture) {
+            target.write(x, y, color, false);
+        }
+    });
 }

@@ -4,6 +4,7 @@
 mod background;
 mod clipboard;
 mod input;
+mod manipulation;
 mod show;
 mod sizing;
 mod state;

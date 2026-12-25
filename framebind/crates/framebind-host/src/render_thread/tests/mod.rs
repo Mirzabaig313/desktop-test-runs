@@ -12,6 +12,7 @@ use framebind_render::scene::Scene;
 mod error_kind;
 #[cfg(target_vendor = "apple")]
 mod metal;
+mod pictures;
 mod present_time;
 mod purge;
 mod surface_call;

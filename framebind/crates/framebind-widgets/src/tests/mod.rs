@@ -241,23 +241,10 @@ fn run_frames(app: &mut App, ns: &mut i64, max: usize) -> (usize, bool) {
 
 // ---- contrast ----
 
-fn channel(v: u8) -> f64 {
-    let c = f64::from(v) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn luminance(c: Rgba) -> f64 {
-    0.2126 * channel(c.0) + 0.7152 * channel(c.1) + 0.0722 * channel(c.2)
-}
-
+/// The crate's [`contrast_ratio`](crate::contrast_ratio) as the `f64` the tests' thresholds are
+/// written in.
 fn contrast(a: Rgba, b: Rgba) -> f64 {
-    let (la, lb) = (luminance(a), luminance(b));
-    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
+    f64::from(crate::contrast_ratio(a, b))
 }
 
 #[test]
@@ -677,8 +664,11 @@ mod grouped_list;
 mod hover;
 mod icons;
 mod illustration;
+mod image_heap;
+mod image_view;
 mod inherited;
 mod island_heap;
+mod legible;
 mod levels;
 mod list_accessibility;
 mod look;
@@ -698,4 +688,5 @@ mod tab_bar;
 mod target_reach;
 mod theme_builders;
 mod theme_override;
+mod wcag_ratio;
 mod width_layout;

@@ -737,14 +737,32 @@ fn another_https_spelling_is_counted() {
 }
 
 #[test]
+fn open_images_parses() {
+    let parsed = parse(b"report=0,open=images");
+    assert_eq!(parsed.open, Some(LabScreen::Images));
+    assert_eq!(parsed.ignored, 0);
+    assert_eq!(
+        merge_screen(lab(), b"open=images"),
+        (lab(), Some(LabScreen::Images), 0)
+    );
+    // Another spelling is not the screen, and is counted.
+    for bad in [&b"open=Images"[..], b"open=image", b"open=images1"] {
+        let parsed = parse(bad);
+        assert_eq!(parsed.open, None, "{}", bad.escape_ascii());
+        assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
+    }
+}
+
+#[test]
 fn every_screen_name_has_its_screen() {
-    let names: [(&[u8], LabScreen); 7] = [
+    let names: [(&[u8], LabScreen); 8] = [
         (b"open=s2", LabScreen::CardFeed),
         (b"open=s3", LabScreen::StackedSheets),
         (b"open=s6", LabScreen::SmallChangeAtRest),
         (b"open=s7", LabScreen::Transition),
         (b"open=s9", LabScreen::IslandDialog),
         (b"open=https", LabScreen::Https),
+        (b"open=images", LabScreen::Images),
         (b"open=s7,open=s3", LabScreen::Transition),
     ];
     for (value, screen) in names {
@@ -1134,6 +1152,52 @@ fn timing_is_ignored_without_lab_override() {
     let config = RendererConfig::new();
     assert_eq!(merge(config, b"timing=0"), (config, 0));
     assert!(merge(config, b"timing=0").0.is_stage_on(TIMING));
+}
+
+#[test]
+fn picture_srgb_parses_and_bad_values_are_ignored() {
+    const SRGB: RendererStage = RendererStage::PictureSrgbTexture;
+    assert_eq!(parse(b"picture_srgb=1").picture_srgb, Some(true));
+    assert_eq!(parse(b"picture_srgb=0").picture_srgb, Some(false));
+    assert_eq!(parse(b"picture_srgb=1").ignored, 0);
+    // `picture_srgb=1` turns the stage on, which is the switch that matters: it is off by default.
+    let (config, ignored) = merge(lab(), b"picture_srgb=1");
+    assert_eq!(config.stage_choice(SRGB), StageChoice::On);
+    assert!(config.is_stage_on(SRGB));
+    assert_eq!(ignored, 0);
+    assert_eq!(
+        merge(lab(), b"picture_srgb=0").0.stage_choice(SRGB),
+        StageChoice::Off
+    );
+    // The key sets its own stage and leaves the others alone.
+    for other in [POSITION, CLAMPED, PARTIAL, OPAQUE, TIMING] {
+        assert_eq!(
+            merge(lab(), b"picture_srgb=1").0.stage_choice(other),
+            StageChoice::Default,
+            "{other:?}"
+        );
+    }
+    for bad in [
+        &b"picture_srgb=2"[..],
+        b"picture_srgb=",
+        b"picture_srgb=01",
+        b"picture_srgb=true",
+        b"Picture_srgb=1",
+        b"picture-srgb=1",
+    ] {
+        let parsed = parse(bad);
+        assert_eq!(parsed.picture_srgb, None, "{}", bad.escape_ascii());
+        assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
+    }
+    assert_eq!(
+        parse(b"picture_srgb=1,picture_srgb=0").picture_srgb,
+        Some(true)
+    );
+    assert_eq!(parse(b"picture_srgb=1,picture_srgb=0").ignored, 1);
+    // Without the lab override the property changes nothing.
+    let config = RendererConfig::new();
+    assert_eq!(merge(config, b"picture_srgb=1"), (config, 0));
+    assert!(!merge(config, b"picture_srgb=1").0.is_stage_on(SRGB));
 }
 
 #[test]

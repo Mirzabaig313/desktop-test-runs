@@ -131,9 +131,10 @@ impl SimulatedSwapchain {
         swapchain
     }
 
-    /// Draws `scene` over `clear` into the next image, applying `uploads` (the frame's atlas
-    /// upload list, possibly empty) to the swapchain's atlases first. A frame with uploads is
-    /// full damage, as in the backend.
+    /// Draws `scene` over `clear` into the next image, applying `uploads` (the frame's upload
+    /// list, possibly empty) to the swapchain's atlases and picture textures first. A frame with
+    /// a glyph atlas upload is full damage, as in the backend; a picture upload damages only the
+    /// pictures of its slot.
     pub fn draw(
         &mut self,
         scene: &Scene,
@@ -141,7 +142,7 @@ impl SimulatedSwapchain {
         uploads: &[TextureUpload],
     ) -> SimulatedFrame {
         self.atlases.apply(uploads);
-        self.track(scene, clear, !uploads.is_empty());
+        self.track(scene, clear, crate::damage::atlas_uploaded(uploads));
         let index = self.acquire();
         let damage = self.tracker.region_for_image(self.last_drawn[index]);
         let full = render(scene, clear, self.surface, &self.atlases).image;

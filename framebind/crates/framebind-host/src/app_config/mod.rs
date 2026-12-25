@@ -45,6 +45,10 @@ pub enum LabScreen {
     /// platform call. The app's lab root gives that screen the host of the measure server its
     /// build trusts.
     Https,
+    /// `open=images`: the gallery's Images page as a screen of its own, for the comparison of
+    /// pictures against a native page: a hero, rows of photo thumbnails from the app's assets
+    /// and cards of the other picture sources. A fling scrolls the thumbnails.
+    Images,
 }
 
 /// Builds an app around the root an app gave for a lab screen, with the host's text painter and
@@ -71,6 +75,9 @@ pub struct AppConfig {
     /// The app keeps its laid-out text on the move to the background
     /// ([`AppConfig::keep_text_in_background`]); false unless it said so.
     keep_text_in_background: bool,
+    /// The app keeps its pictures' encoded bytes through the background
+    /// ([`AppConfig::keep_pictures_in_background`]); false unless it said so.
+    keep_pictures_in_background: bool,
     /// The app accepts touches another app's window covers
     /// ([`AppConfig::accept_obscured_touches`]); false unless it said so.
     accept_obscured_touches: bool,
@@ -116,6 +123,7 @@ impl AppConfig {
             renderer: RendererConfig::new(),
             fling: FlingCurve::Host,
             keep_text_in_background: false,
+            keep_pictures_in_background: false,
             accept_obscured_touches: false,
             page_colors: None,
             platform_halves: Vec::new(),
@@ -184,20 +192,17 @@ impl AppConfig {
     /// use framebind_host::{AppConfig, LabScreen};
     /// use framebind_render::renderer_config::RendererConfig;
     /// use framebind_core::View;
+    /// use framebind_gallery::LabStart;
     ///
     /// let config = AppConfig::new(framebind_gallery::gallery)
     ///     .with_renderer(RendererConfig::new().with_lab_override(true))
     ///     .with_lab_root(|screen| match screen {
-    ///         LabScreen::SmallChangeAtRest => {
-    ///             Box::new(framebind_gallery::gallery_on_small_change_at_rest()) as Box<dyn View>
-    ///         }
-    ///         LabScreen::CardFeed => Box::new(framebind_gallery::gallery_on_card_feed()),
-    ///         LabScreen::StackedSheets => {
-    ///             Box::new(framebind_gallery::gallery_on_stacked_sheets())
-    ///         }
-    ///         LabScreen::Transition => Box::new(framebind_gallery::gallery_on_transition()),
-    ///         LabScreen::IslandDialog => Box::new(framebind_gallery::gallery_on_island_dialog()),
-    ///         _ => Box::new(framebind_gallery::gallery()),
+    ///         LabScreen::SmallChangeAtRest => LabStart::SmallChangeAtRest.root(),
+    ///         LabScreen::CardFeed => LabStart::CardFeed.root(),
+    ///         LabScreen::StackedSheets => LabStart::StackedSheets.root(),
+    ///         LabScreen::Transition => LabStart::Transition.root(),
+    ///         LabScreen::IslandDialog => LabStart::IslandDialog.root(),
+    ///         _ => Box::new(framebind_gallery::gallery()) as Box<dyn View>,
     ///     });
     /// # let _ = config;
     /// ```
@@ -279,6 +284,37 @@ impl AppConfig {
     /// Whether the app keeps its text on the move to the background.
     pub(crate) fn keeps_text_in_background(&self) -> bool {
         self.keep_text_in_background
+    }
+
+    /// Keeps the encoded bytes of the pictures on screen through the move to the background, so
+    /// they come back on the return without being read again (a file, an asset, a network
+    /// fetch through the app's loader).
+    ///
+    /// By default the move to the background takes every picture off the GPU and drops it with
+    /// its key, its pixels and its encoded bytes, wiped; the return reads and decodes each
+    /// picture on screen again from its source. With this call the textures and pixels still
+    /// go, and the pictures drawn in the last two frames keep their encoded bytes, wiped when
+    /// they drop and at most `MAX_KEPT_ENCODED_BYTES` in all
+    /// ([`App::set_keep_pictures_in_background`](framebind_core::App::set_keep_pictures_in_background)).
+    /// A lock ([`wipe_sensitive`](framebind_core::wipe_sensitive)) drops them whatever this
+    /// says. [`AppConfig::keep_text_in_background`] does not keep pictures; the two switches are
+    /// apart.
+    ///
+    /// ```
+    /// use framebind_host::AppConfig;
+    ///
+    /// let config = AppConfig::new(framebind_gallery::gallery).keep_pictures_in_background();
+    /// # let _ = config;
+    /// ```
+    #[must_use]
+    pub fn keep_pictures_in_background(mut self) -> AppConfig {
+        self.keep_pictures_in_background = true;
+        self
+    }
+
+    /// Whether the app keeps its pictures' encoded bytes through the background.
+    pub(crate) fn keeps_pictures_in_background(&self) -> bool {
+        self.keep_pictures_in_background
     }
 
     /// Turns off the Android host's drop of obscured touches, for an app whose users rely on a

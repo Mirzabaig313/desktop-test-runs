@@ -41,6 +41,14 @@ fn the_https_case_starts_the_https_lab() {
     app.assert_at_rest();
 }
 
+#[test]
+fn open_images_opens_the_page() {
+    let mut app = started_on(LabScreen::Images);
+    assert!(app.shows(&Finder::label("Images")), "the page's title");
+    assert!(app.shows(&Finder::label("Mountain by a lake")), "the hero");
+    app.assert_at_rest();
+}
+
 /// The fills of the Lab page of `root`, with the Look switch's "Glass" button tapped when `glass`.
 fn lab_fills(root: fn() -> Box<dyn View>, glass: bool) -> Vec<[f32; 4]> {
     // Tall, so every row of the home screen's Pages list is in the accessibility tree.

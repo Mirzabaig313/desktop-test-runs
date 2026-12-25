@@ -26,7 +26,7 @@ use zeroize::Zeroize;
 use crate::app_config::AppConfig;
 use crate::plugin_halves::{HALF_KEEP_ALIVE_MS, Halves, ShellPlugins};
 use crate::plugin_native::QueueNative;
-use crate::render_thread::{FrameProgress, RenderThread};
+use crate::render_thread::{FrameProgress, RenderThread, Wake};
 use crate::statistics::StatsWindow;
 use crate::utf16;
 use event_time::fling_release_time;
@@ -41,6 +41,7 @@ pub mod event_time;
 mod hover_input;
 pub mod init;
 mod key_input;
+mod pictures;
 pub mod touch_input;
 pub mod viewport;
 
@@ -265,9 +266,16 @@ pub struct HostCore {
     /// The app moved to the background and was wiped: no frame is drawn and no deadline is
     /// reported until it returns (see [`HostCore::foreground`]).
     in_background: bool,
-    /// The app keeps its text on the move to the background
-    /// ([`AppConfig::keep_text_in_background`]): no wipe, no purge and no frame block.
+    /// The app keeps its text through the background ([`AppConfig::keep_text_in_background`]):
+    /// no text wipe, no text purge and no frame block; its pictures still go.
     keep_text_in_background: bool,
+    /// The app keeps its pictures' encoded bytes through the background (the move's
+    /// [`App::release_pictures`]; [`AppConfig::keep_pictures_in_background`]).
+    keep_pictures_in_background: bool,
+    /// The app's wake hook ([`HostCore::set_wake`]), which each render thread gets too.
+    wake: Option<Wake>,
+    /// A lock's purge waits for its frame, its request taken by the text-kept move.
+    lock_purge_owed: bool,
     /// Drops obscured touches unless the app accepts them ([`AppConfig::accept_obscured_touches`]).
     obscured: ObscuredFilter,
     /// The same for the buttons of a mouse other than the primary one, each in a place of its own
@@ -311,11 +319,13 @@ impl HostCore {
         let registered = config.take_platform_halves();
         let renderer = config.renderer();
         let keep_text_in_background = config.keeps_text_in_background();
+        let keep_pictures_in_background = config.keeps_pictures_in_background();
         let obscured = ObscuredFilter::new(config.accepts_obscured_touches());
         let obscured_buttons = ObscuredFilter::new(config.accepts_obscured_touches());
         let page_colors = config.page_colors();
         let (locale, system_accent) = config.start_env();
         let mut app = config.build(TextPainter::with_collection(fonts));
+        app.set_keep_pictures_in_background(keep_pictures_in_background);
         app.set_first_draws_bounded(true);
         let plugins = QueueNative::new(app.plugin_bridge());
         let halves = if shell == ShellPlugins::Queue
@@ -339,13 +349,15 @@ impl HostCore {
                 .set_native(Arc::clone(&halves) as Arc<dyn NativeSide>);
             Some(halves)
         };
+        let mut app_wake = None;
         if shell == ShellPlugins::Queue {
             let wake = Arc::clone(&plugins);
-            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.wake());
+            let wake: Wake = Arc::new(move || wake.wake());
             if let Some(halves) = &halves {
                 halves.set_wake(Arc::clone(&wake));
             }
-            app.set_wake(wake);
+            app.set_wake(Arc::clone(&wake));
+            app_wake = Some(wake);
         }
         HostCore {
             app,
@@ -387,6 +399,9 @@ impl HostCore {
             halves,
             in_background: false,
             keep_text_in_background,
+            keep_pictures_in_background,
+            wake: app_wake,
+            lock_purge_owed: false,
             obscured,
             obscured_buttons,
             #[cfg(test)]
@@ -423,7 +438,8 @@ impl HostCore {
     /// (see [`App::deliver_plugin`]).
     pub fn deliver_plugin(&mut self) -> bool {
         self.clear_owed_wake();
-        let ran = self.app.deliver_plugin();
+        let failed = self.hand_over_failed_pictures();
+        let ran = self.app.deliver_plugin() || failed;
         self.frame_due |= ran;
         ran
     }
@@ -438,7 +454,11 @@ impl HostCore {
         if let Some(halves) = &self.halves {
             halves.set_wake(Arc::clone(&wake));
         }
-        self.app.set_wake(wake);
+        if let Some(render) = &self.render {
+            render.set_wake(Some(Arc::clone(&wake)));
+        }
+        self.app.set_wake(Arc::clone(&wake));
+        self.wake = Some(wake);
     }
 
     /// Before the app takes the bridge's inbox: a platform half's reply after this asks a
@@ -458,12 +478,16 @@ impl HostCore {
         self.app.repaint_all();
         // The new backend's atlas texture starts empty.
         self.app.text_painter_mut().reupload_all();
+        // And it holds no picture: each decodes again when next drawn.
+        self.app.images_lost();
         let log = Arc::clone(&self.log);
-        self.render = Some(RenderThread::spawn_with_progress(
+        let render = RenderThread::spawn_with_progress(
             backend,
             Box::new(move |line| log(line)),
             Arc::clone(&self.progress),
-        ));
+        );
+        render.set_wake(self.wake.clone());
+        self.render = Some(render);
     }
 
     pub fn resize(&mut self, size: Size) {
@@ -774,14 +798,23 @@ impl HostCore {
     /// after the move to the foreground raises its events.
     ///
     /// Then, unless the app keeps its text ([`AppConfig::keep_text_in_background`]):
-    /// [`App::wipe_sensitive`]; the accessibility adapter replaced by a fresh one, accessibility
-    /// still on; the render thread's spare scenes dropped and one purge sent to it, with the
-    /// atlas clear the wipe queued, [`MAX_PURGE_PRESENTS`] presents of the masked frame and
+    /// [`App::wipe_text`]; [`App::release_pictures`], keeping the pictures' encoded bytes when
+    /// the app keeps its pictures ([`AppConfig::keep_pictures_in_background`]); the
+    /// accessibility adapter replaced by a fresh one, accessibility still on; the render
+    /// thread's spare scenes dropped and one purge sent to it, with the atlas clear the wipe
+    /// queued and the picture releases, [`MAX_PURGE_PRESENTS`] presents of the masked frame and
     /// nothing kept; and from then until the return, [`HostCore::frame`] draws nothing and
-    /// [`HostCore::next_deadline_ns`] reports no deadline. In that default, a second `false` before
-    /// a `true` does nothing; with the opt-out each `false` runs the masked frame's step again.
-    /// On the return the next frame lays the text out again; a purge a wipe asked for in the
-    /// background is not sent, as nothing was drawn since the background's purge.
+    /// [`HostCore::next_deadline_ns`] reports no deadline. In that default, a second `false`
+    /// before a `true` does nothing.
+    ///
+    /// An app that keeps its text keeps its caches, its scenes and its frames, and its pictures
+    /// still go: [`App::release_pictures`] as above, and, when that queued a release, one purge
+    /// that carries the releases, presents nothing and keeps the last scene. There each `false`
+    /// runs the masked frame's step and the release again.
+    ///
+    /// On the return the next frame lays the text out again and decodes the pictures on screen
+    /// again; a purge a wipe asked for in the background is not sent, as nothing was drawn
+    /// since the background's purge.
     ///
     /// [`MAX_PURGE_PRESENTS`]: framebind_render::backend::MAX_PURGE_PRESENTS
     pub fn foreground(&mut self, foreground: bool, accessibility: &mut impl AccessibilitySync) {
@@ -803,7 +836,9 @@ impl HostCore {
         if accessibility.trees_built() == before {
             accessibility.update(&mut self.app, self.density);
         }
-        if !self.keep_text_in_background {
+        if self.keep_text_in_background {
+            self.release_pictures_for_background();
+        } else {
             self.wipe_for_background(accessibility);
         }
     }
@@ -1153,8 +1188,9 @@ impl HostCore {
         let drawing = self.render.as_ref().is_some_and(RenderThread::is_drawing);
         if !drawing {
             // Nothing can receive uploads; `reupload_all` on the next surface sends the whole
-            // atlas.
+            // atlas, and each picture decodes again for it.
             drop(self.app.text_painter_mut().take_uploads());
+            self.app.images_lost();
             self.reset_stats();
             self.frame_due = false;
             return false;
@@ -1171,6 +1207,7 @@ impl HostCore {
         let render_us = self.render.as_ref().and_then(RenderThread::last_render_us);
         self.show_frame_stats(now_ns, render_us);
         self.clear_owed_wake();
+        self.hand_over_failed_pictures();
         let frame = self.app.frame(now_ns);
         accessibility.sync(&mut self.app, self.density, Some(now_ns));
         // A plugin reply or event that came from another thread after this frame delivered
@@ -1184,8 +1221,8 @@ impl HostCore {
         if frame.effects_capped {
             (self.log)("warning=EffectsCapped");
         }
-        // Both atlases: grey glyphs and color emoji.
-        let uploads = self.app.text_painter_mut().take_uploads();
+        // Both atlases: grey glyphs and color emoji, then the picture slots.
+        let uploads = self.uploads_to_send();
         let color_changed = self.update_color_emoji();
         self.page_clear = Some(frame.clear);
         if let Some(render) = &self.render {
@@ -1284,10 +1321,11 @@ impl HostCore {
     }
 
     /// Logs a summary once per second while frames are drawn, when the host logs one at all
-    /// ([`HostCore::set_frame_stats_logged`]): the `frames=` line, and the `report` line after it
-    /// when the backend makes a report. The second is counted on the frame times, so an app
-    /// that draws only at its deadline (a spinner's 8 steps a second) logs a line each
-    /// second too: the window is not cleared between its steps
+    /// ([`HostCore::set_frame_stats_logged`]): the `frames=` line, the `report` line after it
+    /// when the backend makes a report, and the `images=` line after those once the app's image
+    /// cache has done anything (`statistics::images_line`). They are counted on the frame
+    /// times, so an app that draws only at its deadline (a spinner's 8 steps a second) logs them
+    /// each second too: the window is not cleared between its steps
     /// ([`HostCore::reset_stats_at_rest`]).
     fn log_stats(&mut self, now_ns: i64) {
         if !self.log_frame_stats {
@@ -1311,6 +1349,10 @@ impl HostCore {
             // fixed keys only (`FrameReport`'s `Display`).
             if let Some(report) = self.latest_report() {
                 (self.log)(&format!("report {report}"));
+            }
+            // A line of its own too, after the frame lines, for the same reason.
+            if let Some(line) = crate::statistics::images_line(&self.app.image_stats()) {
+                (self.log)(&line);
             }
         }
         self.stats.clear();

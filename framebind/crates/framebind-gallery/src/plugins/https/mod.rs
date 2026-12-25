@@ -8,21 +8,20 @@
 //! half allow that host; in any other build the platform half refuses the request, and the card
 //! shows the refused line, which is the allowed-host rule at work.
 //!
-//! A request runs on a pool thread ([`spawn`]) with a cancel token of its own; its line reaches
-//! the card on the UI thread. A second tap cancels the call before it, and leaving the screen
-//! cancels the call in flight. Every line is fixed text, a status or a byte count: no host, path
+//! A request runs on a pool thread ([`framebind_core::spawn`]) with a cancel token of its own;
+//! its line reaches the card on the UI thread. A second tap cancels the call before it, and
+//! leaving the screen cancels the call in flight. Every line is fixed text, a status or a byte count: no host, path
 //! or body shows, and nothing is logged. The card asks for no frame at rest.
 
 pub(crate) mod lab;
 
-use std::rc::Rc;
-
-use framebind_core::{LiveRegion, View, signal, spawn};
+use framebind_core::plugin::CancelToken;
+use framebind_core::{LiveRegion, View, signal};
 use framebind_plugin_https::{Https, HttpsConfig, HttpsError, Method, Request};
-use framebind_widgets::{SPACE, button, card};
+use framebind_widgets::{SPACE, button, card, text};
 use zeroize::Zeroizing;
 
-use super::{Calls, WAITING, result_line};
+use super::{Calls, WAITING};
 use crate::card_header;
 
 /// The card's line before the first tap.
@@ -130,7 +129,7 @@ impl Failure {
 
 /// UI thread, inside the runtime: the plugin's client for `host`, its one allowed host, with
 /// the default limits; `None` when the plugin refuses the host.
-fn client(host: &str) -> Option<Https> {
+pub(crate) fn client(host: &str) -> Option<Https> {
     Https::new(HttpsConfig {
         allowed_hosts: vec![host.to_owned()],
         ..HttpsConfig::default()
@@ -154,10 +153,8 @@ pub(crate) fn https_card(host: &'static str) -> impl View {
             line.set(BAD_HOST.to_owned());
             return;
         };
-        let (token, number) = calls.start();
         line.set(WAITING.to_owned());
-        let calls = Rc::clone(&calls);
-        let work = move || {
+        let work = move |token: CancelToken| {
             match https.send(get(host, Size::Small), &token) {
                 Ok(response) => Some(format!(
                     "Status {}, {} bytes",
@@ -170,20 +167,20 @@ pub(crate) fn https_card(host: &'static str) -> impl View {
             }
         };
         let done = move |shown: Option<String>| {
-            if let Some(shown) = shown
-                && calls.is_newest(number)
-            {
+            if let Some(shown) = shown {
                 line.set(shown);
             }
         };
-        if !spawn(work, done) {
+        if !calls.spawn_newest(work, done) {
             line.set(NOT_STARTED.to_owned());
         }
     };
     card((
         card_header("HTTPS", "measure server"),
         button("Send request").on_tap(send),
-        result_line("HTTPS", LiveRegion::Polite, move || line.get()),
+        text(move || line.get())
+            .name("HTTPS")
+            .live(LiveRegion::Polite),
     ))
     .gap(SPACE.s)
 }

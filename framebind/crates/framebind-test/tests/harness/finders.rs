@@ -7,7 +7,7 @@ use framebind_core::{BuildCx, Role, Semantics, signal};
 use framebind_test::accesskit::{Action, Role as NodeRole};
 use framebind_test::{Finder, TestApp};
 
-use crate::support::{button, filled, item, placed, screen};
+use crate::support::{button, filled, item, panic_message, placed, screen};
 
 type Taps = Rc<Cell<u32>>;
 
@@ -240,17 +240,6 @@ fn the_tree_is_rebuilt_after_a_frame() {
         220.0,
         "built from the new frame"
     );
-}
-
-/// What `f` panics with, as text.
-fn panic_message(f: impl FnOnce()) -> String {
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-        .expect_err("the closure was meant to panic");
-    payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-        .expect("a text payload")
 }
 
 /// `n` buttons labelled "L0" to "L<n-1>".

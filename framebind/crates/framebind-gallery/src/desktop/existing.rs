@@ -11,7 +11,7 @@ use super::Card;
 pub(super) const CARD: Card = Card {
     title: "Existing widgets",
     hint: "the pointer, the wheel and the keys",
-    body: body_boxed,
+    body,
 };
 
 /// The rows of the card's list.
@@ -20,12 +20,8 @@ const NOTES: [&str; 4] = ["Groceries", "Travel plans", "Recipes", "Book list"];
 /// The names of the card's filter chips.
 pub(crate) const CHIPS: [&str; 3] = ["All", "Pinned", "Shared"];
 
-fn body_boxed() -> Box<dyn View> {
-    Box::new(body())
-}
-
 /// The card's body: the list, the chips, the slider and the field.
-fn body() -> impl View {
+fn body() -> Box<dyn View> {
     let chosen_note = signal(0_usize);
     let chosen_chip = signal(0_usize);
     let volume = signal(0.5_f32);
@@ -48,13 +44,15 @@ fn body() -> impl View {
                 .on_tap(move || chosen_chip.set(index))
         })
         .collect();
-    card((
-        list_section("Notes", rows),
-        chip_row(chips).label("Filter"),
-        slider("Volume")
-            .value(move || volume.get())
-            .on_change(move |v| volume.set(v)),
-        text_field(title).placeholder("Note title"),
-    ))
-    .gap(SPACE.s)
+    Box::new(
+        card((
+            list_section("Notes", rows),
+            chip_row(chips).label("Filter"),
+            slider("Volume")
+                .value(move || volume.get())
+                .on_change(move |v| volume.set(v)),
+            text_field(title).placeholder("Note title"),
+        ))
+        .gap(SPACE.s),
+    )
 }

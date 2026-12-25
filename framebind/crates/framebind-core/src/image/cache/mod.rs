@@ -20,7 +20,7 @@ mod release;
 mod source;
 mod stats;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::cell::OnceCell;
 use std::collections::VecDeque;
@@ -43,10 +43,6 @@ use crate::plugin::CancelToken;
 use crate::ui_channel::{InboxShared, SPAWN_KEEP_ALIVE, SpawnPool};
 use crate::warnings::Warnings;
 use jobs::{Delivery, Job, Outcome, Permit, Ports, Results};
-#[cfg_attr(
-    not(test),
-    expect(unused_imports, reason = "the image element is their first user")
-)]
 pub(crate) use source::{ImageHandle, Loader, Source};
 pub use stats::ImageStats;
 use stats::Stats;
@@ -63,10 +59,6 @@ static LAST_CACHE: AtomicU64 = AtomicU64::new(0);
 
 /// What a draw finds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the image element is its first user")
-)]
 pub(crate) enum Drawn {
     /// Not on the GPU yet: waiting, decoding, decoded or lost.
     Loading,
@@ -130,6 +122,9 @@ struct Entry {
     holders: Vec<std::rc::Weak<source::HandleShared>>,
     /// The largest size it was drawn at, asked of its next decode.
     ask: DecodeAsk,
+    /// An element draws it with `Cover`: its next decode covers `ask`'s box, which serves a
+    /// `Contain` or `Fill` draw of it too.
+    cover: bool,
     /// The frame it was last drawn in.
     last_drawn: u64,
     state: State,
@@ -204,6 +199,9 @@ pub(crate) struct ImageCache {
     stats: Stats,
     /// The frame the over-budget warning last counted in.
     warned_at: Option<u64>,
+    /// A delivery left an entry failed, or the renderer refused a picture's upload, since the
+    /// last frame: a frame is wanted, so the elements that draw it show its state.
+    failed_since_frame: bool,
     /// The clock jobs read their decode time from: `Instant::now`, or a test's.
     pub(crate) clock: fn() -> Instant,
     /// The draws each test frame makes, as the element will.
@@ -242,6 +240,7 @@ impl ImageCache {
             keep_encoded: false,
             stats: Stats::default(),
             warned_at: None,
+            failed_since_frame: false,
             clock: Instant::now,
             #[cfg(test)]
             scripted: Vec::new(),
@@ -254,10 +253,6 @@ impl ImageCache {
 /// The ask for a picture drawn `width_px` by `height_px`: each side rounded up to
 /// [`IMAGE_SIZE_STEP_PX`], within 1 to [`MAX_IMAGE_SIDE_PX`]; a side that is not finite or not
 /// positive asks for 1.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the image element is its first user")
-)]
 pub(crate) fn ask_for(width_px: f32, height_px: f32) -> DecodeAsk {
     let side = |px: f32| -> u32 {
         if !(px.is_finite() && px > 0.0) {
@@ -299,9 +294,11 @@ impl ImageCache {
         self.results.has_ready()
     }
 
-    /// Whether a frame is wanted: decoded pixels wait for a slot.
+    /// Whether a frame is wanted: decoded pixels wait for a slot, or a delivery or the
+    /// renderer's refusal left an entry failed or lost, whose elements show it at their next
+    /// paint.
     pub(crate) fn wants_frame(&self) -> bool {
-        !self.uploads_due.is_empty()
+        !self.uploads_due.is_empty() || self.failed_since_frame
     }
 
     /// The upload steps queued since the last call, in order.
@@ -317,6 +314,7 @@ impl ImageCache {
     /// decoded pixels their slots within the frame's upload budget.
     pub(crate) fn begin_frame(&mut self, warnings: &Warnings) {
         self.frame += 1;
+        self.failed_since_frame = false;
         let dropped = source::handles_dropped();
         if dropped != self.handles_seen {
             self.handles_seen = dropped;
@@ -327,16 +325,14 @@ impl ImageCache {
         self.draw_scripted(warnings);
     }
 
-    /// The element's draw of `handle` at `ask`: finds or makes its entry, marks it drawn in
-    /// this frame, and asks for a job when it has no picture.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the image element is its first user")
-    )]
+    /// The element's draw of `handle` at `ask`, with `cover` when it fits the picture with
+    /// `Cover`: finds or makes its entry, marks it drawn in this frame, and asks for a job when
+    /// it has no picture.
     pub(crate) fn draw(
         &mut self,
         handle: &ImageHandle,
         ask: DecodeAsk,
+        cover: bool,
         warnings: &Warnings,
     ) -> Drawn {
         let Some(index) = self.entry_of(handle, ask, warnings) else {
@@ -353,6 +349,7 @@ impl ImageCache {
             State::Full { .. } => return Drawn::Failed(ImageError::CacheFull),
             State::Waiting | State::Lost | State::Queued => {
                 entry.ask = wider(entry.ask, ask);
+                entry.cover |= cover;
             }
             State::Decoding { .. } | State::Decoded(_) => return Drawn::Loading,
         }
@@ -440,7 +437,10 @@ impl ImageCache {
             Outcome::Unrun | Outcome::Failed(ImageError::Cancelled) => {
                 self.entry_mut(index).state = State::Waiting;
             }
-            Outcome::Failed(error) => self.entry_mut(index).state = State::Failed(error),
+            Outcome::Failed(error) => {
+                self.entry_mut(index).state = State::Failed(error);
+                self.failed_since_frame = true;
+            }
             Outcome::Decoded { image, kept } => {
                 self.stats.decoded(decode_us);
                 if let Some(kept) = kept {
@@ -460,6 +460,7 @@ impl ImageCache {
             // Counted after the evictions `make_room` made: only a later free retries it.
             let frees = self.frees;
             self.entry_mut(index).state = State::Full { frees, bytes: len };
+            self.failed_since_frame = true;
             self.warn_over_budget(warnings);
             return;
         }
@@ -649,6 +650,7 @@ impl ImageCache {
             source,
             holders: Vec::new(),
             ask,
+            cover: false,
             last_drawn: self.frame,
             state: State::Waiting,
             kept: None,
@@ -692,6 +694,7 @@ impl ImageCache {
             kept: self.entry_mut(index).kept.clone(),
             ports: self.ports.clone(),
             ask: self.entry_mut(index).ask,
+            cover: self.entry_mut(index).cover,
             cancel: cancel.clone(),
             keep: self.keep_encoded,
             permit: Arc::clone(&self.permit),
@@ -794,7 +797,7 @@ impl ImageCache {
         let scripted = std::mem::take(&mut self.scripted);
         self.seen.clear();
         for (handle, ask) in &scripted {
-            let drawn = self.draw(handle, *ask, warnings);
+            let drawn = self.draw(handle, *ask, false, warnings);
             self.seen.push(drawn);
         }
         self.scripted = scripted;

@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use framebind_core::Modifiers;
+use framebind_core::{Modifiers, ScrollInput};
 use framebind_host::host::viewport::Viewport;
 
 use super::Answer;
@@ -53,6 +53,9 @@ pub(crate) enum InputMessage {
         lparam: isize,
         mods: Modifiers,
     },
+    /// A touchpad's scroll phase from the window's DirectManipulation viewport
+    /// (`crate::manipulation`), checked there.
+    Touchpad(ScrollInput),
 }
 
 impl fmt::Debug for InputMessage {
@@ -62,6 +65,7 @@ impl fmt::Debug for InputMessage {
             InputMessage::Wheel { .. } => "Wheel",
             InputMessage::Key { .. } => "Key",
             InputMessage::Character { .. } => "Character",
+            InputMessage::Touchpad(_) => "Touchpad",
         })
     }
 }

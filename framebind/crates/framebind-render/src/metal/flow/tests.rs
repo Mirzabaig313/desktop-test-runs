@@ -76,6 +76,7 @@ impl MetalOps for FakeOps {
         self.encodes.pop_front().unwrap_or(Ok(()))?;
         Ok(FrameStats {
             record_and_submit_us: 7,
+            ..FrameStats::default()
         })
     }
 
@@ -444,6 +445,10 @@ impl PurgeOps for FakePurge {
     fn wait_idle(&mut self) -> Result<(), RenderError> {
         self.steps.push("wait");
         std::mem::replace(&mut self.wait, Ok(()))
+    }
+
+    unsafe fn free_released_pictures(&mut self) -> Result<(), RenderError> {
+        Ok(())
     }
 
     unsafe fn wipe_ring_and_staging(&mut self) {

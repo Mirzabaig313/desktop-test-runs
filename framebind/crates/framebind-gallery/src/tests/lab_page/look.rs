@@ -10,8 +10,9 @@ use framebind_widgets::{ColorRole, Look, LookInput, SOFT, Theme, default_theme};
 use super::super::accessibility::{act, is_chosen, one, tree};
 use super::super::{H, Phone, SAFE, SCALE, W, app_on, painter, quads, settle_app_with_clear};
 use super::{LAB_PAGE, click, frame_label, scroll_to_top};
+use crate::build_counts::{Tree, count};
 use crate::scene_set::SceneId;
-use crate::{Layout, gallery_with_looks, home_builds, probe};
+use crate::{Layout, gallery_with_looks, probe};
 
 const START_FILL: Rgba = Rgba(200, 40, 40, 255);
 const GLASS_FILL: Rgba = Rgba(30, 90, 220, 255);
@@ -80,7 +81,7 @@ fn lab_look_switch_repaints_without_rebuild() {
     assert!(p.app.back(BackEvent::Invoked));
     assert!(home_fills(&mut p, GLASS_FILL), "Home paints the new look");
     assert!(!home_fills(&mut p, START_FILL));
-    assert_eq!(home_builds(), 1, "Home is built once");
+    assert_eq!(count(Tree::Home), 1, "Home is built once");
     assert_eq!(p.depth(), 1, "Back left the Lab page");
 }
 

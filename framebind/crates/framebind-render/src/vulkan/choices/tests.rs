@@ -23,6 +23,7 @@ fn a_new_config_makes_position_and_clamped_pipelines() {
             identity: None,
             retain: None,
             present_timing: true,
+            picture_form: PictureForm::Unorm,
         }
     );
 }

@@ -120,6 +120,7 @@ impl Meter {
             ("Line", c.line),
             ("Glyph", c.glyph),
             ("ColorGlyph", c.color_glyph),
+            ("Picture", c.picture),
         ];
         for (kind, class) in classes {
             println!(
@@ -365,12 +366,12 @@ fn gpu_energy_list_frame_meter() {
             meter.print(name, dark);
             check_list_baseline(&meter, offset > 0.0);
             let c = &meter.cost;
-            // The cost model has no picture or glass class, and the List draws neither.
+            // The List draws no glass, which has no class of its own.
             let counts = [
                 c.shadow.instances,
                 0,
                 meter.quads().instances,
-                0,
+                c.picture.instances,
                 c.line.instances,
                 c.glyph.instances,
                 c.color_glyph.instances,

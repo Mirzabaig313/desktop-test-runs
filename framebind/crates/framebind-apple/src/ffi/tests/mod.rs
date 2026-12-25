@@ -99,13 +99,15 @@ enum AppMode {
     IdleMenu,
 }
 
-/// The `Env` signals `framebind_host_set_density` and `framebind_host_set_display` write.
+/// The `Env` signals `framebind_host_set_density` and `framebind_host_set_display` write, and the
+/// caret handle's, which the host writes at its start.
 #[derive(Clone, Copy)]
 struct DisplaySignals {
     density: Signal<framebind_core::Density>,
     reduce_transparency: Signal<bool>,
     increase_contrast: Signal<bool>,
     power_saving: Signal<bool>,
+    caret_handle: Signal<bool>,
 }
 
 /// A click on the box of `AppMode::Clicks`: a tap, or a secondary click at a point in its dp.
@@ -154,8 +156,10 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
             .__declared_by_app(ZeroOnFreeChoice::On),
         AppMode::NotDeclared => AppConfig::new(framebind_gallery::gallery),
         AppMode::Panics => panic!("a root closure that panics"),
-        AppMode::Spinner => AppConfig::new(framebind_gallery::gallery_on_small_change_at_rest)
-            .__declared_by_app(ZeroOnFreeChoice::On),
+        AppMode::Spinner => {
+            AppConfig::new(|| framebind_gallery::LabStart::SmallChangeAtRest.root())
+                .__declared_by_app(ZeroOnFreeChoice::On)
+        }
         AppMode::Fling(chosen) => {
             let config = AppConfig::new(|| {
                 |cx: &mut BuildCx| {
@@ -184,6 +188,7 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
                     reduce_transparency: env.reduce_transparency,
                     increase_contrast: env.increase_contrast,
                     power_saving: env.power_saving,
+                    caret_handle: env.caret_handle,
                 }));
                 cx.element()
             }

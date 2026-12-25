@@ -104,13 +104,6 @@ pub(crate) const COLOR_GLYPH_LAYOUT: InstanceLayout = InstanceLayout {
 
 /// The picture: the colour glyph's inputs with the corner radii before the clip. The paint-order
 /// number, at byte 68, and the generation, at byte 76, are no attribute.
-#[cfg_attr(
-    not(any(test, target_vendor = "apple")),
-    expect(
-        dead_code,
-        reason = "no backend draws pictures; only the tests and Metal's layout table read it"
-    )
-)]
 pub(crate) const PICTURE_LAYOUT: InstanceLayout = InstanceLayout {
     stride: size_of::<PictureInstance>(),
     attrs: &[

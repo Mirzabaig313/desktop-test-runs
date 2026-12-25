@@ -97,10 +97,7 @@ pub(super) fn handle_touches(
                 edit(buffer, |b| b.set_caret(at));
             }
         }
-        Touch::put(
-            touch.caret_handle,
-            !on_text && !untrack(|| is_read_only(c.read_only)),
-        );
+        c.show_caret_handle(!on_text);
         touch.open_menu(menu_at);
         if !on_text {
             touch.touch();
@@ -158,7 +155,8 @@ fn open_by_right_click(
 }
 
 /// An accessibility service's click and a tap: each focuses the field (or asks for the
-/// keyboard); a tap also puts the caret under the finger and shows the caret handle.
+/// keyboard); a tap also puts the caret under the finger and shows the caret handle, where the
+/// platform has one.
 fn activate_and_tap(
     cx: &mut BuildCx,
     field: ElementId,
@@ -194,7 +192,7 @@ fn activate_and_tap(
             edit(buffer, |b| b.set_caret(at));
         }
         Touch::put(touch.menu, false);
-        Touch::put(touch.caret_handle, !untrack(|| is_read_only(c.read_only)));
+        c.show_caret_handle(true);
         touch.touch();
     });
 }

@@ -6,16 +6,15 @@ use accesskit::{Action, Role, TreeUpdate};
 use framebind_core::{BackEvent, Edges};
 use framebind_widgets::DEFAULT_LOOK;
 
-use super::accessibility::{act, tree};
+use super::accessibility::{act, has_node, tree};
 use super::home_page::{filled_with, ops_until_rest};
 use super::lab_page::{click, frame_label};
+use super::support::refresh;
 use super::{FRAME_NS, H, Phone, SAFE, SCALE, W, app_on, node_box, painter, phone, phone_with};
+use crate::build_counts::{Tree, count};
 use crate::scene_set::SceneId;
 use crate::tab_form::Tab;
-use crate::{
-    Layout, Page, gallery_on_small_change_at_rest, gallery_with_looks, home_builds, pages_builds,
-    probe,
-};
+use crate::{LabStart, Layout, Page, gallery_with_looks, probe};
 
 /// The List page's row on the home screen.
 const LIST: usize = 0;
@@ -58,22 +57,9 @@ fn show(p: &mut Phone, tab: Tab) {
     refresh(p);
 }
 
-/// A tab's navigator is a new one: the phone's handle follows it.
-fn refresh(p: &mut Phone) {
-    p.g = probe().expect("the shell is built");
-}
-
 fn shown_tab(p: &mut Phone) -> Tab {
     let g = p.g;
     p.app.update(|| g.navigation.tab())
-}
-
-/// Whether a node of `role` named `name` is in the tree.
-fn shows(p: &mut Phone, role: Role, name: &str) -> bool {
-    let u = tree(&mut p.app);
-    u.nodes
-        .iter()
-        .any(|(_, n)| n.role() == role && n.label() == Some(name))
 }
 
 /// The Name field of the Fields page, in px, and its node.
@@ -151,9 +137,9 @@ fn tabs_show_home_pages_fields_and_lab() {
 
 #[test]
 fn pages_page_lists_every_page() {
-    // 300 px taller than `phone()`: the tenth row of the list is below the fold on that phone,
-    // and a row below the fold is not in the tree.
-    let mut p = phone_with(painter(), W, H + 300, SAFE);
+    // 500 px taller than `phone()`: the tenth to twelfth rows of the list are below the fold on
+    // that phone, and a row below the fold is not in the tree.
+    let mut p = phone_with(painter(), W, H + 500, SAFE);
     show(&mut p, Tab::Pages);
     let u = tree(&mut p.app);
     let heading = |name: &str| {
@@ -208,7 +194,7 @@ fn back_at_a_tab_root_selects_home() {
         assert!(p.app.can_go_back(), "{tab:?}: Back is on at the tab's root");
         assert!(back(&mut p), "{tab:?}: Back is handled");
         assert_eq!(shown_tab(&mut p), Tab::Home, "{tab:?}: Back shows Home");
-        assert!(shows(&mut p, Role::Heading, "Gallery"));
+        assert!(has_node(&mut p, Role::Heading, "Gallery"));
     }
     // A pushed page pops first, and the tab stays; the next Back goes to Home.
     show(&mut p, Tab::Pages);
@@ -231,10 +217,13 @@ fn a_tab_root_has_no_back_button() {
         let mut p = phone();
         show(&mut p, tab);
         assert!(
-            shows(&mut p, Role::Heading, tab.label()),
+            has_node(&mut p, Role::Heading, tab.label()),
             "{tab:?}: the page's title"
         );
-        assert!(!shows(&mut p, Role::Button, "Back"), "{tab:?} has no Back");
+        assert!(
+            !has_node(&mut p, Role::Button, "Back"),
+            "{tab:?} has no Back"
+        );
     }
 }
 
@@ -246,7 +235,10 @@ fn switching_tabs_drops_the_pushed_pages() {
     show(&mut p, Tab::Pages);
     show(&mut p, Tab::Home);
     assert_eq!(p.depth(), 1, "the home tab starts at its root");
-    assert!(shows(&mut p, Role::Heading, "Gallery"), "the home screen");
+    assert!(
+        has_node(&mut p, Role::Heading, "Gallery"),
+        "the home screen"
+    );
 }
 
 /// A tap on the bar's `tab`, settled, with no refresh of the phone's navigator handle: a tab
@@ -265,7 +257,10 @@ fn retapping_the_tab_pops_to_its_root() {
     assert_eq!(p.depth(), 2, "the List page is pushed on the Home tab");
     retap(&mut p, Tab::Home);
     assert_eq!(p.depth(), 1, "a tap on the chosen tab pops to its root");
-    assert!(shows(&mut p, Role::Heading, "Gallery"), "the home screen");
+    assert!(
+        has_node(&mut p, Role::Heading, "Gallery"),
+        "the home screen"
+    );
     assert_eq!(shown_tab(&mut p), Tab::Home);
     // The Pages tab pops to its own root, not to Home.
     show(&mut p, Tab::Pages);
@@ -276,18 +271,22 @@ fn retapping_the_tab_pops_to_its_root() {
     retap(&mut p, Tab::Pages);
     assert_eq!(p.depth(), 1);
     assert_eq!(shown_tab(&mut p), Tab::Pages, "the tab stays");
-    assert!(shows(&mut p, Role::Heading, "Pages"), "the Pages page");
+    assert!(has_node(&mut p, Role::Heading, "Pages"), "the Pages page");
 }
 
 #[test]
 fn retapping_at_the_root_does_nothing() {
     let mut p = phone();
     p.settle();
-    let builds = home_builds();
+    let builds = count(Tree::Home);
     retap(&mut p, Tab::Home);
     assert_eq!(p.depth(), 1);
     assert_eq!(shown_tab(&mut p), Tab::Home);
-    assert_eq!(home_builds(), builds, "the home screen is not built again");
+    assert_eq!(
+        count(Tree::Home),
+        builds,
+        "the home screen is not built again"
+    );
     assert!(p.app.frame(p.now + FRAME_NS).is_none(), "no frame is due");
     // Another tab's tap still switches.
     show(&mut p, Tab::Pages);
@@ -301,7 +300,7 @@ fn landscape_phone_keeps_the_tab_bar() {
     let mut p = phone_with(painter(), w, h, Edges::ZERO);
     p.settle();
     assert!(bar(&mut p).is_some(), "the bar shows in landscape");
-    assert!(shows(&mut p, Role::Heading, "Gallery"));
+    assert!(has_node(&mut p, Role::Heading, "Gallery"));
 }
 
 #[test]
@@ -324,7 +323,7 @@ fn tab_survives_a_rebuild_of_the_shell() {
     // The Glass Lab page has the S2 frame row in view, where the Soft one had its "Lab" title and
     // "Choose a frame" caption: in the Glass tree both scroll with the content, and the page keeps
     // the scroll place the frame was opened from (2026-12-14).
-    assert!(shows(
+    assert!(has_node(
         &mut p,
         Role::ListItem,
         &frame_label(SceneId::CardFeed, 0)
@@ -342,7 +341,7 @@ fn lab_frame_hides_the_tab_bar() {
 
 #[test]
 fn lab_start_selects_the_lab_tab() {
-    let mut app = app_on(gallery_on_small_change_at_rest, painter(), W, H, SAFE);
+    let mut app = app_on(|| LabStart::SmallChangeAtRest.root(), painter(), W, H, SAFE);
     let mut now = 0;
     super::settle_app(&mut app, &mut now);
     assert_eq!(tabs(&tree(&mut app)), None, "the frame fills the surface");
@@ -390,6 +389,11 @@ fn lab_look_control_switches_the_layout() {
     assert_eq!(layout(&mut p), Layout::Glass);
     click(&mut p, "Soft");
     assert_eq!(layout(&mut p), Layout::Soft);
+}
+
+/// How many times this thread built the Pages page, in either layout.
+fn pages_builds() -> u32 {
+    count(Tree::Pages) + count(Tree::PagesGlass)
 }
 
 #[test]
@@ -458,13 +462,17 @@ fn tab_form_at_rest_wants_no_frame() {
 /// since effect and memo reruns keep their lists' room (2026-12-17). 5,348 since a set reuses
 /// its signal's box (2026-12-18). 5,695 since the Pages page has an eleventh row, the Desktop row
 /// (2026-12-19). 5,709 since a scroll view at `Touch` binds its children to the density, to
-/// build its scroll bar on a switch to `Compact` (2026-12-20). 5,717 since the pages scroll under a
-/// floating bar (2026-12-22): 6 for the `bars_inset` around the new tab (its scope and value) and 2
-/// for the bar's dock (each measured by taking the part out). 5,723 since an `under_bars` scroll
-/// view tells core its inset (2026-12-23): the effect of `bind_content_inset` on the pages the tab
-/// builds (measured by taking the binding out). The inset's entry in core's table adds none: the
-/// table keeps its room.
-const TAB_SWITCH_OPS: u64 = 5723;
+/// build its scroll bar on a switch to `Compact` (2026-12-20). 6,058 since the Pages page has a
+/// twelfth row, the Images row (2026-12-20): 349 operations for one row. 6,048 since the home
+/// screen's count is one text with a live region, not a box over a hidden text (2026-12-20): 6 of
+/// the 10 are the box (a plain box put back around the text reads 6,054), the other 4 one
+/// semantics binding fewer (the box's and the hidden text's before, the text's own now). 6,056
+/// since the pages scroll under a floating bar (2026-12-22): 6 for the `bars_inset` around the new
+/// tab (its scope and value) and 2 for the bar's dock (each measured by taking the part out).
+/// 6,062 since an `under_bars` scroll view tells core its inset (2026-12-23): the effect of
+/// `bind_content_inset` on the pages the tab builds (6,056 with the binding taken out). The
+/// inset's entry in core's table adds none: the table keeps its room (6,062 without the entry).
+const TAB_SWITCH_OPS: u64 = 6062;
 
 #[test]
 fn tab_switch_costs_its_pinned_count() {

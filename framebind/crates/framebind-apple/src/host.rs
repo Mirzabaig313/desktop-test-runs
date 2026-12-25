@@ -15,6 +15,7 @@ use framebind_core::{
     ScrollInput, ScrollInputPhase,
 };
 use framebind_host::AppConfig;
+use framebind_host::files::HostFiles;
 use framebind_host::host::init::init_guarded;
 use framebind_host::host::{
     ACTION_CANCEL, ACTION_DOWN, ACTION_POINTER_DOWN, ACTION_UP, AccessibilitySync, HostCore, Log,
@@ -208,6 +209,11 @@ pub(crate) fn create_with(
     let limits = FlingConfig::default();
     core.app_mut()
         .set_fling_config(FlingConfig::new(curve, limits.min_speed, limits.max_speed));
+    // UIKit and AppKit show no handle under a plain caret.
+    core.app_mut().set_caret_handle(false);
+    // `Image::from_file`'s reader; on an iPhone and Mac Catalyst it reads no `fstat`.
+    core.app_mut()
+        .set_file_reader(Some(Arc::new(HostFiles::new())));
     let mut host = AppleHost {
         core,
         surface: SurfaceSlot::default(),

@@ -18,7 +18,7 @@ use framebind_widgets::{
     scroll_view, spacer, text,
 };
 
-use crate::{Gallery, card_header, count_line, top_bar};
+use crate::{Gallery, card_header, top_bar};
 
 /// How long "long-pressed" shows, in ms.
 const HELD_MS: u32 = 1_000;
@@ -60,7 +60,11 @@ fn tap_card() -> impl View {
     card((
         card_header("Taps", "a tap fires on release"),
         row((
-            count_line(move || format!("{} taps", taps.get())),
+            // Named, so its Title type does not make it a heading: it names no section.
+            text(move || format!("{} taps", taps.get()))
+                .style(TypeRole::Title)
+                .name("Taps")
+                .live(LiveRegion::Polite),
             spacer(),
             button("Tap").on_tap(move || taps.set(taps.get_untracked().saturating_add(1))),
             button("Reset")

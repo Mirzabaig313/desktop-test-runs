@@ -44,7 +44,8 @@ fn test_theme(input: LookInput) -> Theme {
     let base = default_theme(input.dark);
     let compact = input.density == Density::Compact;
     let (min_target, control_height) = if compact { (24.0, 30.0) } else { (48.0, 44.0) };
-    let bar = if input.reduce_transparency {
+    let solid = input.reduce_transparency || !input.window_active || !input.backdrop_blur_available;
+    let bar = if solid {
         Material::Solid(ColorRole::Surface)
     } else {
         Material::Glass(glass(120))
@@ -334,6 +335,37 @@ fn reduce_transparency_reaches_the_look() {
     let surface = premul(default_theme(false).colors.surface);
     assert_eq!(filled(&app), [surface], "solid with reduced transparency");
     assert_eq!(builds.get(), 1, "no rebuild");
+}
+
+#[test]
+fn window_and_blur_reach_the_look() {
+    let tells: [fn(&mut framebind_core::App, bool); 2] = [
+        framebind_core::App::set_window_active,
+        framebind_core::App::set_backdrop_blur_available,
+    ];
+    for tell in tells {
+        let builds = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&builds);
+        let mut app = TestApp::new(move || {
+            move |cx: &mut BuildCx| {
+                counted.set(counted.get() + 1);
+                bar_page().build(cx)
+            }
+        });
+        app.update(|| set_look(TEST_LOOK));
+        let surface = default_theme(false).colors.surface;
+        for (on, fill) in [
+            (true, GLASS_FALLBACK),
+            (false, surface),
+            (true, GLASS_FALLBACK),
+        ] {
+            tell(app.app_mut(), on);
+            app.settle();
+            let filled: Vec<_> = boxes(&app).iter().map(|b| b.fill).collect();
+            assert_eq!(filled, [premul(fill)], "{on}");
+        }
+        assert_eq!(builds.get(), 1, "no rebuild");
+    }
 }
 
 #[test]

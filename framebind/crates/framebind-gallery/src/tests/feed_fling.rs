@@ -14,9 +14,9 @@ use framebind_core::{
 };
 use framebind_test::{TestApp, TestAppConfig};
 
+use super::MS;
 use crate::scene_set::{Controls, SceneId, view};
 
-const MS: i64 = 1_000_000;
 /// The Poco's density.
 const DENSITY: f32 = 3.25;
 /// One frame at 120 Hz.

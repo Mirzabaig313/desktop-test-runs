@@ -757,10 +757,17 @@ fn tabs_wait_while_a_dialog_shows() {
     let (selected, open) = slot.get().expect("built");
     let chosen = |app: &mut TestApp| app.update(|| selected.get_untracked());
     app.update(|| open.set(true));
-    app.settle();
+    // Before a frame paints the dialog a tap is aimed at the bar; after it, at the scrim.
     app.tap_at(x, y);
     app.settle();
     assert_eq!(chosen(&mut app), 0, "the page under the dialog stays");
+    app.tap_at(x, y);
+    app.settle();
+    assert_eq!(chosen(&mut app), 0, "the scrim covers the bar");
+    assert!(
+        !app.update(|| open.get_untracked()),
+        "and closes the dialog"
+    );
     app.update(|| open.set(false));
     app.settle();
     app.tap_at(x, y);

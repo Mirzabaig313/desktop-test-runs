@@ -413,6 +413,7 @@ fn attach_controls(
         enabled: p.enabled,
         read_only: p.read_only,
         secret_copies: cx.env().secret_copies,
+        has_caret_handle: cx.env().caret_handle,
         copy_allowed: p.copy_allowed,
     };
     children.extend(menu::build(cx, field, controls));

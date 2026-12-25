@@ -34,6 +34,10 @@ struct FakeOps {
     /// How many calls had been made each time the damage state was forgotten; kept apart from
     /// `calls`, which the tests compare whole.
     damage_wipes: Vec<usize>,
+    /// How many calls had been made each time the picture step ran; kept apart, as above.
+    picture_steps: Vec<usize>,
+    /// The picture step fails (its clear or its wait).
+    pictures_fail: bool,
 }
 
 impl FakeOps {
@@ -46,6 +50,8 @@ impl FakeOps {
             presents: VecDeque::new(),
             idle_fails: false,
             damage_wipes: Vec::new(),
+            picture_steps: Vec::new(),
+            pictures_fail: false,
         }
     }
 
@@ -88,6 +94,15 @@ impl PurgeOps for FakeOps {
         self.calls.push(WaitIdle);
         if self.idle_fails {
             Err(RenderError::Device(-4))
+        } else {
+            Ok(())
+        }
+    }
+
+    unsafe fn free_released_pictures(&mut self) -> Result<(), RenderError> {
+        self.picture_steps.push(self.calls.len());
+        if self.pictures_fail {
+            Err(RenderError::Device(-2))
         } else {
             Ok(())
         }
@@ -527,4 +542,37 @@ fn the_scene_before_the_last_becomes_the_spare_emptied() {
         (last.instance_counts()[quads], *clear),
         (1, Rgba(2, 0, 0, 255))
     );
+}
+
+#[test]
+fn the_picture_step_runs_after_the_wait_alone() {
+    // After a wait that succeeded, before the ring and staging are wiped.
+    let mut ops = FakeOps::new();
+    run(&mut ops, Purge::default()).expect("no step fails");
+    let wait = ops.calls.iter().position(|c| *c == WaitIdle);
+    assert_eq!(ops.picture_steps, [wait.expect("a wait") + 1]);
+    assert_eq!(
+        ops.calls[ops.picture_steps[0]], WipeMemory,
+        "the wipe comes next"
+    );
+    // A failed wait: no picture step, no wipe.
+    let mut ops = FakeOps::new();
+    ops.idle_fails = true;
+    assert!(run(&mut ops, Purge::default()).is_err());
+    assert!(ops.picture_steps.is_empty());
+    assert!(!ops.calls.contains(&WipeMemory));
+}
+
+#[test]
+fn a_failed_picture_step_is_the_purges_error() {
+    // The device may not be idle after it: the ring and staging stay, the scenes are wiped.
+    let mut ops = FakeOps::new();
+    ops.pictures_fail = true;
+    assert!(matches!(
+        run(&mut ops, Purge::default()),
+        Err(RenderError::Device(-2))
+    ));
+    assert_eq!(ops.picture_steps.len(), 1);
+    assert!(!ops.calls.contains(&WipeMemory));
+    assert!(ops.calls.contains(&WipeScenes(false)));
 }

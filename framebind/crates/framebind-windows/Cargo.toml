@@ -35,6 +35,7 @@ framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 windows = { workspace = true, features = [
     "Win32_Foundation",                # the handles, results and messages' numbers of every call
     "Win32_Globalization",             # GetUserDefaultLocaleName
+    "Win32_Graphics_DirectManipulation", # a precision touchpad's scroll: its viewport and handler
     "Win32_Graphics_DirectWrite",      # the system's fonts and their fallback
     "Win32_Graphics_Dwm",              # DwmFlush
     "Win32_Graphics_Gdi",              # WNDCLASSEXW's brush, with which RegisterClassExW comes

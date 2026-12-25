@@ -911,8 +911,9 @@ pub(crate) fn out_of_view(
 }
 
 /// Whether a scroller can bring `e` into view: it has an [`on_reveal`](crate::BuildCx::on_reveal)
-/// ancestor, and no clip on the way to the nearest one cuts `e` off wholly, as a half-open box does
-/// with what it has folded away. By the last layout.
+/// ancestor, no clip on the way to the nearest one cuts `e` off wholly, as a half-open box does
+/// with what it has folded away, and nothing on the way covers the window, which is drawn at its corner
+/// wherever a scroller has gone. By the last layout.
 fn can_be_revealed(tree: &Tree, e: ElementId) -> bool {
     let Some(element) = tree.elements.get(e) else {
         return false;
@@ -920,6 +921,9 @@ fn can_be_revealed(tree: &Tree, e: ElementId) -> bool {
     let own = tree.layout.frame(element.node);
     let (mut lift, mut cur) = (Lift::SELF, element);
     for _ in 0..=tree.elements.len() {
+        if cur.covers_window {
+            return false;
+        }
         let Some(parent) = cur.parent.and_then(|id| tree.elements.get(id)) else {
             return false;
         };

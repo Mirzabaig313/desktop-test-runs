@@ -156,6 +156,8 @@ impl ImageCache {
     /// A slot whose create the host has not taken yet is skipped: the report is about the
     /// slot's earlier picture, and the new create goes out as it is. A picture that leaves
     /// the GPU with a surface or the background's release after its retry gets a retry again.
+    /// A failed slot asks for a frame, so the elements that draw its picture show it loading
+    /// or failed, and a lost one decodes again with no other frame needed.
     pub(crate) fn failed(&mut self, slots: SlotSet) {
         for slot in slots.iter() {
             if self.uploads.iter().any(|upload| is_create_of(upload, slot)) {
@@ -179,6 +181,8 @@ impl ImageCache {
             } else {
                 entry.retried = true;
             }
+            // Its elements show it lost or failed, and a lost one decodes again, at a frame.
+            self.failed_since_frame = true;
         }
     }
 

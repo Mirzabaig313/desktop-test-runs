@@ -83,6 +83,8 @@ struct Rig {
     window: Window,
     waits: Rc<Waits>,
     script: Rc<RefCell<Script>>,
+    /// The thread's COM apartment, as the start enters it: ended after the window is gone.
+    _apartment: Option<crate::start::win32::Apartment>,
     /// Dropped last: the window is gone before another test makes one.
     _alone: MutexGuard<'static, ()>,
 }
@@ -93,6 +95,7 @@ fn open() -> Rig {
     let waits = Rc::new(Waits::new().unwrap_or_else(|| panic!("no event or no timer")));
     let (_, log) = recording_log();
     let log: Log = Arc::new(log);
+    let apartment = crate::start::win32::Apartment::enter(&log);
     let script = Rc::new(RefCell::new(Script::default()));
     let kept = Rc::clone(&script);
     let window = Window::open("framebind-clipboard-test", &waits, &log, |_| {
@@ -103,6 +106,7 @@ fn open() -> Rig {
         window,
         waits,
         script,
+        _apartment: apartment,
         _alone: alone,
     }
 }

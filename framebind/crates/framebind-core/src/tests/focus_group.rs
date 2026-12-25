@@ -462,6 +462,48 @@ fn member_no_scroller_shows_is_not_entered() {
     }
 }
 
+/// A group in a box that its page has scrolled out of view: an arrow goes on to the next member, which
+/// the page's scroller can show, unless the box covers the window, which no scroller moves.
+#[test]
+fn arrow_finds_no_member_in_a_window_cover_out_of_view() {
+    for covers in [false, true] {
+        let made = slot::<(Env, [ElementId; 2])>();
+        let m = made.clone();
+        let mut app = App::new(painter(), move || {
+            move |cx: &mut BuildCx| {
+                let selected = signal(None);
+                let (page, above) = (cx.element(), cx.element());
+                let (around, group) = (cx.element(), cx.element());
+                cx.bind_layout(page, || sized(400.0, 200.0));
+                cx.bind_visual(page, || Visual::default().clip(true));
+                cx.on_reveal(page, |_, _| {});
+                for (e, height) in [(above, 300.0), (around, 100.0)] {
+                    cx.bind_layout(e, move || LayoutStyle {
+                        shrink: 0.0,
+                        ..sized(400.0, height)
+                    });
+                }
+                cx.bind_visual(around, || Visual::default().clip(true));
+                cx.set_covers_window(group, covers);
+                cx.set_focus_group(group, true);
+                let ms = [0, 1].map(|i| tappable(cx, Some((i, selected))));
+                cx.set_children(group, &ms);
+                cx.set_children(around, &[group]);
+                cx.set_children(page, &[above, around]);
+                m.set(Some((cx.env(), ms)));
+                page
+            }
+        });
+        app.set_viewport(400, 400, 1.0);
+        app.frame(0).expect("first frame");
+        let (env, [first, second]) = take(&made);
+        app.update(|| env.focus.set(Some(first)));
+        press(&mut app, Key::Down, Modifiers::default());
+        let now = app.update(|| env.focus.get_untracked());
+        assert_eq!(now == Some(second), !covers, "covers: {covers}");
+    }
+}
+
 #[test]
 fn arrow_behind_a_modal_enters_it() {
     // The focus stays on a member that a scroller could show more of, when a modal comes over it.

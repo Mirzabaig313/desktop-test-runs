@@ -54,7 +54,9 @@
 //! - a surface with a side of no pixel or of more than [`MAX_DAMAGE_SURFACE_PX`] (no hash is
 //!   stored for it, so the frame after it is full damage too);
 //! - a new surface size, a new clear colour, and an atlas upload in the frame
-//!   ([`FrameFacts`]): a glyph's pixels changed under an instance whose bytes did not;
+//!   ([`FrameFacts`]): a glyph's pixels changed under an instance whose bytes did not. A
+//!   picture upload is not one: each picture carries its slot's generation in its bytes and is
+//!   hashed with its slot, so an upload damages only the pictures of its slot;
 //! - a frame of more than [`MAX_DAMAGE_INSTANCES`] instances (no hash is stored for it, so the
 //!   frame after it is full damage too);
 //! - a frame in a skip run, which is not hashed (so the frame after it is full damage too), and
@@ -92,11 +94,13 @@
 
 use bytemuck::{Pod, bytes_of};
 
+use crate::backend::{TextureSlot, TextureUpload};
 use crate::clip::{PixelRect, snap_clip};
 use crate::color::Rgba;
 use crate::draw_plan::GlassForm;
 use crate::geometry::{Rect, Size};
 use crate::hash::{fnv1a_64, fnv1a_64_from};
+use crate::instances::PictureInstance;
 use crate::instances::{GlassInstance, QuadInstance, glass_fallback_of};
 use crate::scene::{
     Bounds, Clipped, Kind, LINE_FEATHER_PAD, Line, Scene, Shadow, line_half_width, shadow_extent,
@@ -127,6 +131,13 @@ pub(crate) const MAX_DAMAGE_PERCENT: u64 = 50;
 /// this crate targets. It is what lets an extent be stored as four `u16`. A larger surface is
 /// full damage.
 pub(crate) const MAX_DAMAGE_SURFACE_PX: u32 = 16_384;
+
+/// Whether `uploads` holds a glyph atlas's step: the fact [`FrameFacts::atlas_uploaded`] states.
+/// A picture step is not one: the pictures of its slot carry the slot's new generation in their
+/// bytes, so the hash finds them and no other instance.
+pub(crate) fn atlas_uploaded(uploads: &[TextureUpload]) -> bool {
+    uploads.iter().any(|upload| upload.atlas().is_some())
+}
 
 /// What the caller knows about a frame besides its instances.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -556,6 +567,16 @@ pub(crate) trait InstanceSink {
 
     /// The next instance in draw order when it is a surface drawn as glass.
     fn placed_glass(&mut self, surface: &PlacedGlass, clip: Rect, reach: Option<Bounds>);
+
+    /// The next instance in draw order when it is a picture, with the slot its texels come from,
+    /// which the instance does not hold. Required, so that no sink drops the slot unseen.
+    fn picture(
+        &mut self,
+        instance: &PictureInstance,
+        slot: TextureSlot,
+        clip: Rect,
+        reach: Option<Bounds>,
+    );
 }
 
 /// A glass surface that is drawn as glass.
@@ -577,6 +598,23 @@ impl InstanceSink for FrameWalk<'_> {
     /// value the glass shows, so a change of one is damage.
     fn placed_glass(&mut self, surface: &PlacedGlass, clip: Rect, reach: Option<Bounds>) {
         self.instance(Kind::Glass, &surface.instance, clip, reach);
+    }
+
+    /// The hash is the instance's, whose bytes hold its slot's generation, with the slot folded
+    /// in: an upload into the slot, or a move to another slot, damages the picture and no other
+    /// instance.
+    fn picture(
+        &mut self,
+        instance: &PictureInstance,
+        slot: TextureSlot,
+        clip: Rect,
+        reach: Option<Bounds>,
+    ) {
+        let hash = || {
+            let bytes = hash_instance(Kind::Picture, bytes_of(instance));
+            fnv1a_64_from(bytes, &slot.index().to_ne_bytes())
+        };
+        self.record(hash, clip, reach);
     }
 }
 
@@ -683,6 +721,7 @@ pub(crate) fn walk_scene(walk: &mut impl InstanceSink, scene: &Scene, glass: Gla
     let mut lines = scene.line_instances();
     let mut glyphs = scene.glyph_instances();
     let mut color_glyphs = scene.color_glyph_instances();
+    let mut pictures = scene.picture_instances();
     let mut placed = glass.placed_instances(scene);
     let mut next_slot = 0;
     scene.for_each_batch(|batch| {
@@ -718,9 +757,13 @@ pub(crate) fn walk_scene(walk: &mut impl InstanceSink, scene: &Scene, glass: Gla
                     }
                     next_slot = slot + 1;
                 }
-                // No backend draws pictures, so none is given: a frame with one counts fewer
-                // instances than its scene has and ends as full damage.
-                Kind::Picture => {}
+                Kind::Picture => {
+                    let c = &scene.pictures[i];
+                    if let Some(instance) = pictures.next() {
+                        let reach = rect_reach(c.item.bounds);
+                        walk.picture(&instance, c.item.texture, c.clip, reach);
+                    }
+                }
                 Kind::Line => {
                     let c = &scene.lines[i];
                     give(walk, Kind::Line, lines.next(), c, line_reach(&c.item));

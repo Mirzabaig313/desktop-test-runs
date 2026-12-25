@@ -12,6 +12,7 @@ use crate::shaders::{
     COLOR_GLYPH_DEPTH, GLYPH_DEPTH, LINE_CLAMPED_DEPTH, LINE_DEPTH, OPAQUE, QUAD_DEPTH,
     SHADOW_DEPTH,
 };
+use crate::vulkan::pictures::PictureVariant;
 
 /// The layout each kind has under today's pipelines.
 fn base_layout(kind: Kind) -> &'static InstanceLayout {
@@ -218,6 +219,11 @@ fn depth_groups_exist_only_when_all_exist() {
     for (i, slot) in p.pass_b.iter_mut().enumerate() {
         *slot = handle(10 + i as u64);
     }
+    assert!(
+        !p.has_depth_groups(),
+        "pass B's picture pipeline is missing"
+    );
+    p.pictures.put(PictureVariant::Depth, handle(19));
     assert!(p.has_depth_groups());
     p.pass_b[3] = vk::Pipeline::null();
     assert!(!p.has_depth_groups(), "one pass B pipeline is missing");

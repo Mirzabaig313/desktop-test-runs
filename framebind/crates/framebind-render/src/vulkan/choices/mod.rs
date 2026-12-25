@@ -8,6 +8,7 @@ use crate::pipelines::PipelineSet;
 use crate::renderer_config::{
     IdentityCheck, OpaquePathPlan, RendererConfig, RendererStage, RetentionCheck, StageChoice,
 };
+use crate::shaders::PictureForm;
 
 /// What the backend makes of the app's choice for `RendererStage::ClampedClip`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,9 @@ pub(super) struct BackendChoices {
     /// Give a present the wanted time of its frame ([`RendererStage::PresentTiming`]): asks for
     /// `VK_GOOGLE_display_timing`, which a device that does not list it leaves off.
     pub(super) present_timing: bool,
+    /// The colour form of the picture textures and shaders: form S only under
+    /// [`RendererStage::PictureSrgbTexture`] with the lab override allowed, form U otherwise.
+    pub(super) picture_form: PictureForm,
 }
 
 impl BackendChoices {
@@ -65,7 +69,19 @@ impl BackendChoices {
             identity: allowed_identity_check(config.allows_lab_override(), config.identity_check()),
             retain: allowed_retention_check(config.allows_lab_override(), config.retention_check()),
             present_timing: config.is_stage_on(RendererStage::PresentTiming),
+            picture_form: picture_form(config),
         }
+    }
+}
+
+/// Form S when the config allows the lab override and turns
+/// [`RendererStage::PictureSrgbTexture`] on: a lab stage, which an app alone cannot turn on.
+/// Form U otherwise.
+fn picture_form(config: &RendererConfig) -> PictureForm {
+    if config.allows_lab_override() && config.is_stage_on(RendererStage::PictureSrgbTexture) {
+        PictureForm::Srgb
+    } else {
+        PictureForm::Unorm
     }
 }
 

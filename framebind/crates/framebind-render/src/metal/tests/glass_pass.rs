@@ -35,10 +35,10 @@ type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 /// layer has one, comes after them, and the page last.
 const LEVELS: usize = DEEPEST_LEVEL as usize + 1;
 
-const SIDE: u32 = 400;
-const PAGE: Rgba = Rgba(236, 238, 244, 255);
+pub(super) const SIDE: u32 = 400;
+pub(super) const PAGE: Rgba = Rgba(236, 238, 244, 255);
 const RED: Rgba = Rgba(210, 40, 30, 255);
-const BLUE: Rgba = Rgba(30, 60, 210, 255);
+pub(super) const BLUE: Rgba = Rgba(30, 60, 210, 255);
 
 /// A rim that draws nothing.
 const NO_RIM: GlassRim = GlassRim {
@@ -50,7 +50,7 @@ const NO_RIM: GlassRim = GlassRim {
     floor: 0.0,
 };
 
-fn renderer() -> Option<Renderer> {
+pub(super) fn renderer() -> Option<Renderer> {
     metal_or_skip(|| Renderer::new(surface(SIDE)))
 }
 
@@ -66,8 +66,8 @@ fn plain(bounds: Rect, fill: Rgba) -> Quad {
 
 /// Two bars of glass over a striped page, a card of `card` under the upper one, a label of `label` on
 /// it, and a square of `far` outside both reaches.
-struct Page {
-    card: Rgba,
+pub(super) struct Page {
+    pub(super) card: Rgba,
     label: Rgba,
     far: Rgba,
     upper: Glass,
@@ -75,7 +75,7 @@ struct Page {
 }
 
 impl Page {
-    fn new() -> Page {
+    pub(super) fn new() -> Page {
         Page {
             card: RED,
             label: Rgba(0, 0, 0, 255),
@@ -85,7 +85,7 @@ impl Page {
         }
     }
 
-    fn scene(&self) -> Scene {
+    pub(super) fn scene(&self) -> Scene {
         let mut scene = Scene::default();
         for i in 0..20u8 {
             let shade = Rgba(40 + 10 * i, 90, 230 - 10 * i, 255);
@@ -139,13 +139,13 @@ fn wide_page() -> Page {
 }
 
 /// What the renderer's last frame did: `true` when it drew and blurred a backdrop.
-fn blurred(renderer: &Renderer) -> bool {
+pub(super) fn blurred(renderer: &Renderer) -> bool {
     let slot = renderer.core.last.expect("a frame was drawn");
     renderer.core.slots[slot].glass.is_some()
 }
 
 /// The frame of `page` on `renderer`, held to the reference's within the Metal bound.
-fn draw_checked(renderer: &mut Renderer, what: &str, scene: &Scene) -> Image {
+pub(super) fn draw_checked(renderer: &mut Renderer, what: &str, scene: &Scene) -> Image {
     let image = draw_image(renderer, scene, Vec::new(), PAGE);
     assert_close(what, scene, &image);
     image
@@ -171,16 +171,16 @@ fn assert_close_on(side: u32, what: &str, scene: &Scene, image: &Image) {
 }
 
 /// The textures of every target the renderer holds.
-fn textures(renderer: &Renderer) -> Vec<Texture> {
+pub(super) fn textures(renderer: &Renderer) -> Vec<Texture> {
     renderer.core.glass.textures()
 }
 
-fn holds_pixels(renderer: &mut Renderer, texture: &Texture) -> bool {
+pub(super) fn holds_pixels(renderer: &mut Renderer, texture: &Texture) -> bool {
     let bytes = renderer.read_texture(texture).expect("the texture reads");
     bytes.iter().any(|byte| *byte != 0)
 }
 
-fn assert_zeroed(renderer: &mut Renderer, textures: &[Texture]) {
+pub(super) fn assert_zeroed(renderer: &mut Renderer, textures: &[Texture]) {
     for (i, texture) in textures.iter().enumerate() {
         assert!(!holds_pixels(renderer, texture), "texture {i} holds pixels");
     }
@@ -981,7 +981,7 @@ fn glass_reports_its_gpu_time_and_reuse() {
 
 /// Glass of a wide blur over each of `glasses` on a surface of `size`, over rows of colour, the first of
 /// them `first`, which reaches every surface: two scenes that differ in it draw every backdrop again.
-fn timed_scene(size: Size, glasses: &[Rect], first: Rgba) -> Scene {
+pub(super) fn timed_scene(size: Size, glasses: &[Rect], first: Rgba) -> Scene {
     let (w, h) = (size.w as f32, size.h as f32);
     let mut scene = Scene::default();
     scene.push_quad(plain(rect(0.0, 0.0, w, h), first));

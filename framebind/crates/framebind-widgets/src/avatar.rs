@@ -1,12 +1,15 @@
-//! The avatar: a circle with two initials, or a check while it is selected. [`avatar`] builds it.
+//! The avatar: a circle with two initials or a picture, or a check while it is selected.
+//! [`avatar`] builds it.
 
 use std::rc::Rc;
 
 use framebind_core::{
-    Align, BuildCx, Dimension, ElementId, Justify, LayoutStyle, Rgba, Role, Semantics, View, Visual,
+    Align, BuildCx, Dimension, ElementId, Image, ImageFit, ImageState, Justify, LayoutStyle, Memo,
+    Rgba, Role, Semantics, View, Visual,
 };
 
 use crate::containers::{fill_parent, hidden};
+use crate::image::CIRCLE_RADIUS_DP;
 use crate::look::{ThemeSource, theme_source};
 use crate::theme::{Theme, TypeStyle};
 use crate::{TextValue, icons};
@@ -36,6 +39,7 @@ pub struct Avatar {
     initials: Reader<String>,
     selected: Option<Reader<bool>>,
     label: Option<Reader<String>>,
+    picture: Option<Image>,
 }
 
 /// A circle of the look's avatar size (`ListStyle::avatar_size`) with `initials` in it: two letters
@@ -43,16 +47,18 @@ pub struct Avatar {
 /// [`Avatar::selected`] reads true the disc is `PrimaryFill` and a check in `OnPrimary` takes the
 /// initials' place. The circle keeps its size at a large font scale: the initials grow with it and
 /// the circle's box cuts them; when they no longer fit its width the second letter wraps below the
-/// first and is cut away, so no ellipsis shows.
+/// first and is cut away, so no ellipsis shows. With [`Avatar::picture`] it shows a picture over
+/// the disc once the picture is shown, and the initials until then.
 ///
 /// It is not tappable and has no focus or hover state: its row is. To accessibility services it is
 /// hidden, as the row that holds it says who it is; with [`Avatar::label`] it is an image named by
-/// the label, and the initials and the check are not read.
+/// the label, and the initials, the picture and the check are not read.
 pub fn avatar(initials: impl Into<TextValue>) -> Avatar {
     Avatar {
         initials: initials.into().reader(),
         selected: None,
         label: None,
+        picture: None,
     }
 }
 
@@ -69,6 +75,15 @@ impl Avatar {
         self.label = Some(label.into().reader());
         self
     }
+
+    /// Shows `image` in the circle, cropped to fill it ([`ImageFit::Cover`]). The initials show
+    /// while it loads and when it fails, and go once it is shown. While the avatar is
+    /// [selected](Self::selected) the picture is hidden, and the check on its `PrimaryFill` disc
+    /// takes its place.
+    pub fn picture(mut self, image: Image) -> Self {
+        self.picture = Some(image);
+        self
+    }
 }
 
 impl View for Avatar {
@@ -77,13 +92,19 @@ impl View for Avatar {
             initials,
             selected,
             label,
+            picture,
         } = self;
         let source = theme_source(cx);
         let is_selected: Reader<bool> = selected.unwrap_or_else(|| Rc::new(|| false));
         let root = cx.element();
-        let text = build_initials(cx, source, &initials, &is_selected);
+        let photo = picture.map(|image| build_picture(cx, image, &is_selected));
+        let shown = photo.map(|(_, state)| state);
+        let text = build_initials(cx, source, &initials, &is_selected, shown);
         let check = build_check(cx, source, &is_selected);
-        cx.set_children(root, &[text, check]);
+        match photo {
+            Some((photo, _)) => cx.set_children(root, &[text, photo, check]),
+            None => cx.set_children(root, &[text, check]),
+        }
         cx.bind_layout(root, move || {
             let side = source.get().controls.list.avatar_size;
             LayoutStyle {
@@ -124,12 +145,33 @@ fn disc(theme: &Theme, selected: bool) -> Visual {
         .clip(true)
 }
 
-/// The initials, clear while the avatar is selected.
+/// The picture over the disc, round by the image widget's rule, and its state; hidden while the
+/// avatar is selected.
+fn build_picture(
+    cx: &mut BuildCx,
+    image: Image,
+    selected: &Reader<bool>,
+) -> (ElementId, Memo<ImageState>) {
+    let photo = cx.image(image, ImageFit::Cover);
+    let selected = Rc::clone(selected);
+    cx.bind_layout(photo, fill_parent);
+    cx.bind_visual(photo, move || {
+        let opacity = if selected() { 0.0 } else { 1.0 };
+        Visual::default()
+            .radii([CIRCLE_RADIUS_DP; 4])
+            .opacity(opacity)
+    });
+    cx.bind_semantics(photo, hidden);
+    (photo, cx.image_state(photo))
+}
+
+/// The initials, clear while the avatar is selected or its picture is shown.
 fn build_initials(
     cx: &mut BuildCx,
     source: ThemeSource,
     initials: &Reader<String>,
     selected: &Reader<bool>,
+    picture: Option<Memo<ImageState>>,
 ) -> ElementId {
     let (read, selected) = (Rc::clone(initials), Rc::clone(selected));
     let text = cx.text(
@@ -144,7 +186,8 @@ fn build_initials(
             let style = TypeStyle::new(size, INITIALS_LINE_HEIGHT)
                 .with_weight(INITIALS_WEIGHT)
                 .text_style();
-            let color = if selected() {
+            let covered = picture.is_some_and(|state| state.get() == ImageState::Shown);
+            let color = if selected() || covered {
                 Rgba(0, 0, 0, 0)
             } else {
                 theme.colors.on_surface_muted

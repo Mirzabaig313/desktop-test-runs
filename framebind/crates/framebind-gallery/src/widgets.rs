@@ -1,12 +1,12 @@
 //! The Widgets page: the first widget group, each with controls to try it. Icons and icon buttons,
-//! a top bar with a subtitle and two icon buttons, a spinner with words and a progress bar that a
-//! button steps on, two dialogs to open ("Open dialog" with the platform motion, "Open island
-//! dialog" with the island motion), snackbars with and without an action, shown by the page's own
+//! a spinner with words and a progress bar that a button steps on, two dialogs to open ("Open
+//! dialog" with the platform motion, "Open island dialog" with the island motion), snackbars with and without an action, shown by the page's own
 //! snackbar host, and a text card (a live status line, a caption and a labelled value), an empty
 //! state with a button, and two notices (an info one, and a danger one with a button); widgets
 //! from a crate outside the framework (`framebind-widget-pack-example`), built from its public
 //! API only; two segmented controls (text, and icons with one icon-only segment), the buttons,
-//! the type scale and the controls in their states (`control_states`); and last, two panels that
+//! the type scale and the controls in their states (`control_states`, whose top bar card holds
+//! the bars with a subtitle and two icon buttons that count their taps); and last, two panels that
 //! each read a value shared with that panel alone (`provide` and `inherited`).
 //!
 //! The page is a `scaffold` with a scrolled body: the top bar stays while the cards scroll, the
@@ -34,7 +34,6 @@ pub(crate) fn screen(g: Gallery) -> impl View {
     let island_open = signal(false);
     scaffold((
         icons_card(),
-        top_bar_card(),
         progress_card(),
         dialog_card(open, island_open),
         snackbar_card(),
@@ -134,22 +133,6 @@ fn segmented_card() -> impl View {
         .selected(move || kind.get())
         .on_change(move |i| kind.set(i))
         .label("Mode"),
-    ))
-    .gap(SPACE.s)
-}
-
-/// A `top_bar` with a subtitle and two icon buttons that count their taps, in a card.
-fn top_bar_card() -> impl View {
-    let taps = signal(0_u32);
-    let tap = move || taps.set(taps.get_untracked().saturating_add(1));
-    card((
-        card_header("Top bar", move || {
-            format!("bar buttons tapped: {}", taps.get())
-        }),
-        framebind_widgets::top_bar("Inbox")
-            .subtitle("3 unread")
-            .icon_button(icons::SEARCH, "Search", tap)
-            .icon_button(icons::REFRESH_CW, "Refresh", tap),
     ))
     .gap(SPACE.s)
 }

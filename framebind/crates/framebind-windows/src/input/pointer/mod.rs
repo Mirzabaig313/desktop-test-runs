@@ -6,7 +6,7 @@
 //! Windows' own, the window minimised, its close). Windows has no dead key of its own (a dead key
 //! comes as `WM_DEADCHAR`, and its character as `WM_CHAR`), so a press holds no accent.
 
-use framebind_core::PointerButton;
+use framebind_core::{PointerButton, ScrollInput};
 use framebind_host::driver::Driver;
 use framebind_host::host::{
     ACTION_CANCEL, ACTION_DOWN, ACTION_UP, HostCore, NoAccent, PointerSample, TOOL_TYPE_MOUSE,
@@ -209,6 +209,9 @@ pub(crate) trait PointerEvents {
         origin: ScreenPoint,
         now_ns: i64,
     ) -> Option<NextWake>;
+
+    /// Takes one scroll phase of a touchpad's manipulation. `None` when the window takes no input.
+    fn touchpad(&mut self, scroll: ScrollInput, now_ns: i64) -> Option<NextWake>;
 }
 
 impl<W: SurfaceWindow> PointerEvents for Driver<W, WindowsInput> {
@@ -248,6 +251,14 @@ impl<W: SurfaceWindow> PointerEvents for Driver<W, WindowsInput> {
             return None;
         }
         let scroll = wheel.scroll(settings, origin, now_ns)?;
+        let wanted = self.core.scroll_input(scroll);
+        Some(self.input(wanted, now_ns))
+    }
+
+    fn touchpad(&mut self, scroll: ScrollInput, now_ns: i64) -> Option<NextWake> {
+        if !takes_input(self) {
+            return None;
+        }
         let wanted = self.core.scroll_input(scroll);
         Some(self.input(wanted, now_ns))
     }

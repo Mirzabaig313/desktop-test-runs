@@ -1788,6 +1788,26 @@ fn caret_handle_hides_after_4s() {
 }
 
 #[test]
+fn no_caret_handle_where_the_platform_has_none() {
+    let mut h = harness(400.0, EditBuffer::new("hello world"), text_field);
+    h.app.set_caret_handle(false);
+    h.tap(at("hello world", 2), 24.0, 100);
+    h.frames(1);
+    assert_eq!(h.selection(), 2..2, "the tap still places the caret");
+    assert_eq!(h.handles().len(), 0, "a plain caret has no handle");
+    // A long press past the text places the caret and shows the menu, and no handle.
+    h.hold(300.0, 24.0, 1_000);
+    h.lift(300.0, 24.0);
+    assert_eq!(h.labels().len(), 2, "Paste and Select all");
+    assert_eq!(h.handles().len(), 0, "nor with the menu");
+    // A selection keeps its two.
+    h.hold(at("hello world", 2), 24.0, 2_000);
+    h.lift(at("hello world", 2), 24.0);
+    assert_eq!(h.selection(), 0..5);
+    assert_eq!(h.handles().len(), 2);
+}
+
+#[test]
 fn handles_paint_above_a_later_sibling() {
     let danger = default_theme(false).colors.danger;
     let mut h = harness(400.0, EditBuffer::new("hello"), move |b| {

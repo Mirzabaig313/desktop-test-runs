@@ -6,10 +6,10 @@ use std::rc::Rc;
 
 use framebind_test::{TestApp, TestAppConfig, heap};
 
+// The phone harness's frame step is one frame at 60 Hz, the Pixel 6's refresh.
+use super::FRAME_NS;
 use crate::scene_set::{Controls, SceneId, Step, view};
 
-/// One frame at 60 Hz, the Pixel 6's refresh.
-const FRAME_NS: i64 = 16_666_667;
 const PIXEL_6_SCALE: f32 = 2.625;
 
 /// The heap operations of a steady frame of a push, as measured: every frame after the first,

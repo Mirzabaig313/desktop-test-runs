@@ -1,12 +1,12 @@
-//! The gallery started on a Lab page frame: "S6 Small change: at rest"
-//! ([`gallery_on_small_change_at_rest`]), the start the lab property's `open=s6` gives, and
-//! "S2 Card feed: top" ([`gallery_on_card_feed`]), the start of `open=s2`, "S3 Stacked sheets:
-//! sheet" ([`gallery_on_stacked_sheets`]), the start of `open=s3`, and "S7 Transition: feed"
-//! ([`gallery_on_transition`]), the start of `open=s7`, and the same with the navigator's dim
-//! blended ([`gallery_on_transition_blended_dim`]), the start of `open=s7,dim=blend`.
+//! The gallery started on a Lab page frame ([`LabStart`]): "S6 Small change: at rest"
+//! ([`LabStart::SmallChangeAtRest`]), the start the lab property's `open=s6` gives, and "S2 Card
+//! feed: top" ([`LabStart::CardFeed`]), the start of `open=s2`, "S3 Stacked sheets: sheet"
+//! ([`LabStart::StackedSheets`]), the start of `open=s3`, and "S7 Transition: feed"
+//! ([`LabStart::Transition`]), the start of `open=s7`, and the same with the navigator's dim
+//! blended ([`LabStart::TransitionBlendedDim`]), the start of `open=s7,dim=blend`.
 
 use accesskit::{Action, Role};
-use framebind_core::{App, BackEvent, View};
+use framebind_core::{App, BackEvent};
 use framebind_test::heap;
 
 use super::{act, click, frame_label, holding, shows_chooser, tree};
@@ -15,14 +15,11 @@ use crate::tab_form::Tab;
 use crate::tests::{
     FRAME_NS, H, SAFE, W, app_on, drag_app, navigator_depth, painter, phone, settle_app,
 };
-use crate::{
-    gallery_on_card_feed, gallery_on_small_change_at_rest, gallery_on_stacked_sheets,
-    gallery_on_transition, gallery_on_transition_blended_dim, probe,
-};
+use crate::{LabStart, probe};
 
-/// An app on the gallery `root` started, and its clock.
-fn opened<V: View>(root: impl FnOnce() -> V) -> (App, i64) {
-    (app_on(root, painter(), W, H, SAFE), 0)
+/// An app on the gallery started on `start` with the default look, and its clock.
+fn opened(start: LabStart) -> (App, i64) {
+    (app_on(|| start.root(), painter(), W, H, SAFE), 0)
 }
 
 /// The gallery's navigator depth, from the state its shell made last.
@@ -40,7 +37,7 @@ fn assert_lab_tab(app: &mut App) {
 
 #[test]
 fn it_starts_on_the_s6_resting_frame() {
-    let (mut app, mut now) = opened(gallery_on_small_change_at_rest);
+    let (mut app, mut now) = opened(LabStart::SmallChangeAtRest);
     let shown = settle_app(&mut app, &mut now);
     let u = tree(&mut app);
     assert!(holding(&u, "Choose a frame").is_empty(), "no Lab page");
@@ -55,7 +52,7 @@ fn it_starts_on_the_s6_resting_frame() {
 
 #[test]
 fn back_from_it_opens_the_lab_page() {
-    let (mut app, mut now) = opened(gallery_on_small_change_at_rest);
+    let (mut app, mut now) = opened(LabStart::SmallChangeAtRest);
     settle_app(&mut app, &mut now);
     assert!(app.can_go_back());
     assert!(app.back(BackEvent::Invoked));
@@ -73,7 +70,7 @@ fn back_from_it_opens_the_lab_page() {
 
 #[test]
 fn at_rest_it_allocates_nothing_and_idles() {
-    let (mut app, mut now) = opened(gallery_on_small_change_at_rest);
+    let (mut app, mut now) = opened(LabStart::SmallChangeAtRest);
     settle_app(&mut app, &mut now);
     // A few steps with their scenes handed back warm the scene pool: `settle_app` keeps its
     // scenes, so the first step after it would build one.
@@ -143,7 +140,7 @@ fn assert_idle_for_a_second(app: &mut App, now: &mut i64, what: &str) {
 
 #[test]
 fn it_starts_on_the_card_feed_top() {
-    let (mut app, mut now) = opened(gallery_on_card_feed);
+    let (mut app, mut now) = opened(LabStart::CardFeed);
     let shown = settle_app(&mut app, &mut now);
     let u = tree(&mut app);
     assert!(!holding(&u, "Card 1").is_empty(), "the feed's first card");
@@ -160,7 +157,7 @@ fn it_starts_on_the_card_feed_top() {
 
 #[test]
 fn a_fling_scrolls_the_feed_and_it_settles() {
-    let (mut app, mut now) = opened(gallery_on_card_feed);
+    let (mut app, mut now) = opened(LabStart::CardFeed);
     settle_app(&mut app, &mut now);
     let (top, range) = feed_scroll(&mut app);
     assert_eq!(top, 0.0);
@@ -194,7 +191,7 @@ fn a_fling_scrolls_the_feed_and_it_settles() {
 
 #[test]
 fn back_from_the_feed_opens_the_lab_page() {
-    let (mut app, mut now) = opened(gallery_on_card_feed);
+    let (mut app, mut now) = opened(LabStart::CardFeed);
     settle_app(&mut app, &mut now);
     flick_up(&mut app, &mut now);
     settle_app(&mut app, &mut now);
@@ -212,7 +209,7 @@ fn back_from_the_feed_opens_the_lab_page() {
 
 #[test]
 fn at_rest_the_feed_allocates_nothing_and_idles() {
-    let (mut app, mut now) = opened(gallery_on_card_feed);
+    let (mut app, mut now) = opened(LabStart::CardFeed);
     settle_app(&mut app, &mut now);
     let u = tree(&mut app);
     assert!(!holding(&u, "Card 1").is_empty(), "the feed is shown");
@@ -245,7 +242,7 @@ const TEXT_PAGE_LINE: &str = "The third paragraph is short.";
 
 #[test]
 fn it_starts_on_the_s3_sheet_frame() {
-    let (mut app, mut now) = opened(gallery_on_stacked_sheets);
+    let (mut app, mut now) = opened(LabStart::StackedSheets);
     let shown = settle_app(&mut app, &mut now);
     assert!(has(&mut app, SHEET_LINE), "the sheet is shown");
     assert!(has(&mut app, "Card 1"), "the feed is under it");
@@ -262,7 +259,7 @@ fn it_starts_on_the_s3_sheet_frame() {
 
 #[test]
 fn s3_done_opens_the_dialog_close_shuts() {
-    let (mut app, mut now) = opened(gallery_on_stacked_sheets);
+    let (mut app, mut now) = opened(LabStart::StackedSheets);
     settle_app(&mut app, &mut now);
     for round in 0..3 {
         assert!(click_first(&mut app, &mut now, "Done"), "round {round}");
@@ -282,7 +279,7 @@ fn s3_done_opens_the_dialog_close_shuts() {
 
 #[test]
 fn s3_back_closes_the_dialog_then_leaves() {
-    let (mut app, mut now) = opened(gallery_on_stacked_sheets);
+    let (mut app, mut now) = opened(LabStart::StackedSheets);
     settle_app(&mut app, &mut now);
     assert!(click_first(&mut app, &mut now, "Done"));
     assert!(app.back(BackEvent::Invoked));
@@ -301,14 +298,14 @@ fn s3_back_closes_the_dialog_then_leaves() {
 
 #[test]
 fn at_rest_the_s3_sheet_idles() {
-    let (mut app, mut now) = opened(gallery_on_stacked_sheets);
+    let (mut app, mut now) = opened(LabStart::StackedSheets);
     settle_app(&mut app, &mut now);
     assert_idle_for_a_second(&mut app, &mut now, "with the sheet shown");
 }
 
 #[test]
 fn it_starts_on_the_s7_feed() {
-    let (mut app, mut now) = opened(gallery_on_transition);
+    let (mut app, mut now) = opened(LabStart::Transition);
     let shown = settle_app(&mut app, &mut now);
     assert!(has(&mut app, "Card 1"), "the feed's first card");
     assert!(
@@ -328,7 +325,7 @@ fn it_starts_on_the_s7_feed() {
 
 #[test]
 fn s7_open_pushes_the_text_page_back_pops() {
-    let (mut app, mut now) = opened(gallery_on_transition);
+    let (mut app, mut now) = opened(LabStart::Transition);
     settle_app(&mut app, &mut now);
     for round in 0..3 {
         assert!(click_first(&mut app, &mut now, "Open"), "round {round}");
@@ -351,12 +348,12 @@ fn s7_open_pushes_the_text_page_back_pops() {
 
 #[test]
 fn blended_s7_start_has_the_s7_feed_and_flow() {
-    let (mut app, mut now) = opened(gallery_on_transition_blended_dim);
+    let (mut app, mut now) = opened(LabStart::TransitionBlendedDim);
     let shown = settle_app(&mut app, &mut now);
     assert!(has(&mut app, "Card 1"), "the feed's first card");
     assert!(!has(&mut app, "Choose a frame"), "no Lab page");
     // The first frame is S7's own: the dim only shows once a screen is pushed.
-    let (mut plain, mut plain_now) = opened(gallery_on_transition);
+    let (mut plain, mut plain_now) = opened(LabStart::Transition);
     let plain_shown = settle_app(&mut plain, &mut plain_now);
     assert_eq!(shown.instance_counts(), plain_shown.instance_counts());
     for round in 0..2 {
@@ -371,7 +368,7 @@ fn blended_s7_start_has_the_s7_feed_and_flow() {
 
 #[test]
 fn s7_back_from_the_feed_opens_lab() {
-    let (mut app, mut now) = opened(gallery_on_transition);
+    let (mut app, mut now) = opened(LabStart::Transition);
     settle_app(&mut app, &mut now);
     assert!(click_first(&mut app, &mut now, "Open"));
     assert!(app.back(BackEvent::Invoked));
@@ -384,7 +381,7 @@ fn s7_back_from_the_feed_opens_lab() {
 
 #[test]
 fn at_rest_the_s7_feed_idles() {
-    let (mut app, mut now) = opened(gallery_on_transition);
+    let (mut app, mut now) = opened(LabStart::Transition);
     settle_app(&mut app, &mut now);
     assert_idle_for_a_second(&mut app, &mut now, "on the feed");
 }

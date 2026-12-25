@@ -23,6 +23,13 @@
 //! with the system's shader cache warm), under the 8 ms at which they would be made with the
 //! renderer. When Metal makes no pipeline or no target, the pass is off for the renderer's life
 //! (`GlassPassFailed`, noted once) and every surface draws its fallback.
+//!
+//! **The limits** ([`GlassPass::limit`]) hold for the backend that presents: a GPU below the floor, or a
+//! pass over its budget, turns the pass off for the session (`glass/session/mod.rs`), in every backend that is
+//! alive: each asks before it plans a frame. The targets are zeroed by the next frame that is drawn: when
+//! the frame that turns the pass off gets no drawable, they keep their pixels until then, a purge or the
+//! drop, as they do while nothing on the screen changes. The off-screen renderer has no limits, so that its
+//! pictures do not depend on how fast the machine is.
 
 mod passes;
 mod pipelines;
@@ -31,10 +38,12 @@ mod targets;
 use std::time::{Duration, Instant};
 
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLCommandBuffer, MTLPixelFormat, MTLSamplerState, MTLTexture};
+use objc2_metal::{
+    MTLCommandBuffer, MTLDevice, MTLGPUFamily, MTLPixelFormat, MTLSamplerState, MTLTexture,
+};
 
 use super::atlas::encode_clear;
-use super::device::Device;
+use super::device::{Device, apple_family};
 use super::encode::EncodeFrame;
 use super::leak;
 use super::pipelines::PipelineState;
@@ -43,6 +52,8 @@ use crate::damage::FrameFacts;
 use crate::draw_plan::GlassForm;
 use crate::draw_plan::glass::{BackdropKeys, GlassPlan, MAX_GLASS_LAYERS, MarkedSurfaces};
 use crate::geometry::Size;
+use crate::glass::GlassTime;
+use crate::glass::session::{GlassSession, MetalFamilies, has_ended};
 use crate::scene::Scene;
 use crate::warnings::WarningLog;
 
@@ -100,8 +111,10 @@ pub(crate) struct GlassPass {
     surfaces: MarkedSurfaces,
     /// The frame being drawn runs the pass.
     running: bool,
-    /// Metal failed to make a pipeline or a target: the pass stays off.
-    failed: bool,
+    /// The pass went off for good: it stays off for the renderer's life.
+    ended: bool,
+    /// The session's limits, where the renderer keeps to them.
+    session: Option<GlassSession>,
     /// Tests: the next target to be made fails as Metal's would.
     #[cfg(test)]
     pub(crate) fail_next_target: bool,
@@ -130,7 +143,8 @@ impl GlassPass {
             retired: Vec::new(),
             surfaces: MarkedSurfaces::default(),
             running: false,
-            failed: false,
+            ended: false,
+            session: None,
             #[cfg(test)]
             fail_next_target: false,
             #[cfg(test)]
@@ -145,9 +159,45 @@ impl GlassPass {
     /// Turns the pass on or off for the frames that follow: off, every surface is drawn as its
     /// fallback quad, and the targets go as they do when no glass is drawn.
     pub(crate) fn set_on(&mut self, on: bool) {
-        self.on = on && !self.failed;
+        self.on = on && !self.ended;
         // The frames in between tell the keys of no atlas upload.
         self.keys.clear();
+    }
+
+    /// [`GlassPass::limit`] by what `device` answers.
+    pub(crate) fn limit_on(&mut self, device: &Device, warnings: &mut WarningLog) {
+        let families = MetalFamilies {
+            apple: apple_family(device),
+            mac2: device.supportsFamily(MTLGPUFamily::Mac2),
+        };
+        self.limit(families, warnings);
+    }
+
+    /// Holds the pass to the session's limits from here on: on a GPU below the floor, and in a session
+    /// whose glass has ended, the pass is off before its first frame.
+    pub(crate) fn limit(&mut self, families: MetalFamilies, warnings: &mut WarningLog) {
+        self.session = GlassSession::start(families.draw_glass(), warnings);
+        if self.session.is_none() {
+            self.turn_off();
+        }
+    }
+
+    /// Whether the pass needs the GPU time of its command buffers.
+    pub(crate) fn is_timed(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// Counts the times of earlier frames' glass work against the budget. The one that passes it
+    /// turns the pass off, before the frame about to be drawn is planned: that frame draws every surface
+    /// as its fallback, and zeroes and lets go every target.
+    pub(crate) fn note_times(&mut self, times: [Option<GlassTime>; 2], warnings: &mut WarningLog) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if !times.iter().all(|&time| session.note_frame(time, warnings)) {
+            self.session = None;
+            self.turn_off();
+        }
     }
 
     /// Plans `scene`'s glass for a frame of `facts` drawn at `now`, notes the plan's warnings, and
@@ -161,6 +211,11 @@ impl GlassPass {
         now: Instant,
         warnings: &mut WarningLog,
     ) -> Result<(), RenderError> {
+        if self.session.is_some() && has_ended() {
+            // Another window's backend ended the session's glass.
+            self.session = None;
+            self.turn_off();
+        }
         self.retire_idle(now);
         self.running = self.on && (self.plan.is_some() || !scene.glass.is_empty());
         if !self.running {
@@ -197,12 +252,14 @@ impl GlassPass {
                 .prepare_layer(device, i, (need, light_blur), now)
                 .is_err()
             {
-                self.turn_off(warnings);
+                warnings.note(WARN_GLASS_PASS_FAILED);
+                self.turn_off();
                 return Ok(());
             }
         }
         if self.prepare_page(device, now).is_err() {
-            self.turn_off(warnings);
+            warnings.note(WARN_GLASS_PASS_FAILED);
+            self.turn_off();
         }
         Ok(())
     }
@@ -284,11 +341,10 @@ impl GlassPass {
         LayerTarget::new(device, need, held, now)
     }
 
-    /// Metal made no pipeline or target: the pass goes off for the renderer's life, what it held
-    /// is zeroed by this frame and let go, and the frame draws every surface as its fallback.
-    fn turn_off(&mut self, warnings: &mut WarningLog) {
-        warnings.note(WARN_GLASS_PASS_FAILED);
-        self.failed = true;
+    /// The pass goes off for the renderer's life: what it held is zeroed by the frame being drawn, or
+    /// the next one, and let go, and every surface is drawn as its fallback from that frame on.
+    fn turn_off(&mut self) {
+        self.ended = true;
         self.on = false;
         self.running = false;
         self.retire_all();

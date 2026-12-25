@@ -85,6 +85,16 @@ pub enum RendererStage {
     /// the host sent no time with, present as without the stage. Default state: on unless the
     /// choice is [`StageChoice::Off`], which keeps every present free of a time.
     PresentTiming,
+    /// Draws pictures from `R8G8B8A8_SRGB` textures, whose sampler decodes each texel before it
+    /// filters, with picture shaders that decode nothing, in place of `R8G8B8A8_UNORM` textures
+    /// whose shaders divide by alpha, decode and multiply again. The two draw the same opaque
+    /// pixels; at partial alpha this form decodes premultiplied channels, so an edge reads a little
+    /// darker. It is one of the two colour forms a lab run measures against each other. The stage
+    /// needs no other stage. It needs the lab override: the Vulkan backend uses the form only when
+    /// the config allows the lab override ([`RendererConfig::with_lab_override`]) and the choice is
+    /// `On`; without the override the choice is ignored. Metal has no such form and counts one
+    /// `RendererStageNeeds` warning when the stage is chosen `On`. Lab state: off unless chosen.
+    PictureSrgbTexture,
 }
 
 /// An app's choice for one [`RendererStage`].
@@ -214,6 +224,7 @@ impl RendererStage {
             | RendererStage::OpaquePath
             | RendererStage::PresentTiming => true,
             RendererStage::PartialRedraw => false,
+            RendererStage::PictureSrgbTexture => false,
         }
     }
 }
@@ -254,6 +265,7 @@ pub struct RendererConfig {
     partial_redraw: StageChoice,
     opaque_path: StageChoice,
     present_timing: StageChoice,
+    picture_srgb_texture: StageChoice,
     frame_report: bool,
     lab_override: bool,
     /// 0 is off.
@@ -278,6 +290,7 @@ impl RendererConfig {
             partial_redraw: StageChoice::Default,
             opaque_path: StageChoice::Default,
             present_timing: StageChoice::Default,
+            picture_srgb_texture: StageChoice::Default,
             frame_report: false,
             lab_override: false,
             replay_passes: 0,
@@ -298,6 +311,7 @@ impl RendererConfig {
             RendererStage::PartialRedraw => self.partial_redraw = choice,
             RendererStage::OpaquePath => self.opaque_path = choice,
             RendererStage::PresentTiming => self.present_timing = choice,
+            RendererStage::PictureSrgbTexture => self.picture_srgb_texture = choice,
         }
         self
     }
@@ -470,6 +484,7 @@ impl RendererConfig {
             RendererStage::PartialRedraw => self.partial_redraw,
             RendererStage::OpaquePath => self.opaque_path,
             RendererStage::PresentTiming => self.present_timing,
+            RendererStage::PictureSrgbTexture => self.picture_srgb_texture,
         }
     }
 

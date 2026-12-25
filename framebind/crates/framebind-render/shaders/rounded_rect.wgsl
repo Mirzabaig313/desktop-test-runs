@@ -2,6 +2,8 @@
 // shaders of `WITH_ROUNDED_RECT` (compose.rs): quad.wgsl, quad_position.wgsl, quad_clamped.wgsl (and
 // its depth variant) and glass.wgsl. It is a file of its own, not part of common.wgsl, because naga
 // writes an unused function into the SPIR-V words of every shader that includes it.
+// The picture shaders include it too, through compose.rs's `picture_source`: a picture's corners
+// cover as a quad's fill does.
 // The CPU replica in `src/testing/reference/shaders.rs` copies both functions; a snapshot test in
 // `src/testing/reference/tests/quad.rs` fails when they change.
 

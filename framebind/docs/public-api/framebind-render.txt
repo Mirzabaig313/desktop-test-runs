@@ -13,6 +13,7 @@ backend/mod.rs: Backend::resize
 backend/mod.rs: FramePacket.clear
 backend/mod.rs: FramePacket.scene
 backend/mod.rs: FramePacket.uploads
+backend/mod.rs: FrameStats.failed_pictures
 backend/mod.rs: FrameStats.record_and_submit_us
 backend/mod.rs: PictureUpload::Create
 backend/mod.rs: PictureUpload::Release
@@ -100,6 +101,7 @@ cost/mod.rs: FrameCost.instances
 cost/mod.rs: FrameCost.line
 cost/mod.rs: FrameCost.opaque_flat
 cost/mod.rs: FrameCost.outside_clip
+cost/mod.rs: FrameCost.picture
 cost/mod.rs: FrameCost.rounded
 cost/mod.rs: FrameCost.shadow
 cost/mod.rs: FrameCost.surface_px
@@ -220,6 +222,7 @@ renderer_config/mod.rs: RendererConfig::with_stage
 renderer_config/mod.rs: RendererStage::ClampedClip
 renderer_config/mod.rs: RendererStage::OpaquePath
 renderer_config/mod.rs: RendererStage::PartialRedraw
+renderer_config/mod.rs: RendererStage::PictureSrgbTexture
 renderer_config/mod.rs: RendererStage::PositionCoordinates
 renderer_config/mod.rs: RendererStage::PresentTiming
 renderer_config/mod.rs: RetentionCheck::Bytes

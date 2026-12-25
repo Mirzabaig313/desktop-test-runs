@@ -17,9 +17,14 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 #[cfg(doc)]
+use framebind_core::App;
+#[cfg(doc)]
 use framebind_render::backend::Backend;
+#[cfg(doc)]
+use framebind_render::backend::FrameStats;
 use framebind_render::backend::{
-    FramePacket, Purge, RenderBackend, RenderError, TextureUpload, Warning,
+    FramePacket, MAX_PICTURE_TEXTURES, PictureUpload, Purge, RenderBackend, RenderError, SlotSet,
+    TextureUpload, Warning,
 };
 use framebind_render::geometry::Size;
 use framebind_render::report::FrameReport;
@@ -33,6 +38,9 @@ mod surface_call;
 
 /// Where the render thread writes error kinds and warning kinds.
 pub type LogSink = Box<dyn Fn(&str) + Send>;
+
+/// The host's wake hook, as the render thread calls it (see [`RenderThread::set_wake`]).
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Redraws of a stale frame before giving up (see [`RenderBackend::stale`]).
 pub const MAX_STALE_REDRAWS: u32 = 6;
@@ -129,6 +137,13 @@ struct Shared {
     /// The backend's report after the last successful draw, when it makes one. A `Copy` value
     /// with no heap, so writing it takes the lock and nothing else.
     last_report: Mutex<Option<FrameReport>>,
+    /// The picture slots the draws and redraws marked failed since the UI thread last took
+    /// them ([`RenderThread::take_failed_pictures`]): a union, so a draw that failed none does
+    /// not hide one that did.
+    failed_pictures: Mutex<SlotSet>,
+    /// The host's wake, called after a draw that marked a slot failed
+    /// ([`RenderThread::set_wake`]). Never held while it runs.
+    host_wake: Mutex<Option<Wake>>,
     /// How many scenes [`Shared::wipe`] overwrote, on either thread.
     #[cfg(test)]
     scene_wipes: AtomicU64,
@@ -249,7 +264,10 @@ impl RenderThread {
             let old_epoch = inbox.packet_epoch < inbox.epoch;
             let replaced = inbox.packet.take().map(|old| {
                 let emptied = put_ahead(&mut packet.uploads, old.uploads);
-                (emptied, old.scene, old_epoch)
+                // Only a merged list can hold a create the host took before the cache released
+                // its picture: such a create would wait here with no byte bound.
+                let cancelled = cancel_released_creates(&mut packet.uploads);
+                (emptied, cancelled, old.scene, old_epoch)
             });
             if inbox.purge.is_some() && replaced.is_none() {
                 inbox.purge_first = true;
@@ -263,8 +281,9 @@ impl RenderThread {
             (moved, replaced, inbox.spares.each_mut().map(Option::take))
         };
         drop((moved, spare));
-        if let Some((emptied, scene, old_epoch)) = replaced {
-            drop(emptied);
+        if let Some((emptied, cancelled, scene, old_epoch)) = replaced {
+            // The cancelled creates' pixels are wiped as they drop, here outside the lock.
+            drop((emptied, cancelled));
             if old_epoch {
                 self.shared.wipe(scene);
             }
@@ -333,6 +352,40 @@ impl RenderThread {
     #[cfg(test)]
     pub(crate) fn purges_taken(&self) -> u64 {
         self.shared.purges_taken.load(Ordering::SeqCst)
+    }
+
+    /// The picture steps of the packet waiting in the inbox, as `(slot, created)`.
+    #[cfg(test)]
+    pub(crate) fn waiting_picture_steps(&self) -> Vec<(u32, bool)> {
+        let inbox = lock(&self.shared.inbox);
+        let uploads = inbox.packet.as_ref().map_or(&[][..], |p| &p.uploads[..]);
+        uploads
+            .iter()
+            .filter_map(|upload| match upload {
+                TextureUpload::Picture(PictureUpload::Create { slot, .. }) => {
+                    Some((slot.index(), true))
+                }
+                TextureUpload::Picture(PictureUpload::Release { slot }) => {
+                    Some((slot.index(), false))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The picture slots the backend marked failed since the last call (see
+    /// [`FrameStats::failed_pictures`]), gathered over every draw and redraw since.
+    pub fn take_failed_pictures(&self) -> SlotSet {
+        std::mem::take(&mut *lock(&self.shared.failed_pictures))
+    }
+
+    /// Sets the hook the thread calls after a draw that marked a picture slot failed, from the
+    /// render thread, outside its locks: the host's wake ([`App::set_wake`]'s contract), so the
+    /// app hears of the failure when no frame comes. `None` removes it.
+    pub fn set_wake(&self, wake: Option<Wake>) {
+        let old = std::mem::replace(&mut *lock(&self.shared.host_wake), wake);
+        // The old hook's last reference may drop here, outside the lock.
+        drop(old);
     }
 
     /// Resizes the swapchain before the next draw.
@@ -440,6 +493,72 @@ fn put_ahead(
     std::mem::replace(uploads, before)
 }
 
+/// Takes out of `uploads` each picture create that a release of the same slot follows, with
+/// that release, keeping the order of the rest. A release pairs with the latest create of its
+/// slot before it; a release with none stays, as its slot's create reached the renderer already.
+/// Returns the cancelled steps and the emptied list they were sorted out of, for the caller to
+/// drop outside the lock (the steps' drop wipes the pixels). Allocates nothing when no pair is
+/// found, and keeps no list of marks when one is.
+fn cancel_released_creates(uploads: &mut Vec<TextureUpload>) -> [Vec<TextureUpload>; 2] {
+    if !has_released_create(uploads) {
+        return [Vec::new(), Vec::new()];
+    }
+    let capacity = uploads.len();
+    let mut all = std::mem::replace(uploads, Vec::with_capacity(capacity));
+    let mut cancelled = Vec::new();
+    // Where each slot's latest create waits in `uploads`, while no release followed it.
+    let mut open = [None::<usize>; MAX_PICTURE_TEXTURES as usize];
+    for step in all.drain(..) {
+        match picture_step(&step) {
+            Some((slot, true)) => {
+                open[slot] = Some(uploads.len());
+                uploads.push(step);
+            }
+            Some((slot, false)) => match open[slot].take() {
+                Some(at) => {
+                    cancelled.push(uploads.remove(at));
+                    cancelled.push(step);
+                    // The steps after the create moved down by one.
+                    for place in open.iter_mut().flatten().filter(|place| **place > at) {
+                        *place -= 1;
+                    }
+                }
+                None => uploads.push(step),
+            },
+            None => uploads.push(step),
+        }
+    }
+    [cancelled, all]
+}
+
+/// Whether `uploads` holds a picture create that a later release of its slot follows. No heap.
+fn has_released_create(uploads: &[TextureUpload]) -> bool {
+    let mut open = [false; MAX_PICTURE_TEXTURES as usize];
+    for upload in uploads {
+        match picture_step(upload) {
+            Some((slot, true)) => open[slot] = true,
+            Some((slot, false)) if open[slot] => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The slot index of a picture step below `MAX_PICTURE_TEXTURES`, and whether it is a create;
+/// `None` for a glyph step and for a slot past the bound, which the picture plan refuses.
+fn picture_step(upload: &TextureUpload) -> Option<(usize, bool)> {
+    let TextureUpload::Picture(step) = upload else {
+        return None;
+    };
+    let (slot, created) = match step {
+        PictureUpload::Create { slot, .. } => (slot, true),
+        PictureUpload::Release { slot } => (slot, false),
+        _ => return None,
+    };
+    let index = slot.index() as usize;
+    (index < MAX_PICTURE_TEXTURES as usize).then_some((index, created))
+}
+
 /// Puts `purge` in the inbox in the order it was handed over (see [`RenderThread::purge`]).
 /// Returns the emptied upload vectors, for the caller to free outside the lock.
 fn queue_purge(inbox: &mut Inbox, mut purge: Purge) -> [Vec<TextureUpload>; 2] {
@@ -543,7 +662,9 @@ fn redraw_while_stale(
         }
         // The backend redraws the scene of packet `seq`, the one it just drew.
         let before = backend.presented_frames();
-        result = backend.redraw().map(|_| ());
+        result = backend
+            .redraw()
+            .map(|stats| note_failed_pictures(shared, stats.failed_pictures));
         progress.note(backend.as_ref(), before, seq);
         redraws += 1;
     }
@@ -648,6 +769,7 @@ fn draw_packet(
     let before = backend.presented_frames();
     let result = backend.draw_at(packet, present_ns).map(|stats| {
         *lock(&shared.last_render_us) = Some(stats.record_and_submit_us);
+        note_failed_pictures(shared, stats.failed_pictures);
     });
     progress.note(backend.as_ref(), before, seq);
     if result.is_ok() {
@@ -695,6 +817,25 @@ fn log_lab_lines(log: &LogSink, backend: &mut dyn RenderBackend) {
     }
     if let Some(line) = backend.take_retention_line() {
         log(&line);
+    }
+}
+
+/// Adds `failed` to the slots waiting for the UI thread, then, when it holds any, calls the
+/// host's wake outside both locks, so the app hears of them with no frame (a frame takes them
+/// too, [`RenderThread::take_failed_pictures`]).
+fn note_failed_pictures(shared: &Shared, failed: SlotSet) {
+    if failed.is_empty() {
+        return;
+    }
+    {
+        let mut waiting = lock(&shared.failed_pictures);
+        for slot in failed.iter() {
+            waiting.insert(slot);
+        }
+    }
+    let wake = lock(&shared.host_wake).clone();
+    if let Some(wake) = wake {
+        wake();
     }
 }
 

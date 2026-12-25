@@ -42,6 +42,7 @@ error.rs: RequestFault::Url
 error.rs: enum ConfigError
 error.rs: enum HttpsError
 error.rs: enum RequestFault
+image.rs: fn image_loader
 lib.rs: Https::new
 lib.rs: const CHANNEL
 lib.rs: mod platform
@@ -50,6 +51,7 @@ lib.rs: use config::HttpsConfig
 lib.rs: use error::ConfigError
 lib.rs: use error::HttpsError
 lib.rs: use error::RequestFault
+lib.rs: use image::image_loader
 lib.rs: use limits::DEFAULT_CONNECT_TIMEOUT_MS
 lib.rs: use limits::DEFAULT_DEADLINE_MS
 lib.rs: use limits::MAX_ALLOWED_HOSTS

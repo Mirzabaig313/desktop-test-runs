@@ -171,9 +171,10 @@ fn layered_scene_with_pictures() -> Scene {
 }
 
 #[test]
-fn pictures_shift_no_paint_order_number() {
-    // No backend draws pictures and none is packed: in both orderings the frame with pictures
-    // between its kinds is the frame without them, and the packer's numbers match the
+fn pictures_without_textures_change_no_pixel() {
+    // The atlases hold no picture texture, so the pictures draw nothing: in both orderings the
+    // frame with pictures between its kinds is the frame without them, though each picture takes
+    // a paint-order number and moves the numbers after it, and the packer's numbers match the
     // recorder's (the ordered render checks each, and panics on a difference).
     let atlases = glyph_atlases();
     let with = layered_scene_with_pictures();

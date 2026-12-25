@@ -3,9 +3,9 @@
 //! you press a switch or Tab to it.
 
 use framebind_core::{Align, View, signal};
-use framebind_widgets::{SPACE, caption, card, divider, row, spacer, switch, switch_row};
+use framebind_widgets::{SPACE, caption, column, row, spacer, switch, switch_row};
 
-use crate::card_header;
+use crate::{card_header, edge_card};
 
 #[cfg(test)]
 mod tests;
@@ -14,23 +14,29 @@ mod tests;
 pub(super) fn switch_card() -> impl View {
     let reduce = signal(false);
     let wifi = signal(true);
-    card((
-        card_header("Switch", "tap it, or Tab and Space"),
-        state("Off", false, true),
-        state("On", true, true),
-        state("Disabled off", false, false),
-        state("Disabled on", true, false),
-        divider(),
-        switch_row("Reduce motion")
-            .subtitle("Shorter, simpler transitions")
-            .toggled(move || reduce.get())
-            .on_change(move |on| reduce.set(on)),
-        switch_row("Wi-Fi")
-            .toggled(move || wifi.get())
-            .on_change(move |on| wifi.set(on)),
-        caption("A press widens the knob; Tab shows the focus ring."),
-    ))
-    .gap(SPACE.s)
+    edge_card(
+        column((
+            card_header("Switch", "tap it, or Tab and Space"),
+            state("Off", false, true),
+            state("On", true, true),
+            state("Disabled off", false, false),
+            state("Disabled on", true, false),
+        ))
+        .gap(SPACE.s),
+        (
+            switch_row("Reduce motion")
+                .subtitle("Shorter, simpler transitions")
+                .toggled(move || reduce.get())
+                .on_change(move |on| reduce.set(on)),
+            switch_row("Wi-Fi")
+                .toggled(move || wifi.get())
+                .on_change(move |on| wifi.set(on)),
+            column((caption(
+                "A press widens the knob; Tab shows the focus ring.",
+            ),))
+            .padding(SPACE.l),
+        ),
+    )
 }
 
 /// One switch that starts `on`, with `label` beside it; the switch is named "`label` switch" for

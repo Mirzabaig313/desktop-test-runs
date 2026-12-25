@@ -271,8 +271,11 @@ pub enum TextureUpload {
     Clear,
     /// Every texel of the color atlas becomes zero (see [`TextureUpload::Clear`]).
     ColorClear,
-    /// A picture slot's step. No backend of this crate draws pictures: Vulkan, Metal and the CPU
-    /// reference drop a picture step without applying it, which wipes a create's pixels.
+    /// A picture slot's step. The Vulkan backend applies the steps its picture plan keeps, a
+    /// texture of its own for each slot; Metal drops a picture step without applying it, which
+    /// wipes a create's pixels. The CPU reference
+    /// ([`ReferenceAtlases::apply`](crate::testing::reference::ReferenceAtlases::apply)) applies
+    /// the steps the picture plan keeps.
     Picture(PictureUpload),
 }
 
@@ -455,11 +458,16 @@ pub struct Warning {
     pub count: u32,
 }
 
-/// What drawing one frame cost.
+/// What drawing one frame cost, and the picture slots it could not fill.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FrameStats {
     /// CPU time spent uploading, recording and submitting the frame, in microseconds.
     pub record_and_submit_us: u32,
+    /// The picture slots marked failed since the last frame's statistics: creates the picture
+    /// plan refused, creates the GPU refused, and slots a frame drew a picture of with no
+    /// texture. The host hands them to the app (`App::pictures_failed`), which decodes each
+    /// picture once more. Empty for a backend that draws no pictures.
+    pub failed_pictures: SlotSet,
 }
 
 /// What a [`Backend::purge`] does: a field bag, built with `..Default::default()`.

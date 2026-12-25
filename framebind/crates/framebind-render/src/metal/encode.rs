@@ -16,7 +16,9 @@ use super::pipelines::slots::{
     ATLAS_TEXTURE, INSTANCE_BUFFER, LIGHT_BLUR_TEXTURE, LINEAR_SAMPLER, NEAREST_SAMPLER,
     PUSH_BUFFER, WIDE_BLURS_TEXTURE,
 };
+use crate::backend::SlotSet;
 use crate::backend::{Atlas, RenderError};
+use crate::draw_plan::PictureTextures;
 use crate::draw_plan::{DrawPlan, FrameLayout, PipelineRef, Step, plan_draws};
 use crate::frame::AtlasUse;
 use crate::geometry::Size;
@@ -24,6 +26,7 @@ use crate::lines::LineRoutes;
 use crate::pack::ARRAYS;
 use crate::pipelines::{PUSH_CONSTANT_BYTES, PipelineSet};
 use crate::scene::Batch;
+use crate::scene::{Clipped, Picture};
 
 /// The push block of `common.wgsl`, as naga's MSL declares it: the viewport and the atlas size
 /// as `f32` pairs, the batch's sequence base, 12 reserved bytes, then the surface position of a
@@ -81,6 +84,8 @@ pub(crate) struct EncodeFrame<'a> {
     pub(crate) viewport: Size,
     pub(crate) atlases: [Option<AtlasView<'a>>; 2],
     pub(crate) glass: &'a GlassPass,
+    /// The scene's pictures, whose slots the plan reads.
+    pub(crate) pictures: &'a [Clipped<Picture>],
 }
 
 /// Encodes every draw of the frame into `encoder`, in the order the Vulkan plan gives for a
@@ -103,6 +108,11 @@ pub(crate) fn encode_draws(
         counts: frame.arrays.map(|(_, count)| count),
         runs: &[],
         routes: &routes,
+        // No slot holds a texture on this backend: a picture draws nothing.
+        textures: PictureTextures {
+            pictures: frame.pictures,
+            held: SlotSet::new(),
+        },
     };
     let mut result = Ok(());
     plan_draws(&plan, frame.batches, &mut |step| {
@@ -143,6 +153,7 @@ fn carry_out(
             Ok(())
         }
         Step::GlyphBase(_) => refuse_step(),
+        Step::Texture(_) => refuse_step(),
     }
 }
 

@@ -60,6 +60,8 @@ announce/mod.rs: enum Urgency
 announce/mod.rs: fn announce
 app/host_settings.rs: App::drop_host_flings
 app/host_settings.rs: App::report_fling
+app/host_settings.rs: App::set_backdrop_blur_available
+app/host_settings.rs: App::set_caret_handle
 app/host_settings.rs: App::set_color_emoji
 app/host_settings.rs: App::set_density
 app/host_settings.rs: App::set_field_key_rules
@@ -81,6 +83,7 @@ app/host_settings.rs: App::set_system_accent
 app/host_settings.rs: App::set_system_dark
 app/host_settings.rs: App::set_toolkit_name
 app/host_settings.rs: App::set_viewport
+app/host_settings.rs: App::set_window_active
 app/host_settings.rs: App::shows_frame_stats
 app/host_values.rs: App::with_host_values
 app/hover/mod.rs: App::cursor
@@ -156,6 +159,7 @@ canvas/mod.rs: PaintRect.y
 canvas/mod.rs: PaintRect::new
 canvas/mod.rs: Painter::fill_rect
 canvas/mod.rs: Painter::icon
+canvas/mod.rs: Painter::image
 canvas/mod.rs: Painter::line
 canvas/mod.rs: Painter::measure_text
 canvas/mod.rs: Painter::polyline
@@ -164,6 +168,7 @@ canvas/mod.rs: Painter::size
 canvas/mod.rs: Painter::stroke_rect
 canvas/mod.rs: Painter::text
 canvas/mod.rs: Painter::with_clip
+canvas/mod.rs: const MAX_PAINTER_IMAGES
 canvas/mod.rs: const MAX_PAINTER_TEXTS
 canvas/mod.rs: const MAX_PAINTER_TEXT_CHARS
 canvas/mod.rs: const MAX_POLYLINE_POINTS
@@ -480,6 +485,7 @@ lib.rs: use app::App
 lib.rs: use app::FrameOutput
 lib.rs: use app::reveal_focus_again
 lib.rs: use app::wipe_sensitive
+lib.rs: use canvas::MAX_PAINTER_IMAGES
 lib.rs: use canvas::MAX_PAINTER_TEXTS
 lib.rs: use canvas::MAX_PAINTER_TEXT_CHARS
 lib.rs: use canvas::MAX_POLYLINE_POINTS
@@ -640,6 +646,9 @@ lib.rs: use ui_channel::spawn
 lib.rs: use ui_channel::ui_channel
 lib.rs: use view::BuildCx
 lib.rs: use view::Env
+lib.rs: use view::Image
+lib.rs: use view::ImageFit
+lib.rs: use view::ImageState
 lib.rs: use view::View
 lib.rs: use view::provide
 lib.rs: use warnings::Warning
@@ -1379,6 +1388,24 @@ ui_channel/mod.rs: fn ui_channel
 ui_channel/mod.rs: struct UiSender
 ui_channel/mod.rs: use inbox::MAX_INBOX_VALUES
 view/adjust.rs: BuildCx::on_adjust
+view/image.rs: BuildCx::image
+view/image.rs: BuildCx::image_state
+view/image.rs: Image::from_asset
+view/image.rs: Image::from_bytes
+view/image.rs: Image::from_file
+view/image.rs: Image::from_loader
+view/image.rs: Image::from_rgba
+view/image.rs: Image::from_rgba_opaque
+view/image.rs: Image::from_static
+view/image.rs: ImageFit::Contain
+view/image.rs: ImageFit::Cover
+view/image.rs: ImageFit::Fill
+view/image.rs: ImageState::Failed
+view/image.rs: ImageState::Loading
+view/image.rs: ImageState::Shown
+view/image.rs: enum ImageFit
+view/image.rs: enum ImageState
+view/image.rs: struct Image
 view/keys.rs: BuildCx::on_key
 view/keys.rs: BuildCx::on_menu_key
 view/merge.rs: BuildCx::set_merge_semantics
@@ -1419,6 +1446,7 @@ view/mod.rs: BuildCx::on_shortcut
 view/mod.rs: BuildCx::on_tap
 view/mod.rs: BuildCx::on_tap_at
 view/mod.rs: BuildCx::set_children
+view/mod.rs: BuildCx::set_covers_window
 view/mod.rs: BuildCx::set_cursor
 view/mod.rs: BuildCx::set_focus_group
 view/mod.rs: BuildCx::set_hit_outset
@@ -1427,6 +1455,8 @@ view/mod.rs: BuildCx::set_pass_through
 view/mod.rs: BuildCx::set_scrollable
 view/mod.rs: BuildCx::text
 view/mod.rs: BuildCx::within
+view/mod.rs: Env.backdrop_blur_available
+view/mod.rs: Env.caret_handle
 view/mod.rs: Env.color_emoji
 view/mod.rs: Env.dark
 view/mod.rs: Env.dark_override
@@ -1456,11 +1486,15 @@ view/mod.rs: Env.show_frame_stats
 view/mod.rs: Env.system_accent
 view/mod.rs: Env.system_dark
 view/mod.rs: Env.system_reduce_motion
+view/mod.rs: Env.window_active
 view/mod.rs: Env.window_size
 view/mod.rs: View::build
 view/mod.rs: struct BuildCx
 view/mod.rs: struct Env
 view/mod.rs: trait View
+view/mod.rs: use image::Image
+view/mod.rs: use image::ImageFit
+view/mod.rs: use image::ImageState
 view/mod.rs: use provide::provide
 view/provide.rs: fn provide
 view/secondary_click.rs: BuildCx::on_secondary_click_at

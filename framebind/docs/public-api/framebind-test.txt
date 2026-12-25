@@ -13,6 +13,7 @@ accessibility/mod.rs: TestApp::value_of
 app.rs: TestApp::advance_ms
 app.rs: TestApp::app
 app.rs: TestApp::app_mut
+app.rs: TestApp::bare
 app.rs: TestApp::frame
 app.rs: TestApp::frames
 app.rs: TestApp::from_config
@@ -73,6 +74,8 @@ images.rs: struct Gate
 lib.rs: mod free_spy
 lib.rs: mod heap
 lib.rs: mod images
+lib.rs: mod plugin
+lib.rs: mod wire_vectors
 lib.rs: use accesskit
 lib.rs: use app::FRAME_NS
 lib.rs: use app::MAX_SETTLE_FRAMES
@@ -83,7 +86,25 @@ lib.rs: use finder::FoundNode
 lib.rs: use font::FIXTURE_FONT
 lib.rs: use font::painter
 lib.rs: use framebind_core::plugin::TestNative
+native.rs: TestApp::deliver_plugins
+native.rs: TestApp::install_announcing_native
 native.rs: TestApp::install_native
+plugin/contract.rs: fn assert_blocking_limit
+plugin/contract.rs: fn assert_channel_contract
+plugin/contract.rs: fn assert_channel_limit
+plugin/logging.rs: fn assert_no_logging
+plugin/mod.rs: SentCall.channel
+plugin/mod.rs: SentCall.id
+plugin/mod.rs: SentCall.method
+plugin/mod.rs: SentCall.payload
+plugin/mod.rs: SentCall.sensitive
+plugin/mod.rs: fn delivered
+plugin/mod.rs: fn sent_calls
+plugin/mod.rs: struct SentCall
+plugin/mod.rs: use contract::assert_blocking_limit
+plugin/mod.rs: use contract::assert_channel_contract
+plugin/mod.rs: use contract::assert_channel_limit
+plugin/mod.rs: use logging::assert_no_logging
 pointer.rs: TestApp::double_tap
 pointer.rs: TestApp::drag
 pointer.rs: TestApp::hover
@@ -94,6 +115,24 @@ pointer.rs: TestApp::tap
 pointer.rs: TestApp::tap_at
 pointer.rs: TestApp::trackpad_scroll
 pointer.rs: TestApp::wheel
-steady.rs: TestApp::assert_at_rest
-steady.rs: TestApp::assert_steady
-steady.rs: TestApp::counts
+steady/mod.rs: TestApp::assert_at_rest
+steady/mod.rs: TestApp::assert_steady
+steady/mod.rs: TestApp::counts
+wire_vectors.rs: Vector.fields
+wire_vectors.rs: Vector.hex
+wire_vectors.rs: Vector.line
+wire_vectors.rs: Vector.name
+wire_vectors.rs: Vector.reason
+wire_vectors.rs: VectorError::BadLine
+wire_vectors.rs: VectorError::BadRepeat
+wire_vectors.rs: VectorError::NotAPair
+wire_vectors.rs: VectorError::NotLowerHex
+wire_vectors.rs: VectorError::OddLength
+wire_vectors.rs: enum VectorError
+wire_vectors.rs: fn hex_bytes
+wire_vectors.rs: fn hex_field
+wire_vectors.rs: fn hex_text
+wire_vectors.rs: fn pairs
+wire_vectors.rs: fn sections
+wire_vectors.rs: fn text_field
+wire_vectors.rs: struct Vector

@@ -31,19 +31,19 @@
 use std::cell::Cell;
 
 use framebind_core::{
-    Adjust, Align, BuildCx, Capitalize, Dimension, Edges, EditBuffer, ElementId, EnterAction,
-    FocusHandle, InputKind, Key, KeyEvent, LayoutStyle, Memo, RangeValue, Role, Semantics, Signal,
-    View, Visual, memo, signal,
+    Adjust, Align, BuildCx, Capitalize, Edges, EditBuffer, ElementId, EnterAction, FocusHandle,
+    InputKind, Key, KeyEvent, LayoutStyle, Memo, RangeValue, Role, Semantics, Signal, View, Visual,
+    memo, signal,
 };
 use framebind_widgets::{
-    ButtonVariant, ColorRole, MIN_TOUCH_DP, RADIUS, SPACE, TypeRole, button, caption, card, column,
-    row, scroll_view, search_field, secret_field, text, text_field, theme_source,
+    ButtonVariant, ColorRole, MIN_TOUCH_DP, RADIUS, SPACE, TypeRole, button, caption, card, row,
+    search_field, secret_field, text, text_field, theme_source,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::home::room_below;
-use crate::layout::by_layout;
-use crate::section::{page_bar, section};
+use crate::home::{room_below, space};
+use crate::layout::{by_layout, fixed_bar_page, page_bar};
+use crate::section::section;
 use crate::{Gallery, fields_glass};
 
 /// The empty space above the note, in dp: it puts the note in the lower part of a phone's
@@ -132,17 +132,6 @@ pub(crate) fn probe() -> Option<FieldsState> {
     PROBE.with(Cell::get)
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread built the Fields page's elements.
-    static BUILDS: Cell<u32> = const { Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn builds() -> u32 {
-    BUILDS.with(Cell::get)
-}
-
 /// The echo line: each field's length in graphemes, and the email's text.
 pub(crate) fn echo_line(s: FieldsState) -> String {
     s.echo.with(|e| {
@@ -183,10 +172,10 @@ fn page(g: Gallery, pushed: bool) -> impl View {
 fn soft_tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         #[cfg(test)]
-        BUILDS.with(|builds| builds.set(builds.get() + 1));
-        column((
+        crate::build_counts::bump(crate::build_counts::Tree::Fields);
+        fixed_bar_page(
             page_bar(g, "Fields", pushed),
-            scroll_view((column((
+            (
                 section(
                     "Account",
                     Some("Next, Next, Done; Continue checks the email"),
@@ -201,12 +190,9 @@ fn soft_tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
                 ),
                 section("Keys", None, keys_card(s)),
                 room_below(),
-            ))
-            .gap(SPACE.m)
-            .padding_xy(SPACE.l, 0.0),))
-            .under_bars(),
-        ))
-        .grow(1.0)
+            ),
+            None,
+        )
         .build(cx)
     }
 }
@@ -521,18 +507,5 @@ fn adjust_number(number: Signal<i32>, adjust: Adjust) {
         Adjust::Set(value) => number.set((value.round() as i32).clamp(MIN_NUMBER, MAX_NUMBER)),
         // `Adjust` is `#[non_exhaustive]`.
         _ => {}
-    }
-}
-
-/// Empty space `dp` tall.
-fn space(dp: f32) -> impl View {
-    move |cx: &mut BuildCx| -> ElementId {
-        let e = cx.element();
-        cx.bind_layout(e, move || LayoutStyle {
-            height: Dimension::Dp(dp),
-            shrink: 0.0,
-            ..LayoutStyle::default()
-        });
-        e
     }
 }

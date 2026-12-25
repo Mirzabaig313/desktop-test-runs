@@ -15,6 +15,7 @@ use crate::color::Rgba;
 use crate::damage::FrameFacts;
 use crate::draw_plan::GlassForm;
 use crate::geometry::Size;
+use crate::glass::GlassTime;
 use crate::scene::Scene;
 use crate::warnings::WarningLog;
 
@@ -36,6 +37,19 @@ type Encoded = Result<(), RenderError>;
 impl GlassPass {
     pub(crate) fn new(_format: MTLPixelFormat) -> GlassPass {
         GlassPass
+    }
+
+    pub(crate) fn limit_on(&mut self, _device: &Device, _warnings: &mut WarningLog) {}
+
+    pub(crate) fn is_timed(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn note_times(
+        &mut self,
+        _times: [Option<GlassTime>; 2],
+        _warnings: &mut WarningLog,
+    ) {
     }
 
     pub(crate) fn begin(

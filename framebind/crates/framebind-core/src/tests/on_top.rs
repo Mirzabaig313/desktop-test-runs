@@ -4,7 +4,7 @@ use crate::testing;
 use std::rc::Rc;
 
 use super::{CARD, EDGE, Log, entries, filled, note, painter, placed, tap_at};
-use crate::{App, BuildCx, Visual};
+use crate::{App, BuildCx, Transform, Visual};
 
 #[test]
 fn on_top_is_clipped_by_nearest_scroller() {
@@ -68,4 +68,69 @@ fn on_top_is_clipped_by_nearest_scroller() {
     assert_eq!(entries(&log), Vec::<String>::new(), "nothing past the edge");
     tap_at(&mut app, 50.0, 280.0);
     assert_eq!(entries(&log), ["half"]);
+}
+
+/// A cover of the 400 x 800 dp window, built in a small clipping scroller of a page that is moved
+/// and scaled, starts at the window's corner at its laid-out size and is hit there.
+#[test]
+fn a_window_cover_leaves_its_parents_place() {
+    let log: Log = Rc::default();
+    let l = log.clone();
+    let mut app = App::new(painter(), move || {
+        move |cx: &mut BuildCx| {
+            let root = cx.element();
+            let page = cx.element();
+            cx.bind_layout(page, || placed(40.0, 60.0, 320.0, 680.0));
+            cx.bind_transform(page, || Transform::scale(0.5).then_translate(30.0, 0.0));
+            let viewport = cx.element();
+            cx.bind_layout(viewport, || placed(10.0, 100.0, 200.0, 200.0));
+            cx.bind_visual(viewport, || Visual::default().clip(true));
+            cx.set_scrollable(viewport, true);
+            let cover = cx.element();
+            cx.bind_layout(cover, || placed(5.0, 7.0, 400.0, 800.0));
+            cx.bind_visual(cover, || filled(CARD));
+            cx.set_covers_window(cover, true);
+            let ll = l.clone();
+            cx.on_tap_at(cover, move |x, y| note(&ll, &format!("cover {x} {y}")));
+            let inside = cx.element();
+            cx.bind_layout(inside, || placed(300.0, 700.0, 50.0, 50.0));
+            cx.bind_visual(inside, || filled(EDGE));
+            cx.set_children(cover, &[inside]);
+            cx.set_children(viewport, &[cover]);
+            cx.set_children(page, &[viewport]);
+            cx.set_children(root, &[page]);
+            root
+        }
+    });
+    app.set_viewport(400, 800, 1.0);
+    let i = testing::instances(&app.frame(0).expect("frame").scene);
+    let drawn: Vec<_> = i.quads.iter().map(|q| q.bounds).collect();
+    assert_eq!(
+        drawn,
+        [[0.0, 0.0, 400.0, 800.0], [300.0, 700.0, 50.0, 50.0]]
+    );
+    tap_at(&mut app, 2.0, 790.0);
+    assert_eq!(entries(&log), ["cover 2 790"]);
+}
+
+/// An element that is no longer on top is no cover either: on top again, it is drawn in its place.
+#[test]
+fn on_top_false_ends_a_window_cover() {
+    let mut app = App::new(painter(), move || {
+        move |cx: &mut BuildCx| {
+            let root = cx.element();
+            let cover = cx.element();
+            cx.bind_layout(cover, || placed(5.0, 7.0, 400.0, 800.0));
+            cx.bind_visual(cover, || filled(CARD));
+            cx.set_covers_window(cover, true);
+            cx.set_on_top(cover, false);
+            cx.set_on_top(cover, true);
+            cx.set_children(root, &[cover]);
+            root
+        }
+    });
+    app.set_viewport(400, 800, 1.0);
+    let i = testing::instances(&app.frame(0).expect("frame").scene);
+    let drawn: Vec<_> = i.quads.iter().map(|q| q.bounds).collect();
+    assert_eq!(drawn, [[5.0, 7.0, 400.0, 800.0]]);
 }

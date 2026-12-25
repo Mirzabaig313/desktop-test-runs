@@ -40,6 +40,7 @@ fn shaded(c: &FrameCost) -> f64 {
         c.glyph,
         c.color_glyph,
         c.line,
+        c.picture,
     ]
     .iter()
     .map(|class| class.area_px)
@@ -662,3 +663,4 @@ fn cost_for_allocates_nothing() {
 
 mod glass;
 mod opaque;
+mod picture;

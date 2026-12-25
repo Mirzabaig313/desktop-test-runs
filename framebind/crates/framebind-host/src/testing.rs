@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use framebind_render::backend::{
-    Backend, FramePacket, FrameStats, Purge, RenderBackend, RenderError, TextureUpload, Warning,
+    Backend, FramePacket, FrameStats, PictureUpload, Purge, RenderBackend, RenderError, SlotSet,
+    TextureUpload, Warning,
 };
 use framebind_render::color::Rgba;
 use framebind_render::geometry::{Rect, Size};
@@ -55,6 +56,8 @@ pub struct Drawn {
     pub glyph_uvs: Vec<[f32; 4]>,
     /// Physical bounds `[x, y, w, h]` and linear premultiplied fill of each quad, in order.
     pub quads: Vec<([f32; 4], [f32; 4])>,
+    /// How many pictures the scene draws.
+    pub pictures: usize,
     /// In `recycles` mode: whether the scene's buffers had to grow to take [`PROBE`] more quads
     /// and glyphs. A scene the renderer gave back has room from its earlier probe; a fresh
     /// one does not.
@@ -134,6 +137,11 @@ pub struct FakeBackend {
     last_glyphs: Option<usize>,
     /// The grey atlas regions `[x, y, w, h]` uploaded since its last clear or resize.
     grey_regions: Vec<[u32; 4]>,
+    /// The picture slots whose create the fake refuses, every time, as a GPU out of memory
+    /// would: each refusal comes back in the frame's [`FrameStats::failed_pictures`].
+    pub fail_pictures: SlotSet,
+    /// The slots refused since the last frame's statistics.
+    failed_pictures: SlotSet,
 }
 
 impl FakeBackend {
@@ -175,6 +183,8 @@ impl FakeBackend {
             called: called_tx,
             last_glyphs: None,
             grey_regions: Vec::new(),
+            fail_pictures: SlotSet::new(),
+            failed_pictures: SlotSet::new(),
         };
         let probe = Probe {
             drawn,
@@ -201,7 +211,7 @@ impl FakeBackend {
         let _ = self.called.send(());
     }
 
-    /// Applies `uploads` to the grey atlas model, in order.
+    /// Applies `uploads` to the grey atlas model and the picture slots, in order.
     fn apply(&mut self, uploads: &[TextureUpload]) {
         for upload in uploads {
             match upload {
@@ -209,8 +219,19 @@ impl FakeBackend {
                 TextureUpload::Region { x, y, w, h, .. } => {
                     self.grey_regions.push([*x, *y, *w, *h]);
                 }
+                TextureUpload::Picture(step) => self.apply_picture(step),
                 _ => {}
             }
+        }
+    }
+
+    /// A create of a slot [`FakeBackend::fail_pictures`] holds marks the slot failed; every
+    /// other step is taken as applied.
+    fn apply_picture(&mut self, step: &PictureUpload) {
+        if let PictureUpload::Create { slot, .. } = step
+            && self.fail_pictures.contains(*slot)
+        {
+            self.failed_pictures.insert(*slot);
         }
     }
 
@@ -251,6 +272,7 @@ impl FakeBackend {
             .iter()
             .map(|q| (q.bounds, q.fill))
             .collect();
+        let pictures = testing::instances(&frame.scene).pictures.len();
         self.drew = true;
         self.record(Call::Draw {
             clear: frame.clear,
@@ -262,6 +284,7 @@ impl FakeBackend {
         let mut drawn = Drawn {
             clear: frame.clear,
             quads,
+            pictures,
             glyphs: glyph_uvs.len(),
             missing_glyphs,
             glyph_uvs,
@@ -294,6 +317,7 @@ impl FakeBackend {
         }
         result.map(|()| FrameStats {
             record_and_submit_us: 7,
+            failed_pictures: std::mem::take(&mut self.failed_pictures),
         })
     }
 }

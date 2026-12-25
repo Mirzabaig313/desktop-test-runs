@@ -3,14 +3,16 @@
 use crate::testing;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use framebind_layout::{Dimension, LayoutStyle, Offsets, Position};
 use framebind_render::color::{Rgba, to_linear_premul};
 use framebind_render::scene::Scene;
 use framebind_text::{Font, TextPainter, TextStyle};
 
-use super::{MAX_POLYLINE_POINTS, PaintRect, Painter, stats};
-use crate::{App, BuildCx, ShadowStyle, Signal, Transform, Visual, signal};
+use super::{MAX_PAINTER_IMAGES, MAX_POLYLINE_POINTS, PaintRect, Painter, stats};
+use crate::image::cache::tests::{Gate, TestDecoder, WAIT};
+use crate::{App, BuildCx, Image, ImageFit, ShadowStyle, Signal, Transform, Visual, signal};
 
 const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
@@ -1094,4 +1096,188 @@ fn clearing_the_text_caches_releases_the_frame_lists() {
     let again = app.frame(32_000_000).expect("a frame is wanted");
     assert_eq!(bounds(&again.scene), first, "painted the same");
     assert!(app.kept_frame_room() > 0, "grown again");
+}
+
+/// The time between two frames of the picture tests, in ns.
+const FRAME_NS: i64 = 16_666_667;
+
+/// A canvas app (see [`canvas_app`]) at `scale`, with `decoder` installed when given, whose
+/// wake hook reports on a channel, and the time of its last frame.
+struct PictureApp {
+    app: App,
+    woke: mpsc::Receiver<()>,
+    now: i64,
+}
+
+fn picture_app(
+    scale: f32,
+    decoder: Option<TestDecoder>,
+    paint: impl Fn(&mut Painter<'_>) + 'static,
+) -> PictureApp {
+    let mut app = canvas_app(scale, paint);
+    if let Some(decoder) = decoder {
+        decoder.install(&mut app);
+    }
+    let (tx, woke) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    app.set_wake(Arc::new(move || {
+        tx.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(())
+            .ok();
+    }));
+    PictureApp { app, woke, now: 0 }
+}
+
+impl PictureApp {
+    /// A frame only if the app wants one: its pictures, or `None` when none was drawn.
+    fn frame_if_wanted(&mut self) -> Option<Vec<framebind_render::instances::PictureInstance>> {
+        self.now += FRAME_NS;
+        let frame = self.app.frame(self.now)?;
+        let pictures = testing::instances(&frame.scene).pictures;
+        self.app.recycle_scene(frame.scene);
+        Some(pictures)
+    }
+
+    /// A repainted frame's pictures.
+    fn frame(&mut self) -> Vec<framebind_render::instances::PictureInstance> {
+        self.app.repaint_all();
+        self.frame_if_wanted().expect("a repainted frame draws")
+    }
+
+    /// Waits for a job's wake, delivers as a host does, then draws only the frames the app
+    /// asks for: the pictures of the last one drawn.
+    fn arrive(&mut self) -> Vec<framebind_render::instances::PictureInstance> {
+        self.woke
+            .recv_timeout(WAIT)
+            .expect("the job's end wakes the host");
+        self.app.deliver_plugin();
+        let mut last = Vec::new();
+        for _ in 0..4 {
+            let Some(pictures) = self.frame_if_wanted() else {
+                return last;
+            };
+            last = pictures;
+        }
+        panic!("the frames an arrival asks for end");
+    }
+}
+
+/// Encoded bytes the test decoder reads.
+fn encoded() -> Image {
+    Image::from_static(b"encoded").expect("within the cap")
+}
+
+/// Premultiplied opaque pixels of `width_px` by `height_px`: no decoder needed.
+fn pixels(width_px: u32, height_px: u32) -> Image {
+    let pixels = vec![200; width_px as usize * height_px as usize * 4];
+    Image::from_rgba_opaque(width_px, height_px, pixels).expect("pixels match the sides")
+}
+
+#[test]
+fn a_canvas_draws_a_shown_picture() {
+    let image = pixels(4, 2);
+    let mut app = picture_app(2.0, None, move |p| {
+        let rect = PaintRect::new(5.0, 5.0, 40.0, 20.0);
+        p.image(&image, rect, [4.0, 3.0, 2.0, 1.0], ImageFit::Fill);
+    });
+    assert!(app.frame().is_empty(), "nothing before its upload");
+    let pictures = app.arrive();
+    assert_eq!(pictures.len(), 1, "one picture: {pictures:?}");
+    let picture = pictures[0];
+    // At the canvas's (10, 20) dp plus (5, 5), in px at scale 2.
+    assert_eq!(picture.bounds, [30.0, 50.0, 80.0, 40.0]);
+    assert_eq!(picture.uv, [0.0, 0.0, 4.0, 2.0], "fill: the whole picture");
+    assert_eq!(picture.radii, [8.0, 6.0, 4.0, 2.0], "the radii in px");
+    assert_eq!(picture.opacity, 1.0);
+}
+
+#[test]
+fn a_pending_picture_repaints_its_canvas_on_arrival() {
+    let image = encoded();
+    let decoder = TestDecoder::sized(32, 32);
+    let mut app = picture_app(1.0, Some(decoder), move |p| {
+        let rect = PaintRect::new(0.0, 0.0, 64.0, 64.0);
+        p.image(&image, rect, [0.0; 4], ImageFit::Fill);
+    });
+    assert!(app.frame().is_empty(), "nothing while it decodes");
+    // The host's route: the wake, a delivery and only the frames the app asks for.
+    let pictures = app.arrive();
+    assert_eq!(pictures.len(), 1, "the arrival's frame draws it");
+    assert_eq!(pictures[0].bounds, [10.0, 20.0, 64.0, 64.0]);
+}
+
+#[test]
+fn painting_an_image_sets_no_signal() {
+    let image = encoded();
+    let decoder = TestDecoder::sized(32, 32);
+    let mut app = picture_app(1.0, Some(decoder), move |p| {
+        let rect = PaintRect::new(0.0, 0.0, 64.0, 64.0);
+        p.image(&image, rect, [0.0; 4], ImageFit::Cover);
+    });
+    // Debug builds refuse a signal made or set in a paint (`read_only`); release builds count.
+    app.frame();
+    let nodes = app.app.live_reactive_nodes();
+    assert_eq!(stats().subscriptions, 0, "loading, it reads no signal");
+    assert_eq!(app.arrive().len(), 1);
+    app.frame();
+    assert_eq!(stats().subscriptions, 0, "shown, it reads no signal");
+    assert_eq!(
+        app.app.live_reactive_nodes(),
+        nodes,
+        "no reactive node made"
+    );
+}
+
+#[test]
+fn images_past_the_bound_are_cut_with_one_warning() {
+    let image = pixels(2, 2);
+    let mut app = picture_app(1.0, None, move |p| {
+        for i in 0..=MAX_PAINTER_IMAGES {
+            let rect = PaintRect::new(i as f32, 0.0, 8.0, 8.0);
+            p.image(&image, rect, [0.0; 4], ImageFit::Fill);
+        }
+    });
+    app.frame();
+    let pictures = app.arrive();
+    assert_eq!(
+        pictures.len(),
+        MAX_PAINTER_IMAGES,
+        "the call past the bound"
+    );
+    // The last drawn is the 64th call's, at x = 63 dp from the canvas's 10.
+    assert_eq!(pictures[MAX_PAINTER_IMAGES - 1].bounds[0], 73.0);
+    let cut = |app: &mut App| {
+        app.take_warnings()
+            .iter()
+            .filter(|w| w.kind == "CanvasImagesCut")
+            .map(|w| w.count)
+            .sum::<u64>()
+    };
+    assert_eq!(cut(&mut app.app), 1, "one warning");
+    assert_eq!(app.frame().len(), MAX_PAINTER_IMAGES);
+    assert_eq!(cut(&mut app.app), 0, "once in the canvas's life");
+}
+
+#[test]
+fn a_canvas_with_images_at_rest_wants_no_frame() {
+    let (gate, entered) = Gate::closed();
+    let mut decoder = TestDecoder::sized(32, 32);
+    decoder.gate = Some(Arc::clone(&gate));
+    let (first, second) = (encoded(), pixels(2, 2));
+    let mut app = picture_app(1.0, Some(decoder), move |p| {
+        let rect = PaintRect::new(0.0, 0.0, 32.0, 32.0);
+        p.image(&first, rect, [0.0; 4], ImageFit::Cover);
+        p.image(&second, rect, [0.0; 4], ImageFit::Contain);
+    });
+    app.frame();
+    entered.recv_timeout(WAIT).expect("the decode started");
+    // The pixels' copy ends on its own and asks for its frame.
+    assert_eq!(app.arrive().len(), 1, "the pixels are shown");
+    assert!(app.frame_if_wanted().is_none(), "no frame while it decodes");
+    gate.open();
+    assert_eq!(app.arrive().len(), 2, "both are shown");
+    for _ in 0..3 {
+        assert!(app.frame_if_wanted().is_none(), "no frame at rest");
+    }
 }

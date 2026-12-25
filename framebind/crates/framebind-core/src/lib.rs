@@ -72,7 +72,8 @@ pub use animation::{
 pub use announce::{Urgency, announce};
 pub use app::{App, FrameOutput, reveal_focus_again, wipe_sensitive};
 pub use canvas::{
-    MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS, MAX_POLYLINE_POINTS, PaintRect, Painter,
+    MAX_PAINTER_IMAGES, MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS, MAX_POLYLINE_POINTS, PaintRect,
+    Painter,
 };
 pub use cursor::Cursor;
 pub use density::Density;
@@ -124,7 +125,7 @@ pub use ui_channel::{
     MAX_INBOX_VALUES, SPAWN_QUEUE_CAPACITY, SPAWN_THREADS, UI_CHANNEL_CAPACITY, UiSendError,
     UiSender, spawn, ui_channel,
 };
-pub use view::{BuildCx, Env, View, provide};
+pub use view::{BuildCx, Env, Image, ImageFit, ImageState, View, provide};
 pub use warnings::{Warning, warn};
 pub use window_size::{
     MIN_EXPANDED_WIDTH_DP, MIN_EXTRA_LARGE_WIDTH_DP, MIN_LARGE_WIDTH_DP, MIN_MEDIUM_WIDTH_DP,

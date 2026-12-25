@@ -655,10 +655,10 @@ fn a_snackbar_shown_during_a_dialog_paints_above_it_but_is_out_of_reach() {
 }
 
 #[test]
-fn the_scrim_covers_the_dialogs_own_box() {
+fn the_scrim_covers_the_window_from_a_padded_page() {
     let open = Rc::new(Cell::new(None));
     let o = Rc::clone(&open);
-    // The dialog's box is the inner column: the 400 x 800 window less 40 dp at the sides and
+    // The dialog is built in the inner column: the 400 x 800 window less 40 dp at the sides and
     // 60 dp above and below.
     let mut app = app_at(400, 1.0, move || {
         let shown = signal(false);
@@ -684,7 +684,14 @@ fn the_scrim_covers_the_dialogs_own_box() {
         .collect();
     assert_eq!(
         covers,
-        [[40.0, 60.0, 320.0, 680.0]],
-        "the box, not the window"
+        [[0.0, 0.0, 400.0, 800.0]],
+        "the window, not the box"
     );
+    let u = tree(&mut app);
+    let card = bounds(&u, labelled(&u, Role::Dialog, "Boxed").0);
+    assert_eq!((card.x0, card.x1), (16.0, 384.0), "in the window's width");
+    assert!((card.y0 + card.y1 - 800.0).abs() < 1.0, "in its middle");
+    // The strip above the box is the scrim's too: a tap there closes the dialog.
+    tap(&mut app, 200.0, 10.0);
+    assert!(!app.update(move || shown.get_untracked()));
 }

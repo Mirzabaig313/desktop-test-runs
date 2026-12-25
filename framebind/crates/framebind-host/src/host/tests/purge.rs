@@ -128,7 +128,7 @@ fn is_background_purge(call: &Call) -> bool {
 }
 
 /// The purges the host has handed to its render thread so far.
-fn handed(host: &TestHost) -> u64 {
+pub(super) fn handed(host: &TestHost) -> u64 {
     host.core
         .render
         .as_ref()

@@ -140,12 +140,12 @@ pub(crate) fn run_window(
 }
 
 /// The UI thread's COM apartment, single-threaded, from its entry to its drop on the same thread.
-pub(super) struct Apartment(PhantomData<*const ()>);
+pub(crate) struct Apartment(PhantomData<*const ()>);
 
 impl Apartment {
     /// Makes the calling thread a single-threaded apartment, or writes [`COM_APARTMENT_LINE`]
     /// on `errors` when it is an apartment of another kind.
-    pub(super) fn enter(errors: &Log) -> Option<Apartment> {
+    pub(crate) fn enter(errors: &Log) -> Option<Apartment> {
         // SAFETY: no reserved pointer is passed. The apartment is this thread's, and its drop
         // ends it on this thread: `Apartment` is not `Send`.
         let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };

@@ -89,6 +89,13 @@ impl PicturePlan {
         mem::take(&mut self.failed)
     }
 
+    /// Counts `slot` as holding no picture from now on: the backend holds no texture for it (its
+    /// create failed on the GPU, or a picture of it drew nothing) and reports it failed, and the
+    /// image cache takes a failed slot back with no release. A later create into it is accepted.
+    pub(crate) fn forget(&mut self, slot: TextureSlot) {
+        self.used.remove(slot);
+    }
+
     /// Decides `step`, which follows `earlier` in the queue, with `waiting` pixel bytes of
     /// creates queued, and records what it does to the slots.
     fn check(

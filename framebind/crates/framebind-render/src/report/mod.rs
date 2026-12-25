@@ -205,8 +205,9 @@ fn write_glass(f: &mut fmt::Formatter<'_>, glass: &GlassCost) -> fmt::Result {
     write!(f, " glass_reused={}", glass.reused)
 }
 
-/// The nine classes of a cost with their key stems, in the order the line prints them.
-fn classes(cost: &FrameCost) -> [(&'static str, ClassCost); 9] {
+/// The ten classes of a cost with their key stems, in the order the line prints them. `picture`
+/// comes last, so the keys before it keep their places.
+fn classes(cost: &FrameCost) -> [(&'static str, ClassCost); 10] {
     [
         ("opaque_flat", cost.opaque_flat),
         ("blended_plain", cost.blended_plain),
@@ -217,6 +218,7 @@ fn classes(cost: &FrameCost) -> [(&'static str, ClassCost); 9] {
         ("line", cost.line),
         ("outside_clip", cost.outside_clip),
         ("hidden", cost.hidden),
+        ("picture", cost.picture),
     ]
 }
 

@@ -1,4 +1,4 @@
-//! The density and the two display settings the host sets: where they start, that a change
+//! The density and the display settings the host sets: where they start, that a change
 //! reaches a binding once, and that an equal value writes nothing and asks for no frame.
 
 use std::cell::Cell;
@@ -103,6 +103,56 @@ fn equal_contrast_setting_wants_no_frame() {
     app.set_increase_contrast(false);
     assert_eq!(runs.get(), 1, "the same value writes nothing");
     assert!(app.frame(2 * FRAME_NS).is_none(), "and asks for no frame");
+}
+
+#[test]
+fn window_and_blur_start_true() {
+    let (mut app, env, _) = app_following(compact);
+    let both = app.update(|| {
+        (
+            env.window_active.get_untracked(),
+            env.backdrop_blur_available.get_untracked(),
+        )
+    });
+    assert_eq!(
+        both,
+        (true, true),
+        "a host that says nothing changes nothing"
+    );
+}
+
+type Read = fn(Env) -> bool;
+type Tell = fn(&mut App, bool);
+
+/// Each of the two signals that start true, and the call that sets it.
+const START_TRUE: [(Read, Tell); 2] = [
+    (|env| env.window_active.get(), App::set_window_active),
+    (
+        |env| env.backdrop_blur_available.get(),
+        App::set_backdrop_blur_available,
+    ),
+];
+
+#[test]
+fn window_and_blur_repaint_a_binding_once() {
+    for (read, tell) in START_TRUE {
+        let (mut app, _, runs) = app_following(read);
+        tell(&mut app, false);
+        assert_eq!(runs.get(), 2, "the binding ran once more");
+        assert!(app.frame(2 * FRAME_NS).is_some(), "and a frame is wanted");
+        tell(&mut app, true);
+        assert_eq!(runs.get(), 3);
+    }
+}
+
+#[test]
+fn equal_window_and_blur_want_no_frame() {
+    for (read, tell) in START_TRUE {
+        let (mut app, _, runs) = app_following(read);
+        tell(&mut app, true);
+        assert_eq!(runs.get(), 1, "the same value writes nothing");
+        assert!(app.frame(2 * FRAME_NS).is_none(), "and asks for no frame");
+    }
 }
 
 #[test]

@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use framebind_core::plugin::Reader;
+use framebind_test::wire_vectors::hex_bytes;
 use zeroize::Zeroizing;
 
 use super::{allowing, checked, encoded, request_to, vector_config};
@@ -34,16 +35,7 @@ pub(super) fn lines() -> Vec<(&'static str, &'static str)> {
 
 /// `text` as bytes, from lowercase hex with two digits a byte.
 pub(super) fn from_hex(text: &str) -> Vec<u8> {
-    assert_eq!(text.len() % 2, 0, "{text}");
-    assert!(
-        text.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-        "{text}"
-    );
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("two hex digits, checked above"))
-        .collect()
+    hex_bytes(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
 
 fn header(request: Request, name: &str, value: &str) -> Request {
