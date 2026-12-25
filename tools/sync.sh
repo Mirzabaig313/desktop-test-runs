@@ -158,8 +158,11 @@ fi
 # Every file a copied Rust source includes at build time (include_str! or include_bytes! with a plain
 # path) must be copied too, so a missing file fails the sync, not the compile of a test run.
 # classes.dex is made by the Android build, is not in git, and only an Android build reads it.
+# Comment lines are skipped first: a doc comment may show an include as an example
+# (framebind-test's plugin/contract.rs shows `include_str!("../Cargo.toml")`), which builds nothing.
 missing=$(cd "$work/new" && KNOWN_MISSING='framebind/vendor/accesskit_android/classes.dex' \
   find . -name '*.rs' -type f -exec perl -0777 -ne '
+  s{^[ \t]*//.*$}{}mg;
   while (/include_(?:str|bytes)!\(\s*"([^"]+)"\s*,?\s*\)/g) {
     my $rel = $1;
     (my $dir = $ARGV) =~ s{/[^/]*$}{};
