@@ -8,7 +8,7 @@ use framebind_core::{
 };
 
 use crate::TextValue;
-use crate::button::{ButtonVariant, DISABLED_OPACITY};
+use crate::button::{ButtonVariant, DISABLED_OPACITY, floating_surface};
 use crate::containers::hidden;
 use crate::controls::{Reach, bind_target_reach};
 use crate::focus_ring::focus_ring;
@@ -27,6 +27,7 @@ pub struct IconButton {
     enabled: Option<EnabledValue>,
     toggled: Option<Rc<dyn Fn() -> bool>>,
     of_window: bool,
+    floating: bool,
 }
 
 /// A round button showing `icon` (24 dp) in a square as large as `Controls::control_height`
@@ -47,6 +48,7 @@ pub fn icon_button(icon: IconData, label: impl Into<TextValue>) -> IconButton {
         enabled: None,
         toggled: None,
         of_window: false,
+        floating: false,
     }
 }
 
@@ -54,6 +56,14 @@ impl IconButton {
     /// How strongly it stands out; [`ButtonVariant::Plain`] (no container) by default.
     pub fn variant(mut self, v: ButtonVariant) -> Self {
         self.variant = v;
+        self
+    }
+
+    /// Makes it a button that floats over a page's content, as
+    /// [`Button::floating`](crate::Button::floating): a circle of the look's `Floating` material
+    /// with a menu's shadow, and its icon in `OnSurface`, in place of the variant's colours.
+    pub fn floating(mut self) -> Self {
+        self.floating = true;
         self
     }
 
@@ -105,6 +115,7 @@ impl View for IconButton {
             enabled,
             toggled,
             of_window,
+            floating,
         } = self;
         let source = theme_source(cx);
         let (pressed, hover) = (signal(false), Hover::new());
@@ -115,6 +126,8 @@ impl View for IconButton {
             let colors = source.get().colors;
             if of_window {
                 colors.icon
+            } else if floating {
+                colors.on_surface
             } else {
                 variant.label_color(&colors)
             }
@@ -141,11 +154,18 @@ impl View for IconButton {
             let theme = source.get();
             let usable = usable();
             let opacity = if usable { 1.0 } else { DISABLED_OPACITY };
-            let fill = variant.container(&theme, pressed.get(), hover.strength(usable));
-            let visual = Visual::default()
-                .background(fill)
-                .radii([RADIUS.full; 4])
-                .opacity(opacity);
+            let (pressed, hover) = (pressed.get(), hover.strength(usable));
+            let round = Visual::default().radii([RADIUS.full; 4]).opacity(opacity);
+            let visual = if floating {
+                let (surface, raised) = (
+                    floating_surface(source, &theme, pressed, hover),
+                    theme.levels.raised,
+                );
+                let edge = raised.edge(&theme.colors, surface.border());
+                surface.on(round.shadow(raised.shadow), edge)
+            } else {
+                round.background(variant.container(&theme, pressed, hover))
+            };
             focus_ring(visual, &theme, theme.colors.surface)
         });
         // The gate stops touch, keyboard and accessibility activation in the core, as

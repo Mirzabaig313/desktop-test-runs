@@ -10,8 +10,8 @@
 //! does not use a result the call left half made. What else the call wrote to is made new
 //! before its next use: the shaper's kept buffer is cleared, and the outline rasteriser's lists
 //! are cleared when its next outline starts (`raster/outline.rs`, `start`), the working memory
-//! it lends read-fonts is written by read-fonts before it is read, and zeno resets its cells on
-//! every fill. With `panic = "abort"` in a profile, `catch_unwind`
+//! it lends read-fonts is written by read-fonts before it is read, and the grid an
+//! outline is filled in is zeroed first when a fill of it was cut short. With `panic = "abort"` in a profile, `catch_unwind`
 //! catches nothing and such a font ends the process; no profile sets it.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};

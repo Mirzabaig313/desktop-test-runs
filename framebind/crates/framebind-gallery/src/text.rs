@@ -13,7 +13,8 @@ pub(crate) fn screen(g: Gallery) -> impl View {
         top_bar(g, "Text"),
         scroll_view((column((scripts_card(), emoji_card(g), mixed_card()))
             .gap(SPACE.m)
-            .padding(SPACE.l),)),
+            .padding(SPACE.l),))
+        .under_bars(),
     ))
     .grow(1.0)
 }

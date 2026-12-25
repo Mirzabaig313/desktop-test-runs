@@ -319,7 +319,8 @@ fn a_guard_still_stops_the_other_later() {
 
 /// A tool that has a child of its own in its group, which prints `ready`, `TERM` for each SIGTERM
 /// and `done` when the input it shares with the tool ends, on the output it shares too. A
-/// background command reads `/dev/null` unless it is given the input explicitly (`<&0`).
+/// background command reads `/dev/null` in place of the shell's input, and dash gives it that before
+/// it applies the command's own `<&0`, so the shell keeps its input on descriptor 3 for the child.
 struct Parent {
     tool: Child,
     input: Option<ChildStdin>,
@@ -331,7 +332,9 @@ impl Parent {
         let mut tool = Command::new("/bin/sh")
             .args([
                 "-c",
-                "sh -c \"trap 'echo TERM' TERM; echo ready; IFS= read -r line; echo done\" <&0 & wait",
+                "exec 3<&0; \
+                 sh -c \"trap 'echo TERM' TERM; echo ready; IFS= read -r line; echo done\" <&3 3<&- & \
+                 wait",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

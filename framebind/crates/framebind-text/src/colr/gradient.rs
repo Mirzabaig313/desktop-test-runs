@@ -13,6 +13,7 @@
 
 use read_fonts::model::glyph::color::{Brush, ColorStop, Extend};
 
+use super::Affine;
 use super::canvas::Pixel;
 
 /// At most this many stops are read from one color line (its count is a `u16`).
@@ -103,17 +104,12 @@ impl ColorLine {
         }
     }
 
-    /// The color at `t`, the extend mode applied to the interval from the first to the last
-    /// stop (which need not be 0 and 1).
-    fn at(&self, t: f32) -> Option<Pixel> {
-        if t.is_nan() {
-            return None;
-        }
-        let stops = &self.stops;
+    /// `t` with the extend mode applied to the interval from the first to the last stop (which
+    /// need not be 0 and 1); NaN where there is none.
+    fn extended(&self, t: f32) -> f32 {
         let (first, last) = (self.first(), self.last());
         let range = last - first;
-        let t = match self.extend {
-            Extend::Pad => t,
+        match self.extend {
             Extend::Repeat if range > 0.0 => {
                 let u = (t - first) / range;
                 first + (u - u.floor()) * range
@@ -124,13 +120,22 @@ impl ColorLine {
                 first + m * range
             }
             _ => t,
-        };
+        }
+    }
+
+    /// Whether `t` lies between the stop `above` and the one below it.
+    fn is_between(&self, t: f32, above: usize) -> bool {
+        above > 0 && self.stops[above - 1].offset <= t && t < self.stops[above].offset
+    }
+
+    /// The color at `t`, which is extended already; `None` for a NaN. `above` is the stop above the
+    /// last point asked for, where the search starts: the next pixel mostly lies between the same
+    /// two stops.
+    fn at(&self, t: f32, above: &mut usize) -> Option<Pixel> {
+        let (lo, hi) = (self.stops.first()?, self.stops.last()?);
         if t.is_nan() {
             return None;
         }
-        let (Some(lo), Some(hi)) = (stops.first(), stops.last()) else {
-            return None;
-        };
         if t < lo.offset {
             return Some(lo.color);
         }
@@ -138,8 +143,10 @@ impl ColorLine {
             return Some(hi.color);
         }
         // The last stop at or below t, and the first one above it.
-        let j = stops.partition_point(|s| s.offset <= t);
-        let (a, b) = (stops[j - 1], stops[j]);
+        if !self.is_between(t, *above) {
+            *above = self.stops.partition_point(|s| s.offset <= t);
+        }
+        let (a, b) = (self.stops[*above - 1], self.stops[*above]);
         let f = (t - a.offset) / (b.offset - a.offset);
         Some(std::array::from_fn(|c| {
             a.color[c] + (b.color[c] - a.color[c]) * f
@@ -223,9 +230,9 @@ impl Gradient {
         self.line.finite && finite(values)
     }
 
-    /// The gradient ready to evaluate, or `None` when it is ill-formed or degenerate and
-    /// nothing is drawn.
-    pub(super) fn shader(&self) -> Option<Shader<'_>> {
+    /// The gradient ready to evaluate on the canvas, whose pixels `to_font` maps to the gradient's
+    /// space, or `None` when it is ill-formed or degenerate and nothing is drawn.
+    pub(super) fn shader(&self, to_font: Affine) -> Option<Shader<'_>> {
         if !self.line.is_drawable() {
             return None;
         }
@@ -237,23 +244,19 @@ impl Gradient {
         Some(Shader {
             kind,
             line: &self.line,
+            to_font,
+            above: 0,
         })
     }
 }
 
 enum Kind {
     /// t = (p - p0) · v / |v|², with `v` already divided by |v|².
-    Linear { p0: (f64, f64), v: (f64, f64) },
-    Radial {
-        c0: (f64, f64),
-        cd: (f64, f64),
-        r0: f64,
-        dr: f64,
-        /// |cd|² - dr², the quadratic's leading coefficient.
-        a: f64,
-        /// Below this |a| the quadratic is treated as linear.
-        a_eps: f64,
+    Linear {
+        p0: (f64, f64),
+        v: (f64, f64),
     },
+    Radial(Circles),
     Sweep {
         center: (f64, f64),
         start: f64,
@@ -265,22 +268,101 @@ enum Kind {
 pub(super) struct Shader<'g> {
     kind: Kind,
     line: &'g ColorLine,
+    to_font: Affine,
+    /// Where the last pixel lay among the stops (see [`ColorLine::at`]).
+    above: usize,
+}
+
+/// The pixels [`Shader::places`] finds the places of at once.
+pub(super) const BESIDE: usize = 8;
+
+impl Shader<'_> {
+    /// What it costs for each pixel, in the measure of [`super::px_work`]: finding where the pixel
+    /// lies along the color line, then between which stops, by halves.
+    pub(super) fn px_work(&self) -> u64 {
+        /// Halving the stops once more than three stops take.
+        const HALVE: u64 = 7;
+        let place = match self.kind {
+            Kind::Linear { .. } => 19,
+            Kind::Radial(_) => 35,
+            Kind::Sweep { .. } => 52,
+        };
+        let halvings = u64::from(self.line.stops.len().ilog2());
+        place + HALVE * halvings.saturating_sub(1)
+    }
 }
 
 impl Shader<'_> {
-    /// The premultiplied color at font-space point `(x, y)`, `None` where nothing is painted.
-    pub(super) fn at(&self, x: f32, y: f32) -> Option<Pixel> {
-        let (x, y) = (f64::from(x), f64::from(y));
-        let t = match self.kind {
-            Kind::Linear { p0, v } => (x - p0.0) * v.0 + (y - p0.1) * v.1,
-            Kind::Radial {
-                c0,
-                cd,
-                r0,
-                dr,
-                a,
-                a_eps,
-            } => radial_t((x - c0.0, y - c0.1), cd, r0, dr, a, a_eps)?,
+    /// Whether [`Shader::places`] takes less than the places one by one. A sweep's angles are worked
+    /// out one by one either way.
+    pub(super) fn has_places(&self) -> bool {
+        !matches!(self.kind, Kind::Sweep { .. })
+    }
+
+    /// Where the centre of the pixel in column `x` of row `y` lies along the color line; NaN where
+    /// nothing is painted.
+    #[inline]
+    pub(super) fn place(&self, x: u32, y: u32) -> f32 {
+        let (x, y) = self.to_font.apply(x as f32 + 0.5, y as f32 + 0.5);
+        self.kind.place(f64::from(x), f64::from(y)) as f32
+    }
+
+    /// [`Shader::place`] of the pixel and the ones right of it. `None` when nothing is painted on any
+    /// of them, as on most of what lies outside a radial gradient's cone.
+    pub(super) fn places(&self, x: u32, y: u32) -> Option<[f32; BESIDE]> {
+        let y = y as f32 + 0.5;
+        let points: [(f32, f32); BESIDE] =
+            std::array::from_fn(|i| self.to_font.apply((x + i as u32) as f32 + 0.5, y));
+        let (xs, ys) = (
+            points.map(|p| f64::from(p.0)),
+            points.map(|p| f64::from(p.1)),
+        );
+        // The kind is looked at once, and what is left has no branch, so the compiler works on
+        // several pixels side by side.
+        let places: [f64; BESIDE] = match self.kind {
+            Kind::Linear { p0, v } => std::array::from_fn(|i| linear_t((xs[i], ys[i]), p0, v)),
+            Kind::Radial(circles) if circles.is_quadratic() => circles.quadratic_ts(xs, ys)?,
+            Kind::Radial(_) | Kind::Sweep { .. } => {
+                std::array::from_fn(|i| self.kind.place(xs[i], ys[i]))
+            }
+        };
+        Some(places.map(|t| t as f32))
+    }
+
+    /// The premultiplied colors at `places`, when all of them lie between the same two stops.
+    pub(super) fn colors(&mut self, places: &[f32; BESIDE]) -> Option<[Pixel; BESIDE]> {
+        if self.line.extend != Extend::Pad {
+            return None;
+        }
+        // Finds the two stops around the first, for the pixel by itself too if the others do not
+        // lie there.
+        self.line.at(places[0], &mut self.above)?;
+        let (line, above) = (self.line, self.above);
+        if places.map(|t| line.is_between(t, above)) != [true; BESIDE] {
+            return None;
+        }
+        let (a, b) = (line.stops[above - 1], line.stops[above]);
+        let change: Pixel = std::array::from_fn(|c| b.color[c] - a.color[c]);
+        let shares = places.map(|t| (t - a.offset) / (b.offset - a.offset));
+        Some(shares.map(|share| std::array::from_fn(|c| a.color[c] + change[c] * share)))
+    }
+
+    /// The premultiplied color at the place `t` along the color line, `None` where nothing is
+    /// painted.
+    #[inline]
+    pub(super) fn color(&mut self, t: f32) -> Option<Pixel> {
+        self.line.at(self.line.extended(t), &mut self.above)
+    }
+}
+
+impl Kind {
+    /// Where the font-space point `(x, y)` lies along the color line; NaN where nothing is painted.
+    #[inline]
+    fn place(&self, x: f64, y: f64) -> f64 {
+        match *self {
+            Kind::Linear { p0, v } => linear_t((x, y), p0, v),
+            Kind::Radial(circles) if circles.is_quadratic() => circles.quadratic_t(x, y),
+            Kind::Radial(circles) => circles.linear_t(x, y),
             Kind::Sweep {
                 center,
                 start,
@@ -300,8 +382,7 @@ impl Shader<'_> {
                     None => f64::NEG_INFINITY,
                 }
             }
-        };
-        self.line.at(t as f32)
+        }
     }
 }
 
@@ -349,48 +430,131 @@ fn radial(c0: (f32, f32), r0: f32, c1: (f32, f32), r1: f32) -> Option<Kind> {
     if !a.is_finite() {
         return None;
     }
-    Some(Kind::Radial {
+    Some(Kind::Radial(Circles {
         c0,
         cd,
         r0,
         dr,
         a,
         a_eps: 1e-9 * (cd2 + dr * dr),
-    })
+    }))
 }
 
-/// The largest t for which point `pd` (relative to c0) lies on the circle c(t) = c0 + t·cd,
-/// r(t) = r0 + t·dr with r(t) >= 0; `None` if there is none (outside the cone). The boundary
-/// r(t) = 0 counts as painted: the apex of the cone (a zero-radius circle) is a point.
+/// The two circles of a radial gradient: c(t) = c0 + t·cd with the radius r(t) = r0 + t·dr.
 ///
-/// |pd - t·cd|² = r(t)² gives a·t² - 2b·t + c = 0 with a = |cd|² - dr², b = pd·cd + r0·dr,
-/// c = |pd|² - r0².
-fn radial_t(pd: (f64, f64), cd: (f64, f64), r0: f64, dr: f64, a: f64, a_eps: f64) -> Option<f64> {
-    let b = pd.0 * cd.0 + pd.1 * cd.1 + r0 * dr;
-    let c = pd.0 * pd.0 + pd.1 * pd.1 - r0 * r0;
-    let r = |t: f64| r0 + t * dr;
-    if a.abs() <= a_eps {
-        // One circle touches the other from inside: the equation is linear.
+/// A point's place is the largest t whose circle it lies on with r(t) >= 0, and NaN when there is
+/// none (outside the cone). The boundary r(t) = 0 counts as painted: the apex of the cone (a
+/// zero-radius circle) is a point. With `pd` the point relative to c0, |pd - t·cd|² = r(t)² gives
+/// a·t² - 2b·t + c = 0 with a = |cd|² - dr², b = pd·cd + r0·dr, c = |pd|² - r0².
+#[derive(Clone, Copy)]
+struct Circles {
+    c0: (f64, f64),
+    cd: (f64, f64),
+    r0: f64,
+    dr: f64,
+    /// |cd|² - dr², the quadratic's leading coefficient.
+    a: f64,
+    /// Below this |a| the quadratic is treated as linear.
+    a_eps: f64,
+}
+
+impl Circles {
+    /// Whether the equation is quadratic. It is linear when one circle touches the other from
+    /// inside.
+    fn is_quadratic(self) -> bool {
+        self.a.abs() > self.a_eps
+    }
+
+    /// The equation's b and c for the font-space point `(x, y)`.
+    #[inline]
+    fn terms(self, x: f64, y: f64) -> (f64, f64) {
+        let pd = (x - self.c0.0, y - self.c0.1);
+        let b = pd.0 * self.cd.0 + pd.1 * self.cd.1 + self.r0 * self.dr;
+        let c = pd.0 * pd.0 + pd.1 * pd.1 - self.r0 * self.r0;
+        (b, c)
+    }
+
+    #[inline]
+    fn has_radius(self, t: f64) -> bool {
+        self.r0 + t * self.dr >= 0.0
+    }
+
+    /// `t` where its circle has a radius, else `otherwise`.
+    #[inline]
+    fn with_radius(self, t: f64, otherwise: f64) -> f64 {
+        if self.has_radius(t) { t } else { otherwise }
+    }
+
+    fn linear_t(self, x: f64, y: f64) -> f64 {
+        let (b, c) = self.terms(x, y);
         if b == 0.0 {
+            return f64::NAN;
+        }
+        self.with_radius(c / (2.0 * b), f64::NAN)
+    }
+
+    /// The quadratic's b for the font-space point `(x, y)`, and the square its solutions take the
+    /// root of: below 0, or NaN, when the point lies on no circle.
+    #[inline]
+    fn squared(self, x: f64, y: f64) -> (f64, f64) {
+        let (b, c) = self.terms(x, y);
+        (b, b * b - self.a * c)
+    }
+
+    /// The larger of the quadratic's two solutions, of the root `s`: the point's place where its
+    /// circle has a radius, which in most gradients is everywhere.
+    #[inline]
+    fn farther_t(self, b: f64, s: f64) -> f64 {
+        (if self.a > 0.0 { b + s } else { b - s }) / self.a
+    }
+
+    /// The smaller one: the place where the larger has no radius and this one does.
+    #[inline]
+    fn nearer_t(self, b: f64, s: f64) -> f64 {
+        (if self.a > 0.0 { b - s } else { b + s }) / self.a
+    }
+
+    #[inline]
+    fn quadratic_t(self, x: f64, y: f64) -> f64 {
+        let (b, square) = self.squared(x, y);
+        if square.is_nan() || square < 0.0 {
+            return f64::NAN;
+        }
+        let s = square.sqrt();
+        let farther = self.farther_t(b, s);
+        if self.has_radius(farther) {
+            return farther;
+        }
+        self.with_radius(self.nearer_t(b, s), f64::NAN)
+    }
+
+    /// [`Circles::quadratic_t`] of points side by side. Each step is done for all of them or for
+    /// none, so most of the points outside a cone cost no root and no division: `None` when all of
+    /// them lie on no circle.
+    fn quadratic_ts(self, xs: [f64; BESIDE], ys: [f64; BESIDE]) -> Option<[f64; BESIDE]> {
+        let terms: [_; BESIDE] = std::array::from_fn(|i| self.squared(xs[i], ys[i]));
+        let (bs, squares) = (terms.map(|t| t.0), terms.map(|t| t.1));
+        if squares.map(|square| square >= 0.0) == [false; BESIDE] {
             return None;
         }
-        let t = c / (2.0 * b);
-        return (r(t) >= 0.0).then_some(t);
+        // The root of a number below 0 is NaN, and so then are both solutions.
+        let roots = squares.map(f64::sqrt);
+        let farther: [f64; BESIDE] = std::array::from_fn(|i| self.farther_t(bs[i], roots[i]));
+        if farther.map(|t| self.has_radius(t)) == [true; BESIDE] {
+            return Some(farther);
+        }
+        let nearer: [f64; BESIDE] = std::array::from_fn(|i| self.nearer_t(bs[i], roots[i]));
+        let nearer = nearer.map(|t| self.with_radius(t, f64::NAN));
+        Some(std::array::from_fn(|i| {
+            self.with_radius(farther[i], nearer[i])
+        }))
     }
-    let disc = b * b - a * c;
-    if disc.is_nan() || disc < 0.0 {
-        return None;
-    }
-    let s = disc.sqrt();
-    let (t1, t2) = ((b + s) / a, (b - s) / a);
-    let (hi, lo) = if t1 >= t2 { (t1, t2) } else { (t2, t1) };
-    if r(hi) >= 0.0 {
-        Some(hi)
-    } else if r(lo) >= 0.0 {
-        Some(lo)
-    } else {
-        None
-    }
+}
+
+/// t = (p - p0) · v.
+#[inline]
+fn linear_t(p: (f64, f64), p0: (f64, f64), v: (f64, f64)) -> f64 {
+    (p.0 - p0.0) * v.0 + (p.1 - p0.1) * v.1
 }
 
 /// §"Sweep gradients": stop 0 at `start` and stop 1 at `end` (clockwise if `start > end`).

@@ -7,12 +7,110 @@
 
 use read_fonts::model::glyph::color::CompositeMode;
 
-use super::canvas::{Canvas, Pixel};
+use super::area::Area;
+use super::canvas::{CLEAR, Canvas, Pixel};
 
-/// Composites `src` onto `dst` with `mode`, pixel by pixel. The canvases have the same size.
+/// The box in which compositing `src` onto `dst` with `mode` can change a pixel of `dst`, when
+/// `src` is [`CLEAR`] outside its canvas. Past the inked boxes of both, every mode leaves clear
+/// pixels clear.
+pub(super) fn changed(mode: CompositeMode, src: &Canvas, dst: &Canvas) -> Area {
+    let area = if keeps_backdrop(mode) {
+        src.inked()
+    } else {
+        src.inked().around(dst.inked())
+    };
+    area.within(dst.area())
+}
+
+/// Whether a clear source pixel leaves the backdrop as it is, to the bit. `Plus` holds a channel
+/// that rounding left above 1 to 1, and the non-separable modes divide by differences that can be
+/// zero, so those two are worked out wherever either canvas has ink.
+fn keeps_backdrop(mode: CompositeMode) -> bool {
+    use CompositeMode as M;
+    !matches!(
+        mode,
+        M::Clear
+            | M::Unknown
+            | M::Src
+            | M::SrcIn
+            | M::DestIn
+            | M::SrcOut
+            | M::DestAtop
+            | M::Plus
+            | M::HslHue
+            | M::HslSaturation
+            | M::HslColor
+            | M::HslLuminosity
+    )
+}
+
+/// What compositing costs for each pixel, in the measure of [`super::px_work`]: a blend mode divides
+/// by both alphas, and two of the non-separable ones order the channels.
+pub(super) fn px_work(mode: CompositeMode) -> u64 {
+    use CompositeMode as M;
+    match mode {
+        M::SrcOver => 2,
+        M::HslHue | M::HslSaturation => 36,
+        M::Clear
+        | M::Src
+        | M::Dest
+        | M::DestOver
+        | M::SrcIn
+        | M::DestIn
+        | M::SrcOut
+        | M::DestOut
+        | M::SrcAtop
+        | M::DestAtop
+        | M::Xor
+        | M::Plus
+        | M::Unknown => 9,
+        _ => 18,
+    }
+}
+
+/// Composites `src` onto `dst` with `mode`, pixel by pixel, in the box [`changed`] gives. `src` is
+/// clear outside its canvas.
 pub(super) fn composite_canvas(mode: CompositeMode, src: &Canvas, dst: &mut Canvas) {
-    for (d, s) in dst.pixels_mut().iter_mut().zip(src.pixels()) {
-        *d = composite(mode, *s, *d);
+    let area = changed(mode, src, dst);
+    dst.ink(area);
+    let inked = src.inked().within(area);
+    for y in area.rows() {
+        let row = dst.row_mut(y, area);
+        if !inked.rows().contains(&y) {
+            composite_clear(mode, row);
+            continue;
+        }
+        let (before, rest) = row.split_at_mut((inked.left() - area.left()) as usize);
+        let (under, after) = rest.split_at_mut(inked.width() as usize);
+        composite_clear(mode, before);
+        composite_row(mode, src.row(y, inked), under);
+        composite_clear(mode, after);
+    }
+}
+
+/// Composites the pixels of `src` onto those of `dst`, which are as many, with `mode`.
+fn composite_row(mode: CompositeMode, src: &[Pixel], dst: &mut [Pixel]) {
+    let pixels = dst.iter_mut().zip(src);
+    if mode == CompositeMode::SrcOver {
+        // Most layers. A loop of its own, which does not look at the mode for each pixel.
+        for (d, s) in pixels {
+            *d = porter_duff(*s, 1.0, *d, 1.0 - s[3]);
+        }
+        return;
+    }
+    let keeps = keeps_backdrop(mode);
+    for (d, s) in pixels {
+        // Two clear pixels give a clear one.
+        if *s != CLEAR || !(keeps || *d == CLEAR) {
+            *d = composite(mode, *s, *d);
+        }
+    }
+}
+
+/// Composites clear pixels onto `row` with `mode`.
+fn composite_clear(mode: CompositeMode, row: &mut [Pixel]) {
+    for d in row {
+        *d = composite(mode, CLEAR, *d);
     }
 }
 
@@ -20,14 +118,7 @@ pub(super) fn composite_canvas(mode: CompositeMode, src: &Canvas, dst: &mut Canv
 pub(super) fn composite(mode: CompositeMode, src: Pixel, dst: Pixel) -> Pixel {
     use CompositeMode as M;
     let (sa, da) = (src[3], dst[3]);
-    // Porter-Duff: co = Fa·cs + Fb·cb, αo = Fa·αs + Fb·αb (§9.1).
-    let porter_duff = |fa: f32, fb: f32| -> Pixel {
-        let mut out = [0.0; 4];
-        for c in 0..4 {
-            out[c] = fa * src[c] + fb * dst[c];
-        }
-        out
-    };
+    let porter_duff = |fa, fb| porter_duff(src, fa, dst, fb);
     let separable = |b: fn(f32, f32) -> f32| {
         let (cs, cb) = (unpremultiply(src), unpremultiply(dst));
         blend(
@@ -79,6 +170,16 @@ pub(super) fn composite(mode: CompositeMode, src: Pixel, dst: Pixel) -> Pixel {
         // encountered, COMPOSITE_CLEAR must be used" (the `COLR` chapter).
         M::Unknown => [0.0; 4],
     }
+}
+
+/// Porter-Duff: co = Fa·cs + Fb·cb, αo = Fa·αs + Fb·αb (§9.1).
+#[inline]
+fn porter_duff(src: Pixel, fa: f32, dst: Pixel, fb: f32) -> Pixel {
+    let mut out = CLEAR;
+    for c in 0..4 {
+        out[c] = fa * src[c] + fb * dst[c];
+    }
+    out
 }
 
 /// A blend result `mixed` = B(Cb, Cs) (straight color) composed source-over (§5.1, premultiplied):

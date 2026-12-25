@@ -122,7 +122,14 @@ extern "C" {
  * left the text inputs; SELECTION_CHANGED says the selection or composing range moved; COPY, CLEAR
  * and PASTE are the pasteboard's; SHOW_KEYBOARD says the focused field was tapped again;
  * RESTART_INPUT says the field that had the focus changed its config or its text. 7 and 8 are
- * Android's platform flings, which this host never queues. Unless the library is built for the
+ * Android's platform flings, which this host never queues. OPEN_URL opens a link, SHARE_TEXT
+ * shows the share sheet with a text (both texts through framebind_host_request_text; Rust drops
+ * a link that is empty, past 8,192 bytes, holds a byte outside printable ASCII or a backslash,
+ * has a scheme other than https, http, mailto or tel in lower case, or is an https or http link
+ * with no host, and a text that is empty, past 65,536 bytes or holds NUL; the shell checks the
+ * link again before it opens), HAPTIC plays the FRAMEBIND_HAPTIC_* kind in numbers[0],
+ * OPEN_APP_SETTINGS opens the app's settings page on the iPhone; a Mac shell drops it, since
+ * macOS has no settings page of an app's own. Unless the library is built for the
  * iPhone device target and framebind_host_set_device said FRAMEBIND_DEVICE_IPHONE, a sensitive
  * COPY never comes (Rust drops it and wipes its text) and neither does any CLEAR_CLIPBOARD, since
  * a clear follows only a sensitive copy. */
@@ -134,6 +141,20 @@ extern "C" {
 #define FRAMEBIND_REQUEST_PASTE 5
 #define FRAMEBIND_REQUEST_SHOW_KEYBOARD 6
 #define FRAMEBIND_REQUEST_RESTART_INPUT 9
+#define FRAMEBIND_REQUEST_OPEN_URL 10
+#define FRAMEBIND_REQUEST_SHARE_TEXT 11
+#define FRAMEBIND_REQUEST_HAPTIC 12
+#define FRAMEBIND_REQUEST_OPEN_APP_SETTINGS 13
+
+/* A HAPTIC request's numbers[0]: Android's numbers, in the order of core's Haptic. */
+#define FRAMEBIND_HAPTIC_TAP 0
+#define FRAMEBIND_HAPTIC_LONG_PRESS 1
+#define FRAMEBIND_HAPTIC_SELECTION 2
+#define FRAMEBIND_HAPTIC_TOGGLE_ON 3
+#define FRAMEBIND_HAPTIC_TOGGLE_OFF 4
+#define FRAMEBIND_HAPTIC_CONFIRM 5
+#define FRAMEBIND_HAPTIC_REJECT 6
+#define FRAMEBIND_HAPTIC_THRESHOLD 7
 
 /* FramebindRequest.flags, a bit: on a START_INPUT or RESTART_INPUT, the editor's traits differ from
  * the last ones a start or restart carried. A restart reloads the keyboard only then. */
@@ -280,8 +301,9 @@ typedef struct {
 /* One platform request. numbers: for START_INPUT, RESTART_INPUT and SELECTION_CHANGED the
  * selection's start and end, then the composing range's start and end (-1 and -1 without one), in
  * UTF-16 units; for COPY 1 when the text is sensitive, then its serial; for CLEAR_CLIPBOARD 0, then
- * the serial of the copy to clear; 0 for the rest. text_units is a COPY's length (framebind_host_
- * request_text gives the text), 0 for the rest. A request of a field that holds a secret is a
+ * the serial of the copy to clear; for HAPTIC its kind; 0 for the rest. text_units is the length
+ * of a COPY's, an OPEN_URL's or a SHARE_TEXT's text (framebind_host_request_text gives it), 0 for
+ * the rest. A request of a field that holds a secret is a
  * secret's own: Rust prints it nowhere. */
 typedef struct {
     int32_t kind;
@@ -689,13 +711,14 @@ void framebind_host_text_view(framebind_host_t host, bool held);
 /* Takes the oldest platform request into *out and returns true; false when none waits, for a
  * null or misaligned out (nothing is taken then) and for a handle that names no host. Call it
  * after every call into the host and after every frame, until it answers false. The call
- * allocates nothing when no request waits. A COPY's text is not in the request: fetch it with
- * framebind_host_request_text right after this call, since the next call wipes it. */
+ * allocates nothing when no request waits. A COPY's, OPEN_URL's or SHARE_TEXT's text is not in
+ * the request: fetch it with framebind_host_request_text right after this call, since the next
+ * call wipes it. */
 bool framebind_host_take_request(framebind_host_t host, FramebindRequest *out);
 
-/* The text of the COPY request taken last, as UTF-16 into out, which holds capacity units: returns
- * the units written, after which Rust's copy is wiped. Returns -1, with out unwritten, when no
- * copy is held, for a null or misaligned out with a capacity above 0, when capacity is below the
+/* The text of the COPY, OPEN_URL or SHARE_TEXT request taken last, as UTF-16 into out, which
+ * holds capacity units: returns the units written, after which Rust's copy is wiped. Returns -1,
+ * with out unwritten, when no text is held, for a null or misaligned out with a capacity above 0, when capacity is below the
  * text's length (the copy stays, so call again with room), and for a handle that names no host.
  * The held copy is also wiped when the next request is taken and when the host is destroyed. The
  * caller zeroes its buffer (memset_s) once it has made its string. */
@@ -761,12 +784,12 @@ bool framebind_host_ime_rect(framebind_host_t host, int64_t start, int64_t end, 
  * names no host. Allocates nothing. */
 int64_t framebind_host_ime_offset_at(framebind_host_t host, float x_px, float y_px);
 
-/* Connects the app's accessibility tree to view, the UIView that draws the host. view is null or
- * a live Objective-C object; the host keeps its address and no reference, so the caller keeps the
+/* Connects the app's accessibility tree to view, the UIView that draws the host, or on the native
+ * Mac the NSView. view is null or a live Objective-C object; the host keeps its address and no reference, so the caller keeps the
  * view until framebind_host_destroy returns. hook and context stay callable until then too, and no
  * hook call comes after it; context is handed back and never read, and may be null. Returns false,
- * with nothing kept, for a null view or hook, an object that is not a UIView, a second attach, a
- * library built for a target with no UIKit (the native Mac), and a handle that names no host. */
+ * with nothing kept, for a null view or hook, an object that is not such a view, a second attach,
+ * and a handle that names no host. */
 bool framebind_host_accessibility_attach(framebind_host_t host, void *view,
                                          framebind_accessibility_hook_fn hook, void *context);
 
@@ -778,22 +801,30 @@ bool framebind_host_accessibility_attach(framebind_host_t host, void *view,
  * handle that names no host. */
 void framebind_host_accessibility_appear(framebind_host_t host, bool running);
 
-/* The view's accessibilityElements: an NSArray the caller does not own (+0, valid until the
+/* The view's accessibilityElements, on the native Mac its accessibilityChildren: an NSArray the caller does not own (+0, valid until the
  * current autorelease pool drains). The first question builds the tree, whatever asked. NULL
  * before the attach, for a handle that names no host, and while another framebind_host_* function
- * runs for this host (UIKit asking from inside one): the next question is answered. No
+ * runs for this host (the system asking from inside one): the next question is answered. No
  * framebind_host_accessibility_flush is needed after it. */
 void *framebind_host_accessibility_elements(framebind_host_t host);
 
-/* The view's accessibilityHitTest at (x_pt, y_pt) in the view's points: an element the caller does
- * not own (+0, as above), or the view given to the attach when the whole page is one element. NULL
+/* The view's accessibilityHitTest at (x_pt, y_pt) in the view's points, from its top left (AppKit
+ * asks with a point of the screen from its bottom left): an element the caller does not own (+0, as above), or the view given to the attach when the whole page is one element. NULL
  * where no element is, for a point that is not finite, and in the cases of
  * framebind_host_accessibility_elements. */
 void *framebind_host_accessibility_hit_test(framebind_host_t host, double x_pt, double y_pt);
 
+/* The element the app's focus is on, for the Mac's accessibilityFocusedUIElement of the view: an
+ * element the caller does not own (+0, as above), or the view given to the attach while the focus
+ * is on nothing. Until a tree is dropped (30 s unasked, a turn-off, a hide or a lock while on) it
+ * builds no tree: NULL until framebind_host_accessibility_elements or a hit test was asked, or an
+ * assistive technology ran, and in the cases of framebind_host_accessibility_elements. After a
+ * drop it builds the tree again. On a NULL the caller gives its superclass's answer. */
+void *framebind_host_accessibility_focused(framebind_host_t host);
+
 /* Runs the actions the elements queued, builds or drops the tree as
- * framebind_host_accessibility_appear asked, brings the tree up to date, and posts UIKit's
- * notifications; UIKit may ask the view or an element while they are posted. The caller calls it
+ * framebind_host_accessibility_appear asked, brings the tree up to date, and posts the
+ * system's notifications; it may ask the view or an element while they are posted. The caller calls it
  * after every call into the host and every frame, before it takes the platform requests, so a
  * field an action focuses gets its keyboard in the same turn. Returns true when an action ran, one
  * that panicked included, and the caller then asks for a frame. Returns false with nothing to do

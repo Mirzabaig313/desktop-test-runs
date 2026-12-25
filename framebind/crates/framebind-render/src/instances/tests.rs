@@ -38,26 +38,33 @@ fn the_picture_instance_is_80_bytes() {
 
 #[test]
 fn glass_instance_layout_matches_table() {
-    use crate::pipelines::{F1, F4, GLASS_LAYOUT};
-    assert_eq!(size_of::<GlassInstance>(), 192);
+    use crate::pipelines::{F1, F4, GLASS_LAYOUT, U1};
+    assert_eq!(size_of::<GlassInstance>(), 224);
     assert_eq!(size_of::<GlassInstance>() % 16, 0);
     assert_eq!(std::mem::align_of::<GlassInstance>(), 4);
-    assert_eq!(offset_of!(GlassInstance, backdrop), 128);
-    assert_eq!(offset_of!(GlassInstance, bands), 144);
-    assert_eq!(offset_of!(GlassInstance, filter), 160);
-    assert_eq!(offset_of!(GlassInstance, border_width), 176);
-    assert_eq!(offset_of!(GlassInstance, sequence), 180);
-    assert_eq!(offset_of!(GlassInstance, flags), 184);
+    assert_eq!(offset_of!(GlassInstance, highlight_at), 96);
+    assert_eq!(offset_of!(GlassInstance, highlight_alpha), 116);
+    assert_eq!(offset_of!(GlassInstance, highlight_width_px), 136);
+    assert_eq!(offset_of!(GlassInstance, border_width), 140);
+    assert_eq!(offset_of!(GlassInstance, backdrop), 144);
+    assert_eq!(offset_of!(GlassInstance, bands), 160);
+    assert_eq!(offset_of!(GlassInstance, filter), 176);
+    assert_eq!(offset_of!(GlassInstance, color_factor), 192);
+    assert_eq!(offset_of!(GlassInstance, backdrop_origin), 196);
+    assert_eq!(offset_of!(GlassInstance, sequence), 200);
+    assert_eq!(offset_of!(GlassInstance, flags), 204);
+    assert_eq!(offset_of!(GlassInstance, opacity), 208);
     // The ring holds a glass surface as its fallback quad, numbered where a quad is.
     assert_eq!(sequence_offset(Kind::Glass), sequence_offset(Kind::Quad));
-    assert_eq!(GLASS_LAYOUT.stride, 192);
-    // Eleven vectors and the border width: within the 16 attributes every Vulkan device has.
+    assert_eq!(GLASS_LAYOUT.stride, 224);
+    // Twelve vectors, the darken factor, the origin and the opacity: within the 16 attributes every
+    // Vulkan device has.
     let vectors: Vec<(crate::vertex_format::VertexFormat, usize)> =
-        (0..11).map(|i| (F4, 16 * i)).collect();
-    assert_eq!(GLASS_LAYOUT.attrs[..11], vectors[..]);
+        (0..12).map(|i| (F4, 16 * i)).collect();
+    assert_eq!(GLASS_LAYOUT.attrs[..12], vectors[..]);
     assert_eq!(
-        GLASS_LAYOUT.attrs[11..],
-        [(F1, 176)],
+        GLASS_LAYOUT.attrs[12..],
+        [(F1, 192), (U1, 196), (F1, 208)],
         "no attribute reads the number or the flags"
     );
     assert!(GLASS_LAYOUT.attrs.len() <= 16);

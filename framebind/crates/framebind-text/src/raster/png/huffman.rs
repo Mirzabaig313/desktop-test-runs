@@ -4,6 +4,8 @@
 //! block, a symbol DEFLATE does not use), worked out when the code is built, as zlib does, so the
 //! inflater looks nothing up per symbol.
 
+use std::hint::select_unpredictable;
+
 use super::PngError;
 use super::inflate::Bits;
 
@@ -14,7 +16,7 @@ const MAX_CODE_BITS: usize = 15;
 pub(super) const MAX_SYMBOLS: usize = 288;
 
 /// The lookup table of the literal and length code: codes up to 10 bits are read with one
-/// lookup; longer ones bit by bit.
+/// lookup; longer ones by their length first ([`Huffman::lookup`]).
 pub(super) const LITERAL_TABLE: usize = 1 << 10;
 
 /// The lookup table of the distance code: up to 8 bits (distances are rarer than literals, and
@@ -103,8 +105,12 @@ pub(super) struct Huffman<const N: usize> {
     fast: [Entry; N],
     /// What each symbol means.
     meaning: Meaning,
-    /// How many codes there are of each length.
-    counts: [u16; MAX_CODE_BITS + 1],
+    /// For each code length, where its codes end: the first value past them, of the next 15 bits
+    /// with the stream's first bit highest. The codes of a length follow those of the length
+    /// before, so a longer code is of the first length whose end is past its bits.
+    ends: [u16; MAX_CODE_BITS + 1],
+    /// For each code length, what to add to a code (wrapping) for its place in `symbols`.
+    places: [u16; MAX_CODE_BITS + 1],
     /// The symbols in the codes' canonical order: by length, then by symbol.
     symbols: [u16; MAX_SYMBOLS],
 }
@@ -119,7 +125,8 @@ impl<const N: usize> Huffman<N> {
         Self {
             fast: [0; N],
             meaning,
-            counts: [0; MAX_CODE_BITS + 1],
+            ends: [0; MAX_CODE_BITS + 1],
+            places: [0; MAX_CODE_BITS + 1],
             symbols: [0; MAX_SYMBOLS],
         }
     }
@@ -156,9 +163,9 @@ impl<const N: usize> Huffman<N> {
             return Err(PngError::Deflate);
         }
         self.fast.fill(0);
-        self.counts = counts;
-        self.sort_symbols(lengths);
-        self.fill_fast();
+        self.sort_symbols(lengths, &counts);
+        self.fill_fast(&counts);
+        self.end_lengths(&counts);
         if matches!(self.meaning, Meaning::Literal) {
             self.pair_literals();
         }
@@ -166,10 +173,10 @@ impl<const N: usize> Huffman<N> {
     }
 
     /// Puts the symbols with a code in canonical order.
-    fn sort_symbols(&mut self, lengths: &[u8]) {
+    fn sort_symbols(&mut self, lengths: &[u8], counts: &[u16; MAX_CODE_BITS + 1]) {
         let mut next = [0usize; MAX_CODE_BITS + 1];
         for len in 1..MAX_CODE_BITS {
-            next[len + 1] = next[len] + usize::from(self.counts[len]);
+            next[len + 1] = next[len] + usize::from(counts[len]);
         }
         for (symbol, &len) in lengths.iter().enumerate().take(MAX_SYMBOLS) {
             if len == 0 {
@@ -185,13 +192,17 @@ impl<const N: usize> Huffman<N> {
 
     /// Fills the table of codes up to `FAST_BITS` long: each code, its bits reversed (the
     /// stream sends a code's first bit lowest), at every value whose low bits it is.
-    fn fill_fast(&mut self) {
+    fn fill_fast(&mut self, counts: &[u16; MAX_CODE_BITS + 1]) {
         let mut code = 0usize;
         let mut index = 0;
-        for len in 1..=Self::FAST_BITS as usize {
-            for _ in 0..self.counts[len] {
+        let lengths = counts.iter().enumerate();
+        for (len, &count) in lengths.take(Self::FAST_BITS as usize + 1).skip(1) {
+            for _ in 0..count {
                 let reversed = code.reverse_bits() >> (usize::BITS as usize - len);
-                let entry = self.meaning.of(self.symbols[index]) | len as Entry;
+                let mut entry = self.meaning.of(self.symbols[index]) | len as Entry;
+                if entry & KIND == LITERAL {
+                    entry |= (len as Entry) << 8;
+                }
                 for slot in self.fast.iter_mut().skip(reversed).step_by(1 << len) {
                     *slot = entry;
                 }
@@ -202,72 +213,74 @@ impl<const N: usize> Huffman<N> {
         }
     }
 
+    /// Works out `ends` and `places`, by which [`Huffman::long`] reads.
+    fn end_lengths(&mut self, counts: &[u16; MAX_CODE_BITS + 1]) {
+        let (mut code, mut index) = (0u16, 0u16);
+        for len in 1..=MAX_CODE_BITS {
+            self.places[len] = index.wrapping_sub(code);
+            code += counts[len];
+            index += counts[len];
+            // At most 2^15: `build` refused a code with more codes than its lengths have room for.
+            self.ends[len] = code << (MAX_CODE_BITS - len);
+            code <<= 1;
+        }
+    }
+
     /// Where two literal codes fit in one lookup together, gives the first's entry the second
     /// literal too ([`PAIR`]): the second code starts where the first ends, so its entry is the
     /// one of the lookup's bits past the first code, when it is short enough to lie wholly in
     /// them. Done in place, in the order of the lookup's bits: the second's entry is at a lower
-    /// place, or this one, and may be paired already, so a paired entry keeps its first code's
-    /// own length in bits 8 to 11 (unused by a literal).
+    /// place, or this one, and may be paired already, so its own length is read from bits 8 to 11.
     fn pair_literals(&mut self) {
         for index in 0..N {
             let first = self.fast[index];
-            let len = first & 15;
-            let second = self.fast[(index >> len) & (N - 1)];
-            let second_len = if second & PAIR == 0 {
-                second & 15
-            } else {
-                (second >> 8) & 15
-            };
-            let both = len + second_len;
-            let literal = |entry: Entry| entry != 0 && entry & KIND == LITERAL;
+            let second = self.fast[(index >> (first & 15)) & (N - 1)];
+            let second_len = (second >> 8) & 15;
             // Chosen without a branch: the table's entries come in no order a branch learns.
-            let pairs = literal(first) & literal(second) & (both <= Self::FAST_BITS);
-            let second_byte = value(second) & 0xFF;
-            let paired = (first & !15) | PAIR | (len << 8) | (second_byte << 24) | both;
-            self.fast[index] = if pairs { paired } else { first };
+            let pairs = ((first | second) & KIND == LITERAL)
+                & (first != 0)
+                & (second_len != 0)
+                & ((first & 15) + second_len <= Self::FAST_BITS);
+            let paired = (first + second_len) | PAIR | ((second << 8) & 0xFF00_0000);
+            self.fast[index] = select_unpredictable(pairs, paired, first);
         }
     }
 
     /// The [`Entry`] of the code that `next`'s low bits start with, its length in the low 4
-    /// bits, when it is at most `FAST_BITS` long; else 0, and [`Huffman::read`] reads it.
-    #[inline]
+    /// bits; 0 when they start with no code. `next` holds 15 bits, zeros past the end of the
+    /// data.
+    #[inline(always)]
     pub(super) fn lookup(&self, next: u64) -> Entry {
-        self.fast[(next as usize) & (N - 1)]
+        let entry = self.fast[(next as usize) & (N - 1)];
+        if entry != 0 { entry } else { self.long(next) }
+    }
+
+    /// [`Huffman::lookup`] for a code longer than `FAST_BITS`, or none.
+    #[inline(always)]
+    fn long(&self, next: u64) -> Entry {
+        // The next 15 bits, the first highest, as codes count.
+        let bits = (next as u16).reverse_bits() >> 1;
+        for len in Self::FAST_BITS as usize + 1..=MAX_CODE_BITS {
+            if bits < self.ends[len] {
+                let code = bits >> (MAX_CODE_BITS - len);
+                let place = usize::from(code.wrapping_add(self.places[len]));
+                let symbol = self.symbols.get(place);
+                return symbol.map_or(0, |&symbol| self.meaning.of(symbol) | len as Entry);
+            }
+        }
+        0
     }
 
     /// The next code's [`Entry`]: [`PngError::Truncated`] when the stream ends inside a code,
     /// [`PngError::Deflate`] for bits that are no code.
     #[inline]
     pub(super) fn read(&self, bits: &mut Bits<'_>) -> Result<Entry, PngError> {
-        let next = bits.peek(MAX_CODE_BITS as u32);
-        let entry = self.fast[(next as usize) & (N - 1)];
+        let entry = self.lookup(u64::from(bits.peek(MAX_CODE_BITS as u32)));
         if entry == 0 {
-            let meaning = self.meaning;
-            return self.read_long(bits, next).map(|symbol| meaning.of(symbol));
+            return Err(PngError::Deflate);
         }
+        // Bits past the end of the data peek as zeros: a code that needs them is refused here.
         bits.skip(entry & 15)?;
         Ok(entry)
-    }
-
-    /// A code longer than `FAST_BITS`, or none, from the next bits `next`: bit by bit, in
-    /// canonical order (the codes of each length follow the codes of the length before,
-    /// doubled). Bits past the end of the data peek as zeros, so the code's length is skipped
-    /// only once it is found.
-    #[cold]
-    fn read_long(&self, bits: &mut Bits<'_>, next: u32) -> Result<u16, PngError> {
-        let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
-        for (len, &count) in self.counts.iter().enumerate().skip(1) {
-            code |= ((next >> (len - 1)) & 1) as i32;
-            let count = i32::from(count);
-            if code - first < count {
-                let at = (index + code - first) as usize;
-                bits.skip(len as u32)?;
-                return self.symbols.get(at).copied().ok_or(PngError::Deflate);
-            }
-            index += count;
-            first = (first + count) << 1;
-            code <<= 1;
-        }
-        Err(PngError::Deflate)
     }
 }

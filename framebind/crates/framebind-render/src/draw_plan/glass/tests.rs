@@ -5,16 +5,19 @@ use super::*;
 use crate::alloc_count::heap_ops;
 use crate::color::Rgba;
 use crate::damage::{Damage, FrameFacts, Region};
+use crate::draw_plan::GlassForm;
 use crate::geometry::{Rect, Size};
 use crate::glass::{LevelPlan, MAX_BLUR_LEVELS, Pass, level_plan, level_size};
-use crate::scene::{Glass, Glyph, Kind, Quad, Scene, Shadow};
+use crate::pack::opaque::FrameOrdering;
+use crate::pack::{Ring, SplitFrame, pack_split};
+use crate::scene::{Glass, Glyph, INSTANCE_KINDS, Kind, Quad, Scene, Shadow};
 use crate::test_support::{glass_at, rect};
 use crate::warnings::WarningLog;
 
 const SURFACE: Size = Size { w: 400, h: 800 };
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
 const CARD: Rgba = Rgba(200, 40, 20, 255);
-/// The top bar: [`glass_at`] reaches 107 px past its bounds (reach 101 of the plan (4, 2), lens 6).
+/// The top bar: [`glass_at`] reaches 101 px past its bounds (the reach of the plan (4, 2)).
 const TOP_BAR: Rect = rect(0.0, 0.0, 400.0, 60.0);
 const TAB_BAR: Rect = rect(40.0, 720.0, 320.0, 60.0);
 /// Under the top bar's reach, not under its bounds.
@@ -94,6 +97,7 @@ fn runs_of(plan: &GlassPlan, surface: usize) -> Vec<(Kind, u32, u32)> {
 fn steps_of(plan: &GlassPlan) -> Vec<GlassStep> {
     let mut steps = Vec::new();
     plan.steps(&mut |step| steps.push(step));
+    assert_eq!(plan.has_steps(), !steps.is_empty());
     steps
 }
 
@@ -646,21 +650,37 @@ fn backdrop_of_names_the_region() {
     let mut instance = bars(CARD).glass_instances().next().expect("one glass");
     plan.place(0, &mut instance);
     assert_eq!(Some(instance.backdrop), plan.backdrop_of(0));
+    assert_eq!(
+        instance.backdrop_origin, 0,
+        "the top bar's region starts at the corner"
+    );
+    plan.place(1, &mut instance);
+    let [x, y] = plan.surfaces()[1].origin_half;
+    assert!(y > 0, "the tab bar's does not");
+    assert_eq!(
+        instance.backdrop_origin,
+        x | (y << 16),
+        "the half-size texel of the surface at the region's corner, two 16-bit halves"
+    );
+    // A surface with no place in a target has no origin either.
+    let fallback = planned(&five_split_bars());
+    fallback.place(4, &mut instance);
+    assert_eq!((instance.backdrop, instance.backdrop_origin), ([0.0; 4], 0));
 }
 
 #[test]
 fn region_covers_reach_at_half_size() {
     let plan = planned(&bars(CARD));
     let top = plan.surfaces()[0];
-    // The top bar's reach on the surface: 0..400 by 0..167, at half size 200 by 84 (rounded out).
-    assert_eq!((top.reach.w, top.reach.h), (400, 167));
-    assert_eq!((top.region.w, top.region.h), (200, 84));
+    // The top bar's reach on the surface: 0..400 by 0..161, at half size 200 by 81 (rounded out).
+    assert_eq!((top.reach.w, top.reach.h), (400, 161));
+    assert_eq!((top.region.w, top.region.h), (200, 81));
     assert_eq!(top.origin_half, [0, 0]);
-    // The tab bar's: 0..400 by 613..800 (cut to the surface); 613 is odd, so it starts at 612.
+    // The tab bar's: 0..400 by 619..800 (cut to the surface); 619 is odd, so it starts at 618.
     let tab = plan.surfaces()[1];
-    assert_eq!(tab.reach.y, 613);
-    assert_eq!(tab.origin_half, [0, 306]);
-    assert_eq!(tab.region.h, 94);
+    assert_eq!(tab.reach.y, 619);
+    assert_eq!(tab.origin_half, [0, 309]);
+    assert_eq!(tab.region.h, 91);
 }
 
 /// A surface large enough to hold [`mixed_surfaces`] apart.
@@ -780,7 +800,7 @@ fn wide_glass_past_target_side_falls_back() {
 
 #[test]
 fn surfaces_past_bound_fall_back() {
-    // Unblurred dots 20 px apart: each reaches 9 px (3 and the lens), so none meets another and
+    // Unblurred dots 20 px apart: each reaches 3 px, so none meets another and
     // all share one layer.
     let mut s = Scene::default();
     feed(&mut s, CARD);
@@ -869,7 +889,7 @@ fn damage_meeting_no_reach_leaves_glass_out() {
 #[test]
 fn fallback_glass_grows_no_damage() {
     let plan = planned(&five_split_bars());
-    // Under the fifth bar's reach only (400..430 grown by 107), which draws its fallback.
+    // Under the fifth bar's reach only (400..430 grown by 101), which draws its fallback.
     let change = PixelRect {
         x: 300,
         y: 500,
@@ -1135,7 +1155,7 @@ fn huge() -> FrameFacts {
     }
 }
 
-/// Unblurred glass at `bounds`, reaching 9 px past them.
+/// Unblurred glass at `bounds`, reaching 3 px past them.
 fn plain_glass(bounds: Rect) -> Glass {
     Glass {
         blur_px: 0.0,
@@ -1146,7 +1166,7 @@ fn plain_glass(bounds: Rect) -> Glass {
 #[test]
 fn shelf_wraps_to_a_second_row() {
     let mut s = Scene::default();
-    // Allocations of 1,512, 1,512 and 1,408 texels wide: the third passes 4,096 in the first row.
+    // Allocations of 1,504, 1,504 and 1,408 texels wide: the third passes 4,096 in the first row.
     for x in [0.0, 3100.0, 6200.0] {
         s.push_glass(plain_glass(rect(x, 0.0, 3000.0, 40.0)));
     }
@@ -1163,12 +1183,12 @@ fn shelf_wraps_to_a_second_row() {
 
 #[test]
 fn shelf_past_height_falls_back() {
-    // Two allocations of 2,112 a side: the second wraps to a row that passes 4,096.
+    // Two allocations of 2,104 a side: the second wraps to a row that passes 4,096.
     let mut s = Scene::default();
     s.push_glass(plain_glass(rect(0.0, 0.0, 4200.0, 4200.0)));
     s.push_glass(plain_glass(rect(4400.0, 0.0, 4200.0, 4200.0)));
     let plan = planned_with(&s, huge());
-    assert_eq!(plan.surfaces()[0].alloc.h, 2112);
+    assert_eq!(plan.surfaces()[0].alloc.h, 2104);
     assert!(!plan.draws_fallback(0));
     assert!(plan.draws_fallback(1));
     assert_eq!(warnings_of(&plan), [(WARN_GLASS_TARGET, 1)]);
@@ -1297,16 +1317,14 @@ fn key_changes_for_each_kind_and_order() {
 
 #[test]
 fn key_changes_with_plan_alone() {
-    // Plans (4, 2) and (4, 3) reach 101 and 129 px; lenses of 34 and 6 make both reaches 135, so
-    // the regions are equal and only the plan differs.
+    // Plans (4, 2) and (4, 3) reach 101 and 129 px; a bar 28 px taller under the first makes both
+    // reaches end at 189, so the regions are equal and only the plan differs.
     let lighter = Glass {
         blur_px: 24.0,
-        lens_px: 34.0,
-        ..glass_at(TOP_BAR)
+        ..glass_at(Rect { h: 88.0, ..TOP_BAR })
     };
     let heavier = Glass {
         blur_px: 36.0,
-        lens_px: 6.0,
         ..glass_at(TOP_BAR)
     };
     let plan_of = |g: Glass| {
@@ -1350,4 +1368,162 @@ fn key_reads_each_glyph_in_its_place() {
         key_with(facts(), scene(red, blue)),
         "the glyph under the reach"
     );
+}
+
+/// A scene and, for each kind, when each instance of its list was pushed.
+#[derive(Default)]
+struct Pushed {
+    scene: Scene,
+    order: [Vec<usize>; INSTANCE_KINDS],
+    pushes: usize,
+}
+
+impl Pushed {
+    fn push(&mut self, push: impl FnOnce(&mut Scene)) {
+        let before = self.scene.instance_counts();
+        push(&mut self.scene);
+        let after = self.scene.instance_counts();
+        for (kind, order) in self.order.iter_mut().enumerate() {
+            order.extend((before[kind]..after[kind]).map(|_| self.pushes));
+        }
+        self.pushes += 1;
+    }
+
+    fn glass(&mut self, bounds: Rect) {
+        self.push(|s| s.push_glass(glass_at(bounds)));
+    }
+
+    /// A field of one secret: its box, its text and the shadow under it, each inside `at`.
+    fn secret(&mut self, at: Rect) {
+        self.push(|s| {
+            s.push_shadow(Shadow {
+                bounds: at,
+                radius: 0.0,
+                blur: 2.0,
+                color: CARD,
+            });
+        });
+        self.push(|s| s.push_quad(quad_at(at, CARD)));
+        self.push(|s| s.push_glyph(glyph_at(at)));
+    }
+
+    /// Checks that no backdrop step of `plan` draws an instance pushed after its surface, and
+    /// returns how many instances the steps draw for each surface.
+    fn check(&self, plan: &GlassPlan, case: &str) -> Vec<u32> {
+        let mut drawn = vec![0; plan.surfaces().len()];
+        for step in steps_of(plan) {
+            let GlassStep::BackdropDraw {
+                surface,
+                kind,
+                first,
+                count,
+            } = step
+            else {
+                continue;
+            };
+            let glass = plan.surfaces()[usize::from(surface)].glass as usize;
+            let own = self.order[Kind::Glass.index()][glass];
+            for i in first..first + count {
+                let at = self.order[kind.index()][i as usize];
+                assert!(
+                    at < own,
+                    "{case}: {kind:?} {i}, push {at}, under {glass}, push {own}"
+                );
+            }
+            drawn[usize::from(surface)] += count;
+        }
+        drawn
+    }
+}
+
+/// The page, then glass A, a secret, and glass B after it, with what is between them placed by
+/// the case.
+fn secret_between(a: Rect, secret: Rect, b: Rect) -> Pushed {
+    let mut p = Pushed::default();
+    p.push(|s| s.push_quad(quad_at(rect(0.0, 0.0, 400.0, 800.0), WHITE)));
+    p.glass(a);
+    p.secret(secret);
+    p.glass(b);
+    p
+}
+
+#[test]
+fn backdrop_holds_nothing_pushed_after_it() {
+    // The paint walk lets glass stay glass when a secret is painted after it: this is what makes
+    // that safe. A secret inside A's reach, B somewhere else, so both share one layer; a secret
+    // on A; one inside B's reach too, which splits the layers; and one on B.
+    let beside_top = rect(20.0, 80.0, 60.0, 20.0);
+    let on_top = rect(20.0, 20.0, 60.0, 20.0);
+    let close = rect(0.0, 140.0, 400.0, 40.0);
+    for (case, secret, b, layers) in [
+        ("in A's reach", beside_top, TAB_BAR, 1),
+        ("on A", on_top, TAB_BAR, 1),
+        ("in both reaches", beside_top, close, 2),
+        (
+            "under B's bounds",
+            rect(60.0, 740.0, 60.0, 20.0),
+            TAB_BAR,
+            2,
+        ),
+    ] {
+        let p = secret_between(TOP_BAR, secret, b);
+        let plan = planned(&p.scene);
+        assert_eq!(plan.layers().len(), layers, "{case}");
+        let drawn = p.check(&plan, case);
+        assert_eq!(drawn[0], 1, "{case}: A's backdrop is the page alone");
+        // What B sees is checked for its own order; a secret before B in its reach is in it, which
+        // is why the paint walk makes such a B its fallback.
+        assert_eq!(drawn[1] > 1, layers == 2, "{case}: {drawn:?}");
+    }
+    // The secret pushed after both, on B.
+    let mut p = secret_between(TOP_BAR, rect(20.0, 400.0, 60.0, 20.0), TAB_BAR);
+    p.secret(rect(60.0, 740.0, 60.0, 20.0));
+    let plan = planned(&p.scene);
+    assert_eq!(p.check(&plan, "on B, after it"), [1, 1]);
+}
+
+#[test]
+fn kept_backdrop_never_hides_a_moved_secret() {
+    // Frame 1 has the secret before A and in its reach, so A's blur holds it; in frame 2 it is
+    // painted after A. The kept blur must not stand for the new backdrop, nor a later one.
+    let secret = rect(20.0, 80.0, 60.0, 20.0);
+    let mut first = Pushed::default();
+    first.push(|s| s.push_quad(quad_at(rect(0.0, 0.0, 400.0, 800.0), WHITE)));
+    first.secret(secret);
+    first.glass(TOP_BAR);
+    first.glass(TAB_BAR);
+    let second = secret_between(TOP_BAR, secret, TAB_BAR);
+    let mut keys = BackdropKeys::new();
+    let mut plan = GlassPlan::new();
+    draw(&mut plan, &first.scene, facts(), &mut keys);
+    assert!(first.check(&plan, "before A")[0] > 1, "the blur holds it");
+    draw(&mut plan, &second.scene, facts(), &mut keys);
+    assert!(!plan.layers()[0].reused(), "blurred again without it");
+    assert_eq!(second.check(&plan, "after A"), [1, 1]);
+    // A reused layer shows a blur whose draws were those of this plan.
+    draw(&mut plan, &second.scene, facts(), &mut keys);
+    assert!(plan.layers()[0].reused());
+    assert_eq!(runs_of(&plan, 0), [(Kind::Quad, 0, 1)]);
+}
+
+#[test]
+fn both_orderings_plan_the_same_backdrops() {
+    // The opaque path draws a later opaque quad first in the main pass. The backdrops are taken
+    // from the scene in paint order, whatever the packer made of the frame.
+    let p = secret_between(TOP_BAR, rect(20.0, 80.0, 60.0, 20.0), TAB_BAR);
+    let plain = steps_of(&planned(&p.scene));
+    for ordering in [FrameOrdering::Depth, FrameOrdering::Runs] {
+        let frame = SplitFrame {
+            scene: &p.scene,
+            glass: GlassForm::Fallback,
+            surface: SURFACE,
+            ordering,
+        };
+        let ring = Ring::new(1 << 20, 2);
+        let packed = pack_split(&ring, 0, frame, None, |_, _| {}, &mut Vec::new());
+        assert!(packed.split, "{ordering:?}: the frame is split");
+        let plan = planned(&p.scene);
+        assert_eq!(p.check(&plan, "split"), [1, 1], "{ordering:?}");
+        assert_eq!(steps_of(&plan), plain, "{ordering:?}");
+    }
 }

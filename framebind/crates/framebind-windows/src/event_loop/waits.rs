@@ -131,18 +131,23 @@ impl Waits {
 /// The frame clock: `QueryPerformanceCounter` in ns, the clock of every time a client is given
 /// and of a pointer's own times ([`counter_ns`]).
 pub(crate) fn now_ns() -> i64 {
+    let mut count = 0;
+    // SAFETY: `count` takes one number. It does not fail on any Windows this host runs on.
+    let _ = unsafe { QueryPerformanceCounter(&mut count) };
+    counter_ns(u64::try_from(count).unwrap_or(0), counter_frequency())
+}
+
+/// The ticks a second of the performance counter, read once; 0, which gives the time 0, when
+/// Windows refuses.
+pub(crate) fn counter_frequency() -> u64 {
     static FREQUENCY: OnceLock<u64> = OnceLock::new();
-    let frequency = *FREQUENCY.get_or_init(|| {
+    *FREQUENCY.get_or_init(|| {
         let mut frequency = 0;
         // SAFETY: `frequency` takes one number. It does not fail on any Windows this host runs on,
         // and a 0 would give the time 0.
         let _ = unsafe { QueryPerformanceFrequency(&mut frequency) };
         u64::try_from(frequency).unwrap_or(0)
-    });
-    let mut count = 0;
-    // SAFETY: as above.
-    let _ = unsafe { QueryPerformanceCounter(&mut count) };
-    counter_ns(u64::try_from(count).unwrap_or(0), frequency)
+    })
 }
 
 /// The event a backend's release sets, from the thread that dropped it, and the close's wait for

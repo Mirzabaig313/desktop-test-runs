@@ -2,6 +2,7 @@ use super::*;
 use crate::alloc_count::heap_ops;
 use crate::color::Rgba;
 use crate::damage::{DamageTracker, FrameFacts};
+use crate::draw_plan::GlassForm;
 use crate::geometry::Rect;
 use crate::instances::{ColorGlyphInstance, LineInstance, OpaqueInstance, ShadowInstance};
 use crate::pack::{
@@ -638,7 +639,7 @@ fn layered_scene() -> Scene {
 fn pack_numbered(scene: &Scene) -> (Packed, Vec<u8>) {
     let ring = Ring::new(RING_BYTES, 2);
     let mut bytes = vec![0u8; RING_BYTES as usize];
-    let packed = pack_sequenced(&ring, 0, scene, None, |at, data| {
+    let packed = pack_sequenced(&ring, 0, (scene, GlassForm::Fallback), None, |at, data| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     (packed, bytes)
@@ -953,7 +954,7 @@ fn the_stage_off_writes_no_numbers() {
     let s = layered_scene();
     let ring = Ring::new(RING_BYTES, 2);
     let mut bytes = vec![0u8; RING_BYTES as usize];
-    let packed = pack_instances(&ring, 0, &s, |at, data| {
+    let packed = pack_instances(&ring, 0, &s, GlassForm::Fallback, |at, data| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     assert!(!packed.sequenced);
@@ -967,7 +968,7 @@ fn a_frame_that_drops_is_not_numbered() {
     let ring = Ring::new(512, 2);
     let s = layered_scene();
     let mut bytes = vec![0u8; 512];
-    let packed = pack_sequenced(&ring, 0, &s, None, |at, data| {
+    let packed = pack_sequenced(&ring, 0, (&s, GlassForm::Fallback), None, |at, data| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     assert!(packed.dropped);
@@ -1000,9 +1001,21 @@ fn numbers_do_not_change_the_hashes() {
         write[at as usize..at as usize + data.len()].copy_from_slice(data);
     };
     let mut plain = DamageTracker::new();
-    let plain_packed = crate::pack::pack_with(&ring, 0, &s, Some((&mut plain, facts())), &mut put);
+    let plain_packed = crate::pack::pack_with(
+        &ring,
+        0,
+        (&s, GlassForm::Fallback),
+        Some((&mut plain, facts())),
+        &mut put,
+    );
     let mut numbered = DamageTracker::new();
-    let numbered_packed = pack_sequenced(&ring, 0, &s, Some((&mut numbered, facts())), &mut put);
+    let numbered_packed = pack_sequenced(
+        &ring,
+        0,
+        (&s, GlassForm::Fallback),
+        Some((&mut numbered, facts())),
+        &mut put,
+    );
     assert!(numbered_packed.sequenced);
     assert_eq!(numbered.hashes(), plain.hashes());
     assert_eq!(numbered.hashes().len(), 8);
@@ -1018,7 +1031,7 @@ fn numbering_allocates_nothing() {
     let ops = heap_ops(|| {
         let ordering = std::hint::black_box(frame_ordering(&s));
         assert_eq!(ordering, FrameOrdering::Depth);
-        pack_sequenced(&ring, 0, &s, None, |at, data| {
+        pack_sequenced(&ring, 0, (&s, GlassForm::Fallback), None, |at, data| {
             bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
         });
     });
@@ -1029,9 +1042,21 @@ fn numbering_allocates_nothing() {
     let mut write = |at: u64, data: &[u8]| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     };
-    pack_sequenced(&ring, 0, &s, Some((&mut tracker, facts())), &mut write);
+    pack_sequenced(
+        &ring,
+        0,
+        (&s, GlassForm::Fallback),
+        Some((&mut tracker, facts())),
+        &mut write,
+    );
     let tracked = heap_ops(|| {
-        pack_sequenced(&ring, 1, &s, Some((&mut tracker, facts())), &mut write);
+        pack_sequenced(
+            &ring,
+            1,
+            (&s, GlassForm::Fallback),
+            Some((&mut tracker, facts())),
+            &mut write,
+        );
     });
     assert_eq!(tracked, 0, "numbered and hashed");
 }
@@ -1127,6 +1152,7 @@ fn pack_cut_on(
     let mut runs = Vec::new();
     let frame = SplitFrame {
         scene,
+        glass: GlassForm::Fallback,
         surface,
         ordering,
     };
@@ -1456,7 +1482,7 @@ fn a_frame_too_big_packs_unsplit() {
     let (packed, bytes, runs) = pack_cut_on(PHONE, &scene, 400, FrameOrdering::Runs);
     let ring = Ring::new(400, 1);
     let mut plain_bytes = vec![0u8; 400];
-    let plain = pack_with(&ring, 0, &scene, None, |at, data| {
+    let plain = pack_with(&ring, 0, (&scene, GlassForm::Fallback), None, |at, data| {
         plain_bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     assert!(!packed.split && packed.split_skipped);
@@ -1560,6 +1586,7 @@ fn run_splitting_allocates_nothing() {
         let mut runs: Vec<Run> = Vec::new();
         let frame = SplitFrame {
             scene: &scene,
+            glass: GlassForm::Fallback,
             surface: PHONE,
             ordering,
         };
@@ -1601,7 +1628,7 @@ fn a_split_frame_hashes_like_an_unsplit_one() {
     let plain_packed = pack_with(
         &ring,
         0,
-        &scene,
+        (&scene, GlassForm::Fallback),
         Some((&mut plain, phone_facts())),
         &mut write,
     );
@@ -1609,6 +1636,7 @@ fn a_split_frame_hashes_like_an_unsplit_one() {
         let mut tracker = DamageTracker::new();
         let frame = SplitFrame {
             scene: &scene,
+            glass: GlassForm::Fallback,
             surface: PHONE,
             ordering,
         };
@@ -1633,8 +1661,8 @@ fn unsplit_packers_leave_the_opaque_array_empty() {
     let ring = Ring::new(CUT_RING, 2);
     let mut write = |_: u64, _: &[u8]| {};
     for packed in [
-        pack_instances(&ring, 0, &scene, &mut write),
-        pack_sequenced(&ring, 0, &scene, None, &mut write),
+        pack_instances(&ring, 0, &scene, GlassForm::Fallback, &mut write),
+        pack_sequenced(&ring, 0, (&scene, GlassForm::Fallback), None, &mut write),
     ] {
         assert_eq!(packed.arrays[OPAQUE_ARRAY].1, 0);
         assert!(!packed.split && !packed.split_skipped);

@@ -40,7 +40,7 @@ use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 
 use check::CheckCounts;
-pub use window_size::{Configure, DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
+pub use window_size::Configure;
 use window_size::{Configured, WindowSize};
 
 pub mod check;
@@ -55,8 +55,8 @@ pub const DISPATCH_PANIC_EXIT_CODE: i32 = 101;
 /// The entry name a panic in a handler of the event loop logs: `panic=dispatch`.
 const DISPATCH_ENTRY: &str = "dispatch";
 
-/// The scale of a window whose surface pixel is a physical pixel: Wayland's on a compositor
-/// without `wp_viewporter`, which gives the host no way to map a larger buffer back.
+/// The scale of a window whose surface pixel is a physical pixel: a shell that sets no buffer
+/// scale (Wayland today) gives it with every configure.
 pub const UNSCALED: f32 = 1.0;
 
 /// What a desktop shell keeps of one window's input beside the driver: the presses, the held key

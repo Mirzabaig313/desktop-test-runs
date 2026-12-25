@@ -124,7 +124,7 @@ fn scene(shadows: usize, quads: usize, glyphs: usize) -> Scene {
 /// Packs into a byte image of the whole ring.
 fn pack(ring: &Ring, frame: u32, s: &Scene) -> (Packed, Vec<u8>) {
     let mut bytes = vec![0u8; ring.capacity as usize];
-    let packed = pack_instances(ring, frame, s, |at, data| {
+    let packed = pack_instances(ring, frame, s, GlassForm::Fallback, |at, data| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     (packed, bytes)
@@ -145,6 +145,7 @@ fn instances_are_packed_back_to_back_in_slice() {
             (2048 + 64 + 192, 0),
             (2048 + 64 + 192, 0),
             (2048 + 64 + 192, 3),
+            (2048 + 64 + 192 + 192, 0),
             (2048 + 64 + 192 + 192, 0),
             (2048 + 64 + 192 + 192, 0)
         ]
@@ -188,6 +189,7 @@ fn lines_are_packed_after_quads_with_their_stride() {
             (64 + 192, 2),
             (64 + 192 + 128, 3),
             (64 + 192 + 128 + 192, 0),
+            (64 + 192 + 128 + 192, 0),
             (64 + 192 + 128 + 192, 0)
         ]
     );
@@ -214,6 +216,7 @@ fn lines_are_packed_after_quads_with_their_stride() {
             (256, 2),
             (384, 0),
             (384, 0),
+            (384, 0),
             (384, 0)
         ]
     );
@@ -234,6 +237,7 @@ fn what_does_not_fit_is_dropped_and_flagged() {
             (256, 0),
             (256, 0),
             (256, 2),
+            (384, 0),
             (384, 0),
             (384, 0)
         ]
@@ -326,9 +330,15 @@ fn pack_tracked(
     tracker: &mut DamageTracker,
 ) -> (Packed, Vec<u8>) {
     let mut bytes = vec![0u8; ring.capacity as usize];
-    let packed = pack_with(ring, frame, s, Some((tracker, facts())), |at, data| {
-        bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
-    });
+    let packed = pack_with(
+        ring,
+        frame,
+        (s, GlassForm::Fallback),
+        Some((tracker, facts())),
+        |at, data| {
+            bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
+        },
+    );
     (packed, bytes)
 }
 
@@ -404,7 +414,7 @@ fn no_hash_when_the_stage_is_off() {
     let before = hash_calls();
     pack(&ring, 0, &s);
     let mut bytes = vec![0u8; ring.capacity as usize];
-    let packed = pack_with(&ring, 0, &s, None, |at, data| {
+    let packed = pack_with(&ring, 0, (&s, GlassForm::Fallback), None, |at, data| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     assert_eq!(hash_calls(), before, "the stage is off: nothing is hashed");
@@ -550,7 +560,7 @@ fn a_skipped_sequenced_frame_is_packed_unhashed() {
     let mut tracker = tracker_in_a_skip_run(&ring);
     let next = pane(PANE_B);
     let mut off = vec![0u8; ring.capacity as usize];
-    let numbered = pack_sequenced(&ring, 0, &next, None, |at, data| {
+    let numbered = pack_sequenced(&ring, 0, (&next, GlassForm::Fallback), None, |at, data| {
         off[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     let mut bytes = vec![0u8; ring.capacity as usize];
@@ -558,7 +568,7 @@ fn a_skipped_sequenced_frame_is_packed_unhashed() {
     let skipped = pack_sequenced(
         &ring,
         0,
-        &next,
+        (&next, GlassForm::Fallback),
         Some((&mut tracker, facts())),
         |at, data| {
             bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
@@ -583,6 +593,7 @@ fn a_skipped_split_frame_is_packed_unhashed() {
     let next = pane(PANE_B);
     let split = SplitFrame {
         scene: &next,
+        glass: GlassForm::Fallback,
         surface: SURFACE,
         ordering: FrameOrdering::Runs,
     };
@@ -648,9 +659,15 @@ fn glass_packs_its_fallback_quad() {
     let mut tracker = DamageTracker::new();
     let packed_bytes = |tracking: Option<Tracking<'_>>| {
         let mut bytes = vec![0u8; 1 << 14];
-        let packed = pack_with(&ring, 0, &scene, tracking, |at, data| {
-            bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
-        });
+        let packed = pack_with(
+            &ring,
+            0,
+            (&scene, GlassForm::Fallback),
+            tracking,
+            |at, data| {
+                bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
+            },
+        );
         assert!(!packed.dropped);
         let (start, count) = packed.arrays[glass];
         assert_eq!(count, 4);
@@ -661,4 +678,88 @@ fn glass_packs_its_fallback_quad() {
     // Kind by kind, and in draw order with the damage walk: the same bytes.
     let plain = packed_bytes(None);
     assert_eq!(packed_bytes(Some((&mut tracker, facts()))), plain);
+}
+
+/// `scene`'s glass plan on a surface of [`SURFACE`].
+fn glass_plan_of(scene: &Scene) -> crate::draw_plan::GlassPlan {
+    use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
+    let mut plan = GlassPlan::new();
+    plan.make(scene, facts(), &mut BackdropKeys::new());
+    plan
+}
+
+#[test]
+fn a_frame_with_glass_packs_both_forms() {
+    use crate::instances::PLACED_GLASS_SEQUENCE;
+    let scene = crate::test_support::glass_page(true);
+    let plan = glass_plan_of(&scene);
+    let glass = GlassForm::Pass(&plan);
+    let fallbacks: Vec<QuadInstance> = scene.glass.iter().map(glass_fallback_of).collect();
+    let placed: Vec<GlassInstance> = plan.placed_instances(&scene).collect();
+    // The last of the four draws its fallback only, so it has no slot; the others have their places.
+    assert_eq!((fallbacks.len(), placed.len()), (4, 3));
+    assert!(placed.iter().all(|g| g.backdrop[2] > 0.0));
+    let ring = Ring::new(1 << 14, 1);
+    let pack = |tracking: Option<Tracking<'_>>, numbered: bool| {
+        let mut bytes = vec![0u8; 1 << 14];
+        let mut write = |at: u64, data: &[u8]| {
+            bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
+        };
+        let packed = if numbered {
+            pack_sequenced(&ring, 0, (&scene, glass), tracking, &mut write)
+        } else {
+            pack_with(&ring, 0, (&scene, glass), tracking, &mut write)
+        };
+        assert!(!packed.dropped);
+        (packed, bytes)
+    };
+    let array = |packed: &Packed, bytes: &[u8], k: usize| {
+        let (start, count) = packed.arrays[k];
+        let start = start as usize;
+        bytes[start..start + count as usize * STRIDES[k] as usize].to_vec()
+    };
+    let (packed, plain) = pack(None, false);
+    let quads = array(&packed, &plain, kind_index(Kind::Glass));
+    assert!(quads == bytemuck::cast_slice::<_, u8>(&fallbacks));
+    let glasses = array(&packed, &plain, PLACED_GLASS_ARRAY);
+    assert!(glasses == bytemuck::cast_slice::<_, u8>(&placed));
+    // In draw order with the damage walk: the same bytes.
+    let mut tracker = DamageTracker::new();
+    assert!(pack(Some((&mut tracker, facts())), false).1 == plain);
+    // Numbered: both forms of a surface carry its one number.
+    let (packed, numbered) = pack(None, true);
+    let quads = array(&packed, &numbered, kind_index(Kind::Glass));
+    let glasses = array(&packed, &numbered, PLACED_GLASS_ARRAY);
+    let number = |bytes: &[u8], i: usize, stride: usize, at: usize| {
+        let at = i * stride + at;
+        u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+    };
+    let at = sequence_offset(Kind::Glass).expect("a quad's place");
+    for i in 0..3 {
+        let quad = number(&quads, i, 96, at);
+        assert!(quad > 0);
+        assert_eq!(number(&glasses, i, 224, PLACED_GLASS_SEQUENCE), quad, "{i}");
+    }
+    // Without the pass the array is empty, and every other array is where it was.
+    let fallback = (&scene, GlassForm::Fallback);
+    let mut none = pack_with(&ring, 0, fallback, None, |_, _| {});
+    let (with, _) = pack(None, false);
+    assert_eq!(none.arrays[PLACED_GLASS_ARRAY].1, 0);
+    none.arrays[PLACED_GLASS_ARRAY] = with.arrays[PLACED_GLASS_ARRAY];
+    assert_eq!(none.arrays, with.arrays);
+}
+
+#[test]
+fn a_full_ring_drops_the_glass_first() {
+    let scene = crate::test_support::glass_page(true);
+    let plan = glass_plan_of(&scene);
+    let glass = (&scene, GlassForm::Pass(&plan));
+    let whole = pack_with(&Ring::new(1 << 14, 1), 0, glass, None, |_, _| {});
+    let (start, count) = whole.arrays[PLACED_GLASS_ARRAY];
+    assert_eq!(count, 3);
+    // Room for one placed surface and not two: every fallback quad is still there.
+    let cut = pack_with(&Ring::new(start + 240, 1), 0, glass, None, |_, _| {});
+    assert!(cut.dropped);
+    assert_eq!(cut.arrays[PLACED_GLASS_ARRAY].1, 1);
+    assert_eq!(cut.arrays[kind_index(Kind::Glass)].1, 4);
 }

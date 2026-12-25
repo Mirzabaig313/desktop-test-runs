@@ -47,7 +47,7 @@ pub(super) fn tree(g: Gallery, run: Run, pushed: bool) -> impl View {
         } else {
             Box::new(column((top_bar("Lab").large(), groups)))
         };
-        let scroll = scroll_view((content,)).offset(g.lab.offset);
+        let scroll = scroll_view((content,)).offset(g.lab.offset).under_bars();
         if pushed {
             column((page_bar(g, "Lab", true), scroll))
                 .grow(1.0)

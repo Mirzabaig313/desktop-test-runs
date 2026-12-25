@@ -13,9 +13,10 @@ const BAR: Rect = Rect {
     h: 80.0,
 };
 
-/// [`glass_at`]'s reach past its bounds: blur 24 px is sigma 12 at half size, and a 6 px lens.
+/// [`glass_at`]'s reach past its bounds: blur 24 px is sigma 12 at half size. Its lens reads
+/// inside the bounds.
 fn reach() -> f32 {
-    reach_px(level_plan(12.0)) + 6.0
+    reach_px(level_plan(12.0))
 }
 
 /// The area of `BAR` grown by `reach` on every side.
@@ -187,4 +188,37 @@ fn glass_cost_allocates_nothing() {
     let mut c = FrameCost::default();
     assert_eq!(heap_ops(|| c = s.cost(SURFACE)), 0);
     assert_eq!(c.glass.surfaces, 2);
+}
+
+#[test]
+fn glass_that_runs_costs_no_quad() {
+    use crate::damage::FrameFacts;
+    use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
+    let mut s = Scene::default();
+    s.push_quad(plain(rect(0.0, 0.0, 10.0, 10.0), 255));
+    s.push_glass(glass_at(BAR));
+    s.push_glass(Glass {
+        fallback_only: true,
+        ..glass_at(Rect { y: 900.0, ..BAR })
+    });
+    let facts = FrameFacts {
+        surface: SURFACE,
+        clear: crate::color::Rgba(0, 0, 0, 255),
+        atlas_uploaded: false,
+    };
+    let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
+    let mut cost = || {
+        plan.make(&s, facts, &mut keys);
+        keys.commit();
+        s.cost_routed(SURFACE, ClipRouting::FragmentTest, GlassForm::Pass(&plan))
+    };
+    let (first, again) = (cost(), cost());
+    // The square, the glass and the fallback quad: one batch of glass, two draws.
+    assert_eq!((first.instances, first.batches, first.draws), (3, 2, 3));
+    assert_eq!(first.instance_bytes, 96 + 224 + 96);
+    assert_eq!(first.rounded.instances, 1, "the fallback alone");
+    let as_fallbacks = s.cost(SURFACE);
+    assert_eq!(as_fallbacks.rounded.instances, 2);
+    assert_eq!((first.glass, first.glass.reused), (as_fallbacks.glass, 0));
+    assert_eq!((again.glass.surfaces, again.glass.reused), (1, 1));
 }

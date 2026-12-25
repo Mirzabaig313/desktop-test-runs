@@ -9,6 +9,9 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "https", "nsurlsession", "plugin"]
 categories = ["network-programming", "web-programming::http-client"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
 
 # The HTTPS plugin's platform half on Apple: an engine behind a session seam, and NSURLSession
 # under it on Apple targets. It reuses the plugin crate's `platform` module for the wire and the

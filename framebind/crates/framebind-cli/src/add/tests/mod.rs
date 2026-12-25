@@ -678,8 +678,19 @@ fn an_underscore_only_manifest_class_is_refused() {
     );
 }
 
-/// The branch for two folders with no shared start (two Windows drives) is reachable only on
-/// a Windows host, where `Path` reads a drive; lane K's Windows job covers it.
+/// Two drives have no shared start, so the path stays as it is given.
+#[cfg(windows)]
+#[test]
+fn a_path_to_another_drive_stays_whole() {
+    let to = Path::new("D:\\plugins\\demo");
+    assert_eq!(relative(Path::new("C:\\app\\android"), to), to);
+    let shared = relative(
+        Path::new("C:\\app\\android"),
+        Path::new("C:\\plugins\\demo"),
+    );
+    assert_eq!(shared.as_os_str(), "../../plugins/demo");
+}
+
 #[test]
 fn relative_paths_climb_then_descend() {
     let cases = [
@@ -690,8 +701,8 @@ fn relative_paths_climb_then_descend() {
     ];
     for (from, to, expected) in cases {
         assert_eq!(
-            relative(Path::new(from), Path::new(to)),
-            PathBuf::from(expected),
+            relative(Path::new(from), Path::new(to)).as_os_str(),
+            expected,
             "{from} to {to}"
         );
     }

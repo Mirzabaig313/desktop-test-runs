@@ -11,8 +11,9 @@ use crate::TextValue;
 use crate::containers::hidden;
 use crate::controls::{Reach, bind_target_reach};
 use crate::focus_ring::focus_ring;
-use crate::hover::{Hover, blended, half_way, quiet_hover};
+use crate::hover::{Hover, blended, half_way, quiet_hover, touched};
 use crate::look::{ThemeSource, theme_source};
+use crate::material::{MaterialRole, Surface};
 use crate::theme::{ColorRole, Colors, SPACE, Theme, TypeRole};
 
 /// The default look's smallest touch target at `Density::Touch`, 48 dp: the smallest one a
@@ -156,6 +157,9 @@ pub struct Button {
     /// container the variant was not made for (a notice's) takes that container's text colour,
     /// and a pressed fill that shows on it.
     on_container: Option<OnContainer>,
+    /// Whether the keys of a menu are on it: see [`Button::highlighted`].
+    highlighted: Option<Box<dyn Fn() -> bool>>,
+    floating: bool,
 }
 
 /// A button with a label, shaped by the look (`Controls::button_shape`). The pressed color shows
@@ -177,6 +181,8 @@ pub fn button(label: impl Into<TextValue>) -> Button {
         selected: None,
         enabled: None,
         on_container: None,
+        highlighted: None,
+        floating: false,
     }
 }
 
@@ -224,6 +230,24 @@ impl Button {
     /// [`ButtonVariant::Plain`] button on a container of its own.
     pub(crate) fn on_container(mut self, colors: OnContainer) -> Self {
         self.on_container = Some(colors);
+        self
+    }
+
+    /// Draws the look's focus ring colour as a border inside the button while `on` reads true: an
+    /// item of a menu whose keys are handled by the field it belongs to, which keeps the keyboard
+    /// focus, so the item has no focus ring of its own.
+    pub(crate) fn highlighted(mut self, on: impl Fn() -> bool + 'static) -> Self {
+        self.highlighted = Some(Box::new(on));
+        self
+    }
+
+    /// Makes it a button that floats over a page's content, such as one over a picture: of the
+    /// look's `Floating` material ([`MaterialRole::Floating`](crate::MaterialRole::Floating)) with
+    /// a menu's shadow, and its label in `OnSurface`. It takes the place of the
+    /// [`variant`](Button::variant)'s colours. On a surface that is glass itself, such as a bar or
+    /// a dialog, use a plain button: glass does not go on glass.
+    pub fn floating(mut self) -> Self {
+        self.floating = true;
         self
     }
 }
@@ -284,6 +308,7 @@ struct Fill {
     hover: Hover,
     has_tap: bool,
     enabled: Option<EnabledValue>,
+    floating: bool,
 }
 
 impl Fill {
@@ -296,10 +321,17 @@ impl Fill {
         self.has_tap && self.is_enabled()
     }
 
-    /// The fill now; subscribes the running binding to the states it reads.
-    fn color(&self, theme: &Theme) -> Option<Rgba> {
+    /// What the button is filled with now; subscribes the running binding to the states it reads.
+    fn surface(&self, source: ThemeSource, theme: &Theme) -> Surface {
         let pressed = self.pressed.get();
         let hover = self.hover.strength(self.shows_hover());
+        if self.floating {
+            return floating_surface(source, theme, pressed, hover);
+        }
+        Surface::fill(self.color(theme, pressed, hover))
+    }
+
+    fn color(&self, theme: &Theme, pressed: bool, hover: f32) -> Option<Rgba> {
         let Some(on) = self.on_container else {
             return self.variant.container(theme, pressed, hover);
         };
@@ -311,9 +343,27 @@ impl Fill {
     }
 }
 
+/// What a floating button is filled with, pressed or under the pointer at the strength `hover`: the
+/// look's `Floating` material, with the edge of its level.
+pub(crate) fn floating_surface(
+    source: ThemeSource,
+    theme: &Theme,
+    pressed: bool,
+    hover: f32,
+) -> Surface {
+    let surface = source.surface(theme, MaterialRole::Floating);
+    touched(surface, &theme.colors, pressed, hover)
+}
+
 /// The button's look: its fill by state, the look's button shape and focus ring, and
 /// [`DISABLED_OPACITY`] while its enabled value reads false.
-fn bind_button_visual(cx: &mut BuildCx, root: ElementId, source: ThemeSource, fill: Fill) {
+fn bind_button_visual(
+    cx: &mut BuildCx,
+    root: ElementId,
+    source: ThemeSource,
+    fill: Fill,
+    highlighted: Option<Box<dyn Fn() -> bool>>,
+) {
     cx.bind_visual(root, move || {
         let opacity = if fill.is_enabled() {
             1.0
@@ -322,11 +372,20 @@ fn bind_button_visual(cx: &mut BuildCx, root: ElementId, source: ThemeSource, fi
         };
         let theme = source.get();
         let controls = theme.controls;
-        let visual = Visual::default()
-            .background(fill.color(&theme))
-            .border(fill.variant.border(&theme.colors, controls.border_width))
+        let raised = theme.levels.raised;
+        let surface = fill.surface(source, &theme);
+        let border = if highlighted.as_ref().is_some_and(|on| on()) {
+            Some((controls.focus_ring_width, theme.colors.focus))
+        } else if fill.floating {
+            raised.edge(&theme.colors, surface.border())
+        } else {
+            fill.variant.border(&theme.colors, controls.border_width)
+        };
+        let shape = Visual::default()
             .radii([controls.button_shape.radius(); 4])
+            .shadow(raised.shadow.filter(|_| fill.floating))
             .opacity(opacity);
+        let visual = surface.on(shape, border);
         let under = fill
             .on_container
             .map_or(theme.colors.surface, |on| on.container.fill(&theme));
@@ -344,10 +403,14 @@ impl View for Button {
             selected,
             enabled,
             on_container,
+            highlighted,
+            floating,
         } = self;
         let pressed = signal(false);
         let root = cx.element();
-        let text = label_text(cx, &label, variant, on_container.map(|on| on.label), source);
+        let ink = on_container.map(|on| on.label);
+        let ink = ink.or(floating.then_some(ColorRole::OnSurface));
+        let text = label_text(cx, &label, variant, ink, source);
         cx.set_children(root, &[text]);
         bind_button_layout(cx, root, source);
         let has_tap = on_tap.is_some();
@@ -358,8 +421,9 @@ impl View for Button {
             hover: Hover::new(),
             has_tap,
             enabled,
+            floating,
         };
-        bind_button_visual(cx, root, source, fill);
+        bind_button_visual(cx, root, source, fill, highlighted);
         // The gate stops touch, keyboard and accessibility activation in the core; the
         // semantics below take the button out of the focus order and the accessibility
         // actions. Both follow `enabled`, on purpose separately (see `Button::enabled`).

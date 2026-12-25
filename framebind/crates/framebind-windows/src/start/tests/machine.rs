@@ -34,6 +34,7 @@ use framebind_host::driver::check::CheckRun;
 /// tests run beside it, so it is printed and not judged.
 #[test]
 fn the_gallery_presents_on_vulkan_and_rests() {
+    let _alone = crate::window::one_at_a_time::real_window();
     let (recorded, log) = recording_log();
     let errors: Log = Arc::new(log);
     let config = AppConfig::new(framebind_gallery::gallery);
@@ -153,6 +154,7 @@ impl ClientCalls<WindowRef> for SendingCalls {
 /// so after [`WAIT`] another thread ends the test binary with a line that says so.
 #[test]
 fn a_message_from_the_render_thread_does_not_hang_the_close() {
+    let _alone = crate::window::one_at_a_time::real_window();
     assert!(declare_dpi_awareness(), "the process has another awareness");
     let (recorded, log) = recording_log();
     let errors: Log = Arc::new(log);

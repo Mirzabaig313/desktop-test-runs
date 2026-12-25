@@ -76,6 +76,7 @@ impl Frame {
         let mut runs = Vec::new();
         let frame = SplitFrame {
             scene: &scene,
+            glass: GlassForm::Fallback,
             surface: SURFACE,
             ordering,
         };
@@ -84,7 +85,13 @@ impl Frame {
     }
 
     fn plain(scene: Scene) -> Self {
-        let packed = pack_instances(&Ring::new(1 << 20, 2), 0, &scene, |_, _| {});
+        let packed = pack_instances(
+            &Ring::new(1 << 20, 2),
+            0,
+            &scene,
+            GlassForm::Fallback,
+            |_, _| {},
+        );
         Self::of(scene, packed, Vec::new())
     }
 
@@ -113,6 +120,7 @@ impl Frame {
             layout: self.layout(),
             set,
             atlases,
+            glass: GlassForm::Fallback,
             counts: self.packed.arrays.map(|(_, count)| count),
             runs: &self.runs,
             routes: &self.routes,
@@ -856,6 +864,7 @@ fn each_packing_gives_its_layout() {
                 ring: &ring,
                 frame: 0,
                 scene: &scene,
+                glass: GlassForm::Fallback,
                 packing,
                 surface: SURFACE,
             };
@@ -1046,4 +1055,81 @@ fn the_cost_model_draws_what_the_plan_draws() {
             }
         }
     }
+}
+
+#[test]
+fn a_glass_batch_splits_by_layer_and_form() {
+    use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
+    use crate::scene::Glass;
+    use crate::test_support::glass_at;
+    // Five surfaces of one batch: two apart, one that only falls back, one apart from all, and one
+    // that reads the first, so that it has a layer of its own.
+    let mut scene = Scene::default();
+    for (bounds, fallback_only) in [
+        (rect(0.0, 0.0, 60.0, 30.0), false),
+        (rect(300.0, 0.0, 60.0, 30.0), false),
+        (rect(0.0, 300.0, 60.0, 30.0), true),
+        (rect(300.0, 700.0, 60.0, 30.0), false),
+        (rect(0.0, 40.0, 60.0, 30.0), false),
+    ] {
+        scene.push_glass(Glass {
+            fallback_only,
+            ..glass_at(bounds)
+        });
+    }
+    assert_eq!(scene.batches().len(), 1);
+    let facts = FrameFacts {
+        surface: SURFACE,
+        clear: WHITE,
+        atlas_uploaded: false,
+    };
+    let mut glass = GlassPlan::new();
+    glass.make(&scene, facts, &mut BackdropKeys::new());
+    let form = GlassForm::Pass(&glass);
+    let steps = |counts: [u32; ARRAYS], layout: FrameLayout| {
+        let routes = LineRoutes::new();
+        let plan = DrawPlan {
+            layout,
+            set: CLAMPED,
+            atlases: BOTH,
+            glass: form,
+            counts,
+            runs: &[],
+            routes: &routes,
+        };
+        let mut steps = Vec::new();
+        plan_draws(&plan, &scene.batches(), &mut |step| steps.push(step));
+        steps
+    };
+    let packed = pack_instances(&Ring::new(1 << 20, 2), 0, &scene, form, |_, _| {});
+    let counts = packed.arrays.map(|(_, count)| count);
+    let quads = PipelineRef::Kind(CLAMPED, Kind::Quad);
+    let placed = |layer| bind(PipelineRef::Glass { layer }, PLACED_GLASS_ARRAY);
+    let fallback = bind(quads, kind_index(Kind::Glass));
+    assert_eq!(
+        steps(counts, FrameLayout::Plain),
+        [
+            placed(0),
+            draw(0..2),
+            fallback,
+            draw(2..3),
+            placed(0),
+            draw(2..3),
+            placed(1),
+            draw(3..4),
+        ]
+    );
+    // A surface whose slot the ring dropped is drawn as its fallback.
+    let mut cut = counts;
+    cut[PLACED_GLASS_ARRAY] = 2;
+    assert_eq!(
+        steps(cut, FrameLayout::Runs),
+        [placed(0), draw(0..2), fallback, draw(2..5)]
+    );
+    // The depth pass has no glass pipeline.
+    let whole = [
+        bind(PipelineRef::PassB(Kind::Quad), kind_index(Kind::Glass)),
+        draw(0..5),
+    ];
+    assert_eq!(steps(counts, FrameLayout::Depth), whole);
 }

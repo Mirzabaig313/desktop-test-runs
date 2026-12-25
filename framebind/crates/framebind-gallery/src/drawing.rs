@@ -45,7 +45,8 @@ pub(crate) fn screen(g: Gallery) -> impl View {
             icons_card(),
         ))
         .gap(SPACE.m)
-        .padding(SPACE.l),)),
+        .padding(SPACE.l),))
+        .under_bars(),
     ))
     .grow(1.0)
 }

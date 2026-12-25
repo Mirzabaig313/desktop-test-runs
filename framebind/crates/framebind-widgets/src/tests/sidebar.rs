@@ -8,14 +8,14 @@ use std::rc::Rc;
 use accesskit::{NodeId, Role};
 use framebind_core::testing;
 use framebind_core::{
-    BackEvent, BuildCx, Density, ElementId, Key, KeyEvent, Memo, Modifiers, PointerEvent,
-    PointerPhase, Rgba, ShadowStyle, Signal, View, signal,
+    BackEvent, BuildCx, Density, ElementId, GlassStyle, Key, KeyEvent, Memo, Modifiers,
+    PointerEvent, PointerPhase, Rgba, ShadowStyle, Signal, View, signal,
 };
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
 use super::hover::draw_to_rest;
-use super::{close_to, contrast, premul, quads};
+use super::{boxes, close_to, contrast, premul, quads};
 use crate::theme::faded;
 use crate::{
     ButtonVariant, ColorRole, GlassTokens, Level, Levels, Look, LookInput,
@@ -1628,15 +1628,11 @@ fn pane_draws_only_the_sidebar_material() {
     assert_eq!(boxes[0].border_width, 0.0);
 }
 
-const GLASS: GlassTokens = GlassTokens::new(
-    Rgba(1, 2, 3, 40),
-    Rgba(1, 2, 3, 40),
-    22.0,
-    12.0,
-    Rgba(255, 255, 255, 200),
-    (0.5, Rgba(0, 0, 0, 80)),
-    Rgba(33, 66, 99, 255),
-);
+const PANE_GLASS: GlassStyle = GlassStyle::new(Rgba(1, 2, 3, 40), Rgba(33, 66, 99, 255))
+    .with_border(0.5, Rgba(0, 0, 0, 80))
+    .with_blur_dp(22.0)
+    .with_lens_dp(12.0);
+const GLASS: GlassTokens = GlassTokens::new(PANE_GLASS);
 
 #[test]
 fn glass_sidebar_material_draws_its_fallback() {
@@ -1645,11 +1641,12 @@ fn glass_sidebar_material_draws_its_fallback() {
         t.with_materials(t.materials.with_sidebar(Material::Glass(GLASS)))
     }
     let f = fixture_in(Look::new(glassy));
-    let pane = filled(&f.app, GLASS.fallback);
+    let mut pane = boxes(&f.app);
+    pane.retain(|b| b.fill == premul(PANE_GLASS.fallback));
     assert_eq!(pane.len(), 1);
     assert_eq!(pane[0].bounds[2], STYLE.width);
     assert_eq!(pane[0].border_width, 0.5);
-    assert_eq!(pane[0].border, premul(GLASS.border.1));
+    assert_eq!(pane[0].border, premul(PANE_GLASS.border.1));
 }
 
 #[test]

@@ -616,7 +616,7 @@ pub(crate) fn scroll_axis(element: &Element) -> Axis {
 
 /// A scroller's [position](crate::BuildCx::bind_scroll_position), `(offset, max)` with the offset
 /// clamped into `0..=max`; `None` without a finite one.
-fn scroll_position(element: &Element) -> Option<(f32, f32)> {
+pub(crate) fn scroll_position(element: &Element) -> Option<(f32, f32)> {
     element
         .scroll_position
         .filter(|(offset, max)| offset.is_finite() && max.is_finite())
@@ -774,11 +774,40 @@ impl FocusOrder {
         Some((self.order[self.entry(at, forward)].id, wrapped))
     }
 
+    /// The elements that moves from outside every group land on, from the first on (from the
+    /// last back when `!forward`): each stop in no group, and one member of each group, the one
+    /// [`step`](Self::step) enters it at.
+    pub fn entries(&self, forward: bool) -> impl Iterator<Item = ElementId> + '_ {
+        let n = self.order.len();
+        let mut next = if forward { Some(0) } else { n.checked_sub(1) };
+        std::iter::from_fn(move || {
+            let at = next.filter(|&at| at < n)?;
+            let (first, last) = self.members(at);
+            next = if forward {
+                Some(last + 1)
+            } else {
+                first.checked_sub(1)
+            };
+            Some(self.order[self.entry(at, forward)].id)
+        })
+    }
+
     /// The stop a move that reaches `at` lands on: `at` itself, or for a stop inside a group the
     /// group's selected member, else its first (last) one.
     fn entry(&self, at: usize, forward: bool) -> usize {
-        let Some(group) = self.order[at].group else {
+        if self.order[at].group.is_none() {
             return at;
+        }
+        let (first, last) = self.members(at);
+        (first..=last)
+            .find(|&i| self.order[i].chosen)
+            .unwrap_or(if forward { first } else { last })
+    }
+
+    /// The first and the last stop of the group that the stop `at` is in; `at` twice in none.
+    fn members(&self, at: usize) -> (usize, usize) {
+        let Some(group) = self.order[at].group else {
+            return (at, at);
         };
         let mut first = at;
         while first > 0 && self.order[first - 1].group == Some(group) {
@@ -788,9 +817,7 @@ impl FocusOrder {
         while last + 1 < self.order.len() && self.order[last + 1].group == Some(group) {
             last += 1;
         }
-        (first..=last)
-            .find(|&i| self.order[i].chosen)
-            .unwrap_or(if forward { first } else { last })
+        (first, last)
     }
 
     /// The neighbour of `from` inside its focus group (an arrow key), `None` at the group's end

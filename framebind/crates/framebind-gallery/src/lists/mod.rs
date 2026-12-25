@@ -23,7 +23,8 @@ pub(crate) fn screen(g: Gallery) -> impl View {
         top_bar(g, "Lists"),
         scroll_view((column((screens_section(g), room_below()))
             .gap(SPACE.m)
-            .padding_xy(SPACE.l, 0.0),)),
+            .padding_xy(SPACE.l, 0.0),))
+        .under_bars(),
     ))
     .grow(1.0)
 }

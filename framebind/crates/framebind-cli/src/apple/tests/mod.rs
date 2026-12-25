@@ -18,7 +18,7 @@ use super::{Console, build};
 use crate::arguments::{BuildOptions, Platform, Profile, RunOptions};
 use crate::exit::Failure;
 use crate::pins::FRAMEWORK_VERSION;
-use crate::system::fake::FakeSystem;
+use crate::system::fake::{FakeSystem, in_unix_form};
 use crate::system::{Captured, Invocation, Os};
 use steps::Step;
 
@@ -29,7 +29,7 @@ pub(super) const APP: &str = "/work/hello";
 pub(super) const HEADER: &str = "uint32_t framebind_host_abi_version(void);\n\
                                  void framebind_host_resize(void *host, uint32_t width);\n";
 
-/// What the console got.
+/// What the console got, read with the Mac's `/` in every path, on whatever machine the tests run.
 #[derive(Default)]
 pub(super) struct Recorder {
     out: RefCell<String>,
@@ -49,11 +49,11 @@ impl Console for Recorder {
 
 impl Recorder {
     pub(super) fn out(&self) -> String {
-        self.out.borrow().clone()
+        in_unix_form(&self.out.borrow())
     }
 
     pub(super) fn err(&self) -> String {
-        self.err.borrow().clone()
+        in_unix_form(&self.err.borrow())
     }
 }
 

@@ -1,6 +1,6 @@
 //! The glass class of the cost model: what the glass pass's model gives for a scene's glass
-//! surfaces. No backend runs the pass, so none of it is in the drawn classes, the instances or
-//! the overdraw of [`FrameCost`], which hold each surface as its fallback quad.
+//! surfaces. None of it is in the drawn classes or the overdraw of [`FrameCost`], which hold each
+//! surface that is drawn as its fallback quad as that quad.
 
 use super::{FrameCost, View, area};
 use crate::scene::{glass_plan, glass_reach, glass_visible};
@@ -16,7 +16,8 @@ use crate::scene::{glass_plan, glass_reach, glass_visible};
 #[non_exhaustive]
 pub struct GlassCost {
     /// The surfaces that run the pass: every glass surface but those drawn as their fallback
-    /// only.
+    /// only. In the report of a backend that runs the pass, those it drew as glass: a surface past one
+    /// of the pass's bounds is not among them.
     pub surfaces: usize,
     /// The instances drawn before each surface's layer that meet its reach: what its backdrop
     /// draws again, summed over the surfaces. An earlier glass surface counts, as the fallback
@@ -30,8 +31,9 @@ pub struct GlassCost {
     pub blur_area_px: f64,
     /// The area each surface composites: its bounds inside its clip and the surface.
     pub composite_area_px: f64,
-    /// The surfaces whose backdrop matched the last drawn frame's and were not blurred again.
-    /// Always 0 from [`Scene::cost`](crate::scene::Scene::cost), which sees one scene.
+    /// The surfaces whose backdrop matched the last drawn frame's and were not blurred again, from a
+    /// backend that runs the pass. Always 0 from [`Scene::cost`](crate::scene::Scene::cost), which
+    /// sees one scene.
     pub reused: usize,
 }
 

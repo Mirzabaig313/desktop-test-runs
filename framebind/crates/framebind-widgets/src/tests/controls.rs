@@ -4,7 +4,7 @@
 use framebind_core::{FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, Rgba};
 
 use crate::{
-    ButtonShape, ColorRole, Controls, GlassTokens, MIN_TOUCH_DP, Material, MaterialRole, Materials,
+    ButtonShape, ColorRole, Controls, MIN_TOUCH_DP, Material, MaterialRole, Materials,
     TOUCH_CONTROLS, Theme, ToggleShape, TypeRole, TypeStyle, theme,
 };
 
@@ -153,22 +153,4 @@ fn materials_hold_one_material_per_role() {
             "{role:?}"
         );
     }
-}
-
-#[test]
-fn glass_tokens_constructor_sets_every_field() {
-    let g = GlassTokens::new(
-        Rgba(1, 1, 1, 1),
-        Rgba(2, 2, 2, 2),
-        20.0,
-        8.0,
-        Rgba(3, 3, 3, 3),
-        (0.5, Rgba(4, 4, 4, 4)),
-        Rgba(5, 5, 5, 5),
-    );
-    assert_eq!((g.tint, g.tint_clear), (Rgba(1, 1, 1, 1), Rgba(2, 2, 2, 2)));
-    assert_eq!((g.blur_dp, g.lens_dp), (20.0, 8.0));
-    assert_eq!(g.highlight, Rgba(3, 3, 3, 3));
-    assert_eq!(g.border, (0.5, Rgba(4, 4, 4, 4)));
-    assert_eq!(g.fallback, Rgba(5, 5, 5, 5));
 }

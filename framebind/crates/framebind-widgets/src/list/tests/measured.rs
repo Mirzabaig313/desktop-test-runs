@@ -10,7 +10,7 @@ use std::rc::Rc;
 use accesskit::Role;
 use framebind_core::{
     App, BuildCx, Dimension, ElementId, LayoutStyle, MAX_DP, PointerPhase, Rgba, Signal, TextStyle,
-    View, Visual, on_cleanup, signal,
+    View, Visual, create_root_scope, on_cleanup, signal,
 };
 use framebind_test::heap;
 
@@ -104,18 +104,37 @@ fn measured(len: usize, estimate: f32, height: fn(usize) -> f32) -> MeasuredList
 }
 
 fn measured_with(len: usize, estimate: f32, height: Heights, keys: Keys) -> MeasuredList {
-    let mut m = undrawn(len, estimate, height, keys);
+    let mut m = undrawn(len, estimate, height, keys, false);
     let first = m.f.app.frame(0).expect("the first frame is drawn");
     assert!(!first.effects_capped, "the first frame settles");
     m
 }
 
-/// [`measured_with`] before its first frame.
-fn undrawn(len: usize, estimate: f32, height: Heights, keys: Keys) -> MeasuredList {
+/// Nodes a warmed fixture makes and frees before its first frame: far more than any fixture here
+/// holds, so the reactive arena never grows after it.
+const WARM_NODES: usize = 4_096;
+
+/// Grows the reactive arena by [`WARM_NODES`] and frees them again: their slots stay, so a later
+/// node takes a free one and no frame pays for the arena's growth, wherever it falls.
+fn warm_arena() {
+    let scope = create_root_scope();
+    scope.run(|| {
+        (0..WARM_NODES).for_each(|_| {
+            signal(0u8);
+        })
+    });
+    scope.dispose();
+}
+
+/// [`measured_with`] before its first frame, its reactive arena warmed first when `warm`.
+fn undrawn(len: usize, estimate: f32, height: Heights, keys: Keys, warm: bool) -> MeasuredList {
     let probe: Rc<Probe> = Rc::default();
     let slots: Rc<Cell<Option<(Signals, Knobs)>>> = Rc::default();
     let (p, s) = (probe.clone(), slots.clone());
     let mut app = App::new(painter(), move || {
+        if warm {
+            warm_arena();
+        }
         let (len, offset) = (signal(len), signal(0.0_f32));
         let knobs = Knobs {
             grown: signal(Vec::new()),
@@ -579,7 +598,7 @@ fn capped_layout_fills_then_rests() {
     // Rows 0 to 3 at the estimate, then rows of 1 dp: each round finds the rows it built far
     // shorter than it counted them.
     let height = |i| if i < 4 { ROW } else { 1.0 };
-    let mut m = undrawn(10_000, ROW, Rc::new(height), Keys::Index);
+    let mut m = undrawn(10_000, ROW, Rc::new(height), Keys::Index, false);
     let first = m.f.app.frame(0).expect("the first frame is drawn");
     assert!(first.effects_capped, "3 rounds are not enough");
     assert!(first.wants_next, "the next frame goes on");
@@ -695,19 +714,32 @@ fn row_entry_ops(m: &mut MeasuredList) -> u64 {
 
 /// The frame in which a row comes in, in a fixed list: the move and the frame, the row's scope
 /// and elements, and one layout. These counts were recorded again on 2026-12-17, when effect
-/// and memo reruns stopped allocating (134, 139, 47 and 106 before).
-const FIXED_ENTRY_OPS: u64 = 96;
+/// and memo reruns stopped allocating (134, 139, 47 and 106 before), and on 2026-12-22 with the
+/// reactive arena warmed (96 and 43 before): its amortized growth fell in one of the two frames
+/// by how many nodes the app made at start-up, so a new start-up signal moved one operation from
+/// one pin to the other. Warmed, a node leaked per row entry would land in a warmed free slot, so
+/// these pins do not show such a leak.
+const FIXED_ENTRY_OPS: u64 = 95;
 /// What measuring that row adds in a measured list: its frame signal and effect, the write to
 /// the index, the range, content and slots that follow it, and the second layout
-/// (`measuring_shares_one_cost_per_frame` splits it).
-const MEASURING_OPS: u64 = 43;
+/// (`measuring_shares_one_cost_per_frame` splits it). With the arena warmed, as above (2026-12-22).
+const MEASURING_OPS: u64 = 44;
+
+/// [`measured_with`] with its reactive arena warmed: the pins below then hold however many nodes
+/// the app makes at start-up.
+fn warmed(len: usize, estimate: f32, height: Heights, keys: Keys) -> MeasuredList {
+    let mut m = undrawn(len, estimate, height, keys, true);
+    let first = m.f.app.frame(0).expect("the first frame is drawn");
+    assert!(!first.effects_capped, "the first frame settles");
+    m
+}
 
 #[test]
 fn measured_row_entry_frame_costs_its_pin() {
-    let mut fixed = measured_with(100, ROW, Rc::new(|_| ROW), Keys::Fixed);
+    let mut fixed = warmed(100, ROW, Rc::new(|_| ROW), Keys::Fixed);
     assert_eq!(row_entry_ops(&mut fixed), FIXED_ENTRY_OPS);
     // Row 12, not measured before, comes in once the viewport's bottom passes 1,200 dp.
-    let mut m = measured(100, ROW, mixed);
+    let mut m = warmed(100, ROW, Rc::new(mixed), Keys::Index);
     assert_eq!(row_entry_ops(&mut m), FIXED_ENTRY_OPS + MEASURING_OPS);
 }
 

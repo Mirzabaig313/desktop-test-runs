@@ -78,6 +78,7 @@ fn cleared() -> FramePacket {
     reason = "the window's surface, for a backend the client drops"
 )]
 fn vulkan_presents_cleared_frames_in_a_window() {
+    let _alone = crate::window::one_at_a_time::real_window();
     assert!(declare_dpi_awareness(), "the process has another awareness");
     let waits = Rc::new(Waits::new().unwrap_or_else(|| panic!("no event or no timer")));
     let (recorded, log) = recording_log();

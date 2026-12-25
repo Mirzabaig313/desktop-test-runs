@@ -7,7 +7,7 @@
 //! linear light, the colours that draw the same (see [`crate::blend`]). The glass tokens are the
 //! glass pass's and stay as they are.
 
-use framebind_core::{Density, Rgba, ShadowStyle};
+use framebind_core::{Density, GlassMaterial, GlassStop, GlassStyle, Rgba, ShadowStyle};
 use framebind_widgets::{
     Accent, ButtonShape, CheckboxStyle, ChipStyle, ColorRole, Colors, Controls, GlassTokens, Level,
     Levels, ListStyle, LookInput, Material, Materials, RadioStyle, Radius, SPACE, SearchStyle,
@@ -49,8 +49,6 @@ const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba {
 const fn rgb(r: u8, g: u8, b: u8) -> Rgba {
     Rgba(r, g, b, 255)
 }
-
-const CLEAR: Rgba = Rgba(0, 0, 0, 0);
 
 /// The colours that differ between the iPhone and the Mac, for one theme.
 struct Palette {
@@ -299,7 +297,7 @@ pub(crate) fn apple_colors(dark: bool, density: Density, accent: Option<Accent>)
         .with_role(ColorRole::DangerContainer, s.danger_container)
         .with_role(ColorRole::OnDangerContainer, s.on_danger_container)
         // The pane's opaque fallback, so the window around a solid pane matches it.
-        .with_role(ColorRole::Chrome, glass_set(dark).fallback_panel)
+        .with_role(ColorRole::Chrome, fallback(Tier::Panel, dark))
         .with_role(ColorRole::OnChrome, p.on_surface)
         .with_role(ColorRole::OnChromeMuted, p.on_surface_muted)
         // Apple's accent itself, not the darker button fill, with a white label: 3.52:1 in light
@@ -553,124 +551,230 @@ fn controls(dark: bool, density: Density) -> Controls {
     }
 }
 
-/// The glass tokens of one theme.
-struct GlassSet {
-    /// Bars and floating controls, mixed over the processed backdrop (measured by eye).
-    tint: Rgba,
-    /// A sheet: the thickest (an estimate).
-    tint_sheet: Rgba,
-    /// A panel of text rows, the sidebar: read off the system's own sidebar on macOS 27.3.
-    tint_panel: Rgba,
-    /// The rim light's strongest stop (measured by eye).
-    highlight: Rgba,
-    /// The 0.5 dp edge that keeps the surface on white (measured by eye).
-    edge: Rgba,
-    /// The edge with Increase Contrast, 1 dp.
-    contrast_edge: Rgba,
-    /// The solid fill drawn instead of glass.
-    fallback: Rgba,
-    /// The same for a panel: in light `tint_panel` over the Mac's page, so that the pane stands out
-    /// from it, and in dark the colour the system's sidebar draws over a plain window, measured on
-    /// macOS 27.3.
-    fallback_panel: Rgba,
+/// How large a glass surface is: a larger one reads thicker (design 8.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tier {
+    /// A bar, a floating control or a snackbar.
+    Bar,
+    /// A panel of text rows: the sidebar.
+    Panel,
+    /// A sheet, a dialog or a menu.
+    Sheet,
 }
 
-const LIGHT_GLASS: GlassSet = GlassSet {
-    tint: rgba(255, 255, 255, 61),
-    tint_sheet: rgba(255, 255, 255, 148),
-    tint_panel: rgba(226, 226, 229, 128),
-    highlight: rgba(255, 255, 255, 242),
-    edge: rgba(0, 0, 0, 18),
-    contrast_edge: rgba(0, 0, 0, 115),
-    fallback: rgb(246, 246, 248),
-    fallback_panel: rgb(231, 231, 232),
-};
-const DARK_GLASS: GlassSet = GlassSet {
-    tint: rgba(40, 40, 44, 41),
-    tint_sheet: rgba(30, 30, 32, 143),
-    tint_panel: rgba(46, 47, 50, 115),
-    highlight: rgba(255, 255, 255, 107),
-    edge: rgba(0, 0, 0, 71),
-    contrast_edge: rgba(255, 255, 255, 115),
-    fallback: rgb(38, 38, 40),
-    fallback_panel: rgb(37, 38, 40),
-};
-
-fn glass_set(dark: bool) -> &'static GlassSet {
-    if dark { &DARK_GLASS } else { &LIGHT_GLASS }
+/// `fraction` (0 to 1) as the alpha of a colour.
+const fn alpha(fraction: f32) -> u8 {
+    (fraction * 255.0 + 0.5) as u8
 }
 
-/// How far a regular surface blurs what is under it, in dp.
-const BLUR_DP: f32 = 12.0;
-/// How far a sheet blurs what is under it, in dp.
-const SHEET_BLUR_DP: f32 = 28.0;
-/// How far a sidebar blurs what is under it, in dp.
-const PANEL_BLUR_DP: f32 = 22.0;
-/// The band where the edge bends the backdrop, in dp (an estimate).
-const LENS_DP: f32 = 12.0;
+/// `light` or `dark_value`, as the theme is.
+const fn of<T: Copy>(dark: bool, light: T, dark_value: T) -> T {
+    if dark { dark_value } else { light }
+}
+
+/// The rim's light: `top` at the top left corner, `rest` after it and at the bottom right, and
+/// nothing on the sides (design 8.7).
+const fn rim(top: f32, rest: f32) -> [GlassStop; 5] {
+    [
+        stop(0.0, top),
+        stop(0.22, rest),
+        stop(0.45, 0.0),
+        stop(0.78, 0.0),
+        stop(1.0, rest),
+    ]
+}
+
+/// A rim as bright all round.
+const fn even_rim(light: f32) -> [GlassStop; 5] {
+    [
+        stop(0.0, light),
+        stop(0.22, light),
+        stop(0.45, light),
+        stop(0.78, light),
+        stop(1.0, light),
+    ]
+}
+
+const fn stop(position: f32, alpha: f32) -> GlassStop {
+    GlassStop { position, alpha }
+}
+
+/// The solid fill drawn instead of glass. A panel's is in light its tint over the Mac's page, so that
+/// the pane stands out from it, and in dark the colour the system's sidebar draws over a plain
+/// window, measured on macOS 27.3.
+const fn fallback(tier: Tier, dark: bool) -> Rgba {
+    match tier {
+        Tier::Panel => of(dark, rgb(231, 231, 232), rgb(37, 38, 40)),
+        Tier::Bar | Tier::Sheet => of(dark, rgb(246, 246, 248), rgb(38, 38, 40)),
+    }
+}
+
+/// The 0.5 dp edge that keeps a surface on white (measured by eye).
 const EDGE_DP: f32 = 0.5;
+const fn edge(dark: bool) -> Rgba {
+    of(dark, rgba(0, 0, 0, 18), rgba(0, 0, 0, 71))
+}
+/// The edge with Increase Contrast.
 const CONTRAST_EDGE_DP: f32 = 1.0;
-
-/// How thick a glass surface is: its tint, its blur in dp and the fill drawn instead of it.
-#[derive(Clone, Copy)]
-struct Thickness {
-    tint: Rgba,
-    blur: f32,
-    fallback: Rgba,
+const fn contrast_edge(dark: bool) -> Rgba {
+    of(dark, rgba(0, 0, 0, 115), rgba(255, 255, 255, 115))
 }
 
-/// A glass surface's tokens. With Reduce Transparency, Increase Contrast or power saving it is
-/// the opaque fallback: no blur, no lens, no rim light. Increase Contrast also gives it a 1 dp
-/// edge.
-fn glass_surface(set: &GlassSet, thickness: Thickness, input: LookInput) -> Material {
-    let Thickness {
-        tint,
-        blur,
-        fallback,
-    } = thickness;
-    let border = if input.increase_contrast {
-        (CONTRAST_EDGE_DP, set.contrast_edge)
-    } else if input.reduce_transparency || input.power_saving {
-        (0.0, CLEAR)
-    } else {
-        (EDGE_DP, set.edge)
+/// Apple's standard glass at the middle of the slider: design 8.7's table. The tints were measured
+/// by eye for a bar, read off the system's own sidebar on macOS 27.3 for a panel, and are an
+/// estimate for a sheet. The glow is 8.7's value for linear light, set by eye: its table has 0.45
+/// and 0.12, of a mock-up that blends sRGB values.
+fn regular(tier: Tier, dark: bool) -> GlassStyle {
+    let (tint, blur_dp, glow_dp) = match tier {
+        Tier::Bar => (
+            of(dark, rgba(255, 255, 255, 61), rgba(40, 40, 44, 41)),
+            12.0,
+            14.0,
+        ),
+        Tier::Panel => (
+            of(dark, rgba(226, 226, 229, 128), rgba(46, 47, 50, 115)),
+            22.0,
+            14.0,
+        ),
+        Tier::Sheet => (
+            of(dark, rgba(255, 255, 255, 148), rgba(30, 30, 32, 143)),
+            28.0,
+            24.0,
+        ),
     };
-    let opaque = input.reduce_transparency || input.increase_contrast || input.power_saving;
-    let glass = if opaque {
-        GlassTokens::new(fallback, fallback, 0.0, 0.0, CLEAR, border, fallback)
-    } else {
-        GlassTokens::new(tint, tint, blur, LENS_DP, set.highlight, border, fallback)
+    let (saturation, contrast, brightness) = match (tier, dark) {
+        (Tier::Bar, false) => (1.6, 1.0, 1.06),
+        (Tier::Bar, true) => (1.8, 0.86, 1.1),
+        (Tier::Panel, false) => (1.6, 1.0, 1.04),
+        (Tier::Sheet, false) => (1.6, 1.0, 1.05),
+        (Tier::Panel | Tier::Sheet, true) => (1.7, 0.9, 1.06),
     };
-    Material::Glass(glass)
+    let top = of(dark, 0.95, 0.42);
+    GlassStyle::new(tint, fallback(tier, dark))
+        .with_border(EDGE_DP, edge(dark))
+        .with_blur_dp(blur_dp)
+        .with_lens_dp(12.0)
+        .with_saturation(saturation)
+        .with_lift(contrast, brightness)
+        .with_highlight(1.0, rim(top, of(dark, 0.30, 0.07)))
+        .with_specular(1.5, top)
+        .with_glow(glow_dp, of(dark, 0.07, 0.03))
 }
 
-/// Bars, floating controls, sheets and the sidebar are glass; a card, a grouped inset group, stays a solid
-/// `Surface` (HIG, Materials: not in the content layer). The tint over clear content is one value
-/// for both tints until the glass pass.
+/// Apple's clear glass. Dark: measured on macOS's glass at its clearest end (design 8.7). Light: an
+/// estimate, the same glass under a white tint. A larger surface has the same.
+fn clear(tier: Tier, dark: bool) -> GlassStyle {
+    let tint = of(dark, rgba(255, 255, 255, 77), rgba(53, 52, 50, 200));
+    GlassStyle::new(tint, fallback(tier, dark))
+        .with_blur_dp(0.5)
+        .with_lens_dp(6.75)
+        .with_highlight(1.0, even_rim(of(dark, 0.25, 0.04)))
+        .with_glow(7.0, of(dark, 0.05, 0.006))
+}
+
+/// The blur and the tint of the standard glass, with no lens and no light at the rim.
+fn blur(tier: Tier, dark: bool) -> GlassStyle {
+    regular(tier, dark)
+        .with_lens_dp(0.0)
+        .with_highlight(0.0, even_rim(0.0))
+        .with_specular(0.0, 0.0)
+        .with_glow(0.0, 0.0)
+}
+
+/// How much of its tint a glass keeps at the clear end of the slider (an estimate, until Apple's
+/// glass at its slider's ends is fitted).
+const CLEAR_END_SHARE: f32 = 0.25;
+
+/// The alpha of a glass's tint at the tinted end (an estimate): the design's first, frosted tints
+/// for a bar, 0.60 in light and 0.70 in dark, and more for a larger surface, whose tint at the middle
+/// is close to those. The dark clear glass starts above them.
+fn tinted_end_alpha(material: GlassMaterial, tier: Tier, dark: bool) -> u8 {
+    match (material, tier) {
+        (GlassMaterial::Clear, _) => alpha(of(dark, 0.60, 0.90)),
+        (_, Tier::Bar) => alpha(of(dark, 0.60, 0.70)),
+        (_, Tier::Panel | Tier::Sheet) => alpha(of(dark, 0.80, 0.85)),
+    }
+}
+
+/// The tokens of `material`: the glass at the middle of the slider and at its two ends. The ends
+/// differ from the middle in their tint alone; each is a whole style, so another number moves with
+/// the slider as soon as an end has another value for it.
+fn glass_tokens(material: GlassMaterial, tier: Tier, dark: bool) -> GlassTokens {
+    let standard = match material {
+        GlassMaterial::Clear => clear(tier, dark),
+        GlassMaterial::Blur => blur(tier, dark),
+        _ => regular(tier, dark),
+    };
+    let tinted = |alpha: u8| {
+        let mut end = standard;
+        end.tint = with_alpha(standard.tint, alpha);
+        end
+    };
+    let clear_alpha = f32::from(standard.tint.3) * CLEAR_END_SHARE;
+    GlassTokens::new(standard)
+        .with_clear(tinted(clear_alpha.round() as u8))
+        .with_tinted(tinted(tinted_end_alpha(material, tier, dark)))
+}
+
+/// The glass with Reduce Transparency: frostier, as Apple describes its own (WWDC25). A wide blur
+/// under a heavy tint, with no lens and no light at the rim, at every level and for every material.
+/// Estimates until a capture of the system's.
+fn frosted(tier: Tier, dark: bool) -> GlassTokens {
+    let tint = match tier {
+        Tier::Panel => with_alpha(
+            of(dark, rgb(226, 226, 229), rgb(46, 47, 50)),
+            alpha(of(dark, 0.80, 0.85)),
+        ),
+        Tier::Bar | Tier::Sheet => of(
+            dark,
+            rgba(255, 255, 255, alpha(0.80)),
+            rgba(30, 30, 32, alpha(0.85)),
+        ),
+    };
+    GlassTokens::new(
+        GlassStyle::new(tint, fallback(tier, dark))
+            .with_border(EDGE_DP, edge(dark))
+            .with_blur_dp(28.0)
+            .with_saturation(of(dark, 1.6, 1.7))
+            .with_lift(of(dark, 1.0, 0.9), of(dark, 1.05, 1.06)),
+    )
+}
+
+/// The opaque fallback fill in place of glass: with Increase Contrast, which gives it a 1 dp edge,
+/// and with power saving.
+fn opaque(tier: Tier, input: LookInput) -> GlassTokens {
+    let fill = fallback(tier, input.dark);
+    let style = GlassStyle::new(fill, fill);
+    GlassTokens::new(if input.increase_contrast {
+        style.with_border(CONTRAST_EDGE_DP, contrast_edge(input.dark))
+    } else {
+        style
+    })
+}
+
+/// A glass surface of `tier`. The settings of the device win over the app's choices: Increase
+/// Contrast and power saving over Reduce Transparency, and all three over the material.
+fn glass_surface(tier: Tier, input: LookInput) -> Material {
+    Material::Glass(if input.increase_contrast || input.power_saving {
+        opaque(tier, input)
+    } else if input.reduce_transparency {
+        frosted(tier, input.dark)
+    } else {
+        glass_tokens(input.glass_material, tier, input.dark)
+    })
+}
+
+/// Bars, floating controls, sheets, the sidebar and the snackbar are glass; a card, a grouped inset
+/// group, stays a solid `Surface` (HIG, Materials: not in the content layer).
 fn materials(input: LookInput) -> Materials {
-    let set = glass_set(input.dark);
-    let regular = Thickness {
-        tint: set.tint,
-        blur: BLUR_DP,
-        fallback: set.fallback,
-    };
-    let sheet = Thickness {
-        tint: set.tint_sheet,
-        blur: SHEET_BLUR_DP,
-        ..regular
-    };
-    let panel = Thickness {
-        tint: set.tint_panel,
-        blur: PANEL_BLUR_DP,
-        fallback: set.fallback_panel,
-    };
     Materials::new(
-        glass_surface(set, regular, input),
-        glass_surface(set, regular, input),
-        glass_surface(set, sheet, input),
+        glass_surface(Tier::Bar, input),
+        glass_surface(Tier::Bar, input),
+        glass_surface(Tier::Sheet, input),
         Material::Solid(ColorRole::Surface),
     )
-    .with_sidebar(glass_surface(set, panel, input))
+    .with_sidebar(glass_surface(Tier::Panel, input))
+    .with_snackbar(glass_surface(Tier::Bar, input))
 }
 
 /// The Glass look's theme for `input`.

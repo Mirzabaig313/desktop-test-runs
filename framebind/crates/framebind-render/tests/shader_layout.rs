@@ -8,7 +8,8 @@
 use std::mem::{offset_of, size_of};
 
 use framebind_render::instances::{
-    ColorGlyphInstance, GlyphInstance, LineInstance, PictureInstance, QuadInstance, ShadowInstance,
+    ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, PictureInstance, QuadInstance,
+    ShadowInstance,
 };
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, Binding, Module, ShaderStage, TypeInner};
@@ -16,10 +17,15 @@ use naga::{AddressSpace, Binding, Module, ShaderStage, TypeInner};
 const COMMON: &str = include_str!("../shaders/common.wgsl");
 const CLAMP: &str = include_str!("../shaders/clamp.wgsl");
 const DEPTH: &str = include_str!("../shaders/depth.wgsl");
+const ROUNDED_RECT: &str = include_str!("../shaders/rounded_rect.wgsl");
 
 // How `build.rs` composes the depth variants of pass B: the same file.
 #[path = "../shaders/compose.rs"]
 mod compose;
+
+// How `build.rs` composes the glass pass's backdrop variants: the same file.
+#[path = "../shaders/backdrop.rs"]
+mod backdrop;
 
 /// The shaders `build.rs` also prepends `clamp.wgsl` to (its `WITH_CLAMP`).
 const WITH_CLAMP: [&str; 4] = [
@@ -29,17 +35,27 @@ const WITH_CLAMP: [&str; 4] = [
     "color_glyph_clamped",
 ];
 
-/// `body` of shader `name` with the files `build.rs` prepends to it: `common.wgsl`, and
-/// `clamp.wgsl` for the shaders of [`WITH_CLAMP`].
-fn with_prelude(name: &str, body: &str) -> String {
-    if WITH_CLAMP.contains(&name) {
-        format!("{COMMON}\n{CLAMP}\n{body}")
-    } else {
-        format!("{COMMON}\n{body}")
+/// What `build.rs` prepends to shader `name`: `common.wgsl`, `clamp.wgsl` for the shaders of
+/// [`WITH_CLAMP`] and `rounded_rect.wgsl` for those of [`compose::WITH_ROUNDED_RECT`].
+fn prelude_of(name: &str) -> String {
+    let mut prelude = COMMON.to_owned();
+    for (with, text) in [
+        (&WITH_CLAMP[..], CLAMP),
+        (&compose::WITH_ROUNDED_RECT[..], ROUNDED_RECT),
+    ] {
+        if with.contains(&name) {
+            prelude = format!("{prelude}\n{text}");
+        }
     }
+    prelude
 }
 
-const SHADERS: [(&str, &str); 15] = [
+/// `body` of shader `name` after what `build.rs` prepends to it.
+fn with_prelude(name: &str, body: &str) -> String {
+    format!("{}\n{body}", prelude_of(name))
+}
+
+const SHADERS: [(&str, &str); 16] = [
     ("shadow", include_str!("../shaders/shadow.wgsl")),
     ("quad", include_str!("../shaders/quad.wgsl")),
     ("line", include_str!("../shaders/line.wgsl")),
@@ -76,6 +92,7 @@ const SHADERS: [(&str, &str); 15] = [
     ),
     ("line_clamped", include_str!("../shaders/line_clamped.wgsl")),
     ("opaque", include_str!("../shaders/opaque.wgsl")),
+    ("glass", include_str!("../shaders/glass.wgsl")),
 ];
 
 /// Parses a shader the same way `build.rs` does: `common.wgsl` prepended, and `clamp.wgsl`
@@ -190,7 +207,7 @@ fn every_shader_validates() {
 }
 
 #[test]
-fn every_shader_declares_the_32_byte_push_constant() {
+fn every_shader_declares_the_48_byte_push_constant() {
     for (name, _) in SHADERS {
         let module = parse(name);
         let sizes: Vec<u32> = module
@@ -199,7 +216,7 @@ fn every_shader_declares_the_32_byte_push_constant() {
             .filter(|(_, g)| g.space == AddressSpace::Immediate)
             .map(|(_, g)| module.types[g.ty].inner.size(module.to_ctx()))
             .collect();
-        assert_eq!(sizes, vec![32], "{name}.wgsl push constants");
+        assert_eq!(sizes, vec![48], "{name}.wgsl push constants");
     }
 }
 
@@ -288,6 +305,101 @@ fn line_attributes_match_rust_struct() {
     let attrs = vertex_attributes(&parse("line"));
     assert_matches("line", &attrs, &fields, 52);
     assert_eq!(size_of::<LineInstance>(), 64);
+}
+
+/// The glass surface's vertex inputs are `GlassInstance`'s bytes in order up to the paint-order
+/// number: the highlight's ten floats and the two widths are three vectors here, and the last two
+/// inputs, the darken factor and the place's origin, are crate-private.
+#[test]
+fn glass_attributes_match_rust_struct() {
+    let stops = offset_of!(GlassInstance, highlight_at);
+    assert_eq!(offset_of!(GlassInstance, highlight_alpha), stops + 20);
+    assert_eq!(offset_of!(GlassInstance, highlight_width_px), stops + 40);
+    assert_eq!(offset_of!(GlassInstance, border_width), stops + 44);
+    let filter = offset_of!(GlassInstance, filter);
+    let fields = [
+        ("bounds", offset_of!(GlassInstance, bounds), 16),
+        ("radii", offset_of!(GlassInstance, radii), 16),
+        ("tint", offset_of!(GlassInstance, tint), 16),
+        ("fallback", offset_of!(GlassInstance, fallback), 16),
+        ("border", offset_of!(GlassInstance, border), 16),
+        ("clip", offset_of!(GlassInstance, clip), 16),
+        ("stops_a", stops, 16),
+        ("stops_b", stops + 16, 16),
+        ("stops_c", stops + 32, 16),
+        // The place, the crate-private field before the bands.
+        ("backdrop", offset_of!(GlassInstance, bands) - 16, 16),
+        ("bands", offset_of!(GlassInstance, bands), 16),
+        ("filters", filter, 16),
+        ("color_factor", filter + 16, 4),
+        ("backdrop_origin", filter + 20, 4),
+        ("opacity", offset_of!(GlassInstance, opacity), 4),
+    ];
+    // The paint-order number and the flags lie between the last two, read by no shader.
+    let attributes = vertex_attributes(&parse("glass"));
+    assert_matches_with_gap("glass", &attributes, &fields, 204, Some((200, 8)));
+    assert_eq!(size_of::<GlassInstance>(), 224);
+}
+
+#[test]
+fn glass_shader_is_flat_and_binds_its_target() {
+    assert_flat_outputs("glass");
+    // The atlas set's image and linear sampler: the set layout the glyphs' pipelines use holds it.
+    assert_eq!(
+        resource_bindings("glass", shader_source("glass")),
+        [
+            (0, 0, "backdrop_target".to_owned()),
+            (0, 2, "linear_sampler".to_owned())
+        ]
+    );
+}
+
+/// The module of a backdrop variant, composed as `build.rs` composes it.
+fn parse_backdrop(name: &str, base: &str) -> Module {
+    let source = backdrop::backdrop_source(&prelude_of(base), shader_source(base));
+    naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)))
+}
+
+/// Whether `module`'s `fs_main`, or a function it calls, reads the push block.
+fn fragment_reads_push_block(module: &Module) -> bool {
+    let info = Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
+        .validate(module)
+        .expect("a valid module");
+    let fragment = module
+        .entry_points
+        .iter()
+        .position(|e| e.name == "fs_main")
+        .expect("fs_main");
+    module
+        .global_variables
+        .iter()
+        .filter(|(_, g)| g.space == AddressSpace::Immediate)
+        .any(|(handle, _)| !info.get_entry_point(fragment)[handle].is_empty())
+}
+
+#[test]
+fn a_backdrop_variant_draws_its_bases_instances() {
+    for (name, base) in backdrop::BACKDROP_VARIANTS {
+        let variant = parse_backdrop(name, base);
+        // Its pipeline is fed as its base's: the same inputs, bindings and flat outputs.
+        assert_eq!(
+            vertex_attributes(&variant),
+            vertex_attributes(&parse(base)),
+            "{name}"
+        );
+        assert_eq!(
+            bindings_of(&variant),
+            resource_bindings(base, shader_source(base)),
+            "{name}"
+        );
+        assert_flat_module(name, &variant);
+        // Its fragment stage reads the map from the push block; no main-pass fragment stage reads
+        // the block, so the main pass pushes it to the vertex stage alone.
+        assert!(fragment_reads_push_block(&variant), "{name}");
+        assert!(!fragment_reads_push_block(&parse(base)), "{base}");
+    }
+    assert!(!fragment_reads_push_block(&parse("glass")));
 }
 
 #[test]
@@ -435,7 +547,7 @@ fn twin_of(kind: &str) -> String {
 fn clamped_variants_take_the_same_inputs() {
     // A clamped variant is created with its twin's pipeline layout and instance layout, so it
     // reads the same instance inputs, the same descriptor set and the same push constants
-    // (`every_shader_declares_the_32_byte_push_constant` covers all of them), and its vertex
+    // (`every_shader_declares_the_48_byte_push_constant` covers all of them), and its vertex
     // outputs are flat as the twin's are.
     for kind in KINDS {
         let (clamped, twin) = (format!("{kind}_clamped"), twin_of(kind));
@@ -572,7 +684,7 @@ fn every_depth_variant_validates_and_has_both_stages() {
             .filter(|(_, g)| g.space == AddressSpace::Immediate)
             .map(|(_, g)| module.types[g.ty].inner.size(module.to_ctx()))
             .collect();
-        assert_eq!(sizes, vec![32], "{name}.wgsl push constants");
+        assert_eq!(sizes, vec![48], "{name}.wgsl push constants");
     }
 }
 

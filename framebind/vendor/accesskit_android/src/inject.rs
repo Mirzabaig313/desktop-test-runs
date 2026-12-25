@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0 (found in
 // the LICENSE-APACHE file) or the MIT license (found in
 // the LICENSE-MIT file), at your option.
+// Modified by the Framebind authors; PATCHES.md lists the changes.
 
 // Derived from jni-rs
 // Copyright 2016 Prevoty, Inc. and jni-rs contributors
@@ -222,37 +223,6 @@ extern "system" fn on_hover_event<'local>(
 fn delegate_class(env: &mut JNIEnv) -> &'static JClass<'static> {
     static CLASS: OnceLock<GlobalRef> = OnceLock::new();
     let global = CLASS.get_or_init(|| {
-        #[cfg(feature = "embedded-dex")]
-        let class = {
-            let dex_class_loader_class = env
-                .find_class("dalvik/system/InMemoryDexClassLoader")
-                .unwrap();
-            let dex_bytes = include_bytes!("../classes.dex");
-            let dex_buffer = unsafe {
-                env.new_direct_byte_buffer(dex_bytes.as_ptr() as *mut u8, dex_bytes.len())
-            }
-            .unwrap();
-            let dex_class_loader = env
-                .new_object(
-                    &dex_class_loader_class,
-                    "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
-                    &[(&dex_buffer).into(), (&JObject::null()).into()],
-                )
-                .unwrap();
-            let class_name = env.new_string("dev.accesskit.android.Delegate").unwrap();
-            let class_obj = env
-                .call_method(
-                    &dex_class_loader,
-                    "loadClass",
-                    "(Ljava/lang/String;)Ljava/lang/Class;",
-                    &[(&class_name).into()],
-                )
-                .unwrap()
-                .l()
-                .unwrap();
-            JClass::from(class_obj)
-        };
-        #[cfg(not(feature = "embedded-dex"))]
         let class = env.find_class("dev/accesskit/android/Delegate").unwrap();
         env.register_native_methods(
             &class,
@@ -298,9 +268,8 @@ fn delegate_class(env: &mut JNIEnv) -> &'static JClass<'static> {
 /// view without requiring the view class to be modified for accessibility.
 ///
 /// This depends on the Java `dev.accesskit.android.Delegate` class, the source
-/// code for which is in this crate's `java` directory. If the `embedded-dex`
-/// feature is enabled, then that class is loaded from a prebuilt `.dex` file
-/// that this crate embeds. Otherwise, it's simply assumed that the class
+/// code for which is in the `adapters/android/java` directory of the AccessKit
+/// repository. It's simply assumed that the class
 /// is in the application package. None of this type's public functions
 /// make assumptions about whether they're called from the Android UI thread.
 /// As such, some requests are posted to the UI thread and handled

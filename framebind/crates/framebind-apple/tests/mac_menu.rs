@@ -95,10 +95,25 @@ fn a_lost_gate_of_an_item_is_found() {
     assert!(action_gaps(&both).contains(&"one route"));
 }
 
-/// `code` with every run of white space as one space, and none inside an opening parenthesis.
+/// `code` with every run of white space as one space, and none just inside a bracket, so a call
+/// reads the same on one line and wrapped. What a reformat can still trip: a comma after the last
+/// argument, an argument moved, and a `switch` case written on two lines.
 fn squeezed(code: &str) -> String {
     let words: Vec<&str> = code.split_whitespace().collect();
-    words.join(" ").replace("( ", "(")
+    words
+        .join(" ")
+        .replace("( ", "(")
+        .replace(" )", ")")
+        .replace("[ ", "[")
+        .replace(" ]", "]")
+}
+
+#[test]
+fn a_wrapped_call_reads_as_one_line() {
+    let wrapped = "menu.addItem(\n    withTitle: \"A\", action: nil,\n    keyEquivalent: \"a\"\n)";
+    let one_line = r#"menu.addItem(withTitle: "A", action: nil, keyEquivalent: "a")"#;
+    assert_eq!(squeezed(wrapped), one_line);
+    assert_eq!(squeezed("[\n    .shift, .command\n]"), "[.shift, .command]");
 }
 
 /// The text between `open` and the next `close` after each `start` of `code`, in order.

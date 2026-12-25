@@ -41,11 +41,11 @@ fn draw_returns_the_frame_it_drew() {
 }
 
 #[test]
-fn glass_draws_its_fallback_quad() {
+fn a_fallback_surface_draws_its_quad() {
     use crate::metal::tests::assert_within_metal_bound;
     use crate::test_support::glass_page;
-    // The frame with glass is the frame with each surface's fallback quad in its place, and the
-    // reference's within the Metal bound.
+    // A surface that may only draw its fallback is its fallback quad in its place, and the
+    // reference's within the Metal bound. The surfaces drawn as glass are in `glass_pass.rs`.
     let Some(mut renderer) = Renderer::new(surface(96)).expect("a Metal renderer") else {
         return;
     };
@@ -54,11 +54,39 @@ fn glass_draws_its_fallback_quad() {
             .draw(scene, Vec::new(), CLEAR)
             .expect("the frame draws")
     };
-    let scene = glass_page(true);
+    let mut scene = glass_page(true);
+    for surface in &mut scene.glass {
+        surface.item.fallback_only = true;
+    }
     let image = drawn(&scene);
     let twin = drawn(&glass_page(false));
     assert_eq!(fnv1a_64(&image.pixels), fnv1a_64(&twin.pixels));
     assert_within_metal_bound("glass", &scene, Vec::new(), CLEAR, surface(96));
+}
+
+#[test]
+fn a_fifth_glass_layer_is_no_error() {
+    use crate::metal::tests::MAX_METAL_CHANNEL_DELTA;
+    use crate::test_support::{glass_at, rect};
+    use crate::testing::reference::{compare_rgba, render_glass};
+    let Some(mut renderer) = Renderer::new(surface(96)).expect("a Metal renderer") else {
+        return;
+    };
+    let mut scene = Scene::default();
+    for i in 0..5 {
+        // A label on each, which the next one's blur reads: so each is a layer of its own.
+        let y = 4.0 + 16.0 * i as f32;
+        scene.push_glass(glass_at(rect(4.0, y, 80.0, 14.0)));
+        scene.push_quad(quad(8.0, y, 30.0, 12.0, Rgba(200, 40, 40, 255)));
+    }
+    let image = renderer.draw(&scene, Vec::new(), CLEAR);
+    let image = image.expect("the fifth draws its fallback");
+    let reference = render_glass(&scene, CLEAR, surface(96), &ReferenceAtlases::new());
+    let difference = compare_rgba(&reference.pixels, &image.pixels, image.width);
+    let largest = difference.max_channel_delta;
+    assert!(largest <= MAX_METAL_CHANNEL_DELTA, "{largest}");
+    let report = renderer.frame_report(&scene);
+    assert_eq!(report.cost.glass.surfaces, 4);
 }
 
 #[test]

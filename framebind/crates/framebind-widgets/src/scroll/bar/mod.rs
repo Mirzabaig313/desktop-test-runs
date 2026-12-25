@@ -25,6 +25,7 @@ use framebind_core::{
 };
 
 use self::fade::Fade;
+use super::Inset;
 use super::view::Control;
 use crate::control_styles::ScrollBarStyle;
 use crate::look::{ThemeSource, theme_source};
@@ -104,24 +105,36 @@ pub(crate) struct Thumb {
     travel: f32,
     /// The scroll range: how far the content can scroll.
     max: f32,
+    /// Where the track starts: the content inset at the viewport's start.
+    lead: f32,
 }
 
 impl Thumb {
     /// The thumb for a viewport and content of these lengths, scrolled to `offset` (clamped into
-    /// the range), or `None` when there is nothing to scroll or no room for a track.
+    /// the range), or `None` when there is nothing to scroll or no room for a track. The track
+    /// runs between the content inset's `lead` and `trail` (the bars over the content's ends),
+    /// or along the whole viewport when they leave it no room.
     pub(crate) fn place(
         offset: f32,
-        viewport: f32,
-        content: f32,
+        (viewport, content): (f32, f32),
+        (lead, trail): (f32, f32),
         style: &ScrollBarStyle,
     ) -> Option<Thumb> {
         let max = content - viewport;
-        let track = viewport - 2.0 * style.inset;
+        let (lead, trail) = if viewport - lead - trail > 2.0 * style.inset {
+            (lead, trail)
+        } else {
+            (0.0, 0.0)
+        };
+        let track = viewport - lead - trail - 2.0 * style.inset;
         // Half a dp is the scroll view's own edge tolerance: less than that does not scroll.
         if !(max > 0.5 && track > 0.0 && content.is_finite()) {
             return None;
         }
-        let length = (track * viewport / content).max(style.min_thumb).min(track);
+        // The thumb is the share of the content that shows clear of the bars: the box between
+        // the insets, not the whole viewport (the content's length holds the insets too).
+        let clear = viewport - lead - trail;
+        let length = (track * clear / content).max(style.min_thumb).min(track);
         let travel = track - length;
         let share = if offset.is_finite() {
             (offset / max).clamp(0.0, 1.0)
@@ -129,17 +142,18 @@ impl Thumb {
             0.0
         };
         Some(Thumb {
-            start: style.inset + travel * share,
+            start: lead + style.inset + travel * share,
             length,
             travel,
             max,
+            lead,
         })
     }
 
     /// The share of its travel the thumb has gone, from 0 to 1.
     fn share(&self, inset: f32) -> f32 {
         if self.travel > 0.0 {
-            ((self.start - inset) / self.travel).clamp(0.0, 1.0)
+            ((self.start - self.lead - inset) / self.travel).clamp(0.0, 1.0)
         } else {
             0.0
         }
@@ -165,6 +179,8 @@ pub(super) struct BarView {
     pub(super) horizontal: bool,
     /// What a thumb drag and a track click move.
     pub(super) control: Rc<Control>,
+    /// The content inset: the track runs between its ends.
+    pub(super) inset: Inset,
 }
 
 /// The view's lengths along the axis and its offset, read in a binding.
@@ -174,16 +190,23 @@ struct Lengths {
     content: Signal<LayoutFrame>,
     shown: Signal<f32>,
     horizontal: bool,
+    inset: Inset,
 }
 
 impl Lengths {
+    /// The content inset's two ends along the axis, tracked.
+    fn ends(self) -> (f32, f32) {
+        let room = self.inset.get();
+        (room.start(), room.end())
+    }
+
     /// The thumb now, for `style`. Tracked.
     fn thumb(self, style: &ScrollBarStyle) -> Option<Thumb> {
         let along = |f: LayoutFrame| if self.horizontal { f.w } else { f.h };
         Thumb::place(
             self.shown.get(),
-            along(self.viewport.get()),
-            along(self.content.get()),
+            (along(self.viewport.get()), along(self.content.get())),
+            self.ends(),
             style,
         )
     }
@@ -308,6 +331,7 @@ pub(super) fn build(cx: &mut BuildCx, choice: ScrollBar, view: BarView) -> Eleme
             content: cx.frame_signal(view.content),
             shown: view.shown,
             horizontal: view.horizontal,
+            inset: view.inset,
         },
         fade: Fade::new(),
     });
@@ -334,7 +358,8 @@ pub(super) fn build(cx: &mut BuildCx, choice: ScrollBar, view: BarView) -> Eleme
 }
 
 /// The bar's three elements: the strip along the content's end edge, which takes the pointer; the
-/// track, as long as the viewport, which the strip moves to where the viewport shows; and the
+/// track, as long as the box between the content inset's ends, which the strip moves to where the
+/// viewport shows; and the
 /// thumb, which the track moves along to its place. Their bindings all run at the build, and a
 /// scroll changes only the two transforms: it repaints the bar and never lays it out. Returns the
 /// strip and the thumb.
@@ -375,7 +400,8 @@ fn build_parts(cx: &mut BuildCx, bar: &Rc<Bar>) -> (ElementId, ElementId) {
     (strip, thumb)
 }
 
-/// The track: across the whole strip, as long as the viewport, from the strip's start. Its length
+/// The track: across the whole strip, as long as the box between the content inset's ends (the
+/// whole viewport when they leave it no room), from the strip's start. Its length
 /// comes from the bar's sizes, not from the viewport's frame, so a bar that cannot show follows
 /// none of the view's sizes.
 fn lay_out_track(cx: &mut BuildCx, track: ElementId, bar: &Rc<Bar>) {
@@ -579,15 +605,13 @@ fn follow_sizes(bar: &Rc<Bar>) {
         let style = bar.drawn.get().style;
         let length = |f: LayoutFrame| bar.lengths.along(f.w, f.h);
         let viewport = length(bar.lengths.viewport.get());
-        let sizes =
-            Thumb::place(0.0, viewport, length(bar.lengths.content.get()), &style).map(|thumb| {
-                Sizes {
-                    thickness: style.thickness,
-                    inset: style.inset,
-                    thumb: thumb.length,
-                    track: thumb.travel + thumb.length + 2.0 * style.inset,
-                }
-            });
+        let lengths = (viewport, length(bar.lengths.content.get()));
+        let sizes = Thumb::place(0.0, lengths, bar.lengths.ends(), &style).map(|thumb| Sizes {
+            thickness: style.thickness,
+            inset: style.inset,
+            thumb: thumb.length,
+            track: thumb.travel + thumb.length + 2.0 * style.inset,
+        });
         if bar.sizes.get_untracked() != sizes {
             bar.sizes.set(sizes);
         }

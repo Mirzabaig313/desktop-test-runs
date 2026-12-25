@@ -6,7 +6,10 @@
 # stages 1 and 2 opted out), `clamp` (stages 0b and 1 with stage 2 opted out), `depth` (stages 0b
 # to 2 with depth, the default on a device that has it) or `runs` (the same in runs, the default
 # on a device without depth) (`weights.rs`). The lines of a target triple are made on that
-# target: the shadow maths calls the platform's `exp` and `sqrt`.
+# target: the shadow maths calls the platform's `exp` and `sqrt`. A frame with glass has both its
+# images: `hash` with each surface drawn as its solid fallback (every renderer that does not run
+# the glass pass), `glass_hash` with the pass run. Its `modelled` cost holds the fallbacks and no
+# weight of the pass, which `glass=unweighted` says.
 # Rewrite with: UPDATE_SCENE_SET=1 cargo test -p framebind-gallery scene_set
 image aarch64-apple-darwin | S1 List | top | Poco X8 Pro | light | size=1268x2756 hash=70903c16587f3ac5 hidden_writes=3804
 image aarch64-apple-darwin | S1 List | top | Poco X8 Pro | dark | size=1268x2756 hash=74b697e6d25d23bd hidden_writes=3804
@@ -152,6 +155,54 @@ image aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro |
 image aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro | dark | size=1268x2756 hash=d2dc7dd9cae1ea6b hidden_writes=4097216
 image aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | light | size=1080x2400 hash=bec43fe02914fe3b hidden_writes=2903474
 image aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | dark | size=1080x2400 hash=a62d1b3e73fec409 hidden_writes=2903474
+image aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | light | size=1268x2756 hash=48e6205e38ca6aad hidden_writes=1295015 glass_hash=a173903bb59705a9
+image aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | dark | size=1268x2756 hash=a441d42a9b15fca6 hidden_writes=1295015 glass_hash=a20d4b9e23769b24
+image aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | light | size=1080x2400 hash=2cd015060a197610 hidden_writes=936040 glass_hash=e1761a2287aa76fa
+image aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | dark | size=1080x2400 hash=8215c1d9e7d52abe hidden_writes=936040 glass_hash=18c0fa2a7812bc25
+image aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | light | size=1268x2756 hash=aa1537cb0142c828 hidden_writes=1295027 glass_hash=e0c76b1f12467c46
+image aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | dark | size=1268x2756 hash=020459b4a4e071c1 hidden_writes=1295027 glass_hash=afd20703ee03bf3a
+image aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | light | size=1080x2400 hash=7d94480a9a1b1684 hidden_writes=936002 glass_hash=fe747398fd88c302
+image aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | dark | size=1080x2400 hash=109a24b8c6e297b1 hidden_writes=936002 glass_hash=6110ba5e9bd5e768
+image aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | light | size=1268x2756 hash=4980cb954f0adb4f hidden_writes=1264729 glass_hash=fcba29ce9a650c4c
+image aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | dark | size=1268x2756 hash=e2f9138603992d88 hidden_writes=1264729 glass_hash=da5d8cf36dab5b5d
+image aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | light | size=1080x2400 hash=9e18c5b784580af2 hidden_writes=845847 glass_hash=7db4fd602d68e2d2
+image aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | dark | size=1080x2400 hash=eaca35d10a25cb13 hidden_writes=845847 glass_hash=7d63c15b7b5a9b42
+image aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | light | size=1268x2756 hash=8fa120cad73fc47e hidden_writes=1264727 glass_hash=43b4d12c1f619199
+image aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | dark | size=1268x2756 hash=d41a45ab2b81d43d hidden_writes=1264727 glass_hash=c6658016420a7d04
+image aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | light | size=1080x2400 hash=e53434119e43f261 hidden_writes=845846 glass_hash=e4ae5650aac8bfb1
+image aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | dark | size=1080x2400 hash=cc20373eec1240cd hidden_writes=845846 glass_hash=b1dc462b3e976dc0
+image aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | light | size=1268x2756 hash=5f53dd2e919eeaa0 hidden_writes=2130073 glass_hash=9a18b8db1bbb687b
+image aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | dark | size=1268x2756 hash=64907dd15836834b hidden_writes=2130073 glass_hash=cf3aec4b9387d7eb
+image aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | light | size=1080x2400 hash=1b7220fbb5664d53 hidden_writes=1510153 glass_hash=b7282c7e6e211287
+image aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | dark | size=1080x2400 hash=cb3a26622d85c195 hidden_writes=1510153 glass_hash=396dbe6b2f846c74
+image aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | light | size=1268x2756 hash=542ad62aef23c417 hidden_writes=4033970 glass_hash=ca50510ed4d31592
+image aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | dark | size=1268x2756 hash=2a464d8eca111770 hidden_writes=4033970 glass_hash=ce88243724e3aa16
+image aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | light | size=1080x2400 hash=2935a572557162fe hidden_writes=2821587 glass_hash=7f7f5547c14eef95
+image aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | dark | size=1080x2400 hash=42669e6541de7492 hidden_writes=2821587 glass_hash=07ca2ace650052c6
+image aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | light | size=1268x2756 hash=baada3382d1c06ab hidden_writes=1462470 glass_hash=a5155ed1d4a4e649
+image aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | dark | size=1268x2756 hash=18b9d2f9a8776f55 hidden_writes=1462470 glass_hash=81921e936f90d387
+image aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | light | size=1080x2400 hash=593df282cd8c4fef hidden_writes=1003849 glass_hash=9408af2986e63fdf
+image aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | dark | size=1080x2400 hash=713983454bed7293 hidden_writes=1003849 glass_hash=b3875b9cb017fec8
+image aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | light | size=1268x2756 hash=e25b3fa6980f4cce hidden_writes=1488121 glass_hash=ea3258a92060e2fa
+image aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | dark | size=1268x2756 hash=3accac65970b6835 hidden_writes=1488121 glass_hash=334c6ec4e5073df3
+image aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | light | size=1080x2400 hash=9eb3e19ba67d31db hidden_writes=1021228 glass_hash=06e32482e4db3c0e
+image aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | dark | size=1080x2400 hash=0f58cc8c7fcbbafa hidden_writes=1021228 glass_hash=889002ffb2f99db0
+image aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | light | size=1268x2756 hash=7b2e845bbb7c7bf3 hidden_writes=1462470 glass_hash=26645206b78d2346
+image aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | dark | size=1268x2756 hash=aee4ee4d76623086 hidden_writes=1462470 glass_hash=1c43648932f6f973
+image aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | light | size=1080x2400 hash=957944f2982a604b hidden_writes=1003849 glass_hash=0152bae82b276e33
+image aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | dark | size=1080x2400 hash=776a3bd9ba1ff664 hidden_writes=1003849 glass_hash=f94435444ac7d993
+image aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | light | size=1268x2756 hash=affdba29640c78b7 hidden_writes=1462470 glass_hash=965e8eb7e4c58ebb
+image aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | dark | size=1268x2756 hash=8064bf73c3b519db hidden_writes=1462470 glass_hash=90d55d0c3f532a5c
+image aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | light | size=1080x2400 hash=d9b21ba2b23bcdf3 hidden_writes=1003849 glass_hash=2ed6f4c072637826
+image aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | dark | size=1080x2400 hash=9eb29853ef7b8482 hidden_writes=1003849 glass_hash=c2836029749bc493
+image aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | light | size=1268x2756 hash=bd3385b746ffc163 hidden_writes=1575247 glass_hash=993509bf60adc89f
+image aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | dark | size=1268x2756 hash=71d79da1b49fb932 hidden_writes=1721047 glass_hash=e2d55d549e179343
+image aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | light | size=1080x2400 hash=d80557aac72a7221 hidden_writes=1099852 glass_hash=cf07100b63e22646
+image aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | dark | size=1080x2400 hash=0a409e83c92657bc hidden_writes=1201364 glass_hash=5dcfd6971bf42b1b
+image aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | light | size=1268x2756 hash=f3f77d6177d9f86c hidden_writes=1394994 glass_hash=9e7f932cf39076c7
+image aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | dark | size=1268x2756 hash=bb0ef7233224e22b hidden_writes=1394994 glass_hash=f30d7439ffe56dcc
+image aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | light | size=1080x2400 hash=95e4a8cde1d17ab5 hidden_writes=936869 glass_hash=07921fa543b84a72
+image aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | dark | size=1080x2400 hash=8baa42b4cc234482 hidden_writes=936869 glass_hash=dc8b2cfb0ca83b76
 image aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | light | size=1268x2756 hash=d65bfcc22c8fb045 hidden_writes=0
 image aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | dark | size=1268x2756 hash=281db254348e7425 hidden_writes=0
 image aarch64-apple-darwin | Calibration: plain quad | full surface | Pixel 6 | light | size=1080x2400 hash=358dd8fb08a24525 hidden_writes=0
@@ -180,6 +231,14 @@ image aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | l
 image aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | dark | size=1268x2756 hash=0621e97b9f5242a5 hidden_writes=0
 image aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | light | size=1080x2400 hash=b8efa52b0ca32725 hidden_writes=0
 image aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | dark | size=1080x2400 hash=df7ec3b7087e7b25 hidden_writes=0
+image aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | light | size=1268x2756 hash=97dee24b7108bf77 hidden_writes=963807 glass_hash=0509d72cb1099234
+image aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | dark | size=1268x2756 hash=9076318eaef62f80 hidden_writes=963807 glass_hash=cf1c68bb68db6522
+image aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | light | size=1080x2400 hash=b8f5b96664b53657 hidden_writes=612724 glass_hash=03efb33fb46bdd17
+image aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | dark | size=1080x2400 hash=38319ae487a73856 hidden_writes=612724 glass_hash=606aa5bc05bec806
+image aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | light | size=1268x2756 hash=afa339c17ae71d02 hidden_writes=161656 glass_hash=f2e2327769994747
+image aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | dark | size=1268x2756 hash=4b6adc3c1cbadf03 hidden_writes=161656 glass_hash=39b1f06cfed1e938
+image aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | light | size=1080x2400 hash=e6e6f144c6885304 hidden_writes=106078 glass_hash=48abc68e2dc10a52
+image aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | dark | size=1080x2400 hash=498affe3b3c41f1a hidden_writes=106078 glass_hash=78995e360a6ab92c
 cost aarch64-apple-darwin | S1 List | top | Poco X8 Pro | instances=282 batches=4 draws=4 clip_runs=26 instance_bytes=18784 surface_px=3494608.0 blended_plain.instances=9 blended_plain.area_px=460369.0 rounded.instances=14 rounded.area_px=408212.6 glyph.instances=259 glyph.area_px=196761.0
 cost aarch64-apple-darwin | S1 List | top | Pixel 6 | instances=308 batches=4 draws=4 clip_runs=28 instance_bytes=20512 surface_px=2592000.0 blended_plain.instances=10 blended_plain.area_px=319473.0 rounded.instances=15 rounded.area_px=283779.6 glyph.instances=283 glyph.area_px=141194.0
 cost aarch64-apple-darwin | S1 List | scrolled | Poco X8 Pro | instances=358 batches=4 draws=4 clip_runs=28 instance_bytes=23712 surface_px=3494608.0 blended_plain.instances=10 blended_plain.area_px=464321.0 rounded.instances=15 rounded.area_px=404832.6 glyph.instances=333 glyph.area_px=241430.0 outside_clip.instances=21 outside_clip.area_px=28292.0
@@ -252,6 +311,30 @@ cost aarch64-apple-darwin | S9 Island dialog half way | part way | Poco X8 Pro |
 cost aarch64-apple-darwin | S9 Island dialog half way | part way | Pixel 6 | instances=367 batches=7 draws=7 clip_runs=7 instance_bytes=23936 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=12 rounded.area_px=2495955.3 shadow.instances=1 shadow.area_px=456483.3 glyph.instances=352 glyph.area_px=169933.0 outside_clip.instances=2 outside_clip.area_px=183245.3
 cost aarch64-apple-darwin | S9 Island dialog half way | settled | Poco X8 Pro | instances=410 batches=8 draws=8 clip_runs=8 instance_bytes=26624 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5591372.8 rounded.instances=10 rounded.area_px=3651138.4 shadow.instances=1 shadow.area_px=1165260.6 glyph.instances=397 glyph.area_px=286557.0 outside_clip.instances=3 outside_clip.area_px=237128.5
 cost aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | instances=415 batches=8 draws=8 clip_runs=8 instance_bytes=26976 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=11 rounded.area_px=2678544.4 shadow.instances=1 shadow.area_px=802044.6 glyph.instances=401 glyph.area_px=193530.0 outside_clip.instances=2 outside_clip.area_px=150893.4
+cost aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | instances=351 batches=11 draws=11 clip_runs=11 instance_bytes=22848 surface_px=3494608.0 rounded.instances=12 rounded.area_px=3783066.9 shadow.instances=3 shadow.area_px=1114228.0 glyph.instances=336 glyph.area_px=244058.0 outside_clip.instances=3 outside_clip.area_px=118380.0 glass.surfaces=3 glass.backdrop_instances=111 glass.backdrop_area_px=301341.1 glass.blur_area_px=494387.7 glass.composite_area_px=627578.2
+cost aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | instances=398 batches=11 draws=11 clip_runs=11 instance_bytes=25856 surface_px=2592000.0 rounded.instances=12 rounded.area_px=2781104.2 shadow.instances=3 shadow.area_px=763172.4 glyph.instances=383 glyph.area_px=185158.0 outside_clip.instances=3 outside_clip.area_px=79641.6 glass.surfaces=3 glass.backdrop_instances=139 glass.backdrop_area_px=225212.5 glass.blur_area_px=369489.2 glass.composite_area_px=431987.1
+cost aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | instances=351 batches=11 draws=11 clip_runs=11 instance_bytes=22848 surface_px=3494608.0 rounded.instances=12 rounded.area_px=3783067.2 shadow.instances=3 shadow.area_px=1114228.0 glyph.instances=336 glyph.area_px=244058.0 outside_clip.instances=3 outside_clip.area_px=118380.0 glass.surfaces=3 glass.backdrop_instances=111 glass.backdrop_area_px=301341.1 glass.blur_area_px=494387.7 glass.composite_area_px=627578.2
+cost aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | instances=398 batches=11 draws=11 clip_runs=11 instance_bytes=25856 surface_px=2592000.0 rounded.instances=12 rounded.area_px=2781104.3 shadow.instances=3 shadow.area_px=763172.4 glyph.instances=383 glyph.area_px=185158.0 outside_clip.instances=3 outside_clip.area_px=79641.6 glass.surfaces=3 glass.backdrop_instances=139 glass.backdrop_area_px=225212.5 glass.blur_area_px=369489.2 glass.composite_area_px=431987.1
+cost aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | instances=354 batches=11 draws=11 clip_runs=13 instance_bytes=23296 surface_px=3494608.0 rounded.instances=20 rounded.area_px=3724486.1 shadow.instances=3 shadow.area_px=1114228.0 glyph.instances=331 glyph.area_px=238406.0 outside_clip.instances=3 outside_clip.area_px=118380.0 glass.surfaces=3 glass.backdrop_instances=117 glass.backdrop_area_px=301341.1 glass.blur_area_px=494387.7 glass.composite_area_px=627578.2
+cost aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | instances=395 batches=13 draws=13 clip_runs=14 instance_bytes=25920 surface_px=2592000.0 rounded.instances=20 rounded.area_px=2740542.5 shadow.instances=3 shadow.area_px=763172.4 glyph.instances=372 glyph.area_px=179667.0 outside_clip.instances=4 outside_clip.area_px=79641.6 glass.surfaces=3 glass.backdrop_instances=131 glass.backdrop_area_px=225212.5 glass.blur_area_px=369489.2 glass.composite_area_px=431987.1
+cost aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | instances=354 batches=11 draws=11 clip_runs=13 instance_bytes=23296 surface_px=3494608.0 rounded.instances=20 rounded.area_px=3724486.1 shadow.instances=3 shadow.area_px=1114228.0 glyph.instances=331 glyph.area_px=238406.0 outside_clip.instances=3 outside_clip.area_px=118380.0 glass.surfaces=3 glass.backdrop_instances=117 glass.backdrop_area_px=301341.1 glass.blur_area_px=494387.7 glass.composite_area_px=627578.2
+cost aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | instances=395 batches=13 draws=13 clip_runs=14 instance_bytes=25920 surface_px=2592000.0 rounded.instances=20 rounded.area_px=2740542.5 shadow.instances=3 shadow.area_px=763172.4 glyph.instances=372 glyph.area_px=179667.0 outside_clip.instances=4 outside_clip.area_px=79641.6 glass.surfaces=3 glass.backdrop_instances=131 glass.backdrop_area_px=225212.5 glass.blur_area_px=369489.2 glass.composite_area_px=431987.1
+cost aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | instances=365 batches=6 draws=6 clip_runs=6 instance_bytes=23712 surface_px=3494608.0 rounded.instances=11 rounded.area_px=4243017.0 shadow.instances=1 shadow.area_px=1078999.3 glyph.instances=353 glyph.area_px=254684.0 outside_clip.instances=1 outside_clip.area_px=41912.7 glass.surfaces=1 glass.backdrop_instances=122 glass.backdrop_area_px=345847.0 glass.blur_area_px=567405.2 glass.composite_area_px=989040.0
+cost aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | instances=406 batches=6 draws=6 clip_runs=6 instance_bytes=26336 surface_px=2592000.0 rounded.instances=11 rounded.area_px=3097872.4 shadow.instances=1 shadow.area_px=742494.3 glyph.instances=394 glyph.area_px=190732.0 outside_clip.instances=1 outside_clip.area_px=28625.7 glass.surfaces=1 glass.backdrop_instances=126 glass.backdrop_area_px=242730.0 glass.blur_area_px=398228.9 glass.composite_area_px=680400.0
+cost aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | instances=365 batches=6 draws=6 clip_runs=6 instance_bytes=23712 surface_px=3494608.0 rounded.instances=11 rounded.area_px=5232057.0 shadow.instances=1 shadow.area_px=2068039.3 glyph.instances=353 glyph.area_px=254684.0 outside_clip.instances=1 outside_clip.area_px=41912.7 glass.surfaces=1 glass.backdrop_instances=230 glass.backdrop_area_px=593107.0 glass.blur_area_px=973066.2 glass.composite_area_px=1978080.0
+cost aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | instances=406 batches=6 draws=6 clip_runs=6 instance_bytes=26336 surface_px=2592000.0 rounded.instances=11 rounded.area_px=3778272.4 shadow.instances=1 shadow.area_px=1422894.3 glyph.instances=394 glyph.area_px=190732.0 outside_clip.instances=1 outside_clip.area_px=28625.7 glass.surfaces=1 glass.backdrop_instances=224 glass.backdrop_area_px=412830.0 glass.blur_area_px=677299.2 glass.composite_area_px=1360800.0
+cost aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | instances=515 batches=11 draws=11 clip_runs=12 instance_bytes=36096 surface_px=3494608.0 blended_plain.instances=91 blended_plain.area_px=1419990.0 rounded.instances=7 rounded.area_px=1230950.5 shadow.instances=3 shadow.area_px=1553521.7 glyph.instances=414 glyph.area_px=288240.0 outside_clip.instances=6 outside_clip.area_px=3087907.5 glass.surfaces=3 glass.backdrop_instances=363 glass.backdrop_area_px=436984.5 glass.blur_area_px=716927.7 glass.composite_area_px=672204.0
+cost aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | instances=516 batches=11 draws=11 clip_runs=12 instance_bytes=36192 surface_px=2592000.0 blended_plain.instances=92 blended_plain.area_px=971460.0 rounded.instances=7 rounded.area_px=838947.4 shadow.instances=3 shadow.area_px=1069975.6 glyph.instances=414 glyph.area_px=194010.0 outside_clip.instances=6 outside_clip.area_px=2053391.2 glass.surfaces=3 glass.backdrop_instances=426 glass.backdrop_area_px=340807.5 glass.blur_area_px=559137.3 glass.composite_area_px=465790.5
+cost aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | instances=509 batches=11 draws=11 clip_runs=12 instance_bytes=35712 surface_px=3494608.0 blended_plain.instances=91 blended_plain.area_px=1419990.0 rounded.instances=7 rounded.area_px=1230950.5 shadow.instances=3 shadow.area_px=1553521.7 glyph.instances=408 glyph.area_px=283449.0 outside_clip.instances=6 outside_clip.area_px=3087907.5 glass.surfaces=3 glass.backdrop_instances=185 glass.backdrop_area_px=173988.8 glass.blur_area_px=0.0 glass.composite_area_px=672204.0
+cost aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | instances=510 batches=11 draws=11 clip_runs=12 instance_bytes=35808 surface_px=2592000.0 blended_plain.instances=92 blended_plain.area_px=971460.0 rounded.instances=7 rounded.area_px=838947.4 shadow.instances=3 shadow.area_px=1069975.6 glyph.instances=408 glyph.area_px=190611.0 outside_clip.instances=6 outside_clip.area_px=2053391.2 glass.surfaces=3 glass.backdrop_instances=191 glass.backdrop_area_px=121500.0 glass.blur_area_px=0.0 glass.composite_area_px=465790.5
+cost aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | instances=506 batches=11 draws=11 clip_runs=12 instance_bytes=35520 surface_px=3494608.0 blended_plain.instances=91 blended_plain.area_px=1419990.0 rounded.instances=7 rounded.area_px=1230950.5 shadow.instances=3 shadow.area_px=1553521.7 glyph.instances=405 glyph.area_px=279996.0 outside_clip.instances=6 outside_clip.area_px=3087907.5 glass.surfaces=3 glass.backdrop_instances=363 glass.backdrop_area_px=436984.5 glass.blur_area_px=716927.7 glass.composite_area_px=672204.0
+cost aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | instances=507 batches=11 draws=11 clip_runs=12 instance_bytes=35616 surface_px=2592000.0 blended_plain.instances=92 blended_plain.area_px=971460.0 rounded.instances=7 rounded.area_px=838947.4 shadow.instances=3 shadow.area_px=1069975.6 glyph.instances=405 glyph.area_px=188067.0 outside_clip.instances=6 outside_clip.area_px=2053391.2 glass.surfaces=3 glass.backdrop_instances=426 glass.backdrop_area_px=340807.5 glass.blur_area_px=559137.3 glass.composite_area_px=465790.5
+cost aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | instances=548 batches=11 draws=11 clip_runs=12 instance_bytes=38208 surface_px=3494608.0 blended_plain.instances=91 blended_plain.area_px=1419990.0 rounded.instances=7 rounded.area_px=1230950.5 shadow.instances=3 shadow.area_px=1553521.7 glyph.instances=447 glyph.area_px=319143.0 outside_clip.instances=6 outside_clip.area_px=3087907.5 glass.surfaces=3 glass.backdrop_instances=613 glass.backdrop_area_px=783148.5 glass.blur_area_px=1284853.0 glass.composite_area_px=672204.0
+cost aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | instances=549 batches=11 draws=11 clip_runs=12 instance_bytes=38304 surface_px=2592000.0 blended_plain.instances=92 blended_plain.area_px=971460.0 rounded.instances=7 rounded.area_px=838947.4 shadow.instances=3 shadow.area_px=1069975.6 glyph.instances=447 glyph.area_px=214887.0 outside_clip.instances=6 outside_clip.area_px=2053391.2 glass.surfaces=3 glass.backdrop_instances=637 glass.backdrop_area_px=567607.5 glass.blur_area_px=931231.1 glass.composite_area_px=465790.5
+cost aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | instances=350 batches=17 draws=17 clip_runs=17 instance_bytes=22848 surface_px=3494608.0 rounded.instances=14 rounded.area_px=3722731.0 shadow.instances=5 shadow.area_px=1897972.3 glyph.instances=331 glyph.area_px=234865.0 outside_clip.instances=5 outside_clip.area_px=496107.7 glass.surfaces=5 glass.backdrop_instances=262 glass.backdrop_area_px=569420.0 glass.blur_area_px=934204.7 glass.composite_area_px=627770.0
+cost aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | instances=391 batches=17 draws=17 clip_runs=17 instance_bytes=25472 surface_px=2592000.0 rounded.instances=14 rounded.area_px=2749072.8 shadow.instances=5 shadow.area_px=1319422.8 glyph.instances=372 glyph.area_px=177304.0 outside_clip.instances=5 outside_clip.area_px=336217.2 glass.surfaces=5 glass.backdrop_instances=284 glass.backdrop_area_px=477613.1 glass.blur_area_px=783584.0 glass.composite_area_px=441787.5
+cost aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | instances=363 batches=13 draws=13 clip_runs=14 instance_bytes=23648 surface_px=3494608.0 rounded.instances=13 rounded.area_px=3848093.2 shadow.instances=3 shadow.area_px=1114228.0 glyph.instances=347 glyph.area_px=243423.0 outside_clip.instances=3 outside_clip.area_px=118380.0 glass.surfaces=2 glass.backdrop_instances=46 glass.backdrop_area_px=165665.1 glass.blur_area_px=271794.2 glass.composite_area_px=248446.2
+cost aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | instances=404 batches=13 draws=13 clip_runs=14 instance_bytes=26272 surface_px=2592000.0 rounded.instances=13 rounded.area_px=2827629.9 shadow.instances=3 shadow.area_px=763172.4 glyph.instances=388 glyph.area_px=182870.0 outside_clip.instances=3 outside_clip.area_px=79641.6 glass.surfaces=2 glass.backdrop_instances=58 glass.backdrop_area_px=125177.5 glass.blur_area_px=205369.3 glass.composite_area_px=171167.1
 cost aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=3494608.0 blended_plain.instances=1 blended_plain.area_px=3494608.0
 cost aarch64-apple-darwin | Calibration: plain quad | full surface | Pixel 6 | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=2592000.0 blended_plain.instances=1 blended_plain.area_px=2592000.0
 cost aarch64-apple-darwin | Calibration: rounded quad | full surface | Poco X8 Pro | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=3494608.0 rounded.instances=1 rounded.area_px=3494608.0
@@ -266,6 +349,10 @@ cost aarch64-apple-darwin | Calibration: batches | full surface | Poco X8 Pro | 
 cost aarch64-apple-darwin | Calibration: batches | full surface | Pixel 6 | instances=400 batches=400 draws=400 clip_runs=400 instance_bytes=32000 surface_px=2592000.0 blended_plain.instances=200 blended_plain.area_px=200.0 line.instances=200 line.area_px=750.0
 cost aarch64-apple-darwin | Calibration: empty | full surface | Poco X8 Pro | instances=0 batches=0 draws=0 clip_runs=0 instance_bytes=0 surface_px=3494608.0
 cost aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | instances=0 batches=0 draws=0 clip_runs=0 instance_bytes=0 surface_px=2592000.0
+cost aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | instances=445 batches=3 draws=3 clip_runs=3 instance_bytes=42688 surface_px=3494608.0 blended_plain.instances=443 blended_plain.area_px=1444014.0 rounded.instances=1 rounded.area_px=253500.0 shadow.instances=1 shadow.area_px=511471.4 outside_clip.instances=1 outside_clip.area_px=100477.6 glass.surfaces=1 glass.backdrop_instances=281 glass.backdrop_area_px=147096.0 glass.blur_area_px=241329.4 glass.composite_area_px=253500.0
+cost aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | instances=445 batches=3 draws=3 clip_runs=3 instance_bytes=42688 surface_px=2592000.0 blended_plain.instances=443 blended_plain.area_px=896376.0 rounded.instances=1 rounded.area_px=165375.0 shadow.instances=1 shadow.area_px=334118.7 outside_clip.instances=1 outside_clip.area_px=65096.6 glass.surfaces=1 glass.backdrop_instances=385 glass.backdrop_area_px=112164.8 glass.blur_area_px=184020.3 glass.composite_area_px=165375.0
+cost aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | instances=229 batches=4 draws=4 clip_runs=4 instance_bytes=14688 surface_px=3494608.0 rounded.instances=1 rounded.area_px=92950.0 shadow.instances=1 shadow.area_px=299819.2 glyph.instances=27 glyph.area_px=16396.0 line.instances=200 line.area_px=274800.0 outside_clip.instances=1 outside_clip.area_px=84148.8 glass.surfaces=1 glass.backdrop_instances=227 glass.backdrop_area_px=91027.0 glass.blur_area_px=149341.2 glass.composite_area_px=92950.0
+cost aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | instances=229 batches=4 draws=4 clip_runs=4 instance_bytes=14688 surface_px=2592000.0 rounded.instances=1 rounded.area_px=60637.5 shadow.instances=1 shadow.area_px=195967.1 glyph.instances=27 glyph.area_px=11065.0 line.instances=200 line.area_px=222299.9 outside_clip.instances=1 outside_clip.area_px=54520.9 glass.surfaces=1 glass.backdrop_instances=223 glass.backdrop_area_px=73112.6 glass.blur_area_px=119950.4 glass.composite_area_px=60637.5
 modelled aarch64-apple-darwin | S1 List | top | Poco X8 Pro | 0b | ns=68935.0
 modelled aarch64-apple-darwin | S1 List | top | Poco X8 Pro | clamp | ns=68935.0
 modelled aarch64-apple-darwin | S1 List | top | Poco X8 Pro | depth | ns=35753.2
@@ -554,6 +641,102 @@ modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | 
 modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | clamp | ns=715391.3
 modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | depth | ns=350110.7
 modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | runs | ns=504172.6
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | 0b | ns=611560.9 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | clamp | ns=603541.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | depth | ns=449253.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | runs | ns=449253.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | 0b | ns=434284.9 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | clamp | ns=428426.2 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | depth | ns=312816.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | runs | ns=312816.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | 0b | ns=611560.9 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | clamp | ns=603541.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | depth | ns=449253.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | runs | ns=449253.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | 0b | ns=434284.9 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | clamp | ns=428426.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | depth | ns=312816.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | runs | ns=312816.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | 0b | ns=607177.2 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | clamp | ns=599157.5 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | depth | ns=448143.2 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | runs | ns=448143.2 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | 0b | ns=431946.5 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | clamp | ns=426087.9 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | depth | ns=312741.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | runs | ns=313116.8 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | 0b | ns=607177.2 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | clamp | ns=599157.5 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | depth | ns=448143.2 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | runs | ns=448143.2 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | 0b | ns=431946.5 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | clamp | ns=426087.9 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | depth | ns=312741.3 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | runs | ns=313116.8 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | 0b | ns=627586.2 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | clamp | ns=624738.3 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | depth | ns=412436.1 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | runs | ns=466001.9 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | 0b | ns=445820.5 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | clamp | ns=443708.3 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | depth | ns=287423.2 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | runs | ns=325092.6 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | 0b | ns=982710.9 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | clamp | ns=979863.0 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | depth | ns=767315.6 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | runs | ns=821126.6 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | 0b | ns=690125.0 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | clamp | ns=688012.7 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | depth | ns=531872.3 glass=unweighted
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | runs | ns=569397.0 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | 0b | ns=857161.3 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | clamp | ns=645458.3 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | depth | ns=580977.6 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | runs | ns=584732.6 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | 0b | ns=585391.8 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | clamp | ns=444675.7 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | depth | ns=400301.0 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | runs | ns=404056.0 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | 0b | ns=856997.3 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | clamp | ns=645294.3 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | depth | ns=580813.6 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | runs | ns=584568.6 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | 0b | ns=585275.4 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | clamp | ns=444559.4 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | depth | ns=400184.7 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | runs | ns=403939.7 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | 0b | ns=856879.1 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | clamp | ns=645176.1 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | depth | ns=580695.4 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | runs | ns=584450.4 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | 0b | ns=585188.3 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | clamp | ns=444472.3 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | depth | ns=400097.6 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | runs | ns=403852.6 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | 0b | ns=858219.1 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | clamp | ns=646516.1 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | depth | ns=582035.4 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | runs | ns=585790.4 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | 0b | ns=586106.4 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | clamp | ns=445390.4 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | depth | ns=401015.6 glass=unweighted
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | runs | ns=404770.6 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | 0b | ns=860377.5 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | clamp | ns=826154.3 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | depth | ns=675139.9 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | runs | ns=675139.9 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | 0b | ns=611471.4 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | clamp | ns=588282.6 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | depth | ns=474936.0 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | runs | ns=474936.0 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | 0b | ns=616941.5 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | clamp | ns=608921.9 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | depth | ns=451345.5 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | runs | ns=452326.8 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | 0b | ns=438285.5 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | clamp | ns=432426.9 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | depth | ns=314413.4 glass=unweighted
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | runs | ns=315235.8 glass=unweighted
 modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | 0b | ns=239476.6
 modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | clamp | ns=239476.6
 modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | depth | ns=58411.3
@@ -610,3 +793,19 @@ modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | 0b
 modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | clamp | ns=0.0
 modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | depth | ns=0.0
 modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | runs | ns=0.0
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | 0b | ns=271996.8 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | clamp | ns=264995.8 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | depth | ns=193374.9 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | runs | ns=213651.9 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | 0b | ns=174808.9 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | clamp | ns=170189.7 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | depth | ns=126380.1 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | runs | ns=146657.1 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | 0b | ns=149857.4 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | clamp | ns=143790.8 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | depth | ns=143790.8 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | runs | ns=143790.8 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | 0b | ns=106079.9 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | clamp | ns=102311.9 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | depth | ns=102311.9 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | runs | ns=102311.9 glass=unweighted

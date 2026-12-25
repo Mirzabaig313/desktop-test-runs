@@ -203,7 +203,8 @@ fn soft_tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
                 room_below(),
             ))
             .gap(SPACE.m)
-            .padding_xy(SPACE.l, 0.0),)),
+            .padding_xy(SPACE.l, 0.0),))
+            .under_bars(),
         ))
         .grow(1.0)
         .build(cx)

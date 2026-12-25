@@ -2,15 +2,15 @@
 //! saturated, lifted and tinted, with a lens band and a rim at its edge; and the rule that
 //! places it in a layer by its reach.
 //!
-//! No backend runs the glass pass: the scene stores the surface, the cost model prices the pass,
-//! and every renderer draws the surface's fallback quad
+//! The scene stores the surface. A backend that runs the glass pass (Metal, with the crate's `glass`
+//! feature) draws it as glass; every other one draws its fallback quad
 //! ([`glass_fallback_of`](crate::instances::glass_fallback_of)) in its place.
 
 use super::{Bounds, Clipped, INSTANCE_KINDS, Kind, Scene, kind_index, line_half_width};
 use super::{LINE_FEATHER_PAD, shadow_extent};
 use crate::color::Rgba;
 use crate::geometry::Rect;
-use crate::glass::{LevelPlan, level_plan, reach_px};
+use crate::glass::{LENS_BEND, LevelPlan, level_plan, reach_px};
 
 /// The most a glass surface saturates the colours behind it: a [`Glass::saturation`] above it
 /// is this, one below 0 is 0.
@@ -21,8 +21,8 @@ pub const MAX_GLASS_SATURATION: f32 = 4.0;
 pub const MAX_GLASS_LIFT: f32 = 2.0;
 
 /// The widest band at a glass surface's edge, in px: the lens ([`Glass::lens_px`]), the border
-/// ([`Glass::border_width`]), the specular line and the glow ([`GlassBand::width_px`]). A wider
-/// one is this, a negative one 0. It bounds how far a glass surface reaches past its bounds.
+/// ([`Glass::border_width`]), the rim highlight ([`Glass::highlight_width_px`]), the specular line
+/// and the glow ([`GlassBand::width_px`]). A wider one is this, a negative one 0.
 pub const MAX_GLASS_BAND_PX: f32 = 256.0;
 
 /// The largest blur a glass surface asks for, in px ([`Glass::blur_px`]): a larger one is this,
@@ -80,14 +80,17 @@ pub struct Glass {
     /// The sigma of the Gaussian the blur stands for, in px. The blur runs at half size, from
     /// the level plan of half this sigma.
     pub blur_px: f32,
-    /// How far in from the edge the lens bends the backdrop, in px.
+    /// How far in from the edge the lens bends the backdrop, in px: the rim shows what lies further
+    /// in, mirrored. At most a quarter of the shorter side bends.
     pub lens_px: f32,
     /// The saturation of the blurred backdrop: 1.0 leaves it, 0.0 is grey.
     pub saturation: f32,
     /// The contrast and brightness of the blurred backdrop.
     pub lift: GlassLift,
-    /// The rim highlight's four stops.
-    pub highlight: [GlassStop; 4],
+    /// The rim highlight's five stops, in order of their positions.
+    pub highlight: [GlassStop; 5],
+    /// How far the rim highlight reaches in from the edge, in px; 0 draws none.
+    pub highlight_width_px: f32,
     /// The bright line inside the top and left edges.
     pub specular: GlassBand,
     /// The brighter band near the edge.
@@ -95,6 +98,10 @@ pub struct Glass {
     /// Draw the fallback fill only, with no backdrop: for a surface over something that must
     /// not show through it.
     pub fallback_only: bool,
+    /// How much of the finished glass is drawn over what lies under it: 1.0 the whole, 0.0 nothing.
+    /// The blur, the tint and the light fade as one, and the sharp content shows through by the
+    /// rest. The fallback fades by it too.
+    pub opacity: f32,
 }
 
 /// `v` within `0.0..=max`; infinities go to the nearer end. The caller has dropped NaN.
@@ -102,8 +109,8 @@ fn within(v: f32, max: f32) -> f32 {
     v.clamp(0.0, max)
 }
 
-/// `g` with every number brought within its bound, or `None` when it cannot be drawn: a NaN
-/// anywhere, or a value of its bounds or radii that is not finite.
+/// `g` with every number brought within its bound, or `None` when it draws nothing: a NaN
+/// anywhere, a value of its bounds or radii that is not finite, or an opacity of 0.
 fn checked(g: Glass) -> Option<Glass> {
     let shape = [g.bounds.x, g.bounds.y, g.bounds.w, g.bounds.h];
     if !shape.iter().chain(&g.radii).all(|v| v.is_finite()) {
@@ -112,6 +119,7 @@ fn checked(g: Glass) -> Option<Glass> {
     let stops = g.highlight.iter().flat_map(|s| [s.position, s.alpha]);
     let rest = [
         g.border_width,
+        g.highlight_width_px,
         g.blur_px,
         g.lens_px,
         g.saturation,
@@ -121,8 +129,9 @@ fn checked(g: Glass) -> Option<Glass> {
         g.specular.alpha,
         g.glow.width_px,
         g.glow.alpha,
+        g.opacity,
     ];
-    if rest.into_iter().chain(stops).any(f32::is_nan) {
+    if rest.into_iter().chain(stops).any(f32::is_nan) || g.opacity <= 0.0 {
         return None;
     }
     let band = |b: GlassBand| GlassBand {
@@ -131,6 +140,7 @@ fn checked(g: Glass) -> Option<Glass> {
     };
     Some(Glass {
         border_width: within(g.border_width, MAX_GLASS_BAND_PX),
+        highlight_width_px: within(g.highlight_width_px, MAX_GLASS_BAND_PX),
         blur_px: within(g.blur_px, MAX_GLASS_BLUR_PX),
         lens_px: within(g.lens_px, MAX_GLASS_BAND_PX),
         saturation: within(g.saturation, MAX_GLASS_SATURATION),
@@ -144,6 +154,7 @@ fn checked(g: Glass) -> Option<Glass> {
         }),
         specular: band(g.specular),
         glow: band(g.glow),
+        opacity: within(g.opacity, 1.0),
         ..g
     })
 }
@@ -153,14 +164,13 @@ pub(crate) fn glass_plan(g: &Glass) -> LevelPlan {
     level_plan(g.blur_px / 2.0)
 }
 
-/// How far past its bounds anything drawn can reach a pixel of `g`, in px: the level plan's
-/// reach (the half-size read, the blur and the composite's read) and the lens. 0 for a glass
-/// that draws its fallback only, which reads no backdrop.
-pub(crate) fn glass_reach_px(g: &Glass) -> f32 {
-    if g.fallback_only {
-        return 0.0;
-    }
-    reach_px(glass_plan(g)) + g.lens_px
+/// How far in from the edge the lens of `g` bends the backdrop, in px: [`Glass::lens_px`], held to
+/// a quarter of the shorter side. The sample moves inward by at most [`LENS_BEND`] times this, so
+/// it never passes the middle of the surface, where the bends of two opposite edges would meet in a
+/// seam. The instance carries this number and the reach reads it.
+pub(crate) fn glass_lens_px(g: &Glass) -> f32 {
+    let shorter = g.bounds.w.abs().min(g.bounds.h.abs());
+    g.lens_px.min(shorter / 2.0 / LENS_BEND)
 }
 
 /// `b` grown by `by` on every side.
@@ -178,9 +188,20 @@ pub(crate) fn glass_visible(c: &Clipped<Glass>) -> Bounds {
     Bounds::covered(c.item.bounds).intersect(Bounds::of(c.clip))
 }
 
-/// Where anything drawn can reach a pixel `c` draws: its visible part grown by its reach.
+/// Where anything drawn can reach a pixel `c` draws. A pixel reads the blurred backdrop up to the
+/// lens's bend away, inward, so inside the bounds: the visible part grown by the bend and cut to
+/// the bounds holds every place read. That part grown by the level plan's reach (the half-size
+/// read, the blur and the composite's read) holds what those places show. Where a clip cuts the
+/// surface near its rim, the rim still reads under the part the clip hides, so content there
+/// counts. A glass that draws its fallback only reads no backdrop: its visible part.
 pub(crate) fn glass_reach(c: &Clipped<Glass>) -> Bounds {
-    grown(glass_visible(c), glass_reach_px(&c.item))
+    let visible = glass_visible(c);
+    if c.item.fallback_only {
+        return visible;
+    }
+    let read = grown(visible, LENS_BEND * glass_lens_px(&c.item));
+    let read = read.intersect(Bounds::covered(c.item.bounds));
+    grown(read, reach_px(glass_plan(&c.item)))
 }
 
 /// Where a primitive drawn before a glass surface draws, as the backdrop sees it.
@@ -194,50 +215,66 @@ impl Scene {
     /// pushed after it, over it.
     ///
     /// It starts a new layer unless the current layer holds only shadows and glass, so it draws
-    /// after everything pushed before it but those shadows; they are not in its backdrop. When
-    /// it starts one and nothing of a later kind in the current layer meets the layer's last
-    /// shadow (its own shadow, pushed just before it, as a rule), the new layer starts at that
-    /// shadow, which then draws under it and out of its backdrop too: the shadow overlaps
-    /// nothing it moves past, so no pixel changes. It is
-    /// placed with its reach: what is left of it inside the clip grown by the blur's reach and
-    /// the lens ([`MAX_GLASS_BAND_PX`] bounds the lens). A shadow pushed later that meets the
-    /// reach starts a new layer, as one that meets a later kind's extent does.
+    /// after everything pushed before it but those shadows; they are not in its backdrop. When it
+    /// starts one and nothing of a later kind in the current layer meets the layer's last shadow
+    /// (its own shadow, pushed just before it, as a rule), the new layer starts at that shadow,
+    /// which then draws under it and out of its backdrop too: the shadow overlaps nothing it moves
+    /// past, so no pixel changes. It is placed with its reach: the part of it that its visible
+    /// pixels read through the lens, grown by the blur's reach. A shadow pushed later that meets
+    /// the reach starts a new layer, as one that meets a later kind's extent does.
     ///
     /// It is dropped, drawing nothing and starting no layer, when a value of its bounds or radii
-    /// is not finite, when any of its numbers is NaN, or when it lies wholly outside the clip or
-    /// has no area. A negative blur, lens or band width is 0. The blur is at most
-    /// [`MAX_GLASS_BLUR_PX`], each band width at most [`MAX_GLASS_BAND_PX`], the saturation
+    /// is not finite, when any of its numbers is NaN, when its opacity is 0 or less, or when it lies
+    /// wholly outside the clip or has no area. A negative blur, lens or band width is 0. The blur is
+    /// at most [`MAX_GLASS_BLUR_PX`], each band width at most [`MAX_GLASS_BAND_PX`], the saturation
     /// within `0..=`[`MAX_GLASS_SATURATION`], each lift within `0..=`[`MAX_GLASS_LIFT`], and every
-    /// alpha and stop position within `0..=1`.
+    /// alpha, stop position and opacity within `0..=1`.
     ///
-    /// No backend runs the glass pass: each draws the surface as a quad of its
-    /// [`Glass::fallback`] fill and its border, in the surface's place in the draw order.
+    /// Metal draws it as glass in a build with the crate's `glass` feature. Vulkan, Metal without the
+    /// feature, and Metal for a surface past one of the pass's bounds draw it as a quad of its
+    /// [`Glass::fallback`] fill and its border, both faded by [`Glass::opacity`], in the surface's
+    /// place in the draw order.
     pub fn push_glass(&mut self, g: Glass) {
-        let Some(g) = checked(g) else {
-            return;
-        };
-        let reach = glass_reach_px(&g);
-        if let Some(clip) = self.place_glass(g.bounds, reach) {
-            self.glass.push(Clipped {
-                item: g,
-                clip,
-                darken: self.darken,
-            });
+        if let Some(c) = self.clipped_glass(g) {
+            self.place_glass(&c);
+            self.glass.push(c);
         }
     }
 
-    /// [`Scene::place`] for a glass surface: dropped by its bounds, a new layer when any later
-    /// kind is in the current layer, and its extent recorded grown by `reach`.
-    fn place_glass(&mut self, bounds: Rect, reach: f32) -> Option<Rect> {
-        let clip = self.clip();
-        let covered = Bounds::covered(bounds);
-        if covered.is_empty() {
-            return None;
-        }
-        let drawn = covered.intersect(Bounds::of(clip));
-        if drawn.is_empty() {
-            return None;
-        }
+    /// The rectangle, in px, whose content can show through `g` if it were pushed now: the part of
+    /// it that its pixels inside the current clip read through the lens (some of it can lie outside
+    /// the clip), grown by the blur's reach, from the values as
+    /// [`Scene::push_glass`] holds them to their bounds. Nothing outside it changes a pixel of the
+    /// glass. [`Glass::fallback_only`] is not read, so a caller asks before it decides that flag.
+    /// `None` when [`Scene::push_glass`] drops `g`. It changes nothing.
+    pub fn glass_reach(&self, g: &Glass) -> Option<Rect> {
+        let c = self.clipped_glass(Glass {
+            fallback_only: false,
+            ..*g
+        })?;
+        let reach = glass_reach(&c);
+        Some(Rect {
+            x: reach.x0,
+            y: reach.y0,
+            w: reach.x1 - reach.x0,
+            h: reach.y1 - reach.y0,
+        })
+    }
+
+    /// `g` as the scene keeps it: its numbers within their bounds, under the current clip and
+    /// darken. `None` when it cannot be drawn ([`checked`]) or nothing of it is inside the clip.
+    fn clipped_glass(&self, g: Glass) -> Option<Clipped<Glass>> {
+        let c = Clipped {
+            item: checked(g)?,
+            clip: self.clip(),
+            darken: self.darken,
+        };
+        (!glass_visible(&c).is_empty()).then_some(c)
+    }
+
+    /// [`Scene::place`] for a glass surface: a new layer when any later kind is in the current
+    /// layer, and its extent recorded as its reach.
+    fn place_glass(&mut self, c: &Clipped<Glass>) {
         let k = kind_index(Kind::Glass);
         if self.drawn[k + 1..].iter().any(|later| !later.is_empty()) {
             let own_shadow = self.last_shadow_uncovered();
@@ -247,9 +284,8 @@ impl Scene {
                 starts[kind_index(Kind::Shadow)] -= 1;
             }
         }
-        self.drawn[k] = self.drawn[k].union(grown(drawn, reach));
-        self.painted = self.painted.union(drawn);
-        Some(clip)
+        self.drawn[k] = self.drawn[k].union(glass_reach(c));
+        self.painted = self.painted.union(glass_visible(c));
     }
 
     /// Whether the current layer's last shadow has nothing of a later kind of the layer over

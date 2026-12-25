@@ -31,15 +31,15 @@ use objc2_ui_kit::{
     UIResponder, UIView,
 };
 
+use super::UikitPort;
 use super::actions::CustomAction;
 use super::container::{UikitShared, array_of, element_for, view_object, view_of};
-use super::lookup::Lookup;
 use super::symbols;
-use crate::accessibility::Target;
 use crate::accessibility::mapping::{
     self, ContainerKind, ElementRule, Frame, TraitSet, custom_actions, element_children,
     scroll_action,
 };
+use crate::accessibility::{ElementPort, Lookup, Target};
 
 /// An element's state: the way to its node.
 pub(crate) struct ElementIvars {
@@ -50,7 +50,7 @@ define_class!(
     // SAFETY: `UIAccessibilityElement` asks of a subclass only that its designated initializer,
     // `initWithAccessibilityContainer:`, runs, which `Element::new` does. `Element`'s `Drop`
     // (below) calls no overridden method and retains nothing: it releases the lookup's weak
-    // reference. Its ivars have no drop glue (`lookup.rs`), so a method the superclass's
+    // reference. Its ivars have no drop glue (`accessibility/lookup/mod.rs`), so a method the superclass's
     // `dealloc` calls afterwards reads valid ivars and answers nothing.
     #[unsafe(super(UIAccessibilityElement, UIResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -73,7 +73,7 @@ define_class!(
         /// since the tree's shape changes under a kept element.
         #[unsafe(method_id(accessibilityContainer))]
         fn container(&self) -> Option<Retained<AnyObject>> {
-            self.answer(|mtm, shared| match self.lookup().container(shared)? {
+            self.answer(|mtm, shared| match self.lookup().container(shared, UikitPort::NESTED)? {
                 Target::Element(id) => element_for(mtm, shared, id).map(Element::into_object),
                 Target::View => view_of(shared).map(view_object),
             })

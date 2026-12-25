@@ -11,6 +11,9 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "file-picker", "files", "plugin"]
 categories = ["filesystem", "gui"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
 
 # What the app's build checks against its manifest and the plugin's platform half: the channel,
 # whether its messages are sensitive, and the largest message (`MAX_MESSAGE_BYTES`: the largest

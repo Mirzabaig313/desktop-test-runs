@@ -97,6 +97,37 @@ fn quads(app: &TestApp) -> Vec<QuadInstance> {
     testing::instances(app.scene()).quads
 }
 
+/// A filled box of the last frame: a quad, or a glass surface as the fallback it stands in for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FilledBox {
+    bounds: [f32; 4],
+    radii: [f32; 4],
+    fill: [f32; 4],
+    border: [f32; 4],
+    border_width: f32,
+}
+
+/// The filled boxes of the last frame: a surface of glass is a quad with core's `glass` feature
+/// off and a glass surface with it on, and a test of the widgets holds both ways.
+fn boxes(app: &TestApp) -> Vec<FilledBox> {
+    let i = testing::instances(app.scene());
+    let quads = i.quads.iter().map(|q| FilledBox {
+        bounds: q.bounds,
+        radii: q.radii,
+        fill: q.fill,
+        border: q.border,
+        border_width: q.border_width,
+    });
+    let glass = i.glass.iter().map(|g| FilledBox {
+        bounds: g.bounds,
+        radii: g.radii,
+        fill: g.fallback,
+        border: g.border,
+        border_width: g.border_width,
+    });
+    quads.chain(glass).collect()
+}
+
 fn quad_fills(app: &mut App) -> Vec<[f32; 4]> {
     let frame = app.frame(0).expect("a frame");
     testing::instances(&frame.scene)
@@ -657,6 +688,7 @@ mod slider;
 mod snackbar;
 mod snackbar_text;
 mod soft;
+mod surfaces;
 mod switch;
 mod tab_bar;
 mod target_reach;

@@ -112,6 +112,27 @@ fn checked_character(code: i32, character: u32) -> Option<Option<char>> {
         .map(Some)
 }
 
+/// The state the press `key` with `character` and `modifiers` is routed by, given the target's own
+/// state `field` and whether the focused field's `menu` takes keys (`App::menu_keys_wanted`). Escape
+/// and Space are the menu's then, and go to the app as with no field: in a focused field both are
+/// the text system's. Every other key goes the field's way, where the app offers the arrows and
+/// Return to the menu first.
+pub(crate) fn state_for_menu(
+    key: i32,
+    character: u32,
+    modifiers: i32,
+    field: FieldState,
+    menu: bool,
+) -> FieldState {
+    let named = key == KEY_ESCAPE || (key == KEY_CHARACTER && character == u32::from(' '));
+    let in_field = matches!(field, FieldState::Focused | FieldState::FocusedBare);
+    if menu && in_field && named && modifiers == 0 {
+        FieldState::None
+    } else {
+        field
+    }
+}
+
 /// What the key press `key` with `character` and `modifiers` does while the keyboard's target is
 /// in state `field`. `None` refuses the call: a key code or modifier bit the header does not
 /// name, a character that is not a scalar or is a control character, or a character with a key

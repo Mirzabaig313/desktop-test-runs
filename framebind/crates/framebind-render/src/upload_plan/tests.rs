@@ -294,3 +294,150 @@ fn plans_read_only_their_atlas() {
     assert_eq!(none.staging_bytes, 7);
     assert!(none.warnings.is_empty());
 }
+
+/// A fixed sequence of numbers for the random streams (xorshift).
+struct Random(u64);
+
+impl Random {
+    /// A number below `limit`.
+    fn below(&mut self, limit: u32) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 32) as u32 % limit
+    }
+}
+
+/// An atlas texture as the stream describes it, step by step: what a plan must end with.
+struct Model {
+    atlas: Atlas,
+    side: u32,
+    texels: Vec<u8>,
+}
+
+impl Model {
+    fn write(&mut self, [x, y, w, h]: [u32; 4], data: &[u8]) {
+        let texel = self.atlas.bytes_per_texel();
+        let row_bytes = w as usize * texel;
+        for row in 0..h as usize {
+            let at = ((y as usize + row) * self.side as usize + x as usize) * texel;
+            self.texels[at..at + row_bytes].copy_from_slice(&data[row * row_bytes..][..row_bytes]);
+        }
+    }
+
+    fn restart(&mut self, side: u32) {
+        self.side = side;
+        let texels = side as usize * side as usize * self.atlas.bytes_per_texel();
+        self.texels = vec![0; texels];
+    }
+
+    /// The model with `plan` applied, the regions of a copy last to first: their order is open.
+    fn planned(&self, plan: &UploadPlan<'_>) -> Model {
+        let mut planned = Model {
+            texels: self.texels.clone(),
+            ..*self
+        };
+        if plan.resize.is_some() || plan.clear {
+            planned.restart(plan.resize.unwrap_or(self.side));
+        }
+        for copy in plan.copies() {
+            for r in copy.iter().rev() {
+                planned.write([r.x, r.y, r.w, r.h], r.data);
+            }
+        }
+        planned
+    }
+
+    /// A random step a glyph atlas can send, and any region besides, applied to the model.
+    fn step(&mut self, random: &mut Random) -> Vec<TextureUpload> {
+        let (atlas, side) = (self.atlas, self.side);
+        match random.below(24) {
+            0 => {
+                self.restart(1 + random.below(80));
+                vec![TextureUpload::resize(atlas, self.side)]
+            }
+            // A grow: the new side, then the old pixels.
+            1 if side <= 80 => {
+                let old = std::mem::take(&mut self.texels);
+                self.restart(side * 2);
+                self.write([0, 0, side, side], &old);
+                let old_square = TextureUpload::region(atlas, 0, 0, side, side, old);
+                vec![TextureUpload::resize(atlas, side * 2), old_square]
+            }
+            2 => {
+                self.restart(side);
+                vec![TextureUpload::clear(atlas)]
+            }
+            // A repack: every pixel again, some moved.
+            3 => {
+                self.texels.rotate_left(side as usize);
+                let all = self.texels.clone();
+                vec![TextureUpload::region(atlas, 0, 0, side, side, all)]
+            }
+            _ => {
+                let (x, y) = (random.below(side), random.below(side));
+                let w = 1 + random.below((side - x).min(12));
+                let h = 1 + random.below((side - y).min(12));
+                let bytes = w as usize * h as usize * atlas.bytes_per_texel();
+                let data: Vec<u8> = (0..bytes).map(|_| random.below(256) as u8).collect();
+                self.write([x, y, w, h], &data);
+                vec![TextureUpload::region(atlas, x, y, w, h, data)]
+            }
+        }
+    }
+}
+
+/// Whatever comes after what, no copy has two regions that overlap, and the texture ends with what
+/// the steps say, in whatever order the regions of a copy are written.
+#[test]
+fn no_copy_writes_a_texel_twice() {
+    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    let mut overlapping_plans = 0;
+    for atlas in [Atlas::Grey, Atlas::Color] {
+        let mut model = Model {
+            atlas,
+            side: 0,
+            texels: Vec::new(),
+        };
+        model.restart(16);
+        for frame in 0..3_000 {
+            let before = Model {
+                texels: model.texels.clone(),
+                ..model
+            };
+            let mut uploads = Vec::new();
+            for _ in 0..random.below(12) {
+                uploads.extend(model.step(&mut random));
+            }
+            let plan = plan_uploads(&uploads, atlas, Some(before.side), 4096, 0);
+            assert!(plan.warnings.is_empty());
+            for copy in plan.copies() {
+                for (i, a) in copy.iter().enumerate() {
+                    let hit = copy[..i].iter().find(|b| a.overlaps(b));
+                    assert!(hit.is_none(), "frame {frame}: {a:?} and {hit:?}");
+                }
+            }
+            let copied: usize = plan.copies().map(<[_]>::len).sum();
+            assert_eq!(copied, plan.regions.len(), "each region once");
+            let planned = before.planned(&plan);
+            assert_eq!(planned.side, model.side);
+            assert!(planned.texels == model.texels, "frame {frame}");
+            overlapping_plans += usize::from(plan.copies().count() > 1);
+        }
+    }
+    assert!(overlapping_plans > 1_000, "only {overlapping_plans}");
+}
+
+/// The first page of new text after a grow is two copies: the old square, then all the glyphs,
+/// which only touch each other.
+#[test]
+fn glyphs_side_by_side_share_a_copy() {
+    let mut uploads = vec![TextureUpload::Resize(2048), region(0, 0, 1024, 1024)];
+    let glyphs = (0..800).map(|i| region(i % 40 * 51, 700 + i / 40 * 51, 51, 51));
+    uploads.extend(glyphs);
+    let plan = plan_uploads(&uploads, Atlas::Grey, Some(1024), 4096, 0);
+    let copies: Vec<usize> = plan.copies().map(<[_]>::len).collect();
+    assert_eq!(copies, [1, 800]);
+    // No region, no copy.
+    assert_eq!(UploadPlan::default().copies().count(), 0);
+}

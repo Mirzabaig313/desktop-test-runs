@@ -2,6 +2,8 @@
 //! filter type, and its bytes are undone in place from the byte one pixel to the left (`a`),
 //! the byte above (`b`) and the byte above that one (`c`), all of them 0 off the image.
 
+use std::hint::select_unpredictable;
+
 use super::PngError;
 
 /// The bytes above the first row: all 0, as many as the longest row has.
@@ -83,38 +85,73 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     if pc < distance { c } else { nearer }
 }
 
-/// Paeth for 4 bytes a pixel (RGBA, 8 bits), a pixel at a time, with the pixel to the left and
-/// the one above it kept in locals rather than read back from the row just written, the four
-/// bytes worked out side by side in 16 bits ([`paeth`]'s choice: `|p - a|` is `|b - c|`,
-/// `|p - b|` is `|a - c|`, `|p - c|` is `|a + b - 2c|`). Before the first pixel both are 0, and
-/// the predictor of `(0, b, 0)` is `b`, the byte above, as the specification has it.
+/// Paeth for 4 bytes a pixel (RGBA, 8 bits). Clear pixels at the start of the row under clear ones
+/// stay clear, and so do those at its end when the pixel before them is: the ground of an emoji,
+/// left out.
 fn paeth_pixels(row: &mut [u8], above: &[u8]) {
-    // Each channel's left and corner bytes in plain locals rather than arrays, so a compiler
-    // that does not split arrays keeps them in registers; the four chains are independent.
-    let (mut l0, mut l1, mut l2, mut l3) = (0i16, 0i16, 0i16, 0i16);
-    let (mut c0, mut c1, mut c2, mut c3) = (0i16, 0i16, 0i16, 0i16);
-    let pixels = row.as_chunks_mut::<4>().0.iter_mut();
-    for (pixel, up) in pixels.zip(above.as_chunks::<4>().0) {
-        let [u0, u1, u2, u3] = up.map(i16::from);
-        l0 = paeth_add(pixel[0], l0, u0, c0);
-        l1 = paeth_add(pixel[1], l1, u1, c1);
-        l2 = paeth_add(pixel[2], l2, u2, c2);
-        l3 = paeth_add(pixel[3], l3, u3, c3);
-        *pixel = [l0 as u8, l1 as u8, l2 as u8, l3 as u8];
-        (c0, c1, c2, c3) = (u0, u1, u2, u3);
+    let (row, above) = (row.as_chunks_mut::<16>(), above.as_chunks::<16>());
+    let clear = |(pixels, ups): (&[u8; 16], &[u8; 16])| {
+        u128::from_ne_bytes(*pixels) | u128::from_ne_bytes(*ups) == 0
+    };
+    let fours = || row.0.iter().zip(above.0);
+    let start = fours().position(|four| !clear(four)).unwrap_or(row.0.len());
+    let end = fours()
+        .rposition(|four| !clear(four))
+        .map_or(start, |last| last + 1);
+    let mut before = paeth_run(
+        row.0[start..end].as_flattened_mut(),
+        above.0[start..end].as_flattened(),
+        [[0; 4]; 2],
+    );
+    if before != [[0; 4]; 2] {
+        before = paeth_run(
+            row.0[end..].as_flattened_mut(),
+            above.0[end..].as_flattened(),
+            before,
+        );
     }
+    paeth_run(row.1, above.1, before);
 }
 
-/// `raw` plus [`paeth`]'s predictor of `a`, `b` and `c` (bytes held in 16 bits), as a byte in
-/// 16 bits.
+/// [`paeth_pixels`] for some pixels of a row, a pixel at a time: `before` is the pixel to their left
+/// and the one above that, a byte a channel, and so is what it gives. Before the first pixel both
+/// are 0, and the predictor of `(0, b, 0)` is `b`, the byte above, as the specification has it.
+fn paeth_run(row: &mut [u8], above: &[u8], before: [[i32; 4]; 2]) -> [[i32; 4]; 2] {
+    // Each channel's left and corner bytes in plain locals rather than arrays, so a compiler
+    // that does not split arrays keeps them in registers; the four chains are independent.
+    let [
+        [mut l0, mut l1, mut l2, mut l3],
+        [mut c0, mut c1, mut c2, mut c3],
+    ] = before;
+    let pixels = row.as_chunks_mut::<4>().0.iter_mut();
+    for (pixel, up) in pixels.zip(above.as_chunks::<4>().0) {
+        let (raw, up) = (u32::from_le_bytes(*pixel), u32::from_le_bytes(*up));
+        let channel = |k: u32| (up >> (8 * k) & 0xFF) as i32;
+        let (u0, u1, u2, u3) = (channel(0), channel(1), channel(2), channel(3));
+        l0 = paeth_add(raw, l0, u0, c0);
+        l1 = paeth_add(raw >> 8, l1, u1, c1);
+        l2 = paeth_add(raw >> 16, l2, u2, c2);
+        l3 = paeth_add(raw >> 24, l3, u3, c3);
+        *pixel = (l0 | l1 << 8 | l2 << 16 | l3 << 24).to_le_bytes();
+        (c0, c1, c2, c3) = (u0, u1, u2, u3);
+    }
+    [[l0, l1, l2, l3], [c0, c1, c2, c3]]
+}
+
+/// The low byte of `raw` plus [`paeth`]'s predictor of `a`, `b` and `c`, all of them bytes, as a
+/// byte. Each pixel waits for the `a` of the one before, so what `b` and `c` alone decide is worked
+/// out apart: the predictor is `a` unless `a` lies between `b` and `3c - 2b`, and there it is
+/// whichever of `b` and `c` is nearer to `a + b - c`, the larger from `half` on.
 #[inline(always)]
-fn paeth_add(raw: u8, a: i16, b: i16, c: i16) -> i16 {
-    let to_a = (b - c).abs();
-    let to_b = (a - c).abs();
-    let to_c = (a + b - 2 * c).abs();
-    let (nearer, distance) = if to_b < to_a { (b, to_b) } else { (a, to_a) };
-    let predicted = if to_c < distance { c } else { nearer };
-    (i16::from(raw) + predicted) & 0xFF
+fn paeth_add(raw: u32, a: i32, b: i32, c: i32) -> i32 {
+    let turn = 3 * c - 2 * b;
+    let (low, high) = (b.min(turn), b.max(turn));
+    // Half of `3c - b`, up when `b` takes the tie at it, else the whole number after it.
+    let half = (3 * c - b + 2 - i32::from(b >= c)) >> 1;
+    // Selects rather than branches, which a row's bytes mispredict.
+    let nearer = select_unpredictable(a >= half, b.max(c), b.min(c));
+    let predicted = select_unpredictable((low < a) & (a < high), nearer, a);
+    (raw as i32).wrapping_add(predicted) & 0xFF
 }
 
 /// Sub for 4 bytes a pixel, a pixel at a time, with the pixel to the left in a local.

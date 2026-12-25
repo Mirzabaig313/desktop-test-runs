@@ -10,6 +10,7 @@ use framebind_core::{
     BuildCx, Easing, ElementId, Rgba, Signal, Ticker, app_local, signal, ticker, untrack,
 };
 
+use crate::material::Surface;
 use crate::theme::{ColorRole, Colors};
 
 /// How long a hover fill takes to appear, and to go.
@@ -182,6 +183,17 @@ pub(crate) fn quiet_hover(c: &Colors, rest: ColorRole, pressed: Rgba) -> Rgba {
     } else {
         over(c.hover, under)
     }
+}
+
+/// `surface`, a floating control's, as it is while the control is pressed or under the pointer at the
+/// strength `hover`: `FillPressed` or `Hover` over what it is filled with.
+pub(crate) fn touched(surface: Surface, c: &Colors, pressed: bool, hover: f32) -> Surface {
+    surface.recoloured(|rest| {
+        if pressed {
+            return over(c.fill_pressed, Some(rest));
+        }
+        blended(Some(rest), over(c.hover, Some(rest)), hover).unwrap_or(rest)
+    })
 }
 
 /// `top` painted over `under`, as one colour. A look's `Hover` may be see-through, and it is drawn

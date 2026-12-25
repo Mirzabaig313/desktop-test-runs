@@ -8,6 +8,7 @@ avatar.rs: Avatar::selected
 avatar.rs: fn avatar
 avatar.rs: struct Avatar
 button.rs: Button::enabled
+button.rs: Button::floating
 button.rs: Button::on_tap
 button.rs: Button::selected
 button.rs: Button::variant
@@ -293,6 +294,7 @@ icon.rs: Icon::size
 icon.rs: fn icon
 icon.rs: struct Icon
 icon_button.rs: IconButton::enabled
+icon_button.rs: IconButton::floating
 icon_button.rs: IconButton::on_tap
 icon_button.rs: IconButton::toggled
 icon_button.rs: IconButton::variant
@@ -478,10 +480,12 @@ lib.rs: use radio::radio
 lib.rs: use radio::radio_group
 lib.rs: use scaffold::Scaffold
 lib.rs: use scaffold::scaffold
+lib.rs: use scroll::ContentInset
 lib.rs: use scroll::ScrollBar
 lib.rs: use scroll::ScrollHandle
 lib.rs: use scroll::ScrollPhase
 lib.rs: use scroll::ScrollView
+lib.rs: use scroll::bars_inset
 lib.rs: use scroll::scroll_view
 lib.rs: use search_field::SearchField
 lib.rs: use search_field::search_field
@@ -536,6 +540,7 @@ lib.rs: use top_bar::TopBar
 lib.rs: use top_bar::top_bar
 lib.rs: use width_layout::WidthLayout
 lib.rs: use width_layout::width_layout
+list/mod.rs: VirtualList::content_inset
 list/mod.rs: VirtualList::extent
 list/mod.rs: VirtualList::handle
 list/mod.rs: VirtualList::key
@@ -543,6 +548,7 @@ list/mod.rs: VirtualList::measured
 list/mod.rs: VirtualList::offset
 list/mod.rs: VirtualList::on_phase
 list/mod.rs: VirtualList::scroll_bar
+list/mod.rs: VirtualList::under_bars
 list/mod.rs: fn virtual_list
 list/mod.rs: struct VirtualList
 look.rs: Accent.dark
@@ -555,10 +561,12 @@ look.rs: Look::with_adjust
 look.rs: LookInput.accent
 look.rs: LookInput.dark
 look.rs: LookInput.density
+look.rs: LookInput.glass_material
 look.rs: LookInput.increase_contrast
 look.rs: LookInput.power_saving
 look.rs: LookInput.reduce_transparency
 look.rs: LookInput::new
+look.rs: LookInput::with_glass_material
 look.rs: ThemeSource::get
 look.rs: const DEFAULT_LOOK
 look.rs: const SOFT
@@ -568,14 +576,13 @@ look.rs: struct Accent
 look.rs: struct Look
 look.rs: struct LookInput
 look.rs: struct ThemeSource
-material.rs: GlassTokens.blur_dp
-material.rs: GlassTokens.border
-material.rs: GlassTokens.fallback
-material.rs: GlassTokens.highlight
-material.rs: GlassTokens.lens_dp
-material.rs: GlassTokens.tint
-material.rs: GlassTokens.tint_clear
+material.rs: GlassTokens.clear
+material.rs: GlassTokens.standard
+material.rs: GlassTokens.tinted
+material.rs: GlassTokens::at
 material.rs: GlassTokens::new
+material.rs: GlassTokens::with_clear
+material.rs: GlassTokens::with_tinted
 material.rs: Material::Glass
 material.rs: Material::Solid
 material.rs: Material::fill
@@ -584,14 +591,17 @@ material.rs: MaterialRole::Card
 material.rs: MaterialRole::Floating
 material.rs: MaterialRole::Sheet
 material.rs: MaterialRole::Sidebar
+material.rs: MaterialRole::Snackbar
 material.rs: Materials.bar
 material.rs: Materials.card
 material.rs: Materials.floating
 material.rs: Materials.sheet
 material.rs: Materials.sidebar
+material.rs: Materials.snackbar
 material.rs: Materials::get
 material.rs: Materials::new
 material.rs: Materials::with_sidebar
+material.rs: Materials::with_snackbar
 material.rs: enum Material
 material.rs: enum MaterialRole
 material.rs: struct GlassTokens
@@ -645,6 +655,13 @@ scroll/handle.rs: ScrollHandle::jump_to
 scroll/handle.rs: ScrollHandle::jump_to_row
 scroll/handle.rs: ScrollHandle::new
 scroll/handle.rs: struct ScrollHandle
+scroll/inset.rs: ContentInset::ZERO
+scroll/inset.rs: ContentInset::end
+scroll/inset.rs: ContentInset::new
+scroll/inset.rs: ContentInset::start
+scroll/inset.rs: fn bars_inset
+scroll/inset.rs: struct ContentInset
+scroll/mod.rs: ScrollView::content_inset
 scroll/mod.rs: ScrollView::extent
 scroll/mod.rs: ScrollView::fit
 scroll/mod.rs: ScrollView::handle
@@ -652,10 +669,13 @@ scroll/mod.rs: ScrollView::horizontal
 scroll/mod.rs: ScrollView::offset
 scroll/mod.rs: ScrollView::on_phase
 scroll/mod.rs: ScrollView::scroll_bar
+scroll/mod.rs: ScrollView::under_bars
 scroll/mod.rs: fn scroll_view
 scroll/mod.rs: struct ScrollView
 scroll/mod.rs: use bar::ScrollBar
 scroll/mod.rs: use handle::ScrollHandle
+scroll/mod.rs: use inset::ContentInset
+scroll/mod.rs: use inset::bars_inset
 scroll/mod.rs: use phase::ScrollPhase
 scroll/phase.rs: ScrollPhase::Animating
 scroll/phase.rs: ScrollPhase::Bouncing
@@ -747,6 +767,7 @@ text.rs: Text::color
 text.rs: Text::live
 text.rs: Text::max_lines
 text.rs: Text::name
+text.rs: Text::sensitive
 text.rs: Text::style
 text.rs: Text::weight
 text.rs: fn caption

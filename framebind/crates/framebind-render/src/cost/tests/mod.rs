@@ -629,8 +629,12 @@ fn a_kept_line_count_bounds_the_runs() {
     let surface = Size { w: 64, h: 64 };
     let s = mixed_batch();
     let draws = |kept| {
-        s.cost_routed(surface, ClipRouting::Clamped { kept_lines: kept })
-            .draws
+        s.cost_routed(
+            surface,
+            ClipRouting::Clamped { kept_lines: kept },
+            GlassForm::Fallback,
+        )
+        .draws
     };
     assert_eq!((draws(5), draws(3), draws(1), draws(0)), (4, 3, 1, 1));
     assert_eq!(draws(u32::MAX), s.cost_for(surface, &CLAMPED).draws);

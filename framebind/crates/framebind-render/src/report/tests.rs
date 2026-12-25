@@ -36,6 +36,7 @@ fn sample() -> FrameReport {
     report.ui_ns = 300_000;
     report.render_ns = 120_000;
     report.gpu_ns = Some(90_000);
+    report.glass_gpu_ns = Some(40_000);
     report.replay_median_ns = Some(70_000);
     report.damage_pixels = Some(24_336);
     report.hidden_pixels = Some(51_234);
@@ -170,6 +171,7 @@ fn the_line_has_one_key_per_field() {
         ui_ns,
         render_ns,
         gpu_ns,
+        glass_gpu_ns,
         replay_median_ns,
         damage_pixels,
         hidden_pixels,
@@ -258,6 +260,10 @@ fn the_line_has_one_key_per_field() {
             format!("{composite_area_px:.0}"),
         ),
         ("glass_reused".into(), reused.to_string()),
+        (
+            "glass_gpu_ns".into(),
+            glass_gpu_ns.expect("sample has one").to_string(),
+        ),
     ]);
     assert_eq!(tokens(&sample()), want);
 }
@@ -303,7 +309,7 @@ fn on(
         kept,
         extent,
         SIZE,
-        ClipRouting::FragmentTest,
+        (ClipRouting::FragmentTest, GlassForm::Fallback),
     )
 }
 
@@ -319,7 +325,7 @@ fn a_report_off_computes_no_cost() {
             Some(&scene),
             None,
             SIZE,
-            ClipRouting::FragmentTest,
+            (ClipRouting::FragmentTest, GlassForm::Fallback),
         );
     });
     assert_eq!(report, None);
@@ -379,12 +385,15 @@ fn the_cost_follows_the_routing_in_use() {
     let by = |routing| {
         FrameReport::of_kept_frame(true, 0, None, Some(&scene), None, SIZE, routing).expect("on")
     };
-    let tested = by(ClipRouting::FragmentTest);
+    let tested = by((ClipRouting::FragmentTest, GlassForm::Fallback));
     assert_eq!(tested.cost, scene.cost(SIZE));
     assert!(tested.cost.outside_clip.area_px > 0.0, "{:?}", tested.cost);
-    let cut = by(clamped);
+    let cut = by((clamped, GlassForm::Fallback));
     assert_eq!(cut.cost.outside_clip.area_px, 0.0);
-    assert_eq!(cut.cost, scene.cost_routed(SIZE, clamped));
+    assert_eq!(
+        cut.cost,
+        scene.cost_routed(SIZE, clamped, GlassForm::Fallback)
+    );
 }
 
 #[test]
@@ -403,7 +412,8 @@ fn the_report_line_ends_with_the_glass() {
     assert!(
         line.ends_with(
             " glass_surfaces=16 glass_backdrop_instances=17 glass_backdrop_area_px=180 \
-             glass_blur_area_px=190 glass_composite_area_px=200 glass_reused=21"
+             glass_blur_area_px=190 glass_composite_area_px=200 glass_reused=21 \
+             glass_gpu_ns=40000"
         ),
         "{line}"
     );

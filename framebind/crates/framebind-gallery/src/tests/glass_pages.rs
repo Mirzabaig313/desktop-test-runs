@@ -48,10 +48,15 @@ const FIELD_ROLES: [Role; 4] = [
 /// The gallery in `layout`, with the default look's tokens, `h` px tall. The Glass trees' tests
 /// share it.
 pub(super) fn phone_in(layout: Layout, h: u32) -> Phone {
+    phone_sized(layout, W, h)
+}
+
+/// [`phone_in`], `w` px wide.
+pub(super) fn phone_sized(layout: Layout, w: u32, h: u32) -> Phone {
     let app = app_on(
         move || gallery_with_looks(DEFAULT_LOOK, DEFAULT_LOOK, layout),
         painter(),
-        W,
+        w,
         h,
         SAFE,
     );

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use super::{APP, path};
+use crate::apple::profile::MAX_PROFILE_TEAMS;
 
 /// One call: the program, its arguments, what the fake tool answers and the file it leaves.
 #[derive(Clone)]
@@ -630,9 +631,60 @@ pub(super) fn profile_calls(identifier: &str) -> Vec<Step> {
     ]
 }
 
+/// The calls that read the profile's `TeamIdentifier` array, one entry a call: each of `teams`,
+/// then the call for the index after the last, which fails as `plutil` does for a missing index.
+/// With `MAX_PROFILE_TEAMS` entries there is no such call: the tool stops reading there.
+pub(super) fn team_calls(teams: &[&str]) -> Vec<Step> {
+    let mut calls: Vec<Step> = teams
+        .iter()
+        .enumerate()
+        .map(|(index, team)| {
+            step(
+                PLUTIL,
+                &[
+                    "-extract",
+                    &format!("TeamIdentifier.{index}"),
+                    "raw",
+                    "-o",
+                    "-",
+                    DECODED_FILE,
+                ],
+            )
+            .out(&format!("{team}\n"))
+        })
+        .collect();
+    if teams.len() < MAX_PROFILE_TEAMS {
+        calls.push(
+            step(
+                PLUTIL,
+                &[
+                    "-extract",
+                    &format!("TeamIdentifier.{}", teams.len()),
+                    "raw",
+                    "-o",
+                    "-",
+                    DECODED_FILE,
+                ],
+            )
+            .fails(),
+        );
+    }
+    calls
+}
+
 /// The `ios` route with a profile: the profile is checked early and read again at signing,
 /// which runs `codesign` with the entitlements file.
 pub(super) fn ios_profile_steps(identifier: &str, name: &str) -> Vec<Step> {
+    ios_profile_steps_of_team(identifier, name, None)
+}
+
+/// [`ios_profile_steps`] for an app whose `apple.team` is set: the early check also reads the
+/// profile's `TeamIdentifier` entries (`teams`), and the read at signing does not.
+pub(super) fn ios_profile_steps_of_team(
+    identifier: &str,
+    name: &str,
+    teams: Option<&[&str]>,
+) -> Vec<Step> {
     let base = ios_steps(false);
     let bundle = app("target/apple/ios/Payload/hello.app");
     let mut steps = Vec::new();
@@ -660,6 +712,9 @@ pub(super) fn ios_profile_steps(identifier: &str, name: &str) -> Vec<Step> {
         }
         if each.program.ends_with("rustup") {
             steps.extend(profile_calls(identifier));
+            if let Some(teams) = teams {
+                steps.extend(team_calls(teams));
+            }
         }
     }
     steps

@@ -98,6 +98,7 @@ app/images.rs: App::take_picture_uploads
 app/ime_geometry.rs: App::ime_offset_at
 app/ime_geometry.rs: App::ime_rect
 app/lifecycle.rs: App::set_active
+app/menu_keys.rs: App::menu_keys_wanted
 app/mod.rs: App::accessibility_action
 app/mod.rs: App::accessibility_tree
 app/mod.rs: App::accessibility_urgency
@@ -122,6 +123,7 @@ app/mod.rs: App::pointer
 app/mod.rs: App::recycle_scene
 app/mod.rs: App::repaint_all
 app/mod.rs: App::set_accessibility_active
+app/mod.rs: App::set_first_draws_bounded
 app/mod.rs: App::take_accessibility_change
 app/mod.rs: App::take_requests
 app/mod.rs: App::take_warnings
@@ -283,6 +285,12 @@ glass_level.rs: GlassLevel::TINTED
 glass_level.rs: GlassLevel::fraction
 glass_level.rs: GlassLevel::from_fraction
 glass_level.rs: struct GlassLevel
+glass_material.rs: GlassMaterial::Blur
+glass_material.rs: GlassMaterial::Clear
+glass_material.rs: GlassMaterial::Regular
+glass_material.rs: enum GlassMaterial
+glass_secrets.rs: BuildCx::mark_secret
+glass_secrets.rs: const MAX_GLASS_SECRETS
 host_actions/mod.rs: ActionError::Background
 host_actions/mod.rs: ActionError::BadText
 host_actions/mod.rs: ActionError::Empty
@@ -511,6 +519,8 @@ lib.rs: use framebind_render::renderer_config::RendererConfig
 lib.rs: use framebind_render::renderer_config::RendererStage
 lib.rs: use framebind_render::renderer_config::StageChoice
 lib.rs: use framebind_render::report::FrameReport
+lib.rs: use framebind_render::scene::GlassLift
+lib.rs: use framebind_render::scene::GlassStop
 lib.rs: use framebind_render::scene::Scene
 lib.rs: use framebind_text::DEFAULT_MAX_LEN_BYTES
 lib.rs: use framebind_text::EditBuffer
@@ -527,6 +537,8 @@ lib.rs: use gesture::LONG_PRESS_MS
 lib.rs: use gesture::PanEvent
 lib.rs: use gesture::PanPhase
 lib.rs: use glass_level::GlassLevel
+lib.rs: use glass_material::GlassMaterial
+lib.rs: use glass_secrets::MAX_GLASS_SECRETS
 lib.rs: use host_actions::ActionError
 lib.rs: use host_actions::Haptic
 lib.rs: use host_actions::MAX_SHARE_TEXT_BYTES
@@ -585,6 +597,7 @@ lib.rs: use semantics::ScrollStep
 lib.rs: use semantics::Semantics
 lib.rs: use style::FOCUS_RING_OFFSET_DP
 lib.rs: use style::FOCUS_RING_WIDTH_DP
+lib.rs: use style::GlassStyle
 lib.rs: use style::MAX_FOCUS_RING_DP
 lib.rs: use style::MAX_TRANSFORM_SCALE
 lib.rs: use style::MIN_TRANSFORM_SCALE
@@ -945,6 +958,28 @@ semantics/range.rs: RangeValue.value
 semantics/range.rs: RangeValue::new
 semantics/range.rs: RangeValue::with_step
 semantics/range.rs: struct RangeValue
+style/glass.rs: GlassStyle.blur_dp
+style/glass.rs: GlassStyle.border
+style/glass.rs: GlassStyle.fallback
+style/glass.rs: GlassStyle.glow
+style/glass.rs: GlassStyle.highlight
+style/glass.rs: GlassStyle.highlight_dp
+style/glass.rs: GlassStyle.lens_dp
+style/glass.rs: GlassStyle.lift
+style/glass.rs: GlassStyle.saturation
+style/glass.rs: GlassStyle.specular
+style/glass.rs: GlassStyle.tint
+style/glass.rs: GlassStyle::mix
+style/glass.rs: GlassStyle::new
+style/glass.rs: GlassStyle::with_blur_dp
+style/glass.rs: GlassStyle::with_border
+style/glass.rs: GlassStyle::with_glow
+style/glass.rs: GlassStyle::with_highlight
+style/glass.rs: GlassStyle::with_lens_dp
+style/glass.rs: GlassStyle::with_lift
+style/glass.rs: GlassStyle::with_saturation
+style/glass.rs: GlassStyle::with_specular
+style/glass.rs: struct GlassStyle
 style/mod.rs: ShadowStyle.blur
 style/mod.rs: ShadowStyle.color
 style/mod.rs: ShadowStyle.dy
@@ -966,6 +1001,7 @@ style/mod.rs: Visual.focus_ring
 style/mod.rs: Visual.focus_ring_gap
 style/mod.rs: Visual.focus_ring_offset
 style/mod.rs: Visual.focus_ring_width
+style/mod.rs: Visual.glass
 style/mod.rs: Visual.opacity
 style/mod.rs: Visual.radii
 style/mod.rs: Visual.shadow
@@ -977,6 +1013,7 @@ style/mod.rs: Visual::focus_ring
 style/mod.rs: Visual::focus_ring_gap
 style/mod.rs: Visual::focus_ring_offset
 style/mod.rs: Visual::focus_ring_width
+style/mod.rs: Visual::glass
 style/mod.rs: Visual::opacity
 style/mod.rs: Visual::radii
 style/mod.rs: Visual::shadow
@@ -988,6 +1025,7 @@ style/mod.rs: const MIN_TRANSFORM_SCALE
 style/mod.rs: struct ShadowStyle
 style/mod.rs: struct Transform
 style/mod.rs: struct Visual
+style/mod.rs: use glass::GlassStyle
 system_accent.rs: SystemAccent.dark
 system_accent.rs: SystemAccent.light
 system_accent.rs: SystemAccent::new
@@ -1297,10 +1335,12 @@ ui_channel/mod.rs: struct UiSender
 ui_channel/mod.rs: use inbox::MAX_INBOX_VALUES
 view/adjust.rs: BuildCx::on_adjust
 view/keys.rs: BuildCx::on_key
+view/keys.rs: BuildCx::on_menu_key
 view/merge.rs: BuildCx::set_merge_semantics
 view/mod.rs: BuildCx::accessibility_action
 view/mod.rs: BuildCx::behind_modal
 view/mod.rs: BuildCx::bind_children
+view/mod.rs: BuildCx::bind_content_inset
 view/mod.rs: BuildCx::bind_hit_outset
 view/mod.rs: BuildCx::bind_keyed_children
 view/mod.rs: BuildCx::bind_layout
@@ -1354,6 +1394,7 @@ view/mod.rs: Env.frame_report
 view/mod.rs: Env.frame_stats
 view/mod.rs: Env.glass_level
 view/mod.rs: Env.glass_level_override
+view/mod.rs: Env.glass_material
 view/mod.rs: Env.increase_contrast
 view/mod.rs: Env.keyboard_inset
 view/mod.rs: Env.lifecycle

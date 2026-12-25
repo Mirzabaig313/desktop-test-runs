@@ -45,7 +45,7 @@ pub use edit::{DEFAULT_MAX_LEN_BYTES, EditBuffer, Motion};
 pub use fallback::{ChainFont, FaceName, FontCollection};
 pub use font::{Font, FontData, MAX_COLLECTION_FACES, TextError};
 pub use icon::{IconData, IconProblem};
-pub use layout::TextPainter;
+pub use layout::{FirstDraws, TextPainter, TextTurn};
 pub use secret_memory::{LockedMemory, PageLock, install_page_lock, locked_memory};
 pub use shape::{ShapedGlyph, shape};
 pub use wrap::{CaretBox, TextLayout, TextLine, TextStyle};
@@ -756,6 +756,37 @@ pub(crate) mod test_support {
         t.extend(paints);
         let colr = with_table(base, b"COLR", &t);
         with_table(&colr, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]))
+    }
+
+    /// A font with `COLR` versions 0 and 1: "O" has a version 1 paint (red at half alpha) and a
+    /// version 0 layer (the foreground), "I" a red version 0 layer, and "H" a version 0 layer in
+    /// the foreground. Its emoji code points are 😀 for "O", 👍 for "I" and 🎉 for "H".
+    pub fn both_versions_font_bytes() -> Vec<u8> {
+        let (base, _) = emoji_base(&[('\u{1F44D}', 'I'), ('\u{1F389}', 'H')]);
+        let (o, i, h) = (latin_glyph('O'), latin_glyph('I'), latin_glyph('H'));
+        // Version 0 base records are sorted by glyph, each owning the layer record at its index.
+        let mut v0 = [(o, 0xFFFF), (i, 0), (h, 0xFFFF)];
+        v0.sort_unstable();
+        let records: Vec<(u16, u16, u16)> =
+            v0.iter().zip(0..).map(|(&(g, _), n)| (g, n, 1)).collect();
+        colr_font_over(
+            &base,
+            &[(o, 0)],
+            &glyph_over(&[2, 0, 0, 0x20, 0]),
+            &[],
+            &records,
+            &v0,
+        )
+    }
+
+    /// A colour bitmap font (`CBDT`) with a `COLR` version 1 table beside it: the strike holds
+    /// "O"; "H" has a paint graph (a red fill of "O"), "I" nothing.
+    pub fn strike_font_with_graph_bytes() -> Vec<u8> {
+        let h = latin_glyph('H');
+        let mut colr = colr_v1_list_table(&[(h, 10)]);
+        colr.extend(glyph_over(&SOLID));
+        let with_colr = with_table(&cbdt_font_bytes(false, 2, 5), b"COLR", &colr);
+        with_table(&with_colr, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]))
     }
 
     /// PaintGlyph of "O" over `child` (which follows it).

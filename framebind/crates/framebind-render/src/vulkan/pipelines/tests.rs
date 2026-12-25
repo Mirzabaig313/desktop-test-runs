@@ -10,10 +10,12 @@ use crate::pipelines::{F1, F4, U1, U16X4};
 use crate::vertex_format::VertexFormat;
 
 const COMMON: &str = include_str!("../../../shaders/common.wgsl");
+const ROUNDED_RECT: &str = include_str!("../../../shaders/rounded_rect.wgsl");
 
-/// `(location, byte size)` of each `@location` input of a shader's `vs_main`, sorted.
+/// `(location, byte size)` of each `@location` input of a shader's `vs_main`, sorted. The quads
+/// include `rounded_rect.wgsl`; to the others it is two functions they do not call.
 fn wgsl_attributes(body: &str) -> Vec<(u32, u32)> {
-    let source = format!("{COMMON}\n{body}");
+    let source = format!("{COMMON}\n{ROUNDED_RECT}\n{body}");
     let module = naga::front::wgsl::parse_str(&source).expect("shader parses");
     let entry = module
         .entry_points
@@ -36,9 +38,12 @@ fn wgsl_attributes(body: &str) -> Vec<(u32, u32)> {
 }
 
 #[test]
-fn push_constants_are_32_bytes_on_both_sides() {
+fn push_constants_are_48_bytes_on_both_sides() {
     // The block `common.wgsl` gives every shader, as naga sizes it.
-    let source = format!("{COMMON}\n{}", include_str!("../../../shaders/quad.wgsl"));
+    let source = format!(
+        "{COMMON}\n{ROUNDED_RECT}\n{}",
+        include_str!("../../../shaders/quad.wgsl")
+    );
     let module = naga::front::wgsl::parse_str(&source).expect("shader parses");
     let ctx = module.to_ctx();
     let blocks: Vec<_> = module
@@ -49,7 +54,7 @@ fn push_constants_are_32_bytes_on_both_sides() {
         .collect();
     assert_eq!(blocks.len(), 1, "one push constant block");
     let block_bytes = blocks[0].inner.size(ctx);
-    assert_eq!(block_bytes, 32, "the WGSL block");
+    assert_eq!(block_bytes, 48, "the WGSL block");
     let TypeInner::Struct { members, .. } = &blocks[0].inner else {
         panic!("the push constant block is not a struct");
     };

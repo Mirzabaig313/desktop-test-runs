@@ -17,17 +17,21 @@ use framebind_layout::Edges;
 use framebind_render::color::Rgba;
 use framebind_render::geometry::Rect;
 use framebind_render::scene::{Quad, Scene, Shadow, shadow_spread};
-use framebind_text::TextPainter;
 use framebind_text::hash::FxHashSet;
+use framebind_text::{TextLayout, TextPainter};
 
 use crate::canvas::{Canvas, Place};
 use crate::editable::{self, EditPlace};
 use crate::element::{Element, ElementId, TextAdjust, TextContent, Tree};
+use crate::glass_secrets::SecretRects;
 use crate::icon::{self, IconContent};
 use crate::style::{
-    FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, MAX_FOCUS_RING_DP, Transform, Visual, clamped_edges,
-    compose_darken, darken, fade, length, offset, opacity,
+    FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, GlassStyle, MAX_FOCUS_RING_DP, PlainVisual,
+    Transform, clamped_edges, compose_darken, darken, fade, length, offset, opacity,
 };
+
+#[cfg(doc)]
+use crate::style::Visual;
 
 const TRANSPARENT: Rgba = Rgba(0, 0, 0, 0);
 
@@ -166,6 +170,9 @@ struct Paint {
     darken: f32,
     /// An on-top element painted after the tree: painted now, not put off again.
     lifted: bool,
+    /// An ancestor is the box of a secret ([`Element::secret_box`]): what it draws is a part of
+    /// that secret, inside the box or past it.
+    secret: bool,
 }
 
 /// One step of the paint walk.
@@ -182,9 +189,18 @@ pub(crate) struct Walk {
     stack: Vec<Step>,
     /// On-top elements put off, as the walk met them.
     put_off: Vec<Paint>,
+    /// The secrets painted so far, which no glass painted after them shows.
+    secrets: SecretRects,
 }
 
 impl Walk {
+    /// Gives back the room of the lists and forgets what they held, under memory pressure.
+    pub(crate) fn release(&mut self) {
+        self.stack = Vec::new();
+        self.put_off = Vec::new();
+        self.secrets.begin();
+    }
+
     /// The room the lists keep, in entries.
     #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
@@ -213,6 +229,9 @@ impl Walk {
 /// ([`Visual::darken`] composed with its ancestors'), so every primitive it and its subtree push
 /// is darkened by [`Scene::set_darken`]; the walk leaves the scene at 0.
 ///
+/// Each secret painted is noted, and a [glass](Visual::glass) element whose blur or lens could
+/// show one painted before it draws its fallback ([`SecretRects`]).
+///
 /// `clear` is the colour the frame's surface is cleared to ([`clear_color`]): the scene is
 /// told it first, and drops a background quad in it that has nothing under it
 /// ([`Scene::set_clear_color`]). The walk itself is the same either way: hits, the ring and
@@ -239,13 +258,19 @@ pub(crate) fn paint(
         ..
     } = tree;
     let s = *scale;
-    let Walk { stack, put_off } = walk;
+    let Walk {
+        stack,
+        put_off,
+        secrets,
+    } = walk;
+    secrets.begin();
     start_walk(hits, unpainted, stack, put_off, *root);
     let mut cx = Painting {
         scene,
         text,
         hits,
         stack,
+        secrets,
         ring: *ring,
         ring_at: None,
         scene_darken: 0.0,
@@ -316,13 +341,14 @@ fn start_walk(
             opacity: 1.0,
             darken: 0.0,
             lifted: false,
+            secret: false,
         })
     }));
 }
 
 /// Whether an element whose box is `own` (dp as drawn), drawn at `zoom`, with the visual `v`,
 /// shows nothing inside `clip`: culled with its subtree.
-fn culled(v: &Visual, own: Box4, zoom: f32, clip: Option<Box4>) -> bool {
+fn culled(v: &PlainVisual, own: Box4, zoom: f32, clip: Option<Box4>) -> bool {
     let (x, y, w, h) = own;
     // The shadow reaches past the box (as far as the scene draws it): cull by what the element
     // can draw.
@@ -343,14 +369,16 @@ struct Drawn {
 }
 
 /// What the element being painted is drawn with, beside its box in dp: the part of the box
-/// inside its clip (dp), the box in physical px, its opacity and darken with its ancestors', and
-/// where it is drawn.
+/// inside its clip (dp), the box in physical px, its opacity and darken with its ancestors',
+/// where it is drawn, and whether it is a secret's.
 struct PaintedBox {
     visible: Box4,
     bounds: Rect,
     op: f32,
     darken: f32,
     drawn: Drawn,
+    /// The element or an ancestor of it is the box of a secret.
+    secret: bool,
 }
 
 /// What the walk holds while it paints the tree: the scene and the text painter it draws
@@ -360,6 +388,7 @@ struct Painting<'a> {
     text: &'a mut TextPainter,
     hits: &'a mut Vec<Hit>,
     stack: &'a mut Vec<Step>,
+    secrets: &'a mut SecretRects,
     /// `Tree::ring`: the element with the focus ring, and the ring's colour.
     ring: Option<(ElementId, Rgba)>,
     /// Where the ring goes, noted when its element is painted.
@@ -418,17 +447,21 @@ impl Painting<'_> {
         }
         let op = inherited * opacity(v.opacity);
         let own_darken = compose_darken(inherited_darken, darken(v.darken));
-        let at = self.push_hit(id, drawn, clip, element.hit_outset, (op, own_darken));
+        let at = PaintedBox {
+            secret: p.secret || element.secret_box,
+            ..self.push_hit(id, drawn, clip, element.hit_outset, (op, own_darken))
+        };
         // Everything this element pushes is under its darken, the scene's state until the next
         // element sets its own.
         self.set_darken(at.darken);
         if w > 0.0 && h > 0.0 {
-            self.paint_box(&v, &at);
+            self.paint_box(&v, element.glass.as_deref(), &at);
             self.note_ring(id, &v, clip, &at);
         }
-        if let Some(t) = element.text.as_mut() {
-            self.paint_text(t, element.style.padding, &at, scroller);
-        }
+        let text_at = element
+            .text
+            .as_mut()
+            .and_then(|t| self.paint_text(t, element.style.padding, &at, scroller));
         if let Some(icon) = element.icon
             && w > 0.0
             && h > 0.0
@@ -442,6 +475,7 @@ impl Painting<'_> {
         {
             self.paint_canvas(canvas, &at);
         }
+        self.note_secret(element, &at, text_at, clip);
         if element.children.is_empty() {
             return;
         }
@@ -484,12 +518,13 @@ impl Painting<'_> {
             op,
             darken,
             drawn,
+            secret: false,
         }
     }
 
     /// Notes where the focus ring goes when element `id` (visual `v`, painted in `clip` as
     /// `at`) is the one that shows it.
-    fn note_ring(&mut self, id: ElementId, v: &Visual, clip: Option<Box4>, at: &PaintedBox) {
+    fn note_ring(&mut self, id: ElementId, v: &PlainVisual, clip: Option<Box4>, at: &PaintedBox) {
         if let Some((_, color)) = self.ring.filter(|&(r, _)| r == id) {
             self.ring_at = Some(Ring {
                 own: at.drawn.own,
@@ -524,8 +559,36 @@ impl Painting<'_> {
         }
     }
 
-    /// The element's shadow and its quad (background and border), each when it shows.
-    fn paint_box(&mut self, v: &Visual, at: &PaintedBox) {
+    /// Notes the box of an element that shows a secret, for the glass painted after it (the box of
+    /// a secret, what is drawn in one or past it, sensitive text): its
+    /// border box grown to hold where its text was laid, which can run past a box too small for
+    /// it, cut to its clip. Opacity does not matter: a secret that fades out counts until it is
+    /// gone.
+    fn note_secret(
+        &mut self,
+        element: &Element,
+        at: &PaintedBox,
+        text_at: Option<Box4>,
+        clip: Option<Box4>,
+    ) {
+        let secret = element.secret_box
+            || (at.secret && draws(element))
+            || element.text.as_ref().is_some_and(TextContent::holds_secret)
+            || element.canvas.as_ref().is_some_and(Canvas::shows_secret);
+        if !secret {
+            return;
+        }
+        let own = at.drawn.own;
+        let all = text_at.map_or(own, |lines| around(own, lines));
+        let shown = clip.map_or(all, |c| intersect(all, c));
+        if may_show(shown) {
+            self.secrets.note(px_rect(shown, self.scale));
+        }
+    }
+
+    /// The element's shadow and its glass, or its quad (background and border), each when it
+    /// shows.
+    fn paint_box(&mut self, v: &PlainVisual, glass: Option<&GlassStyle>, at: &PaintedBox) {
         // Px per dp of the element's own lengths.
         let s = self.scale * at.drawn.zoom;
         let (scene, bounds, op) = (&mut *self.scene, at.bounds, at.op);
@@ -543,38 +606,75 @@ impl Painting<'_> {
                 });
             }
         }
-        let fill = v.background.map_or(TRANSPARENT, |c| fade(c, op));
+        let radii = v.radii.map(|r| length(r) * s);
+        if let Some(glass) = glass {
+            self.paint_glass(glass, bounds, radii, (s, op));
+            return;
+        }
         let (border_width, border) = match v.border {
             Some((bw, c)) => (length(bw) * s, fade(c, op)),
             None => (0.0, TRANSPARENT),
         };
-        if fill.3 > 0 || (border_width > 0.0 && border.3 > 0) {
-            scene.push_quad(Quad {
+        push_visible_quad(
+            scene,
+            Quad {
                 bounds,
-                radii: v.radii.map(|r| length(r) * s),
-                fill,
+                radii,
+                fill: v.background.map_or(TRANSPARENT, |c| fade(c, op)),
                 border_width,
                 border,
-            });
+            },
+        );
+    }
+
+    /// The glass of an element over `bounds` with `radii`, its lengths drawn at `px_per_dp` and
+    /// faded by `op`: its fallback where it could show a secret painted before it, and one
+    /// quad of the fallback and the border in a build without the glass pass.
+    fn paint_glass(
+        &mut self,
+        style: &GlassStyle,
+        bounds: Rect,
+        radii: [f32; 4],
+        (px_per_dp, op): (f32, f32),
+    ) {
+        let mut glass = style.in_px(bounds, radii, px_per_dp, op);
+        if !cfg!(feature = "glass") {
+            push_visible_quad(
+                self.scene,
+                Quad {
+                    bounds,
+                    radii,
+                    fill: fade(glass.fallback, op),
+                    border_width: glass.border_width,
+                    border: fade(glass.border, op),
+                },
+            );
+            return;
+        }
+        if let Some(reach) = self.scene.glass_reach(&glass) {
+            glass.fallback_only = self.secrets.show_through(reach);
+            self.scene.push_glass(glass);
         }
     }
 
     /// The element's text `t` in its content box (its laid-out size in dp, inside
     /// `padding_edges`): an editor's text, caret and marks, or plain text. `scroller` is its
     /// nearest clipping scroller's visible box. The text is laid out at the content box as
-    /// laid out, never as drawn, and drawn at its zoom: a scale moves no layout.
+    /// laid out, never as drawn, and drawn at its zoom: a scale moves no layout. Returns where
+    /// the lines of a secret lie (dp as drawn), or `None` for other text and when it painted none.
     fn paint_text(
         &mut self,
         t: &mut TextContent,
         padding_edges: Edges,
         at: &PaintedBox,
         scroller: Option<Box4>,
-    ) {
+    ) -> Option<Box4> {
         let (s, z, (x, y, _, _)) = (self.scale, at.drawn.zoom, at.drawn.own);
         let (w, h) = at.drawn.size;
         let p = clamped_edges(padding_edges);
         let content_w = w - p.start - p.end;
         let content_h = h - p.top - p.bottom;
+        let secret = at.secret || t.holds_secret();
         let color = fade(t.color, at.op);
         let origin = ((x + p.start * z) * s, (y + p.top * z) * s);
         if t.edit.is_some() {
@@ -588,18 +688,25 @@ impl Painting<'_> {
                 color,
                 opacity: at.op,
             };
-            if content_h > 0.0 {
-                self.paint_editor(t, content_w, &place);
+            if content_h <= 0.0 {
+                return None;
             }
+            self.paint_editor(t, content_w, &place, secret)
         } else if content_w > 0.0
             && content_h > 0.0
             && color.3 > 0
+            && let mut turn = t.turn
             && let laid = t.for_paint(self.text, self.adjust, content_w * s)
             && laid.lines.iter().any(|l| !l.glyphs.is_empty())
         {
             // An empty content box shows no text, like the quad guard above.
             self.text
-                .draw_layout_scaled(self.scene, laid, origin, z, color);
+                .draw_text_layout(self.scene, laid, origin, z, color, &mut turn);
+            let lines = secret.then(|| lines_box(laid, origin, z, s));
+            t.turn = turn;
+            lines
+        } else {
+            None
         }
     }
 
@@ -608,18 +715,27 @@ impl Painting<'_> {
     /// show. An empty (or blank) one is measured 0 wide in a row, and gets the caret's width so
     /// it still shows its caret and publishes its geometry. One with text squeezed to no width
     /// paints nothing, like other text, rather than wrap a grapheme a line.
-    fn paint_editor(&mut self, t: &mut TextContent, content_w: f32, place: &EditPlace) {
+    /// Returns where the lines of a `secret` lie, as [`Painting::paint_text`] does.
+    fn paint_editor(
+        &mut self,
+        t: &mut TextContent,
+        content_w: f32,
+        place: &EditPlace,
+        secret: bool,
+    ) -> Option<Box4> {
         let blank = || t.content.chars().all(char::is_whitespace);
         let width = if content_w > 0.0 {
             content_w
         } else if blank() {
             editable::CARET_WIDTH_DP
         } else {
-            return;
+            return None;
         };
         let laid = Rc::clone(t.for_paint(self.text, self.adjust, width * self.scale));
         let edit = t.edit.as_mut().expect("the caller checked it is an editor");
-        editable::paint(self.scene, self.text, edit, laid, place);
+        let lines = secret.then(|| lines_box(&laid, place.origin, place.zoom, self.scale));
+        editable::paint(self.scene, self.text, edit, laid, place, &mut t.turn);
+        lines
     }
 
     /// The element's icon in its content box (its laid-out size in dp, inside `padding_edges`),
@@ -701,6 +817,7 @@ impl Painting<'_> {
                 opacity: at.op,
                 darken: at.darken,
                 lifted: false,
+                secret: at.secret,
             }));
         }
     }
@@ -768,6 +885,53 @@ impl Lift {
             k: k * self.k,
         }
     }
+}
+
+/// The smallest box that holds `a` and `b`.
+fn around(a: Box4, b: Box4) -> Box4 {
+    let (x, y) = (a.0.min(b.0), a.1.min(b.1));
+    let (right, bottom) = ((a.0 + a.2).max(b.0 + b.2), (a.1 + a.3).max(b.1 + b.3));
+    (x, y, right - x, bottom - y)
+}
+
+/// Pushes `quad` when its fill or its border shows.
+fn push_visible_quad(scene: &mut Scene, quad: Quad) {
+    if quad.fill.3 > 0 || (quad.border_width > 0.0 && quad.border.3 > 0) {
+        scene.push_quad(quad);
+    }
+}
+
+/// Whether `element` draws something of its own besides its shadow.
+fn draws(element: &Element) -> bool {
+    element.text.is_some()
+        || element.canvas.is_some()
+        || element.icon.is_some()
+        || element.glass.is_some()
+        || element.visual.background.is_some()
+        || element.visual.border.is_some()
+}
+
+/// The box of the lines of `laid`, drawn at `origin` (px) and `zoom`, in dp as drawn at scale
+/// `s`, as wide as its farthest caret stop: trailing spaces are not in a layout's width, and a
+/// selection or the caret can lie on them. It is grown on every side by half a line or half the
+/// font's size, the larger: a glyph's ink may pass its line's box, the more the closer the lines.
+fn lines_box(laid: &TextLayout, origin: (f32, f32), zoom: f32, s: f32) -> Box4 {
+    let margin = laid.line_px.max(laid.px()) / 2.0;
+    let stops = laid.lines.iter().flat_map(|line| &line.carets);
+    let width = stops.fold(laid.width, |widest, &(_, x)| widest.max(x));
+    let dp = |px: f32| px * zoom / s;
+    (
+        origin.0 / s - dp(margin),
+        origin.1 / s - dp(margin),
+        dp(width + 2.0 * margin),
+        dp(laid.height + 2.0 * margin),
+    )
+}
+
+/// Whether a secret's box `b` may show anything: not when a side is 0 or less. A NaN side may,
+/// since `PixelEdges::meets` takes a NaN box as meeting everything: the safe side.
+pub(crate) fn may_show(b: Box4) -> bool {
+    !(b.2 <= 0.0 || b.3 <= 0.0)
 }
 
 /// `b` (dp) in physical px at scale `s`.

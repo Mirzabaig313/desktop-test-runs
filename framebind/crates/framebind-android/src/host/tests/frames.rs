@@ -765,6 +765,42 @@ fn a_static_text_at_rest_allocates_nothing() {
     );
 }
 
+/// A page of kanji larger than a frame's budget for new glyphs comes over the first frames; once
+/// it is there, a frame that checks each line against the budget allocates nothing.
+#[test]
+fn a_page_drawn_in_parts_allocates_nothing() {
+    use crate::test_support::heap;
+    use framebind_core::{Rgba, TextStyle};
+    let _serial = heap::exclusive();
+    heap::mark(heap::Role::Ui);
+    let page = Rc::new(Cell::new(None));
+    let made = Rc::clone(&page);
+    let config = AppConfig::new(move || {
+        let made = Rc::clone(&made);
+        move |cx: &mut BuildCx| -> ElementId {
+            let text = signal("a".to_owned());
+            made.set(Some(text));
+            cx.text(
+                move || text.get(),
+                || (TextStyle::new(36.0), Rgba(0, 0, 0, 255)),
+            )
+        }
+    });
+    let mut repainting = Repainting::new(config);
+    repainting.frame();
+    let kanji = (0x4E00..).step_by(7).filter_map(char::from_u32);
+    let kanji: String = kanji.take(300).collect();
+    let text = page.get().expect("built");
+    let app = &mut repainting.host.core.app;
+    app.update(|| text.set(kanji));
+    repainting.frame();
+    let app = &mut repainting.host.core.app;
+    assert!(app.text_painter_mut().owes_glyphs(), "it comes in parts");
+    assert_eq!(repainting.steady_heap(), 0, "UI-thread heap operations");
+    let app = &mut repainting.host.core.app;
+    assert!(!app.text_painter_mut().owes_glyphs());
+}
+
 /// The UI thread's heap operations in [`STEADY_FRAMES`] frames of `config`, each after
 /// `App::repaint_all`, after a warm-up that fills the statistics window; frames that wrote
 /// the statistics line are left out.

@@ -628,6 +628,35 @@ fn not_utf8() -> OsString {
     OsString::from_wide(&[u16::from(b'a'), 0xd800])
 }
 
+#[cfg(windows)]
+#[test]
+fn a_drive_without_a_root_is_refused() {
+    let sentence = "a folder on another drive is given in full, with a \\ after the drive's colon";
+    for words in [
+        &["create", "C:my-app"][..],
+        &["add", "--plugin", "C:plugins\\demo"],
+        &["add", "--plugin=C:"],
+    ] {
+        assert_eq!(refusal(words), sentence, "{words:?}");
+    }
+    for folder in [
+        "C:\\my-app",
+        "\\\\server\\share\\my-app",
+        "\\my-app",
+        "my-app",
+    ] {
+        assert!(parse_words(&["create", folder]).is_ok(), "{folder}");
+    }
+}
+
+/// Off Windows a colon is a letter of the name like any other.
+#[cfg(unix)]
+#[test]
+fn a_colon_in_a_unix_folder_name_is_taken() {
+    assert!(parse_words(&["create", "C:my-app"]).is_ok());
+    assert!(parse_words(&["add", "--plugin", "C:demo"]).is_ok());
+}
+
 fn build_options(words: &[&str]) -> BuildOptions {
     match command(words) {
         Command::Build(options) => options,

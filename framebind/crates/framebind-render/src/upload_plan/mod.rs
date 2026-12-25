@@ -4,7 +4,10 @@
 //! picture steps in the same list are `picture_plan`'s to check; this plan
 //! passes them over and keeps them.
 
+mod overlap;
+
 use crate::backend::{Atlas, TextureUpload};
+use overlap::copy_cuts;
 
 pub(crate) const WARN_REGION_BEFORE_RESIZE: &str = "AtlasRegionBeforeResize";
 pub(crate) const WARN_REGION_INVALID: &str = "AtlasRegionInvalid";
@@ -21,6 +24,16 @@ pub(crate) struct CopyRegion<'a> {
     pub offset: u64,
 }
 
+impl CopyRegion<'_> {
+    /// Whether the two write a texel in common.
+    fn overlaps(&self, other: &CopyRegion<'_>) -> bool {
+        self.x < other.x + other.w
+            && other.x < self.x + self.w
+            && self.y < other.y + other.h
+            && other.y < self.y + self.h
+    }
+}
+
 /// What a batch of uploads amounts to for one atlas texture.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct UploadPlan<'a> {
@@ -29,12 +42,30 @@ pub(crate) struct UploadPlan<'a> {
     /// Set every texel of the (possibly new) texture to zero before copying. A new texture
     /// is cleared anyway.
     pub clear: bool,
-    /// Regions to copy into the (possibly new) texture, in order.
+    /// Regions to copy into the (possibly new) texture, in order. A later one may overlap an
+    /// earlier one, so a backend records them by [`UploadPlan::copies`].
     pub regions: Vec<CopyRegion<'a>>,
+    /// Where `regions` is cut into copies, in ascending order.
+    copy_cuts: Vec<usize>,
     /// End of the last region in staging (the `staging_start` passed in when
     /// there are none).
     pub staging_bytes: u64,
     pub warnings: Vec<&'static str>,
+}
+
+impl<'a> UploadPlan<'a> {
+    /// The regions, one slice for each copy command. No two regions of a slice overlap: Vulkan
+    /// allows no texel to be written by more than one region of a command
+    /// (VUID-vkCmdCopyBufferToImage-pRegions-12483). A slice may overlap those before it, so its
+    /// writes come after theirs, with a barrier between them where the API needs one.
+    pub fn copies(&self) -> impl Iterator<Item = &[CopyRegion<'a>]> {
+        let starts = std::iter::once(0).chain(self.copy_cuts.iter().copied());
+        let ends = self.copy_cuts.iter().copied().chain([self.regions.len()]);
+        starts
+            .zip(ends)
+            .map(|(start, end)| &self.regions[start..end])
+            .filter(|copy| !copy.is_empty())
+    }
 }
 
 /// An atlas's step without its atlas.
@@ -60,9 +91,9 @@ fn step(upload: &TextureUpload) -> Option<Step<'_>> {
 /// Appends `new` to the uploads not yet recorded, then drops, for each atlas, everything of
 /// that atlas before its last valid resize, and the regions before its last clear:
 /// [`plan_uploads`] would discard those steps anyway, and dropping them here keeps the queue
-/// bounded while frames are skipped (a resize is followed by a full-atlas region or a clear,
-/// so at most about one atlas of bytes per atlas stays queued plus the regions since), and
-/// lets a wiped atlas's old regions go at once. Picture steps are kept as they are, in order.
+/// bounded while frames are skipped (what follows a resize is what the new texture needs, at
+/// most about one atlas of bytes, and the regions since), and lets a wiped atlas's old regions
+/// go at once. Picture steps are kept as they are, in order.
 pub(crate) fn queue_uploads(
     pending: &mut Vec<TextureUpload>,
     new: Vec<TextureUpload>,
@@ -100,8 +131,8 @@ fn valid_side(side: u32, max_side: u32) -> bool {
 
 /// Reduces `atlas`'s steps in an upload stream to one optional resize, an
 /// optional clear, and the regions after both: regions before the last resize
-/// target a texture that is about to be replaced (every resize is followed by
-/// a full-atlas region or a clear), and regions before the last clear are
+/// target a texture that is about to be replaced (the new one starts as zeros, and
+/// the stream sends again what it needs), and regions before the last clear are
 /// overwritten by it. Steps of the other atlas and picture steps are skipped. `side` is the
 /// current texture side, if any; `max_side` the device's 2D image limit.
 /// Regions are placed in staging from `staging_start` on.
@@ -162,6 +193,9 @@ pub(crate) fn plan_uploads(
             data,
             offset,
         });
+    }
+    if let Some(side) = current {
+        plan.copy_cuts = copy_cuts(&plan.regions, side);
     }
     plan.warnings.dedup();
     plan

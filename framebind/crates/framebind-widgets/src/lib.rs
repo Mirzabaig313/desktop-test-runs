@@ -112,6 +112,7 @@ pub use scaffold::{Scaffold, scaffold};
 pub use scroll::ScrollBar;
 pub use scroll::ScrollHandle;
 pub use scroll::ScrollPhase;
+pub use scroll::{ContentInset, bars_inset};
 pub use scroll::{ScrollView, scroll_view};
 pub use search_field::{SearchField, search_field};
 pub use segmented::{MAX_SEGMENTS, Segment, Segmented, segment, segmented};

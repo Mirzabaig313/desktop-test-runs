@@ -32,7 +32,7 @@ const KNOWN_GLYPHS_OPS: u64 = 7;
 
 /// The same frame when one of the eight glyphs is new: the base plus one outline glyph at
 /// 17 px rasterised and its atlas upload, 2 operations: recorded with swash 0.2.10, and the same
-/// with read-fonts' outline filled by zeno, whose lists and scratch the painter keeps.
+/// with read-fonts' outline filled by `raster/fill`, whose lists and grid the painter keeps.
 const ONE_NEW_GLYPH_OPS: u64 = 9;
 
 /// The same frame when all eight glyphs are new. The cost is not linear in the glyphs: 1, 2,

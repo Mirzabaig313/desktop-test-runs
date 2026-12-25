@@ -5,6 +5,7 @@ use super::{APP, Mac, options, run_steps};
 use crate::arguments::{Platform, Profile};
 use crate::exit::Outcome;
 use crate::system::System;
+use crate::system::fake::in_unix_form;
 
 fn lines(steps: &[Step]) -> Vec<String> {
     steps.iter().map(Step::line).collect()
@@ -422,7 +423,10 @@ fn verbose_prints_every_call_on_standard_error() {
     mac.install(&steps);
     let (outcome, console) = mac.build(&options(Platform::Mac), true);
     assert_eq!(outcome, Ok(()));
-    assert_eq!(console.err(), lines(&steps).join("\n") + "\n");
+    // `\"` in a printed argument is an escaped quote, which the console's text cannot tell from
+    // Windows' separator, so both sides are read the same way.
+    let expected = in_unix_form(&lines(&steps).join("\n"));
+    assert_eq!(console.err(), expected + "\n");
 }
 
 #[test]

@@ -10,6 +10,7 @@ use crate::Density;
 use crate::element::{ElementId, Tree};
 use crate::fling::{FlingConfig, host_flings};
 use crate::glass_level::{GlassLevel, follow_glass_level};
+use crate::glass_material::GlassMaterial;
 use crate::host_values::{start_locale, start_system_accent};
 use crate::lifecycle::Lifecycle;
 use crate::locale::Locale;
@@ -40,6 +41,7 @@ pub(super) fn build_env_and_root<V: View>(
             reduce_motion_override: signal(None),
             glass_level: signal(GlassLevel::DEFAULT),
             glass_level_override: signal(None),
+            glass_material: signal(GlassMaterial::default()),
             reduce_transparency: signal(false),
             increase_contrast: signal(false),
             secret_copies: signal(true),

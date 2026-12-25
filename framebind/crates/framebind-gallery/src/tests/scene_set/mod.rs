@@ -1,4 +1,4 @@
-//! The renderer's scene set (S1 to S9 and the calibration scenes) driven through `App`, at both
+//! The renderer's scene set (S1 to S13 and the calibration scenes) driven through `App`, at both
 //! display configurations and in both themes, with time only from the frames. The harness and
 //! the checks every scene shares are here; each shape's own checks are in `shapes.rs`, the
 //! calibration scenes' in `calibration.rs`.
@@ -14,7 +14,9 @@ use std::sync::{Mutex, PoisonError};
 use framebind_core::{App, Rgba, Scene};
 use framebind_render::geometry::Size;
 use framebind_render::scene::Kind;
-use framebind_render::testing::reference::{Image, ReferenceAtlases, Rendered, render};
+use framebind_render::testing::reference::{
+    Image, ReferenceAtlases, Rendered, render, render_glass,
+};
 
 // The statistics line the List meter shows: its glyphs are part of S1.
 use super::{FRAME_NS, MS, Phone, painter, settle_app_with_clear, visible};
@@ -27,6 +29,9 @@ mod calibration;
 mod clamped;
 mod damage;
 mod dim_gate;
+mod glass;
+#[cfg(target_vendor = "apple")]
+mod glass_time;
 mod golden;
 mod island;
 #[cfg(target_vendor = "apple")]
@@ -232,6 +237,12 @@ impl Shown {
         render(scene, self.clear, self.surface, &self.atlases)
     }
 
+    /// [`Shown::render`] with the glass pass run: the image of a scene with no glass is the same.
+    fn render_glass(&mut self, scene: &Scene) -> Image {
+        self.apply_uploads();
+        render_glass(scene, self.clear, self.surface, &self.atlases)
+    }
+
     /// Hands the reference's atlases the uploads the app has made since the last call, for a
     /// test that draws with a routing of its own.
     fn apply_uploads(&mut self) {
@@ -374,13 +385,19 @@ fn at_every_config_and_theme(check: impl Fn(Config, bool)) {
     }
 }
 
+/// Whether `scene` has a glass surface, drawn as glass or as its fallback.
+fn has_glass(scene: &Scene) -> bool {
+    scene.instance_counts()[Kind::Glass.index()] > 0
+}
+
 /// Everything the scene hands the renderer: its instances and batches. Two scenes with equal
 /// fingerprints draw the same.
 fn fingerprint(s: &Scene) -> String {
     let i = testing::instances(s);
     format!(
-        "{:?} {:?} {:?} {:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         i.shadows,
+        i.glass,
         i.quads,
         i.lines,
         i.glyphs,
@@ -458,7 +475,7 @@ fn the_list_scene_is_the_meters_list() {
 #[test]
 fn scene_ids_and_frames_are_listed_once() {
     let ids = SceneId::ALL;
-    assert_eq!(ids.len(), 9 + Calibration::ALL.len());
+    assert_eq!(ids.len(), 13 + Calibration::ALL.len());
     for (i, a) in ids.iter().enumerate() {
         assert!(
             ids[i + 1..].iter().all(|b| a != b && a.name() != b.name()),

@@ -266,7 +266,7 @@ fn the_compact_hover_is_weaker_than_a_press() {
         assert_eq!(c.hover, Rgba(r, g, b, 153), "compact, dark {dark}");
         // What a plain button draws on each: on the sheet (a dialog, a menu), which is `Fill` in the
         // dark theme, half of `FillPressed`.
-        let sheet = soft(dark, Density::Compact).materials.sheet.paint(&c).0;
+        let sheet = soft(dark, Density::Compact).materials.sheet.fill(&c);
         let on_sheet = half_way(None, c.fill_pressed);
         for (name, under, hover, pressed) in [
             ("surface", c.surface, c.hover, c.surface_pressed),

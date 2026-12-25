@@ -141,7 +141,9 @@ pub struct TabBarStyle {
     pub icon_size: f32,
     /// The space between the bar and the screen's bottom edge.
     pub bottom_inset: f32,
-    /// The space between the bar and the screen's sides.
+    /// The least space between the bar and the screen's sides; 0 attaches the bar to the bottom
+    /// edge. A floating bar is centred, 90 dp wide a tab (times the text scale when it is above 1),
+    /// at least this far from each side and at most 480 dp wide.
     pub side_inset: f32,
     /// The colour role of the chosen item's pill.
     pub pill_role: ColorRole,

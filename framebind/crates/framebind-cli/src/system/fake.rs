@@ -6,12 +6,19 @@
 //! The files are keyed by `PathBuf`, so a Windows path (`C:\Users\me`) is a key on any machine
 //! as long as the test builds it with the same `Path::join` as the code under test. Parents are
 //! the `Path::parent` of each key, so a test that walks up folders uses Unix forms.
+//!
+//! `Path::join` writes the separator of the machine the tests run on, so on Windows a run of a
+//! fake Mac would hold `/work\hello`. The fake matches and records each run of a fake Mac or
+//! Linux machine with that machine's `/` in its program, arguments and folder
+//! ([`FakeSystem::on_this_machine`]), so one expected text holds on every machine. Nothing else
+//! is rewritten: a run's variables and the bytes of every written file are kept as the code under
+//! test made them.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -170,10 +177,7 @@ impl FakeSystem {
         arguments: &[&str],
         captured: Captured,
     ) -> &mut Self {
-        let key = (
-            PathBuf::from(program),
-            arguments.iter().map(OsString::from).collect(),
-        );
+        let key = self.answer_key(program, arguments);
         self.answers
             .get_mut()
             .entry(key)
@@ -191,10 +195,7 @@ impl FakeSystem {
         path: &Path,
         bytes: &[u8],
     ) -> &mut Self {
-        let key = (
-            PathBuf::from(program),
-            arguments.iter().map(OsString::from).collect(),
-        );
+        let key = self.answer_key(program, arguments);
         self.effects
             .entry(key)
             .or_default()
@@ -210,10 +211,7 @@ impl FakeSystem {
         arguments: &[&str],
         captured: Captured,
     ) -> &mut Self {
-        let key = (
-            PathBuf::from(program),
-            arguments.iter().map(OsString::from).collect(),
-        );
+        let key = self.answer_key(program, arguments);
         self.answers.get_mut().remove(&key);
         self.answer(program, arguments, captured)
     }
@@ -328,6 +326,27 @@ impl FakeSystem {
         self.files.borrow().keys().cloned().collect()
     }
 
+    /// The key of a run of `program` with `arguments` as a test names them.
+    fn answer_key(&self, program: &str, arguments: &[&str]) -> AnswerKey {
+        let run = self.on_this_machine(&Invocation::new(program, "").args(arguments));
+        (run.program, run.arguments)
+    }
+
+    /// `invocation` with the separators of the fake machine: its program, arguments and folder
+    /// written with `/` when the machine is a Mac or Linux and the tests run on Windows, and
+    /// `invocation` itself otherwise.
+    fn on_this_machine(&self, invocation: &Invocation) -> Invocation {
+        let mut run = invocation.clone();
+        if self.os != Os::Windows {
+            run.program = with_slashes(run.program.as_os_str(), MAIN_SEPARATOR).into();
+            run.folder = with_slashes(run.folder.as_os_str(), MAIN_SEPARATOR).into();
+            for argument in &mut run.arguments {
+                *argument = with_slashes(argument, MAIN_SEPARATOR);
+            }
+        }
+        run
+    }
+
     fn put(&self, path: &Path, bytes: Vec<u8>, executable: bool) {
         if let Some(parent) = path.parent() {
             self.add_folders(parent);
@@ -350,9 +369,8 @@ impl FakeSystem {
     /// recorded, as it never starts.
     fn answer_for(&self, invocation: &Invocation, mode: RunMode) -> io::Result<Captured> {
         refuse_unsafe_batch(invocation)?;
-        self.invocations
-            .borrow_mut()
-            .push((mode, invocation.clone()));
+        let run = self.on_this_machine(invocation);
+        self.invocations.borrow_mut().push((mode, run.clone()));
         self.files_at_runs
             .borrow_mut()
             .push(self.files.borrow().len());
@@ -367,10 +385,7 @@ impl FakeSystem {
             })
             .collect();
         self.snapshots.borrow_mut().push(noted);
-        let key = (
-            invocation.program().to_path_buf(),
-            invocation.arguments().to_vec(),
-        );
+        let key = (run.program, run.arguments);
         for (path, bytes) in self.effects.get(&key).into_iter().flatten() {
             self.put(path, bytes.clone(), false);
         }
@@ -379,13 +394,24 @@ impl FakeSystem {
         match queued {
             Some(queued) if queued.len() > 1 => Ok(queued.pop_front().expect("checked above")),
             Some(queued) => Ok(queued[0].clone()),
-            None => panic!(
-                "unexpected invocation: {} {:?}",
-                invocation.program().display(),
-                invocation.arguments()
-            ),
+            None => panic!("unexpected invocation: {} {:?}", key.0.display(), key.1),
         }
     }
+}
+
+/// `text` with the separators `Path::join` writes on the machine the tests run on written as
+/// `/`, for a test that compares a printed or listed path with one text on every machine. The
+/// bytes of a written file are never read through it: they are compared as they are.
+pub(crate) fn in_unix_form(text: &str) -> String {
+    text.replace(MAIN_SEPARATOR, "/")
+}
+
+/// `text` with each `separator` written as `/`; a text that is not UTF-8 is kept as it is.
+pub(super) fn with_slashes(text: &OsStr, separator: char) -> OsString {
+    text.to_str().map_or_else(
+        || text.to_owned(),
+        |text| text.replace(separator, "/").into(),
+    )
 }
 
 impl System for FakeSystem {

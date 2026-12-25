@@ -135,6 +135,10 @@ pub(super) struct Scroll {
     /// The end of the scroll range: content length − viewport length, at least 0.
     pub(super) max: f32,
     viewport: f32,
+    /// The content inset at the viewport's start and end, in dp (see `ContentInset`): the bars
+    /// that lie over the content there. A reveal and a page use the box between them.
+    lead: f32,
+    trail: f32,
     /// The sizes came from a layout (before that, nothing is clamped from above).
     known: bool,
     pub(super) motion: Motion,
@@ -191,6 +195,8 @@ impl Scroll {
             offset: finite(offset).max(0.0),
             max: 0.0,
             viewport: 0.0,
+            lead: 0.0,
+            trail: 0.0,
             known: false,
             motion: Motion::Idle,
             last_move: LastMove::Other,
@@ -204,6 +210,24 @@ impl Scroll {
     /// The physical pixels per dp the content is drawn at (1 when it is not a positive number).
     pub(super) fn set_scale(&mut self, scale: f32) {
         self.scale = valid_scale(scale);
+    }
+
+    /// The content inset at the viewport's start and end, in dp (finite and at least 0, as
+    /// `ContentInset` keeps them).
+    pub(super) fn set_insets(&mut self, lead: f32, trail: f32) {
+        self.lead = finite(lead).max(0.0);
+        self.trail = finite(trail).max(0.0);
+    }
+
+    /// The part of the viewport no bar covers, `lo..hi` in dp from its start: the viewport less
+    /// the insets, or the whole viewport when the insets leave nothing between them.
+    fn visible(&self) -> (f32, f32) {
+        let (lo, hi) = (self.lead, self.viewport - self.trail);
+        if hi > lo {
+            (lo, hi)
+        } else {
+            (0.0, self.viewport)
+        }
     }
 
     fn cap(&self) -> f32 {
@@ -861,7 +885,10 @@ impl Scroll {
             return false;
         }
         let from = self.offset.clamp(0.0, self.max);
-        let length = (self.viewport - PAGE_OVERLAP).max(self.viewport / 2.0);
+        // The box between the bars is the page: what a bar covers is not read.
+        let (lo, hi) = self.visible();
+        let span = hi - lo;
+        let length = (span - PAGE_OVERLAP).max(span / 2.0);
         let to = match step {
             ScrollStep::Back => from - length,
             ScrollStep::Forward => from + length,
@@ -877,21 +904,22 @@ impl Scroll {
         true
     }
 
-    /// Shows `top..bottom` (dp in the viewport, where the content is painted now) with the
-    /// least move: nothing when it already shows, its top at the viewport's top when it is
-    /// longer than the viewport. Refused while dragging (the user's scroll wins; the view asks
-    /// again at the release), before the sizes are known, and for a rect that is not finite.
-    /// Returns whether it jumped.
+    /// Shows `top..bottom` (dp in the viewport, where the content is painted now) between the
+    /// insets with the least move: nothing when it already shows there, its top at the top
+    /// inset when it is longer than the box between the insets. Refused while dragging (the
+    /// user's scroll wins; the view asks again at the release), before the sizes are known, and
+    /// for a rect that is not finite. Returns whether it jumped.
     pub(super) fn reveal(&mut self, top: f32, bottom: f32) -> bool {
         if !self.known || !(top.is_finite() && bottom.is_finite()) || self.dragging() {
             return false;
         }
-        let delta = if top >= 0.0 && bottom <= self.viewport {
+        let (lo, hi) = self.visible();
+        let delta = if top >= lo && bottom <= hi {
             return false;
-        } else if top < 0.0 || bottom - top > self.viewport {
-            top
+        } else if top < lo || bottom - top > hi - lo {
+            top - lo
         } else {
-            bottom - self.viewport
+            bottom - hi
         };
         self.jump(self.offset + delta)
     }

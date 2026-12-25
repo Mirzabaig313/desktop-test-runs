@@ -37,7 +37,8 @@ fn tree(g: Gallery) -> impl View {
         top_bar("Pages").large(),
         scroll_view((column((pages_section(g), room_below()))
             .gap(SPACE.m)
-            .padding_xy(SPACE.l, 0.0),)),
+            .padding_xy(SPACE.l, 0.0),))
+        .under_bars(),
     ))
     .grow(1.0)
 }

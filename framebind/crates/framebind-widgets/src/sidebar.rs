@@ -18,7 +18,7 @@ use crate::focus_ring::hugging_focus_ring;
 use crate::hover::{Hover, blended};
 use crate::icon::square;
 use crate::look::{ThemeSource, theme_source};
-use crate::material::MaterialRole;
+use crate::material::{MaterialRole, Surface};
 use crate::overlay_warnings::held_by_dialog;
 use crate::scroll::scroll_view_over;
 use crate::theme::{ColorRole, SPACE, Theme, TypeRole, faded};
@@ -531,20 +531,16 @@ fn build_pane(
     });
     cx.bind_visual(pane, move || {
         let theme = source.get();
-        let material = theme.materials.get(MaterialRole::Sidebar);
-        let (fill, border) = material.paint(&theme.colors);
+        let surface = source.surface(&theme, MaterialRole::Sidebar);
         let radius = theme.controls.sidebar.pane_radius;
         if shown.covers.get() {
             let level = Level {
                 radius,
                 ..theme.levels.overlay
             };
-            return level.visual(&theme.colors, Some(fill), border);
+            return level.visual(&theme.colors, surface);
         }
-        Visual::default()
-            .background(fill)
-            .border(border)
-            .radii([radius; 4])
+        surface.on(Visual::default().radii([radius; 4]), surface.border())
     });
 }
 
@@ -719,7 +715,7 @@ fn row_visual(theme: &Theme, state: RowState, pressed: bool, hover: Hover) -> Vi
         } else {
             Level::new(0.0)
         };
-        lift.visual(&colors, Some(colors.sidebar_selected), None)
+        lift.visual(&colors, Surface::fill(Some(colors.sidebar_selected)))
     } else if pressed {
         Visual::default().background(colors.fill_pressed)
     } else {
@@ -797,7 +793,7 @@ fn panel(cx: &mut BuildCx, shared: &Rc<Shared>, content: Box<dyn View>) -> Eleme
         let theme = source.get();
         let style = theme.controls.sidebar;
         let (inset, line) = if style.is_raised() {
-            let line = card(&theme).1.map_or(0.0, |(width, _)| width);
+            let line = card(source, &theme).1.map_or(0.0, |(width, _)| width);
             (style.content_inset, line)
         } else {
             (0.0, 0.0)
@@ -829,7 +825,7 @@ fn panel(cx: &mut BuildCx, shared: &Rc<Shared>, content: Box<dyn View>) -> Eleme
     cx.bind_visual(panel, move || {
         let theme = source.get();
         let visual = if theme.controls.sidebar.is_raised() {
-            card(&theme).0
+            card(source, &theme).0
         } else {
             Visual::default()
         };
@@ -845,7 +841,7 @@ fn card_edge(cx: &mut BuildCx, source: ThemeSource) -> ElementId {
     cx.bind_visual(edge, move || {
         let theme = source.get();
         let style = theme.controls.sidebar;
-        let line = card(&theme).1.filter(|_| style.is_raised());
+        let line = card(source, &theme).1.filter(|_| style.is_raised());
         Visual::default()
             .border(line)
             .radii([style.content_radius; 4])
@@ -856,13 +852,12 @@ fn card_edge(cx: &mut BuildCx, source: ThemeSource) -> ElementId {
 }
 
 /// The look's card at the sidebar's own radius, and its line.
-fn card(theme: &Theme) -> (Visual, Option<(f32, Rgba)>) {
-    let (fill, border) = theme.materials.get(MaterialRole::Card).paint(&theme.colors);
+fn card(source: ThemeSource, theme: &Theme) -> (Visual, Option<(f32, Rgba)>) {
+    let surface = source.surface(theme, MaterialRole::Card);
     let level = Level {
         radius: theme.controls.sidebar.content_radius,
         ..theme.levels.card
     };
-    let line = level.edge(&theme.colors, border);
-    let visual = level.visual(&theme.colors, Some(fill), border).border(None);
-    (visual, line)
+    let line = level.edge(&theme.colors, surface.border());
+    (surface.on(level.shape(), None), line)
 }

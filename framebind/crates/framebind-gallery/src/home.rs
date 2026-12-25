@@ -96,7 +96,8 @@ fn soft_tree(g: Gallery) -> impl View {
         ))
         .gap(SPACE.m)
         .padding_xy(SPACE.l, 0.0),))
-        .offset(g.home_offset),
+        .offset(g.home_offset)
+        .under_bars(),
     ))
     .grow(1.0)
 }

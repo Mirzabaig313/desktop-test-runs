@@ -42,8 +42,8 @@ members = [
     "plugins/https/rust",
     # The Live Updates plugin's Rust half; its Kotlin half is the Gradle module :plugin-live-update.
     "plugins/live-update/rust",
-    # The patched accesskit_android (see [patch.crates-io] below): a member so the workspace's
-    # clippy and tests cover it.
+    # `framebind-accesskit-android`, our fork of AccessKit's Android adapter (its PATCHES.md lists
+    # the changes): a member so the workspace's clippy and tests cover it.
     "vendor/accesskit_android",
 ]
 
@@ -60,15 +60,9 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 # framebind-core accessibility tree (spec §3, §5): platform-neutral node and tree types that
-# each platform adapter (accesskit_android now; macOS, Windows and Unix later) takes as is.
+# each platform adapter (framebind-accesskit-android now; macOS, Windows and Unix later) takes as is.
 # Default features only (no serde, schemars or pyo3). MIT OR Apache-2.0.
 accesskit = "=0.25.2"
-# framebind-android: AccessKit's low-level Android adapter, which turns `accesskit::TreeUpdate`s
-# into `AccessibilityNodeInfo`s and events for TalkBack. Default features only: no
-# `embedded-dex`, as the low-level `Adapter` never loads its Java `Delegate`. Brings jni 0.21.1
-# (re-exported as `accesskit_android::jni`) beside our 0.22.4; both sit on jni-sys 0.3.1/0.4,
-# so a `jobject` is the same type in both. MIT OR Apache-2.0.
-accesskit_android = "=0.9.1"
 # Builds the platform side's tree from every `TreeUpdate`, which panics on a malformed one: a
 # dev-dependency of the framework crates' tests, and a normal dependency of framebind-test
 # (itself only ever a dev-dependency), so every harness tree is checked. Same AccessKit release
@@ -169,8 +163,8 @@ windows = { version = "=0.62.2", default-features = false }
 # linked. Linux targets only (`cfg(target_os = "linux")`). Without its `x11` feature. 0.4.2 is
 # the latest release (2024-02-11). MIT.
 xkbcommon-dl = "=0.4.2"
-# framebind-text rasteriser: antialiased path coverage for outlines (`raster/outline.rs`) and
-# for the `COLR` painter (`colr`). Default features (`eval`, `std`).
+# framebind-text rasteriser: path types and transforms, and the outline of an icon's stroke
+# (`icon`). The fill is the crate's own (`raster/fill`), derived from zeno's. Default features (`eval`, `std`).
 zeno = "=0.3.3"
 # framebind-linux D-Bus client (D-DESKTOP-06, desktop spec §10.1): the settings portal now, and
 # logind and AT-SPI through `accesskit_unix` later, on the host's one `framebind-dbus` thread.
@@ -196,15 +190,6 @@ self_named_module_files = "warn"
 # here so the stable workspace's `unexpected_cfgs` lint knows the name.
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
-
-# A patched copy of accesskit_android 0.9.1 (see vendor/accesskit_android/PATCHES.md): list
-# positions (CollectionInfo, CollectionItemInfo), a text input's label and placeholder as its
-# hint, `Adapter::revert_text_selection`, and opt-in data-sensitive events and nodes on API 34+.
-# Same version, so the `=0.9.1` pin above still resolves. Drop it once upstream releases these.
-# A patch applies only in the workspace that declares it: another workspace that depends on
-# framebind-android by path needs this entry too (see ../mobile/Cargo.toml).
-[patch.crates-io]
-accesskit_android = { path = "vendor/accesskit_android" }
 
 # The Rust libraries of debug APKs (`scripts/build-android.sh debug`). Unoptimised, a frame on
 # a phone took several times as long as in a release build (glyph lookups, accessibility

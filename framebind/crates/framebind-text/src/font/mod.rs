@@ -6,6 +6,9 @@ mod cff2;
 mod directory;
 mod face;
 
+pub(crate) use cff2::{
+    MAX_DICT_WORK, MAX_REGION_INDEXES, PRECOMPUTED_REGIONS, most_regions, subfont_work,
+};
 pub use face::MAX_COLLECTION_FACES;
 pub(crate) use face::{find_postscript, has_family_name};
 pub(crate) use probe::Detached;
@@ -402,13 +405,15 @@ pub(crate) fn collection_fits(bytes: &[u8]) -> bool {
 }
 
 /// The tags whose tables the pre-pass checks.
-const CHECKED_TAGS: [&[u8; 4]; 9] = [
-    b"cmap", b"DMAP", b"COLR", b"CFF2", b"fvar", b"HVAR", b"VVAR", b"MVAR", b"GDEF",
+const CHECKED_TAGS: [&[u8; 4]; 11] = [
+    b"cmap", b"DMAP", b"COLR", b"CFF ", b"CFF2", b"fvar", b"avar", b"HVAR", b"VVAR", b"MVAR",
+    b"GDEF",
 ];
 
 /// Whether face `index` of `bytes` has an SFNT directory that names each checked tag at most
 /// [`directory::MAX_TABLES_PER_TAG`] times, and whose tables pass [`counts_fit`],
-/// [`variation_stores_fit`] and [`cff2::region_indexes_fit`], from one read of the directory.
+/// [`variation_stores_fit`], [`locations_fit`], [`colr_regions_fit`] and [`cff2::table_fits`],
+/// from one read of the directory.
 fn tables_fit(bytes: &[u8], index: u32) -> bool {
     let directory = Directory::read(bytes, index);
     // read-fonts also opens a bare `CFF` table as a font, which is no format the framework
@@ -417,7 +422,10 @@ fn tables_fit(bytes: &[u8], index: u32) -> bool {
         && directory.few_of_each(&CHECKED_TAGS)
         && counts_fit(&directory)
         && variation_stores_fit(&directory)
-        && directory.tables(b"CFF2").all(cff2::region_indexes_fit)
+        && locations_fit(&directory)
+        && directory.tables(b"COLR").all(colr_regions_fit)
+        && directory.tables(b"CFF2").all(cff2::table_fits)
+        && directory.tables(b"CFF ").all(cff2::table_fits)
 }
 
 /// Whether every `cmap` and `DMAP` table has at most [`MAX_CMAP_RECORDS`] encoding records,
@@ -468,6 +476,47 @@ fn colr_counts_fit(colr: &[u8]) -> bool {
                 || be32(colr, at + head as usize - 4)
                     .is_none_or(|count| fits(colr, at, head, stride, count))
         })
+}
+
+/// The most work, in units of [`crate::raster::work`], that placing a font on its axes for one
+/// weight may take. It is done for the first glyph at the weight, shaped or drawn.
+const MAX_LOCATION_WORK: u64 = 1_000_000;
+
+/// Whether read-fonts places the face at a weight within [`MAX_LOCATION_WORK`]: it puts the axes
+/// of `fvar` in order, looks through the map `avar` has for each, and with an `avar` of version 2
+/// works out a delta for each axis, from every region its row names on every axis of the region.
+fn locations_fit(directory: &Directory<'_>) -> bool {
+    use read_fonts::{FontRead, tables::avar::Avar};
+    const AXIS_WORK: u64 = 32;
+    /// One axis of a region, as in [`crate::raster::work`].
+    const REGION_AXIS_WORK: u64 = 4;
+    /// A record of a map is 4 bytes, looked at twice.
+    const MAP_BYTES_A_UNIT: u64 = 2;
+    let axes = directory.tables(b"fvar").filter_map(|t| be16(t, 8)).max();
+    let axes = u64::from(axes.unwrap_or(0));
+    axes * AXIS_WORK <= MAX_LOCATION_WORK
+        && directory.tables(b"avar").all(|table| {
+            let avar = Avar::read(table.into()).ok();
+            let store = avar.and_then(|avar| avar.var_store()?.ok());
+            let deltas = store.map_or(0, |store| {
+                let list = store.variation_region_list();
+                let region_axes = list.map_or(0, |list| u64::from(list.axis_count()));
+                axes * cff2::most_regions(&store) * region_axes * REGION_AXIS_WORK
+            });
+            axes * AXIS_WORK + table.len() as u64 / MAP_BYTES_A_UNIT + deltas <= MAX_LOCATION_WORK
+        })
+}
+
+/// Whether each data subtable of a version 1 `COLR` table's variation store names at most
+/// [`MAX_REGION_INDEXES`] regions: read-fonts walks them for every number of a variable paint, so
+/// the budget of a colour glyph counts on the bound.
+fn colr_regions_fit(colr: &[u8]) -> bool {
+    let store = || {
+        let at = be32(colr, 30).filter(|&at| at != 0 && be16(colr, 0) != Some(0))?;
+        let store = colr.get(at as usize..)?;
+        Some((store, be16(store, 6)?))
+    };
+    store().is_none_or(|(store, count)| cff2::region_indexes_fit(store, count))
 }
 
 /// `at + head + stride * count` within `t`, without overflow.
@@ -728,4 +777,7 @@ pub(crate) fn name_reads() -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+
+#[cfg(test)]
+mod fuzz_seeds;

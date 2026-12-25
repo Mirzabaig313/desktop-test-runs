@@ -56,11 +56,14 @@ pub(crate) fn tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
         .gap(SPACE.m)
         .padding_xy(SPACE.l, 0.0);
         if pushed {
-            column((page_bar(g, "Fields", true), scroll_view((groups,))))
-                .grow(1.0)
-                .build(cx)
+            column((
+                page_bar(g, "Fields", true),
+                scroll_view((groups,)).under_bars(),
+            ))
+            .grow(1.0)
+            .build(cx)
         } else {
-            column((scroll_view((column((top_bar("Fields").large(), groups)),)),))
+            column((scroll_view((column((top_bar("Fields").large(), groups)),)).under_bars(),))
                 .grow(1.0)
                 .build(cx)
         }

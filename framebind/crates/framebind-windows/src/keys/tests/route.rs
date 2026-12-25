@@ -21,7 +21,7 @@ fn press(route: &mut KeyRoute, virtual_key: usize, mods: Modifiers) -> KeyStep {
 
 /// A character message of `unit` with no field focused.
 fn typed(route: &mut KeyRoute, msg: u32, unit: usize, mods: Modifiers) -> Option<KeyStep> {
-    route.character(msg, unit, 1, mods, false)
+    route.character(msg, unit, 1, mods)
 }
 
 fn char_event(character: char, mods: Modifiers) -> Option<KeyStep> {
@@ -129,14 +129,14 @@ fn an_alt_shortcut_reaches_the_app() {
 }
 
 #[test]
-fn an_alt_character_types_nothing_in_a_field() {
+fn an_alt_character_goes_to_the_app_first() {
     let mut route = KeyRoute::new();
-    // Alt+Q, and Alt+Space, the window menu's.
-    for unit in [0x71, 0x20] {
-        let step = route.character(WM_SYSCHAR, unit, 1, ALT, true);
-        assert_eq!(step, Some(KeyStep::PassOn));
+    // Alt+Q, and Alt+Space, the window menu's: the app's field keys leave them to Windows.
+    for (unit, character) in [(0x71, 'q'), (0x20, ' ')] {
+        let step = route.character(WM_SYSCHAR, unit, 1, ALT);
+        assert_eq!(step, char_event(character, ALT));
     }
-    let text = route.character(WM_CHAR, 0x71, 1, NONE, true);
+    let text = route.character(WM_CHAR, 0x71, 1, NONE);
     assert_eq!(text, char_event('q', NONE));
 }
 
@@ -146,7 +146,7 @@ fn an_alt_gr_character_is_text() {
     // AltGr+Q on a German layout.
     let step = route.step(message(WM_KEYDOWN, LETTER_Q), ALT_GR, Some('q'), false);
     assert_eq!(step, KeyStep::PassOn);
-    let text = route.character(WM_CHAR, 0x40, 1, ALT_GR, true);
+    let text = route.character(WM_CHAR, 0x40, 1, ALT_GR);
     assert_eq!(text, char_event('@', NONE));
 }
 
@@ -177,7 +177,7 @@ fn a_dropped_character_wipes_the_half() {
         act(&mut route);
         assert_eq!(half_wipes() - before, 1);
         // The other half is alone now.
-        let alone = route.character(WM_CHAR, low, 1, NONE, true);
+        let alone = route.character(WM_CHAR, low, 1, NONE);
         assert!(matches!(alone, Some(KeyStep::PassOn | KeyStep::Stop)));
     };
     wipes(|route| {

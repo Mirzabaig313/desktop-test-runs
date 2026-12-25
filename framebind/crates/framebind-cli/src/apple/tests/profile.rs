@@ -6,9 +6,10 @@ use std::path::Path;
 
 use super::steps::{
     DECODED_FILE, DEVICE, ENTITLEMENTS_FILE, PERSON, PROFILE_FILE, Step, TEAM, entitlements_xml,
-    find, ios_profile_steps, ios_steps, with_answer,
+    find, ios_profile_steps, ios_profile_steps_of_team, ios_steps, with_answer,
 };
-use super::{Mac, options, path};
+use super::{APP, Mac, PROPERTIES, options, path};
+use crate::apple::profile::MAX_PROFILE_TEAMS;
 use crate::arguments::{BuildOptions, Platform};
 use crate::exit::Outcome;
 use crate::system::System;
@@ -388,4 +389,157 @@ fn a_profile_build_without_a_profile_runs_no_security() {
             .iter()
             .all(|call| !call.program().ends_with("security"))
     );
+}
+
+const OTHER_TEAM: &str = "OTHERTEAM9";
+/// An `apple.team` that is not the profile's.
+const MY_TEAM: &str = "MYTEAM0001";
+const TEAM_SENTENCE: &str = "apple.team in framebind-apple.properties is not a team of the \
+                             provisioning profile; use a profile of that team or change apple.team";
+
+/// [`machine`] for an app whose `apple.team` is `team`.
+fn machine_of_team(steps: &[Step], team: &str) -> Mac {
+    let mut mac = machine(steps);
+    let properties = PROPERTIES.replace("apple.team =\n", &format!("apple.team = {team}\n"));
+    mac.fake.file(
+        &Path::new(APP).join("framebind-apple.properties"),
+        properties.as_bytes(),
+    );
+    mac
+}
+
+fn team_calls_ran(mac: &Mac) -> usize {
+    mac.ran()
+        .iter()
+        .filter(|line| line.contains("TeamIdentifier"))
+        .count()
+}
+
+#[test]
+fn a_profile_of_the_apple_team_passes() {
+    for teams in [vec![TEAM], vec![OTHER_TEAM, TEAM]] {
+        let steps = ios_profile_steps_of_team(APP_ID, NAME, Some(&teams));
+        let mac = machine_of_team(&steps, TEAM);
+        let (outcome, console) = mac.build(&given(), true);
+        assert_eq!(outcome, Ok(()), "{teams:?} {}", console.err());
+        let matching = teams
+            .iter()
+            .position(|team| *team == TEAM)
+            .expect("a match")
+            + 1;
+        assert_eq!(
+            team_calls_ran(&mac),
+            matching,
+            "the read stops at the match"
+        );
+        leaves_no_temporary_file(&mac);
+    }
+}
+
+/// What a refused build printed, with the properties file left out: it holds `apple.team`.
+fn printed(failure: &impl std::fmt::Display, console: &super::Recorder) -> String {
+    format!("{failure} {} {}", console.out(), console.err())
+}
+
+fn assert_no_team_printed(text: &str, apple_team: &str) {
+    for marker in [apple_team, OTHER_TEAM, TEAM, DEVICE, PERSON] {
+        assert!(!text.contains(marker), "{marker} leaked");
+    }
+}
+
+#[test]
+fn another_teams_profile_is_refused_early() {
+    let steps = ios_profile_steps_of_team(APP_ID, NAME, Some(&[OTHER_TEAM]));
+    let mac = machine_of_team(&steps, MY_TEAM);
+    let (outcome, console) = mac.build(&given(), true);
+    let failure = outcome.expect_err("another team");
+    assert_eq!(failure.outcome(), Outcome::Setup);
+    assert_eq!(failure.to_string(), TEAM_SENTENCE);
+    let ran = mac.ran().join("\n");
+    assert!(
+        !ran.contains("cargo build") && !ran.contains("--entitlements"),
+        "{ran}"
+    );
+    leaves_no_temporary_file(&mac);
+    assert_no_team_printed(&printed(&failure, &console), MY_TEAM);
+}
+
+#[test]
+fn an_empty_apple_team_reads_no_team_identifier() {
+    let mac = machine(&ios_profile_steps(APP_ID, NAME));
+    assert_eq!(mac.build(&given(), false).0, Ok(()));
+    assert_eq!(team_calls_ran(&mac), 0);
+}
+
+#[test]
+fn a_profile_with_no_team_identifier_is_refused() {
+    let steps = ios_profile_steps_of_team(APP_ID, NAME, Some(&[]));
+    let mac = machine_of_team(&steps, MY_TEAM);
+    let (outcome, console) = mac.build(&given(), true);
+    let failure = outcome.expect_err("no TeamIdentifier");
+    assert_eq!(failure.outcome(), Outcome::Setup);
+    assert_eq!(
+        failure.to_string(),
+        "the provisioning profile names no team (it has no TeamIdentifier); make a new profile \
+         in your Apple Developer account"
+    );
+    leaves_no_temporary_file(&mac);
+    assert_no_team_printed(&printed(&failure, &console), MY_TEAM);
+}
+
+#[test]
+fn the_team_list_is_read_to_its_bound() {
+    let mut teams = vec![OTHER_TEAM; MAX_PROFILE_TEAMS];
+    teams.push(TEAM);
+    let steps = ios_profile_steps_of_team(APP_ID, NAME, Some(&teams[..MAX_PROFILE_TEAMS]));
+    let mac = machine_of_team(&steps, TEAM);
+    let failure = mac
+        .build(&given(), false)
+        .0
+        .expect_err("the match is past the bound");
+    assert_eq!(failure.to_string(), TEAM_SENTENCE);
+    assert_eq!(team_calls_ran(&mac), MAX_PROFILE_TEAMS);
+}
+
+#[test]
+fn a_team_prefix_of_another_form_is_refused() {
+    for prefix in ["TEAMMARK4", "TEAMMARK421", "teammark42"] {
+        let identifier = format!("{prefix}.com.example.hello-app");
+        let mac = machine(&ios_profile_steps(&identifier, NAME));
+        let failure = mac.build(&given(), false).0.expect_err(prefix);
+        assert_eq!(failure.outcome(), Outcome::Setup, "{prefix}");
+        assert!(
+            failure
+                .to_string()
+                .contains("has no application identifier"),
+            "{prefix}"
+        );
+    }
+}
+
+#[test]
+fn an_iphone_failure_advises_no_dash_identity() {
+    // An iPhone build takes `--sign` only with `--profile` and refuses `-`, so the advice of a
+    // Mac build ("--sign=- signs ad hoc") would send the developer to a refusal.
+    for first in [&["--force"][..], &["--verify"][..]] {
+        let sentence = fails_at("codesign", first, 0, Outcome::StepFailed);
+        assert!(
+            sentence.ends_with("; framebind doctor counts your signing identities"),
+            "{sentence}"
+        );
+        assert!(!sentence.contains("--sign=-"), "{sentence}");
+    }
+}
+
+#[test]
+fn the_next_build_removes_a_killed_builds_file() {
+    // A kill during `codesign` runs no `Drop`, so the entitlements file stays until the route's
+    // folder is emptied at the start of the next build.
+    let mut mac = machine(&ios_profile_steps(APP_ID, NAME));
+    mac.fake
+        .file(Path::new(ENTITLEMENTS_FILE), b"left by a killed build");
+    mac.fake
+        .file(Path::new(DECODED_FILE), b"left by a killed build");
+    assert_eq!(mac.build(&given(), false).0, Ok(()));
+    leaves_no_temporary_file(&mac);
 }

@@ -20,7 +20,7 @@ use super::steps::Build;
 use crate::arguments::Platform;
 use crate::exit::Failure;
 use crate::system::ErrorTo;
-use crate::tools::rust_probe;
+use crate::tools::{is_absolute_entry, rust_probe};
 
 /// The Rust target and the Swift target of a route (all three are Apple silicon only).
 struct Slice {
@@ -95,7 +95,7 @@ pub(super) fn build_ios(
         .join("Payload")
         .join(format!("{}.app", app.executable));
     let executable = bundle.join(&app.executable);
-    check_profile(build, signing, &app.settings.id)?;
+    check_profile(build, signing, &app.settings.id, &app.settings.team)?;
     let sdk = show_sdk(build, "iphoneos")?;
     let archive = cargo_archive(build, app, &IPHONE)?;
     build.ok("cargo")?;
@@ -233,7 +233,7 @@ fn show_sdk(build: &Build<'_>, name: &str) -> Result<PathBuf, Failure> {
     let printed = String::from_utf8_lossy(&captured.output);
     let path = printed.lines().next().unwrap_or_default().trim();
     // The path goes to `swiftc -sdk` and `SDKROOT`, so it must be a folder, written absolute.
-    if !Path::new(path).is_absolute()
+    if !is_absolute_entry(build.system.os(), path)
         || !build.system.exists(Path::new(path))
         || build.system.is_file(Path::new(path))
     {

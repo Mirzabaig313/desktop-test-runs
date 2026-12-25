@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0 (found in
 // the LICENSE-APACHE file) or the MIT license (found in
 // the LICENSE-MIT file), at your option.
+// Modified by the Framebind authors; PATCHES.md lists the changes.
 
 // Derived from the Flutter engine.
 // Copyright 2013 The Flutter Authors. All rights reserved.

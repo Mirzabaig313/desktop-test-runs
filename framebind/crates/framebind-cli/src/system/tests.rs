@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::fake::{FakeSystem, RunMode, TempFolder, non_utf8_argument};
+use super::fake::{FakeSystem, RunMode, TempFolder, non_utf8_argument, with_slashes};
 use super::{
     Captured, ErrorTo, FirstEnd, Invocation, MAX_CAPTURE_BYTES, MAX_INPUT_LINE_BYTES,
     MAX_LINE_BYTES, MAX_READ_BYTES, Os, RealSystem, Status, System, read_answer, read_capped,
@@ -166,6 +166,49 @@ fn the_fake_records_and_answers_invocations() {
     let status = fake.stream(&invocation).expect("answered");
     assert!(status.succeeded());
     assert_eq!(fake.invocations(), [invocation.clone(), invocation]);
+}
+
+#[test]
+fn a_unix_run_is_recorded_with_slashes() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.answer(
+        "/bin/cargo",
+        &["--path", "/work/plugin/rust"],
+        Captured::exited(0, "", ""),
+    );
+    // Each path is joined as the code under test joins it, with this machine's separator.
+    let program = Path::new("/bin").join("cargo");
+    let rust = Path::new("/work").join("plugin").join("rust");
+    let run = Invocation::new(program, Path::new("/work").join("app"))
+        .args([OsString::from("--path"), rust.clone().into_os_string()]);
+    fake.run(&run.set("RUST", rust.clone())).expect("answered");
+    let recorded = &fake.invocations()[0];
+    assert_eq!(recorded.program().as_os_str(), "/bin/cargo");
+    assert_eq!(recorded.arguments(), ["--path", "/work/plugin/rust"]);
+    assert_eq!(recorded.folder().as_os_str(), "/work/app");
+    assert_eq!(recorded.variables_set()[0].1, rust, "kept as it was made");
+}
+
+#[test]
+fn a_fake_windows_run_keeps_its_separators() {
+    let argument = r"C:\work\plugin/rust";
+    let fake = fake_answering(r"C:\bin\cargo.exe", &[argument]);
+    fake.run(&Invocation::new(r"C:\bin\cargo.exe", r"C:\work").arg(argument))
+        .expect("answered");
+    let recorded = &fake.invocations()[0];
+    assert_eq!(recorded.program().as_os_str(), r"C:\bin\cargo.exe");
+    assert_eq!(recorded.arguments(), [argument]);
+    assert_eq!(recorded.folder().as_os_str(), r"C:\work");
+}
+
+#[test]
+fn only_the_named_separator_becomes_a_slash() {
+    assert_eq!(with_slashes(r"/a\b/c".as_ref(), '\\'), "/a/b/c");
+    assert_eq!(with_slashes(r"/a\b/c".as_ref(), '/'), r"/a\b/c");
+    assert_eq!(
+        with_slashes(&non_utf8_argument(), '\\'),
+        non_utf8_argument()
+    );
 }
 
 #[test]

@@ -150,7 +150,7 @@ impl View for ListSection {
             direction: Direction::Column,
             ..LayoutStyle::default()
         });
-        cx.bind_visual(group, move || group_visual(&source.get()));
+        cx.bind_visual(group, move || group_visual(source));
         let count = ids.len();
         cx.bind_semantics(group, move || Semantics {
             role: Role::List,
@@ -184,13 +184,10 @@ fn leading_of(slots: &[Slot], id: ElementId) -> LeadingKind {
 }
 
 /// The group's look: the card material at the card level, clipped to its box.
-fn group_visual(theme: &Theme) -> Visual {
-    let (fill, border) = theme.materials.get(MaterialRole::Card).paint(&theme.colors);
-    theme
-        .levels
-        .card
-        .visual(&theme.colors, Some(fill), border)
-        .clip(true)
+fn group_visual(source: ThemeSource) -> Visual {
+    let theme = source.get();
+    let card = source.surface(&theme, MaterialRole::Card);
+    theme.levels.card.visual(&theme.colors, card).clip(true)
 }
 
 /// The label line: the section's label in the caption type at weight 500 and the count at the

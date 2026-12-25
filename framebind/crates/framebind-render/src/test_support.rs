@@ -113,14 +113,18 @@ pub(crate) fn glass_at(bounds: Rect) -> Glass {
         highlight: [
             GlassStop {
                 position: 0.0,
-                alpha: 0.5,
+                alpha: 0.95,
             },
             GlassStop {
-                position: 0.3,
-                alpha: 0.1,
+                position: 0.22,
+                alpha: 0.3,
             },
             GlassStop {
-                position: 0.7,
+                position: 0.45,
+                alpha: 0.0,
+            },
+            GlassStop {
+                position: 0.78,
                 alpha: 0.0,
             },
             GlassStop {
@@ -128,6 +132,7 @@ pub(crate) fn glass_at(bounds: Rect) -> Glass {
                 alpha: 0.3,
             },
         ],
+        highlight_width_px: 2.0,
         specular: GlassBand {
             width_px: 1.5,
             alpha: 0.9,
@@ -137,6 +142,7 @@ pub(crate) fn glass_at(bounds: Rect) -> Glass {
             alpha: 0.45,
         },
         fallback_only: false,
+        opacity: 1.0,
     }
 }
 

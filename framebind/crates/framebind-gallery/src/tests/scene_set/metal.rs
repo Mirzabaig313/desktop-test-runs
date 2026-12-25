@@ -12,7 +12,7 @@ use framebind_render::geometry::{Rect, Size};
 use framebind_render::instances::ShadowInstance;
 use framebind_render::scene::{ColorGlyph, Glyph, Quad, Shadow, shadow_spread};
 use framebind_render::testing::metal::Renderer;
-use framebind_render::testing::reference::{Image, compare_rgba, render};
+use framebind_render::testing::reference::{Image, compare_rgba, render_glass};
 
 use super::{Shown, blank_image, centre_span, scene_jobs, theme_name};
 use crate::scene_set::{Config, Frame, SceneId};
@@ -301,6 +301,15 @@ fn classes(scene: &Scene) -> Classes {
         let parts: [&[f32]; 6] = [&q.bounds, &q.radii, &q.fill, &q.border, &q.clip, &own];
         found.non_finite += bad(any_part_non_finite(&parts));
     }
+    for g in &data.glass {
+        let colours: [&[f32]; 3] = [&g.tint, &g.fallback, &g.border];
+        let light: [&[f32]; 4] = [&g.highlight_at, &g.highlight_alpha, &g.bands, &g.filter];
+        let own = [g.highlight_width_px, g.border_width, g.opacity];
+        let bad_part = any_part_non_finite(&colours)
+            || any_part_non_finite(&light)
+            || any_part_non_finite(&[&g.bounds, &g.radii, &g.clip, &own]);
+        found.non_finite += bad(bad_part);
+    }
     for s in &data.shadows {
         let own = [s.radius, s.blur];
         found.non_finite += bad(any_part_non_finite(&[&s.bounds, &s.color, &s.clip, &own]));
@@ -333,6 +342,12 @@ struct JobTimes {
     compare: Duration,
 }
 
+/// The reference's image of `scene`, which `shown` drew last and whose uploads its atlases hold, as
+/// Metal draws it: with the glass pass run.
+fn reference_of(scene: &Scene, shown: &Shown) -> Image {
+    render_glass(scene, shown.clear, shown.surface, &shown.atlases)
+}
+
 /// Draws every frame of `id` at `config` in the light or dark theme on the reference renderer
 /// and on Metal from one upload stream, and hands each pair to `each`. `Ok(None)` when there is
 /// no Metal device and the opt-out is set; the handle has printed its line.
@@ -358,7 +373,7 @@ fn draw_job(
         let uploads = shown.app.text_painter_mut().take_uploads();
         shown.atlases.apply(&uploads);
         let started = Instant::now();
-        let reference = render(&scene, shown.clear, shown.surface, &shown.atlases).image;
+        let reference = reference_of(&scene, &shown);
         times.reference += started.elapsed();
         let started = Instant::now();
         let drawn = metal.draw(&scene, uploads, shown.clear)?;
@@ -931,11 +946,11 @@ fn non_finite_values_are_counted() {
 #[test]
 fn the_jobs_are_the_scene_set_in_order() {
     let jobs = scene_jobs();
-    assert_eq!(jobs.len(), 64);
+    assert_eq!(jobs.len(), 88);
     assert_eq!(jobs[0], (SceneId::ALL[0], Config::ALL[0], false));
     assert_eq!(jobs[1], (SceneId::ALL[0], Config::ALL[0], true));
     assert_eq!(jobs[2], (SceneId::ALL[0], Config::ALL[1], false));
-    assert_eq!(jobs[63], (SceneId::ALL[15], Config::ALL[1], true));
+    assert_eq!(jobs[87], (SceneId::ALL[21], Config::ALL[1], true));
 }
 
 /// `image` with `by` levels added to one channel of the first pixel.

@@ -441,7 +441,7 @@ final class HostSession {
     /// (`framebind_host_accessibility_attach`). Rust keeps both as addresses, so the owner keeps
     /// `view` and `context` until `destroy()` has returned. `hook` is called on the main thread
     /// with `context`, and only posts one after-call step to the main queue. False when Rust
-    /// refuses (a second attach, a view that is no `UIView`, the native Mac's library).
+    /// refuses (a second attach, an object that is no `UIView`, on the native Mac no `NSView`).
     func attachAccessibility(
         view: AnyObject, hook: framebind_accessibility_hook_fn, context: AnyObject
     ) -> Bool {
@@ -472,6 +472,16 @@ final class HostSession {
     func accessibilityHitTest(x: Double, y: Double) -> Any? {
         guard let element = framebind_host_accessibility_hit_test(handle, x, y),
             element != accessibilityView
+        else { return nil }
+        return Unmanaged<AnyObject>.fromOpaque(element).takeUnretainedValue()
+    }
+
+    /// The accessibility element the app's focus is on (`framebind_host_accessibility_focused`), nil
+    /// for none, for the view itself (the focus is on nothing) and until something asked for the
+    /// elements. After a dropped tree the question builds the tree again. Taken unretained, as they
+    /// are.
+    func accessibilityFocused() -> Any? {
+        guard let element = framebind_host_accessibility_focused(handle), element != accessibilityView
         else { return nil }
         return Unmanaged<AnyObject>.fromOpaque(element).takeUnretainedValue()
     }

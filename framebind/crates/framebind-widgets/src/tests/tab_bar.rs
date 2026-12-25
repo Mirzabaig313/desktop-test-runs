@@ -339,6 +339,48 @@ fn glass_bar_floats_with_its_insets() {
     assert!((bottom - (800.0 - 40.0)).abs() < 0.01, "{bottom}");
 }
 
+/// In a wide window the floating bar hugs its tabs, centred, instead of spanning the window.
+#[test]
+fn a_floating_bar_hugs_its_tabs_when_wide() {
+    for hideable in [false, true] {
+        let mut f = fixture_with(0.0, hideable, 4);
+        f.app.update(|| set_look(Look::new(floating)));
+        f.app.app_mut().set_viewport(1_000, 800, 1.0);
+        f.app.settle();
+        let (x0, _, x1, _) = bounds(&mut f.app, &Finder::label("Tabs"));
+        assert_eq!((x0, x1), (320.0, 680.0), "90 dp a tab, centred");
+    }
+}
+
+/// A large text size widens each tab so its label has room, within the cap and the window; a
+/// small one keeps the 90 dp a tab.
+#[test]
+fn a_floating_bar_grows_with_the_text_size() {
+    let mut f = fixture_with(0.0, true, 4);
+    f.app.update(|| set_look(Look::new(floating)));
+    f.app.app_mut().set_viewport(1_000, 800, 1.0);
+    f.app.app_mut().set_font_scale(0.85);
+    f.app.settle();
+    let (x0, _, x1, _) = bounds(&mut f.app, &Finder::label("Tabs"));
+    assert_eq!((x0, x1), (320.0, 680.0), "no narrower below a scale of 1");
+    f.app.app_mut().set_font_scale(1.25);
+    f.app.settle();
+    let (x0, _, x1, _) = bounds(&mut f.app, &Finder::label("Tabs"));
+    assert_eq!((x0, x1), (275.0, 725.0), "112.5 dp a tab, centred");
+    f.app.app_mut().set_font_scale(2.0);
+    f.app.settle();
+    let (x0, _, x1, _) = bounds(&mut f.app, &Finder::label("Tabs"));
+    assert_eq!((x0, x1), (260.0, 740.0), "within the 480 dp cap");
+    f.app.app_mut().set_viewport(400, 800, 1.0);
+    f.app.settle();
+    let (x0, _, x1, _) = bounds(&mut f.app, &Finder::label("Tabs"));
+    assert_eq!(
+        (x0, x1),
+        (21.0, 379.0),
+        "within the window less the margins"
+    );
+}
+
 #[test]
 fn a_hideable_bar_keeps_its_shape_when_shown() {
     // The slot that holds the bar must not narrow or shrink it: the app's pages always pass

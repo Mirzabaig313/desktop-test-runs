@@ -270,7 +270,12 @@ pub(super) const FILES: &[TemplateFile] = &[
         Needs::Apple,
         "Sources/FramebindHost/Common/FontDiscovery.swift"
     ),
+    shell!(
+        Needs::Apple,
+        "Sources/FramebindHost/Common/AccessibilityHook.swift"
+    ),
     shell!(Needs::Apple, "Sources/FramebindHost/Common/HostLog.swift"),
+    shell!(Needs::Apple, "Sources/FramebindHost/Common/LinkRule.swift"),
     shell!(
         Needs::Apple,
         "Sources/FramebindHost/Common/HostSession.swift"
@@ -289,11 +294,19 @@ pub(super) const FILES: &[TemplateFile] = &[
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/HostView.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/KeyInputView.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/KeyPresses.swift"),
+    shell!(
+        Needs::Ios,
+        "Sources/FramebindHost/iOS/PlatformActions.swift"
+    ),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/PointerInput.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/RequestDrain.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/ScrollInput.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/TextPositions.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/TouchInput.swift"),
+    shell!(
+        Needs::Mac,
+        "Sources/FramebindHost/macOS/AssistiveTechnology.swift"
+    ),
     shell!(Needs::Mac, "Sources/FramebindHost/macOS/Clipboard.swift"),
     shell!(
         Needs::Mac,
@@ -306,10 +319,15 @@ pub(super) const FILES: &[TemplateFile] = &[
     shell!(Needs::Mac, "Sources/FramebindHost/macOS/KeyPresses.swift"),
     shell!(Needs::Mac, "Sources/FramebindHost/macOS/MainMenu.swift"),
     shell!(Needs::Mac, "Sources/FramebindHost/macOS/MenuActions.swift"),
+    shell!(
+        Needs::Mac,
+        "Sources/FramebindHost/macOS/PlatformActions.swift"
+    ),
     shell!(Needs::Mac, "Sources/FramebindHost/macOS/PointerInput.swift"),
     shell!(Needs::Mac, "Sources/FramebindHost/macOS/RequestDrain.swift"),
     shell!(Needs::Mac, "Sources/FramebindHost/macOS/ScrollInput.swift"),
     shell!(Needs::Mac, "Sources/FramebindHost/macOS/SecureInput.swift"),
+    shell!(Needs::Mac, "Sources/FramebindHost/macOS/ShareMenu.swift"),
     shell!(
         Needs::Mac,
         "Sources/FramebindHost/macOS/TextInputView.swift"

@@ -8,16 +8,16 @@ use std::ptr::NonNull;
 use accesskit::{Action, Node, NodeId, Point, Rect, Role, TreeId, TreeInfo, TreeUpdate};
 use accesskit_consumer::Tree;
 use framebind_core::testing::AppCounts;
-use framebind_core::{App, Urgency, announce};
+use framebind_core::{App, Key, KeyEvent, Modifiers, Urgency, announce, create_root_scope, signal};
 use framebind_host::host::AccessibilitySync;
 use framebind_host::testing::heap;
 
 use super::mapping::{ElementRule, LayoutChange, frame};
 use super::shared::{Hook, MAX_QUEUED_ACTIONS};
-use super::{AppleAccessibility, Layout, Target, layout_of};
+use super::{AppleAccessibility, Layout, NestedControls, Target, UNASKED_TREE_LIMIT_NS, layout_of};
 use crate::test_support::{
-    FRAME_NS, FakePort, fake_log, find_labelled, gallery_app, hook_calls, labelled, other_hook,
-    reachable, test_hook,
+    FRAME_NS, FakePort, QuietPort, fake_log, find_labelled, gallery_app, hook_calls, labelled,
+    other_hook, reachable, test_hook,
 };
 
 /// The gallery's scale: points to pixels.
@@ -340,7 +340,7 @@ fn a_hit_before_attach_answers_nothing() {
             .is_null()
     );
     assert_eq!(accessibility.trees_built(), 0);
-    assert_eq!(fake_log().hit_tests, 0);
+    assert_eq!(fake_log().targets, 0);
 }
 
 #[test]
@@ -433,7 +433,7 @@ fn a_non_finite_hit_is_refused() {
         assert!(found.is_null());
     }
     assert_eq!(glue.accessibility.trees_built(), 0);
-    assert_eq!(fake_log().hit_tests, 0);
+    assert_eq!(fake_log().targets, 0);
 }
 
 #[test]
@@ -459,6 +459,185 @@ fn a_hit_in_points_finds_the_element() {
         .hit_test(&mut glue.app, SCALE, x + w / 2.0, y + h / 2.0);
     assert!(!found.is_null());
     assert_eq!(fake_log().last_target, Some(Target::Element(add)));
+}
+
+#[test]
+fn a_hit_uses_the_scale_the_tree_was_built_with() {
+    let mut glue = Glue::asked();
+    let add = glue.node("Add one");
+    let [x, y, w, h] = glue
+        .accessibility
+        .shared()
+        .read_tree(|tree| {
+            let node = tree
+                .state()
+                .node_by_tree_local_id(add, TreeId::ROOT)
+                .expect("in the tree");
+            match frame(&node, f64::from(SCALE)) {
+                super::mapping::Frame::Rect(rect) => rect,
+                other => panic!("a rect: {other:?}"),
+            }
+        })
+        .expect("the tree is free");
+    // The density changed and no sync has rebuilt the tree's frames yet.
+    let found = glue
+        .accessibility
+        .hit_test(&mut glue.app, SCALE * 2.0, x + w / 2.0, y + h / 2.0);
+    assert!(!found.is_null());
+    assert_eq!(fake_log().last_target, Some(Target::Element(add)));
+}
+
+/// Frames for `seconds`, with a question each `every` seconds when one is given.
+fn frames_for(glue: &mut Glue, seconds: i64, every: Option<i64>) {
+    let frames = seconds * 1_000_000_000 / FRAME_NS;
+    let every = every.map(|s| s * 1_000_000_000 / FRAME_NS);
+    for n in 1..=frames {
+        if every.is_some_and(|e| n % e == 0) {
+            glue.ask();
+        }
+        glue.frame();
+    }
+}
+
+#[test]
+fn an_unasked_tree_with_no_assistive_technology_is_dropped() {
+    let mut glue = Glue::asked();
+    const { assert!(UNASKED_TREE_LIMIT_NS == 30_000_000_000) };
+    // The question was stamped by the first of `asked`'s 90 frames, 1.5 s ago.
+    frames_for(&mut glue, 28, None);
+    assert!(glue.accessibility.shared().has_tree(), "kept before 30 s");
+    frames_for(&mut glue, 1, None);
+    assert!(
+        !glue.accessibility.shared().has_tree(),
+        "dropped after 30 s"
+    );
+    assert!(!glue.app_is_active());
+    assert!(!glue.ask().is_null(), "the next question builds again");
+    assert!(glue.accessibility.shared().has_tree());
+}
+
+/// Tab, as the keyboard sends it.
+fn tab(glue: &mut Glue) {
+    let moved = glue
+        .app
+        .key_event(KeyEvent::new(Key::Tab, Modifiers::default()));
+    assert!(moved, "Tab moves the focus");
+    glue.frame();
+}
+
+#[test]
+fn after_a_drop_a_move_is_told() {
+    let mut glue = Glue::asked();
+    frames_for(&mut glue, 30, None);
+    assert!(!glue.accessibility.shared().has_tree(), "dropped");
+    let posts = fake_log().posts;
+    glue.accessibility.flush(&mut glue.app, SCALE).post();
+    assert_eq!(fake_log().posts, posts, "no move, nothing told");
+    tab(&mut glue);
+    glue.accessibility.flush(&mut glue.app, SCALE).post();
+    assert_eq!(fake_log().posts, posts + 1, "the move is told");
+    assert_eq!(fake_log().last_layout, Some(Layout::Focus(Target::View)));
+    assert!(
+        !glue.accessibility.shared().has_tree(),
+        "telling builds nothing"
+    );
+    assert!(!glue.accessibility.focused(&mut glue.app, SCALE).is_null());
+    assert!(
+        glue.accessibility.shared().has_tree(),
+        "the focus question after a drop builds"
+    );
+}
+
+#[test]
+fn a_focus_move_after_a_hide_is_told() {
+    let mut glue = Glue::asked();
+    glue.accessibility.forget_tree();
+    glue.frame();
+    glue.accessibility.flush(&mut glue.app, SCALE).post();
+    let posts = fake_log().posts;
+    tab(&mut glue);
+    glue.accessibility.flush(&mut glue.app, SCALE).post();
+    assert_eq!(fake_log().posts, posts + 1, "the move is told");
+    assert_eq!(fake_log().last_layout, Some(Layout::Focus(Target::View)));
+    assert!(!glue.accessibility.focused(&mut glue.app, SCALE).is_null());
+    assert!(
+        glue.accessibility.shared().has_tree(),
+        "the focus question after a hide builds"
+    );
+}
+
+#[test]
+fn the_first_move_after_a_lock_is_told() {
+    let mut glue = Glue::asked();
+    glue.accessibility.forget_tree();
+    glue.accessibility.flush(&mut glue.app, SCALE).post();
+    let posts = fake_log().posts;
+    tab(&mut glue);
+    glue.accessibility.flush(&mut glue.app, SCALE).post();
+    assert_eq!(fake_log().posts, posts + 1, "no frame came between");
+}
+
+#[test]
+fn a_lock_starts_from_the_focus_shown() {
+    let mut glue = Glue::asked();
+    tab(&mut glue);
+    glue.accessibility.flush(&mut glue.app, SCALE).post();
+    let posts = fake_log().posts;
+    glue.accessibility.forget_tree();
+    glue.frame();
+    glue.accessibility.flush(&mut glue.app, SCALE).post();
+    assert_eq!(fake_log().posts, posts, "no move, nothing told");
+}
+
+#[test]
+fn uikit_is_not_told_after_a_drop() {
+    let (mut app, mut now_ns) = gallery_app(SCALE, 1600.0);
+    let mut accessibility = AppleAccessibility::new(QuietPort::default());
+    let hook = test_hook(accessibility.shared());
+    assert!(accessibility.attach(view(), hook));
+    assert!(!accessibility.elements(&mut app, SCALE).is_null());
+    let mut frame = |app: &mut App, accessibility: &mut AppleAccessibility<QuietPort>| {
+        now_ns += FRAME_NS;
+        app.frame(now_ns);
+        accessibility.sync(app, SCALE, Some(now_ns));
+    };
+    for _ in 0..32 * 1_000_000_000 / FRAME_NS {
+        frame(&mut app, &mut accessibility);
+    }
+    assert!(!accessibility.shared().has_tree(), "dropped");
+    accessibility.flush(&mut app, SCALE).post();
+    let posts = fake_log().posts;
+    assert!(app.key_event(KeyEvent::new(Key::Tab, Modifiers::default())));
+    frame(&mut app, &mut accessibility);
+    accessibility.flush(&mut app, SCALE).post();
+    assert_eq!(fake_log().posts, posts, "the iPhone is told nothing");
+}
+
+#[test]
+fn a_focus_move_before_any_tree_is_not_told() {
+    let mut glue = Glue::new();
+    glue.settle();
+    let posts = fake_log().posts;
+    tab(&mut glue);
+    glue.accessibility.flush(&mut glue.app, SCALE).post();
+    assert_eq!(fake_log().posts, posts);
+    assert!(glue.accessibility.focused(&mut glue.app, SCALE).is_null());
+    assert!(!glue.accessibility.shared().has_tree(), "Decision 4 holds");
+}
+
+#[test]
+fn a_tree_asked_about_is_kept() {
+    let mut glue = Glue::asked();
+    frames_for(&mut glue, 60, Some(10));
+    assert!(glue.accessibility.shared().has_tree());
+}
+
+#[test]
+fn a_tree_is_kept_while_an_assistive_technology_runs() {
+    let mut glue = Glue::asked();
+    glue.accessibility.appear(true);
+    frames_for(&mut glue, 60, None);
+    assert!(glue.accessibility.shared().has_tree());
 }
 
 #[test]
@@ -625,7 +804,13 @@ fn a_focus_resolves_to_its_outermost_leaf() {
         ElementRule::of(&node.expect("in the tree"))
     };
     assert_eq!(with(3), ElementRule::Container);
-    let focus = |id| layout_of(&tree, LayoutChange::Focus(NodeId(id)));
+    let focus = |id| {
+        layout_of(
+            &tree,
+            LayoutChange::Focus(NodeId(id)),
+            NestedControls::Folded,
+        )
+    };
     assert_eq!(focus(1), Layout::Focus(Target::Element(NodeId(1))));
     assert_eq!(
         focus(2),
@@ -634,8 +819,14 @@ fn a_focus_resolves_to_its_outermost_leaf() {
     );
     assert_eq!(focus(3), Layout::Changed, "a container has no element");
     assert_eq!(focus(99), Layout::Changed, "a node the tree lacks");
-    assert_eq!(layout_of(&tree, LayoutChange::Layout), Layout::Changed);
-    assert_eq!(layout_of(&tree, LayoutChange::None), Layout::None);
+    assert_eq!(
+        layout_of(&tree, LayoutChange::Layout, NestedControls::Folded),
+        Layout::Changed
+    );
+    assert_eq!(
+        layout_of(&tree, LayoutChange::None, NestedControls::Folded),
+        Layout::None
+    );
 }
 
 #[test]
@@ -652,9 +843,13 @@ fn a_leaf_root_is_the_view() {
         },
         true,
     );
-    let focus = layout_of(&tree, LayoutChange::Focus(NodeId(0)));
+    let focus = layout_of(
+        &tree,
+        LayoutChange::Focus(NodeId(0)),
+        NestedControls::Folded,
+    );
     assert_eq!(focus, Layout::Focus(Target::View));
-    let hit = super::target_at(&tree, Point::new(5.0, 5.0));
+    let hit = super::target_at(&tree, Point::new(5.0, 5.0), NestedControls::Folded);
     assert_eq!(hit, Some(Target::View));
 }
 
@@ -693,6 +888,7 @@ fn queueing_an_action_allocates_nothing() {
 #[test]
 fn a_changed_sync_counts_its_heap() {
     let mut glue = Glue::asked();
+    glue.app.update(warm_arena);
     let add = glue.node("Add one");
     assert!(
         glue.app
@@ -711,12 +907,31 @@ fn a_changed_sync_counts_its_heap() {
     assert_eq!(ops, CHANGED_SYNC_OPS);
 }
 
+/// Nodes [`warm_arena`] makes and frees: far more than the gallery's Home holds.
+const WARM_NODES: usize = 4_096;
+
+/// Grows the app's reactive arena by [`WARM_NODES`] and frees them again: their slots stay, so the
+/// measured sync takes free slots and never pays for the arena's amortized growth, whichever tests
+/// ran before it in the process.
+fn warm_arena() {
+    let scope = create_root_scope();
+    scope.run(|| {
+        (0..WARM_NODES).for_each(|_| {
+            signal(0u8);
+        })
+    });
+    scope.dispose();
+}
+
 /// The heap operations of a sync after one label changed on Home, recorded on the first run:
 /// 386, then 390 since Home has a tree for each layout (2026-12-14: the layout's box and its
 /// keyed binding are four more nodes the consumer reads), then 401 since Home lists a tenth page
 /// (2026-12-16: the Lists row's nodes, which the consumer reads too), then 412 since Home lists an
-/// eleventh page (2026-12-19: the Desktop row's nodes).
-const CHANGED_SYNC_OPS: u64 = 412;
+/// eleventh page (2026-12-19: the Desktop row's nodes). 416 since the test warms the reactive arena
+/// first (2026-12-23): the count read 412 or 416 by which tests ran before it in the process (the
+/// arena's amortized growth fell in the measured sync or not), and reads 416 alone and in the whole
+/// crate's run with the arena warmed.
+const CHANGED_SYNC_OPS: u64 = 416;
 
 #[test]
 fn a_flushed_action_counts_its_heap() {

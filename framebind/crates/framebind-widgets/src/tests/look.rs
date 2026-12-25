@@ -4,12 +4,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Density, Dimension, ElementId, LayoutStyle, Rgba, Signal, SystemAccent, View, signal,
-    testing,
+    BuildCx, Density, Dimension, ElementId, GlassStyle, LayoutStyle, Rgba, Signal, SystemAccent,
+    View, signal, testing,
 };
 use framebind_test::{Finder, TestApp, heap};
 
-use super::{Slot, frame_of, premul, probe};
+use super::{Slot, boxes, frame_of, premul, probe};
 use crate::{
     Accent, ButtonVariant, ColorRole, Controls, DEFAULT_LOOK, GlassTokens, Look, LookInput,
     Material, MaterialRole, Materials, Theme, ThemeSource, button, caption, card, column, divider,
@@ -24,6 +24,15 @@ const ACCENT_DARK: Rgba = Rgba(120, 240, 180, 255);
 const CONTRAST_OUTLINE: Rgba = Rgba(250, 0, 250, 255);
 const SAVING_SURFACE: Rgba = Rgba(0, 250, 250, 255);
 
+/// Glass of white at `alpha`, with this module's border and fallback.
+fn glass(alpha: u8) -> GlassTokens {
+    let style = GlassStyle::new(Rgba(255, 255, 255, alpha), GLASS_FALLBACK)
+        .with_border(GLASS_BORDER.0, GLASS_BORDER.1)
+        .with_blur_dp(20.0)
+        .with_lens_dp(8.0);
+    GlassTokens::new(style)
+}
+
 /// A look whose accent roles are `TEST_PRIMARY`, whose controls follow the density, whose bar is
 /// glass until the user asks for less transparency, whose outline changes with stronger contrast
 /// and whose surface changes with power saving.
@@ -34,15 +43,7 @@ fn test_theme(input: LookInput) -> Theme {
     let bar = if input.reduce_transparency {
         Material::Solid(ColorRole::Surface)
     } else {
-        Material::Glass(GlassTokens::new(
-            Rgba(255, 255, 255, 120),
-            Rgba(255, 255, 255, 40),
-            20.0,
-            8.0,
-            Rgba(255, 255, 255, 200),
-            GLASS_BORDER,
-            GLASS_FALLBACK,
-        ))
+        Material::Glass(glass(120))
     };
     let mut themed = base
         .with_controls(Controls::new(
@@ -322,29 +323,26 @@ fn reduce_transparency_reaches_the_look() {
     });
     app.update(|| set_look(TEST_LOOK));
     app.settle();
-    assert_eq!(scene_quad_fills(&app), [premul(GLASS_FALLBACK)], "glass");
+    let filled = |app: &TestApp| boxes(app).iter().map(|b| b.fill).collect::<Vec<_>>();
+    assert_eq!(filled(&app), [premul(GLASS_FALLBACK)], "glass");
     app.app_mut().set_reduce_transparency(true);
     app.settle();
     let surface = premul(theme(false).colors.surface);
-    assert_eq!(
-        scene_quad_fills(&app),
-        [surface],
-        "solid with reduced transparency"
-    );
+    assert_eq!(filled(&app), [surface], "solid with reduced transparency");
     assert_eq!(builds.get(), 1, "no rebuild");
 }
 
 #[test]
-fn glass_material_draws_its_fallback() {
+fn glass_material_fills_one_box() {
     let mut app = TestApp::new(bar_page);
     app.update(|| set_look(TEST_LOOK));
     app.settle();
-    let quads = testing::instances(app.scene()).quads;
-    assert_eq!(quads.len(), 1, "one quad, no new kind");
-    assert_eq!(quads[0].fill, premul(GLASS_FALLBACK));
-    assert_eq!(quads[0].border, premul(GLASS_BORDER.1));
+    let drawn = boxes(&app);
+    assert_eq!(drawn.len(), 1, "one surface, and nothing under it");
+    assert_eq!(drawn[0].fill, premul(GLASS_FALLBACK));
+    assert_eq!(drawn[0].border, premul(GLASS_BORDER.1));
     // The test app's scale is 2.75 pixels to the dp.
-    assert_eq!(quads[0].border_width, GLASS_BORDER.0 * 2.75);
+    assert_eq!(drawn[0].border_width, GLASS_BORDER.0 * 2.75);
 }
 
 #[test]
@@ -360,15 +358,7 @@ fn a_material_gives_the_fill_it_paints() {
         colors.fill,
         "another role"
     );
-    let glass = Material::Glass(GlassTokens::new(
-        Rgba(1, 1, 1, 40),
-        Rgba(1, 1, 1, 80),
-        12.0,
-        4.0,
-        Rgba(255, 255, 255, 200),
-        GLASS_BORDER,
-        GLASS_FALLBACK,
-    ));
+    let glass = Material::Glass(glass(40));
     assert_eq!(glass.fill(&colors), GLASS_FALLBACK, "a glass's fallback");
 }
 

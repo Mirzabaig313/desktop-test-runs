@@ -8,6 +8,7 @@ use crate::pins::{
     ANDROID_TARGETS, FRAMEWORK_VERSION, JDK_MAJOR, MIN_SDK, PLATFORM_LEVEL, RUST_VERSION,
 };
 use crate::project::properties::parse;
+use crate::system::fake::in_unix_form;
 
 /// The app `framebind create hello-app --name "Hello App"` writes.
 fn hello() -> Vec<Rendered> {
@@ -32,7 +33,7 @@ fn text_of<'a>(files: &'a [Rendered], path: &str) -> &'a str {
 /// text, and `gradlew.bat` has CRLF lines), a file of the Apple shell (Swift code may hold `{{`)
 /// or a placeholder icon.
 fn is_wrapper(file: &Rendered) -> bool {
-    let path = file.path.to_string_lossy().replace('\\', "/");
+    let path = in_unix_form(&file.path.to_string_lossy());
     path == "android/gradlew"
         || path == "android/gradlew.bat"
         || path.starts_with("android/gradle/wrapper/")
@@ -46,7 +47,7 @@ fn text_files(files: Vec<Rendered>) -> Vec<(String, String)> {
         .into_iter()
         .filter(|file| !is_wrapper(file))
         .map(|file| {
-            let path = file.path.to_string_lossy().into_owned();
+            let path = in_unix_form(&file.path.to_string_lossy());
             let text = String::from_utf8(file.bytes).unwrap_or_else(|_| panic!("{path}: text"));
             (path, text)
         })
@@ -437,7 +438,7 @@ fn the_activity_sits_in_the_id_path() {
     let files = render(&values).expect("rendered");
     let mut kotlin = Vec::new();
     for file in &files {
-        let path = file.path.to_string_lossy().replace('\\', "/");
+        let path = in_unix_form(&file.path.to_string_lossy());
         if path.ends_with(".kt") {
             kotlin.push(path);
         }
@@ -577,7 +578,7 @@ fn only_gradlew_is_executable() {
     let executable: Vec<String> = hello()
         .into_iter()
         .filter(|file| file.executable)
-        .map(|file| file.path.to_string_lossy().replace('\\', "/"))
+        .map(|file| in_unix_form(&file.path.to_string_lossy()))
         .collect();
     assert_eq!(executable, ["android/gradlew"]);
 }

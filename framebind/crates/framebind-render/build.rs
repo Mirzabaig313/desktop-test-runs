@@ -1,7 +1,8 @@
 //! Compiles `shaders/*.wgsl` to SPIR-V with naga. No shader compiler ships in
 //! the app; `src/shaders/mod.rs` embeds the words written here. On Apple targets it
 //! also writes `<name>.metal` (MSL) for the position-coordinate shaders, which
-//! `src/metal/pipelines.rs` embeds, and for the glass pass's blur shaders.
+//! `src/metal/pipelines.rs` embeds, and for the glass pass's shaders (the blur, the backdrop
+//! variants and the glass surface).
 
 use std::env;
 use std::fs;
@@ -15,7 +16,7 @@ use naga::{FastHashSet, ShaderStage};
 /// variants of the four before `line` (`line.wgsl` already computes from the position), and the
 /// four `_clamped` files that follow are the clamped variants of those. `line_clamped` is the
 /// clamped variant of `line`.
-const SHADERS: [&str; 15] = [
+const SHADERS: [&str; 16] = [
     "shadow",
     "quad",
     "line",
@@ -32,6 +33,8 @@ const SHADERS: [&str; 15] = [
     "line_clamped",
     // The flat interior of an opaque quad (stage 2); it has no twin and includes no `clamp.wgsl`.
     "opaque",
+    // The glass surface, drawn in the main pass over its blurred backdrop.
+    "glass",
 ];
 
 /// The shaders that also include `clamp.wgsl` (its `snap_clip`), after `common.wgsl`. Only the
@@ -54,6 +57,11 @@ const BLUR_SHADERS: [&str; 2] = ["blur_down", "blur_up"];
 #[path = "shaders/compose.rs"]
 mod compose;
 
+// The glass pass's backdrop variants and how their source is composed; the crate's tests include
+// the same file.
+#[path = "shaders/backdrop.rs"]
+mod backdrop;
+
 // The Metal shaders' source (the prelude with the y-flipped `to_clip`) and the slot table naga
 // writes into the MSL; the Metal backend's tests include the same files.
 #[path = "shaders/msl.rs"]
@@ -74,6 +82,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
     let common = read(&shader_dir.join("common.wgsl"));
     let clamp = read(&shader_dir.join("clamp.wgsl"));
+    let rounded_rect = read(&shader_dir.join("rounded_rect.wgsl"));
 
     let options = spv::Options {
         // Vulkan 1.1 accepts SPIR-V up to 1.3.
@@ -93,11 +102,16 @@ fn main() {
     };
 
     let prelude_of = |name: &str| {
-        if WITH_CLAMP.contains(&name) {
-            format!("{common}\n{clamp}")
-        } else {
-            common.clone()
+        let mut prelude = common.clone();
+        for (with, text) in [
+            (&WITH_CLAMP[..], &clamp),
+            (&compose::WITH_ROUNDED_RECT[..], &rounded_rect),
+        ] {
+            if with.contains(&name) {
+                prelude = format!("{prelude}\n{text}");
+            }
         }
+        prelude
     };
 
     for name in SHADERS {
@@ -120,6 +134,12 @@ fn main() {
         compile(name, &wrapper_path, &source, &options, &out_dir);
     }
 
+    for (name, base) in backdrop::BACKDROP_VARIANTS {
+        let path = shader_dir.join(format!("{base}.wgsl"));
+        let source = backdrop::backdrop_source(&prelude_of(base), &read(&path));
+        compile(name, &path, &source, &options, &out_dir);
+    }
+
     let blur_common = read(&shader_dir.join("blur_common.wgsl"));
     for name in BLUR_SHADERS {
         let path = shader_dir.join(format!("{name}.wgsl"));
@@ -130,13 +150,13 @@ fn main() {
     // The script runs on the host, so `cfg!(target_vendor)` here would read the Mac, not the
     // target: the target's vendor is the environment variable cargo sets for the script.
     if env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple") {
-        write_msl(&common, &blur_common, shader_dir, &out_dir);
+        write_msl(&prelude_of, &blur_common, shader_dir, &out_dir);
     }
 }
 
-/// The MSL options: version 2.4 and where each resource of the position shaders and of the blur
-/// shaders sits, from `shaders/slots.rs` (the blur's source texture and sampler use the atlas
-/// texture's and the linear sampler's bindings). Both entry points get the same table: naga writes
+/// The MSL options: version 2.4 and where each resource of the position shaders and of the glass
+/// pass's shaders sits, from `shaders/slots.rs` (the blur's source texture, the glass surface's
+/// backdrop target and their sampler use the atlas texture's and the linear sampler's bindings). Both entry points get the same table: naga writes
 /// only the resources a stage uses.
 fn msl_options() -> naga::back::msl::Options {
     use naga::ResourceBinding;
@@ -187,22 +207,33 @@ fn msl_options() -> naga::back::msl::Options {
     }
 }
 
-/// Writes `<name>.metal` for each of [`msl::MSL_SHADERS`] and [`BLUR_SHADERS`]: the source
-/// composed as the SPIR-V build composes it, but on `msl::msl_prelude(common)` for the first
-/// list (the blur shaders keep `blur_common`), translated by naga.
-fn write_msl(common: &str, blur_common: &str, shader_dir: &Path, out_dir: &Path) {
-    let prelude = msl::msl_prelude(common);
+/// Writes `<name>.metal` for each of [`msl::MSL_SHADERS`], the glass surface, the backdrop variants
+/// and [`BLUR_SHADERS`]: the source composed as the SPIR-V build composes it, but on
+/// `msl::msl_prelude` of the prelude (`prelude_of` gives it by name), translated by naga. The blur
+/// shaders keep `blur_common`: they have no `to_clip`.
+fn write_msl(
+    prelude_of: &dyn Fn(&str) -> String,
+    blur_common: &str,
+    shader_dir: &Path,
+    out_dir: &Path,
+) {
     let options = msl_options();
-    let lists = [
-        (&msl::MSL_SHADERS[..], &prelude[..]),
-        (&BLUR_SHADERS[..], blur_common),
-    ];
-    for (names, prelude) in lists {
-        for &name in names {
-            let path = shader_dir.join(format!("{name}.wgsl"));
-            let source = format!("{prelude}\n{}", read(&path));
-            write_one_msl(name, &path, &source, &options, out_dir);
-        }
+    let write = |name: &str, file: &str, compose: &dyn Fn(String) -> String| {
+        let path = shader_dir.join(format!("{file}.wgsl"));
+        write_one_msl(name, &path, &compose(read(&path)), &options, out_dir);
+    };
+    for name in msl::MSL_SHADERS.into_iter().chain(["glass"]) {
+        write(name, name, &|body| {
+            format!("{}\n{body}", msl::msl_prelude(&prelude_of(name)))
+        });
+    }
+    for (name, base) in backdrop::BACKDROP_VARIANTS {
+        write(name, base, &|body| {
+            backdrop::backdrop_source(&msl::msl_prelude(&prelude_of(base)), &body)
+        });
+    }
+    for name in BLUR_SHADERS {
+        write(name, name, &|body| format!("{blur_common}\n{body}"));
     }
 }
 

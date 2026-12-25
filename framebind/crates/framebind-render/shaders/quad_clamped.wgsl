@@ -2,9 +2,8 @@
 // The clamped variant of `quad_position.wgsl` (stage 1): the same maths and the same flat
 // outputs, but the vertex stage clamps each corner to the clip snapped to whole pixels, so the
 // fragment stage needs no clip test and has no `discard`. It exists beside `quad_position.wgsl`
-// so the device can compare the two; the helper functions are copies of `quad_position.wgsl`'s,
-// and a test fails when they differ. `snap_clip` comes from `clamp.wgsl`, which
-// build.rs prepends to the clamped shaders only.
+// so the device can compare the two; both take the distance field from `rounded_rect.wgsl`.
+// `snap_clip` comes from `clamp.wgsl`, which build.rs prepends to the clamped shaders only.
 // The CPU replica in `src/testing/reference/shaders.rs` copies fs_main (as `quad_shade`) and
 // `snap_clip`; a snapshot test in `src/testing/reference/tests/clamp.rs` fails when these change.
 
@@ -46,21 +45,6 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, quad: QuadInput) -> QuadVar
     out.border = quad.border;
     out.border_width = quad.border_width;
     return out;
-}
-
-// Radii are top-left, top-right, bottom-right, bottom-left; y points down.
-fn corner_radius(p: vec2<f32>, radii: vec4<f32>) -> f32 {
-    if p.y < 0.0 {
-        return select(radii.y, radii.x, p.x < 0.0);
-    }
-    return select(radii.z, radii.w, p.x < 0.0);
-}
-
-// Signed distance to a rounded rect centred on the origin; negative inside.
-fn rounded_rect_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
-    let r = min(radius, min(half_size.x, half_size.y));
-    let q = abs(p) - half_size + vec2<f32>(r);
-    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
 @fragment

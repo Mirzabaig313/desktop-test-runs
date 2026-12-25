@@ -1,23 +1,27 @@
-//! Glyph outlines and clip boxes as pixel-space paths, rasterised to 8-bit coverage by zeno.
+//! Glyph outlines and clip boxes as pixel-space paths, filled into 8-bit
+//! coverage by [`crate::raster::fill`].
 
 use read_fonts::model::glyph::outline::PathSink;
-use zeno::{Command, Mask, Origin, Point, Scratch, Transform};
+use zeno::{Command, Fill, Point, Transform, Vector};
 
+use super::area::Area;
 use super::{Affine, MAX_OUTLINE_POINTS};
+use crate::raster::fill::{FillGrid, FirstRow, Placed};
 use crate::raster::outline::wipe_list;
+use crate::raster::wiped::WipedBytes;
+use crate::raster::work::Work;
 use crate::wrap::{reserve_wiped, wipe_vec};
 
-/// How far outside the canvas, in pixels, a point handed to zeno may lie.
+/// How far outside the canvas, in pixels, a point that is filled may lie.
 ///
 /// A path with a point beyond the canvas plus this margin has its curves flattened and each
 /// contour clipped to that box (Sutherland-Hodgman). The box is convex, so the non-zero
 /// winding of every point inside it, and so the coverage of every pixel, is unchanged:
-/// edges crossing the canvas are not moved. This is needed for two zeno limits:
-/// - It converts points to 24.8 fixed point with an unchecked float-to-int cast (undefined
-///   out of `i32` range) and multiplies edge deltas by 256 in `i32` (an overflow panic in
-///   debug builds past about 2^23 / 256 px). Canvases are at most `MAX_SIDE` (1023) px, so
-///   clipped points stay near 1 024 px and every product far below 2^31.
-/// - Its line stepping divides by a truncated reciprocal (`0xFFFFFF / dx`), whose error grows
+/// edges crossing the canvas are not moved. This is needed for two limits of the fill:
+/// - It holds each point to `MAX_FILL_SIDE_PX` from the canvas's origin, which would move one
+///   further out. Canvases are at most `MAX_SIDE` (1023) px, so clipped points stay near
+///   1 024 px.
+/// - Its walk of a line divides by a truncated reciprocal (`0xFFFFFF / dx`), whose error grows
 ///   with an edge's length (about length / 65536 of a cell): a 4096 px edge loses about 6% of
 ///   the coverage of the cells it crosses. Clipped edges are at most the canvas diagonal.
 ///
@@ -40,10 +44,14 @@ pub(crate) const MAX_FLATTEN_POINTS: usize = 262_144;
 /// A path in pixel space, or a marker that its source could not be kept: a coordinate was
 /// not finite, or it had more than [`MAX_OUTLINE_POINTS`] points (it then covers nothing).
 pub(super) struct Path {
-    commands: Vec<Command>,
+    commands: Commands,
     usable: bool,
     /// The points its flattening made: 0 for a path inside the canvas box.
     flattened: usize,
+    /// The smallest and the largest x and y of its points, control points included; the smallest
+    /// is above the largest when it has none.
+    min: (f32, f32),
+    max: (f32, f32),
 }
 
 impl Path {
@@ -51,6 +59,11 @@ impl Path {
     /// then covers nothing).
     pub(super) fn is_usable(&self) -> bool {
         self.usable
+    }
+
+    /// The list of its commands, for the next path.
+    pub(super) fn into_commands(self) -> Commands {
+        self.commands
     }
 
     /// The points flattening the path made (0 when it lay inside the canvas box).
@@ -61,21 +74,32 @@ impl Path {
     /// The empty path: covers nothing.
     pub(super) fn empty() -> Self {
         Path {
-            commands: Vec::new(),
+            commands: Commands::default(),
             usable: true,
             flattened: 0,
+            min: (f32::INFINITY, f32::INFINITY),
+            max: (f32::NEG_INFINITY, f32::NEG_INFINITY),
         }
     }
 
-    /// The closed polygon through `points` (font units) under `transform`, for a `width` x
-    /// `height` canvas.
-    pub(super) fn polygon(
-        points: &[(f32, f32)],
-        transform: Affine,
-        width: u32,
-        height: u32,
-    ) -> Self {
-        let mut b = PathBuilder::new(transform, width, height);
+    /// The pixels the path can cover: those its points' box reaches, on the canvas or off it to
+    /// the right and below. A curve lies in the box of its control points. Clipping a path with
+    /// points about 10^18 px away loses where its edges cross the canvas and can put ink outside this
+    /// box; no pass goes there, so such a shape is cut to its box.
+    pub(super) fn area(&self) -> Area {
+        if !self.usable {
+            return Area::EMPTY;
+        }
+        // A cast from a float saturates: nothing is left of 0 or above it.
+        let across = |min: f32, max: f32| min.floor() as u32..max.ceil() as u32;
+        Area::new(
+            across(self.min.0, self.max.0),
+            across(self.min.1, self.max.1),
+        )
+    }
+
+    /// The closed polygon through `points` (font units), built with `b`.
+    pub(super) fn polygon(points: &[(f32, f32)], mut b: PathBuilder) -> Self {
         let mut points = points.iter();
         if let Some(&(x, y)) = points.next() {
             b.move_to(x, y);
@@ -87,32 +111,51 @@ impl Path {
         b.finish(MAX_FLATTEN_POINTS)
     }
 
-    /// Non-zero winding coverage over a `width` x `height` canvas, one byte per pixel, its
-    /// rows top first. `rows` says which way zeno walks the shape (see [`Rows`]).
+    /// `mask`, all zeros, with the path's non-zero winding coverage over `area` of a canvas of
+    /// `canvas_height` rows: one byte per pixel, its rows top first. `rows` says which way the shape
+    /// is walked (see [`Rows`]). The fill is taken from `work` as it goes; `None`, with the part that
+    /// was filled wiped, when that is too little.
     pub(super) fn coverage(
         &self,
-        width: u32,
-        height: u32,
-        scratch: &mut Scratch,
+        area: Area,
+        mut mask: WipedBytes,
+        canvas_height: u32,
+        grid: &mut FillGrid,
         rows: Rows,
-    ) -> Vec<u8> {
-        let mut mask = vec![0u8; width as usize * height as usize];
-        if self.usable && !self.commands.is_empty() {
-            let mut render = Mask::with_scratch(&self.commands, scratch);
-            render.size(width, height);
-            if rows == Rows::BottomUp {
-                // y' = height - y, exact for the values a canvas holds; zeno then writes
-                // the rows of that y-up shape bottom first.
-                let flip = Transform::new(1.0, 0.0, 0.0, -1.0, 0.0, height as f32);
-                render.transform(Some(flip)).origin(Origin::BottomLeft);
+        work: &Work,
+    ) -> Option<WipedBytes> {
+        if self.usable && !self.commands.0.is_empty() {
+            let (flip, first_row, lowest) = match rows {
+                Rows::TopDown => (None, FirstRow::Lowest, area.rows().start),
+                // y' = height - y, exact for the values a canvas holds; the rows of that y-up
+                // shape are then written highest first.
+                Rows::BottomUp => {
+                    let flip = Transform::new(1.0, 0.0, 0.0, -1.0, 0.0, canvas_height as f32);
+                    let lowest = canvas_height - area.rows().end;
+                    (Some(flip), FirstRow::Highest, lowest)
+                }
+            };
+            let placed = Placed {
+                width: area.width(),
+                height: area.height(),
+                shift: Vector::ZERO,
+                first_row,
+                // The budget pays for a fill by its edges, not for a sweep of every pixel.
+                is_dense: false,
+            };
+            let origin = (area.columns().start, lowest);
+            let is_filled = grid.fill_within(work, placed, origin, &mut mask, |edges| {
+                zeno::apply(&self.commands.0, Fill::NonZero, flip, edges);
+            });
+            if !is_filled {
+                return None;
             }
-            render.render_into(&mut mask, None);
         }
-        mask
+        Some(mask)
     }
 }
 
-/// Which way zeno walks a path's shape. Its coverage is not symmetric under a flip: a shape
+/// Which way a path's shape is walked. Its coverage is not symmetric under a flip: a shape
 /// and its mirror image differ by a level or two at antialiased edges.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rows {
@@ -122,11 +165,23 @@ pub(super) enum Rows {
     BottomUp,
 }
 
-/// A glyph's outline is overwritten when the path goes: its shape tells which glyph, and so
-/// which text, was drawn.
-impl Drop for Path {
+/// The commands of a path. They are overwritten when the list goes: a glyph's shape tells which
+/// glyph, and so which text, was drawn. The paths of a glyph use one list in turn
+/// ([`PathBuilder::with_room`]), which is overwritten once, when the glyph is drawn.
+#[derive(Default)]
+pub(super) struct Commands(Vec<Command>);
+
+#[cfg(test)]
+impl Commands {
+    /// The bytes of the list's block, spare room included.
+    pub(super) fn room_bytes(&self) -> usize {
+        self.0.capacity() * size_of::<Command>()
+    }
+}
+
+impl Drop for Commands {
     fn drop(&mut self) {
-        wipe_list(&mut self.commands, Command::Close);
+        wipe_list(&mut self.0, Command::Close);
     }
 }
 
@@ -139,8 +194,6 @@ pub(super) struct PathBuilder {
     path: Path,
     /// The canvas plus [`MARGIN`]: x and y from -MARGIN to these.
     max: (f32, f32),
-    /// Whether every point so far lies inside that box.
-    inside: bool,
     /// The points taken so far.
     points: usize,
 }
@@ -152,9 +205,15 @@ impl PathBuilder {
             transform,
             path: Path::empty(),
             max: (width as f32 + MARGIN, height as f32 + MARGIN),
-            inside: true,
             points: 0,
         }
+    }
+
+    /// The builder with the room of `commands` for its own.
+    pub(super) fn with_room(mut self, mut commands: Commands) -> Self {
+        commands.0.clear();
+        self.path.commands = commands;
+        self
     }
 
     /// The path, flattened and clipped to the canvas box when it leaves it. Flattening it
@@ -162,19 +221,24 @@ impl PathBuilder {
     /// usable.
     pub(super) fn finish(self, limit: usize) -> Path {
         let mut path = self.path;
-        if path.usable && !self.inside {
-            let points = flattened_points(&path.commands, self.max, limit);
+        let (low, high) = (path.min.0.min(path.min.1), self.max);
+        let inside = low >= -MARGIN && path.max.0 <= high.0 && path.max.1 <= high.1;
+        if path.usable && !inside {
+            let points = flattened_points(&path.commands.0, self.max, limit);
             if points <= limit {
-                let clipped = clip_to_box(&path.commands, self.max);
-                let mut whole = std::mem::replace(&mut path.commands, clipped);
-                wipe_list(&mut whole, Command::Close);
+                path.commands = Commands(clip_to_box(&path.commands.0, self.max));
                 path.flattened = points;
+                // What is left lies in both boxes.
+                path.min = (path.min.0.max(-MARGIN), path.min.1.max(-MARGIN));
+                path.max = (path.max.0.min(high.0), path.max.1.min(high.1));
             } else {
                 path.usable = false;
             }
         }
         if !path.usable {
-            wipe_list(&mut path.commands, Command::Close);
+            // Not wiped here: the block can be as long as the glyph's longest outline made it, and
+            // it is wiped once, when the glyph is drawn.
+            path.commands.0.clear();
         }
         path
     }
@@ -185,7 +249,7 @@ impl PathBuilder {
         self.points += points;
         let fits = self.path.usable
             && self.points <= MAX_OUTLINE_POINTS
-            && self.path.commands.len() < 2 * MAX_OUTLINE_POINTS;
+            && self.path.commands.0.len() < 2 * MAX_OUTLINE_POINTS;
         if !fits {
             self.path.usable = false;
         }
@@ -194,8 +258,11 @@ impl PathBuilder {
 
     /// Adds `command` to the path's list, which wipes the block it leaves when it outgrows it.
     fn keep(&mut self, command: Command) {
-        reserve_wiped(&mut self.path.commands, 1, Command::Close);
-        self.path.commands.push(command);
+        let commands = &mut self.path.commands.0;
+        if commands.len() == commands.capacity() {
+            reserve_wiped(commands, 1, Command::Close);
+        }
+        commands.push(command);
     }
 
     fn point(&mut self, x: f32, y: f32) -> Point {
@@ -204,9 +271,9 @@ impl PathBuilder {
             self.path.usable = false;
             return Point::new(0.0, 0.0);
         }
-        if !(-MARGIN..=self.max.0).contains(&px) || !(-MARGIN..=self.max.1).contains(&py) {
-            self.inside = false;
-        }
+        let Path { min, max, .. } = &mut self.path;
+        *min = (min.0.min(px), min.1.min(py));
+        *max = (max.0.max(px), max.1.max(py));
         Point::new(px, py)
     }
 }

@@ -510,7 +510,7 @@ fn sheet_box(cx: &mut BuildCx, open: Signal<bool>) -> ElementId {
         if !open.get() {
             return Visual::default();
         }
-        raised_sheet(&source.get())
+        raised_sheet(source)
     });
     sheet
 }

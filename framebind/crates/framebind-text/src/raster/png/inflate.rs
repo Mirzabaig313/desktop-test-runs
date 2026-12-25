@@ -15,6 +15,10 @@ use super::huffman::{
     MATCH, MAX_SYMBOLS, Meaning, PAIR, UNUSED, entry, extra, value,
 };
 use super::{Checksums, PngError};
+use crate::raster::work::Work;
+
+/// Making the codes of one dynamic block, in the units of [`crate::raster::work`].
+const DYNAMIC_BLOCK_WORK: u64 = 3_000;
 
 /// The inflated bytes: a buffer of the image's exact size, filled from its start.
 pub(super) struct Output<'a> {
@@ -65,45 +69,35 @@ impl<'a> Output<'a> {
     }
 }
 
-/// The bytes from `at` to `end` copied from `distance` back, for a short match: 8 bytes at a
-/// time when the distance is at least 8, else 4 at a time when it is at least 4, and else a
-/// byte at a time. A piece never reads a byte at or past the one it writes first, so each reads
+/// The most bytes a match's copy may write past its end ([`copy_pieces`]).
+const COPY_OVERRUN: usize = 15;
+
+/// The bytes from `at` to `end` copied from `distance` back in pieces of `N` bytes, `distance`
+/// at least `N`: a piece never reads a byte at or past the one it writes first, so each reads
 /// only bytes already written, as the byte-at-a-time copy does. The last piece may write up to
-/// 7 bytes past `end`, when the buffer has room for them; those bytes are written again before
-/// they are output (the inflater fills the buffer in order, and a stream that stops short of filling it is
-/// refused).
+/// `N - 1` bytes past `end`, which the buffer has room for; those bytes are written again before
+/// they are output (the inflater fills the buffer in order, and a stream that stops short of
+/// filling it is refused).
 #[inline(always)]
-fn copy_short(bytes: &mut [u8], mut at: usize, distance: usize, end: usize) {
-    let piece = if distance >= 8 {
-        8
-    } else if distance >= 4 {
-        4
-    } else {
-        1
-    };
-    if piece == 1 || end + 8 > bytes.len() {
-        for i in at..end {
-            bytes[i] = bytes[i - distance];
-        }
-        return;
-    }
+fn copy_pieces<const N: usize>(bytes: &mut [u8], mut at: usize, distance: usize, end: usize) {
     while at < end {
         let from = at - distance;
-        if piece == 8 {
-            bytes.copy_within(from..from + 8, at);
-        } else {
-            bytes.copy_within(from..from + 4, at);
-        }
-        at += piece;
+        bytes.copy_within(from..from + N, at);
+        at += N;
     }
 }
 
+/// For each distance under 16, a multiple of it that is at least 16: past the first bytes, a
+/// match repeats at that distance too.
+const FAR: [u8; 16] = [
+    16, 16, 16, 18, 16, 20, 18, 21, 16, 18, 20, 22, 24, 26, 28, 30,
+];
+
 /// Writes `len` bytes into `bytes` at `written`, copied from `distance` back:
 /// [`PngError::Deflate`] when that is before the start or past `window`, [`PngError::Long`] when
-/// they do not fit. A short match is copied in pieces of 8, 4 or 1 bytes ([`copy_short`]; a call
-/// to copy a few bytes costs more). A longer one that repeats bytes it writes itself (longer than its distance) is copied
-/// in pieces that double, since from `from` on the output repeats every `distance` bytes and each
-/// piece can be all of it written so far.
+/// they do not fit. In pieces of 16 bytes ([`copy_pieces`]; a call to copy a few bytes costs more,
+/// and keeps the values of the loop around it out of registers), after the first few of a match that
+/// repeats closer than that ([`FAR`]), or of 8 where they do; byte by byte at the end of the buffer.
 #[inline(always)]
 fn copy_match(
     bytes: &mut [u8],
@@ -112,25 +106,24 @@ fn copy_match(
     len: usize,
     window: usize,
 ) -> Result<(), PngError> {
-    let from = match written.checked_sub(distance) {
-        Some(from) if distance <= window => from,
-        _ => return Err(PngError::Deflate),
-    };
+    if distance > written || distance > window {
+        return Err(PngError::Deflate);
+    }
     let end = written + len;
     if end > bytes.len() {
         return Err(PngError::Long);
     }
-    if len <= 32 {
-        copy_short(bytes, written, distance, end);
-    } else if distance >= len {
-        bytes.copy_within(from..from + len, written);
+    if end + COPY_OVERRUN > bytes.len() {
+        copy_pieces::<1>(bytes, written, distance, end);
+    } else if distance >= 16 {
+        copy_pieces::<16>(bytes, written, distance, end);
+    } else if distance >= 8 && len <= 32 {
+        copy_pieces::<8>(bytes, written, distance, end);
     } else {
-        let mut at = written;
-        while at < end {
-            let piece = (end - at).min(at - from);
-            bytes.copy_within(from..from + piece, at);
-            at += piece;
-        }
+        let far = usize::from(FAR[distance]);
+        let repeats = end.min(written + far - distance);
+        copy_pieces::<1>(bytes, written, distance, repeats);
+        copy_pieces::<16>(bytes, repeats, far, end);
     }
     Ok(())
 }
@@ -249,12 +242,14 @@ impl<'a> Bits<'a> {
 /// `blocks` blocks: a block can cost ten bits of input and make its codes anew, so the count
 /// bounds that work. The header must name DEFLATE with a window of at most 32 KiB and no preset
 /// dictionary, and no match reaches past the window it names; with [`Checksums::Verify`] its
-/// check bits and the Adler-32 of the output are checked too.
+/// check bits and the Adler-32 of the output are checked too. Each block's codes are counted in
+/// `work`; the input and the output are the caller's to count.
 pub(super) fn inflate(
     data: ImageData<'_>,
     out: &mut Output<'_>,
     blocks: usize,
     checksums: Checksums,
+    work: &Work,
 ) -> Result<(), PngError> {
     let mut bits = Bits::new(data);
     // A dynamic block's codes, made again in place for each such block.
@@ -279,6 +274,7 @@ pub(super) fn inflate(
                 codes(&mut bits, out, lit, dist)?;
             }
             2 => {
+                work.spend(DYNAMIC_BLOCK_WORK);
                 dynamic_codes(&mut bits, &mut lit, &mut dist)?;
                 codes(&mut bits, out, &lit, &dist)?;
             }
@@ -400,15 +396,19 @@ fn codes(
     }
 }
 
-/// Symbols while the current chunk holds 8 more bytes and the output has room for the longest
-/// match after two pairs of literals, zlib's `inflate_fast`: each refill gives 56 bits, enough
-/// for three codes, or for a length's extra bits and a distance's code and extra bits
-/// (5 + 15 + 13), so the reads between are not checked; 16 bytes in the chunk cover the loop's
-/// two refills. The bit reader's state and the
-/// output's position are kept in locals for the loop and written back after it, so they stay in
-/// registers. `true` at the end of the block, `false` when the checked reads must go on.
-fn codes_fast<'a>(
-    bits: &mut Bits<'a>,
+/// The most bytes one turn of [`codes_fast`] writes: three pairs of literals, or two and the
+/// longest match, with what its copy writes past its end.
+const TURN: usize = 4 + MAX_MATCH + COPY_OVERRUN;
+
+/// Symbols while the current chunk holds 16 more bytes and the output has room for a turn
+/// ([`TURN`]), zlib's `inflate_fast`: each refill gives 56 bits, enough for three codes, or for
+/// a length's extra bits and a distance's code and extra bits (5 + 15 + 13), so the reads
+/// between are not checked; 16 bytes in the chunk cover the turn's two refills. The bit reader's
+/// state and the output's position are kept in locals for the loop and written back after it, so
+/// they stay in registers. `true` at the end of the block, `false` when the checked reads must
+/// go on.
+fn codes_fast(
+    bits: &mut Bits<'_>,
     out: &mut Output<'_>,
     lit: &Literals,
     dist: &Distances,
@@ -420,42 +420,30 @@ fn codes_fast<'a>(
     };
     let mut written = out.written;
     let result = loop {
-        // Room for two pairs of literals and the longest match after them.
-        if fast.part.len() < 16 || out.bytes.len() - written <= MAX_MATCH + 4 {
+        if fast.part.len() < 16 || out.bytes.len() - written < TURN {
             break Ok(false);
         }
-        fast.refill();
-        let mut symbol = match fast.code(lit, bits) {
-            Ok(symbol) => symbol,
-            Err(error) => break Err(error),
-        };
         // Up to three codes from one refill (at most 45 bits): literals while they come.
-        let mut codes_read = 1;
-        let mut failed = None;
-        while symbol & KIND == LITERAL && codes_read < 3 {
-            written += put_literals(out.bytes, written, symbol);
-            match fast.code(lit, bits) {
-                Ok(next) => symbol = next,
-                Err(error) => {
-                    failed = Some(error);
-                    break;
-                }
-            }
-            codes_read += 1;
-        }
-        if let Some(error) = failed {
-            break Err(error);
-        }
         fast.refill();
+        let mut symbol = fast.code(lit);
+        let mut codes_left = 2;
+        while symbol & KIND == LITERAL {
+            written += put_literals(out.bytes, written, symbol);
+            if codes_left == 0 {
+                break;
+            }
+            symbol = fast.code(lit);
+            codes_left -= 1;
+        }
         match symbol & KIND {
-            LITERAL => written += put_literals(out.bytes, written, symbol),
+            LITERAL => {}
             MATCH => {
+                fast.refill();
                 let len = (value(symbol) + fast.take(extra(symbol))) as usize;
-                let distance = match fast.code(dist, bits) {
-                    Ok(distance) if distance & KIND == MATCH => distance,
-                    Ok(_) => break Err(PngError::Deflate),
-                    Err(error) => break Err(error),
-                };
+                let distance = fast.code(dist);
+                if distance & KIND != MATCH {
+                    break Err(PngError::Deflate);
+                }
                 let distance = (value(distance) + fast.take(extra(distance))) as usize;
                 if let Err(error) = copy_match(out.bytes, written, distance, len, out.window) {
                     break Err(error);
@@ -467,20 +455,21 @@ fn codes_fast<'a>(
         }
     };
     (bits.part, bits.held, bits.count) = (fast.part, fast.held, fast.count);
+    // The bits past the count are of bytes still in `part` ([`Fast::refill`]). A stored block moves
+    // `part` past them, and the next refill would read them on top of its own.
+    bits.held &= (1u64 << bits.count) - 1;
     out.written = written;
     result
 }
 
 /// Writes the literal of `entry` at `at` in `bytes`, and the second of a [`PAIR`] after it: how
-/// many it wrote. [`codes_fast`] leaves room for both.
+/// many it wrote. Without a branch, as which entries are pairs comes in no order one learns: the
+/// byte after a single literal is written too, and again before it is output. [`codes_fast`]
+/// leaves room for both.
 #[inline(always)]
 fn put_literals(bytes: &mut [u8], at: usize, entry: Entry) -> usize {
-    bytes[at] = value(entry) as u8;
-    if entry & PAIR == 0 {
-        return 1;
-    }
-    bytes[at + 1] = (entry >> 24) as u8;
-    2
+    bytes[at..at + 2].copy_from_slice(&(value(entry) as u16).to_le_bytes());
+    1 + usize::from(entry & PAIR != 0)
 }
 
 /// The bit reader's state while [`codes_fast`] runs.
@@ -515,24 +504,17 @@ impl<'a> Fast<'a> {
         value
     }
 
-    /// The next code's [`Entry`]: by `code`'s table, else, rarely, by its checked read through
-    /// `bits`, with the state handed over and taken back.
+    /// The next code's [`Entry`], of the 15 bits or more held; one of no kind the caller takes
+    /// ([`UNUSED`]) for bits that are no code.
     #[inline(always)]
-    fn code<const N: usize>(
-        &mut self,
-        code: &Huffman<N>,
-        bits: &mut Bits<'a>,
-    ) -> Result<Entry, PngError> {
+    fn code<const N: usize>(&mut self, code: &Huffman<N>) -> Entry {
         let entry = code.lookup(self.held);
-        if entry != 0 {
-            // The entry's low 6 bits are its code's length (bits 4 and 5 are 0).
-            self.held = self.held.wrapping_shr(entry);
-            self.count -= entry & 15;
-            return Ok(entry);
+        if entry == 0 {
+            return UNUSED;
         }
-        (bits.part, bits.held, bits.count) = (self.part, self.held, self.count);
-        let entry = code.read(bits);
-        (self.part, self.held, self.count) = (bits.part, bits.held, bits.count);
+        // The entry's low 6 bits are its code's length (bits 4 and 5 are 0).
+        self.held = self.held.wrapping_shr(entry);
+        self.count -= entry & 15;
         entry
     }
 }

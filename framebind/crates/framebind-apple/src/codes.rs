@@ -156,6 +156,33 @@ pub const REQUEST_SHOW_KEYBOARD: i32 = 6;
 /// restart input, and show no keyboard. Kinds 7 and 8 are Android's platform flings, which this
 /// host never queues.
 pub const REQUEST_RESTART_INPUT: i32 = 9;
+/// `FramebindRequest::kind`: open a link (`text_units` is its length; Rust checked it with
+/// `ime`'s link rule, and the shell checks its scheme again).
+pub const REQUEST_OPEN_URL: i32 = 10;
+/// `FramebindRequest::kind`: show the share sheet with a text (`text_units` is its length).
+pub const REQUEST_SHARE_TEXT: i32 = 11;
+/// `FramebindRequest::kind`: play a haptic, its kind (`HAPTIC_*`) the first number.
+pub const REQUEST_HAPTIC: i32 = 12;
+/// `FramebindRequest::kind`: open the app's own page of the system settings.
+pub const REQUEST_OPEN_APP_SETTINGS: i32 = 13;
+
+/// A `REQUEST_HAPTIC`'s first number, one per `framebind_core::Haptic` in its order: Android's
+/// `HAPTIC_*` numbers (`framebind-android`'s `ime::request`).
+pub const HAPTIC_TAP: i64 = 0;
+/// A long press was recognised.
+pub const HAPTIC_LONG_PRESS: i64 = 1;
+/// The selection moved to another item.
+pub const HAPTIC_SELECTION: i64 = 2;
+/// A switch turned on.
+pub const HAPTIC_TOGGLE_ON: i64 = 3;
+/// A switch turned off.
+pub const HAPTIC_TOGGLE_OFF: i64 = 4;
+/// An action finished as asked.
+pub const HAPTIC_CONFIRM: i64 = 5;
+/// An action was refused or failed.
+pub const HAPTIC_REJECT: i64 = 6;
+/// A drag crossed the point where its action fires.
+pub const HAPTIC_THRESHOLD: i64 = 7;
 
 /// `FramebindRequest::flags`, a bit: the editor's traits differ from the last ones a start or
 /// restart request carried, so the shell reloads the keyboard for a restart.

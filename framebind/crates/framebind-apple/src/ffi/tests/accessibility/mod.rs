@@ -1,6 +1,6 @@
 //! The accessibility exports: what every build refuses (here), the glue behind them with the
 //! tests' element port (`fake_port.rs`, on the Mac host), and the UIKit port's check of the view
-//! (`uikit.rs`, on the Catalyst target).
+//! (`uikit.rs`, on the Catalyst target). The AppKit port behind them is the `mac_elements` test's.
 
 #[cfg(not(target_os = "ios"))]
 mod fake_port;
@@ -58,6 +58,7 @@ pub(super) fn refuses_a_handle_that_names_no_host(host: i64) {
     framebind_host_accessibility_appear(host, true);
     assert!(framebind_host_accessibility_elements(host).is_null());
     assert!(framebind_host_accessibility_hit_test(host, 1.0, 1.0).is_null());
+    assert!(framebind_host_accessibility_focused(host).is_null());
     assert!(!framebind_host_accessibility_flush(host));
     assert!(reported(host, true).is_empty(), "nothing is logged");
     assert_eq!(hook_calls(), 0, "no hook was kept");
@@ -73,6 +74,7 @@ fn attach_refuses_null_and_dead_handles() {
         framebind_host_accessibility_elements(host).is_null(),
         "nothing is attached"
     );
+    assert!(framebind_host_accessibility_focused(host).is_null());
     framebind_host_accessibility_appear(host, true);
     assert!(!framebind_host_accessibility_flush(host));
     assert_eq!(reported(host, false), ["trees=0 assistive=0"]);
@@ -98,11 +100,14 @@ fn a_panicking_question_answers_null() {
         assert!(framebind_host_accessibility_elements(1).is_null());
         PANIC_IN_GUARD.set(true);
         assert!(framebind_host_accessibility_hit_test(1, 1.0, 1.0).is_null());
+        PANIC_IN_GUARD.set(true);
+        assert!(framebind_host_accessibility_focused(1).is_null());
         assert_eq!(
             lines_of(LOG_ERROR),
             [
                 "panic=framebind_host_accessibility_elements",
-                "panic=framebind_host_accessibility_hit_test"
+                "panic=framebind_host_accessibility_hit_test",
+                "panic=framebind_host_accessibility_focused"
             ]
         );
     });

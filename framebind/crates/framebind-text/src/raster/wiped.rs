@@ -1,8 +1,11 @@
 //! A byte buffer that is wiped when it is dropped: the decoded and scaled pixels of a strike
-//! bitmap live in one until the bitmap is made, so no copy of them is left to the allocator on
-//! any path out, an early return or an unwind included.
+//! bitmap live in one until the bitmap is made, and the coverage of a colour glyph's clip for as
+//! long as the clip does, so no copy of them is left to the allocator on any path out, an early
+//! return or an unwind included.
 
 use std::ops::{Deref, DerefMut};
+
+use crate::atlas::wipe;
 
 /// Bytes that are zeroed ([`wipe`]) when dropped. It never grows past the length it
 /// was made for, so no block holding its bytes is freed by a reallocation; only the bytes
@@ -28,6 +31,39 @@ impl WipedBytes {
             bytes: vec![0; len],
             limit: len,
         }
+    }
+
+    /// `len` zero bytes, in the block of `zeros` when it has room for them. `zeros` holds nothing
+    /// but zeros ([`WipedBytes::into_zeros`]).
+    pub(crate) fn zeroed_in(mut zeros: Vec<u8>, len: usize) -> Self {
+        debug_assert!(zeros.iter().all(|b| *b == 0), "the block was not wiped");
+        if zeros.capacity() < len {
+            return Self::zeroed(len);
+        }
+        zeros.resize(len, 0);
+        Self {
+            bytes: zeros,
+            limit: len,
+        }
+    }
+
+    /// A copy of `bytes`, in the block of `zeros` when it has room for them.
+    pub(crate) fn copy_in(zeros: Vec<u8>, bytes: &[u8]) -> Self {
+        let mut copy = Self::zeroed_in(zeros, bytes.len());
+        copy.copy_from_slice(bytes);
+        copy
+    }
+
+    /// A copy of `bytes`.
+    #[cfg(test)]
+    pub(crate) fn copy_of(bytes: &[u8]) -> Self {
+        Self::copy_in(Vec::new(), bytes)
+    }
+
+    /// Wipes the bytes and gives their block, all zeros, for the next buffer.
+    pub(crate) fn into_zeros(mut self) -> Vec<u8> {
+        wipe(&mut self.bytes);
+        std::mem::take(&mut self.bytes)
     }
 
     /// Appends `bytes`; `false`, and nothing written, when they do not fit.
@@ -74,17 +110,4 @@ impl Drop for WipedBytes {
         let bytes = &mut self.bytes;
         super::png::stage(super::png::Stage::Wipe, || wipe(bytes));
     }
-}
-
-/// Zeroes `bytes` with one fill, then passes them through `zeroize::optimization_barrier`, an
-/// `asm!` statement the compiler must assume reads them, so the zeros are not removed as dead
-/// stores before the block is freed (the way `wrap::wipe_vec` and `Scene::wipe` wipe). The
-/// volatile write per byte of `crate::atlas::wipe` costs about a quarter of a nanosecond a byte
-/// here, and a strike scaled from 136 px wipes about 110 KB. Counted as `crate::atlas::wipe`
-/// counts its bytes, for the tests that each copy is wiped.
-fn wipe(bytes: &mut [u8]) {
-    #[cfg(test)]
-    crate::atlas::count_wiped(bytes.len());
-    bytes.fill(0);
-    zeroize::optimization_barrier(&*bytes);
 }

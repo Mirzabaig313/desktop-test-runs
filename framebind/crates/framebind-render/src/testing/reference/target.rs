@@ -3,6 +3,7 @@
 use super::blend::{blend_into, encode_pixel};
 use super::depth_buffer::DepthTest;
 use super::image::Image;
+use super::shaders::SurfacePx;
 use crate::clip::PixelRect;
 use crate::geometry::Size;
 
@@ -33,12 +34,14 @@ pub(crate) struct Target {
     /// Per pixel, the writes since the last hiding write, that one included.
     unhidden: Vec<u32>,
     hidden_writes: u64,
-    /// The rectangles a `LOAD` pass draws in; a write outside them is dropped. `None` draws
-    /// everywhere, as a `CLEAR` pass does.
+    /// The rectangles a `LOAD` pass draws in, or the place a backdrop draw is scissored to; a write
+    /// outside them is dropped. `None` draws everywhere, as a `CLEAR` pass does.
     inside: Option<Vec<PixelRect>>,
     /// The depth test of the opaque path's depth mode; `None` draws with no depth test, as the
     /// colour-only pass does.
     pub(super) depth: Option<DepthTest>,
+    /// How the shaders drawing into it map its pixels to the surface's.
+    pass: SurfacePx,
 }
 
 impl Target {
@@ -50,7 +53,22 @@ impl Target {
             hidden_writes: 0,
             inside: None,
             depth: None,
+            pass: SurfacePx::MainPass,
         }
+    }
+
+    /// How the shaders drawing into it map its pixels to the surface's: the position shaders' draws
+    /// read it, and the target of the main pass is the surface.
+    pub(crate) fn pass(&self) -> SurfacePx {
+        self.pass
+    }
+
+    /// Makes the later writes one glass surface's backdrop draws: mapped by `pass`, and scissored to
+    /// the surface's `place`, so a write outside it is dropped.
+    #[cfg(any(test, feature = "glass"))]
+    pub(crate) fn draw_backdrop_of(&mut self, pass: SurfacePx, place: PixelRect) {
+        self.pass = pass;
+        self.inside = Some(vec![place]);
     }
 
     /// Makes the target a `LOAD` pass over the image it holds: the pixels of `cleared` are set

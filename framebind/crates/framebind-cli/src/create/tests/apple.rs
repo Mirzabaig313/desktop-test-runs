@@ -9,6 +9,7 @@ use crate::create::render::{ICONS, Rendered, Values, render};
 use crate::pins::{APPLE_TARGETS, FRAMEWORK_VERSION};
 use crate::project::platforms::Platforms;
 use crate::project::properties::parse;
+use crate::system::fake::in_unix_form;
 
 const SUBSETS: [&str; 7] = [
     "android",
@@ -47,7 +48,7 @@ fn live(text: &str) -> String {
 fn paths(files: &[Rendered]) -> BTreeSet<String> {
     files
         .iter()
-        .map(|file| file.path.to_string_lossy().replace('\\', "/"))
+        .map(|file| in_unix_form(&file.path.to_string_lossy()))
         .collect()
 }
 

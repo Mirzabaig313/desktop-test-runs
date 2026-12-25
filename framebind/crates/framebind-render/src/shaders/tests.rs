@@ -24,6 +24,14 @@ fn spirv_is_embedded() {
         ("color_glyph_depth", COLOR_GLYPH_DEPTH),
         ("line_clamped_depth", LINE_CLAMPED_DEPTH),
         ("line_depth", LINE_DEPTH),
+        ("blur_down", glass::BLUR_DOWN),
+        ("blur_up", glass::BLUR_UP),
+        ("glass", glass::GLASS),
+        ("shadow_backdrop", glass::BACKDROP[0]),
+        ("quad_backdrop", glass::BACKDROP[1]),
+        ("line_backdrop", glass::BACKDROP[2]),
+        ("glyph_backdrop", glass::BACKDROP[3]),
+        ("color_glyph_backdrop", glass::BACKDROP[4]),
     ] {
         for words in [module.vertex, module.fragment] {
             assert!(words.len() > 5, "{name}: SPIR-V too short");
@@ -45,9 +53,15 @@ fn words_hash(words: &[u32]) -> u64 {
 }
 
 /// `(name, vertex hash, fragment hash)` of every shader that existed before the clamped set,
-/// recorded from the words the build writes with the 32-byte push constant block of
-/// `common.wgsl`. Growing that block from 16 bytes changed every module: the struct type gained
-/// four members and four offset decorations, and its id and the `u32` type's swapped.
+/// recorded from the words the build writes with the 48-byte push constant block of
+/// `common.wgsl`. Growing that block changed every module both times, from 16 to 32 bytes and from
+/// 32 to 48: the struct type gained members and their offset decorations.
+///
+/// With the 48 bytes came `surface_px` in `common.wgsl`, a function naga writes into every module:
+/// the four position modules and `line` call it once and read the position from its result, which
+/// is the position itself, and the others do not call it. The quads' two distance functions moved to
+/// `rounded_rect.wgsl` with their text unchanged.
+///
 /// The words of the three shadow modules (`shadow`, `shadow_position`, `shadow_clamped`, whose
 /// helper functions naga writes into both stages) are those with the straight-edge fast path;
 /// no other module's changed with it.
@@ -62,18 +76,22 @@ fn words_hash(words: &[u32]) -> u64 {
 /// factor: a fifth vertex input, `color_factor` at location 4, a flat output of the vertex stage
 /// and a multiply of the colour in the fragment stage. No other module changed with it.
 const EXISTING_WORD_HASHES: [(&str, u64, u64); 9] = [
-    ("shadow", 4940075827794833973, 9579026999292661253),
-    ("quad", 121003212370945000, 5029109198628195451),
-    ("line", 3194906345369372464, 15103000489355006881),
-    ("glyph", 15137663638509353305, 578051293875371895),
-    ("color_glyph", 13919448783055301886, 13347809255685083485),
-    ("shadow_position", 3535486557593765151, 6311738767733391301),
-    ("quad_position", 5062079862840217113, 13387889827049800380),
-    ("glyph_position", 15175192722869066816, 9747768289311474096),
+    ("shadow", 937141965969906382, 2206369359114388124),
+    ("quad", 14765817582434058790, 592516539047157586),
+    ("line", 4197762342853681289, 6813973789582802044),
+    ("glyph", 14528769963427667550, 6472760462183303899),
+    ("color_glyph", 9308525000624159377, 1810951435680407390),
+    (
+        "shadow_position",
+        14720924733366567864,
+        17469853118453069108,
+    ),
+    ("quad_position", 6460950015163030813, 16824643692159213948),
+    ("glyph_position", 3474650657056246119, 2721678878805609229),
     (
         "color_glyph_position",
-        4354755600775404877,
-        1272494905061417284,
+        13664511389065008686,
+        2195848104768152551,
     ),
 ];
 
@@ -161,6 +179,21 @@ fn no_clamped_fragment_word_kills_the_fragment() {
 }
 
 #[test]
+fn a_backdrop_variant_is_not_its_base() {
+    let bases = [
+        SHADOW_POSITION,
+        QUAD_POSITION,
+        LINE,
+        GLYPH_POSITION,
+        COLOR_GLYPH_POSITION,
+    ];
+    for (i, (variant, base)) in glass::BACKDROP.iter().zip(bases).enumerate() {
+        assert_ne!(variant.vertex, base.vertex, "{i}: vertex stage");
+        assert_ne!(variant.fragment, base.fragment, "{i}: fragment stage");
+    }
+}
+
+#[test]
 fn a_clamped_shader_is_not_its_twin() {
     for (name, clamped, twin) in [
         ("shadow", SHADOW_CLAMPED, SHADOW_POSITION),
@@ -228,18 +261,19 @@ fn the_opaque_shader_is_none_of_the_others() {
 /// these are built. The words of `glyph_clamped` and `color_glyph_clamped` are those with the
 /// linear sampler of scaled glyphs (see [`EXISTING_WORD_HASHES`]); the other four did not change
 /// with it. The words of `color_glyph_clamped` moved once more with the darken factor, as those of
-/// `color_glyph` and `color_glyph_position` did (see [`EXISTING_WORD_HASHES`]).
+/// `color_glyph` and `color_glyph_position` did (see [`EXISTING_WORD_HASHES`]). All six moved with
+/// the 48-byte block and `surface_px`, which none of them calls.
 const LATER_WORD_HASHES: [(&str, u64, u64); 6] = [
-    ("shadow_clamped", 16638443128503111850, 13734896017565403791),
-    ("quad_clamped", 8746979294819518052, 7086801561242754694),
-    ("glyph_clamped", 13684078099881353660, 5731372713744843379),
+    ("shadow_clamped", 15618121749329389238, 9559433484514674261),
+    ("quad_clamped", 4929722457207180579, 11939050758731975319),
+    ("glyph_clamped", 9575922820629227374, 2368063225500715897),
     (
         "color_glyph_clamped",
-        15324335638838512651,
-        10425976694261669168,
+        2775259040822983289,
+        1044989511505997663,
     ),
-    ("line_clamped", 2326812282001411354, 18266162034746828389),
-    ("opaque", 16239082092426883442, 11924851171472833094),
+    ("line_clamped", 12992714491461186201, 17267444148166396462),
+    ("opaque", 7479745895810081513, 9721494240971091233),
 ];
 
 #[test]

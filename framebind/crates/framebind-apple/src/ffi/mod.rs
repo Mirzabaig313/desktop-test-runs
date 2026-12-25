@@ -788,7 +788,8 @@ pub extern "C" fn framebind_host_text_view(host: i64, held: bool) {
 }
 
 /// Takes the oldest platform request into `out`: a `FRAMEBIND_REQUEST_*` kind, its flags, its
-/// numbers and, for a copy, the length of the text that `framebind_host_request_text` then gives.
+/// numbers and, for a copy, a link or a share, the length of the text that
+/// `framebind_host_request_text` then gives.
 /// Off the iPhone a sensitive copy and every clear are dropped before the shell sees them.
 /// The shell calls it after every call into the host and every frame, until it answers false.
 /// False when none waits, for a null or misaligned `out` (nothing is taken then) and for a handle
@@ -815,11 +816,12 @@ pub unsafe extern "C" fn framebind_host_take_request(host: i64, out: *mut WireRe
     })
 }
 
-/// The text of the copy request taken last, as UTF-16 into `out`, which holds `capacity` units:
-/// the units written, after which Rust's copy is wiped. -1, with `out` unwritten, when no copy
-/// is held, for a null or misaligned `out` with a `capacity` above 0, when `capacity` is below
-/// the text's length (the copy stays), and for a handle that names no host. The held copy is
-/// wiped as well when the next request is taken and when the host is destroyed.
+/// The text of the copy, link or share request taken last, as UTF-16 into `out`, which holds
+/// `capacity` units: the units written, after which Rust's copy is wiped. -1, with `out`
+/// unwritten, when no text is held, for a null or misaligned `out` with a `capacity` above 0,
+/// when `capacity` is below the text's length (the text stays), and for a handle that names no
+/// host. The held text is wiped as well when the next request is taken and when the host is
+/// destroyed.
 ///
 /// # Safety
 /// `out` is null or points to `capacity` units that are writable for the call.
@@ -1027,15 +1029,15 @@ pub extern "C" fn framebind_host_ime_offset_at(host: i64, x_px: f32, y_px: f32) 
 /// `framebind_host_accessibility_flush` to the main queue and returns.
 pub type AccessibilityHookFn = extern "C" fn(context: *mut c_void);
 
-/// Connects the accessibility elements of the host `host` names to `view`, the `UIView` that
-/// draws it, and keeps the shell's hook. False, with nothing kept, for a null `view` or `hook`,
-/// an object that is not a `UIView`, a second attach, the native Mac's library (no adapter) and
-/// a handle that names no host.
+/// Connects the accessibility elements of the host `host` names to `view`, the `UIView` (on the
+/// native Mac the `NSView`) that draws it, and keeps the shell's hook. False, with nothing kept,
+/// for a null `view` or `hook`, an object that is not such a view, a second attach and a handle
+/// that names no host.
 ///
 /// # Safety
 /// `view` is null or points to a live Objective-C object, which the shell keeps alive until
-/// `framebind_host_destroy` returns: the elements retain it when UIKit asks for their container
-/// and their frames. `hook` is null or a function that may be called with `context` on the main
+/// `framebind_host_destroy` returns: the elements retain it when the system asks for what holds
+/// them and for their frames. `hook` is null or a function that may be called with `context` on the main
 /// thread until then, from inside an export or an element's method: it returns promptly, never
 /// unwinds and calls no `framebind_host_*` function before it returns. `context` is never read
 /// here. The call is on the main thread.
@@ -1070,9 +1072,10 @@ pub extern "C" fn framebind_host_accessibility_appear(host: i64, running: bool) 
     });
 }
 
-/// UIKit's `accessibilityElements` of the view: an autoreleased `NSArray` (+0). The first
-/// question builds the tree. Null before the attach, for a handle that names no host, and for a
-/// question UIKit asks from inside another export of this host.
+/// The view's elements, for UIKit's `accessibilityElements` and AppKit's `accessibilityChildren`: an
+/// autoreleased `NSArray` (+0). The first question builds the tree. Null before the attach, for a
+/// handle that names no host, and for a question the system asks from inside another export of this
+/// host.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_accessibility_elements(host: i64) -> *mut c_void {
     guarded(
@@ -1086,7 +1089,7 @@ pub extern "C" fn framebind_host_accessibility_elements(host: i64) -> *mut c_voi
     )
 }
 
-/// UIKit's hit test of the view at (`x_pt`, `y_pt`) in its points: an autoreleased element (+0),
+/// The system's hit test of the view at (`x_pt`, `y_pt`) in its points, from its top left: an autoreleased element (+0),
 /// or the attached view when the root is one element. Null where no element is, for a point that
 /// is not finite, and in the cases of `framebind_host_accessibility_elements`.
 #[unsafe(no_mangle)]
@@ -1108,15 +1111,34 @@ pub extern "C" fn framebind_host_accessibility_hit_test(
     )
 }
 
+/// The element the app's focus is on, for AppKit's `accessibilityFocusedUIElement` of the view: an
+/// autoreleased element (+0), or the attached view while the focus is on nothing. Until a tree is
+/// dropped (30 s unasked, a turn-off, a hide or a lock while on) it builds no tree, so a program
+/// that asks where the keyboard is costs an app nothing: null until something asked for the
+/// elements or an assistive technology ran, and in the cases of
+/// `framebind_host_accessibility_elements`. After a drop it builds the tree again.
+#[unsafe(no_mangle)]
+pub extern "C" fn framebind_host_accessibility_focused(host: i64) -> *mut c_void {
+    guarded(
+        "framebind_host_accessibility_focused",
+        std::ptr::null_mut(),
+        || {
+            host_of(host)
+                .as_deref_mut()
+                .map_or(std::ptr::null_mut(), AppleHost::accessibility_focused)
+        },
+    )
+}
+
 /// Runs what the elements queued, in order, builds or drops the tree as
-/// `framebind_host_accessibility_appear` asked, syncs, and posts UIKit's notifications. True when
+/// `framebind_host_accessibility_appear` asked, syncs, and posts the system's notifications. True when
 /// an action ran, one that panicked included, and then a frame is wanted. False with nothing to
 /// do, while a question runs (the hook is called when it ends), before the attach and for a handle
 /// that names no host.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_accessibility_flush(host: i64) -> bool {
     guarded("framebind_host_accessibility_flush", (), || {
-        // The guard of the host goes with this statement: UIKit may ask the view or an element
+        // The guard of the host goes with this statement: the system may ask the view or an element
         // while a notification is posted, and the question then finds the host free.
         let post = host_of(host)
             .as_deref_mut()

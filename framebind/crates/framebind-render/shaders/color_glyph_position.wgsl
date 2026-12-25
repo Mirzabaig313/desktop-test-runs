@@ -63,11 +63,12 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, glyph: ColorGlyphInput) -> 
 
 @fragment
 fn fs_main(in: ColorGlyphVarying) -> @location(0) vec4<f32> {
+    let position = surface_px(in.position.xy);
     // Explicit-LOD sampling needs no derivatives, so discarding first is safe.
-    if outside_clip(in.position.xy, in.clip) {
+    if outside_clip(position, in.clip) {
         discard;
     }
-    let uv = in.uv_rect.xy + (in.position.xy - in.bounds.xy) / in.bounds.zw * in.uv_rect.zw;
+    let uv = in.uv_rect.xy + (position - in.bounds.xy) / in.bounds.zw * in.uv_rect.zw;
     // One branch per sampler: WGSL cannot select between sampler handles.
     var texel: vec4<f32>;
     if in.scaled != 0u {

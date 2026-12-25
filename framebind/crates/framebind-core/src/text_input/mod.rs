@@ -780,6 +780,12 @@ impl BuildCx<'_> {
                 let config = config();
                 let (kind, read_only) = (config.kind, config.read_only);
                 let revision = buffer.try_with(EditBuffer::revision);
+                let secret_buffer = buffer.try_with(EditBuffer::is_secret) == Some(true);
+                if kind.holds_secret(secret_buffer)
+                    && let Some(tree) = tree.upgrade()
+                {
+                    tree.borrow_mut().mark_secret_box(e);
+                }
                 // A secret buffer already makes its editor's content a secret; a secret kind
                 // must too, before a reveal lays its text out.
                 if kind.holds_secret(false)

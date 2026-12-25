@@ -100,6 +100,11 @@ cargo test -p framebind-plugin-https-apple --features lab-anchor --test loopback
 Each test makes a throwaway certificate and starts the server in a temporary folder of its own,
 and deletes both when it ends.
 
+## Repository-only tests
+
+The package leaves out `tests/public_api.rs`, which reads files from the rest of the Framebind
+repository. It runs there.
+
 ## Licence
 
 Licensed under either of the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) or

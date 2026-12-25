@@ -101,13 +101,17 @@ pub(crate) fn has_wght_axis(font: &model::Font) -> bool {
 /// `OS/2` weight), unless it has `color` glyphs, which never are.
 pub(crate) fn raster(font: &model::Font, weight: u16, px: f32, color: bool) -> Raster {
     let weight = clamp(weight);
+    // The axis is read for each glyph, so only where it decides.
+    if color || weight < FAKE_BOLD_FROM {
+        return Raster { embolden: 0.0 };
+    }
     let wanted = f32::from(weight);
     let reached = match wght_axis(font) {
         // Not `clamp`, which would panic on a range turned around (`wght_axis` makes none).
         Some((min, max)) => wanted.min(max).max(min),
         None => f32::from(clamp(os2_weight(font))),
     };
-    let fake = !color && weight >= FAKE_BOLD_FROM && wanted - reached >= FAKE_BOLD_GAP;
+    let fake = wanted - reached >= FAKE_BOLD_GAP;
     Raster {
         embolden: if fake { embolden_strength(px) } else { 0.0 },
     }

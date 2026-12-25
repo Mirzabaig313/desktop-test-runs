@@ -1168,5 +1168,6 @@ mod darken;
 mod glass;
 mod kinds;
 mod picture;
+mod rewind;
 mod shadow_cap;
 mod wipe;

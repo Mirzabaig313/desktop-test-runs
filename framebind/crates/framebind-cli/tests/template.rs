@@ -11,11 +11,12 @@
 //!
 //! Offline throughout: every third-party crate is read from the local registry cache, which the
 //! framework's own builds fill, and a cache miss fails the test. The released framework crates
-//! have no registry release to resolve, so `--config 'patch.crates-io.<crate>.path=...'` lines (checked:
-//! they work for a crate absent from the registry) point each at this repository, for each
-//! framework crate the template names and for the adapter that `framebind-android` takes from
-//! `vendor/`. A `[patch]` applies only in the workspace that declares it, so the lines are
-//! arguments of each command, never part of the generated app. Nothing is downloaded and no
+//! have no registry release to resolve, so `--config 'patch.crates-io.<crate>.path=...'` lines
+//! (checked: they work for a crate absent from the registry) point each at this repository, for
+//! each framework crate the template names. The crates those take by path, among them the Android
+//! accessibility adapter in `vendor/`, need no line of their own. A `[patch]` applies only in the
+//! workspace that declares it, so the lines are arguments of each command, never part of the
+//! generated app. Nothing is downloaded and no
 //! tool is installed: `RUSTUP_AUTO_INSTALL=0`.
 //!
 //! The target folder is `<framework>/target/sdk-template`: two runs at once share it, and one
@@ -81,24 +82,12 @@ fn named_framework_crates(workspace_manifest: &str) -> Vec<String> {
 }
 
 /// One `--config` argument pair per patched crate: each framework crate the template names, at
-/// `crates/<name>`, and the Android accessibility adapter at `vendor/accesskit_android` (as
-/// `../mobile/Cargo.toml` patches it, until `framebind-android` takes it from the framework's
-/// own crate and no line is needed).
+/// `crates/<name>`.
 fn patch_arguments(workspace_manifest: &str) -> Vec<String> {
     let root = framework_root();
-    let mut patched: Vec<(String, PathBuf)> = named_framework_crates(workspace_manifest)
-        .into_iter()
-        .map(|name| {
-            let folder = root.join("crates").join(&name);
-            (name, folder)
-        })
-        .collect();
-    patched.push((
-        "accesskit_android".to_owned(),
-        root.join("vendor/accesskit_android"),
-    ));
     let mut arguments = Vec::new();
-    for (name, folder) in patched {
+    for name in named_framework_crates(workspace_manifest) {
+        let folder = root.join("crates").join(&name);
         assert!(folder.is_dir(), "{name}: no crate at the patched path");
         arguments.push("--config".to_owned());
         arguments.push(format!(

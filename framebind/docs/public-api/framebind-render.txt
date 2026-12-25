@@ -137,6 +137,8 @@ instances/mod.rs: GlassInstance.fallback
 instances/mod.rs: GlassInstance.filter
 instances/mod.rs: GlassInstance.highlight_alpha
 instances/mod.rs: GlassInstance.highlight_at
+instances/mod.rs: GlassInstance.highlight_width_px
+instances/mod.rs: GlassInstance.opacity
 instances/mod.rs: GlassInstance.radii
 instances/mod.rs: GlassInstance.tint
 instances/mod.rs: GlyphInstance.bounds
@@ -236,6 +238,7 @@ renderer_config/mod.rs: enum StageChoice
 renderer_config/mod.rs: struct RendererConfig
 report/mod.rs: FrameReport.cost
 report/mod.rs: FrameReport.damage_pixels
+report/mod.rs: FrameReport.glass_gpu_ns
 report/mod.rs: FrameReport.gpu_ns
 report/mod.rs: FrameReport.hidden_pixels
 report/mod.rs: FrameReport.render_ns
@@ -251,8 +254,10 @@ scene/glass.rs: Glass.fallback
 scene/glass.rs: Glass.fallback_only
 scene/glass.rs: Glass.glow
 scene/glass.rs: Glass.highlight
+scene/glass.rs: Glass.highlight_width_px
 scene/glass.rs: Glass.lens_px
 scene/glass.rs: Glass.lift
+scene/glass.rs: Glass.opacity
 scene/glass.rs: Glass.radii
 scene/glass.rs: Glass.saturation
 scene/glass.rs: Glass.specular
@@ -263,6 +268,7 @@ scene/glass.rs: GlassLift.brightness
 scene/glass.rs: GlassLift.contrast
 scene/glass.rs: GlassStop.alpha
 scene/glass.rs: GlassStop.position
+scene/glass.rs: Scene::glass_reach
 scene/glass.rs: Scene::push_glass
 scene/glass.rs: const MAX_GLASS_BAND_PX
 scene/glass.rs: const MAX_GLASS_BLUR_PX
@@ -302,6 +308,7 @@ scene/mod.rs: Scene::batches_into
 scene/mod.rs: Scene::clear
 scene/mod.rs: Scene::clip
 scene/mod.rs: Scene::is_empty
+scene/mod.rs: Scene::mark
 scene/mod.rs: Scene::new_layer
 scene/mod.rs: Scene::pop_clip
 scene/mod.rs: Scene::push_clip
@@ -310,6 +317,7 @@ scene/mod.rs: Scene::push_glyph
 scene/mod.rs: Scene::push_line
 scene/mod.rs: Scene::push_quad
 scene/mod.rs: Scene::push_shadow
+scene/mod.rs: Scene::rewind
 scene/mod.rs: Scene::set_clear_color
 scene/mod.rs: Scene::set_darken
 scene/mod.rs: Scene::wipe
@@ -328,6 +336,7 @@ scene/mod.rs: struct Glyph
 scene/mod.rs: struct Line
 scene/mod.rs: struct Quad
 scene/mod.rs: struct Scene
+scene/mod.rs: struct SceneMark
 scene/mod.rs: struct Shadow
 scene/mod.rs: use glass::Glass
 scene/mod.rs: use glass::GlassBand
@@ -348,6 +357,8 @@ scene/picture.rs: Picture.uv
 scene/picture.rs: Scene::push_picture
 scene/picture.rs: struct Picture
 testing/metal/mod.rs: Renderer::draw
+testing/metal/mod.rs: Renderer::forget_glass_backdrops
+testing/metal/mod.rs: Renderer::frame_report
 testing/metal/mod.rs: Renderer::new
 testing/metal/mod.rs: struct Renderer
 testing/mod.rs: InstanceData.color_glyphs
@@ -364,6 +375,15 @@ testing/mod.rs: struct InstanceData
 testing/reference/atlas.rs: ReferenceAtlases::apply
 testing/reference/atlas.rs: ReferenceAtlases::new
 testing/reference/atlas.rs: struct ReferenceAtlases
+testing/reference/glass/pass.rs: GlassFrame.fallback_surfaces
+testing/reference/glass/pass.rs: GlassFrame.glass_surfaces
+testing/reference/glass/pass.rs: GlassFrame.layers
+testing/reference/glass/pass.rs: GlassFrame.reused_layers
+testing/reference/glass/pass.rs: GlassFrames::new
+testing/reference/glass/pass.rs: GlassFrames::plan
+testing/reference/glass/pass.rs: fn render_glass
+testing/reference/glass/pass.rs: struct GlassFrame
+testing/reference/glass/pass.rs: struct GlassFrames
 testing/reference/image.rs: Image.height
 testing/reference/image.rs: Image.pixels
 testing/reference/image.rs: Image.width
@@ -376,6 +396,9 @@ testing/reference/mod.rs: use crate::hash::fnv1a_64
 testing/reference/mod.rs: use crate::identity::ImageDifference
 testing/reference/mod.rs: use crate::identity::compare_rgba
 testing/reference/mod.rs: use self::atlas::ReferenceAtlases
+testing/reference/mod.rs: use self::glass::pass::GlassFrame
+testing/reference/mod.rs: use self::glass::pass::GlassFrames
+testing/reference/mod.rs: use self::glass::pass::render_glass
 testing/reference/mod.rs: use self::image::Image
 testing/reference/mod.rs: use self::ordered::OpaqueOrdering
 testing/reference/mod.rs: use self::ordered::OpaqueRendered

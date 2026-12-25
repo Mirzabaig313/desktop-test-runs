@@ -7,10 +7,14 @@ use accesskit::{
 use accesskit_consumer::{NodeRef, Tree};
 use framebind_host::testing::heap;
 
-use super::{LayoutChange, NotificationPlan, PlanBuilder, Priority, node_at, scroll_action};
+use super::{
+    LayoutChange, NestedControls, NotificationPlan, PlanBuilder, Priority, node_at, scroll_action,
+};
 
 mod gallery;
+mod nested;
 mod shapes;
+mod values;
 
 pub(super) const ROOT: NodeId = NodeId(0);
 
@@ -50,7 +54,7 @@ pub(super) fn plan_of(
     update: TreeUpdate,
     platform_focus: Option<NodeId>,
 ) -> NotificationPlan {
-    let mut builder = PlanBuilder::new(platform_focus);
+    let mut builder = PlanBuilder::new(platform_focus, false);
     tree.update_and_process_changes(update, &mut builder);
     builder.finish()
 }
@@ -67,7 +71,7 @@ pub(super) fn click(node: NodeId) -> ActionRequest {
 
 /// The element at `point`, in the root's pixels.
 pub(super) fn hit(tree: &Tree, point: Point) -> Option<NodeId> {
-    node_at(tree.state().root(), point).map(|node| node.locate().0)
+    node_at(tree.state().root(), point, NestedControls::Folded).map(|node| node.locate().0)
 }
 
 /// A button with a label and a click.
@@ -308,7 +312,7 @@ fn an_unchanged_tree_plans_nothing() {
 #[test]
 fn an_empty_plan_allocates_nothing() {
     let mut plan = None;
-    let ops = heap::ops_here(|| plan = Some(PlanBuilder::new(None).finish()));
+    let ops = heap::ops_here(|| plan = Some(PlanBuilder::new(None, false).finish()));
     assert_eq!(ops, 0, "a plan with no change holds no heap");
     assert!(plan.expect("the plan was made").is_empty());
 }

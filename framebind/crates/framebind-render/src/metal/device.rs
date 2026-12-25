@@ -13,12 +13,16 @@ use crate::backend::{RenderError, wipe};
 /// A Metal device.
 pub(crate) type Device = ProtocolObject<dyn MTLDevice>;
 
-/// The device, the one queue every frame goes through and the event that tells when a frame is
+/// The device, the one queue every frame goes through and the two events that tell when a frame is
 /// done.
 pub(crate) struct Gpu {
     pub(crate) device: Retained<Device>,
     pub(crate) queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    /// Signalled by each frame's command buffer.
     pub(crate) event: Retained<ProtocolObject<dyn MTLSharedEvent>>,
+    /// Signalled by the command buffer of a frame's glass pass, which is committed before the frame's:
+    /// the frame's own signal does not say that the one before it has ended.
+    pub(crate) glass_event: Retained<ProtocolObject<dyn MTLSharedEvent>>,
 }
 
 impl Gpu {
@@ -29,13 +33,17 @@ impl Gpu {
         let queue = device
             .newCommandQueue()
             .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))?;
-        let event = device
-            .newSharedEvent()
-            .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))?;
+        let new_event = || {
+            device
+                .newSharedEvent()
+                .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
+        };
+        let (event, glass_event) = (new_event()?, new_event()?);
         Ok(Gpu {
             device,
             queue,
             event,
+            glass_event,
         })
     }
 }

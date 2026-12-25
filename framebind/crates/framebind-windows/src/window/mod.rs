@@ -46,9 +46,17 @@
 //! **The background** before the first frame is the app's page colour ([`WindowClient::background`]),
 //! painted in `WM_ERASEBKGND`; once a frame was presented the window paints nothing of its own.
 //!
-//! Not here: the window's theme, its icon and cursor, its pointer and key messages, and the settings
-//! it follows.
+//! **Input messages** (the pointer's, the wheel's, the keys' and the characters') are told one at a
+//! time as an [`input::InputMessage`] ([`WindowClient::input`]), never held: the client's answer
+//! says whether the window answers the message itself or hands it to Windows. The adapter hands
+//! them to the driver through `crate::input::pointer::PointerEvents` and
+//! `crate::input::keyboard::KeyboardEvents`. The cursor the app asks for
+//! ([`WindowClient::cursor`]) is set in `WM_SETCURSOR` over the client area, and at once when it
+//! changes while the pointer is there.
+//!
+//! Not here: the window's theme, its icon, and the settings it follows.
 
+use framebind_core::Cursor;
 use framebind_host::host::viewport::Viewport;
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
@@ -56,6 +64,12 @@ use framebind_render::color::Rgba;
 use crate::background::AppMove;
 
 pub(crate) mod adapter;
+mod cursor;
+pub(crate) mod input;
+#[cfg(test)]
+pub(crate) mod one_at_a_time;
+#[cfg(test)]
+pub(crate) mod seen;
 pub(crate) mod sizing;
 pub(crate) mod state;
 pub(crate) mod table;
@@ -202,6 +216,22 @@ pub(crate) trait WindowClient {
     /// paint nothing. Read after each event, so it is never read while the client runs.
     fn background(&self) -> Option<Rgba> {
         None
+    }
+
+    /// One input message at `now_ns` on the frame clock. It makes no call that can send the window
+    /// a message. A client with no app hands each one to Windows.
+    fn input(&mut self, message: input::InputMessage, now_ns: i64) -> input::InputAnswer {
+        let _ = (message, now_ns);
+        input::InputAnswer {
+            taken: false,
+            answer: Answer::new(NextWake::Unchanged, WindowAsk::Nothing),
+        }
+    }
+
+    /// The cursor the app asks for over the client area. Read after each event and input
+    /// message, so it is never read while the client runs.
+    fn cursor(&self) -> Cursor {
+        Cursor::Default
     }
 
     /// The window goes: stops the render thread, drops every backend that draws into the window,

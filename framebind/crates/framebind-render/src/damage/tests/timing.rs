@@ -14,6 +14,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use super::*;
+use crate::draw_plan::GlassForm;
 use crate::pack::{Ring, Tracking, pack_instances, pack_sequenced, pack_with};
 
 const ROWS: usize = 250;
@@ -65,6 +66,10 @@ impl InstanceSink for Collect {
     fn instance<T: Pod>(&mut self, kind: Kind, instance: &T, _clip: Rect, _reach: Option<Bounds>) {
         self.0.push((kind, bytes_of(instance).to_vec()));
     }
+
+    fn placed_glass(&mut self, surface: &PlacedGlass, clip: Rect, reach: Option<Bounds>) {
+        self.instance(Kind::Glass, &surface.instance, clip, reach);
+    }
 }
 
 /// Microseconds a frame takes on average over `TIMED_FRAMES`, after the warm-up.
@@ -115,16 +120,34 @@ fn pack_alternating(
         let start = Instant::now();
         match (tracker.as_deref_mut(), packing) {
             (None, Packing::Plain) => {
-                black_box(pack_instances(&ring, 0, scene, write));
+                black_box(pack_instances(&ring, 0, scene, GlassForm::Fallback, write));
             }
             (None, Packing::Sequenced) => {
-                black_box(pack_sequenced(&ring, 0, scene, None, write));
+                black_box(pack_sequenced(
+                    &ring,
+                    0,
+                    (scene, GlassForm::Fallback),
+                    None,
+                    write,
+                ));
             }
             (Some(tracker), packing) => {
                 let tracking: Tracking<'_> = (&mut *tracker, phone_facts());
                 black_box(match packing {
-                    Packing::Plain => pack_with(&ring, 0, scene, Some(tracking), write),
-                    Packing::Sequenced => pack_sequenced(&ring, 0, scene, Some(tracking), write),
+                    Packing::Plain => pack_with(
+                        &ring,
+                        0,
+                        (scene, GlassForm::Fallback),
+                        Some(tracking),
+                        write,
+                    ),
+                    Packing::Sequenced => pack_sequenced(
+                        &ring,
+                        0,
+                        (scene, GlassForm::Fallback),
+                        Some(tracking),
+                        write,
+                    ),
                 });
                 // The caller's part of a frame: the image's region and the commit.
                 black_box(tracker.region_for_image(Some(tracker.committed())));
@@ -167,7 +190,7 @@ fn whole_frame_timing() {
     let instances: usize = scenes[0].instance_counts().iter().sum();
 
     let mut collected = Collect(Vec::new());
-    walk_scene(&mut collected, &scenes[0]);
+    walk_scene(&mut collected, &scenes[0], GlassForm::Fallback);
     assert_eq!(collected.0.len(), instances);
 
     // The frames really are whole damage, or the cases would measure something else.

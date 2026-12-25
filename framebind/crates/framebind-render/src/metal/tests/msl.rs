@@ -1,5 +1,6 @@
 //! The MSL text: the prelude that swaps `to_clip`, and the slots naga writes for the bindings.
 
+use super::super::glass::{BACKDROP_MSL, GLASS_MSL};
 use super::super::pipelines::{MSL_SOURCES, layout_of, slots};
 use crate::scene::{Kind, kind_index};
 use crate::test_support::{COMMON_WGSL as COMMON, wgsl_function};
@@ -25,6 +26,30 @@ fn msl_prelude_changes_only_to_clip() {
         wgsl_function(&prelude, "to_clip"),
         wgsl_function(COMMON, "to_clip")
     );
+}
+
+#[test]
+fn glass_shaders_use_the_slot_table() {
+    let target = slot_text("texture", slots::ATLAS_TEXTURE);
+    let linear = slot_text("sampler", slots::LINEAR_SAMPLER);
+    let push = slot_text("buffer", slots::PUSH_BUFFER);
+    let fragment = parameters(GLASS_MSL, "fs_main");
+    assert!(fragment.contains(&target) && fragment.contains(&linear));
+    assert!(
+        !fragment.contains("[[buffer("),
+        "the main pass pushes to the vertex stage alone"
+    );
+    assert!(parameters(GLASS_MSL, "vs_main").contains(&push));
+    for (kind, source) in BACKDROP_MSL {
+        for stage in ["vs_main", "fs_main"] {
+            assert!(
+                parameters(source, stage).contains(&push),
+                "{kind:?} {stage}"
+            );
+        }
+        // Metal's clip space is y-up: the backdrop's `to_clip` keeps the flip.
+        assert!(source.contains(", -(clip"), "{kind:?}: the clip y");
+    }
 }
 
 #[test]

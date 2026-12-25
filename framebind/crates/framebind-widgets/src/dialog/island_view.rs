@@ -7,6 +7,9 @@
 //! actions' latch and the fade flag are written only on the step at which they change, so the
 //! scrim's and the card's own looks, the shield and the buttons re-run only then. Open and at
 //! rest, the canvas draws nothing, and the scrim and the card draw their own look.
+//!
+//! The canvas draws the moving shape in the sheet material's solid fill, so a card whose sheet is
+//! glass is solid while it moves and turns to glass when it settles: a visible change at that step.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -225,7 +228,7 @@ impl Island {
             let shadow = ShadowStyle::new(shadow.dy, shadow.blur, faded(shadow.color, alpha));
             p.shadow(rect, radius, shadow);
         }
-        let (fill, border) = theme.materials.sheet.paint(&colors);
+        let (fill, border) = theme.materials.sheet.solid(&colors);
         p.fill_rect(rect, [radius; 4], faded(fill, alpha));
         if let Some((width, color)) = level.edge(&colors, border) {
             p.stroke_rect(rect, [radius; 4], width, faded(color, alpha));

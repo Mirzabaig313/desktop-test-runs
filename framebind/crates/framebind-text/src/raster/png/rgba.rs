@@ -6,41 +6,65 @@
 use super::{Format, PngError};
 use crate::raster::wiped::WipedBytes;
 
-/// The pixels of `rows` (each a filter byte and `pitch` bytes, `w` pixels of `format`) appended
-/// to `out` as RGBA. [`PngError::Palette`] for an index past the palette.
+/// The pixels of `rows` (each a filter byte and `pitch` bytes, `w` pixels of `format`) written to
+/// `out` as RGBA, 4 bytes for each. [`PngError::Palette`] for an index past the palette.
 pub(super) fn to_rgba(
     rows: &[u8],
     pitch: usize,
     w: usize,
     format: Format,
-    palette: &[u8],
-    alphas: &[u8],
-    out: &mut WipedBytes,
+    (palette, alphas): (&[u8], &[u8]),
+    out: &mut [u8],
 ) -> Result<(), PngError> {
-    for row in rows.chunks_exact(pitch + 1) {
-        let row = &row[1..];
-        for x in 0..w {
-            let pixel = match format {
-                Format::Grey => [row[x], row[x], row[x], 255],
-                Format::GreyAlpha => [row[2 * x], row[2 * x], row[2 * x], row[2 * x + 1]],
-                Format::Rgb => [row[3 * x], row[3 * x + 1], row[3 * x + 2], 255],
-                Format::Rgba => [row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3]],
-                Format::Indexed { bits } => {
-                    let index = palette_index(row, x, bits);
-                    let at = index * 3;
-                    let Some(&[r, g, b]) = palette.get(at..at + 3).and_then(|e| e.first_chunk())
-                    else {
-                        return Err(PngError::Palette);
+    let rows = rows.chunks_exact(pitch + 1).map(|row| &row[1..]);
+    let rows = rows.zip(out.chunks_exact_mut(w * 4));
+    let rows = rows.map(|(row, out)| (row, out.as_chunks_mut::<4>().0));
+    match format {
+        Format::Grey => rows.for_each(|(row, out)| expand(row, out, |[v]| [v, v, v, 255])),
+        Format::GreyAlpha => rows.for_each(|(row, out)| expand(row, out, |[v, a]| [v, v, v, a])),
+        Format::Rgb => rows.for_each(|(row, out)| expand(row, out, |[r, g, b]| [r, g, b, 255])),
+        Format::Rgba => rows.for_each(|(row, out)| expand(row, out, |pixel| pixel)),
+        Format::Indexed { bits } => {
+            let entries = palette_entries(palette, alphas);
+            let entries = entries.as_chunks::<4>().0;
+            // The largest index is checked once, after the last row.
+            let mut largest = 0;
+            for (row, out) in rows {
+                for (x, out) in out.iter_mut().enumerate() {
+                    let index = match bits {
+                        8 => usize::from(row[x]),
+                        _ => palette_index(row, x, bits),
                     };
-                    [r, g, b, alphas.get(index).copied().unwrap_or(255)]
+                    largest = largest.max(index);
+                    *out = entries.get(index).copied().unwrap_or_default();
                 }
-            };
-            if !out.extend(&pixel) {
-                return Err(PngError::Long);
+            }
+            if largest >= palette.len() / 3 {
+                return Err(PngError::Palette);
             }
         }
     }
     Ok(())
+}
+
+/// Each pixel of `row`, `N` bytes, as the RGBA `color` makes of it.
+#[inline(always)]
+fn expand<const N: usize>(row: &[u8], out: &mut [[u8; 4]], color: impl Fn([u8; N]) -> [u8; 4]) {
+    for (out, &pixel) in out.iter_mut().zip(row.as_chunks::<N>().0) {
+        *out = color(pixel);
+    }
+}
+
+/// The entries of `palette` as RGBA, with their `alphas`: opaque past the last of those. At most
+/// 256 of them; wiped when dropped, as they are pixels of the image.
+fn palette_entries(palette: &[u8], alphas: &[u8]) -> WipedBytes {
+    let mut entries = WipedBytes::zeroed(palette.len() / 3 * 4);
+    let alphas = alphas.iter().copied().chain(std::iter::repeat(255));
+    let colors = palette.as_chunks::<3>().0.iter().zip(alphas);
+    for (entry, (&[r, g, b], a)) in entries.as_chunks_mut::<4>().0.iter_mut().zip(colors) {
+        *entry = [r, g, b, a];
+    }
+    entries
 }
 
 /// Takes the filter byte out of the front of each of `rows`' rows (each a filter byte and

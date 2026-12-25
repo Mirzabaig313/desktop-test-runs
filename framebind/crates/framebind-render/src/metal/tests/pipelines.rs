@@ -3,9 +3,10 @@
 use objc2_metal::{MTLCompileOptions, MTLMathMode, MTLPixelFormat, MTLVertexFormat};
 
 use super::super::METAL_ALLOCATION_FAILED;
+use super::super::glass::{BACKDROP_MSL, GLASS_MSL};
 use super::super::layout::{vertex_descriptor, vertex_format};
 use super::super::pipelines::{
-    MSL_SOURCES, Pipelines, compile_library, make_pipeline, use_strict_math,
+    MSL_SOURCES, Pipelines, compile_library, layout_of, make_pipeline, use_strict_math,
 };
 use super::with_gpu;
 use crate::backend::RenderError;
@@ -50,6 +51,26 @@ fn position_pipelines_build_from_msl() {
         );
         assert!(pipelines.state(Kind::Glass).is_none(), "no glass pipeline");
         assert!(!std::ptr::eq(pipelines.nearest(), pipelines.linear()));
+    });
+}
+
+#[test]
+fn glass_pipelines_build_from_msl() {
+    with_gpu(|gpu| {
+        let build = |source: &str, kind: Kind| {
+            let library = compile_library(&gpu.device, source).expect("the MSL compiles");
+            let descriptor = vertex_descriptor(layout_of(kind)).expect("the descriptor");
+            make_pipeline(&gpu.device, &library, &descriptor, TARGET).expect("the pipeline");
+        };
+        build(GLASS_MSL, Kind::Glass);
+        for (kind, source) in BACKDROP_MSL {
+            build(source, kind);
+        }
+        assert_eq!(
+            BACKDROP_MSL.map(|(kind, _)| kind),
+            KINDS,
+            "every kind drawn"
+        );
     });
 }
 

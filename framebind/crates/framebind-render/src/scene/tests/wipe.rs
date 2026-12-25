@@ -91,7 +91,7 @@ const ZERO: Rect = rect(0.0, 0.0, 0.0, 0.0);
 ///
 /// # Safety
 /// Every slot of `v`'s spare capacity holds initialised bytes that are a valid `T`.
-unsafe fn room<T>(v: &mut Vec<T>) -> &[T] {
+pub(super) unsafe fn room<T>(v: &mut Vec<T>) -> &[T] {
     let spare = v.spare_capacity_mut();
     // SAFETY: every slot of the room holds a valid `T` (this function's contract), and
     // `MaybeUninit<T>` has `T`'s layout, so the slice may be read as `[T]`.
@@ -238,7 +238,8 @@ unsafe fn assert_primitives_zero(s: &mut Scene) {
             (i.saturation, i.lift.contrast, i.lift.brightness),
             (0.0, 0.0, 0.0)
         );
-        assert_eq!(i.highlight, [zero_stop; 4]);
+        assert_eq!(i.highlight, [zero_stop; 5]);
+        assert_eq!(i.highlight_width_px, 0.0);
         assert_eq!((i.specular, i.glow), (zero_band, zero_band));
         assert_eq!((i.fallback_only, c.darken), (false, 0));
     }

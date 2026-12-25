@@ -3,10 +3,16 @@ name = "framebind-linux"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The Linux host of Framebind: runs a Framebind app in a Wayland window."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "linux", "wayland", "window", "ui"]
+categories = ["gui", "os::linux-apis"]
 
-# The Linux host (`rlib`): Wayland and X11 under one binary, over `framebind-host`. An app reaches
+# The Linux host (`rlib`): Wayland only, over `framebind-host`. An app reaches
 # it through `framebind-desktop`, whose manifest depends on it for `target_os = "linux"` only. It
 # builds on every target, so its tests run on any machine; only the OS calls are
 # `cfg(target_os = "linux")`.

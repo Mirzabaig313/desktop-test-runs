@@ -6,7 +6,8 @@ import FramebindHostFFI
 /// drain at the front of the after-call step: after every call into the host and every frame. A
 /// request is never taken by two drains at once; an edit the drain sends (the reset of a new
 /// connection, a paste, a copy's confirmation) does not start a second drain, and the loop takes
-/// whatever it queued. Copy and paste go to the pasteboard (`Clipboard.swift`).
+/// whatever it queued. Copy and paste go to the pasteboard (`Clipboard.swift`), the host actions to
+/// `PlatformActions.swift`.
 ///
 /// The text input is the host view's own (`TextInputView.swift`): a field that gets the focus
 /// makes it held (`textInputHeld`, told to Rust through `framebind_host_text_view`), so a key Rust
@@ -53,6 +54,9 @@ extension HostView {
             }
             return clipboard.paste(session: session)
         default:
+            // A link, a share, a haptic or the settings page (`PlatformActions.swift`); none
+            // wants a frame.
+            if performAction(request, session) { return false }
             // CLEAR_CLIPBOARD follows only a sensitive copy, which Rust never hands this host
             // (D-SEC-21); Android's flings are never queued here.
             return false

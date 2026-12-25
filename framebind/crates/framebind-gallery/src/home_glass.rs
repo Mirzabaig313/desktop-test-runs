@@ -3,17 +3,18 @@
 //!
 //! It is a view only. What it shows and what its controls do are the `Gallery` methods in
 //! `home.rs` and `Page`'s table in `lib.rs`, which the Soft tree reads too, so a value set in one
-//! tree shows in the other. Left out, because they cannot be drawn: the hero photo and the
-//! Recent tiles (they need images), the Appearance sheet (the Appearance group stands in for
-//! it), and the glass circles (they need the glass pass).
+//! tree shows in the other. Left out: the hero photo and the Recent tiles (they need images) and
+//! the Appearance sheet (the Appearance group stands in for it). The glass circles are the two
+//! floating buttons on the Appearance group's sample.
 
 use framebind_core::{Align, View};
 use framebind_widgets::{
     ButtonVariant, ColorRole, SPACE, TypeRole, button, column, list_row, list_section, row,
-    scroll_view, segment, segmented, switch_row, text, top_bar,
+    scroll_view, segment, segmented, snackbar_host, switch_row, text, top_bar,
 };
 
 use crate::home::{THEME_MODES, room_below};
+use crate::home_glass_control::glass_controls;
 use crate::{Gallery, Page, count_line_styled};
 
 /// The line under the title, the mock-up's words.
@@ -33,28 +34,32 @@ pub(crate) fn builds() -> u32 {
     BUILDS.with(Cell::get)
 }
 
-/// The Glass home screen.
+/// The Glass home screen, in a snackbar host for the sample's glass snackbar, which rests above
+/// the floating tab bar.
 pub(crate) fn screen(g: Gallery) -> impl View {
     #[cfg(test)]
     BUILDS.with(|builds| builds.set(builds.get() + 1));
-    column((scroll_view((column((
-        top_bar("Gallery").large(),
-        column((
-            // Lines up with the title, which sits 4 dp further in than the groups.
-            column((text(SUBTITLE)
-                .style(TypeRole::Body)
-                .color(ColorRole::OnSurfaceMuted),))
-            .padding_xy(SPACE.xs, 0.0),
-            counter_section(g),
-            appearance_section(g),
-            pages_section(g),
-            room_below(),
-        ))
-        .gap(SPACE.m)
-        .padding_xy(SPACE.l, 0.0),
-    )),))
-    .offset(g.home_offset),))
-    .grow(1.0)
+    snackbar_host(
+        column((scroll_view((column((
+            top_bar("Gallery").large(),
+            column((
+                // Lines up with the title, which sits 4 dp further in than the groups.
+                column((text(SUBTITLE)
+                    .style(TypeRole::Body)
+                    .color(ColorRole::OnSurfaceMuted),))
+                .padding_xy(SPACE.xs, 0.0),
+                counter_section(g),
+                appearance_section(g),
+                pages_section(g),
+                room_below(),
+            ))
+            .gap(SPACE.m)
+            .padding_xy(SPACE.l, 0.0),
+        )),))
+        .offset(g.home_offset)
+        .under_bars(),))
+        .grow(1.0),
+    )
 }
 
 /// The Counter group: the count in Number type, then "Add one" and "Reset".
@@ -81,7 +86,8 @@ fn counter_section(g: Gallery) -> impl View {
 }
 
 /// The Appearance group, which stands in for the mock-up's Appearance sheet: the theme choice
-/// and the Reduce motion switch, the two settings the app holds itself.
+/// and the Reduce motion switch, the two settings the app holds itself, then the glass
+/// controls, which set the material and the transparency of every glass surface of the app.
 fn appearance_section(g: Gallery) -> impl View {
     list_section(
         "Appearance",
@@ -95,6 +101,7 @@ fn appearance_section(g: Gallery) -> impl View {
                 .subtitle("Shorter, simpler transitions")
                 .toggled(move || g.motion_reduced())
                 .on_change(move |on| g.reduce_motion(on)),
+            column((glass_controls(g),)).padding_xy(SPACE.l, SPACE.m),
         ),
     )
 }

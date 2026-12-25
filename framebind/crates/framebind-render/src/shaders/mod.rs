@@ -1,6 +1,6 @@
 //! SPIR-V for the five pipelines, the four position variants, the five clamped variants, the
-//! flat opaque rectangle and pass B's six depth-writing variants, compiled from `shaders/*.wgsl`
-//! by `build.rs` (SPIR-V 1.3, Vulkan 1.1 core only).
+//! flat opaque rectangle, pass B's six depth-writing variants and the glass pass's shaders
+//! (`glass.rs`), compiled from `shaders/*.wgsl` by `build.rs` (SPIR-V 1.3, Vulkan 1.1 core only).
 
 /// SPIR-V words of one pipeline's shader stages. Both stages use the entry
 /// point name `vs_main` / `fs_main`.
@@ -171,6 +171,16 @@ pub(crate) const LINE_DEPTH: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("line_depth.vert.spv"),
     fragment: spirv!("line_depth.frag.spv"),
 };
+
+#[cfg(any(test, feature = "glass"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Vulkan does not run the glass pass: only the tests read its words"
+    )
+)]
+mod glass;
 
 #[cfg(test)]
 mod tests;

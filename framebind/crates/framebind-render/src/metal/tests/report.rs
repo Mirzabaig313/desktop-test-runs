@@ -4,7 +4,9 @@
 
 use super::super::Renderer;
 use super::super::report::{gpu_span_ns, keep_earlier};
-use super::{CLEAR, atlas_uploads, every_kind_scene, metal_or_skip, quad, surface};
+use super::{
+    CLEAR, atlas_uploads, cost_with_glass, every_kind_scene, metal_or_skip, quad, surface,
+};
 use crate::color::Rgba;
 use crate::cost::FrameCost;
 use crate::geometry::Rect;
@@ -107,9 +109,13 @@ fn metal_report_cost_matches_vulkans() {
         .expect("frame");
     let report = renderer.frame_report(Some(&scene)).expect("asked for");
     // Metal draws the position-coordinate set, which tests each pixel against the clip in the
-    // fragment shader: the pricing Vulkan's report gives for that set (`Scene::cost`).
-    let expected = scene.cost(surface(64));
-    assert_eq!(report.cost, expected);
+    // fragment shader: the pricing Vulkan's report gives for that set (`Scene::cost`), but for the
+    // glass surface, which Metal draws as glass.
+    assert_eq!(report.cost, cost_with_glass(&scene, surface(64)));
+    renderer.core.glass.set_on(false);
+    renderer.draw(&scene, Vec::new(), CLEAR).expect("frame");
+    let report = renderer.frame_report(Some(&scene)).expect("asked for");
+    assert_eq!(report.cost, scene.cost(surface(64)), "with the pass off");
     assert!(report.cost.instances > 0);
     let none = renderer.frame_report(None).expect("asked for");
     assert_eq!(none.cost, FrameCost::new());

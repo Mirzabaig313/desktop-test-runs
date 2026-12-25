@@ -3,8 +3,17 @@ name = "framebind-host"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The host code every Framebind platform shares: the app's config, the UI-thread host, the render thread, the plugin queue and the memory and font helpers the platform hosts use."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "host", "platform", "ui", "runtime"]
+categories = ["gui"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/half_secrets.rs"]
 
 # The host code every platform shares: the app's config, the platform-neutral core of the UI-thread
 # host, the render thread, the surface slot, the plugin queue, mapped font files and strict UTF-16

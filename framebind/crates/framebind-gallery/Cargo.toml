@@ -34,6 +34,9 @@ zeroize.workspace = true
 # a consumer tree, which panics on a malformed one (as framebind-core's and framebind-widgets' tests do).
 accesskit.workspace = true
 accesskit_consumer.workspace = true
+# The scene set's glass scenes: with the feature the paint walk pushes glass, not a quad of its
+# fallback, and the reference and Metal run the glass pass. No app build takes it from here.
+framebind-core = { path = "../framebind-core", features = ["glass"] }
 # Tests read instance colors from the scene and shape text with the bundled font.
 framebind-render = { path = "../framebind-render" }
 framebind-text = { path = "../framebind-text" }

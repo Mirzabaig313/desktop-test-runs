@@ -47,17 +47,22 @@ const SHOWN: &str = "\u{1F680}";
 /// 2026-12-18, when a set came to reuse its box (336 and 3 before, the 2 of the reveal's write),
 /// and on 2026-12-19 (334 before), when the lists a clip is flattened in and the outline's
 /// commands came to start with room for 64 items and wipe the block they leave when they grow:
-/// one block where `Vec` grew through 4, 8, 16 and 32.
-const FIRST_COLOR_MISS_OPS: u64 = 250;
+/// one block where `Vec` grew through 4, 8, 16 and 32. And on 2026-12-22 (250 before): the paths
+/// are filled in one grid made for the glyph, where zeno's two lists grew with the first paths. And
+/// on 2026-12-23 (247 before): that grid is the one the painter keeps, each outline's commands and
+/// each clip's mask take the block of the one before, and the paints are counted without tables.
+const FIRST_COLOR_MISS_OPS: u64 = 37;
 
 /// The frame after it, which shows [`SHOWN`] again in another place: an atlas hit.
 const CACHED_COLOR_OPS: u64 = 1;
 
 /// The frame that first shows "O" of [`LAYERED`] at 32 px: the repaint, its quad, the four
-/// layers painted on the CPU (the canvas, a coverage mask and a path per layer, the bounds
+/// layers painted on the CPU (the canvas, a coverage mask and a path, the bounds
 /// pass's list) and the atlas upload. 57 before 2026-12-19, when each layer's path began to
-/// start with room for 64 commands.
-const FIRST_LAYERED_MISS_OPS: u64 = 44;
+/// start with room for 64 commands, and 44 before 2026-12-22, when the paths came to be filled in
+/// one grid made for the glyph, where zeno's two lists grew. 40 before 2026-12-23, when the grid came
+/// to be the one the painter keeps and the layers to share one mask and one path.
+const FIRST_LAYERED_MISS_OPS: u64 = 26;
 
 /// The frame after it, which shows "O" again: an atlas hit.
 const CACHED_LAYERED_OPS: u64 = 1;
@@ -72,9 +77,12 @@ const FIRST_STRIKE_MISS_OPS: u64 = 8;
 const CACHED_STRIKE_OPS: u64 = 1;
 
 /// The frame that first shows "O" of [`STRIKE`] at 16 px: as [`FIRST_STRIKE_MISS_OPS`], and the
-/// decoded image and the scaling's first pass, each made and freed (the scaled image is the
-/// bitmap). swash drew it in 8; the decoder's first version in 14.
-const FIRST_SCALED_STRIKE_MISS_OPS: u64 = 12;
+/// decoded image, the rows between the scaling's passes and the filter's two lists (what each
+/// pixel reads, and the weights with their sums), each made and freed (the scaled image is the
+/// bitmap); two lists more for one that is not square.
+/// swash drew it in 8; the decoder's first version in 14. 12 before 2026-12-23, when the weights came
+/// to be kept in lists.
+const FIRST_SCALED_STRIKE_MISS_OPS: u64 = 16;
 
 /// The frame after it, which shows "O" at 16 px again: an atlas hit.
 const CACHED_SCALED_STRIKE_OPS: u64 = 1;
@@ -82,7 +90,7 @@ const CACHED_SCALED_STRIKE_OPS: u64 = 1;
 /// The frames of [`FIRST_STRIKE_MISS_OPS`] to [`CACHED_SCALED_STRIKE_OPS`] for [`SBIX`]: the
 /// same, as the font's family name is read once, when "I" is first drawn, with no allocation
 /// (the decoder's first version read it on every `sbix` miss, into a new list).
-const SBIX_OPS: [u64; 4] = [8, 1, 12, 1];
+const SBIX_OPS: [u64; 4] = [8, 1, 16, 1];
 
 /// Placed at `(x, y)` dp, `w` dp wide and `height` high.
 fn placed(x: f32, y: f32, w: f32, height: Dimension) -> LayoutStyle {

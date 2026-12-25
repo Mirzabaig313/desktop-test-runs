@@ -12,7 +12,8 @@ use framebind_core::{
 use crate::TextValue;
 use crate::button::{ButtonVariant, OnContainer, button};
 use crate::containers::{hidden, row};
-use crate::look::theme_source;
+use crate::look::{ThemeSource, theme_source};
+use crate::material::MaterialRole;
 use crate::overlay_warnings;
 use crate::text::text;
 use crate::theme::{SPACE, Theme, TypeRole};
@@ -477,12 +478,10 @@ fn build_mover(cx: &mut BuildCx, card: ElementId, motion: &MotionState) -> Eleme
 }
 
 /// The card's own look: the look's sheet material at its overlay level.
-fn card_look(theme: &Theme) -> Visual {
-    let (fill, border) = theme.materials.sheet.paint(&theme.colors);
-    theme
-        .levels
-        .overlay
-        .visual(&theme.colors, Some(fill), border)
+fn card_look(source: ThemeSource) -> Visual {
+    let theme = source.get();
+    let sheet = source.surface(&theme, MaterialRole::Sheet);
+    theme.levels.overlay.visual(&theme.colors, sheet)
 }
 
 /// The card: the title, the body and the actions' row, in the look's sheet material, named by
@@ -517,14 +516,14 @@ fn build_card(
         ..LayoutStyle::default()
     });
     match motion.island() {
-        None => cx.bind_visual(card, move || card_look(&source.get())),
+        None => cx.bind_visual(card, move || card_look(source)),
         // While the island moves the canvas draws the card's surface and shadow, and the card
         // only fades its content.
         Some(island) => {
             let island = Rc::clone(island);
             cx.bind_visual(card, move || {
                 if island.settled.get() {
-                    card_look(&source.get())
+                    card_look(source)
                 } else {
                     Visual::default().opacity(island.content_opacity())
                 }

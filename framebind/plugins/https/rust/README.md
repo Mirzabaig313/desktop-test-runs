@@ -142,6 +142,11 @@ session.cancel();
 # Ok::<(), ConfigError>(())
 ```
 
+## Repository-only tests
+
+The package leaves out `tests/public_api.rs`, which reads files from the rest of the Framebind
+repository. It runs there.
+
 ## Licence
 
 Licensed under either of the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) or

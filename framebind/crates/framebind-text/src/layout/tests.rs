@@ -1,8 +1,11 @@
+use super::room::UNPACKABLE_RETRY_FRAMES;
 use super::*;
 use crate::test_support::font;
 use framebind_render::color::Rgba;
 use framebind_render::scene::{Kind, Scene};
 use framebind_render::testing;
+
+use crate::atlas::Bitmap;
 
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
 
@@ -351,22 +354,7 @@ fn cbdt_glyphs_decode_with_their_bearings() {
 /// a version 0 layer (the foreground), 👍 is "I" with a red version 0 layer, and 🎉 is "H" with a
 /// version 0 layer in the foreground.
 fn both_versions_font() -> Font {
-    use crate::test_support::{colr_font_over, emoji_base, glyph_over, latin_glyph};
-    let (base, _) = emoji_base(&[('\u{1F44D}', 'I'), ('\u{1F389}', 'H')]);
-    let (o, i, h) = (latin_glyph('O'), latin_glyph('I'), latin_glyph('H'));
-    // Version 0 base records are sorted by glyph, each owning the layer record at its index.
-    let mut v0 = [(o, 0xFFFF), (i, 0), (h, 0xFFFF)];
-    v0.sort_unstable();
-    let records: Vec<(u16, u16, u16)> = v0.iter().zip(0..).map(|(&(g, _), n)| (g, n, 1)).collect();
-    let bytes = colr_font_over(
-        &base,
-        &[(o, 0)],
-        &glyph_over(&[2, 0, 0, 0x20, 0]),
-        &[],
-        &records,
-        &v0,
-    );
-    Font::from_bytes(bytes, 0).expect("font")
+    Font::from_bytes(crate::test_support::both_versions_font_bytes(), 0).expect("font")
 }
 
 #[test]
@@ -1485,7 +1473,7 @@ fn corpus_sets(class: RasterClass) -> Vec<CorpusSet> {
 }
 
 /// The bytes of `uv` in the last uploaded region of its atlas that holds it (a glyph's own
-/// region, or a full-atlas region after a grow).
+/// region, or a larger one that holds it: the old atlas after a grow, or the whole atlas).
 fn region_texels(ups: &[TextureUpload], color: bool, uv: Rect) -> Vec<u8> {
     let (ux, uy, uw, uh) = (uv.x as u32, uv.y as u32, uv.w as u32, uv.h as u32);
     let bpp = if color { 4 } else { 1 };
@@ -1523,9 +1511,9 @@ fn corpus_key(case: CorpusCase) -> GlyphKey {
 /// reads its bytes back from the atlas uploads.
 fn record_glyph(p: &mut TextPainter, case: CorpusCase) -> GlyphRecord {
     let format = p.color_format(0);
-    let (entry, color) = p
-        .entry(corpus_key(case), format, case.px)
-        .expect("the glyph fits");
+    let Found::Entry(entry, color) = p.entry(corpus_key(case), format, case.px, false) else {
+        panic!("the glyph fits");
+    };
     let (w, h) = (entry.uv.w as u32, entry.uv.h as u32);
     let ups = p.take_uploads();
     let bytes = if w == 0 || h == 0 {
@@ -2277,8 +2265,8 @@ fn miss_time(font: Font, cases: &[CorpusCase], rounds: u32) -> std::time::Durati
         let before = p.rasterised;
         let start = std::time::Instant::now();
         for &c in cases {
-            let missed = p.entry(corpus_key(c), format, c.px);
-            assert!(missed.is_some(), "the glyph fits");
+            let missed = p.entry(corpus_key(c), format, c.px, false);
+            assert!(matches!(missed, Found::Entry(..)), "the glyph fits");
         }
         total += start.elapsed();
         assert_eq!(p.rasterised - before, cases.len(), "every case missed");
@@ -2513,4 +2501,213 @@ fn sha256_hex(data: &[u8]) -> String {
         }
     }
     h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+/// Eight lines of different letters, far enough apart (160 px at 16 px, the skip's margin being
+/// 64) that only the lines a clip reaches are near it.
+fn spread_lines(p: &mut TextPainter) -> TextLayout {
+    let style = TextStyle::new(16.0).with_line_height(10.0);
+    p.layout("A\nB\nC\nD\nE\nF\nG\nH", &style, None)
+}
+
+/// The grey glyphs `layout` draws at `at` under `clip`.
+fn drawn_under(p: &mut TextPainter, layout: &TextLayout, clip: Rect, at: (f32, f32)) -> usize {
+    let mut scene = Scene::default();
+    scene.push_clip(clip);
+    p.draw_layout(&mut scene, layout, at, WHITE);
+    testing::instances(&scene).glyphs.len()
+}
+
+#[test]
+fn lines_outside_the_clip_rasterise_nothing() {
+    let mut p = TextPainter::new(font());
+    let layout = p.layout("Network", &TextStyle::new(16.0), None);
+    p.atlas_mut().take_uploads();
+    let clip = Rect {
+        x: 100.0,
+        y: 100.0,
+        w: 200.0,
+        h: 100.0,
+    };
+    let above = (150.0, -200.0);
+    let below = (150.0, 400.0);
+    let left = (-300.0, 140.0);
+    let right = (500.0, 140.0);
+    for at in [above, below, left, right] {
+        assert_eq!(drawn_under(&mut p, &layout, clip, at), 0, "{at:?}");
+        assert_eq!(p.rasterised(), 0, "{at:?}");
+        assert!(p.atlas_mut().take_uploads().is_empty(), "{at:?}");
+    }
+    // The clip moves over the text placed right of it, and it is drawn.
+    let moved = Rect { x: 450.0, ..clip };
+    assert_eq!(drawn_under(&mut p, &layout, moved, right), 7);
+    assert!(p.rasterised() > 0);
+}
+
+#[test]
+fn only_the_lines_near_the_clip_are_looked_up() {
+    let mut p = TextPainter::new(font());
+    let layout = spread_lines(&mut p);
+    let first = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 100.0,
+        h: layout.line_px,
+    };
+    assert_eq!(drawn_under(&mut p, &layout, first, (0.0, 0.0)), 1);
+    assert_eq!(p.rasterised(), 1);
+    // Scrolled: the fifth line is where the first was.
+    let at = (0.0, -4.0 * layout.line_px);
+    assert_eq!(drawn_under(&mut p, &layout, first, at), 1);
+    assert_eq!(p.rasterised(), 2);
+}
+
+#[test]
+fn a_scaled_layout_outside_the_clip_rasterises_nothing() {
+    let mut p = TextPainter::new(font());
+    let layout = p.layout("Network", &TextStyle::new(16.0), None);
+    let mut scene = Scene::default();
+    scene.push_clip(Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 100.0,
+        h: 100.0,
+    });
+    p.draw_layout_scaled(&mut scene, &layout, (0.0, 400.0), 2.0, WHITE);
+    p.draw_layout_scaled(&mut scene, &layout, (400.0, 0.0), 0.5, WHITE);
+    // At this scale the line's margin ends above the clip; scaled more, it reaches into it.
+    p.draw_layout_scaled(&mut scene, &layout, (0.0, -200.0), 2.0, WHITE);
+    assert_eq!(p.rasterised(), 0);
+    p.draw_layout_scaled(&mut scene, &layout, (0.0, -40.0), 4.0, WHITE);
+    assert!(p.rasterised() > 0);
+}
+
+/// The primitives of the scene and their order.
+fn everything(scene: &Scene) -> impl PartialEq + std::fmt::Debug + use<> {
+    let inst = testing::instances(scene);
+    let color: Vec<_> = inst
+        .color_glyphs
+        .iter()
+        .map(|g| (g.bounds, g.uv, g.clip, g.opacity))
+        .collect();
+    (fields(&inst.glyphs), color, scene.batches())
+}
+
+#[test]
+fn the_skip_changes_no_primitive() {
+    let mut p = TextPainter::new(font());
+    let text = "Alpha beta\ngamma delta\nepsilon\nzeta eta\ntheta iota\nkappa";
+    let layout = p.layout(text, &TextStyle::new(16.0).with_line_height(2.0), None);
+    // Partly inside: a band through the middle lines that cuts their glyphs.
+    let clip = Rect {
+        x: 20.0,
+        y: 100.0,
+        w: 30.0,
+        h: 80.0,
+    };
+    for scale in [1.0, 0.7, 2.5] {
+        let draw = |p: &mut TextPainter| {
+            let mut scene = Scene::default();
+            scene.push_clip(clip);
+            p.draw_layout_scaled(&mut scene, &layout, (3.3, 7.6), scale, WHITE);
+            scene
+        };
+        p.draw_every_line = true;
+        let all = draw(&mut p);
+        p.draw_every_line = false;
+        let skipping = draw(&mut p);
+        assert!(!testing::instances(&all).glyphs.is_empty(), "{scale}");
+        assert_eq!(everything(&skipping), everything(&all), "{scale}");
+    }
+}
+
+#[test]
+fn a_glyph_reaching_three_em_out_of_its_line_is_drawn() {
+    const EM: f32 = 16.0;
+    let at = (200.0, 200.0);
+    let mut p = TextPainter::new(font());
+    let layout = p.layout("M", &TextStyle::new(EM), None);
+    let line = &layout.lines[0];
+    let key = GlyphKey {
+        font_id: line.glyphs[0].font,
+        glyph: line.glyphs[0].id,
+        px_q: 64,
+        subpx_x: 0,
+        weight: 400,
+    };
+    let baseline = at.1 + line.baseline.floor();
+    let width = line.width.ceil();
+    let reach = 3.0 * EM;
+    let ink = |x: f32, y: f32| Rect {
+        x,
+        y,
+        w: 4.0,
+        h: 4.0,
+    };
+    // The ink's offset from the pen (left, top), and a clip that only that ink reaches: above,
+    // below, left and right of the line.
+    let cases = [
+        ((0, 48), ink(at.0, baseline - reach)),
+        ((0, -40), ink(at.0, baseline + reach - 4.0)),
+        ((-48, 8), ink(at.0 - reach, baseline - 8.0)),
+        (
+            (width as i32 + 44, 8),
+            ink(at.0 + width + reach - 4.0, baseline - 8.0),
+        ),
+    ];
+    for ((left, top), clip) in cases {
+        p.clear_glyphs();
+        let bitmap = Bitmap {
+            w: 8,
+            h: 8,
+            left,
+            top,
+            data: vec![255; 64],
+        };
+        assert!(p.atlas.insert(key, bitmap).is_some());
+        assert_eq!(drawn_under(&mut p, &layout, clip, at), 1, "{left} {top}");
+    }
+}
+
+#[test]
+fn a_glyph_placed_far_from_its_line_start_is_drawn() {
+    let mut p = TextPainter::new(font());
+    let mut layout = p.layout("MM", &TextStyle::new(16.0), None);
+    // As a large negative kern or mark offset would leave it.
+    layout.lines[0].glyphs[1].x = -300.0;
+    layout.lines[0].glyphs[1].y = 250.0;
+    let clip = Rect {
+        x: 90.0,
+        y: 440.0,
+        w: 40.0,
+        h: 40.0,
+    };
+    assert_eq!(drawn_under(&mut p, &layout, clip, (400.0, 200.0)), 1);
+}
+
+#[test]
+fn with_no_clip_every_line_is_drawn() {
+    let mut p = TextPainter::new(font());
+    let layout = spread_lines(&mut p);
+    let mut scene = Scene::default();
+    p.draw_layout(&mut scene, &layout, (-5000.0, 90_000.0), WHITE);
+    p.draw_layout_scaled(&mut scene, &layout, (-5000.0, 90_000.0), 2.0, WHITE);
+    assert_eq!(testing::instances(&scene).glyphs.len(), 16);
+}
+
+#[test]
+fn a_line_whose_box_is_not_finite_is_not_skipped() {
+    let clip = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 10.0,
+        h: 10.0,
+    };
+    for bad in [f32::NAN, f32::INFINITY] {
+        let mut p = TextPainter::new(font());
+        let mut layout = p.layout("M", &TextStyle::new(16.0), None);
+        layout.lines[0].baseline = bad;
+        drawn_under(&mut p, &layout, clip, (500.0, 500.0));
+        assert_eq!(p.rasterised(), 1, "{bad}");
+    }
 }

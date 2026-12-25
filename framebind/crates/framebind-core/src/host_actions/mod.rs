@@ -7,7 +7,10 @@
 //! The checks that decide what may leave the app are here, so every host applies one rule. All
 //! four read [`Env::foreground`](crate::Env::foreground) untracked: in the background the host
 //! cannot start another app or show a sheet, so a link, a share and the settings page are
-//! refused there ([`ActionError::Background`]) and a haptic is dropped.
+//! refused there ([`ActionError::Background`]) and a haptic is dropped. `Ok` says the request was
+//! queued, not that it was carried out: the Apple hosts drop a link, a share or the settings page
+//! they take while the app is shown but not active (on the iPhone under a system alert or Control
+//! Center, on the Mac behind another app), and the app is not told.
 //!
 //! The outbox keeps at most one pending request of each of these four kinds: a newer one
 //! replaces the older, and a replaced link or text is wiped before it drops. Going to the
@@ -74,7 +77,8 @@ pub enum ActionError {
     /// The link is past [`MAX_URL_BYTES`] or the text past [`MAX_SHARE_TEXT_BYTES`].
     TooLong,
     /// The link holds a byte outside printable ASCII (a space, a control byte, any non-ASCII
-    /// byte), or is an `https` or `http` link without `//` and a host; or the text holds NUL.
+    /// byte) or a `\`, or is an `https` or `http` link without `//` and a host; or the text holds
+    /// NUL.
     BadText,
     /// The link's scheme is not one of [`URL_SCHEMES`], or it has none.
     SchemeNotAllowed,
@@ -103,9 +107,19 @@ impl std::error::Error for ActionError {}
 /// Refused with [`ActionError::Background`] in the background; [`ActionError::Empty`] for an
 /// empty link; [`ActionError::TooLong`] past [`MAX_URL_BYTES`]; [`ActionError::BadText`] for a
 /// byte outside printable ASCII (0x21 to 0x7E: no space, no control byte, nothing beyond
-/// ASCII), and for an `https` or `http` link without `//` and a host; and
+/// ASCII), for a `\` (no character of a link, and parsers read it apart: `https://a.b\@evil.org/`
+/// names `a.b` to one and `evil.org` to another), and for an `https` or `http` link without `//`
+/// and a host; and
 /// [`ActionError::SchemeNotAllowed`] when the bytes before the first `:`, compared without
 /// case, are not one of [`URL_SCHEMES`].
+///
+/// Percent-encode every character a link may not hold raw. The Apple hosts open only a link that
+/// `URL` keeps as written, so a raw `"`, `<`, `>`, `[`, `]`, `^`, backtick, `{`, `|` or `}` after
+/// the host, a second `@` before the host, a second `#`, or a `%` without two hex digits is refused
+/// there with the platform's refusal feedback.
+///
+/// `Ok` says the link was queued. The Apple hosts drop it while the app is shown but not active
+/// (under a system alert, behind another app's window), and the app is not told.
 ///
 /// # Errors
 ///
@@ -136,6 +150,10 @@ pub fn open_url(url: &str) -> Result<(), ActionError> {
 /// Refused with [`ActionError::Background`] in the background; [`ActionError::Empty`] for an
 /// empty text; [`ActionError::TooLong`] past [`MAX_SHARE_TEXT_BYTES`]; and
 /// [`ActionError::BadText`] for a text that holds NUL.
+///
+/// `Ok` says the text was queued. The Apple hosts drop it while the app is shown but not active
+/// (under a system alert, behind another app's window) or while a share is already opening; the app
+/// is not told.
 ///
 /// # Errors
 ///
@@ -185,6 +203,10 @@ pub fn haptic(kind: Haptic) {
 /// changes what the app may do (a permission refused for good among them): queues a
 /// [`PlatformRequest::OpenAppSettings`], at most one at a time.
 ///
+/// `Ok` says the request was queued. The iPhone's host drops it while the app is shown but not
+/// active (under a system alert), and the Mac's always, since macOS has no such page; the app is
+/// not told.
+///
 /// # Errors
 ///
 /// [`ActionError::Background`] in the background. Nothing is queued then.
@@ -231,7 +253,10 @@ fn check_url(url: &str) -> Result<usize, ActionError> {
     if url.len() > MAX_URL_BYTES {
         return Err(ActionError::TooLong);
     }
-    if !url.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+    if !url
+        .bytes()
+        .all(|b| (0x21..=0x7e).contains(&b) && b != b'\\')
+    {
         return Err(ActionError::BadText);
     }
     let Some((scheme, rest)) = url.split_once(':') else {

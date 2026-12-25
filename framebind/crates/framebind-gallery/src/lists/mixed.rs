@@ -59,6 +59,7 @@ fn notes(handle: ScrollHandle) -> impl View {
     .measured()
     .key(number_of)
     .handle(handle)
+    .under_bars()
 }
 
 /// The number of the note at row `index`.

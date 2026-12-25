@@ -3,8 +3,14 @@ name = "framebind-windows"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The Windows host of Framebind: runs a Framebind app in a Win32 window."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "windows", "win32", "window", "ui"]
+categories = ["gui", "os::windows-apis"]
 
 # The Windows host (`rlib`): Win32, over `framebind-host`. An app reaches it through
 # `framebind-desktop`, whose manifest depends on it for `target_os = "windows"` only. It builds
@@ -42,6 +48,8 @@ windows = { workspace = true, features = [
     "Win32_System_SystemInformation",  # GetSystemWindowsDirectoryW
     "Win32_System_Threading",          # the wake, release and timer handles; GetProcessTimes
     "Win32_UI_HiDpi",                  # the DPI awareness and the window's DPI
+    "Win32_UI_Input_KeyboardAndMouse", # the modifiers held, the keyboard layout's characters
+    "Win32_UI_Input_Pointer",          # the mouse as a pointer; each pointer's type, place and time
     "Win32_UI_WindowsAndMessaging",    # the window, its messages and the loop's wait
 ] }
 

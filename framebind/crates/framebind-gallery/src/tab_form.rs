@@ -2,7 +2,8 @@
 //! the sidebar form (`sidebar_form`).
 //!
 //! The tab form is the bottom tab bar, and above it one keyed child per tab, each a navigator of
-//! its own whose root is the tab's page. One navigator is alive at a time (nested navigators are not
+//! its own whose root is the tab's page. A floating bar (the Glass look's capsule) lies over the
+//! page instead, and the pages scroll under it (`dock`, `bars_inset`). One navigator is alive at a time (nested navigators are not
 //! supported), so a tab switch drops the pages pushed on the tab left. A page opened from a row is
 //! pushed on the shown tab's navigator and the bar stays.
 //!
@@ -16,9 +17,11 @@ use std::rc::Rc;
 
 use framebind_core::{
     BackEvent, BuildCx, Density, Dimension, Direction, Edges, ElementId, IconData, LayoutStyle,
-    Memo, Position, Semantics, Signal, View, memo, signal,
+    Memo, Offsets, Position, Semantics, Signal, View, effect, memo, signal,
 };
-use framebind_widgets::{Navigator, SidebarPane, icons, navigator, tab_bar};
+use framebind_widgets::{
+    ContentInset, Navigator, SidebarPane, bars_inset, icons, navigator, tab_bar, theme_source,
+};
 
 use crate::{Gallery, Layout, Page, counted_home, fields, home, lab, pages};
 
@@ -166,10 +169,19 @@ pub(crate) fn build(
     let tab = navigation.tab;
     let shown: Shown = Rc::default();
     let building = Rc::clone(&shown);
+    let inset = signal(ContentInset::ZERO);
     cx.bind_keyed_children(
         content,
         move || vec![tab.get()],
-        move |cx, &index| build_tab(cx, state, navigation, &building, Tab::from_index(index)),
+        move |cx, &index| {
+            let tab = Tab::from_index(index);
+            let building = Rc::clone(&building);
+            // Every page's scroller under the bar takes its room (`under_bars`).
+            bars_inset(inset, move || {
+                move |cx: &mut BuildCx| build_tab(cx, state, navigation, &building, tab)
+            })
+            .build(cx)
+        },
     );
     let mut bar = tab_bar(navigation.tab)
         .hidden(move || keyboard_up.get())
@@ -177,7 +189,51 @@ pub(crate) fn build(
     for tab in Tab::ALL {
         bar = bar.tab(tab.label(), move |t| t.icon(tab.icon()));
     }
-    vec![content, bar.build(cx)]
+    let bar = bar.build(cx);
+    vec![content, dock(cx, bar, inset)]
+}
+
+/// The bar's dock. A floating bar (the look's `side_inset` above 0: the Glass look) lies over the
+/// page, at the bottom, and the pages scroll under it: `inset` holds the room it takes, its height
+/// with its margins, or none while it is hidden. Only the capsule takes a touch: the dock lets one
+/// beside it through to the page. An attached bar stays below the page, as before, and takes no
+/// room from it.
+fn dock(cx: &mut BuildCx, bar: ElementId, inset: Signal<ContentInset>) -> ElementId {
+    let dock = cx.element();
+    cx.set_children(dock, &[bar]);
+    cx.set_pass_through(dock, true);
+    let source = theme_source(cx);
+    let floats = memo(move || source.get().controls.tab_bar.side_inset > 0.0);
+    cx.bind_layout(dock, move || {
+        if floats.get() {
+            LayoutStyle {
+                direction: Direction::Column,
+                position: Position::Absolute,
+                inset: Offsets {
+                    start: Some(0.0),
+                    end: Some(0.0),
+                    bottom: Some(0.0),
+                    top: None,
+                },
+                ..LayoutStyle::default()
+            }
+        } else {
+            LayoutStyle {
+                direction: Direction::Column,
+                shrink: 0.0,
+                ..LayoutStyle::default()
+            }
+        }
+    });
+    let frame = cx.frame_signal(dock);
+    effect(move || {
+        let room = if floats.get() { frame.get().h } else { 0.0 };
+        let now = ContentInset::new(0.0, room);
+        if inset.get_untracked() != now {
+            inset.set(now);
+        }
+    });
+    dock
 }
 
 /// The shown tab and its navigator, written when the tab is built: the bar's open event needs

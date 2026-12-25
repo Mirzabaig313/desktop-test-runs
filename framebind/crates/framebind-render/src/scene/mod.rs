@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::backend::TextureSlot;
 use crate::color::Rgba;
@@ -11,7 +12,7 @@ pub use glass::{
     Glass, GlassBand, GlassLift, GlassStop, MAX_GLASS_BAND_PX, MAX_GLASS_BLUR_PX, MAX_GLASS_LIFT,
     MAX_GLASS_SATURATION,
 };
-pub(crate) use glass::{glass_plan, glass_reach, glass_visible};
+pub(crate) use glass::{glass_lens_px, glass_plan, glass_reach, glass_visible};
 pub use picture::Picture;
 
 /// A rounded rectangle, filled, with an optional border inside its edge. Everything is in
@@ -540,6 +541,38 @@ pub struct Scene {
     clear_color: Option<Rgba>,
     /// The darken the next primitive is stored with ([`Scene::set_darken`]), in steps of 1/255.
     darken: u8,
+    /// Changed by each [`Scene::clear`], for the marks.
+    content: ContentId,
+}
+
+/// Names what a scene holds from one [`Scene::clear`] to the next: no two in a process are equal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ContentId(u64);
+
+impl Default for ContentId {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        ContentId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Where a scene stood when [`Scene::mark`] was called: how many primitives of each kind and how
+/// many layers it had, and the extents they covered. It holds no primitive.
+#[derive(Clone, Copy)]
+pub struct SceneMark {
+    content: ContentId,
+    ends: [u32; INSTANCE_KINDS],
+    layers: usize,
+    clips: usize,
+    drawn: [Bounds; INSTANCE_KINDS],
+    painted: Bounds,
+}
+
+/// The extents and the counts tell where text was and how much, so none is printed.
+impl std::fmt::Debug for SceneMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SceneMark").finish_non_exhaustive()
+    }
 }
 
 /// The alpha byte of a black layer of alpha `darken`: the steps of 1/255 that `set_darken` takes,
@@ -776,6 +809,57 @@ impl Scene {
         self.drawn = [Bounds::EMPTY; INSTANCE_KINDS];
     }
 
+    /// Notes where the scene stands, for [`Self::rewind`]. It allocates nothing.
+    #[must_use]
+    pub fn mark(&self) -> SceneMark {
+        SceneMark {
+            content: self.content,
+            ends: self.ends(),
+            layers: self.layers.len(),
+            clips: self.clips.len(),
+            drawn: self.drawn,
+            painted: self.painted,
+        }
+    }
+
+    /// Takes back every primitive pushed and every layer started since `mark`, which this scene
+    /// gave since its last [`Self::clear`]: what is pushed next is placed as if they had never
+    /// been. The clip, the darken and the clear colour are left as they are, so the caller has
+    /// popped every clip it pushed since. It allocates nothing. The bytes of what is taken back
+    /// stay in the lists' room, as after [`Self::clear`], and [`Self::wipe`] overwrites them.
+    ///
+    /// A mark of another scene, one from before the last [`Self::clear`], or one made after the
+    /// mark of an earlier `rewind` takes nothing back: the scene stays as it is, and a debug build
+    /// panics.
+    pub fn rewind(&mut self, mark: SceneMark) {
+        let is_own = self.holds(&mark);
+        debug_assert!(is_own, "a mark of something else than the scene holds");
+        if !is_own {
+            return;
+        }
+        debug_assert_eq!(self.clips.len(), mark.clips, "a clip pushed since the mark");
+        let [shadows, glass, quads, pictures, lines, glyphs, color_glyphs] =
+            mark.ends.map(|end| end as usize);
+        self.shadows.truncate(shadows);
+        self.glass.truncate(glass);
+        self.quads.truncate(quads);
+        self.pictures.truncate(pictures);
+        self.lines.truncate(lines);
+        self.glyphs.truncate(glyphs);
+        self.color_glyphs.truncate(color_glyphs);
+        self.layers.truncate(mark.layers);
+        self.drawn = mark.drawn;
+        self.painted = mark.painted;
+    }
+
+    /// Whether the scene still holds all it held when it gave `mark`.
+    fn holds(&self, mark: &SceneMark) -> bool {
+        let is_longer = |(now, then): (&u32, &u32)| now >= then;
+        mark.content == self.content
+            && self.ends().iter().zip(&mark.ends).all(is_longer)
+            && self.layers.len() >= mark.layers
+    }
+
     /// The length of each kind's vector, indexed by [`kind_index`].
     fn ends(&self) -> [u32; INSTANCE_KINDS] {
         [
@@ -868,6 +952,7 @@ impl Scene {
         self.painted = Bounds::EMPTY;
         self.clear_color = None;
         self.darken = 0;
+        self.content = ContentId::default();
     }
 
     /// Overwrites everything the scene holds with zeros, then empties it, keeping every
@@ -1010,10 +1095,12 @@ const ZERO_GLASS: Clipped<Glass> = Clipped {
             contrast: 0.0,
             brightness: 0.0,
         },
-        highlight: [ZERO_GLASS_STOP; 4],
+        highlight: [ZERO_GLASS_STOP; 5],
+        highlight_width_px: 0.0,
         specular: ZERO_GLASS_BAND,
         glow: ZERO_GLASS_BAND,
         fallback_only: false,
+        opacity: 1.0,
     },
     clip: ZERO_RECT,
     darken: 0,

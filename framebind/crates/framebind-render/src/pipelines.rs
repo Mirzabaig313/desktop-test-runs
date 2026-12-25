@@ -11,12 +11,19 @@ use crate::instances::{
 };
 use crate::vertex_format::VertexFormat;
 
-/// The size of the push constant block of `common.wgsl`, read by the vertex stage only:
-/// `viewport.xy, atlas_size.xy` as `f32` (16 bytes, which every pipeline bind pushes), then the
-/// batch's sequence base as `u32` (4 bytes, pushed once for each grey glyph batch of a depth
-/// frame's pass B, the only shader that reads it), then 12 reserved bytes. Every other frame
-/// pushes the first 16 bytes only.
-pub(crate) const PUSH_CONSTANT_BYTES: u32 = 32;
+/// The size of the push constant block of `common.wgsl`:
+///
+/// - `viewport.xy, atlas_size.xy` as `f32`, 16 bytes, which every pipeline bind pushes;
+/// - the batch's sequence base as `u32`, 4 bytes, pushed once for each grey glyph batch of a depth
+///   frame's pass B, the only shader that reads it;
+/// - 12 reserved bytes;
+/// - the backdrop map, `surface_origin.xy` and `surface_scale` as `f32`, 12 bytes, which only the
+///   glass pass's backdrop variants read;
+/// - 4 reserved bytes.
+///
+/// The vertex stage alone reads it, but for the backdrop variants, whose fragment stages read the
+/// map too.
+pub(crate) const PUSH_CONSTANT_BYTES: u32 = 48;
 
 pub(crate) const F4: VertexFormat = VertexFormat::F32x4;
 pub(crate) const F1: VertexFormat = VertexFormat::F32;
@@ -30,13 +37,6 @@ pub(crate) const F1: VertexFormat = VertexFormat::F32;
 )]
 pub(crate) const U16X4: VertexFormat = VertexFormat::U16x4;
 /// One `u32`.
-#[cfg_attr(
-    target_os = "ios",
-    expect(
-        dead_code,
-        reason = "on iOS the Vulkan backend, its only caller, is not built"
-    )
-)]
 pub(crate) const U1: VertexFormat = VertexFormat::U32;
 
 /// How one instance struct feeds a pipeline: its stride, and per shader
@@ -124,16 +124,10 @@ pub(crate) const PICTURE_LAYOUT: InstanceLayout = InstanceLayout {
     ],
 };
 
-/// The glass surface: eleven vectors and the border width, within the 16 attributes every
-/// Vulkan device takes. The paint-order number, at byte 180, and the flags, at byte 184, are no
-/// attribute.
-#[cfg_attr(
-    not(any(test, target_vendor = "apple")),
-    expect(
-        dead_code,
-        reason = "no backend runs the glass pass; only the tests and Metal's layout table read it"
-    )
-)]
+/// The glass surface: twelve vectors, the darken factor, the place's origin and the opacity, 15 of
+/// the 16 attributes every Vulkan device takes. The highlight's stops, its width and the border's
+/// are 48 consecutive bytes, read as three vectors. The paint-order number, at byte 200, and the
+/// flags, at byte 204, are no attribute.
 pub(crate) const GLASS_LAYOUT: InstanceLayout = InstanceLayout {
     stride: size_of::<GlassInstance>(),
     attrs: &[
@@ -144,11 +138,14 @@ pub(crate) const GLASS_LAYOUT: InstanceLayout = InstanceLayout {
         (F4, offset_of!(GlassInstance, border)),
         (F4, offset_of!(GlassInstance, clip)),
         (F4, offset_of!(GlassInstance, highlight_at)),
-        (F4, offset_of!(GlassInstance, highlight_alpha)),
+        (F4, offset_of!(GlassInstance, highlight_at) + 16),
+        (F4, offset_of!(GlassInstance, highlight_at) + 32),
         (F4, offset_of!(GlassInstance, backdrop)),
         (F4, offset_of!(GlassInstance, bands)),
         (F4, offset_of!(GlassInstance, filter)),
-        (F1, offset_of!(GlassInstance, border_width)),
+        (F1, offset_of!(GlassInstance, color_factor)),
+        (U1, offset_of!(GlassInstance, backdrop_origin)),
+        (F1, offset_of!(GlassInstance, opacity)),
     ],
 };
 

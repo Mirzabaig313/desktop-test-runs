@@ -179,6 +179,39 @@ fn the_elements_follow_the_density() {
     framebind_host_destroy(host);
 }
 
+/// The target the focus export asked the port for, or `None` when it answered null.
+fn focused(host: i64) -> Option<Target> {
+    let before = fake_log().targets;
+    let null = framebind_host_accessibility_focused(host).is_null();
+    assert_eq!(
+        fake_log().targets - before,
+        u32::from(!null),
+        "asked once, or not at all"
+    );
+    (!null).then(|| fake_log().last_target).flatten()
+}
+
+#[test]
+fn the_focus_question_builds_no_tree() {
+    let (host, _clock) = attached_host();
+    assert_eq!(focused(host), None);
+    assert_eq!(reported(host, false), ["trees=0 assistive=0"]);
+    assert!(!framebind_host_accessibility_elements(host).is_null());
+    assert_eq!(focused(host), Some(Target::View), "the focus is on nothing");
+    assert_eq!(reported(host, false), ["trees=1 assistive=0"]);
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn the_focus_follows_the_apps() {
+    let (host, mut clock) = asked_host();
+    assert!(act(host, "Add one", Action::Focus));
+    assert!(framebind_host_accessibility_flush(host));
+    settle_flushed(host, &mut clock);
+    assert_eq!(focused(host), Some(Target::Element(node(host, "Add one"))));
+    framebind_host_destroy(host);
+}
+
 #[test]
 fn hit_test_refuses_non_finite_points() {
     let (host, _clock) = attached_host();

@@ -21,7 +21,6 @@ enum Sent {
     Frame,
     Commit,
     Flush,
-    Destination(i32, i32),
 }
 
 /// Sends each request, with how many backend calls came before it and the thread it was made on.
@@ -50,17 +49,7 @@ impl FrameSurface for RecordingSurface {
     fn flush(&self) {
         self.record(Sent::Flush);
     }
-
-    fn set_destination(&self, width: i32, height: i32) {
-        self.record(Sent::Destination(width, height));
-    }
 }
-
-/// The backends' size in these tests.
-const SIZE: Size = Size { w: 400, h: 300 };
-
-/// Another buffer size.
-const LARGER: Size = Size { w: 800, h: 600 };
 
 type SentRequests = Receiver<(Sent, usize, String)>;
 
@@ -97,7 +86,7 @@ fn want(frames: &FrameSource<RecordingSurface>) {
 fn the_present_carries_a_wanted_tick() {
     let (fake, probe) = FakeBackend::new();
     let (frames, requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
+    let mut backend = frames.backend(Box::new(fake));
     want(&frames);
     backend.draw_at(packet(), None).expect("drawn");
     assert_eq!(sent(&requests), [(Sent::Frame, 0), (Sent::Flush, 1)]);
@@ -111,7 +100,7 @@ fn the_present_carries_a_wanted_tick() {
 fn a_redraw_and_a_purge_carry_it_too() {
     let (fake, probe) = FakeBackend::new();
     let (frames, requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
+    let mut backend = frames.backend(Box::new(fake));
     want(&frames);
     backend.redraw().expect("redrawn");
     assert_eq!(sent(&requests), [(Sent::Frame, 0), (Sent::Flush, 1)]);
@@ -135,7 +124,7 @@ fn a_draw_that_presents_nothing_commits() {
     fake.unpresented = 1;
     fake.results = vec![Ok(()), Err(RenderError::OutOfDate)];
     let (frames, requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
+    let mut backend = frames.backend(Box::new(fake));
     want(&frames);
     backend.draw(packet()).expect("a skipped frame is no error");
     assert_eq!(
@@ -166,7 +155,7 @@ fn every_answer_of_the_backend_is_passed_on() {
     fake.stale_frames = 1;
     fake.recycles = true;
     let (frames, _requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
+    let mut backend = frames.backend(Box::new(fake));
     backend.resize(Size { w: 8, h: 6 }).expect("resized");
     backend.draw_at(packet(), Some(7)).expect("drawn");
     assert!(backend.stale());
@@ -192,10 +181,7 @@ fn host(fake: FakeBackend, frames: &FrameSource<RecordingSurface>) -> HostCore {
     let (_, log) = recording_log();
     let config = AppConfig::new(framebind_gallery::gallery);
     let mut core = HostCore::new(fonts(), Arc::new(log), config);
-    core.attach(
-        frames.backend(Box::new(fake), SIZE),
-        Size { w: 400, h: 300 },
-    );
+    core.attach(frames.backend(Box::new(fake)), Size { w: 400, h: 300 });
     core
 }
 
@@ -262,142 +248,4 @@ fn asking_for_a_tick_allocates_nothing() {
     let ops = heap::ops_here(|| frames.ask(&core));
     assert_eq!(ops, 0);
     core.detach();
-}
-
-#[test]
-fn a_new_destination_goes_with_the_next_present() {
-    let (fake, probe) = FakeBackend::new();
-    let (frames, requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
-    frames.set_destination((200, 150), SIZE);
-    assert!(sent(&requests).is_empty(), "nothing from the UI thread");
-    backend.draw(packet()).expect("drawn");
-    assert_eq!(
-        sent(&requests),
-        [(Sent::Destination(200, 150), 0), (Sent::Flush, 1)],
-        "set before the present, so its commit carries it"
-    );
-    backend.draw(packet()).expect("drawn");
-    assert_eq!(sent(&requests), [(Sent::Flush, 2)], "sent once");
-}
-
-#[test]
-fn a_destination_waits_for_its_buffer_size() {
-    let (fake, probe) = FakeBackend::new();
-    let (frames, requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
-    frames.set_destination((400, 300), LARGER);
-    backend.draw(packet()).expect("drawn");
-    assert_eq!(
-        sent(&requests),
-        [(Sent::Flush, 1)],
-        "a present still at the old size carries none"
-    );
-    backend.resize(LARGER).expect("resized");
-    backend.draw(packet()).expect("drawn");
-    assert_eq!(
-        sent(&requests),
-        [(Sent::Destination(400, 300), 1), (Sent::Flush, 2)],
-        "the first present at its size carries it"
-    );
-}
-
-#[test]
-fn a_tick_alone_carries_no_destination() {
-    let (fake, probe) = FakeBackend::new();
-    let (frames, requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
-    frames.set_destination((200, 150), SIZE);
-    frames.set_destination((300, 200), SIZE);
-    want(&frames);
-    (frames.send_alone)();
-    assert_eq!(
-        sent(&requests),
-        [(Sent::Frame, 0), (Sent::Commit, 0), (Sent::Flush, 0)],
-        "the old buffer is not committed at the new size"
-    );
-    backend.redraw().expect("redrawn");
-    assert_eq!(
-        sent(&requests),
-        [(Sent::Destination(300, 200), 0), (Sent::Flush, 1)],
-        "the latest destination only"
-    );
-}
-
-#[test]
-fn a_present_of_nothing_takes_the_destination_back() {
-    let (mut fake, probe) = FakeBackend::new();
-    fake.unpresented = 1;
-    let (frames, requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
-    frames.set_destination((200, 150), SIZE);
-    want(&frames);
-    backend.draw(packet()).expect("a skipped frame is no error");
-    assert_eq!(
-        sent(&requests),
-        [
-            (Sent::Destination(200, 150), 0),
-            (Sent::Frame, 0),
-            (Sent::Destination(-1, -1), 1),
-            (Sent::Commit, 1),
-            (Sent::Flush, 1)
-        ],
-        "the tick's commit shows the old buffer unscaled"
-    );
-    backend.draw(packet()).expect("drawn");
-    assert_eq!(
-        sent(&requests),
-        [(Sent::Destination(200, 150), 1), (Sent::Flush, 2)],
-        "the next present carries it"
-    );
-}
-
-#[test]
-fn a_failed_present_shows_the_last_destination() {
-    let (mut fake, probe) = FakeBackend::new();
-    fake.results = vec![Ok(()), Err(RenderError::OutOfDate)];
-    let (frames, requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
-    frames.set_destination((200, 150), SIZE);
-    backend.draw(packet()).expect("drawn");
-    sent(&requests);
-    frames.set_destination((300, 200), SIZE);
-    backend.draw(packet()).expect_err("the scripted error");
-    assert_eq!(
-        sent(&requests),
-        [
-            (Sent::Destination(300, 200), 1),
-            (Sent::Destination(200, 150), 2),
-            (Sent::Flush, 2)
-        ],
-        "the shown destination is set again"
-    );
-}
-
-#[test]
-fn setting_a_destination_allocates_nothing() {
-    let (fake, probe) = FakeBackend::new();
-    let (frames, _requests) = frames(&probe);
-    let _backend = frames.backend(Box::new(fake), SIZE);
-    let ops = heap::ops_here(|| frames.set_destination((1024, 720), SIZE));
-    assert_eq!(ops, 0);
-}
-
-#[test]
-fn a_destination_out_of_range_is_not_set() {
-    let (fake, probe) = FakeBackend::new();
-    let (frames, requests) = frames(&probe);
-    let mut backend = frames.backend(Box::new(fake), SIZE);
-    for logical in [(0, 150), (200, -1), (70_000, 150)] {
-        frames.set_destination(logical, SIZE);
-    }
-    backend.draw(packet()).expect("drawn");
-    assert_eq!(sent(&requests), [(Sent::Flush, 1)], "none was set");
-    frames.set_destination((65_535, 1), SIZE);
-    backend.draw(packet()).expect("drawn");
-    assert_eq!(
-        sent(&requests),
-        [(Sent::Destination(65_535, 1), 1), (Sent::Flush, 2)],
-        "the largest sides pack whole"
-    );
 }

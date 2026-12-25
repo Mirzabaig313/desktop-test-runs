@@ -90,6 +90,18 @@ fn texts_pending_at_the_app_drop_are_wiped() {
     assert_eq!(freed, 0, "a pending link or copy was freed unwiped");
 }
 
+#[test]
+fn a_share_pending_at_the_background_is_wiped() {
+    let mut app = app();
+    app.update(|| share_text(MARKER)).expect("a good text");
+    let ((), freed) = watch(MARKER, || app.app_mut().set_foreground(false));
+    assert_eq!(freed, 0, "the dropped text was freed unwiped");
+    assert!(
+        app.app_mut().take_requests().is_empty(),
+        "the share was dropped"
+    );
+}
+
 /// The outbox itself wipes what waits in it when it drops, also in a runtime with no app.
 #[test]
 fn a_copy_pending_in_a_bare_runtime_is_wiped() {

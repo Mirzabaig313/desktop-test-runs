@@ -24,8 +24,8 @@ use framebind_core::{
     Signal, View, memo, on_cleanup, signal, untrack, warn,
 };
 
-use crate::scroll::{RowCall, finite, scroll_view_over};
-use crate::{ScrollBar, ScrollHandle, ScrollPhase};
+use crate::scroll::{Inset, InsetSource, RowCall, finite, scroll_view_over};
+use crate::{ContentInset, ScrollBar, ScrollHandle, ScrollPhase};
 
 mod anchor;
 mod heights;
@@ -75,6 +75,7 @@ pub struct VirtualList {
     on_phase: Option<Box<dyn FnMut(ScrollPhase)>>,
     handle: Option<ScrollHandle>,
     scroll_bar: ScrollBar,
+    inset: InsetSource,
 }
 
 /// A vertical list of `len()` rows, each `row_height` dp tall, in a [`scroll_view`](crate::scroll_view)
@@ -129,6 +130,7 @@ pub fn virtual_list<V: View + 'static>(
         on_phase: None,
         handle: None,
         scroll_bar: ScrollBar::Look,
+        inset: InsetSource::None,
     }
 }
 
@@ -232,10 +234,27 @@ impl VirtualList {
         self.scroll_bar = bar;
         self
     }
+
+    /// Keeps `inset`'s room above the first row and below the last for bars that float over the
+    /// list, as [`ScrollView::content_inset`](crate::ScrollView::content_inset) does: the rows
+    /// scroll under the bars, the rows under them are built, and a handle's row call brings a
+    /// row to rest just under the top bar.
+    pub fn content_inset(mut self, inset: Signal<ContentInset>) -> Self {
+        self.inset = InsetSource::Own(inset);
+        self
+    }
+
+    /// Takes the inset of the nearest [`bars_inset`](crate::bars_inset) around the list, as
+    /// [`ScrollView::under_bars`](crate::ScrollView::under_bars) does.
+    pub fn under_bars(mut self) -> Self {
+        self.inset = InsetSource::Bars;
+        self
+    }
 }
 
-/// The rows to build, `first..end`, for the viewport `viewport` dp tall at `offset`: the ones it
-/// shows (any part of) and [`BUFFER`] more on each side, within `0..len`. Empty when the offset
+/// The rows to build, `first..end`, for the viewport `viewport` dp tall at `offset` (from the
+/// rows' top: the offset less the content inset's start): the ones it shows (any part of, under
+/// the bars too) and [`BUFFER`] more on each side, within `0..len`. Empty when the offset
 /// lies past the end (the list shrank under it; the clamp comes with the next layout).
 fn visible_range(offset: f32, viewport: f32, row_height: f32, len: usize) -> (usize, usize) {
     if len == 0 {
@@ -264,7 +283,10 @@ impl View for VirtualList {
             on_phase,
             handle,
             scroll_bar,
+            inset,
         } = self;
+        // Resolved here, where a `bars_inset` around the list is found.
+        let inset = inset.resolve();
         let offset = offset.unwrap_or_else(|| signal(0.0));
         let place = if measured {
             Place::Measured(Rc::new(Measured::new(row_height)))
@@ -304,8 +326,10 @@ impl View for VirtualList {
             move |cx, viewport, shown| {
                 let body = cx.element();
                 let range = match &place {
-                    Place::Fixed(rh) => bind_fixed_body(cx, body, rows, *rh, viewport, shown),
-                    Place::Measured(m) => m.bind_body(cx, body, rows, viewport, shown),
+                    Place::Fixed(rh) => {
+                        bind_fixed_body(cx, body, (rows, *rh), viewport, (shown, inset))
+                    }
+                    Place::Measured(m) => m.bind_body(cx, body, rows, viewport, (shown, inset)),
                 };
                 mount(
                     cx,
@@ -320,7 +344,10 @@ impl View for VirtualList {
             },
             semantics,
         );
-        let view = view.offset(offset).scroll_bar(scroll_bar);
+        let view = view
+            .offset(offset)
+            .scroll_bar(scroll_bar)
+            .inset_source(inset.source());
         let view = match on_phase {
             Some(f) => view.on_phase(f),
             None => view,
@@ -346,10 +373,9 @@ impl View for VirtualList {
 fn bind_fixed_body(
     cx: &mut BuildCx,
     body: ElementId,
-    rows: Rc<dyn Fn() -> usize>,
-    row_height: f32,
+    (rows, row_height): (Rc<dyn Fn() -> usize>, f32),
     viewport: ElementId,
-    shown: Signal<f32>,
+    (shown, inset): (Signal<f32>, Inset),
 ) -> Memo<(usize, usize)> {
     let n = rows.clone();
     cx.bind_layout(body, move || LayoutStyle {
@@ -360,7 +386,10 @@ fn bind_fixed_body(
     // Read from the scope the viewport was made in, so it lives as long as this list.
     let viewport_frame = cx.frame_signal(viewport);
     // The offset shown, not the app's: the app may dispose that one first.
-    memo(move || visible_range(shown.get(), viewport_frame.get().h, row_height, rows()))
+    memo(move || {
+        let from_rows = shown.get() - inset.get().start();
+        visible_range(from_rows, viewport_frame.get().h, row_height, rows())
+    })
 }
 
 /// What a handle's row calls ask a list of fixed rows: `index × row_height`, the index clamped to

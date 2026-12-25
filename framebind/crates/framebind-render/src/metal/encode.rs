@@ -10,6 +10,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLBuffer, MTLPrimitiveType, MTLRenderCommandEncoder, MTLTexture};
 
 use super::atlas;
+use super::glass::GlassPass;
 use super::pipelines::Pipelines;
 use super::pipelines::slots::{
     ATLAS_TEXTURE, INSTANCE_BUFFER, LINEAR_SAMPLER, NEAREST_SAMPLER, PUSH_BUFFER,
@@ -24,7 +25,8 @@ use crate::pipelines::{PUSH_CONSTANT_BYTES, PipelineSet};
 use crate::scene::Batch;
 
 /// The push block of `common.wgsl`, as naga's MSL declares it: the viewport and the atlas size
-/// as `f32` pairs, the batch's sequence base, and 12 reserved bytes.
+/// as `f32` pairs, the batch's sequence base, 12 reserved bytes, then the backdrop map (the surface
+/// position of the target's corner and the surface px to a target pixel) and 4 reserved bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct PushBlock {
@@ -32,21 +34,34 @@ pub(crate) struct PushBlock {
     pub(super) atlas_size: [f32; 2],
     pub(super) sequence_base: u32,
     pub(super) reserved: [u32; 3],
+    pub(super) surface_origin: [f32; 2],
+    pub(super) surface_scale: f32,
+    pub(super) reserved_end: u32,
 }
 
 const _: () = assert!(size_of::<PushBlock>() == PUSH_CONSTANT_BYTES as usize);
 
-/// The push block of a bind: `viewport` in pixels and the side of the atlas the pipeline
-/// samples as `f32` in both lanes, 1.0 without an atlas (as `draw_batches_with` pushes it). The
-/// sequence base and the reserved words are 0: no pass B draws in this backend.
-pub(crate) fn push_block(viewport: Size, atlas_side: Option<u32>) -> PushBlock {
-    let side = atlas_side.map_or(1.0, |side| side as f32);
-    PushBlock {
-        viewport: [viewport.w as f32, viewport.h as f32],
-        atlas_size: [side, side],
-        sequence_base: 0,
-        reserved: [0; 3],
+impl PushBlock {
+    /// The block of a main-pass bind: `viewport` and the size of the texture the pipeline samples,
+    /// in pixels. The sequence base, the backdrop map and the reserved words are 0: no pass B draws
+    /// in this backend, and the main pass's shaders read no map.
+    pub(super) fn new(viewport: Size, atlas_size: [f32; 2]) -> PushBlock {
+        PushBlock {
+            viewport: [viewport.w as f32, viewport.h as f32],
+            atlas_size,
+            sequence_base: 0,
+            reserved: [0; 3],
+            surface_origin: [0.0; 2],
+            surface_scale: 0.0,
+            reserved_end: 0,
+        }
     }
+}
+
+/// The push block of a bind: `viewport` in pixels and the side of the atlas the pipeline
+/// samples as `f32` in both lanes, 1.0 without an atlas (as `draw_batches_with` pushes it).
+pub(crate) fn push_block(viewport: Size, atlas_side: Option<u32>) -> PushBlock {
+    PushBlock::new(viewport, [atlas_side.map_or(1.0, |side| side as f32); 2])
 }
 
 /// An atlas texture and its side in texels.
@@ -56,8 +71,9 @@ pub(crate) struct AtlasView<'a> {
 }
 
 /// What a frame's draws read: the pipelines, the ring holding the packed instances, where each
-/// array lies in it and how many instances it kept, the scene's batches, the viewport and the
-/// atlases (index 0 grey, 1 colour; `None` for one that has no texture).
+/// array lies in it and how many instances it kept, the scene's batches, the viewport, the
+/// atlases (index 0 grey, 1 colour; `None` for one that has no texture) and the glass pass, which
+/// says how each glass surface is drawn and holds the backdrops.
 pub(crate) struct EncodeFrame<'a> {
     pub(crate) pipelines: &'a Pipelines,
     pub(crate) ring: &'a ProtocolObject<dyn MTLBuffer>,
@@ -65,6 +81,7 @@ pub(crate) struct EncodeFrame<'a> {
     pub(crate) batches: &'a [Batch],
     pub(crate) viewport: Size,
     pub(crate) atlases: [Option<AtlasView<'a>>; 2],
+    pub(crate) glass: &'a GlassPass,
 }
 
 /// Encodes every draw of the frame into `encoder`, in the order the Vulkan plan gives for a
@@ -83,6 +100,7 @@ pub(crate) fn encode_draws(
             grey: frame.atlases[atlas::index(Atlas::Grey)].is_some(),
             color: frame.atlases[atlas::index(Atlas::Color)].is_some(),
         },
+        glass: frame.glass.form(),
         counts: frame.arrays.map(|(_, count)| count),
         runs: &[],
         routes: &routes,
@@ -130,19 +148,22 @@ fn carry_out(
 }
 
 /// Binds the pipeline of a kind, its ring array, the push block, and for a glyph kind the atlas
-/// and both samplers.
+/// and both samplers; or the glass pipeline with a glass layer's target.
 fn bind(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
     pipeline: PipelineRef,
     array: usize,
 ) -> Result<(), RenderError> {
+    if let PipelineRef::Glass { layer } = pipeline {
+        return bind_glass(encoder, frame, usize::from(layer), array);
+    }
     let PipelineRef::Kind(PipelineSet::Position, kind) = pipeline else {
         return refuse_step();
     };
-    let Some(&(offset, _)) = frame.arrays.get(array) else {
+    if array >= ARRAYS {
         return refuse_step();
-    };
+    }
     let binding = pipeline.binding();
     let side = frame.atlases[atlas::index(binding.push)]
         .as_ref()
@@ -152,8 +173,53 @@ fn bind(
         return refuse_step();
     };
     encoder.setRenderPipelineState(state);
+    set_instances(encoder, frame, array, &push);
+    match binding.set {
+        Some(sampled) => set_atlas(encoder, frame, sampled),
+        None => Ok(()),
+    }
+}
+
+/// Binds the glass pipeline, the ring array of the placed surfaces and the push block with the size of
+/// layer `layer`'s target, and that target with the linear sampler.
+fn bind_glass(
+    encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    frame: &EncodeFrame<'_>,
+    layer: usize,
+    array: usize,
+) -> Result<(), RenderError> {
+    let Some(draw) = frame.glass.surface_draw(layer).filter(|_| array < ARRAYS) else {
+        return refuse_step();
+    };
+    let push = PushBlock::new(frame.viewport, [draw.size.w as f32, draw.size.h as f32]);
+    encoder.setRenderPipelineState(draw.pipeline);
+    set_instances(encoder, frame, array, &push);
+    // SAFETY: the target and the sampler outlive the command buffer, which retains what it uses
+    // until it completes; the indices are the slot table's, far below Metal's 31 textures and 16
+    // samplers.
+    unsafe {
+        encoder.setFragmentTexture_atIndex(Some(draw.backdrop), usize::from(ATLAS_TEXTURE));
+        encoder.setFragmentSamplerState_atIndex(
+            Some(frame.pipelines.linear()),
+            usize::from(LINEAR_SAMPLER),
+        );
+    }
+    Ok(())
+}
+
+/// Binds ring array `array` as the instance buffer, and `push` for the vertex stage.
+///
+/// # Panics
+/// When the ring has no such array.
+pub(super) fn set_instances(
+    encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    frame: &EncodeFrame<'_>,
+    array: usize,
+    push: &PushBlock,
+) {
+    let (offset, _) = frame.arrays[array];
     // SAFETY: `offset` lies inside the ring and starts the array the packer wrote there (from
-    // `frame.arrays`); `INSTANCE_BUFFER` is below Metal's 31 buffer slots. The push block is 32
+    // `frame.arrays`); `INSTANCE_BUFFER` is below Metal's 31 buffer slots. The push block is 48
     // bytes, far below the 4 KiB `setVertexBytes` takes, copied by Metal before this returns,
     // at `PUSH_BUFFER`, also below 31.
     unsafe {
@@ -163,14 +229,19 @@ fn bind(
             usize::from(INSTANCE_BUFFER),
         );
         encoder.setVertexBytes_length_atIndex(
-            NonNull::from(bytes_of(&push)).cast::<c_void>(),
+            NonNull::from(bytes_of(push)).cast::<c_void>(),
             size_of::<PushBlock>(),
             usize::from(PUSH_BUFFER),
         );
     }
-    let Some(sampled) = binding.set else {
-        return Ok(());
-    };
+}
+
+/// Binds atlas `sampled` and both samplers for the fragment stage.
+pub(super) fn set_atlas(
+    encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    frame: &EncodeFrame<'_>,
+    sampled: Atlas,
+) -> Result<(), RenderError> {
     let view = frame.atlases[atlas::index(sampled)]
         .as_ref()
         .ok_or(RenderError::Unsupported("metal atlas"))?;

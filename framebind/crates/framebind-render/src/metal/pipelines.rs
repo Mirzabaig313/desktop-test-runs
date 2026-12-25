@@ -151,6 +151,8 @@ pub(super) fn entry_point(
 
 /// The five pipelines, in the ring's kind order, and the two atlas samplers.
 pub(crate) struct Pipelines {
+    /// The target's pixel format.
+    format: MTLPixelFormat,
     states: Vec<Retained<PipelineState>>,
     nearest: Retained<ProtocolObject<dyn MTLSamplerState>>,
     linear: Retained<ProtocolObject<dyn MTLSamplerState>>,
@@ -170,13 +172,20 @@ impl Pipelines {
         let nearest = make_sampler(device, MTLSamplerMinMagFilter::Nearest)?;
         let linear = make_sampler(device, MTLSamplerMinMagFilter::Linear)?;
         Ok(Pipelines {
+            format,
             states,
             nearest,
             linear,
         })
     }
 
-    /// The pipeline of `kind`, or `None` for a kind with no pipeline (glass, a picture).
+    /// The pixel format of the target the pipelines draw to.
+    pub(crate) fn format(&self) -> MTLPixelFormat {
+        self.format
+    }
+
+    /// The pipeline of `kind`, or `None` for a kind with none here: a picture, and glass, whose
+    /// pipeline the glass pass makes when a frame needs it.
     pub(crate) fn state(&self, kind: Kind) -> Option<&PipelineState> {
         let at = MSL_SOURCES.iter().position(|&(k, ..)| k == kind)?;
         self.states.get(at).map(|state| &**state)

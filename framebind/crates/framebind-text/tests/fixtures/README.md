@@ -71,7 +71,7 @@ checks that the file is that function's output (`UPDATE_STRIKE_FIXTURE=1` writes
 ## noto-png/
 
 Three PNGs taken whole from the `CBDT` strikes of Google's Noto Color Emoji, for the PNG
-decoder's tests and the `png` fuzz target's seeds: `flag-palette8.png` (glyph 208 of
+decoder's tests and the `strike_png` fuzz target's seeds: `flag-palette8.png` (glyph 208 of
 `NotoColorEmoji-flagsonly.ttf`, the largest of its 8-bit palette flags, 7,227 bytes),
 `flag-palette4.png` (glyph 9 of the same font, the smallest of its 4-bit palette flags, 187
 bytes) and `emoji-rgba.png` (glyph 490 of `NotoColorEmoji.ttf`, its one RGBA PNG, 395 bytes),

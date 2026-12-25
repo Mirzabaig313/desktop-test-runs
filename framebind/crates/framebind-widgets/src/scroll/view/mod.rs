@@ -15,7 +15,7 @@ use super::bar::{self, BarView};
 use super::handle::ScrollHandle;
 use super::phase::{PhaseListener, PhaseReport};
 use super::physics::{LastMove, Scroll};
-use super::{BuildSemantics, RowCall, ScrollBar, ScrollView, Size, finite};
+use super::{BuildSemantics, Inset, RowCall, ScrollBar, ScrollView, Size, finite};
 use crate::focus_ring::focus_ring;
 use crate::look::theme_source;
 
@@ -164,6 +164,8 @@ impl View for ScrollView {
         let horizontal = self.horizontal;
         let viewport = cx.element();
         let content = cx.element();
+        // Resolved here, where a `bars_inset` around the view is found.
+        let inset = self.inset.resolve();
         let shared = Rc::new(Shared::new(
             self.offset,
             horizontal,
@@ -186,11 +188,12 @@ impl View for ScrollView {
             shown: shared.shown,
             horizontal,
             control,
+            inset,
         };
         lay_out(
             cx,
             (viewport, content),
-            self.size,
+            (self.size, inset),
             horizontal,
             self.scroll_bar,
         );
@@ -207,7 +210,7 @@ impl View for ScrollView {
         scroll_on_input(cx, viewport, &shared, fling, horizontal);
         reveal_on_ask(cx, viewport, &shared, fling);
         page_on_ask(cx, viewport, &shared, fling);
-        follow_sizes(cx, (viewport, content), &shared, fling, horizontal);
+        follow_sizes(cx, (viewport, content), (&shared, inset), fling, horizontal);
         follow_scale(cx, &shared);
         jump_on_outside_writes(shared, fling);
         viewport
@@ -216,11 +219,12 @@ impl View for ScrollView {
 
 /// Puts the content in the viewport, and lays them out along the axis. The content leaves room at
 /// its end edge for a scroll bar that stays ([`bar::lasting_width`]): a layout change on a look or
-/// density switch only.
+/// density switch only. Along the axis it is padded by the content inset, so its ends rest clear of
+/// the bars over them: a layout change when the inset changes.
 fn lay_out(
     cx: &mut BuildCx,
     (viewport, content): (ElementId, ElementId),
-    size: Size,
+    (size, inset): (Size, Inset),
     horizontal: bool,
     choice: ScrollBar,
 ) {
@@ -239,14 +243,19 @@ fn lay_out(
         } else {
             bar::lasting_width(choice, density.get(), source)
         };
+        let room = inset.get();
         let padding = if horizontal {
             Edges {
                 bottom: gutter,
+                start: room.start(),
+                end: room.end(),
                 ..Edges::default()
             }
         } else {
             Edges {
                 end: gutter,
+                top: room.start(),
+                bottom: room.end(),
                 ..Edges::default()
             }
         };
@@ -734,11 +743,12 @@ fn page(sh: &Shared, fling: Ticker, step: ScrollStep) -> bool {
 }
 
 /// Tells accessibility services where it is scrolled, and clamps the offset when the content
-/// or the viewport changes size.
+/// or the viewport changes size. The physics gets the inset with the sizes, so a reveal and a
+/// page keep to the box between the bars.
 fn follow_sizes(
     cx: &mut BuildCx,
     (viewport, content): (ElementId, ElementId),
-    shared: &Rc<Shared>,
+    (shared, inset): (&Rc<Shared>, Inset),
     fling: Ticker,
     horizontal: bool,
 ) {
@@ -749,9 +759,18 @@ fn follow_sizes(
             - main_size(horizontal, viewport_frame.get());
         (shown.get(), max.max(0.0))
     });
+    if inset.is_set() {
+        // The keys read it too: a row under a bar is not in view for them.
+        cx.bind_content_inset(viewport, move || {
+            let room = inset.get();
+            (room.start(), room.end())
+        });
+    }
     let sh = shared.clone();
     effect(move || {
         let (v, c) = (viewport_frame.get(), content_frame.get());
+        let room = inset.get();
+        sh.scroll.borrow_mut().set_insets(room.start(), room.end());
         let stopped = sh
             .change(|scroll| scroll.set_sizes(main_size(horizontal, v), main_size(horizontal, c)));
         if stopped {

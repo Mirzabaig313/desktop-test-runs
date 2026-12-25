@@ -1,22 +1,25 @@
 //! Glyph outlines to grey coverage, as swash 0.2.10 drew them: read-fonts draws the unhinted
 //! outline at the pixel size into lists the painter keeps, synthetic bold moves its edges
-//! ([`super::embolden`]), and zeno fills it (non-zero winding, origin at the bottom left,
+//! ([`super::embolden`]), and [`super::fill`] fills it (non-zero winding, y up,
 //! shifted by the sub-pixel offset) into one byte of linear area coverage per pixel, with no
-//! gamma, contrast or stem darkening, placed by zeno's own bounds.
+//! gamma, contrast or stem darkening, on the whole pixels its control box touches.
 //!
-//! Outlines come from font data, which is hostile input: the control box of the points zeno
-//! is given is held to the grey atlas's side before zeno sees one (zeno converts each point to
-//! 24.8 fixed point with an unchecked cast and multiplies edge lengths in `i32`; see
-//! `colr/path/mod.rs`, `MARGIN`), a non-finite point leaves the glyph blank, read-fonts'
-//! working memory is held to [`MAX_OUTLINE_MEMORY_BYTES`] before any of it is grown, and the
-//! kept lists to [`MAX_OUTLINE_POINTS`] points.
+//! Outlines come from font data, which is hostile input: the control box of the points filled
+//! is held to the grey atlas's side before a mask or a cell is made (the fill takes at most
+//! about 10 bytes for each pixel of the mask), a non-finite point leaves the glyph blank, read-fonts'
+//! working memory is held to [`MAX_OUTLINE_MEMORY_BYTES`] before any of it is grown, the
+//! kept lists to [`MAX_OUTLINE_POINTS`] points, and the work of reading and filling the outline
+//! to the glyph's budget ([`super::work`]).
 
 use read_fonts::model;
-use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, PathSink};
+use read_fonts::model::glyph::outline::PathSink;
 use read_fonts::types::GlyphId;
-use zeno::{Format, Mask, Origin, Point, Scratch, Vector, Verb};
+use zeno::{Fill, Point, Vector, Verb};
 
 use super::embolden::embolden;
+use super::fill::{FillGrid, FirstRow, MAX_FILL_SIDE_PX, Placed};
+use super::wiped::WipedBytes;
+use super::work::{EMBOLDENED_POINT_WORK, MAX_GLYPH_SQUARE_EMS, OutlineReader, Read, Work};
 use crate::atlas::Bitmap;
 use crate::font::Detached;
 use crate::wrap::{reserve_wiped, wipe_vec};
@@ -36,10 +39,10 @@ pub(crate) const MAX_OUTLINE_MEMORY_BYTES: usize = 4 << 20;
 pub(crate) const MAX_OUTLINE_POINTS: usize = 65_536;
 
 /// What the painter keeps between glyphs to draw outlines: the outline's points and verbs,
-/// read-fonts' working memory and zeno's scratch. Each only grows, to what the largest glyph
-/// drawn needed (the memory at most to [`MAX_OUTLINE_MEMORY_BYTES`], the lists to
-/// [`MAX_OUTLINE_POINTS`]), until [`OutlineScratch::wipe`]. No `Debug`: it holds a glyph's
-/// shape.
+/// read-fonts' working memory and the grid outlines are filled in. The first three only grow, to
+/// what the largest glyph drawn needed (the memory at most to [`MAX_OUTLINE_MEMORY_BYTES`], the
+/// lists to [`MAX_OUTLINE_POINTS`]), until [`OutlineScratch::wipe`]; the grid frees what a large
+/// glyph needed once it is filled. No `Debug`: it holds a glyph's shape.
 #[derive(Default)]
 pub(crate) struct OutlineScratch {
     points: Vec<Point>,
@@ -47,7 +50,9 @@ pub(crate) struct OutlineScratch {
     /// Whether the outline drawn last had more points or verbs than the pen keeps.
     overflowed: bool,
     memory: Vec<u8>,
-    zeno: Scratch,
+    grid: FillGrid,
+    /// The work spent on glyphs since [`OutlineScratch::take_spent`].
+    spent: u64,
 }
 
 impl OutlineScratch {
@@ -64,10 +69,25 @@ impl OutlineScratch {
         grown(&mut self.memory, size)
     }
 
+    /// Counts `units` as spent on the glyph being drawn.
+    pub(crate) fn note_spent(&mut self, units: u64) {
+        self.spent = self.spent.saturating_add(units);
+    }
+
+    /// The work spent since the last call, on glyphs that were refused too.
+    pub(crate) fn take_spent(&mut self) -> u64 {
+        std::mem::take(&mut self.spent)
+    }
+
+    /// The grid outlines are filled in, for the icons and the colour glyphs, which are filled in the
+    /// same way.
+    pub(crate) fn grid(&mut self) -> &mut FillGrid {
+        &mut self.grid
+    }
+
     /// Overwrites the kept points, verbs and working memory, spare room included, and frees
     /// them: they hold the last glyph's outline, which tells which glyph, and so which text, was
-    /// drawn. zeno's scratch keeps the cells of the last shape it filled in lists that no call
-    /// overwrites, so it is replaced and the old one's blocks go back to the allocator.
+    /// drawn. The grid holds only zeros after a fill; it is overwritten and freed with them.
     pub(crate) fn wipe(&mut self) {
         wipe_list(&mut self.points, Point::ZERO);
         wipe_list(&mut self.verbs, Verb::Close);
@@ -76,7 +96,7 @@ impl OutlineScratch {
         self.verbs = Vec::new();
         self.memory = Vec::new();
         self.overflowed = false;
-        self.zeno = renewed_scratch();
+        self.grid.wipe();
     }
 
     /// The bytes of working memory kept.
@@ -85,12 +105,13 @@ impl OutlineScratch {
         self.memory.len()
     }
 
-    /// The bytes the points, verbs and working memory hold, spare room included.
+    /// The bytes the points, verbs, working memory and grid hold, spare room included.
     #[cfg(test)]
     pub(crate) fn held_bytes(&self) -> usize {
         self.points.capacity() * std::mem::size_of::<Point>()
             + self.verbs.capacity() * std::mem::size_of::<Verb>()
             + self.memory.capacity()
+            + self.grid.held_bytes()
     }
 }
 
@@ -103,27 +124,6 @@ pub(crate) fn wipe_list<T: Copy>(values: &mut Vec<T>, zero: T) {
     crate::atlas::count_wiped(values.capacity() * std::mem::size_of::<T>());
     wipe_vec(values, zero);
     values.clear();
-}
-
-/// A scratch of zeno's with nothing in it. zeno keeps the cells and rows of the last shape it
-/// filled in private lists that no call overwrites, so [`OutlineScratch::wipe`] replaces the
-/// whole value and the old one's blocks go back to the allocator.
-fn renewed_scratch() -> Scratch {
-    #[cfg(test)]
-    ZENO_RENEWALS.with(|n| n.set(n.get() + 1));
-    Scratch::new()
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread replaced a zeno scratch.
-    static ZENO_RENEWALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// The zeno scratches this thread replaced.
-#[cfg(test)]
-pub(crate) fn zeno_renewals() -> u64 {
-    ZENO_RENEWALS.with(std::cell::Cell::get)
 }
 
 /// A pen over emptied lists.
@@ -179,9 +179,11 @@ pub(super) enum Drawn {
     Blank,
     /// Its control box does not fit the grey atlas: no bitmap was made.
     TooBig,
-    /// The font has no outline for the glyph, read-fonts could not draw it, or it needs more
-    /// working memory than [`MAX_OUTLINE_MEMORY_BYTES`].
+    /// The font has no outline for the glyph, or read-fonts could not draw it.
     NoOutline,
+    /// It costs more than one glyph may ([`Work`]), or needs more working memory than
+    /// [`MAX_OUTLINE_MEMORY_BYTES`]: there is no bitmap.
+    Refused,
 }
 
 impl Detached for Drawn {}
@@ -194,13 +196,6 @@ pub(super) fn draw(
     settings: OutlineSettings,
     scratch: &mut OutlineScratch,
 ) -> Drawn {
-    let Some(outline) = font.outline_glyphs().get(GlyphId::new(u32::from(glyph))) else {
-        return Drawn::NoOutline;
-    };
-    // A glyph at its pixel size: read-fonts scales a `glyf` outline in 26.6 fixed point, as
-    // the outline swash 0.2.10 drew (skrifa 0.44's `DrawSettings` with a size) was scaled.
-    let options = DrawOptions::new().with_ppem(Some(settings.px));
-    let size = outline.required_memory_size();
     let OutlineScratch {
         points,
         verbs,
@@ -208,25 +203,36 @@ pub(super) fn draw(
         memory,
         ..
     } = scratch;
-    let Some(memory) = grown(memory, size) else {
-        return Drawn::NoOutline;
-    };
+    let reading = Work::of_reading();
     let mut pen = start(points, verbs, overflowed);
-    let drawn = outline.draw(&options, DrawMemory::from(memory), &mut pen);
-    if drawn.is_err() {
-        return Drawn::NoOutline;
-    }
-    fill(scratch, settings)
+    // A glyph at its pixel size: read-fonts scales a `glyf` outline in 26.6 fixed point, as
+    // the outline swash 0.2.10 drew (skrifa 0.44's `DrawSettings` with a size) was scaled.
+    let read = OutlineReader::new(font).draw(
+        GlyphId::new(u32::from(glyph)),
+        Some(settings.px),
+        |size| grown(memory, size),
+        &reading,
+        &mut pen,
+    );
+    let work = Work::of_glyph(settings.px);
+    work.spend_part(&reading);
+    let drawn = match read {
+        Read::Drawn => fill(scratch, settings, &work),
+        Read::Absent => Drawn::NoOutline,
+        Read::Refused => Drawn::Refused,
+    };
+    scratch.note_spent(work.spent());
+    drawn
 }
 
 /// Fills the outline drawn last through [`OutlineScratch::pen`], as [`draw`] does once
-/// read-fonts has drawn it.
-pub(super) fn fill(scratch: &mut OutlineScratch, settings: OutlineSettings) -> Drawn {
+/// read-fonts has drawn it, for what is left of `work`.
+pub(super) fn fill(scratch: &mut OutlineScratch, settings: OutlineSettings, work: &Work) -> Drawn {
     let OutlineScratch {
         points,
         verbs,
         overflowed,
-        zeno,
+        grid,
         ..
     } = scratch;
     if *overflowed {
@@ -241,66 +247,69 @@ pub(super) fn fill(scratch: &mut OutlineScratch, settings: OutlineSettings) -> D
         return Drawn::Blank;
     }
     if settings.embolden_px != 0.0 {
+        if !work.spend(points.len() as u64 * EMBOLDENED_POINT_WORK) {
+            return Drawn::Refused;
+        }
         embolden(points, verbs, settings.embolden_px, settings.embolden_px);
     }
-    // The points zeno is given, after emboldening (which turns points too far apart for an
+    // The points that are filled, after emboldening (which turns points too far apart for an
     // `f32` into NaN): none may be anything but finite.
     let Some((min, max)) = control_box(points) else {
         return Drawn::Blank;
     };
-    // zeno's bitmap runs from the floor of the box's left and bottom to the ceiling of its
-    // right and top, after the offset: at most 2 px wider and taller than the box.
-    let side = settings.max_side_px as f32;
+    // The bitmap runs from the floor of the box's left and bottom to the ceiling of its right
+    // and top, after the offset: at most 2 px wider and taller than the box.
+    let side = settings.max_side_px.min(MAX_FILL_SIDE_PX) as f32;
     if !(max.x - min.x + 2.0 < side && max.y - min.y + 2.0 < side) {
         return Drawn::TooBig;
     }
-    let offset = Vector::new(settings.offset_px, 0.0);
-    #[cfg(test)]
-    ZENO_FILLS.with(|n| n.set(n.get() + 1));
-    let mut data = Vec::new();
-    let placement = Mask::with_scratch((&points[..], &verbs[..]), zeno)
-        .format(Format::Alpha)
-        .origin(Origin::BottomLeft)
-        .offset(offset)
-        .render_offset(offset)
-        .inspect(|format, w, h| data.resize(format.buffer_size(w, h), 0))
-        .render_into(&mut data, None);
-    if placement.width == 0 || placement.height == 0 {
+    let square_ems = (max.x - min.x) * (max.y - min.y) / (settings.px * settings.px);
+    if square_ems > MAX_GLYPH_SQUARE_EMS {
+        return Drawn::Refused;
+    }
+    let (left, bottom) = ((min.x + settings.offset_px).floor(), min.y.floor());
+    let w = ((max.x + settings.offset_px).ceil() - left) as u32;
+    let h = (max.y.ceil() - bottom) as u32;
+    if w == 0 || h == 0 {
         return Drawn::Blank;
     }
+    let placed = Placed {
+        width: w,
+        height: h,
+        shift: Vector::new(-left + settings.offset_px, -bottom),
+        first_row: FirstRow::Highest,
+        is_dense: true,
+    };
+    // Wiped when it is dropped with a part of the glyph on it.
+    let mut data = WipedBytes::zeroed(w as usize * h as usize);
+    let is_filled = grid.fill_within(work, placed, (0, 0), &mut data, |edges| {
+        zeno::apply((&points[..], &verbs[..]), Fill::NonZero, None, edges);
+    });
+    grid.free_large();
+    if !is_filled {
+        return Drawn::Refused;
+    }
     Drawn::Coverage(Bitmap {
-        w: placement.width,
-        h: placement.height,
-        left: placement.left,
-        top: placement.top,
-        data,
+        w,
+        h,
+        left: left as i32,
+        // As `f32`, so that a bitmap far above the baseline is placed as zeno placed it.
+        top: (bottom + h as f32) as i32,
+        data: data.into_vec(),
     })
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How many outlines this thread handed to zeno.
-    static ZENO_FILLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// The outlines this thread handed to zeno.
-#[cfg(test)]
-pub(crate) fn zeno_fills() -> u64 {
-    ZENO_FILLS.with(std::cell::Cell::get)
 }
 
 /// The smallest and largest x and y of `points`, or `None` when one is not finite.
 fn control_box(points: &[Point]) -> Option<(Point, Point)> {
     let first = *points.first()?;
     let (mut min, mut max) = (first, first);
+    let mut is_finite = true;
     for p in points {
-        if !(p.x.is_finite() && p.y.is_finite()) {
-            return None;
-        }
+        is_finite &= p.x.is_finite() & p.y.is_finite();
         min = Point::new(min.x.min(p.x), min.y.min(p.y));
         max = Point::new(max.x.max(p.x), max.y.max(p.y));
     }
-    Some((min, max))
+    is_finite.then_some((min, max))
 }
 
 /// Takes read-fonts' path commands into the kept lists as swash's outline took them: a move
@@ -327,12 +336,12 @@ impl Pen<'_> {
     }
 
     /// Adds `verb` with its `points`, when they fit.
-    fn add(&mut self, verb: Verb, points: &[(f32, f32)]) {
-        if self.fits(points.len()) {
-            reserve_wiped(self.points, points.len(), Point::ZERO);
+    fn add<const N: usize>(&mut self, verb: Verb, points: [(f32, f32); N]) {
+        if self.fits(N) {
+            reserve_wiped(self.points, N, Point::ZERO);
             reserve_wiped(self.verbs, 1, Verb::Close);
-            self.points
-                .extend(points.iter().map(|&(x, y)| Point::new(x, y)));
+            let points = points.map(|(x, y)| Point::new(x, y));
+            self.points.extend_from_slice(&points);
             self.verbs.push(verb);
         }
     }
@@ -340,7 +349,7 @@ impl Pen<'_> {
     /// Closes the open contour, when there is one.
     fn close_open(&mut self) {
         if self.verbs.last().is_some_and(|v| *v != Verb::Close) {
-            self.add(Verb::Close, &[]);
+            self.add(Verb::Close, []);
         }
     }
 }
@@ -348,22 +357,22 @@ impl Pen<'_> {
 impl PathSink for Pen<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         self.close_open();
-        self.add(Verb::MoveTo, &[(x, y)]);
+        self.add(Verb::MoveTo, [(x, y)]);
     }
 
     fn line_to(&mut self, x: f32, y: f32) {
-        self.add(Verb::LineTo, &[(x, y)]);
+        self.add(Verb::LineTo, [(x, y)]);
     }
 
     fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-        self.add(Verb::QuadTo, &[(cx0, cy0), (x, y)]);
+        self.add(Verb::QuadTo, [(cx0, cy0), (x, y)]);
     }
 
     fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-        self.add(Verb::CurveTo, &[(cx0, cy0), (cx1, cy1), (x, y)]);
+        self.add(Verb::CurveTo, [(cx0, cy0), (cx1, cy1), (x, y)]);
     }
 
     fn close(&mut self) {
-        self.add(Verb::Close, &[]);
+        self.add(Verb::Close, []);
     }
 }

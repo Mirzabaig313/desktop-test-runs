@@ -1528,6 +1528,8 @@ fn app_jump_beats_a_culled_fields_retry_while_the_finger_rests() {
 mod bar;
 mod decay;
 mod handle;
+mod inset;
+mod inset_keys;
 mod phase;
 mod scaled;
 mod settle;

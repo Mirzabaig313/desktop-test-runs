@@ -29,6 +29,7 @@ use crate::element::{
 use crate::fling::FlingConfig;
 use crate::gesture::{Axis, PanEvent};
 use crate::glass_level::GlassLevel;
+use crate::glass_material::GlassMaterial;
 use crate::input::BackEvent;
 use crate::lifecycle::Lifecycle;
 use crate::locale::Locale;
@@ -193,6 +194,10 @@ pub struct Env {
     /// [`Env::glass_level`] follows it. Write it only when it changes: an equal write asks for
     /// no frame, but reruns the effect that keeps the level (no heap operation).
     pub glass_level_override: Signal<Option<GlassLevel>>,
+    /// The glass the app chose for its look's see-through surfaces, [`GlassMaterial::Regular`] at
+    /// start, for a look to read. The app writes it, for example from a settings control; no host
+    /// does.
+    pub glass_material: Signal<GlassMaterial>,
     /// Whether the user asked the system to make translucent surfaces opaque, false at start.
     /// A look then draws every see-through surface as a solid one. Set with
     /// [`App::set_reduce_transparency`](crate::App::set_reduce_transparency).
@@ -1342,6 +1347,29 @@ impl BuildCx<'_> {
         if let Some(element) = self.tree.borrow_mut().elements.get_mut(e) {
             element.scrollable = on;
         }
+    }
+
+    /// Tells the keys that bars float over `e`, a scroller ([`on_scroll_page`](Self::on_scroll_page)
+    /// or [`on_reveal`](Self::on_reveal)): `f` gives `(start, end)`, the dp of its viewport at
+    /// the start of its scroll axis (the top, the left of a horizontal one) and at its end that
+    /// lie under them ((0, 0) without a binding). Tab with nothing focused passes over each stop
+    /// whose painted box, with the 16 dp a reveal keeps around it, reaches under the bar at the
+    /// start (Shift+Tab: at the end), wholly or in part, unless the scroller is at that end; a
+    /// focus group is one stop, judged by the member it is entered at. The insets of every
+    /// scroller around a stop count. With no stop clear of the bars the first (last) one takes the
+    /// focus. The insets change no other move of the focus. A value not finite or negative is 0, and
+    /// insets that leave no room between them count as none.
+    /// A scroller that tells no position ([`bind_scroll_position`](Self::bind_scroll_position))
+    /// counts as at both ends, so its inset has no effect.
+    /// `f` runs in an effect, so the value follows the signals it reads; nothing runs each frame.
+    pub fn bind_content_inset(&mut self, e: ElementId, f: impl Fn() -> (f32, f32) + 'static) {
+        let tree = self.weak();
+        effect(move || {
+            let inset = f();
+            if let Some(tree) = tree.upgrade() {
+                tree.borrow_mut().set_content_inset(e, inset);
+            }
+        });
     }
 
     /// `e` scrolls to show a rect of a focused descendant: `f(top, bottom)` gets the rect in

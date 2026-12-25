@@ -21,25 +21,25 @@
 use std::fmt;
 
 use read_fonts::model::glyph::color::{Brush, ColorGlyph, ColorVersion, CompositeMode, PaintSink};
-use read_fonts::model::glyph::outline::{
-    ControlBoundsSink, DrawMemory, DrawOptions, OutlineGlyphs, OutlineSource, PathSink,
-};
+use read_fonts::model::glyph::outline::{ControlBoundsSink, PathSink};
 use read_fonts::model::{self, glyph::color::Color};
 use read_fonts::types::{BoundingBox, GlyphId, Matrix};
 use read_fonts::{ReadError, TableProvider};
 
 use super::budget::Root;
 use super::{
-    Affine, ColrRaster, GlyphOutlines, MAX_DEPTH, MAX_PAINT_CALLS, MAX_SIDE, OutlineFound,
+    Affine, ColrRaster, GlyphOutlines, MAX_DEPTH, MAX_PAINT_CALLS, MAX_SIDE, OutlineFound, px_work,
 };
 use crate::font::Detached;
 use crate::raster::outline::OutlineScratch;
+use crate::raster::work::{ColorWork, OutlineReader, Read};
 
 /// The palette color glyphs are drawn with.
 const PALETTE: u32 = 0;
 
-/// The most paint visits times canvas pixels one glyph may cost (256 Mi): a 48 px emoji may
-/// visit its whole budget of paints, a 600 px one about 700.
+/// The most paints times canvas pixels one glyph may cost (256 Mi): a 48 px emoji may visit its
+/// whole budget of paints, a 600 px one about 700. Checked before anything is drawn; the glyph's
+/// [`ColorWork`] bounds what the paints cost.
 const MAX_PAINT_PIXELS: u64 = 256 << 20;
 
 /// Padding around the bounds of a paint graph, in pixels.
@@ -79,8 +79,8 @@ pub(crate) enum ColrGlyph {
     /// point): drawn blank, as swash drew it.
     Blank,
     /// It has a paint record but could not be drawn faithfully (the table is unreadable, the
-    /// graph is broken, degraded, over the paint budget or stopped by read-fonts with an
-    /// error, or it painted nothing): fall back to the outline.
+    /// graph is broken, degraded, over its budget of paints or work, or stopped by read-fonts
+    /// with an error, or it painted nothing): fall back to the outline.
     Failed,
 }
 
@@ -103,44 +103,30 @@ impl fmt::Debug for ColrGlyph {
     }
 }
 
-/// The most outline points one colour glyph may spend, its bounds pass and its painting
-/// together: every point its outlines draw (kept or not) and every point their flattening
-/// makes. The largest glyph of Noto Color Emoji (version 2.051) spends 77,042. Past it, no
-/// outline is drawn or kept: the drawing is degraded, and the glyph falls back to its outline.
-pub(crate) const MAX_COLOR_GLYPH_POINTS: usize = 1 << 20;
-
-/// The most `CFF`, `CFF2`, Type 1 or `VARC` outlines one colour glyph draws, its bounds pass and
-/// its painting together. read-fonts bounds such an outline only by a million charstring
-/// operations, which need not draw a point: about 1.8 ms each on an Apple silicon Mac in a
-/// release build, so a hostile glyph stops near 43 ms. A version 0 glyph draws each layer
-/// twice, so up to 12 such layers draw in colour. Past it, the outline is not drawn, the
-/// drawing is degraded, and the glyph falls back to its outline.
-pub(crate) const MAX_CHARSTRING_OUTLINES: usize = 24;
-
 /// A font model's outlines, drawn at the model's location in font units (or at `ppem` pixels
-/// per em when set), with the working memory `scratch` keeps, and the colour glyph's outline
-/// budget ([`MAX_COLOR_GLYPH_POINTS`]).
+/// per em when set), with the working memory `scratch` keeps, each taken from the colour glyph's
+/// budget.
 pub(super) struct ModelOutlines<'a> {
-    glyphs: OutlineGlyphs<'a>,
+    reader: OutlineReader<'a>,
     scratch: &'a mut OutlineScratch,
+    work: &'a ColorWork,
     ppem: Option<f32>,
-    /// The point budget spent so far.
-    spent: usize,
-    /// The outlines of a source other than `glyf` drawn so far.
-    charstrings: usize,
     /// The outlines asked for, drawn or not.
     #[cfg(test)]
     pub(super) asked: usize,
 }
 
 impl<'a> ModelOutlines<'a> {
-    pub(super) fn new(font: &'a model::Font, scratch: &'a mut OutlineScratch) -> Self {
+    pub(super) fn new(
+        font: &'a model::Font,
+        scratch: &'a mut OutlineScratch,
+        work: &'a ColorWork,
+    ) -> Self {
         ModelOutlines {
-            glyphs: font.outline_glyphs(),
+            reader: OutlineReader::new(font),
             scratch,
+            work,
             ppem: None,
-            spent: 0,
-            charstrings: 0,
             #[cfg(test)]
             asked: 0,
         }
@@ -153,74 +139,18 @@ impl GlyphOutlines for ModelOutlines<'_> {
         {
             self.asked += 1;
         }
-        if self.spent >= MAX_COLOR_GLYPH_POINTS {
-            return OutlineFound::Refused;
+        let read = self.reader.draw(
+            glyph,
+            self.ppem,
+            |size| self.scratch.memory(size),
+            &self.work.outlines,
+            sink,
+        );
+        match read {
+            Read::Drawn => OutlineFound::Drawn,
+            Read::Absent => OutlineFound::Absent,
+            Read::Refused => OutlineFound::Refused,
         }
-        let Some(outline) = self.glyphs.get(glyph) else {
-            return OutlineFound::Absent;
-        };
-        if outline.source() != OutlineSource::Glyf {
-            if self.charstrings >= MAX_CHARSTRING_OUTLINES {
-                return OutlineFound::Refused;
-            }
-            self.charstrings += 1;
-        }
-        // An outline that needs more memory than the bound is not drawn, and nothing is grown
-        // for it.
-        let Some(memory) = self.scratch.memory(outline.required_memory_size()) else {
-            return OutlineFound::Refused;
-        };
-        let mut counted = Counted { sink, points: 0 };
-        let options = DrawOptions::new().with_ppem(self.ppem);
-        let drawn = outline.draw(&options, DrawMemory::from(memory), &mut counted);
-        self.spend(counted.points);
-        if self.spent > MAX_COLOR_GLYPH_POINTS {
-            return OutlineFound::Refused;
-        }
-        match drawn {
-            Ok(_) => OutlineFound::Drawn,
-            Err(_) => OutlineFound::Absent,
-        }
-    }
-
-    fn points_left(&self) -> usize {
-        MAX_COLOR_GLYPH_POINTS.saturating_sub(self.spent)
-    }
-
-    fn spend(&mut self, points: usize) {
-        self.spent = self.spent.saturating_add(points);
-    }
-}
-
-/// A sink that counts the points it passes on.
-struct Counted<'s> {
-    sink: &'s mut dyn PathSink,
-    points: usize,
-}
-
-impl PathSink for Counted<'_> {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.points += 1;
-        self.sink.move_to(x, y);
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.points += 1;
-        self.sink.line_to(x, y);
-    }
-
-    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-        self.points += 2;
-        self.sink.quad_to(cx0, cy0, x, y);
-    }
-
-    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-        self.points += 3;
-        self.sink.curve_to(cx0, cy0, cx1, cy1, x, y);
-    }
-
-    fn close(&mut self) {
-        self.sink.close();
     }
 }
 
@@ -239,6 +169,21 @@ pub(crate) fn draw(
     px: f32,
     scratch: &mut OutlineScratch,
     records: Records,
+) -> ColrGlyph {
+    let work = ColorWork::of_glyph(px);
+    let drawn = draw_within(font, glyph, px, scratch, records, &work);
+    scratch.note_spent(work.spent());
+    drawn
+}
+
+/// [`draw`], with what the glyph costs taken from `work`.
+fn draw_within(
+    font: &model::Font,
+    glyph: u16,
+    px: f32,
+    scratch: &mut OutlineScratch,
+    records: Records,
+    work: &ColorWork,
 ) -> ColrGlyph {
     let (color, raw) = match find(font, glyph, records) {
         Ok(found) => found,
@@ -261,34 +206,42 @@ pub(crate) fn draw(
     // Both walks below (the bounds pass and the painting) would visit a shared-subtree bomb
     // exponentially often, or decode every layer of a base record of 65,535, and nothing can
     // stop them once started.
-    let Some(visits) = super::budget::visits(raw, glyph, root) else {
+    let varies = !font.normalized_coords().is_empty();
+    let Some(walk) = super::budget::count(raw, glyph, root) else {
         return ColrGlyph::Failed;
     };
+    let walk_work = walk.work(raw, varies);
+    if !work.passes.spend(walk_work) {
+        return ColrGlyph::Failed;
+    }
     let mut scale = px / f32::from(font.units_per_em());
     if !(scale.is_finite() && scale > 0.0) {
         return ColrGlyph::Failed;
     }
-    let mut outlines = ModelOutlines::new(font, scratch);
+    let mut outlines = ModelOutlines::new(font, scratch, work);
     // Layers are drawn at the pixel size (see the module docs), so their pixels are their
     // units.
     if matches!(root, Root::Layers) {
         outlines.ppem = Some(px);
         scale = 1.0;
     }
-    let placed = match place(&color, scale, &mut outlines) {
+    let placed = match place(&color, scale, walk_work, &mut outlines) {
         Ok(placed) => placed,
         Err(outcome) => return outcome,
     };
     if placed.w > MAX_SIDE || placed.h > MAX_SIDE {
         return ColrGlyph::TooBig;
     }
-    // A paint can cost a pass over every pixel: a graph within the visit budget can still be
-    // too slow on a large canvas.
-    if visits.saturating_mul(u64::from(placed.w) * u64::from(placed.h)) > MAX_PAINT_PIXELS {
+    let pixels = u64::from(placed.w) * u64::from(placed.h);
+    if walk.paints * pixels > MAX_PAINT_PIXELS
+        || !work
+            .passes
+            .spend(pixels * px_work::CANVAS / px_work::QUARTERS)
+    {
         return ColrGlyph::Failed;
     }
     let palette = font.palettes().get(PALETTE).map_or(&[][..], |p| p.colors());
-    paint(&color, &placed, scale, palette, &mut outlines)
+    paint(&color, &placed, scale, walk.paints, palette, &mut outlines)
 }
 
 /// The color glyph read-fonts paints for `glyph` from `records`, with the raw `COLR` table the
@@ -331,20 +284,29 @@ fn find(
 
 /// The pixel box `color` is painted into, or the outcome when there is none: a paint graph's
 /// clip box, else the bounds pass's, rounded out and padded; version 0 layers' bounds as swash
-/// placed them, and [`ColrGlyph::Blank`] when they cover no pixel box.
+/// placed them, and [`ColrGlyph::Blank`] when they cover no pixel box. `walk_work` is what the
+/// bounds pass's walk costs, taken when there is one.
 fn place(
     color: &ColorGlyph<'_>,
     scale: f32,
+    walk_work: u64,
     outlines: &mut ModelOutlines<'_>,
 ) -> Result<Placement, ColrGlyph> {
-    if color.version() == ColorVersion::V1 {
+    let layers = color.version() == ColorVersion::V0;
+    let mut bounds = || {
+        if !outlines.work.passes.spend(walk_work) {
+            return Err(Stopped);
+        }
+        painted_bounds(color, outlines, layers)
+    };
+    if !layers {
         return color
             .clip_box()
-            .or_else(|| painted_bounds(color, outlines, false).ok().flatten())
+            .or_else(|| bounds().ok().flatten())
             .and_then(|b| Placement::new(b, scale))
             .ok_or(ColrGlyph::Failed);
     }
-    let bounds = painted_bounds(color, outlines, true)
+    let bounds = bounds()
         .map_err(|Stopped| ColrGlyph::Failed)?
         .ok_or(ColrGlyph::Blank)?;
     match Placement::of_layers(bounds, scale) {
@@ -354,11 +316,12 @@ fn place(
     }
 }
 
-/// Paints `color` into a canvas of `placed`'s size at `scale` pixels per unit.
+/// Paints `color`, of `paints` paints, into a canvas of `placed`'s size at `scale` pixels per unit.
 fn paint(
     color: &ColorGlyph<'_>,
     placed: &Placement,
     scale: f32,
+    paints: u64,
     palette: &[Color],
     outlines: &mut ModelOutlines<'_>,
 ) -> ColrGlyph {
@@ -372,16 +335,25 @@ fn paint(
     };
     let mut raster = ColrRaster::new(placed.w, placed.h, to_px)
         .with_palette(palette)
+        .with_paints(paints)
+        .with_work(outlines.work)
+        .with_grid(std::mem::take(outlines.scratch.grid()))
         .with_outlines(outlines);
     if color.version() == ColorVersion::V0 {
         raster = raster.bottom_up();
     }
     // read-fonts stops at its node and depth limits, at a cycle and at a paint it cannot
     // read, with an error: what was painted until then is not the glyph.
-    if color.paint(&mut raster).is_err() || raster.degraded() {
-        return ColrGlyph::Failed;
-    }
-    let rgba = raster.finish();
+    let is_whole = color.paint(&mut raster).is_ok() && !raster.degraded();
+    let mut grid = raster.take_grid();
+    grid.free_large();
+    let rgba = if is_whole {
+        raster.finish()
+    } else {
+        drop(raster);
+        Vec::new()
+    };
+    *outlines.scratch.grid() = grid;
     // A paint graph that painted nothing at all is broken, not empty by design. Version 0
     // layers in see-through colors are drawn as they are, as swash drew them.
     let transparent = || rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
@@ -459,7 +431,7 @@ impl Placement {
 
 /// The bounds pass stopped: read-fonts stopped its walk with an error, the walk made more
 /// than [`MAX_PAINT_CALLS`] calls, an outline was refused (it needs more working memory than
-/// the painter grants, or the glyph's outline budget is spent), so the box is not known, or a
+/// the painter grants, or the glyph's work is over its budget), so the box is not known, or a
 /// layer has no outline where that stops it.
 #[derive(Debug)]
 struct Stopped;
@@ -514,7 +486,7 @@ impl Bounds<'_, '_> {
     /// Counts one call; true when the budget is spent.
     fn spent(&mut self) -> bool {
         self.calls = self.calls.saturating_add(1);
-        self.calls > MAX_PAINT_CALLS
+        self.calls > MAX_PAINT_CALLS || self.outlines.work.is_over()
     }
 
     fn add(&mut self, x: f32, y: f32) {

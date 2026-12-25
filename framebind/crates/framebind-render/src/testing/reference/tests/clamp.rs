@@ -15,7 +15,6 @@ const QUAD_CLAMPED_WGSL: &str = include_str!("../../../../shaders/quad_clamped.w
 const SHADOW_CLAMPED_WGSL: &str = include_str!("../../../../shaders/shadow_clamped.wgsl");
 const GLYPH_CLAMPED_WGSL: &str = include_str!("../../../../shaders/glyph_clamped.wgsl");
 const COLOR_GLYPH_CLAMPED_WGSL: &str = include_str!("../../../../shaders/color_glyph_clamped.wgsl");
-const QUAD_POSITION_WGSL: &str = include_str!("../../../../shaders/quad_position.wgsl");
 const SHADOW_POSITION_WGSL: &str = include_str!("../../../../shaders/shadow_position.wgsl");
 const GLYPH_POSITION_WGSL: &str = include_str!("../../../../shaders/glyph_position.wgsl");
 const COLOR_GLYPH_POSITION_WGSL: &str =
@@ -340,27 +339,27 @@ fn the_clamped_replicas_match_the_sources() {
             "{shader}.wgsl defines its own snap_clip"
         );
     }
-    // The helpers each shader keeps are its position twin's, which the replicas copy once.
-    for (clamped, twin, helpers) in [
-        (
-            QUAD_CLAMPED_WGSL,
-            QUAD_POSITION_WGSL,
-            &["corner_radius", "rounded_rect_distance"][..],
-        ),
-        (
-            SHADOW_CLAMPED_WGSL,
-            SHADOW_POSITION_WGSL,
-            &[
-                "gaussian",
-                "erf2",
-                "shadow_x",
-                "blurred_rect",
-                "on_straight_edge",
-                "four_samples",
-                "shadow_alpha",
-            ][..],
-        ),
-    ] {
+    // The quad keeps no helper: build.rs prepends the one `rounded_rect.wgsl`.
+    for helper in ["corner_radius", "rounded_rect_distance"] {
+        assert!(
+            !QUAD_CLAMPED_WGSL.contains(&format!("fn {helper}")),
+            "a second {helper}"
+        );
+    }
+    // The helpers the shadow keeps are its position twin's, which the replicas copy once.
+    for (clamped, twin, helpers) in [(
+        SHADOW_CLAMPED_WGSL,
+        SHADOW_POSITION_WGSL,
+        &[
+            "gaussian",
+            "erf2",
+            "shadow_x",
+            "blurred_rect",
+            "on_straight_edge",
+            "four_samples",
+            "shadow_alpha",
+        ][..],
+    )] {
         for helper in helpers {
             assert_eq!(
                 wgsl_function(clamped, helper),

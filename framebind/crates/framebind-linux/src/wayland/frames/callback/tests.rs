@@ -45,7 +45,7 @@ fn wire() -> Wire {
     let globals: WlCompositor = registry.bind(1, 6, &qh, ());
     let surface = globals.create_surface(&qh, ());
     let ticks = Arc::new(Ticks::default());
-    let frames = WaylandFrames::new(conn.clone(), surface, None, Arc::clone(&ticks), || {
+    let frames = WaylandFrames::new(conn.clone(), surface, Arc::clone(&ticks), || {
         panic!("the socket has room");
     });
     frames.flush();

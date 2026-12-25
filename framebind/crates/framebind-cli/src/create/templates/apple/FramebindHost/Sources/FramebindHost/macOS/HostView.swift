@@ -124,9 +124,19 @@ final class HostView: NSView {
     var pasteActionRuns = false
     /// The pasteboard for the copy and paste requests.
     let clipboard = Clipboard()
+    /// The sharing menu for the share request.
+    let shareMenu = ShareMenu()
 
     /// The layer Rust draws into, the view's backing layer.
     let metalLayer = CAMetalLayer()
+
+    /// AppKit's three questions for the app's accessibility elements: the view's own, in order, the
+    /// one at a point in the view's points from its top left, and the one the app's focus is on.
+    /// The app delegate answers them from Rust. They change nothing in the app, so no after-call
+    /// step follows.
+    var onAccessibilityElements: (() -> [Any]?)?
+    var onAccessibilityHitTest: ((_ point: NSPoint) -> Any?)?
+    var onAccessibilityFocused: (() -> Any?)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -199,6 +209,30 @@ final class HostView: NSView {
             key: Int32(FRAMEBIND_KEY_CONTEXT_MENU), character: 0, modifiers: 0, isRepeat: event.isARepeat,
             soft: false)
         if onKey?(key) != true { super.contextMenuKeyDown(event) }
+    }
+
+    /// The view is no element itself: AppKit lists the app's elements in its place, in the window.
+    override func isAccessibilityElement() -> Bool { false }
+
+    /// The app's elements (VoiceOver, Switch Control, and every program with the Accessibility
+    /// permission). AppKit's first question is what makes Rust build the tree.
+    override func accessibilityChildren() -> [Any]? { onAccessibilityElements?() }
+
+    /// The app's element at `point`, which is a point of the screen from its bottom left; the
+    /// view's own points go up too, and Rust's go down from the top left.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard let window else { return super.accessibilityHitTest(point) }
+        let inView = convert(window.convertPoint(fromScreen: point), from: nil)
+        return onAccessibilityHitTest?(NSPoint(x: inView.x, y: bounds.height - inView.y))
+            ?? super.accessibilityHitTest(point)
+    }
+
+    /// The app's element that has the keyboard focus. AppKit asks the first responder, and with
+    /// none (the focus is on nothing, or nothing asked for the elements before) its own answer
+    /// stands, the window. Whether the window is key is not asked: while a menu is open or the
+    /// About panel is in front, the field is still where the app's focus is.
+    override var accessibilityFocusedUIElement: Any? {
+        onAccessibilityFocused?() ?? super.accessibilityFocusedUIElement
     }
 
     /// Whether the view's appearance is a dark one.

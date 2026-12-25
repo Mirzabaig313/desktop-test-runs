@@ -1,7 +1,7 @@
 # The function limits of rules 19 and 96 (AGENTS.md), used only by step 4a of "Verify a change",
 # through `CLIPPY_CONF_DIR=lints`, on non-test code (no `--all-targets`):
-# CLIPPY_CONF_DIR=lints cargo clippy --workspace --exclude accesskit_android --no-deps -- -D clippy::too_many_lines -D clippy::excessive_nesting -D clippy::cognitive_complexity
-# `--exclude` and `--no-deps` keep the vendored accesskit_android (a patched upstream copy) out
+# CLIPPY_CONF_DIR=lints cargo clippy --workspace --exclude framebind-accesskit-android --no-deps -- -D clippy::too_many_lines -D clippy::excessive_nesting -D clippy::cognitive_complexity
+# `--exclude` and `--no-deps` keep the vendored adapter (a fork of upstream code) out
 # of the check; without `--no-deps` clippy lints it as a path dependency anyway.
 #
 # These settings are not in the root of `framebind/` on purpose: `clippy::excessive_nesting` is

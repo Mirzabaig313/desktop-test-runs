@@ -1,7 +1,7 @@
 //! The Lab page: the renderer's scene set on the phone, one frame at a time, with the numbers
 //! of the frame report and a run of 20 frames for the lab's replay mode.
 //!
-//! The page lists every frame of every scene ([`SceneId::ALL`]). A frame of S2 to S9 or of a
+//! The page lists every frame of every scene ([`SceneId::ALL`]). A frame of S2 to S13 or of a
 //! calibration scene is shown on the whole surface: the gallery swaps its shell (the safe
 //! area, the navigator) for the scene's own root ([`surface`]), so the picture is
 //! the one the scene-set tests draw. The scene's own steps of the frames up to the chosen one

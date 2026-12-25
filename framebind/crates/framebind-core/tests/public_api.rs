@@ -56,19 +56,20 @@ mod paths {
         Edges, EditBuffer, EditColors, EditFilter, EditGeometry, Editable, ElementId, EnabledValue,
         EnterAction, Env, FillRule, FlexWrap, FlingAxis, FlingConfig, FlingCurve, FlingId,
         FlingSample, FlingState, FocusHandle, FrameCost, FrameOutput, FrameReport, GlassLevel,
-        HostFling, IconData, IconProblem, ImeEdit, ImeSelection, ImeText, InputConfig, InputKind,
-        Justify, Key, KeyEvent, LONG_PRESS_MS, LayoutFrame, LayoutStyle, LiveRegion, LockedMemory,
-        MAX_DP, MAX_HOST_FLINGS, MAX_INBOX_VALUES, MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS,
-        MAX_PATH_POINTS, MAX_PATH_VERBS, MAX_POLYLINE_POINTS, MAX_TRANSFORM_SCALE,
-        MIN_TRANSFORM_SCALE, MenuAction, Modifiers, Motion, Offsets, PaintRect, Painter, PanEvent,
-        PanPhase, Path, PlatformRequest, PointerEvent, PointerKind, PointerPhase, Position,
-        RendererConfig, RendererStage, Rgba, Role, SPAWN_QUEUE_CAPACITY, SPAWN_THREADS, Scene,
-        ScrollInput, ScrollInputPhase, ScrollStep, Semantics, ShadowStyle, SpringConfig,
-        StageChoice, TextInputConfig, TextPainter, TextStyle, Ticker, Timer, Transform, Tween,
-        UI_CHANNEL_CAPACITY, UiSendError, UiSender, Urgency, View, Visual, Warning, WindowSize,
-        after, announce, clipboard_copy, clipboard_cut, clipboard_paste, frame_time, host_fling,
-        locked_memory, provide, reveal_focus_again, show_keyboard, spawn, spring, ticker, tween,
-        ui_channel, warn, wipe_sensitive,
+        GlassMaterial, HostFling, IconData, IconProblem, ImeEdit, ImeSelection, ImeText,
+        InputConfig, InputKind, Justify, Key, KeyEvent, LONG_PRESS_MS, LayoutFrame, LayoutStyle,
+        LiveRegion, LockedMemory, MAX_DP, MAX_HOST_FLINGS, MAX_INBOX_VALUES,
+        MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS, MAX_PATH_POINTS, MAX_PATH_VERBS,
+        MAX_POLYLINE_POINTS, MAX_TRANSFORM_SCALE, MIN_TRANSFORM_SCALE, MenuAction, Modifiers,
+        Motion, Offsets, PaintRect, Painter, PanEvent, PanPhase, Path, PlatformRequest,
+        PointerEvent, PointerKind, PointerPhase, Position, RendererConfig, RendererStage, Rgba,
+        Role, SPAWN_QUEUE_CAPACITY, SPAWN_THREADS, Scene, ScrollInput, ScrollInputPhase,
+        ScrollStep, Semantics, ShadowStyle, SpringConfig, StageChoice, TextInputConfig,
+        TextPainter, TextStyle, Ticker, Timer, Transform, Tween, UI_CHANNEL_CAPACITY, UiSendError,
+        UiSender, Urgency, View, Visual, Warning, WindowSize, after, announce, clipboard_copy,
+        clipboard_cut, clipboard_paste, frame_time, host_fling, locked_memory, provide,
+        reveal_focus_again, show_keyboard, spawn, spring, ticker, tween, ui_channel, warn,
+        wipe_sensitive,
     };
     use framebind_core::{
         ActionError, Haptic, MAX_SHARE_TEXT_BYTES, MAX_URL_BYTES, URL_SCHEMES, haptic,
@@ -78,6 +79,7 @@ mod paths {
         AppFolders, AppVersion, DeviceInfo, HostValueError, HostValues, MAX_DEVICE_TEXT_BYTES,
         MAX_FOLDER_PATH_BYTES, app_folders, app_version, device_info,
     };
+    use framebind_core::{GlassLift, GlassStop, GlassStyle, MAX_GLASS_SECRETS};
     use framebind_core::{Lifecycle, Locale, MAX_LOCALE_TAG_BYTES, SystemAccent};
 }
 

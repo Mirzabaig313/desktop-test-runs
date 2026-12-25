@@ -57,5 +57,5 @@ A release build is signed with the debug key. A store build needs your own signi
 
 The bundle identifier is `{{apple_id}}`: Apple's identifiers hold letters, digits, hyphens and periods only, so the application id's underscores are hyphens. An id under `com.example` is refused by app stores: set your own in `framebind-apple.properties` (`apple.id`; the build writes it, and `apple.name`, into each bundle's `Info.plist`), or make the app again with `framebind create <folder> --id <your id>`.
 
-No signing identity, provisioning profile or team id is in these files: `apple.team` is empty. `apple/App/PrivacyInfo.xcprivacy` holds Framebind's declarations, and the app adds its own.
+No signing identity, provisioning profile or team id is in these files: `apple.team` is empty (set it, and a build with `--profile` checks the profile's team). `apple/App/PrivacyInfo.xcprivacy` holds Framebind's declarations, and the app adds its own.
 {{/apple}}

@@ -5,10 +5,11 @@ use std::cell::Cell;
 use std::fmt;
 
 use framebind_core::{
-    BuildCx, Density, Env, Memo, Rgba, Signal, SystemAccent, app_local, create_root_scope, memo,
-    signal,
+    BuildCx, Density, Env, GlassLevel, GlassMaterial, Memo, Rgba, Signal, SystemAccent, app_local,
+    create_root_scope, memo, signal,
 };
 
+use crate::material::{MaterialRole, Surface};
 use crate::soft::soft_theme;
 use crate::theme::Theme;
 use crate::theme_override::nearest_override;
@@ -57,12 +58,16 @@ pub struct LookInput {
     pub increase_contrast: bool,
     /// Whether the device asks the app to use less power.
     pub power_saving: bool,
+    /// The glass the app chose ([`Env::glass_material`](framebind_core::Env::glass_material)). The
+    /// level within it is not here: a widget mixes a glass's tokens by it
+    /// ([`GlassTokens::at`](crate::GlassTokens::at)), so a change of it makes no new theme.
+    pub glass_material: GlassMaterial,
     /// The app's accent, or `None` for the look's own.
     pub accent: Option<Accent>,
 }
 
 impl LookInput {
-    /// An input of these values and no accent.
+    /// An input of these values, [`GlassMaterial::Regular`] and no accent.
     pub const fn new(
         dark: bool,
         density: Density,
@@ -76,8 +81,16 @@ impl LookInput {
             reduce_transparency,
             increase_contrast,
             power_saving,
+            glass_material: GlassMaterial::Regular,
             accent: None,
         }
+    }
+
+    /// This input with [`LookInput::glass_material`] set.
+    #[must_use]
+    pub const fn with_glass_material(mut self, material: GlassMaterial) -> Self {
+        self.glass_material = material;
+        self
     }
 }
 
@@ -203,16 +216,27 @@ pub fn set_look(look: Look) {
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeSource {
     theme: Memo<Theme>,
+    glass_level: Signal<GlassLevel>,
 }
 
 impl ThemeSource {
     /// The theme for the installed look and the app's values now, through every override the
     /// source was found in. Inside a binding it reads one signal, a memo over the look, `dark`,
-    /// `density`, `reduce_transparency`, `increase_contrast` and `power_saving`: a change of any
-    /// of them that makes a different theme repaints the binding with no rebuild, and one that
-    /// makes an equal theme reruns nothing. It allocates nothing.
+    /// `density`, `reduce_transparency`, `increase_contrast`, `power_saving` and `glass_material`:
+    /// a change of any of them that makes a different theme repaints the binding with no
+    /// rebuild, and one that makes an equal theme reruns nothing. It allocates nothing.
     pub fn get(&self) -> Theme {
         self.theme.get()
+    }
+
+    /// What `theme`, read from this source, draws a surface of `role` with. Where that is glass
+    /// the running binding follows the app's glass level too.
+    pub(crate) fn surface(&self, theme: &Theme, role: MaterialRole) -> Surface {
+        let level = self.glass_level;
+        theme
+            .materials
+            .get(role)
+            .surface(&theme.colors, || level.get())
     }
 }
 
@@ -225,6 +249,7 @@ impl ThemeSource {
 pub fn theme_source(cx: &BuildCx) -> ThemeSource {
     ThemeSource {
         theme: theme_memo(cx),
+        glass_level: cx.env().glass_level,
     }
 }
 
@@ -287,6 +312,7 @@ fn app_input(env: Env) -> LookInput {
         env.increase_contrast.get(),
         env.power_saving.get(),
     )
+    .with_glass_material(env.glass_material.get())
 }
 
 /// The memo a [`theme_override`](crate::theme_override) gives its subtree: `above`'s theme

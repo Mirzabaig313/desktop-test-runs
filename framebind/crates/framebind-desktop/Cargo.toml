@@ -3,8 +3,14 @@ name = "framebind-desktop"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The desktop facade of Framebind: a one-line app! macro makes an app for Windows and Linux, over the two host crates."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "desktop", "windows", "linux", "ui"]
+categories = ["gui"]
 
 # The desktop facade: an app on Windows or Linux is a binary crate whose one
 # `framebind_desktop::app!` line writes its `fn main`. No platform code: the manifest names the

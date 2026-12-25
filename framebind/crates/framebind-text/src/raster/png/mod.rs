@@ -18,6 +18,16 @@ mod inflate;
 mod rgba;
 
 use crate::raster::wiped::WipedBytes;
+use crate::raster::work::Work;
+
+/// What a byte of the file costs, in the units of [`crate::raster::work`]: its CRC-32 and its codes.
+const FILE_BYTE_WORK: u64 = 3;
+
+/// What a byte of the image's rows costs: inflated, its Adler-32, unfiltered and wiped.
+const ROW_BYTE_WORK: u64 = 1;
+
+/// What a pixel costs that is turned into RGBA from another format.
+const CONVERTED_PX_WORK: u64 = 4;
 
 /// The most bytes a strike's PNG may have; a larger one is not decoded. The largest PNG of
 /// Apple Color Emoji is 53,185 bytes and of Noto Color Emoji 7,778 (read 2026-12-18).
@@ -141,32 +151,38 @@ impl Format {
 }
 
 /// The PNG `png`, which the strike's header says is `w` by `h` pixels, as straight RGBA in a
-/// buffer that wipes itself when dropped.
+/// buffer that wipes itself when dropped. The strike path calls [`decode_with`] with the
+/// checksums checked (`raster::strike::png_pixels`); the tests call this.
+#[cfg(test)]
 pub(crate) fn decode(png: &[u8], w: u32, h: u32) -> Result<WipedBytes, PngError> {
-    decode_with(png, w, h, Checksums::Verify)
+    decode_with(png, w, h, Checksums::Verify, &Work::unbounded())
 }
 
-/// [`decode`], with the checksums checked or not.
+/// [`decode`], with the checksums checked or not, and what it costs counted in `work`. The limits
+/// above bound it, so `work` refuses nothing.
 pub(crate) fn decode_with(
     png: &[u8],
     w: u32,
     h: u32,
     checksums: Checksums,
+    work: &Work,
 ) -> Result<WipedBytes, PngError> {
     #[cfg(test)]
     DECODES.with(|n| n.set(n.get() + 1));
     if png.len() > MAX_STRIKE_PNG_BYTES {
         return Err(PngError::TooManyBytes);
     }
+    work.spend(png.len() as u64 * FILE_BYTE_WORK);
     let layout = stage(Stage::Chunks, || chunks::layout(png, checksums))?;
     let format = header(layout.header, w, h)?;
-    let (palette, alphas) = colors(format, layout.palette, layout.transparency)?;
+    let colors = colors(format, layout.palette, layout.transparency)?;
     let (w, h) = (w as usize, h as usize);
     let pitch = (w * format.bits()).div_ceil(8);
     let rows_len = h * (pitch + 1);
     if rows_len + w * h * 4 > MAX_STRIKE_DECODE_BYTES {
         return Err(PngError::TooMuchMemory);
     }
+    work.spend(rows_len as u64 * ROW_BYTE_WORK);
     let mut rows = WipedBytes::zeroed(rows_len);
     let data = chunks::ImageData::new(png, layout.data_at);
     stage(Stage::Inflate, || {
@@ -176,6 +192,7 @@ pub(crate) fn decode_with(
             &mut inflate::Output::new(&mut rows),
             blocks,
             checksums,
+            work,
         )
     })?;
     let step = format.bits().div_ceil(8);
@@ -185,9 +202,10 @@ pub(crate) fn decode_with(
         stage(Stage::Rgba, || rgba::drop_filter_bytes(&mut rows, pitch));
         return Ok(rows);
     }
-    let mut out = WipedBytes::with_capacity(w * h * 4);
+    work.spend((w * h) as u64 * CONVERTED_PX_WORK);
+    let mut out = WipedBytes::zeroed(w * h * 4);
     stage(Stage::Rgba, || {
-        rgba::to_rgba(&rows, pitch, w, format, palette, alphas, &mut out)
+        rgba::to_rgba(&rows, pitch, w, format, colors, &mut out)
     })?;
     Ok(out)
 }

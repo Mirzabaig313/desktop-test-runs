@@ -12,16 +12,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "accesskit_android"
-version = "0.9.1"
-dependencies = [
- "accesskit",
- "accesskit_consumer",
- "jni 0.21.1",
- "log",
-]
-
-[[package]]
 name = "accesskit_consumer"
 version = "0.39.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -448,11 +438,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "framebind-accesskit-android"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "jni 0.21.1",
+ "log",
+]
+
+[[package]]
 name = "framebind-android"
 version = "0.1.0"
 dependencies = [
  "accesskit",
- "accesskit_android",
+ "framebind-accesskit-android",
  "framebind-core",
  "framebind-gallery",
  "framebind-host",

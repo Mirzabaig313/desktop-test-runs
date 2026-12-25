@@ -13,7 +13,7 @@ use std::rc::{Rc, Weak};
 use framebind_render::color::Rgba;
 use framebind_render::geometry::Rect;
 use framebind_render::scene::{Quad, Scene};
-use framebind_text::{CaretBox, EditBuffer, TextLayout, TextLine, TextPainter};
+use framebind_text::{CaretBox, EditBuffer, TextLayout, TextLine, TextPainter, TextTurn};
 
 use crate::element::{ElementId, TextContent, Tree, wipe};
 use crate::reactive::{Signal, effect, signal, untrack};
@@ -716,15 +716,16 @@ pub(crate) struct EditPlace {
 }
 
 /// Paints an editable's text with its marks (see [`BuildCx::editable`] for the order) and
-/// records what it used.
+/// records what it used. `turn` is the text's, for the painter.
 pub(crate) fn paint(
     scene: &mut Scene,
     painter: &mut TextPainter,
     edit: &mut EditDecor,
     layout: Rc<TextLayout>,
     place: &EditPlace,
+    turn: &mut TextTurn,
 ) {
-    let pushed = push_marks(scene, painter, &edit.marks, &layout, place);
+    let pushed = push_marks(scene, painter, &edit.marks, &layout, place, turn);
     record_geometry(edit, layout, place, pushed);
 }
 
@@ -742,6 +743,7 @@ fn push_marks(
     m: &EditMarks,
     layout: &TextLayout,
     place: &EditPlace,
+    turn: &mut TextTurn,
 ) -> PushedMarks {
     let EditPlace {
         origin,
@@ -771,7 +773,7 @@ fn push_marks(
         }
     }
     if color.3 > 0 && layout.lines.iter().any(|l| !l.glyphs.is_empty()) {
-        painter.draw_layout_scaled(scene, layout, origin, zoom, color);
+        painter.draw_field_layout(scene, layout, origin, zoom, color, turn);
     }
     let composing = fade(m.colors.composing, opacity);
     if let Some(c) = m

@@ -6,6 +6,7 @@ use super::outline::{
 use super::png::tests::fonts::{
     be16, be32, cff_font, font_of, name_table, square_charstring, tables,
 };
+use super::work::Work;
 use super::*;
 use crate::font::panic_on_call;
 use crate::test_support::{colr_font_with, composite_bomb, latin_bytes, latin_glyph};
@@ -37,7 +38,7 @@ fn far_control_glyph() -> Vec<u8> {
 
 /// `font` (a single face with `glyf` outlines) with each glyph of `outlines` replaced by its
 /// data: `glyf` and `loca` rebuilt with long offsets, which `head` then names.
-fn with_glyphs(font: &[u8], outlines: &[(u16, &[u8])]) -> Vec<u8> {
+pub(crate) fn with_glyphs(font: &[u8], outlines: &[(u16, &[u8])]) -> Vec<u8> {
     let mut tables = tables(font);
     let find = |tables: &[([u8; 4], Vec<u8>)], tag: &[u8; 4]| {
         tables.iter().position(|t| &t.0 == tag).expect("the table")
@@ -99,7 +100,7 @@ fn empty_contours_glyph(contours: i16) -> Vec<u8> {
 }
 
 /// A composite glyph of `count` copies of `glyph`, each at (0, 0).
-fn composite_of(glyph: u16, count: usize) -> Vec<u8> {
+pub(super) fn composite_of(glyph: u16, count: usize) -> Vec<u8> {
     const ARGS_ARE_XY_VALUES: u16 = 0x0002;
     const MORE_COMPONENTS: u16 = 0x0020;
     let mut g = Vec::new();
@@ -124,13 +125,18 @@ fn settings(px: f32, max_side_px: u32) -> OutlineSettings {
     }
 }
 
+/// Fills the outline drawn last into `scratch`, within the budget of a glyph of its own.
+fn fill(scratch: &mut OutlineScratch, settings: OutlineSettings) -> Drawn {
+    outline::fill(scratch, settings, &Work::of_glyph(settings.px))
+}
+
 /// `glyph` of `font` through the outline path alone, as the grey path draws it.
 fn draw_outline(font: &Font, glyph: u16, settings: OutlineSettings) -> Option<Drawn> {
     let mut scratch = OutlineScratch::default();
     font.call(|model| outline::draw(model, glyph, settings, &mut scratch))
 }
 
-fn request(glyph: u16, px: f32, format: ColorFormat, max_grey_px: u32) -> RasterRequest {
+pub(super) fn request(glyph: u16, px: f32, format: ColorFormat, max_grey_px: u32) -> RasterRequest {
     RasterRequest {
         glyph,
         px,
@@ -141,7 +147,7 @@ fn request(glyph: u16, px: f32, format: ColorFormat, max_grey_px: u32) -> Raster
     }
 }
 
-fn rasterise_alone(font: &Font, request: &RasterRequest) -> Option<Raster> {
+pub(super) fn rasterise_alone(font: &Font, request: &RasterRequest) -> Option<Raster> {
     let look = weight::Raster::default();
     let mut scratch = RasterScratch::default();
     rasterise(font, &mut scratch, request, &look)
@@ -152,13 +158,13 @@ fn far_control_points_are_refused_before_any_bitmap() {
     let font = far_control_font();
     let o = latin_glyph('O');
     // At 17 px the control box is 510 px tall and the curve half that: a 256 px atlas holds
-    // the curve and not the box. zeno is never given it.
-    let fills = outline::zeno_fills();
+    // the curve and not the box. It is never filled.
+    let fills = fill::fills();
     assert!(matches!(
         draw_outline(&font, o, settings(17.0, 256)),
         Some(Drawn::TooBig)
     ));
-    assert_eq!(outline::zeno_fills(), fills);
+    assert_eq!(fill::fills(), fills);
     assert!(matches!(
         draw_outline(&font, o, settings(17.0, 1024)),
         Some(Drawn::Coverage(_))
@@ -181,14 +187,14 @@ fn far_control_points_are_refused_before_any_bitmap() {
 #[test]
 fn outline_memory_past_its_bound_is_never_grown() {
     let (i, o) = (latin_glyph('I'), latin_glyph('O'));
-    let contours = empty_contours_glyph(i16::MAX);
-    // 128 copies of 32,767 contours: 2 bytes each, 8 MiB, twice the bound.
-    let composite = composite_of(i, 128);
+    let contours = empty_contours_glyph(20_000);
+    // 240 copies of 20,000 contours: 2 bytes each, 9.6 MB, twice the bound.
+    let composite = composite_of(i, 240);
     let bytes = with_glyphs(&latin_bytes(), &[(i, &contours), (o, &composite)]);
     let font = Font::from_bytes(bytes, 0).expect("the font loads");
     let mut scratch = OutlineScratch::default();
     let drawn = font.call(|model| outline::draw(model, o, settings(17.0, 1024), &mut scratch));
-    assert!(matches!(drawn, Some(Drawn::NoOutline)));
+    assert!(matches!(drawn, Some(Drawn::Refused)));
     assert_eq!(scratch.memory_len(), 0, "nothing grown for it");
     // One copy is within the bound, and the memory is grown for it.
     let drawn = font.call(|model| outline::draw(model, i, settings(17.0, 1024), &mut scratch));
@@ -196,7 +202,7 @@ fn outline_memory_past_its_bound_is_never_grown() {
     assert!(scratch.memory_len() > 0 && scratch.memory_len() <= MAX_OUTLINE_MEMORY_BYTES);
     // Through the painter: drawn blank, the font kept.
     let raster = rasterise_alone(&font, &request(o, 17.0, ColorFormat::Mono, 1024));
-    assert!(matches!(raster, Some(Raster::Grey(b)) if b.w == 0));
+    assert!(matches!(raster, Some(Raster::Refused)));
     assert!(!font.is_retired());
 }
 
@@ -260,8 +266,8 @@ fn ring_glyph(n: usize) -> Vec<u8> {
 }
 
 #[test]
-fn colr_glyphs_past_their_outline_budget_are_refused() {
-    use crate::colr::{self, ColrGlyph, MAX_COLOR_GLYPH_POINTS};
+fn colr_glyphs_past_their_work_draw_the_outline() {
+    use crate::colr::{self, ColrGlyph};
     use crate::test_support::{SOLID, with_table};
     let (i, o) = (latin_glyph('I'), latin_glyph('O'));
     // "I" is a ring of 8,000 points; "O" paints it in `layers` layers. With no clip list, the
@@ -285,16 +291,62 @@ fn colr_glyphs_past_their_outline_budget_are_refused() {
         let mut scratch = OutlineScratch::default();
         font.call(|model| colr::draw(model, o, 32.0, &mut scratch, colr::Records::Graph))
     };
-    // 65 layers spend 1,040,000 points, within the budget of 1,048,576: drawn.
-    const { assert!(2 * 65 * 8_000 <= MAX_COLOR_GLYPH_POINTS) };
-    let within = font_of_layers(65);
+    let within = font_of_layers(7);
     assert!(matches!(draw(&within), Some(ColrGlyph::Drawn { .. })));
-    // 66 layers spend 1,056,000: the painting's last outline passes the budget, and is not
-    // kept; the glyph falls back to its outline.
-    const { assert!(2 * 66 * 8_000 > MAX_COLOR_GLYPH_POINTS) };
-    let past = font_of_layers(66);
+    // 255 layers draw 4,080,000 points, more work than a colour glyph's outlines may cost.
+    let past = font_of_layers(255);
     assert!(matches!(draw(&past), Some(ColrGlyph::Failed)));
+    let raster = rasterise_alone(&past, &request(o, 32.0, ColorFormat::ColrV1, 1024));
+    assert!(matches!(raster, Some(Raster::Grey(b)) if b.w > 0));
     assert!(!past.is_retired());
+}
+
+/// An outline that leaves the canvas is flattened and clipped to it: each point is paid for when it
+/// is made, 20 units, besides what reading it and filling it cost.
+#[test]
+fn flattening_an_outline_is_paid_for() {
+    use crate::colr::{self, ColrGlyph};
+    use crate::test_support::SOLID;
+    let (i, o) = (latin_glyph('I'), latin_glyph('O'));
+    let ring = ring_glyph(8_000);
+    let base = with_glyphs(&latin_bytes(), &[(i, &ring)]);
+    // "O" paints the ring in `layers` layers, in a clip box that holds its left part.
+    let is_drawn = |layers: u8| {
+        let mut paints = vec![1, layers, 0, 0, 0, 0, 10, 0, 0, 6];
+        paints.extend(i.to_be_bytes());
+        paints.extend(SOLID);
+        let color = colr_font_with(&[(o, 0)], &paints, &vec![6; usize::from(layers)], &[], &[]);
+        let mut all = tables(&base);
+        for (tag, mut table) in tables(&color) {
+            if &tag == b"COLR" {
+                // The clip list: format 1, one record for "O", its box at 12 from the list.
+                let at = table.len() as u32;
+                table[22..26].copy_from_slice(&at.to_be_bytes());
+                table.extend([1, 0, 0, 0, 1]);
+                table.extend([o.to_be_bytes(), o.to_be_bytes()].concat());
+                table.extend([0, 0, 12, 1]);
+                table.extend([0i16, 0, 500, 800].iter().flat_map(|v| v.to_be_bytes()));
+            }
+            if &tag == b"COLR" || &tag == b"CPAL" {
+                all.push((tag, table));
+            }
+        }
+        let font = Font::from_bytes(font_of(all), 0).expect("the font loads");
+        let mut scratch = OutlineScratch::default();
+        match font.call(|model| colr::draw(model, o, 32.0, &mut scratch, colr::Records::Graph)) {
+            Some(ColrGlyph::Drawn { w, .. }) => {
+                assert!(w <= 18, "the clip box is 16 px wide: {w}");
+                true
+            }
+            other => {
+                assert!(matches!(other, Some(ColrGlyph::Failed)));
+                false
+            }
+        }
+    };
+    // About 360,000 units a layer, 160,000 of them for its points, of a budget of 2,964,000.
+    assert!(is_drawn(8));
+    assert!(!is_drawn(10));
 }
 
 #[test]
@@ -328,20 +380,21 @@ fn outline_lists_past_their_bound_stay_bounded() {
     let lists = |scratch: &OutlineScratch| scratch.held_bytes();
     let mut scratch = OutlineScratch::default();
     circle(&mut scratch, MAX_OUTLINE_POINTS);
+    // More points than the budget of a glyph pays for: the lists have a bound of their own.
     assert!(matches!(
-        outline::fill(&mut scratch, settings(17.0, 1024)),
+        outline::fill(&mut scratch, settings(17.0, 1024), &Work::new(u64::MAX)),
         Drawn::Coverage(_)
     ));
     let at_the_bound = lists(&scratch);
     // Four times as many points: nothing past the bound is kept, and the glyph is blank.
     let mut scratch = OutlineScratch::default();
     circle(&mut scratch, 4 * MAX_OUTLINE_POINTS);
-    let fills = outline::zeno_fills();
+    let fills = fill::fills();
     assert!(matches!(
-        outline::fill(&mut scratch, settings(17.0, 1024)),
+        fill(&mut scratch, settings(17.0, 1024)),
         Drawn::Blank
     ));
-    assert_eq!(outline::zeno_fills(), fills);
+    assert_eq!(fill::fills(), fills);
     assert!(
         lists(&scratch) <= at_the_bound,
         "the lists grew past the bound"
@@ -366,16 +419,6 @@ fn wipe_overwrites_and_frees_the_kept_outline() {
     assert!(held > 0);
     assert_eq!(crate::atlas::wiped_by(|| scratch.wipe()), held);
     assert_eq!(scratch.held_bytes(), 0);
-}
-
-/// zeno keeps the cells and rows of the last shape it filled in lists no call overwrites, so the
-/// wipe gives the painter a new scratch and the old blocks go back to the allocator.
-#[test]
-fn wipe_replaces_zenos_scratch() {
-    let mut scratch = OutlineScratch::default();
-    let before = outline::zeno_renewals();
-    scratch.wipe();
-    assert_eq!(outline::zeno_renewals(), before + 1);
 }
 
 /// A list that outgrows its block moves to a new one and wipes the old, so growing leaves no
@@ -462,15 +505,12 @@ fn a_non_finite_outline_is_blank() {
         pen.line_to(bad, 5.0);
         pen.line_to(5.0, 0.0);
         pen.close();
-        let fills = outline::zeno_fills();
+        let fills = fill::fills();
         assert!(
-            matches!(
-                outline::fill(&mut scratch, settings(17.0, 1024)),
-                Drawn::Blank
-            ),
+            matches!(fill(&mut scratch, settings(17.0, 1024)), Drawn::Blank),
             "{bad}"
         );
-        assert_eq!(outline::zeno_fills(), fills, "zeno is never given it");
+        assert_eq!(fill::fills(), fills, "it is never filled");
     }
     // The same contour with finite points draws.
     let mut scratch = OutlineScratch::default();
@@ -480,7 +520,7 @@ fn a_non_finite_outline_is_blank() {
     pen.line_to(5.0, 0.0);
     pen.close();
     assert!(matches!(
-        outline::fill(&mut scratch, settings(17.0, 1024)),
+        fill(&mut scratch, settings(17.0, 1024)),
         Drawn::Coverage(b) if b.w == 5 && b.h == 5
     ));
 }
@@ -488,7 +528,7 @@ fn a_non_finite_outline_is_blank() {
 #[test]
 fn a_bold_outline_turned_non_finite_is_blank() {
     // Points so far apart that an edge between them is longer than an `f32` holds: emboldening
-    // turns them into NaN, which zeno is never given.
+    // turns them into NaN, which are never filled.
     let draw = |embolden_px| {
         let mut scratch = OutlineScratch::default();
         let mut pen = scratch.pen();
@@ -500,15 +540,15 @@ fn a_bold_outline_turned_non_finite_is_blank() {
             embolden_px,
             ..settings(17.0, 1024)
         };
-        outline::fill(&mut scratch, settings)
+        fill(&mut scratch, settings)
     };
-    let fills = outline::zeno_fills();
+    let fills = fill::fills();
     assert!(matches!(draw(1.0), Drawn::Blank));
     assert!(
         matches!(draw(0.0), Drawn::TooBig),
         "finite, and far too big"
     );
-    assert_eq!(outline::zeno_fills(), fills, "zeno is never given either");
+    assert_eq!(fill::fills(), fills, "neither is filled");
 }
 
 #[test]
@@ -631,15 +671,9 @@ fn strike_fonts_fall_to_layers_then_outline() {
 
 #[test]
 fn strike_fonts_paint_graphs_after_the_strike() {
-    use crate::test_support::{
-        SOLID, cbdt_font_bytes, colr_v1_list_table, cpal_table, glyph_over, with_table,
-    };
     // The strike holds "O"; "H" has a version 1 paint graph (a red fill of "O"), "I" nothing.
     let (o, i, h) = (latin_glyph('O'), latin_glyph('I'), latin_glyph('H'));
-    let mut colr = colr_v1_list_table(&[(h, 10)]);
-    colr.extend(glyph_over(&SOLID));
-    let with_colr = with_table(&cbdt_font_bytes(false, 2, 5), b"COLR", &colr);
-    let bytes = with_table(&with_colr, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]));
+    let bytes = crate::test_support::strike_font_with_graph_bytes();
     let font = Font::from_bytes(bytes, 0).expect("font");
     assert_eq!(font.color_format(), ColorFormat::Bitmap);
     let at = |glyph| rasterise_alone(&font, &request(glyph, 32.0, ColorFormat::Bitmap, 1024));
@@ -733,15 +767,17 @@ fn broken_layers_draw_the_outline() {
 }
 
 #[test]
-fn charstring_layers_past_their_bound_draw_the_outline() {
-    use crate::colr::{self, ColrGlyph, MAX_CHARSTRING_OUTLINES};
+fn charstring_layers_past_their_work_draw_the_outline() {
+    use crate::colr::{self, ColrGlyph};
     use crate::test_support::{colr_table, cpal_table, with_table};
-    // "H" is `layers` layers of "O", a square drawn by a `CFF` charstring. Each layer is drawn
-    // twice, by the bounds pass and by the painting.
+    // "H" is `layers` layers of "O", a square drawn by a `CFF` charstring of 30,000 bytes that
+    // push a number and drop it. Each layer is read twice, by the bounds pass and by the
+    // painting.
     let (h, o) = (latin_glyph('H'), latin_glyph('O'));
+    let long = [[139, 12, 18].repeat(10_000), square_charstring()].concat();
+    let base = cff_font(&[(o, long), (h, square_charstring())]);
     let font_of_layers = |layers: usize| {
         let colr = colr_table(0, &[(h, &vec![(o, 0u16); layers])]);
-        let base = cff_font(&[(o, square_charstring()), (h, square_charstring())]);
         let bytes = with_table(
             &with_table(&base, b"COLR", &colr),
             b"CPAL",
@@ -753,23 +789,38 @@ fn charstring_layers_past_their_bound_draw_the_outline() {
         let mut scratch = OutlineScratch::default();
         font.call(|model| colr::draw(model, h, 32.0, &mut scratch, colr::Records::Layers))
     };
-    let most = MAX_CHARSTRING_OUTLINES / 2;
-    let within = font_of_layers(most);
-    assert!(matches!(draw(&within), Some(ColrGlyph::Drawn { .. })));
-    let past = font_of_layers(most + 1);
+    assert!(matches!(
+        draw(&font_of_layers(3)),
+        Some(ColrGlyph::Drawn { .. })
+    ));
+    let past = font_of_layers(200);
     assert!(matches!(draw(&past), Some(ColrGlyph::Failed)));
     let raster = rasterise_alone(&past, &request(h, 32.0, ColorFormat::Layers, 1024));
     assert!(matches!(raster, Some(Raster::Grey(b)) if b.w > 0));
     assert!(!past.is_retired());
-    // `glyf` outlines are not counted: as many `glyf` layers draw.
-    let colr = colr_table(0, &[(h, &vec![(o, 0u16); most + 1])]);
-    let bytes = with_table(
-        &with_table(&latin_bytes(), b"COLR", &colr),
-        b"CPAL",
-        &cpal_table(&[[255, 0, 0, 255]]),
-    );
-    let glyf = Font::from_bytes(bytes, 0).expect("the font loads");
-    assert!(matches!(draw(&glyf), Some(ColrGlyph::Drawn { .. })));
+}
+
+/// The strikes of a font are looked through for each glyph: past their bound none is, and the
+/// glyph is drawn from its outline.
+#[test]
+fn too_many_strikes_are_not_searched() {
+    use super::png::decodes;
+    use super::png::tests::fonts::SbixEntry;
+    use super::strike::MAX_STRIKE_TABLES;
+    let o = latin_glyph('O');
+    let image = strike_png(4, 4, &solid(16, [9, 9, 9, 255]));
+    let entries = [SbixEntry::png(o, &image)];
+    let font = |strikes: usize| {
+        let mut all: Vec<(u16, &[SbixEntry<'_>])> = vec![(1, &[]); strikes - 1];
+        all.push((32, &entries));
+        sbix_font(&all)
+    };
+    let before = decodes();
+    let drawn = strike_at(&font(MAX_STRIKE_TABLES), o, 32.0);
+    assert!(matches!(drawn, Some(Raster::Color(b)) if b.w == 4));
+    let drawn = strike_at(&font(MAX_STRIKE_TABLES + 1), o, 32.0);
+    assert!(matches!(drawn, Some(Raster::Grey(b)) if b.w > 0));
+    assert_eq!(decodes(), before + 1);
 }
 
 /// A `w` x `h` RGBA PNG of `rgba`, filtered with Paeth and compressed with Huffman codes of its
@@ -829,7 +880,7 @@ fn the_strike_path_draws_at_any_size() {
 }
 
 /// The decoder's rows are wiped after the bitmap is made, and at a scale the decoded image and
-/// the first pass too; the scaled image is the bitmap.
+/// the rows between the scaling's passes too; the scaled image is the bitmap.
 #[test]
 fn strike_buffers_are_wiped_after_drawing() {
     use crate::atlas::wiped_by;
@@ -841,10 +892,12 @@ fn strike_buffers_are_wiped_after_drawing() {
     let mut drawn = None;
     assert_eq!(wiped_by(|| drawn = strike_at(&font, o, 32.0)), tail);
     assert!(matches!(&drawn, Some(Raster::Color(b)) if b.w == 32));
-    let (decoded, across) = (32 * 32 * 4, 16 * 32 * 4);
+    // The scaling's floats, for windows of 8 pixels: a source row of 32 pixels and room for a
+    // window, 8 each, and 10 rows of 16 pixels, 4 each (the 8 kept, and each pass's sums).
+    let (decoded, between) = (32 * 32 * 4, (40 * 8 + 10 * 16 * 4) * 4);
     assert_eq!(
         wiped_by(|| drawn = strike_at(&font, o, 16.0)),
-        tail + decoded + across
+        tail + decoded + between
     );
     assert!(matches!(drawn, Some(Raster::Color(b)) if b.w == 16));
 }
@@ -1131,9 +1184,51 @@ fn the_closing_verb_wipes_the_block_growth_leaves() {
     }
     let (lists, _) = crate::wrap::list_wipes();
     assert!(matches!(
-        outline::fill(&mut scratch, settings(17.0, 1024)),
+        fill(&mut scratch, settings(17.0, 1024)),
         Drawn::Coverage(_) | Drawn::Blank
     ));
     let (after, _) = crate::wrap::list_wipes();
     assert_eq!(after - lists, 1, "the 64 verbs filled their block");
+}
+
+/// The room a large glyph needs in the grid outlines are filled in is not kept after it.
+#[test]
+fn a_large_glyph_leaves_no_large_grid() {
+    let font = crate::test_support::latin_font();
+    let mut scratch = OutlineScratch::default();
+    let mut held_after = |px| {
+        let settings = settings(px, 1024);
+        let drawn =
+            font.call(|model| outline::draw(model, latin_glyph('O'), settings, &mut scratch));
+        assert!(matches!(drawn, Some(Drawn::Coverage(_))));
+        scratch.held_bytes()
+    };
+    // The outline has as many points at every size. The first large glyph leaves 32 blocks of 104
+    // bytes.
+    let small = held_after(17.0);
+    assert_eq!(held_after(400.0), small + 32 * 104);
+    assert_eq!(held_after(17.0), small + 32 * 104);
+    assert_eq!(held_after(400.0), small + 32 * 104);
+}
+
+/// Every premultiplied color under every alpha, in each place of four pixels and in what is left
+/// over, against the division in whole numbers.
+#[test]
+fn straight_colors_are_rounded_whole_divisions() {
+    let straight = |c: u8, a: u8| match u32::from(a) {
+        0 => 0,
+        a => ((u32::from(c) * 255 + a / 2) / a).min(255) as u8,
+    };
+    for a in 0..=255 {
+        let mut pixels: Vec<u8> = (0..=255u8)
+            .flat_map(|c| [c, c.wrapping_add(85), c.wrapping_mul(7), a])
+            .chain([9, 1, 3, a, 0, 200, 30, a])
+            .collect();
+        let each: Vec<u8> = pixels
+            .chunks(4)
+            .flat_map(|p| [straight(p[0], a), straight(p[1], a), straight(p[2], a), a])
+            .collect();
+        super::unpremultiply(&mut pixels);
+        assert_eq!(pixels, each, "alpha {a}");
+    }
 }

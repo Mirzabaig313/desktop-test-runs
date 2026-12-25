@@ -3,14 +3,15 @@
 //! sub-rectangle), what is drawn into it (its backdrop), whether the last frame's blur of a layer
 //! still holds (the backdrop key), the steps that draw and blur each layer before the main pass,
 //! and how a frame's damage grows for partial redraw. [`GlassPlan::make`] makes it without a
-//! device and allocates nothing after [`GlassPlan::new`]; no backend carries it out.
+//! device and allocates nothing after [`GlassPlan::new`]. The Metal backend carries it out
+//! (`metal/glass/`), and the reference (`testing/reference/glass/pass.rs`); Vulkan does not.
 //!
 //! **Draw positions.** The plan walks the scene's instances in draw order, batch by batch as
 //! [`Scene::for_each_batch`] gives them, with pictures left out (no backend draws one). An
 //! instance's extent is the damage module's: its reach snapped out to whole pixels and cut to its
 //! clip ([`clipped_extent`]). A glass surface's reach is the scene's ([`glass_reach`]: its
-//! visible part grown by the level plan's [`reach_px`](crate::glass::reach_px) and its lens), cut
-//! to the surface and snapped out.
+//! visible part and what its lens reads, grown by the level plan's
+//! [`reach_px`](crate::glass::reach_px)), cut to the surface and snapped out.
 //!
 //! **Glass layers.** Each glass surface reads what is drawn before it, except the shadows of its
 //! own scene layer (its own shadow; `Scene::push_glass`). A glass layer starts at a surface and
@@ -48,13 +49,13 @@
 //! 2 x 2 surface px.
 //!
 //! **The half-size texel's footprint.** The backdrop pass maps target texel `t` of a region to
-//! surface px `2 * (origin_half + t - region) + 1`: the corner of the 2 x 2 surface pixels the
-//! texel covers. The position shaders write a pixel from one sample at that point: a quad and a
-//! line cover it up to half a pixel past their edge (`clamp(0.5 - d, 0, 1)`), a shadow's
-//! extent holds its blur, a glyph samples its atlas inside its own bounds. So a texel reads
-//! nothing farther than one surface px from its centre, which is
-//! [`HALF_TEXEL_FOOTPRINT_PX`](crate::glass::HALF_TEXEL_FOOTPRINT_PX); the backdrop shaders do
-//! not exist, and the shader work that adds them checks this again.
+//! surface px `2 * (origin_half + t - region) + 0.5` ([`GlassSurface::surface_map`]): the centre of
+//! the first of the 2 x 2 surface pixels the texel covers. The backdrop shaders
+//! (`shaders/backdrop.rs`) are the position shaders, which write a pixel from one sample at that
+//! point, so a quad and a shadow give the texel what they give that surface pixel. A glyph, a line
+//! and a quad thinner than two pixels give it their mean over its four pixels, whose centres lie
+//! within one surface px. So a texel holds nothing farther than one surface px from where it is
+//! drawn, which is [`HALF_TEXEL_FOOTPRINT_PX`](crate::glass::HALF_TEXEL_FOOTPRINT_PX).
 //!
 //! **The backdrop key.** Each layer has one 64-bit key: FNV-1a 64 chained over the surface's
 //! size and clear colour, each surface's index, allocation, region, origin and level plan, and
@@ -74,9 +75,10 @@
 //!
 //! **Damage.** For partial redraw, a frame's damage that meets a surface's reach grows by the
 //! pixels that surface draws ([`GlassPlan::grow_damage`]); damage that meets no reach leaves the
-//! glass out of the region. The damage walk is given each surface's fallback quad, which is what
-//! every backend draws, so a change of its tint, blur or lens alone is no damage: a backend that
-//! runs the pass gives the walk the placed [`GlassInstance`] in its stead.
+//! glass out of the region. The damage walk is given what each surface is drawn as
+//! ([`GlassForm`](super::GlassForm)): its fallback quad, whose bytes hold no tint, blur or lens, so a
+//! change of one alone is no damage; or the placed [`GlassInstance`], whose bytes hold them all. No
+//! backend grows its damage with this: Metal draws every frame in full.
 
 use bytemuck::{Pod, bytes_of};
 
@@ -86,7 +88,7 @@ use crate::geometry::Size;
 use crate::glass::{LevelPlan, MAX_BLUR_LEVELS, Pass};
 use crate::instances::{
     ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, ShadowInstance,
-    glass_fallback_of, quad_instance_of,
+    glass_fallback_of, glass_instance_of, pack_origin, quad_instance_of,
 };
 use crate::scene::{Kind, NO_CLIP, Scene, glass_plan, glass_reach};
 use crate::testing::reference::fnv1a_64;
@@ -131,6 +133,15 @@ pub(crate) const WARN_GLASS_TARGET: &str = "GlassTargetFull";
 /// Noted once in a frame with a layer past [`MAX_BACKDROP_INSTANCES`].
 pub(crate) const WARN_GLASS_BACKDROP: &str = "GlassBackdropFull";
 
+/// The warnings of a frame that draws a surface as its fallback for one of the plan's bounds.
+#[cfg(target_vendor = "apple")]
+pub(crate) const BOUND_WARNINGS: [&str; 4] = [
+    WARN_GLASS_LAYERS,
+    WARN_GLASS_SURFACES,
+    WARN_GLASS_TARGET,
+    WARN_GLASS_BACKDROP,
+];
+
 /// No open run.
 const NO_RUN: u32 = u32::MAX;
 
@@ -163,6 +174,48 @@ pub(crate) struct GlassSurface {
     fallback: bool,
     /// The run of its backdrop that the next instance may extend, or [`NO_RUN`].
     open_run: u32,
+}
+
+/// How a backdrop target's pixels map to the surface's for one glass surface's draws: a target
+/// position times `scale`, plus `origin`, is the surface position in px. The two are the push
+/// block's `surface_origin` and `surface_scale`, which the backdrop variants read in both stages
+/// (`shaders/backdrop.rs`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SurfaceMap {
+    /// The surface position that the target's corner maps to. It lies outside the surface (below 0
+    /// too) when the surface's place is not at the target's corner.
+    pub(crate) origin: [f32; 2],
+    /// Surface px to one target pixel.
+    pub(crate) scale: f32,
+}
+
+/// How many surface pixels a backdrop target's pixel covers on each axis: it is half the size.
+const BACKDROP_SCALE: i64 = 2;
+
+/// How far before its own centre a backdrop target's pixel is drawn, in surface px: its centre is
+/// the corner between four surface pixels, and half a pixel before it is the centre of the first of
+/// them. There every shape covers a pixel as it does in the main pass: two shapes that meet on a
+/// pixel's edge leave no seam between them, and the last pixel of a surface of an odd size is on
+/// the surface. The composite adds the quarter of a texel back (`glass.wgsl`).
+const SAMPLE_SHIFT_PX: f32 = 0.5;
+
+impl GlassSurface {
+    /// How its backdrop's draws map the target's pixels to the surface's: the place's corner holds
+    /// the half-size texel [`GlassSurface::origin_half`]. The centre of target pixel `region.x + i`
+    /// maps to surface px `2 * (origin_half[0] + i) + 0.5`, the centre of the first surface pixel
+    /// it covers ([`SAMPLE_SHIFT_PX`]). Multiples of a half, exact in `f32`.
+    pub(crate) fn surface_map(&self) -> SurfaceMap {
+        let origin = |half: u32, place: u32| {
+            (BACKDROP_SCALE * (i64::from(half) - i64::from(place))) as f32 - SAMPLE_SHIFT_PX
+        };
+        SurfaceMap {
+            origin: [
+                origin(self.origin_half[0], self.region.x),
+                origin(self.origin_half[1], self.region.y),
+            ],
+            scale: BACKDROP_SCALE as f32,
+        }
+    }
 }
 
 /// A glass layer: surfaces that share one backdrop target.
@@ -206,11 +259,13 @@ impl GlassLayer {
     }
 
     /// The instance draws of its backdrops.
+    #[cfg(test)]
     pub(crate) fn instances(&self) -> usize {
         self.instances
     }
 
     /// Its backdrop key.
+    #[cfg(test)]
     pub(crate) fn key(&self) -> u64 {
         self.key
     }
@@ -218,6 +273,17 @@ impl GlassLayer {
     /// Whether the last frame's blur of it holds: no step draws or blurs it.
     pub(crate) fn reused(&self) -> bool {
         self.reused
+    }
+
+    /// Whether a surface of it draws as glass: its backdrops are within the bound, and one of them
+    /// has a place.
+    pub(crate) fn is_live(&self) -> bool {
+        !self.full && self.target.w > 0
+    }
+
+    /// Whether the plan has steps that draw and blur it.
+    fn has_steps(&self) -> bool {
+        self.is_live() && !self.reused
     }
 }
 
@@ -388,8 +454,7 @@ impl GlassPlan {
         self.pack();
         self.fill(scene, facts);
         for (i, layer) in self.layers[..self.layer_count].iter_mut().enumerate() {
-            let live = !layer.full && layer.target.w > 0;
-            layer.reused = keys.reuse(i, live.then_some(layer.key));
+            layer.reused = keys.reuse(i, layer.is_live().then_some(layer.key));
         }
     }
 
@@ -405,6 +470,7 @@ impl GlassPlan {
     }
 
     /// The runs of `surface`'s backdrop, in draw order.
+    #[cfg(test)]
     pub(crate) fn backdrop(&self, surface: usize) -> impl Iterator<Item = BackdropRun> + '_ {
         self.runs
             .iter()
@@ -441,11 +507,54 @@ impl GlassPlan {
         Some([r.x, r.y, r.w, r.h].map(|v| v as f32))
     }
 
-    /// Writes glass `glass`'s place in its layer's target into its instance; all 0 for one that
-    /// draws its fallback fill. The packer calls it before the damage walk hashes the instance,
-    /// so a place that moves is a change of the instance's bytes.
+    /// How many slots the ring's placed array has for the plan: one for each surface given a layer,
+    /// in [`GlassPlan::surfaces`]' order.
+    pub(crate) fn placed_count(&self) -> u32 {
+        self.surfaces.len() as u32
+    }
+
+    /// Where glass `glass` is drawn from when it draws as glass: its slot in the placed array and its
+    /// glass layer. `None` when it draws its fallback fill.
+    pub(crate) fn placed(&self, glass: usize) -> Option<(u32, u8)> {
+        let slot = self
+            .surfaces
+            .binary_search_by_key(&glass, |s| s.glass as usize);
+        let surface = self.live_surface(glass)?;
+        Some((slot.ok()? as u32, surface.layer))
+    }
+
+    /// The instance of each slot of the placed array, in order: each surface's, placed. One that
+    /// turned to its fallback when it was packed has no place, and nothing draws its slot.
+    pub(crate) fn placed_instances(&self, scene: &Scene) -> impl Iterator<Item = GlassInstance> {
+        self.surfaces.iter().map(|s| {
+            let glass = s.glass as usize;
+            let mut instance = glass_instance_of(&scene.glass[glass]);
+            self.place(glass, &mut instance);
+            instance
+        })
+    }
+
+    /// The surfaces of the layers whose blur is the last frame's.
+    pub(crate) fn reused_surfaces(&self) -> usize {
+        let reused = |s: &&GlassSurface| self.layers[usize::from(s.layer)].reused;
+        let live = |s: &&GlassSurface| self.live_surface(s.glass as usize).is_some();
+        self.surfaces.iter().filter(live).filter(reused).count()
+    }
+
+    /// Whether [`GlassPlan::steps`] gives any step.
+    pub(crate) fn has_steps(&self) -> bool {
+        self.layers().iter().any(GlassLayer::has_steps)
+    }
+
+    /// Writes glass `glass`'s place in its layer's target into its instance, with the half-size
+    /// texel of the surface at the place's corner; all 0 for one that draws its fallback fill. The
+    /// packer calls it before the damage walk hashes the instance, so a place that moves is a
+    /// change of the instance's bytes.
     pub(crate) fn place(&self, glass: usize, instance: &mut GlassInstance) {
         instance.backdrop = self.backdrop_of(glass).unwrap_or([0.0; 4]);
+        instance.backdrop_origin = self
+            .live_surface(glass)
+            .map_or(0, |surface| pack_origin(surface.origin_half));
     }
 
     /// Notes each bound the frame reached, once.
@@ -468,7 +577,7 @@ impl GlassPlan {
     /// plan has that level. A layer of one-level plans has no blur pass.
     pub(crate) fn steps(&self, emit: &mut impl FnMut(GlassStep)) {
         for (i, layer) in self.layers().iter().enumerate() {
-            if layer.reused || layer.full || layer.target.w == 0 {
+            if !layer.has_steps() {
                 continue;
             }
             let id = i as u8;
@@ -533,6 +642,13 @@ impl GlassPlan {
     /// ([`crate::damage::MAX_DAMAGE_PERCENT`]), so the caller checks it again on the grown region
     /// and draws a full frame past it. A backend that draws every surface as its fallback quad
     /// does not call it: that quad reads no backdrop.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no backend redraws a part of a frame with the glass pass on it"
+        )
+    )]
     pub(crate) fn grow_damage(&self, damage: Damage) -> Damage {
         let Damage::Region(mut region) = damage else {
             return Damage::Full;

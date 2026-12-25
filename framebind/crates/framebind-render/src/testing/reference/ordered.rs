@@ -50,6 +50,7 @@ use super::target::Target;
 use super::{ReferenceAtlases, clamped, clear_pixel, rect_of};
 use crate::clip::snap_clip;
 use crate::color::Rgba;
+use crate::draw_plan::GlassForm;
 use crate::geometry::Size;
 use crate::instances::{OpaqueInstance, QuadInstance};
 use crate::pack::opaque::{
@@ -298,6 +299,7 @@ fn pack_frame(scene: &Scene, surface: Size, ordering: FrameOrdering) -> PackedFr
     let mut runs = Vec::new();
     let split = SplitFrame {
         scene,
+        glass: GlassForm::Fallback,
         surface,
         ordering,
     };

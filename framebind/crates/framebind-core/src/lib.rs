@@ -34,6 +34,8 @@ mod fling;
 mod focus_handle;
 mod gesture;
 mod glass_level;
+mod glass_material;
+mod glass_secrets;
 mod host_actions;
 mod host_values;
 mod icon;
@@ -83,6 +85,8 @@ pub use fling::{
 pub use focus_handle::FocusHandle;
 pub use gesture::{Axis, DOUBLE_TAP_NS, LONG_PRESS_MS, PanEvent, PanPhase};
 pub use glass_level::GlassLevel;
+pub use glass_material::GlassMaterial;
+pub use glass_secrets::MAX_GLASS_SECRETS;
 pub use host_actions::{
     ActionError, Haptic, MAX_SHARE_TEXT_BYTES, MAX_URL_BYTES, URL_SCHEMES, haptic,
     open_app_settings, open_url, share_text,
@@ -103,7 +107,7 @@ pub use scroll_input::{AxisScroll, ScrollInput, ScrollInputPhase};
 pub use semantics::RangeValue;
 pub use semantics::{AccessibilityChange, Adjust, LiveRegion, Role, ScrollStep, Semantics};
 pub use style::{
-    FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, MAX_FOCUS_RING_DP, MAX_TRANSFORM_SCALE,
+    FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, GlassStyle, MAX_FOCUS_RING_DP, MAX_TRANSFORM_SCALE,
     MIN_TRANSFORM_SCALE, ShadowStyle, Transform, Visual,
 };
 pub use system_accent::SystemAccent;
@@ -137,6 +141,8 @@ pub use framebind_render::cost::{ClassCost, FrameCost};
 pub use framebind_render::renderer_config::{RendererConfig, RendererStage, StageChoice};
 pub use framebind_render::report::FrameReport;
 pub use framebind_render::scene::Scene;
+/// What a [`GlassStyle`]'s rim highlight and lift are made of.
+pub use framebind_render::scene::{GlassLift, GlassStop};
 /// The editing model an [`Editable`] shows, for widget crates that only depend on this one.
 pub use framebind_text::{DEFAULT_MAX_LEN_BYTES, EditBuffer, Motion};
 pub use framebind_text::{IconData, IconProblem, TextPainter, TextStyle};

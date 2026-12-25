@@ -2,12 +2,12 @@
 //! opens the field's menu there.
 
 use framebind_core::{
-    EditBuffer, ImeEdit, Key, KeyEvent, Modifiers, PointerButton, PointerEvent, PointerKind,
-    PointerPhase, signal,
+    BuildCx, Dimension, Direction, EditBuffer, ImeEdit, Key, KeyEvent, LayoutStyle, Modifiers,
+    Offsets, PointerButton, PointerEvent, PointerKind, PointerPhase, Position, View, signal,
 };
 
 use super::{Harness, MS, SCALE, at, fill, gap, harness, page};
-use crate::{column, secret_field, text_field};
+use crate::{column, scroll_view, secret_field, text_field};
 
 const TEXT: &str = "hello brave world";
 /// The middle of a one-line field at the window's top, in dp.
@@ -185,16 +185,23 @@ fn a_read_only_field_offers_copy_and_select_all() {
 
 #[test]
 fn a_field_scrolled_sideways_selects_what_shows() {
-    const LONG: &str = "one two three four five six seven eight nine ten eleven twelve";
-    let mut h = harness(200.0, EditBuffer::new(LONG), text_field);
+    // A window the whole menu fits in, and a text wider than it.
+    const WIDTH: f32 = 400.0;
+    const LONG: &str = "one two three four five six seven eight nine ten eleven twelve \
+        thirteen fourteen fifteen sixteen";
+    let mut h = harness(WIDTH, EditBuffer::new(LONG), text_field);
     h.tap(100.0, MIDDLE, 100);
     h.select(LONG.len(), LONG.len());
     // The end of the text shows: the last word is left of the field's right edge.
-    h.right_click(170.0, MIDDLE);
-    let start = LONG.len() - "twelve".len();
+    h.right_click(WIDTH - 30.0, MIDDLE);
+    let start = LONG.len() - "sixteen".len();
     assert_eq!(h.selection(), start..LONG.len());
     let [left, _, width, _] = h.menu_box();
-    assert!(width > 200.0 || (left >= 0.0 && left + width <= 200.5));
+    assert!(width < WIDTH, "the menu fits: {width}");
+    assert!(
+        left >= 0.0 && left + width <= WIDTH + 0.5,
+        "{left} + {width}"
+    );
 }
 
 #[test]
@@ -210,6 +217,62 @@ fn the_menu_stays_inside_what_shows_of_a_scroller() {
     let [left, top, width, height] = p.h.menu_box();
     assert!(top + height <= 400.5, "not cut: {top} + {height}");
     assert!(left >= 0.0 && left + width <= 400.5, "{left} + {width}");
+}
+
+/// A scroller at (`left`, `top`) dp, `width` by `height`, over a wide and tall content that holds
+/// a 400 dp field at its own (200, 300), scrolled so the field starts outside it.
+fn field_in_a_small_scroller(left: f32, top: f32, width: f32, height: f32) -> Harness {
+    harness(800.0, EditBuffer::new(TEXT), move |b| {
+        move |cx: &mut BuildCx| {
+            let field = text_field(b).build(cx);
+            let place = cx.element();
+            cx.bind_layout(place, || LayoutStyle {
+                width: Dimension::Dp(400.0),
+                shrink: 0.0,
+                ..LayoutStyle::default()
+            });
+            cx.set_children(place, &[field]);
+            let scroll = scroll_view((gap(300.0), move |_: &mut BuildCx| place, gap(600.0)))
+                .offset(signal(280.0))
+                .build(cx);
+            let window = cx.element();
+            cx.bind_layout(window, move || LayoutStyle {
+                position: Position::Absolute,
+                inset: Offsets {
+                    start: Some(left),
+                    top: Some(top),
+                    ..Offsets::default()
+                },
+                direction: Direction::Column,
+                width: Dimension::Dp(width),
+                height: Dimension::Dp(height),
+                ..LayoutStyle::default()
+            });
+            cx.set_children(window, &[scroll]);
+            window
+        }
+    })
+}
+
+#[test]
+fn the_menu_stays_below_a_scrollers_top() {
+    // 60 dp of room: the menu fits neither below the pointer nor above it.
+    let mut h = field_in_a_small_scroller(100.0, 200.0, 600.0, 60.0);
+    h.right_click(100.0 + at(TEXT, 8), 200.0 + 20.0 + 24.0);
+    assert_eq!(h.labels().len(), 4);
+    let [_, top, _, height] = h.menu_box();
+    assert!(top >= 199.5, "not above the scroller: {top}");
+    assert!(top + height <= 260.5, "nor below it: {top} + {height}");
+}
+
+#[test]
+fn the_menu_stays_right_of_a_scrollers_left() {
+    // Narrower than the menu: its left edge wins.
+    let mut h = field_in_a_small_scroller(100.0, 200.0, 160.0, 400.0);
+    h.right_click(100.0 + 100.0, 200.0 + 20.0 + 24.0);
+    let [left, _, width, _] = h.menu_box();
+    assert!(width > 160.0, "wider than the scroller: {width}");
+    assert!((left - 100.0).abs() < 1.0, "at the scroller's left: {left}");
 }
 
 /// The context-menu key on the focused field, then two frames.

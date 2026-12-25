@@ -112,7 +112,7 @@ pub(super) fn handle_touches(
     });
     open_by_right_click(cx, field, focus, select_at, c);
     // The key changes neither the selection nor the caret, and the focus is here already.
-    cx.on_context_key(field, move || touch.open_menu(None));
+    cx.on_context_key(field, move || touch.open_menu_by_key());
     let select_here = move |x, y| select_at(x, y, None);
     select_by_long_press(cx, field, take_focus, select_here, masked, c);
 }

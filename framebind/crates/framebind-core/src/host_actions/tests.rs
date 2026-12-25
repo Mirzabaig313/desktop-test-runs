@@ -99,6 +99,29 @@ fn a_link_with_a_space_is_refused() {
     assert!(app.take_requests().is_empty(), "nothing queued");
 }
 
+/// A `\` is no character of a link, and parsers read it apart: a browser takes it for `/`, so the
+/// host of the first link is `a.b` there and `evil.org` elsewhere. Refused at every place and for
+/// every scheme; written `%5C` it is taken.
+#[test]
+fn a_link_with_a_backslash_is_refused() {
+    let mut app = app();
+    for url in [
+        "https://a.b\\@evil.org/",
+        "https:\\\\example.org",
+        "https://example.org/a\\b",
+        "https://example.org/?q=\\",
+        "https://example.org/#\\",
+        "mailto:a\\b@example.org",
+        "tel:\\1",
+    ] {
+        assert_eq!(open(&mut app, url), Err(ActionError::BadText), "{url}");
+    }
+    assert!(app.take_requests().is_empty(), "nothing queued");
+    let escaped = "https://example.org/a%5Cb";
+    assert_eq!(open(&mut app, escaped), Ok(()));
+    assert_eq!(app.take_requests(), [open_request(escaped)]);
+}
+
 /// `https://example.org/` and `a`s up to `len` bytes.
 fn link_of(len: usize) -> String {
     let mut url = String::from("https://example.org/");

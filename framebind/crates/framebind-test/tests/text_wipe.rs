@@ -18,8 +18,8 @@
 //! on nothing.
 //!
 //! What no call reaches stays out of this watch: harfrust's digest and glyph set, the room its
-//! lists used past the most items a run showed, the caches of the font's old model, zeno's
-//! scratch and the paint budget's tables (D-SEC-12).
+//! lists used past the most items a run showed, the caches of the font's old model and the paint
+//! budget's tables (D-SEC-12).
 
 use framebind_core::{Rgba, Scene, TextPainter, TextStyle};
 use framebind_test::free_spy::{FreeSpy, watch};

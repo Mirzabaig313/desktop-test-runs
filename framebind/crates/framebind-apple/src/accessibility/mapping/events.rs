@@ -1,13 +1,13 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 
-//! What a change of the tree asks UIKit to be told: a layout change (with the element the app
-//! moved its focus to, when UIKit's focus is elsewhere), the elements that left, and the texts
-//! to speak. The plan is made while the consumer applies an update and is posted later, after
-//! every borrow is gone.
+//! What a change of the tree asks the platform to be told: a layout change (with the element the
+//! app moved its focus to, when the platform's focus is elsewhere), the elements that left, the
+//! controls with a new value (AppKit only), and the texts to speak. The plan is made while the
+//! consumer applies an update and is posted later, after every borrow is gone.
 
 use std::fmt;
 
-use accesskit::{Live, NodeId};
+use accesskit::{Live, NodeId, Role};
 use accesskit_consumer::{FilterResult, NodeRef, TreeChangeHandler, common_filter};
 
 use super::filter::{ElementRule, is_announcement};
@@ -62,13 +62,28 @@ pub(crate) enum LayoutChange {
 #[derive(Default)]
 pub(crate) struct NotificationPlan {
     layout: LayoutChange,
+    moved: bool,
     announcements: Vec<Announcement>,
     removed: Vec<NodeId>,
+    values: Vec<NodeId>,
 }
 
 impl NotificationPlan {
     pub(crate) fn layout_change(&self) -> LayoutChange {
         self.layout
+    }
+
+    /// Whether an element came, went or changed its place, which a focus move alone does not say.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn elements_moved(&self) -> bool {
+        self.moved
+    }
+
+    /// The elements whose value changed, for a platform that is told of them
+    /// ([`PlanBuilder::new`]).
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn values(&self) -> &[NodeId] {
+        &self.values
     }
 
     pub(crate) fn announcements(&self) -> &[Announcement] {
@@ -84,6 +99,7 @@ impl NotificationPlan {
         self.layout == LayoutChange::None
             && self.announcements.is_empty()
             && self.removed.is_empty()
+            && self.values.is_empty()
     }
 }
 
@@ -93,6 +109,7 @@ impl fmt::Debug for NotificationPlan {
             .field("layout", &self.layout)
             .field("announcements", &self.announcements.len())
             .field("removed", &self.removed.len())
+            .field("values", &self.values.len())
             .finish()
     }
 }
@@ -101,13 +118,18 @@ impl fmt::Debug for NotificationPlan {
 pub(crate) struct PlanBuilder {
     /// The element UIKit's own focus is on: the app's focus moving there needs no notice.
     platform_focus: Option<NodeId>,
+    tells_values: bool,
     plan: NotificationPlan,
 }
 
 impl PlanBuilder {
-    pub(crate) fn new(platform_focus: Option<NodeId>) -> PlanBuilder {
+    /// A builder for a platform whose own focus is on `platform_focus`, and which is told of a
+    /// control's new value when `tells_values`: AppKit, whose screen reader says a switch's new
+    /// state on that notification. UIKit has no such notification and reads the value again.
+    pub(crate) fn new(platform_focus: Option<NodeId>, tells_values: bool) -> PlanBuilder {
         PlanBuilder {
             platform_focus,
+            tells_values,
             plan: NotificationPlan::default(),
         }
     }
@@ -117,6 +139,7 @@ impl PlanBuilder {
     }
 
     fn layout_changed(&mut self) {
+        self.plan.moved = true;
         if self.plan.layout == LayoutChange::None {
             self.plan.layout = LayoutChange::Layout;
         }
@@ -171,7 +194,7 @@ fn layout_differs(old_node: &NodeRef, new_node: &NodeRef) -> bool {
         node: &NodeRef<'a>,
     ) -> impl Iterator<Item = accesskit_consumer::FullNodeId> + use<'a> {
         node.children()
-            .filter(|child| child.role() != accesskit::Role::TextRun && !is_announcement(child))
+            .filter(|child| child.role() != Role::TextRun && !is_announcement(child))
             .map(|child| child.id())
     }
     fn rule_differs(old: Option<NodeRef>, new: Option<NodeRef>) -> bool {
@@ -187,6 +210,18 @@ fn layout_differs(old_node: &NodeRef, new_node: &NodeRef) -> bool {
         || old.bounds() != new.bounds()
         || old.transform() != new.transform()
         || !children(old_node).eq(children(new_node))
+}
+
+/// Whether a control's value is another: its on or off, its number, its text or whether it is the
+/// chosen one. A text on the page is no control, and its change is not told: a person who reads
+/// something else is not interrupted.
+fn value_differs(old_node: &NodeRef, new_node: &NodeRef) -> bool {
+    let (old, new) = (old_node.data(), new_node.data());
+    new_node.role() != Role::Label
+        && (old.toggled() != new.toggled()
+            || old.numeric_value() != new.numeric_value()
+            || old.value() != new.value()
+            || old.is_selected() != new.is_selected())
 }
 
 impl TreeChangeHandler for PlanBuilder {
@@ -222,6 +257,10 @@ impl TreeChangeHandler for PlanBuilder {
         let is_element = ElementRule::of(new_node) != ElementRule::Hidden;
         if new_included && is_element && (was_filtered_out || layout_differs(old_node, new_node)) {
             self.layout_changed();
+        }
+        if self.tells_values && is_element && !was_filtered_out && value_differs(old_node, new_node)
+        {
+            self.plan.values.push(new_node.locate().0);
         }
         if new_included
             && new_node.live() != Live::Off

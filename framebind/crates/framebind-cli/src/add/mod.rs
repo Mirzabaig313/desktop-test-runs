@@ -25,7 +25,7 @@ mod markers;
 #[cfg(test)]
 mod tests;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use crate::apk::{find_app, module_folder, ready_workspace, require_cargo, tidy};
@@ -284,7 +284,7 @@ fn inside(folder: &Path, names: &str) -> PathBuf {
 
 /// The path from folder `from` to `to`, both absolute and tidied: `..` for each name of `from`
 /// past their shared start, then the rest of `to`. With no shared start (two Windows drives),
-/// `to` itself.
+/// `to` itself. The names are joined by `/` on every system, as the Gradle file holds them.
 fn relative(from: &Path, to: &Path) -> PathBuf {
     let from: Vec<_> = from.components().collect();
     let to_parts: Vec<_> = to.components().collect();
@@ -296,12 +296,13 @@ fn relative(from: &Path, to: &Path) -> PathBuf {
     if shared == 0 {
         return to.to_path_buf();
     }
-    let mut path: PathBuf = from[shared..].iter().map(|_| "..").collect();
-    path.extend(&to_parts[shared..]);
-    if path.as_os_str().is_empty() {
-        path.push(".");
+    let climbs = from[shared..].iter().map(|_| OsStr::new(".."));
+    let descends = to_parts[shared..].iter().map(|part| part.as_os_str());
+    let names: Vec<&OsStr> = climbs.chain(descends).collect();
+    if names.is_empty() {
+        return PathBuf::from(".");
     }
-    path
+    PathBuf::from(names.join(OsStr::new("/")))
 }
 
 /// Reads the text file at `path`, named `name` in a refusal (exit 2).

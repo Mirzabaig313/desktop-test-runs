@@ -114,6 +114,7 @@ mod fields_glass;
 mod gestures;
 mod home;
 mod home_glass;
+mod home_glass_control;
 mod lab;
 mod layout;
 mod list;

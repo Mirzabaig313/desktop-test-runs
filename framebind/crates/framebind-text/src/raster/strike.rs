@@ -4,17 +4,30 @@
 //! scaled by swash's filter ([`super::resample`]). Only colour bitmaps are drawn: a strike's
 //! mask bitmap is not, and `EBDT` is not read.
 
+use read_fonts::TableProvider;
 use read_fonts::model;
 use read_fonts::model::glyph::GlyphSourceOrder;
 use read_fonts::model::glyph::bitmap::{BitmapGlyph, BitmapSource, Pixels};
 use read_fonts::types::GlyphId;
 
-use super::png::{self, MAX_STRIKE_DECODE_BYTES, MAX_STRIKE_SIDE_PX};
+use super::png::{self, Checksums, MAX_STRIKE_DECODE_BYTES, MAX_STRIKE_SIDE_PX};
 use super::resample;
 use super::wiped::WipedBytes;
+use super::work::Work;
 use crate::atlas::Bitmap;
 use crate::colr::MAX_SIDE;
 use crate::font::Detached;
+
+/// The most strikes and index subtables a font's colour bitmaps may have together: read-fonts
+/// looks through all of them for each glyph. Apple Color Emoji has 9 strikes, Noto Color Emoji
+/// 1 with 3 index subtables.
+pub(crate) const MAX_STRIKE_TABLES: usize = 2_048;
+
+/// What each of those tables costs a glyph, in the units of [`super::work`].
+const STRIKE_TABLE_WORK: u64 = 10;
+
+/// What a byte of an uncompressed bitmap costs, turned into straight RGBA.
+const BGRA_BYTE_WORK: u64 = 1;
 
 /// What a glyph's strikes gave.
 pub(crate) enum StrikeGlyph {
@@ -24,8 +37,8 @@ pub(crate) enum StrikeGlyph {
     Empty,
     /// No strike holds a colour bitmap of the glyph.
     NoBitmap,
-    /// Its bitmap could not be read: a side over [`MAX_STRIKE_SIDE_PX`], or a PNG the decoder
-    /// refuses.
+    /// Its bitmap could not be read: a side over [`MAX_STRIKE_SIDE_PX`], a PNG the decoder
+    /// refuses, or a font of more strikes than [`MAX_STRIKE_TABLES`], which are not searched.
     Failed,
     /// Scaled to the size drawn, a side would be over [`MAX_SIDE`], the most a colour glyph
     /// has.
@@ -35,23 +48,99 @@ pub(crate) enum StrikeGlyph {
 impl Detached for StrikeGlyph {}
 
 /// `glyph` of `font` from its colour strikes at `px`; `apple` says whether the font is Apple
-/// Color Emoji (`crate::font::Font::is_apple_color_emoji`), for swash's `sbix` placement.
-pub(crate) fn draw(font: &model::Font, glyph: u16, px: f32, apple: bool) -> StrikeGlyph {
+/// Color Emoji (`crate::font::Font::is_apple_color_emoji`), for swash's `sbix` placement. What it
+/// costs is counted in `work`; the limits of this file and of [`png`] bound it.
+pub(crate) fn draw(
+    font: &model::Font,
+    glyph: u16,
+    px: f32,
+    apple: bool,
+    work: &Work,
+) -> StrikeGlyph {
     let strikes = font.bitmap_strikes_with(GlyphSourceOrder::COLOR_BITMAPS);
+    let tables = strike_tables(font, strikes.len() as usize);
+    if tables > MAX_STRIKE_TABLES {
+        return StrikeGlyph::Failed;
+    }
+    work.spend(tables as u64 * STRIKE_TABLE_WORK);
     // swash chose the strike with the size truncated to whole pixels (`size as u16`).
     let chosen = strikes.select_bitmap(GlyphId::new(u32::from(glyph)), Some(px.trunc().max(1.0)));
     let Some(bitmap) = chosen else {
         return StrikeGlyph::NoBitmap;
     };
     let (w, h) = (bitmap.width(), bitmap.height());
+    // swash's strike size: a `CBLC` strike's vertical pixels per em, an `sbix` strike's size.
+    let scale = px / f32::from(bitmap.ppem_y());
+    at_scale(
+        (w, h),
+        scale,
+        || match bitmap.pixels() {
+            Pixels::Png(data) => png_pixels(data, (w, h), Checksums::Verify, work),
+            Pixels::Bgra(bgra) => bgra_pixels(bgra.data(), (w, h), work),
+            Pixels::Mask(_) => Decoded::NoBitmap,
+        },
+        || placement(font, &bitmap, bitmap.ppem_y(), apple),
+        work,
+    )
+}
+
+/// The `strikes` of `font` and the index subtables a `CBLC` lists for them.
+fn strike_tables(font: &model::Font, strikes: usize) -> usize {
+    if strikes > MAX_STRIKE_TABLES {
+        return strikes;
+    }
+    let sizes = font.tables().cblc();
+    let sizes = sizes.as_ref().map_or(&[][..], |cblc| cblc.bitmap_sizes());
+    sizes.iter().take(strikes).fold(strikes, |sum, size| {
+        sum.saturating_add(size.number_of_index_subtables() as usize)
+    })
+}
+
+/// What reading a strike bitmap's pixels gave.
+pub(crate) enum Decoded {
+    /// Straight RGBA, `w * h * 4` bytes.
+    Rgba(WipedBytes),
+    /// The pixels could not be read.
+    Failed,
+    /// The bitmap is a mask, which is not drawn.
+    NoBitmap,
+}
+
+/// The pixels of the PNG `data`, which the strike says is `size` pixels, with the checksums
+/// checked as `checksums` says (production checks them; the fuzz target may skip them).
+pub(crate) fn png_pixels(
+    data: &[u8],
+    (w, h): (u32, u32),
+    checksums: Checksums,
+    work: &Work,
+) -> Decoded {
+    png::decode_with(data, w, h, checksums, work).map_or(Decoded::Failed, Decoded::Rgba)
+}
+
+/// The uncompressed 32-bit pixels `data` of a strike bitmap of `size` pixels, as straight RGBA.
+pub(crate) fn bgra_pixels(data: &[u8], (w, h): (u32, u32), work: &Work) -> Decoded {
+    work.spend(data.len().min(MAX_STRIKE_DECODE_BYTES) as u64 * BGRA_BYTE_WORK);
+    straight_rgba(data, w, h).map_or(Decoded::Failed, Decoded::Rgba)
+}
+
+/// A strike bitmap of `size` pixels drawn at `scale` times its strike's size: the limits that
+/// refuse it before any pixel is read (a side over [`MAX_STRIKE_SIDE_PX`], a scaled side over
+/// [`MAX_SIDE`], a bitmap that scales to no pixel), then its `decode`d pixels placed by `place`
+/// (read only once the pixels read) and scaled. The one function [`draw`] and the fuzz target
+/// `strike_png` call, so the target runs what production runs.
+pub(crate) fn at_scale(
+    (w, h): (u32, u32),
+    scale: f32,
+    decode: impl FnOnce() -> Decoded,
+    place: impl FnOnce() -> (i32, i32),
+    work: &Work,
+) -> StrikeGlyph {
     if w == 0 || h == 0 {
         return StrikeGlyph::Empty;
     }
     if w > MAX_STRIKE_SIDE_PX || h > MAX_STRIKE_SIDE_PX {
         return StrikeGlyph::Failed;
     }
-    // swash's strike size: a `CBLC` strike's vertical pixels per em, an `sbix` strike's size.
-    let scale = px / f32::from(bitmap.ppem_y());
     // Before the decode: a glyph too big is tried again later, and would be decoded each time.
     let scaled = Scaled::of(w, h, scale);
     if scaled.too_big() {
@@ -60,19 +149,15 @@ pub(crate) fn draw(font: &model::Font, glyph: u16, px: f32, apple: bool) -> Stri
     if scaled.empty() {
         return StrikeGlyph::Empty;
     }
-    let rgba = match bitmap.pixels() {
-        Pixels::Png(data) => match png::decode(data, w, h) {
-            Ok(rgba) => rgba,
-            Err(_) => return StrikeGlyph::Failed,
-        },
-        Pixels::Bgra(bgra) => match straight_rgba(bgra.data(), w, h) {
-            Some(rgba) => rgba,
-            None => return StrikeGlyph::Failed,
-        },
-        Pixels::Mask(_) => return StrikeGlyph::NoBitmap,
+    let rgba = match decode() {
+        Decoded::Rgba(rgba) => rgba,
+        Decoded::Failed => return StrikeGlyph::Failed,
+        Decoded::NoBitmap => return StrikeGlyph::NoBitmap,
     };
-    let (left, top) = placement(font, &bitmap, bitmap.ppem_y(), apple);
-    at_size(rgba, (w, h), (left, top), scaled)
+    if scaled.is_scaled() {
+        work.spend(resample::mitchell_work(w, h, scaled.w, scaled.h));
+    }
+    at_size(rgba, (w, h), place(), scaled)
 }
 
 /// A bitmap's size at the scale drawn, as swash scaled it: each side multiplied and truncated.

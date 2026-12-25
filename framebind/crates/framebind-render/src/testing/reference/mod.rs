@@ -15,7 +15,7 @@
 //! | Coverage | A pixel is covered when its centre `(n + 0.5, m + 0.5)` lies inside the rectangle, left and top edges included, right and bottom excluded (a negative size covers the other way) | The inside test on vertex positions snapped to the device's sub-pixel grid (`subPixelPrecisionBits`, often 8). For a centre exactly on an edge, the Vulkan specification (Rasterization, Basic Polygon Rasterization) requires only that exactly one of two polygons sharing the edge covers it, not which one; that the device includes left and top edges is not confirmed | Differs for an edge within 1/256 px of a pixel centre, and possibly for a centre exactly on an edge; both arms of an A/B share it |
 //! | Clip | The `outside_clip` test, at the pixel centre. The clamped routing of stage 1 draws only the pixels of the clip snapped to whole pixels (`clip/mod.rs`) for a quad, a shadow and a glyph, with no test per pixel; a line draws with no test when its quad lies inside the snapped clip (`lines/mod.rs`) and keeps the test when it crosses | The same test in the fragment shader. The clamped shaders clamp each corner to the snapped clip in the vertex stage and do not test; `line_clamped` does not test either, and draws only the lines that lie inside | Equal in form. The clamp's pixels are the test's pixels by the argument in `clip/mod.rs`; the GPU's rasteriser holding a clamped edge exactly is not modelled |
 //! | Quads | The fragment maths of `quad.wgsl` in `f32`, with `local` computed from the pixel centre (position-derived) | `local` interpolated from the vertices, with the interpolator's rounding; the vertex positions snap to the sub-pixel grid while `local` is interpolated from the unsnapped values | Equal in exact arithmetic. The GPU's rounding is not modelled, and neither is the snap: at a fractional edge the snapped edge and the unsnapped `local` disagree by up to about 1/512 px, about half an 8-bit step on an antialiasing ramp |
-//! | Glass | The fallback quad (`instances::glass_fallback_of`) in the surface's place, as a quad | The same: no backend runs the glass pass, so each draws the fallback quad with the quad pipeline | As quads |
+//! | Glass | The fallback quad (`instances::glass_fallback_of`) in the surface's place, as a quad. The whole pass (the half-size backdrop, its blur, the composite) is `glass/pass.rs` (`render_glass`) | The same quad, with the quad pipeline, on a backend that does not run the glass pass (Vulkan, and Metal without the `glass` feature or with the pass off). Metal's pass is compared with `render_glass` | As quads |
 //! | Shadows | The fragment maths of `shadow.wgsl` in `f32`, with `local` computed from the pixel centre; `exp` and `sqrt` from the platform's maths library | Before stage 0b: `local` interpolated from the vertices; the GPU's `exp` and `sqrt` have their own tolerance | Equal in exact arithmetic; the GPU's rounding is not modelled, and the golden hashes of a shadow bind to the host's maths library |
 //! | Lines | `line.wgsl`'s maths at the pixel centre, for the pixel centres inside the line's rotated quad (the bounding box holds more, which have coverage 0 and no fragment on a GPU) | The same maths in the rotated quad | Equal in form |
 //! | Shadow of negative height | The column's `clamp` as `min(max(e, low), high)`, which is `high` for `low > high`: nothing is drawn | WGSL leaves `clamp` undefined for `low > high`, and a GPU may return the median | Not claimed equal there |
@@ -40,6 +40,7 @@ mod depth_buffer;
 // Test code only: random scenes are never part of a build.
 #[cfg(test)]
 pub(crate) mod fuzz;
+#[cfg(any(test, feature = "glass"))]
 pub(crate) mod glass;
 mod image;
 mod ordered;
@@ -49,6 +50,8 @@ mod swapchain;
 mod target;
 
 pub use self::atlas::ReferenceAtlases;
+#[cfg(any(test, feature = "glass"))]
+pub use self::glass::pass::{GlassFrame, GlassFrames, render_glass};
 pub use self::image::Image;
 pub use self::ordered::{OpaqueOrdering, OpaqueRendered};
 pub use self::swapchain::{SimulatedFrame, SimulatedSwapchain};
@@ -66,7 +69,7 @@ pub(crate) use self::raster::covered_pixels;
 use self::atlas::ReferenceAtlas;
 use self::blend::encode_pixel;
 use self::coordinates::Coordinates;
-use self::raster::for_each_covered;
+use self::raster::for_each_fragment;
 use self::shaders::{
     color_glyph_position_fs_main, color_glyph_position_vs_main, glyph_position_fs_main,
     glyph_position_vs_main, line_fs_main, line_quad_bounds, line_quad_contains, quad_fs_main,
@@ -243,8 +246,9 @@ fn rect_of([x, y, w, h]: [f32; 4]) -> Rect {
 
 fn draw_shadow(target: &mut Target, shadow: &ShadowInstance) {
     let varying = shadow_flat_outputs(shadow);
-    for_each_covered(shadow_vs_main(shadow), target.size(), |x, y, centre| {
-        if let Some(color) = shadow_fs_main(&varying, centre) {
+    let (size, pass) = (target.size(), target.pass());
+    for_each_fragment(shadow_vs_main(shadow), size, pass, |x, y, position| {
+        if let Some(color) = shadow_fs_main(&varying, position) {
             target.write(x, y, color, false);
         }
     });
@@ -259,9 +263,11 @@ fn draw_quad_at(target: &mut Target, quad: &QuadInstance, coordinates: Coordinat
 }
 
 fn draw_quad(target: &mut Target, quad: &QuadInstance) {
-    let varying = quad_vs_main(quad);
-    for_each_covered(rect_of(quad.bounds), target.size(), |x, y, centre| {
-        if let Some(color) = quad_fs_main(&varying, centre) {
+    let (size, pass) = (target.size(), target.pass());
+    let quad = pass.quad(quad);
+    let varying = quad_vs_main(&quad);
+    for_each_fragment(rect_of(quad.bounds), size, pass, |x, y, position| {
+        if let Some(color) = quad_fs_main(&varying, position) {
             target.write(x, y, color, true);
         }
     });
@@ -278,11 +284,13 @@ fn draw_line_shaded(
     line: &LineInstance,
     shade: impl Fn(&LineInstance, [f32; 2]) -> Option<[f32; 4]>,
 ) {
-    for_each_covered(line_quad_bounds(line), target.size(), |x, y, centre| {
-        if !line_quad_contains(line, centre) {
+    let (size, pass) = (target.size(), target.pass());
+    let line = pass.line(line);
+    for_each_fragment(line_quad_bounds(&line), size, pass, |x, y, position| {
+        if !line_quad_contains(&line, position) {
             return;
         }
-        if let Some(color) = shade(line, centre) {
+        if let Some(color) = shade(&line, position) {
             target.write(x, y, color, false);
         }
     });
@@ -293,12 +301,18 @@ fn draw_glyph(target: &mut Target, glyph: &GlyphInstance, atlas: &ReferenceAtlas
     let Some(side) = atlas.side() else {
         return;
     };
-    let varying = glyph_position_vs_main(glyph, side as f32);
-    for_each_covered(rect_of(glyph.bounds), target.size(), |x, y, centre| {
-        if let Some(color) = glyph_position_fs_main(&varying, centre, atlas) {
-            target.write(x, y, color, false);
-        }
-    });
+    let (size, pass) = (target.size(), target.pass());
+    let varying = glyph_position_vs_main(glyph, side as f32).in_pass(pass);
+    for_each_fragment(
+        pass.glyph_rect(glyph.bounds),
+        size,
+        pass,
+        |x, y, position| {
+            if let Some(color) = glyph_position_fs_main(&varying, position, atlas) {
+                target.write(x, y, color, false);
+            }
+        },
+    );
 }
 
 /// Draws nothing while the colour atlas has no texture, as the backend skips colour glyph
@@ -307,12 +321,18 @@ fn draw_color_glyph(target: &mut Target, glyph: &ColorGlyphInstance, atlas: &Ref
     let Some(side) = atlas.side() else {
         return;
     };
-    let varying = color_glyph_position_vs_main(glyph, side as f32);
-    for_each_covered(rect_of(glyph.bounds), target.size(), |x, y, centre| {
-        if let Some(color) = color_glyph_position_fs_main(&varying, centre, atlas) {
-            target.write(x, y, color, false);
-        }
-    });
+    let (size, pass) = (target.size(), target.pass());
+    let varying = color_glyph_position_vs_main(glyph, side as f32).in_pass(pass);
+    for_each_fragment(
+        pass.glyph_rect(glyph.bounds),
+        size,
+        pass,
+        |x, y, position| {
+            if let Some(color) = color_glyph_position_fs_main(&varying, position, atlas) {
+                target.write(x, y, color, false);
+            }
+        },
+    );
 }
 
 #[cfg(test)]

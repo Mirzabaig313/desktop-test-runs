@@ -20,9 +20,10 @@
 use std::mem::size_of;
 
 use crate::clip::{PixelRect, snap_clip};
+use crate::draw_plan::GlassForm;
 use crate::geometry::{Rect, Size};
 use crate::instances::{
-    ColorGlyphInstance, GlyphInstance, LineInstance, QuadInstance, ShadowInstance,
+    ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, QuadInstance, ShadowInstance,
     glass_fallback_quad,
 };
 use crate::lines::{LineRoute, extra_line_draws};
@@ -115,9 +116,11 @@ pub struct FrameCost {
     /// Runs of instances under one clip in a batch: a run ends where the clip, intersected
     /// with the surface, changes, and every batch starts one.
     pub clip_runs: usize,
-    /// What the glass pass would cost for the scene's glass surfaces. No backend runs the pass:
-    /// the classes, counts and areas above hold each surface as the fallback quad it is drawn as,
-    /// and none of this.
+    /// What the glass pass costs for the scene's glass surfaces. From [`Scene::cost`] and
+    /// [`Scene::cost_for`], and on a backend that does not run the pass, it is what the pass would
+    /// cost: the classes, counts and areas above hold each surface as the fallback quad it is drawn
+    /// as, and none of this. On a backend that runs it, a surface drawn as glass is one of
+    /// [`FrameCost::instances`] and in no class: its pixels are here.
     pub glass: GlassCost,
 }
 
@@ -181,7 +184,7 @@ impl Scene {
     /// renderer stage off, walked in batch order. It allocates nothing, so a host can read it
     /// every frame. [`Scene::cost_for`] gives the cost under a config.
     pub fn cost(&self, surface: Size) -> FrameCost {
-        self.cost_routed(surface, ClipRouting::FragmentTest)
+        self.cost_routed(surface, ClipRouting::FragmentTest, GlassForm::Fallback)
     }
 
     /// What drawing this scene on a surface of `surface` physical pixels costs as the renderer
@@ -233,13 +236,20 @@ impl Scene {
     /// the clamped set draws as [`Scene::cost`] prices.
     pub fn cost_for(&self, surface: Size, config: &RendererConfig) -> FrameCost {
         let routing = ClipRouting::of(config, u32::MAX);
-        self.cost_walk(surface, routing, opaque_ordering(self, config))
+        let fallback = GlassForm::Fallback;
+        self.cost_walk(surface, routing, fallback, opaque_ordering(self, config))
     }
 
     /// [`Scene::cost_for`] with the routing itself, which also says how many lines the ring
-    /// kept: the backend reports the routing it draws with. The opaque path is not priced.
-    pub(crate) fn cost_routed(&self, surface: Size, routing: ClipRouting) -> FrameCost {
-        self.cost_walk(surface, routing, None)
+    /// kept, and how the glass surfaces are drawn: the backend reports what it draws with. The
+    /// opaque path is not priced.
+    pub(crate) fn cost_routed(
+        &self,
+        surface: Size,
+        routing: ClipRouting,
+        glass: GlassForm<'_>,
+    ) -> FrameCost {
+        self.cost_walk(surface, routing, glass, None)
     }
 
     /// The walk behind both: `opaque` is how the opaque path orders the frame, `None` for a
@@ -248,6 +258,7 @@ impl Scene {
         &self,
         surface: Size,
         routing: ClipRouting,
+        glass: GlassForm<'_>,
         opaque: Option<FrameOrdering>,
     ) -> FrameCost {
         #[cfg(test)]
@@ -262,6 +273,7 @@ impl Scene {
             surface,
             clamped: matches!(routing, ClipRouting::Clamped { .. }),
             scene: self,
+            glass,
             opaque,
             later_quads: 0,
         };
@@ -279,7 +291,9 @@ impl Scene {
             let quad_batch = batch.kind == Kind::Quad;
             // Under the opaque path the draws of a quad batch are its runs', counted below: a
             // run that reaches into the next quad batch is drawn once.
-            if !(quad_batch && tally.is_some()) {
+            if batch.kind == Kind::Glass {
+                cost.draws += glass.runs(batch.range.clone(), u32::MAX).count();
+            } else if !(quad_batch && tally.is_some()) {
                 cost.draws += 1;
             }
             let end = batch.range.end as usize;
@@ -314,6 +328,7 @@ impl Scene {
         if let (Some(ordering), Some(tally)) = (opaque, tally) {
             cost.add_run_draws(ordering, tally.finish());
         }
+        cost.glass.reused = glass.reused_surfaces();
         cost
     }
 }
@@ -378,6 +393,8 @@ struct View<'s> {
     clamped: bool,
     /// The scene being priced.
     scene: &'s Scene,
+    /// How its glass surfaces are drawn.
+    glass: GlassForm<'s>,
     /// How the opaque path orders the frame; `None` when the frame is not cut.
     opaque: Option<FrameOrdering>,
     /// For the instance being priced: the scene's quads from this index on are drawn after it.
@@ -420,13 +437,22 @@ impl FrameCost {
             }
             // No backend draws pictures, so a picture costs nothing.
             Kind::Picture => scene.pictures[i].clip,
-            // Drawn as its fallback quad, which the packer never cuts; the pass it would run is
-            // priced apart.
+            // Drawn as its fallback quad, which the packer never cuts, or as glass, whose pixels are
+            // in the pass's own numbers. Those are the model of a frame that does not run the pass
+            // too; one that does holds none for a surface its plan did not place.
             Kind::Glass => {
-                let quad = glass_fallback_quad(&scene.glass[i]);
-                self.add_quad(&quad, view, None);
-                self.add_glass(i, view);
-                quad.clip
+                let c = &scene.glass[i];
+                let placed = view.glass.placed(i).is_some();
+                if placed {
+                    self.instances += 1;
+                    self.instance_bytes += size_of::<GlassInstance>() as u64;
+                } else {
+                    self.add_quad(&glass_fallback_quad(c), view, None);
+                }
+                if placed || matches!(view.glass, GlassForm::Fallback) {
+                    self.add_glass(i, view);
+                }
+                c.clip
             }
             Kind::Line => {
                 let l = &scene.lines[i];

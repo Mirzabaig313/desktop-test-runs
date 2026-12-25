@@ -34,6 +34,7 @@ pub(crate) fn screen(g: Gallery) -> impl View {
         column((pages_section(g), room_below()))
             .gap(SPACE.m)
             .padding_xy(SPACE.l, 0.0),
-    )),)),))
+    )),))
+    .under_bars(),))
     .grow(1.0)
 }

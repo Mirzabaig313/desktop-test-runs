@@ -277,8 +277,8 @@ fn the_lab_page_lists_every_scene_frame() {
     expected_rows.sort();
     assert_eq!(
         expected_rows.len(),
-        48,
-        "43 frames of the nine shapes and the calibration scenes, and five report rows"
+        62,
+        "57 frames of the thirteen shapes and the calibration scenes, and five report rows"
     );
     assert_eq!(rows, expected_rows, "every frame, and nothing else");
 }
@@ -377,7 +377,7 @@ fn a_shown_frame_is_the_scene_sets_picture() {
             }
         }
     }
-    assert_eq!(compared, 2 * 20, "the exact frames, in both themes");
+    assert_eq!(compared, 2 * 32, "the exact frames, in both themes");
 }
 
 #[test]
@@ -646,6 +646,10 @@ fn frames_missing_a_host_step_say_so() {
         (
             "S9 Island dialog half way: part way",
             "The dialog's motion runs at once",
+        ),
+        (
+            "S10 Glass bars: spinner only",
+            "The spinner steps by itself",
         ),
     ];
     let steps: Vec<String> = (1..=10)

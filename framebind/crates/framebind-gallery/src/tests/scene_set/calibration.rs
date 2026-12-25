@@ -104,6 +104,26 @@ fn check_glyphs(scene: &Scene, config: Config) {
     assert!(right > 0.95 * w, "the rows reach the right edge: {right}");
 }
 
+/// The scene's one glass surface: `w` by `h` dp with `radius`, in the middle of the window.
+fn check_surface(scene: &Scene, [w, h, radius]: [f32; 3], config: Config) {
+    let glass = testing::instances(scene).glass[0];
+    let [x, y, width, height] = glass.bounds;
+    let near = |a: f32, b: f32| (a - b).abs() < 1.0;
+    assert!(
+        near(width, w * config.scale) && near(height, h * config.scale),
+        "{glass:?}"
+    );
+    assert!(near(glass.radii[0], radius * config.scale), "{glass:?}");
+    assert!(
+        near(x + width / 2.0, config.width_px as f32 / 2.0),
+        "{glass:?}"
+    );
+    assert!(
+        near(y + height / 2.0, config.height_px as f32 / 2.0),
+        "{glass:?}"
+    );
+}
+
 fn check_calibration(c: Calibration, config: Config, dark: bool) {
     let scene = scene(c, config, dark);
     let (w, h) = (config.width_px as f32, config.height_px as f32);
@@ -142,6 +162,17 @@ fn check_calibration(c: Calibration, config: Config, dark: bool) {
         Calibration::Empty => {
             assert_eq!(scene.instance_counts(), [0; 7]);
             assert!(scene.batches().is_empty());
+        }
+        // One glass surface with its shadow, over what its pass blurs.
+        Calibration::Glass => {
+            assert_eq!(scene.instance_counts(), [1, 1, 1 + 34 * 26 / 2, 0, 0, 0, 0]);
+            check_surface(&scene, [200.0, 120.0, 24.0], config);
+        }
+        Calibration::GlassLens => {
+            assert_eq!(kinds(&scene), [1, 1, 0, 0, 1, 1, 0]);
+            assert_eq!(i.lines.len(), 200, "the stripes");
+            assert!(i.lines.iter().all(|l| (l.half_width - 0.5).abs() < 0.001));
+            check_surface(&scene, [200.0, 44.0, 22.0], config);
         }
     }
 }

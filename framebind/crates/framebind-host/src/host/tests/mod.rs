@@ -25,6 +25,7 @@ use std::sync::Mutex;
 mod back;
 mod desktop_input;
 mod display;
+mod first_draws;
 mod frame_report;
 mod hover;
 mod key_input;

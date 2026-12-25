@@ -26,10 +26,7 @@ use framebind_render::geometry::Size;
 use framebind_render::metal::MetalBackend;
 use framebind_render::renderer_config::RendererConfig;
 
-#[cfg(any(test, target_os = "ios"))]
-use crate::accessibility::{AppleAccessibility, Hook};
-#[cfg(target_os = "ios")]
-use crate::accessibility::{UikitPort, is_view};
+use crate::accessibility::{AppleAccessibility, ElementPort, Hook, PlatformPort};
 use crate::back::{BackSwipe, SwipeArgs, SwipePhase, codes_of, finite_in_dp, is_swipe_begin};
 use crate::codes::{
     BACK_INVOKED, CURSOR_DEFAULT, CURSOR_NOT_ALLOWED, CURSOR_POINTER, CURSOR_RESIZE_HORIZONTAL,
@@ -40,7 +37,7 @@ use crate::codes::{
 use crate::ffi::{AccessibilityHookFn, WakeFn};
 use crate::fonts::Collected;
 use crate::ime::{self, Traits, WireEditorInfo, WireRect, WireRequest};
-use crate::keys::{FieldState, KeyAction, key_action};
+use crate::keys::{FieldState, KeyAction, key_action, state_for_menu};
 use crate::menu;
 use crate::scroll::ScrollArgs;
 use crate::touch::TouchArgs;
@@ -85,25 +82,8 @@ impl SurfaceWindow for LayerWindow {
     }
 }
 
-/// The accessibility adapter of this build's hosts: over UIKit's element classes on the iPhone
-/// and Mac Catalyst, over the tests' element port in the Mac host's tests, and none in the native
-/// Mac's library.
-#[cfg(target_os = "ios")]
-type Accessibility = AppleAccessibility<UikitPort>;
-#[cfg(all(test, not(target_os = "ios")))]
-type Accessibility = AppleAccessibility<crate::test_support::FakePort>;
-#[cfg(not(any(test, target_os = "ios")))]
-type Accessibility = framebind_host::host::NoAccessibility;
-
-#[cfg(any(test, target_os = "ios"))]
-fn new_accessibility() -> Accessibility {
-    AppleAccessibility::new(Default::default())
-}
-
-#[cfg(not(any(test, target_os = "ios")))]
-fn new_accessibility() -> Accessibility {
-    framebind_host::host::NoAccessibility
-}
+/// The accessibility adapter, over this build's element port.
+type Accessibility = AppleAccessibility<PlatformPort>;
 
 /// What `framebind_host_create` hands out a handle for.
 pub(crate) struct AppleHost {
@@ -231,7 +211,7 @@ pub(crate) fn create_with(
     let mut host = AppleHost {
         core,
         surface: SurfaceSlot::default(),
-        accessibility: new_accessibility(),
+        accessibility: Accessibility::new(PlatformPort::default()),
         width_px: 0,
         swipe: BackSwipe::default(),
         trackpad_back: false,
@@ -601,7 +581,9 @@ impl AppleHost {
         soft: bool,
     ) -> i32 {
         let field = self.field_state();
-        let Some(action) = key_action(key, character, modifiers, repeat, soft, field) else {
+        let menu = field != FieldState::None && self.core.app().menu_keys_wanted();
+        let state = state_for_menu(key, character, modifiers, field, menu);
+        let Some(action) = key_action(key, character, modifiers, repeat, soft, state) else {
             return 0;
         };
         let handled = match action {
@@ -609,7 +591,10 @@ impl AppleHost {
             KeyAction::Back => self.go_back(),
             KeyAction::App(event) => {
                 self.core.app_mut().key_event(event)
-                    || (event.key == Key::Escape && !event.repeat && self.go_back())
+                    || (event.key == Key::Escape
+                        && !event.repeat
+                        && field == FieldState::None
+                        && self.go_back())
             }
         };
         if !handled {
@@ -637,7 +622,8 @@ impl AppleHost {
 
     /// The oldest platform request the shell has not had, or `None`. The shell drains after every
     /// call into the host and every frame, so nothing is allocated when none waits. The text of a
-    /// copy is kept for [`AppleHost::request_text`], and the copy held before it is wiped first.
+    /// copy, a link or a share is kept for [`AppleHost::request_text`], and the text held before
+    /// it is wiped first.
     /// A platform fling is dropped: this host runs the decay itself. Off the iPhone a sensitive
     /// copy and every clear are dropped too, the copy's text wiped (`ime::is_refused`).
     pub(crate) fn take_request(&mut self) -> Option<WireRequest> {
@@ -670,8 +656,8 @@ impl AppleHost {
         }
     }
 
-    /// Writes the held copy's text into `out` as UTF-16 and wipes it: the units written. -1 when
-    /// no copy is held or `out` is shorter than the text (the copy stays).
+    /// Writes the held text (a copy's, a link's or a share's) into `out` as UTF-16 and wipes it:
+    /// the units written. -1 when none is held or `out` is shorter than the text (it stays).
     pub(crate) fn request_text(&mut self, out: &mut [u16]) -> i64 {
         let Some(text) = &self.held_copy else {
             return -1;
@@ -910,26 +896,23 @@ impl AppleHost {
     }
 }
 
-/// The accessibility exports where an adapter exists.
-#[cfg(any(test, target_os = "ios"))]
+/// The accessibility exports.
 impl AppleHost {
     /// Connects the elements to the host view at `view` and to the shell's hook. False for an
-    /// object that is not a `UIView` and for a second attach, with nothing kept.
+    /// object that is not a view of the port's (`ElementPort::is_view`) and for a second attach,
+    /// with nothing kept.
     ///
     /// # Safety
     /// `view` points to a live Objective-C object that stays alive until the host is dropped:
-    /// the elements retain it when UIKit asks for their container and their frames.
+    /// the elements retain it when the system asks for what holds them and for their frames.
     pub(crate) unsafe fn accessibility_attach(
         &mut self,
         view: NonNull<c_void>,
         hook: AccessibilityHookFn,
         context: *mut c_void,
     ) -> bool {
-        // The elements read the address as a `UIView`; the tests' port on the Mac host reads
-        // nothing through it, and that target has no UIKit.
-        #[cfg(target_os = "ios")]
         // SAFETY: the caller's duty: a live object.
-        if !unsafe { is_view(view) } {
+        if !unsafe { PlatformPort::is_view(view) } {
             return false;
         }
         self.accessibility.attach(view, Hook::new(hook, context))
@@ -940,19 +923,25 @@ impl AppleHost {
         self.accessibility.appear(running);
     }
 
-    /// UIKit's `accessibilityElements` of the view, at +0, or null
+    /// The view's elements, at +0, or null
     /// (`AppleAccessibility::elements`).
     pub(crate) fn accessibility_elements(&mut self) -> *mut c_void {
         let density = self.core.density();
         self.accessibility.elements(self.core.app_mut(), density)
     }
 
-    /// UIKit's hit test of the view at a point in its points, at +0, or null
+    /// The hit test of the view at a point in its points, at +0, or null
     /// (`AppleAccessibility::hit_test`, which refuses a point that is not finite).
     pub(crate) fn accessibility_hit_test(&mut self, x_pt: f64, y_pt: f64) -> *mut c_void {
         let density = self.core.density();
         self.accessibility
             .hit_test(self.core.app_mut(), density, x_pt, y_pt)
+    }
+
+    /// The element the app's focus is on, at +0, or null (`AppleAccessibility::focused`).
+    pub(crate) fn accessibility_focused(&mut self) -> *mut c_void {
+        let density = self.core.density();
+        self.accessibility.focused(self.core.app_mut(), density)
     }
 
     /// Runs the queued actions and syncs (`AppleAccessibility::flush`). Returns the step that posts
@@ -971,41 +960,6 @@ impl AppleHost {
             self.core.want_frame();
         }
         wanted
-    }
-}
-
-/// The same exports in the native Mac's library, which has no adapter: the attach is refused and
-/// the rest do nothing.
-#[cfg(not(any(test, target_os = "ios")))]
-impl AppleHost {
-    /// # Safety
-    /// As the adapter's attach: the export passes its caller's duty on in every build. Nothing is
-    /// read here.
-    pub(crate) unsafe fn accessibility_attach(
-        &mut self,
-        _view: NonNull<c_void>,
-        _hook: AccessibilityHookFn,
-        _context: *mut c_void,
-    ) -> bool {
-        false
-    }
-
-    pub(crate) fn accessibility_appear(&mut self, _running: bool) {}
-
-    pub(crate) fn accessibility_elements(&mut self) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-
-    pub(crate) fn accessibility_hit_test(&mut self, _x_pt: f64, _y_pt: f64) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-
-    pub(crate) fn accessibility_flush(&mut self) -> impl FnOnce() + use<> {
-        || ()
-    }
-
-    pub(crate) fn take_accessibility_frame(&mut self) -> bool {
-        false
     }
 }
 

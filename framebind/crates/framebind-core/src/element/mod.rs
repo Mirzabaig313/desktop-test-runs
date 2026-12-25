@@ -23,10 +23,13 @@ use crate::icon::IconContent;
 
 use crate::gesture::{Axis, PanEvent};
 use crate::input::BackEvent;
-use crate::reactive::{Scope, Signal};
+use crate::reactive::{Memo, Scope, Signal};
 use crate::scroll_input::AxisScroll;
 use crate::semantics::{A11yAction, Adjust, ScrollStep, Semantics};
-use crate::style::{Transform, Visual, clamped_edges, clamped_transform, length, offset, opacity};
+use crate::style::{
+    GlassStyle, PlainVisual, Transform, Visual, clamped_edges, clamped_transform, length, offset,
+    opacity,
+};
 use crate::text_input::{
     EditFilter, EnterAction, Key, KeyEvent, MenuAction, Modifiers, TextInputSlot,
 };
@@ -101,6 +104,14 @@ pub(crate) type KeyHandler = Box<dyn FnMut(KeyEvent) -> bool>;
 /// [`BuildCx::on_adjust`](crate::BuildCx::on_adjust)).
 pub(crate) type AdjustHandler = Box<dyn FnMut(Adjust)>;
 
+/// The keys a text input gives up while its own menu shows (see
+/// [`BuildCx::on_menu_key`](crate::BuildCx::on_menu_key)). The handler is `None` only while a call
+/// has it out.
+pub(crate) struct MenuKeys {
+    pub shown: Memo<bool>,
+    pub handler: Option<KeyHandler>,
+}
+
 /// One shortcut of an element: the key and the exact modifiers that run its handler. The
 /// handler is `None` only while a call has it out.
 pub(crate) struct ShortcutSlot {
@@ -121,7 +132,11 @@ pub(crate) struct Element {
     pub children: Vec<ElementId>,
     /// The last layout style set, kept for its padding (paint places text in the content box).
     pub style: LayoutStyle,
-    pub visual: Visual,
+    /// Its [`Visual`] but the glass, which is kept apart ([`Visual::split`]).
+    pub visual: PlainVisual,
+    /// [`Visual::glass`]: boxed, as few elements have one. A change of the style is written into
+    /// the box, so an animated glass allocates once.
+    pub glass: Option<Box<GlassStyle>>,
     pub text: Option<TextContent>,
     /// Set for a canvas element (see [`BuildCx::canvas`](crate::BuildCx::canvas)): its paint
     /// callback draws its content. A canvas keeps no children.
@@ -178,6 +193,9 @@ pub(crate) struct Element {
     /// The element is a text input (see [`BuildCx::text_input`](crate::BuildCx::text_input)),
     /// with its editor action and menu handlers.
     pub text_input: Option<TextInputSlot>,
+    /// Its text input is, or once was, a secret's, or the app marked it
+    /// ([`Tree::mark_secret_box`]): no glass shows its box or what it and its descendants draw.
+    pub secret_box: bool,
     pub on_ime_action: Option<ActionHandler>,
     pub on_menu: Option<MenuHandler>,
     /// What its text input takes (see
@@ -220,6 +238,8 @@ pub(crate) struct Element {
     pub on_context_key: Option<ActivateHandler>,
     /// See [`BuildCx::on_key`](crate::BuildCx::on_key).
     pub on_key: Option<KeyHandler>,
+    /// See [`BuildCx::on_menu_key`](crate::BuildCx::on_menu_key). Boxed: only a text field has it.
+    pub menu_keys: Option<Box<MenuKeys>>,
     /// See [`BuildCx::on_adjust`](crate::BuildCx::on_adjust).
     pub on_adjust: Option<AdjustHandler>,
     /// Its members are one Tab stop (see [`BuildCx::set_focus_group`](crate::BuildCx::set_focus_group)).
@@ -378,6 +398,9 @@ pub(crate) struct Tree {
     pub font_weight_adjustment: i32,
     pub layout_dirty: bool,
     pub paint_dirty: bool,
+    /// Every text is laid out anew since the last paint, so all of its glyphs may be new; true
+    /// before the first.
+    pub text_renewed: bool,
     /// The accessibility tree may differ from the last one built: set by every change to
     /// layout, children, text, transforms, on-top or the viewport, by a visual change of clip,
     /// of a shadow's reach, or of opacity to or from 0, by an editor's selection (with its
@@ -410,6 +433,10 @@ pub(crate) struct Tree {
     /// Elements that got a shortcut (some may be gone since), latest last
     /// ([`Tree::register_shortcut_target`]).
     pub shortcut_targets: Vec<ElementId>,
+    /// The content insets of the live scrollers with one that is not zero
+    /// ([`Tree::set_content_inset`]): beside the elements, because few have one and every
+    /// element pays for what is inline in it.
+    content_insets: FxHashMap<ElementId, (f32, f32)>,
     /// The last stamp handed out by [`Tree::stamps`].
     stamp: u32,
     /// Text measurements since the tree was made (see
@@ -437,6 +464,7 @@ impl Tree {
             font_weight_adjustment: 0,
             layout_dirty: true,
             paint_dirty: true,
+            text_renewed: true,
             a11y_dirty: true,
             a11y_urgent: false,
             ring: None,
@@ -445,6 +473,7 @@ impl Tree {
             edited: Vec::new(),
             back_targets: Vec::new(),
             shortcut_targets: Vec::new(),
+            content_insets: FxHashMap::default(),
             stamp: 0,
             measure_calls: 0,
             layout_passes: 0,
@@ -486,7 +515,8 @@ impl Tree {
             parent: None,
             children: Vec::new(),
             style,
-            visual: Visual::default(),
+            visual: Visual::default().split().0,
+            glass: None,
             text,
             canvas: None,
             icon: None,
@@ -511,6 +541,7 @@ impl Tree {
             back_enabled: None,
             frame_signal: None,
             text_input: None,
+            secret_box: false,
             on_ime_action: None,
             on_menu: None,
             edit_filter: None,
@@ -531,6 +562,7 @@ impl Tree {
             on_secondary_click_at: None,
             on_context_key: None,
             on_key: None,
+            menu_keys: None,
             on_adjust: None,
             focus_group: false,
             merge_semantics: false,
@@ -550,6 +582,7 @@ impl Tree {
     /// their own scopes). Returns it so the caller drops its handlers with no borrow held.
     pub fn remove(&mut self, id: ElementId) -> Option<Element> {
         let element = self.elements.take(id)?;
+        self.content_insets.remove(&id);
         // Searched from the end: a scope removes its elements last-created first, which for a
         // built list is the last child, so disposing a long list stays linear.
         if let Some(parent) = element.parent.and_then(|p| self.elements.get_mut(p))
@@ -570,6 +603,34 @@ impl Tree {
         }
         self.changed(true);
         Some(element)
+    }
+
+    /// Sets the room at the start and the end of the scroller `id`'s viewport that bars floating
+    /// over it cover, in its local dp along its scroll axis (see
+    /// [`BuildCx::bind_content_inset`](crate::BuildCx::bind_content_inset)). A length that is
+    /// not finite or is negative is 0; no entry is kept for (0, 0) or a removed element.
+    pub fn set_content_inset(&mut self, id: ElementId, (start, end): (f32, f32)) {
+        let valid = |dp: f32| if dp.is_finite() { dp.max(0.0) } else { 0.0 };
+        let inset = (valid(start), valid(end));
+        if inset == self.content_inset(id) || !self.elements.contains(id) {
+            return;
+        }
+        if inset == (0.0, 0.0) {
+            self.content_insets.remove(&id);
+        } else {
+            self.content_insets.insert(id, inset);
+        }
+    }
+
+    /// The [content inset](Tree::set_content_inset) of `id`: (0, 0) without one.
+    pub fn content_inset(&self, id: ElementId) -> (f32, f32) {
+        self.content_insets.get(&id).copied().unwrap_or_default()
+    }
+
+    /// How many elements have a content inset.
+    #[cfg(test)]
+    pub fn content_inset_count(&self) -> usize {
+        self.content_insets.len()
     }
 
     /// Replaces the children of `parent`, in paint order. Dead ids, duplicates, `parent` itself
@@ -749,13 +810,21 @@ impl Tree {
         let Some(e) = self.elements.get_mut(id) else {
             return;
         };
+        let (visual, glass) = visual.split();
+        if e.glass.as_deref() != glass.as_ref() {
+            match (e.glass.as_deref_mut(), glass) {
+                (Some(kept), Some(new)) => *kept = new,
+                (_, new) => e.glass = new.map(Box::new),
+            }
+            self.paint_dirty = true;
+        }
         if e.visual != visual {
             // What the accessibility tree reads: a clip and a shadow's reach (paint culls by
             // what an element draws) change what is painted, and an opacity of 0 leaves the
             // element out. Colours (a shadow's too), borders, radii and other opacities change
             // nothing a service sees.
-            let reach = |v: &Visual| v.shadow.map(|s| (length(s.blur), offset(s.dy)));
-            let faded = |v: &Visual| opacity(v.opacity) <= 0.0;
+            let reach = |v: &PlainVisual| v.shadow.map(|s| (length(s.blur), offset(s.dy)));
+            let faded = |v: &PlainVisual| opacity(v.opacity) <= 0.0;
             let seen = e.visual.clip != visual.clip
                 || reach(&e.visual) != reach(&visual)
                 || faded(&e.visual) != faded(&visual);
@@ -958,6 +1027,18 @@ impl Tree {
         }
     }
 
+    /// Marks element `id` as the box of a secret, for good, so the paint walk draws no glass over
+    /// it ([`Visual::glass`]): the box of a text input that holds a secret, or of what an app
+    /// marks. Its descendants count too, as a field may draw what was typed in elements of its
+    /// own.
+    pub fn mark_secret_box(&mut self, id: ElementId) {
+        if let Some(e) = self.elements.get_mut(id)
+            && !std::mem::replace(&mut e.secret_box, true)
+        {
+            self.changed(false);
+        }
+    }
+
     /// Makes text element `id` an editor (see [`BuildCx::editable`](crate::BuildCx::editable)):
     /// it lays out with `editable: true` from now on.
     pub fn make_editable(&mut self, id: ElementId, geometry: Signal<EditGeometry>) {
@@ -1155,6 +1236,7 @@ impl Tree {
         for node in nodes {
             self.layout.mark_dirty(node);
         }
+        self.text_renewed = true;
         self.changed(true);
     }
 

@@ -458,8 +458,13 @@ fn tab_form_at_rest_wants_no_frame() {
 /// since effect and memo reruns keep their lists' room (2026-12-17). 5,348 since a set reuses
 /// its signal's box (2026-12-18). 5,695 since the Pages page has an eleventh row, the Desktop row
 /// (2026-12-19). 5,709 since a scroll view at `Touch` binds its children to the density, to
-/// build its scroll bar on a switch to `Compact` (2026-12-20).
-const TAB_SWITCH_OPS: u64 = 5709;
+/// build its scroll bar on a switch to `Compact` (2026-12-20). 5,717 since the pages scroll under a
+/// floating bar (2026-12-22): 6 for the `bars_inset` around the new tab (its scope and value) and 2
+/// for the bar's dock (each measured by taking the part out). 5,723 since an `under_bars` scroll
+/// view tells core its inset (2026-12-23): the effect of `bind_content_inset` on the pages the tab
+/// builds (measured by taking the binding out). The inset's entry in core's table adds none: the
+/// table keeps its room.
+const TAB_SWITCH_OPS: u64 = 5723;
 
 #[test]
 fn tab_switch_costs_its_pinned_count() {
@@ -488,8 +493,13 @@ fn tab_switch_costs_its_pinned_count() {
 /// its menu opens (2026-12-17); 5,998 since effect and memo reruns keep their lists'
 /// room (2026-12-17); 5,886 since a set reuses its signal's box (2026-12-18); 5,893 since a scroll
 /// view at `Touch` binds its children to the density, to build its scroll bar on a switch to
-/// `Compact` (2026-12-20).
-const RETAP_POP_OPS: u64 = 5893;
+/// `Compact` (2026-12-20); 5,900 since the keys work a field's menu: its handler in a box, the
+/// highlight, a memo of whether it shows and the effect that says an item (2026-12-22); 5,902 since
+/// the bar sits in a dock whose effect follows its height (2026-12-22, measured by taking the dock
+/// out); 5,905 since an `under_bars` scroll view tells core its inset (2026-12-23): the effect of
+/// `bind_content_inset` on the root page built again (5,902 with the binding taken out), and none
+/// for the inset's entry in core's table, which keeps its room (5,905 without the entry).
+const RETAP_POP_OPS: u64 = 5905;
 
 #[test]
 fn retap_pop_costs_its_pinned_count() {
@@ -612,14 +622,22 @@ fn focused_field_without_a_keyboard_keeps_the_bar() {
 /// calls to the settled frame: the bar taken down and the page padded by the keyboard. 630 before
 /// the Fields page's root became the layout's keyed child (2026-12-14). 638 before each of the bar's
 /// 4 tabs held its hover strength and handler (2026-12-16). 649 before effect and memo reruns
-/// kept their lists' room (2026-12-17), 500 before a set reused its box (2026-12-18).
-const KEYBOARD_SHOW_OPS: u64 = 486;
+/// kept their lists' room (2026-12-17), 500 before a set reused its box (2026-12-18). 486 before the
+/// bar sat in a dock whose effect follows its height and writes the pages' inset (2026-12-22,
+/// measured by taking the dock out).
+const KEYBOARD_SHOW_OPS: u64 = 490;
 /// The same for the keyboard going again, the field still focused: the bar built again. 1,106
 /// on rustybuzz 0.20.1: 8 layouts, each 30 operations fewer on harfrust (2026-12-12). 866 before
 /// the Fields page's root became the layout's keyed child (2026-12-14). 874 before each of the bar's
 /// 4 tabs held its hover strength and handler (2026-12-16). 885 before effect and memo reruns
-/// kept their lists' room (2026-12-17), 740 before a set reused its box (2026-12-18).
-const KEYBOARD_HIDE_OPS: u64 = 726;
+/// kept their lists' room (2026-12-17), 740 before a set reused its box (2026-12-18). 726 before the
+/// bar sat in its dock (2026-12-22, measured by taking the dock out). The 16 are the dock's box:
+/// the bar that comes back is laid out through it four times, and each flex pass over a box with
+/// children copies its list of children and makes its list of items (`flow` in
+/// `framebind-layout`, 4 heap operations a pass); the 4 of the show above are one such pass.
+/// Measured on 2026-12-23: the dock with no effect and no frame signal, or one that blocks input,
+/// reads 490 and 742 too; the bar with no dock reads 486 and 726.
+const KEYBOARD_HIDE_OPS: u64 = 742;
 
 #[test]
 fn keyboard_show_and_hide_cost_their_pinned_counts() {

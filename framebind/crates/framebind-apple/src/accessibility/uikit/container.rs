@@ -12,7 +12,7 @@ use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
 use std::rc::Rc;
 
-use accesskit::{NodeId, TreeId};
+use accesskit::NodeId;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -20,9 +20,8 @@ use objc2_foundation::NSArray;
 use objc2_ui_kit::UIView;
 
 use super::element::Element;
-use super::lookup::Lookup;
-use crate::accessibility::mapping::{ElementRule, element_children};
-use crate::accessibility::{Shared, Target};
+use crate::accessibility::mapping::element_children;
+use crate::accessibility::{Lookup, Shared, Target};
 
 /// The shared state with the UIKit port's elements.
 pub(crate) type UikitShared = Shared<Retained<Element>>;
@@ -54,32 +53,17 @@ pub(crate) fn view_object(view: Retained<UIView>) -> Retained<AnyObject> {
     Retained::into_super(Retained::into_super(responder))
 }
 
-/// The element of `node`: the one the map keeps, or a new one, kept. `None` for the root (the
-/// view stands for it), a node the tree lacks or hides (a kept element too: a node that turned
-/// hidden keeps its element until it leaves the tree, but is not handed out), before attach,
-/// while the tree or the map is borrowed, and when the initializer answers nil.
+/// The element of `node` ([`Shared::element_or_make`]); `None` before attach and when the
+/// initializer answers nil, too.
 pub(crate) fn element_for(
     mtm: MainThreadMarker,
     shared: &Rc<UikitShared>,
     node: NodeId,
 ) -> Option<Retained<Element>> {
-    let listed = shared.read_tree(|tree| {
-        tree.state()
-            .node_by_tree_local_id(node, TreeId::ROOT)
-            .is_some_and(|found| !found.is_root() && ElementRule::of(&found) != ElementRule::Hidden)
-    })?;
-    if !listed {
-        return None;
-    }
-    // Cloning retains the element: a runtime call, not a message to an element.
-    if let Some(kept) = shared.read_elements(|map| map.get(&node).cloned())? {
-        return Some(kept);
-    }
-    let view = view_of(shared)?;
-    let element = Element::new(mtm, Lookup::new(Rc::downgrade(shared), node), &view)?;
-    shared
-        .insert_element(node, element.clone())
-        .then_some(element)
+    shared.element_or_make(node, || {
+        let view = view_of(shared)?;
+        Element::new(mtm, Lookup::new(Rc::downgrade(shared), node), &view)
+    })
 }
 
 /// The elements of `nodes`, in order; a node with no element is left out.

@@ -2,6 +2,7 @@ use ash::vk::{self, Handle};
 
 use super::*;
 use crate::color::Rgba;
+use crate::draw_plan::GlassForm;
 use crate::draw_plan::Packing;
 use crate::pack::opaque::{MAX_DEPTH_SEQUENCE, WARN_DEPTH_SEQUENCE_FULL};
 use crate::pack::{OPAQUE_ARRAY, pack_instances};
@@ -274,7 +275,7 @@ fn a_packing_is_meant_for_one_mode() {
     assert!(!is_meant(Mode::StageOne, &depth));
     // A packing that lost instances is another image than the mode's.
     let ring = Ring::new(64, 1);
-    let dropped = pack_instances(&ring, 0, &scene, |_, _| {});
+    let dropped = pack_instances(&ring, 0, &scene, GlassForm::Fallback, |_, _| {});
     assert!(dropped.dropped);
     assert!(!is_meant(Mode::StageOne, &dropped));
 }

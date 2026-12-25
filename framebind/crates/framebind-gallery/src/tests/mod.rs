@@ -1129,6 +1129,7 @@ mod fields_page;
 mod glass_pages;
 mod gpu_energy;
 mod home_glass;
+mod home_glass_control;
 mod home_page;
 mod lab_page;
 mod list_data;

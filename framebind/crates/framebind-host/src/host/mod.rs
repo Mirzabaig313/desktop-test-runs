@@ -316,6 +316,7 @@ impl HostCore {
         let page_colors = config.page_colors();
         let (locale, system_accent) = config.start_env();
         let mut app = config.build(TextPainter::with_collection(fonts));
+        app.set_first_draws_bounded(true);
         let plugins = QueueNative::new(app.plugin_bridge());
         let halves = if shell == ShellPlugins::Queue
             && registered.halves.is_empty()

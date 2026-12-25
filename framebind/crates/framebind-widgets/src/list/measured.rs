@@ -31,7 +31,7 @@ use framebind_core::{
 use super::anchor::Anchoring;
 use super::heights::{HeightIndex, MAX_MEASURED_ROWS};
 use super::{BUFFER, MIN_ROW_HEIGHT, slot_layout};
-use crate::scroll::{RowCall, ScrollHook, finite};
+use crate::scroll::{Inset, RowCall, ScrollHook, finite};
 
 /// A measured row's new height is written to the index only when it differs from the stored one
 /// by more than this, in dp: layout's rounding never rewrites a row.
@@ -207,7 +207,7 @@ impl Measured {
         body: ElementId,
         rows: Rc<dyn Fn() -> usize>,
         viewport: ElementId,
-        shown: Signal<f32>,
+        (shown, inset): (Signal<f32>, Inset),
     ) -> Memo<(usize, usize)> {
         // Runs now, before anything reads the index, and again whenever the count changes.
         let m = Rc::clone(self);
@@ -235,7 +235,8 @@ impl Measured {
             } else {
                 laid_out.h
             };
-            m.range(shown.get(), height)
+            // From the rows' top: the rows under a top bar are built too.
+            m.range(shown.get() - inset.get().start(), height)
         })
     }
 

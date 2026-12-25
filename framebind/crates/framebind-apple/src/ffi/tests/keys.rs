@@ -478,3 +478,83 @@ fn a_character_types_without_the_text_view() {
     assert_eq!(field_text(host, "Name"), "x");
     framebind_host_destroy(host);
 }
+
+/// The Name field holding "hello", all of it selected, its menu opened by the context-menu key, the
+/// text input view holding the keyboard, every request taken.
+fn menu_opened() -> (i64, Clock) {
+    let (host, mut clock) = name_focused();
+    edit(
+        host,
+        ImeEdit::Commit {
+            text: "hello".to_owned(),
+            cursor: 1,
+        },
+    );
+    edit(host, ImeEdit::SetSelection { start: 0, end: 5 });
+    settle(host, &mut clock);
+    assert_ne!(key(host, KEY_CONTEXT_MENU, 0) & KEY_HANDLED, 0);
+    settle(host, &mut clock);
+    assert!(shows(host, "Copy"), "the menu is open");
+    drain_requests(host);
+    (host, clock)
+}
+
+#[test]
+fn escape_closes_a_fields_menu_before_back() {
+    let (host, mut clock) = menu_opened();
+    assert_ne!(key(host, KEY_ESCAPE, 0) & KEY_HANDLED, 0, "the menu's");
+    settle(host, &mut clock);
+    assert!(!shows(host, "Copy"), "it closed");
+    assert!(shows(host, "Email"), "the page stays");
+    assert_eq!(focused_label(host).as_deref(), Some("Name"));
+    // With no menu Escape is the text system's again, and the field keeps the focus.
+    assert_eq!(key(host, KEY_ESCAPE, 0), 0);
+    settle(host, &mut clock);
+    assert!(shows(host, "Email"), "and no Back");
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn space_chooses_in_a_fields_menu() {
+    let (host, mut clock) = menu_opened();
+    assert_ne!(character(host, ' ', 0) & KEY_HANDLED, 0);
+    settle(host, &mut clock);
+    assert!(!shows(host, "Copy"), "chosen");
+    assert_eq!(field_text(host, "Name"), "hello", "no space was typed");
+    // Closed, a space is the text system's to type, as a letter is while the menu shows.
+    assert_eq!(character(host, ' ', 0), 0);
+    framebind_host_destroy(host);
+
+    let (host, _clock) = menu_opened();
+    assert_eq!(character(host, 'a', 0), 0, "a letter is never the menu's");
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn a_composition_keeps_escape_from_the_menu() {
+    let (host, mut clock) = menu_opened();
+    edit(
+        host,
+        ImeEdit::Compose {
+            text: "ni".to_owned(),
+            cursor: 1,
+        },
+    );
+    settle(host, &mut clock);
+    assert_eq!(key(host, KEY_ESCAPE, 0), 0, "the input method's");
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn an_escape_a_menu_leaves_goes_nowhere_back() {
+    // The field has the focus, and Escape leaves a focused field where it is.
+    APP_MODE.set(AppMode::IdleMenu);
+    let (fake, _probe) = FakeBackend::new();
+    let (host, _clock) = gallery_host(780, 1688, fake);
+    APP_MODE.set(AppMode::Declared);
+    super::back::recorded();
+    assert!(framebind_host_can_go_back(host));
+    assert_eq!(key(host, KEY_ESCAPE, 0), 0);
+    assert_eq!(super::back::recorded(), []);
+    framebind_host_destroy(host);
+}

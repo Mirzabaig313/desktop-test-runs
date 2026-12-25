@@ -35,6 +35,9 @@ pub struct TestAppConfig {
     /// The app's text painter; `None` uses [`painter`](crate::painter), the fixture font. Pass
     /// one for text in a script the fixture font lacks.
     pub painter: Option<TextPainter>,
+    /// Whether a frame draws new glyphs only up to a budget, as on a host
+    /// ([`App::set_first_draws_bounded`]). Off by default: every line is in the first frame that has it.
+    pub first_draws_bounded: bool,
 }
 
 impl std::fmt::Debug for TestAppConfig {
@@ -46,6 +49,7 @@ impl std::fmt::Debug for TestAppConfig {
             .field("scale", &self.scale)
             .field("safe_area", &self.safe_area)
             .field("painter", &self.painter.is_some())
+            .field("first_draws_bounded", &self.first_draws_bounded)
             .finish()
     }
 }
@@ -58,6 +62,7 @@ impl Default for TestAppConfig {
             scale: 2.75,
             safe_area: Edges::default(),
             painter: None,
+            first_draws_bounded: false,
         }
     }
 }
@@ -160,8 +165,10 @@ impl TestApp {
             scale,
             safe_area,
             painter: custom,
+            first_draws_bounded,
         } = config;
         let mut app = App::with_host_values(custom.unwrap_or_else(painter), values, root);
+        app.set_first_draws_bounded(first_draws_bounded);
         app.set_viewport(width_px, height_px, scale);
         app.set_safe_area(safe_area);
         let kept = before_first_frame(&mut app);

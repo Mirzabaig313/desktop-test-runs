@@ -29,6 +29,15 @@ const ATTACHED_TOP_DP: f32 = 10.0;
 /// The space between a tab's pill and its label, in dp.
 const LABEL_GAP_DP: f32 = 4.0;
 
+/// The width a floating bar gives each tab, in dp, when the window has room: the bar hugs its
+/// tabs at this width each (four tabs fill a phone's width between the margins) and is centred
+/// in a wider window, as Apple's floating tab bar is. It grows with the text size
+/// (`Env::font_scale` above 1), so a large accessibility size leaves the labels room.
+const FLOATING_TAB_DP: f32 = 90.0;
+
+/// The widest a floating bar grows, in dp, however wide the window.
+const MAX_FLOATING_BAR_DP: f32 = 480.0;
+
 /// The space between a tab's icon and its label inside a pill, in dp.
 const IN_PILL_GAP_DP: f32 = 2.0;
 
@@ -77,7 +86,9 @@ pub struct TabBar {
 /// with no side inset is attached to the screen's bottom edge: `Surface` with a `Separator` line on
 /// top, the chosen tab's icon in an [`AccentTint`](ColorRole::AccentTint) pill (a 56 x 30 pill and
 /// 22 dp icons in the default look). A bar with a side inset floats as a capsule on the look's
-/// `Bar` material, with the label inside the chosen tab's pill. Either way the bar keeps
+/// `Bar` material, with the label inside the chosen tab's pill: centred, 90 dp wide a tab (times
+/// the text scale when it is above 1), at least the side inset from each side and at most 480 dp
+/// wide. Either way the bar keeps
 /// [`Env::safe_area`](framebind_core::Env::safe_area)'s bottom edge clear: an attached bar grows
 /// to draw under it, a floating one rests above it. Put the bar outside any box that pads the safe
 /// area itself. The same sizes hold at both densities.
@@ -170,6 +181,9 @@ impl View for TabBar {
         // it does not.
         let hide = memo(hidden);
         let slot = cx.element();
+        // The bar's own box takes touches: the margin a floating bar keeps around it in the slot
+        // lets them through to what lies under it.
+        cx.set_pass_through(slot, true);
         cx.bind_layout(slot, move || {
             if hide.get() {
                 LayoutStyle {
@@ -179,7 +193,11 @@ impl View for TabBar {
                     ..LayoutStyle::default()
                 }
             } else {
-                LayoutStyle::default()
+                // A column, so a floating bar centres itself across it.
+                LayoutStyle {
+                    direction: Direction::Column,
+                    ..LayoutStyle::default()
+                }
             }
         });
         cx.bind_children(slot, move |cx| {
@@ -211,7 +229,7 @@ fn build_bar(cx: &mut BuildCx, shared: &Rc<Shared>) -> ElementId {
     bind_row(cx, row, source);
     cx.set_children(root, &[line, row]);
     cx.set_focus_group(root, true);
-    bind_root(cx, root, source, safe_area);
+    bind_root(cx, root, (source, safe_area), shared.tabs.len());
     let (name, count) = (Rc::clone(&shared.name), shared.tabs.len());
     cx.bind_semantics(root, move || Semantics {
         role: Role::TabList,
@@ -224,12 +242,31 @@ fn build_bar(cx: &mut BuildCx, shared: &Rc<Shared>) -> ElementId {
 
 /// The bar's box: the look's `Bar` material (`Surface` in the default look), a capsule when it
 /// floats, its height and the bottom edge it keeps clear.
-fn bind_root(cx: &mut BuildCx, root: ElementId, source: ThemeSource, safe_area: Signal<Edges>) {
+fn bind_root(
+    cx: &mut BuildCx,
+    root: ElementId,
+    (source, safe_area): (ThemeSource, Signal<Edges>),
+    tabs: usize,
+) {
+    let (window, font_scale) = (cx.env().window_size, cx.env().font_scale);
     cx.bind_layout(root, move || {
         let theme = source.get();
         let style = theme.controls.tab_bar;
         let inset = safe_area.get().bottom;
         if floats(&theme) {
+            // As wide as its tabs at `FLOATING_TAB_DP` each, grown with the text size, within the
+            // window's width less the margins and within `MAX_FLOATING_BAR_DP`.
+            let room = window.get().width - 2.0 * style.side_inset;
+            let grown = font_scale.get();
+            let grown = if grown.is_finite() {
+                grown.max(1.0)
+            } else {
+                1.0
+            };
+            let width = (tabs as f32 * FLOATING_TAB_DP * grown)
+                .min(MAX_FLOATING_BAR_DP)
+                .min(room)
+                .max(0.0);
             LayoutStyle {
                 direction: Direction::Column,
                 margin: Edges {
@@ -239,6 +276,9 @@ fn bind_root(cx: &mut BuildCx, root: ElementId, source: ThemeSource, safe_area: 
                     ..Edges::ZERO
                 },
                 min_height: Dimension::Dp(style.height),
+                width: Dimension::Dp(width),
+                // Centred and as wide as its tabs, not stretched over a wide window.
+                align_self: Some(Align::Center),
                 shrink: 0.0,
                 ..LayoutStyle::default()
             }
@@ -257,12 +297,9 @@ fn bind_root(cx: &mut BuildCx, root: ElementId, source: ThemeSource, safe_area: 
     });
     cx.bind_visual(root, move || {
         let theme = source.get();
-        let (fill, border) = theme.materials.get(MaterialRole::Bar).paint(&theme.colors);
+        let bar = source.surface(&theme, MaterialRole::Bar);
         let radius = if floats(&theme) { RADIUS.full } else { 0.0 };
-        Visual::default()
-            .background(fill)
-            .border(border)
-            .radii([radius; 4])
+        bar.on(Visual::default().radii([radius; 4]), bar.border())
     });
 }
 
@@ -492,7 +529,7 @@ fn bind_tab_look(
         let visual = Visual::default()
             .background(fill(&theme).filter(|_| style.label_in_pill))
             .radii([style.pill_height / 2.0; 4]);
-        let (bar, _) = theme.materials.get(MaterialRole::Bar).paint(&theme.colors);
+        let bar = theme.materials.get(MaterialRole::Bar).fill(&theme.colors);
         focus_ring(visual, &theme, bar)
     });
 }

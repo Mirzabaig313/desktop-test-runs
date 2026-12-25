@@ -10,10 +10,20 @@ use crate::fallback::FontCollection;
 use crate::font::{ColorFormat, Font};
 use crate::icon::{self, IconData, IconIds, IconProblem};
 use crate::raster::outline::OutlineScratch;
+use crate::raster::work::{ColorWork, Work};
 use crate::raster::{Raster, RasterRequest, RasterScratch, blank_bitmap, rasterise};
 use crate::shape::{ShapeConfig, ShapedGlyph, Shaper, shape_text};
 use crate::weight;
 use crate::wrap::{self, ParaCache, TextLayout, TextStyle};
+
+mod clip;
+mod first_draws;
+mod room;
+
+use clip::{Pens, ShownPart};
+use first_draws::FrameWork;
+pub use first_draws::{FirstDraws, TextTurn};
+use room::{Room, Unpackable};
 
 pub(crate) const SUBPIXEL_BUCKETS: u8 = 4;
 
@@ -23,7 +33,7 @@ const GREY_ATLAS_INITIAL_PX: u32 = 1024;
 /// The side it grows to at most: 2048 px, 4 MiB. A glyph that finds no room first evicts the
 /// entries not used in the last two frames, then grows the atlas; one that does not fit at
 /// this side is tried again after `GREY_RETRY_FRAMES`.
-const MAX_GREY_ATLAS_PX: u32 = 2048;
+pub(crate) const MAX_GREY_ATLAS_PX: u32 = 2048;
 
 /// The side the color atlas starts at: 512 px, 1 MiB of RGBA.
 const COLOR_ATLAS_INITIAL_PX: u32 = 512;
@@ -31,17 +41,9 @@ const COLOR_ATLAS_INITIAL_PX: u32 = 512;
 /// largest (spec §4.3).
 pub(crate) const MAX_COLOR_ATLAS_PX: u32 = 1024;
 
-/// How many frames a color glyph that did not fit, or a glyph too big for any atlas, waits
-/// before it is tried again (in case stale entries can be evicted by then), unless its atlas
-/// repacks or is uploaded again first.
-const UNPACKABLE_RETRY_FRAMES: u64 = 60;
-
-/// The same for a grey glyph that did not fit a full grey atlas: the glyphs filling it may go
-/// stale as soon as the next frame, and a grey glyph is cheap to rasterise again.
-const GREY_RETRY_FRAMES: u64 = 2;
-
-/// At most this many unpackable glyphs are remembered; past it the list starts over.
-const UNPACKABLE_MAX: usize = 1024;
+/// What a new glyph costs besides its pixels and its outline, in the units of
+/// [`crate::raster::work`]: the calls into its font, its bitmap, its entry and its upload.
+const NEW_GLYPH_WORK: u64 = 500;
 
 /// Whether a color glyph has come out with neither color nor an outline (see
 /// [`TextPainter::emoji_without_color`]).
@@ -76,15 +78,25 @@ pub struct TextPainter {
     /// Glyphs and icons that did not fit in their atlas (it was full at its largest size, or
     /// they are too big for it), so are not rasterised again every frame.
     unpackable: HashMap<AtlasKey, Unpackable>,
+    /// How long that list may get before the old ones are looked for.
+    unpackable_bound: usize,
+    /// The generation of the grey atlas when it last lost more than a sixteenth of its entries at
+    /// once: a letter drawn from another sub-pixel position tries for its own once after that.
+    places_since: u64,
     colorless: Colorless,
     /// The ids icons are keyed by in the atlas (see `crate::icon`).
     icons: IconIds,
+    /// What the frame has spent on new glyphs, and whether lines wait for the next.
+    frame_work: FrameWork,
     /// Glyphs rasterised so far.
     #[cfg(test)]
     rasterised: usize,
     /// Icon masks rasterised so far.
     #[cfg(test)]
     icon_rasters: usize,
+    /// Draws the lines outside the clip too, as a reference for the skip.
+    #[cfg(test)]
+    draw_every_line: bool,
 }
 
 impl TextPainter {
@@ -122,12 +134,17 @@ impl TextPainter {
             raster: RasterScratch::default(),
             color_atlas_sizes: (COLOR_ATLAS_INITIAL_PX, MAX_COLOR_ATLAS_PX),
             unpackable: HashMap::new(),
+            unpackable_bound: room::UNPACKABLE_KEPT,
+            places_since: 0,
             colorless: Colorless::No,
             icons: IconIds::default(),
+            frame_work: FrameWork::default(),
             #[cfg(test)]
             rasterised: 0,
             #[cfg(test)]
             icon_rasters: 0,
+            #[cfg(test)]
+            draw_every_line: false,
         }
     }
 
@@ -141,7 +158,62 @@ impl TextPainter {
         &self.atlas
     }
 
-    /// The grey atlas. Its [`GlyphAtlas::begin_frame`] also ages the color atlas.
+    /// Starts a frame, before anything is drawn for it: the glyphs of the frames before age, as
+    /// with [`GlyphAtlas::begin_frame`], and new ones are drawn as far as `draws` says.
+    ///
+    /// With [`FirstDraws::Frame`] or [`FirstDraws::Window`] a frame draws new glyphs until the
+    /// work counted for them reaches its budget, which the last one started may pass. A line that
+    /// needs a glyph after that is left out of the scene, whole, and
+    /// [`owes_glyphs`](Self::owes_glyphs) says so: draw the same text in the next frame and it
+    /// comes. The lines come in the order they are drawn, but for the texts that
+    /// [`draw_text_layout`](Self::draw_text_layout) lets go first. The layout, its size and its
+    /// caret positions do not wait. The work is counted and not timed, so the same frames give the
+    /// same scenes on every device. A scene built again in the same frame, as after a change of
+    /// [`atlas_generation`](Self::atlas_generation), goes on with what is left. Icons count and
+    /// never wait, so many new ones can leave a frame no budget for a glyph. A painter that is
+    /// never told draws all.
+    pub fn begin_frame(&mut self, draws: FirstDraws) {
+        self.atlas.begin_frame();
+        if let Some(color) = &mut self.color_atlas {
+            color.set_frame(self.atlas.frame());
+        }
+        let mut lacked = [false, true].map(|color| self.frame_work.lacks_room(color));
+        let has_much_stale = self.atlas.has_much_stale();
+        lacked[0] |= self.frame_work.lacks_place() && has_much_stale;
+        self.frame_work.begin(draws);
+        let atlases = [Some(&mut self.atlas), self.color_atlas.as_mut()];
+        for (atlas, lacked) in atlases.into_iter().zip(lacked) {
+            let Some(atlas) = atlas else { continue };
+            atlas.set_packs_first(self.frame_work.is_bounded());
+            if lacked && self.frame_work.is_bounded() {
+                atlas.make_room();
+                self.frame_work.spend(atlas.take_work());
+            }
+        }
+        if lacked[0] && has_much_stale {
+            self.places_since = self.atlas.generation();
+        }
+    }
+
+    /// Whether another frame can draw something that the one since
+    /// [`begin_frame`](Self::begin_frame) left out: a line that waits, a letter drawn from another
+    /// position, or one the atlas had no room for while it holds glyphs that this frame did not
+    /// use, whose room is free two frames later. Draw the same frame again until it is false:
+    /// every glyph is then drawn but those that no frame can draw, as the atlas is full of
+    /// glyphs in use, or their font has retired. Always false after [`FirstDraws::All`].
+    pub fn owes_glyphs(&self) -> bool {
+        self.frame_work.owes()
+            || (self.frame_work.lacks_place() && self.atlas.has_much_unused())
+            || (self.frame_work.lacks_room(false) && self.atlas.may_make_room_later())
+            || (self.frame_work.lacks_room(true)
+                && self
+                    .color_atlas
+                    .as_ref()
+                    .is_some_and(GlyphAtlas::may_make_room_later))
+    }
+
+    /// The grey atlas. Its [`GlyphAtlas::begin_frame`] also ages the color atlas, and renews no
+    /// budget for new glyphs, as [`TextPainter::begin_frame`] does.
     pub fn atlas_mut(&mut self) -> &mut GlyphAtlas {
         &mut self.atlas
     }
@@ -221,7 +293,15 @@ impl TextPainter {
             .into_iter()
             .map(|g| g.glyph)
             .collect();
-        self.push_glyphs(scene, &glyphs, origin, (px, weight::REGULAR), None, color);
+        let run = Run {
+            px,
+            weight: weight::REGULAR,
+            zoom: None,
+            color,
+            is_field: false,
+            goes_first: false,
+        };
+        self.push_glyphs(scene, &glyphs, origin, run, None);
     }
 
     /// Draws `icon` tinted with `color`: a square mask as wide as `rect`'s shorter side
@@ -281,19 +361,29 @@ impl TextPainter {
             Some(entry) => entry,
             None => {
                 // Malformed at one size is malformed at all: never parsed again.
-                if self.icons.is_malformed(id) || self.skip_unpackable(key) {
+                if self.icons.is_malformed(id) {
+                    return None;
+                }
+                if let Room::NoneSince(_) = self.room_for(key) {
+                    self.frame_work.lack_room(false);
                     return None;
                 }
                 #[cfg(test)]
                 {
                     self.icon_rasters += 1;
                 }
-                match icon::rasterise(icon, px) {
-                    Ok(bmp) => match self.atlas.insert(key, bmp) {
+                let work = Work::unbounded();
+                let mask = icon::rasterise(icon, px, self.raster.outlines.grid(), &work);
+                self.frame_work.spend(work.spent() + NEW_GLYPH_WORK);
+                let inserted = mask.map(|bmp| self.atlas.insert(key, bmp));
+                self.frame_work.spend(self.atlas.take_work());
+                match inserted {
+                    Ok(entry) => match entry {
                         Some(entry) => entry,
                         None => {
                             // A full atlas, as for a grey glyph: tried again in a frame or two.
-                            self.remember_unpackable(key, false, GREY_RETRY_FRAMES);
+                            self.remember_unpackable(key, Unpackable::small(false));
+                            self.frame_work.lack_room(false);
                             return None;
                         }
                     },
@@ -359,37 +449,33 @@ impl TextPainter {
         format
     }
 
-    /// The generation of the color atlas (`color`) or the grey one.
-    fn generation_of(&self, color: bool) -> u64 {
-        if color {
-            self.color_atlas.as_ref().map_or(0, GlyphAtlas::generation)
-        } else {
-            self.atlas.generation()
-        }
-    }
-
-    /// Rasterises (or finds in an atlas) each glyph and pushes its quad.
-    /// `origin` is the baseline-left corner of the run; `glyphs` are relative to it, and were
-    /// shaped at `(px, weight)`.
+    /// Rasterises (or finds in an atlas) each glyph and pushes its quad, or no quad of the line
+    /// when a glyph waits for a later frame, unless `run.is_field`. True when one waits.
+    /// `origin` is the baseline-left corner of the line; `glyphs` are relative to it, and were
+    /// shaped at the size and weight of `run`. A glyph whose pen is outside `pens` is passed over.
     fn push_glyphs(
         &mut self,
         scene: &mut Scene,
         glyphs: &[ShapedGlyph],
         origin: (f32, f32),
-        (px, weight): (f32, u16),
-        zoom: Option<Zoom>,
-        color: Rgba,
-    ) {
-        let px_q = (px * 4.0).round().clamp(0.0, f32::from(u16::MAX)) as u16;
+        run: Run,
+        pens: Option<Pens>,
+    ) -> bool {
+        let px_q = (run.px * 4.0).round().clamp(0.0, f32::from(u16::MAX)) as u16;
         // The color atlas ages with the grey one, which the caller advances once a frame.
         let frame = self.atlas.frame();
         if let Some(c) = &mut self.color_atlas {
             c.set_frame(frame);
         }
+        let start = self.frame_work.is_bounded().then(|| scene.mark());
+        let mut waits = false;
         for g in glyphs {
-            let format = self.color_format(g.font);
             let pen_x = origin.0 + g.x;
             let pen_y = origin.1 + g.y;
+            if pens.is_some_and(|pens| pens.leaves_out(pen_x, pen_y)) {
+                continue;
+            }
+            let format = self.color_format(g.font);
             let x0 = pen_x.floor();
             // Bitmaps cannot be shifted by a fraction of a pixel, so color fonts use one
             // bucket and keep one atlas entry per glyph and size.
@@ -403,12 +489,20 @@ impl TextPainter {
                 glyph: g.id,
                 px_q,
                 subpx_x: bucket,
-                weight,
+                weight: run.weight,
             };
-            let Some((entry, in_color)) = self.entry(key, format, px) else {
-                continue;
+            // The glyphs of a line that is left out are looked up all the same: those in the
+            // atlas count as used, so they are there when the line comes.
+            let (entry, in_color) = match self.entry(key, format, run.px, run.goes_first) {
+                Found::Entry(entry, in_color) => (entry, in_color),
+                Found::Nothing => continue,
+                Found::Waits => {
+                    waits = true;
+                    continue;
+                }
             };
-            if entry.uv.w <= 0.0 || entry.uv.h <= 0.0 {
+            let is_left_out = waits && !run.is_field;
+            if is_left_out || entry.uv.w <= 0.0 || entry.uv.h <= 0.0 {
                 continue;
             }
             let bounds = Rect {
@@ -417,53 +511,159 @@ impl TextPainter {
                 w: entry.uv.w,
                 h: entry.uv.h,
             };
-            let bounds = zoom.map_or(bounds, |z| z.apply(bounds));
-            if in_color {
-                scene.push_color_glyph(ColorGlyph {
-                    bounds,
-                    uv: entry.uv,
-                    opacity: color.3,
-                });
-            } else {
-                scene.push_glyph(Glyph {
-                    bounds,
-                    uv: entry.uv,
-                    color,
-                });
-            }
+            push_quad(scene, entry.uv, bounds, in_color, &run);
         }
+        if waits {
+            self.frame_work.owe_line();
+        }
+        if waits
+            && !run.is_field
+            && let Some(start) = start
+        {
+            scene.rewind(start);
+        }
+        waits
     }
 
-    /// The glyph's atlas entry and whether it is in the color atlas, rasterising it on a miss.
-    /// `None` when its font is gone or it does not fit.
-    fn entry(&mut self, key: GlyphKey, format: ColorFormat, px: f32) -> Option<(AtlasEntry, bool)> {
+    /// The glyph's atlas entry, rasterising it on a miss while the budget lasts, which is larger for
+    /// a text that `goes_first`.
+    fn entry(&mut self, key: GlyphKey, format: ColorFormat, px: f32, goes_first: bool) -> Found {
         if format.has_color()
             && let Some(e) = self.color_atlas.as_mut().and_then(|c| c.get(key))
         {
-            return Some((e, true));
+            return Found::Entry(e, true);
         }
         if let Some(e) = self.atlas.get(key) {
-            return Some((e, false));
+            return Found::Entry(e, false);
         }
-        if self.skip_unpackable(key) {
-            return None;
+        let room = self.room_for(key);
+        if let Room::NoneSince(refused) = room {
+            return self.without_room(key, refused);
         }
-        let raster = match self.rasterise_miss(key, format, px) {
-            Miss::Drawn(raster) => raster,
-            Miss::Retired => {
-                // Its text goes to the next font once the host lays it out again.
-                self.fonts.note_retired();
-                return None;
+        // For its own position, when a little room has come: that is for letters that are missing,
+        // or a page would come to its own positions one by one, packing the atlas for each.
+        if let Room::MayHaveCome(refused) = room
+            && self.frame_work.is_bounded()
+            && !refused.is_before(self.places_since)
+            && let Some(entry) = self.other_bucket(key)
+        {
+            self.frame_work.lack_place();
+            return Found::Entry(entry, false);
+        }
+        let is_spent = self.frame_work.is_spent(goes_first);
+        // While lines wait, a letter that has a stand-in leaves them the budget.
+        if (is_spent || self.frame_work.owed_lines())
+            && let Some(entry) = self.other_bucket(key)
+        {
+            self.frame_work.owe_letter();
+            return Found::Entry(entry, false);
+        }
+        // Its line was drawn without it, as there was no room: it does not vanish for the retry.
+        let is_missed = matches!(room, Room::MayHaveCome(refused) if !refused.holds_line);
+        if is_spent {
+            let font = self.fonts.font(key.font_id);
+            if font.is_none_or(Font::is_retired) {
+                return Found::Nothing;
             }
-            Miss::Nothing => return None,
+            if is_missed {
+                self.frame_work.owe_letter();
+                return Found::Nothing;
+            }
+            return Found::Waits;
+        }
+        if let Some((entry, in_color)) = self.draw_new(key, format, px, goes_first) {
+            return Found::Entry(entry, in_color);
+        }
+        let Some(&(mut refused)) = self.unpackable.get(&AtlasKey::Glyph(key)) else {
+            return Found::Nothing;
         };
+        // Glyphs that this frame has not used are of a page that went, or are drawn further down:
+        // the next frame knows, and the line waits for it.
+        let atlas = self.atlas_of(refused.color);
+        refused.holds_line = !is_missed
+            && self.frame_work.is_bounded()
+            && atlas.is_some_and(GlyphAtlas::may_make_room_later);
+        self.without_room(key, refused)
+    }
+
+    /// What is drawn of a glyph that found no room, as `refused` says, when none has come since.
+    fn without_room(&mut self, key: GlyphKey, mut refused: Unpackable) -> Found {
+        if refused.is_too_big {
+            return Found::Nothing;
+        }
+        if !self.frame_work.is_bounded() {
+            self.frame_work.lack_room(refused.color);
+            return Found::Nothing;
+        }
+        // In use like any other: packing the atlas again never takes a letter off the screen.
+        if let Some(entry) = self.other_bucket(key) {
+            self.frame_work.lack_place();
+            return Found::Entry(entry, false);
+        }
+        self.frame_work.lack_room(refused.color);
+        // In a later frame every glyph that fills the atlas is known to be in use.
+        refused.holds_line &= refused.frame == self.atlas.frame();
+        self.unpackable.insert(AtlasKey::Glyph(key), refused);
+        if refused.holds_line {
+            Found::Waits
+        } else {
+            Found::Nothing
+        }
+    }
+
+    /// Rasterises the glyph of `key` and puts it in its atlas, and charges the frame for it. The
+    /// entry and whether it is in the color atlas, or `None` when it cannot be drawn.
+    fn draw_new(
+        &mut self,
+        key: GlyphKey,
+        format: ColorFormat,
+        px: f32,
+        goes_first: bool,
+    ) -> Option<(AtlasEntry, bool)> {
+        self.unpackable.remove(&AtlasKey::Glyph(key));
+        self.frame_work.start_glyph(goes_first);
+        let miss = self.rasterise_miss(key, format, px);
+        self.frame_work.spend(self.raster.outlines.take_spent());
+        let found = match miss {
+            Miss::Drawn(raster) => {
+                self.frame_work.spend(NEW_GLYPH_WORK);
+                self.keep(key, raster)
+            }
+            Miss::Retired => {
+                // Its text goes to the next font once the host lays it out again. The count went
+                // with the panic, so it is charged what its glyph could have cost at most.
+                let color = format.has_color().then(|| ColorWork::of_glyph(px).left());
+                self.frame_work
+                    .spend(Work::of_glyph(px).left() + color.unwrap_or(0));
+                self.fonts.note_retired();
+                None
+            }
+            Miss::Nothing => None,
+        };
+        self.frame_work.spend(self.atlas.take_work());
+        if let Some(color) = &mut self.color_atlas {
+            self.frame_work.spend(color.take_work());
+        }
+        self.frame_work.end_glyph();
+        found
+    }
+
+    /// The entry of the glyph of `key` at another sub-pixel position, less than a pixel away,
+    /// for the frames until its own is drawn: a line that moves sideways needs new positions of
+    /// letters it already shows, and does not vanish for them.
+    fn other_bucket(&mut self, key: GlyphKey) -> Option<AtlasEntry> {
+        other_buckets(key).find_map(|key| self.atlas.get(key))
+    }
+
+    /// Puts what `key` was rasterised to in its atlas: the entry and whether it is in the color
+    /// atlas, or `None`, remembered, when it does not fit.
+    fn keep(&mut self, key: GlyphKey, raster: Raster) -> Option<(AtlasEntry, bool)> {
         match raster {
             Raster::Grey(bmp) => {
+                let refused = Unpackable::of(&self.atlas, &bmp);
                 let entry = self.atlas.insert(key, bmp);
                 if entry.is_none() {
-                    // The atlas is full of glyphs in use now; some go stale within a frame or
-                    // two, and a grey glyph is cheap to rasterise again.
-                    self.remember_unpackable(key, false, GREY_RETRY_FRAMES);
+                    self.remember_unpackable(key, refused);
                 }
                 entry.map(|e| (e, false))
             }
@@ -473,25 +673,36 @@ impl TextPainter {
                 }
                 self.atlas.insert(key, blank_bitmap()).map(|e| (e, false))
             }
+            Raster::Refused => {
+                // Blank wherever it is drawn: its cost is not paid again for another bucket.
+                for subpx_x in 0..SUBPIXEL_BUCKETS {
+                    self.atlas
+                        .insert(GlyphKey { subpx_x, ..key }, blank_bitmap());
+                }
+                self.atlas.get(key).map(|e| (e, false))
+            }
             Raster::TooBig => {
-                self.remember_unpackable(key, true, UNPACKABLE_RETRY_FRAMES);
+                self.remember_unpackable(key, Unpackable::too_big(true));
                 None
             }
             Raster::OutlineTooBig => {
-                self.remember_unpackable(key, false, UNPACKABLE_RETRY_FRAMES);
+                self.remember_unpackable(key, Unpackable::too_big(false));
                 None
             }
             Raster::Color(bmp) => {
                 let frame = self.atlas.frame();
                 let sizes = self.color_atlas_sizes;
+                let packs_first = self.frame_work.is_bounded();
                 let color = self.color_atlas.get_or_insert_with(|| {
                     let mut c = GlyphAtlas::new_color(sizes.0, sizes.1);
                     c.set_frame(frame);
+                    c.set_packs_first(packs_first);
                     c
                 });
+                let refused = Unpackable::of(color, &bmp);
                 let entry = color.insert(key, bmp);
                 if entry.is_none() {
-                    self.remember_unpackable(key, true, UNPACKABLE_RETRY_FRAMES);
+                    self.remember_unpackable(key, refused);
                 }
                 entry.map(|e| (e, true))
             }
@@ -524,18 +735,16 @@ impl TextPainter {
         let outlines = &mut self.raster.outlines;
         let Some((look, too_big)) = font.call_at(key.weight, |model| {
             let look = weight::raster(model, key.weight, px, color);
-            // Color fonts too: a color glyph that cannot be painted falls back to its outline.
-            let too_big = too_big_for_grey(model, key.glyph, px, look.embolden, max, outlines);
+            // A grey glyph's own fill makes this check, so its outline is read once. A color
+            // glyph's outline is read here, as one that cannot be painted falls back to it.
+            let too_big =
+                color && too_big_for_grey(model, key.glyph, px, look.embolden, max, outlines);
             (look, too_big)
         }) else {
             return gone(font);
         };
         if too_big {
             return Miss::Drawn(Raster::OutlineTooBig);
-        }
-        #[cfg(test)]
-        {
-            self.rasterised += 1;
         }
         let request = RasterRequest {
             glyph: key.glyph,
@@ -545,40 +754,15 @@ impl TextPainter {
             format,
             max_grey_px: max,
         };
-        match rasterise(font, &mut self.raster, &request, &look) {
+        let raster = rasterise(font, &mut self.raster, &request, &look);
+        #[cfg(test)]
+        {
+            self.rasterised += usize::from(!matches!(raster, Some(Raster::OutlineTooBig)));
+        }
+        match raster {
             Some(raster) => Miss::Drawn(raster),
             None => gone(font),
         }
-    }
-
-    /// Notes a glyph that did not fit in the color atlas (`color`) or the grey one, at its
-    /// largest size, so it is not rasterised again for `retry` frames.
-    fn remember_unpackable(&mut self, key: impl Into<AtlasKey>, color: bool, retry: u64) {
-        if self.unpackable.len() >= UNPACKABLE_MAX {
-            self.unpackable.clear();
-        }
-        let entry = Unpackable {
-            frame: self.atlas.frame(),
-            retry,
-            color,
-            generation: self.generation_of(color),
-        };
-        self.unpackable.insert(key.into(), entry);
-    }
-
-    /// Whether `key` did not fit lately, so is not rasterised again yet. A repack of its atlas
-    /// (a new generation) is a fresh chance, and so is a while later.
-    fn skip_unpackable(&mut self, key: impl Into<AtlasKey>) -> bool {
-        let key = key.into();
-        let Some(&u) = self.unpackable.get(&key) else {
-            return false;
-        };
-        let fresh =
-            u.generation == self.generation_of(u.color) && self.atlas.frame() < u.frame + u.retry;
-        if !fresh {
-            self.unpackable.remove(&key);
-        }
-        fresh
     }
 
     /// Lays `text` out in lines, left to right (no bidirectional reordering). All sizes are
@@ -625,8 +809,8 @@ impl TextPainter {
     /// Wipes what the painter keeps of the text it laid out and drew, for an app's lock, sign-out
     /// and move to the background: [`Self::clear_text_caches`] (every shaped paragraph, wiped, and
     /// the shaper's buffer, zeroed and dropped), then [`Self::clear_glyphs`] (both atlases wiped,
-    /// with a clear queued for each GPU texture, and the outline rasteriser's lists wiped and its
-    /// zeno scratch replaced), then each font's model parsed again, which drops the caches
+    /// with a clear queued for each GPU texture, and the outline rasteriser's lists and
+    /// fill grid wiped), then each font's model parsed again, which drops the caches
     /// harfrust keeps in it (the last code points and glyphs it shaped) and the weight instances.
     /// The next frame lays out and rasterises what it draws again, and builds those anew.
     /// Layouts the host itself keeps are its own to drop.
@@ -641,8 +825,8 @@ impl TextPainter {
     /// and icons drawn are freed, not cleared: the set of glyphs drawn is a
     /// fingerprint of the text shown (for a CJK note, close to its characters), so it goes
     /// with the paragraphs. The outline rasteriser's kept points, verbs and working memory,
-    /// which hold the last glyph's outline, are overwritten and freed; zeno's scratch, which no
-    /// call can overwrite, is replaced. The next frame
+    /// which hold the last glyph's outline, are overwritten and freed, and so is the grid the
+    /// outlines are filled in, which holds zeros after each fill. The next frame
     /// rasterises what it draws again; the atlas generation changes, so a scene built across
     /// the call is built once more.
     pub fn clear_glyphs(&mut self) {
@@ -653,8 +837,10 @@ impl TextPainter {
         // Keys of glyphs that did not fit name glyphs of that text too: a new table, as a
         // cleared one keeps them in its memory.
         drop(std::mem::take(&mut self.unpackable));
+        self.unpackable_bound = room::UNPACKABLE_KEPT;
         // The atlas holds no icon now, so their ids can start over.
         self.icons.clear();
+        self.frame_work.forget_owed();
         // The outline path's lists and working memory hold the last glyph's outline.
         self.raster.outlines.wipe();
     }
@@ -722,6 +908,19 @@ impl TextPainter {
     /// glyph keys, so a glyph whose scale reaches 1 may move by under a pixel at that frame and
     /// make a raster of its own. A non-finite origin, or a `scale` that is
     /// not finite or not above 0, draws nothing.
+    ///
+    /// A line that lies wholly outside the scene's clip is skipped: its glyphs are not looked
+    /// up or rasterised. The line's box spans its start, its width and its glyphs' positions,
+    /// grown by 4 font sizes on every side, so ink reaching out of the line is still drawn;
+    /// ink reaching further than that is drawn only while the box meets the clip. With no clip
+    /// pushed every line is drawn.
+    ///
+    /// Of a line that lies in the clip in part, the glyphs whose pen is as far outside are skipped
+    /// too.
+    ///
+    /// Under a frame's budget ([`TextPainter::begin_frame`]) a line that needs a glyph past it is
+    /// left out whole. A text whose size changes from frame to frame needs new glyphs in each; one
+    /// drawn at another `scale` needs none.
     pub fn draw_layout_scaled(
         &mut self,
         scene: &mut Scene,
@@ -730,31 +929,112 @@ impl TextPainter {
         scale: f32,
         color: Rgba,
     ) {
+        self.draw_lines(scene, layout, origin, scale, (color, false), None);
+    }
+
+    /// Draws a [`TextLayout`] as [`TextPainter::draw_layout_scaled`] does, for a text that is drawn
+    /// frame after frame: `turn`, which the caller keeps for this text and gives back each time,
+    /// tells the painter what became of it in the frame before. Under a frame's budget two kinds
+    /// of text go on when it is spent, with a second and smaller one that they share (a third of
+    /// [`FirstDraws::Frame`]'s):
+    ///
+    /// - one that was on screen, whole, in the frame before and has at most 64 glyphs: a label
+    ///   whose letters or weight change does not vanish because a page above it is new;
+    /// - of the texts that waited in the frame before, when there were several, the one drawn
+    ///   last, whatever its length: the texts of a dialog over a page that takes many frames come
+    ///   one in each frame, from the last.
+    pub fn draw_text_layout(
+        &mut self,
+        scene: &mut Scene,
+        layout: &TextLayout,
+        origin: (f32, f32),
+        scale: f32,
+        color: Rgba,
+        turn: &mut TextTurn,
+    ) {
+        self.draw_lines(scene, layout, origin, scale, (color, false), Some(turn));
+    }
+
+    /// Draws a [`TextLayout`] as [`TextPainter::draw_text_layout`] does, for a field that is
+    /// edited: under a frame's budget a line is drawn with the glyphs it has, as the line somebody
+    /// types in must not vanish for the one letter that is new. It counts as on screen from its
+    /// first frame.
+    pub fn draw_field_layout(
+        &mut self,
+        scene: &mut Scene,
+        layout: &TextLayout,
+        origin: (f32, f32),
+        scale: f32,
+        color: Rgba,
+        turn: &mut TextTurn,
+    ) {
+        self.draw_lines(scene, layout, origin, scale, (color, true), Some(turn));
+    }
+
+    /// The lines of `layout` that can show inside the scene's clip, in `color`, as a field's or
+    /// not.
+    fn draw_lines(
+        &mut self,
+        scene: &mut Scene,
+        layout: &TextLayout,
+        origin: (f32, f32),
+        scale: f32,
+        (color, is_field): (Rgba, bool),
+        turn: Option<&mut TextTurn>,
+    ) {
         if !origin.0.is_finite() || !origin.1.is_finite() || !scale.is_finite() || scale <= 0.0 {
             return;
         }
-        let size = (layout.px, layout.weight);
+        let clip = scene.clip();
+        let zoom = (scale != 1.0).then_some(Zoom {
+            anchor: origin,
+            scale,
+        });
+        let frame = self.atlas.frame();
+        let run = Run {
+            px: layout.px,
+            weight: layout.weight,
+            zoom,
+            color,
+            is_field,
+            goes_first: turn
+                .as_deref()
+                .is_some_and(|turn| self.frame_work.goes_first(turn, layout, frame)),
+        };
+        let (mut is_drawn, mut waits) = (false, false);
         for line in &layout.lines {
-            if scale == 1.0 {
-                let baseline_origin = (origin.0, origin.1 + line.baseline);
-                self.push_glyphs(scene, &line.glyphs, baseline_origin, size, None, color);
+            // A zoomed line is placed about `(0, 0)` and each quad is then moved to `origin`.
+            let baseline_origin = match zoom {
+                None => (origin.0, origin.1 + line.baseline),
+                Some(_) => (0.0, line.baseline),
+            };
+            let part = clip::shown_part(clip, line, baseline_origin, layout.px, zoom);
+            #[cfg(test)]
+            let part = if self.draw_every_line {
+                ShownPart::All
             } else {
-                let zoom = Zoom {
-                    anchor: origin,
-                    scale,
-                };
-                let baseline_origin = (0.0, line.baseline);
-                self.push_glyphs(
-                    scene,
-                    &line.glyphs,
-                    baseline_origin,
-                    size,
-                    Some(zoom),
-                    color,
-                );
-            }
+                part
+            };
+            let pens = match part {
+                ShownPart::None => continue,
+                ShownPart::All => None,
+                ShownPart::Within(pens) => Some(pens),
+            };
+            is_drawn = true;
+            waits |= self.push_glyphs(scene, &line.glyphs, baseline_origin, run, pens);
         }
+        let is_shown = is_drawn && (is_field || !waits);
+        self.frame_work.note_text(turn, frame, is_shown, waits);
     }
+}
+
+/// The keys of the glyph of `key` at the other sub-pixel positions.
+fn other_buckets(key: GlyphKey) -> impl Iterator<Item = GlyphKey> {
+    (1..SUBPIXEL_BUCKETS)
+        .flat_map(move |d| [key.subpx_x.checked_sub(d), key.subpx_x.checked_add(d)])
+        .flatten()
+        .filter(|&subpx_x| subpx_x < SUBPIXEL_BUCKETS)
+        .map(move |subpx_x| GlyphKey { subpx_x, ..key })
 }
 
 /// The side of the box `drawn` was scaled from, for the icon mask. A caller multiplies the
@@ -790,6 +1070,47 @@ impl Zoom {
     }
 }
 
+/// How the glyphs of a line are drawn: the size and weight they were shaped at, their scale and
+/// colour, whether they are a field's, which is drawn with the glyphs it has, and whether new ones
+/// may go on past the frame's budget.
+#[derive(Clone, Copy)]
+struct Run {
+    px: f32,
+    weight: u16,
+    zoom: Option<Zoom>,
+    color: Rgba,
+    is_field: bool,
+    goes_first: bool,
+}
+
+/// Pushes the quad of one glyph: `uv` of its atlas, drawn at `bounds` before the run's scale.
+fn push_quad(scene: &mut Scene, uv: Rect, bounds: Rect, in_color: bool, run: &Run) {
+    let bounds = run.zoom.map_or(bounds, |z| z.apply(bounds));
+    if in_color {
+        scene.push_color_glyph(ColorGlyph {
+            bounds,
+            uv,
+            opacity: run.color.3,
+        });
+    } else {
+        scene.push_glyph(Glyph {
+            bounds,
+            uv,
+            color: run.color,
+        });
+    }
+}
+
+/// What the painter has of a glyph.
+enum Found {
+    /// Its atlas entry, and whether it is in the color atlas.
+    Entry(AtlasEntry, bool),
+    /// Nothing, and nothing to wait for: its font is gone, or it does not fit.
+    Nothing,
+    /// Nothing until a later frame draws it.
+    Waits,
+}
+
 /// What an atlas miss gave.
 enum Miss {
     /// The glyph's raster.
@@ -800,24 +1121,13 @@ enum Miss {
     Nothing,
 }
 
-/// A glyph that did not fit: when it was tried, in which atlas, and that atlas's generation
-/// then.
-#[derive(Clone, Copy)]
-struct Unpackable {
-    frame: u64,
-    /// Frames to wait before trying again.
-    retry: u64,
-    color: bool,
-    generation: u64,
-}
-
 /// Whether the outline of `glyph` at `px` in `font` (the font at the weight drawn), emboldened
 /// by `embolden`, is too big for a grey atlas of at most `max` px a side, judged from the
 /// outline's control box (read-fonts' `ControlBoundsSink`, the box of every point drawn, curves'
 /// control points included) before any bitmap is made: a huge glyph would otherwise allocate
 /// its whole bitmap only to be refused by the atlas. A glyph without an outline is not too big.
 /// `scratch` lends read-fonts its working memory.
-fn too_big_for_grey(
+pub(crate) fn too_big_for_grey(
     font: &read_fonts::model::Font,
     glyph: u16,
     px: f32,
@@ -825,19 +1135,15 @@ fn too_big_for_grey(
     max: u32,
     scratch: &mut OutlineScratch,
 ) -> bool {
-    use read_fonts::model::glyph::outline::{ControlBoundsSink, DrawMemory, DrawOptions};
+    use crate::raster::work::{OutlineReader, Read};
     let gid = read_fonts::types::GlyphId::new(u32::from(glyph));
-    let Some(outline) = font.outline_glyphs().get(gid) else {
-        return false;
-    };
-    let mut sink = ControlBoundsSink::new();
-    // An outline that needs more memory than the bound is not drawn at all.
-    let Some(memory) = scratch.memory(outline.required_memory_size()) else {
-        return false;
-    };
-    let memory = DrawMemory::from(memory);
-    let options = DrawOptions::new().with_ppem(Some(px));
-    if outline.draw(&options, memory, &mut sink).is_err() {
+    let mut sink = read_fonts::model::glyph::outline::ControlBoundsSink::new();
+    let work = Work::of_reading();
+    let read =
+        OutlineReader::new(font).draw(gid, Some(px), |size| scratch.memory(size), &work, &mut sink);
+    scratch.note_spent(work.spent());
+    // An outline that is refused here is refused where it is drawn too.
+    if read != Read::Drawn {
         return false;
     }
     let Some(b) = sink.bounding_box() else {

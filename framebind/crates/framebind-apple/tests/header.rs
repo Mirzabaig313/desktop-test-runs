@@ -267,6 +267,7 @@ fn header_and_exports_have_the_same_parameters() {
         "framebind_host_accessibility_appear",
         "framebind_host_accessibility_elements",
         "framebind_host_accessibility_hit_test",
+        "framebind_host_accessibility_focused",
         "framebind_host_accessibility_flush",
         "framebind_host_accessibility_report",
         "framebind_host_secondary_click",
@@ -396,6 +397,13 @@ fn header_codes_match_the_rust_codes() {
             "FRAMEBIND_REQUEST_RESTART_INPUT",
             codes::REQUEST_RESTART_INPUT,
         ),
+        ("FRAMEBIND_REQUEST_OPEN_URL", codes::REQUEST_OPEN_URL),
+        ("FRAMEBIND_REQUEST_SHARE_TEXT", codes::REQUEST_SHARE_TEXT),
+        ("FRAMEBIND_REQUEST_HAPTIC", codes::REQUEST_HAPTIC),
+        (
+            "FRAMEBIND_REQUEST_OPEN_APP_SETTINGS",
+            codes::REQUEST_OPEN_APP_SETTINGS,
+        ),
         ("FRAMEBIND_KEYBOARD_DEFAULT", codes::KEYBOARD_DEFAULT),
         ("FRAMEBIND_KEYBOARD_EMAIL", codes::KEYBOARD_EMAIL),
         ("FRAMEBIND_KEYBOARD_URL", codes::KEYBOARD_URL),
@@ -447,6 +455,19 @@ fn header_codes_match_the_rust_codes() {
         ("FRAMEBIND_CURSOR_NOT_ALLOWED", codes::CURSOR_NOT_ALLOWED),
     ] {
         assert_eq!(defined(&header, name), i64::from(value), "{name}");
+    }
+    // A haptic's kind travels in the request's first number, an `int64_t`.
+    for (name, value) in [
+        ("FRAMEBIND_HAPTIC_TAP", codes::HAPTIC_TAP),
+        ("FRAMEBIND_HAPTIC_LONG_PRESS", codes::HAPTIC_LONG_PRESS),
+        ("FRAMEBIND_HAPTIC_SELECTION", codes::HAPTIC_SELECTION),
+        ("FRAMEBIND_HAPTIC_TOGGLE_ON", codes::HAPTIC_TOGGLE_ON),
+        ("FRAMEBIND_HAPTIC_TOGGLE_OFF", codes::HAPTIC_TOGGLE_OFF),
+        ("FRAMEBIND_HAPTIC_CONFIRM", codes::HAPTIC_CONFIRM),
+        ("FRAMEBIND_HAPTIC_REJECT", codes::HAPTIC_REJECT),
+        ("FRAMEBIND_HAPTIC_THRESHOLD", codes::HAPTIC_THRESHOLD),
+    ] {
+        assert_eq!(defined(&header, name), value, "{name}");
     }
     // The flag bits are `uint32_t` values.
     for (name, value) in [

@@ -26,9 +26,15 @@ const IDENTITY_PLACEHOLDER: &str = "<identity>";
 /// The name of a provisioning profile inside an iPhone bundle.
 const PROFILE_NAME: &str = "embedded.mobileprovision";
 
-/// What a named signature's failure tells the developer to do.
-const NAMED_FIX: &str =
-    "framebind doctor counts your signing identities, and --sign=- signs ad hoc";
+/// What a named signature's failure tells the developer to do. `--sign=-` is for a Mac build:
+/// an iPhone build takes `--sign` only with `--profile`, and refuses `-`.
+fn named_fix(platform: Platform) -> &'static str {
+    if platform == Platform::Mac {
+        "framebind doctor counts your signing identities, and --sign=- signs ad hoc"
+    } else {
+        "framebind doctor counts your signing identities"
+    }
+}
 
 /// A provisioning profile file, read once: where it is (`security` decodes it from there) and
 /// its bytes (the bundle gets a copy).
@@ -120,14 +126,16 @@ impl Signing {
 }
 
 /// Refuses a bad profile before the build starts: it is decoded and its application identifier
-/// checked against `apple_id`. Nothing without a profile is checked.
+/// checked against `apple_id`, and its team against `team` when that is not empty. Nothing without
+/// a profile is checked.
 pub(super) fn check_profile(
     build: &Build<'_>,
     signing: &Signing,
     apple_id: &str,
+    team: &str,
 ) -> Result<(), Failure> {
     match signing.profile() {
-        Some(profile) => profile::check(build, profile, apple_id),
+        Some(profile) => profile::check(build, profile, apple_id, team),
         None => Ok(()),
     }
 }
@@ -148,7 +156,7 @@ pub(super) fn sign_and_check(
     };
     sign(build, bundle, platform, signing, apple_id)?;
     match named {
-        Some(_) => verify_named(build, bundle)?,
+        Some(_) => verify_named(build, bundle, platform)?,
         None => verify(build, bundle)?,
     }
     build.ok("codesign")
@@ -184,7 +192,14 @@ fn sign(
         )?),
         None => None,
     };
-    sign_named(build, bundle, name, hardened, entitlements.as_deref())
+    sign_named(
+        build,
+        bundle,
+        platform,
+        name,
+        hardened,
+        entitlements.as_deref(),
+    )
 }
 
 fn codesign_invocation(
@@ -221,6 +236,7 @@ fn run_codesign(
 fn sign_named(
     build: &Build<'_>,
     bundle: &Path,
+    platform: Platform,
     name: &str,
     hardened: bool,
     entitlements: Option<&Path>,
@@ -241,7 +257,8 @@ fn sign_named(
         return Ok(());
     }
     Err(Failure::step_failed(format!(
-        "codesign failed; its output is not kept, because it names the identity; {NAMED_FIX}"
+        "codesign failed; its output is not kept, because it names the identity; {}",
+        named_fix(platform)
     )))
 }
 
@@ -260,7 +277,7 @@ fn verify(build: &Build<'_>, bundle: &Path) -> Result<(), Failure> {
 }
 
 /// The same check of a named identity's signature, with its output dropped.
-fn verify_named(build: &Build<'_>, bundle: &Path) -> Result<(), Failure> {
+fn verify_named(build: &Build<'_>, bundle: &Path, platform: Platform) -> Result<(), Failure> {
     let invocation = verify_invocation(build, bundle);
     build.announce(&invocation);
     let valid = build
@@ -272,6 +289,7 @@ fn verify_named(build: &Build<'_>, bundle: &Path) -> Result<(), Failure> {
     }
     Err(Failure::step_failed(format!(
         "codesign --verify refused the signature; its output is not kept, because it can name \
-         the identity; {NAMED_FIX}"
+         the identity; {}",
+        named_fix(platform)
     )))
 }

@@ -7,8 +7,9 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
 use framebind_core::{
-    Axis, AxisScroll, BackEvent, BuildCx, Cursor, Density, Dimension, Edges, FlingConfig,
-    FlingCurve, Key, LayoutStyle, Modifiers, Offsets, Position, Signal, Visual, signal,
+    Axis, AxisScroll, BackEvent, BuildCx, Capitalize, Cursor, Density, Dimension, Edges,
+    EditBuffer, EditColors, EnterAction, FlingConfig, FlingCurve, InputConfig, InputKind, Key,
+    LayoutStyle, Modifiers, Offsets, Position, Signal, TextInputConfig, Visual, memo, signal,
 };
 use framebind_host::handles;
 use framebind_host::host::{ACTION_MOVE, NoAccent, PointerSample, TOOL_TYPE_MOUSE, touch_time};
@@ -40,6 +41,7 @@ mod back;
 mod clipboard;
 mod display;
 mod fonts;
+mod host_actions;
 mod input;
 mod insets;
 mod keys;
@@ -92,6 +94,9 @@ enum AppMode {
     Clicks,
     /// A root with a shortcut of Control-C (`menu.rs`).
     CopyShortcut,
+    /// A focused field whose menu shows and takes no key, over a back handler that records its
+    /// events (`keys.rs`).
+    IdleMenu,
 }
 
 /// The `Env` signals `framebind_host_set_density` and `framebind_host_set_display` write.
@@ -247,6 +252,7 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
         })
         .__declared_by_app(ZeroOnFreeChoice::On),
         AppMode::Clicks => AppConfig::new(|| clickable_box).__declared_by_app(ZeroOnFreeChoice::On),
+        AppMode::IdleMenu => AppConfig::new(|| idle_menu).__declared_by_app(ZeroOnFreeChoice::On),
         AppMode::CopyShortcut => AppConfig::new(|| {
             |cx: &mut BuildCx| {
                 let root = cx.element();
@@ -279,6 +285,35 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
         })
         .__declared_by_app(ZeroOnFreeChoice::On),
     }
+}
+
+/// The root of `AppMode::IdleMenu`.
+fn idle_menu(cx: &mut BuildCx) -> framebind_core::ElementId {
+    let root = cx.element();
+    cx.on_back(root, signal(true), |event| {
+        BACK_EVENTS.with(|events| events.borrow_mut().push(event));
+        true
+    });
+    let buffer = signal(EditBuffer::new("hello"));
+    let ink = Rgba(20, 20, 20, 255);
+    let field = cx.text(String::new, move || (TextStyle::new(16.0), ink));
+    let colors = move || EditColors::new(ink, ink, ink);
+    let editable = cx.editable(field, buffer, || false, || true, colors);
+    let config = || InputConfig::new(InputKind::Text, EnterAction::Done, false, Capitalize::None);
+    cx.text_input(
+        field,
+        TextInputConfig {
+            editable,
+            buffer,
+            input_config: Box::new(config),
+            on_action: None,
+            on_menu: None,
+        },
+    );
+    cx.on_menu_key(field, memo(|| true), |_| false);
+    cx.set_children(root, &[field]);
+    cx.env().focus.set(Some(field));
+    root
 }
 
 /// The root of `AppMode::Clicks`.

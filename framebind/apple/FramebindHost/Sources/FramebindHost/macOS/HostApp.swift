@@ -25,10 +25,10 @@ import Foundation
 ///
 /// The view is the window's first responder. It hands the primary button's touches, the hover,
 /// the wheel and trackpad scrolls and the keys to the host; every call ends with the after-call
-/// step (`afterCall`): the frame it asked for, and the cursor Rust asks for. A window that stops
-/// being key, or is hidden, ends a press, a trackpad scroll, the hover and the keys held. The
+/// step (`afterCall`), which schedules the frame it asked for and sets the cursor Rust asks for. A
+/// window that stops being key, or is hidden, ends a press, a trackpad scroll, the hover and the keys held. The
 /// two-finger swipe may go back while the user's "Swipe between pages" setting is on, read before
-/// each trackpad scroll's begin (`followSwipeSetting`). The after-call step first carries out the
+/// each trackpad scroll's begin (`followSwipeSetting`). The after-call step carries out the
 /// platform requests the call or frame queued (`RequestDrain.swift`): the text input the host view
 /// holds while a field has the focus (`TextInputView.swift`), and the copy and paste requests on
 /// the pasteboard (`Clipboard.swift`). It ends with `syncSecureInput`, which keeps Secure Event
@@ -38,7 +38,11 @@ import Foundation
 /// app is not active (`HostView.followInputSources`).
 ///
 /// `run(_:)` makes the menu bar (`MainMenu.swift`); the view answers the items that are the app's
-/// (`MenuActions.swift`). Accessibility is not handled here.
+/// (`MenuActions.swift`).
+///
+/// The app's accessibility elements hang under the view (`connectAccessibility`): the view's three
+/// questions go to the session, and the after-call step begins with the flush that runs what the
+/// elements queued and posts AppKit's notifications.
 @MainActor
 class HostApp: NSObject, NSApplicationDelegate {
     /// The app's name, which the window's title and the menu bar show: the bundle's display name,
@@ -54,6 +58,12 @@ class HostApp: NSObject, NSApplicationDelegate {
     private var hostView: HostView?
     private var window: HostWindow?
     private var displaySettings: DisplaySettings?
+    private var assistiveTechnology: AssistiveTechnology?
+    /// Whether the window can be seen, as `setShown` last heard.
+    private var isShown = true
+    /// The context of Rust's accessibility hook, which keeps only its address: it goes after the
+    /// host ends.
+    private var accessibilityHook: AccessibilityHook?
     private var layerAttached = false
     /// The scale and the dark setting the last `config` call sent, so a later layout sends it
     /// again only when one changed.
@@ -118,8 +128,14 @@ class HostApp: NSObject, NSApplicationDelegate {
         driver = nil
         displaySettings?.stop()
         displaySettings = nil
+        assistiveTechnology?.stop()
+        assistiveTechnology = nil
         session?.destroy()
         session = nil
+        accessibilityHook = nil
+        hostView?.onAccessibilityElements = nil
+        hostView?.onAccessibilityHitTest = nil
+        hostView?.onAccessibilityFocused = nil
         hostView?.onLayout = nil
         hostView?.onInsets = nil
         hostView?.onBackingChange = nil
@@ -173,6 +189,7 @@ class HostApp: NSObject, NSApplicationDelegate {
         // after-call step, as an input call does, so a wanted frame starts the link.
         session.onWake = { [weak self] wanted in self?.afterCall(wanted) }
         connectInput(view)
+        connectAccessibility(session, view)
         view.onInsets = { [weak self] left, top, right, bottom in
             guard let session = self?.session else { return }
             self?.afterCall(
@@ -226,6 +243,30 @@ class HostApp: NSObject, NSApplicationDelegate {
         view.onFirstResponderChange = { [weak self] isFirst in self?.firstResponderChanged(isFirst) }
     }
 
+    /// Connects the app's accessibility elements to `view`: its address and the hook to Rust,
+    /// AppKit's three questions to the session, and the system's assistive technologies to
+    /// `accessibilityAppear`, which the first layout with a layer also calls.
+    private func connectAccessibility(_ session: HostSession, _ view: HostView) {
+        let hook = AccessibilityHook { [weak self] in self?.afterCall(false, forElement: true) }
+        accessibilityHook = hook
+        if !session.attachAccessibility(view: view, hook: AccessibilityHook.call, context: hook) {
+            // Only a mistake in this file is refused here: the app then runs with no elements.
+            if HostSession.isCheckRun { session.failCheck() }
+            assertionFailure("the accessibility attach was refused")
+        }
+        view.onAccessibilityElements = { [weak self] in self?.session?.accessibilityElements() }
+        view.onAccessibilityHitTest = { [weak self] point in
+            self?.session?.accessibilityHitTest(x: Double(point.x), y: Double(point.y))
+        }
+        view.onAccessibilityFocused = { [weak self] in self?.session?.accessibilityFocused() }
+        let technology = AssistiveTechnology()
+        technology.start { [weak self] in
+            guard let self, self.layerAttached else { return }
+            self.session?.accessibilityAppear(running: AssistiveTechnology.isRunning)
+        }
+        assistiveTechnology = technology
+    }
+
     /// Turns the two-finger Back on or off to follow the user's "Swipe between pages" setting, as
     /// Safari does on this Mac (D-IOS-22). `NSEvent.isSwipeTrackingFromScrollEventsEnabled` has
     /// no change notification, so it is read before each trackpad scroll's begin, the call that
@@ -237,17 +278,20 @@ class HostApp: NSObject, NSApplicationDelegate {
         session.setTrackpadBack(on)
     }
 
-    /// What every call into the host ends with: the platform requests it queued, carried out
-    /// (`RequestDrain.swift`), then the frame it or the drain asked for, Secure Event Input, which
-    /// follows the focus the call may have moved, and the cursor Rust asks for, since a tap or a
-    /// hover may have changed it.
-    private func afterCall(_ wanted: Bool) {
+    /// What every call into the host ends with: the accessibility flush, then the platform requests
+    /// the call or the flush queued, carried out (`RequestDrain.swift`: a field an accessibility
+    /// action focused gets the keyboard in this turn), then the frame one of them asked for,
+    /// Secure Event Input, which follows the focus the call may have moved, and the cursor Rust
+    /// asks for, since a tap or a hover may have changed it. While the window is hidden the flush
+    /// waits, but for the one an element's action asks for (`forElement`).
+    private func afterCall(_ wanted: Bool, forElement: Bool = false) {
+        let flushed = isShown || forElement ? session?.flushAccessibility() ?? false : false
         var drained = false
         if let session, let hostView { drained = hostView.drainRequests(session) }
         if inFrame {
-            frameOwed = frameOwed || wanted || drained
+            frameOwed = frameOwed || wanted || flushed || drained
         } else {
-            driver?.scheduleFrame(wanted || drained)
+            driver?.scheduleFrame(wanted || flushed || drained)
         }
         syncSecureInput()
         hostView?.syncCursor()
@@ -320,10 +364,19 @@ class HostApp: NSObject, NSApplicationDelegate {
     /// change inside the call and may move the focus there (it blurs a secret, or asks for an
     /// unlock password), while a covered window can still be key and take the next key. Hidden, the
     /// driver pauses last, so a frame the step asked for waits for the show.
+    ///
+    /// From the hide on, the step has no accessibility flush: the hide dropped the tree, and what
+    /// changed on the way there is not told of a window nobody sees. A program that asks a hidden
+    /// window for its elements and presses one is still served (`forElement`). Shown again while VoiceOver or Switch
+    /// Control runs, the tree is built again, so an announcement made before AppKit's first
+    /// question is spoken; with none running nothing is said, and a tree AppKit asked for on its
+    /// own stays on.
     private func setShown(_ shown: Bool) {
         guard let session, let driver else { return }
         if !shown { hostView?.endPointerAndKeys() }
+        isShown = shown
         session.setForeground(shown)
+        if shown, layerAttached, AssistiveTechnology.isRunning { session.accessibilityAppear(running: true) }
         afterCall(false)
         if shown {
             driver.scheduleFrame(true)
@@ -361,6 +414,8 @@ class HostApp: NSObject, NSApplicationDelegate {
         if layerAttached {
             if HostSession.isCheckRun { session.startCheckTimer() } else { window?.readShownSoon() }
             driver.drawNow()
+            // VoiceOver running at launch gets the tree with no question and no notification.
+            session.accessibilityAppear(running: AssistiveTechnology.isRunning)
         } else if HostSession.isCheckRun {
             session.failCheck()
         }

@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
-use std::ptr::null_mut;
+use std::ptr::{NonNull, null_mut};
 use std::rc::{Rc, Weak};
 use std::sync::{Mutex, PoisonError};
 
@@ -16,7 +16,8 @@ use framebind_host::testing::heap::Counting;
 use framebind_text::{Font, FontCollection, TextPainter};
 
 use crate::accessibility::{
-    ElementPort, ElementRule, Hook, Layout, Posting, Shared, Target, element_children, label,
+    ElementPort, ElementRule, Hook, Layout, NestedControls, Posting, Shared, Target,
+    element_children, label,
 };
 use crate::codes::{EDITOR_NO_SUGGESTIONS, EDITOR_NO_WRITING_TOOLS, EDITOR_SECURE};
 use crate::fonts::{Collected, FontEntry};
@@ -224,7 +225,8 @@ pub struct FakeLog {
     pub installs: u32,
     /// `elements` calls.
     pub elements: u32,
-    pub hit_tests: u32,
+    /// `element` calls.
+    pub targets: u32,
     pub last_target: Option<Target>,
     pub forgets: u32,
     /// Updates posted.
@@ -244,7 +246,7 @@ thread_local! {
     static FAKE: Cell<FakeLog> = const { Cell::new(FakeLog {
         installs: 0,
         elements: 0,
-        hit_tests: 0,
+        targets: 0,
         last_target: None,
         forgets: 0,
         posts: 0,
@@ -330,6 +332,18 @@ fn object(n: usize) -> *mut c_void {
 impl ElementPort for FakePort {
     type Element = FakeElement;
 
+    const NESTED: NestedControls = NestedControls::Folded;
+
+    const TELLS_VALUES: bool = false;
+
+    /// As AppKit's, which the Mac host's tests stand in for.
+    const TELLS_FOCUS_AFTER_DROP: bool = true;
+
+    /// Any object is a view to the stand-in, which reads nothing through it.
+    unsafe fn is_view(_address: NonNull<c_void>) -> bool {
+        true
+    }
+
     fn install(&mut self, shared: Weak<Shared<FakeElement>>) {
         note(|log| log.installs += 1);
         self.shared = shared;
@@ -355,9 +369,9 @@ impl ElementPort for FakePort {
         object(shared.read_elements(|map| map.len()).unwrap_or(0))
     }
 
-    fn hit_test(&mut self, target: Target) -> *mut c_void {
+    fn element(&mut self, target: Target) -> *mut c_void {
         note(|log| {
-            log.hit_tests += 1;
+            log.targets += 1;
             log.last_target = Some(target);
         });
         let (Some(shared), Target::Element(id)) = (self.shared.upgrade(), target) else {
@@ -382,6 +396,47 @@ impl ElementPort for FakePort {
         if let Some(act) = ON_POST.get() {
             act();
         }
+    }
+}
+
+/// [`FakePort`] with UIKit's answer to [`ElementPort::TELLS_FOCUS_AFTER_DROP`]: it passes every
+/// call on to the fake.
+#[derive(Default)]
+pub struct QuietPort(FakePort);
+
+impl ElementPort for QuietPort {
+    type Element = FakeElement;
+
+    const NESTED: NestedControls = FakePort::NESTED;
+
+    const TELLS_VALUES: bool = FakePort::TELLS_VALUES;
+
+    /// As UIKit's.
+    const TELLS_FOCUS_AFTER_DROP: bool = false;
+
+    /// As the fake's: any object is a view.
+    unsafe fn is_view(_address: NonNull<c_void>) -> bool {
+        true
+    }
+
+    fn install(&mut self, shared: Weak<Shared<FakeElement>>) {
+        self.0.install(shared);
+    }
+
+    fn elements(&mut self) -> *mut c_void {
+        self.0.elements()
+    }
+
+    fn element(&mut self, target: Target) -> *mut c_void {
+        self.0.element(target)
+    }
+
+    fn forget(&mut self) {
+        self.0.forget();
+    }
+
+    fn post(shared: &Rc<Shared<FakeElement>>, posting: &Posting) {
+        FakePort::post(shared, posting);
     }
 }
 

@@ -1,9 +1,11 @@
 //! The glass blur on Metal against the CPU reference: three fixtures, each blurred at the plans
 //! of the three glass tiers, at two shallower plans and at no blur, held to the Metal bound and
 //! to the blur's own tighter bound; the first level as the GPU stores it; and the sizes the
-//! targets refuse.
+//! targets refuse. The fixture is one place of a target whose sides are larger, so the taps' clamp to
+//! the place is tested too. The whole pass is in `glass_pass.rs`.
 
-use objc2::rc::Retained;
+use std::time::Instant;
+
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
     MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
@@ -11,11 +13,12 @@ use objc2_metal::{
 };
 
 use super::super::device::{Gpu, SharedBuffer};
-use super::super::glass::{Blur, BlurTargets};
+use super::super::glass::{BlurPass, GlassPipelines, LayerTarget};
 use super::super::pipelines::Pipelines;
 use super::super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED};
 use super::{MAX_METAL_CHANNEL_DELTA, level_counts, with_gpu};
 use crate::backend::RenderError;
+use crate::clip::PixelRect;
 use crate::geometry::Size;
 use crate::glass::{LevelPlan, level_plan, level_size};
 use crate::test_support::painted;
@@ -64,7 +67,7 @@ fn fixtures() -> [(&'static str, Image); 3] {
 
 /// The tiers' sigmas at half size (12, 22 and 28 dp at 2x and 3x), then two that take the
 /// shallower plans, of two and three levels, and one below `MIN_BLUR_SIGMA_HALF_PX`: no blur,
-/// the plan of one level, whose output is a copy of the source.
+/// the plan of one level, which leaves the source as it is.
 const SIGMAS_HALF_PX: [f32; 9] = [12.0, 18.0, 22.0, 33.0, 28.0, 42.0, 3.0, 8.0, 0.5];
 
 /// The most levels a channel of the blur may differ from the reference on this Mac: the
@@ -80,24 +83,21 @@ const MAX_BLUR_CHANNEL_DELTA: u8 = 2;
 /// The GPU's half of a blur: the passes and the sampler they read with.
 struct MetalBlur<'a> {
     gpu: &'a Gpu,
-    passes: Blur,
+    pipelines: GlassPipelines,
     sampler: &'a ProtocolObject<dyn MTLSamplerState>,
 }
 
-/// `image` blurred on the GPU by `plan` through `targets`, with `level` read back: 0 is the
-/// output, a lower level the texture the blur leaves that level in.
+/// `image` blurred on the GPU by `plan` in `target`, with `level` read back: 0 is the blurred image, a
+/// lower level what the blur leaves there.
 fn blur_on_metal(
     metal: &MetalBlur<'_>,
-    targets: &BlurTargets,
+    target: &LayerTarget,
     image: &Image,
     plan: LevelPlan,
     level: u8,
 ) -> Image {
     let gpu = metal.gpu;
-    let size = Size {
-        w: image.width,
-        h: image.height,
-    };
+    let size = size_of_image(image);
     let read = level_size(size, level);
     let bytes = image.pixels.len() as u64;
     let mut upload = SharedBuffer::new(&gpu.device, bytes).expect("the upload buffer");
@@ -105,12 +105,26 @@ fn blur_on_metal(
     // SAFETY: the buffer was just made, and no command buffer uses it.
     unsafe { upload.write(0, &image.pixels) };
     let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
-    copy_buffer_to_texture(&command_buffer, &upload, targets.source(), size);
-    metal
-        .passes
-        .encode(&command_buffer, metal.sampler, targets, plan)
-        .expect("the blur encodes");
-    copy_texture_to_buffer(&command_buffer, targets.level(level), &readback, read);
+    copy_buffer_to_texture(&command_buffer, &upload, target.level(0), size);
+    let place = PixelRect {
+        x: 0,
+        y: 0,
+        w: size.w,
+        h: size.h,
+    };
+    for (pass, source) in plan.passes() {
+        // One surface: only the pass up from its deepest level finds pixels it must keep, and that
+        // level is the one it reads, so no pass keeps any.
+        let blur = BlurPass::begin(
+            &command_buffer,
+            (&metal.pipelines, metal.sampler),
+            target,
+            (pass, source, false),
+        )
+        .expect("the pass encodes");
+        blur.draw(place, plan.offset_texels());
+    }
+    copy_texture_to_buffer(&command_buffer, target.level(level), &readback, read);
     command_buffer.commit();
     command_buffer.waitUntilCompleted();
     assert_eq!(command_buffer.status(), MTLCommandBufferStatus::Completed);
@@ -123,6 +137,11 @@ fn blur_on_metal(
     }
 }
 
+/// A target for a place of `size`.
+fn target_for(gpu: &Gpu, size: Size) -> LayerTarget {
+    LayerTarget::new(&gpu.device, size, None, Instant::now()).expect("the target")
+}
+
 fn image_bytes(size: Size) -> usize {
     BYTES_PER_PIXEL * size.w as usize * size.h as usize
 }
@@ -133,7 +152,8 @@ fn with_metal_blur(gpu: &Gpu, test: impl FnOnce(&MetalBlur<'_>)) {
         .expect("the renderer's pipelines and samplers");
     let metal = MetalBlur {
         gpu,
-        passes: Blur::new(&gpu.device).expect("the blur pipelines compile"),
+        pipelines: GlassPipelines::new(&gpu.device, MTLPixelFormat::RGBA8Unorm_sRGB)
+            .expect("the glass pipelines compile"),
         sampler: pipelines.linear(),
     };
     test(&metal);
@@ -157,7 +177,7 @@ fn whole(size: Size) -> MTLSize {
 fn copy_buffer_to_texture(
     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
     buffer: &SharedBuffer,
-    texture: &Retained<ProtocolObject<dyn MTLTexture>>,
+    texture: &ProtocolObject<dyn MTLTexture>,
     size: Size,
 ) {
     let blit = command_buffer.blitCommandEncoder().expect("a blit encoder");
@@ -183,7 +203,7 @@ fn copy_buffer_to_texture(
 
 fn copy_texture_to_buffer(
     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    texture: &Retained<ProtocolObject<dyn MTLTexture>>,
+    texture: &ProtocolObject<dyn MTLTexture>,
     buffer: &SharedBuffer,
     size: Size,
 ) {
@@ -211,15 +231,15 @@ fn copy_texture_to_buffer(
 /// them past the Metal bound and past the blur's own bound.
 fn compare_fixture(metal: &MetalBlur<'_>, name: &str, image: &Image) -> (Vec<String>, Vec<String>) {
     let size = size_of_image(image);
-    let targets = BlurTargets::new(&metal.gpu.device, size).expect("the blur targets");
+    let target = target_for(metal.gpu, size);
     let (mut over_metal, mut over_blur) = (Vec::new(), Vec::new());
     for sigma in SIGMAS_HALF_PX {
         let plan = level_plan(sigma);
-        let blurred = blur_on_metal(metal, &targets, image, plan, 0);
+        let blurred = blur_on_metal(metal, &target, image, plan, 0);
         if plan == LevelPlan::NONE {
             assert!(
                 blurred == *image,
-                "{name}: no blur does not copy the source"
+                "{name}: no blur does not keep the source"
             );
         }
         let counts = level_counts(&blur(image, plan).pixels, &blurred.pixels);
@@ -273,12 +293,11 @@ fn first_level_matches_reference_within_one() {
     with_gpu(|gpu| {
         with_metal_blur(gpu, |metal| {
             for (name, image) in fixtures() {
-                let targets =
-                    BlurTargets::new(&gpu.device, size_of_image(&image)).expect("the blur targets");
+                let target = target_for(gpu, size_of_image(&image));
                 // Two levels: after the up pass, level 1 still holds what the down pass wrote.
                 let plan = level_plan(3.0);
                 assert_eq!(plan.levels(), 2);
-                let stored = blur_on_metal(metal, &targets, &image, plan, 1);
+                let stored = blur_on_metal(metal, &target, &image, plan, 1);
                 let counts = level_counts(&first_level(&image, plan).pixels, &stored.pixels);
                 assert!(
                     counts.largest <= 1,
@@ -300,12 +319,36 @@ fn targets_refuse_unusable_sides() {
             (MAX_TEXTURE_SIDE_PX + 1, 8),
             (8, MAX_TEXTURE_SIDE_PX + 1),
         ] {
-            let made = BlurTargets::new(&gpu.device, Size { w, h });
+            let made = LayerTarget::new(&gpu.device, Size { w, h }, None, Instant::now());
             assert!(
                 matches!(made, Err(RenderError::Device(METAL_ALLOCATION_FAILED))),
                 "{w} x {h} is not refused"
             );
         }
-        assert!(BlurTargets::new(&gpu.device, Size { w: 1, h: 1 }).is_ok());
+        let one = target_for(gpu, Size { w: 1, h: 1 });
+        assert_eq!(one.size(), Size { w: 128, h: 128 });
+    });
+}
+
+#[test]
+fn a_larger_target_keeps_the_longer_sides() {
+    with_gpu(|gpu| {
+        let wide = target_for(gpu, Size { w: 300, h: 40 });
+        assert_eq!(wide.size(), Size { w: 384, h: 128 });
+        let tall = Size { w: 20, h: 200 };
+        let both = LayerTarget::new(&gpu.device, tall, Some(&wide), Instant::now());
+        assert_eq!(both.expect("the target").size(), Size { w: 384, h: 256 });
+    });
+}
+
+#[test]
+fn each_level_is_half_the_one_above() {
+    with_gpu(|gpu| {
+        let target = target_for(gpu, Size { w: 300, h: 40 });
+        for level in 0..4 {
+            let texture = target.level(level);
+            let size = (texture.width(), texture.height());
+            assert_eq!(size, (384 >> level, 128 >> level), "level {level}");
+        }
     });
 }

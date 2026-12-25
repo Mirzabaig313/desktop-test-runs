@@ -6,6 +6,7 @@ use super::*;
 use crate::clip::PixelRect;
 use crate::color::Rgba;
 use crate::damage::{Damage, DamageTracker, FrameFacts, hash_calls};
+use crate::draw_plan::GlassForm;
 use crate::geometry::{Rect, Size};
 use crate::pack::{Ring, pack_with};
 use crate::renderer_config::{IdentityCheck, RendererConfig, RendererStage, StageChoice};
@@ -76,7 +77,7 @@ fn hash_frame_with(
         .frame_facts(app_frame, base.surface, base.clear, uploaded)
         .map(|facts| partial.tracking(facts));
     let ring = Ring::new(1 << 16, 2);
-    let packed = pack_with(&ring, 0, scene, tracking, |_, _| {});
+    let packed = pack_with(&ring, 0, (scene, GlassForm::Fallback), tracking, |_, _| {});
     packed.damage.unwrap_or(Damage::Full)
 }
 

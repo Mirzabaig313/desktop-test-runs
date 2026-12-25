@@ -1,7 +1,9 @@
 //! The Glass look's tokens against the design's tables, the contrast of its text pairs, its
 //! display-setting fallbacks, and the gallery's Home drawn with it.
 
-use framebind_core::{Density, EditBuffer, Rgba, ShadowStyle, signal, testing};
+use framebind_core::{
+    Density, EditBuffer, GlassMaterial, GlassStyle, Rgba, ShadowStyle, signal, testing,
+};
 use framebind_gallery::{Layout, gallery_with_looks};
 use framebind_render::color::to_linear_premul;
 use framebind_test::accesskit::Role;
@@ -231,21 +233,33 @@ fn compact_matches_the_mac_table() {
     );
 }
 
-fn glass_of(material: Material) -> GlassTokens {
+fn tokens_of(material: Material) -> GlassTokens {
     let Material::Glass(tokens) = material else {
         panic!("expected a glass material, got {material:?}");
     };
     tokens
 }
 
+/// The glass of `material` at the default level.
+fn glass_of(material: Material) -> GlassStyle {
+    tokens_of(material).standard
+}
+
 /// The bar, floating and sheet materials of `theme`.
-fn glass_materials(theme: &Theme) -> [GlassTokens; 3] {
-    [
-        MaterialRole::Bar,
-        MaterialRole::Floating,
-        MaterialRole::Sheet,
-    ]
-    .map(|role| glass_of(theme.materials.get(role)))
+const GLASS_ROLES: [MaterialRole; 3] = [
+    MaterialRole::Bar,
+    MaterialRole::Floating,
+    MaterialRole::Sheet,
+];
+
+/// The bar, floating and sheet glass of `theme` at the default level.
+fn glass_materials(theme: &Theme) -> [GlassStyle; 3] {
+    GLASS_ROLES.map(|role| glass_of(theme.materials.get(role)))
+}
+
+/// The tokens of the bar, floating and sheet materials of `theme`.
+fn glass_tokens(theme: &Theme) -> [GlassTokens; 3] {
+    GLASS_ROLES.map(|role| tokens_of(theme.materials.get(role)))
 }
 
 #[test]
@@ -305,10 +319,14 @@ fn materials_match_the_glass_table() {
             ),
         ] {
             assert_eq!(tokens.tint, tint, "{density:?} tint");
-            assert_eq!(tokens.tint_clear, tint, "{density:?} clear tint");
             assert_eq!(tokens.blur_dp, blur, "{density:?} blur");
             assert_eq!(tokens.lens_dp, 12.0, "{density:?} lens");
-            assert_eq!(tokens.highlight, highlight, "{density:?} highlight");
+            let top = tokens.highlight[0].alpha;
+            assert_eq!(
+                (top * 255.0).round() as u8,
+                highlight.3,
+                "{density:?} highlight"
+            );
             assert_eq!(tokens.border, (0.5, border), "{density:?} border");
             assert_eq!(tokens.fallback, fallback, "{density:?} fallback");
         }
@@ -827,31 +845,49 @@ fn text_on_glass_fallback_meets_aa() {
     }
 }
 
-/// Whether every glass material of `theme` is opaque: tint and clear tint opaque, nothing blurred
-/// or bent, no highlight.
+/// Whether `style` is opaque: its tint opaque, nothing blurred or bent, no light at the rim.
+fn style_is_opaque(style: &GlassStyle) -> bool {
+    let lit = style.highlight.iter().any(|stop| stop.alpha > 0.0);
+    style.tint.3 == 255 && style.blur_dp == 0.0 && style.lens_dp == 0.0 && !lit
+}
+
+/// Whether every glass material of `theme` is opaque at every level.
 fn is_opaque(theme: &Theme) -> bool {
-    glass_materials(theme).iter().all(|g| {
-        g.tint.3 == 255
-            && g.tint_clear.3 == 255
-            && g.blur_dp == 0.0
-            && g.lens_dp == 0.0
-            && g.highlight.3 == 0
-    })
+    glass_tokens(theme)
+        .iter()
+        .all(|t| [t.clear, t.standard, t.tinted].iter().all(style_is_opaque))
 }
 
 #[test]
-fn reduce_transparency_makes_glass_opaque() {
+fn reduce_transparency_makes_glass_frosted() {
+    // The maintainer's G3 b: frostier glass, as Apple describes its own, that the level does not
+    // move.
     for dark in [false, true] {
-        let reduced = glass_with(dark, Density::Touch, [true, false, false]);
-        assert!(is_opaque(&reduced), "dark {dark}");
-        assert!(
-            !is_opaque(&glass(dark, Density::Touch)),
-            "glass stays glass without the setting"
-        );
-        for g in glass_materials(&reduced) {
-            assert_eq!(g.tint, g.fallback);
-            assert_eq!(g.border.0, 0.0, "no border without Increase Contrast");
+        for density in [Density::Touch, Density::Compact] {
+            let reduced = glass_with(dark, density, [true, false, false]);
+            assert!(!is_opaque(&reduced), "dark {dark}: still glass");
+            for t in glass_tokens(&reduced) {
+                assert_eq!((t.clear, t.tinted), (t.standard, t.standard), "one level");
+                let g = t.standard;
+                let lit = g.highlight.iter().any(|stop| stop.alpha > 0.0);
+                assert!(!lit && g.lens_dp == 0.0, "no lens and no light: {g:?}");
+                assert!(g.tint.3 >= 204, "a heavy tint: {g:?}");
+                assert_eq!(g.blur_dp, 28.0, "a wide blur");
+            }
         }
+    }
+}
+
+#[test]
+fn reduce_transparency_beats_the_material() {
+    for dark in [false, true] {
+        let reduced = |material| {
+            let input = LookInput::new(dark, Density::Touch, true, false, false);
+            glass_tokens(&GLASS.theme(input.with_glass_material(material)))
+        };
+        let regular = reduced(GlassMaterial::Regular);
+        assert_eq!(reduced(GlassMaterial::Clear), regular, "dark {dark}");
+        assert_eq!(reduced(GlassMaterial::Blur), regular, "dark {dark}");
     }
 }
 
@@ -887,7 +923,7 @@ fn glass_sidebar_matches_the_mac_table() {
             assert_eq!(t.sidebar_selected, blue, "{what}: Apple's blue");
             assert_eq!(t.on_sidebar_selected, rgb(255, 255, 255), "{what}");
             let g = glass_of(theme.materials.get(MaterialRole::Sidebar));
-            assert_eq!((g.tint, g.tint_clear, g.fallback), (tint, tint, pane));
+            assert_eq!((g.tint, g.fallback), (tint, pane), "{what}");
             assert_eq!((g.blur_dp, g.border), (22.0, (0.5, edge)), "{what}");
             let s = theme.controls.sidebar;
             assert_eq!(
@@ -906,15 +942,14 @@ fn glass_sidebar_matches_the_mac_table() {
             );
             assert_eq!(s.hover, (ColorRole::Hover, 1.0));
             assert!(!s.selected_lift, "a blue row casts no shadow");
-            for flags in [
-                [true, false, false],
-                [false, true, false],
-                [false, false, true],
-            ] {
+            for flags in [[false, true, false], [false, false, true]] {
                 let solid = glass_with(dark, density, flags);
                 let g = glass_of(solid.materials.get(MaterialRole::Sidebar));
                 assert_eq!((g.tint, g.blur_dp, g.fallback), (pane, 0.0, pane), "{what}");
             }
+            let frosted = glass_with(dark, density, [true, false, false]);
+            let g = glass_of(frosted.materials.get(MaterialRole::Sidebar));
+            assert_eq!((g.blur_dp, g.fallback), (28.0, pane), "{what}: frosted");
         }
     }
 }
@@ -934,6 +969,19 @@ fn sidebar_row_rings_meet_three_to_one() {
             assert_eq!(ring, wanted, "{density:?} dark={dark}");
             let other = contrast(ring, t.chrome);
             check_new(density, dark, "ring/pane", other, 3.0);
+        }
+    }
+}
+
+#[test]
+fn menu_highlight_meets_three_to_one() {
+    // The item of a field's menu that the keys are on: a border in `Focus` on the sheet.
+    for density in [Density::Touch, Density::Compact] {
+        for dark in [false, true] {
+            let theme = glass(dark, density);
+            let sheet = theme.materials.get(MaterialRole::Sheet).fill(&theme.colors);
+            let ratio = contrast(theme.colors.focus, sheet);
+            assert!(ratio >= 3.0, "{density:?} dark={dark}: {ratio}");
         }
     }
 }
@@ -1186,7 +1234,7 @@ fn glass_pages_rows_draw_their_tile_roles() {
 }
 
 #[test]
-fn wide_home_draws_the_glass_sidebar_fallback() {
+fn wide_home_draws_the_glass_sidebar() {
     let (width_px, scale) = VIEWPORTS[1];
     for dark in [false, true] {
         let mut app = home(Density::Compact, width_px, scale);
@@ -1195,11 +1243,18 @@ fn wide_home_draws_the_glass_sidebar_fallback() {
         let theme = glass(dark, Density::Compact);
         let pane = glass_of(theme.materials.get(MaterialRole::Sidebar));
         let (style, fill) = (theme.controls.sidebar, to_linear_premul(pane.fallback));
-        let quads = testing::instances(app.scene()).quads;
-        let found: Vec<_> = quads
+        let drawn = testing::instances(app.scene());
+        let quads = drawn.quads;
+        let found: Vec<_> = drawn
+            .glass
             .iter()
-            .filter(|q| q.fill == fill && q.bounds[2] == style.width * scale)
+            .filter(|g| g.fallback == fill && g.bounds[2] == style.width * scale)
             .collect();
+        assert_eq!(
+            found[0].tint,
+            to_linear_premul(pane.tint),
+            "glass, dark {dark}"
+        );
         assert_eq!(found.len(), 1, "one pane, dark {dark}");
         assert_eq!(found[0].bounds[0], style.pane_inset * scale);
         assert_eq!(found[0].radii, [style.pane_radius * scale; 4]);
@@ -1337,7 +1392,7 @@ fn fills(app: &TestApp) -> Vec<[f32; 4]> {
 }
 
 #[test]
-fn glass_surfaces_draw_their_fallback() {
+fn glass_surfaces_draw_glass() {
     for dark in [false, true] {
         let mut app = TestApp::new(|| {
             column((
@@ -1349,16 +1404,15 @@ fn glass_surfaces_draw_their_fallback() {
         app.update(|| set_look(GLASS));
         app.settle();
         let theme = glass(dark, Density::Touch);
-        let drawn = fills(&app);
-        let fallback = glass_materials(&theme)[0].fallback;
+        let [bar, _, sheet] = glass_materials(&theme);
+        let drawn = testing::instances(app.scene());
+        let tints: Vec<_> = drawn.glass.iter().map(|g| g.tint).collect();
+        let wanted = [bar.tint, sheet.tint].map(to_linear_premul);
+        assert_eq!(tints, wanted, "dark {dark}: two surfaces of glass");
+        let fallback = to_linear_premul(bar.fallback);
         assert!(
-            drawn.contains(&to_linear_premul(fallback)),
-            "dark {dark}: the fallback"
-        );
-        let tint = glass_materials(&theme)[0].tint;
-        assert!(
-            !drawn.contains(&to_linear_premul(tint)),
-            "dark {dark}: no tint is drawn"
+            !fills(&app).contains(&fallback),
+            "dark {dark}: no quad under them"
         );
     }
 }
@@ -1447,7 +1501,7 @@ fn tonal_button_rests_on_fill_in_both_densities() {
 }
 
 #[test]
-fn glass_dialog_draws_its_sheet_fallback_with_todays_shadow() {
+fn glass_dialog_is_sheet_glass_with_todays_shadow() {
     for dark in [false, true] {
         let mut app = glass_app(dark, Density::Touch, || {
             let open = signal(true);
@@ -1456,15 +1510,13 @@ fn glass_dialog_draws_its_sheet_fallback_with_todays_shadow() {
         app.app_mut().set_reduce_motion(true);
         app.settle();
         let theme = glass(dark, Density::Touch);
-        let Material::Glass(sheet) = theme.materials.get(MaterialRole::Sheet) else {
-            panic!("the sheet is glass");
-        };
+        let sheet = glass_of(theme.materials.get(MaterialRole::Sheet));
         let i = testing::instances(app.scene());
         let quad = i
-            .quads
+            .glass
             .iter()
-            .find(|q| q.fill == to_linear_premul(sheet.fallback))
-            .expect("the dialog's card in the sheet's fallback fill");
+            .find(|g| g.fallback == to_linear_premul(sheet.fallback))
+            .expect("the dialog's card of the sheet's glass");
         // An alert's radius and shadow, measured on the Mac and used for the iPhone.
         assert_eq!(quad.radii, [26.0; 4], "dark {dark}");
         assert_eq!(i.shadows.len(), 1);

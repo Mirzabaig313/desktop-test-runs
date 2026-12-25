@@ -9,7 +9,7 @@
 //! nothing a user typed is printed back.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::slice;
 
 use crate::exit::Failure;
@@ -463,7 +463,7 @@ fn create(options: &[String]) -> Result<CreateOptions, Failure> {
     let mut offline = false;
     for word in words(&CREATE, options)? {
         match word {
-            Word::Positional(given) if folder.is_none() => folder = Some(PathBuf::from(given)),
+            Word::Positional(given) if folder.is_none() => folder = Some(folder_argument(&given)?),
             Word::Value("--id", value) => id = Some(value),
             Word::Value("--name", value) => name = Some(value),
             Word::Value("--platforms", value) => platforms = Some(value),
@@ -692,8 +692,21 @@ fn plugin(options: &[String]) -> Result<AddOptions, Failure> {
         }
     };
     Ok(AddOptions::Plugin {
-        folder: PathBuf::from(folder),
+        folder: folder_argument(folder)?,
     })
+}
+
+/// The folder a user names. On Windows `C:app` means the current folder of drive C, which is not
+/// the folder the tool runs in, so a drive with no `\` after it is refused.
+fn folder_argument(given: &str) -> Result<PathBuf, Failure> {
+    let folder = Path::new(given);
+    let names_a_drive = matches!(folder.components().next(), Some(Component::Prefix(_)));
+    if names_a_drive && !folder.has_root() {
+        return Err(Failure::bad_arguments(
+            "a folder on another drive is given in full, with a \\ after the drive's colon",
+        ));
+    }
+    Ok(folder.to_path_buf())
 }
 
 #[cfg(test)]

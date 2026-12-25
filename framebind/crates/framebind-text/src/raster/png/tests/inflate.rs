@@ -1,9 +1,14 @@
 //! The zlib stream and its DEFLATE blocks: vectors made by zlib, and streams written by hand
 //! that break one rule each.
 
-use super::encode::{BitWriter, adler32, canonical};
+use super::encode::{
+    BitWriter, DIST_BASE, DIST_EXTRA, LENGTH_BASE, LENGTH_EXTRA, adler32, canonical,
+};
 use super::{chunks_of, decoded, grey_raw, grey_rgba, grey_with_stream, png_of};
-use crate::raster::png::{MAX_STRIKE_DEFLATE_BLOCKS, PngError};
+use crate::raster::png::chunks::ImageData;
+use crate::raster::png::inflate::{Output, inflate};
+use crate::raster::png::{Checksums, MAX_STRIKE_DEFLATE_BLOCKS, PngError};
+use crate::raster::work::Work;
 
 /// The 64 x 32 grey image of the zlib vectors, as the rows zlib compressed: each row's filter
 /// byte (0) and its pixels.
@@ -29,7 +34,7 @@ fn rgba_of_grey_rows(raw: &[u8], w: usize) -> Vec<u8> {
         .collect()
 }
 
-/// The zlib vectors, by name, as bytes (the `png` fuzz target's seeds use them too).
+/// The zlib vectors, by name, as bytes (the `strike_png` fuzz target's seeds use them too).
 pub(super) fn vectors() -> [(&'static str, Vec<u8>); 3] {
     [
         ("dynamic", hex(ZLIB_DYNAMIC)),
@@ -312,6 +317,158 @@ fn short_matches_close_behind_decode() {
             "{distance}"
         );
     }
+}
+
+/// A match of every length at every distance up to 40 gives the bytes a copy of one byte at a
+/// time gives, and so do those after it, which the wide pieces of the copy write over: also at the
+/// image's end, where they do not fit.
+#[test]
+fn matches_of_every_length_and_distance_decode() {
+    let lengths = [3..=12u32, 19..=34, 67..=82, 258..=258];
+    for d in 1..=40u32 {
+        let mut raw: Vec<u8> = (0..40u8).map(|i| i.wrapping_mul(83) >> 1).collect();
+        let mut bits = BitWriter::default();
+        bits.bits(1, 1);
+        bits.bits(1, 2);
+        for &byte in &raw {
+            fixed_symbol(&mut bits, u32::from(byte));
+        }
+        for len in lengths.iter().cloned().flatten() {
+            fixed_match(&mut bits, &mut raw, len, d);
+            fixed_symbol(&mut bits, len % 100);
+            raw.push((len % 100) as u8);
+        }
+        fixed_symbol(&mut bits, 256);
+        assert_eq!(inflated(&bits.finish(), &raw), Ok(true), "distance {d}");
+    }
+}
+
+/// A match that ends at each of the last places before the image's end: the wide copy may write
+/// past the match, not past the image.
+#[test]
+fn matches_near_the_end_stay_inside() {
+    for (d, len) in (1..=40u32).flat_map(|d| (3..=34).map(move |len| (d, len))) {
+        for after in 0..=16u8 {
+            let mut raw: Vec<u8> = (0..40u8).map(|i| i.wrapping_mul(83) >> 1).collect();
+            let mut bits = BitWriter::default();
+            bits.bits(1, 1);
+            bits.bits(1, 2);
+            for &byte in &raw {
+                fixed_symbol(&mut bits, u32::from(byte));
+            }
+            fixed_match(&mut bits, &mut raw, len, d);
+            for byte in 0..after {
+                fixed_symbol(&mut bits, u32::from(byte));
+                raw.push(byte);
+            }
+            fixed_symbol(&mut bits, 256);
+            let result = inflated(&bits.finish(), &raw);
+            assert_eq!(result, Ok(true), "{len} from {d} back, {after} after");
+        }
+    }
+}
+
+/// A stored block with bytes between two of codes, as an encoder writes where part of an image
+/// does not compress: the bits the fast loop holds past those it counts are of the stored block,
+/// and are not read as the block's after it.
+#[test]
+fn a_stored_block_between_codes_decodes() {
+    for (first, stored) in (1..=24usize).flat_map(|f| [1, 7, 8, 30, 300].map(|s| (f, s))) {
+        let mut raw = Vec::new();
+        let mut bits = BitWriter::default();
+        bits.bits(0, 1);
+        bits.bits(1, 2);
+        for i in 0..first {
+            raw.push((i * 37 % 256) as u8);
+            fixed_symbol(&mut bits, u32::from(raw[i]));
+        }
+        fixed_symbol(&mut bits, 256);
+        bits.bits(0, 3);
+        let mut deflate = bits.finish();
+        let bytes: Vec<u8> = (0..stored).map(|i| (i * 151 % 251) as u8 | 1).collect();
+        deflate.extend((stored as u16).to_le_bytes());
+        deflate.extend((!(stored as u16)).to_le_bytes());
+        deflate.extend(&bytes);
+        raw.extend(&bytes);
+        let mut bits = BitWriter::default();
+        bits.bits(1, 1);
+        bits.bits(1, 2);
+        for i in 0..400usize {
+            raw.push((i * 59 % 256) as u8);
+            fixed_symbol(&mut bits, (i * 59 % 256) as u32);
+        }
+        fixed_symbol(&mut bits, 256);
+        deflate.extend(bits.finish());
+        let result = inflated(&deflate, &raw);
+        assert_eq!(result, Ok(true), "{first} bytes, then {stored} stored");
+    }
+}
+
+/// Whether the DEFLATE bits `deflate` give `raw`, in a buffer of its size.
+fn inflated(deflate: &[u8], raw: &[u8]) -> Result<bool, PngError> {
+    let png = grey_with_stream(1, 1, &zlib_of(deflate, raw));
+    let mut rows = vec![0; raw.len()];
+    let data = ImageData::new(&png, 8 + 12 + 13);
+    inflate(
+        data,
+        &mut Output::new(&mut rows),
+        3,
+        Checksums::Verify,
+        &Work::unbounded(),
+    )?;
+    Ok(rows == raw)
+}
+
+/// A match of `len` bytes from `distance` back in the fixed codes, and its bytes added to `raw`.
+fn fixed_match(bits: &mut BitWriter, raw: &mut Vec<u8>, len: u32, distance: u32) {
+    let at = |firsts: &[u16], value: u32| {
+        let at = firsts.iter().rposition(|&first| u32::from(first) <= value);
+        at.expect("the first is the least")
+    };
+    let symbol = at(&LENGTH_BASE, len);
+    fixed_symbol(bits, 257 + symbol as u32);
+    let extra = len - u32::from(LENGTH_BASE[symbol]);
+    bits.bits(extra, u32::from(LENGTH_EXTRA[symbol]));
+    let symbol = at(&DIST_BASE, distance);
+    bits.code(symbol as u32, 5);
+    let extra = distance - u32::from(DIST_BASE[symbol]);
+    bits.bits(extra, u32::from(DIST_EXTRA[symbol]));
+    for _ in 0..len {
+        raw.push(raw[raw.len() - distance as usize]);
+    }
+}
+
+/// Codes of 1 to 13 bits and of DEFLATE's most, 15: those of more bits than one lookup
+/// reads decode too, in every place of a turn of the inflater's loop.
+#[test]
+fn codes_longer_than_a_lookup_decode() {
+    // One literal for each length from 1 to 13; three, and the end of block, of 15 bits.
+    let mut lit = vec![0u8; 257];
+    for (symbol, len) in (1..=13).enumerate() {
+        lit[symbol] = len;
+    }
+    lit[13] = 15;
+    lit[14] = 15;
+    lit[15] = 15;
+    lit[256] = 15;
+    let symbols: Vec<(u8, u32, u32)> = lit.iter().chain(&[0u8]).map(|&l| (l, 0, 0)).collect();
+    let mut bits = BitWriter::default();
+    dynamic_header(&mut bits, 257, 1, &FLAT_CL, &symbols);
+    let codes = canonical(&lit);
+    // Each symbol before and after each other one, and runs of the longest.
+    let pairs = (0..16u8).flat_map(|a| (0..16u8).flat_map(move |b| [a, b]));
+    let raw: Vec<u8> = pairs.chain([15; 48]).chain([0, 15].repeat(200)).collect();
+    for &byte in &raw {
+        bits.code(codes[usize::from(byte)], u32::from(lit[usize::from(byte)]));
+    }
+    bits.code(codes[256], 15);
+    let png = grey_with_stream(1, 1, &zlib_of(&bits.finish(), &raw));
+    let mut rows = vec![0; raw.len()];
+    let data = ImageData::new(&png, 8 + 12 + 13);
+    let mut out = Output::new(&mut rows);
+    let result = inflate(data, &mut out, 1, Checksums::Verify, &Work::unbounded());
+    assert_eq!(result, Ok(()));
+    assert!(rows == raw);
 }
 
 /// The fixed code of a literal or length symbol.

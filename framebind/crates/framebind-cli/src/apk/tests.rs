@@ -38,7 +38,9 @@ impl Machine {
             Os::Windows => (r"C:\work\hello", r"C:\sdk", r"C:\Users\me\.cargo\bin"),
             _ => ("/work/hello", "/sdk", "/home/me/.cargo/bin"),
         };
-        let app = PathBuf::from(app);
+        // The app's folder as the code under test prints it: each part joined by the separator of
+        // the machine the tests run on.
+        let app: PathBuf = Path::new(app).components().collect();
         let sdk = PathBuf::from(sdk);
         let cargo = Path::new(cargo_bin).join(exe_name(os, "cargo"));
         let mut fake = FakeSystem::new(os);

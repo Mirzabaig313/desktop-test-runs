@@ -415,7 +415,7 @@ fn attach_controls(
         secret_copies: cx.env().secret_copies,
         copy_allowed: p.copy_allowed,
     };
-    children.extend(menu::build(cx, controls));
+    children.extend(menu::build(cx, field, controls));
     cx.set_children(field, &children);
     controls
 }

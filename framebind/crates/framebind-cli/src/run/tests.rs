@@ -12,7 +12,7 @@ use super::{
 use crate::apk::tests::{Machine, described};
 use crate::arguments::{Profile, RunOptions};
 use crate::exit::{Failure, Outcome};
-use crate::system::fake::RunMode;
+use crate::system::fake::{RunMode, in_unix_form};
 use crate::system::{Captured, Os};
 
 const ID: &str = "com.example.hello";
@@ -333,7 +333,10 @@ fn release_builds_and_installs_the_release_apk() {
         .into_iter()
         .find(|arguments| arguments.contains(&"install".to_owned()))
         .expect("install ran");
-    assert_eq!(install[4], machine.text(&machine.apk("release")));
+    assert_eq!(
+        install[4],
+        in_unix_form(&machine.text(&machine.apk("release")))
+    );
 }
 
 #[test]

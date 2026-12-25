@@ -13,8 +13,10 @@ mod host_values;
 mod hover;
 mod images;
 mod ime_geometry;
+mod inset;
 mod layout_rounds;
 mod lifecycle;
+mod menu_keys;
 mod plugins;
 mod pointer_buttons;
 mod scroll;
@@ -34,7 +36,7 @@ use framebind_layout::{Frame as LayoutFrame, Measure, NodeId};
 use framebind_render::color::Rgba;
 use framebind_render::scene::{INSTANCE_KINDS, Scene};
 use framebind_text::hash::{FxBuildHasher, FxHashMap};
-use framebind_text::{EditBuffer, Motion, TextPainter};
+use framebind_text::{EditBuffer, FirstDraws, Motion, TextPainter};
 
 use crate::accessibility::{self, A11yIds, BuiltText, CachedText, FieldText, FocusOrder, Part};
 use crate::activation::{self, gated_target};
@@ -268,6 +270,8 @@ pub struct App {
     /// The host's last [`App::set_active`], true at start: the lifecycle on the return to the
     /// foreground, which `Env::lifecycle` cannot hold while it reads `Background`.
     active: bool,
+    /// A frame draws new glyphs only up to a budget (see [`App::set_first_draws_bounded`]).
+    first_draws_bounded: bool,
 }
 
 /// The [`reveal_focus_again`] request, kept in the runtime so a handler can make it.
@@ -489,6 +493,7 @@ impl App {
             images,
             field_key_rules: FieldKeyRules::new(),
             active: true,
+            first_draws_bounded: false,
         };
         app.flush();
         app
@@ -1048,6 +1053,7 @@ impl App {
             || self.clock.wants_frame()
             || self.wipe_waits()
             || self.images.wants_frame()
+            || self.text.owes_glyphs()
     }
 
     /// The focus moved, since the last reveal check, to an element inside an
@@ -1177,8 +1183,14 @@ impl App {
         // Known before the paint: the scene drops backgrounds in it with nothing under them.
         let clear = paint::clear_color(&tree, default_clear(dark));
         // As the M0 host does: a repack during the paint moves glyphs the scene already holds,
-        // so paint once more (every glyph is in the atlas by then).
-        self.text.atlas_mut().begin_frame();
+        // so paint once more (every glyph the frame's budget had room for is in the atlas by then).
+        let text_is_new = std::mem::take(&mut tree.text_renewed);
+        self.text
+            .begin_frame(match (self.first_draws_bounded, text_is_new) {
+                (false, _) => FirstDraws::All,
+                (true, true) => FirstDraws::Window,
+                (true, false) => FirstDraws::Frame,
+            });
         let generation = self.text.atlas_generation();
         // A recycled scene is empty and keeps its memory: a steady frame allocates none.
         let mut scene = self.spare_scene.take().unwrap_or_default();
@@ -1991,6 +2003,12 @@ impl App {
         self.tree.borrow().back_targets.len()
     }
 
+    /// How many elements have a content inset (see [`Tree::set_content_inset`]).
+    #[cfg(test)]
+    pub(crate) fn content_inset_count(&self) -> usize {
+        self.tree.borrow().content_inset_count()
+    }
+
     /// How many layout nodes are alive now (one per element). Read by
     /// [`AppCounts`](crate::testing::AppCounts).
     pub(crate) fn layout_nodes(&self) -> usize {
@@ -2241,7 +2259,9 @@ impl App {
     /// is inside it, so the focus cannot leave it.
     ///
     /// - **Tab** and **Shift+Tab** move the focus to the next and the previous element,
-    ///   wrapping at the ends (from nothing focused: the first and the last).
+    ///   wrapping at the ends (from nothing focused: the first and the last, passing over those
+    ///   under a bar over their scroller, [`BuildCx::bind_content_inset`], so nothing scrolls
+    ///   back).
     /// - **A [focus group](BuildCx::set_focus_group)** is one Tab stop: Tab leaves it in one
     ///   step and enters it at its selected member (else the first, or the last going
     ///   backwards). Arrows inside it stay in it and stop at its ends, with no paging.
@@ -2306,7 +2326,8 @@ impl App {
     ///   as it has the focus; it does not handle Backspace, Delete, characters or a multiline
     ///   Enter, and its moves, Ctrl shortcuts and Enter action work.
     ///
-    /// The steps, in the order a key is tried, each taking the key from the ones after it: Tab;
+    /// The steps, in the order a key is tried, each taking the key from the ones after it: the
+    /// focused field's menu while it shows ([`BuildCx::on_menu_key`]); Tab;
     /// the context-menu key; the focused field's own keys; claimed keys; the adjustable keys;
     /// the arrows' focus moves (a focus group's among them); Enter and Space on the focused
     /// element; shortcuts.
@@ -2346,6 +2367,10 @@ impl App {
             shift: true,
             ..Modifiers::default()
         };
+        let routed = self.menu_key(e);
+        if routed != Routed::Unhandled {
+            return routed;
+        }
         if key == Key::Tab {
             let moved = (plain || mods == shift)
                 && self.move_focus(Move {
@@ -2489,7 +2514,7 @@ impl App {
             self.group_neighbour(&order, from, m.forward)
                 .map(|e| (e, false))
         } else {
-            order.step(m.forward)
+            self.step_into_view(&order, from, m.forward)
         };
         // Rows below a scroller's edge are not painted, so not in the order yet: a move that
         // would leave the scroller, or wrap, pages it while it has more that way. Not from
@@ -2532,6 +2557,26 @@ impl App {
         self.rt.enter(|| focus.set(Some(next)));
         self.flush();
         true
+    }
+
+    /// The next stop of `order` from `from` (see [`FocusOrder::step`]). From nothing focused it
+    /// is the first stop clear of the start bars over the scrollers around it (the last one
+    /// clear of the end bars, going back; [`BuildCx::bind_content_inset`]), so the focus starts
+    /// on a row in view and nothing scrolls; the first (last) stop when none is.
+    fn step_into_view(
+        &self,
+        order: &FocusOrder,
+        from: Option<ElementId>,
+        forward: bool,
+    ) -> Option<(ElementId, bool)> {
+        if from.is_none() {
+            let tree = self.tree.borrow();
+            let clear = |&e: &ElementId| inset::clear_behind(&tree, &self.hits, e, forward);
+            if let Some(e) = order.entries(forward).find(clear) {
+                return Some((e, false));
+            }
+        }
+        order.step(forward)
     }
 
     /// Where a move to `next` lands: the chosen member of the focus group it enters, also when
@@ -3101,6 +3146,21 @@ impl App {
         wrote
     }
 
+    /// Whether a frame draws new glyphs only up to a budget of counted work, so that a page full
+    /// of letters never shown before does not hold the frame up: about 1.5 ms of a release build on
+    /// an Apple M4, and about 8 ms in a frame in which all of the window's text is new (the first
+    /// one, and those after a new scale, font scale, weight or font and after a wipe). The lines
+    /// that need more are left out of the scene, whole (a [text input](crate::Editable) shows the
+    /// letters it has), and come in the next frames, which are wanted until the last one is there
+    /// ([`FrameOutput::wants_next`]). The layout and the accessibility tree have the whole text
+    /// from the first frame. See [`TextPainter::begin_frame`].
+    ///
+    /// Off by default, so a test draws every line in one frame; the hosts of the framework turn
+    /// it on.
+    pub fn set_first_draws_bounded(&mut self, on: bool) {
+        self.first_draws_bounded = on;
+    }
+
     /// The text painter, for the host to take atlas uploads.
     pub fn text_painter_mut(&mut self) -> &mut TextPainter {
         &mut self.text
@@ -3176,7 +3236,7 @@ impl App {
         // The frame's working lists keep their peak room between frames; under memory
         // pressure they give it back (the next frame grows them again). The last paint's hit
         // list stays, at its length: input needs it until then.
-        self.walk = paint::Walk::default();
+        self.walk.release();
         self.spare_hits = Vec::new();
         self.hits.shrink_to_fit();
         drop(self.ticker_calls.take());

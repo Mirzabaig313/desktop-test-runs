@@ -325,7 +325,7 @@ fn the_decoders_buffers_are_wiped() {
     assert_eq!(wiped, 3, "the rows' tail");
     let out = out.expect("set");
     assert_eq!(wiped_by(|| drop(out)), rgba.len(), "the RGBA, once dropped");
-    // A palette index past the palette fails while the RGBA is written.
+    // A palette index past the palette fails once the RGBA is written.
     let png = encode::png(&Spec {
         palette: &PALETTE[..1],
         ..spec(2, 1, 3, 8, &[0, 1])
@@ -333,5 +333,9 @@ fn the_decoders_buffers_are_wiped() {
     let mut failed = false;
     let wiped = wiped_by(|| failed = decode(&png, 2, 1).is_err());
     assert!(failed, "the index past the palette is refused");
-    assert_eq!(wiped, (1 + 2) + 4, "the rows and the RGBA written so far");
+    assert_eq!(
+        wiped,
+        (1 + 2) + 8 + 4,
+        "the rows, the RGBA and the palette's entry"
+    );
 }

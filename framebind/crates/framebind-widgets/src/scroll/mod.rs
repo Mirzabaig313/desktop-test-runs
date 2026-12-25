@@ -13,6 +13,7 @@ mod bar;
 mod decay;
 mod glide;
 mod handle;
+mod inset;
 mod phase;
 mod physics;
 mod spline;
@@ -24,6 +25,8 @@ use crate::containers::Children;
 
 pub use bar::ScrollBar;
 pub use handle::ScrollHandle;
+pub use inset::{ContentInset, bars_inset};
+pub(crate) use inset::{Inset, InsetSource};
 use phase::PhaseListener;
 pub use phase::ScrollPhase;
 pub(crate) use physics::LastMove;
@@ -62,6 +65,7 @@ pub struct ScrollView {
     row_call: Option<RowCall>,
     scroll_hook: Option<ScrollHook>,
     scroll_bar: ScrollBar,
+    inset: InsetSource,
 }
 
 /// A vertical scroll view over `content`, stacked top to bottom ([`ScrollView::horizontal`]
@@ -144,6 +148,7 @@ pub fn scroll_view<C: Children + 'static>(content: C) -> ScrollView {
         row_call: None,
         scroll_hook: None,
         scroll_bar: ScrollBar::Look,
+        inset: InsetSource::None,
     }
 }
 
@@ -165,6 +170,7 @@ pub(crate) fn scroll_view_over(
         row_call: None,
         scroll_hook: None,
         scroll_bar: ScrollBar::Look,
+        inset: InsetSource::None,
     }
 }
 
@@ -254,6 +260,33 @@ impl ScrollView {
     /// is hidden from accessibility services, which scroll the view through its own pages.
     pub fn scroll_bar(mut self, bar: ScrollBar) -> Self {
         self.scroll_bar = bar;
+        self
+    }
+
+    /// Keeps `inset`'s room at each end of the content for bars that float over it: the content
+    /// is laid out that much further in (its first row rests `start` dp from the viewport's
+    /// start and its last `end` dp from its end), and scrolls under the bars to the viewport's
+    /// edges. The scroll bar runs between the insets, a focused field's caret and an
+    /// accessibility page keep to the box between them, and a list builds the rows under the
+    /// bars too. It follows `inset`: a write lays the content out again (the keyboard came up and
+    /// the bar went). A later call, or [`ScrollView::under_bars`], replaces it.
+    pub fn content_inset(mut self, inset: Signal<ContentInset>) -> Self {
+        self.inset = InsetSource::Own(inset);
+        self
+    }
+
+    /// Takes the content inset of the nearest [`bars_inset`] around the view, as
+    /// [`ScrollView::content_inset`] does with its own; outside one it keeps no room. A page
+    /// sets it once, and the place that lays the bars over its pages says how much room they
+    /// take. A later call, or [`ScrollView::content_inset`], replaces it.
+    pub fn under_bars(mut self) -> Self {
+        self.inset = InsetSource::Bars;
+        self
+    }
+
+    /// The inset of a view built for a list, which resolved it already.
+    pub(crate) fn inset_source(mut self, inset: InsetSource) -> Self {
+        self.inset = inset;
         self
     }
 

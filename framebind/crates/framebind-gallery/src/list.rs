@@ -199,6 +199,7 @@ fn rows(s: ListState) -> impl View {
         // Rows are keyed by number, so a row (and a swipe in motion in it) moves with its
         // number when one above it is deleted or a filter takes rows out.
         .key(move |index| s.model.visible_at(index))
+        .under_bars()
     })
 }
 

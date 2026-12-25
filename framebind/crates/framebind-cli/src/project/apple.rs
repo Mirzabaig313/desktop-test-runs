@@ -4,7 +4,8 @@
 //! Only this tool reads the file, and it reads every value itself: the Gradle plugin never opens
 //! it, so no Apple rule lives in Java. The keys are `apple.platforms` (`ios`, `mac` or `ios,mac`),
 //! `apple.id` (the bundle identifier), `apple.name` (the name under the icon), `apple.team` (the
-//! developer team, which may be empty or left out) and `apple.crate` (the Cargo package that
+//! developer team, which may be empty or left out; a build with `--profile` checks it against the
+//! profile's `TeamIdentifier`) and `apple.crate` (the Cargo package that
 //! builds the static library). A key this tool does not know is refused, since a mistyped key
 //! would otherwise do nothing. Every refusal is exit 2 and names the file and the key or the
 //! line, never a value.
@@ -43,7 +44,8 @@ pub(crate) struct AppleSettings {
     pub(crate) id: String,
     /// `apple.name`: the name under the app's icon.
     pub(crate) name: String,
-    /// `apple.team`: the developer team's id, empty for none.
+    /// `apple.team`: the developer team's id, empty for none. A build with `--profile` checks a
+    /// set one against the profile's teams.
     pub(crate) team: String,
     /// `apple.crate`: the Cargo package of the Apple static library.
     pub(crate) crate_name: String,
