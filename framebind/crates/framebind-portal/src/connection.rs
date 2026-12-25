@@ -14,6 +14,8 @@ use zbus::proxy::CacheProperties;
 use zbus::zvariant::ObjectPath;
 use zbus::{Address, Connection, Proxy};
 
+use crate::identity::register;
+
 /// The desktop portal's name on the bus.
 pub const PORTAL: &str = "org.freedesktop.portal.Desktop";
 
@@ -46,6 +48,9 @@ impl Bus {
 /// A new connection to `bus`; `None` when there is no bus. An address of another transport than a
 /// Unix socket (a program to run, TCP) counts as none.
 ///
+/// With an app id ([`set_app_id`](crate::set_app_id)) the portal is told it first
+/// ([`register`]), which also starts a portal that does not run.
+///
 /// It has no bound of its own: a caller puts it in [`within`], or races it with its stop. Dropped
 /// half way it leaves nothing. The connection does nothing but in [`drive`], and every one is given
 /// to [`end_connection`].
@@ -54,12 +59,14 @@ pub async fn connect(bus: &Bus) -> Option<Connection> {
     if !matches!(address.transport(), Transport::Unix(_)) {
         return None;
     }
-    Builder::address(address)
+    let connection = Builder::address(address)
         .ok()?
         .internal_executor(false)
         .build()
         .await
-        .ok()
+        .ok()?;
+    register(&connection).await;
+    Some(connection)
 }
 
 /// Runs the connection's own tasks on the calling thread, and never ends: raced with what uses the

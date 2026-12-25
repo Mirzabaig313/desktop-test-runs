@@ -24,7 +24,7 @@ use framebind_core::plugin::{
 use platform::{DEVICE_INFO, FAIL, NOTIFICATIONS_ACCESS, SLOW, TICK};
 
 /// The demo plugin's channel.
-pub const CHANNEL: Channel = Channel::new("framebind.demo");
+pub const CHANNEL: Channel = Channel::plain("framebind.demo");
 
 /// The longest string [`device_info`] accepts in its reply, in bytes.
 const MAX_INFO_LEN: usize = 256;

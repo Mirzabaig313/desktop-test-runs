@@ -9,10 +9,11 @@ use framebind_render::cost::FrameCost;
 use framebind_render::geometry::Size;
 use framebind_render::testing::reference::{compare_rgba, render_clamped};
 
+use super::golden::render_scene;
 use super::weights::{
     CLAMPED, COORDINATES, POCO_WEIGHTS, RISE_TOLERANCE, modelled_ns, percent_saved, sum_per_scene,
 };
-use super::{Shown, THEMES, each_scene_job, theme_name};
+use super::{THEMES, drawn_once, every_frame, frame_key};
 use crate::scene_set::{Config, SceneId};
 
 /// What one frame came to under both routings.
@@ -36,18 +37,15 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<ClampedFrame> {
         w: config.width_px,
         h: config.height_px,
     };
-    let theme = theme_name(dark);
-    let mut shown = Shown::new(id, config, dark);
     let mut frames = Vec::new();
-    for frame in id.frames() {
-        let scene = shown.draw(frame);
+    render_scene(id, config, dark, |frame, shown, scene| {
         // `render` applies the app's atlas uploads first, so the clamped render sees the same
         // atlases.
-        let coordinates = shown.render(&scene).image;
-        let clamped = render_clamped(&scene, shown.clear, shown.surface, &shown.atlases).image;
+        let coordinates = shown.render(scene).image;
+        let clamped = render_clamped(scene, shown.clear, shown.surface, &shown.atlases).image;
         let difference = compare_rgba(&coordinates.pixels, &clamped.pixels, size.w);
         frames.push(ClampedFrame {
-            key: format!("{} | {} | {} | {theme}", id.name(), frame.name, config.name),
+            key: frame_key(id, frame.name, config, dark),
             scene: id,
             config,
             dark,
@@ -55,7 +53,7 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<ClampedFrame> {
             off: scene.cost_for(size, &COORDINATES),
             on: scene.cost_for(size, &CLAMPED),
         });
-    }
+    });
     frames
 }
 
@@ -63,14 +61,7 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<ClampedFrame> {
 /// error, and both tests fail with its message without drawing again.
 fn frames() -> &'static [ClampedFrame] {
     static ALL: OnceLock<Result<Vec<ClampedFrame>, String>> = OnceLock::new();
-    let drawn = ALL.get_or_init(|| {
-        let jobs = each_scene_job(measure_scene)?;
-        Ok(jobs.into_iter().flatten().collect())
-    });
-    match drawn {
-        Ok(all) => all,
-        Err(message) => panic!("a scene of the set failed to draw: {message}"),
-    }
+    drawn_once(&ALL, || every_frame(measure_scene))
 }
 
 /// The area the rasteriser covers: every class's shaded area and what it covers outside the clip.
@@ -83,6 +74,7 @@ fn rasterised(cost: &FrameCost) -> f64 {
         cost.glyph,
         cost.color_glyph,
         cost.line,
+        cost.picture,
     ];
     shaded.iter().map(|class| class.area_px).sum::<f64>() + cost.outside_clip.area_px
 }

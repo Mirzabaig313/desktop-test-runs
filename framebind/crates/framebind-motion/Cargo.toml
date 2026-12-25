@@ -16,7 +16,7 @@ categories = ["gui"]
 exclude = ["tests/public_api.rs"]
 
 [dependencies]
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
 
 [dev-dependencies]
 # The tests drive the helpers through a `TestApp` and pin their frames' heap operations.

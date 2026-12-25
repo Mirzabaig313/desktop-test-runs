@@ -71,7 +71,7 @@ final class ShowTests: XCTestCase {
     func testAStateOver4KBFailsAtOnce() {
         let calls = Calls()
         let answers = Answers()
-        let long = String(repeating: "a", count: LiveAttributes.maxEncodedBytes)
+        let long = String(repeating: "a", count: FramebindLiveUpdateAttributesV1.maxEncodedBytes)
         calls.activities.show(isFirst: true, post("T", text: long), answers.answer())
         XCTAssertEqual(answers.all, [.failed])
         XCTAssertEqual(calls.system.started.count, 0)
@@ -209,12 +209,19 @@ final class ShowTests: XCTestCase {
             given.withLock { $0.append(answers) }
             calls.system.advance(.milliseconds(10))
         }
-        for answers in given.withLock({ $0 }) { arrives(answers.first) }
+        for answers in given.withLock({ $0 }) {
+            eventually {
+                calls.system.advance(.milliseconds(10))
+                return !answers.all.isEmpty
+            }
+        }
+        // Ends that nobody waits for run out of time here, and give their threads back.
+        calls.system.advance(.seconds(5))
         let last = calls.end(nil)
         arrives(last.first)
         XCTAssertEqual(last.all, [.done])
         XCTAssertEqual(calls.system.onScreen, [])
         XCTAssertEqual(given.withLock { $0.map(\.all.count) }, Array(repeating: 1, count: 400))
-        XCTAssertEqual(Set(calls.system.releaseCounts), [1])
+        eventually { Set(calls.system.releaseCounts) == [1] }
     }
 }

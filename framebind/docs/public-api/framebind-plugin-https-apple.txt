@@ -7,10 +7,8 @@ half.rs: HttpsHalf::from_info_plist
 half.rs: HttpsHalf::new
 half.rs: HttpsHalf::with_lab_anchor
 half.rs: const ALLOWED_HOSTS_INFO_KEY
-half.rs: const DEFAULT_CONCURRENCY
-half.rs: const MAX_CONCURRENCY
 half.rs: struct HttpsHalf
+lib.rs: use framebind_plugin_https::platform::DEFAULT_CONCURRENCY
+lib.rs: use framebind_plugin_https::platform::MAX_CONCURRENCY
 lib.rs: use half::ALLOWED_HOSTS_INFO_KEY
-lib.rs: use half::DEFAULT_CONCURRENCY
 lib.rs: use half::HttpsHalf
-lib.rs: use half::MAX_CONCURRENCY

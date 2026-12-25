@@ -1,5 +1,7 @@
-//! SPIR-V of the glass pass: the blur's two passes, the backdrop variant of each kind's position
-//! shader, and the glass surface. A build without the `glass` feature embeds none of it.
+//! SPIR-V of the glass pass: the blur's passes down and up, the backdrop variant of each kind's position
+//! shader, and the glass surface. A build without the `glass` feature embeds none of it. The shrink
+//! (`blur_shrink.wgsl`) is compiled to SPIR-V too, by `build.rs`, and embedded by no build: only Metal
+//! runs the pass.
 
 use super::{ShaderModuleWords, to_words};
 
@@ -17,7 +19,7 @@ pub(crate) const BLUR_UP: ShaderModuleWords = ShaderModuleWords {
 
 /// The glass surface (`glass.wgsl`), drawn in the main pass. Its push block is the others', with the
 /// backdrop target's size where a glyph has its atlas's, and its set holds the target at binding 0 and
-/// the linear sampler at 2, as the atlas set does.
+/// the linear sampler at 2, as the atlas set does, then the light blur at 3 and the wide blurs at 4.
 pub(crate) const GLASS: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("glass.vert.spv"),
     fragment: spirv!("glass.frag.spv"),

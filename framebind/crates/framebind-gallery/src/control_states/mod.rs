@@ -14,6 +14,8 @@ mod search_field;
 mod slider;
 mod switch;
 mod tab_bar;
+#[cfg(test)]
+mod tests;
 mod tokens;
 mod top_bar;
 

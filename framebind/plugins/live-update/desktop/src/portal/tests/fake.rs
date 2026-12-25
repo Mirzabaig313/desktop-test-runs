@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use framebind_portal::PORTAL_PATH;
 use zbus::message::Message;
@@ -20,12 +21,23 @@ pub(super) enum Serving {
     Overtaken,
     /// Neither, until the test says so.
     Held,
+    /// Carries it out, and answers nothing.
+    Unanswered,
     /// Answers the error of this name.
     Error(&'static str),
 }
 
 /// The keys of a notification, each value as `zvariant` writes it.
 pub(super) type Notification = BTreeMap<String, String>;
+
+/// A notification on screen.
+#[derive(Clone)]
+pub(super) struct Shown {
+    /// `None` once the portal forgot it: no removal reaches it.
+    name: Option<String>,
+    pub(super) keys: Notification,
+    posted_at: Instant,
+}
 
 /// An `AddNotification` that is not carried out.
 struct HeldPost {
@@ -40,18 +52,27 @@ pub(super) struct Desk {
     pub(super) adding: Serving,
     pub(super) removing: Serving,
     pub(super) version: u32,
-    /// A post beside an earlier one of its name, as the KDE portal makes it: a removal takes the
-    /// newest away.
+    /// Every post is a new notification, as the KDE portal makes it, and its name is the newest's
+    /// alone.
     pub(super) stacks: bool,
+    /// How long after a post the notification server's answer reaches the portal. The GTK and the
+    /// KDE portal have no number to close it by before, and a removal then forgets the name and
+    /// closes nothing.
+    pub(super) number_after: Duration,
     held: Vec<HeldPost>,
     /// On screen, the oldest first.
-    pub(super) shown: Vec<(String, Notification)>,
+    pub(super) shown: Vec<Shown>,
     /// Every `AddNotification` it got.
     pub(super) added: Vec<(String, Notification)>,
     /// Every `RemoveNotification` it got.
     pub(super) removed: Vec<String>,
     /// The caller of each of both.
     pub(super) callers: Vec<String>,
+    /// The callers that registered as the app.
+    pub(super) known: Vec<String>,
+    /// How many calls came from another caller.
+    pub(super) strangers: usize,
+    held_removals: Vec<Message>,
 }
 
 impl Desk {
@@ -61,23 +82,46 @@ impl Desk {
             removing: Serving::AtOnce,
             version: 2,
             stacks: false,
+            number_after: Duration::ZERO,
             held: Vec::new(),
             shown: Vec::new(),
             added: Vec::new(),
             removed: Vec::new(),
             callers: Vec::new(),
+            known: Vec::new(),
+            strangers: 0,
+            held_removals: Vec::new(),
         }
     }
 
-    fn post(&mut self, id: String, notification: Notification) {
-        if !self.stacks {
-            self.shown.retain(|(shown, _)| *shown != id);
+    fn post(&mut self, id: String, keys: Notification) {
+        let named = self.shown.iter_mut();
+        let known = named
+            .into_iter()
+            .find(|shown| shown.name.as_ref() == Some(&id));
+        match known {
+            Some(known) if !self.stacks => {
+                known.keys = keys;
+                return;
+            }
+            Some(older) => older.name = None,
+            None => {}
         }
-        self.shown.push((id, notification));
+        self.shown.push(Shown {
+            name: Some(id),
+            keys,
+            posted_at: Instant::now(),
+        });
     }
 
     fn remove(&mut self, id: &str) {
-        if let Some(at) = self.shown.iter().rposition(|(shown, _)| shown == id) {
+        let named = |shown: &Shown| shown.name.as_deref() == Some(id);
+        let Some(at) = self.shown.iter().position(named) else {
+            return;
+        };
+        if self.shown[at].posted_at.elapsed() < self.number_after {
+            self.shown[at].name = None;
+        } else {
             self.shown.remove(at);
         }
     }
@@ -112,6 +156,10 @@ impl Desk {
                 self.held.push(post);
                 return None;
             }
+            Serving::Unanswered => {
+                self.post(id, notification);
+                return None;
+            }
             Serving::Error(name) => return Some(Err(name)),
         }
         Some(Ok(()))
@@ -122,7 +170,10 @@ impl Desk {
         let id = body.deserialize::<String>().expect("the published name");
         self.removed.push(id.clone());
         match self.removing {
-            Serving::Held => return None,
+            Serving::Held => {
+                self.held_removals.push(message.clone());
+                return None;
+            }
             Serving::Error(name) => return Some(Err(name)),
             _ => self.remove(&id),
         }
@@ -161,12 +212,12 @@ impl FakePortal {
     }
 
     /// Leaves the bus. The screen it leaves is what a portal that comes back finds.
-    pub(super) fn leave(self) -> Vec<(String, Notification)> {
+    pub(super) fn leave(self) -> Vec<Shown> {
         self.with(|desk| std::mem::take(&mut desk.shown))
     }
 
     /// The portal that comes back to a screen.
-    pub(super) fn serve_again(address: &Address, shown: Vec<(String, Notification)>) -> FakePortal {
+    pub(super) fn serve_again(address: &Address, shown: Vec<Shown>) -> FakePortal {
         let desk = Desk {
             shown,
             ..Desk::new()
@@ -207,11 +258,18 @@ impl FakePortal {
         }
     }
 
-    /// The names it was asked to add, and what is on screen.
+    /// Answers the removals that are held.
+    pub(super) fn answer_removals(&self) {
+        for message in self.with(|desk| std::mem::take(&mut desk.held_removals)) {
+            let _ = bounded(self.service.connection().reply(&message.header(), &()));
+        }
+    }
+
+    /// The titles on screen, the oldest first.
     pub(super) fn titles(&self) -> Vec<String> {
         self.with(|desk| {
             let shown = desk.shown.iter();
-            shown.map(|(_, keys)| keys["title"].clone()).collect()
+            shown.map(|shown| shown.keys["title"].clone()).collect()
         })
     }
 }
@@ -226,11 +284,23 @@ async fn answer(shared: &Shared, connection: &Connection, message: &Message) {
         let _ = connection.reply(&header, &Value::from(version)).await;
         return;
     }
+    if call
+        == (
+            Some("org.freedesktop.host.portal.Registry"),
+            Some("Register"),
+        )
+    {
+        let caller = header.sender().expect("the bus names it").to_string();
+        lock(&shared.desk).known.push(caller);
+        let _ = connection.reply(&header, &()).await;
+        return;
+    }
     assert_eq!(call.0, Some(NOTIFICATION));
     assert_eq!(header.path().map(|path| path.as_str()), Some(PORTAL_PATH));
     let answer = {
         let mut desk = lock(&shared.desk);
         let caller = header.sender().expect("the bus names it").to_string();
+        desk.strangers += usize::from(!desk.known.contains(&caller));
         desk.callers.push(caller);
         match call.1 {
             Some("AddNotification") => desk.add(message),

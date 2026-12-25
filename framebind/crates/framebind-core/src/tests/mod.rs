@@ -14,7 +14,7 @@ use crate::{
     Scope, ShadowStyle, Signal, Transform, View, Visual, create_scope, signal,
 };
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const ROOT_BG: Rgba = Rgba(10, 20, 30, 255);
 /// A page's background, unlike the clear colour, so it is drawn.
@@ -2210,7 +2210,7 @@ fn timer_set_in_handler_dies_with_the_element_scope() {
     let f = fired.clone();
     let (mut app, child) = button_in_scope(move |state| {
         let f = f.clone();
-        crate::after(100.0, move || {
+        crate::after(100, move || {
             state.set(1);
             f.set(true);
         });
@@ -3129,6 +3129,22 @@ fn secret_copies_reach_the_env_once() {
     assert!(app.frame(0).is_none(), "nothing shown reads it");
 }
 
+/// The host's word that its platform shows no caret handle reaches `Env::caret_handle`, true at
+/// start; only a change writes it.
+#[test]
+fn caret_handle_reaches_the_env_once() {
+    let (mut app, env) = host_fed_app();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    app.update(move || {
+        crate::effect(move || s.borrow_mut().push(env.caret_handle.get()));
+    });
+    app.set_caret_handle(false);
+    app.set_caret_handle(false);
+    assert_eq!(*seen.borrow(), [true, false]);
+    assert!(app.frame(0).is_none(), "nothing shown reads it");
+}
+
 /// P2 Task 6, fix round 6: the host's power-saving state reaches `Env::power_saving`, false at
 /// start; only a change writes it (what reads it runs once per change).
 #[test]
@@ -3197,6 +3213,7 @@ mod glass_level;
 mod glass_material;
 mod glass_mix;
 mod hit_outset;
+mod image;
 pub(crate) mod inherited;
 mod keyboard_inset;
 mod lifecycle;

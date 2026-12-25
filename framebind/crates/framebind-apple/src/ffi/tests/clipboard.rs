@@ -27,8 +27,9 @@ const SECOND_NS: i64 = 1_000_000_000;
 /// The heap operations of a one-unit paste into a focused field, measured on the first run: the
 /// core's own call of the same paste (`HostCore::paste`: the decoded string and the field's
 /// edit), to which the export adds none. 153 before effect and memo reruns kept their lists'
-/// room (2026-12-17).
-const PASTE_HEAP_OPS: u64 = 57;
+/// room (2026-12-17), and 57 while a tapped field showed a caret handle, whose timer each edit started
+/// again (2026-12-25).
+const PASTE_HEAP_OPS: u64 = 41;
 
 /// One paste through the export, a null pointer for no text.
 fn paste(host: i64, units: &[u16]) -> bool {

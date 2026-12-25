@@ -1,22 +1,13 @@
-//! The tab bar's card chooses a tab and hides the bar, and the Widgets page holds it.
+//! The tab bar's card chooses a tab and hides the bar.
 
 use accesskit::Role;
-use framebind_core::View;
-use framebind_test::{Finder, TestApp, TestAppConfig};
-use framebind_widgets::column;
+use framebind_test::{Finder, TestApp};
 
-fn phone() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 3200,
-        scale: 2.0,
-        ..TestAppConfig::default()
-    }
-}
+use crate::control_states::tests::card_app;
 
 /// The card alone, in a column as the Widgets page holds it.
-fn alone() -> impl View {
-    column((super::tab_bar_card(),))
+fn app() -> TestApp {
+    card_app(super::tab_bar_card, 3200)
 }
 
 fn tab(name: &str) -> Finder {
@@ -25,7 +16,7 @@ fn tab(name: &str) -> Finder {
 
 #[test]
 fn the_card_chooses_a_tab_and_says_so() {
-    let mut app = TestApp::from_config(phone(), alone);
+    let mut app = app();
     app.settle();
     app.tap(&tab("Fields"));
     app.settle();
@@ -40,7 +31,7 @@ fn the_card_chooses_a_tab_and_says_so() {
 
 #[test]
 fn the_button_hides_and_shows_the_bar() {
-    let mut app = TestApp::from_config(phone(), alone);
+    let mut app = app();
     app.settle();
     assert!(app.shows(&tab("Pages")));
     app.tap(&Finder::label("Hide or show the bar").and_role(Role::Button));
@@ -49,11 +40,4 @@ fn the_button_hides_and_shows_the_bar() {
     app.tap(&Finder::label("Hide or show the bar").and_role(Role::Button));
     app.settle();
     assert!(app.shows(&tab("Pages")), "shown again");
-}
-
-#[test]
-fn the_widgets_page_holds_the_card() {
-    let mut app = TestApp::from_config(phone(), crate::control_states::section);
-    app.settle();
-    assert!(app.shows(&tab("Pages")), "the section builds the card");
 }

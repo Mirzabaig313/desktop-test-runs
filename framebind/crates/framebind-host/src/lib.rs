@@ -3,12 +3,19 @@
 //! surface slot, the plugin queue, the router and threads of plugins' platform halves written
 //! in Rust ([`plugin_halves`]), mapped font files, strict UTF-16 decoding, the handle table,
 //! the panic hook's neutral part, the page lock's neutral part, the accessibility pacing
-//! ([`accessibility_pacing`]) and the `ZeroOnFree` allocator. For the desktop hosts it also
+//! ([`accessibility_pacing`]), the `ZeroOnFree` allocator and, on Unix systems, the reader of
+//! the files an app's pictures name (`files::HostFiles`). For the desktop hosts it also
 //! holds the arming of the frame source ([`vsync_arm`]), the checked step from a window's size
 //! and scale to the viewport ([`host::viewport`]), the guard around every callback from the
 //! OS ([`boundary`]), the decisions of a sensitive clip's clear ([`clip_policy`]), the tables
 //! from a platform's key codes to physical keys ([`key_codes`]) and the driver between a desktop
 //! window and the app ([`driver`]).
+//!
+//! **What is promised.** An app uses this crate through its platform's crate, which re-exports what
+//! an app needs: [`AppConfig`], [`LabScreen`], [`ZeroOnFree`], [`ZeroOnFreeChoice`] and
+//! [`app_config::WindowIdentity`]. Those follow the framework's version promise. Everything else here
+//! is for Framebind's own platform crates and may change in any release: a host written by
+//! others is not supported in 0.1.0.
 //!
 //! A platform host crate builds on this one. `framebind-android` adds the JNI entry points, the
 //! keyboard's codes and dead keys, the accessibility adapter, the system font list, the logcat
@@ -38,6 +45,8 @@ pub mod app_config;
 pub mod boundary;
 pub mod clip_policy;
 pub mod driver;
+#[cfg(unix)]
+pub mod files;
 pub mod handles;
 pub mod host;
 pub mod key_codes;

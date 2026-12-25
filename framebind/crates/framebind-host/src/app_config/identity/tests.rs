@@ -160,6 +160,11 @@ fn app_ids_at_the_edges() {
     assert!(WindowIdentity::is_app_id("a.b"));
     assert!(WindowIdentity::is_app_id("dev.framebind.gallery_2"));
     let longest = format!("a.{}", "b".repeat(MAX_APP_ID_BYTES - 2));
+    assert_eq!(
+        format!("{longest}.desktop").len(),
+        255,
+        "a file name's most"
+    );
     assert!(WindowIdentity::is_app_id(&longest));
     let too_long = format!("a.{}", "b".repeat(MAX_APP_ID_BYTES - 1));
     for bad in [

@@ -19,10 +19,10 @@ exclude = ["tests/public_api.rs"]
 frameworks = ["UniformTypeIdentifiers"]
 
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
-framebind-plugin-file-picker = { path = "../rust", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-file-picker = { path = "../rust", version = "=0.1.0" }
 # `unwind::drop_panic_payload`, for the callbacks and threads that catch a panic (guideline 53).
-framebind-text = { path = "../../../crates/framebind-text", version = "0.1.0" }
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 # Wipes the names, paths and bytes of a picked file; already used by framebind-core.
 zeroize.workspace = true
 

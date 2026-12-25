@@ -1,9 +1,10 @@
 use super::*;
 use crate::alloc_count::heap_ops;
 use crate::scene::{ColorGlyph, Glyph, Line, NO_CLIP, Quad, Shadow};
-use crate::test_support::rect;
+use crate::test_support::{lens_of, rect};
 use crate::testing::reference::{Image, ReferenceAtlases, render};
 
+mod picture;
 mod saturation;
 mod skip_run;
 mod timing;
@@ -694,8 +695,8 @@ fn glass_damages_as_its_fallback_quad() {
     let mut tracker = DamageTracker::new();
     assert_eq!(frame(&mut tracker, &still), Damage::Full);
     assert_eq!(rects(frame(&mut tracker, &still)), []);
-    // Its tint is not drawn; its fallback fill is.
-    let tinted = page(bar, |g| g.tint = BLUE);
+    // Its tone is not drawn; its fallback fill is.
+    let tinted = page(bar, |g| g.tone = [0.5, 0.5, 0.0, 1.0]);
     assert_eq!(rects(frame(&mut tracker, &tinted)), []);
     let filled = page(bar, |g| g.fallback = BLUE);
     let was = px(100, 100, 80, 40);
@@ -706,9 +707,34 @@ fn glass_damages_as_its_fallback_quad() {
 }
 
 #[test]
+fn the_switch_to_fallbacks_damages_every_surface() {
+    use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
+    let mut scene = squares(&[(0.0, 0.0, RED)]);
+    for y in [100.0, 200.0] {
+        scene.push_glass(crate::test_support::glass_at(rect(100.0, y, 80.0, 40.0)));
+    }
+    let mut plan = GlassPlan::new();
+    plan.make(&scene, facts(), &mut BackdropKeys::new());
+    let mut tracker = DamageTracker::new();
+    let mut damage_as = |form: GlassForm| {
+        let total = scene.instance_counts().iter().sum();
+        let mut walk = tracker.begin(facts(), total);
+        walk_scene(&mut walk, &scene, form);
+        let damage = walk.finish();
+        tracker.commit();
+        damage
+    };
+    assert_eq!(damage_as(GlassForm::Pass(&plan)), Damage::Full);
+    assert_eq!(rects(damage_as(GlassForm::Pass(&plan))), []);
+    let switched = rects(damage_as(GlassForm::Fallback));
+    assert_eq!(switched, [px(100, 100, 80, 40), px(100, 200, 80, 40)]);
+    assert_eq!(rects(damage_as(GlassForm::Fallback)), []);
+}
+
+#[test]
 fn a_change_of_placed_glass_is_damage() {
     use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
-    use crate::scene::{Glass, GlassStop};
+    use crate::scene::Glass;
     let bar = rect(100.0, 100.0, 80.0, 40.0);
     let page = |glass: Glass| {
         let mut scene = squares(&[(0.0, 0.0, RED)]);
@@ -726,24 +752,21 @@ fn a_change_of_placed_glass_is_damage() {
         damage
     };
     let still = crate::test_support::glass_at(bar);
-    let stop = GlassStop {
-        position: 0.0,
-        alpha: 0.5,
-    };
     // Each value the glass shows; the last turns the surface to its fallback.
-    type Change = fn(&mut Glass, GlassStop);
-    let changes: [(&str, Change); 7] = [
-        ("tint", |g, _| g.tint = BLUE),
-        ("blur", |g, _| g.blur_px = 40.0),
-        ("lens", |g, _| g.lens_px = 3.0),
-        ("saturation", |g, _| g.saturation = 1.0),
-        ("highlight", |g, stop| g.highlight = [stop; 5]),
-        ("opacity", |g, _| g.opacity = 0.5),
-        ("fallback", |g, _| g.fallback_only = true),
+    type Change = fn(&mut Glass);
+    let changes: [(&str, Change); 8] = [
+        ("tone", |g| g.tone[0] = 0.3),
+        ("blur", |g| g.blur_px = 40.0),
+        ("lens", |g| g.lens = lens_of(3.0)),
+        ("mix", |g| g.mix[1] = 1.0),
+        ("rim", |g| g.rim.line[0] = 90.0),
+        ("side", |g| g.rim.floor = 0.5),
+        ("opacity", |g| g.opacity = 0.5),
+        ("fallback", |g| g.fallback_only = true),
     ];
     for (what, change) in changes {
         let mut changed = still;
-        change(&mut changed, stop);
+        change(&mut changed);
         let mut tracker = DamageTracker::new();
         assert_eq!(damage_of(&mut tracker, &page(still)), Damage::Full);
         assert_eq!(rects(damage_of(&mut tracker, &page(still))), [], "{what}");

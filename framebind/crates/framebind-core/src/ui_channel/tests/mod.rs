@@ -27,13 +27,12 @@ mod pool;
 mod spawn;
 mod wake;
 
-const FONT: &[u8] =
-    include_bytes!("../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 /// A guard against a hang only; no test waits on it.
 const WAIT: Duration = Duration::from_secs(10);
 
-const ECHO: Channel = Channel::new("test.echo");
+const ECHO: Channel = Channel::plain("test.echo");
 
 fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
@@ -628,13 +627,7 @@ fn bound_field(cx: &mut BuildCx, text: &str) -> (ElementId, FocusHandle) {
             composing: INK,
         },
     );
-    let config = TextInputConfig {
-        editable,
-        buffer,
-        input_config: Box::new(config),
-        on_action: None,
-        on_menu: None,
-    };
+    let config = TextInputConfig::new(editable, buffer, config);
     cx.text_input(text, config);
     let handle = FocusHandle::new();
     cx.bind_focus_handle(text, &handle);

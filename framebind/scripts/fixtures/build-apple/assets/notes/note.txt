@@ -1,0 +1,1 @@
+A text asset of the build-apple-test.sh fixture.

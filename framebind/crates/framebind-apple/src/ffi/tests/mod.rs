@@ -45,7 +45,9 @@ mod host_actions;
 mod input;
 mod insets;
 mod keys;
+mod lab;
 mod menu;
+mod platform_halves;
 mod pointer;
 mod queries;
 mod scale;
@@ -65,6 +67,9 @@ enum AppMode {
     KeepsText,
     /// The gallery from `AppConfig::new`, which no `app!` line made.
     NotDeclared,
+    /// [`AppMode::Declared`] that takes a lab start, with the gallery's own starts for the List
+    /// page and the plain gallery for any other screen.
+    Lab,
     /// A root closure that panics.
     Panics,
     /// The gallery on S6's spinner, declared as the macro declares it.
@@ -99,13 +104,15 @@ enum AppMode {
     IdleMenu,
 }
 
-/// The `Env` signals `framebind_host_set_density` and `framebind_host_set_display` write.
+/// The `Env` signals `framebind_host_set_density` and `framebind_host_set_display` write, and the
+/// caret handle's, which the host writes at its start.
 #[derive(Clone, Copy)]
 struct DisplaySignals {
     density: Signal<framebind_core::Density>,
     reduce_transparency: Signal<bool>,
     increase_contrast: Signal<bool>,
     power_saving: Signal<bool>,
+    caret_handle: Signal<bool>,
 }
 
 /// A click on the box of `AppMode::Clicks`: a tap, or a secondary click at a point in its dp.
@@ -153,9 +160,24 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
             .keep_text_in_background()
             .__declared_by_app(ZeroOnFreeChoice::On),
         AppMode::NotDeclared => AppConfig::new(framebind_gallery::gallery),
-        AppMode::Panics => panic!("a root closure that panics"),
-        AppMode::Spinner => AppConfig::new(framebind_gallery::gallery_on_small_change_at_rest)
+        AppMode::Lab => AppConfig::new(framebind_gallery::gallery)
+            .with_renderer(
+                crate::RendererConfig::new()
+                    .with_frame_report(true)
+                    .with_lab_override(true),
+            )
+            .with_lab_root(|screen| match screen {
+                crate::LabScreen::List | crate::LabScreen::ListFlings => {
+                    framebind_gallery::LabStart::List.root()
+                }
+                _ => Box::new(framebind_gallery::gallery()),
+            })
             .__declared_by_app(ZeroOnFreeChoice::On),
+        AppMode::Panics => panic!("a root closure that panics"),
+        AppMode::Spinner => {
+            AppConfig::new(|| framebind_gallery::LabStart::SmallChangeAtRest.root())
+                .__declared_by_app(ZeroOnFreeChoice::On)
+        }
         AppMode::Fling(chosen) => {
             let config = AppConfig::new(|| {
                 |cx: &mut BuildCx| {
@@ -184,6 +206,7 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
                     reduce_transparency: env.reduce_transparency,
                     increase_contrast: env.increase_contrast,
                     power_saving: env.power_saving,
+                    caret_handle: env.caret_handle,
                 }));
                 cx.element()
             }
@@ -300,16 +323,7 @@ fn idle_menu(cx: &mut BuildCx) -> framebind_core::ElementId {
     let colors = move || EditColors::new(ink, ink, ink);
     let editable = cx.editable(field, buffer, || false, || true, colors);
     let config = || InputConfig::new(InputKind::Text, EnterAction::Done, false, Capitalize::None);
-    cx.text_input(
-        field,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(config),
-            on_action: None,
-            on_menu: None,
-        },
-    );
+    cx.text_input(field, TextInputConfig::new(editable, buffer, config));
     cx.on_menu_key(field, memo(|| true), |_| false);
     cx.set_children(root, &[field]);
     cx.env().focus.set(Some(field));

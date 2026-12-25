@@ -22,7 +22,7 @@ struct Fields {
 /// Reads `reply` as the answer to a `PICK`, with the file cap `max_file_bytes`: `None` for a
 /// closed picker, else the picked file.
 ///
-/// The reply's buffer leaves the `Payload` wrapped in `Zeroizing`, so it is wiped on every path:
+/// The reply's buffer leaves the `Payload` in a `Zeroizing`, so it is wiped on every path:
 /// a refused reply before its block is freed, a decoded one when its `PickedFile` drops. The
 /// file's bytes move to the front of that same buffer and the bytes after them are zeroed, so no
 /// second copy of a file of up to `MAX_PICKED_FILE_BYTES` is made.
@@ -37,7 +37,7 @@ pub(crate) fn decode_reply(
     reply: Payload,
     max_file_bytes: usize,
 ) -> Result<Option<PickedFile>, PickError> {
-    decode_bytes(Zeroizing::new(reply.into_vec()), max_file_bytes)
+    decode_bytes(reply.into_vec(), max_file_bytes)
 }
 
 /// `decode_reply` on the reply's bytes, already out of the `Payload` and wrapped to be wiped.

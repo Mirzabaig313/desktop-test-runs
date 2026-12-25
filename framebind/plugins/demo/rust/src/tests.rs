@@ -249,7 +249,7 @@ fn the_channel_is_declared_as_the_manifest_says() {
     assert_eq!(CHANNEL.message_limit(), DEFAULT_MESSAGE_LIMIT);
 }
 
-/// The limit `Channel::new` starts with, which `CHANNEL` keeps (`Channel::message_limit` reads
+/// The limit `Channel::plain` starts with, which `CHANNEL` keeps (`Channel::message_limit` reads
 /// it): written as a number, so a changed default fails the tests that use it.
 const DEFAULT_MESSAGE_LIMIT: usize = 1 << 20;
 

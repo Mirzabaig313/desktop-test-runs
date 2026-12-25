@@ -2,6 +2,7 @@
 
 mod adjust;
 mod dispose_on_unwind;
+mod image;
 mod keys;
 mod merge;
 mod provide;
@@ -12,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
-use framebind_layout::{Edges, Frame as LayoutFrame, LayoutStyle};
+use framebind_layout::{Edges, LayoutFrame, LayoutStyle};
 use framebind_render::color::Rgba;
 use framebind_render::report::FrameReport;
 use framebind_text::{IconData, TextStyle};
@@ -45,6 +46,8 @@ use crate::system_accent::SystemAccent;
 use crate::text_input::{Key, Modifiers};
 use crate::window_size::WindowSize;
 use dispose_on_unwind::DisposeOnUnwind;
+pub use image::{Image, ImageFit, ImageState};
+pub(crate) use image::{ImageContent, fit_picture};
 
 pub use provide::provide;
 
@@ -206,11 +209,29 @@ pub struct Env {
     /// uses stronger borders and text colours. Set with
     /// [`App::set_increase_contrast`](crate::App::set_increase_contrast).
     pub increase_contrast: Signal<bool>,
+    /// Whether the app's window is the one the user works in, true at start. False while another
+    /// window has the keyboard on a desktop system that draws its inactive windows apart from the
+    /// active one; a look that follows such a system then draws its glass without the lens and the
+    /// light. It says nothing of the app's lifecycle ([`Env::lifecycle`]): an inactive window is
+    /// shown, and its app may be the active one. A host whose system draws no such difference never
+    /// sets it. Set with [`App::set_window_active`](crate::App::set_window_active).
+    pub window_active: Signal<bool>,
+    /// Whether the platform blurs what lies behind a surface on this device now, true at start. False
+    /// where the platform says that it does not (a weak GPU, a battery saver); a look then draws
+    /// opaque surfaces in place of its glass. A host whose platform says nothing of it never sets
+    /// it. Set with
+    /// [`App::set_backdrop_blur_available`](crate::App::set_backdrop_blur_available).
+    pub backdrop_blur_available: Signal<bool>,
     /// Whether the platform's clipboard takes the copy of a shown secret, true at start. Where it
     /// does not (a Mac, whose clipboard other apps can keep), the host drops such a copy, and a
     /// widget offers none. Set with
     /// [`App::set_secret_copies`](crate::App::set_secret_copies).
     pub secret_copies: Signal<bool>,
+    /// Whether a text field shows a round handle under its caret after a tap, as Android does, true
+    /// at start. The host of a platform that shows none for a plain caret (an iPhone, a Mac) sets it
+    /// false; the two handles of a selection show either way. Set with
+    /// [`App::set_caret_handle`](crate::App::set_caret_handle).
+    pub caret_handle: Signal<bool>,
     /// How close together a look sets its controls, [`Density::Touch`] at start. Set with
     /// [`App::set_density`](crate::App::set_density).
     pub density: Signal<Density>,
@@ -987,11 +1008,28 @@ impl BuildCx<'_> {
     /// ancestors' opacity and transforms, and is hit where it is drawn, before anything below
     /// it. On-top elements paint in the order the paint walk meets them; one inside another
     /// paints after it. An on-top element inside a culled ancestor (one wholly outside a clip)
-    /// is not painted.
+    /// is not painted. `false` also ends a [window cover](BuildCx::set_covers_window).
     ///
     /// A repaint, never a relayout.
     pub fn set_on_top(&mut self, e: ElementId, on_top: bool) {
         self.tree.borrow_mut().set_on_top(e, on_top);
+    }
+
+    /// Paints `e` and its subtree [on top](BuildCx::set_on_top) and from the window's top-left
+    /// corner, wherever its parent is, so that what covers the window (a dialog's scrim) reaches
+    /// its edges from inside a padded, scrolled or scaled page. Its own place in its parent is not
+    /// used, no clip cuts it, its scroller's neither, and it is drawn at its laid-out size whatever
+    /// its ancestors' transforms are; it inherits their opacity. It is hit, and read by
+    /// accessibility services, where it is drawn.
+    ///
+    /// Its layout is still inside its parent: give it a
+    /// [`Position::Absolute`](crate::Position::Absolute) box of [`Env::window_size`], as a
+    /// percentage or two opposite insets are the parent's. An ancestor that is not painted (wholly
+    /// outside a clip) takes it along. `false` ends both, the on-top painting too.
+    ///
+    /// A repaint, never a relayout.
+    pub fn set_covers_window(&mut self, e: ElementId, covers: bool) {
+        self.tree.borrow_mut().set_covers_window(e, covers);
     }
 
     /// Binds what `e` tells accessibility services. Re-runs when what `f` reads changes; a

@@ -10,7 +10,7 @@ use framebind_text::{AtlasUpload, Font};
 
 use super::*;
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 /// This file's generated neighbour, as compiled.
 const ICONS_RS: &str = include_str!("mod.rs");
@@ -69,7 +69,7 @@ fn every_bundled_icon_parses_and_has_coverage() {
         );
         names.push(icon.name);
     }
-    assert_eq!(ALL.len(), 52);
+    assert_eq!(ALL.len(), 53);
     let mut unique = names.clone();
     unique.sort_unstable();
     unique.dedup();
@@ -187,4 +187,11 @@ fn icons_rs_is_up_to_date() {
     let stems: Vec<&str> = files.iter().map(|f| &f[..f.len() - 4]).collect();
     let names: Vec<&str> = ALL.iter().map(|i| i.name).collect();
     assert_eq!(names, stems);
+}
+
+/// The picture icon of the gallery's Images page, bundled under its Lucide name.
+#[test]
+fn the_image_icon_is_bundled() {
+    assert_eq!(IMAGE.name, "image");
+    assert!(ALL.iter().any(|i| i.name == "image"), "image is in ALL");
 }

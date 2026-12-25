@@ -123,6 +123,17 @@ fn the_connect_bound_ends_with_the_connection() {
 }
 
 #[test]
+fn a_second_try_has_the_connect_bound_anew() {
+    let ms = Duration::from_millis;
+    let again = bounds(100, 1_000).connecting_anew(ms(400));
+    assert_eq!(again.left(ms(450), false), Ok(ms(50)));
+    assert_eq!(again.left(ms(500), false), Err(ErrorCode::Timeout));
+    // The deadline is the whole call's.
+    assert_eq!(again.left(ms(450), true), Ok(ms(550)));
+    assert_eq!(again.left(ms(1_000), true), Err(ErrorCode::Timeout));
+}
+
+#[test]
 fn a_connection_lifts_the_connect_bound() {
     for report in [Report::Sending, Report::Done(Operation::Send, Some(0))] {
         let progress = Progress::default();

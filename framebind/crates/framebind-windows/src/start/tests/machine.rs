@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use framebind_core::FlingCurve;
 use framebind_host::AppConfig;
-use framebind_host::driver::Driver;
-use framebind_host::host::{HostCore, Log};
+use framebind_host::driver::{Driver, start_core};
+use framebind_host::host::Log;
 use framebind_host::lab_property::BackendChoice;
 use framebind_host::testing::{FakeBackend, WAIT, lines, recording_log};
 use framebind_render::backend::{
@@ -34,6 +34,7 @@ use framebind_host::driver::check::CheckRun;
 /// tests run beside it, so it is printed and not judged.
 #[test]
 fn the_gallery_presents_on_vulkan_and_rests() {
+    let _alone = crate::window::one_at_a_time::real_window();
     let (recorded, log) = recording_log();
     let errors: Log = Arc::new(log);
     let config = AppConfig::new(framebind_gallery::gallery);
@@ -153,12 +154,13 @@ impl ClientCalls<WindowRef> for SendingCalls {
 /// so after [`WAIT`] another thread ends the test binary with a line that says so.
 #[test]
 fn a_message_from_the_render_thread_does_not_hang_the_close() {
+    let _alone = crate::window::one_at_a_time::real_window();
     assert!(declare_dpi_awareness(), "the process has another awareness");
     let (recorded, log) = recording_log();
     let errors: Log = Arc::new(log);
     let waits = Rc::new(Waits::new().expect("an event and a timer"));
     let config = AppConfig::new(framebind_gallery::gallery);
-    let core = HostCore::new(fonts(), Arc::clone(&errors), config);
+    let core = start_core(fonts(), &errors, config).expect("the app builds");
     let driver = Driver::new(
         core,
         FlingCurve::Host,

@@ -1,0 +1,8 @@
+--------- beginning of main
+12-20 12:00:01.101  8424  8424 I Framebind: frames=120 ui_avg_us=894 ui_p99_us=2429 render_avg_us=397 render_p99_us=1563 atlas=1024
+12-20 12:00:01.101  8424  8424 I Framebind: images=1 decode_p50_us=1 decode_p95_us=1 bytes_held=256 evictions=0
+12-20 12:00:01.940  8424  8460 I Framebind: retention images=3 usage=31 kept=1 differing=0
+12-20 12:00:02.103  8424  8424 I Framebind: frames=120 ui_avg_us=853 ui_p99_us=2306 render_avg_us=368 render_p99_us=1369 atlas=1024
+12-20 12:00:02.103  8424  8424 I Framebind: images=12 decode_p50_us=4100 decode_p95_us=9800 bytes_held=1048576 evictions=0
+12-20 12:00:03.107  8424  8424 I Framebind: frames=120 ui_avg_us=774 ui_p99_us=2099 render_avg_us=314 render_p99_us=868 atlas=1024
+12-20 12:00:03.107  8424  8424 I Framebind: images=30 decode_p50_us=3900 decode_p95_us=9100 bytes_held=786432 evictions=2

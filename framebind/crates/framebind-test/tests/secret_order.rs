@@ -100,18 +100,12 @@ fn field(kind: InputKind) -> Field {
             );
             cx.text_input(
                 text,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || {
-                        if let Some(plain) = for_config.buffer.take() {
-                            buffer.set(plain);
-                        }
-                        InputConfig::new(kind.get(), EnterAction::Done, false, Capitalize::None)
-                    }),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, move || {
+                    if let Some(plain) = for_config.buffer.take() {
+                        buffer.set(plain);
+                    }
+                    InputConfig::new(kind.get(), EnterAction::Done, false, Capitalize::None)
+                }),
             );
             given.set(Some((buffer, cx.env().focus, tick, text)));
             let root = cx.element();

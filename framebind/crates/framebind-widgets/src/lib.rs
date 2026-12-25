@@ -39,7 +39,9 @@ mod icon;
 mod icon_button;
 pub mod icons;
 mod illustration;
+mod image;
 mod labelled;
+mod legible;
 mod level;
 mod list;
 mod look;
@@ -77,7 +79,7 @@ pub use avatar::{Avatar, avatar};
 pub use button::{Button, ButtonVariant, MIN_TOUCH_DP, button};
 pub use checkbox::{Checkbox, checkbox};
 pub use chip::{Chip, ChipRow, MAX_CHIPS, chip, chip_row};
-pub use containers::{Children, Flex, card, column, divider, raised_shadow_style, row, spacer};
+pub use containers::{Children, Flex, card, column, divider, row, spacer};
 pub use control_styles::{
     CheckboxStyle, ChipStyle, DEFAULT_SCROLL_BAR_STYLE, DEFAULT_SIDEBAR_STYLE, ListStyle,
     RadioStyle, ScrollBarStyle, SearchStyle, SidebarStyle, SliderStyle, SwitchStyle, TabBarStyle,
@@ -97,10 +99,12 @@ pub use illustration::{
     DEFAULT_ILLUSTRATION_DP, Illustration, MAX_ILLUSTRATION_LAYERS, MAX_ILLUSTRATION_MASK_PX,
     illustration,
 };
+pub use image::{ImageView, image};
 pub use labelled::{Labelled, labelled};
 pub use level::{Level, Levels};
 pub use list::{VirtualList, virtual_list};
 pub use look::{Accent, DEFAULT_LOOK, Look, LookInput, SOFT, ThemeSource, set_look, theme_source};
+pub use look::{contrast_ratio, contrast_ratio_linear};
 pub use material::{GlassTokens, Material, MaterialRole, Materials};
 #[doc(hidden)]
 pub use navigator::navigator_with_blended_dim;
@@ -129,7 +133,8 @@ pub use tab_bar::{MAX_TABS, TabBar, TabItem, tab_bar};
 pub use text::{Text, caption, text};
 pub use text_value::TextValue;
 pub use theme::{
-    ColorRole, Colors, RADIUS, Radius, SPACE, Space, Theme, TypeRole, TypeScale, TypeStyle, theme,
+    ColorRole, Colors, RADIUS, Radius, SPACE, Space, Theme, TypeRole, TypeScale, TypeStyle,
+    default_theme,
 };
 pub use theme_override::theme_override;
 pub use top_bar::{TopBar, top_bar};

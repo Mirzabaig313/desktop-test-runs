@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
+use zeroize::Zeroizing;
+
 use super::bridge::{PluginError, wipe};
 use super::channel::Channel;
 
@@ -76,6 +78,12 @@ pub trait PlatformHalf: Send + Sync + 'static {
 
     /// On `framebind-plugin-control`, once, after the host closed: stop every piece of work of
     /// its own. Calls still pending were answered `HostGone`; later replies are dropped.
+    ///
+    /// A half that shows something outside the app's window takes it away before this returns. On
+    /// Windows, Linux and the Mac the process ends soon after, and the host waits for this call:
+    /// at most 500 ms for all the app's halves together, on their one thread, in the order the app
+    /// registered them, so a slow `close` uses up the time of the ones behind it. Android, the
+    /// iPhone and Mac Catalyst wait for nothing.
     fn close(&self) {}
 }
 
@@ -149,11 +157,12 @@ impl HalfCall {
         &self.payload.bytes
     }
 
-    /// The bytes, out of the call. An explicit opt-out, as
-    /// [`Payload::into_vec`](crate::plugin::Payload::into_vec): for a sensitive call the half
-    /// now owns their wiping (`zeroize`).
-    pub fn take_payload(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.payload.bytes)
+    /// The bytes, out of the call, in the same buffer, as
+    /// [`Payload::into_vec`](crate::plugin::Payload::into_vec): they are wiped when the returned
+    /// value drops, on every channel, and a copy made from them is the half's to wipe. The call
+    /// has an empty payload from then on.
+    pub fn take_payload(&mut self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(std::mem::take(&mut self.payload.bytes))
     }
 
     /// Whether the call was cancelled: its reply is no longer wanted.

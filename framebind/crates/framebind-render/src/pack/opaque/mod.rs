@@ -260,13 +260,8 @@ impl Sequencer {
 
     /// The first number of `batch`, in draw order. A batch of a kind with numbers in its
     /// instances uses one for each instance; a glyph batch uses one for the batch, none when
-    /// it follows another glyph batch. A picture batch uses none and returns the last number
-    /// given: no picture is packed, so the packer never asks for its number, and the glyph
-    /// batches on either side of one number as if it were not there.
+    /// it follows another glyph batch.
     pub(crate) fn batch(&mut self, batch: &Batch) -> u32 {
-        if batch.kind == Kind::Picture {
-            return self.last;
-        }
         let first = self.number_for(batch.kind);
         if batch.kind != Kind::Glyph {
             let rest = batch.range.end.saturating_sub(batch.range.start);

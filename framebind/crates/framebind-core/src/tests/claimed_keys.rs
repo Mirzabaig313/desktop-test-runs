@@ -105,20 +105,14 @@ pub(super) fn field(cx: &mut BuildCx, kind: InputKind) -> ElementId {
     );
     cx.text_input(
         text,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(move || InputConfig {
-                kind,
-                action: EnterAction::Done,
-                suggestions: true,
-                capitalize: Capitalize::Sentences,
-                read_only: false,
-                copy_allowed: true,
-            }),
-            on_action: None,
-            on_menu: None,
-        },
+        TextInputConfig::new(editable, buffer, move || InputConfig {
+            kind,
+            action: EnterAction::Done,
+            suggestions: true,
+            capitalize: Capitalize::Sentences,
+            read_only: false,
+            copy_allowed: true,
+        }),
     );
     text
 }

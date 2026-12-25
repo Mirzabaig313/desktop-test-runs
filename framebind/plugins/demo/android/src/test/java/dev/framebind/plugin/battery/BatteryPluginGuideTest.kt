@@ -57,7 +57,8 @@ class BatteryPluginGuideTest {
 
     @Test
     fun theLevelWithAPayloadIsABadMessage() {
-        call(BatteryPlugin().apply { onAttach(TestPluginHost()) }, method = 1, byteArrayOf(1))
+        val plugin = BatteryPlugin().apply { onAttach(TestPluginHost()) }
+        call(plugin, method = 1, byteArrayOf(1))
         assertEquals(listOf<PluginAnswer>(PluginAnswer.BadMessage), answers)
     }
 

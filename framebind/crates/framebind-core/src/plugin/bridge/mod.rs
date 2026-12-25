@@ -24,9 +24,8 @@ use zeroize::Zeroize;
 use super::channel::Channel;
 use super::payload::Payload;
 
-/// The most events the UI thread's inbox holds. Past it the oldest is dropped (and wiped on a
-/// sensitive channel), and the next delivery raises one `PluginEventsDropped` warning with the
-/// count.
+/// The most events the UI thread's inbox holds. Past it the oldest is dropped and wiped, and
+/// the next delivery raises one `PluginEventsDropped` warning with the count.
 pub const MAX_PENDING_EVENTS: usize = 1024;
 
 /// The most UI calls held while no native side has been set yet (see
@@ -311,7 +310,6 @@ impl Drop for Held {
 
 #[derive(Clone, Copy)]
 struct Listening {
-    sensitive: bool,
     max_message: usize,
 }
 
@@ -321,21 +319,19 @@ pub(crate) struct Reply {
     pub(crate) result: Result<Payload, PluginError>,
 }
 
-/// An event waiting for the UI thread. A sensitive one is wiped when it drops.
+/// An event waiting for the UI thread, wiped when it drops on every channel: a Listen carries no
+/// flag, so nothing would show that the two halves disagree about secrets.
 pub(crate) struct Event {
     pub(crate) channel: &'static str,
     /// When it arrived (see `State::next_event`).
     pub(crate) stamp: u64,
     pub(crate) event: u32,
     pub(crate) payload: Vec<u8>,
-    sensitive: bool,
 }
 
 impl Drop for Event {
     fn drop(&mut self) {
-        if self.sensitive {
-            wipe(&mut self.payload);
-        }
+        wipe(&mut self.payload);
     }
 }
 
@@ -517,14 +513,15 @@ impl PluginBridge {
         let listening = state
             .listening
             .get_key_value(channel)
-            .map(|(&name, &l)| (name, l));
-        let Some((channel, l)) = listening.filter(|(_, l)| payload.len() <= l.max_message) else {
+            .filter(|(_, l)| payload.len() <= l.max_message)
+            .map(|(&name, _)| name);
+        let Some(channel) = listening else {
             drop(state);
             wipe(&mut payload);
             return false;
         };
         if state.events.len() >= MAX_PENDING_EVENTS {
-            // Wiped as it drops, if sensitive.
+            // Wiped as it drops.
             state.events.pop_front();
             state.dropped_events = state.dropped_events.saturating_add(1);
         }
@@ -535,7 +532,6 @@ impl PluginBridge {
             stamp,
             event,
             payload,
-            sensitive: l.sensitive,
         });
         true
     }
@@ -662,8 +658,7 @@ impl PluginBridge {
     }
 
     /// Starts listening on `channel` for the UI thread; the first listener tells the native
-    /// side. Each listener calls this (a sensitive one makes the channel sensitive, and the
-    /// largest limit is the channel's). Returns the stamp of the first event the new listener
+    /// side. Each listener calls this (the largest limit is the channel's). Returns the stamp of the first event the new listener
     /// may hear.
     pub(crate) fn listen(&self, channel: &Channel) -> u64 {
         let (native, from) = {
@@ -673,13 +668,11 @@ impl PluginBridge {
                 return from;
             }
             let wanted = Listening {
-                sensitive: channel.is_sensitive(),
                 max_message: channel.message_limit(),
             };
             match state.listening.entry(channel.name()) {
                 Entry::Occupied(mut e) => {
                     let l = e.get_mut();
-                    l.sensitive |= wanted.sensitive;
                     l.max_message = l.max_message.max(wanted.max_message);
                     (None, from)
                 }

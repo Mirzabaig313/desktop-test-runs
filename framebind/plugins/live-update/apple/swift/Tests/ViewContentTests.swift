@@ -3,13 +3,13 @@ import XCTest
 
 @testable import LiveActivityParts
 
-private let everything = LiveAttributes.ContentState(
+private let everything = FramebindLiveUpdateAttributesV1.ContentState(
     title: "Title", text: "Text", chipText: "Chip",
     progress: LiveProgress(kind: .determinate, value: 1, max: 4),
     countdownEnd: Date(timeIntervalSinceReferenceDate: 60))
 
 private func content(
-    _ place: LivePlace, _ state: LiveAttributes.ContentState, isStale: Bool = false
+    _ place: LivePlace, _ state: FramebindLiveUpdateAttributesV1.ContentState, isStale: Bool = false
 ) -> LiveViewContent {
     LiveViewContent(place, state, appName: "Vault", isStale: isStale)
 }
@@ -30,7 +30,7 @@ final class ViewContentTests: XCTestCase {
 
     /// At `hidden` only the title and the progress arrive.
     func testAHiddenOneHasItsTitleAndProgress() {
-        let hidden = LiveAttributes.ContentState(title: "Title", progress: everything.progress)
+        let hidden = FramebindLiveUpdateAttributesV1.ContentState(title: "Title", progress: everything.progress)
         for place in [LivePlace.lockScreen, .expanded] {
             XCTAssertEqual(content(place, hidden), LiveViewContent(title: "Title", bar: quarter))
         }

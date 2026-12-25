@@ -20,7 +20,7 @@ mod glide;
 mod settle;
 
 const FONT: &[u8] =
-    include_bytes!("../../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+    include_bytes!("../../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const MS: i64 = 1_000_000;
 /// A row's length along the scroll axis, in dp.

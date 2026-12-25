@@ -17,12 +17,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use framebind_core::plugin::{CallHandle, CancelToken};
-use framebind_core::{
-    BuildCx, ElementId, LiveRegion, Role, Semantics, Signal, View, on_cleanup, signal,
-};
-use framebind_widgets::{
-    ButtonVariant, SPACE, TypeRole, button, card, column, row, scroll_view, text,
-};
+use framebind_core::{LiveRegion, Signal, View, on_cleanup, signal, spawn};
+use framebind_widgets::{ButtonVariant, SPACE, button, card, column, row, scroll_view, text};
 
 use crate::{Gallery, card_header, top_bar};
 
@@ -52,6 +48,14 @@ type Pending = Rc<RefCell<Option<CallHandle>>>;
 fn cancel(pending: &Pending) -> bool {
     let handle = pending.borrow_mut().take();
     handle.map(CallHandle::cancel).is_some()
+}
+
+/// Cancels the call in `pending`, then makes the next one with `call` and keeps it there. The
+/// borrow is not held while `call` runs: a reply may take the handle out.
+fn restart(pending: &Pending, call: impl FnOnce() -> CallHandle) {
+    cancel(pending);
+    let handle = call();
+    *pending.borrow_mut() = Some(handle);
 }
 
 /// The call in flight of one button: its token, which the next start and the end of the scope
@@ -86,6 +90,26 @@ impl Calls {
     /// Whether call `number` is the newest.
     fn is_newest(&self, number: u32) -> bool {
         self.started.get() == number
+    }
+
+    /// Starts a call, cancelling the one before, and runs `work` with its token on a pool thread
+    /// ([`spawn`]); `done` gets the value on the UI thread only while the call is the newest, so
+    /// a call a newer one replaced shows nothing. False when the call could not start.
+    fn spawn_newest<T: Send + 'static>(
+        self: &Rc<Self>,
+        work: impl FnOnce(CancelToken) -> T + Send + 'static,
+        done: impl FnOnce(T) + 'static,
+    ) -> bool {
+        let (token, number) = self.start();
+        let calls = Rc::clone(self);
+        spawn(
+            move || work(token),
+            move |value| {
+                if calls.is_newest(number) {
+                    done(value);
+                }
+            },
+        )
     }
 
     fn cancel(&self) {
@@ -127,24 +151,24 @@ fn calls_card() -> impl View {
     let failed = signal("not tried yet".to_owned());
     let (info_call, fail_call) = (Pending::default(), Pending::default());
     let ask_info = move || {
-        cancel(&info_call);
-        let handle = framebind_plugin_demo::device_info(move |r| {
-            info.set(match r {
-                Ok(d) => format!("{} · {} · {}", d.model, d.os_version, d.app_version),
-                Err(e) => format!("{e:?}"),
-            });
+        restart(&info_call, || {
+            framebind_plugin_demo::device_info(move |r| {
+                info.set(match r {
+                    Ok(d) => format!("{} · {} · {}", d.model, d.os_version, d.app_version),
+                    Err(e) => format!("{e:?}"),
+                });
+            })
         });
-        *info_call.borrow_mut() = Some(handle);
     };
     let ask_fail = move || {
-        cancel(&fail_call);
-        let handle = framebind_plugin_demo::fail(move |r| {
-            failed.set(match r {
-                Ok(()) => "ok".to_owned(),
-                Err(e) => format!("{e:?}"),
-            });
+        restart(&fail_call, || {
+            framebind_plugin_demo::fail(move |r| {
+                failed.set(match r {
+                    Ok(()) => "ok".to_owned(),
+                    Err(e) => format!("{e:?}"),
+                });
+            })
         });
-        *fail_call.borrow_mut() = Some(handle);
     };
     card((
         card_header("Calls", "one reply each"),
@@ -155,8 +179,12 @@ fn calls_card() -> impl View {
                 .on_tap(ask_fail),
         ))
         .gap(SPACE.s),
-        result_line("Device info", LiveRegion::Polite, move || info.get()),
-        result_line("Fail", LiveRegion::Polite, move || failed.get()),
+        text(move || info.get())
+            .name("Device info")
+            .live(LiveRegion::Polite),
+        text(move || failed.get())
+            .name("Fail")
+            .live(LiveRegion::Polite),
     ))
     .gap(SPACE.s)
 }
@@ -168,17 +196,17 @@ fn slow_card() -> impl View {
     let start = {
         let pending = Rc::clone(&pending);
         move || {
-            cancel(&pending);
-            line.set(WAITING.to_owned());
             let done = Rc::clone(&pending);
-            let handle = framebind_plugin_demo::slow(SLOW_MILLIS, move |r| {
-                done.borrow_mut().take();
-                line.set(match r {
-                    Ok(()) => "done".to_owned(),
-                    Err(e) => format!("{e:?}"),
-                });
+            restart(&pending, || {
+                line.set(WAITING.to_owned());
+                framebind_plugin_demo::slow(SLOW_MILLIS, move |r| {
+                    done.borrow_mut().take();
+                    line.set(match r {
+                        Ok(()) => "done".to_owned(),
+                        Err(e) => format!("{e:?}"),
+                    });
+                })
             });
-            *pending.borrow_mut() = Some(handle);
         }
     };
     let stop = move || {
@@ -193,7 +221,9 @@ fn slow_card() -> impl View {
             button("Cancel").variant(ButtonVariant::Tonal).on_tap(stop),
         ))
         .gap(SPACE.s),
-        result_line("Slow", LiveRegion::Polite, move || line.get()),
+        text(move || line.get())
+            .name("Slow")
+            .live(LiveRegion::Polite),
     ))
     .gap(SPACE.s)
 }
@@ -202,40 +232,8 @@ fn slow_card() -> impl View {
 fn ticks_card(ticks: Signal<u64>) -> impl View {
     card((
         card_header("Events", "one a second while shown"),
-        result_line("Ticks", LiveRegion::Off, move || {
-            format!("Ticks: {}", ticks.get())
-        }),
+        // Not announced: a line that changes every second would be read out without end.
+        text(move || format!("Ticks: {}", ticks.get())).name("Ticks"),
     ))
     .gap(SPACE.s)
-}
-
-/// A result line in Body type. To accessibility services it is a label named `name` whose
-/// value is the line, announced when it changes as `live` says: `LiveRegion::Polite` for a result,
-/// `LiveRegion::Off` for a line that changes on its own every second, which would be read out
-/// without end.
-fn result_line(
-    name: &'static str,
-    live: LiveRegion,
-    content: impl Fn() -> String + 'static,
-) -> impl View {
-    move |cx: &mut BuildCx| -> ElementId {
-        let content = Rc::new(content);
-        let read = Rc::clone(&content);
-        let e = cx.element();
-        let line = text(move || read()).style(TypeRole::Body).build(cx);
-        cx.set_children(e, &[line]);
-        cx.bind_semantics(e, move || Semantics {
-            role: Role::Label,
-            label: Some(name.to_owned()),
-            value: Some(content()),
-            live,
-            ..Semantics::default()
-        });
-        // The box reads it; the text in it is not read a second time.
-        cx.bind_semantics(line, || Semantics {
-            hidden: true,
-            ..Semantics::default()
-        });
-        e
-    }
 }

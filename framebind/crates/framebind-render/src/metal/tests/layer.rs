@@ -23,6 +23,8 @@ use crate::backend::{
 };
 use crate::frame::RING_BYTES;
 use crate::geometry::Size;
+use crate::glass::session::{GLASS_BUDGET_FRAMES, ToldTimes, WARN_GLASS_BUDGET};
+use crate::purge::PurgeOps;
 use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
 use crate::warnings::WARN_STAGE_NEEDS;
 
@@ -57,7 +59,7 @@ fn set_drawable_size(layer: &CAMetalLayer, size: Size) {
 
 /// A layer in no window with its drawable size set, and a backend over it. `None` without a
 /// Metal device and `FRAMEBIND_METAL_TESTS=skip`.
-fn backend_over(
+pub(super) fn backend_over(
     drawable: Size,
     wanted: Size,
     config: &RendererConfig,
@@ -283,6 +285,8 @@ fn purge_wipes_glass_targets() {
         .expect("the frame draws");
     // Asked to keep the scene and to present: the purge draws it again, over a new target.
     for presents in [1, 0] {
+        // The reader has a command queue of its own, which does not wait for this one's frame.
+        backend.wait_idle().expect("the frame ends");
         let targets = backend.glass_textures();
         assert!(holds_pixels(&targets[0]), "a blurred backdrop");
         let purge = Purge {
@@ -297,6 +301,31 @@ fn purge_wipes_glass_targets() {
         assert!(backend.glass_textures().is_empty(), "no target is left");
         backend.draw(packet(Vec::new())).expect("the frame draws");
     }
+}
+
+#[test]
+fn the_layer_backend_keeps_to_the_budget() {
+    let size = surface(64);
+    let Some((_layer, mut backend)) = backend_over(size, size, &RendererConfig::new()) else {
+        return;
+    };
+    backend.draw(packet(atlas_uploads())).expect("first frame");
+    assert!(!backend.glass_textures().is_empty(), "glass at first");
+    backend.core().timing.told_glass = Some(ToldTimes::steady(u64::MAX));
+    for _ in 0..GLASS_BUDGET_FRAMES + 2 {
+        backend.core().glass.forget_backdrops();
+        backend.draw(packet(Vec::new())).expect("a frame");
+    }
+    assert!(backend.glass_textures().is_empty(), "the glass went");
+    let kinds: Vec<_> = backend.flush_warnings().iter().map(|w| w.kind).collect();
+    assert_eq!(kinds, [WARN_GLASS_BUDGET]);
+    // The host drops its backend with a lost surface and makes another: the session goes on.
+    let Some((_layer, mut next)) = backend_over(size, size, &RendererConfig::new()) else {
+        return;
+    };
+    next.draw(packet(atlas_uploads())).expect("a frame");
+    assert!(next.glass_textures().is_empty(), "no glass comes back");
+    assert!(next.flush_warnings().is_empty(), "noted once a session");
 }
 
 #[test]

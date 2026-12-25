@@ -21,7 +21,8 @@ let package = Package(
             ],
             sources: [
                 "swift/LiveAttributes.swift", "swift/LiveContentCopy.swift",
-                "swift/LiveAnswer.swift", "swift/LiveEnding.swift", "swift/LiveActivities.swift",
+                "swift/LiveAnswer.swift", "swift/LiveCalls.swift",
+                "swift/LiveEnding.swift", "swift/LiveActivities.swift",
                 "extension/LiveViewContent.swift", "extension/LiveViews.swift",
             ],
             swiftSettings: [.unsafeFlags(["-warnings-as-errors"])]

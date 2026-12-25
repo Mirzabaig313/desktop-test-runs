@@ -9,13 +9,14 @@ use framebind_core::testing;
 use framebind_core::testing::AppCounts;
 use framebind_core::{
     Capitalize, Density, EnterAction, ImeEdit, InputConfig, InputKind, Key, KeyEvent, MenuAction,
-    Modifiers, PlatformRequest, PointerPhase, Rgba, Scene,
+    Modifiers, PlatformRequest, Rgba, Scene,
 };
 use framebind_render::color::to_linear_premul;
-use framebind_widgets::theme;
+use framebind_widgets::default_theme;
 
 use super::lab_page::click;
-use super::{H, MS, Phone, SAFE, SCALE, W, accessibility, field_boxes, phone, visible};
+use super::{H, Phone, SAFE, SCALE, W, accessibility, field_boxes, phone, visible};
+use crate::build_counts::{Tree, count};
 use crate::fields::{self, EMAIL_ERROR, FieldsState};
 use crate::probe;
 
@@ -353,7 +354,7 @@ fn echo_line_shows_while_typing_in_the_note() {
     p.settle();
 
     // Each line typed, the echo line shows whole, between the status bar and the keyboard.
-    let line_height = theme(false).type_scale.caption.line_height;
+    let line_height = default_theme(false).type_scale.caption.line_height;
     let keyboard_top = H as f32 / SCALE - KEYBOARD;
     for (typed, count) in [("one", 3), ("\ntwo", 7), ("\nthree", 13)] {
         p.commit(typed);
@@ -400,7 +401,7 @@ fn menu_buttons(u: &TreeUpdate) -> Vec<&str> {
 
 /// The glyphs drawn in `Danger` that show, `[x, y, w, h]` px.
 fn danger_glyphs(scene: &Scene) -> Vec<[f32; 4]> {
-    let danger = to_linear_premul(theme(false).colors.danger);
+    let danger = to_linear_premul(default_theme(false).colors.danger);
     testing::instances(scene)
         .glyphs
         .iter()
@@ -461,15 +462,6 @@ impl Phone {
             self.drag((x, H as f32 * 0.8), (x, H as f32 * 0.2), 20, 30);
             self.settle();
         }
-    }
-
-    /// A long press at the point `(x, y)` px: held until it fires, then lifted.
-    fn long_press(&mut self, x: f32, y: f32) {
-        self.touch(PointerPhase::Down, x, y, 400);
-        self.now += 500 * MS;
-        self.app.frame(self.now);
-        self.touch(PointerPhase::Up, x, y, 16);
-        self.settle();
     }
 }
 
@@ -821,7 +813,7 @@ fn fields_page_builds_once_across_a_look_change() {
     let mut p = phone();
     p.open_fields();
     p.settle();
-    let (builds, elements) = (fields::builds(), AppCounts::of(&p.app).live_elements);
+    let (builds, elements) = (count(Tree::Fields), AppCounts::of(&p.app).live_elements);
     for fill in [Rgba(200, 40, 40, 255), Rgba(30, 90, 220, 255)] {
         p.app
             .update(|| framebind_widgets::set_look(super::home_page::filled_with(fill)));
@@ -829,7 +821,7 @@ fn fields_page_builds_once_across_a_look_change() {
     }
     p.app.set_system_dark(true);
     p.settle();
-    assert_eq!(fields::builds(), builds, "the page is built once");
+    assert_eq!(count(Tree::Fields), builds, "the page is built once");
     assert_eq!(
         AppCounts::of(&p.app).live_elements,
         elements,
@@ -947,13 +939,6 @@ fn heading_height(u: &TreeUpdate, title: &str) -> f64 {
     n.bounds().expect("the title has bounds").height()
 }
 
-/// Whether the tree has a button named "Back".
-fn has_back(u: &TreeUpdate) -> bool {
-    u.nodes
-        .iter()
-        .any(|(_, n)| n.role() == Role::Button && n.label() == Some("Back"))
-}
-
 #[test]
 fn tab_roots_have_a_large_title_and_no_back() {
     let mut large = Vec::new();
@@ -963,14 +948,17 @@ fn tab_roots_have_a_large_title_and_no_back() {
         let tab = super::node_box(&mut p, Role::Tab, title);
         p.tap(tab);
         let u = p.tree();
-        assert!(!has_back(&u), "{title}: a tab root has no Back button");
+        assert!(
+            !accessibility::has_back(&u),
+            "{title}: a tab root has no Back button"
+        );
         large.push((title, heading_height(&u, title)));
     }
     // The same pages pushed from a row: the standard bar, a smaller title, and Back.
     let mut p = phone();
     p.open_fields();
     let u = p.tree();
-    assert!(has_back(&u), "Fields pushed has Back");
+    assert!(accessibility::has_back(&u), "Fields pushed has Back");
     assert!(
         heading_height(&u, "Fields") < large[0].1,
         "a standard title"
@@ -982,7 +970,7 @@ fn pushed_pages_have_back_and_a_standard_title() {
     let mut p = phone();
     p.open(crate::Page::Lab.index());
     let u = p.tree();
-    assert!(has_back(&u), "Lab pushed has Back");
+    assert!(accessibility::has_back(&u), "Lab pushed has Back");
     let mut tab = phone();
     tab.settle();
     let at = super::node_box(&mut tab, Role::Tab, "Lab");

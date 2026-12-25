@@ -28,11 +28,11 @@ mod routing;
 mod wake;
 
 /// The fake half's channel: a 64-byte limit, not sensitive.
-const HALF: Channel = Channel::new("test.half").max_message(64);
+const HALF: Channel = Channel::plain("test.half").max_message(64);
 /// A sensitive channel with a half.
-const SECRET: Channel = Channel::new("test.secret").sensitive().max_message(64);
+const SECRET: Channel = Channel::secret("test.secret").max_message(64);
 /// A channel no half answers.
-const OTHER: Channel = Channel::new("test.other");
+const OTHER: Channel = Channel::plain("test.other");
 
 /// The fake half's methods.
 const ECHO: u32 = 0;
@@ -109,6 +109,12 @@ struct FakeState {
     panic_in_cancel: AtomicBool,
     /// `cancel` waits at the gate.
     park_in_cancel: AtomicBool,
+    /// `close` waits at the gate.
+    park_in_close: AtomicBool,
+    /// `close` panics with a payload whose own drop panics.
+    panic_in_close: AtomicBool,
+    /// `close` ran to its end.
+    closed: AtomicBool,
     /// The half's `Drop` panics, after it says it dropped.
     panic_in_drop: AtomicBool,
 }
@@ -210,6 +216,13 @@ impl PlatformHalf for FakeHalf {
         self.state.saw(Seen::Close {
             thread: thread_name(),
         });
+        if self.state.park_in_close.load(Ordering::SeqCst) {
+            self.state.gate.wait();
+        }
+        if self.state.panic_in_close.load(Ordering::SeqCst) {
+            std::panic::panic_any(crate::testing::Bomb::new());
+        }
+        self.state.closed.store(true, Ordering::SeqCst);
     }
 }
 
@@ -229,6 +242,9 @@ fn fake(channel: Channel, concurrency: usize) -> (FakeHalf, Fake) {
         events: Mutex::default(),
         panic_in_cancel: AtomicBool::new(false),
         park_in_cancel: AtomicBool::new(false),
+        park_in_close: AtomicBool::new(false),
+        panic_in_close: AtomicBool::new(false),
+        closed: AtomicBool::new(false),
         panic_in_drop: AtomicBool::new(false),
     });
     let half = FakeHalf {

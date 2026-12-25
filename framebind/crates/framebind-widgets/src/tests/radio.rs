@@ -15,8 +15,8 @@ use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
 use super::{premul, quads};
 use crate::{
-    ColorRole, DEFAULT_LOOK, Look, LookInput, MAX_RADIOS, RadioStyle, Theme, button, column, radio,
-    radio_group, set_look, text, theme,
+    ColorRole, DEFAULT_LOOK, Look, LookInput, MAX_RADIOS, RadioStyle, Theme, button, column,
+    default_theme, radio, radio_group, set_look, text,
 };
 
 const SCALE: f32 = 2.0;
@@ -554,7 +554,7 @@ fn the_centre_appears_at_once() {
 #[test]
 fn a_pressed_ring_takes_the_pressed_fills() {
     let mut f = fixture();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let b = f.app.node(&find("Phone")).bounds_dp;
     let (x, y) = (b.x0 + 4.0, (b.y0 + b.y1) / 2.0);
     touch(&mut f.app, PointerPhase::Down, x, y);
@@ -614,7 +614,7 @@ fn a_ring_without_input_shows_no_press() {
 #[test]
 fn a_hovered_ring_draws_the_hover_border() {
     let mut f = fixture();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let b = f.app.node(&find("Phone")).bounds_dp;
     hover(&mut f, b.x1 - 4.0, (b.y0 + b.y1) / 2.0);
     f.app.settle();
@@ -677,7 +677,7 @@ fn a_disabled_radio_is_drawn_at_45_percent() {
 #[test]
 fn the_focused_row_draws_the_look_ring() {
     let mut f = fixture();
-    let (c, k) = (theme(false).colors, theme(false).controls);
+    let (c, k) = (default_theme(false).colors, default_theme(false).controls);
     let rings = |f: &Fixture| -> Vec<QuadInstance> {
         quads(&f.app)
             .into_iter()
@@ -832,7 +832,7 @@ fn pointer_move_on_a_radio_allocates_nothing() {
 fn dark_mode_repaints_without_rebuild() {
     let mut f = fixture();
     let elements = f.app.counts().live_elements;
-    let surface = |dark: bool| premul(theme(dark).colors.surface);
+    let surface = |dark: bool| premul(default_theme(dark).colors.surface);
     assert_eq!(ring(&f.app, Density::Touch, 1).fill, surface(false));
     f.app.app_mut().set_system_dark(true);
     f.app.settle();

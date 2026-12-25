@@ -1,12 +1,11 @@
-//! What the Fields and Lab pages (the Soft trees) share: the page's top bar, and a labelled
-//! section for a group that is not a list of rows (fields in a card, buttons in a card).
+//! A labelled section for a group that is not a list of rows (fields in a card, buttons in a
+//! card), as the Fields, Lab and Desktop pages show it. The page's top bar is
+//! [`page_bar`](crate::layout::page_bar).
 
 use framebind_core::{
     Align, BuildCx, Direction, Edges, ElementId, LayoutStyle, Role, Semantics, View,
 };
-use framebind_widgets::{TopBar, caption, theme_source, top_bar};
-
-use crate::Gallery;
+use framebind_widgets::{caption, theme_source};
 
 /// How far a section's label sits in from the card's edge, and the space under it, in dp: the
 /// numbers of a `list_section`'s label line, so a section here lines up with one.
@@ -15,13 +14,6 @@ const LABEL_GAP_DP: f32 = 8.0;
 
 /// The weight of a section's label.
 const LABEL_WEIGHT: u16 = 500;
-
-/// A tab root's top bar is the large title; the same page pushed from a row has the standard
-/// bar with Back, which pops it.
-pub(crate) fn page_bar(g: Gallery, title: &'static str, pushed: bool) -> TopBar {
-    let bar = top_bar(title);
-    if pushed { bar.back(g.nav) } else { bar.large() }
-}
 
 /// A section: the `label` in caption type, with `hint` at the end of its line when there is
 /// one, above `body`, which is the section's card. To accessibility services it is a group named

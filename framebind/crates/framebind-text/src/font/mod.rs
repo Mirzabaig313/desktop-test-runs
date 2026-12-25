@@ -30,7 +30,8 @@ pub enum TextError {
     /// the file, or tables on which a parser or the shaper panics while the font is opened (its
     /// font model built, a short text shaped once).
     BadFont,
-    /// `fonts.xml` is malformed or names no usable default font, or the primary font of a chain
+    /// The font list a host read from its platform is malformed or names no usable default font,
+    /// or the primary font of a chain
     /// ([`FontCollection::from_chain`](crate::FontCollection::from_chain)) cannot be read or
     /// names no face.
     BadFontList,

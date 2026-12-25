@@ -17,7 +17,7 @@ use super::{
     NONE, SHIFT, Slot, app_at, bounds, fills_at, label, middle, painter, premul, probe, run_frames,
     tap,
 };
-use crate::{button, column, dialog, navigator, show_snackbar, snackbar_host, text, theme};
+use crate::{button, column, default_theme, dialog, navigator, show_snackbar, snackbar_host, text};
 
 /// The labels of every button in the tree, in order.
 pub(super) fn buttons(u: &TreeUpdate) -> Vec<String> {
@@ -247,7 +247,7 @@ fn a_gone_dialog_leaves_no_overlay() {
     let (env, open, _, _) = out.borrow_mut().take().expect("pushed");
     app.update(|| open.set(true));
     run_frames(&mut app, &mut ns, 2);
-    let scrim = premul(theme(false).colors.scrim);
+    let scrim = premul(default_theme(false).colors.scrim);
     assert!(fills_at(&mut app, ns).contains(&scrim), "open");
     let u = tree(&mut app);
     assert_eq!(all(&u, Role::Dialog).len(), 1);
@@ -372,7 +372,7 @@ fn themed_and_following_text_settings(app: &mut App, height: f64) {
     // The theme's colours, in both themes, with no rebuild.
     for dark in [false, true] {
         app.set_system_dark(dark);
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         let fills = fills_at(app, 0);
         let scrim = fills.iter().position(|f| *f == premul(c.scrim));
         // The card is the sheet material: `Surface` in light, `Fill` in the dark theme.
@@ -640,7 +640,7 @@ fn a_snackbar_shown_during_a_dialog_paints_above_it_but_is_out_of_reach() {
     app.update(|| open.set(true));
     app.frame(0);
     app.update(|| show_snackbar("Saved"));
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let fills = fills_at(&mut app, 0);
     let scrim = fills.iter().position(|f| *f == premul(c.scrim));
     let bar = fills.iter().rposition(|f| *f == premul(c.on_surface));
@@ -655,10 +655,10 @@ fn a_snackbar_shown_during_a_dialog_paints_above_it_but_is_out_of_reach() {
 }
 
 #[test]
-fn the_scrim_covers_the_dialogs_own_box() {
+fn the_scrim_covers_the_window_from_a_padded_page() {
     let open = Rc::new(Cell::new(None));
     let o = Rc::clone(&open);
-    // The dialog's box is the inner column: the 400 x 800 window less 40 dp at the sides and
+    // The dialog is built in the inner column: the 400 x 800 window less 40 dp at the sides and
     // 60 dp above and below.
     let mut app = app_at(400, 1.0, move || {
         let shown = signal(false);
@@ -674,7 +674,7 @@ fn the_scrim_covers_the_dialogs_own_box() {
     app.update(|| shown.set(true));
     app.repaint_all();
     let frame = app.frame(1).expect("drawn");
-    let scrim = premul(theme(false).colors.scrim);
+    let scrim = premul(default_theme(false).colors.scrim);
     let instances = testing::instances(&frame.scene);
     let covers: Vec<_> = instances
         .quads
@@ -684,7 +684,14 @@ fn the_scrim_covers_the_dialogs_own_box() {
         .collect();
     assert_eq!(
         covers,
-        [[40.0, 60.0, 320.0, 680.0]],
-        "the box, not the window"
+        [[0.0, 0.0, 400.0, 800.0]],
+        "the window, not the box"
     );
+    let u = tree(&mut app);
+    let card = bounds(&u, labelled(&u, Role::Dialog, "Boxed").0);
+    assert_eq!((card.x0, card.x1), (16.0, 384.0), "in the window's width");
+    assert!((card.y0 + card.y1 - 800.0).abs() < 1.0, "in its middle");
+    // The strip above the box is the scrim's too: a tap there closes the dialog.
+    tap(&mut app, 200.0, 10.0);
+    assert!(!app.update(move || shown.get_untracked()));
 }

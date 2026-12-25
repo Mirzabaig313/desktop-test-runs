@@ -225,8 +225,8 @@ fn a_timer_panic_is_re_raised_after_the_tickers_ran_and_the_flush() {
     let later = std::rc::Rc::new(std::cell::Cell::new(false));
     let fired = later.clone();
     app.update(|| {
-        crate::after(0.0, || panic!("first"));
-        crate::after(0.0, move || fired.set(true));
+        crate::after(0, || panic!("first"));
+        crate::after(0, move || fired.set(true));
         crate::ticker(move |_| {
             written.update(|n| *n += 1);
             false
@@ -315,7 +315,7 @@ fn a_delivery_panic_in_a_frame_leaves_the_frames_timers_to_run() {
     let mut app = App::new(painter(), move || {
         let tx = crate::ui_channel(|_: u8| panic!("first"));
         *m.borrow_mut() = Some(tx);
-        crate::after(10.0, move || f.set(true));
+        crate::after(10, move || f.set(true));
         |cx: &mut BuildCx| cx.element()
     });
     app.set_viewport(100, 100, 1.0);
@@ -334,11 +334,11 @@ fn a_panicking_timer_callback_keeps_its_call_scope_until_the_next_timer() {
     let log: std::rc::Rc<std::cell::RefCell<Vec<&str>>> = std::rc::Rc::default();
     let (l1, l2) = (log.clone(), log.clone());
     let mut app = App::new(painter(), move || {
-        crate::after(10.0, move || {
+        crate::after(10, move || {
             crate::on_cleanup(move || l1.borrow_mut().push("cleanup"));
             panic!("first");
         });
-        crate::after(30.0, move || l2.borrow_mut().push("second"));
+        crate::after(30, move || l2.borrow_mut().push("second"));
         |cx: &mut BuildCx| cx.element()
     });
     app.set_viewport(100, 100, 1.0);

@@ -16,7 +16,8 @@ use framebind_test::heap;
 use super::accessibility::{act, all, only, summary, tree};
 use super::{Slot, button_node, painter, probe};
 use crate::{
-    SwipeEdge, button, column, scroll_view, swipe_row, text, text_field, theme, virtual_list,
+    SwipeEdge, button, column, default_theme, scroll_view, swipe_row, text, text_field,
+    virtual_list,
 };
 
 const MS: i64 = 1_000_000;
@@ -80,7 +81,7 @@ fn rings(app: &mut App, ms: i64) -> Vec<QuadInstance> {
     let Some(frame) = app.frame(ms * MS) else {
         return Vec::new();
     };
-    let color = to_linear_premul(theme(false).colors.focus);
+    let color = to_linear_premul(default_theme(false).colors.focus);
     testing::instances(&frame.scene)
         .quads
         .into_iter()
@@ -517,7 +518,7 @@ fn full_width_row_ring_shows_inside_its_clip() {
         .expect("bounds");
     let frame = app.frame(16 * MS).expect("the ring repaints");
     let quads = testing::instances(&frame.scene).quads;
-    let color = to_linear_premul(theme(false).colors.focus);
+    let color = to_linear_premul(default_theme(false).colors.focus);
     let last = quads.last().expect("quads");
     assert!(
         last.fill[3] == 0.0 && last.border == color && last.border_width == 2.0,

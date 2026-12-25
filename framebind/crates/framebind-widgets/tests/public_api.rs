@@ -22,10 +22,9 @@ mod paths {
         Button, ButtonVariant, Children, ColorRole, Colors, Dialog, DialogMotion, Flex, Icon,
         IconButton, MIN_TOUCH_DP, Navigator, ProgressBar, RADIUS, Radius, SPACE, ScrollView,
         Snackbar, SnackbarHost, Space, Spinner, SwipeEdge, SwipeRow, Text, TextField, Theme,
-        TypeRole, TypeScale, TypeStyle, VirtualList, button, card, column, dialog, divider, icon,
-        icon_button, navigator, progress_bar, raised_shadow_style, row, scroll_view, secret_field,
-        show_snackbar, snackbar_host, spacer, spinner, swipe_row, text, text_field, theme,
-        virtual_list,
+        TypeRole, TypeScale, TypeStyle, VirtualList, button, card, column, default_theme, dialog,
+        divider, icon, icon_button, navigator, progress_bar, row, scroll_view, secret_field,
+        show_snackbar, snackbar_host, spacer, spinner, swipe_row, text, text_field, virtual_list,
     };
 }
 

@@ -8,6 +8,7 @@ use super::super::layout::{vertex_descriptor, vertex_format};
 use super::super::pipelines::{
     MSL_SOURCES, Pipelines, compile_library, layout_of, make_pipeline, use_strict_math,
 };
+use super::msl::PICTURE_MSL;
 use super::with_gpu;
 use crate::backend::RenderError;
 use crate::pipelines::{InstanceLayout, QUAD_LAYOUT};
@@ -71,6 +72,19 @@ fn glass_pipelines_build_from_msl() {
             KINDS,
             "every kind drawn"
         );
+    });
+}
+
+#[test]
+fn picture_pipelines_build_from_msl() {
+    with_gpu(|gpu| {
+        for (name, source) in PICTURE_MSL {
+            let library = compile_library(&gpu.device, source)
+                .unwrap_or_else(|e| panic!("{name}: the MSL compiles: {e}"));
+            let descriptor = vertex_descriptor(layout_of(Kind::Picture)).expect("the descriptor");
+            make_pipeline(&gpu.device, &library, &descriptor, TARGET)
+                .unwrap_or_else(|e| panic!("{name}: the pipeline: {e}"));
+        }
     });
 }
 

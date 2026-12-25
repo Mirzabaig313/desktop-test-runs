@@ -7,20 +7,22 @@
 //! whether the scene is told the clear colour or not, so the two builds differ only in the
 //! rule. A scene can also darken some of its primitives ([`Darkening::Mixed`]): the darken
 //! comes from a second generator seeded from the seed, so the primitives are the plain scene's
-//! and only their darken differs. Test code: the reference is not compiled into a release
-//! build.
+//! and only their darken differs. A scene can also hold pictures between its primitives
+//! ([`generate_pictured`]): they come from a third generator, so the other primitives are the
+//! darkened scene's. Test code: the reference is not compiled into a release build.
 
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::ordered::{Ordered, render_ordered};
+use super::pictures::PictureForm;
 use super::{Image, ReferenceAtlases, Routing, fnv1a_64, render, render_routed};
-use crate::backend::{Atlas, TextureUpload};
+use crate::backend::{Atlas, MAX_PICTURE_TEXTURES, PictureUpload, TextureSlot, TextureUpload};
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
 use crate::pack::opaque::FrameOrdering;
-use crate::scene::{ColorGlyph, Glyph, Kind, Line, Quad, Scene, Shadow, kind_index};
+use crate::scene::{ColorGlyph, Glyph, Kind, Line, Picture, Quad, Scene, Shadow, kind_index};
 
 /// The surface every fuzz scene is drawn on, in px. Small, so a run of thousands is short.
 pub(crate) const SURFACE: Size = Size { w: 64, h: 64 };
@@ -36,6 +38,13 @@ const ODD_ONE_IN: u64 = 300;
 
 /// Mixed into a seed to seed the generator of the darken, so its numbers are not the scene's.
 const DARKEN_SEED_MASK: u64 = 0x6461_726b_6e65_7373;
+
+/// Mixed into a seed to seed the generator of the pictures, so its numbers are not the scene's.
+const PICTURE_SEED_MASK: u64 = 0x7069_6374_7572_6573;
+
+/// The width and height in texels of the picture slots a pictured scene fills, slot 0 first. A
+/// picture of the next slot finds no texture and draws nothing.
+pub(crate) const PICTURE_SIZES: [[u32; 2]; 3] = [[6, 4], [3, 7], [1, 1]];
 
 /// splitmix64 (Steele, Lea and Flood, 2014), which is also how `java.util.SplittableRandom`
 /// mixes: a counter stepped by the golden-ratio constant, then mixed. Every seed, even 0 and
@@ -303,6 +312,28 @@ pub(crate) fn generate(seed: u64, tell_clear: bool) -> Case {
 /// The scene of `seed` with the darkening of `darkening`. Its primitives are the plain scene's
 /// whatever `darkening` is: the darken is drawn from a generator of its own.
 pub(crate) fn generate_with(seed: u64, tell_clear: bool, darkening: Darkening) -> Case {
+    generate_case(seed, tell_clear, darkening, None)
+}
+
+/// The darkened scene of `seed` ([`Darkening::Mixed`]) with pictures pushed between its
+/// primitives, and the textures of the slots of [`PICTURE_SIZES`] in its atlases, drawn in form U
+/// for an even seed and in form S for an odd one. Its other
+/// primitives are those of the scene without pictures: the pictures and their texels are drawn
+/// from a generator of their own. A picture may draw from a slot with no texture, from past the
+/// slot bound, past its texture's edge, or with values that are not finite.
+pub(crate) fn generate_pictured(seed: u64, tell_clear: bool) -> Case {
+    let pictures = SplitMix64::new(seed ^ PICTURE_SEED_MASK);
+    generate_case(seed, tell_clear, Darkening::Mixed, Some(pictures))
+}
+
+/// The scene of `seed` with the darkening of `darkening`, and with pictures drawn from `pictures`
+/// when it is given.
+fn generate_case(
+    seed: u64,
+    tell_clear: bool,
+    darkening: Darkening,
+    pictures: Option<SplitMix64>,
+) -> Case {
     let mut darken_rng = SplitMix64::new(seed ^ DARKEN_SEED_MASK);
     let darkens = darkening == Darkening::Mixed && darken_rng.one_in(2);
     let mut generator = Generator {
@@ -314,6 +345,7 @@ pub(crate) fn generate_with(seed: u64, tell_clear: bool, darkening: Darkening) -
         darken_rng,
         darkens,
         color_atlas: darkening == Darkening::Mixed,
+        pictures,
     };
     generator.clear = generator.rgba();
     if tell_clear {
@@ -322,8 +354,16 @@ pub(crate) fn generate_with(seed: u64, tell_clear: bool, darkening: Darkening) -
     generator.fill_scene();
     generator.count_overlap_layers();
     generator.count_darkened();
+    let mut atlases = generator.atlases();
+    if let Some(rng) = generator.pictures.as_mut() {
+        atlases.apply(&picture_textures(rng));
+        // Odd seeds draw form S, so both colour forms go through the run.
+        if seed % 2 == 1 {
+            atlases.pictures.set_form(PictureForm::Srgb);
+        }
+    }
     Case {
-        atlases: generator.atlases(),
+        atlases,
         scene: generator.scene,
         clear: generator.clear,
         survey: generator.survey,
@@ -463,6 +503,8 @@ struct Generator {
     darkens: bool,
     /// Whether the colour atlas gets a texture; without one a colour glyph draws nothing.
     color_atlas: bool,
+    /// Draws the pictures and their texels, apart from `rng`; `None` in a scene with no picture.
+    pictures: Option<SplitMix64>,
 }
 
 impl Generator {
@@ -475,7 +517,19 @@ impl Generator {
         let steps = 2 + self.rng.below(9);
         for _ in 0..steps {
             self.maybe_change_darken();
+            self.maybe_push_picture();
             self.step();
+        }
+    }
+
+    /// In a pictured scene, once in two steps: pushes a picture.
+    fn maybe_push_picture(&mut self) {
+        let Some(rng) = self.pictures.as_mut() else {
+            return;
+        };
+        if rng.one_in(2) {
+            let picture = random_picture(rng);
+            self.scene.push_picture(picture);
         }
     }
 
@@ -883,4 +937,146 @@ fn whole_surface() -> Rect {
         w: SURFACE.w as f32,
         h: SURFACE.h as f32,
     }
+}
+
+/// A picture drawn from `rng`: of one of the filled slots, the empty one after them, or now and
+/// then one past the slot bound; most often a source rectangle inside its texture, sometimes past
+/// its edge; drawn 1:1 (the nearest sampler) once in four, else scaled; with or without corner
+/// radii and a fade; and a value that is not finite once in `ODD_ONE_IN`.
+fn random_picture(rng: &mut SplitMix64) -> Picture {
+    let slot = match rng.below(12) {
+        0 => MAX_PICTURE_TEXTURES,
+        n => (n as u32) % (PICTURE_SIZES.len() as u32 + 1),
+    };
+    let [w, h] = PICTURE_SIZES
+        .get(slot as usize)
+        .map_or([4.0, 4.0], |size| size.map(|n| n as f32));
+    let uv = if rng.one_in(8) {
+        rect_between(rng, [-1.0, -1.0], [w + 1.0, h + 1.0])
+    } else {
+        let (x, y) = (rng.between(0.0, w * 0.75), rng.between(0.0, h * 0.75));
+        Rect {
+            x,
+            y,
+            w: rng.between(0.25, w - x),
+            h: rng.between(0.25, h - y),
+        }
+    };
+    let uv = if rng.one_in(4) { whole_texels(uv) } else { uv };
+    let (x, y) = (picture_coord(rng), picture_coord(rng));
+    let size = if rng.one_in(4) {
+        [uv.w, uv.h]
+    } else {
+        [picture_extent(rng), picture_extent(rng)]
+    };
+    let radius = |rng: &mut SplitMix64| match rng.below(3) {
+        0 => 0.0,
+        _ => {
+            let r = rng.between(0.0, 12.0);
+            odd_picture_value(rng, r)
+        }
+    };
+    Picture {
+        bounds: Rect {
+            x,
+            y,
+            w: size[0],
+            h: size[1],
+        },
+        uv,
+        radii: [radius(rng), radius(rng), radius(rng), radius(rng)],
+        opacity: if rng.one_in(2) { 255 } else { rng.byte() },
+        texture: TextureSlot::new(slot),
+        generation: 1,
+        opaque: false,
+    }
+}
+
+/// A rectangle with its corners between `low` and `high`, either way round.
+fn rect_between(rng: &mut SplitMix64, low: [f32; 2], high: [f32; 2]) -> Rect {
+    let x = rng.between(low[0], high[0]);
+    let y = rng.between(low[1], high[1]);
+    Rect {
+        x,
+        y,
+        w: rng.between(low[0], high[0]) - x,
+        h: rng.between(low[1], high[1]) - y,
+    }
+}
+
+/// `r` with its corners on whole texels, keeping at least one texel a side.
+fn whole_texels(r: Rect) -> Rect {
+    Rect {
+        x: r.x.floor(),
+        y: r.y.floor(),
+        w: r.w.round().max(1.0),
+        h: r.h.round().max(1.0),
+    }
+}
+
+/// A picture's position: a whole pixel, a quarter pixel or any fraction, on and around the surface.
+fn picture_coord(rng: &mut SplitMix64) -> f32 {
+    let v = rng.between(-8.0, 70.0);
+    let v = match rng.below(3) {
+        0 => v.round(),
+        1 => (v * 4.0).round() / 4.0,
+        _ => v,
+    };
+    odd_picture_value(rng, v)
+}
+
+/// A picture's side: mostly a few to a few dozen px, sometimes under a pixel or negative.
+fn picture_extent(rng: &mut SplitMix64) -> f32 {
+    let v = match rng.below(12) {
+        0 => -rng.between(0.5, 20.0),
+        1 => rng.between(0.05, 1.5),
+        _ => rng.between(1.0, 40.0),
+    };
+    odd_picture_value(rng, v)
+}
+
+/// `v`, or once in `ODD_ONE_IN` NaN or an infinity.
+fn odd_picture_value(rng: &mut SplitMix64, v: f32) -> f32 {
+    if !rng.one_in(ODD_ONE_IN) {
+        return v;
+    }
+    [f32::NAN, f32::INFINITY, f32::NEG_INFINITY][rng.below(3) as usize]
+}
+
+/// A create of each slot of [`PICTURE_SIZES`], with texels drawn from `rng`: premultiplied
+/// (no channel above its alpha), most alphas 0 or 255, except once in four a slot of any bytes,
+/// as a broken decoder could give.
+fn picture_textures(rng: &mut SplitMix64) -> Vec<TextureUpload> {
+    let mut uploads = Vec::with_capacity(PICTURE_SIZES.len());
+    for (slot, [width, height]) in PICTURE_SIZES.into_iter().enumerate() {
+        let any_bytes = rng.one_in(4);
+        let texels = (width * height) as usize;
+        let mut pixels = Vec::with_capacity(4 * texels);
+        for _ in 0..texels {
+            pixels.extend(random_texel(rng, any_bytes));
+        }
+        uploads.push(TextureUpload::Picture(PictureUpload::Create {
+            slot: TextureSlot::new(slot as u32),
+            width,
+            height,
+            opaque: false,
+            pixels,
+        }));
+    }
+    uploads
+}
+
+/// One texel: four random bytes when `any_bytes`, else a premultiplied encoded texel.
+fn random_texel(rng: &mut SplitMix64, any_bytes: bool) -> [u8; 4] {
+    if any_bytes {
+        return [rng.byte(), rng.byte(), rng.byte(), rng.byte()];
+    }
+    let alpha = match rng.below(4) {
+        0 => 0,
+        1 | 2 => 255,
+        _ => rng.byte(),
+    };
+    let channel =
+        |rng: &mut SplitMix64| (u16::from(rng.byte()) * u16::from(alpha)).div_ceil(255) as u8;
+    [channel(rng), channel(rng), channel(rng), alpha]
 }

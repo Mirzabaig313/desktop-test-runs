@@ -38,7 +38,7 @@ pub(crate) enum Trust {
     /// The system's evaluation, with its host-name check.
     System,
     /// The test-only trust for one host and port, the system's for every other.
-    #[cfg(feature = "lab-anchor")]
+    #[cfg(framebind_lab)]
     Anchor(crate::lab_anchor::LabAnchor),
 }
 
@@ -181,7 +181,7 @@ pub(crate) fn opener() -> SessionOpener {
 }
 
 /// The opener of a half with the test-only trust `anchor`.
-#[cfg(feature = "lab-anchor")]
+#[cfg(framebind_lab)]
 pub(crate) fn anchored_opener(anchor: crate::lab_anchor::LabAnchor) -> SessionOpener {
     opener_with(Trust::Anchor(anchor))
 }

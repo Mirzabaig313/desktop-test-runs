@@ -9,7 +9,7 @@ use framebind_test::{Finder, TestApp, TestNative};
 
 use crate::support::{button, item, screen};
 
-const CHANNEL: Channel = Channel::new("app.harness");
+const CHANNEL: Channel = Channel::plain("app.harness");
 
 /// Adds 41 to the first byte, for a channel the native side answers.
 fn answer_with_the_byte_plus_41(native: &TestNative) {

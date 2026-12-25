@@ -20,8 +20,8 @@ exclude = ["tests/public_api.rs", "tests/color_heap.rs", "tests/font_open_heap.r
 # The test harness for app, widget and plugin crates: add it under `[dev-dependencies]` only.
 # It uses framebind-core and framebind-text (for `Font`, which core does not re-export).
 [dependencies]
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-text = { path = "../framebind-text", version = "0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 accesskit.workspace = true
 # Every tree a finder reads is built into a consumer tree, which panics on a malformed one.
 accesskit_consumer.workspace = true

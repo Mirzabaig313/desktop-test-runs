@@ -2,8 +2,11 @@
 //! runs of the plugin's native comparison against the Compose twin's direct
 //! `HttpsURLConnection` call (`benchmarks/android-compose`, `--es open https`).
 //!
-//! A run button sends [`REQUESTS`] `GET`s of its reply, one after another on one pool thread,
-//! and times each from the call to the response in hand. Its line then reads
+//! A run button waits [`START_WAIT_MS`] on a pool thread, then sends [`REQUESTS`] `GET`s of its
+//! reply, one after another on that thread, and times each from the call to the response in
+//! hand. The wait lets the press feedback end first, in both apps alike: the twin's button
+//! ripple keeps the CPU clock up, and a 1 MiB run is about as short as the ripple. Leaving the
+//! screen in the wait cancels the run, which then sends nothing. Its line then reads
 //! `https size=<1mib|32mib> requests=<n> body_bytes=<n> median_us=<n> min_us=<n> max_us=<n>`,
 //! the line the twin's page shows for the same run and `compare.sh`'s `page:https` reads from a
 //! UI dump; a run that fails stops at the first error and reads `https size=<..> failed=<word>`.
@@ -13,11 +16,11 @@
 
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::thread;
 use std::time::{Duration, Instant};
 
-use framebind_core::{
-    BuildCx, Direction, ElementId, LayoutStyle, Signal, View, signal, spawn, warn,
-};
+use framebind_core::plugin::CancelToken;
+use framebind_core::{BuildCx, Direction, ElementId, LayoutStyle, Signal, View, signal, warn};
 use framebind_widgets::{Look, SPACE, TypeRole, button, card, column, scroll_view, set_look, text};
 
 use super::{Calls, Failure, Size, client, get, https_card};
@@ -25,6 +28,11 @@ use crate::card_header;
 
 /// How many requests a run sends: section 5 of the plugin's plan asks for 10 of each reply.
 pub(crate) const REQUESTS: usize = 10;
+
+/// How long a run waits between its tap and its first timed request, in ms, for both replies.
+/// Its twin is `HttpsModel.START_WAIT_MS` in the Compose twin, and `compare.sh`'s
+/// `HTTPS_START_WAIT_S` is the same time in seconds.
+pub(crate) const START_WAIT_MS: u32 = 1_500;
 
 /// A clock the runs read on their pool thread: production's is monotonic, a test's moves by a
 /// fixed step at each read.
@@ -63,7 +71,7 @@ pub(crate) fn screen(host: &'static str, look: Look) -> impl View {
         let page = scroll_view((column((
             text("HTTPS").style(TypeRole::Headline),
             https_card(host),
-            runs_card(host, monotonic),
+            runs_card(host, monotonic, thread::sleep),
         ))
         .gap(SPACE.m)
         .padding(SPACE.l),))
@@ -74,9 +82,14 @@ pub(crate) fn screen(host: &'static str, look: Look) -> impl View {
     }
 }
 
-/// The runs: one button and one line for each reply, timed on `clock`.
-pub(crate) fn runs_card(host: &'static str, clock: Clock) -> impl View {
-    let [small, large] = Size::ALL.map(|size| run_controls(host, size, clock));
+/// The runs: one button and one line for each reply, timed on `clock`. `wait` is the wait before
+/// a run's first request, called on the pool thread: production's sleeps, a test's does not.
+pub(crate) fn runs_card(
+    host: &'static str,
+    clock: Clock,
+    wait: impl Fn(Duration) + Clone + Send + 'static,
+) -> impl View {
+    let [small, large] = Size::ALL.map(|size| run_controls(host, size, clock, wait.clone()));
     card((
         card_header("Runs", "for compare.sh"),
         small.0,
@@ -88,10 +101,15 @@ pub(crate) fn runs_card(host: &'static str, clock: Clock) -> impl View {
 }
 
 /// The button and the line of the runs of `size`.
-fn run_controls(host: &'static str, size: Size, clock: Clock) -> (impl View, impl View) {
+fn run_controls(
+    host: &'static str,
+    size: Size,
+    clock: Clock,
+    wait: impl Fn(Duration) + Clone + Send + 'static,
+) -> (impl View, impl View) {
     let line = signal(format!("https size={} not run", size.name()));
     let calls = Calls::scoped();
-    let run = move || start_run(host, size, clock, &calls, line);
+    let run = move || start_run(host, size, clock, wait.clone(), &calls, line);
     // A plain text: its words are its accessibility label, which a UI dump shows.
     (button(size.button()).on_tap(run), text(move || line.get()))
 }
@@ -101,6 +119,7 @@ fn start_run(
     host: &'static str,
     size: Size,
     clock: Clock,
+    wait: impl Fn(Duration) + Send + 'static,
     calls: &Rc<Calls>,
     line: Signal<String>,
 ) {
@@ -108,10 +127,10 @@ fn start_run(
         line.set(failed_line(size, "config"));
         return;
     };
-    let (token, number) = calls.start();
     line.set(format!("https size={} running", size.name()));
-    let calls = Rc::clone(calls);
-    let work = move || -> Result<Measured, Failure> {
+    let work = move |token: CancelToken| -> Result<Measured, Failure> {
+        // A run cancelled in the wait fails at its first `send`, which then sends nothing.
+        wait(Duration::from_millis(START_WAIT_MS.into()));
         let mut times_us = Vec::with_capacity(REQUESTS);
         let mut body_bytes = 0;
         for _ in 0..REQUESTS {
@@ -125,19 +144,14 @@ fn start_run(
         }
         Ok(measure(&mut times_us, body_bytes))
     };
-    let done = move |result: Result<Measured, Failure>| {
-        if !calls.is_newest(number) {
-            return;
+    let done = move |result: Result<Measured, Failure>| match result {
+        Ok(measured) => {
+            log_run(measured);
+            line.set(done_line(size, measured));
         }
-        match result {
-            Ok(measured) => {
-                log_run(measured);
-                line.set(done_line(size, measured));
-            }
-            Err(failure) => line.set(failed_line(size, failure.word())),
-        }
+        Err(failure) => line.set(failed_line(size, failure.word())),
     };
-    if !spawn(work, done) {
+    if !calls.spawn_newest(work, done) {
         line.set(failed_line(size, "not-started"));
     }
 }

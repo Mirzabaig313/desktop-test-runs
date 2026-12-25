@@ -140,12 +140,14 @@ fn every_option_that_protects_is_marked_so() {
 
 #[test]
 fn a_write_asks_for_a_connection_of_its_own() {
-    let marks = |method, mark| -> Vec<Value> {
-        let table = request_settings(&task_of(&Wire::new(method)), false, mark);
+    let marks_of = |method, keeps, mark| -> Vec<Value> {
+        let table = request_settings(&task_of(&Wire::new(method)), keeps, mark);
         let marks = table.iter().filter(|setting| setting.option == 179);
         marks.map(|setting| setting.value).collect()
     };
-    for method in [POST, PUT, PATCH, DELETE] {
+    let marks = |method, mark| marks_of(method, false, mark);
+    // A `GET` that goes out again does too.
+    for method in [POST, PUT, PATCH, DELETE, GET] {
         let (one, two) = (marks(method, Some(1)), marks(method, Some(2)));
         assert_eq!((one.len(), two.len()), (1, 1));
         assert_ne!(
@@ -157,8 +159,8 @@ fn a_write_asks_for_a_connection_of_its_own() {
         assert!(marks(method, None).is_empty());
     }
     assert!(
-        marks(GET, Some(1)).is_empty(),
-        "a `GET` takes any connection"
+        marks_of(GET, true, Some(1)).is_empty(),
+        "a kept connection is any request's"
     );
 }
 

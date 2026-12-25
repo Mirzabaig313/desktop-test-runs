@@ -157,6 +157,7 @@ mod jni_exports {
 
     use framebind_core::plugin::PluginError;
     use framebind_host::app_config::check_zero_on_free;
+    use framebind_host::files::HostFiles;
     use framebind_host::handles;
     use framebind_host::lab_property::{LAB_PROPERTY, MAX_PROP_VALUE_BYTES};
     use framebind_host::plugin_native::{
@@ -528,6 +529,7 @@ mod jni_exports {
         host.set_frame_stats_logged(frame_stats_switch());
         let app = host.core_mut().app_mut();
         app.set_image_decoder(Some(Arc::new(AndroidDecoder)));
+        app.set_file_reader(Some(Arc::new(HostFiles::new())));
         hand_out(App {
             host,
             surface: SurfaceSlot::default(),
@@ -1531,12 +1533,11 @@ mod jni_exports {
     unsafe fn wait_for_message(raw: *mut sys::JNIEnv, native: &QueueNative) -> sys::jbyteArray {
         let next = guarded("nativePluginWait", None, || {
             Some(loop {
+                // Wiped when it drops, a panic included: a sensitive call's bytes hold its
+                // payload.
                 let Some(bytes) = native.wait() else {
                     break ptr::null_mut();
                 };
-                // Wiped when it drops, a panic included: a sensitive call's bytes hold its
-                // payload.
-                let bytes = Zeroizing::new(bytes);
                 // SAFETY: `raw` is this call's env (this function's contract); no exception is
                 // pending (`java_bytes` clears its own).
                 let array = unsafe { java_bytes(raw, &bytes) };

@@ -3,17 +3,34 @@
 
 use super::{CARD, EDGE, INK, PAGE, ROOT_BG, SHADE, filled, painter, placed};
 use crate::testing::{self, InstanceData};
-use crate::{App, BuildCx, ElementId, GlassStyle, ShadowStyle, Visual};
+use crate::{App, BuildCx, ElementId, GlassModel, GlassStyle, ShadowStyle, Visual};
 use framebind_render::color::Rgba;
 
 const TINT: Rgba = Rgba(255, 255, 255, 60);
 const SOLID: Rgba = Rgba(240, 240, 242, 255);
 
-/// A bar's glass: it blurs by 6 dp, so it reaches past its box, and bends by 12 dp, inward.
+/// A bar's model: it blurs by 6 dp, so it reaches past its box, and bends inward with a curve of
+/// 12 dp held to a quarter of the shorter side and a band twice that.
+const MODEL: GlassModel = GlassModel::IDENTITY
+    .with_blur_dp(6.0)
+    .with_lens((0.5, 24.0), (0.25, 12.0));
+
+/// A bar's glass: [`MODEL`] at both sizes.
 const GLASS: GlassStyle = GlassStyle::new(TINT, SOLID)
     .with_border(0.5, EDGE)
-    .with_blur_dp(6.0)
-    .with_lens_dp(12.0);
+    .with_model(MODEL, MODEL);
+
+/// `style` with `model` at both sizes.
+#[cfg(feature = "glass")]
+fn of_model(style: GlassStyle, model: GlassModel) -> GlassStyle {
+    style.with_model(model, model)
+}
+
+/// [`GLASS`] with no lens.
+#[cfg(feature = "glass")]
+fn flat() -> GlassStyle {
+    of_model(GLASS, MODEL.with_lens((0.0, 0.0), (0.0, 0.0)))
+}
 
 /// Where the glass of these tests is: x, y, w, h in dp.
 const BAR: (f32, f32, f32, f32) = (250.0, 300.0, 100.0, 40.0);
@@ -86,6 +103,19 @@ fn without_feature_glass_is_one_quad() {
     assert_eq!(quads(both), quads(twin));
 }
 
+#[cfg(not(feature = "glass"))]
+#[test]
+fn without_feature_a_nan_model_keeps_its_shadow() {
+    // The fallback quad is drawn whatever the model says, so what lies under it is too.
+    let mut model = MODEL;
+    model.tone[1] = f32::NAN;
+    let style = GLASS.with_model(model, model).with_outline(0.5, 0.25, 0.9);
+    let i = drawn(&mut app_at(1.0, move |cx| {
+        vec![boxed(cx, BAR, Visual::default().glass(style))]
+    }));
+    assert_eq!((i.quads.len(), i.shadows.len()), (1, 1));
+}
+
 #[test]
 fn faded_out_glass_draws_nothing() {
     let i = drawn(&mut app_at(1.0, |cx| {
@@ -105,9 +135,10 @@ fn element_keeps_its_glass_apart() {
         sizes.1 > 2 * sizes.0,
         "the glass is the larger part: {sizes:?}"
     );
-    // 1,720, and 8 for the pointer to a text field's menu keys, from AR7 (committed in a1368f85,
-    // 2026-12-22).
-    assert!(size_of::<Element>() <= 1_728, "{}", size_of::<Element>());
+    // 1,720, 8 for the pointer to a text field's menu keys, from AR7 (committed in a1368f85,
+    // 2026-12-22), 8 for the pointer to an image element's content, and 8 for whether a canvas
+    // warned of its pictures.
+    assert!(size_of::<Element>() <= 1_744, "{}", size_of::<Element>());
 }
 
 #[test]
@@ -156,7 +187,7 @@ mod pass {
     use super::*;
     use crate::glass_secrets::SecretRects;
     use crate::{
-        Capitalize, EditBuffer, EditColors, EnterAction, GlassStop, InputConfig, InputKind,
+        Capitalize, EditBuffer, EditColors, EnterAction, GlassRim, InputConfig, InputKind,
         MAX_GLASS_SECRETS, Scene, Signal, TextInputConfig, TextStyle, Transform, signal,
     };
     use framebind_render::geometry::Rect;
@@ -235,17 +266,8 @@ mod pass {
         );
         cx.set_children(field, &[editor]);
         let input_config =
-            Box::new(move || InputConfig::new(kind(), EnterAction::Done, false, Capitalize::None));
-        cx.text_input(
-            field,
-            TextInputConfig {
-                editable,
-                buffer,
-                input_config,
-                on_action: None,
-                on_menu: None,
-            },
-        );
+            move || InputConfig::new(kind(), EnterAction::Done, false, Capitalize::None);
+        cx.text_input(field, TextInputConfig::new(editable, buffer, input_config));
         field
     }
 
@@ -253,7 +275,7 @@ mod pass {
     fn glass_visual_pushes_one_glass() {
         let i = drawn(&mut app_at(2.0, |cx| {
             let shadow = ShadowStyle::new(3.0, 4.0, SHADE);
-            let style = GLASS.with_saturation(1.6).with_lift(0.9, 1.06);
+            let style = GLASS;
             let visual = glass()
                 .shadow(shadow)
                 .glass(style)
@@ -268,10 +290,11 @@ mod pass {
         let g = &i.glass[0];
         assert_eq!(g.bounds, [500.0, 600.0, 200.0, 80.0]);
         assert_eq!(g.radii, [16.0; 4]);
-        assert_eq!((g.tint, g.fallback), (lin(TINT), lin(SOLID)));
+        // The style holds no model yet: the identity tone, whatever its tint.
+        assert_eq!((g.tone, g.fallback), ([0.0, 1.0, 0.0, 1.0], lin(SOLID)));
         assert_eq!((g.border_width, g.border), (1.0, lin(EDGE)));
-        // The lens is held to a quarter of the 80 px side.
-        assert_eq!(g.filter, [1.6, 0.9, 1.06, 20.0]);
+        // The lens is held to a quarter of the 80 px side: its curve is 20 px, its band twice that.
+        assert_eq!(g.lens_rim[..2], [40.0, 20.0]);
         assert_eq!(fallbacks(&i), [false]);
         // Its background and border are the glass's: the one quad is the child.
         assert_eq!(i.quads.len(), 1);
@@ -298,38 +321,37 @@ mod pass {
         };
         let g = &i.glass[0];
         assert_eq!(g.opacity, 0.5, "the whole surface, its blur too");
-        assert_eq!(g.tint, dark(TINT));
+        assert_eq!(
+            g.tone,
+            [0.0, 1.0, 0.0, 1.0],
+            "the darken is not in the tone"
+        );
         assert_eq!(g.fallback, dark(SOLID));
         assert_eq!(g.border, dark(EDGE));
     }
 
     #[test]
-    fn nan_glass_values_never_reach_scene() {
-        // Each bad value is drawn as none of it, so the surface stays: a NaN in the scene would
+    fn nan_glass_lengths_never_reach_scene() {
+        // Each bad length is drawn as none of it, so the surface stays: a NaN in the scene would
         // drop it, and the bar with it.
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 1e30] {
-            let style = GLASS
-                .with_border(bad, EDGE)
+            let rim = GlassRim::new([10.0, 0.0], [1.0, 0.0], bad, bad, 8.0, 0.1);
+            let model = GlassModel::IDENTITY
                 .with_blur_dp(bad)
-                .with_lens_dp(bad)
-                .with_saturation(bad)
-                .with_lift(bad, bad)
-                .with_highlight(
-                    bad,
-                    [GlassStop {
-                        position: bad,
-                        alpha: bad,
-                    }; 5],
-                )
-                .with_specular(bad, bad)
-                .with_glow(bad, bad);
+                .with_lens((0.5, bad), (0.25, bad))
+                .with_rim(rim);
+            let model = GlassModel {
+                sharp_dp: bad,
+                ..model
+            };
+            let style = of_model(GLASS.with_border(bad, EDGE), model).with_shadow(bad, bad, 0.2);
             let i = drawn(&mut app_at(1.0, move |cx| {
                 vec![boxed(cx, BAR, glass().glass(style).radii([bad; 4]))]
             }));
             let [g] = &i.glass[..] else {
                 panic!("{bad}: the surface is drawn");
             };
-            let values = [g.radii, g.filter, g.bands].concat();
+            let values = [g.radii, g.tone, g.lens_rim, g.rim_c, g.rim_mix].concat();
             let finite = values
                 .iter()
                 .chain([&g.border_width])
@@ -339,12 +361,62 @@ mod pass {
     }
 
     #[test]
+    fn nan_model_number_drops_the_surface() {
+        // A NaN that is not a length goes to the renderer's check, which drops the surface:
+        // nothing of what is under it shows, and no NaN reaches an instance.
+        let bad = |model: GlassModel| {
+            let style = of_model(GLASS, model);
+            drawn(&mut app_at(1.0, move |cx| {
+                vec![boxed(cx, BAR, glass().glass(style))]
+            }))
+        };
+        let tone = GlassModel {
+            tone: [0.1, f32::NAN, 0.0, 1.0],
+            ..MODEL
+        };
+        let mix = GlassModel {
+            mix: [f32::NAN, 0.0],
+            ..MODEL
+        };
+        let lens = MODEL.with_lens((f32::NAN, 24.0), (0.25, 12.0));
+        let rim = MODEL.with_rim(GlassRim::new([f32::NAN, 0.0], [0.0; 2], 1.0, 6.0, 8.0, 0.1));
+        for (at, model) in [tone, mix, lens, rim].into_iter().enumerate() {
+            assert!(bad(model).glass.is_empty(), "model {at} is dropped");
+        }
+    }
+
+    #[test]
+    fn dropped_surface_draws_no_shadow_and_no_outline() {
+        // Both are black shapes meant to lie under a surface: with no surface they would be seen whole.
+        let dark = GLASS
+            .with_shadow(8.0, 16.0, 0.4)
+            .with_outline(0.5, 0.25, 0.9);
+        let shadows = |model: GlassModel| {
+            let visual = Visual::default().glass(of_model(dark, model));
+            let i = drawn(&mut app_at(1.0, move |cx| {
+                vec![boxed(cx, (50.0, 300.0, 200.0, 200.0), visual)]
+            }));
+            (i.glass.len(), i.shadows.len())
+        };
+        assert_eq!(shadows(MODEL), (1, 2));
+        let tone = GlassModel {
+            tone: [0.1, f32::NAN, 0.0, 1.0],
+            ..MODEL
+        };
+        let lens = MODEL.with_lens((f32::NAN, 24.0), (0.25, 12.0));
+        let floor = MODEL.with_rim(GlassRim::new([0.0; 2], [0.0; 2], 1.0, 6.0, 8.0, f32::NAN));
+        for (at, model) in [tone, lens, floor].into_iter().enumerate() {
+            assert_eq!(shadows(model), (0, 0), "model {at}");
+        }
+    }
+
+    #[test]
     fn secret_under_reach_draws_fallback() {
         // Over the glass, one px outside it, and at the last px of its reach: a test of the bounds
         // misses the last one. The lens reads inside the box, so it adds nothing to the reach of a
         // whole surface.
         let reach = reach_of(&GLASS, 1.0);
-        assert_eq!(reach, reach_of(&GLASS.with_lens_dp(0.0), 1.0));
+        assert_eq!(reach, reach_of(&flat(), 1.0));
         assert!(reach > 2.0, "{reach}");
         for gap in [-20.0, 1.0, reach - 1.0, reach] {
             let at = left_of_bar(gap);
@@ -374,8 +446,68 @@ mod pass {
         assert!(falls_back_at(shown - 10.0, GLASS), "what the rim mirrors");
         assert!(falls_back_at(end, GLASS), "the last px of the reach");
         assert!(!falls_back_at(end - 1.0, GLASS), "one px past it");
-        let flat = GLASS.with_lens_dp(0.0);
-        assert!(!falls_back_at(shown - blur - 1.0, flat), "no lens");
+        assert!(!falls_back_at(shown - blur - 1.0, flat()), "no lens");
+    }
+
+    #[test]
+    fn secret_inside_bend_reach_turns_surface_solid() {
+        // A clip keeps the bar's last 6 px; their lens reads up to the band B
+        // further in, under the part the clip hides, and the blur reaches past that. A secret B - 1
+        // px left of the visible part falls back; one at B + the blur's reach + 1 does not.
+        let bar = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: BAR.2,
+            h: BAR.3,
+        };
+        let band = GLASS.in_px(bar, [8.0; 4], 1.0, 1.0).lens.band_px;
+        assert!(band > 0.0, "{band}");
+        let blur = reach_of(&GLASS, 1.0);
+        let shown = BAR.0 + BAR.2 - 6.0;
+        let falls_back_at = |right: f32| {
+            let i = drawn(&mut app_at(1.0, move |cx| {
+                let secret = secret_text(cx, (right - 60.0, BAR.1 + 10.0, 60.0, 20.0));
+                let window = boxed(cx, (shown, 0.0, 6.0, 800.0), Visual::default().clip(true));
+                let visual = Visual::default().radii([8.0; 4]).glass(GLASS);
+                let bar = boxed(cx, (0.0, BAR.1, BAR.2, BAR.3), visual);
+                cx.bind_transform(window, || Transform::translate(6.0 - BAR.2, 0.0));
+                cx.set_children(window, &[bar]);
+                vec![secret, window]
+            }));
+            fallbacks(&i) == [true]
+        };
+        assert!(falls_back_at(shown - (band - 1.0)), "inside the band");
+        assert!(
+            !falls_back_at(shown - (band + blur + 1.0)),
+            "past the band and the blur"
+        );
+    }
+
+    #[test]
+    fn secret_inside_sharp_read_turns_solid() {
+        // The sharp read is the wider of the two: a sigma of 6 px over a blur of 1, each shown by half.
+        // A secret at the last px of its reach, 15 px left of the bar, falls back; one past it does not.
+        let sharp = GlassModel {
+            sharp_dp: 6.0,
+            mix: [0.5; 2],
+            ..MODEL.with_blur_dp(1.0).with_lens((0.0, 0.0), (0.0, 0.0))
+        };
+        let style = of_model(GLASS, sharp);
+        let reach = reach_of(&style, 1.0);
+        assert_eq!(reach, 15.0, "two and a half sigmas");
+        let falls_back_at = |gap: f32| {
+            let i = drawn(&mut app_at(1.0, move |cx| {
+                let secret = secret_text(cx, left_of_bar(gap));
+                let bar = boxed(cx, BAR, Visual::default().radii([8.0; 4]).glass(style));
+                vec![secret, bar]
+            }));
+            fallbacks(&i) == [true]
+        };
+        assert!(
+            falls_back_at(reach),
+            "the last px of the sharp read's reach"
+        );
+        assert!(!falls_back_at(reach + 1.0), "past it");
     }
 
     #[test]
@@ -886,5 +1018,180 @@ mod pass {
         });
         drawn(&mut app);
         assert_eq!(app.take_warnings(), []);
+    }
+
+    /// A glass of `style` over a 380 dp wide bar `h` dp tall, at scale 1.
+    fn bar_of(style: GlassStyle, h: f32) -> InstanceData {
+        drawn(&mut app_at(1.0, move |cx| {
+            let visual = Visual::default().radii([8.0; 4]).glass(style);
+            vec![boxed(cx, (10.0, BAR.1, 380.0, h), visual)]
+        }))
+    }
+
+    #[test]
+    fn walk_mixes_the_size_class() {
+        // The small model at 62 dp and under, the large at 140 dp and over, half way at 101.
+        let small = GlassModel {
+            tone: [0.0, 1.0, 0.0, 1.0],
+            ..MODEL
+        };
+        let large = GlassModel {
+            tone: [0.2, 0.8, 0.0, 1.0],
+            ..MODEL
+        };
+        let style = GLASS.with_model(small, large);
+        let q0 = |h: f32| bar_of(style, h).glass[0].tone[0];
+        assert_eq!(q0(40.0), 0.0);
+        assert_eq!(q0(62.0), 0.0);
+        assert!((q0(101.0) - 0.1).abs() < 1e-6, "{}", q0(101.0));
+        assert_eq!(q0(140.0), 0.2);
+        assert_eq!(q0(300.0), 0.2);
+    }
+
+    #[test]
+    fn glass_shadow_follows_the_size_class() {
+        // None for a small surface (alpha times 0), one under a larger one, none for a style with
+        // none (Clear's).
+        let style = GLASS.with_shadow(8.0, 16.0, 0.2);
+        assert_eq!(bar_of(style, 40.0).shadows.len(), 0);
+        let half = bar_of(style, 101.0);
+        assert_eq!((half.shadows.len(), half.glass.len()), (1, 1));
+        assert_eq!(
+            bar_of(GLASS, 200.0).shadows.len(),
+            0,
+            "no shadow, none drawn"
+        );
+        let full = bar_of(style, 200.0);
+        assert_eq!(full.shadows.len(), 1);
+        assert_ne!(
+            format!("{:?}", half.shadows[0]),
+            format!("{:?}", full.shadows[0]),
+            "the alpha follows the size"
+        );
+    }
+
+    #[test]
+    fn glass_outline_lies_just_outside_the_edge() {
+        // At any size: 0.5 dp past the sides and 0.25 dp past the top and the bottom, at 2 px a dp,
+        // round the widest corner, and over the shadow.
+        let style = GLASS.with_outline(0.5, 0.25, 0.4);
+        for (style, count) in [(style, 1), (style.with_shadow(8.0, 16.0, 0.2), 2)] {
+            let i = drawn(&mut app_at(2.0, move |cx| {
+                let visual = Visual::default().radii([8.0, 8.0, 0.0, 0.0]).glass(style);
+                vec![boxed(cx, (10.0, 20.0, 100.0, 200.0), visual)]
+            }));
+            assert_eq!((i.shadows.len(), i.glass.len()), (count, 1));
+            let line = i.shadows.last().expect("the outline is over the shadow");
+            assert_eq!(line.bounds, [19.0, 39.5, 202.0, 401.0]);
+            assert_eq!((line.radius, line.blur), (16.75, 0.35));
+            assert_eq!(line.color, lin(Rgba(0, 0, 0, 102)));
+        }
+        assert_eq!(
+            bar_of(style, 40.0).shadows.len(),
+            1,
+            "round a small one too"
+        );
+    }
+
+    #[test]
+    fn glass_reads_neither_its_shadow_nor_its_outline() {
+        // A quad apart from the bar comes before both in the scene, and an element's own shadow
+        // before those: all three go under the glass, in its layer, and out of its backdrop.
+        let style = GLASS
+            .with_shadow(8.0, 16.0, 0.2)
+            .with_outline(0.5, 0.25, 0.4);
+        let mut app = app_at(1.0, move |cx| {
+            let visual = Visual::default()
+                .radii([8.0; 4])
+                .shadow(ShadowStyle::new(3.0, 4.0, SHADE))
+                .glass(style);
+            let apart = boxed(cx, (0.0, 780.0, 4.0, 4.0), filled(INK));
+            vec![apart, boxed(cx, (100.0, 100.0, 200.0, 200.0), visual)]
+        });
+        let scene = app.frame(0).expect("a frame").scene;
+        assert_eq!(testing::instances(&scene).shadows.len(), 3);
+        let size = framebind_render::geometry::Size { w: 400, h: 800 };
+        let cost = scene.cost(size).glass;
+        assert_eq!((cost.surfaces, cost.backdrop_instances), (1, 0), "{cost:?}");
+    }
+
+    #[test]
+    fn outline_fades_with_the_square_of_the_opacity() {
+        // Half faded, a quarter of the line: what shows of it through the surface stays small.
+        let style = GLASS.with_outline(0.5, 0.25, 0.4);
+        let faded = |opacity: f32| {
+            let i = drawn(&mut app_at(1.0, move |cx| {
+                let visual = Visual::default().glass(style).opacity(opacity);
+                vec![boxed(cx, BAR, visual)]
+            }));
+            i.shadows.first().map(|s| s.color)
+        };
+        assert_eq!(faded(0.5), Some(lin(Rgba(0, 0, 0, 26))));
+        assert_eq!(faded(0.01), None);
+        // A square corner stays square, and a bad number draws no line or one of its good numbers.
+        let line = |sides: f32, ends: f32, alpha: f32| {
+            bar_of(GLASS.with_outline(sides, ends, alpha), 40.0).shadows
+        };
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(line(0.5, 0.25, bad).is_empty(), "{bad}");
+            let drawn = line(bad, bad, 0.4);
+            assert_eq!(drawn[0].bounds, [10.0, BAR.1, 380.0, 40.0], "{bad}");
+        }
+        assert!(line(0.5, -30.0, 0.4).is_empty(), "nothing is left of it");
+    }
+
+    #[test]
+    fn glass_past_a_clip_shows_its_shadow() {
+        // A surface 20 dp under the bottom edge of a clip (400 dp): its shadow, 8 dp down with a
+        // sigma of 16 dp, reaches back into the clip, so the walk does not cull it. One past the
+        // shadow's reach (3 sigma and the 8 dp) is culled.
+        let shadows = |top: f32, style: GlassStyle| {
+            let visual = Visual::default().radii([8.0; 4]).glass(style);
+            let i = drawn(&mut app_at(1.0, move |cx| {
+                let clip = Visual::default().clip(true);
+                let window = boxed(cx, (0.0, 0.0, 400.0, 400.0), clip);
+                let bar = boxed(cx, (10.0, top, 380.0, 200.0), visual);
+                cx.set_children(window, &[bar]);
+                vec![window]
+            }));
+            i.shadows.len()
+        };
+        let shadow = GLASS.with_shadow(8.0, 16.0, 0.2);
+        assert_eq!(shadows(420.0, shadow), 1);
+        assert_eq!(shadows(460.0, shadow), 0);
+        // The outline alone reaches 1 dp.
+        let outline = GLASS.with_outline(0.5, 0.5, 0.9);
+        assert_eq!(shadows(400.4, outline), 1);
+        assert_eq!(shadows(402.0, outline), 0);
+    }
+
+    #[test]
+    fn secret_under_model_glass_turns_solid() {
+        // Glass of a fitted model: Clear's lens (B 0.46 h, L 0.32 h) and a blur of 3 dp at both
+        // sizes. A secret 1 dp left of the bar falls back; one past its reach does not.
+        let model = GlassModel::IDENTITY
+            .with_blur_dp(3.0)
+            .with_lens((0.46, 43.5), (0.32, 17.5))
+            .with_rim(GlassRim::new(
+                [67.3, 7.6],
+                [159.8, 21.9],
+                0.5,
+                3.0,
+                8.0,
+                0.1,
+            ));
+        let style = GlassStyle::new(TINT, SOLID).with_model(model, model);
+        let reach = reach_of(&style, 1.0);
+        let falls_back_at = |gap: f32| {
+            let at = left_of_bar(gap);
+            let i = drawn(&mut app_at(1.0, move |cx| {
+                let secret = secret_text(cx, at);
+                vec![secret, boxed(cx, BAR, glass().glass(style))]
+            }));
+            fallbacks(&i) == [true]
+        };
+        assert!(falls_back_at(1.0), "inside the reach");
+        assert!(falls_back_at(reach), "the last px of the reach");
+        assert!(!falls_back_at(reach + 1.0), "past it");
     }
 }

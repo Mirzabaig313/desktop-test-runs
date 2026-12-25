@@ -28,15 +28,10 @@ fn selected(copy_allowed: bool) -> (App, Log) {
             );
             cx.text_input(
                 text,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || {
-                        config(InputKind::Text).with_copy_allowed(copy_allowed)
-                    }),
-                    on_action: None,
-                    on_menu: Some(Box::new(move |a| l.borrow_mut().push(format!("{a:?}")))),
-                },
+                TextInputConfig::new(editable, buffer, move || {
+                    config(InputKind::Text).with_copy_allowed(copy_allowed)
+                })
+                .with_on_menu(move |a| l.borrow_mut().push(format!("{a:?}"))),
             );
             m.set(Some((text, buffer, cx.env().focus)));
             text

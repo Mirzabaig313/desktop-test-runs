@@ -51,7 +51,7 @@ fn accepted(port: u32) -> Accepted {
     wire.host = "localhost";
     wire.port = port;
     let hosts = AllowedHosts::new(&[&format!("localhost:{port}")]).expect("an entry");
-    accept(wire.encode(), &hosts).unwrap_or_else(|_| panic!("it passes"))
+    accept(wire.encode().into(), &hosts).unwrap_or_else(|_| panic!("it passes"))
 }
 
 /// Waits until WinHTTP gave the context back.
@@ -199,7 +199,7 @@ fn sessions_through(address: &str) -> Sessions {
 
 /// The request of `accepted`, whose server's name is never looked up: the proxy gets it.
 fn request_of(sessions: &Sessions, accepted: &Accepted) -> Request {
-    let request = sessions.request(&accepted.task);
+    let request = sessions.request(&accepted.task, false);
     request.unwrap_or_else(|code| panic!("{code:?}"))
 }
 
@@ -209,7 +209,7 @@ fn accepted_write() -> Accepted {
         .header("Content-Type", b"text/plain");
     wire.body = Some(b"app-body".to_vec());
     let hosts = AllowedHosts::new(&["api.example.com"]).expect("an entry");
-    accept(wire.encode(), &hosts).unwrap_or_else(|_| panic!("it passes"))
+    accept(wire.encode().into(), &hosts).unwrap_or_else(|_| panic!("it passes"))
 }
 
 #[test]

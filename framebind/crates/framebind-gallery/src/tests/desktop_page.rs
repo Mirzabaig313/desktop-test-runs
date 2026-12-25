@@ -9,6 +9,7 @@ use super::accessibility::{one, tree};
 use super::glass_pages::{press, set_layout};
 use super::home_page::filled_with;
 use super::{SAFE, W, painter, phone, phone_with};
+use crate::build_counts::{Tree, count};
 use crate::plugins::PLUGIN_COUNT;
 use crate::{Layout, Page, desktop, home};
 
@@ -82,30 +83,30 @@ fn reads(u: &TreeUpdate, line: &str) -> usize {
 fn desktop_page_builds_once_across_looks() {
     let mut p = phone();
     p.open(Page::Desktop.index());
-    assert_eq!(desktop::builds(), 1, "built once when opened");
+    assert_eq!(count(Tree::Desktop), 1, "built once when opened");
     p.app
         .update(|| set_look(filled_with(framebind_core::Rgba(200, 40, 40, 255))));
     p.settle();
     p.app.update(|| set_look(SOFT));
     p.settle();
-    assert_eq!(desktop::builds(), 1, "a look switch builds nothing");
+    assert_eq!(count(Tree::Desktop), 1, "a look switch builds nothing");
     set_layout(&mut p, Layout::Glass);
     set_layout(&mut p, Layout::Soft);
-    assert_eq!(desktop::builds(), 1, "one tree serves both layouts");
+    assert_eq!(count(Tree::Desktop), 1, "one tree serves both layouts");
     assert_eq!(p.depth(), 2, "the page stays open");
     one(&tree(&mut p.app), Role::Heading, "Desktop");
 }
 
 #[test]
 fn desktop_is_the_eleventh_page() {
-    assert_eq!(Page::ALL.len(), 11);
-    assert_eq!(Page::ALL[10], Page::Desktop, "the last page");
+    assert_eq!(Page::ALL.len(), 12);
+    assert_eq!(Page::ALL[10], Page::Desktop, "before Images, the last page");
     assert_eq!(Page::Desktop.title(), "Desktop");
     assert_eq!(Page::Desktop.subtitle(), "Menus, tooltips, shortcuts");
     assert_eq!(Page::Desktop.icon().name, icons::MENU.name);
     assert_eq!(Page::Desktop.count(), None);
     assert_eq!(
         home::subtitle_line(),
-        format!("11 pages and {PLUGIN_COUNT} plugins")
+        format!("12 pages and {PLUGIN_COUNT} plugins")
     );
 }

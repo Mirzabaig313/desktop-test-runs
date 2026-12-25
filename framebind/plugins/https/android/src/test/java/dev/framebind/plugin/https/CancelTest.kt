@@ -92,7 +92,7 @@ class CancelTest {
         )
         val plugin = HttpsPlugin(VECTOR_HOSTS, connector)
         // After shutdown the bridge's schedule hands back a future that is already cancelled.
-        val host = object : PluginHost by TestPluginHost(sensitive = true) {
+        val host = object : PluginHost by TestPluginHost() {
             override fun schedule(delayMs: Long, block: () -> Unit): Future<*> =
                 FutureTask { block() }.apply { cancel(false) }
         }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use framebind_text::{FontCollection, TextPainter};
+use framebind_text::{ChainFont, FaceName, FontCollection, TextPainter};
 
 use super::super::placed;
 use super::*;
@@ -74,10 +74,8 @@ struct Run {
 fn late_painter() -> (TextPainter, Release, Answers) {
     const LATIN: &[u8] =
         include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
-    let xml = r#"<familyset>
-        <family name="sans-serif"><font weight="400" style="normal">latin.ttf</font></family>
-        <family lang="ja"><font weight="400" style="normal">kanji.ttf</font></family>
-        </familyset>"#;
+    let font = |file: &str, langs| ChainFont::new(file.to_owned(), FaceName::Index(0), langs);
+    let kanji = font("kanji.ttf", vec!["ja".to_owned()]);
     let (release, gate) = mpsc::channel();
     let (notify, answers) = mpsc::channel();
     let load = move |file: &str| match file {
@@ -88,7 +86,9 @@ fn late_painter() -> (TextPainter, Release, Answers) {
             Some(super::super::FONT.to_vec())
         }
     };
-    let mut fonts = FontCollection::from_fonts_xml(xml, None, load).expect("a collection");
+    let latin = font("latin.ttf", vec![]);
+    let mut fonts =
+        FontCollection::from_chain(latin, vec![kanji], None, load).expect("a collection");
     let tell = move || notify.send(()).unwrap_or_default();
     fonts.read_in_background(tell).expect("the thread starts");
     (TextPainter::with_collection(fonts), release, answers)

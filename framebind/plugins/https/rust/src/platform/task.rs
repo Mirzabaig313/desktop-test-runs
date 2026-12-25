@@ -119,8 +119,10 @@ pub struct Accepted {
 ///
 /// [`ErrorCode::Refused`] for a payload that [`decode_request`] or [`WireRequest::check`]
 /// refuses.
-pub fn accept(payload: Vec<u8>, hosts: &AllowedHosts) -> Result<Accepted, ErrorCode> {
-    let mut payload = Zeroizing::new(payload);
+pub fn accept(
+    mut payload: Zeroizing<Vec<u8>>,
+    hosts: &AllowedHosts,
+) -> Result<Accepted, ErrorCode> {
     let request = decode_request(&payload).map_err(|refusal| refusal.error_code())?;
     request
         .check(hosts)

@@ -23,15 +23,15 @@ crate-type = ["rlib"]
 [dependencies]
 # `AppConfig`, `ZeroOnFree`, `ZeroOnFreeChoice` and `LabScreen`, the same types on every target,
 # so `app!` expands on a target with no desktop host too.
-framebind-host = { path = "../framebind-host", version = "0.1.0" }
+framebind-host = { path = "../framebind-host", version = "=0.1.0" }
 # `RendererConfig` and its stages, re-exported as `framebind_android` and `framebind_apple` do.
-framebind-render = { path = "../framebind-render", version = "0.1.0" }
+framebind-render = { path = "../framebind-render", version = "=0.1.0" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-framebind-linux = { path = "../framebind-linux", version = "0.1.0" }
+framebind-linux = { path = "../framebind-linux", version = "=0.1.0" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-framebind-windows = { path = "../framebind-windows", version = "0.1.0" }
+framebind-windows = { path = "../framebind-windows", version = "=0.1.0" }
 
 [dev-dependencies]
 # The tests give `run` the widget gallery as their app.

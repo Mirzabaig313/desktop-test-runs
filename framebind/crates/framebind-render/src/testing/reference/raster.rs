@@ -22,19 +22,19 @@ fn covered_in_pass(r: Rect, size: Size, pass: SurfacePx) -> (Range<u32>, Range<u
     if b.is_empty() {
         return (0..0, 0..0);
     }
-    let ([x, y], scale) = pass.map();
+    let [x, y] = pass.origin();
     (
-        centres_in(b.x0, b.x1, size.w, (x, scale)),
-        centres_in(b.y0, b.y1, size.h, (y, scale)),
+        centres_in(b.x0, b.x1, size.w, x),
+        centres_in(b.y0, b.y1, size.h, y),
     )
 }
 
-/// The `n` in `0..limit` with `lo <= origin + scale * (n + 0.5) < hi`: from
-/// `ceil((lo - origin) / scale - 0.5)` to the same of `hi`, end exclusive. Exact for the main pass
-/// (an f32 less 0.5 is exact in f64) and for the backdrop's whole origin and scale of 2.
-fn centres_in(lo: f32, hi: f32, limit: u32, (origin, scale): (f64, f64)) -> Range<u32> {
+/// The `n` in `0..limit` with `lo <= origin + n + 0.5 < hi`: from `ceil(lo - origin - 0.5)` to the same
+/// of `hi`, end exclusive. Exact for the main pass and for a page's whole origin (an f32 less 0.5 is
+/// exact in f64).
+fn centres_in(lo: f32, hi: f32, limit: u32, origin: f64) -> Range<u32> {
     let clamp = |v: f32| {
-        let centre = (f64::from(v) - origin) / scale;
+        let centre = f64::from(v) - origin;
         (centre - 0.5).ceil().clamp(0.0, f64::from(limit)) as u32
     };
     let (start, end) = (clamp(lo), clamp(hi));

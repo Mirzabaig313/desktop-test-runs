@@ -1,6 +1,6 @@
 //! The theme types: the colour roles, the type scale, the spacing steps, the corner radii and the
 //! [`Theme`] that holds them with the controls, materials and levels. The default look
-//! ([`DEFAULT_LOOK`](crate::DEFAULT_LOOK), Soft) makes the values; [`theme`] gives its Touch
+//! ([`DEFAULT_LOOK`](crate::DEFAULT_LOOK), Soft) makes the values; [`default_theme`] gives its Touch
 //! theme.
 
 use framebind_core::{Density, Rgba, TextStyle};
@@ -130,7 +130,7 @@ pub enum ColorRole {
     SidebarIcon,
 }
 
-/// One color per [`ColorRole`], for the light or the dark theme. Get one from [`theme`]; more
+/// One color per [`ColorRole`], for the light or the dark theme. Get one from [`default_theme`]; more
 /// fields come with more roles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -301,7 +301,7 @@ impl Colors {
     }
 
     /// This set with `role`'s color replaced by `color`: build a set of your own from
-    /// [`theme`]'s, one role at a time.
+    /// [`default_theme`]'s, one role at a time.
     pub const fn with_role(mut self, role: ColorRole, color: Rgba) -> Self {
         match role {
             ColorRole::Background => self.background = color,
@@ -432,7 +432,7 @@ pub enum TypeRole {
     Number,
 }
 
-/// One [`TypeStyle`] per [`TypeRole`]. Get it from [`theme`]; more fields come with more roles.
+/// One [`TypeStyle`] per [`TypeRole`]. Get it from [`default_theme`]; more fields come with more roles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TypeScale {
@@ -567,7 +567,7 @@ pub const RADIUS: Radius = Radius {
     full: 999.0,
 };
 
-/// Every token of a theme: get the default look's with [`theme`], or the installed look's
+/// Every token of a theme: get the default look's with [`default_theme`], or the installed look's
 /// through a [`ThemeSource`](crate::ThemeSource). More tokens may come.
 ///
 /// The widgets read the theme of the installed look ([`set_look`](crate::set_look)), so a `Theme`
@@ -650,7 +650,10 @@ pub(crate) fn faded(color: Rgba, alpha: f32) -> Rgba {
 }
 
 /// The default look's theme for the light or the `dark` theme at `Density::Touch`, with no
-/// accent of the app's and no display setting asked for.
-pub fn theme(dark: bool) -> Theme {
+/// accent of the app's and no display setting asked for. It leaves out the installed look
+/// ([`set_look`](crate::set_look)), the density, a [`theme_override`](crate::theme_override)
+/// and the stronger-contrast setting, so it is for a test or a painter with no element tree. A
+/// widget takes [`theme_source`](crate::theme_source) while it is built and calls its `get`.
+pub fn default_theme(dark: bool) -> Theme {
     soft_theme(LookInput::new(dark, Density::Touch, false, false, false))
 }

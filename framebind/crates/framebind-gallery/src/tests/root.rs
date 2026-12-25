@@ -3,7 +3,7 @@
 use framebind_core::testing;
 use framebind_core::testing::AppCounts;
 use framebind_core::{Edges, Scene};
-use framebind_widgets::theme;
+use framebind_widgets::default_theme;
 
 use super::{FRAME_NS, H, SAFE, SCALE, lowest_glyph, phone, visible};
 
@@ -25,7 +25,7 @@ fn the_shell_pads_by_the_safe_area_and_paints_the_background() {
         let frame = p.app.frame(0).expect("first frame");
         assert_eq!(
             frame.clear,
-            theme(dark).colors.background,
+            default_theme(dark).colors.background,
             "the theme's background, dark {dark}"
         );
         let (top, bottom) = (highest_glyph(&frame.scene), lowest_glyph(&frame.scene));

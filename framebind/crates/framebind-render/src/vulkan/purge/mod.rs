@@ -30,6 +30,13 @@
 //! - The GPU atlases: cleared by the atlas clear that travels as an upload (the purge never
 //!   clears them itself, so a clear can never land after glyphs uploaded later), and by
 //!   [`clear_now`] before an atlas is freed.
+//! - The picture textures: a release clears its texture in its frame and frees it after that
+//!   frame's fence; the purge's picture step (`PurgeOps::free_released_pictures`), once the idle
+//!   wait succeeded, clears again the textures that wait for a fence (their frame may never have
+//!   been submitted) and those whose release is still queued because no frame of the purge drew
+//!   it, then frees them (`PictureSlots::purge`). A live picture the core did not release keeps its texture, as a
+//!   glyph the CPU atlas counts as uploaded keeps its place. The drop clears every texture with the
+//!   atlases, then frees it.
 //! - The damage hashes and extents of partial redraw (geometry and colours, never pixels), when
 //!   that path is on: wiped by [`PurgeOps::forget_damage`] before the presents, so that no
 //!   purge present keeps pixels an image held before the purge (a region would leave the pixels
@@ -52,7 +59,6 @@ use super::{VulkanBackend, vk_err};
 use crate::backend::{RenderError, TextureUpload};
 use crate::purge::PurgeOps;
 use crate::staging::Staging;
-use crate::upload_plan::queue_uploads;
 
 /// Zeroes the whole of `ring`'s mapping, then each slot's last upload
 /// ([`wipe_used_in_all`]).
@@ -74,8 +80,7 @@ pub(super) unsafe fn wipe_ring_and_staging<'a>(
 
 impl PurgeOps for VulkanBackend {
     fn queue_uploads(&mut self, uploads: Vec<TextureUpload>) -> bool {
-        let max_side = self.gpu.limits.max_image_dimension2_d;
-        queue_uploads(&mut self.flow.pending, uploads, max_side);
+        self.queue_frame_uploads(uploads);
         !self.flow.pending.is_empty()
     }
 
@@ -99,6 +104,14 @@ impl PurgeOps for VulkanBackend {
         // SAFETY: the device lives as long as the backend, and `&mut self` makes this thread
         // the only one using its queue, as `vkDeviceWaitIdle` requires.
         unsafe { self.gpu.device.device_wait_idle() }.map_err(vk_err)
+    }
+
+    /// The purge's picture step (`PictureSlots::purge`): its clear is a submission of its own
+    /// that ends with another idle wait. Only `run_purge` reaches it; the backend's drop clears
+    /// and frees the textures itself.
+    unsafe fn free_released_pictures(&mut self) -> Result<(), RenderError> {
+        // SAFETY: the device is idle (this method's contract).
+        unsafe { self.purge_pictures() }.map_err(vk_err)
     }
 
     unsafe fn wipe_ring_and_staging(&mut self) {
@@ -125,8 +138,9 @@ impl PurgeOps for VulkanBackend {
 }
 
 impl VulkanBackend {
-    /// Clears both glyph atlases to zero on the GPU and waits for it, before they are freed, and
-    /// the lab's rotation images (`identity=partial`) the same way. Nothing when no atlas holds
+    /// Clears both glyph atlases to zero on the GPU and waits for it, before they are freed, the
+    /// lab's rotation images (`identity=partial`) the same way, and every picture texture, live
+    /// and deferred. Nothing when no atlas holds
     /// pixels and no rotation image holds a frame, or there is no command buffer (the backend's
     /// set-up failed before it made them).
     ///
@@ -144,7 +158,13 @@ impl VulkanBackend {
         // SAFETY: the device is idle (this function's contract); the atlas clear's own wait ended
         // with the device idle again.
         let images = unsafe { self.clear_check_images_now() };
-        atlases.and(images)
+        // Only after two clears that ended with the device idle again: after a failed one the GPU
+        // may still be busy, and the drop leaks what it cannot clear.
+        if atlases.is_err() || images.is_err() {
+            return atlases.and(images);
+        }
+        // SAFETY: both clears above returned `Ok`, each ending with the device idle.
+        unsafe { self.clear_pictures_now() }
     }
 }
 
@@ -171,18 +191,40 @@ pub(super) unsafe fn clear_now<'a>(
         return Ok(());
     }
     let d = &gpu.device;
-    // SAFETY (whole body): the device is idle and `cmd`'s pool allows a reset (caller), so
-    // `cmd` may be reset and recorded and nothing else uses the textures; the queue is used
-    // only by this thread (every caller holds the backend mutably); the wait at the end makes
-    // the clear finish before the caller destroys the textures.
+    // SAFETY: the device is idle and `cmd`'s pool allows a reset (caller), so nothing else uses
+    // the textures, and `record_wipe` records into `cmd` outside a render pass.
+    unsafe {
+        submit_and_wait(gpu, cmd, |cmd| {
+            for texture in textures {
+                texture.record_wipe(d, cmd);
+            }
+        })
+    }
+}
+
+/// Resets `cmd`, lets `record` record into it outside any render pass, submits it and waits for
+/// the device to go idle: a one-off submission for the clears that come before a free.
+///
+/// # Safety
+/// The device is idle, so `cmd` is not pending; `cmd` was allocated from a pool created with
+/// `RESET_COMMAND_BUFFER`; what `record` records is valid in a command buffer with no render
+/// pass begun.
+pub(super) unsafe fn submit_and_wait(
+    gpu: &Gpu,
+    cmd: vk::CommandBuffer,
+    record: impl FnOnce(vk::CommandBuffer),
+) -> Result<(), vk::Result> {
+    let d = &gpu.device;
+    // SAFETY (whole body): the device is idle and `cmd`'s pool allows a reset (caller), so `cmd`
+    // may be reset and recorded; the queue is used only by this thread (every caller holds the
+    // backend mutably); the wait at the end makes the work finish before the caller frees what
+    // it touched.
     unsafe {
         d.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
         let begin = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
         d.begin_command_buffer(cmd, &begin)?;
-        for texture in textures {
-            texture.record_wipe(d, cmd);
-        }
+        record(cmd);
         d.end_command_buffer(cmd)?;
         let cmds = [cmd];
         let submit = vk::SubmitInfo::default().command_buffers(&cmds);

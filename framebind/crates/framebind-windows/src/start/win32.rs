@@ -8,11 +8,10 @@ use std::sync::Arc;
 
 use framebind_host::AppConfig;
 use framebind_host::app_config::START_REFUSED_EXIT_CODE;
-use framebind_host::driver::Driver;
 use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, check_requested};
 use framebind_host::driver::lab_channel::LAB_VARIABLE;
-use framebind_host::host::init::init_guarded;
-use framebind_host::host::{HostCore, Log};
+use framebind_host::driver::{Driver, start_core};
+use framebind_host::host::Log;
 use framebind_host::lab_property::BackendChoice;
 use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
@@ -26,6 +25,7 @@ use crate::event_loop::run::run_loop;
 use crate::event_loop::waits::{ReleaseEvent, Waits, process_times};
 use crate::fonts::system_fonts;
 use crate::held_backend::Release;
+use crate::input::win32::take_mouse_as_pointer;
 use crate::input::{FIELD_KEYS, WindowsInput};
 use crate::wake::WakeLatch;
 use crate::window::adapter::{ClientCalls, DriverClient};
@@ -35,6 +35,9 @@ use crate::window::{LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, WindowClient};
 /// This Windows refused per-monitor awareness (version 2): every display is drawn at the scale
 /// Windows gives the process, and Windows stretches the window on the others.
 const DPI_UNAWARE_LINE: &str = "limit=dpi_awareness";
+
+/// The line when Windows refuses the mouse as a pointer: the mouse then reaches no app.
+const MOUSE_NOT_POINTER_LINE: &str = "limit=mouse_in_pointer";
 
 /// The UI thread could not be made a single-threaded COM apartment: it is one of another kind.
 const COM_APARTMENT_LINE: &str = "warning=ComApartment";
@@ -81,6 +84,10 @@ pub(crate) fn run_window(
     if !declare_dpi_awareness() {
         errors(DPI_UNAWARE_LINE);
     }
+    // Before any window, as the awareness: the process has one answer.
+    if !take_mouse_as_pointer() {
+        errors(MOUSE_NOT_POINTER_LINE);
+    }
     // The first value here, so it ends after everything else.
     let _apartment = Apartment::enter(errors);
     let failed = |code| Ended {
@@ -99,7 +106,7 @@ pub(crate) fn run_window(
     let waits = Rc::new(waits);
     let order = StartOrder::new(config.renderer().backend_preference(), lab_backend);
     let fling = config.fling_curve();
-    let Some(core) = init_guarded(errors, || HostCore::new(fonts, errors.clone(), config)) else {
+    let Some(core) = start_core(fonts, errors, config) else {
         return failed(START_REFUSED_EXIT_CODE);
     };
     let mut driver = Driver::new(core, fling, FIELD_KEYS, WindowsInput::new(), errors.clone());

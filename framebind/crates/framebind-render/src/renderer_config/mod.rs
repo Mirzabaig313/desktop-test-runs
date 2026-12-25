@@ -85,6 +85,16 @@ pub enum RendererStage {
     /// the host sent no time with, present as without the stage. Default state: on unless the
     /// choice is [`StageChoice::Off`], which keeps every present free of a time.
     PresentTiming,
+    /// Draws pictures from `R8G8B8A8_SRGB` textures, whose sampler decodes each texel before it
+    /// filters, with picture shaders that decode nothing, in place of `R8G8B8A8_UNORM` textures
+    /// whose shaders divide by alpha, decode and multiply again. The two draw the same opaque
+    /// pixels; at partial alpha this form decodes premultiplied channels, so an edge reads a little
+    /// darker. It is one of the two colour forms a lab run measures against each other. The stage
+    /// needs no other stage. It needs the lab override: the Vulkan backend uses the form only when
+    /// the config allows the lab override ([`RendererConfig::with_lab_override`]) and the choice is
+    /// `On`; without the override the choice is ignored. Metal has no such form and counts one
+    /// `RendererStageNeeds` warning when the stage is chosen `On`. Lab state: off unless chosen.
+    PictureSrgbTexture,
 }
 
 /// An app's choice for one [`RendererStage`].
@@ -214,6 +224,7 @@ impl RendererStage {
             | RendererStage::OpaquePath
             | RendererStage::PresentTiming => true,
             RendererStage::PartialRedraw => false,
+            RendererStage::PictureSrgbTexture => false,
         }
     }
 }
@@ -254,6 +265,7 @@ pub struct RendererConfig {
     partial_redraw: StageChoice,
     opaque_path: StageChoice,
     present_timing: StageChoice,
+    picture_srgb_texture: StageChoice,
     frame_report: bool,
     lab_override: bool,
     /// 0 is off.
@@ -278,6 +290,7 @@ impl RendererConfig {
             partial_redraw: StageChoice::Default,
             opaque_path: StageChoice::Default,
             present_timing: StageChoice::Default,
+            picture_srgb_texture: StageChoice::Default,
             frame_report: false,
             lab_override: false,
             replay_passes: 0,
@@ -298,6 +311,7 @@ impl RendererConfig {
             RendererStage::PartialRedraw => self.partial_redraw = choice,
             RendererStage::OpaquePath => self.opaque_path = choice,
             RendererStage::PresentTiming => self.present_timing = choice,
+            RendererStage::PictureSrgbTexture => self.picture_srgb_texture = choice,
         }
         self
     }
@@ -310,9 +324,15 @@ impl RendererConfig {
         self
     }
 
-    /// With the lab override allowed or not. Allowed, the host reads the lab property
-    /// (`debug.framebind.renderer` on Android) and lets it change this config; not allowed, the
-    /// property is never read. An app that ships to users leaves it off.
+    /// With the lab override allowed or not. Allowed, the host reads its lab channel and lets it
+    /// change this config: the system property `debug.framebind.renderer` on Android, the launch
+    /// argument `--lab` on the iPhone and the Mac, the variable `FRAMEBIND_RENDERER` on Windows
+    /// and Linux. Not allowed, the channel is never read.
+    ///
+    /// Others can use the channel. On a Mac any unsandboxed process of the user can pass `--lab`.
+    /// A lab root (`AppConfig::with_lab_root` of `framebind-host`) replaces the app's normal
+    /// root, so an unlock screen there is skipped unless the lab root builds it too. An app that
+    /// ships to users leaves the override off.
     #[must_use]
     pub const fn with_lab_override(mut self, allowed: bool) -> RendererConfig {
         self.lab_override = allowed;
@@ -470,6 +490,7 @@ impl RendererConfig {
             RendererStage::PartialRedraw => self.partial_redraw,
             RendererStage::OpaquePath => self.opaque_path,
             RendererStage::PresentTiming => self.present_timing,
+            RendererStage::PictureSrgbTexture => self.picture_srgb_texture,
         }
     }
 

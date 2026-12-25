@@ -9,6 +9,7 @@ use framebind_core::App;
 
 use super::home_page::filled_with;
 use super::phone;
+use crate::build_counts::{Tree, count};
 use crate::list;
 use crate::list_data::{self, Entry, Filter, ITEMS, ListModel, TimeSection};
 use framebind_test::heap;
@@ -291,21 +292,21 @@ fn selection_toggles_and_a_delete_clears_its_row() {
 fn page_builds_once_across_a_look_change() {
     let mut p = phone();
     p.open(0);
-    let before = (list::builds(), list::list_builds());
+    let before = (count(Tree::List), count(Tree::ListRows));
     assert_eq!(before.0, 1, "the page is built once");
     p.app.update(|| {
         framebind_widgets::set_look(filled_with(framebind_core::Rgba(200, 40, 40, 255)))
     });
     p.settle();
     assert_eq!(
-        (list::builds(), list::list_builds()),
+        (count(Tree::List), count(Tree::ListRows)),
         before,
         "a recolouring look builds nothing"
     );
     p.app.set_system_dark(true);
     p.settle();
     assert_eq!(
-        (list::builds(), list::list_builds()),
+        (count(Tree::List), count(Tree::ListRows)),
         before,
         "dark mode too"
     );
@@ -319,12 +320,17 @@ fn row_height_follows_font_scale_with_one_rebuild() {
     let first = 100.0;
     p.app.update(|| state.offset.set(first * list::ROW_HEIGHT));
     p.settle();
-    let before = (list::builds(), list::list_builds());
+    let before = (count(Tree::List), count(Tree::ListRows));
     p.app.set_font_scale(1.5);
     p.settle();
-    assert_eq!(list::builds(), before.0, "the page is not built again");
-    assert_eq!(list::list_builds(), before.1 + 1, "the list is built once");
-    let height = framebind_widgets::list_row_height(&framebind_widgets::theme(false), 1.5, 2);
+    assert_eq!(count(Tree::List), before.0, "the page is not built again");
+    assert_eq!(
+        count(Tree::ListRows),
+        before.1 + 1,
+        "the list is built once"
+    );
+    let height =
+        framebind_widgets::list_row_height(&framebind_widgets::default_theme(false), 1.5, 2);
     let offset = p.app.update(|| state.offset.get_untracked());
     assert!(
         (offset - first * height).abs() < 0.01,
@@ -334,7 +340,7 @@ fn row_height_follows_font_scale_with_one_rebuild() {
     p.app.set_font_scale(1.5);
     p.settle();
     assert_eq!(
-        list::list_builds(),
+        count(Tree::ListRows),
         before.1 + 1,
         "the same scale builds nothing"
     );

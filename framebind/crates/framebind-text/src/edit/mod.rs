@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
+use zeroize::Zeroizing;
 
 use crate::secret_memory::{self, SecretBlock};
 
@@ -36,7 +37,7 @@ fn next_revision() -> u64 {
 /// A caret motion for [`EditBuffer::move_caret`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Motion {
+pub enum CaretMotion {
     /// One grapheme back, or to the start of a selection.
     Left,
     /// One grapheme on, or to the end of a selection.
@@ -375,19 +376,19 @@ impl EditBuffer {
     }
 
     /// Moves the caret; with `extend` the anchor stays and the selection grows or shrinks.
-    pub fn move_caret(&mut self, m: Motion, extend: bool) {
+    pub fn move_caret(&mut self, m: CaretMotion, extend: bool) {
         self.composing = None;
         let s = self.selection();
         let collapse = !extend && !s.is_empty();
         let to = match m {
-            Motion::Left if collapse => s.start,
-            Motion::Right if collapse => s.end,
-            Motion::Left => self.prev_grapheme(self.focus),
-            Motion::Right => self.next_grapheme(self.focus),
-            Motion::WordLeft => self.word_left(self.focus),
-            Motion::WordRight => self.word_right(self.focus),
-            Motion::Start => 0,
-            Motion::End => self.text.len(),
+            CaretMotion::Left if collapse => s.start,
+            CaretMotion::Right if collapse => s.end,
+            CaretMotion::Left => self.prev_grapheme(self.focus),
+            CaretMotion::Right => self.next_grapheme(self.focus),
+            CaretMotion::WordLeft => self.word_left(self.focus),
+            CaretMotion::WordRight => self.word_right(self.focus),
+            CaretMotion::Start => 0,
+            CaretMotion::End => self.text.len(),
         };
         let anchor = if extend { self.anchor } else { to };
         self.set_sel(anchor, to);
@@ -448,11 +449,12 @@ impl EditBuffer {
         &self.text[self.selection()]
     }
 
-    /// Deletes the selection and returns it. A field never offers Cut for a secret.
-    pub fn cut(&mut self) -> String {
+    /// Deletes the selection and returns it, wiped when the returned value drops. A field never
+    /// offers Cut for a secret.
+    pub fn cut(&mut self) -> Zeroizing<String> {
         self.composing = None;
         let s = self.selection();
-        let cut = self.text[s.clone()].to_owned();
+        let cut = Zeroizing::new(self.text[s.clone()].to_owned());
         self.delete(s);
         cut
     }
@@ -475,7 +477,7 @@ impl EditBuffer {
         self.text.grapheme_indices(true)
     }
 
-    /// Where each word starts, in bytes, in order: where [`Motion::WordLeft`] stops, so a view
+    /// Where each word starts, in bytes, in order: where [`CaretMotion::WordLeft`] stops, so a view
     /// that steps by word agrees with the field's own word motions.
     pub fn word_starts(&self) -> impl Iterator<Item = usize> {
         self.text

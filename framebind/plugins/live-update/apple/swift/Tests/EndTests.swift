@@ -128,26 +128,179 @@ final class EndTests: XCTestCase {
         XCTAssertEqual(calls.system.releaseCounts, [1, 1])
     }
 
-    func testOpenEndsHaveABound() {
-        let activity = FakeActivity("a", slot: 0, end: .hangs)
-        let calls = Calls([activity])
-        for _ in 0..<LiveActivities.maxOpenEnds {
+    // MARK: What the list says
+
+    func testTheFirstEmptyListIsReadAgain() {
+        let leftover = FakeActivity("a", slot: 1)
+        let calls = Calls([leftover], isFresh: true)
+        calls.system.failReads(1)
+        let end = calls.end(nil)
+        XCTAssertEqual(end.all, [], "the list may not be ready")
+        calls.system.advance(.milliseconds(100))
+        arrives(leftover.endAsked, end.first)
+        XCTAssertEqual(end.all, [.done])
+        XCTAssertEqual(leftover.state, .dismissed)
+    }
+
+    func testAListThatStaysEmptyIsBelieved() {
+        let calls = Calls(isFresh: true)
+        let end = calls.end(nil)
+        calls.system.advance(.milliseconds(900))
+        XCTAssertEqual(end.all, [])
+        calls.system.advance(.milliseconds(300))
+        XCTAssertEqual(end.all, [.done])
+        XCTAssertEqual(calls.end([2]).all, [.done], "once in a run")
+    }
+
+    func testAnEmptyListDoesNotHideOneThatWasListed() {
+        let leftover = FakeActivity("a", slot: 0, end: .ended)
+        let calls = Calls([leftover])
+        let first = calls.end(nil)
+        calls.system.advance(.seconds(5))
+        XCTAssertEqual(first.all, [.failed])
+        calls.system.failReads(.max)
+        let second = calls.end([0])
+        calls.system.advance(.seconds(5))
+        XCTAssertEqual(second.all, [.failed], "it is still on screen")
+        leftover.becomes(.dismissed)
+        let third = calls.end(nil)
+        calls.system.advance(.milliseconds(100))
+        XCTAssertEqual(third.all, [.done])
+    }
+
+    func testAnActivityListedTooLateIsEndedStill() {
+        let leftover = FakeActivity("a", slot: 0)
+        let calls = Calls([leftover])
+        let hang = calls.system.hangTheList()
+        let end = calls.end([0])
+        calls.system.advance(.seconds(5))
+        XCTAssertEqual(end.all, [.failed])
+        XCTAssertEqual(leftover.endCalls, 0)
+        hang.signal()
+        arrives(leftover.endAsked)
+        XCTAssertEqual(leftover.state, .dismissed)
+        XCTAssertEqual(end.all, [.failed])
+    }
+
+    func testALateListDoesNotEndANewLiveUpdate() {
+        let calls = Calls()
+        let hang = calls.system.hangTheList()
+        let end = calls.end([0])
+        calls.system.advance(.seconds(5))
+        XCTAssertEqual(end.all, [.failed])
+        calls.system.stopHanging()
+        arrives(calls.show("new").first)
+        hang.signal()
+        eventually { calls.system.openThreads == 0 }
+        XCTAssertEqual(calls.system.onScreen, ["new"])
+        XCTAssertEqual(calls.system.started[0].endCalls, 0)
+    }
+
+    func testAStateReadThatHangsHoldsUpNoOther() {
+        let (stuck, other) = (FakeActivity("a", slot: 0), FakeActivity("b", slot: 1))
+        let calls = Calls([stuck, other])
+        let hang = DispatchSemaphore(value: 0)
+        stuck.duringTheNextRead { hang.wait() }
+        calls.system.useThreads()
+        _ = calls.end(nil)
+        arrives(stuck.endAsked, other.endAsked)
+        hang.signal()
+        eventually { calls.system.openThreads == 0 }
+    }
+
+    func testHangingListsHaveABound() {
+        let calls = Calls()
+        let before = calls.system.listCount
+        let hang = calls.system.hangTheList()
+        for _ in 0..<(LiveActivities.maxOpenLists + 3) {
             let end = calls.end(nil)
             calls.system.advance(.seconds(5))
             XCTAssertEqual(end.all, [.failed])
         }
-        XCTAssertEqual(calls.system.holdCount, LiveActivities.maxOpenEnds)
-        XCTAssertEqual(calls.end(nil).all, [.failed])
-        XCTAssertEqual(calls.system.holdCount, LiveActivities.maxOpenEnds, "nothing is asked")
+        eventually { calls.system.listCount - before == LiveActivities.maxOpenLists }
+        XCTAssertEqual(calls.system.openThreads, LiveActivities.maxOpenLists)
+        calls.system.stopHanging()
+        for _ in 0..<LiveActivities.maxOpenLists { hang.signal() }
+        eventually { calls.system.openThreads == 0 }
+        XCTAssertEqual(calls.end(nil).all, [.done], "each gives its place back")
     }
 
-    func testAnEndThatIsOverGivesItsPlaceBack() {
-        let calls = Calls()
-        for _ in 0...LiveActivities.maxOpenEnds {
-            let end = calls.end(nil)
-            arrives(end.first)
-            XCTAssertEqual(end.all, [.done])
-            calls.system.advance(.milliseconds(100))
+    // MARK: Calls that block
+
+    func testAStuckEndTakesOneThreadHoweverOftenItIsAsked() {
+        let hang = DispatchSemaphore(value: 0)
+        let stuck = FakeActivity("a", slot: 0, end: .blocks(hang))
+        let other = FakeActivity("b", slot: 1)
+        let calls = Calls([stuck, other])
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        for _ in 0..<(cores + 2) {
+            let end = calls.end([0])
+            calls.system.advance(.seconds(5))
+            XCTAssertEqual(end.all, [.failed])
+        }
+        arrives(stuck.endAsked)
+        XCTAssertEqual(stuck.endCalls, 1)
+        let end = calls.end([1])
+        arrives(other.endAsked, end.first)
+        XCTAssertEqual(end.all, [.done])
+        for _ in 0...(cores + 2) { hang.signal() }
+    }
+
+    func testAnEndAskedDuringACallIsAskedAfterIt() {
+        let hang = DispatchSemaphore(value: 0)
+        let activity = FakeActivity("a", slot: 0, end: .blocks(hang))
+        let calls = Calls([activity])
+        _ = calls.end([0])
+        arrives(activity.endAsked)
+        _ = calls.end([0])
+        XCTAssertEqual(activity.endCalls, 1)
+        hang.signal()
+        eventually { activity.endCalls == 2 }
+        hang.signal()
+    }
+
+    func testStuckEndsPastTheBoundWaitForAPlace() {
+        let hang = DispatchSemaphore(value: 0)
+        let stuck = (0...2).map { FakeActivity("\($0)", slot: $0, end: .blocks(hang)) }
+        let calls = Calls(stuck, maxBlockedCalls: 2)
+        let asked = { stuck.map(\.endCalls).reduce(0, +) }
+        let end = calls.end(nil)
+        eventually { asked() == 2 }
+        calls.system.advance(.seconds(5))
+        XCTAssertEqual(end.all, [.failed])
+        XCTAssertEqual(asked(), 2)
+        hang.signal()
+        eventually { asked() == 3 }
+        XCTAssertEqual(stuck.map(\.endCalls), [1, 1, 1], "asked after the answer")
+        for _ in 0...2 { hang.signal() }
+    }
+
+    func testTheExecutorLeavesSwiftsOwnThreadsFree() throws {
+        guard #available(macOS 15.0, *) else { throw XCTSkip("macOS 15") }
+        let hang = DispatchSemaphore(value: 0)
+        let executor = LiveExecutor(DispatchQueue(label: "test", attributes: .concurrent))
+        let blocked = XCTestExpectation(description: "all blocked")
+        blocked.expectedFulfillmentCount = ProcessInfo.processInfo.activeProcessorCount + 2
+        for _ in 0..<blocked.expectedFulfillmentCount {
+            Task.detached(executorPreference: executor) {
+                await blockLikeActivityKit(on: hang) { blocked.fulfill() }
+            }
+        }
+        arrives(blocked)
+        let ran = XCTestExpectation(description: "a task of the app's")
+        Task.detached { ran.fulfill() }
+        arrives(ran)
+        for _ in 0..<blocked.expectedFulfillmentCount { hang.signal() }
+    }
+
+    func testManyEndsInOneRunAreAllDone() {
+        for round in 0..<40 {
+            let calls = Calls([FakeActivity("\(round)", slot: 0)])
+            for _ in 0..<40 {
+                let end = calls.end(nil)
+                arrives(end.first)
+                XCTAssertEqual(end.all, [.done])
+            }
         }
     }
 
@@ -186,11 +339,14 @@ final class EndTests: XCTestCase {
     }
 
     func testAnExpiryWhileItIsAskedForEndsTheTask() {
-        let calls = Calls([FakeActivity("a", slot: 0)])
+        let activity = FakeActivity("a", slot: 0, end: .hangs)
+        let calls = Calls([activity])
         calls.system.expireAtOnce()
         let end = calls.end([0])
         XCTAssertEqual(end.all, [.failed])
         XCTAssertEqual(calls.system.releaseCounts, [1])
+        arrives(activity.endAsked)
+        XCTAssertEqual(activity.endCalls, 1, "the app is suspended next")
     }
 
     func testAHoldIsLetGoOnce() {
@@ -221,3 +377,11 @@ final class EndTests: XCTestCase {
         XCTAssertEqual(answers.all, [.failed])
     }
 }
+
+/// An async function bound to no actor that blocks its thread, as ActivityKit's `end` does.
+private func blockLikeActivityKit(on hang: DispatchSemaphore, _ begun: () -> Void) async {
+    begun()
+    wait(for: hang)
+}
+
+private func wait(for hang: DispatchSemaphore) { hang.wait() }

@@ -84,6 +84,7 @@ pub(super) struct Weights {
     pub(super) glyph: f64,
     pub(super) color_glyph: f64,
     pub(super) line: f64,
+    pub(super) picture: f64,
     pub(super) outside_clip: f64,
     pub(super) hidden: f64,
     /// The cost of one draw call, in ns.
@@ -101,6 +102,9 @@ pub(super) const POCO_WEIGHTS: Weights = Weights {
     // one class: the grey weight stands in.
     color_glyph: 0.03423,
     line: 0.17897,
+    // No calibration scene draws pictures: a picture's fill is priced as a rounded quad's, whose
+    // coverage it runs, until a scene with pictures measures it.
+    picture: 0.07153,
     // An upper bound: a fragment outside its clip runs the clip test and discards, which is no
     // more of the shader than a plain quad's fragment runs.
     outside_clip: 0.06842,
@@ -120,6 +124,7 @@ impl Weights {
             (cost.glyph, self.glyph),
             (cost.color_glyph, self.color_glyph),
             (cost.line, self.line),
+            (cost.picture, self.picture),
             (cost.outside_clip, self.outside_clip),
             (cost.hidden, self.hidden),
         ];
@@ -130,7 +135,7 @@ impl Weights {
         area_ns + cost.draws as f64 * self.draw_ns
     }
 
-    /// The weights of the nine classes, summed: the ns that one px² in every class costs.
+    /// The weights of the ten classes, summed: the ns that one px² in every class costs.
     pub(super) fn area_weight_sum(&self) -> f64 {
         self.opaque_flat
             + self.blended_plain
@@ -139,6 +144,7 @@ impl Weights {
             + self.glyph
             + self.color_glyph
             + self.line
+            + self.picture
             + self.outside_clip
             + self.hidden
     }
@@ -155,7 +161,7 @@ fn each_class_and_each_draw_adds_its_weight() {
     assert_eq!(modelled_ns(&cost), 0.0);
     cost.draws = 2;
     assert!((modelled_ns(&cost) - 751.0).abs() < 1e-9);
-    // One px² in each class: the nine weights, and the draws on top.
+    // One px² in each class: the ten weights, and the draws on top.
     for class in [
         &mut cost.opaque_flat,
         &mut cost.blended_plain,
@@ -164,6 +170,7 @@ fn each_class_and_each_draw_adds_its_weight() {
         &mut cost.glyph,
         &mut cost.color_glyph,
         &mut cost.line,
+        &mut cost.picture,
         &mut cost.outside_clip,
         &mut cost.hidden,
     ] {
@@ -171,5 +178,5 @@ fn each_class_and_each_draw_adds_its_weight() {
     }
     let want = 751.0 + POCO_WEIGHTS.area_weight_sum();
     assert!((modelled_ns(&cost) - want).abs() < 1e-9);
-    assert!((POCO_WEIGHTS.area_weight_sum() - 0.75971).abs() < 1e-9);
+    assert!((POCO_WEIGHTS.area_weight_sum() - 0.83124).abs() < 1e-9);
 }

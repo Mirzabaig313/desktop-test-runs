@@ -45,8 +45,6 @@ use std::cell::Cell;
 thread_local! {
     /// The scroll offset of the Glass List built last, for the tests to drive.
     static PROBE: Cell<Option<Signal<f32>>> = const { Cell::new(None) };
-    /// How many times this thread built the tree, and how many times its list.
-    static BUILDS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
 }
 
 #[cfg(test)]
@@ -54,30 +52,18 @@ pub(crate) fn probe() -> Option<Signal<f32>> {
     PROBE.with(Cell::get)
 }
 
-/// How many times this thread built the Glass List tree.
-#[cfg(test)]
-pub(crate) fn builds() -> u32 {
-    BUILDS.with(|builds| builds.get().0)
-}
-
-/// How many times this thread built the Glass List's virtual list.
-#[cfg(test)]
-pub(crate) fn list_builds() -> u32 {
-    BUILDS.with(|builds| builds.get().1)
-}
-
 /// The Glass List tree over the page's `model`, scrolled by the page's `offset`.
 pub(crate) fn screen(g: Gallery, model: ListModel, offset: Signal<f32>) -> impl View {
     #[cfg(test)]
     {
         PROBE.with(|probe| probe.set(Some(offset)));
-        BUILDS.with(|builds| builds.set((builds.get().0 + 1, builds.get().1)));
+        crate::build_counts::bump(crate::build_counts::Tree::ListGlass);
     }
     column((
         list::bar(g, model),
         list::rows_by_height(offset, move |height| {
             #[cfg(test)]
-            BUILDS.with(|builds| builds.set((builds.get().0, builds.get().1 + 1)));
+            crate::build_counts::bump(crate::build_counts::Tree::ListGlassRows);
             virtual_list(
                 move || model.grouped_len(),
                 height,

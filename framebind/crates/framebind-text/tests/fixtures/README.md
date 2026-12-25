@@ -28,6 +28,13 @@ sequences still shape to one glyph each (the layout closure also keeps a few oth
 made of the same code points, such as 👨‍👩‍👧‍👧). The `COLR` table keeps its `ClipList`; the
 base glyphs' own `glyf` outlines are empty, as in the full font.
 
+## MPLUS1p-Regular.ttf
+
+M+ 1p Regular in full: Latin, Japanese and symbols. The tests of every framework crate read
+this one copy; it is not in a published package. Licence: `OFL.txt`.
+
+- 1,758,688 bytes, sha256 `2f294ad496432b1608f070d310e3aa2adcf1de4af429f4901df97ec4bd361ed1`
+
 ## MPLUS1p-Latin.ttf
 
 See `test_support` in `src/lib.rs`. Licence: `OFL.txt`.
@@ -83,7 +90,3 @@ each 136 by 128 px. Licensed under the SIL Open Font License 1.1: see `OFL-NotoC
 - sha256: `flag-palette8.png` `95e2072d003eefb9fa851cc9874fd66e98a36c1ed761f7529b9eea10369e1f89`,
   `flag-palette4.png` `8760d4f6bd7604a4edc93b7e9f21e528261774b391a6eb453e7798d9baa42193`,
   `emoji-rgba.png` `9eda25d3642963bf26ef94c11f693fd92ee0558494e0a0645ba58fd5d3ce2699`
-
-## fonts.xml
-
-Written for these tests; see the comment at its top.

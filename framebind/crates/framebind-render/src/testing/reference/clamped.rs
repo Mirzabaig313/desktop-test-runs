@@ -11,6 +11,7 @@
 //! clip (`lines::line_inside_clip`) draws with no clip test, as `line_clamped.wgsl` does; one
 //! that crosses its clip keeps `outside_clip`, as `line.wgsl` does.
 
+use super::pictures;
 use super::raster::for_each_covered_within;
 use super::shaders::{
     color_glyph_position_shade, color_glyph_position_vs_main, glyph_position_shade,
@@ -29,8 +30,8 @@ use crate::scene::{Kind, Scene};
 use crate::testing::InstanceData;
 
 /// Draws instance `i` of `kind` (`at` is the kind and the index) with no per-pixel clip test,
-/// except for a line that crosses its clip. `scene` holds the lines the router reads and the glass
-/// surfaces, each drawn as its fallback quad.
+/// except for a line that crosses its clip. `scene` holds the lines the router reads, the glass
+/// surfaces, each drawn as its fallback quad, and the slot of each picture.
 pub(super) fn draw_instance(
     target: &mut Target,
     scene: &Scene,
@@ -43,8 +44,7 @@ pub(super) fn draw_instance(
         Kind::Shadow => draw_shadow(target, &data.shadows[i]),
         Kind::Quad => draw_quad(target, &data.quads[i]),
         Kind::Glass => draw_quad(target, &glass_fallback_of(&scene.glass[i])),
-        // No renderer draws pictures, and neither does the reference.
-        Kind::Picture => {}
+        Kind::Picture => pictures::draw_clamped(target, scene, (i, &data.pictures[i]), atlases),
         Kind::Line => draw_routed_line(target, scene, i, &data.lines[i]),
         Kind::Glyph => draw_glyph(target, &data.glyphs[i], atlases),
         Kind::ColorGlyph => draw_color_glyph(target, &data.color_glyphs[i], atlases),

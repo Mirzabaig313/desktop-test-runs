@@ -13,7 +13,7 @@ use framebind_core::{
     Align, BuildCx, Dimension, Direction, Edges, ElementId, Justify, LayoutStyle, Offsets,
     Position, Signal, Transform, View, Visual,
 };
-use framebind_widgets::{RADIUS, SPACE, TypeRole, button, icon, icons, row, text, theme};
+use framebind_widgets::{RADIUS, SPACE, TypeRole, button, default_theme, icon, icons, row, text};
 
 use super::{Controls, sheets};
 
@@ -72,7 +72,7 @@ fn overlay(cx: &mut BuildCx) -> ElementId {
     let scrim = cx.element();
     cx.bind_layout(scrim, || inset(0.0));
     cx.bind_visual(scrim, move || {
-        Visual::default().background(theme(dark.get()).colors.scrim)
+        Visual::default().background(default_theme(dark.get()).colors.scrim)
     });
 
     let center = cx.element();
@@ -133,7 +133,7 @@ fn panel(cx: &mut BuildCx, dark: Signal<bool>) -> ElementId {
     });
     cx.bind_visual(panel, move || {
         let dark = dark.get();
-        let t = theme(dark);
+        let t = default_theme(dark);
         Visual::default()
             .background(t.colors.surface)
             .radii([RADIUS.l; 4])

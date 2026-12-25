@@ -139,7 +139,7 @@ impl TextAdjust {
             .clamp(i32::from(min), i32::from(max));
         // Clamped to 1..=1000 just above, so the cast is exact.
         style
-            .with_px(style.px * self.scale)
+            .with_size(style.size * self.scale)
             .with_weight(weight as u16)
     }
 }

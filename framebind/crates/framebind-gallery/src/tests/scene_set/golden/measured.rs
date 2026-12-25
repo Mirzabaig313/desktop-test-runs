@@ -124,6 +124,7 @@ pub(super) fn cost_fields(cost: &FrameCost) -> Vec<(String, String)> {
         ("glyph", cost.glyph),
         ("color_glyph", cost.color_glyph),
         ("line", cost.line),
+        ("picture", cost.picture),
         ("outside_clip", cost.outside_clip),
     ];
     let mut fields = vec![
@@ -161,7 +162,7 @@ pub(super) fn is_area(name: &str) -> bool {
 
 /// Draws every frame of `id` at `config` in the light or dark theme and hands each to `each`
 /// with the app that drew it, whose atlases hold the frame's uploads, and the scene it drew.
-pub(super) fn render_scene(
+pub(in super::super) fn render_scene(
     id: SceneId,
     config: Config,
     dark: bool,

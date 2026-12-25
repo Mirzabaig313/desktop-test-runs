@@ -20,7 +20,7 @@ use crate::{
     effect, signal,
 };
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const INK: Rgba = Rgba(20, 20, 20, 255);
 const CARET: Rgba = Rgba(0, 90, 200, 255);
@@ -45,7 +45,7 @@ fn style() -> TextStyle {
 fn reference(text: &str) -> TextLayout {
     painter().layout(
         text,
-        &style().with_px(16.0 * SCALE).with_editable(true),
+        &style().with_size(16.0 * SCALE).with_editable(true),
         None,
     )
 }

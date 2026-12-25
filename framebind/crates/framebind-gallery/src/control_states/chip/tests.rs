@@ -1,36 +1,22 @@
-//! The chips' card chooses one of four, and the Widgets page holds it.
+//! The chips' card chooses one of four and shows a disabled chip.
 
 use accesskit::Role;
-use framebind_core::View;
-use framebind_test::{Finder, TestApp, TestAppConfig};
-use framebind_widgets::column;
+use framebind_test::{Finder, TestApp};
 
-fn phone() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 9600,
-        scale: 2.0,
-        ..TestAppConfig::default()
-    }
-}
+use crate::control_states::tests::{self, card_app};
 
 /// The card alone, in a column as the Widgets page holds it.
-fn alone() -> impl View {
-    column((super::chip_card(),))
+fn app() -> TestApp {
+    card_app(super::chip_card, 9600)
 }
 
 fn is_selected(app: &mut TestApp, name: &str) -> Option<bool> {
-    let id = app.node(&Finder::label(name).and_role(Role::Button)).id;
-    let tree = app.tree().clone();
-    tree.nodes
-        .iter()
-        .find(|(node, _)| *node == id)
-        .and_then(|(_, n)| n.is_selected())
+    tests::is_selected(app, &Finder::label(name).and_role(Role::Button))
 }
 
 #[test]
 fn the_card_chooses_one_of_four() {
-    let mut app = TestApp::from_config(phone(), alone);
+    let mut app = app();
     app.settle();
     assert_eq!(is_selected(&mut app, "All"), Some(true));
     app.tap(&Finder::label("Starred").and_role(Role::Button));
@@ -41,18 +27,8 @@ fn the_card_chooses_one_of_four() {
 
 #[test]
 fn the_card_shows_a_disabled_chip() {
-    let mut app = TestApp::from_config(phone(), alone);
+    let mut app = app();
     app.settle();
     assert!(app.node(&Finder::label("Disabled")).disabled);
     assert!(!app.node(&Finder::label("Rest")).disabled);
-}
-
-#[test]
-fn the_widgets_page_holds_the_card() {
-    let mut app = TestApp::from_config(phone(), crate::control_states::section);
-    app.settle();
-    assert!(
-        app.shows(&Finder::label("Archived")),
-        "the section builds the card"
-    );
 }

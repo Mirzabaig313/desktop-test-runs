@@ -59,7 +59,7 @@ impl Harness {
 
     /// The boxes of the items drawn with a border in the focus colour, in dp.
     fn highlight_boxes(&mut self) -> Vec<[f32; 4]> {
-        let focus = super::to_linear_premul(crate::theme(false).colors.focus);
+        let focus = super::to_linear_premul(crate::default_theme(false).colors.focus);
         let menu = self.menu_box_of();
         let scene = self.scene();
         super::testing::instances(&scene.scene)

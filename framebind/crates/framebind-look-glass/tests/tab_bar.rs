@@ -1,7 +1,7 @@
 //! The tab bar in the Glass look: a capsule of the `Bar` material's glass that floats above the
 //! bottom edge, with the label inside the chosen tab's lozenge, at both densities.
 
-use framebind_core::{Density, Edges, Rgba, signal, testing};
+use framebind_core::{Density, Edges, PointerEvent, PointerPhase, Rgba, signal, testing};
 use framebind_look_glass::GLASS;
 use framebind_render::color::to_linear_premul;
 use framebind_render::instances::{GlassInstance, QuadInstance};
@@ -17,6 +17,21 @@ const HEIGHT_DP: f32 = 800.0;
 
 fn theme(dark: bool, density: Density) -> Theme {
     GLASS.theme(LookInput::new(dark, density, false, false, false))
+}
+
+/// `top` over the opaque `under`, as the renderer blends: in linear light.
+fn over(top: Rgba, under: Rgba) -> Rgba {
+    let (a, b) = (premul(top), premul(under));
+    let mix = |n: usize| {
+        let light = a[n] + b[n] * (1.0 - a[3]);
+        let c = if light <= 0.003_130_8 {
+            light * 12.92
+        } else {
+            1.055 * light.powf(1.0 / 2.4) - 0.055
+        };
+        (c * 255.0).round() as u8
+    };
+    Rgba(mix(0), mix(1), mix(2), 255)
 }
 
 fn premul(c: Rgba) -> [f32; 4] {
@@ -84,13 +99,13 @@ fn glass_bar_is_a_capsule_of_glass() {
                 .expect("the capsule");
             assert_eq!(
                 bar.fallback,
-                premul(glass.standard.fallback),
+                premul(glass.anchors[2].fallback),
                 "{density:?} dark {dark}"
             );
-            assert_eq!(
-                bar.tint,
-                premul(glass.standard.tint),
-                "glass, {density:?} dark {dark}"
+            assert_ne!(
+                bar.tone,
+                [0.0, 1.0, 0.0, 1.0],
+                "glass of the model, {density:?} dark {dark}"
             );
             assert_eq!(bar.radii, [RADIUS.full * SCALE; 4]);
             assert_eq!(bar.bounds[0], style.side_inset * SCALE, "from the sides");
@@ -112,6 +127,30 @@ fn glass_bar_rests_above_a_larger_safe_area() {
     assert_eq!(bar.bounds[1] + bar.bounds[3], (HEIGHT_DP - 40.0) * SCALE);
 }
 
+/// A press on the chosen tab steps its lozenge to the card's own colour, on which the accent reads
+/// better still; it stays opaque.
+#[test]
+fn glass_pressed_choice_stays_opaque() {
+    for dark in [false, true] {
+        let t = theme(dark, Density::Touch);
+        let style = t.controls.tab_bar;
+        let mut app = app(dark, Density::Touch, 0.0);
+        let tab_width = (WIDTH_DP - 2.0 * style.side_inset) / 4.0;
+        let at = (
+            style.side_inset + tab_width / 2.0,
+            HEIGHT_DP - style.bottom_inset - style.height / 2.0,
+        );
+        let (x, y, now) = (at.0 * SCALE, at.1 * SCALE, app.now_ns());
+        app.app_mut()
+            .pointer(PointerEvent::touch(PointerPhase::Down, 0, x, y, now));
+        app.settle();
+        let lozenge = quad_of_size(&app, tab_width, style.pill_height).expect("the lozenge");
+        assert_eq!(lozenge.fill, premul(t.colors.surface), "dark {dark}");
+        let accent = framebind_widgets::contrast_ratio(t.colors.primary, t.colors.surface);
+        assert!(accent >= 3.0, "dark {dark}: {accent:.2}");
+    }
+}
+
 #[test]
 fn glass_chosen_tab_is_a_fill_lozenge() {
     for density in [Density::Touch, Density::Compact] {
@@ -120,11 +159,12 @@ fn glass_chosen_tab_is_a_fill_lozenge() {
             let style = t.controls.tab_bar;
             let app = app(dark, density, 0.0);
             let tab_width = (WIDTH_DP - 2.0 * style.side_inset) / 4.0;
+            let on_card = over(t.colors.fill, t.colors.surface);
             let lozenge = quad_of_size(&app, tab_width, style.pill_height).expect("the lozenge");
             assert_eq!(
                 lozenge.fill,
-                premul(t.colors.fill),
-                "{density:?} dark {dark}"
+                premul(on_card),
+                "{density:?} dark {dark}: the fill as it is on a card, opaque"
             );
             assert_eq!(lozenge.radii, [style.pill_height / 2.0 * SCALE; 4]);
             let count = |role: ColorRole| {

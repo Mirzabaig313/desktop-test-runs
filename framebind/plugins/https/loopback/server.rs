@@ -178,7 +178,7 @@ impl Server {
     }
 
     /// Puts the certificate among the trusted roots until this drops.
-    #[cfg(all(target_os = "windows", feature = "lab-anchor"))]
+    #[cfg(all(target_os = "windows", framebind_lab))]
     pub fn trust(&self) {
         self.trust
             .get_or_init(|| super::trust::Trusted::new(&self._folder.path().join("server.der")));
@@ -186,7 +186,7 @@ impl Server {
 
     /// The certificate as the `'static` bytes `with_lab_anchor` takes: leaked, a test's few
     /// hundred bytes.
-    #[cfg(feature = "lab-anchor")]
+    #[cfg(framebind_lab)]
     pub fn anchor(&self) -> &'static [u8] {
         Vec::leak(self.der.clone())
     }

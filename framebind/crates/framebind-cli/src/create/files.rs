@@ -280,6 +280,10 @@ pub(super) const FILES: &[TemplateFile] = &[
         Needs::Apple,
         "Sources/FramebindHost/Common/HostSession.swift"
     ),
+    shell!(
+        Needs::Apple,
+        "Sources/FramebindHost/Common/LabArgument.swift"
+    ),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/BackGesture.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/Clipboard.swift"),
     shell!(

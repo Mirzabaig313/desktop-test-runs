@@ -28,7 +28,7 @@ const DISABLED_OPACITY: f32 = 0.45;
 const SLIDE: SpringConfig = SpringConfig::new(900.0, 0.85);
 
 /// The slide while the user asked for less motion: 120 ms, no overshoot.
-const REDUCED_SLIDE: Tween = Tween::new(120.0, Easing::EaseOut);
+const REDUCED_SLIDE: Tween = Tween::new(120, Easing::EaseOut);
 
 /// The weight of a row's title.
 const TITLE_WEIGHT: u16 = 500;

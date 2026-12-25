@@ -4,15 +4,17 @@
 
 use accesskit::{Role, TreeUpdate};
 use framebind_core::testing;
-use framebind_core::{BackEvent, PointerPhase, Rgba};
+use framebind_core::{BackEvent, Rgba};
 use framebind_render::color::to_linear_premul;
 use framebind_test::heap;
-use framebind_widgets::{list_row_height, theme};
+use framebind_widgets::{default_theme, list_row_height};
 
-use super::accessibility::{act, tree};
+use super::accessibility::{click_in, has_node, says, tree};
 use super::glass_pages::{phone_in, set_layout};
 use super::home_page::filled_with;
+use super::support::{long_press_row, row_box, swipe_delete};
 use super::{H, MS, Phone, SCALE, node_box, phone};
+use crate::build_counts::{Tree, count};
 use crate::{Layout, Page, list, list_glass};
 
 /// The List row on the home screen.
@@ -49,20 +51,6 @@ fn entries(p: &mut Phone) -> Vec<String> {
     entries_in(&tree(&mut p.app))
 }
 
-fn has(p: &mut Phone, role: Role, label: &str) -> bool {
-    tree(&mut p.app)
-        .nodes
-        .iter()
-        .any(|(_, n)| n.role() == role && n.label() == Some(label))
-}
-
-fn says(p: &mut Phone, text: &str) -> bool {
-    tree(&mut p.app)
-        .nodes
-        .iter()
-        .any(|(_, n)| n.label() == Some(text) || n.value() == Some(text))
-}
-
 fn is_selected(p: &mut Phone, title: &str) -> Option<bool> {
     let u = tree(&mut p.app);
     let found: Vec<_> = u
@@ -74,31 +62,10 @@ fn is_selected(p: &mut Phone, title: &str) -> Option<bool> {
     found[0].1.is_selected()
 }
 
-fn row_box(p: &mut Phone, title: &str) -> [f32; 4] {
-    node_box(p, Role::ListItem, title)
-}
-
-fn swipe_delete(p: &mut Phone, title: &str) {
-    let b = row_box(p, title);
-    let y = b[1] + b[3] / 2.0;
-    p.drag((40.0 * SCALE, y), (360.0 * SCALE, y), 10, 16);
-    p.settle();
-}
-
-fn long_press(p: &mut Phone, title: &str) {
-    let b = row_box(p, title);
-    let (x, y) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
-    p.touch(PointerPhase::Down, x, y, 400);
-    p.now += 500 * MS;
-    p.app.frame(p.now);
-    p.touch(PointerPhase::Up, x, y, 16);
-    p.settle();
-}
-
+/// Clicks the one node of `role` named `label`, as a service does, and settles.
 fn click(p: &mut Phone, role: Role, label: &str) {
     let u = tree(&mut p.app);
-    let id = super::accessibility::one(&u, role, label);
-    assert!(act(&mut p.app, id, accesskit::Action::Click), "{label}");
+    click_in(p, &u, role, label);
     p.settle();
 }
 
@@ -109,7 +76,7 @@ fn glass_offset() -> framebind_core::Signal<f32> {
 
 /// The row and header height at the default look's `Touch` and font scale `scale`.
 fn height(scale: f32) -> f32 {
-    list_row_height(&theme(false), scale, 2)
+    list_row_height(&default_theme(false), scale, 2)
 }
 
 /// Scrolls the Glass list so entry `index` is at the top.
@@ -153,14 +120,17 @@ fn glass_list_groups_rows_under_time_headers() {
 #[test]
 fn glass_list_has_no_search_or_chips() {
     let mut p = glass_list();
-    assert!(has(&mut p, Role::ListItem, "Row 1"), "the page is built");
+    assert!(
+        has_node(&mut p, Role::ListItem, "Row 1"),
+        "the page is built"
+    );
     let u = tree(&mut p.app);
     assert!(
         !u.nodes.iter().any(|(_, n)| n.role() == Role::TextInput),
         "no search field"
     );
     for chip in ["All", "Today", "Starred", "Archived"] {
-        assert!(!has(&mut p, Role::Button, chip), "no {chip} chip");
+        assert!(!has_node(&mut p, Role::Button, chip), "no {chip} chip");
     }
 }
 
@@ -168,11 +138,11 @@ fn glass_list_has_no_search_or_chips() {
 fn glass_back_pops_the_page() {
     let mut p = glass_list();
     assert_eq!(p.depth(), 2);
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     click(&mut p, Role::Button, "Back");
     assert_eq!(p.depth(), 2, "the first Back clears the selection");
     assert_eq!(is_selected(&mut p, "Row 2"), Some(false));
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     assert!(p.app.back(BackEvent::Invoked), "system Back clears it too");
     p.settle();
     assert_eq!(p.depth(), 2);
@@ -185,12 +155,15 @@ fn layout_switch_keeps_the_shared_state() {
     let mut p = phone();
     p.open(LIST);
     p.settle();
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     swipe_delete(&mut p, "Row 4");
     set_layout(&mut p, Layout::Glass);
-    assert!(!has(&mut p, Role::ListItem, "Row 4"), "deleted in Soft");
+    assert!(
+        !has_node(&mut p, Role::ListItem, "Row 4"),
+        "deleted in Soft"
+    );
     assert_eq!(is_selected(&mut p, "Row 2"), Some(true), "selected in Soft");
-    long_press(&mut p, "Row 5");
+    long_press_row(&mut p, "Row 5");
     swipe_delete(&mut p, "Row 6");
     set_layout(&mut p, Layout::Soft);
     assert_eq!(
@@ -198,8 +171,11 @@ fn layout_switch_keeps_the_shared_state() {
         Some(true),
         "selected in Glass"
     );
-    assert!(!has(&mut p, Role::ListItem, "Row 6"), "deleted in Glass");
-    assert_eq!(list::builds(), 1, "one model for both trees");
+    assert!(
+        !has_node(&mut p, Role::ListItem, "Row 6"),
+        "deleted in Glass"
+    );
+    assert_eq!(count(Tree::List), 1, "one model for both trees");
     // One scroll offset too: the Glass tree opens where the Soft tree stands.
     let soft = list::probe().expect("the List page").offset;
     p.app.update(|| soft.set(50.0 * height(1.0)));
@@ -238,7 +214,7 @@ fn glass_swipe_delete_shows_the_undo_snackbar() {
     let mut p = glass_list();
     swipe_delete(&mut p, "Row 3");
     assert!(says(&mut p, "Row 3 deleted"), "the snackbar shows");
-    assert!(!has(&mut p, Role::ListItem, "Row 3"));
+    assert!(!has_node(&mut p, Role::ListItem, "Row 3"));
     click(&mut p, Role::Button, "Undo");
     let shown = entries(&mut p);
     assert_eq!(
@@ -269,10 +245,10 @@ fn fills_in(p: &mut Phone, title: &str) -> Vec<[f32; 4]> {
 #[test]
 fn a_selected_row_keeps_a_plain_avatar() {
     let mut p = glass_list();
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     assert_eq!(is_selected(&mut p, "Row 2"), Some(true));
     // The end check says the row is selected: the avatar keeps its rest disc.
-    let accent = to_linear_premul(theme(false).colors.primary_fill);
+    let accent = to_linear_premul(default_theme(false).colors.primary_fill);
     assert!(
         !fills_in(&mut p, "Row 2").contains(&accent),
         "no accent avatar in a selected Glass row"
@@ -285,7 +261,7 @@ fn group_radii(p: &mut Phone, title: &str) -> [f32; 4] {
     let b = row_box(p, title);
     let (cx, cy) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
     // The card material is a solid `Surface` in both looks.
-    let card = to_linear_premul(theme(false).colors.surface);
+    let card = to_linear_premul(default_theme(false).colors.surface);
     let scene = p.settle();
     let pieces: Vec<[f32; 4]> = testing::instances(&scene)
         .quads
@@ -304,7 +280,7 @@ fn group_radii(p: &mut Phone, title: &str) -> [f32; 4] {
 #[test]
 fn only_group_ends_take_the_group_radius() {
     let mut p = glass_list();
-    let r = theme(false).levels.card.radius * SCALE;
+    let r = default_theme(false).levels.card.radius * SCALE;
     assert_eq!(
         group_radii(&mut p, "Row 1"),
         [r, r, 0.0, 0.0],
@@ -338,16 +314,16 @@ fn headers_follow_font_scale_with_one_rebuild() {
     let first = 292.0;
     p.app.update(|| at.set(first * height(1.0)));
     p.settle();
-    let before = (list_glass::builds(), list_glass::list_builds());
+    let before = (count(Tree::ListGlass), count(Tree::ListGlassRows));
     p.app.set_font_scale(1.5);
     p.settle();
     assert_eq!(
-        list_glass::builds(),
+        count(Tree::ListGlass),
         before.0,
         "the tree is not built again"
     );
     assert_eq!(
-        list_glass::list_builds(),
+        count(Tree::ListGlassRows),
         before.1 + 1,
         "the list is built once"
     );
@@ -369,7 +345,7 @@ fn headers_follow_font_scale_with_one_rebuild() {
 fn glass_list_at_rest_wants_no_frame() {
     let mut p = glass_list();
     assert!(p.frame().is_none(), "at rest");
-    long_press(&mut p, "Row 2");
+    long_press_row(&mut p, "Row 2");
     assert!(p.frame().is_none(), "with a row selected");
     swipe_delete(&mut p, "Row 4");
     // The snackbar sleeps until its 10 s are up, then goes and rests.
@@ -418,20 +394,20 @@ fn glass_list_scroll_frame_costs_its_pinned_count() {
 #[test]
 fn glass_list_builds_once_across_a_look_change() {
     let mut p = glass_list();
-    let before = (list_glass::builds(), list_glass::list_builds());
+    let before = (count(Tree::ListGlass), count(Tree::ListGlassRows));
     assert_eq!(before.0, 1, "the tree is built once");
     p.app
         .update(|| framebind_widgets::set_look(filled_with(Rgba(200, 40, 40, 255))));
     p.settle();
     assert_eq!(
-        (list_glass::builds(), list_glass::list_builds()),
+        (count(Tree::ListGlass), count(Tree::ListGlassRows)),
         before,
         "a recolouring look"
     );
     p.app.set_system_dark(true);
     p.settle();
     assert_eq!(
-        (list_glass::builds(), list_glass::list_builds()),
+        (count(Tree::ListGlass), count(Tree::ListGlassRows)),
         before,
         "dark mode"
     );
@@ -442,18 +418,18 @@ fn layout_switch_rebuilds_list_once() {
     let mut p = phone();
     p.open(LIST);
     p.settle();
-    let glass = list_glass::builds();
+    let glass = count(Tree::ListGlass);
     set_layout(&mut p, Layout::Glass);
     assert_eq!(
-        list_glass::builds(),
+        count(Tree::ListGlass),
         glass + 1,
         "the Glass tree is built once"
     );
-    assert_eq!(list::builds(), 1, "the page and its model are not");
+    assert_eq!(count(Tree::List), 1, "the page and its model are not");
     p.app.set_system_dark(true);
     p.settle();
     assert_eq!(
-        list_glass::builds(),
+        count(Tree::ListGlass),
         glass + 1,
         "a look change builds nothing"
     );

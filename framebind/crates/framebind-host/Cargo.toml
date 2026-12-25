@@ -20,9 +20,9 @@ exclude = ["tests/half_secrets.rs"]
 # decoding. A platform host crate (`framebind-android`, later `framebind-ios`) builds on it and adds
 # its own entry points, input codes and accessibility adapter.
 [dependencies]
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-render = { path = "../framebind-render", version = "0.1.0" }
-framebind-text = { path = "../framebind-text", version = "0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-render = { path = "../framebind-render", version = "=0.1.0" }
+framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # Wipes keyboard text and copies (a password among them) once they have crossed the platform
 # boundary, and the plugin queue's payloads.
 zeroize.workspace = true

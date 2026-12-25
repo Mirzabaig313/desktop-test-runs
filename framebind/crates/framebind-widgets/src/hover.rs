@@ -187,14 +187,28 @@ pub(crate) fn quiet_hover(c: &Colors, rest: ColorRole, pressed: Rgba) -> Rgba {
 
 /// `surface`, a floating control's, as it is while the control is pressed or under the pointer at the
 /// strength `hover`: `FillPressed` or `Hover` over what it is filled with.
+///
+/// Glass stays glass: a press lays `Hover` over it twice, since a look's `FillPressed` may be opaque,
+/// which would leave a flat fill. Twice the hover is a clear step past it with any colour, and keeps the
+/// square of what a hover keeps of the glass.
 pub(crate) fn touched(surface: Surface, c: &Colors, pressed: bool, hover: f32) -> Surface {
-    surface.recoloured(|rest| {
-        if pressed {
-            return over(c.fill_pressed, Some(rest));
+    match (surface, pressed) {
+        (Surface::Glass(_), _) => {
+            let top = Rgba(c.hover.0, c.hover.1, c.hover.2, c.hover.3.min(MAX_ON_GLASS));
+            if pressed {
+                surface.overlaid(over(top, Some(top)), 1.0)
+            } else {
+                surface.overlaid(top, hover)
+            }
         }
-        blended(Some(rest), over(c.hover, Some(rest)), hover).unwrap_or(rest)
-    })
+        (Surface::Plain(..), true) => surface.overlaid(c.fill_pressed, 1.0),
+        (Surface::Plain(..), false) => surface.overlaid(c.hover, hover),
+    }
 }
+
+/// The highest alpha a hover is laid over glass at (0.4), so that a look's opaque `Hover` leaves the
+/// glass see-through too. The Glass look's own lie under it.
+const MAX_ON_GLASS: u8 = 102;
 
 /// `top` painted over `under`, as one colour. A look's `Hover` may be see-through, and it is drawn
 /// on the fill a control rests on.
@@ -228,7 +242,11 @@ fn weighted((a, wa): (Rgba, f32), (b, wb): (Rgba, f32)) -> Rgba {
 
 /// An sRGB channel in linear light, 0 to 1.
 fn linear(channel: u8) -> f32 {
-    let c = f32::from(channel) / 255.0;
+    to_light(f32::from(channel) / 255.0)
+}
+
+/// An sRGB value of 0 to 1 in linear light.
+pub(crate) fn to_light(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
     } else {
@@ -238,10 +256,14 @@ fn linear(channel: u8) -> f32 {
 
 /// The sRGB channel of `light`, 0 to 1: the inverse of [`linear`].
 fn encoded(light: f32) -> u8 {
-    let c = if light <= 0.003_130_8 {
+    (to_srgb(light) * 255.0).round() as u8
+}
+
+/// The sRGB value of `light`, both 0 to 1: the inverse of [`to_light`].
+pub(crate) fn to_srgb(light: f32) -> f32 {
+    if light <= 0.003_130_8 {
         light * 12.92
     } else {
         1.055 * light.powf(1.0 / 2.4) - 0.055
-    };
-    (c * 255.0).round() as u8
+    }
 }

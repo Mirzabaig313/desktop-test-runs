@@ -19,10 +19,10 @@ use easy::Easy;
 use library::{Library, System};
 
 /// The certificate a measure build trusts for one server.
-#[cfg(feature = "lab-anchor")]
+#[cfg(framebind_lab)]
 type Anchor = Option<crate::lab_anchor::LabAnchor>;
-/// None: a build without the feature `lab-anchor` trusts the system's roots only.
-#[cfg(not(feature = "lab-anchor"))]
+/// None: a build without `cfg(framebind_lab)` trusts the system's roots only.
+#[cfg(not(framebind_lab))]
 type Anchor = Option<std::convert::Infallible>;
 
 /// The process's libcurl, loaded and initialised by the first half made, with its version's number, or why
@@ -50,7 +50,7 @@ struct CurlTransfer {
     version: u32,
     concurrency: usize,
     #[cfg_attr(
-        not(feature = "lab-anchor"),
+        not(framebind_lab),
         expect(dead_code, reason = "always `None` without the feature")
     )]
     anchor: Anchor,
@@ -81,13 +81,13 @@ impl CurlTransfer {
     }
 
     /// The only root for the server of `task`, in PEM; `None` leaves the system's roots.
-    #[cfg(feature = "lab-anchor")]
+    #[cfg(framebind_lab)]
     fn only_root(&self, task: &TaskSpec) -> Option<Vec<u8>> {
         self.anchor.as_ref()?.pem_for(&task.host, task.port)
     }
 
     /// The system's roots.
-    #[cfg(not(feature = "lab-anchor"))]
+    #[cfg(not(framebind_lab))]
     #[expect(clippy::unused_self, reason = "the twin with the feature reads it")]
     fn only_root(&self, _task: &TaskSpec) -> Option<Vec<u8>> {
         None

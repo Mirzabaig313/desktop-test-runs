@@ -243,6 +243,66 @@ fn version_matches_the_workspace() {
     );
 }
 
+/// The dependencies whose exact version was checked for something a newer one can change
+/// (D-PROC-19): any other exact version would keep an app from building beside a crate that needs a
+/// newer patch.
+const EXACT: [&str; 3] = ["harfrust", "naga", "read-fonts"];
+
+#[test]
+fn only_dependencies_with_a_reason_are_exact() {
+    let text = source("Cargo.toml");
+    let (_, dependencies) = text
+        .split_once("[workspace.dependencies]")
+        .expect("Cargo.toml has the table");
+    let table = dependencies.split("\n[").next().unwrap_or(dependencies);
+    let mut exact: Vec<&str> = table
+        .lines()
+        .filter(|line| line.contains("\"="))
+        .filter_map(|line| line.split_once(" = ").map(|(name, _)| name))
+        .collect();
+    exact.sort_unstable();
+    assert_eq!(exact, EXACT);
+}
+
+/// Our crates are released together, so each asks for the others' exact version: with a looser one
+/// an update could mix two releases.
+#[test]
+fn our_crates_ask_for_each_others_exact_version() {
+    let version = pin("framebind");
+    let mut seen = 0;
+    for folder in ["crates", "plugins", "vendor"] {
+        for file in manifests(&framework_root().join(folder)) {
+            let text = fs::read_to_string(&file).expect("a manifest is readable");
+            for line in live_lines(&text).lines() {
+                let is_ours = line.contains("path = \"") && line.contains("version = \"");
+                if is_ours {
+                    let want = format!("version = \"={version}\"");
+                    assert!(line.contains(&want), "{}: {line}", file.display());
+                    seen += 1;
+                }
+            }
+        }
+    }
+    assert!(seen > 40, "{seen} dependencies between our crates");
+}
+
+/// The `Cargo.toml` files below `folder`, up to three folders deep, build output left out.
+fn manifests(folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![(folder.to_path_buf(), 0)];
+    while let Some((folder, depth)) = folders.pop() {
+        for entry in fs::read_dir(&folder).expect("a folder of the framework is readable") {
+            let path = entry.expect("its entries are readable").path();
+            if path.is_dir() && depth < 3 && !path.ends_with("target") && !path.ends_with("build") {
+                folders.push((path, depth + 1));
+            } else if path.ends_with("Cargo.toml") {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
 #[test]
 fn publishing_reads_the_workspace_version() {
     let file = "android/gradle/publishing.gradle.kts";

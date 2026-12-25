@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use std::rc::Rc;
 
+use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
 use framebind_core::{BuildCx, FlingCurve, Modifiers, Signal, View};
 use framebind_host::AppConfig;
 use framebind_host::driver::testing::{FRAME_NS, TestWindow};
-use framebind_host::driver::{DISPATCH_PANIC_EXIT_CODE, Driver};
+use framebind_host::driver::{DISPATCH_PANIC_EXIT_CODE, Driver, start_core};
+use framebind_host::host::Log;
 use framebind_host::host::viewport::Viewport;
-use framebind_host::host::{HostCore, Log};
 use framebind_host::lab_property::BackendChoice;
 use framebind_host::testing::{FakeBackend, Probe, heap, lines, recording_log};
 use framebind_host::vsync_arm::NextWake;
@@ -109,7 +110,7 @@ fn rig_with(vulkan: bool, check: Option<CheckRun>) -> Rig {
 fn rig_of(config: AppConfig, vulkan: bool, check: Option<CheckRun>) -> Rig {
     let (logged, log) = recording_log();
     let log: Log = Arc::new(log);
-    let core = HostCore::new(fonts(), Arc::clone(&log), config);
+    let core = start_core(fonts(), &log, config).expect("the app builds");
     let (fake, probe) = FakeBackend::new();
     let window = TestWindow::new(
         1,
@@ -256,6 +257,58 @@ fn an_earlier_code_wins_at_the_close() {
     assert_eq!(rig.client.close(), DISPATCH_PANIC_EXIT_CODE);
 }
 
+/// A platform half whose `close` waits until the test lets go of its other end.
+struct StuckHalf(Mutex<Receiver<()>>);
+
+impl PlatformHalf for StuckHalf {
+    fn channel(&self) -> Channel {
+        Channel::plain("test.half")
+    }
+
+    fn call(&self, call: HalfCall) {
+        drop(call);
+    }
+
+    fn close(&self) {
+        let _ = self.0.lock().expect("go lock").recv_timeout(WAIT);
+    }
+}
+
+#[test]
+fn the_sessions_end_waits_for_the_halves_once() {
+    let (go, stuck) = mpsc::channel();
+    let config =
+        AppConfig::new(framebind_gallery::gallery).platform_half(StuckHalf(Mutex::new(stuck)));
+    let mut rig = rig_of(config, true, None);
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let late = |logged: &Mutex<Vec<String>>| {
+        let logged = lines(logged);
+        logged
+            .iter()
+            .filter(|line| *line == "plugin_half_close=late")
+            .count()
+    };
+    let answer = rig.client.event(WindowEvent::SessionEnded, AT);
+    assert_eq!(
+        late(&rig.logged),
+        1,
+        "waited to the bound before it answers"
+    );
+    assert_eq!(answer.next, NextWake::Deadline { delay_ms: 0 });
+    assert_eq!(answer.ask, WindowAsk::Nothing);
+    assert!(!rig.client.driver.is_closed(), "the rest is the loop's");
+    assert_eq!(
+        rig.waits.load(Ordering::SeqCst),
+        0,
+        "no wait for the renderer"
+    );
+    let next = rig.client.event(WindowEvent::Deadline, AT);
+    assert_eq!(next.ask, WindowAsk::Close);
+    assert_eq!(rig.client.close(), 0);
+    assert_eq!(late(&rig.logged), 1, "the close waits for nothing twice");
+    drop(go);
+}
+
 /// The gallery, with its `Env::foreground` kept where the test reads it.
 fn watched_gallery(kept: &Rc<Cell<Option<Signal<bool>>>>) -> AppConfig {
     let kept = Rc::clone(kept);
@@ -300,11 +353,11 @@ fn losing_the_focus_ends_the_input() {
     let mut rig = rig();
     let _ = rig.client.event(sized(1024, 720, 1.0), 0);
     let keys = &mut rig.client.driver.shell_input.keys;
-    let high = keys.character(WM_CHAR, 0xD83D, 1, Modifiers::default(), false);
+    let high = keys.character(WM_CHAR, 0xD83D, 1, Modifiers::default());
     assert_eq!(high, Some(KeyStep::Stop), "a kept half");
     let _ = rig.client.event(WindowEvent::InputLost, AT);
     let keys = &mut rig.client.driver.shell_input.keys;
-    let low = keys.character(WM_CHAR, 0xDE02, 1, Modifiers::default(), false);
+    let low = keys.character(WM_CHAR, 0xDE02, 1, Modifiers::default());
     assert_eq!(low, Some(KeyStep::PassOn), "the half was forgotten");
 }
 
@@ -413,4 +466,73 @@ fn a_steady_tick_makes_no_heap_operation() {
         let _ = rig.client.background();
     });
     assert_eq!(ops, 0, "a tick, its answer and the background's read");
+}
+
+/// A key message of `virtual_key` with `mods`, as the window decodes it.
+fn key_input(msg: u32, virtual_key: u16, mods: Modifiers) -> crate::window::input::InputMessage {
+    let message = crate::messages::key::key(msg, usize::from(virtual_key), 1).expect("a key");
+    crate::window::input::InputMessage::Key {
+        message,
+        mods,
+        base: None,
+    }
+}
+
+#[test]
+fn a_key_the_app_takes_is_answered_and_others_go_to_windows() {
+    const WM_KEYDOWN: u32 = 0x0100;
+    const WM_SYSKEYDOWN: u32 = 0x0104;
+    const VK_TAB: u16 = 0x09;
+    const VK_F4: u16 = 0x73;
+    let mut rig = rig();
+    let early = rig
+        .client
+        .input(key_input(WM_KEYDOWN, VK_TAB, Modifiers::default()), 0);
+    assert!(!early.taken, "no window size, no input");
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let tab = rig
+        .client
+        .input(key_input(WM_KEYDOWN, VK_TAB, Modifiers::default()), AT);
+    assert!(tab.taken, "the focus moves");
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    let alt_f4 = rig.client.input(key_input(WM_SYSKEYDOWN, VK_F4, alt), AT);
+    assert!(!alt_f4.taken, "Windows closes the window");
+}
+
+#[test]
+fn a_pointer_message_is_answered_by_the_window() {
+    use crate::messages::pointer::{PointerInput, WM_POINTERUPDATE, pointer};
+    use crate::window::input::{InputMessage, Samples};
+
+    let mut rig = rig();
+    let message = pointer(WM_POINTERUPDATE, 1 | 0x0002 << 16, 0).expect("a pointer message");
+    let mut samples = Samples::new();
+    samples.push(PointerInput {
+        pointer_type: 4,
+        x_px: 10.0,
+        y_px: 10.0,
+        client_px: (1024.0, 720.0),
+        time_ns: AT,
+    });
+    let hover = InputMessage::Pointer { message, samples };
+    assert!(
+        !rig.client.input(hover, 0).taken,
+        "no window size, no input"
+    );
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    assert!(rig.client.input(hover, AT).taken);
+}
+
+#[test]
+fn input_after_the_app_ended_asks_for_the_close() {
+    let mut rig = rig();
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    rig.client.driver.finish(5);
+    let answer = rig
+        .client
+        .input(key_input(0x0100, 0x09, Modifiers::default()), AT);
+    assert_eq!(answer.answer.ask, WindowAsk::Close);
 }

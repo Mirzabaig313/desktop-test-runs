@@ -14,6 +14,7 @@
 //! | [`InputLost`](WindowEvent::InputLost) | the driver's `end_input`: what is open of the input ends |
 //! | [`Check`](WindowEvent::Check) | a step of the check run, with `--check` |
 //! | [`CloseAsked`](WindowEvent::CloseAsked) | answers [`Close`](WindowAsk::Close), and nothing else; the answer to any event asks for it too once the app has an exit code |
+//! | [`SessionEnded`](WindowEvent::SessionEnded) | `HostCore::close_plugins`, which waits at most 500 ms for the plugins' platform halves, then a deadline at once: the answer to that, as to every event from then on, asks for the close. Windows shows its page of the apps that hold the shutdown up after five seconds (Microsoft, `WM_QUERYENDSESSION`) |
 //! | [`WindowClient::close`] | the backend dropped on the render thread while this thread lets the messages sent to it run, then the driver's `finish` with the closed code (an earlier code wins), which stops the render thread, then returns its exit code |
 //!
 //! **Windows is called only after the client returned.** Some calls send messages to the window
@@ -25,8 +26,10 @@
 //! | --- | --- | --- |
 //! | `CreateWindowExW` | `WM_NCCREATE`, `WM_CREATE`, `WM_SIZE` and others | before the window has a state, so its procedure hands them to Windows |
 //! | `SetWindowPos` | `WM_WINDOWPOSCHANGED`, and from it `WM_SIZE` and `WM_DPICHANGED` | at the start, before the state; then for a suggested rectangle, with nothing borrowed |
-//! | `ShowWindow` | `WM_SHOWWINDOW`, `WM_SIZE`, the activation and focus messages | after the client's answer |
-//! | `DestroyWindow` | `WM_DESTROY`, `WM_NCDESTROY`, the focus messages | after [`WindowClient::close`] returned and the client is gone |
+//! | `ShowWindow` | `WM_SHOWWINDOW`, `WM_SIZE`, the activation and focus messages | after the client's answer, and first in the close, with the client taken out |
+//! | `DestroyWindow` | `WM_DESTROY`, `WM_NCDESTROY`, the focus messages, `WM_RENDERALLFORMATS` | after [`WindowClient::close`] returned and the client is gone |
+//! | `EmptyClipboard` | `WM_DESTROYCLIPBOARD`, when the clip was ours | after the client returned, with nothing borrowed |
+//! | `GetClipboardData` | `WM_RENDERFORMAT`, when the clip is ours and not rendered | after the client returned, with nothing borrowed |
 //! | `DispatchMessageW`, `PeekMessageW` | whatever waits, a message another thread sent too | from the loop, with nothing borrowed, and in the close's wait for the render thread, with the client taken out |
 //! | `DefWindowProcW` | depends on the message; for a drag of the frame it runs a loop of its own | last in the procedure, with nothing borrowed |
 //! | `MessageBoxW` | runs a loop of its own | after the window is gone |
@@ -37,25 +40,47 @@
 //! A message that comes while the client runs all the same, because a graphics driver or an input
 //! method sent it, is held and told right after ([`state::Held`]).
 //!
-//! **The close path** is one function ([`state::WindowState::close`]): the client closes, which
+//! **The close path** is one function ([`state::WindowState::close`]): the window is hidden; the
+//! client closes, which waits a bounded time for the plugins' platform halves,
 //! drops every backend and stops the render thread; the vsync thread ends; then the window is
 //! destroyed. [`WindowClient::close`] takes the client itself, so nothing of it outlives the call.
 //! A close that comes while the client runs (the vsync thread ended, or something destroyed the
 //! window) is held, and carried out as soon as the client returns.
 //!
+//! **The clipboard** is the window's ([`state`] holds `crate::clipboard::service`): the client
+//! keeps the app's clipboard requests until the window takes them ([`WindowClient::take_clipboard`])
+//! after the client returned, carries them out, and tells the client what came of them
+//! ([`WindowClient::clipboard_answers`]). Its messages (`WM_RENDERFORMAT`,
+//! `WM_RENDERALLFORMATS`, `WM_DESTROYCLIPBOARD`) and its timer never reach the client.
+//!
 //! **The background** before the first frame is the app's page colour ([`WindowClient::background`]),
 //! painted in `WM_ERASEBKGND`; once a frame was presented the window paints nothing of its own.
 //!
-//! Not here: the window's theme, its icon and cursor, its pointer and key messages, and the settings
-//! it follows.
+//! **Input messages** (the pointer's, the wheel's, the keys' and the characters') are told one at a
+//! time as an [`input::InputMessage`] ([`WindowClient::input`]), never held: the client's answer
+//! says whether the window answers the message itself or hands it to Windows. The adapter hands
+//! them to the driver through `crate::input::pointer::PointerEvents` and
+//! `crate::input::keyboard::KeyboardEvents`. The cursor the app asks for
+//! ([`WindowClient::cursor`]) is set in `WM_SETCURSOR` over the client area, and at once when it
+//! changes while the pointer is there.
+//!
+//! Not here: the window's theme, its icon, and the settings it follows.
 
+use framebind_core::Cursor;
 use framebind_host::host::viewport::Viewport;
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
 
 use crate::background::AppMove;
+use crate::clipboard::requests::{ClipAnswers, ClipRequests};
 
 pub(crate) mod adapter;
+mod cursor;
+pub(crate) mod input;
+#[cfg(test)]
+pub(crate) mod one_at_a_time;
+#[cfg(test)]
+pub(crate) mod seen;
 pub(crate) mod sizing;
 pub(crate) mod state;
 pub(crate) mod table;
@@ -111,6 +136,11 @@ pub(crate) enum WindowEvent {
     InputLost,
     /// The check run's timer fired.
     Check,
+    /// The user's session ends (`messages::window::SessionEnd::Ends`), and the process with it, at
+    /// any time once this is answered. The client closes what outlives the process, and asks for
+    /// its next wake at once, whose answer is the close: the rest of the close path is the loop's,
+    /// for a process that goes on (the Restart Manager's).
+    SessionEnded,
 }
 
 /// How a window is shown.
@@ -119,11 +149,7 @@ pub(crate) enum ShowAs {
     /// On the screen, in front, at the size it had: maximised stays maximised, and the way back
     /// from minimised is to what it was before.
     Shown,
-    /// Not on the screen and not in the taskbar.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "nothing asks for a hidden window")
-    )]
+    /// Not on the screen and not in the taskbar: the close's first step.
     Hidden,
     /// In the taskbar only.
     #[cfg_attr(
@@ -202,6 +228,35 @@ pub(crate) trait WindowClient {
     /// paint nothing. Read after each event, so it is never read while the client runs.
     fn background(&self) -> Option<Rgba> {
         None
+    }
+
+    /// One input message at `now_ns` on the frame clock. It makes no call that can send the window
+    /// a message. A client with no app hands each one to Windows.
+    fn input(&mut self, message: input::InputMessage, now_ns: i64) -> input::InputAnswer {
+        let _ = (message, now_ns);
+        input::InputAnswer {
+            taken: false,
+            answer: Answer::new(NextWake::Unchanged, WindowAsk::Nothing),
+        }
+    }
+
+    /// The cursor the app asks for over the client area. Read after each event and input
+    /// message, so it is never read while the client runs.
+    fn cursor(&self) -> Cursor {
+        Cursor::Default
+    }
+
+    /// The clipboard's requests the app made since the last take, taken. The window carries them
+    /// out once the client returned (module docs). None by default.
+    fn take_clipboard(&mut self) -> ClipRequests {
+        ClipRequests::default()
+    }
+
+    /// What came of the clipboard's requests, at `now_ns`: the copy the clipboard took, the text
+    /// read for a paste. It makes no call that can send the window a message.
+    fn clipboard_answers(&mut self, answers: ClipAnswers, now_ns: i64) -> Answer {
+        drop((answers, now_ns));
+        Answer::new(NextWake::Unchanged, WindowAsk::Nothing)
     }
 
     /// The window goes: stops the render thread, drops every backend that draws into the window,

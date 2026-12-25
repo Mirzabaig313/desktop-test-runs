@@ -26,6 +26,7 @@ mod paths {
     use framebind_core::EXTRA_ACTION_CLASS;
     use framebind_core::FieldKeyRules;
     use framebind_core::KeyCode;
+    use framebind_core::MAX_PAINTER_IMAGES;
     use framebind_core::PointerButton;
     use framebind_core::RangeValue;
     use framebind_core::image::{
@@ -42,8 +43,9 @@ mod paths {
     use framebind_core::plugin::testing::TestNative;
     use framebind_core::plugin::{
         BlockingChannel, CallHandle, CancelToken, Channel, HALF_FAILED_CODE, HalfAnswer, HalfCall,
-        HalfEmitter, HalfEvents, HalfReply, MAX_HALF_THREADS, MAX_HELD_CALLS, MAX_PENDING_CALLS,
-        MAX_PENDING_EVENTS, NativeSide, Outgoing, Payload, PlatformHalf, PluginBridge, PluginError,
+        HalfEmitter, HalfEvents, HalfReply, ListenHandle, MAX_HALF_THREADS, MAX_HELD_CALLS,
+        MAX_PENDING_CALLS, MAX_PENDING_EVENTS, NativeSide, Outgoing, Payload, PlatformHalf,
+        PluginBridge, PluginError, Zeroizing as PluginZeroizing,
     };
     use framebind_core::reactive::{
         FlushReport, Memo, Runtime, Scope, Signal, app_local, create_root_scope, create_scope,
@@ -52,16 +54,16 @@ mod paths {
     use framebind_core::testing::{AppCounts, InstanceData, instances};
     use framebind_core::{
         AccessibilityChange, Align, Animated, App, Axis, AxisScroll, BackEdge, BackEvent, BuildCx,
-        Capitalize, ClassCost, DEFAULT_MAX_LEN_BYTES, DOUBLE_TAP_NS, Dimension, Direction, Easing,
-        Edges, EditBuffer, EditColors, EditFilter, EditGeometry, Editable, ElementId, EnabledValue,
-        EnterAction, Env, FillRule, FlexWrap, FlingAxis, FlingConfig, FlingCurve, FlingId,
-        FlingSample, FlingState, FocusHandle, FrameCost, FrameOutput, FrameReport, GlassLevel,
-        GlassMaterial, HostFling, IconData, IconProblem, ImeEdit, ImeSelection, ImeText,
-        InputConfig, InputKind, Justify, Key, KeyEvent, LONG_PRESS_MS, LayoutFrame, LayoutStyle,
-        LiveRegion, LockedMemory, MAX_DP, MAX_HOST_FLINGS, MAX_INBOX_VALUES,
-        MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS, MAX_PATH_POINTS, MAX_PATH_VERBS,
-        MAX_POLYLINE_POINTS, MAX_TRANSFORM_SCALE, MIN_TRANSFORM_SCALE, MenuAction, Modifiers,
-        Motion, Offsets, PaintRect, Painter, PanEvent, PanPhase, Path, PlatformRequest,
+        Capitalize, CaretMotion, ClassCost, DEFAULT_MAX_LEN_BYTES, DOUBLE_TAP_NS, Dimension,
+        Direction, Easing, Edges, EditBuffer, EditColors, EditFilter, EditGeometry, Editable,
+        ElementId, EnabledValue, EnterAction, Env, FillRule, FlexWrap, FlingAxis, FlingConfig,
+        FlingCurve, FlingId, FlingSample, FlingState, FocusHandle, FrameCost, FrameOutput,
+        FrameReport, GlassLevel, GlassMaterial, HostFling, IconData, IconProblem, ImeEdit,
+        ImeSelection, ImeText, InputConfig, InputKind, Justify, Key, KeyEvent, LONG_PRESS_MS,
+        LayoutFrame, LayoutStyle, LiveRegion, LockedMemory, MAX_DP, MAX_HOST_FLINGS,
+        MAX_INBOX_VALUES, MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS, MAX_PATH_POINTS,
+        MAX_PATH_VERBS, MAX_POLYLINE_POINTS, MAX_TRANSFORM_SCALE, MIN_TRANSFORM_SCALE, MenuAction,
+        Modifiers, Offsets, PaintRect, Painter, PanEvent, PanPhase, Path, PlatformRequest,
         PointerEvent, PointerKind, PointerPhase, Position, RendererConfig, RendererStage, Rgba,
         Role, SPAWN_QUEUE_CAPACITY, SPAWN_THREADS, Scene, ScrollInput, ScrollInputPhase,
         ScrollStep, Semantics, ShadowStyle, SpringConfig, StageChoice, TextInputConfig,
@@ -79,7 +81,11 @@ mod paths {
         AppFolders, AppVersion, DeviceInfo, HostValueError, HostValues, MAX_DEVICE_TEXT_BYTES,
         MAX_FOLDER_PATH_BYTES, app_folders, app_version, device_info,
     };
-    use framebind_core::{GlassLift, GlassStop, GlassStyle, MAX_GLASS_SECRETS};
+    use framebind_core::{
+        GLASS_LARGE_DP, GLASS_SMALL_DP, GlassModel, GlassOutline, GlassRim, GlassShadow,
+        GlassStyle, MAX_GLASS_SECRETS,
+    };
+    use framebind_core::{Image, ImageFit, ImageState};
     use framebind_core::{Lifecycle, Locale, MAX_LOCALE_TAG_BYTES, SystemAccent};
 }
 
@@ -88,7 +94,7 @@ fn the_public_surface_is_recorded() {
     surface::check(env!("CARGO_MANIFEST_DIR"), "framebind-core");
 }
 
-const FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))

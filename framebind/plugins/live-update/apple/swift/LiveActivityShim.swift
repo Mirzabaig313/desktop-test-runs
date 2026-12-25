@@ -26,10 +26,10 @@ public func framebind_live_activity_show(
         return
     }
     let now = Date.now
-    let attributes = LiveAttributes(slot: Int(slot), appName: AppName.shown)
+    let attributes = FramebindLiveUpdateAttributesV1(slot: Int(slot), appName: AppName.shown)
     let post = LivePost(
         attributes: attributes,
-        state: LiveAttributes.ContentState(
+        state: FramebindLiveUpdateAttributesV1.ContentState(
             copying: content.pointee, appName: attributes.appName, now: now),
         staleDate: now.addingTimeInterval(TimeInterval(content.pointee.stale_after_ms) / 1_000))
     ActivityKitSystem.activities.show(isFirst: is_first, post, answer)
@@ -96,16 +96,19 @@ private enum AppName {
 private struct ActivityKitSystem: LiveSystem {
     static let activities = LiveActivities(ActivityKitSystem())
 
-    /// For calls that may hang. Each runs on a thread of its own; `LiveActivities.maxOpenEnds` and
-    /// the one show at a time bound them.
+    /// For calls that may hang. Each has a thread of its own; `LiveActivities`' limits and the one
+    /// show at a time bound them.
     private static let calls = DispatchQueue(
         label: "dev.framebind.live-update.calls", qos: .userInitiated, attributes: .concurrent)
+    /// ActivityKit's `end` and `update` are async, and can block their thread all the same.
+    @available(iOS 18.0, *)
+    private static let executor = LiveExecutor(calls)
     /// The end's limits run out here, where no call into ActivityKit can hold them up.
     private static let timer = DispatchQueue(
         label: "dev.framebind.live-update.timer", qos: .userInitiated)
 
     func activities() -> [any LiveActivity] {
-        Activity<LiveAttributes>.activities.map(SystemActivity.init)
+        Activity<FramebindLiveUpdateAttributesV1>.activities.map(SystemActivity.init)
     }
 
     func request(_ post: LivePost) throws -> any LiveActivity {
@@ -115,6 +118,22 @@ private struct ActivityKitSystem: LiveSystem {
 
     func run(_ work: @escaping @Sendable () -> Void) {
         Self.calls.async(execute: work)
+    }
+
+    func runAsync(_ work: @escaping @Sendable () async -> Void) {
+        if #available(iOS 18.0, *) {
+            Task.detached(
+                executorPreference: Self.executor, priority: .userInitiated, operation: work)
+        } else {
+            Task.detached(priority: .userInitiated, operation: work)
+        }
+    }
+
+    /// Before iOS 18 an async function of ActivityKit's runs on Swift's shared threads, one for each
+    /// core, wherever it is called from. One is left for a show and one for the app.
+    var maxBlockedCalls: Int {
+        if #available(iOS 18.0, *) { return LiveActivities.maxOpenEndCalls }
+        return max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
     }
 
     func after(_ delay: Duration, _ work: @escaping @Sendable () -> Void) {
@@ -140,21 +159,21 @@ private struct ActivityKitSystem: LiveSystem {
 
 @available(iOS 16.2, *)
 extension LivePost {
-    fileprivate var content: ActivityContent<LiveAttributes.ContentState> {
+    fileprivate var content: ActivityContent<FramebindLiveUpdateAttributesV1.ContentState> {
         ActivityContent(state: state, staleDate: staleDate)
     }
 }
 
 /// `@unchecked`: ActivityKit does not mark `Activity` as Sendable, and its page names no thread. This
 /// type changes nothing in it. It reads properties that have no setter, and calls `update` and `end`,
-/// which are bound to no actor, so ActivityKit runs them on Swift's shared threads whoever calls.
+/// which are bound to no actor.
 /// Keeping the id alone and looking the activity up again would need no `@unchecked`, but an activity
 /// that just started may not be in the system's list, and an end would then miss it.
 @available(iOS 16.2, *)
 private struct SystemActivity: LiveActivity, @unchecked Sendable {
-    private let activity: Activity<LiveAttributes>
+    private let activity: Activity<FramebindLiveUpdateAttributesV1>
 
-    init(_ activity: Activity<LiveAttributes>) {
+    init(_ activity: Activity<FramebindLiveUpdateAttributesV1>) {
         self.activity = activity
     }
 

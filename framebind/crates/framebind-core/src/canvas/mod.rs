@@ -4,7 +4,7 @@
 //! A canvas is an element whose content is drawn by a callback instead of a background or a
 //! text: a chart, a meter, a spinner. The callback runs inside the paint walk each time the
 //! element is painted, with a painter that maps its shapes onto the scene's primitives
-//! (rounded rects, strokes, lines, shadows, glyphs, icons and clips).
+//! (rounded rects, strokes, lines, shadows, glyphs, icons, pictures and clips).
 //!
 //! # Reactivity
 //!
@@ -23,18 +23,20 @@
 //! effect run does): later changes ask for nothing until the canvas is painted again, and
 //! that paint collects its reads afresh.
 
-use framebind_layout::Frame as LayoutFrame;
+use framebind_layout::LayoutFrame;
 use framebind_render::color::Rgba;
 use framebind_render::geometry::Rect;
-use framebind_render::scene::{Line, Quad, Scene, Shadow};
+use framebind_render::scene::{Line, Picture, Quad, Scene, Shadow};
 use framebind_text::{IconData, TextLayout, TextPainter, TextStyle, TextTurn};
 
 use crate::element::{TextAdjust, wipe};
+use crate::image::cache::{Drawn, ImageCache, ask_for};
 #[cfg(debug_assertions)]
 use crate::reactive::reads_below;
 use crate::reactive::{Scope, Tracker, read_only, untrack};
 use crate::style::{ShadowStyle, fade, length, offset};
-use crate::warnings::warn;
+use crate::view::{Image, ImageFit, fit_picture};
+use crate::warnings::{Warnings, warn};
 
 /// The most points [`Painter::polyline`] draws; the points after them are ignored.
 pub const MAX_POLYLINE_POINTS: usize = 4096;
@@ -51,6 +53,15 @@ pub const MAX_PAINTER_TEXTS: usize = 256;
 /// The warning raised once by a canvas whose paint makes more than [`MAX_PAINTER_TEXTS`] text
 /// calls.
 const TEXTS_CUT: &str = "CanvasTextsCut";
+
+/// The most [`Painter::image`] calls one paint of a canvas draws. Later calls in the same
+/// paint draw nothing, and the canvas raises one `CanvasImagesCut`
+/// [warning](crate::App::take_warnings), once in its life.
+pub const MAX_PAINTER_IMAGES: usize = 64;
+
+/// The warning raised once by a canvas whose paint makes more than [`MAX_PAINTER_IMAGES`]
+/// image calls.
+const IMAGES_CUT: &str = "CanvasImagesCut";
 
 /// How many earlier text calls of the same paint a [`Painter::text`] or
 /// [`Painter::measure_text`] call looks back through for the same text and style, to share its
@@ -114,15 +125,26 @@ impl From<LayoutFrame> for PaintRect {
 /// or width that is not finite, a negative size, radius or blur, a width of 0 or less. A shape
 /// whose colour ends up with an alpha of 0 draws nothing. Finite values are held to
 /// ±[`MAX_DP`](crate::MAX_DP) dp, as element styles are, and so are the positions they make
-/// with the box's own: what reaches the scene is finite and within ±`MAX_DP` × the scale. No
-/// method allocates: a steady canvas draws each frame without touching the heap (a text is
-/// laid out once and kept until it, its style or the user's text settings change).
+/// with the box's own: what reaches the scene is finite and within ±`MAX_DP` × the scale. A
+/// steady canvas draws each frame without touching the heap: a text is laid out once and kept
+/// until it, its style or the user's text settings change, and a picture's cache entry is made
+/// at its first draw and kept while it is drawn. Those first steps, and a picture's arrival,
+/// are events that may allocate; a frame that repeats the last paint allocates nothing.
 ///
 /// [`Visual::opacity`]: crate::Visual::opacity
 pub struct Painter<'a> {
     scene: &'a mut Scene,
     text: &'a mut TextPainter,
     texts: &'a mut Texts,
+    /// The app's image cache, which [`Painter::image`] asks through no signal, and the warnings
+    /// its draws count.
+    images: &'a mut ImageCache,
+    warnings: &'a Warnings,
+    /// This paint's [`Painter::image`] calls so far, against [`MAX_PAINTER_IMAGES`]: a count
+    /// of this paint only, so the painter holds it.
+    pictures: u8,
+    /// Whether the canvas has raised its [`IMAGES_CUT`] warning (kept for its life).
+    pictures_warned: &'a mut bool,
     adjust: TextAdjust,
     /// The box's top-left in dp as `scale` maps it: where the box is drawn, divided by the zoom
     /// of the transforms above it (1 without one), so that `(origin + local) * scale` is
@@ -262,7 +284,7 @@ impl Painter<'_> {
     }
 
     /// Draws `text` on one line with the top-left corner of its line box at `at`. There is no
-    /// wrapping, and a line break cuts the text there with an ellipsis. `style.px` is in dp
+    /// wrapping, and a line break cuts the text there with an ellipsis. `style.size` is in dp
     /// and the text follows the user's text settings as text elements do: it is laid out at
     /// dp × the scale × [`Env::font_scale`](crate::Env::font_scale), at its weight plus the
     /// bold-text adjustment. A [`TextStyle::sensitive`] text is never cached by the text
@@ -325,6 +347,66 @@ impl Painter<'_> {
             return;
         };
         crate::icon::draw(self.scene, self.text, &icon, bounds, 1.0, color);
+    }
+
+    /// Draws `image` fitted into `rect` by `fit`, its corners rounded by `radii` (in dp), as an
+    /// [image element](crate::BuildCx::image) draws it: through the app's image cache, which
+    /// decodes it off the UI thread at about `rect`'s size in px the first time it is drawn.
+    /// Until its picture is on the GPU, and when it fails, it draws nothing; the canvas is
+    /// painted again when the picture arrives. A `rect` with no area, or that cannot be drawn,
+    /// draws nothing and asks the cache for nothing. A canvas faded to opacity 0 does not run
+    /// its paint callback, so its pictures are not asked for, nor decoded, until it fades in
+    /// (an image element asks even while it is faded out).
+    ///
+    /// At most [`MAX_PAINTER_IMAGES`] `image` calls of one paint draw; a later call draws
+    /// nothing (and the canvas warns once). The call reads no signal and sets none: a canvas
+    /// whose pictures are all shown asks for no frame.
+    pub fn image(&mut self, image: &Image, rect: PaintRect, radii: [f32; 4], fit: ImageFit) {
+        // Counted first, so whether this call shows does not move the bound.
+        if !self.take_picture() {
+            return;
+        }
+        let (Some(bounds), Some(radii)) = (self.rect(rect), self.radii(radii)) else {
+            return;
+        };
+        if !(bounds.w > 0.0 && bounds.h > 0.0) {
+            return;
+        }
+        let cover = fit == ImageFit::Cover;
+        let ask = ask_for(bounds.w, bounds.h);
+        let found = self.images.draw(image.handle(), ask, cover, self.warnings);
+        let Drawn::Shown(picture) = found else {
+            return;
+        };
+        let opacity = (self.opacity * 255.0).round().clamp(0.0, 255.0) as u8;
+        if opacity == 0 {
+            return;
+        }
+        let texels = (picture.width_px as f32, picture.height_px as f32);
+        let (bounds, uv) = fit_picture(fit, bounds, texels);
+        self.scene.push_picture(Picture {
+            bounds,
+            uv,
+            radii,
+            opacity,
+            texture: picture.slot,
+            generation: picture.generation,
+            opaque: picture.opaque,
+        });
+    }
+
+    /// Counts one [`Painter::image`] call: false past [`MAX_PAINTER_IMAGES`] in this paint
+    /// (warned once per canvas).
+    fn take_picture(&mut self) -> bool {
+        if usize::from(self.pictures) >= MAX_PAINTER_IMAGES {
+            if !*self.pictures_warned {
+                *self.pictures_warned = true;
+                warn(IMAGES_CUT, 1);
+            }
+            return false;
+        }
+        self.pictures += 1;
+        true
     }
 
     /// Runs `f` with what it draws clipped to `rect` (and still to the box). Coordinates
@@ -407,6 +489,8 @@ pub(crate) struct Canvas {
     #[cfg(debug_assertions)]
     scope: Option<Scope>,
     texts: Texts,
+    /// Whether this canvas has raised its [`IMAGES_CUT`] warning.
+    pictures_warned: bool,
 }
 
 /// Where and how a canvas is painted this time.
@@ -433,12 +517,20 @@ impl Canvas {
             #[cfg(debug_assertions)]
             scope,
             texts: Texts::default(),
+            pictures_warned: false,
         }
     }
 
-    /// Runs the callback into `scene`, clipped by the caller to the box. Must run inside the
-    /// runtime (the paint walk is entered in it).
-    pub fn paint(&mut self, scene: &mut Scene, text: &mut TextPainter, place: Place) {
+    /// Runs the callback into `scene`, clipped by the caller to the box, drawing pictures
+    /// through `images` and counting its warnings in `warnings`. Must run inside the runtime
+    /// (the paint walk is entered in it).
+    pub fn paint(
+        &mut self,
+        scene: &mut Scene,
+        text: &mut TextPainter,
+        (images, warnings): (&mut ImageCache, &Warnings),
+        place: Place,
+    ) {
         let (tracker, binding) = (self.tracker, self.binding);
         #[cfg(debug_assertions)]
         let scope = self.scope;
@@ -447,6 +539,10 @@ impl Canvas {
             scene,
             text,
             texts: &mut self.texts,
+            images,
+            warnings,
+            pictures: 0,
+            pictures_warned: &mut self.pictures_warned,
             adjust: place.adjust,
             origin: place.origin,
             size: place.size,
@@ -584,7 +680,7 @@ impl Texts {
         adjust: TextAdjust,
     ) -> Option<&TextLayout> {
         let text = capped(text);
-        if text.is_empty() || !style.px.is_finite() || style.px <= 0.0 {
+        if text.is_empty() || !style.size.is_finite() || style.size <= 0.0 {
             return None;
         }
         let own = |s: &(Slot, TextTurn)| match &s.0 {

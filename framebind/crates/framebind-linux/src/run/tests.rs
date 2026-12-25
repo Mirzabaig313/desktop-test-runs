@@ -3,6 +3,8 @@
 
 use std::process::Command;
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::PoisonError;
 
 use framebind_host::app_config::{CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE};
 use framebind_host::host::Log;
@@ -11,7 +13,11 @@ use framebind_host::testing::{lines, recording_log};
 use framebind_host::{AppConfig, ZeroOnFreeChoice};
 use framebind_render::renderer_config::RendererConfig;
 
+#[cfg(target_os = "linux")]
+use super::name_app;
 use super::{NO_DISPLAY_EXIT_CODE, X11_UNAVAILABLE_LINE, lab_config, open_display, run, start};
+#[cfg(target_os = "linux")]
+use crate::test_support::{APP_ID, APP_ID_TURN};
 
 fn plain() -> AppConfig {
     AppConfig::new(framebind_gallery::gallery)
@@ -187,4 +193,26 @@ fn another_target_runs_no_event_loop() {
     assert_eq!(code, UNSUPPORTED_PLATFORM_EXIT_CODE);
     assert!(lines(&info_lines).is_empty());
     assert_eq!(lines(&error_lines), [UNSUPPORTED_PLATFORM_LINE]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_identity_names_the_app_to_the_portal() {
+    use framebind_host::app_config::WindowIdentity;
+
+    let _turn = APP_ID_TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = framebind_portal::app_id();
+    name_app(None);
+    assert_eq!(framebind_portal::app_id(), before, "no identity, no id");
+    name_app(Some(WindowIdentity::new("Host test", APP_ID)));
+    assert_eq!(framebind_portal::app_id(), Some(APP_ID));
+}
+
+/// The portal's crate takes every id the start lets through.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_longest_app_id_fits_the_portal() {
+    use framebind_host::app_config::MAX_APP_ID_BYTES;
+
+    assert_eq!(MAX_APP_ID_BYTES, framebind_portal::MAX_APP_ID_BYTES);
 }

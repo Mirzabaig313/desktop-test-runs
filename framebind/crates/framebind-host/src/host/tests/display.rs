@@ -117,10 +117,10 @@ fn page_color_follows_the_installed_look() {
     let config = gallery().with_page_colors(recorded_page);
     let (mut host, probe, _) = attached_with(config);
     let (_, drawn) = draw(&mut host, &probe, 0);
-    assert_eq!(drawn.clear, theme(false).colors.background);
+    assert_eq!(drawn.clear, default_theme(false).colors.background);
     assert_eq!(
         host.core.page_color(false),
-        theme(false).colors.background,
+        default_theme(false).colors.background,
         "the page that was drawn, not the app's choice for a page before one"
     );
     assert_eq!(
@@ -134,7 +134,7 @@ fn page_color_follows_the_installed_look() {
     let other = density_look_page(false, Density::Touch);
     assert_ne!(
         other,
-        theme(false).colors.background,
+        default_theme(false).colors.background,
         "the other look's page differs"
     );
     assert_eq!(host.core.page_color(false), other, "the look that was set");

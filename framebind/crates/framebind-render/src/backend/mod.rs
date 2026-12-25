@@ -271,8 +271,11 @@ pub enum TextureUpload {
     Clear,
     /// Every texel of the color atlas becomes zero (see [`TextureUpload::Clear`]).
     ColorClear,
-    /// A picture slot's step. No backend of this crate draws pictures: Vulkan, Metal and the CPU
-    /// reference drop a picture step without applying it, which wipes a create's pixels.
+    /// A picture slot's step. The Vulkan backend applies the steps its picture plan keeps, a
+    /// texture of its own for each slot; Metal drops a picture step without applying it, which
+    /// wipes a create's pixels. The CPU reference
+    /// ([`ReferenceAtlases::apply`](crate::testing::reference::ReferenceAtlases::apply)) applies
+    /// the steps the picture plan keeps.
     Picture(PictureUpload),
 }
 
@@ -315,18 +318,19 @@ impl TextureUpload {
     }
 }
 
-/// Prints each step's kind, place and size; a region prints its byte count as `data_len`,
-/// never the bytes: glyph pixels can show what text was drawn (rule 7).
+/// Prints each step's kind and size; a region prints its byte count as `data_len`, never the
+/// bytes and never its place in the atlas: glyph pixels, and which cell of the atlas a glyph
+/// took, can show what text was drawn (rule 7).
 impl fmt::Debug for TextureUpload {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TextureUpload::Resize(side) => f.debug_tuple("Resize").field(side).finish(),
             TextureUpload::ColorResize(side) => f.debug_tuple("ColorResize").field(side).finish(),
-            TextureUpload::Region { x, y, w, h, data } => {
-                region_debug(f, "Region", [*x, *y, *w, *h], data.len())
+            TextureUpload::Region { w, h, data, .. } => {
+                region_debug(f, "Region", [*w, *h], data.len())
             }
-            TextureUpload::ColorRegion { x, y, w, h, data } => {
-                region_debug(f, "ColorRegion", [*x, *y, *w, *h], data.len())
+            TextureUpload::ColorRegion { w, h, data, .. } => {
+                region_debug(f, "ColorRegion", [*w, *h], data.len())
             }
             TextureUpload::Clear => f.write_str("Clear"),
             TextureUpload::ColorClear => f.write_str("ColorClear"),
@@ -335,20 +339,18 @@ impl fmt::Debug for TextureUpload {
     }
 }
 
-/// A region as `name { x, y, w, h, data_len }`.
+/// A region as `name { w, h, data_len, .. }`.
 fn region_debug(
     f: &mut fmt::Formatter<'_>,
     name: &str,
-    [x, y, w, h]: [u32; 4],
+    [w, h]: [u32; 2],
     data_len: usize,
 ) -> fmt::Result {
     f.debug_struct(name)
-        .field("x", &x)
-        .field("y", &y)
         .field("w", &w)
         .field("h", &h)
         .field("data_len", &data_len)
-        .finish()
+        .finish_non_exhaustive()
 }
 
 /// A region's bytes are wiped when it goes, however it goes: recorded, superseded in the
@@ -456,11 +458,16 @@ pub struct Warning {
     pub count: u32,
 }
 
-/// What drawing one frame cost.
+/// What drawing one frame cost, and the picture slots it could not fill.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FrameStats {
     /// CPU time spent uploading, recording and submitting the frame, in microseconds.
     pub record_and_submit_us: u32,
+    /// The picture slots marked failed since the last frame's statistics: creates the picture
+    /// plan refused, creates the GPU refused, and slots a frame drew a picture of with no
+    /// texture. The host hands them to the app (`App::pictures_failed`), which decodes each
+    /// picture once more. Empty for a backend that draws no pictures.
+    pub failed_pictures: SlotSet,
 }
 
 /// What a [`Backend::purge`] does: a field bag, built with `..Default::default()`.

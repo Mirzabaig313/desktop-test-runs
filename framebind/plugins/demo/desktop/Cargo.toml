@@ -10,8 +10,8 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
-framebind-plugin-demo = { path = "../rust", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-demo = { path = "../rust", version = "=0.1.0" }
 
 # The device's and the system's names, from the registry. Windows only.
 [target.'cfg(target_os = "windows")'.dependencies]

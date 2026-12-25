@@ -272,6 +272,8 @@ fn header_and_exports_have_the_same_parameters() {
         "framebind_host_accessibility_report",
         "framebind_host_secondary_click",
         "framebind_host_menu_enabled",
+        "framebind_host_create_lab",
+        "framebind_host_lab_tick",
     ] {
         assert!(names.contains(name), "{name} is declared");
     }
@@ -439,6 +441,9 @@ fn header_codes_match_the_rust_codes() {
         ("FRAMEBIND_MENU_SELECT_ALL", codes::MENU_SELECT_ALL),
         ("FRAMEBIND_DEVICE_OTHER", codes::DEVICE_OTHER),
         ("FRAMEBIND_DEVICE_IPHONE", codes::DEVICE_IPHONE),
+        ("FRAMEBIND_LAB_OFF", codes::LAB_OFF),
+        ("FRAMEBIND_LAB_REST", codes::LAB_REST),
+        ("FRAMEBIND_LAB_FRAME", codes::LAB_FRAME),
         ("FRAMEBIND_DENSITY_TOUCH", codes::DENSITY_TOUCH),
         ("FRAMEBIND_DENSITY_COMPACT", codes::DENSITY_COMPACT),
         ("FRAMEBIND_CURSOR_DEFAULT", codes::CURSOR_DEFAULT),

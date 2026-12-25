@@ -63,7 +63,7 @@ fn no_half_with_none_answers_missing_at_once() {
         Err(PluginError::Missing),
         "at once, not at the timeout"
     );
-    assert_eq!(host.log(), ["plugin_halves=0"]);
+    assert!(host.log().is_empty(), "nothing registered, nothing to say");
 }
 
 #[test]

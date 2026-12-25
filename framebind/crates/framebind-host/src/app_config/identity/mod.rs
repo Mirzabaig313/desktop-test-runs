@@ -9,8 +9,9 @@ use std::fmt;
 /// The longest window title, in bytes: the limit of the label `framebind create --name` takes.
 pub const MAX_WINDOW_TITLE_BYTES: usize = 50;
 
-/// The longest app id, in bytes.
-pub const MAX_APP_ID_BYTES: usize = 255;
+/// The longest app id, in bytes: with `.desktop` behind it, a file name of 255 bytes, the longest a
+/// Linux file system takes. A desktop knows a Linux app by its `.desktop` file's name.
+pub const MAX_APP_ID_BYTES: usize = 247;
 
 /// The shortest app id, in bytes: two one-letter segments and their dot. The segment rule of
 /// [`WindowIdentity::is_app_id`] implies it, so no length check of its own refuses a shorter id.

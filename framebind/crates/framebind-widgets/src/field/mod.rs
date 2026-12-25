@@ -48,7 +48,7 @@ const CARET_WIDTH: f32 = 2.0;
 /// How far inside the text area a one-line field keeps its caret, in dp.
 const CARET_INSET: f32 = 8.0;
 /// Half a blink: the caret is on this long, then off this long (Android's 500 ms).
-const BLINK_MS: f32 = 500.0;
+const BLINK_MS: u32 = 500;
 /// The selection's alpha over the primary colour.
 const SELECTION_ALPHA: u8 = 0x55;
 
@@ -413,6 +413,7 @@ fn attach_controls(
         enabled: p.enabled,
         read_only: p.read_only,
         secret_copies: cx.env().secret_copies,
+        has_caret_handle: cx.env().caret_handle,
         copy_allowed: p.copy_allowed,
     };
     children.extend(menu::build(cx, field, controls));

@@ -14,6 +14,7 @@ error.rs: enum PickError
 lib.rs: FilePicker::new
 lib.rs: FilePicker::pick
 lib.rs: const CHANNEL
+lib.rs: mod platform
 lib.rs: struct FilePicker
 lib.rs: use error::PickError
 lib.rs: use limits::MAX_FILE_NAME_BYTES
@@ -36,3 +37,38 @@ picked.rs: PickedFile::into_bytes
 picked.rs: PickedFile::mime_type
 picked.rs: PickedFile::name
 picked.rs: struct PickedFile
+platform/cancel.rs: PickCancel::is_cancelled
+platform/cancel.rs: PickCancel::on_cancel
+platform/cancel.rs: struct PickCancel
+platform/engine.rs: FilePickerEngine::new
+platform/engine.rs: PickedItem::read
+platform/engine.rs: PickerSource::show
+platform/engine.rs: Shown::Closed
+platform/engine.rs: Shown::Picked
+platform/engine.rs: enum Shown
+platform/engine.rs: struct FilePickerEngine
+platform/engine.rs: trait PickedItem
+platform/engine.rs: trait PickerSource
+platform/mod.rs: use cancel::PickCancel
+platform/mod.rs: use crate::wire::ErrorCode
+platform/mod.rs: use crate::wire::PICK
+platform/mod.rs: use engine::FilePickerEngine
+platform/mod.rs: use engine::PickedItem
+platform/mod.rs: use engine::PickerSource
+platform/mod.rs: use engine::Shown
+platform/mod.rs: use read::ItemReader
+platform/mod.rs: use read::READ_CHUNK_BYTES
+platform/mod.rs: use reply::PickReply
+platform/read.rs: ItemReader::read
+platform/read.rs: const READ_CHUNK_BYTES
+platform/read.rs: struct ItemReader
+platform/reply.rs: struct PickReply
+wire/mod.rs: ErrorCode::BadType
+wire/mod.rs: ErrorCode::Busy
+wire/mod.rs: ErrorCode::Cancelled
+wire/mod.rs: ErrorCode::TooLarge
+wire/mod.rs: ErrorCode::Unreadable
+wire/mod.rs: ErrorCode::code
+wire/mod.rs: ErrorCode::message
+wire/mod.rs: const PICK
+wire/mod.rs: enum ErrorCode

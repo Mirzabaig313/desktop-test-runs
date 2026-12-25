@@ -12,7 +12,7 @@ use framebind_text::Font;
 static HEAP: CountingAllocator = CountingAllocator;
 
 /// M+ 1p Regular in full (Latin, Cyrillic and Japanese; 1.7 MB), the gallery's font.
-const FULL_FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FULL_FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 /// The heap operations of `Font::from_bytes` on the fixture font (M+ 1p, Latin only). Recorded
 /// 2026-12-21 (debug, aarch64-apple-darwin; the model on read-fonts 0.47.0 and harfrust

@@ -29,7 +29,7 @@ fn list_items(p: &mut Phone, list: &str) -> (Vec<String>, Option<usize>) {
 
 #[test]
 fn lists_page_is_after_list_on_home() {
-    assert_eq!(Page::ALL.len(), 11);
+    assert_eq!(Page::ALL.len(), 12);
     assert_eq!(&Page::ALL[..2], &[Page::List, Page::Lists]);
     assert_eq!(Page::Lists.title(), "Lists");
     assert_eq!(Page::Lists.subtitle(), "Mixed rows, grids, sections");
@@ -42,7 +42,7 @@ fn lists_page_is_after_list_on_home() {
     let (titles, size) = list_items(&mut p, "Pages");
     let list = titles.iter().position(|t| t == "List").expect("List row");
     assert_eq!(titles[list + 1], "Lists", "{titles:?}");
-    assert_eq!(size, Some(11), "a list of eleven");
+    assert_eq!(size, Some(12), "a list of twelve");
 }
 
 #[test]

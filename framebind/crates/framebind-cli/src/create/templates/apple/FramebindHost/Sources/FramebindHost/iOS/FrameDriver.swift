@@ -34,6 +34,10 @@ final class FrameDriver {
         self.session = session
         let link = CADisplayLink(target: LinkTarget(self), selector: #selector(LinkTarget.tick(_:)))
         link.isPaused = true
+        // Without a range the system runs the link at 60 Hz on a 120 Hz iPhone (measured on an
+        // iPhone 16 Pro), also with `CADisableMinimumFrameDurationOnPhone` in the Info.plist,
+        // which this range needs. A 60 Hz display keeps its rate.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         // `.common`, so frames keep coming while a touch or a live window resize is tracked.
         link.add(to: .main, forMode: .common)
         self.link = link

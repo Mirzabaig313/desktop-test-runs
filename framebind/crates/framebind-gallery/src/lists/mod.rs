@@ -4,11 +4,10 @@
 //! tree for both layouts. `data` holds the fixtures the screens share with the Compose twin.
 
 use framebind_core::View;
-use framebind_widgets::{
-    ColorRole, ListRow, SPACE, column, icons, list_row, list_section, scroll_view,
-};
+use framebind_widgets::{ColorRole, ListRow, icons, list_row, list_section};
 
 use crate::home::room_below;
+use crate::layout::fixed_bar_page;
 use crate::{Gallery, top_bar};
 
 pub(crate) mod data;
@@ -19,14 +18,11 @@ const SCREENS_LABEL: &str = "Screens";
 
 /// The page, at the top of a screen of its own.
 pub(crate) fn screen(g: Gallery) -> impl View {
-    column((
+    fixed_bar_page(
         top_bar(g, "Lists"),
-        scroll_view((column((screens_section(g), room_below()))
-            .gap(SPACE.m)
-            .padding_xy(SPACE.l, 0.0),))
-        .under_bars(),
-    ))
-    .grow(1.0)
+        (screens_section(g), room_below()),
+        None,
+    )
 }
 
 fn screens_section(g: Gallery) -> impl View {

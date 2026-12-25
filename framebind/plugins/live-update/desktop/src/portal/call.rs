@@ -1,5 +1,5 @@
-//! One method call to the portal, sent apart from the wait for its answer: a post that its show
-//! gave up on can still be heard, and no text is kept for that ([`Answer`] holds a number).
+//! The method calls to the portal, sent apart from the wait for their answers: a post that its show
+//! gave up on can still be heard, and no text is kept for that ([`Answers`] holds numbers).
 
 use std::num::NonZeroU32;
 
@@ -44,6 +44,8 @@ const NO_REPLY: &str = "org.freedesktop.DBus.Error.NoReply";
 pub(super) enum Failure {
     /// There is no bus, no portal, or none with notifications for this app.
     NoNotifications,
+    /// There is a portal, and it did not start. What it posted before can be on screen.
+    CannotStart,
     /// The portal does not know a key or a value of the notification.
     InvalidArgument,
     /// The connection ended.
@@ -60,11 +62,11 @@ impl Failure {
             return Failure::Failed;
         };
         let name = name.as_str();
-        if NO_NOTIFICATIONS.contains(&name)
-            || REFUSALS.contains(&name)
-            || CANNOT_START.iter().any(|start| name.starts_with(start))
-        {
+        if NO_NOTIFICATIONS.contains(&name) || REFUSALS.contains(&name) {
             return Failure::NoNotifications;
+        }
+        if CANNOT_START.iter().any(|start| name.starts_with(start)) {
+            return Failure::CannotStart;
         }
         match name {
             INVALID_ARGUMENT => Failure::InvalidArgument,
@@ -79,28 +81,70 @@ impl Failure {
     }
 }
 
-/// The answer that a sent call waits for. It comes only while something drives the connection.
-pub(super) struct Answer {
+/// The answers that sent calls wait for. They come only while something drives the connection.
+///
+/// All come over one stream: `zbus` stops reading the socket when any stream of a connection is
+/// full, so a second one that nobody reads could hold every answer back.
+pub(super) struct Answers {
     messages: MessageStream,
-    serial: NonZeroU32,
+    awaited: Vec<NonZeroU32>,
 }
 
-impl Answer {
-    pub(super) async fn wait(&mut self) -> Result<Message, Failure> {
-        while let Some(message) = self.messages.next().await {
-            let message = message.map_err(|_| Failure::Disconnected)?;
-            if message.header().reply_serial() != Some(self.serial) {
-                continue;
-            }
-            return match message.message_type() {
-                Type::Error => Err(Failure::of(&message.into())),
-                _ => Ok(message),
-            };
+impl Answers {
+    /// Made before the calls are sent, so that no answer is missed.
+    pub(super) fn of(connection: &Connection) -> Answers {
+        Answers {
+            messages: MessageStream::from(connection),
+            awaited: Vec::new(),
         }
-        Err(Failure::Disconnected)
     }
 
-    /// The connection that the answer comes over.
+    /// Sends `message`. The portal gets one connection's calls in the order they were sent.
+    pub(super) async fn send(
+        &mut self,
+        link: &Link,
+        message: zbus::Result<Message>,
+    ) -> Result<(), Failure> {
+        let message = message.map_err(|_| Failure::Failed)?;
+        let connection = self.connection();
+        let sending = Sending {
+            link,
+            connection: &connection,
+        };
+        connection
+            .send(&message)
+            .await
+            .map_err(|_| Failure::Disconnected)?;
+        std::mem::forget(sending);
+        self.awaited.push(message.primary_header().serial_num());
+        Ok(())
+    }
+
+    /// Whether a call was sent that has no answer.
+    pub(super) fn is_awaited(&self) -> bool {
+        !self.awaited.is_empty()
+    }
+
+    /// Waits until every call has its answer, or one has an error: the last answer.
+    pub(super) async fn wait(&mut self) -> Result<Option<Message>, Failure> {
+        let mut last = None;
+        while !self.awaited.is_empty() {
+            let message = self.messages.next().await;
+            let message = message.and_then(Result::ok).ok_or(Failure::Disconnected)?;
+            let serial = message.header().reply_serial();
+            let Some(at) = self.awaited.iter().position(|own| Some(*own) == serial) else {
+                continue;
+            };
+            self.awaited.swap_remove(at);
+            if message.message_type() == Type::Error {
+                return Err(Failure::of(&message.into()));
+            }
+            last = Some(message);
+        }
+        Ok(last)
+    }
+
+    /// The connection that the answers come over.
     pub(super) fn connection(&self) -> Connection {
         Connection::from(&self.messages)
     }
@@ -114,27 +158,6 @@ pub(super) fn method(
     Message::method_call(PORTAL_PATH, method)?
         .destination(PORTAL)?
         .interface(interface)
-}
-
-/// Sends `message`. The portal gets one connection's calls in the order they were sent.
-pub(super) async fn send(
-    link: &Link,
-    connection: &Connection,
-    message: zbus::Result<Message>,
-) -> Result<Answer, Failure> {
-    let message = message.map_err(|_| Failure::Failed)?;
-    let answer = Answer {
-        // Before the call, so its answer is not missed.
-        messages: MessageStream::from(connection),
-        serial: message.primary_header().serial_num(),
-    };
-    let sending = Sending { link, connection };
-    connection
-        .send(&message)
-        .await
-        .map_err(|_| Failure::Disconnected)?;
-    std::mem::forget(sending);
-    Ok(answer)
 }
 
 /// A message on its way to the socket. One that is dropped may be written in part, and the bus

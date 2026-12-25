@@ -89,10 +89,13 @@ fn refused_actions_return_false_and_raise_nothing() {
     assert!(!host.core.frame_due);
     assert_eq!(host.a11y.trees_built(), built, "refusals build no tree");
 
-    // The home screen is covered by the List page: its Add one is gone. (Frames go on after
-    // the scroll's, which may have run to frame 600.)
+    // The home screen is covered by the List page: its Add one is gone. The List row is found
+    // by its label once a page up brings it back on screen, wherever the page down left it.
+    // (Frames go on after the scroll's, which may have run to frame 600.)
+    let from = scroll_up_to(&mut host, home, "List", 700);
+    let tree = host.core.app.accessibility_tree();
     assert!(act(&mut host, Action::Click, node_labelled(&tree, "List")));
-    settle(&mut host, 700);
+    settle(&mut host, from);
     drop(host.a11y_events());
     assert!(!act(&mut host, Action::Click, plus));
     assert!(
@@ -100,6 +103,40 @@ fn refused_actions_return_false_and_raise_nothing() {
         "no click event for a refused click"
     );
     assert!(!host.core.frame_due);
+}
+
+/// Whether the node labelled `label` lies inside the visible box of the scroller `home`.
+fn shows_in(tree: &TreeUpdate, home: NodeId, label: &str) -> bool {
+    let bounds = |id: NodeId| {
+        tree.nodes
+            .iter()
+            .find(|(i, _)| *i == id)
+            .and_then(|(_, n)| n.bounds())
+    };
+    let row = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some(label))
+        .and_then(|(_, n)| n.bounds());
+    match (row, bounds(home)) {
+        (Some(row), Some(view)) => row.y0 >= view.y0 && row.y1 <= view.y1,
+        _ => false,
+    }
+}
+
+/// Scrolls the home screen `home` up a page at a time, frames from `from` on, until the node
+/// labelled `label` shows whole; returns the first frame number after the last scroll.
+fn scroll_up_to(host: &mut Host, home: NodeId, label: &str, mut from: i64) -> i64 {
+    for _ in 0..4 {
+        if shows_in(&host.core.app.accessibility_tree(), home, label) {
+            return from;
+        }
+        assert!(act(host, Action::ScrollUp, home), "a page up");
+        settle(host, from);
+        drop(host.a11y_events());
+        from += 600;
+    }
+    panic!("{label} never shows on the home screen");
 }
 
 #[test]

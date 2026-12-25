@@ -153,10 +153,10 @@ fn timers_read_the_value_of_their_view() {
             move |cx: &mut BuildCx| {
                 let root = cx.element();
                 let made = Rc::clone(&f);
-                after(10.0, move || made.borrow_mut().push(level()));
+                after(10, move || made.borrow_mut().push(level()));
                 cx.on_tap(root, move || {
                     let f = Rc::clone(&f);
-                    after(10.0, move || f.borrow_mut().push(level()));
+                    after(10, move || f.borrow_mut().push(level()));
                 });
                 root
             }

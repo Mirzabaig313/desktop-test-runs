@@ -15,8 +15,8 @@ use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
 use super::{premul, quads};
 use crate::{
-    ColorRole, DEFAULT_LOOK, ListRow, LookInput, Theme, column, icons, list_row, list_row_height,
-    list_section, switch_row, theme, virtual_list,
+    ColorRole, DEFAULT_LOOK, ListRow, LookInput, Theme, column, default_theme, icons, list_row,
+    list_row_height, list_section, switch_row, virtual_list,
 };
 
 const SCALE: f32 = 2.0;
@@ -135,7 +135,7 @@ fn glass_colors(app: &TestApp) -> Vec<[f32; 4]> {
 
 /// The quads in the colour of `role`, light theme.
 fn quads_of(app: &TestApp, role: ColorRole) -> Vec<QuadInstance> {
-    let want = premul(theme(false).colors.get(role));
+    let want = premul(default_theme(false).colors.get(role));
     quads(app).into_iter().filter(|q| q.fill == want).collect()
 }
 
@@ -360,7 +360,7 @@ fn a_disabled_row_ignores_taps_and_keys() {
 #[test]
 fn soft_section_draws_the_card_level() {
     let f = fixture();
-    let (t, g) = (theme(false), group(&f.app));
+    let (t, g) = (default_theme(false), group(&f.app));
     assert_eq!(g.radii, [t.levels.card.radius * SCALE; 4]);
     assert_eq!(t.levels.card.radius, 16.0);
     assert_eq!(g.border_width, SCALE, "a 1 dp line");
@@ -380,7 +380,7 @@ fn separators_stop_at_the_last_row() {
 #[test]
 fn a_separator_starts_at_the_text_of_the_row_below() {
     let f = fixture();
-    let (list, left) = (theme(false).controls.list, group(&f.app).bounds[0]);
+    let (list, left) = (default_theme(false).controls.list, group(&f.app).bounds[0]);
     let starts: Vec<f32> = separators(&f.app)
         .iter()
         .map(|q| (q.bounds[0] - left) / SCALE)
@@ -416,7 +416,7 @@ fn a_switch_row_in_a_section_gets_the_default_separator() {
     let left = group(&app).bounds[0];
     let lines = separators(&app);
     assert_eq!(lines.len(), 1);
-    let inset = theme(false).controls.list.separator_inset;
+    let inset = default_theme(false).controls.list.separator_inset;
     assert_eq!((lines[0].bounds[0] - left) / SCALE, inset);
     assert_eq!(app.nodes(&Finder::label("Settings")).len(), 1);
 }
@@ -436,7 +436,7 @@ fn soft_tile_is_neutral_for_every_role() {
         .collect();
     let mut app = TestApp::from_config(config(), move || column((list_section("Pages", rows),)));
     app.settle();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let tiles: Vec<_> = quads(&app)
         .into_iter()
         .filter(|q| q.radii == [9.0 * SCALE; 4] && q.bounds[2] == 32.0 * SCALE)
@@ -455,7 +455,7 @@ fn soft_tile_is_neutral_for_every_role() {
 #[test]
 fn selected_row_draws_the_tint_and_check() {
     let mut f = fixture();
-    let (c, chosen) = (theme(false).colors, f.chosen);
+    let (c, chosen) = (default_theme(false).colors, f.chosen);
     let tinted = |f: &Fixture| row_fills(&f.app, ColorRole::AccentTint).len();
     let checks = |f: &Fixture| {
         glass_colors(&f.app)
@@ -515,7 +515,7 @@ fn end_check_fixture() -> (TestApp, Signal<bool>) {
 fn time_end_px(app: &mut TestApp, name: &str) -> f32 {
     let bounds = app.node(&row(name)).bounds_dp;
     let (top, bottom) = (bounds.y0 as f32 * SCALE, bounds.y1 as f32 * SCALE);
-    let muted = premul(theme(false).colors.on_surface_muted);
+    let muted = premul(default_theme(false).colors.on_surface_muted);
     testing::instances(app.scene())
         .glyphs
         .iter()
@@ -529,7 +529,7 @@ fn a_row_without_an_end_check_draws_none_and_keeps_no_room() {
     let (mut app, on) = end_check_fixture();
     app.update(|| on.set(true));
     app.settle();
-    let primary = premul(theme(false).colors.primary);
+    let primary = premul(default_theme(false).colors.primary);
     let checks = glass_colors(&app).iter().filter(|g| **g == primary).count();
     assert_eq!(checks, 1, "only the row with the default end check");
     assert_eq!(
@@ -542,7 +542,7 @@ fn a_row_without_an_end_check_draws_none_and_keeps_no_room() {
         Some(true),
         "and both selected to accessibility services"
     );
-    let list = theme(false).controls.list;
+    let list = default_theme(false).controls.list;
     let room = (16.0 + list.leading_gap) * SCALE;
     let (kept, tight) = (
         time_end_px(&mut app, "Kept"),
@@ -610,7 +610,7 @@ fn a_row_outside_a_section_has_square_corners() {
 #[test]
 fn focused_row_draws_the_inset_ring() {
     let mut f = fixture();
-    let (c, controls) = (theme(false).colors, theme(false).controls);
+    let (c, controls) = (default_theme(false).colors, default_theme(false).controls);
     let rings = |f: &Fixture| -> Vec<QuadInstance> {
         quads(&f.app)
             .into_iter()
@@ -639,7 +639,7 @@ fn count_and_value_are_muted_text() {
         column((list_section("Pages", vec![list_row("A").value("9").on_tap(|| {})]).count("9"),))
     });
     app.settle();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let colors = glass_colors(&app);
     assert!(colors.contains(&premul(c.on_surface_muted)));
     assert!(
@@ -706,7 +706,7 @@ fn truncate_cuts_each_text_to_one_line() {
         let b = app.node(&Finder::label(long)).bounds_dp;
         (b.y1 - b.y0) as f32
     };
-    let t = theme(false);
+    let t = default_theme(false);
     assert_eq!(height(true), list_row_height(&t, 1.0, 1), "one line");
     assert!(height(false) > height(true), "it wraps without");
 }
@@ -782,7 +782,7 @@ fn dark_mode_repaints_the_list_without_rebuild() {
     let mut f = fixture();
     let before = f.app.counts();
     let tile = |f: &Fixture, dark: bool| {
-        let want = premul(theme(dark).colors.fill);
+        let want = premul(default_theme(dark).colors.fill);
         quads(&f.app).iter().any(|q| q.fill == want)
     };
     f.app.app_mut().set_system_dark(true);
@@ -831,7 +831,7 @@ fn rows_follow_bold_text_without_rebuild() {
 #[test]
 fn tile_list_at_rest_allocates_nothing() {
     let mut app = TestApp::from_config(config(), || {
-        let height = list_row_height(&theme(false), 1.0, 2);
+        let height = list_row_height(&default_theme(false), 1.0, 2);
         virtual_list(
             || 200,
             height,

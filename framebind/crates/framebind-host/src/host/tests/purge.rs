@@ -128,7 +128,7 @@ fn is_background_purge(call: &Call) -> bool {
 }
 
 /// The purges the host has handed to its render thread so far.
-fn handed(host: &TestHost) -> u64 {
+pub(super) fn handed(host: &TestHost) -> u64 {
     host.core
         .render
         .as_ref()
@@ -189,7 +189,7 @@ fn a_background_frame_draws_nothing_off_the_heap() {
     host.foreground(false);
     host.core.app.update(|| {
         handles.locked.set(true);
-        framebind_core::after(10.0, || {});
+        framebind_core::after(10, || {});
     });
     let submitted = host.submitted_frames();
     let mut wanted = true;

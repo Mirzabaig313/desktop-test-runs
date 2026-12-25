@@ -96,7 +96,7 @@ enum ByHand {
 impl ByHand {
     fn follow(self, target: impl Fn() -> f32 + 'static) -> Animated {
         match self {
-            ByHand::Tween => tween(target, Tween::new(TWEEN_MS as f32, Easing::FastOutSlowIn)),
+            ByHand::Tween => tween(target, Tween::new(TWEEN_MS, Easing::FastOutSlowIn)),
             ByHand::Spring => spring(target, SpringConfig::new(400.0, 1.0)),
         }
     }

@@ -23,11 +23,11 @@ use framebind_core::{
 use framebind_widgets::{
     ColorRole, ListRow, SPACE, SwipeEdge, SwipeRow, VirtualList, avatar, chip, chip_row, column,
     list_row, list_row_height, search_field, snackbar, snackbar_host, swipe_row, theme_source,
-    top_bar, virtual_list,
+    virtual_list,
 };
 
 use crate::Gallery;
-use crate::layout::by_layout;
+use crate::layout::{by_layout, page_bar};
 use crate::list_data::{self, Filter, ListModel};
 use crate::list_glass;
 
@@ -53,26 +53,11 @@ pub(crate) struct ListState {
 thread_local! {
     /// The state of the List page built last, for the tests to drive.
     static PROBE: Cell<Option<ListState>> = const { Cell::new(None) };
-    /// How many times this thread built the page, and how many times its list of rows.
-    static BUILDS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
 }
 
 #[cfg(test)]
 pub(crate) fn probe() -> Option<ListState> {
     PROBE.with(Cell::get)
-}
-
-/// How many times this thread built the page.
-#[cfg(test)]
-pub(crate) fn builds() -> u32 {
-    BUILDS.with(|builds| builds.get().0)
-}
-
-/// How many times this thread built the list of rows: once for the page, and again when the row
-/// height changes.
-#[cfg(test)]
-pub(crate) fn list_builds() -> u32 {
-    BUILDS.with(|builds| builds.get().1)
 }
 
 /// Runs in the screen's own scope (see [`Navigator::push`](framebind_widgets::Navigator::push)).
@@ -91,7 +76,7 @@ pub(crate) fn screen_at(g: Gallery, offset: Signal<f32>) -> impl View {
     #[cfg(test)]
     {
         PROBE.with(|probe| probe.set(Some(state)));
-        BUILDS.with(|builds| builds.set((builds.get().0 + 1, builds.get().1)));
+        crate::build_counts::bump(crate::build_counts::Tree::List);
     }
     // The state and the snackbar host sit outside the layout's switch, so a switch keeps the
     // rows, the selection and a snackbar on screen.
@@ -113,15 +98,16 @@ fn tree(g: Gallery, s: ListState) -> impl View {
     .grow(1.0)
 }
 
-/// The top bar: a large title where the page is a root of the sidebar form, else the standard bar with
-/// Back. While a row is selected its Back arrow clears the selection, as system Back does
-/// (see [`back_catcher`]); the next press pops.
+/// The top bar ([`page_bar`]): a large title where the page is a root of the sidebar form, else the
+/// standard bar with Back. While a row is selected its Back arrow clears the selection, as system
+/// Back does (see [`back_catcher`]); the next press pops.
 pub(crate) fn bar(g: Gallery, model: ListModel) -> impl View {
-    let bar = top_bar("List");
-    if !g.is_pushed() {
-        return bar.large();
+    let pushed = g.is_pushed();
+    let bar = page_bar(g, "List", pushed);
+    if !pushed {
+        return bar;
     }
-    bar.back(g.nav).on_back(move || {
+    bar.on_back(move || {
         let selecting = model.selecting();
         if selecting {
             model.clear_selection();
@@ -190,7 +176,7 @@ pub(crate) fn back_catcher(model: ListModel) -> impl View {
 fn rows(s: ListState) -> impl View {
     rows_by_height(s.offset, move |height| {
         #[cfg(test)]
-        BUILDS.with(|builds| builds.set((builds.get().0, builds.get().1 + 1)));
+        crate::build_counts::bump(crate::build_counts::Tree::ListRows);
         virtual_list(
             move || s.model.visible_len(),
             height,

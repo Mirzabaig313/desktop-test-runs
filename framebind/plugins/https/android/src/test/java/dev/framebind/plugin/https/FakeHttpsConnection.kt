@@ -288,7 +288,7 @@ internal class Harness(
     private val scriptOf: (URL) -> Script = { script },
     concurrency: Int = HttpsPlugin.DEFAULT_CONCURRENCY,
 ) {
-    val host = TestPluginHost(sensitive = true, scheduleLimit = scheduleLimit)
+    val host = TestPluginHost(scheduleLimit = scheduleLimit)
     val opened: MutableList<FakeHttpsConnection> = Collections.synchronizedList(ArrayList())
     val allocated: MutableList<ByteArray> = Collections.synchronizedList(ArrayList())
     val urls: MutableList<String> = Collections.synchronizedList(ArrayList())

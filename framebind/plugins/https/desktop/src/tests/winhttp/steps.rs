@@ -10,8 +10,8 @@ use super::super::{
     DELETE, GET, IO, PATCH, POST, PUT, TOO_LARGE, VECTOR_HOSTS, Wire, code, half_on, lock,
 };
 use crate::engine::{Exchange, Stack, Transfer};
-use crate::winhttp_rules::progress::{Bounds, Operation, Progress, Report};
-use crate::winhttp_rules::steps::{BUFFER_BYTES, Origin, RequestCalls, run};
+use crate::winhttp_rules::progress::{Operation, Progress, Report};
+use crate::winhttp_rules::steps::{BUFFER_BYTES, Origin, RequestCalls, run_task};
 use crate::winhttp_rules::text::WideText;
 use framebind_test::plugin::half::HalfDriver;
 
@@ -28,6 +28,8 @@ struct Script {
     faults: Vec<(&'static str, Fault)>,
     /// What WinHTTP says about who answered.
     origin: Result<Origin, u32>,
+    /// The first try finds a connection that an earlier request kept, and `faults` are that try's.
+    has_kept: bool,
 }
 
 /// An answer that came from the server over TLS.
@@ -58,10 +60,16 @@ fn answering(head: &str, body: &[&[u8]]) -> Script {
         body: body.iter().map(|piece| piece.to_vec()).collect(),
         faults: Vec::new(),
         origin: Ok(FROM_THE_SERVER),
+        has_kept: false,
     }
 }
 
 impl Script {
+    fn on_a_kept_connection(mut self) -> Script {
+        self.has_kept = true;
+        self
+    }
+
     fn with(mut self, step: &'static str, fault: Fault) -> Script {
         self.faults.push((step, fault));
         self
@@ -106,6 +114,9 @@ impl FakeCalls {
 impl RequestCalls for FakeCalls {
     fn send(&mut self, body_len: u32) -> Result<(), u32> {
         self.note(format!("send {body_len}"));
+        if !self.script.has_kept {
+            self.progress.take(Report::Connecting);
+        }
         self.progress.take(Report::Sending);
         self.step("send", Operation::Send, 0)
     }
@@ -151,17 +162,26 @@ struct FakeWinHttp {
 
 impl Transfer for FakeWinHttp {
     fn perform(&self, task: &TaskSpec, exchange: &mut Exchange<'_>) -> Result<(), ErrorCode> {
-        let bounds = Bounds::starting_now(task);
-        let progress = Arc::new(Progress::default());
-        let mut calls = FakeCalls {
-            script: self.script.clone(),
-            progress: Arc::clone(&progress),
-            buffer: Vec::new(),
-            log: Arc::clone(&self.log),
-        };
-        let woken = Arc::clone(&progress);
-        exchange.on_stop(Arc::new(move || woken.wake()));
-        run(&mut calls, &progress, &bounds, task, exchange)
+        run_task(task, exchange, |is_again| {
+            let progress = Arc::new(Progress::default());
+            let mut script = self.script.clone();
+            if is_again {
+                lock(&self.log).push("again".to_owned());
+                if std::mem::take(&mut script.has_kept) {
+                    script.faults.retain(|(step, _)| step.starts_with("again "));
+                    for (step, _) in &mut script.faults {
+                        *step = step.trim_start_matches("again ");
+                    }
+                }
+            }
+            let calls = FakeCalls {
+                script,
+                progress: Arc::clone(&progress),
+                buffer: Vec::new(),
+                log: Arc::clone(&self.log),
+            };
+            Ok((calls, progress))
+        })
     }
 
     fn close(&self) {}
@@ -414,4 +434,65 @@ fn a_cut_body_is_an_error() {
     let head = format!("{head}\r\nContent-Encoding: gzip");
     let named = Wire::new(GET).header("Accept-Encoding", b"gzip");
     assert_eq!(failed(answering(&head, &[b"abc"]), &named).0, IO);
+}
+
+/// `ERROR_WINHTTP_CONNECTION_ERROR` and `ERROR_WINHTTP_INVALID_SERVER_RESPONSE`: a kept connection
+/// that the server closed with no answer.
+const DEAD: [u32; 2] = [12_030, 12_152];
+
+#[test]
+fn a_get_on_a_dead_connection_goes_out_again() {
+    for error in DEAD {
+        for (step, first) in [
+            ("send", &["send 0"][..]),
+            ("receive", &["send 0", "receive"]),
+        ] {
+            let script = answering(OK, &[b"ab"]).on_a_kept_connection();
+            let (driver, log) = driver(script.with(step, Fault::Failed(error)));
+            let reply = driver.call(SEND, Wire::new(GET).encode()).answer();
+            assert_eq!(body_of(&reply.expect("a reply")), b"ab");
+            let second = ["again", "send 0", "receive", "read", "read"];
+            assert_eq!(*lock(&log), [first, &second[..]].concat(), "{step} {error}");
+        }
+    }
+}
+
+#[test]
+fn the_second_try_is_the_last() {
+    for error in DEAD {
+        let script = answering(OK, &[b"ab"]).on_a_kept_connection();
+        let script = script.with("receive", Fault::Failed(error));
+        let script = script.with("again receive", Fault::Failed(error));
+        let (code, calls) = failed(script, &Wire::new(GET));
+        let want = ["send 0", "receive", "again", "send 0", "receive"];
+        assert_eq!((code, calls), (IO, want.map(str::to_owned).to_vec()));
+    }
+}
+
+#[test]
+fn no_other_request_goes_out_again() {
+    let once = |script: Script, wire: &Wire| {
+        let (_, calls) = failed(script, wire);
+        assert!(!calls.contains(&"again".to_owned()), "{calls:?}");
+    };
+    let kept = || answering(OK, &[b"ab"]).on_a_kept_connection();
+    for error in DEAD {
+        let dead = Fault::Failed(error);
+        for method in [POST, PUT, PATCH, DELETE] {
+            once(kept().with("receive", dead), &Wire::new(method));
+            once(kept().with("receive", dead), &with_body(method, 3));
+        }
+        // Its own new connection failed.
+        let get = Wire::new(GET);
+        once(answering(OK, &[b"ab"]).with("receive", dead), &get);
+        // Part of an answer came.
+        once(kept().with("read", dead), &get);
+    }
+    // A time-out, a certificate that is not trusted, and an error the half does not know.
+    for error in [12_002, 12_175, 12_999] {
+        once(
+            kept().with("receive", Fault::Failed(error)),
+            &Wire::new(GET),
+        );
+    }
 }

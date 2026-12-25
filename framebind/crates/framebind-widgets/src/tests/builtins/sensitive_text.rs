@@ -3,7 +3,8 @@
 use accesskit::Role;
 use framebind_core::testing::instances;
 use framebind_core::{
-    BuildCx, Dimension, ElementId, GlassStyle, LayoutStyle, Offsets, Position, Rgba, View, Visual,
+    BuildCx, Dimension, ElementId, GlassModel, GlassStyle, LayoutStyle, Offsets, Position, Rgba,
+    View, Visual,
 };
 use framebind_test::{Finder, TestApp};
 
@@ -58,7 +59,8 @@ fn bar_over_is_solid(code: fn() -> Text) -> Option<bool> {
                 ..LayoutStyle::default()
             });
             let white = |alpha| Rgba(255, 255, 255, alpha);
-            let glass = GlassStyle::new(white(60), white(255)).with_blur_dp(12.0);
+            let blurred = GlassModel::IDENTITY.with_blur_dp(12.0);
+            let glass = GlassStyle::new(white(60), white(255)).with_model(blurred, blurred);
             cx.bind_visual(bar, move || Visual::default().glass(glass));
             cx.set_children(root, &[code, bar]);
             root

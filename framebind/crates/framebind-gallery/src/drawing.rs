@@ -15,7 +15,7 @@ use framebind_core::{
 };
 use framebind_widgets::{
     ButtonVariant, ColorRole, Flex, LookInput, RADIUS, SPACE, Theme, TypeRole, button, card,
-    column, icons, row, scroll_view, text, theme, theme_override, width_layout,
+    column, default_theme, icons, row, scroll_view, text, theme_override, width_layout,
 };
 
 use crate::{Gallery, card_header, top_bar};
@@ -105,7 +105,7 @@ fn chart(seed: Signal<u32>) -> impl View {
             ..LayoutStyle::default()
         };
         let c = cx.canvas(style, move |p| {
-            let t = theme(dark.get());
+            let t = default_theme(dark.get());
             let colors = t.colors;
             let values = series(seed.get());
             let (w, h) = p.size();
@@ -209,7 +209,7 @@ fn shape_canvas(shape: Shape) -> impl View {
             ..LayoutStyle::default()
         };
         let c = cx.canvas(style, move |p| {
-            let colors = theme(dark.get()).colors;
+            let colors = default_theme(dark.get()).colors;
             let (w, h) = p.size();
             let all = PaintRect::new(0.0, 0.0, w, h);
             match shape {
@@ -270,7 +270,9 @@ fn icons_card() -> impl View {
 fn icon_tile(icon: IconData, size: f32, role: ColorRole) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let dark = cx.env().dark;
-        let e = cx.icon(icon, size, move || theme(dark.get()).colors.get(role));
+        let e = cx.icon(icon, size, move || {
+            default_theme(dark.get()).colors.get(role)
+        });
         cx.bind_semantics(e, move || Semantics {
             role: Role::Image,
             label: Some(icon.name.to_owned()),

@@ -3,7 +3,7 @@
 use framebind_android::LabScreen;
 use framebind_core::testing::instances;
 use framebind_core::{BackEvent, View};
-use framebind_gallery::{Layout, gallery_with_looks};
+use framebind_gallery::{LabStart, Layout, gallery_with_looks};
 use framebind_test::{Finder, TestApp, TestAppConfig};
 use framebind_widgets::{DEFAULT_LOOK, SOFT};
 
@@ -25,6 +25,31 @@ fn the_https_case_starts_the_https_lab() {
     assert!(app.shows(&Finder::label("Send request")), "the HTTPS card");
     assert!(app.shows(&Finder::label("Run 32 MiB")), "the runs");
     app.assert_at_rest();
+}
+
+#[test]
+fn open_images_opens_the_page() {
+    let mut app = started_on(LabScreen::Images);
+    assert!(app.shows(&Finder::label("Images")), "the page's title");
+    assert!(app.shows(&Finder::label("Mountain by a lake")), "the hero");
+    app.assert_at_rest();
+}
+
+#[test]
+fn the_page_cases_open_their_pages() {
+    for (screen, mark) in [
+        (LabScreen::List, "Row 1"),
+        (LabScreen::ListFlings, "Row 1"),
+        (
+            LabScreen::Text,
+            "The quick brown fox jumps over the lazy dog.",
+        ),
+        (LabScreen::Fields, "Email"),
+    ] {
+        let mut app = started_on(screen);
+        assert!(shows_text(&mut app, mark), "{screen:?}");
+        app.assert_at_rest();
+    }
 }
 
 #[test]
@@ -261,32 +286,19 @@ fn the_plain_gallery_starts_with_soft() {
     );
 }
 
-/// The lab root's start for each screen, and the same start the framework gives it: the default
+/// The lab root's start for each screen, and the same start the gallery gives with the default
 /// look, which is Soft, and no Glass behind the Look switch.
-type Start = fn() -> Box<dyn View>;
-
-fn lab_starts() -> [(LabScreen, Start); 6] {
-    [
-        (LabScreen::SmallChangeAtRest, || {
-            Box::new(framebind_gallery::gallery_on_small_change_at_rest())
-        }),
-        (LabScreen::CardFeed, || {
-            Box::new(framebind_gallery::gallery_on_card_feed())
-        }),
-        (LabScreen::StackedSheets, || {
-            Box::new(framebind_gallery::gallery_on_stacked_sheets())
-        }),
-        (LabScreen::Transition, || {
-            Box::new(framebind_gallery::gallery_on_transition())
-        }),
-        (LabScreen::IslandDialog, || {
-            Box::new(framebind_gallery::gallery_on_island_dialog())
-        }),
-        (LabScreen::TransitionBlendedDim, || {
-            Box::new(framebind_gallery::gallery_on_transition_blended_dim())
-        }),
-    ]
-}
+const LAB_STARTS: [(LabScreen, LabStart); 6] = [
+    (LabScreen::SmallChangeAtRest, LabStart::SmallChangeAtRest),
+    (LabScreen::CardFeed, LabStart::CardFeed),
+    (LabScreen::StackedSheets, LabStart::StackedSheets),
+    (LabScreen::Transition, LabStart::Transition),
+    (LabScreen::IslandDialog, LabStart::IslandDialog),
+    (
+        LabScreen::TransitionBlendedDim,
+        LabStart::TransitionBlendedDim,
+    ),
+];
 
 #[test]
 fn every_lab_start_takes_soft_and_offers_glass() {
@@ -294,9 +306,9 @@ fn every_lab_start_takes_soft_and_offers_glass() {
     // page, where "Glass" installs the Glass look and the Glass layout. The framework's own start
     // has no Glass look, so its switch shows the Glass layout in the default look's colours: the
     // app's start is the one that offers the Glass look.
-    for (screen, default_start) in lab_starts() {
+    for (screen, start) in LAB_STARTS {
         let mut soft = started_on(screen);
-        let mut plain = TestApp::new(default_start);
+        let mut plain = TestApp::new(|| start.root());
         plain.settle();
         for app in [&mut soft, &mut plain] {
             assert!(app.app_mut().back(BackEvent::Invoked), "{screen:?}");

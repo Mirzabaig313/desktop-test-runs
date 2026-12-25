@@ -38,8 +38,8 @@ pub struct TextStyle {
     /// first (`framebind-core` gives a size in dp and lays out at dp × scale × font scale). A size
     /// over 8,192 is laid out at 8,192; one that is not finite or not positive lays out
     /// nothing (a layout with no lines).
-    pub px: f32,
-    /// Line height as a multiple of `px`, e.g. 1.3; held to 0.5..=10, and NaN or negative
+    pub size: f32,
+    /// Line height as a multiple of `size`, e.g. 1.3; held to 0.5..=10, and NaN or negative
     /// counts as 1.
     pub line_height: f32,
     /// Cut the text after this many lines with an ellipsis; `None` for no limit.
@@ -83,19 +83,19 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
-    /// The [default](TextStyle::default) style at `px`.
+    /// The [default](TextStyle::default) style at `size`.
     #[must_use]
-    pub fn new(px: f32) -> Self {
+    pub fn new(size: f32) -> Self {
         TextStyle {
-            px,
+            size,
             ..TextStyle::default()
         }
     }
 
-    /// With [`TextStyle::px`] set.
+    /// With [`TextStyle::size`] set.
     #[must_use]
-    pub fn with_px(self, px: f32) -> Self {
-        TextStyle { px, ..self }
+    pub fn with_size(self, size: f32) -> Self {
+        TextStyle { size, ..self }
     }
 
     /// With [`TextStyle::line_height`] set.
@@ -136,7 +136,7 @@ impl Default for TextStyle {
     /// 16 px, line height 1.3, no line limit.
     fn default() -> Self {
         TextStyle {
-            px: 16.0,
+            size: 16.0,
             line_height: 1.3,
             max_lines: None,
             editable: false,
@@ -446,8 +446,8 @@ pub(crate) struct ShapeKey {
 impl ShapeKey {
     /// `None` for a style that lays out nothing (a size that is not finite and positive).
     fn of(style: &TextStyle) -> Option<ShapeKey> {
-        (style.px.is_finite() && style.px > 0.0).then(|| ShapeKey {
-            px: style.px.min(MAX_PX).to_bits(),
+        (style.size.is_finite() && style.size > 0.0).then(|| ShapeKey {
+            px: style.size.min(MAX_PX).to_bits(),
             weight: crate::weight::clamp(style.weight),
         })
     }

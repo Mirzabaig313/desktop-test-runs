@@ -1,4 +1,5 @@
-//! The host's drop with calls queued, running and kept: nothing waits, nothing is stranded.
+//! The host's drop with calls queued, running and kept: nothing waits, nothing is stranded. And
+//! the close that waits a bounded time for the halves' `close`.
 
 use super::*;
 
@@ -86,7 +87,7 @@ fn a_reply_after_close_is_dropped_and_asks_no_wake() {
 
 #[test]
 fn every_thread_ends_after_close() {
-    const SECOND: Channel = Channel::new("test.second");
+    const SECOND: Channel = Channel::plain("test.second");
     let (second, second_fake) = fake(SECOND, 1);
     let (half, fake) = fake(HALF, 2);
     let mut host = host(with_half(half).platform_half(second), ShellPlugins::None);
@@ -200,4 +201,165 @@ fn a_half_whose_drop_panics_ends_its_thread() {
         "the half's panicking drop was caught on its thread"
     );
     assert_eq!(fake.next(), Seen::Dropped);
+}
+
+/// `close_and_wait` on a thread of its own with a bound past the hang guard: what it answered.
+/// Fails when only the bound would end it.
+fn close_ends_before_its_bound(halves: Arc<Halves>) -> CloseEnd {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(halves.close_and_wait(WAIT * 2));
+    });
+    rx.recv_timeout(WAIT)
+        .expect("the thread's end ends the wait, not the bound")
+}
+
+/// Counts the closes of `halves` that waited.
+fn count_waits(halves: &Halves) -> Arc<AtomicUsize> {
+    let waits = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&waits);
+    halves.seam_in_close_wait(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+    waits
+}
+
+#[test]
+fn a_slow_close_has_run_when_the_wait_ends() {
+    let (half, fake) = fake(HALF, 1);
+    let host = host(with_half(half), ShellPlugins::None);
+    fake.state.park_in_close.store(true, Ordering::SeqCst);
+    let state = Arc::clone(&fake.state);
+    // The half's `close` cannot return before the closing thread reached its wait.
+    host.halves().seam_in_close_wait(move || state.gate.open());
+    assert_eq!(close_ends_before_its_bound(router(&host)), CloseEnd::Ran);
+    assert!(fake.state.closed.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_close_that_never_returns_is_left() {
+    let (half, fake) = fake(HALF, 1);
+    let host = host(with_half(half), ShellPlugins::None);
+    fake.state.park_in_close.store(true, Ordering::SeqCst);
+    let end = host.halves().close_and_wait(Duration::from_millis(1));
+    assert_eq!(end, CloseEnd::Late);
+    assert!(!fake.state.closed.load(Ordering::SeqCst));
+    assert_eq!(
+        fake.next(),
+        Seen::Close {
+            thread: "framebind-plugin-control".into()
+        }
+    );
+    fake.open();
+    let handles = host.halves().control().take_handles();
+    join_all(handles);
+    assert!(fake.state.closed.load(Ordering::SeqCst), "it ran on");
+}
+
+#[test]
+fn a_panicking_close_ends_the_wait() {
+    let (half, fake) = fake(HALF, 1);
+    let host = host(with_half(half), ShellPlugins::None);
+    fake.state.park_in_close.store(true, Ordering::SeqCst);
+    fake.state.panic_in_close.store(true, Ordering::SeqCst);
+    let state = Arc::clone(&fake.state);
+    host.halves().seam_in_close_wait(move || state.gate.open());
+    assert_eq!(close_ends_before_its_bound(router(&host)), CloseEnd::Ran);
+    assert!(!fake.state.closed.load(Ordering::SeqCst), "it panicked");
+}
+
+#[test]
+fn with_no_half_the_close_waits_for_nothing() {
+    let host = host(bare(), ShellPlugins::None);
+    let waits = count_waits(host.halves());
+    assert_eq!(close_ends_before_its_bound(router(&host)), CloseEnd::Ran);
+    assert_eq!(waits.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_refused_thread_costs_the_close_no_wait() {
+    let (half, fake) = fake(HALF, 1);
+    let host = host(with_half(half), ShellPlugins::None);
+    let waits = count_waits(host.halves());
+    host.halves().control().refuse_thread_starts(true);
+    assert_eq!(
+        close_ends_before_its_bound(router(&host)),
+        CloseEnd::Refused
+    );
+    assert_eq!(waits.load(Ordering::SeqCst), 0);
+    assert!(
+        !fake.state.closed.load(Ordering::SeqCst),
+        "no thread, no hook"
+    );
+}
+
+/// Another thread's push is starting the control thread while the host closes, and the OS then
+/// refuses it.
+#[test]
+fn a_refusal_during_the_wait_ends_it() {
+    let (half, fake) = fake(HALF, 1);
+    let host = host(with_half(half), ShellPlugins::None);
+    let control = host.halves().control();
+    control.refuse_thread_starts(true);
+    let (starting_tx, starting) = mpsc::channel();
+    let state = Arc::clone(&fake.state);
+    control.seam_before_start(move || {
+        let _ = starting_tx.send(());
+        state.gate.wait();
+    });
+    let state = Arc::clone(&fake.state);
+    control.seam_in_close_wait(move || state.gate.open());
+    let halves = router(&host);
+    let pushing = thread::spawn(move || {
+        halves.send(Outgoing::Listen {
+            channel: HALF.name(),
+        });
+    });
+    starting
+        .recv_timeout(WAIT)
+        .expect("the push starts a thread");
+    assert_eq!(
+        close_ends_before_its_bound(router(&host)),
+        CloseEnd::Refused
+    );
+    pushing.join().expect("the push returns");
+}
+
+#[test]
+fn a_second_close_waits_for_nothing() {
+    let (half, fake) = fake(HALF, 1);
+    let mut host = host(with_half(half), ShellPlugins::None);
+    fake.state.park_in_close.store(true, Ordering::SeqCst);
+    let waits = count_waits(host.halves());
+    host.core.close_plugins();
+    host.core.close_plugins();
+    drop(host.core);
+    assert_eq!(waits.load(Ordering::SeqCst), 1);
+    let late = lines(&host.lines);
+    assert_eq!(
+        late.iter().filter(|line| *line == CLOSE_LATE_LINE).count(),
+        1
+    );
+    fake.open();
+}
+
+#[test]
+fn a_refused_thread_is_logged() {
+    let (half, _fake) = fake(HALF, 1);
+    let mut host = host(with_half(half), ShellPlugins::None);
+    host.halves().control().refuse_thread_starts(true);
+    host.core.close_plugins();
+    assert_eq!(host.log(), ["plugin_halves=1", "plugin_half_close=refused"]);
+}
+
+#[test]
+fn a_host_that_drops_waits_for_no_half() {
+    let (half, fake) = fake(HALF, 1);
+    let host = host(with_half(half), ShellPlugins::None);
+    fake.state.park_in_close.store(true, Ordering::SeqCst);
+    let waits = count_waits(host.halves());
+    drop(host.core);
+    assert_eq!(waits.load(Ordering::SeqCst), 0);
+    assert!(!fake.state.closed.load(Ordering::SeqCst));
+    fake.open();
 }

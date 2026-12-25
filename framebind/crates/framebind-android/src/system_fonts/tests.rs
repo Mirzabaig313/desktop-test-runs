@@ -1,7 +1,7 @@
 use super::*;
 use framebind_core::MAX_LOCALE_TAG_BYTES;
 
-/// framebind-text's checked-in fixtures: a Latin-only font and a fonts.xml modelled on Android 14.
+/// framebind-text's checked-in fixtures: a Latin-only font and others.
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../framebind-text/tests/fixtures")
 }
@@ -102,7 +102,7 @@ fn missing_fonts_xml_uses_the_kotlin_font() {
     let (_, source) = load(&missing, &fixtures(), None, kotlin_font).expect("fonts");
     assert_eq!(source, FontSource::Single(FontsXmlProblem::Unreadable));
     // The fixture names Roboto-Regular.ttf, which is not in the fixtures directory.
-    let xml = fixtures().join("fonts.xml");
+    let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fonts.xml");
     let (_, source) = load(&xml, &fixtures(), None, kotlin_font).expect("fonts");
     assert_eq!(source, FontSource::Single(FontsXmlProblem::Refused));
     // When the Kotlin font fails too, that error is the result.
@@ -117,8 +117,8 @@ fn fonts_xml_from_disk_builds_the_chain() {
     let result = load(&xml, &fixtures(), Some("ja"), kotlin_font);
     let (fonts, source) = result.expect("fonts");
     assert_eq!(source, FontSource::System);
-    // The fallback names a path outside the directory, so it is never opened: Japanese
-    // stays .notdef from the default font.
+    // The fallback names its font by a path that leaves the directory, so it is never opened:
+    // Japanese stays .notdef from the default font.
     let mut painter = framebind_text::TextPainter::with_collection(fonts);
     let layout = painter.layout("a\u{65E5}", &framebind_text::TextStyle::default(), None);
     let glyphs: Vec<(u32, u16)> = layout.lines[0]

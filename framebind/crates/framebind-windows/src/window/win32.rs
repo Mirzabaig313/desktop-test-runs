@@ -14,6 +14,7 @@ use std::num::NonZero;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use framebind_core::Modifiers;
 use framebind_host::boundary::guard_callback;
 use framebind_host::host::Log;
 use framebind_host::surface::SurfaceWindow;
@@ -36,13 +37,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use super::input::{InputReads, Readings};
 use super::sizing::default_client_px;
 use super::state::{WindowCalls, WindowState};
 use super::table::WindowTable;
 use super::{CHECK_TIMER_ID, ShowAs, WM_VSYNC, WindowClient, WindowEvent, colorref, show_command};
+use crate::clipboard::ClipboardPort;
+use crate::clipboard::win32::Win32Clipboard;
 use crate::event_loop::TimerSetting;
 use crate::event_loop::waits::{Waits, now_ns};
+use crate::input::win32 as input;
 use crate::log_sink::write_line;
+use crate::messages::ScreenPoint;
 use crate::messages::window::WindowRect;
 use crate::surface::Win32Surface;
 use crate::vsync::clock::SystemClock;
@@ -79,7 +85,7 @@ impl WindowRef {
         unsafe { Win32Surface::new(self.hinstance, self.hwnd) }
     }
 
-    fn hwnd(self) -> HWND {
+    pub(crate) fn hwnd(self) -> HWND {
         HWND(std::ptr::with_exposed_provenance_mut(
             self.hwnd.get().cast_unsigned(),
         ))
@@ -157,6 +163,7 @@ impl Window {
             at: Cell::new(Some(at)),
             waits: Rc::clone(waits),
             vsync: RefCell::new(None),
+            clipboard: Win32Clipboard::new(at.key()),
         };
         let nudge = move || post(at, WM_VSYNC);
         let vsync = VsyncSource::start(SystemClock::find(errors), errors.clone(), nudge)
@@ -232,6 +239,7 @@ struct Win32Calls {
     waits: Rc<Waits>,
     /// Until the close. Borrowed for one call of its own only, which runs nothing of a window's.
     vsync: RefCell<Option<VsyncSource>>,
+    clipboard: Win32Clipboard,
 }
 
 impl WindowCalls for Win32Calls {
@@ -342,6 +350,44 @@ impl WindowCalls for Win32Calls {
         if let Some(at) = self.at.take() {
             destroy(at);
         }
+    }
+
+    fn set_cursor(&self, system_cursor: u16) {
+        input::show_cursor(system_cursor);
+    }
+
+    fn clipboard(&self) -> &dyn ClipboardPort {
+        &self.clipboard
+    }
+}
+
+impl InputReads for Win32Calls {
+    fn pointer_readings(&self, id: u16, history: bool, into: &mut Readings) {
+        input::pointer_readings(id, history, into);
+    }
+
+    fn client_origin(&self) -> Option<ScreenPoint> {
+        input::client_origin(self.at.get()?.hwnd())
+    }
+
+    fn mouse_is_pointer(&self) -> bool {
+        input::mouse_is_pointer()
+    }
+
+    fn message_position(&self) -> ScreenPoint {
+        input::message_position()
+    }
+
+    fn modifiers(&self) -> Modifiers {
+        input::modifiers_held()
+    }
+
+    fn base_character(&self, virtual_key: u16) -> Option<char> {
+        input::key_character(virtual_key)
+    }
+
+    fn wheel_units(&self, horizontal: bool) -> u32 {
+        input::wheel_units(horizontal)
     }
 }
 
@@ -539,8 +585,17 @@ fn post(at: WindowRef, msg: u32) -> bool {
 
 /// Asks the window to close, as its close button does, from any thread.
 #[cfg(test)]
-pub(super) fn post_close(at: WindowRef) {
+pub(crate) fn post_close(at: WindowRef) {
     post(at, super::WM_CLOSE);
+}
+
+/// Posts the window a `WM_TIMER` of the timer `id`, as Windows does when the timer fires.
+#[cfg(test)]
+pub(crate) fn post_timer(at: WindowRef, id: usize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::WM_TIMER;
+
+    // SAFETY: the message carries no address, and a window that is gone is refused.
+    unsafe { PostMessageW(Some(at.hwnd()), WM_TIMER, WPARAM(id), LPARAM(0)) }.is_ok()
 }
 
 /// Sends the window a message, as another process could, and waits for its answer.

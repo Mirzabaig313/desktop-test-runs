@@ -19,12 +19,17 @@ use framebind_render::color::Rgba;
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 
+use super::input::{InputAnswer, InputMessage};
 use super::{Answer, ShowAs, WindowAsk, WindowClient, WindowEvent};
 use crate::backend_choice::{Refusal, StartOrder};
 use crate::background::AppMove;
+use crate::clipboard::requests::{ClipAnswers, ClipRequests, tell_app};
 
 use crate::held_backend::{Release, hold};
 use crate::input::WindowsInput;
+use crate::input::keyboard::KeyboardEvents;
+use crate::input::pointer::PointerEvents;
+use framebind_core::Cursor;
 
 #[cfg(test)]
 mod tests;
@@ -67,8 +72,9 @@ pub(crate) struct DriverClient<W: SurfaceWindow, C> {
     check: Option<CheckRun>,
     /// Whether the window was asked to show.
     shown: bool,
-    /// The exit code of a start that failed, which the close gives the driver.
-    failed: Option<i32>,
+    /// The exit code the close gives the driver, once the app is to end: a start that failed, or
+    /// the end of the session.
+    ends_with: Option<i32>,
 }
 
 impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
@@ -88,7 +94,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
             release: None,
             check,
             shown: false,
-            failed: None,
+            ends_with: None,
         }
     }
 
@@ -116,7 +122,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
             Err(refusal) => {
                 // A fixed word, never the error's text.
                 errors(&format!("render_error={}", refusal.kind()));
-                self.failed.get_or_insert(NO_DEVICE_EXIT_CODE);
+                self.ends_with.get_or_insert(NO_DEVICE_EXIT_CODE);
                 self.calls.no_backend();
                 (NextWake::Unchanged, WindowAsk::Close)
             }
@@ -143,6 +149,15 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
             self.driver.foreground(false);
         }
         next
+    }
+
+    /// The plugins are closed, with their bounded wait, before Windows ends the process. The rest
+    /// of the close waits for the render thread with no bound, so it is not done here: the deadline
+    /// asked for comes to the loop at once, and its answer asks for the close.
+    fn session_ended(&mut self) -> Answer {
+        self.driver.core.close_plugins();
+        self.ends_with.get_or_insert(CLOSED_EXIT_CODE);
+        Answer::new(NextWake::Deadline { delay_ms: 0 }, WindowAsk::Nothing)
     }
 
     /// One step of the check run: its lines, and its timer again or the close.
@@ -174,9 +189,69 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
             }
             WindowEvent::Check => (NextWake::Unchanged, self.check_step()),
             WindowEvent::CloseAsked => (NextWake::Unchanged, WindowAsk::Close),
+            WindowEvent::SessionEnded => return self.session_ended(),
         };
-        let ending = self.failed.is_some() || self.driver.exit_code().is_some();
-        Answer::new(next, if ending { WindowAsk::Close } else { ask })
+        self.answer(next, ask)
+    }
+
+    /// A pointer or wheel message the window took is answered by the window, so Windows makes no
+    /// mouse message of it; a key or character goes to Windows when the app left it.
+    fn input(&mut self, message: InputMessage, now_ns: i64) -> InputAnswer {
+        let driver = &mut self.driver;
+        let (taken, next) = match message {
+            InputMessage::Pointer { message, samples } => {
+                let next = driver.pointer(message, samples.as_slice(), now_ns);
+                (next.is_some(), next)
+            }
+            InputMessage::Wheel {
+                wheel,
+                settings,
+                origin,
+            } => {
+                let next = driver.wheel(wheel, settings, origin, now_ns);
+                (next.is_some(), next)
+            }
+            InputMessage::Key {
+                message,
+                mods,
+                base,
+            } => {
+                let answer = driver.key(message, mods, base, now_ns);
+                (answer.taken, Some(answer.next))
+            }
+            InputMessage::Character {
+                msg,
+                wparam,
+                lparam,
+                mods,
+            } => {
+                let answer = driver.character(msg, wparam, lparam, mods, now_ns);
+                (
+                    answer.is_some_and(|answer| answer.taken),
+                    answer.map(|answer| answer.next),
+                )
+            }
+        };
+        let next = next.unwrap_or(NextWake::Unchanged);
+        InputAnswer {
+            taken,
+            answer: self.answer(next, WindowAsk::Nothing),
+        }
+    }
+
+    fn cursor(&self) -> Cursor {
+        self.driver.core.cursor()
+    }
+
+    fn take_clipboard(&mut self) -> ClipRequests {
+        std::mem::take(&mut self.driver.shell_input.clipboard)
+    }
+
+    /// Tells the app (`tell_app`), then does what follows a call into it.
+    fn clipboard_answers(&mut self, answers: ClipAnswers, now_ns: i64) -> Answer {
+        let wanted = tell_app(&mut self.driver.core, answers);
+        let next = self.driver.input(wanted, now_ns);
+        self.answer(next, WindowAsk::Nothing)
     }
 
     /// The app's page colour until a frame was presented: a window shown before its first
@@ -192,8 +267,8 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
     }
 
     /// The backend dropped on the render thread while this thread lets the messages sent to it
-    /// run (`crate::held_backend`), then the driver's finish, which closes the plugin queue and stops
-    /// the render thread, now empty.
+    /// run (`crate::held_backend`), then the driver's finish, which closes the plugins (with a
+    /// bounded wait for their platform halves) and stops the render thread, now empty.
     fn close(mut self: Box<Self>) -> i32 {
         if let Some(release) = self.release.take()
             && !release.is_released()
@@ -201,8 +276,17 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
             self.driver.core.surface_call(release.drop_call());
             self.calls.wait_released(&release);
         }
-        self.driver.finish(self.failed.unwrap_or(CLOSED_EXIT_CODE));
+        self.driver
+            .finish(self.ends_with.unwrap_or(CLOSED_EXIT_CODE));
         self.driver.exit_code().unwrap_or(CLOSED_EXIT_CODE)
+    }
+}
+
+impl<W: SurfaceWindow, C> DriverClient<W, C> {
+    /// `ask`, or the close once the app is to end.
+    fn answer(&self, next: NextWake, ask: WindowAsk) -> Answer {
+        let ending = self.ends_with.is_some() || self.driver.exit_code().is_some();
+        Answer::new(next, if ending { WindowAsk::Close } else { ask })
     }
 }
 

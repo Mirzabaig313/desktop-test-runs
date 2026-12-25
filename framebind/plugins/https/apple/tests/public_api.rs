@@ -1,7 +1,7 @@
 //! The recorded public surface of the HTTPS plugin's Apple half, as `framebind-plugin-https`'s
 //! `public_api` test records that crate's: a later change to it is a conscious one. The list is
-//! a scan of the source text, so it is the same on every host and with every feature: it lists
-//! `HttpsHalf::with_lab_anchor`, which exists only with the feature `lab-anchor`.
+//! a scan of the source text, so it is the same on every host and with every flag: it lists
+//! `HttpsHalf::with_lab_anchor`, which exists only under `cfg(framebind_lab)`.
 
 #[path = "../../../../crates/framebind-core/tests/surface/mod.rs"]
 mod surface;

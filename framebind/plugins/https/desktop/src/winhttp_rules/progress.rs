@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use framebind_plugin_https::platform::{ErrorCode, TaskSpec};
 
-use super::codes::{INCORRECT_STATE, INTERNAL, code_of};
+use super::codes::{INCORRECT_STATE, INTERNAL, UNANSWERED, code_of};
 
 /// `WINHTTP_CALLBACK_STATUS_*` of `winhttp.h`.
 pub(crate) mod status {
@@ -92,6 +92,15 @@ impl Bounds {
         }
     }
 
+    /// These bounds for a second try that begins after `elapsed`: the connect bound begins anew, and
+    /// the deadline stays the call's.
+    pub(crate) fn connecting_anew(self, elapsed: Duration) -> Bounds {
+        Bounds {
+            connect: self.connect.saturating_add(elapsed),
+            ..self
+        }
+    }
+
     /// The time since the start.
     pub(crate) fn elapsed(&self) -> Duration {
         self.start.elapsed()
@@ -127,6 +136,10 @@ struct Record {
     /// How the last operation ended, until it is read.
     ended: Option<Result<Option<u32>, u32>>,
     is_connected: bool,
+    /// A connection was made for the request: it is on none that an earlier one kept.
+    is_new: bool,
+    /// See [`Progress::lost_a_kept_connection`].
+    has_lost_kept: bool,
     /// The request must go out once; whether it has a body.
     once: Option<bool>,
     /// Whether that whole request is out and its answer has not come: a sending or a new connection
@@ -190,6 +203,12 @@ impl Progress {
         self.lock().once = Some(has_body);
     }
 
+    /// Whether the request failed on a connection that an earlier one kept, before any of its answer:
+    /// the server had closed it, or closed it then.
+    pub(crate) fn lost_a_kept_connection(&self) -> bool {
+        self.lock().has_lost_kept
+    }
+
     /// Wakes the thread in [`wait`](Self::wait), which looks at its `should_stop` again.
     pub(crate) fn wake(&self) {
         // Taken and let go: a thread that has looked at `should_stop` is in its wait then.
@@ -201,6 +220,7 @@ impl Progress {
     /// nothing.
     pub(crate) fn take(&self, report: Report) {
         let mut record = self.lock();
+        record.is_new |= report == Report::Connecting;
         match report {
             Report::Sending => {
                 #[cfg(test)]
@@ -220,6 +240,10 @@ impl Progress {
                 record.is_out = operation == Operation::Send && record.once == Some(false);
             }
             Report::Failed(error) if record.running.is_some() => {
+                let had_no_answer =
+                    matches!(record.running, Some(Operation::Send | Operation::Receive));
+                record.has_lost_kept =
+                    had_no_answer && !record.is_new && UNANSWERED.contains(&error);
                 record.running = None;
                 record.ended = Some(Err(error));
             }

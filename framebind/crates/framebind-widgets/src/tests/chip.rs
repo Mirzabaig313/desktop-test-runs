@@ -12,7 +12,9 @@ use framebind_core::{
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
 use super::premul;
-use crate::{ColorRole, MAX_CHIPS, SOFT, TypeRole, chip, chip_row, column, icons, text, theme};
+use crate::{
+    ColorRole, MAX_CHIPS, SOFT, TypeRole, chip, chip_row, column, default_theme, icons, text,
+};
 
 const NAMES: [&str; 4] = ["All", "Today", "Starred", "Archived"];
 
@@ -298,7 +300,7 @@ fn selected_chip_draws_the_chip_on_roles() {
         let mut f = fixture();
         f.app.app_mut().set_system_dark(dark);
         f.app.settle();
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         let chosen = quad_of(&mut f, "All");
         assert_eq!(chosen.fill, premul(c.chip_on), "dark {dark}");
         assert_eq!(chosen.border, premul(c.chip_on), "its line too");
@@ -344,7 +346,7 @@ fn pressed_chip_draws_the_pressed_fill() {
     // In a scrolling view a press shows late, so a drag is not taken for one.
     f.app.advance_ms(200);
     f.app.frame();
-    let want = premul(theme(false).colors.fill_pressed);
+    let want = premul(default_theme(false).colors.fill_pressed);
     assert_eq!(quad_of(&mut f, "Today").fill, want);
 }
 
@@ -361,13 +363,13 @@ fn glass_like_looks_fill_an_unchosen_chip_with_their_role() {
     f.app.settle();
     assert_eq!(
         quad_of(&mut f, "Today").fill,
-        premul(theme(false).colors.fill)
+        premul(default_theme(false).colors.fill)
     );
     f.app.update(|| crate::set_look(SOFT));
     f.app.settle();
     assert_eq!(
         quad_of(&mut f, "Today").fill,
-        premul(theme(false).colors.surface)
+        premul(default_theme(false).colors.surface)
     );
 }
 

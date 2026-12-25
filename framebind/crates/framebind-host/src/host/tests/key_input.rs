@@ -44,13 +44,7 @@ fn field_host() -> (TestHost, Parts) {
             );
             cx.text_input(
                 field,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || config.get()),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, move || config.get()),
             );
             kept.set(Some(Parts {
                 field,

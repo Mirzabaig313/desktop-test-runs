@@ -285,6 +285,13 @@ pub const DEVICE_OTHER: i32 = 0;
 /// a sensitive copy may reach the pasteboard. No other number is a device.
 pub const DEVICE_IPHONE: i32 = 1;
 
+/// `framebind_host_lab_tick`'s answer: this host has no lab run, so the shell's timer ends.
+pub const LAB_OFF: i32 = -1;
+/// `framebind_host_lab_tick`'s answer: no frame is wanted.
+pub const LAB_REST: i32 = 0;
+/// `framebind_host_lab_tick`'s answer: a fling started, and a frame is wanted.
+pub const LAB_FRAME: i32 = 1;
+
 /// `framebind_host_set_density`'s `code`: fingers, as on an iPhone. The controls are the large
 /// ones.
 pub const DENSITY_TOUCH: i32 = 0;

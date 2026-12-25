@@ -20,7 +20,7 @@ concurrency:
 jobs:
   test:
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
@@ -51,6 +51,44 @@ jobs:
           restore-keys: |
             windows-cargo-
 
+      # The runner's Vulkan loader finds no driver by itself: SwiftShader ships with Chrome and Edge
+      # but is not registered, so the loader is pointed at its manifest for the machine tests.
+      - name: Point the Vulkan loader at SwiftShader
+        shell: pwsh
+        run: |
+          $icd = Get-ChildItem -Path "C:\Program Files\Google\Chrome\Application", "C:\Program Files (x86)\Microsoft\Edge\Application" -Filter vk_swiftshader_icd.json -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($icd) {
+            "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "VK_ICD_FILENAMES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Output "::notice title=Vulkan driver::$($icd.FullName)"
+            # The runner's shell is elevated, and the loader ignores VK_DRIVER_FILES in an elevated
+            # process, so the driver is also registered where the loader always looks.
+            $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+            if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+            New-ItemProperty -Path $key -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+            Write-Output "::notice title=Vulkan driver::registered in $key"
+          } else {
+            Write-Output "::notice title=Vulkan driver::no SwiftShader manifest found"
+          }
+          # The Vulkan loader itself: the real runtime puts vulkan-1.dll in System32. Say where one is,
+          # and copy Chrome's beside its manifest into System32 when System32 has none.
+          $system = Join-Path $env:SystemRoot "System32\vulkan-1.dll"
+          $hadSystem = Test-Path $system
+          $beside = if ($icd) { Join-Path $icd.DirectoryName "vulkan-1.dll" } else { "" }
+          $hasBeside = $beside -and (Test-Path $beside)
+          $systemVersion = if ($hadSystem) { [version](Get-Item $system).VersionInfo.FileVersionRaw } else { $null }
+          $besideVersion = if ($hasBeside) { [version](Get-Item $beside).VersionInfo.FileVersionRaw } else { $null }
+          Write-Output "::notice title=Vulkan loader::System32: $hadSystem ($systemVersion); beside the manifest: $hasBeside ($besideVersion)"
+          # An old loader in System32 answers Vulkan 1.0; the renderer needs 1.1. The runner is thrown
+          # away after the job, so its System32 copy may be replaced by Chrome's newer one.
+          if ($hasBeside -and (-not $hadSystem -or $besideVersion -gt $systemVersion)) {
+            if ($hadSystem) {
+              takeown /f $system | Out-Null
+              icacls $system /grant "*S-1-5-32-544:F" | Out-Null
+            }
+            Copy-Item $beside $system -Force
+            Write-Output "::notice title=Vulkan loader::System32 now has $([version](Get-Item $system).VersionInfo.FileVersionRaw)"
+          }
       - name: Test
         run: |
           set -o pipefail
@@ -60,6 +98,43 @@ jobs:
           "$python" ../tools/annotate.py "$RUNNER_TEMP/test.log"
           exit "$status"
 
+      - name: Desktop check run
+        # Builds the gallery (a debug build keeps its console, so its lines reach standard error),
+        # runs it with --check and reads its two lines with build-desktop.sh's own reader: a
+        # presented frame, then a rest with no frame and no CPU tick, then exit 0.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          cargo build --locked -p framebind-gallery-desktop
+          status=0
+          timeout 60 target/debug/framebind-gallery-desktop.exe --check > "$RUNNER_TEMP/check.log" 2>&1 || status=$?
+          echo "::notice title=Check run (exit $status)::$(tail -30 "$RUNNER_TEMP/check.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          source <(sed -n '/^read_check_verdict()/,/^}/p' scripts/build-desktop.sh)
+          verdict="$(read_check_verdict "$RUNNER_TEMP/check.log")"
+          echo "verdict: $verdict"
+          grep -E "plugin_halves=|plugin_half|panic" "$RUNNER_TEMP/check.log" || true
+          grep -q "plugin_halves=4" "$RUNNER_TEMP/check.log"
+          [ "$status" = 0 ] && [ "${verdict%% *}" = pass ]
+      - name: Input machine tests
+        # The real-window input tests alone, one at a time, with their printed lines: which message
+        # carried the wheel, and whether WM_SETCURSOR came over the client area.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          status=0
+          cargo test --locked -p framebind-windows --lib window::tests::win32:: -- --nocapture --test-threads=1 > "$RUNNER_TEMP/input.log" 2>&1 || status=$?
+          echo "::notice title=Input machine tests (exit $status)::$(grep -E 'wheel_message=|set_cursor_over_client=|sent_alt_f4_closes=|keys_told=|foreground|focus|^test .*(ok|FAILED)$|panicked' "$RUNNER_TEMP/input.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit "$status"
+      - name: Clipboard machine tests
+        # The clipboard's real-clipboard tests alone, one at a time, the 60 s clear included, with
+        # their printed lines: the sequence numbers around a delayed render and the timer's clear.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          status=0
+          cargo test --locked -p framebind-windows --lib clipboard::tests::win32:: -- --nocapture --test-threads=1 --include-ignored > "$RUNNER_TEMP/clip.log" 2>&1 || status=$?
+          echo "::notice title=Clipboard machine tests (exit $status)::$(grep -E 'render_sequence|timer_clear_sequence|copy_failed_step|clear_trace|^test .*(ok|FAILED|ignored)$|panicked' "$RUNNER_TEMP/clip.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit "$status"
       - name: Clippy
         # Also after a failed test step, so one run reports both.
         if: ${{ !cancelled() }}

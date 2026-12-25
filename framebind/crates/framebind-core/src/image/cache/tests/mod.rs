@@ -24,7 +24,7 @@ use crate::test_support::painter;
 use crate::{App, BuildCx};
 
 /// A hang guard for waits on the pool: never reached when the code works.
-pub(super) const WAIT: Duration = Duration::from_secs(10);
+pub(crate) const WAIT: Duration = Duration::from_secs(10);
 
 const FRAME_NS: i64 = 16_666_667;
 
@@ -165,7 +165,7 @@ pub(super) fn asset_handle(path: &str) -> ImageHandle {
 
 /// What a [`TestDecoder`] did, shared with the test.
 #[derive(Default)]
-pub(super) struct Counts {
+pub(crate) struct Counts {
     pub(super) headers: AtomicUsize,
     pub(super) decodes: AtomicUsize,
     pub(super) threads: Mutex<Vec<Option<String>>>,
@@ -179,7 +179,7 @@ impl Counts {
 
 /// A gate a decode waits at until the test opens it; each decode that reaches it reports.
 #[derive(Default)]
-pub(super) struct Gate {
+pub(crate) struct Gate {
     open: Mutex<bool>,
     opened: Condvar,
     entered: Mutex<Option<mpsc::Sender<()>>>,
@@ -187,7 +187,7 @@ pub(super) struct Gate {
 
 impl Gate {
     /// A closed gate and the receiver of its arrivals.
-    pub(super) fn closed() -> (Arc<Gate>, mpsc::Receiver<()>) {
+    pub(crate) fn closed() -> (Arc<Gate>, mpsc::Receiver<()>) {
         let (tx, rx) = mpsc::channel();
         let gate = Gate {
             entered: Mutex::new(Some(tx)),
@@ -196,7 +196,7 @@ impl Gate {
         (Arc::new(gate), rx)
     }
 
-    pub(super) fn open(&self) {
+    pub(crate) fn open(&self) {
         *self.open.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.opened.notify_all();
     }
@@ -222,24 +222,28 @@ impl Gate {
 
 /// A decoder of any non-empty bytes into a solid picture of its sides, scaled down to the ask
 /// (unless it ignores the ask), with a gate, a panic and counts.
-pub(super) struct TestDecoder {
+pub(crate) struct TestDecoder {
     pub(super) width_px: u32,
     pub(super) height_px: u32,
     pub(super) opaque: bool,
     pub(super) ignores_ask: bool,
+    /// Scales down with the aspect kept to fit the ask, as a platform decoder does, instead
+    /// of cutting each side to it.
+    pub(crate) keeps_aspect: bool,
     /// Bytes whose first byte is this make the decode panic.
     pub(super) panics_on: Option<u8>,
-    pub(super) gate: Option<Arc<Gate>>,
+    pub(crate) gate: Option<Arc<Gate>>,
     pub(super) counts: Arc<Counts>,
 }
 
 impl TestDecoder {
-    pub(super) fn sized(width_px: u32, height_px: u32) -> TestDecoder {
+    pub(crate) fn sized(width_px: u32, height_px: u32) -> TestDecoder {
         TestDecoder {
             width_px,
             height_px,
             opaque: true,
             ignores_ask: false,
+            keeps_aspect: false,
             panics_on: None,
             gate: None,
             counts: Arc::default(),
@@ -247,7 +251,7 @@ impl TestDecoder {
     }
 
     /// Installs it on `app` and returns its counts.
-    pub(super) fn install(self, app: &mut App) -> Arc<Counts> {
+    pub(crate) fn install(self, app: &mut App) -> Arc<Counts> {
         let counts = Arc::clone(&self.counts);
         app.set_image_decoder(Some(Arc::new(self)));
         counts
@@ -282,7 +286,13 @@ impl ImageDecoder for TestDecoder {
             panic!("a decoder fault");
         }
         let (mut w, mut h) = (self.width_px, self.height_px);
-        if !self.ignores_ask {
+        if self.keeps_aspect {
+            let scale = (f64::from(ask.max_width_px()) / f64::from(w))
+                .min(f64::from(ask.max_height_px()) / f64::from(h))
+                .min(1.0);
+            w = ((f64::from(w) * scale) as u32).max(1);
+            h = ((f64::from(h) * scale) as u32).max(1);
+        } else if !self.ignores_ask {
             w = w.min(ask.max_width_px());
             h = h.min(ask.max_height_px());
         }

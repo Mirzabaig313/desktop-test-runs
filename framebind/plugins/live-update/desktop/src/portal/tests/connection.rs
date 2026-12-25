@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use super::fixture::{LONG, Peer, bounded, is_alone, open_sockets, thread_names};
 use super::{
-    FakePortal, SHORT_MS, Serving, TestBus, drive, driver_within, end_all, failed, post, served,
-    show, surface,
+    FakePortal, SHORT_MS, Serving, TestBus, drive, driver, driver_within, end_all, failed, post,
+    served, show, surface,
 };
 
 /// The callers since `known` of them, each once.
@@ -129,9 +129,84 @@ fn an_ended_half_leaves_nothing_open() {
     let is_ours = |name: &String| name.starts_with("framebind-live");
     while thread_names().iter().any(is_ours) {
         assert!(begun.elapsed() < LONG, "a thread stays");
+        std::thread::yield_now();
     }
     assert_eq!(open_sockets(), sockets);
     for name in thread_names() {
         assert!(!name.starts_with("zbus"), "an executor of zbus's: {name}");
+    }
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_show_that_was_lost_with_the_portal_has_failed() {
+    let bus = TestBus::start();
+    let portal = FakePortal::serve(&bus.address);
+    let surface = surface(&bus.address);
+    let link = Arc::clone(&surface.link);
+    let driver = drive(surface);
+    portal.with(|desk| desk.adding = Serving::Unanswered);
+    let shown = show(&driver, 1, "T");
+    portal.wait_until("the show waits", |desk| desk.added.len() == 1);
+    let no_portal = "org.freedesktop.DBus.Error.ServiceUnknown";
+    portal.with(|desk| desk.adding = Serving::Error(no_portal));
+    let connection = bounded(link.connection()).expect("the show has one");
+    bounded(connection.close()).expect("it is closed");
+    assert_eq!(shown.answer(), failed(), "the first try may show");
+    portal.wait_until("the engine removes it", |desk| desk.shown.is_empty());
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn an_answer_gets_through_a_flood() {
+    let (bus, portal, driver) = served();
+    let _show = post(&driver, 1, "T");
+    portal.with(|desk| {
+        desk.removing = Serving::Held;
+        desk.callers.clear();
+    });
+    let ended = end_all(&driver);
+    portal.wait_until("the removal waits", |desk| desk.callers.len() == 4);
+    let caller = portal.with(|desk| desk.callers[0].clone());
+    let peer = Peer::join(&bus);
+    for _ in 0..200 {
+        let own = peer.connection();
+        let sent = own.emit_signal(Some(caller.as_str()), "/a", "a.b", "Signal", &());
+        bounded(sent).expect("the bus takes it");
+    }
+    peer.wait_for_bus();
+    portal.answer_removals();
+    assert_eq!(ended.answer(), Ok(Vec::new()));
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn the_portal_knows_the_app_at_every_call() {
+    if !is_alone("portal::tests::connection::the_portal_knows_the_app_at_every_call") {
+        return;
+    }
+    let bus = TestBus::start();
+    let portal = FakePortal::serve(&bus.address);
+    let driver = driver(&bus.address);
+    // As a host does: after the app made its halves.
+    framebind_portal::set_app_id("org.example.App").expect("the first");
+    let _show = post(&driver, 1, "first");
+    let _update = post(&driver, 1, "second");
+    // One that restarted has forgotten who the caller is.
+    let screen = portal.with(|desk| std::mem::take(&mut desk.shown));
+    let next = FakePortal::serve_again(&bus.address, screen);
+    assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
+    assert!(next.titles().is_empty());
+    for portal in [&portal, &next] {
+        portal.with(|desk| {
+            assert!(!desk.known.is_empty());
+            let is_ours =
+                |name: &String| name.starts_with("framebind-live-update-org.example.App-");
+            assert!(desk.removed.iter().all(is_ours));
+            assert_eq!(
+                desk.strangers, 0,
+                "it was told before each caller's first call"
+            );
+        });
     }
 }

@@ -3,7 +3,7 @@
 
 use super::*;
 
-const PING: Channel = Channel::new("framebind.ping");
+const PING: Channel = Channel::plain("framebind.ping");
 
 /// The bytes `PING.call(method, payload)` with call id `id` is sent to Kotlin as.
 fn ping_bytes(id: u64, method: u32, payload: &[u8]) -> Vec<u8> {
@@ -39,7 +39,7 @@ fn plugin_call_reaches_queue_and_reply_wants_frame() {
     let (mut host, probe, _) = attached_with(config);
     assert!(!draw(&mut host, &probe, 0).0, "idle: no reply yet");
     let native = host.plugin_native();
-    assert_eq!(native.wait(), Some(ping_bytes(1, 7, &[9])));
+    assert_eq!(native.wait(), Some(ping_bytes(1, 7, &[9]).into()));
     assert!(
         native.bridge().reply(1, Ok(vec![4, 2])),
         "the main thread must deliver it"
@@ -60,7 +60,7 @@ fn a_plugin_call_made_after_the_build_reaches_the_native_queue() {
         });
     });
     let native = host.plugin_native();
-    assert_eq!(native.wait(), Some(ping_bytes(1, 7, &[9])));
+    assert_eq!(native.wait(), Some(ping_bytes(1, 7, &[9]).into()));
     assert!(
         native.bridge().reply(1, Ok(vec![4, 2])),
         "the main thread must deliver it"
@@ -130,7 +130,7 @@ fn destroying_the_host_closes_the_native_side() {
 fn input_handler_plugin_work_wants_a_frame() {
     // A payload over the channel's limit is refused at call time, and the refusal is
     // answered through the UI thread's inbox.
-    const SMALL: Channel = Channel::new("t").max_message(4);
+    const SMALL: Channel = Channel::plain("t").max_message(4);
     let got = Rc::new(RefCell::new(None));
     let sink = Rc::clone(&got);
     let id = Rc::new(Cell::new(None));

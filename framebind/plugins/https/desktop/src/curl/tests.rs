@@ -97,7 +97,7 @@ fn a_handle_whose_request_failed_is_not_kept_for_the_close() {
     wire.host = "localhost";
     wire.port = 1;
     for _ in 0..2 {
-        let accepted = accept(wire.encode(), &hosts).unwrap_or_else(|_| panic!("it passes"));
+        let accepted = accept(wire.encode().into(), &hosts).unwrap_or_else(|_| panic!("it passes"));
         let stop = crate::engine::Stop::default();
         let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &stop);
         let ended = transfer.perform(&accepted.task, &mut exchange);

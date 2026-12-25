@@ -9,13 +9,10 @@
 //! framebind_apple::app!(|| {
 //!     use framebind_apple::AppConfig;
 //!     use framebind_plugin_https_apple::{DEFAULT_CONCURRENCY, HttpsHalf};
-//!     let config = AppConfig::new(root);
-//!     // An entry the grammar refuses is the app's own error: no half, and the channel answers
-//!     // `Unavailable`.
-//!     match HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY) {
-//!         Ok(half) => config.platform_half(half),
-//!         Err(_) => config,
-//!     }
+//!     // The hosts are constants, so `expect` stops a misspelt one at the first start.
+//!     let https = HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY)
+//!         .expect("each host is a name, or a name and a port");
+//!     AppConfig::new(root).platform_half(https)
 //! });
 //! ```
 //!
@@ -79,7 +76,7 @@
 )]
 mod engine;
 mod half;
-#[cfg(all(target_vendor = "apple", feature = "lab-anchor"))]
+#[cfg(all(target_vendor = "apple", framebind_lab))]
 #[expect(
     unsafe_code,
     reason = "the test-only trust calls the Security framework and sends `serverTrust` and `credentialForTrust:`; with the session, the crate's only unsafe code"

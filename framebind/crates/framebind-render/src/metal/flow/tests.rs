@@ -71,11 +71,12 @@ impl MetalOps for FakeOps {
     ) -> Result<FrameStats, RenderError> {
         self.calls.push(Encode {
             slot,
-            uploads: uploads.iter().map(|u| format!("{u:?}")).collect(),
+            uploads: texts(uploads),
         });
         self.encodes.pop_front().unwrap_or(Ok(()))?;
         Ok(FrameStats {
             record_and_submit_us: 7,
+            ..FrameStats::default()
         })
     }
 
@@ -96,8 +97,15 @@ fn region(x: u32) -> TextureUpload {
     TextureUpload::region(Atlas::Grey, x, 0, 2, 2, vec![1; 4])
 }
 
+/// Each upload as text, a region with its place, which its `Debug` leaves out.
 fn texts(uploads: &[TextureUpload]) -> Vec<String> {
-    uploads.iter().map(|u| format!("{u:?}")).collect()
+    let text = |upload: &TextureUpload| match upload {
+        TextureUpload::Region { x, y, .. } | TextureUpload::ColorRegion { x, y, .. } => {
+            format!("{upload:?} at {x}, {y}")
+        }
+        _ => format!("{upload:?}"),
+    };
+    uploads.iter().map(text).collect()
 }
 
 fn is_device(result: Result<FrameStats, RenderError>, code: i32) -> bool {
@@ -437,6 +445,10 @@ impl PurgeOps for FakePurge {
     fn wait_idle(&mut self) -> Result<(), RenderError> {
         self.steps.push("wait");
         std::mem::replace(&mut self.wait, Ok(()))
+    }
+
+    unsafe fn free_released_pictures(&mut self) -> Result<(), RenderError> {
+        Ok(())
     }
 
     unsafe fn wipe_ring_and_staging(&mut self) {

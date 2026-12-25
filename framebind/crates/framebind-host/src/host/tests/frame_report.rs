@@ -445,11 +445,11 @@ fn the_report_write_costs_exact_heap_operations() {
 /// draws wants no next frame and the host wakes it at the app's deadline. It stops itself after
 /// `calls` calls.
 fn pace(host: &mut TestHost, calls: u32) -> framebind_core::Ticker {
-    pace_every(host, calls, 125.0)
+    pace_every(host, calls, 125)
 }
 
 /// As [`pace`], with a sleep of `sleep_ms` after each call.
-fn pace_every(host: &mut TestHost, calls: u32, sleep_ms: f32) -> framebind_core::Ticker {
+fn pace_every(host: &mut TestHost, calls: u32, sleep_ms: u32) -> framebind_core::Ticker {
     host.core.app.update(|| {
         let slot: Rc<Cell<Option<framebind_core::Ticker>>> = Rc::default();
         let own = Rc::clone(&slot);
@@ -532,7 +532,7 @@ fn an_early_frame_writes_no_statistics() {
     w.draw(0);
     // Steps of 300 ms do not line up with the second: the step after a write is due a
     // second on only at the one after.
-    let _ticker = pace_every(&mut w.host, u32::MAX, 300.0);
+    let _ticker = pace_every(&mut w.host, u32::MAX, 300);
     let mut written_at = None;
     // The first call, which puts the ticker to sleep.
     w.step();
@@ -601,7 +601,7 @@ fn a_timer_wake_draws_nothing_for_the_line() {
     let mut w = Watched::new(false, true, true);
     w.draw(0);
     w.host.core.app.update(|| {
-        framebind_core::after(1_000.0, || {});
+        framebind_core::after(1_000, || {});
     });
     // The first frame after the timer counts its delay from.
     w.host.frame(FRAME_NS);
@@ -628,7 +628,7 @@ fn a_far_deadline_ends_the_statistics_window() {
     let mut w = Watched::new(false, false, false);
     w.draw(0);
     w.host.core.app.update(|| {
-        framebind_core::after(5_000.0, || {});
+        framebind_core::after(5_000, || {});
     });
     w.host.core.app.repaint_all();
     w.step();

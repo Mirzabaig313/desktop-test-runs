@@ -1,5 +1,5 @@
-//! Entries for the fuzz targets in `fuzz/`: thin functions that take what Kotlin hands over and
-//! call the private decoders. The module exists only when cargo-fuzz builds with
+//! Entries for the fuzz targets in `fuzz/`: thin functions that take what Kotlin hands over, or
+//! the bytes of a system file, and call the private decoders. The module exists only when cargo-fuzz builds with
 //! `--cfg fuzzing`, so the public-API list and the stable build never see it.
 
 use framebind_core::ImeEdit;
@@ -15,6 +15,35 @@ use crate::ime::{
     self, OP_COMMIT, OP_COMPOSE, OP_COMPOSE_REGION, OP_DELETE_SURROUNDING,
     OP_DELETE_SURROUNDING_CODE_POINTS, OP_RESET, OP_SET_SELECTION,
 };
+use crate::system_fonts::{chain, fonts_xml};
+
+/// The language preferences the `fonts_xml` entry tries on every file that parses.
+const LANGS: [Option<&str>; 4] = [None, Some("ja-JP"), Some("zh-Hant-HK"), Some("und")];
+
+/// Parses `bytes` as an Android `fonts.xml`. A file that parses holds at most the documented
+/// number of families and fonts per family, and no font entry has an empty or oversized file name.
+/// Then it goes through `chain::collection` as the host calls it, with a loader that has no file:
+/// family selection and the `lang` ordering run, and the result is always the "bad font list"
+/// error because the primary font cannot be read.
+pub fn fonts_xml(bytes: &[u8]) {
+    let Ok(xml) = std::str::from_utf8(bytes) else {
+        return;
+    };
+    let Ok(families) = fonts_xml::parse(xml) else {
+        return;
+    };
+    assert!(families.len() <= fonts_xml::MAX_FAMILIES);
+    for family in &families {
+        assert!(family.fonts.len() <= fonts_xml::MAX_FONTS_PER_FAMILY);
+        for font in &family.fonts {
+            assert!(!font.file.is_empty() && font.file.len() <= fonts_xml::MAX_FILE_NAME);
+        }
+    }
+    for lang in LANGS {
+        let collection = chain::collection(xml, lang, |_| None::<Vec<u8>>);
+        assert!(collection.is_err());
+    }
+}
 
 /// One `nativeImeEdit` call, checked against the contract of `ime::ime_edit`:
 /// - an op that is not one of the twelve gives `None`;

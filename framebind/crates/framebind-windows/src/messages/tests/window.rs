@@ -131,3 +131,17 @@ fn an_activation_keeps_the_input() {
     assert!(!input_lost(WM_SIZE, 0));
     assert!(!input_lost(WM_DPICHANGED, 0));
 }
+
+#[test]
+fn the_sessions_end_is_in_the_second_message() {
+    for wparam in [0, 1] {
+        let asked = session_end(WM_QUERYENDSESSION, wparam);
+        assert_eq!(asked, Some(SessionEnd::Asked), "wparam {wparam}");
+    }
+    assert_eq!(session_end(WM_ENDSESSION, 0), Some(SessionEnd::GoesOn));
+    // Any value but 0 is Windows' TRUE.
+    for wparam in [1, 2, usize::MAX] {
+        assert_eq!(session_end(WM_ENDSESSION, wparam), Some(SessionEnd::Ends));
+    }
+    assert_eq!(session_end(WM_SIZE, 1), None);
+}

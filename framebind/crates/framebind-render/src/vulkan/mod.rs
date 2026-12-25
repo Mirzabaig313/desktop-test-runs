@@ -12,6 +12,7 @@ mod frame;
 mod lab;
 mod occlusion;
 mod partial;
+mod pictures;
 mod pipelines;
 mod present_region;
 mod present_time;
@@ -41,6 +42,7 @@ use self::frame::Draw;
 use self::lab::{KeptLines, Lab, Retention};
 use self::occlusion::{OcclusionPlan, OcclusionQueries, WARN_OCCLUSION_UNAVAILABLE};
 use self::partial::{PartialRedraw, WARN_DAMAGE_HISTORY_SHORT, WARN_PARTIAL_UNAVAILABLE};
+use self::pictures::{PictureSlots, SlotTexture};
 use self::pipelines::{Pipelines, depth_groups_wanted, opaque_make};
 use self::retire::PresentFences;
 use self::staging::wipe_all_once_idle;
@@ -61,6 +63,7 @@ use crate::purge::Kept;
 use crate::renderer_config::RendererConfig;
 use crate::report::FrameReport;
 use crate::scene::{Batch, Scene};
+use crate::shaders::PictureForm;
 use crate::staging::Staging;
 use crate::warnings::{WARN_STAGE_NEEDS, WarningLog};
 
@@ -134,7 +137,8 @@ struct Frame {
 /// fence, each for at most `WAIT_TIMEOUT_NS` (it stops at the first that times out, so at most
 /// one wait ends in a timeout, but up to `MAX_PRESENT_FENCES` waits can each take that long):
 /// one that does not signal, or a swapchain leaked earlier, leaks the objects too, after the
-/// glyph atlases are cleared and the ring and staging are wiped (the device is idle). An atlas
+/// glyph atlases and the picture textures are cleared and the ring and staging are wiped (the
+/// device is idle). An atlas
 /// clear whose own idle wait fails other than by a lost device leaks them as well.
 /// The leaked swapchain and surface stay attached to the window, so a new backend on the same
 /// window may then fail with `ERROR_NATIVE_WINDOW_IN_USE_KHR` (how Android's loader counts the
@@ -159,6 +163,9 @@ pub struct VulkanBackend {
     atlas: Option<AtlasTexture>,
     /// The color-glyph atlas; `None` until its upload stream starts.
     color_atlas: Option<AtlasTexture>,
+    /// The picture slots: a texture of its own for each, the plan that checks their steps, the
+    /// textures waiting for their frame's fence and the free descriptor sets (see [`pictures`]).
+    pictures: PictureSlots<SlotTexture>,
     /// The fence, acquire and present state, and the uploads not yet recorded.
     flow: FrameLoop,
     size: Size,
@@ -309,7 +316,12 @@ impl VulkanBackend {
         }?;
         // SAFETY: `gpu` is freshly created and valid.
         let mut backend = unsafe {
-            Self::from_gpu(gpu, size, choices.measure_gpu_time, surface.region_origin())
+            Self::from_gpu(
+                gpu,
+                size,
+                (choices.measure_gpu_time, choices.picture_form),
+                surface.region_origin(),
+            )
         }?;
         backend.report_on = choices.frame_report;
         if partial::incremental_present_needs_partial_redraw(config) {
@@ -343,16 +355,16 @@ impl VulkanBackend {
         Ok(backend)
     }
 
-    /// With `measure_gpu_time`, writes two timestamps per frame when the device can give times.
-    /// `region_origin` is the surface's answer ([`PlatformSurface::region_origin`]), a parameter
-    /// so that no backend starts without it.
+    /// With `measure_gpu_time`, writes two timestamps per frame when the device can give times;
+    /// draws pictures in `picture_form`. `region_origin` is the surface's answer
+    /// ([`PlatformSurface::region_origin`]), a parameter so that no backend starts without it.
     ///
     /// # Safety
     /// `gpu` must be valid.
     unsafe fn from_gpu(
         gpu: Gpu,
         size: Size,
-        measure_gpu_time: bool,
+        (measure_gpu_time, picture_form): (bool, PictureForm),
         region_origin: RegionOrigin,
     ) -> Result<Self, RenderError> {
         let clock = TimestampClock::for_device(
@@ -373,6 +385,7 @@ impl VulkanBackend {
             ring: Ring::new(RING_BYTES, FRAMES_IN_FLIGHT),
             atlas: None,
             color_atlas: None,
+            pictures: PictureSlots::new(picture_form),
             flow: FrameLoop::default(),
             size,
             kept: Kept::default(),
@@ -411,7 +424,7 @@ impl VulkanBackend {
         unsafe {
             self.format = surface_format(&self.gpu)?;
             let d = &self.gpu.device;
-            self.pipelines = Pipelines::new(d, self.format.format)?;
+            self.pipelines = Pipelines::new(d, self.format.format, self.pictures.form())?;
             let pool = vk::CommandPoolCreateInfo::default()
                 .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
                 .queue_family_index(self.gpu.queue_family);
@@ -452,6 +465,7 @@ impl VulkanBackend {
                     self.warn(WARN_TIMING_UNAVAILABLE);
                 }
             }
+            self.start_pictures()?;
             self.recreate_swapchain()
         }
     }
@@ -1001,7 +1015,9 @@ impl Backend for VulkanBackend {
 
     fn purge(&mut self, purge: Purge) -> Result<(), RenderError> {
         // SAFETY: this backend's `PurgeOps::wait_idle` is `device_wait_idle`, which returns
-        // `Ok` only once every submission has finished, so none reads the ring or staging.
+        // `Ok` only once every submission has finished, so none reads the ring or staging; its
+        // picture step's clear ends with another `device_wait_idle`, and an error from it skips
+        // the wipe.
         unsafe { crate::purge::run_purge(self, purge) }
     }
 }
@@ -1022,14 +1038,27 @@ impl VulkanBackend {
         } = frame;
         // Keep uploads until they are recorded, so a skipped frame loses none
         // (steps before the last resize are dropped as they are superseded).
-        let max_side = self.gpu.limits.max_image_dimension2_d;
-        crate::upload_plan::queue_uploads(&mut self.flow.pending, uploads, max_side);
+        self.queue_frame_uploads(uploads);
         let result = self.run(&scene, clear, desired_present_ns, |flow, ops| {
             flow.draw(ops)
         });
         self.kept.keep(scene, clear);
         // The check draws the kept scene, so it runs after the scene is kept.
-        self.run_retention_check(result)
+        let result = self.run_retention_check(result);
+        self.with_failed_pictures(result)
+    }
+
+    /// `result` with the picture slots marked failed since the last frame's statistics, on
+    /// success. A frame that failed keeps them for the next one that succeeds: the host takes
+    /// them only from a frame's statistics.
+    fn with_failed_pictures(
+        &mut self,
+        result: Result<FrameStats, RenderError>,
+    ) -> Result<FrameStats, RenderError> {
+        result.map(|stats| FrameStats {
+            failed_pictures: self.pictures.take_failed(),
+            ..stats
+        })
     }
 
     /// True when the last frame may not be on screen as drawn: it was skipped (its fence or
@@ -1055,7 +1084,8 @@ impl VulkanBackend {
     /// swapchain's size, unless the last frame was skipped (see `FrameLoop::redraw`).
     pub fn redraw(&mut self) -> Result<FrameStats, RenderError> {
         let result = self.run_on_last(|flow, ops| flow.redraw(ops));
-        self.run_retention_check(result)
+        let result = self.run_retention_check(result);
+        self.with_failed_pictures(result)
     }
 
     /// Runs `step` of the frame loop on the kept last scene (a redraw, or a purge's full
@@ -1135,8 +1165,8 @@ trait DropOps {
     /// Waits for every present fence: [`Teardown::Leak`] when one did not signal in time or a
     /// swapchain was leaked earlier ([`VulkanBackend::wait_present_fences`]).
     fn wait_for_present_fences(&mut self) -> Teardown;
-    /// Clears both glyph atlases to zero on the GPU and waits for the device to go idle again
-    /// (`clear_atlases_now`).
+    /// Clears both glyph atlases and every picture texture to zero on the GPU and waits for the
+    /// device to go idle again (`clear_atlases_now`).
     ///
     /// # Safety
     /// The device is idle: no submission is pending.
@@ -1252,6 +1282,9 @@ impl VulkanBackend {
             {
                 atlas.destroy(d);
             }
+            // After the drop's clear, or after a lost device without it (D-SEC-11).
+            self.destroy_pictures();
+            let d = &self.gpu.device;
             self.ring_buffer.destroy(d);
             for mut f in self.frames.drain(..).rev() {
                 // Wipes the whole buffer, the last upload's bytes with it.

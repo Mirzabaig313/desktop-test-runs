@@ -18,10 +18,8 @@ use framebind_test::plugin::{
 
 use crate::support::panic_message;
 
-const PLAIN: Channel = Channel::new("app.harness_plugin").max_message(64);
-const SECRET: Channel = Channel::new("app.harness_secret")
-    .sensitive()
-    .max_message(128);
+const PLAIN: Channel = Channel::plain("app.harness_plugin").max_message(64);
+const SECRET: Channel = Channel::secret("app.harness_secret").max_message(128);
 
 /// How long a test waits for the announcing side before it fails instead of hanging.
 const HANG_GUARD: Duration = Duration::from_secs(10);
@@ -132,7 +130,7 @@ fn the_handle_limit_holds_for_its_channel() {
 }
 
 /// A channel with `PLAIN`'s limit and flag under another name.
-const NEIGHBOUR: Channel = Channel::new("app.harness_neighbour").max_message(64);
+const NEIGHBOUR: Channel = Channel::plain("app.harness_neighbour").max_message(64);
 
 #[test]
 fn a_handle_of_another_channel_fails_the_check() {
@@ -219,7 +217,7 @@ fn delivered_hands_back_the_replys_own_buffer() {
     let payload = delivered(SECRET, 6, reply);
     assert!(payload.is_sensitive());
     let bytes = payload.into_vec();
-    assert_eq!(bytes, [1, 2, 3, 4]);
+    assert_eq!(*bytes, [1, 2, 3, 4]);
     assert_eq!(bytes.as_ptr(), address, "the reply's buffer, not a copy");
 }
 
@@ -238,7 +236,7 @@ fn the_announcing_side_tells_of_each_message() {
     assert_eq!(calls[0].payload, [7]);
     app.app().plugin_bridge().reply(calls[0].id, Ok(vec![1]));
     let reply = caller.join().expect("the caller returns");
-    assert_eq!(reply.map(|p| p.into_vec()), Ok(vec![1]));
+    assert_eq!(reply.map(|p| p.into_vec().to_vec()), Ok(vec![1]));
     assert!(
         announced.try_recv().is_err(),
         "one message, one announcement"

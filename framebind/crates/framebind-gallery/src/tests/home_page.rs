@@ -5,12 +5,14 @@
 use accesskit::Role;
 use framebind_core::{App, BackEvent, Edges, Key, KeyEvent, Modifiers, Rgba};
 use framebind_test::heap;
-use framebind_widgets::{ColorRole, Look, LookInput, Theme, theme};
+use framebind_widgets::{ColorRole, Look, LookInput, Theme, default_theme};
 
-use super::accessibility::{is_chosen, labelled_value, one, tree};
+use super::accessibility::{in_order, is_chosen, labelled_value, one, reads, tree};
+use super::support::tap_node;
 use super::{FRAME_NS, Phone, node_box, painter, phone, quads};
+use crate::build_counts::{self, Tree};
 use crate::plugins::PLUGIN_COUNT;
-use crate::{Gallery, Page, gallery, home_builds, probe};
+use crate::{Gallery, Page, gallery, probe};
 
 /// The Poco's screen: 1268 by 2756 px at density 3.25, with the status bar and the gesture
 /// handle as the recorded UI dump of `scripts/fixtures/compare/` has them.
@@ -32,47 +34,9 @@ const LIST_ROW_CENTRE_PX: (f32, f32) = (634.0, 1836.25);
 /// How many Tab presses from launch reach the List row, as `scripts/measure.sh` sends them.
 const LIST_TAB_STOPS: usize = 5;
 
-/// The accessibility tree's `(role, name)` pairs: a node's label, or its value when it has no
-/// label (a text), in tree order, for the nodes a reader meets.
-fn reads(p: &mut Phone) -> Vec<(Role, String)> {
-    let u = tree(&mut p.app);
-    u.nodes
-        .iter()
-        .filter(|(_, n)| {
-            matches!(
-                n.role(),
-                Role::Heading
-                    | Role::Label
-                    | Role::Button
-                    | Role::RadioButton
-                    | Role::Switch
-                    | Role::List
-                    | Role::ListItem
-            )
-        })
-        .filter_map(|(_, n)| {
-            let name = n.label().or(n.value())?;
-            Some((n.role(), name.to_owned()))
-        })
-        .collect()
-}
-
-/// Whether `want` is a subsequence of `have`.
-fn in_order(have: &[(Role, String)], want: &[(Role, &str)]) -> bool {
-    let mut at = have.iter();
-    want.iter()
-        .all(|(role, name)| at.any(|(r, n)| r == role && n == name))
-}
-
 fn scroll_to_end(p: &mut Phone) {
     let offset = p.g.home_offset;
     p.app.update(|| offset.set(1e6));
-    p.settle();
-}
-
-fn tap_node(p: &mut Phone, role: Role, name: &str) {
-    let b = node_box(p, role, name);
-    p.tap(b);
     p.settle();
 }
 
@@ -91,7 +55,7 @@ fn home_reads_in_the_mock_ups_order() {
             &top,
             &[
                 (Role::Heading, "Gallery"),
-                (Role::Label, "11 pages and 2 plugins"),
+                (Role::Label, "12 pages and 2 plugins"),
                 (Role::Heading, "Counter"),
                 (Role::Label, "A signal, no rebuild"),
                 (Role::Label, "0"),
@@ -110,7 +74,7 @@ fn home_reads_in_the_mock_ups_order() {
     );
     // The rows below the fold are in the tree once the page scrolls to them. The rows at the top
     // begin the page table and the rows at the end close it, in its order; between them every
-    // page is read, and the list says it holds eleven.
+    // page is read, and the list says it holds twelve.
     scroll_to_end(&mut p);
     let end = reads(&mut p);
     let rows = |read: &[(Role, String)]| -> Vec<String> {
@@ -134,7 +98,7 @@ fn home_reads_in_the_mock_ups_order() {
         .iter()
         .find(|(id, _)| *id == list)
         .expect("the list");
-    assert_eq!(node.size_of_set(), Some(11), "a list of eleven");
+    assert_eq!(node.size_of_set(), Some(12), "a list of twelve");
 }
 
 #[test]
@@ -237,6 +201,12 @@ fn the_page_table_matches_the_mock_up() {
             icons::MENU.name,
             None,
         ),
+        (
+            Page::Images,
+            "Photos, avatars, illustrations",
+            icons::IMAGE.name,
+            None,
+        ),
     ];
     assert_eq!(table.len(), Page::ALL.len());
     for ((page, subtitle, icon, figure), listed) in table.into_iter().zip(Page::ALL) {
@@ -278,12 +248,12 @@ fn subtitle_counts_the_real_pages_and_plugins() {
         crate::home::subtitle_line(),
         format!("{} pages and {PLUGIN_COUNT} plugins", Page::ALL.len())
     );
-    assert_eq!(Page::ALL.len(), 11);
+    assert_eq!(Page::ALL.len(), 12);
     assert_eq!(PLUGIN_COUNT, 2);
     let mut p = phone();
     p.settle();
     let u = tree(&mut p.app);
-    labelled_value(&u, "11 pages and 2 plugins");
+    labelled_value(&u, "12 pages and 2 plugins");
 }
 
 #[test]
@@ -363,7 +333,7 @@ pub(super) fn filled_with(fill: Rgba) -> Look {
         recolour(input, Rgba(30, 90, 220, 255))
     }
     fn recolour(input: LookInput, fill: Rgba) -> Theme {
-        let mut themed = theme(input.dark);
+        let mut themed = default_theme(input.dark);
         themed.colors = themed
             .colors
             .with_role(ColorRole::Primary, fill)
@@ -381,7 +351,7 @@ pub(super) fn filled_with(fill: Rgba) -> Look {
 fn home_builds_once_across_a_look_change() {
     let mut p = phone();
     p.settle();
-    assert_eq!(home_builds(), 1);
+    assert_eq!(build_counts::count(Tree::Home), 1);
     let elements = framebind_core::testing::AppCounts::of(&p.app).live_elements;
     for fill in [Rgba(200, 40, 40, 255), Rgba(30, 90, 220, 255)] {
         p.app
@@ -394,7 +364,7 @@ fn home_builds_once_across_a_look_change() {
     }
     p.app.set_system_dark(true);
     p.settle();
-    assert_eq!(home_builds(), 1, "Home is built once");
+    assert_eq!(build_counts::count(Tree::Home), 1, "Home is built once");
     assert_eq!(
         framebind_core::testing::AppCounts::of(&p.app).live_elements,
         elements,
@@ -419,7 +389,7 @@ fn home_follows_font_scale_without_rebuild() {
     assert!(area(&large) > area(&small), "the text grows");
     p.app.set_font_weight_adjustment(300);
     p.settle();
-    assert_eq!(home_builds(), 1, "built once");
+    assert_eq!(build_counts::count(Tree::Home), 1, "built once");
     assert_eq!(
         framebind_core::testing::AppCounts::of(&p.app).live_elements,
         elements,
@@ -467,8 +437,11 @@ pub(super) fn ops_until_rest(p: &mut Phone, event: impl FnOnce(&mut Phone)) -> u
 /// each font kept its shape plans (2026-12-15): the one run shaped finds its plan, 29 fewer.
 /// 325 before a run's glyphs went straight into the paragraph's list, with no list of the
 /// run's own (2026-12-15): 2 fewer. 323 before effect and memo reruns kept their lists' room
-/// (2026-12-17).
-const ADD_ONE_OPS: u64 = 287;
+/// (2026-12-17). 287 before the home screen had a twelfth row, the Images row (2026-12-20). 288
+/// before the count became one text with a live region, not a box over a hidden text: the
+/// changed count lays out one box fewer (with a plain box put back around the text, it reads 288
+/// again) (2026-12-20).
+const ADD_ONE_OPS: u64 = 264;
 /// A tap on the Reduce motion row, to the end of the knob's slide. 316 before effect and memo
 /// reruns kept their lists' room (2026-12-17), when each frame of the slide reran the knob's
 /// binding with lists of its own.

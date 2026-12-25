@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use framebind_layout::{Dimension, Edges, Frame as LayoutFrame, LayoutStyle, LayoutTree, NodeId};
+use framebind_layout::{Dimension, Edges, LayoutFrame, LayoutStyle, LayoutTree, NodeId};
 use framebind_render::color::Rgba;
 use framebind_text::hash::{FxHashMap, FxHashSet};
 use framebind_text::{EditBuffer, TextStyle};
@@ -20,6 +20,7 @@ use crate::canvas::Canvas;
 use crate::cursor::Cursor;
 use crate::editable::{EditDecor, EditGeometry, EditMarks};
 use crate::icon::IconContent;
+use crate::view::ImageContent;
 
 use crate::gesture::{Axis, PanEvent};
 use crate::input::BackEvent;
@@ -144,6 +145,9 @@ pub(crate) struct Element {
     /// Set for an icon element (see [`BuildCx::icon`](crate::BuildCx::icon)): it draws the icon
     /// in its content box. An icon keeps no children.
     pub icon: Option<IconContent>,
+    /// Set for an image element (see [`BuildCx::image`](crate::BuildCx::image)): it draws its
+    /// picture in its content box. Boxed: few elements are images. An image keeps no children.
+    pub image: Option<Box<ImageContent>>,
     pub on_tap: Option<TapHandler>,
     pub on_tap_at: Option<PointHandler>,
     pub on_double_tap_at: Option<PointHandler>,
@@ -183,6 +187,9 @@ pub(crate) struct Element {
     /// Painted after the whole tree, without its ancestors' clips (see
     /// [`BuildCx::set_on_top`](crate::BuildCx::set_on_top)).
     pub on_top: bool,
+    /// Painted on top from the window's corner (see
+    /// [`BuildCx::set_covers_window`](crate::BuildCx::set_covers_window)).
+    pub covers_window: bool,
     /// The back handler and the signal that says whether it would handle a back now (see
     /// [`BuildCx::on_back`](crate::BuildCx::on_back)).
     pub on_back: Option<BackHandler>,
@@ -520,6 +527,7 @@ impl Tree {
             text,
             canvas: None,
             icon: None,
+            image: None,
             on_tap: None,
             on_tap_at: None,
             on_double_tap_at: None,
@@ -537,6 +545,7 @@ impl Tree {
             pass_through: false,
             hit_outset: Edges::ZERO,
             on_top: false,
+            covers_window: false,
             on_back: None,
             back_enabled: None,
             frame_signal: None,
@@ -641,15 +650,14 @@ impl Tree {
     /// O(k + depth + the sibling counts of the moved children's old parents): element marks
     /// replace `contains`, and `parent`'s ancestor chain is walked once, not once per child.
     pub fn set_children(&mut self, parent: ElementId, children: &[ElementId]) {
-        let Some((parent_node, canvas)) = self
-            .elements
-            .get(parent)
-            .map(|e| (e.node, e.canvas.is_some() || e.icon.is_some()))
-        else {
+        let Some((parent_node, canvas)) = self.elements.get(parent).map(|e| {
+            let leaf = e.canvas.is_some() || e.icon.is_some() || e.image.is_some();
+            (e.node, leaf)
+        }) else {
             return;
         };
-        // A canvas or an icon draws its whole box itself and stays a layout leaf: it takes no
-        // children.
+        // A canvas, an icon or an image draws its whole box itself and stays a layout leaf: it
+        // takes no children.
         let children = if canvas { &[] } else { children };
         // One `mark` field serves three sequential phases, each with its own fresh stamp; an
         // element is never both an ancestor of `parent` and a kept child, so those cannot clash.
@@ -899,6 +907,16 @@ impl Tree {
         self.paint_dirty = true;
     }
 
+    /// Makes `id` an image element showing `content` (see
+    /// [`BuildCx::image`](crate::BuildCx::image)). Called once, right after it is made.
+    pub fn set_image(&mut self, id: ElementId, content: ImageContent) {
+        let Some(e) = self.elements.get_mut(id) else {
+            return;
+        };
+        e.image = Some(Box::new(content));
+        self.paint_dirty = true;
+    }
+
     /// An icon element's colour: a repaint, never a relayout, and nothing a screen reader sees.
     pub fn set_icon_color(&mut self, id: ElementId, color: Rgba) {
         let Some(icon) = self.elements.get_mut(id).and_then(|e| e.icon.as_mut()) else {
@@ -910,13 +928,27 @@ impl Tree {
         }
     }
 
-    /// Whether `id` paints on top of the whole tree: a repaint, never a relayout.
+    /// Whether `id` paints on top of the whole tree: a repaint, never a relayout. What is not on
+    /// top does not cover the window either.
     pub fn set_on_top(&mut self, id: ElementId, on_top: bool) {
         let Some(e) = self.elements.get_mut(id) else {
             return;
         };
         if e.on_top != on_top {
             e.on_top = on_top;
+            e.covers_window &= on_top;
+            self.changed(false);
+        }
+    }
+
+    /// Whether `id` paints on top from the window's corner: a repaint, never a relayout.
+    pub fn set_covers_window(&mut self, id: ElementId, covers: bool) {
+        let Some(e) = self.elements.get_mut(id) else {
+            return;
+        };
+        if e.covers_window != covers {
+            e.covers_window = covers;
+            e.on_top = covers;
             self.changed(false);
         }
     }

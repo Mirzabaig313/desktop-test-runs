@@ -21,8 +21,9 @@ use no_surface::NoSurface as Surface;
 /// say what each call does here, and what a locked screen shows.
 ///
 /// One call runs at a time, in arrival order, so an end behind a show ends it. On Linux a show and
-/// an end wait for the desktop at most 2 seconds each; on Windows they wait for Explorer, which
-/// sets the limit itself. `Debug` shows counts, never a text.
+/// an end wait for the desktop at most 2 seconds each, and up to half a second more for each
+/// connection that they end; on Windows they wait for Explorer, which sets the limit itself.
+/// `Debug` shows counts, never a text.
 ///
 /// On other systems the half has no live statuses, and every call is answered as with no half
 /// (`PluginError::Missing`).

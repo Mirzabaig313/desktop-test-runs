@@ -20,7 +20,6 @@ pub mod edit;
 pub mod fallback;
 /// Loading fonts from bytes or files.
 pub mod font;
-mod fonts_xml;
 #[cfg(fuzzing)]
 #[doc(hidden)]
 pub mod fuzz_entry;
@@ -40,8 +39,8 @@ pub mod unwind;
 pub mod weight;
 pub mod wrap;
 
-pub use atlas::{AtlasEntry, AtlasKey, AtlasUpload, Bitmap, GlyphAtlas, GlyphKey, IconKey};
-pub use edit::{DEFAULT_MAX_LEN_BYTES, EditBuffer, Motion};
+pub use atlas::{AtlasUpload, GlyphAtlas};
+pub use edit::{CaretMotion, DEFAULT_MAX_LEN_BYTES, EditBuffer};
 pub use fallback::{ChainFont, FaceName, FontCollection};
 pub use font::{Font, FontData, MAX_COLLECTION_FACES, TextError};
 pub use icon::{IconData, IconProblem};
@@ -54,18 +53,17 @@ pub use wrap::{CaretBox, TextLayout, TextLine, TextStyle};
 pub(crate) mod test_support {
     use std::sync::{Arc, Mutex};
 
-    use crate::fallback::FontCollection;
-    use crate::font::Font;
+    use crate::fallback::{ChainFont, FaceName, FontCollection};
+    use crate::font::{Font, FontData};
 
     /// Latin, Japanese and some symbols.
-    const BYTES: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+    const BYTES: &[u8] = include_bytes!("../tests/fixtures/MPLUS1p-Regular.ttf");
     /// A subset of the same font with Basic Latin, Latin-1 and general punctuation only (no
     /// combining marks, no Japanese), made with
     /// `hb-subset --unicodes="20-7E,A0-FF,2010-2027,2030-205E"`.
     const LATIN: &[u8] = include_bytes!("../tests/fixtures/MPLUS1p-Latin.ttf");
-    pub const FONTS_XML: &str = include_str!("../tests/fixtures/fonts.xml");
-    // File names the fixture `fonts.xml` lists, so the tests name them in one place.
-    /// The primary (Latin) font's file in the fixture `fonts.xml`.
+    // File names the fixture chain lists, so the tests name them in one place.
+    /// The primary (Latin) font's file in the fixture chain.
     pub const PRIMARY_FILE: &str = "Roboto-Regular.ttf";
     /// The CJK collection's file.
     pub const CJK_FILE: &str = "NotoSansCJK-Regular.ttc";
@@ -99,17 +97,59 @@ pub(crate) mod test_support {
         LATIN.to_vec()
     }
 
-    /// The fixture `fonts.xml` with a loader that has the Latin font as Roboto, the full font
-    /// as Noto Sans CJK, and the Latin font again as a stand-in emoji font (it has ©, so "©"
-    /// plus VS16 is an emoji it covers), and nothing else. The log lists every file the loader
-    /// was asked for.
+    /// Face `index` of `file` with these language tags.
+    pub fn chain_font(file: &str, index: u32, langs: &[&str]) -> ChainFont {
+        let langs = langs.iter().map(|&l| l.to_owned()).collect();
+        ChainFont::new(file.to_owned(), FaceName::Index(index), langs)
+    }
+
+    /// The fixture chain with the files `load` has: the list a phone's system fonts give,
+    /// shortened, with a family for each script and four faces of one CJK file. The test
+    /// `the_fixture_gives_the_chain` of framebind-android holds the same list.
+    pub fn fixture_fonts(
+        prefer_lang: Option<&str>,
+        load: impl FnMut(&str) -> Option<Vec<u8>> + Send + 'static,
+    ) -> FontCollection {
+        let fallbacks = vec![
+            chain_font(ARABIC_FILE, 0, &["und-Arab"]),
+            chain_font(ETHIOPIC_FILE, 0, &["und-Ethi"]),
+            chain_font(HEBREW_FILE, 0, &["und-Hebr"]),
+            chain_font(THAI_FILE, 0, &["und-Thai"]),
+            chain_font(CJK_FILE, 2, &["zh-Hans"]),
+            chain_font(CJK_FILE, 3, &["zh-Hant", "zh-Bopo"]),
+            chain_font(CJK_FILE, 0, &["ja"]),
+            chain_font(CJK_FILE, 1, &["ko"]),
+            chain_font(EMOJI_FILE, 0, &["und-Zsye"]),
+            chain_font(SYMBOLS_FILE, 0, &["und-Zsym"]),
+        ];
+        let primary = chain_font(PRIMARY_FILE, 0, &[]);
+        FontCollection::from_chain(primary, fallbacks, prefer_lang, load)
+            .expect("fixture collection")
+    }
+
+    /// The chain of `p.ttf` and these (file, language tags) fallbacks, with the files `load`
+    /// has.
+    pub fn chain_of<D: Into<FontData>>(
+        fallbacks: &[(&str, &[&str])],
+        load: impl FnMut(&str) -> Option<D> + Send + 'static,
+    ) -> FontCollection {
+        let fallbacks = fallbacks
+            .iter()
+            .map(|(file, langs)| chain_font(file, 0, langs))
+            .collect();
+        FontCollection::from_chain(chain_font("p.ttf", 0, &[]), fallbacks, None, load)
+            .expect("a chain")
+    }
+
+    /// The fixture chain with a loader that has the Latin font as Roboto, the full font as Noto
+    /// Sans CJK, and the Latin font again as a stand-in emoji font (it has ©, so "©" plus VS16
+    /// is an emoji it covers), and nothing else. The log lists every file the loader was asked
+    /// for.
     pub fn fixture_collection(
         prefer_lang: Option<&str>,
     ) -> (FontCollection, Arc<Mutex<Vec<String>>>) {
         let (reads, load) = fixture_loader();
-        let c = FontCollection::from_fonts_xml(FONTS_XML, prefer_lang, load)
-            .expect("fixture collection");
-        (c, reads)
+        (fixture_fonts(prefer_lang, load), reads)
     }
 
     /// The files a loader was asked for, in order.
@@ -627,18 +667,20 @@ pub(crate) mod test_support {
         with_table(&with_colr, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]))
     }
 
-    /// A collection from `xml` whose primary font (`p.ttf`) is the Latin fixture, `color.ttf`
-    /// a color emoji font, `colrv1.ttf` one whose `COLR` cannot be painted (see
-    /// [`emoji_font_bytes`]) and [`NOTO_COLRV1`] the real COLRv1 emoji subset.
-    pub fn emoji_collection(xml: &str) -> FontCollection {
-        FontCollection::from_fonts_xml(xml, None, |file| match file {
+    /// A collection whose primary font (`p.ttf`) is the Latin fixture and whose emoji families
+    /// are `files`, in order: `color.ttf` is a color emoji font, `colrv1.ttf` one whose `COLR`
+    /// cannot be painted (see [`emoji_font_bytes`]) and [`NOTO_COLRV1`] the real COLRv1 emoji
+    /// subset.
+    pub fn emoji_collection(files: &[&str]) -> FontCollection {
+        let emoji: &[&str] = &["und-Zsye"];
+        let fallbacks: Vec<(&str, &[&str])> = files.iter().map(|&file| (file, emoji)).collect();
+        chain_of(&fallbacks, |file| match file {
             "p.ttf" => Some(latin_bytes()),
             "color.ttf" => Some(emoji_font_bytes(true)),
             "colrv1.ttf" => Some(emoji_font_bytes(false)),
             NOTO_COLRV1 => Some(noto_colrv1_bytes()),
             _ => None,
         })
-        .expect("emoji collection")
     }
 
     /// The file name [`emoji_collection`] loads the Noto COLRv1 subset for.
@@ -681,19 +723,6 @@ pub(crate) mod test_support {
         let (offset, len) = (be32(font, rec + 8), be32(font, rec + 12));
         patch(&mut out[offset..offset + len]);
         out
-    }
-
-    /// `fonts.xml` with the Latin primary font and these emoji files, in order.
-    pub fn emoji_xml(files: &[&str]) -> String {
-        let mut xml =
-            String::from("<familyset><family name=\"sans-serif\"><font>p.ttf</font></family>");
-        for f in files {
-            xml.push_str(&format!(
-                "<family lang=\"und-Zsye\"><font>{f}</font></family>"
-            ));
-        }
-        xml.push_str("</familyset>");
-        xml
     }
 
     /// A font with a version 1 `COLR` table: BaseGlyphList `records` (glyph, offset into

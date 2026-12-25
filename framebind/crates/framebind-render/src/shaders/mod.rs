@@ -1,6 +1,7 @@
 //! SPIR-V for the five pipelines, the four position variants, the five clamped variants, the
 //! flat opaque rectangle, pass B's six depth-writing variants and the glass pass's shaders
 //! (`glass.rs`), compiled from `shaders/*.wgsl` by `build.rs` (SPIR-V 1.3, Vulkan 1.1 core only).
+//! The picture shaders' words, in both colour forms, are in `pictures/`.
 
 /// SPIR-V words of one pipeline's shader stages. Both stages use the entry
 /// point name `vs_main` / `fs_main`.
@@ -181,6 +182,12 @@ pub(crate) const LINE_DEPTH: ShaderModuleWords = ShaderModuleWords {
     )
 )]
 mod glass;
+
+mod pictures;
+
+pub(crate) use self::pictures::PictureForm;
+#[cfg(all(test, not(target_os = "ios")))]
+pub(crate) use self::pictures::{SRGB, UNORM};
 
 #[cfg(test)]
 mod tests;

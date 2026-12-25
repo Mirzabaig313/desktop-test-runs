@@ -9,7 +9,7 @@ use framebind_render::instances::QuadInstance;
 
 use super::{MS, app_at, glyph_colors_at, premul};
 use crate::{
-    ButtonVariant, ColorRole, Look, LookInput, SOFT, Theme, button, column, set_look, theme,
+    ButtonVariant, ColorRole, Look, LookInput, SOFT, Theme, button, column, default_theme, set_look,
 };
 
 const FILL: Rgba = Rgba(201, 11, 22, 255);
@@ -18,7 +18,7 @@ const PRESSED: Rgba = Rgba(203, 13, 24, 255);
 const LABEL: Rgba = Rgba(204, 14, 25, 255);
 
 fn danger_theme(input: LookInput) -> Theme {
-    let base = theme(input.dark);
+    let base = default_theme(input.dark);
     let colors = base
         .colors
         .with_role(ColorRole::DangerFill, FILL)
@@ -72,7 +72,7 @@ fn danger_button_uses_the_danger_roles() {
         danger[0].border_width, 1.25,
         "as wide as the control border"
     );
-    let primary = theme(false).colors.primary_fill;
+    let primary = default_theme(false).colors.primary_fill;
     assert_eq!(
         on_fill(&rest, primary).len(),
         1,

@@ -18,21 +18,6 @@ pub(crate) mod existing;
 mod expanders;
 mod scroll_bars;
 
-#[cfg(test)]
-use std::cell::Cell;
-
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread built the Desktop page.
-    static BUILDS: Cell<u32> = const { Cell::new(0) };
-}
-
-/// How many times this thread built the Desktop page.
-#[cfg(test)]
-pub(crate) fn builds() -> u32 {
-    BUILDS.with(Cell::get)
-}
-
 /// One card of the page.
 #[derive(Clone, Copy)]
 pub(crate) struct Card {
@@ -57,7 +42,7 @@ pub(crate) const CARDS: &[Card] = &[
 /// Runs in the screen's own scope.
 pub(crate) fn screen(g: Gallery) -> impl View {
     #[cfg(test)]
-    BUILDS.with(|builds| builds.set(builds.get() + 1));
+    crate::build_counts::bump(crate::build_counts::Tree::Desktop);
     let cards: Vec<Box<dyn View>> = CARDS
         .iter()
         .map(|card| -> Box<dyn View> {

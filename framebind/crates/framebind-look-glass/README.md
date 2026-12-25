@@ -10,7 +10,7 @@ values and at `Density::Compact` the Mac's. Where Apple gives no number, the com
 
 The glass pass in the renderer draws glass surfaces; until a renderer draws it, a glass surface
 paints its opaque fallback. The look also covers the fallbacks for Reduce Transparency, Increase
-Contrast and power saving.
+Contrast, power saving and a platform that blurs nothing, and the glass of an inactive window.
 
 The crate builds on `framebind-core` (with its `glass` feature) and `framebind-widgets`.
 

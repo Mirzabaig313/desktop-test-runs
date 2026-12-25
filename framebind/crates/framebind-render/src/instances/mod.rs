@@ -1,11 +1,12 @@
+use std::fmt;
 use std::mem::offset_of;
 
 use bytemuck::{Pod, Zeroable};
 
 use crate::color::{Rgba, to_linear_premul};
 use crate::scene::{
-    Clipped, Glass, INSTANCE_KINDS, Kind, Quad, Scene, darken_factor, glass_lens_px,
-    line_alpha_scale, line_half_width,
+    Clipped, Glass, INSTANCE_KINDS, Kind, Quad, Scene, darken_factor, glass_lens_band_px,
+    glass_reads, line_alpha_scale, line_half_width,
 };
 
 // Every instance carries `clip` (x, y, w, h in physical pixels); the
@@ -58,9 +59,10 @@ pub struct ShadowInstance {
 }
 
 /// A grey [`Glyph`](crate::scene::Glyph) as the GPU reads it; colour linear premultiplied and
-/// darkened by the scene's darken.
+/// darkened by the scene's darken. `Debug` prints neither `bounds` nor `uv`: a glyph's size and
+/// its place in the atlas can tell which letter was drawn.
 #[repr(C)]
-#[derive(Pod, Zeroable, Clone, Copy, Debug)]
+#[derive(Pod, Zeroable, Clone, Copy)]
 pub struct GlyphInstance {
     /// x, y, w, h in physical pixels.
     pub bounds: [f32; 4],
@@ -70,6 +72,15 @@ pub struct GlyphInstance {
     pub color: [f32; 4],
     /// The clip: x, y, w, h in physical pixels.
     pub clip: [f32; 4],
+}
+
+impl fmt::Debug for GlyphInstance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GlyphInstance")
+            .field("color", &self.color)
+            .field("clip", &self.clip)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A line: the segment from `points.xy` to `points.zw`, drawn as a capsule of radius
@@ -91,9 +102,10 @@ pub struct LineInstance {
 }
 
 /// A color glyph: its colors come from the color atlas, scaled by `opacity`, and their red,
-/// green and blue by `color_factor`, the darken factor the scene gives it.
+/// green and blue by `color_factor`, the darken factor the scene gives it. `Debug` prints neither
+/// `bounds` nor `uv`, as [`GlyphInstance`]'s.
 #[repr(C)]
-#[derive(Pod, Zeroable, Clone, Copy, Debug)]
+#[derive(Pod, Zeroable, Clone, Copy)]
 pub struct ColorGlyphInstance {
     /// x, y, w, h in physical pixels.
     pub bounds: [f32; 4],
@@ -110,6 +122,16 @@ pub struct ColorGlyphInstance {
     /// paint-order number, at byte 56.
     pub(crate) color_factor: f32,
     _pad: f32,
+}
+
+impl fmt::Debug for ColorGlyphInstance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ColorGlyphInstance")
+            .field("clip", &self.clip)
+            .field("opacity", &self.opacity)
+            .field("color_factor", &self.color_factor)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A [`Picture`](crate::scene::Picture) as the GPU reads it: 80 bytes. Its texels come from its
@@ -137,10 +159,11 @@ pub struct PictureInstance {
     pub(crate) generation: u32,
 }
 
-/// A [`Glass`] surface as the GPU reads it: 224 bytes. Colours linear premultiplied and
-/// darkened, as every instance's. No shader reads `sequence` or `flags`. `flags` holds the
-/// fallback bit, so it is the field whose change makes the bytes differ when the surface turns to
-/// its fallback; `sequence` is the paint-order number, as in [`QuadInstance`].
+/// A [`Glass`] surface as the GPU reads it: 208 bytes. Colours linear premultiplied and
+/// darkened, as every instance's. The shader reads the fields up to `blurred_bend`; no shader reads
+/// `fallback`, `sequence` or `flags`. `flags` holds the fallback bit, so it is the field whose change
+/// makes the bytes differ when the surface turns to its fallback; `sequence` is the paint-order
+/// number, as in [`QuadInstance`].
 #[repr(C)]
 #[derive(Pod, Zeroable, Clone, Copy, Debug)]
 pub struct GlassInstance {
@@ -148,46 +171,47 @@ pub struct GlassInstance {
     pub bounds: [f32; 4],
     /// Corner radii: top-left, top-right, bottom-right, bottom-left, in pixels.
     pub radii: [f32; 4],
-    /// The tint, darkened.
-    pub tint: [f32; 4],
-    /// The fallback fill, darkened.
-    pub fallback: [f32; 4],
     /// The border colour, darkened.
     pub border: [f32; 4],
     /// The clip: x, y, w, h in physical pixels.
     pub clip: [f32; 4],
-    // The next four fields are 48 bytes, which the shader reads as three vectors: the first four
-    // positions; the last position and the first three alphas; the last two alphas and the widths.
-    /// The rim highlight's five stop positions, 0.0 to 1.0 from the top left corner.
-    pub highlight_at: [f32; 5],
-    /// The rim highlight's five alphas.
-    pub highlight_alpha: [f32; 5],
-    /// How far the rim highlight reaches in from the edge, in pixels.
-    pub highlight_width_px: f32,
-    /// The border's width in pixels.
-    pub border_width: f32,
+    /// The tone curve: q0, q1, q2 and s ([`Glass::tone`]).
+    pub tone: [f32; 4],
+    /// The lens's band B and curve L, then the rim's line and glow widths, in pixels.
+    pub lens_rim: [f32; 4],
+    /// The rim's four levels: c_line, c_glow, c_line_dark, c_glow_dark, in steps of 1/255.
+    pub rim_c: [f32; 4],
+    /// The rim's side power and floor, then the sharp read's a_dark and a_light.
+    pub rim_mix: [f32; 4],
     /// Where the surface's blurred backdrop sits in the backdrop target: x, y, w, h in its
     /// texels. The glass plan writes it (`GlassPlan::place`); all 0 in a surface it did not place.
     pub(crate) backdrop: [f32; 4],
-    /// The specular line's width in pixels and alpha, then the glow's.
-    pub bands: [f32; 4],
-    /// The saturation, the contrast, the brightness, and the lens's width in pixels, held to a
-    /// quarter of the shorter side.
-    pub filter: [f32; 4],
+    /// The border's width in pixels.
+    pub border_width: f32,
     /// `1 - darken` of the scene's darken, as in [`ColorGlyphInstance`]: what the shader multiplies
-    /// the white of the highlight, the specular line and the glow by. The backdrop needs none: it
-    /// is drawn from darkened instances.
+    /// the tone's lift q0 and the rim by. The backdrop needs none: it is drawn from darkened
+    /// instances.
     pub(crate) color_factor: f32,
     /// The half-size texel of the surface that sits at `backdrop`'s corner: x in the low 16 bits, y
     /// in the high 16 ([`pack_origin`]).
     pub(crate) backdrop_origin: u32,
+    /// What the shader multiplies the finished colour and its coverage by, 0.0 to 1.0. The colours
+    /// above do not hold it.
+    pub opacity: f32,
+    /// Where the sharp read lies on the blur ladder: a rung, or between two (`glass/levels.rs`).
+    pub(crate) sharp_read: f32,
+    /// Where the blurred read lies on the blur ladder.
+    pub(crate) blurred_read: f32,
+    /// What part of the lens's bend the blurred read takes, 0.0 to 1.0 ([`GlassLens::blur_share`]).
+    ///
+    /// [`GlassLens::blur_share`]: crate::scene::GlassLens::blur_share
+    pub(crate) blurred_bend: f32,
+    /// The fallback fill, darkened. No shader reads it: a surface drawn as its fallback is a quad.
+    pub fallback: [f32; 4],
     /// The paint-order number, as in [`QuadInstance`].
     pub(crate) sequence: u32,
     /// Bit 0: the surface draws its fallback fill only.
     pub(crate) flags: u32,
-    /// What the shader multiplies the finished colour and its coverage by, 0.0 to 1.0. The colours
-    /// above do not hold it.
-    pub opacity: f32,
     _pad: [f32; 3],
 }
 
@@ -208,41 +232,37 @@ const GLASS_FALLBACK_ONLY: u32 = 1;
 /// A glass surface as the GPU instance it is drawn from, with no paint-order number and no
 /// place in the backdrop target.
 pub(crate) fn glass_instance_of(c: &Clipped<Glass>) -> GlassInstance {
-    let g = &c.item;
-    let stops = g.highlight;
+    let (g, rim) = (&c.item, c.item.rim);
+    let [sharp_read, blurred_read] = glass_reads(g).places();
     GlassInstance {
         bounds: g.bounds.to_array(),
         radii: g.radii,
-        tint: instance_color(g.tint, c.darken),
-        fallback: instance_color(g.fallback, c.darken),
         border: instance_color(g.border, c.darken),
         clip: c.clip.to_array(),
-        highlight_at: stops.map(|s| s.position),
-        highlight_alpha: stops.map(|s| s.alpha),
-        highlight_width_px: g.highlight_width_px,
-        border_width: g.border_width,
+        tone: g.tone,
+        lens_rim: [
+            glass_lens_band_px(g),
+            g.lens.curve_px,
+            rim.line_px,
+            rim.glow_px,
+        ],
+        rim_c: [rim.line[0], rim.glow[0], rim.line[1], rim.glow[1]],
+        rim_mix: [rim.side_power, rim.floor, g.mix[0], g.mix[1]],
         backdrop: [0.0; 4],
-        bands: [
-            g.specular.width_px,
-            g.specular.alpha,
-            g.glow.width_px,
-            g.glow.alpha,
-        ],
-        filter: [
-            g.saturation,
-            g.lift.contrast,
-            g.lift.brightness,
-            glass_lens_px(g),
-        ],
+        border_width: g.border_width,
         color_factor: darken_factor(c.darken),
         backdrop_origin: 0,
+        opacity: g.opacity,
+        sharp_read,
+        blurred_read,
+        blurred_bend: g.lens.blur_share,
+        fallback: instance_color(g.fallback, c.darken),
         sequence: 0,
         flags: if g.fallback_only {
             GLASS_FALLBACK_ONLY
         } else {
             0
         },
-        opacity: g.opacity,
         _pad: [0.0; 3],
     }
 }

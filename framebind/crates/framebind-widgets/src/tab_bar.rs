@@ -12,7 +12,8 @@ use framebind_core::{
 use crate::TextValue;
 use crate::containers::hidden;
 use crate::focus_ring::focus_ring;
-use crate::hover::{Hover, blended};
+use crate::hover::{Hover, blended, over};
+use crate::legible::legible;
 use crate::look::{ThemeSource, theme_source};
 use crate::material::MaterialRole;
 use crate::overlay_warnings::held_by_dialog;
@@ -88,7 +89,10 @@ pub struct TabBar {
 /// 22 dp icons in the default look). A bar with a side inset floats as a capsule on the look's
 /// `Bar` material, with the label inside the chosen tab's pill: centred, 90 dp wide a tab (times
 /// the text scale when it is above 1), at least the side inset from each side and at most 480 dp
-/// wide. Either way the bar keeps
+/// wide. That pill is opaque, and glass under the other tabs is held to a tone their labels can be
+/// read on, at rest and under the pointer, so in the Glass look labels and icons keep 3:1 over any
+/// page. An app's own label colour does too, unless it is a middle grey that reads on neither dark nor
+/// light glass, or the app's own `Hover` hides it. Either way the bar keeps
 /// [`Env::safe_area`](framebind_core::Env::safe_area)'s bottom edge clear: an attached bar grows
 /// to draw under it, a floating one rests above it. Put the bar outside any box that pads the safe
 /// area itself. The same sizes hold at both densities.
@@ -241,7 +245,8 @@ fn build_bar(cx: &mut BuildCx, shared: &Rc<Shared>) -> ElementId {
 }
 
 /// The bar's box: the look's `Bar` material (`Surface` in the default look), a capsule when it
-/// floats, its height and the bottom edge it keeps clear.
+/// floats, its height and the bottom edge it keeps clear. Glass is held to what the labels of the
+/// tabs not chosen can be read on ([`legible`]); the chosen tab has its pill for that.
 fn bind_root(
     cx: &mut BuildCx,
     root: ElementId,
@@ -298,6 +303,11 @@ fn bind_root(
     cx.bind_visual(root, move || {
         let theme = source.get();
         let bar = source.surface(&theme, MaterialRole::Bar);
+        let bar = if theme.controls.tab_bar.label_in_pill {
+            legible(bar, tab_color(&theme, false, true), theme.colors.hover)
+        } else {
+            bar
+        };
         let radius = if floats(&theme) { RADIUS.full } else { 0.0 };
         bar.on(Visual::default().radii([radius; 4]), bar.border())
     });
@@ -356,6 +366,21 @@ fn tab_color(theme: &Theme, chosen: bool, label: bool) -> Rgba {
         (false, _) => ColorRole::OnSurfaceMuted,
     };
     theme.colors.get(role)
+}
+
+/// The fill of the chosen tab's pill, and while it is `pressed`. A pill that holds the label is
+/// opaque, the look's pill colour as it is on a card: the accent on it reads the same whatever lies
+/// under the bar. A press shows the card's own colour, a step away from the accent. A pill under the
+/// icon alone lies on a solid bar, and a press shows the strong tint.
+fn chosen_fill(theme: &Theme, pressed: bool) -> Rgba {
+    let style = theme.controls.tab_bar;
+    let pill = theme.colors.get(style.pill_role);
+    match (style.label_in_pill, pressed) {
+        (true, false) => over(pill, Some(theme.colors.surface)),
+        (true, true) => theme.colors.surface,
+        (false, false) => pill,
+        (false, true) => theme.colors.accent_tint_strong,
+    }
 }
 
 /// One tab: a tab element holding its pill (the icon, and the label in a bar that puts it there) and
@@ -493,10 +518,10 @@ fn bind_tab_layout(cx: &mut BuildCx, root: ElementId, pill: ElementId, source: T
     });
 }
 
-/// A tab's look: the fill of the chosen tab's pill (the strong tint while a finger is on it) on
-/// the icon's box, or on the whole tab where the pill holds the label, the same shape in `Hover`
-/// under the pointer for a tab that is not chosen, and the focus ring around the tab, its gap in
-/// the bar's colour.
+/// A tab's look: the fill of the chosen tab's pill ([`chosen_fill`]; the strong tint while a finger
+/// is on another tab) on the icon's box, or on the whole tab where the pill holds the label, the
+/// same shape in `Hover` under the pointer for a tab that is not chosen, and the focus ring around
+/// the tab, its gap in the bar's colour.
 fn bind_tab_look(
     cx: &mut BuildCx,
     root: ElementId,
@@ -508,10 +533,10 @@ fn bind_tab_look(
 ) {
     let fill = move |theme: &Theme| {
         let hover = hover.strength(!chosen.get());
-        if pressed.get() {
+        if chosen.get() {
+            Some(chosen_fill(theme, pressed.get()))
+        } else if pressed.get() {
             Some(theme.colors.accent_tint_strong)
-        } else if chosen.get() {
-            Some(theme.colors.get(theme.controls.tab_bar.pill_role))
         } else {
             blended(None, theme.colors.hover, hover)
         }

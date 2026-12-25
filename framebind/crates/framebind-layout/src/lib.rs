@@ -24,6 +24,7 @@ mod tests;
 
 pub use flex::MAX_DP;
 pub use style::{
-    Align, Dimension, Direction, Edges, FlexWrap, Frame, Justify, LayoutStyle, Offsets, Position,
+    Align, Dimension, Direction, Edges, FlexWrap, Justify, LayoutFrame, LayoutStyle, Offsets,
+    Position,
 };
 pub use tree::{LayoutTree, Measure, NodeId};

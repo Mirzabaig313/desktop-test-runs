@@ -15,7 +15,7 @@ keywords = ["framebind", "ios", "macos", "metal", "ui"]
 categories = ["gui", "os::macos-apis"]
 # Left out of the package: tests that read files outside this crate. They run in the
 # repository.
-exclude = ["tests/header.rs", "tests/page_colors.rs", "tests/secure_input.rs", "tests/mac_menu.rs"]
+exclude = ["tests/header.rs", "tests/host_actions.rs", "tests/lab_start.rs", "tests/mac_accessibility.rs", "tests/mac_menu.rs", "tests/page_colors.rs", "tests/secure_input.rs", "tests/shell_code/"]
 
 # The Apple host's Rust half: the C functions the Swift shell calls (iPhone and the Mac), over
 # `framebind-host`. A library: an app's `staticlib` (such as `framebind-gallery-apple`) links it
@@ -26,10 +26,10 @@ name = "framebind_apple"
 crate-type = ["rlib"]
 
 [dependencies]
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-host = { path = "../framebind-host", version = "0.1.0" }
-framebind-render = { path = "../framebind-render", version = "0.1.0" }
-framebind-text = { path = "../framebind-text", version = "0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-host = { path = "../framebind-host", version = "=0.1.0" }
+framebind-render = { path = "../framebind-render", version = "=0.1.0" }
+framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # Wipes a copy request's text and the keyboard text the host holds, as `framebind-android` does.
 zeroize.workspace = true
 

@@ -91,15 +91,9 @@ fn menu(kind: InputKind) -> Menu {
             );
             cx.text_input(
                 field,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || {
-                        InputConfig::new(kind, EnterAction::Done, false, Capitalize::None)
-                    }),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, move || {
+                    InputConfig::new(kind, EnterAction::Done, false, Capitalize::None)
+                }),
             );
             cx.on_menu_key(field, memo(move || shown.get()), move |e| {
                 g.borrow_mut().push((e.key, e.repeat));

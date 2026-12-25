@@ -413,6 +413,7 @@ class HostApp: NSObject, NSApplicationDelegate {
             layer: hostView.metalLayer, widthPixels: widthPixels, heightPixels: heightPixels)
         if layerAttached {
             if HostSession.isCheckRun { session.startCheckTimer() } else { window?.readShownSoon() }
+            session.startLabTimer()
             driver.drawNow()
             // VoiceOver running at launch gets the tree with no question and no notification.
             session.accessibilityAppear(running: AssistiveTechnology.isRunning)

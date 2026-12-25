@@ -165,7 +165,7 @@ fn next_deadline_follows_the_app_timers_while_drawing() {
     draw(&mut host, &probe, 0);
     assert_eq!(host.next_deadline_ns(), None, "idle");
     host.core.app.update(|| {
-        framebind_core::after(500.0, || {});
+        framebind_core::after(500, || {});
     });
     // Set outside a frame, it counts from the next one.
     assert_eq!(
@@ -691,7 +691,7 @@ fn safe_area_change_matches_hand_built_root_heap() {
             });
             cx.bind_visual(root, move || {
                 framebind_core::Visual::default()
-                    .background(theme(env.dark.get()).colors.background)
+                    .background(default_theme(env.dark.get()).colors.background)
             });
             root
         }

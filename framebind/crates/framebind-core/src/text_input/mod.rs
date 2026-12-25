@@ -711,7 +711,9 @@ fn fmt_copy(f: &mut fmt::Formatter<'_>, text: &str, sensitive: bool, serial: u64
         .finish()
 }
 
-/// What a text field registers with [`BuildCx::text_input`].
+/// What a text field registers with [`BuildCx::text_input`]. Build one with
+/// [`TextInputConfig::new`] and the `with_` methods; more fields may come.
+#[non_exhaustive]
 pub struct TextInputConfig {
     /// The element that shows `buffer`, for line motions.
     pub editable: Editable,
@@ -727,6 +729,39 @@ pub struct TextInputConfig {
     /// decides what is allowed (a masked secret never copies) and does it, with
     /// [`clipboard_copy`] and [`clipboard_paste`] for the clipboard.
     pub on_menu: Option<Box<dyn FnMut(MenuAction)>>,
+}
+
+impl TextInputConfig {
+    /// A text input that edits `buffer`, shown by `editable`, asking for the keyboard
+    /// `input_config` says, with no handler for Enter or the menu.
+    #[must_use]
+    pub fn new(
+        editable: Editable,
+        buffer: Signal<EditBuffer>,
+        input_config: impl Fn() -> InputConfig + 'static,
+    ) -> TextInputConfig {
+        TextInputConfig {
+            editable,
+            buffer,
+            input_config: Box::new(input_config),
+            on_action: None,
+            on_menu: None,
+        }
+    }
+
+    /// With [`TextInputConfig::on_action`] set.
+    #[must_use]
+    pub fn with_on_action(mut self, on_action: impl FnMut(EnterAction) + 'static) -> Self {
+        self.on_action = Some(Box::new(on_action));
+        self
+    }
+
+    /// With [`TextInputConfig::on_menu`] set.
+    #[must_use]
+    pub fn with_on_menu(mut self, on_menu: impl FnMut(MenuAction) + 'static) -> Self {
+        self.on_menu = Some(Box::new(on_menu));
+        self
+    }
 }
 
 /// What an element's [`TextInputConfig`] leaves on it (the handlers go to their own slots).
@@ -1014,7 +1049,7 @@ pub fn clipboard_copy(text: &str, sensitive: bool) {
             s
         });
         timers.run(|| {
-            after(SENSITIVE_CLIP_MS as f32, move || {
+            after(SENSITIVE_CLIP_MS, move || {
                 outbox().push(PlatformRequest::ClearClipboard { serial });
             })
         });

@@ -1,39 +1,75 @@
-//! [`GlassStyle::mix`]: every number of a glass between two styles.
+//! [`GlassStyle::mix`] and [`GlassModel::mix`]: every number of a glass between two styles, and
+//! the size class between a style's two models.
 
-use crate::{GlassStop, GlassStyle, Rgba};
+use crate::{GlassModel, GlassRim, GlassStyle, Rgba};
 
-fn stops(alpha: f32, shift: f32) -> [GlassStop; 5] {
-    [0.0, 0.2, 0.4, 0.6, 0.8].map(|position| GlassStop {
-        position: position + shift,
-        alpha,
-    })
+/// Two models that share no number.
+fn models() -> (GlassModel, GlassModel) {
+    let a = GlassModel::new(
+        [0.1, 0.9, -0.3, 1.0],
+        [0.2, 0.4],
+        2.0,
+        0.5,
+        [(0.2, 10.0), (0.1, 6.0)],
+        GlassRim::new([10.0, 20.0], [2.0, 4.0], 0.5, 3.0, 4.0, 0.0),
+    );
+    let b = GlassModel::new(
+        [0.3, 0.5, 0.1, 0.6],
+        [0.6, 0.0],
+        12.0,
+        2.5,
+        [(0.4, 30.0), (0.3, 16.0)],
+        GlassRim::new([30.0, 40.0], [6.0, 0.0], 1.5, 9.0, 8.0, 0.2),
+    )
+    .with_blur_bend(0.8);
+    (a, b)
+}
+
+/// Every number of `m`, in one order.
+fn numbers(m: GlassModel) -> Vec<f32> {
+    let r = m.rim;
+    [
+        &m.tone[..],
+        &m.mix,
+        &[m.blur_dp, m.sharp_dp, m.blur_bend],
+        &[m.lens[0].0, m.lens[0].1, m.lens[1].0, m.lens[1].1],
+        &r.line,
+        &r.glow,
+        &[r.line_dp, r.glow_dp, r.side_power, r.floor],
+    ]
+    .concat()
 }
 
 /// Two styles that share no number.
 fn ends() -> (GlassStyle, GlassStyle) {
+    let (m, n) = models();
     let a = GlassStyle::new(Rgba(0, 10, 20, 40), Rgba(200, 200, 200, 255))
         .with_border(0.0, Rgba(0, 0, 0, 0))
-        .with_blur_dp(2.0)
-        .with_lens_dp(4.0)
-        .with_saturation(1.0)
-        .with_lift(0.8, 1.0)
-        .with_highlight(1.0, stops(0.2, 0.0))
-        .with_specular(1.0, 0.1)
-        .with_glow(6.0, 0.3);
+        .with_model(m, n)
+        .with_shadow(4.0, 8.0, 0.1)
+        .with_outline(0.5, 0.25, 0.2);
     let b = GlassStyle::new(Rgba(100, 110, 220, 240), Rgba(100, 100, 100, 255))
         .with_border(1.0, Rgba(0, 0, 0, 100))
-        .with_blur_dp(12.0)
-        .with_lens_dp(8.0)
-        .with_saturation(2.0)
-        .with_lift(1.0, 1.2)
-        .with_highlight(2.0, stops(0.4, 0.2))
-        .with_specular(2.0, 0.5)
-        .with_glow(14.0, 0.1);
+        .with_model(n, m)
+        .with_shadow(8.0, 16.0, 0.3)
+        .with_outline(1.0, -0.25, 0.6);
     (a, b)
 }
 
 fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-5
+}
+
+/// Whether every number of `got` is the mean of the two at the same place.
+fn means(got: GlassModel, a: GlassModel, b: GlassModel) -> Result<(), String> {
+    let (got, a, b) = (numbers(got), numbers(a), numbers(b));
+    for at in 0..got.len() {
+        let wanted = (a[at] + b[at]) / 2.0;
+        if !close(got[at], wanted) {
+            return Err(format!("number {at}: {} for {wanted}", got[at]));
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -56,31 +92,67 @@ fn mix_moves_every_number() {
     assert_eq!(m.tint, Rgba(50, 60, 120, 140));
     assert_eq!(m.fallback, Rgba(150, 150, 150, 255));
     assert_eq!(m.border.1, Rgba(0, 0, 0, 50));
+    assert!(close(m.border.0, 0.5));
+    means(m.small, a.small, b.small).unwrap();
+    means(m.large, a.large, b.large).unwrap();
+    let shadow = m.shadow.expect("both have one");
     let wide = [
-        (m.border.0, 0.5),
-        (m.blur_dp, 7.0),
-        (m.lens_dp, 6.0),
-        (m.saturation, 1.5),
-        (m.lift.contrast, 0.9),
-        (m.lift.brightness, 1.1),
-        (m.highlight_dp, 1.5),
-        (m.highlight[1].position, 0.3),
-        (m.highlight[4].alpha, 0.3),
-        (m.specular.0, 1.5),
-        (m.specular.1, 0.3),
-        (m.glow.0, 10.0),
-        (m.glow.1, 0.2),
+        (shadow.dy_dp, 6.0),
+        (shadow.sigma_dp, 12.0),
+        (shadow.alpha, 0.2),
     ];
     for (at, (got, wanted)) in wide.into_iter().enumerate() {
-        assert!(close(got, wanted), "number {at}: {got} for {wanted}");
+        assert!(close(got, wanted), "shadow number {at}: {got} for {wanted}");
     }
+}
+
+#[test]
+fn outline_mixes_and_fades_by_its_alpha() {
+    let (a, b) = ends();
+    let m = a.mix(b, 0.5).outline.expect("both have one");
+    assert_eq!((m.sides_dp, m.ends_dp), (0.75, 0.0));
+    assert!(close(m.alpha, 0.4), "{m:?}");
+    let bare = GlassStyle { outline: None, ..b };
+    let half = a.mix(bare, 0.5).outline.expect("one end has one");
+    assert_eq!(
+        (half.sides_dp, half.ends_dp),
+        (0.5, 0.25),
+        "its shape stays"
+    );
+    assert!(close(half.alpha, 0.1), "{half:?}");
+    assert_eq!(bare.mix(bare, 0.5).outline, None);
+}
+
+#[test]
+fn shadow_of_one_end_fades_by_its_alpha() {
+    let (a, b) = ends();
+    let bare = GlassStyle { shadow: None, ..b };
+    let half = a.mix(bare, 0.5).shadow.expect("one end has one");
+    assert_eq!((half.dy_dp, half.sigma_dp), (4.0, 8.0), "its shape stays");
+    assert!(close(half.alpha, 0.05), "{half:?}");
+    assert_eq!(bare.mix(bare, 0.5).shadow, None);
 }
 
 #[test]
 fn mix_with_an_infinite_number_is_never_nan() {
     let (a, b) = ends();
-    let m = a.with_blur_dp(f32::INFINITY).mix(b, 0.5);
-    assert!(!m.blur_dp.is_nan());
-    let same = a.with_blur_dp(f32::INFINITY);
-    assert_eq!(same.mix(b, 0.0).lens_dp, same.lens_dp, "the start as it is");
+    let wide = a.with_model(a.small.with_blur_dp(f32::INFINITY), a.large);
+    let m = wide.mix(b, 0.5);
+    assert!(!m.small.blur_dp.is_nan());
+    assert_eq!(wide.mix(b, 0.0), wide, "the start as it is");
+}
+
+#[test]
+fn params_interpolate_between_anchors() {
+    // The mix of two models at 0.5 is their mean, and a surface of 101 dp, half way from 62 to 140,
+    // draws the mean of the small and the large model.
+    let (a, b) = models();
+    means(a.mix(b, 0.5), a, b).unwrap();
+    let style = GlassStyle::new(Rgba(0, 0, 0, 0), Rgba(0, 0, 0, 255)).with_model(a, b);
+    means(style.model_at(101.0), a, b).unwrap();
+    assert_eq!(style.model_at(62.0), a);
+    assert_eq!(style.model_at(30.0), a);
+    assert_eq!(style.model_at(140.0), b);
+    assert_eq!(style.model_at(400.0), b);
+    assert_eq!(style.model_at(f32::NAN), a, "a NaN size is the small one");
 }

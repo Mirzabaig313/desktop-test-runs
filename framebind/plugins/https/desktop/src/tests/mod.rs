@@ -251,6 +251,6 @@ impl Wire {
 /// The task of `wire`, as the engine hands it to a transfer.
 pub(crate) fn task_of(wire: &Wire) -> TaskSpec {
     let hosts = AllowedHosts::new(&VECTOR_HOSTS).expect("the vectors' hosts");
-    let accepted = accept(wire.encode(), &hosts);
+    let accepted = accept(wire.encode().into(), &hosts);
     accepted.expect("the request passes").task
 }

@@ -12,7 +12,7 @@ use framebind_core::testing::{self, AppCounts, InstanceData};
 use framebind_core::{
     Align, App, BuildCx, Edges, Key, KeyEvent, Signal, SpringConfig, View, signal,
 };
-use framebind_test::TestApp;
+use framebind_test::{TestApp, TestAppConfig};
 
 use super::accessibility::{act, all, labelled, tree};
 use super::{
@@ -657,10 +657,12 @@ fn a_settled_island_draws_the_platform_rest_frame() {
         format!("{:?}", island.shadows),
         format!("{:?}", platform.shadows)
     );
-    assert_eq!(
-        format!("{:?}", island.glyphs),
-        format!("{:?}", platform.glyphs)
-    );
+    // By field: a glyph's `Debug` leaves its place and size out.
+    let glyphs = |i: &InstanceData| -> Vec<_> {
+        let drawn = i.glyphs.iter();
+        drawn.map(|g| (g.bounds, g.uv, g.color, g.clip)).collect()
+    };
+    assert_eq!(glyphs(&island), glyphs(&platform));
     assert_eq!(island.lines.len() + island.color_glyphs.len(), 0);
     assert_eq!(platform.lines.len() + platform.color_glyphs.len(), 0);
 }
@@ -1096,9 +1098,8 @@ fn a_close_while_settling_fades_then_shrinks() {
 }
 
 #[test]
-fn a_zero_size_box_still_comes_to_rest() {
-    // A row at the start of a column lays the dialog's box out 0 by 0: no frame has a box to
-    // judge the motion by.
+fn a_zero_size_window_still_comes_to_rest() {
+    // A window of 0 by 0 has no box to judge the motion by.
     let slot = Rc::new(Cell::new(None));
     let in_root = Rc::clone(&slot);
     let mut app = TestApp::new(move || {
@@ -1108,12 +1109,46 @@ fn a_zero_size_box_still_comes_to_rest() {
         column((row((boxed,)),)).align(Align::Start)
     });
     let open = slot.get().expect("built");
+    app.app_mut().set_viewport(0, 0, 1.0);
     for shown in [true, false] {
         app.update(|| open.set(shown));
         let drawn = (0..MAX_FRAMES).take_while(|_| app.frame()).count();
         assert!(drawn < MAX_FRAMES, "open {shown}: the motion ends");
         app.assert_at_rest();
     }
+}
+
+#[test]
+fn a_moving_island_dims_the_whole_window() {
+    // The dialog is built in a page with 40 dp at its sides and 60 dp above and below.
+    let slot = Rc::new(Cell::new(None));
+    let in_root = Rc::clone(&slot);
+    let mut app = TestApp::new(move || {
+        let open = signal(false);
+        in_root.set(Some(open));
+        let boxed = dialog(open, label("Boxed"), text(label("Body"))).motion(DialogMotion::Island);
+        column((column((boxed,)).grow(1.0),))
+            .grow(1.0)
+            .padding_xy(40.0, 60.0)
+    });
+    let open = slot.get().expect("built");
+    let (width, height) = {
+        let size = TestAppConfig::default();
+        (size.width_px as f32, size.height_px as f32)
+    };
+    app.update(|| open.set(true));
+    let mut frames = 0;
+    while app.frame() {
+        frames += 1;
+        assert!(frames < MAX_FRAMES, "it comes to rest");
+        let quads = testing::instances(app.scene()).quads;
+        // The first frames have no box to draw in yet.
+        assert!(
+            frames < 3 || quads.iter().any(|q| q.bounds == [0.0, 0.0, width, height]),
+            "frame {frames}: the scrim covers the window"
+        );
+    }
+    assert!(frames > 10, "it moved: {frames}");
 }
 
 #[test]

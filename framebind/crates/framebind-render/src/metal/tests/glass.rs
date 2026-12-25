@@ -1,6 +1,5 @@
-//! The glass blur on Metal against the CPU reference: three fixtures, each blurred at the plans
-//! of the three glass tiers, at two shallower plans and at no blur, held to the Metal bound and
-//! to the blur's own tighter bound; the first level as the GPU stores it; and the sizes the
+//! The glass blur on Metal against the CPU reference: three fixtures, each blurred to every rung of the
+//! ladder, held to the Metal bound and to the blur's own tighter bound; the first level as the GPU stores it; and the sizes the
 //! targets refuse. The fixture is one place of a target whose sides are larger, so the taps' clamp to
 //! the place is tested too. The whole pass is in `glass_pass.rs`.
 
@@ -20,7 +19,7 @@ use super::{MAX_METAL_CHANNEL_DELTA, level_counts, with_gpu};
 use crate::backend::RenderError;
 use crate::clip::PixelRect;
 use crate::geometry::Size;
-use crate::glass::{LevelPlan, level_plan, level_size};
+use crate::glass::{DEEPEST_LEVEL, Pass, level_size, rung_level};
 use crate::test_support::painted;
 use crate::testing::reference::Image;
 use crate::testing::reference::glass::{blur, first_level};
@@ -65,11 +64,6 @@ fn fixtures() -> [(&'static str, Image); 3] {
     [("checker", checker), ("grid", grid), ("photo", photo)]
 }
 
-/// The tiers' sigmas at half size (12, 22 and 28 dp at 2x and 3x), then two that take the
-/// shallower plans, of two and three levels, and one below `MIN_BLUR_SIGMA_HALF_PX`: no blur,
-/// the plan of one level, which leaves the source as it is.
-const SIGMAS_HALF_PX: [f32; 9] = [12.0, 18.0, 22.0, 33.0, 28.0, 42.0, 3.0, 8.0, 0.5];
-
 /// The most levels a channel of the blur may differ from the reference on this Mac: the
 /// largest measured on 2026-12-14 was 1 (checker, grid) and 2 (photo). It is tighter than
 /// `MAX_METAL_CHANNEL_DELTA`, the bound of every scene, because each pass's rounding is about
@@ -77,7 +71,7 @@ const SIGMAS_HALF_PX: [f32; 9] = [12.0, 18.0, 22.0, 33.0, 28.0, 42.0, 3.0, 8.0, 
 /// larger difference that the scene bound of 4 can still let through. It has no headroom over the
 /// photo's 2: it is calibrated on this Mac's GPU (Apple9), and a GPU that rounds the sRGB encode
 /// or the bilinear weights differently may read 3. Raise it to 3 only with that GPU's measured
-/// lines; at 3 the photo still fails the half-texel offset error on every plan (6 to 35).
+/// lines; at 3 the photo still fails a half-texel offset error (6 to 35).
 const MAX_BLUR_CHANNEL_DELTA: u8 = 2;
 
 /// The GPU's half of a blur: the passes and the sampler they read with.
@@ -87,17 +81,28 @@ struct MetalBlur<'a> {
     sampler: &'a ProtocolObject<dyn MTLSamplerState>,
 }
 
-/// `image` blurred on the GPU by `plan` in `target`, with `level` read back: 0 is the blurred image, a
-/// lower level what the blur leaves there.
-fn blur_on_metal(
-    metal: &MetalBlur<'_>,
-    target: &LayerTarget,
-    image: &Image,
-    plan: LevelPlan,
-    level: u8,
-) -> Image {
+/// What a run of the blur reads back.
+#[derive(Clone, Copy)]
+enum Read {
+    /// A rung of the ladder.
+    Rung(u8),
+    /// The first level down, before a pass up writes a rung over it.
+    FirstLevel,
+}
+
+/// `image` blurred on the GPU in `target` as far as `read` needs, and that read back.
+fn blur_on_metal(metal: &MetalBlur<'_>, target: &LayerTarget, image: &Image, read: Read) -> Image {
     let gpu = metal.gpu;
     let size = size_of_image(image);
+    let (passes, texture, level) = match read {
+        Read::Rung(0) => (vec![], target.level(0), 0),
+        Read::Rung(rung) => {
+            let down = (0..rung).map(|source| (Pass::Down, source));
+            let passes = down.chain([(Pass::Up, rung)]).collect();
+            (passes, target.rung(rung).expect("made"), rung_level(rung))
+        }
+        Read::FirstLevel => (vec![(Pass::Down, 0)], target.level(1), 1),
+    };
     let read = level_size(size, level);
     let bytes = image.pixels.len() as u64;
     let mut upload = SharedBuffer::new(&gpu.device, bytes).expect("the upload buffer");
@@ -112,19 +117,17 @@ fn blur_on_metal(
         w: size.w,
         h: size.h,
     };
-    for (pass, source) in plan.passes() {
-        // One surface: only the pass up from its deepest level finds pixels it must keep, and that
-        // level is the one it reads, so no pass keeps any.
+    for pass in passes {
         let blur = BlurPass::begin(
             &command_buffer,
             (&metal.pipelines, metal.sampler),
             target,
-            (pass, source, false),
+            pass,
         )
         .expect("the pass encodes");
-        blur.draw(place, plan.offset_texels());
+        blur.draw(place);
     }
-    copy_texture_to_buffer(&command_buffer, target.level(level), &readback, read);
+    copy_texture_to_buffer(&command_buffer, texture, &readback, read);
     command_buffer.commit();
     command_buffer.waitUntilCompleted();
     assert_eq!(command_buffer.status(), MTLCommandBufferStatus::Completed);
@@ -137,9 +140,14 @@ fn blur_on_metal(
     }
 }
 
-/// A target for a place of `size`.
+/// A target for a place of `size`, rung 1's texture included.
 fn target_for(gpu: &Gpu, size: Size) -> LayerTarget {
-    LayerTarget::new(&gpu.device, size, None, Instant::now()).expect("the target")
+    let now = Instant::now();
+    let mut target = LayerTarget::new(&gpu.device, size, None, now).expect("the target");
+    target
+        .need_light_blur(&gpu.device, now)
+        .expect("the light blur");
+    target
 }
 
 fn image_bytes(size: Size) -> usize {
@@ -227,26 +235,20 @@ fn copy_texture_to_buffer(
     blit.endEncoding();
 }
 
-/// One fixture blurred by every plan of [`SIGMAS_HALF_PX`]: the lines it prints, and those of
-/// them past the Metal bound and past the blur's own bound.
+/// One fixture blurred to every rung: the lines it prints, and those of them past the Metal bound and
+/// past the blur's own bound.
 fn compare_fixture(metal: &MetalBlur<'_>, name: &str, image: &Image) -> (Vec<String>, Vec<String>) {
     let size = size_of_image(image);
     let target = target_for(metal.gpu, size);
     let (mut over_metal, mut over_blur) = (Vec::new(), Vec::new());
-    for sigma in SIGMAS_HALF_PX {
-        let plan = level_plan(sigma);
-        let blurred = blur_on_metal(metal, &target, image, plan, 0);
-        if plan == LevelPlan::NONE {
-            assert!(
-                blurred == *image,
-                "{name}: no blur does not keep the source"
-            );
+    for rung in 0..=DEEPEST_LEVEL {
+        let blurred = blur_on_metal(metal, &target, image, Read::Rung(rung));
+        if rung == 0 {
+            assert!(blurred == *image, "{name}: rung 0 is the source as it is");
         }
-        let counts = level_counts(&blur(image, plan).pixels, &blurred.pixels);
+        let counts = level_counts(&blur(image, rung).pixels, &blurred.pixels);
         let line = format!(
-            "metal glass | {name} | levels={} offset_halves={} | px={} d1={} d2={} above={} largest={}",
-            plan.levels(),
-            plan.offset_halves(),
+            "metal glass | {name} | rung={rung} | px={} d1={} d2={} above={} largest={}",
             u64::from(size.w) * u64::from(size.h),
             counts.at_least_1,
             counts.at_least_2,
@@ -294,11 +296,8 @@ fn first_level_matches_reference_within_one() {
         with_metal_blur(gpu, |metal| {
             for (name, image) in fixtures() {
                 let target = target_for(gpu, size_of_image(&image));
-                // Two levels: after the up pass, level 1 still holds what the down pass wrote.
-                let plan = level_plan(3.0);
-                assert_eq!(plan.levels(), 2);
-                let stored = blur_on_metal(metal, &target, &image, plan, 1);
-                let counts = level_counts(&first_level(&image, plan).pixels, &stored.pixels);
+                let stored = blur_on_metal(metal, &target, &image, Read::FirstLevel);
+                let counts = level_counts(&first_level(&image).pixels, &stored.pixels);
                 assert!(
                     counts.largest <= 1,
                     "{name}: level 1 differs by up to {} levels, {} pixels by 2 or more",
@@ -345,10 +344,12 @@ fn a_larger_target_keeps_the_longer_sides() {
 fn each_level_is_half_the_one_above() {
     with_gpu(|gpu| {
         let target = target_for(gpu, Size { w: 300, h: 40 });
-        for level in 0..4 {
+        for level in 0..=DEEPEST_LEVEL {
             let texture = target.level(level);
             let size = (texture.width(), texture.height());
             assert_eq!(size, (384 >> level, 128 >> level), "level {level}");
         }
+        let light_blur = target.rung(1).expect("made");
+        assert_eq!((light_blur.width(), light_blur.height()), (384, 128));
     });
 }

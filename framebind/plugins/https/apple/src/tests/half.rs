@@ -211,24 +211,17 @@ fn off_apple_every_call_is_missing() {
     assert_eq!(refused.err(), Some(ConfigError::NoHost), "the same checks");
 }
 
-/// The crate's `[features]` table, as `Cargo.toml` writes it.
-fn features_table() -> String {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let text = fs::read_to_string(&file).expect("the crate's manifest");
-    let start = text.find("\n[features]\n").expect("a [features] table");
-    let table = &text[start + 1..];
-    let end = table[1..].find("\n[").map_or(table.len(), |at| at + 1);
-    table[..end].to_owned()
-}
-
 #[test]
-fn the_test_only_trust_is_off_by_default() {
-    let table = features_table();
-    assert!(table.contains("\nlab-anchor = []"), "{table}");
-    assert!(
-        !table.lines().any(|line| line.starts_with("default")),
-        "no default feature: {table}"
-    );
+fn no_crate_can_turn_the_test_only_trust_on() {
+    // A Cargo feature adds up across a build, so any crate in the app could turn one on. The
+    // trust sits behind a compiler flag, which only the person who builds the app sets.
+    let manifest = include_str!("../../Cargo.toml");
+    assert!(!manifest.contains("[features]"), "the crate has no feature");
+    let source = include_str!("../half.rs");
+    let gated =
+        "#[cfg(all(target_vendor = \"apple\", framebind_lab))]\n    pub fn with_lab_anchor(";
+    assert!(source.contains(gated), "the flag gates the constructor");
+    assert_eq!(source.matches("fn with_lab_anchor").count(), 1);
 }
 
 #[cfg(target_vendor = "apple")]

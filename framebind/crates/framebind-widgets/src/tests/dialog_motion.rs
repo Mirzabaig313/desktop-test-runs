@@ -12,7 +12,7 @@ use super::dialog::{
     DialogFixture, DialogOut, actions_app_in, buttons, dialog_app_in, dialog_screen, focused,
 };
 use super::{NONE, app_at, bounds, fills_at, label, middle, premul, run_frames, tap};
-use crate::{Navigator, button, column, dialog, navigator, text, theme};
+use crate::{Navigator, button, column, default_theme, dialog, navigator, text};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -81,7 +81,7 @@ pub(super) fn standard_accelerate(t: f32) -> f32 {
 
 /// Whether `fill` is the surface colour at some opacity above 0: a card's fill.
 fn is_surface(fill: &[f32; 4]) -> bool {
-    let base = premul(theme(false).colors.surface);
+    let base = premul(default_theme(false).colors.surface);
     fill[3] > 0.0 && (0..3).all(|i| (fill[i] / fill[3] - base[i]).abs() < 0.002)
 }
 
@@ -96,7 +96,7 @@ fn card_opacity(fills: &[[f32; 4]]) -> f32 {
 
 /// Whether `fill` is the scrim colour at some opacity above 0, up to the scrim's own alpha.
 fn is_scrim(fill: &[f32; 4]) -> bool {
-    let scrim = premul(theme(false).colors.scrim);
+    let scrim = premul(default_theme(false).colors.scrim);
     fill[3] > 0.0
         && (0..3).all(|i| (fill[i] / fill[3] - scrim[i] / scrim[3]).abs() < 0.002)
         && fill[3] <= scrim[3] + 0.002
@@ -104,7 +104,7 @@ fn is_scrim(fill: &[f32; 4]) -> bool {
 
 /// The alpha of the most opaque scrim fill, as a share of the whole scrim's alpha (0 for none).
 fn scrim_share(fills: &[[f32; 4]]) -> f32 {
-    let scrim = premul(theme(false).colors.scrim);
+    let scrim = premul(default_theme(false).colors.scrim);
     fills
         .iter()
         .filter(|f| is_scrim(f))
@@ -202,7 +202,7 @@ fn enter_follows_the_standard_curve() {
         mid.card > 0.8,
         "decelerate: most of the way by half time: {mid:?}"
     );
-    let settled = premul(theme(false).colors.surface);
+    let settled = premul(default_theme(false).colors.surface);
     assert_eq!(card_opacity(&[settled]), 1.0);
     assert_eq!(seen.last().map(|s| s.card), Some(1.0), "ends opaque");
 }
@@ -219,7 +219,7 @@ fn the_settled_dialog_is_the_rest_look() {
         .iter()
         .map(|q| q.fill)
         .collect();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     assert!(fills.contains(&premul(c.scrim)), "the scrim, whole");
     assert!(fills.contains(&premul(c.surface)), "the card, whole");
 }
@@ -535,7 +535,7 @@ fn assert_dialog_gone(app: &mut App, nav: Navigator, env: Env) {
     let mut ns = 10_000_000_000;
     run_frames(app, &mut ns, 120);
     assert_eq!(app.update(|| nav.depth()), 1);
-    let scrim = premul(theme(false).colors.scrim);
+    let scrim = premul(default_theme(false).colors.scrim);
     assert!(!fills_at(app, ns).contains(&scrim), "no scrim left");
     let u = tree(app);
     assert!(all(&u, Role::Dialog).is_empty(), "no dialog node");

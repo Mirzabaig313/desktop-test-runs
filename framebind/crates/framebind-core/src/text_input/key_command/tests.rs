@@ -1,6 +1,6 @@
 //! `KeyCommand`'s `Debug`: it never shows a typed character (rule 7).
 
-use framebind_text::Motion;
+use framebind_text::CaretMotion;
 
 use super::KeyCommand;
 use crate::MenuAction;
@@ -16,7 +16,7 @@ fn debug_hides_the_inserted_character() {
 #[test]
 fn debug_shows_the_commands_that_hold_no_text() {
     assert_eq!(
-        format!("{:?}", KeyCommand::Move(Motion::WordLeft, true)),
+        format!("{:?}", KeyCommand::Move(CaretMotion::WordLeft, true)),
         "Move(WordLeft, true)"
     );
     assert_eq!(

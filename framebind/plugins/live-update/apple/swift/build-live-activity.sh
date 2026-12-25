@@ -11,6 +11,8 @@
 #   3. set_live_activity_key     when the app's Info.plist is written, with its name and versions
 #   4. add_live_activity_extension   when the app's executable is in place
 #   5. the app's own codesign    last: its signature covers the extension
+# The extension is signed ad hoc here. An app for a real phone signs it again, with its own identity and
+# a provisioning profile for the extension's bundle identifier, between 4 and 5.
 
 live_activity_dir="plugins/live-update/apple"
 live_activity_extension="FramebindLiveUpdate"

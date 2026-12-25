@@ -17,6 +17,7 @@ mod image;
 mod line;
 mod opaque;
 mod opaque_shader;
+mod picture;
 mod position;
 mod quad;
 mod scaled_glyph;

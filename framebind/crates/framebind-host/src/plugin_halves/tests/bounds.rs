@@ -5,13 +5,15 @@ use crate::app_config::MAX_PLATFORM_HALVES;
 use crate::plugin_native::{MAX_QUEUED, MAX_QUEUED_BYTES};
 
 /// The half's channel name with a larger limit: what an app that declares its own copy sends.
-const WIDE: Channel = Channel::new("test.half").max_message(1024);
+const WIDE: Channel = Channel::plain("test.half").max_message(1024);
 /// The half's channel name, sensitive.
-const HALF_AS_SECRET: Channel = Channel::new("test.half").sensitive().max_message(64);
+const HALF_AS_SECRET: Channel = Channel::secret("test.half").max_message(64);
+/// [`HALF_AS_SECRET`] with a larger limit than the half's.
+const WIDE_AS_SECRET: Channel = Channel::secret("test.half").max_message(1024);
 /// The sensitive channel's name, not sensitive.
-const SECRET_AS_PLAIN: Channel = Channel::new("test.secret").max_message(64);
+const SECRET_AS_PLAIN: Channel = Channel::plain("test.secret").max_message(64);
 /// A channel whose limit lets the queue's byte bound be reached.
-const ROOMY: Channel = Channel::new("test.roomy").max_message(32 << 20);
+const ROOMY: Channel = Channel::plain("test.roomy").max_message(32 << 20);
 
 /// Sends an `ECHO` and checks it is the next call the half sees: the calls before it never
 /// reached the half.
@@ -45,6 +47,16 @@ fn a_sensitive_flag_mismatch_is_a_bad_message() {
     assert_eq!(bytes(&unmarked), [Err(PluginError::BadMessage)]);
     next_seen_is(&mut host, &fake, HALF, 3);
     next_seen_is(&mut host, &secret_fake, SECRET, 4);
+}
+
+#[test]
+fn a_mismatched_call_over_the_limit_is_a_bad_message() {
+    let (half, fake) = fake(HALF, 1);
+    let mut host = host(with_half(half), ShellPlugins::None);
+    let replies = host.call(WIDE_AS_SECRET, ECHO, &[1; 65]);
+    assert!(host.deliver_after_wake());
+    assert_eq!(bytes(&replies), [Err(PluginError::BadMessage)]);
+    next_seen_is(&mut host, &fake, HALF, 2);
 }
 
 #[test]
@@ -161,7 +173,7 @@ fn halves_past_the_bound_are_refused() {
     let mut fakes = Vec::new();
     for n in 0..=MAX_PLATFORM_HALVES {
         let name: &'static str = Box::leak(format!("test.half{n}").into_boxed_str());
-        let (half, fake) = fake(Channel::new(name), 1);
+        let (half, fake) = fake(Channel::plain(name), 1);
         config = config.platform_half(half);
         fakes.push(fake);
     }
@@ -174,8 +186,8 @@ fn halves_past_the_bound_are_refused() {
 
 #[test]
 fn a_concurrency_out_of_range_is_refused() {
-    let (none, _) = fake(Channel::new("test.zero"), 0);
-    let (many, _) = fake(Channel::new("test.nine"), MAX_HALF_THREADS + 1);
+    let (none, _) = fake(Channel::plain("test.zero"), 0);
+    let (many, _) = fake(Channel::plain("test.nine"), MAX_HALF_THREADS + 1);
     let (most, most_fake) = fake(HALF, MAX_HALF_THREADS);
     let config = bare()
         .platform_half(none)
@@ -193,7 +205,7 @@ fn a_concurrency_out_of_range_is_refused() {
     );
     no_channel_named(&log);
     next_seen_is(&mut host, &most_fake, HALF, 1);
-    let replies = host.call(Channel::new("test.zero"), ECHO, &[]);
+    let replies = host.call(Channel::plain("test.zero"), ECHO, &[]);
     assert!(host.deliver_after_wake());
     assert_eq!(
         bytes(&replies),

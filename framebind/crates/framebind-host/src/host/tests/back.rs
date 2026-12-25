@@ -76,7 +76,7 @@ fn back_with_nothing_to_pop_is_the_platforms() {
 fn back_gesture_cancels_a_held_press() {
     let (mut host, probe, _) = attached();
     let (_, d) = draw(&mut host, &probe, 0);
-    let (x, y) = center(filled(&d, theme(false).colors.primary)[0]);
+    let (x, y) = center(filled(&d, default_theme(false).colors.primary)[0]);
     // The press waits for its timer inside the scroll view: the Down wants no frame.
     assert!(!touch(&mut host, ACTION_DOWN, 0, x, y));
     assert!(host.next_deadline_ns().is_some(), "the press's timer");

@@ -221,26 +221,16 @@ unsafe fn assert_primitives_zero(s: &mut Scene) {
         );
         assert_eq!((c.clip, c.darken), (ZERO, 0));
     }
-    let zero_stop = GlassStop {
-        position: 0.0,
-        alpha: 0.0,
-    };
-    let zero_band = GlassBand {
-        width_px: 0.0,
-        alpha: 0.0,
-    };
     for c in glass {
         let i = &c.item;
         assert_eq!((i.bounds, i.radii, c.clip), (ZERO, [0.0; 4], ZERO));
-        assert_eq!((i.tint, i.fallback, i.border), (NONE, NONE, NONE));
-        assert_eq!((i.border_width, i.blur_px, i.lens_px), (0.0, 0.0, 0.0));
+        assert_eq!((i.fallback, i.border), (NONE, NONE));
+        assert_eq!((i.border_width, i.blur_px, i.lens.band_px), (0.0, 0.0, 0.0));
+        assert_eq!((i.sharp_px, i.tone, i.mix), (0.0, [0.0; 4], [0.0; 2]));
         assert_eq!(
-            (i.saturation, i.lift.contrast, i.lift.brightness),
-            (0.0, 0.0, 0.0)
+            (i.rim.line, i.rim.glow, i.rim.floor),
+            ([0.0; 2], [0.0; 2], 0.0)
         );
-        assert_eq!(i.highlight, [zero_stop; 5]);
-        assert_eq!(i.highlight_width_px, 0.0);
-        assert_eq!((i.specular, i.glow), (zero_band, zero_band));
         assert_eq!((i.fallback_only, c.darken), (false, 0));
     }
     for c in quads {

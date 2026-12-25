@@ -245,15 +245,22 @@ fn show_sdk(build: &Build<'_>, name: &str) -> Result<PathBuf, Failure> {
 }
 
 /// `cargo build` of the Apple crate for one target, with the deployment target the minimum
-/// version names, and the path of the static library it reports.
+/// version names, and the path of the static library it reports. Compiler flags left in the
+/// developer's shell do not reach it, as in the Android and desktop builds: one of them could turn
+/// on code that is for tests only.
 fn cargo_archive(build: &Build<'_>, app: &AppleApp, slice: &Slice) -> Result<PathBuf, Failure> {
     let deployment = if slice.rust_target == MAC.rust_target {
         ("MACOSX_DEPLOYMENT_TARGET", MAC_MINIMUM)
     } else {
         ("IPHONEOS_DEPLOYMENT_TARGET", IOS_MINIMUM)
     };
+    let triple = slice.rust_target.to_uppercase().replace('-', "_");
     let mut invocation = rust_probe(build.system, build.tools.path("cargo"), &build.folder)
         .set(deployment.0, deployment.1)
+        .remove("RUSTFLAGS")
+        .remove("CARGO_ENCODED_RUSTFLAGS")
+        .remove("CARGO_BUILD_RUSTFLAGS")
+        .remove(&format!("CARGO_TARGET_{triple}_RUSTFLAGS"))
         .args([
             "build",
             "-p",

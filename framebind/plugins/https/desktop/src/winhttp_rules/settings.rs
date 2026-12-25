@@ -162,8 +162,9 @@ pub(crate) fn set_all(
 }
 
 /// The options of the request of `task`, set after the request handle is made and before it is
-/// sent. `keeps_connection` says whether its connection stays open for a later request; `mark` is
-/// a number no other request of the process has, where WinHTTP knows marks.
+/// sent. `keeps_connection` says whether its connection stays open for a later request. `mark` is a
+/// number no other request of the process has, where WinHTTP knows marks: with it, a request whose
+/// connection is not kept takes none that is.
 pub(crate) fn request_settings(
     task: &TaskSpec,
     keeps_connection: bool,
@@ -191,7 +192,7 @@ pub(crate) fn request_settings(
             Value::One([task.deadline_ms]),
         ),
     ];
-    if let Some(mark) = mark.filter(|_| !is_get(task)) {
+    if let Some(mark) = mark.filter(|_| !keeps_connection) {
         table.push(new_connection(mark));
     }
     if decodes(task) {

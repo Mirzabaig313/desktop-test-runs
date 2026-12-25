@@ -15,7 +15,7 @@ use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
 use super::{premul, quads};
 use crate::{
-    CheckboxStyle, DEFAULT_LOOK, Look, LookInput, Theme, checkbox, column, set_look, theme,
+    CheckboxStyle, DEFAULT_LOOK, Look, LookInput, Theme, checkbox, column, default_theme, set_look,
 };
 
 const SCALE: f32 = 2.0;
@@ -343,7 +343,7 @@ fn soft_draws_the_box_fill_and_check() {
 #[test]
 fn mixed_draws_the_minus() {
     let mut f = fixture(Kind::Line);
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let label = glyphs(&f.app);
     set(&mut f, true, false);
     let check: Vec<_> = glyphs(&f.app)
@@ -372,7 +372,7 @@ fn mixed_draws_the_minus() {
 #[test]
 fn a_pressed_box_takes_the_pressed_fills() {
     let mut f = fixture(Kind::Line);
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let b = f.app.node(&find()).bounds_dp;
     let (x, y) = (
         (b.x0 as f32 + 4.0) * SCALE,
@@ -442,7 +442,7 @@ fn hover(f: &mut Fixture, x: f64, y: f64) {
 #[test]
 fn hovered_box_draws_the_hover_border() {
     let mut f = fixture(Kind::Line);
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let b = f.app.node(&find()).bounds_dp;
     hover(&mut f, b.x1 - 4.0, (b.y0 + b.y1) / 2.0);
     f.app.settle();
@@ -492,7 +492,7 @@ fn a_zero_line_draws_no_border() {
     hover(&mut f, b.x1 - 4.0, (b.y0 + b.y1) / 2.0);
     f.app.settle();
     let hovered = box_quad(&f.app, Density::Touch);
-    assert_eq!(hovered.fill, premul(theme(false).colors.hover));
+    assert_eq!(hovered.fill, premul(default_theme(false).colors.hover));
     assert_eq!(hovered.border_width, 0.0, "hovered: still no line");
 }
 
@@ -500,7 +500,7 @@ fn a_zero_line_draws_no_border() {
 fn focused_box_draws_the_look_ring() {
     for kind in [Kind::Line, Kind::BoxOnly] {
         let mut f = fixture(kind);
-        let (c, k) = (theme(false).colors, theme(false).controls);
+        let (c, k) = (default_theme(false).colors, default_theme(false).controls);
         let ring = |f: &Fixture| -> Vec<QuadInstance> {
             quads(&f.app)
                 .into_iter()
@@ -629,7 +629,7 @@ fn pointer_move_on_a_checkbox_allocates_nothing() {
 fn dark_mode_repaints_without_rebuild() {
     let mut f = fixture(Kind::Line);
     let elements = f.app.counts().live_elements;
-    let surface = |dark: bool| premul(theme(dark).colors.surface);
+    let surface = |dark: bool| premul(default_theme(dark).colors.surface);
     assert_eq!(box_quad(&f.app, Density::Touch).fill, surface(false));
     f.app.app_mut().set_system_dark(true);
     f.app.settle();

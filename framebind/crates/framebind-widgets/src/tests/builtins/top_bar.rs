@@ -11,8 +11,8 @@ use super::overlay_traps::warned;
 use super::{assert_follows_theme_without_rebuild, glyph_colors, height_of};
 use crate::soft::soft_theme;
 use crate::{
-    ColorRole, Look, LookInput, Navigator, SPACE, Theme, TopBar, TopBarStyle, button, column, icon,
-    icons, navigator, scaffold, scroll_view, set_look, text, theme, top_bar,
+    ColorRole, Look, LookInput, Navigator, SPACE, Theme, TopBar, TopBarStyle, button, column,
+    default_theme, icon, icons, navigator, scaffold, scroll_view, set_look, text, top_bar,
 };
 
 /// Which icon button was tapped, in order.
@@ -315,7 +315,9 @@ fn large_title_is_a_display_heading() {
     let mut app = above_text(|| top_bar("Gallery").large());
     let title = app.node(&Finder::label("Gallery"));
     assert_eq!(title.role, Role::Heading);
-    let style = theme(false).type_scale.get(crate::TypeRole::Display);
+    let style = default_theme(false)
+        .type_scale
+        .get(crate::TypeRole::Display);
     let display = f64::from(style.size * style.line_height);
     assert_eq!(title.bounds_dp.y1 - title.bounds_dp.y0, display);
     let (mut plain, ..) = app_with(|_, _| top_bar("Gallery"));

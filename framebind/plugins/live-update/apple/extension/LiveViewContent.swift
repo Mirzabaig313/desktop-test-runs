@@ -26,7 +26,7 @@ extension LiveViewContent {
     ///   Lock Screen's has that title alone, and the minimal one nothing.
     /// - **Stale content** is not shown. Android removes such a live update. ActivityKit keeps it, for
     ///   hours when the app no longer runs, so it says no more than which app it is from.
-    init(_ place: LivePlace, _ state: LiveAttributes.ContentState, appName: String, isStale: Bool) {
+    init(_ place: LivePlace, _ state: FramebindLiveUpdateAttributesV1.ContentState, appName: String, isStale: Bool) {
         self.init()
         switch place {
         case .lockScreen where isStale, .expanded where isStale:
@@ -55,7 +55,7 @@ extension LiveViewContent {
     /// What a screen reader calls a view that draws no title: never more than a view in this place
     /// may show.
     static func name(
-        of place: LivePlace, _ state: LiveAttributes.ContentState, appName: String, isStale: Bool
+        of place: LivePlace, _ state: FramebindLiveUpdateAttributesV1.ContentState, appName: String, isStale: Bool
     ) -> String {
         let isPublic = state.lockScreenTitle != nil && place == .minimal
         return isStale || isPublic ? appName : state.title

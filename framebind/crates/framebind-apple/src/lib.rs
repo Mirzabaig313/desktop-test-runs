@@ -16,7 +16,10 @@
 //! Outside tests, `unsafe` in this crate is in `ffi` (the exports that read the shell's pointers,
 //! the handle table's addresses, `pthread_main_np` and the `extern "Rust"` call of the app's
 //! config), `fonts` (the font entry array and the byte ranges it points to), `host` (the layer
-//! pointer handed to the backend, and the view pointer whose class is asked),
+//! pointer handed to the backend, and the view pointer whose class is asked), `image_decoder` (the
+//! ImageIO, Core Graphics and Core Foundation calls its `bindings.rs` declares), `assets` (the
+//! three Core Foundation calls that find the bundle's resources folder),
+//! `lab::usage` (`getrusage` and `task_info` about this process),
 //! `accessibility::lookup` (an element's weak reference taken out once), and the element classes
 //! with the system's constants and functions: `accessibility::uikit` on iOS targets and
 //! `accessibility::appkit` on the native Mac. The page lock's kernel calls are `framebind_host`'s.
@@ -29,17 +32,25 @@ pub mod codes;
 #[cfg(target_vendor = "apple")]
 mod accessibility;
 #[cfg(target_vendor = "apple")]
+mod assets;
+#[cfg(target_vendor = "apple")]
 mod back;
 #[cfg(target_vendor = "apple")]
 mod ffi;
 #[cfg(target_vendor = "apple")]
 mod fonts;
+#[cfg(all(fuzzing, target_os = "macos"))]
+pub mod fuzz_entry;
 #[cfg(target_vendor = "apple")]
 mod host;
+#[cfg(target_vendor = "apple")]
+mod image_decoder;
 #[cfg(target_vendor = "apple")]
 mod ime;
 #[cfg(target_vendor = "apple")]
 mod keys;
+#[cfg(target_vendor = "apple")]
+mod lab;
 #[cfg(target_vendor = "apple")]
 mod log;
 #[cfg(target_vendor = "apple")]

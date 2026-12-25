@@ -13,7 +13,7 @@ use crate::{
     create_scope, effect, signal,
 };
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const MS: i64 = 1_000_000;
 const FRAME: i64 = 16 * MS;
@@ -261,7 +261,7 @@ fn tween_follows_easing_curve() {
     let (mut app, (target, anim)) = app_with(|| {
         let target = signal(0.0_f32);
         let t = Tween {
-            duration_ms: 160.0,
+            duration_ms: 160,
             easing: Easing::Standard,
         };
         (target, tween(move || target.get(), t))
@@ -319,7 +319,7 @@ fn timer_fires_at_deadline_and_reports_next_deadline() {
     let (mut app, fired) = app_with(|| {
         let fired = Rc::new(Cell::new(0));
         let f = fired.clone();
-        after(500.0, move || f.set(f.get() + 1));
+        after(500, move || f.set(f.get() + 1));
         fired
     });
     assert_eq!(app.next_deadline_ns(), Some(500 * MS));
@@ -335,7 +335,7 @@ fn timer_fires_at_deadline_and_reports_next_deadline() {
 
     // Only frames fire timers.
     let f = fired.clone();
-    app.update(|| after(0.0, move || f.set(f.get() + 10)));
+    app.update(|| after(0, move || f.set(f.get() + 10)));
     app.update(|| {});
     assert_eq!(fired.get(), 1);
     app.frame(1_000 * MS);
@@ -348,7 +348,7 @@ fn timer_set_in_a_handler_counts_from_the_event_time() {
     let f = fired.clone();
     let mut app = tap_app(move || {
         let f = f.clone();
-        after(100.0, move || f.set(f.get() + 1));
+        after(100, move || f.set(f.get() + 1));
     });
     // A 10 s idle gap: the tap's own time counts, not the last frame's.
     tap(&mut app, 10_000 * MS, 10_010 * MS);
@@ -366,7 +366,7 @@ fn timer_set_between_frames_counts_from_the_next_frame() {
     // The host clock is at 10 s, but the app last saw a frame at 0.
     let f = fired.clone();
     app.update(|| {
-        after(100.0, move || f.set(true));
+        after(100, move || f.set(true));
     });
     assert_eq!(
         app.next_deadline_ns(),
@@ -394,7 +394,7 @@ fn timer_disposed_with_scope_never_fires() {
     let scope = app.update(|| {
         let scope = create_scope(None);
         scope.run(|| {
-            after(100.0, move || {
+            after(100, move || {
                 let _keep = &tk;
                 f.set(true);
             })
@@ -417,7 +417,7 @@ fn timer_runs_in_the_scope_that_set_it() {
     let i = inner.clone();
     let scope = app.update(|| {
         let scope = create_scope(None);
-        scope.run(|| after(10.0, move || i.set(Some(signal(1)))));
+        scope.run(|| after(10, move || i.set(Some(signal(1)))));
         scope
     });
     app.frame(0);
@@ -438,7 +438,7 @@ fn what_a_timer_made_goes_at_the_next_timer_of_its_scope() {
     let scope = app.update(|| create_scope(None));
     for n in 1..=2 {
         let m = made.clone();
-        app.update(|| scope.run(|| after(0.0, move || m.borrow_mut().push(signal(n)))));
+        app.update(|| scope.run(|| after(0, move || m.borrow_mut().push(signal(n)))));
         app.frame(n * FRAME);
     }
     let made = made.borrow().clone();
@@ -456,7 +456,7 @@ fn the_scopes_timer_callbacks_ran_in_follow_their_owners() {
         let scope = app.update(|| {
             let scope = create_scope(None);
             scope.run(|| {
-                after(0.0, || {
+                after(0, || {
                     signal(0);
                 })
             });
@@ -480,13 +480,13 @@ fn idle_app_wants_no_frames() {
         let _tween = tween(
             || 3.0,
             Tween {
-                duration_ms: 100.0,
+                duration_ms: 100,
                 easing: Easing::EaseOut,
             },
         );
         let fired = Rc::new(Cell::new(false));
         let f = fired.clone();
-        after(60_000.0, move || f.set(true));
+        after(60_000, move || f.set(true));
         (anim, fired)
     });
     assert_eq!(value(&mut app, anim), 5.0);
@@ -573,13 +573,12 @@ fn non_finite_inputs_never_panic() {
         };
         let sprung = spring(move || target.get(), bad);
         let bad_tween = Tween {
-            duration_ms: f32::NAN,
+            duration_ms: 0,
             easing: Easing::Standard,
         };
         let tweened = tween(move || target.get(), bad_tween);
-        after(f32::NAN, || {});
-        after(f32::INFINITY, || {});
-        after(-5.0, || {});
+        after(0, || {});
+        after(u32::MAX, || {});
         (target, sprung, tweened)
     });
     app.update(|| {
@@ -628,7 +627,7 @@ fn time_jumps_neither_freeze_nor_spin() {
     let f = fired.clone();
     let mut app = tap_app(move || {
         let f = f.clone();
-        after(100.0, move || f.set(f.get() + 1));
+        after(100, move || f.set(f.get() + 1));
     });
     app.pointer(PointerEvent::cancel(i64::MAX));
     let base = 20_000 * MS;
@@ -652,7 +651,7 @@ fn poisoned_event_time_does_not_anchor_timers() {
     let f = fired.clone();
     let mut app = tap_app(move || {
         let f = f.clone();
-        after(100.0, move || f.set(f.get() + 1));
+        after(100, move || f.set(f.get() + 1));
     });
     let base = 1_000 * MS;
     tap(&mut app, base, i64::MAX);
@@ -668,7 +667,7 @@ fn poisoned_event_time_does_not_anchor_timers() {
     let f = fired.clone();
     let mut app = tap_app(move || {
         let f = f.clone();
-        after(100.0, move || f.set(f.get() + 1));
+        after(100, move || f.set(f.get() + 1));
     });
     app.pointer(PointerEvent::touch(
         PointerPhase::Down,
@@ -696,7 +695,7 @@ fn poisoned_event_time_does_not_anchor_timers() {
     let f = fired.clone();
     let mut app = tap_app(move || {
         let f = f.clone();
-        after(100.0, move || f.set(f.get() + 1));
+        after(100, move || f.set(f.get() + 1));
     });
     let day = 86_400_000 * MS;
     tap(&mut app, 1_000 * MS, 1_000 * MS + day + MS);
@@ -724,7 +723,7 @@ fn event_after_a_long_idle_anchors_timers() {
             cx.on_press_change(root, move |down| {
                 if down {
                     let f = f.clone();
-                    after(100.0, move || f.set(f.get() + 1));
+                    after(100, move || f.set(f.get() + 1));
                 }
             });
             root
@@ -791,17 +790,17 @@ fn timer_handle_cancels_and_reports_pending() {
     let fired = Rc::new(Cell::new(0));
     let (f, tk) = (fired.clone(), token.clone());
     let cancelled = app.update(|| {
-        after(100.0, move || {
+        after(100, move || {
             let _keep = &tk;
             f.set(f.get() + 1);
         })
     });
     let f = fired.clone();
-    let kept = app.update(|| after(10.0, move || f.set(f.get() + 10)));
+    let kept = app.update(|| after(10, move || f.set(f.get() + 10)));
     let f = fired.clone();
     // Dropping a handle does not cancel its timer.
     app.update(|| {
-        let _ = after(10.0, move || f.set(f.get() + 100));
+        let _ = after(10, move || f.set(f.get() + 100));
     });
     assert!(app.update(|| cancelled.is_pending() && kept.is_pending()));
 
@@ -826,7 +825,7 @@ fn is_running_follows_the_motion() {
     let (mut app, (target, sprung, tweened)) = app_with(|| {
         let target = signal(0.0_f32);
         let t = Tween {
-            duration_ms: 100.0,
+            duration_ms: 100,
             easing: Easing::Linear,
         };
         (
@@ -1004,7 +1003,7 @@ fn event_started_spring_moves_on_its_first_frame() {
         let tweened = tween(
             move || target.get(),
             Tween {
-                duration_ms: 160.0,
+                duration_ms: 160,
                 easing: Easing::Linear,
             },
         );
@@ -1027,12 +1026,12 @@ fn tween_started_in_a_frame_moves_on_the_next_one() {
         let anim = tween(
             move || target.get(),
             Tween {
-                duration_ms: 160.0,
+                duration_ms: 160,
                 easing: Easing::Linear,
             },
         );
         // Fires in the frame at 10 ms, after that frame stepped the (idle) animations.
-        after(10.0, move || target.set(100.0));
+        after(10, move || target.set(100.0));
         anim
     });
     assert!(wants_next(app.frame(10 * MS)));
@@ -1051,9 +1050,9 @@ fn tween_started_in_a_frame_moves_on_the_next_one() {
 fn an_ended_animation_leaves_no_step_base() {
     let (mut app, (target, anim, scope)) = app_with(|| {
         let target = signal(0.0_f32);
-        let anim = tween(move || target.get(), Tween::new(100.0, Easing::Linear));
+        let anim = tween(move || target.get(), Tween::new(100, Easing::Linear));
         let scope = create_scope(None);
-        scope.run(|| tween(move || target.get(), Tween::new(100.0, Easing::Linear)));
+        scope.run(|| tween(move || target.get(), Tween::new(100, Easing::Linear)));
         (target, anim, scope)
     });
     app.update(|| target.set(10.0));
@@ -1083,7 +1082,7 @@ fn a_tap_after_a_snap_starts_at_the_tap() {
     });
     let (target, anim) = app.update(|| {
         let target = signal(0.0_f32);
-        let linear = Tween::new(160.0, Easing::Linear);
+        let linear = Tween::new(160, Easing::Linear);
         (target, tween(move || target.get(), linear))
     });
     slot.set(Some(target));
@@ -1108,7 +1107,7 @@ fn a_running_animation_keeps_its_step_base() {
         }
     });
     let linear = Tween {
-        duration_ms: 160.0,
+        duration_ms: 160,
         easing: Easing::Linear,
     };
     let (first, second, a) = app.update(|| {
@@ -1172,7 +1171,7 @@ fn a_timer_set_by_a_handler_outlives_the_next_call() {
     let f = fired.clone();
     let mut app = tap_app(move || {
         let f = f.clone();
-        after(100.0, move || f.set(f.get() + 1));
+        after(100, move || f.set(f.get() + 1));
     });
     tap(&mut app, 100 * MS, 105 * MS);
     tap(&mut app, 120 * MS, 125 * MS);
@@ -1196,7 +1195,7 @@ fn a_ticker_call_keeps_the_timers_it_sets() {
         let f = f.clone();
         ticker(move |_| {
             let f = f.clone();
-            after(100.0, move || f.set(f.get() + 1));
+            after(100, move || f.set(f.get() + 1));
             true
         })
     });
@@ -1225,7 +1224,7 @@ fn a_timer_set_by_a_ticker_made_in_a_handler_call_goes_with_that_call() {
         let f = f.clone();
         ticker(move |_| {
             let f = f.clone();
-            after(100.0, move || f.set(f.get() + 1));
+            after(100, move || f.set(f.get() + 1));
             false
         })
         .start();
@@ -1257,7 +1256,7 @@ fn a_timer_from_a_call_reaches_that_calls_handles_with_try_set() {
     let mut app = tap_app(move || {
         let made = signal(0u32);
         let s = s.clone();
-        after(100.0, move || s.borrow_mut().push(made.try_set(1)));
+        after(100, move || s.borrow_mut().push(made.try_set(1)));
     });
     tap(&mut app, 100 * MS, 105 * MS);
     tap(&mut app, 200 * MS, 205 * MS);
@@ -1288,7 +1287,7 @@ fn a_sleeping_ticker_runs_at_its_interval_not_every_frame() {
         let t = ticker(move |dt| {
             c.borrow_mut().push((now.get_untracked(), dt));
             if let Some(t) = s.get() {
-                t.sleep(125.0);
+                t.sleep(125);
             }
             c.borrow().len() < 9
         });
@@ -1355,11 +1354,11 @@ fn a_sleeping_ticker_runs_at_its_interval_not_every_frame() {
     app.update(|| t.stop());
     assert_eq!(app.next_deadline_ns(), None);
     assert!(app.frame(ns + 500 * MS).is_none());
-    // A bad interval sleeps not at all: the next frame calls it.
+    // A zero interval sleeps not at all: the next frame calls it.
     app.update(|| t.start());
     assert!(app.frame(ns + 600 * MS).is_some());
     let n = calls.borrow().len();
-    app.update(|| t.sleep(f32::NAN));
+    app.update(|| t.sleep(0));
     assert!(app.frame(ns + 601 * MS).is_some());
     assert_eq!(calls.borrow().len(), n + 1);
 }
@@ -1377,7 +1376,7 @@ fn a_panicking_ticker_leaves_no_frame_to_draw_after_it() {
         let s = slot.clone();
         let sleeper = ticker(move |_| {
             if let Some(t) = s.get() {
-                t.sleep(10_000.0);
+                t.sleep(10_000);
             }
             true
         });
@@ -1407,13 +1406,13 @@ fn a_panicking_ticker_leaves_no_frame_to_draw_after_it() {
 struct Sleeper {
     ticker: Ticker,
     calls: Rc<Cell<u32>>,
-    delay: Rc<Cell<f32>>,
+    delay: Rc<Cell<u32>>,
     scope: crate::Scope,
 }
 
 fn sleeper() -> Sleeper {
     let calls = Rc::new(Cell::new(0));
-    let delay = Rc::new(Cell::new(100.0_f32));
+    let delay = Rc::new(Cell::new(100_u32));
     let scope = create_scope(None);
     let (c, d) = (calls.clone(), delay.clone());
     let ticker = scope.run(|| {
@@ -1455,8 +1454,8 @@ fn sleeping_tickers_wake_at_the_earliest_deadline_and_replace_sleeps() {
     let (mut app, [a, b]) = sleepers();
     // Both slept 100 ms from 1 s; make b sleep 300 ms instead (a later sleep replaces).
     app.frame(1_000 * MS);
-    b.delay.set(300.0);
-    app.update(|| a.ticker.sleep(50.0));
+    b.delay.set(300);
+    app.update(|| a.ticker.sleep(50));
     // Outside a frame it counts from the next frame (as `after`): due now, for that frame.
     assert_eq!(app.next_deadline_ns(), Some(1_000 * MS));
     assert!(
@@ -1488,7 +1487,7 @@ fn a_sleep_outside_a_frame_counts_from_the_next_frame_not_an_old_one() {
     app.update(|| b.ticker.stop());
     // Idle for ten minutes: the last time the app saw is old.
     let later = 600_000 * MS;
-    app.update(|| a.ticker.sleep(200.0));
+    app.update(|| a.ticker.sleep(200));
     assert!(app.frame(later).is_none(), "a frame to count from");
     assert_eq!(
         app.next_deadline_ns(),
@@ -1520,13 +1519,13 @@ fn ticker_wake_due_counts_tickers_not_timers() {
     assert!(app.ticker_wake_due(2_000 * MS), "and stays due");
     // A timer due before the wake is a deadline, not a ticker's wake.
     app.update(|| {
-        after(50.0, || {});
+        after(50, || {});
     });
     app.frame(1_010 * MS);
     assert_eq!(app.next_deadline_ns(), Some(1_060 * MS), "the timer's");
     assert!(!app.ticker_wake_due(1_060 * MS), "no ticker is due then");
     // A sleep set outside a frame is due at once, as `next_deadline_ns` reports it.
-    app.update(|| a.ticker.sleep(500.0));
+    app.update(|| a.ticker.sleep(500));
     assert!(app.ticker_wake_due(1_010 * MS));
     app.update(|| a.ticker.stop());
     assert!(!app.ticker_wake_due(i64::MAX), "no ticker sleeps");
@@ -1547,28 +1546,27 @@ fn a_clock_reset_moves_a_wake_time_back() {
 }
 
 #[test]
-fn sleep_on_a_stopped_ticker_or_with_odd_delays() {
+fn sleep_on_a_stopped_ticker_or_odd_delays() {
     let (mut app, [a, b]) = sleepers();
     // On a stopped ticker: nothing.
     app.update(|| b.ticker.stop());
-    app.update(|| b.ticker.sleep(10.0));
+    app.update(|| b.ticker.sleep(10));
     assert!(!app.update(|| b.ticker.is_running()));
     assert_eq!(app.next_deadline_ns(), Some(1_100 * MS), "only a's");
-    // Infinite and huge delays saturate; no panic, no overflow.
-    for huge in [f32::INFINITY, f32::MAX, 1e30] {
-        a.delay.set(huge);
-        app.update(|| a.ticker.sleep(huge));
-        assert!(app.frame(1_200 * MS).is_none());
-        assert_eq!(app.next_deadline_ns(), Some(i64::MAX), "{huge}");
-    }
-    // Negative and NaN: due at once (the next frame calls it).
-    for odd in [-5.0, f32::NAN, f32::NEG_INFINITY] {
-        let before = a.calls.get();
-        a.delay.set(10_000.0);
-        app.update(|| a.ticker.sleep(odd));
-        assert!(app.frame(1_300 * MS).is_some(), "{odd}: called");
-        assert_eq!(a.calls.get(), before + 1, "{odd}");
-    }
+    // The longest delay: counted from the next frame, without overflow.
+    a.delay.set(u32::MAX);
+    app.update(|| a.ticker.sleep(u32::MAX));
+    assert!(app.frame(1_200 * MS).is_none());
+    assert_eq!(
+        app.next_deadline_ns(),
+        Some((1_200 + i64::from(u32::MAX)) * MS)
+    );
+    // Zero: due at once (the next frame calls it).
+    let before = a.calls.get();
+    a.delay.set(10_000);
+    app.update(|| a.ticker.sleep(0));
+    assert!(app.frame(1_300 * MS).is_some(), "called");
+    assert_eq!(a.calls.get(), before + 1);
 }
 
 #[test]
@@ -1586,8 +1584,8 @@ fn spring_and_tween_configs_come_from_constructors() {
         config.angular_frequency(),
         SpringConfig::SNAPPY.angular_frequency()
     );
-    const FADE: Tween = Tween::new(200.0, Easing::EaseOut);
-    assert_eq!((FADE.duration_ms, FADE.easing), (200.0, Easing::EaseOut));
+    const FADE: Tween = Tween::new(200, Easing::EaseOut);
+    assert_eq!((FADE.duration_ms, FADE.easing), (200, Easing::EaseOut));
 }
 
 /// A ticker that, at each call, sleeps until the absolute time in `wake` (read at the call),

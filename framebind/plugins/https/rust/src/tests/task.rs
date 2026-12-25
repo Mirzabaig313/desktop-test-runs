@@ -39,7 +39,7 @@ fn marked_post() -> Fields {
 fn every_request_vector_becomes_the_task_it_states() {
     for (name, hex) in lines_starting(REQUEST_PREFIX) {
         let want = stated(name).unwrap_or_else(|| panic!("{name} is stated"));
-        let accepted = accept(from_hex(hex), &vector_hosts());
+        let accepted = accept(from_hex(hex).into(), &vector_hosts());
         let Accepted { task, kept, cap } = accepted.unwrap_or_else(|c| panic!("{name}: {c:?}"));
         assert_eq!(task.method.to_str(), Ok(name_of(want.method)), "{name}");
         assert_eq!(
@@ -74,7 +74,7 @@ fn every_request_vector_becomes_the_task_it_states() {
 
 #[test]
 fn a_request_that_does_not_decode_or_pass_is_refused() {
-    let refused = |payload: Vec<u8>| accept(payload, &vector_hosts()).err();
+    let refused = |payload: Vec<u8>| accept(payload.into(), &vector_hosts()).err();
     assert_eq!(refused(Vec::new()), Some(ErrorCode::Refused));
     let mut trailing = write(&to(Method::Get, "/a"));
     trailing.push(0);
@@ -91,7 +91,7 @@ fn a_request_that_does_not_decode_or_pass_is_refused() {
 
 #[test]
 fn the_body_has_nothing_else_of_the_request_before_it() {
-    let accepted = accept(write(&marked_post()), &vector_hosts()).expect("it passes");
+    let accepted = accept(write(&marked_post()).into(), &vector_hosts()).expect("it passes");
     let body = accepted.task.body.as_ref().expect("a body");
     assert_eq!(body.bytes(), MARKER.as_bytes());
     let (before, tail) = body.lent().split_at(body.lent().len() - MARKER.len());
@@ -104,7 +104,7 @@ fn the_body_has_nothing_else_of_the_request_before_it() {
 fn the_body_is_the_payloads_own_bytes() {
     let payload = write(&marked_post());
     let body_at = payload[payload.len() - MARKER.len()..].as_ptr();
-    let accepted = accept(payload, &vector_hosts()).expect("it passes");
+    let accepted = accept(payload.into(), &vector_hosts()).expect("it passes");
     let body = accepted.task.body.expect("a body");
     assert_eq!(body.bytes().as_ptr(), body_at, "no copy is made");
 }
@@ -125,7 +125,7 @@ fn a_task_and_a_refused_payload_are_wiped() {
         ("a request that does not decode", trailing, false),
     ];
     for (name, payload, passes) in cases {
-        let (passed, freed) = watch(MARKER, || accept(payload, &hosts).is_ok());
+        let (passed, freed) = watch(MARKER, || accept(payload.into(), &hosts).is_ok());
         assert_eq!(passed, passes, "{name}");
         assert_eq!(freed, 0, "{name}");
     }
@@ -133,7 +133,7 @@ fn a_task_and_a_refused_payload_are_wiped() {
 
 #[test]
 fn debug_of_a_task_shows_no_secret() {
-    let accepted = accept(write(&marked_post()), &vector_hosts()).expect("it passes");
+    let accepted = accept(write(&marked_post()).into(), &vector_hosts()).expect("it passes");
     let shown = format!("{accepted:?}");
     for hidden in [MARKER, "api.example.com", "Authorization"] {
         assert!(!shown.contains(hidden), "{shown}");

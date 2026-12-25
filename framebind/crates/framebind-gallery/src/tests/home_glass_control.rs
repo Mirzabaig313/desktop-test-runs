@@ -5,10 +5,10 @@
 use accesskit::Role;
 use framebind_core::{GlassLevel, GlassMaterial, Scene, testing};
 
-use super::accessibility::{is_chosen, labelled_value, one, tree};
+use super::accessibility::{is_chosen, labelled_value, one, reads, tree};
 use super::glass_pages::{phone_in, phone_sized};
-use super::home_glass::{reads, tap_node};
 use super::home_page::ops_until_rest;
+use super::support::tap_node;
 use super::{FRAME_NS, Phone, SCALE, W};
 use crate::Layout;
 use crate::home_glass_control::percent;

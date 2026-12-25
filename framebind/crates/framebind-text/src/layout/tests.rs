@@ -71,15 +71,13 @@ fn same_text_twice_rasterises_once() {
     assert!(p.atlas_mut().take_uploads().is_empty());
 }
 
-use crate::test_support::{
-    EMOJI_PPEM, emoji_collection, emoji_font_bytes, emoji_pixels, emoji_xml,
-};
+use crate::test_support::{EMOJI_PPEM, emoji_collection, emoji_font_bytes, emoji_pixels};
 use framebind_render::backend::{Atlas, TextureUpload};
 
 const EMOJI_PX: f32 = EMOJI_PPEM as f32;
 
 fn emoji_painter() -> TextPainter {
-    TextPainter::with_collection(emoji_collection(&emoji_xml(&["color.ttf"])))
+    TextPainter::with_collection(emoji_collection(&["color.ttf"]))
 }
 
 #[test]
@@ -164,7 +162,7 @@ fn mixed_text_emits_both_glyph_kinds() {
     let layout = p.layout(
         text,
         &TextStyle {
-            px: EMOJI_PX,
+            size: EMOJI_PX,
             ..TextStyle::default()
         },
         None,
@@ -188,7 +186,7 @@ fn mixed_text_emits_both_glyph_kinds() {
 
 #[test]
 fn unpaintable_colr_font_draws_monochrome_outlines() {
-    let mut p = TextPainter::with_collection(emoji_collection(&emoji_xml(&["colrv1.ttf"])));
+    let mut p = TextPainter::with_collection(emoji_collection(&["colrv1.ttf"]));
     let mut scene = Scene::default();
     p.draw(
         &mut scene,
@@ -209,7 +207,7 @@ fn unpaintable_colr_font_draws_monochrome_outlines() {
 
 #[test]
 fn atlas_generation_covers_both_atlases() {
-    let mut p = TextPainter::with_collection(emoji_collection(&emoji_xml(&["color.ttf"])));
+    let mut p = TextPainter::with_collection(emoji_collection(&["color.ttf"]));
     let start = p.atlas_generation();
     let mut scene = Scene::default();
     p.draw(&mut scene, "\u{1F600}", (0.0, 40.0), EMOJI_PX, WHITE);
@@ -401,7 +399,7 @@ fn colr_glyphs_paint_from_version_1_else_0() {
 fn unpaintable_colr_outlines_are_not_reported() {
     // Only an emoji that draws nothing at all is reported (see
     // `bad_colr_falls_back_to_outline_then_diagnostic`); these outlines draw.
-    let mut p = TextPainter::with_collection(emoji_collection(&emoji_xml(&["colrv1.ttf"])));
+    let mut p = TextPainter::with_collection(emoji_collection(&["colrv1.ttf"]));
     let mut scene = Scene::default();
     p.draw(&mut scene, "plain", (0.0, 40.0), EMOJI_PX, WHITE);
     assert!(!p.emoji_without_color());
@@ -421,7 +419,7 @@ const BASELINE: f32 = 60.0;
 
 /// A painter whose only emoji family is the Noto COLRv1 subset.
 fn noto_painter() -> TextPainter {
-    TextPainter::with_collection(emoji_collection(&emoji_xml(&[NOTO_COLRV1])))
+    TextPainter::with_collection(emoji_collection(&[NOTO_COLRV1]))
 }
 
 /// Draws `text` at [`NOTO_PX`] and returns the color glyphs it pushed with their straight
@@ -934,7 +932,7 @@ fn unpackable_color_glyph_is_not_rasterised_every_frame() {
 /// Lays `text` out at `px` and `weight` with `p` and draws it at (10, 60): its scene.
 fn draw_at(p: &mut TextPainter, text: &str, px: f32, weight: u16) -> Scene {
     let style = TextStyle {
-        px,
+        size: px,
         weight,
         ..TextStyle::default()
     };
@@ -1067,7 +1065,7 @@ fn quads(
     draw: impl FnOnce(&mut TextPainter, &mut Scene, &TextLayout),
 ) -> Vec<framebind_render::instances::GlyphInstance> {
     let style = TextStyle {
-        px: 32.0,
+        size: 32.0,
         ..TextStyle::default()
     };
     let layout = p.layout(text, &style, None);
@@ -1089,7 +1087,7 @@ fn scale_one_is_draw_layout_exactly() {
         .layout(
             "Network",
             &TextStyle {
-                px: 32.0,
+                size: 32.0,
                 ..TextStyle::default()
             },
             None,
@@ -1138,7 +1136,7 @@ fn a_scaled_layout_scales_each_quad_about_the_origin() {
 fn a_moving_scale_makes_no_new_raster() {
     let mut p = TextPainter::new(font());
     let style = TextStyle {
-        px: 32.0,
+        size: 32.0,
         ..TextStyle::default()
     };
     let layout = p.layout("Network", &style, None);

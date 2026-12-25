@@ -98,7 +98,7 @@ class WipeTest {
         val connector = HttpsConnector(open = { FakeHttpsConnection(it, Script()) })
         val recording = RecordingConnector(connector)
         val plugin = HttpsPlugin(VECTOR_HOSTS, recording)
-        plugin.onAttach(TestPluginHost(sensitive = true, scheduleLimit = 0))
+        plugin.onAttach(TestPluginHost(scheduleLimit = 0))
         val payload = secret.encode()
         assertEquals(errorOf(HttpsErrorCode.IO), answerOf(plugin, payload))
         assertTrue("the payload", isZeroFilled(payload))

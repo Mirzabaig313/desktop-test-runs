@@ -3,7 +3,7 @@
 
 use framebind_core::View;
 use framebind_core::testing::instances;
-use framebind_desktop::{LabScreen, ZeroOnFreeChoice};
+use framebind_desktop::{LabScreen, WindowIdentity, ZeroOnFreeChoice};
 use framebind_gallery::{Layout, gallery_with_looks};
 use framebind_test::{Finder, TestApp, TestAppConfig};
 use framebind_widgets::SOFT;
@@ -17,6 +17,25 @@ fn the_app_line_zeroes_freed_memory() {
     assert_eq!(
         __framebind_desktop_app().zero_on_free(),
         ZeroOnFreeChoice::NotDeclared
+    );
+}
+
+/// The id is the name of the `.desktop` file that `scripts/build-desktop.sh` writes.
+#[test]
+fn the_app_line_names_the_window() {
+    let identity = WindowIdentity::new("Framebind Gallery", "dev.framebind.gallery");
+    assert!(identity.is_valid());
+    assert_eq!(__framebind_desktop_app().window_identity(), Some(identity));
+}
+
+/// The four halves with nothing to allow, and the HTTPS half in a measure build only.
+#[test]
+fn the_app_line_registers_the_plugins_halves() {
+    let halves = if cfg!(feature = "lab-https") { 5 } else { 4 };
+    let config = format!("{:?}", __framebind_desktop_app());
+    assert!(
+        config.contains(&format!("platform_halves: {halves},")),
+        "{config}"
     );
 }
 
@@ -38,6 +57,14 @@ fn the_card_feed_case_starts_the_feed() {
 fn the_https_case_starts_the_https_lab() {
     let mut app = started_on(LabScreen::Https);
     assert!(app.shows(&Finder::label("Send request")), "the HTTPS card");
+    app.assert_at_rest();
+}
+
+#[test]
+fn open_images_opens_the_page() {
+    let mut app = started_on(LabScreen::Images);
+    assert!(app.shows(&Finder::label("Images")), "the page's title");
+    assert!(app.shows(&Finder::label("Mountain by a lake")), "the hero");
     app.assert_at_rest();
 }
 

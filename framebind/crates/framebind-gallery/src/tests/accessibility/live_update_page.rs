@@ -9,7 +9,7 @@ use accesskit::Role;
 use framebind_core::plugin::{Outgoing, PluginError, Reader, TestNative, Writer};
 use framebind_plugin_live_update::{LiveContent, LiveUpdate, MAX_LIVE_UPDATES, start};
 use framebind_test::TestApp;
-use framebind_widgets::{SPACE, column, theme};
+use framebind_widgets::{SPACE, column, default_theme};
 
 use super::super::{SCALE, quads, tonal};
 use super::{
@@ -860,7 +860,7 @@ fn the_buttons_wrap_inside_the_card_at_font_scale_2() {
     let (mut app, _native) = held_app();
     app.app_mut().set_font_scale(2.0);
     app.settle();
-    let panel = quads(app.scene(), theme(false).colors.surface)[0];
+    let panel = quads(app.scene(), default_theme(false).colors.surface)[0];
     let right_dp = (panel[0] + panel[2]) / SCALE;
     for name in BUTTONS {
         let b = app.node(&button_finder(name)).bounds_dp;
@@ -1090,8 +1090,8 @@ fn the_card_follows_the_dark_theme() {
     p.app.set_system_dark(true);
     scroll_to_the_card(&mut p);
     let scene = p.settle();
-    // The page has Back in view, and Cancel above the card; the card adds the tonal buttons
-    // below its first row.
+    // Cancel above the card, and the card's tonal buttons below its first row (the bar's Back is
+    // an icon button, with no fill).
     assert!(tonal(&scene, true).len() >= 8, "{:?}", tonal(&scene, true));
     assert_eq!(
         tonal(&scene, false),
@@ -1100,7 +1100,7 @@ fn the_card_follows_the_dark_theme() {
     );
     // The card's three Start buttons are filled with the theme's button colour. Indigo 600 is
     // the same in both themes, so the light theme's mark is its white surface.
-    let filled = quads(&scene, theme(true).colors.primary_fill);
+    let filled = quads(&scene, default_theme(true).colors.primary_fill);
     assert!(filled.len() >= 3, "{filled:?}");
-    assert_eq!(quads(&scene, theme(false).colors.surface).len(), 0);
+    assert_eq!(quads(&scene, default_theme(false).colors.surface).len(), 0);
 }

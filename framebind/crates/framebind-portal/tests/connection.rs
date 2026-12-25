@@ -13,7 +13,8 @@ use fixture::{
     open_sockets, thread_names, wait_closed,
 };
 use framebind_portal::{
-    Bus, PORTAL, PORTAL_PATH, connect, drive, end_connection, portal_object, within,
+    AppIdError, Bus, PORTAL, PORTAL_PATH, app_id, connect, drive, end_connection, portal_object,
+    register, set_app_id, within,
 };
 use futures_lite::{FutureExt, StreamExt, future};
 
@@ -119,4 +120,94 @@ fn an_ended_connection_leaves_nothing() {
     listen_and_end(&bus, true);
     assert_eq!(open_sockets(), sockets, "nor with a bus that stopped");
     assert!(begun.elapsed() < Duration::from_millis(500), "by its close");
+}
+
+/// The calls a portal got: who called, the interface, and the id of a registration.
+type Calls = mpsc::Receiver<(String, String, Option<String>)>;
+
+/// A portal that answers each call as `answer_error` says: with nothing in it, or an error.
+fn registry(bus: &TestBus, answer_error: Option<&'static str>) -> (PortalService, Calls) {
+    let (called_to, called) = mpsc::channel();
+    let portal = PortalService::serve(&bus.address, async move |connection, message| {
+        let header = message.header();
+        let text = |name: Option<String>| name.expect("a call names it");
+        let body = message.body();
+        let id = body.deserialize::<(String, Options<'_>)>();
+        let _ = called_to.send((
+            text(header.sender().map(ToString::to_string)),
+            text(header.interface().map(ToString::to_string)),
+            id.ok().map(|(id, _)| id),
+        ));
+        let _ = match answer_error {
+            None => connection.reply(&header, &()).await,
+            Some(name) => connection.reply_error(&header, name, &"no").await,
+        };
+    });
+    (portal, called)
+}
+
+type Options<'a> = std::collections::HashMap<String, zbus::zvariant::Value<'a>>;
+
+const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_connection_tells_the_app_id_first() {
+    if !is_alone("a_connection_tells_the_app_id_first") {
+        return;
+    }
+    let bus = TestBus::start();
+    for (answer_error, sets) in [
+        (None, false),
+        (None, true),
+        (Some("org.freedesktop.DBus.Error.UnknownInterface"), true),
+        (Some("org.freedesktop.portal.Error.Failed"), true),
+    ] {
+        if sets && app_id().is_none() {
+            assert_eq!(set_app_id("app"), Err(AppIdError::Invalid));
+            assert_eq!(set_app_id("org.example.App"), Ok(()));
+            assert_eq!(set_app_id("org.example.App"), Err(AppIdError::AlreadySet));
+            assert_eq!(app_id(), Some("org.example.App"));
+        }
+        // After the portal is on the bus, whose own connection names the app too.
+        let (_portal, called) = registry(&bus, answer_error);
+        let connection = bounded(connect(&bus.bus())).expect("an error of the registry's is none");
+        let own = connection
+            .unique_name()
+            .expect("the bus named it")
+            .to_string();
+        let ask = async {
+            let object = portal_object(&connection, PORTAL_PATH, INTERFACE).await?;
+            object.call_method("Method", &()).await.ok()
+        };
+        bounded(async { ask.await.is_some() }.or(drive(&connection)));
+        if sets {
+            bounded(register(&connection));
+        }
+        let named = Some("org.example.App".to_owned());
+        let registered = (own.clone(), REGISTRY.to_owned(), named);
+        let asked = (own, INTERFACE.to_owned(), None);
+        let calls: Vec<_> = called.try_iter().collect();
+        if sets {
+            assert_eq!(calls, [registered.clone(), asked, registered]);
+        } else {
+            assert_eq!(calls, [asked], "with no id nothing is sent");
+        }
+        bounded(end_connection(connection));
+    }
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_silent_registry_is_not_waited_for() {
+    if !is_alone("a_silent_registry_is_not_waited_for") {
+        return;
+    }
+    let bus = TestBus::start();
+    let _portal = PortalService::serve(&bus.address, async |_, _| {});
+    set_app_id("org.example.App").expect("the first");
+    let begun = Instant::now();
+    let connection = bounded(connect(&bus.bus())).expect("it goes on without an answer");
+    assert!(begun.elapsed() < Duration::from_millis(2_000), "its bound");
+    bounded(end_connection(connection));
 }

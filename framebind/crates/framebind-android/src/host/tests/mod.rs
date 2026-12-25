@@ -16,7 +16,7 @@ use framebind_host::host::*;
 use framebind_render::backend::TextureUpload;
 use framebind_render::color::to_linear_premul;
 use framebind_text::TextPainter;
-use framebind_widgets::{button, column, secret_field, text_field, theme};
+use framebind_widgets::{button, column, default_theme, secret_field, text_field};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -160,7 +160,7 @@ fn animate(host: &mut Host) -> framebind_core::Ticker {
 
 /// The first card's quad: `[x, y, w, h]`.
 fn first_card(d: &Drawn, dark: bool) -> [f32; 4] {
-    let on_surface = filled(d, theme(dark).colors.surface);
+    let on_surface = filled(d, default_theme(dark).colors.surface);
     on_surface
         .iter()
         .copied()

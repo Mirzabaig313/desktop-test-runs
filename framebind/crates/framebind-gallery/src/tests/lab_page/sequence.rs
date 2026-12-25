@@ -8,7 +8,7 @@ use std::rc::Rc;
 use framebind_core::{App, BackEvent, BuildCx, ElementId, FrameReport};
 use framebind_test::heap;
 
-use super::{assert_at_rest, full_report, lab, leave, line, press, refresh, shows_chooser};
+use super::{assert_at_rest, full_report, lab, leave, line_holding, press, refresh, shows_chooser};
 use crate::lab::sequence::{SequenceResult, new_sequence};
 use crate::scene_set::SceneId;
 use crate::tests::{FRAME_NS, H, Phone, SCALE, W, painter};
@@ -192,7 +192,10 @@ fn the_line_has_fixed_keys_and_numbers_only() {
     assert_eq!(kept(&mut p).as_deref(), Some(expected));
     // The page keeps it, where a person reads it after Back.
     leave(&mut p, SceneId::SmallChange, 0);
-    assert_eq!(line(&super::tree(&mut p.app), "sequence scene=6"), expected);
+    assert_eq!(
+        line_holding(&super::tree(&mut p.app), "sequence scene=6"),
+        expected
+    );
 }
 
 #[test]

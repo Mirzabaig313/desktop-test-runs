@@ -43,8 +43,8 @@ private func withContent<Value>(
     }
 }
 
-private func copied(_ content: FramebindLiveContent) -> LiveAttributes.ContentState {
-    LiveAttributes.ContentState(copying: content, appName: "Vault", now: now)
+private func copied(_ content: FramebindLiveContent) -> FramebindLiveUpdateAttributesV1.ContentState {
+    FramebindLiveUpdateAttributesV1.ContentState(copying: content, appName: "Vault", now: now)
 }
 
 /// What the C content becomes, and how much of it ActivityKit takes.
@@ -66,7 +66,7 @@ final class ContentTests: XCTestCase {
             points: [LiveMark(at: 5, color: 2)])
         XCTAssertEqual(
             state,
-            LiveAttributes.ContentState(
+            FramebindLiveUpdateAttributesV1.ContentState(
                 title: "Tïtle", text: "", chipText: "Chip", lockScreenTitle: nil,
                 progress: journey, countdownEnd: now.addingTimeInterval(90.5)))
     }
@@ -117,17 +117,17 @@ final class ContentTests: XCTestCase {
                     $0.countdown_ms = 86_400_000
                     $0.lock_screen_is_public_form = true
                 }, copied)
-            let attributes = LiveAttributes(slot: 3, appName: String(repeating: "n", count: 64))
+            let attributes = FramebindLiveUpdateAttributesV1(slot: 3, appName: String(repeating: "n", count: 64))
             XCTAssertTrue(attributes.fits(state))
             let encoded = try JSONEncoder().encode(state)
-            let decoded = try JSONDecoder().decode(LiveAttributes.ContentState.self, from: encoded)
+            let decoded = try JSONDecoder().decode(FramebindLiveUpdateAttributesV1.ContentState.self, from: encoded)
             XCTAssertEqual(decoded, state)
         }
     }
 
     func testTheLimitCountsBothParts() throws {
-        let attributes = LiveAttributes(slot: 0, appName: "")
-        var state = LiveAttributes.ContentState(title: "")
+        let attributes = FramebindLiveUpdateAttributesV1(slot: 0, appName: "")
+        var state = FramebindLiveUpdateAttributesV1.ContentState(title: "")
         let used = try JSONEncoder().encode(attributes).count + JSONEncoder().encode(state).count
         state.title = String(repeating: "a", count: 4_096 - used)
         XCTAssertTrue(attributes.fits(state))
@@ -135,8 +135,37 @@ final class ContentTests: XCTestCase {
         XCTAssertFalse(attributes.fits(state))
     }
 
+    /// What an activity of the first release holds. If this fails, an app update cannot end what the
+    /// version before it left on screen: undo the change, do not correct the test.
+    func testAnEarlierReleasesActivityIsStillRead() throws {
+        XCTAssertEqual(
+            String(describing: FramebindLiveUpdateAttributesV1.self),
+            "FramebindLiveUpdateAttributesV1")
+        let decoder = JSONDecoder()
+        let attributes = Data(#"{"appName":"Vault","slot":3}"#.utf8)
+        XCTAssertEqual(
+            try decoder.decode(FramebindLiveUpdateAttributesV1.self, from: attributes),
+            FramebindLiveUpdateAttributesV1(slot: 3, appName: "Vault"))
+        typealias State = FramebindLiveUpdateAttributesV1.ContentState
+        let least = try decoder.decode(State.self, from: Data(#"{"title":"T"}"#.utf8))
+        XCTAssertEqual(least, State(title: "T"))
+        let whole = #"""
+            {"title":"T","text":"X","chipText":"C","lockScreenTitle":"P","countdownEnd":60,
+            "progress":{"kind":2,"value":4,"max":10,"segments":[{"at":3,"color":1}],
+            "points":[{"at":5,"color":2}]}}
+            """#
+        let progress = LiveProgress(
+            kind: .journey, value: 4, max: 10, segments: [LiveMark(at: 3, color: 1)],
+            points: [LiveMark(at: 5, color: 2)])
+        XCTAssertEqual(
+            try decoder.decode(State.self, from: Data(whole.utf8)),
+            State(
+                title: "T", text: "X", chipText: "C", lockScreenTitle: "P", progress: progress,
+                countdownEnd: Date(timeIntervalSinceReferenceDate: 60)))
+    }
+
     func testADescriptionHasNoText() {
-        let state = LiveAttributes.ContentState(
+        let state = FramebindLiveUpdateAttributesV1.ContentState(
             title: "secret", text: "secret", chipText: "secret", lockScreenTitle: "secret")
         var dumped = ""
         dump(state, to: &dumped)

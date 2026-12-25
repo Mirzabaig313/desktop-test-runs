@@ -3,7 +3,7 @@
 
 use framebind_core::Scene;
 use framebind_core::testing;
-use framebind_widgets::{TypeRole, theme};
+use framebind_widgets::{TypeRole, default_theme};
 
 use super::{at_every_config_and_theme, frames, named, visible};
 use crate::scene_set::calibration::{GLYPH_ROW, LINE_SPACING_DP, ROUNDED_RADIUS_DP};
@@ -74,7 +74,7 @@ fn check_lines(scene: &Scene, config: Config) {
 fn check_glyphs(scene: &Scene, config: Config) {
     let (w, h) = (config.width_px as f32, config.height_px as f32);
     assert_eq!(kinds(scene), [0, 0, 0, 0, 0, 1, 0]);
-    let body = theme(false).type_scale.get(TypeRole::Body);
+    let body = default_theme(false).type_scale.get(TypeRole::Body);
     let line_px = body.size * body.line_height * config.scale;
     let glyphs = testing::instances(scene).glyphs;
     let mut rows: Vec<(f32, usize)> = Vec::new();
@@ -169,7 +169,8 @@ fn check_calibration(c: Calibration, config: Config, dark: bool) {
             check_surface(&scene, [200.0, 120.0, 24.0], config);
         }
         Calibration::GlassLens => {
-            assert_eq!(kinds(&scene), [1, 1, 0, 0, 1, 1, 0]);
+            // Its 44 dp are under the size class's 62: the model casts no shadow there.
+            assert_eq!(kinds(&scene), [0, 1, 0, 0, 1, 1, 0]);
             assert_eq!(i.lines.len(), 200, "the stripes");
             assert!(i.lines.iter().all(|l| (l.half_width - 0.5).abs() < 0.001));
             check_surface(&scene, [200.0, 44.0, 22.0], config);

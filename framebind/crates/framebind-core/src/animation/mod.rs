@@ -200,13 +200,13 @@ impl Easing {
     }
 }
 
-/// A timed animation: over `duration_ms`, along `easing`. A duration that is not finite or not
-/// positive jumps straight to the target. Build one with [`Tween::new`]; more fields may come.
+/// A timed animation: over `duration_ms`, along `easing`. A duration of 0 jumps straight to
+/// the target. Build one with [`Tween::new`]; more fields may come.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Tween {
     /// How long the animation runs, in ms.
-    pub duration_ms: f32,
+    pub duration_ms: u32,
     /// The curve progress follows.
     pub easing: Easing,
 }
@@ -214,7 +214,7 @@ pub struct Tween {
 impl Tween {
     /// A tween that runs `duration_ms` ms along `easing`.
     #[must_use]
-    pub const fn new(duration_ms: f32, easing: Easing) -> Tween {
+    pub const fn new(duration_ms: u32, easing: Easing) -> Tween {
         Tween {
             duration_ms,
             easing,
@@ -363,11 +363,7 @@ pub fn spring(target: impl Fn() -> f32 + 'static, config: SpringConfig) -> Anima
 ///
 /// Outside [`Runtime::enter`](crate::Runtime::enter).
 pub fn tween(target: impl Fn() -> f32 + 'static, t: Tween) -> Animated {
-    let duration_ns = if t.duration_ms.is_finite() && t.duration_ms > 0.0 {
-        f64::from(t.duration_ms) * 1e6
-    } else {
-        0.0
-    };
+    let duration_ns = f64::from(t.duration_ms) * 1e6;
     animate(
         target,
         Motion::Tween {
@@ -455,7 +451,7 @@ pub fn frame_time() -> Signal<i64> {
 /// that one call's scope, so the next call does not cancel it. What that call created goes at
 /// the next call, so the timer may outlive it: reach such handles with [`Signal::try_set`] and
 /// [`Signal::try_get`], which do nothing on a dead one, instead of `set` and `get`, which
-/// panic. A delay that is NaN or negative is 0.
+/// panic.
 ///
 /// `f` runs as a handler call does: in a fresh scope below the one the timer belongs to. What
 /// it creates (a signal, an effect, a ticker) lives until the next timer of that scope fires,
@@ -467,7 +463,7 @@ pub fn frame_time() -> Signal<i64> {
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](crate::Runtime::enter).
-pub fn after(delay_ms: f32, f: impl FnOnce() + 'static) -> Timer {
+pub fn after(delay_ms: u32, f: impl FnOnce() + 'static) -> Timer {
     after_with_lead(delay_ms, true, f)
 }
 
@@ -476,11 +472,11 @@ pub fn after(delay_ms: f32, f: impl FnOnce() + 'static) -> Timer {
 /// [`App::next_deadline_ns`](crate::App::next_deadline_ns). For a timer whose only effect is
 /// a change at its deadline (the delayed press), where a frame before it would draw nothing
 /// new.
-pub(crate) fn after_without_lead(delay_ms: f32, f: impl FnOnce() + 'static) -> Timer {
+pub(crate) fn after_without_lead(delay_ms: u32, f: impl FnOnce() + 'static) -> Timer {
     after_with_lead(delay_ms, false, f)
 }
 
-fn after_with_lead(delay_ms: f32, lead: bool, f: impl FnOnce() + 'static) -> Timer {
+fn after_with_lead(delay_ms: u32, lead: bool, f: impl FnOnce() + 'static) -> Timer {
     if owner_disposed() {
         return Timer::new(Key::DEAD);
     }
@@ -489,12 +485,7 @@ fn after_with_lead(delay_ms: f32, lead: bool, f: impl FnOnce() + 'static) -> Tim
     // Its own scope, disposed when it fires, so a long-lived owner does not collect one cleanup
     // per timer it ever set.
     let scope = scope_below(owner);
-    let delay_ns = if delay_ms > 0.0 {
-        // `as` saturates: an infinite delay is i64::MAX.
-        (f64::from(delay_ms) * 1e6) as i64
-    } else {
-        0
-    };
+    let delay_ns = i64::from(delay_ms) * 1_000_000;
     let key = {
         let clock = clock();
         let mut state = clock.state.borrow_mut();
@@ -673,23 +664,17 @@ impl Ticker {
     /// 64 ms as always: read [`frame_time`] for the time itself.
     ///
     /// A later call replaces the wake time; [`Ticker::start`] (while it runs) leaves it, and
-    /// [`Ticker::stop`] drops it. A delay that is NaN or negative is 0 (the next frame calls
-    /// it); a huge or infinite one saturates. Does nothing while it is stopped, or once it is
-    /// dead. Touches no heap.
+    /// [`Ticker::stop`] drops it. After a delay of 0 the next frame calls it. Does nothing
+    /// while it is stopped, or once it is dead. Touches no heap.
     ///
     /// # Panics
     ///
     /// Outside [`Runtime::enter`](crate::Runtime::enter).
-    pub fn sleep(self, delay_ms: f32) {
+    pub fn sleep(self, delay_ms: u32) {
         let clock = clock();
         let mut s = clock.state.borrow_mut();
         let now = s.dispatch_ns;
-        let delay_ns = if delay_ms.is_nan() || delay_ms <= 0.0 {
-            0
-        } else {
-            // f64 → i64 saturates: a huge (or infinite) delay sleeps as long as i64 holds.
-            (f64::from(delay_ms) * 1e6) as i64
-        };
+        let delay_ns = i64::from(delay_ms) * 1_000_000;
         if let Some(t) = s.tickers.get_mut(self.key)
             && t.running
         {
@@ -710,7 +695,7 @@ impl Ticker {
     /// [`Ticker::sleep`] with an absolute wake time: skips its calls until the first frame at
     /// or after `wake_ns`, on the clock of [`frame_time`] (the times passed to
     /// [`App::frame`](crate::App::frame)). For motion that steps on a fixed grid: the next
-    /// step's time is exact, where a delay in f32 ms rounds by a few ns. A time already past
+    /// step's time is exact, which a delay in whole ms cannot be. A time already past
     /// wakes it at the next frame. Unlike `sleep`, a call outside a frame does not wait for a
     /// frame to count from.
     ///

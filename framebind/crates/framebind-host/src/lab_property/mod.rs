@@ -3,6 +3,10 @@
 //!
 //! It is hostile input (guideline 38): any process that can run `adb shell setprop` can set it,
 //! and only an app that passed `RendererConfig::with_lab_override(true)` reads it at all. The
+//! iPhone and the Mac take the launch argument `--lab` through the same parser; on a Mac any
+//! unsandboxed process of the user can pass it. A lab root replaces the app's normal root, so an
+//! unlock screen there is skipped unless the lab root builds it too, and an app that ships to
+//! users leaves the override off. The
 //! parser is pure and allocates nothing. It refuses a value of [`MAX_PROP_VALUE_BYTES`] bytes or more
 //! and a value with any byte outside printable ASCII, as one count each; otherwise the value is
 //! comma-separated `key=value` pairs, and a pair with an unknown key, a bad value or a key that
@@ -16,6 +20,9 @@
 //! `timing=0|1` (`PresentTiming`, off or on; it is on by default, so `0` is the switch that
 //! matters: each present carries the time its frame is wanted at, on a device that lists
 //! `VK_GOOGLE_display_timing`),
+//! `picture_srgb=0|1` (`PictureSrgbTexture`, off or on: the Vulkan backend draws pictures from
+//! `R8G8B8A8_SRGB` textures with shaders that decode nothing, one of the two colour forms a lab run
+//! compares; it is off by default, so `1` is the switch that matters),
 //! `depth=0|1` (the opaque path's depth choice: `0` forces runs, `1`
 //! asks for depth), `present=0|1` (incremental present, for a lab check of the damage the
 //! compositor receives: it is on only with `partial=1` and a device that lists
@@ -29,9 +36,11 @@
 //! captures nothing), `fling=spline` (the app runs flings on the in-tree spline in place of the
 //! phone's own scroller, whatever the app chose with `AppConfig::with_fling_curve`; it changes no
 //! renderer setting; `host` and any other value are ignored and counted) and
-//! `open=s2|s3|s6|s7|s9|https` (the screen the app starts on: S2, the card feed at its top; S3,
-//! the stacked sheets with the sheet shown; S6 at rest; S7, the transition at its feed; S9, the
-//! stacked sheets whose dialog is the island; or the HTTPS lab screen; for an app that gave a
+//! `open=s2|s3|s6|s7|s9|https|images|list|list_flings|text|fields` (the screen the app starts
+//! on: S2, the card feed at its top; S3, the stacked sheets with the sheet shown; S6 at rest; S7, the transition at its feed;
+//! S9, the stacked sheets whose dialog is the island; the HTTPS lab screen; the Images page
+//! as a screen of its own; or the list page, the same page for the Apple host's own flings, the
+//! text page and the page of fields; for an app that gave a
 //! lab root with `AppConfig::with_lab_root`; it changes no renderer setting). Any other `open`
 //! value, and a valid one in an app with no lab root, is ignored and counted. `dim=blend` goes
 //! with `open=s7` only: the app starts on S7 with the navigator's dim drawn as a translucent black
@@ -111,6 +120,9 @@ pub struct LabProperty {
     pub opaque: Option<bool>,
     /// `timing`: present times (`RendererStage::PresentTiming`) off or on (it is on by default).
     pub timing: Option<bool>,
+    /// `picture_srgb`: the picture colour form of `RendererStage::PictureSrgbTexture` off or on
+    /// (it is off by default).
+    pub picture_srgb: Option<bool>,
     /// `depth`: the depth choice of the opaque path, `0` to force runs and `1` to ask for
     /// depth. [`LabProperty::apply`] sets it on the config with `RendererConfig::with_depth`.
     pub depth: Option<bool>,
@@ -171,6 +183,18 @@ pub fn parse(value: &[u8]) -> LabProperty {
 }
 
 impl LabProperty {
+    /// Whether the value chose where the app starts (`open`, `dim`) or whether the frame report
+    /// is on (`report`), and holds nothing else: no other key and no ignored pair.
+    pub(crate) fn chooses_a_start_only(&self) -> bool {
+        let start = LabProperty {
+            open: self.open,
+            dim: self.dim,
+            report: self.report,
+            ..LabProperty::default()
+        };
+        start == *self && start != LabProperty::default()
+    }
+
     /// Sets the key `pair` (`key=value`) names. False, leaving everything as it was, for a pair
     /// with no `=`, an unknown key, a bad value, or a key already set.
     fn accept(&mut self, pair: &[u8]) -> bool {
@@ -184,6 +208,7 @@ impl LabProperty {
             b"partial" => set_once(&mut self.partial, flag(value)),
             b"opaque" => set_once(&mut self.opaque, flag(value)),
             b"timing" => set_once(&mut self.timing, flag(value)),
+            b"picture_srgb" => set_once(&mut self.picture_srgb, flag(value)),
             b"depth" => set_once(&mut self.depth, flag(value)),
             b"present" => set_once(&mut self.present, flag(value)),
             b"report" => set_once(&mut self.report, flag(value)),
@@ -218,6 +243,9 @@ impl LabProperty {
         }
         if let Some(on) = self.timing {
             config = config.with_stage(RendererStage::PresentTiming, stage_choice(on));
+        }
+        if let Some(on) = self.picture_srgb {
+            config = config.with_stage(RendererStage::PictureSrgbTexture, stage_choice(on));
         }
         if let Some(on) = self.depth {
             config = config.with_depth(on);
@@ -291,8 +319,7 @@ fn identity(value: &[u8]) -> Option<IdentityCheck> {
     }
 }
 
-/// `s2`, `s3`, `s6`, `s7`, `s9` or `https`, nothing else: the screens are a fixed set, and each
-/// name is exact.
+/// A screen's name, nothing else: the screens are a fixed set, and each name is exact.
 fn screen(value: &[u8]) -> Option<LabScreen> {
     match value {
         b"s2" => Some(LabScreen::CardFeed),
@@ -301,6 +328,11 @@ fn screen(value: &[u8]) -> Option<LabScreen> {
         b"s7" => Some(LabScreen::Transition),
         b"s9" => Some(LabScreen::IslandDialog),
         b"https" => Some(LabScreen::Https),
+        b"images" => Some(LabScreen::Images),
+        b"list" => Some(LabScreen::List),
+        b"list_flings" => Some(LabScreen::ListFlings),
+        b"text" => Some(LabScreen::Text),
+        b"fields" => Some(LabScreen::Fields),
         _ => None,
     }
 }

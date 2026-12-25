@@ -37,6 +37,13 @@ fn settings(host: i64, signals: DisplaySignals) -> [bool; 3] {
 }
 
 #[test]
+fn a_plain_caret_has_no_handle() {
+    let (host, signals) = display_host();
+    assert!(!read(host, signals.caret_handle), "from the host's start");
+    framebind_host_destroy(host);
+}
+
+#[test]
 fn density_codes_reach_env() {
     let (host, signals) = display_host();
     assert_eq!(read(host, signals.density), Density::Touch, "the start");

@@ -10,16 +10,16 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
-framebind-plugin-live-update = { path = "../rust", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-live-update = { path = "../rust", version = "=0.1.0" }
 # `unwind::drop_panic_payload`, for the callbacks and threads that catch a panic (guideline 53).
-framebind-text = { path = "../../../crates/framebind-text", version = "0.1.0" }
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 # Wipes the texts of a live update; already used by framebind-core.
 zeroize.workspace = true
 
 # The desktop portal's Notification, over the session bus. Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]
-framebind-portal = { path = "../../../crates/framebind-portal", version = "0.1.0" }
+framebind-portal = { path = "../../../crates/framebind-portal", version = "=0.1.0" }
 futures-lite.workspace = true
 zbus.workspace = true
 

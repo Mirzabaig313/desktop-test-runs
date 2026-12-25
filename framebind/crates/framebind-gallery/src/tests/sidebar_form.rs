@@ -10,18 +10,17 @@ use framebind_widgets::{
     ColorRole, DEFAULT_LOOK, Look, LookInput, MIN_WIDTH_WITH_SIDEBAR_DP, Theme,
 };
 
-use super::accessibility::{act, tree};
+use super::accessibility::{act, has_node, tree};
 use super::lab_page::{click, frame_label};
+use super::support::refresh;
 use super::{
     FRAME_NS, H, Phone, SAFE, SCALE, W, app_on, node_box, painter, phone_with, quads, settle_app,
     settle_app_with_clear,
 };
+use crate::build_counts::{Tree, count};
 use crate::scene_set::SceneId;
 use crate::tab_form::Tab;
-use crate::{
-    Gallery, Layout, Page, gallery, gallery_on_small_change_at_rest, gallery_with_looks,
-    home_builds, probe,
-};
+use crate::{Gallery, LabStart, Layout, Page, gallery, gallery_with_looks};
 
 const WIDE_DP: f32 = 960.0;
 const NARROW_DP: f32 = 500.0;
@@ -45,11 +44,6 @@ fn window(density: Density, width_dp: f32) -> Phone {
 
 fn wide() -> Phone {
     window(Density::Compact, WIDE_DP)
-}
-
-/// The navigator shown is a new one: the phone's handle follows it.
-fn refresh(p: &mut Phone) {
-    p.g = probe().expect("the shell is built");
 }
 
 fn resize(p: &mut Phone, width_dp: f32) {
@@ -86,14 +80,7 @@ fn selected_row(p: &mut Phone) -> Option<String> {
 }
 
 fn has_bar(p: &mut Phone) -> bool {
-    shows(p, Role::TabList, "Tabs")
-}
-
-fn shows(p: &mut Phone, role: Role, name: &str) -> bool {
-    tree(&mut p.app)
-        .nodes
-        .iter()
-        .any(|(_, n)| n.role() == role && n.label() == Some(name))
+    has_node(p, Role::TabList, "Tabs")
 }
 
 /// Opens the sidebar's row `name`; the home screen lists the same names beside it.
@@ -158,7 +145,7 @@ fn touch_gallery_builds_the_tab_form() {
         p.settle();
         assert!(has_bar(&mut p), "{width}: the tab bar");
         assert_eq!(rows(&tree(&mut p.app)), None, "{width}: no sidebar");
-        assert!(!shows(&mut p, Role::Button, "Sidebar"), "nor its button");
+        assert!(!has_node(&mut p, Role::Button, "Sidebar"), "nor its button");
     }
 }
 
@@ -254,7 +241,7 @@ fn hidden_sidebar_survives_a_selection_change() {
     let row = node_box(&mut p, Role::ListItem, "List");
     p.tap(row);
     p.settle();
-    assert!(shows(&mut p, Role::Heading, "List"));
+    assert!(has_node(&mut p, Role::Heading, "List"));
     assert_eq!(rows(&tree(&mut p.app)), None);
     toggle(&mut p);
     assert_eq!(selected_row(&mut p).as_deref(), Some("List"));
@@ -268,14 +255,14 @@ fn every_row_opens_its_page() {
     for page in Page::ALL {
         open_row(&mut p, page.title());
         assert_eq!(selected_row(&mut p).as_deref(), Some(page.title()));
-        assert!(shows(&mut p, Role::Heading, page.title()), "{page:?}");
+        assert!(has_node(&mut p, Role::Heading, page.title()), "{page:?}");
         assert_eq!(p.depth(), 1, "{page:?} is a root");
-        assert!(!shows(&mut p, Role::Button, "Back"), "{page:?}: no Back");
+        assert!(!has_node(&mut p, Role::Button, "Back"), "{page:?}: no Back");
         assert!(!p.app.can_go_back(), "{page:?}: Back is the platform's");
         assert!(!back(&mut p), "{page:?}");
     }
     open_row(&mut p, "Home");
-    assert!(shows(&mut p, Role::Heading, "Gallery"));
+    assert!(has_node(&mut p, Role::Heading, "Gallery"));
 }
 
 #[test]
@@ -334,13 +321,13 @@ fn lab_frame_returns_to_the_lab_page() {
     assert_eq!(rows(&tree(&mut p.app)), None, "the frame fills the window");
     assert!(back(&mut p));
     assert_eq!(selected_row(&mut p).as_deref(), Some("Lab"));
-    assert!(!shows(&mut p, Role::Button, "Back"));
+    assert!(!has_node(&mut p, Role::Button, "Back"));
 }
 
 #[test]
 fn lab_start_opens_lab_on_back() {
     let mut app = app_on(
-        gallery_on_small_change_at_rest,
+        || LabStart::SmallChangeAtRest.root(),
         painter(),
         px(WIDE_DP),
         px(HEIGHT_DP),
@@ -372,7 +359,7 @@ fn resize_keeps_a_running_lab_frame() {
     assert!(drawn <= 2, "the resize and no run: {drawn}");
     assert_eq!(AppCounts::of(&p.app).live_elements, before);
     assert!(back(&mut p));
-    assert!(shows(&mut p, Role::Heading, "Lab"));
+    assert!(has_node(&mut p, Role::Heading, "Lab"));
     assert!(!has_bar(&mut p), "no tab bar in a narrow window");
     assert_eq!(
         navigation(&mut p, |g| g.navigation.tab().index()),
@@ -436,7 +423,7 @@ fn drag_window(p: &mut Phone, kept: impl FnMut(&mut Phone) -> bool) {
 fn drag_window_of(p: &mut Phone, height_dp: f32, mut kept: impl FnMut(&mut Phone) -> bool) {
     let counts = |p: &Phone| {
         let c = AppCounts::of(&p.app);
-        (c.live_elements, c.live_reactive_nodes, home_builds())
+        (c.live_elements, c.live_reactive_nodes, count(Tree::Home))
     };
     let focus = |p: &mut Phone| tree(&mut p.app).focus;
     let (before, at) = (counts(p), focus(p));
@@ -499,7 +486,7 @@ fn resize_keeps_the_home_scroll() {
 fn resize_keeps_a_pushed_page() {
     let mut p = list_over_lab();
     drag_window(&mut p, |p| {
-        p.depth() == 2 && shows(p, Role::Heading, "List") && shows(p, Role::Button, "Back")
+        p.depth() == 2 && has_node(p, Role::Heading, "List") && has_node(p, Role::Button, "Back")
     });
     assert!(back(&mut p));
     assert_eq!(selected_row(&mut p).as_deref(), Some("Lab"));
@@ -518,11 +505,11 @@ fn resize_keeps_an_open_dialog() {
     assert!(act(&mut p.app, *id, Action::Click));
     p.settle();
     let name = "Delete note?";
-    assert!(shows(&mut p, Role::Dialog, name));
+    assert!(has_node(&mut p, Role::Dialog, name));
     let before = AppCounts::of(&p.app).live_elements;
     for width in DRAG {
         resize(&mut p, width);
-        assert!(shows(&mut p, Role::Dialog, name), "{width}");
+        assert!(has_node(&mut p, Role::Dialog, name), "{width}");
         assert_eq!(AppCounts::of(&p.app).live_elements, before, "{width}");
     }
 }
@@ -542,12 +529,12 @@ fn tap_beside_a_dialog_keeps_the_page() {
     p.settle();
     p.tap(list);
     p.settle();
-    assert!(shows(&mut p, Role::Dialog, "Delete note?"), "it stays open");
-    assert!(back(&mut p));
     assert!(
-        shows(&mut p, Role::Heading, "Widgets"),
-        "and so does the page"
+        !has_node(&mut p, Role::Dialog, "Delete note?"),
+        "the scrim covers the sidebar, and a tap on it closes the dialog"
     );
+    assert!(has_node(&mut p, Role::Heading, "Widgets"), "the page stays");
+    assert_eq!(selected_row(&mut p).as_deref(), Some("Widgets"));
 }
 
 #[test]
@@ -558,7 +545,7 @@ fn narrow_window_opens_pages_from_the_pane() {
     toggle(&mut p);
     assert_eq!(selected_row(&mut p).as_deref(), Some("Home"));
     assert!(
-        !shows(&mut p, Role::Heading, "Gallery"),
+        !has_node(&mut p, Role::Heading, "Gallery"),
         "the page is behind it"
     );
     open_row(&mut p, "Text");

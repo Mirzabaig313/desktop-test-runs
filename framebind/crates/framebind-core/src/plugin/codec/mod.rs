@@ -141,7 +141,17 @@ impl Writer {
         self.put(&[1])
     }
 
-    /// The message. It belongs to the caller now, who wipes it if it is sensitive.
+    /// The message, in a plain `Vec` for [`Channel::call`](crate::plugin::Channel::call),
+    /// `call_signal`, [`BlockingChannel::call`](crate::plugin::BlockingChannel::call) or
+    /// [`HalfCall::reply`](crate::plugin::HalfCall::reply). On a channel made with
+    /// [`Channel::secret`](crate::plugin::Channel::secret) the framework wipes it from there on,
+    /// sent or refused.
+    ///
+    /// One that is never handed over is wiped by nobody, even when it came from
+    /// [`Writer::sensitive`]: its bytes are freed as they are, and only the app's `ZeroOnFree`
+    /// allocator, where it is installed, clears them. So finish a secret message in the call
+    /// that sends it, or hold it in a [`Zeroizing`](crate::plugin::Zeroizing) until then. A
+    /// sensitive `Writer` dropped without `finish` wipes its buffer.
     pub fn finish(mut self) -> Vec<u8> {
         std::mem::take(&mut self.buf)
     }

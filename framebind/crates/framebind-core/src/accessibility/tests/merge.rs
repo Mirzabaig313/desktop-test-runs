@@ -427,13 +427,7 @@ fn a_field_inside_never_joins_the_label() {
         let editable = cx.editable(field, buffer, || false, || false, colors);
         cx.text_input(
             field,
-            TextInputConfig {
-                editable,
-                buffer,
-                input_config: Box::new(|| config(InputKind::Text)),
-                on_action: None,
-                on_menu: None,
-            },
+            TextInputConfig::new(editable, buffer, || config(InputKind::Text)),
         );
         cx.bind_semantics(field, || Semantics {
             label: Some("Name".into()),

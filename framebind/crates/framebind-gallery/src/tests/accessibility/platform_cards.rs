@@ -17,7 +17,7 @@ use framebind_core::{
     PlatformRequest, Rgba, SystemAccent, View, signal,
 };
 use framebind_test::{Finder, TestApp, heap};
-use framebind_widgets::{SOFT, SPACE, ThemeSource, column, theme_source};
+use framebind_widgets::{SOFT, SPACE, column, theme_source};
 
 use super::https_card::{wait_until_changed, wake_channel};
 use super::{button_finder, line_finder, line_text, plugin_calls, press_button};
@@ -26,6 +26,7 @@ use crate::lab::LookSwitch;
 use crate::plugins::platform::{
     actions_card, add_to_sum, connectivity_card, file_card, permission_card, values_card,
 };
+use crate::tests::support::theme_probe;
 
 const DEMO: &str = "framebind.demo";
 const CONNECTIVITY: &str = "framebind.connectivity";
@@ -195,14 +196,6 @@ fn values_card_shows_none_without_values() {
     }
 }
 
-/// A view that keeps the theme source it was built with.
-fn theme_probe(kept: Rc<Cell<Option<ThemeSource>>>) -> impl View {
-    move |cx: &mut BuildCx| -> ElementId {
-        kept.set(Some(theme_source(cx)));
-        cx.element()
-    }
-}
-
 #[test]
 fn the_accent_switch_sets_the_look() {
     let kept = Rc::new(Cell::new(None));
@@ -222,6 +215,26 @@ fn the_accent_switch_sets_the_look() {
     app.accessibility_click(&switch);
     app.settle();
     assert_eq!(fill(&mut app), own, "off gives the look back its own");
+}
+
+#[test]
+fn the_accent_switch_title_lines_up_with_the_lines() {
+    let kept = Rc::new(Cell::new(None));
+    let probe = Rc::clone(&kept);
+    let mut app = TestApp::with_host_values(phone_values(), move || {
+        let looks = LookSwitch::new(SOFT, signal(Layout::Soft));
+        column((values_card(looks), theme_probe(probe))).padding(SPACE.l)
+    });
+    let source = kept.get().expect("the probe was built");
+    let row_padding = app.update(|| source.get().controls.list.row_padding);
+    let line_x = app.node(&line_finder("Locale")).bounds_dp.x0;
+    // The row's title starts one row padding inside the row's own box.
+    let title_x =
+        app.node(&Finder::label("Use system accent")).bounds_dp.x0 + f64::from(row_padding);
+    assert!(
+        (title_x - line_x).abs() <= 0.5,
+        "the title starts at {title_x} dp, the lines at {line_x} dp"
+    );
 }
 
 /// The demo plugin answering every notification access call with the state in `state`, and

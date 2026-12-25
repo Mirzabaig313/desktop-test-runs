@@ -22,7 +22,7 @@ use crate::engine::{Disposition, Flow, TaskEnd};
 fn a_cancel_ends_the_task_and_answers_nothing() {
     let (fake, half) = vector_half();
     let call = Running::send(&half, 7, Wire::marked_post().encode());
-    let task = fake.wait_started(1);
+    let task = fake.wait_known(1);
     let chunk = Zeroizing::new(MARKER.as_bytes().to_vec());
     assert_eq!(fake.respond(task, 200, &[], -1), Disposition::Allow);
     fake.data(task, &chunk);

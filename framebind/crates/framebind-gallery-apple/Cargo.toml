@@ -14,11 +14,33 @@ name = "framebind_gallery_apple"
 crate-type = ["staticlib"]
 
 [dependencies]
-framebind-apple = { path = "../framebind-apple", version = "0.1.0" }
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-gallery = { path = "../framebind-gallery", version = "0.1.0" }
-framebind-look-glass = { path = "../framebind-look-glass", version = "0.1.0" }
-framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
+framebind-apple = { path = "../framebind-apple", version = "=0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-gallery = { path = "../framebind-gallery", version = "=0.1.0" }
+framebind-look-glass = { path = "../framebind-look-glass", version = "=0.1.0" }
+framebind-widgets = { path = "../framebind-widgets", version = "=0.1.0" }
+# The plugins' platform halves. `scripts/build-apple.sh` reads these lines, each on one line, and links
+# the system frameworks that each half names in its own manifest. Off Apple systems a half builds and
+# answers every call as with no half.
+framebind-plugin-connectivity-apple = { path = "../../plugins/connectivity/apple", version = "=0.1.0" }
+framebind-plugin-demo-apple = { path = "../../plugins/demo/apple", version = "=0.1.0" }
+framebind-plugin-file-picker-apple = { path = "../../plugins/file-picker/apple", version = "=0.1.0" }
+framebind-plugin-https-apple = { path = "../../plugins/https/apple", version = "=0.1.0" }
+framebind-plugin-live-update-apple = { path = "../../plugins/live-update/apple", version = "=0.1.0" }
+
+[features]
+# A measure build, never one that is given away: the HTTPS half allows the gallery's `MEASURE_HOST`
+# and trusts one certificate for it. The build also needs the compiler flag `--cfg framebind_lab`,
+# which that trust exists under, and FRAMEBIND_LAB_HTTPS_CA, the absolute path of that certificate
+# in DER. It does not compile without both, so the feature alone (from
+# `--all-features`, say) makes no such app. `scripts/build-apple.sh --lab-https-ca <pem>` sets all three.
+lab-https = []
+
+# The unit tests (`src/tests.rs`) build the lab root's screens, and start the host on the `app!` line.
+[dev-dependencies]
+framebind-host = { path = "../framebind-host", version = "=0.1.0" }
+framebind-test = { path = "../framebind-test", version = "=0.1.0" }
+framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 
 [lints]
 workspace = true

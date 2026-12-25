@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and check the gallery for a desktop OS (desktop spec section 17.3).
 # Usage: build-desktop.sh linux|windows [debug|release] [--target <triple>] [--check] [--allow-screenshots]
-#        [--codegen forge|llvm]
+#        [--codegen forge|llvm] [--exec <path>]
 #   linux      cargo build -p framebind-gallery-desktop (--target x86_64-unknown-linux-gnu or
 #              aarch64-unknown-linux-gnu; default the machine's own), then readelf -d on the binary:
 #              every NEEDED library is on allowed_libraries below, because the host loads the rest
@@ -9,6 +9,15 @@
 #              is among them, so an output this script cannot read never passes. It needs a
 #              Linux machine with binutils: the container of scripts/desktop/run-container.sh. It
 #              looks readelf up before cargo runs (READELF names another one).
+#              Beside the binary it then writes the folder share/: the app's .desktop file, without
+#              which GNOME Shell drops the app's notifications (applications/<app id>.desktop), and
+#              its icon (icons/hicolor/scalable/apps/<app id>.svg). It installs nothing. For the
+#              current user: cp -R <the folder>/. ~/.local/share/. The title and the app id are
+#              read from the gallery's main.rs. Where desktop-file-validate is installed, it reads
+#              the entry.
+#   --exec     linux only: the program the entry starts, an absolute path that is where a package
+#              installs it. Without it, the binary just built. GLib ignores an entry whose program
+#              does not exist.
 #   --codegen  linux only, for one build; without it, the codegen line of scripts/forge/pin.txt. With
 #              forge the script runs scripts/forge-pin.sh check, builds for a named target through
 #              scripts/forge-rustc.sh with LTO off into <target folder>/forge, and then runs
@@ -34,7 +43,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 linux|windows [debug|release] [--target <triple>] [--check] [--allow-screenshots] [--codegen forge|llvm]" >&2
+  echo "usage: $0 linux|windows [debug|release] [--target <triple>] [--check] [--allow-screenshots] [--codegen forge|llvm] [--exec <path>]" >&2
   exit 64
 }
 
@@ -46,7 +55,17 @@ allowed_libraries=(libc.so.6 libm.so.6 libgcc_s.so.1 ld-linux-aarch64.so.1 ld-li
 # The crates of step 4b's Windows lines.
 windows_crates=(-p framebind-render -p framebind-text -p framebind-core -p framebind-layout
   -p framebind-widgets -p framebind-host -p framebind-desktop -p framebind-windows
-  -p framebind-gallery-desktop)
+  -p framebind-gallery-desktop -p framebind-plugin-https-desktop
+  -p framebind-plugin-connectivity-desktop -p framebind-plugin-file-picker-desktop
+  -p framebind-plugin-demo-desktop -p framebind-plugin-live-update-desktop)
+
+# Whether $1 can be the program of an entry's Exec key: an absolute path of printable ASCII, the
+# characters of a value of type string, with no = (the specification forbids it) and no % (GLib looks
+# the program up before it turns %% into %, so it finds none).
+is_exec_path() {
+  local LC_ALL=C
+  [[ "$1" =~ ^/[\ -~]*[\ -.0-~]$ && "$1" != *[=%]* ]]
+}
 
 if [ $# -lt 1 ]; then usage; fi
 route="$1"
@@ -59,6 +78,7 @@ if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then
 fi
 target=""
 codegen=""
+exec_path=""
 check=0
 allow_screenshots=0
 while [ $# -gt 0 ]; do
@@ -71,6 +91,15 @@ while [ $# -gt 0 ]; do
     --codegen)
       if [ $# -lt 2 ] || [ -n "$codegen" ] || [ "$route" != linux ]; then usage; fi
       case "$2" in forge | llvm) codegen="$2" ;; *) usage ;; esac
+      shift
+      ;;
+    --exec)
+      if [ $# -lt 2 ] || [ -n "$exec_path" ] || [ "$route" != linux ]; then usage; fi
+      if ! is_exec_path "$2"; then
+        echo "error: the program's path is no absolute path of printable ASCII without = and %" >&2
+        usage
+      fi
+      exec_path="$2"
       shift
       ;;
     --check)
@@ -300,6 +329,59 @@ build_on_forge() {
   esac
 }
 
+# The value of the gallery's one-line constant $1. A constant given twice gives two lines, which no
+# check below takes.
+gallery_const() { sed -n "s/^const $1: &str = \"\(.*\)\";\$/\1/p" "$gallery_source"; }
+
+# Sets title and app_id from the gallery's source, by the rules of WindowIdentity::is_title and
+# is_app_id (framebind-host): such an id is a file name with no folder in it, and such a title needs
+# no escape in an entry. With .desktop behind it, an id of 247 bytes is a file name of 255.
+read_identity() {
+  local LC_ALL=C
+  title="$(gallery_const TITLE)"
+  app_id="$(gallery_const APP_ID)"
+  if [[ ! "$title" =~ ^[\ -~]{1,50}$ || "$title" == [@?\ ]* || "$title" == *\  || "$title" == *[\<\>\&\"\'\\]* ]]; then
+    check_failed "TITLE in $gallery_source is not one line with a window title"
+  fi
+  if [[ ! "$app_id" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ || ${#app_id} -gt 247 ]]; then
+    check_failed "APP_ID in $gallery_source is not one line with an app id of 247 bytes at most"
+  fi
+}
+
+# $1 as the program of an Exec key (desktop entry specification, "The Exec key"): in double quotes
+# with a backslash before each " ` $ and \, then each backslash doubled, the rule of every string.
+exec_value() {
+  if [[ "$1" =~ ^[A-Za-z0-9/._+-]+$ ]]; then
+    printf '%s\n' "$1"
+  else
+    printf '"%s"\n' "$(printf '%s\n' "$1" | sed -e 's/["`$\\]/\\&/g' -e 's/\\/\\\\/g')"
+  fi
+}
+
+# The entry of the program at $1, on standard output.
+desktop_entry() {
+  printf '%s\n' "[Desktop Entry]" "Type=Application" "Name=$title" "Exec=$(exec_value "$1")" \
+    "Icon=$app_id" "StartupWMClass=$app_id" "Terminal=false" "Categories=Development;"
+}
+
+# Writes the share folder $1 with the entry of the program at $2, readable by every user.
+write_share() {
+  local entry="$1/applications/$app_id.desktop" icons="$1/icons/hicolor/scalable/apps"
+  if ! { rm -rf "$1" && mkdir -p "$1/applications" "$icons" && desktop_entry "$2" >"$entry" &&
+    cp crates/framebind-gallery-desktop/icon.svg "$icons/$app_id.svg" && chmod -R u=rwX,go=rX "$1"; } 2>/dev/null; then
+    echo "error: cannot write the share folder $1" >&2
+    exit 2
+  fi
+  echo "ok share"
+  if command -v desktop-file-validate >/dev/null 2>&1; then
+    desktop-file-validate "$entry" >"$out_dir/desktop-file-validate.log" 2>&1 ||
+      check_failed "desktop-file-validate refuses the entry (see $rel_out/desktop-file-validate.log)"
+    echo "ok desktop-file-validate"
+  else
+    echo "desktop-file-validate: not installed, not run"
+  fi
+}
+
 build_linux() {
   local target_dir="${CARGO_TARGET_DIR:-$framebind_dir/target}"
   readelf="${READELF:-readelf}"
@@ -307,6 +389,8 @@ build_linux() {
     echo "error: readelf not found: the linux route runs on Linux with binutils (scripts/desktop/run-container.sh)" >&2
     exit 2
   fi
+  local gallery_source=crates/framebind-gallery-desktop/src/main.rs title app_id share
+  read_identity
   # A machine forge has no plugin for has no pin of its own, and builds on LLVM.
   case "${codegen:=$(pin_value codegen || echo llvm)}" in
     forge) build_on_forge ;;
@@ -320,8 +404,17 @@ build_linux() {
   binary="$target_dir/${target:+$target/}$profile/framebind-gallery-desktop"
   if [ ! -f "$binary" ]; then check_failed "cargo made no binary at $binary"; fi
   check_libraries
+  if [ -z "$exec_path" ]; then
+    case "$binary" in /*) exec_path="$binary" ;; *) exec_path="$framebind_dir/$binary" ;; esac
+    if ! is_exec_path "$exec_path"; then
+      check_failed "the built program's path has a character that Exec cannot hold (--exec names another)"
+    fi
+  fi
+  share="$(dirname "$binary")/share"
+  write_share "$share" "$exec_path"
   if [ "$allow_screenshots" = 1 ]; then echo "screenshots: nothing to set on Linux"; fi
   if [ "$check" = 1 ]; then run_check; fi
+  echo "share: $share"
   echo "binary: $binary"
 }
 

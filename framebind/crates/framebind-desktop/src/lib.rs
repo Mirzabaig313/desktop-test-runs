@@ -298,7 +298,7 @@ pub const fn __declared_identity(
             if !WindowIdentity::is_app_id(app_id) {
                 panic!(concat!(
                     crate::__app_id_variable!(),
-                    " is not an app id: 3 to 255 bytes of ASCII letters, digits, `_` and `.`, \
+                    " is not an app id: 3 to 247 bytes of ASCII letters, digits, `_` and `.`, \
                      at least two segments, each starting with a letter"
                 ));
             }

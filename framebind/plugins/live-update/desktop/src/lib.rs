@@ -32,7 +32,9 @@
 //!   no countdown. A later show replaces it. The first is of normal priority and the later ones of
 //!   low, for which a desktop can leave the banner out.
 //! - **An end** asks the portal for the removal, and once more a second later, since a removal can
-//!   overtake the post before it. One that fails is made again while the app runs.
+//!   overtake the post before it. It is held back until the post is half a second old, since the
+//!   GTK and the KDE portal lose one for good that is removed sooner. One that fails is made again
+//!   while the app runs.
 //! - **`access`** says that notifications are on, since the portal tells no app whether its own
 //!   show, and that promotion is unsupported. `request_notifications` asks nobody, and
 //!   `open_promotion_settings` opens nothing.
@@ -40,14 +42,17 @@
 //!   notifications off.
 //!
 //! **A desktop may show nothing and not say so.** The portal answers a post before the desktop took
-//! it. GNOME drops the notifications of a program that has no `.desktop` file, and the show has
-//! succeeded all the same.
+//! it. GNOME drops the notifications of a program whose app id it does not know, and the show has
+//! succeeded all the same. The app installs `<app id>.desktop`, and the host sets the app id, which
+//! the half tells the portal (`xdg-desktop-portal` 1.19.4 and later).
 //!
 //! **What an end does not reach.** The portal removes a notification, not a history of it. A
 //! desktop that keeps expired ones, or a log, can still list the title and the text after
 //! [`end_all`](framebind_plugin_live_update::end_all). Plasma keeps none of low priority by
-//! default, so there every post is of low priority. The README says what an app does at lock and at
-//! quit, and what else can stay.
+//! default, so there every post is of low priority. GNOME writes the title and the text to the disk
+//! until the end, and shows them again after a login when the app was killed. An end reaches only
+//! what was posted under the app id that the program has now. The README says what an app does at
+//! lock and at quit, and what else can stay.
 //!
 //! **What leaves the app.** What a show posts goes to the portal and to the desktop's notification
 //! server. A `<` that could start a tag is posted as `‹`, so a server that reads markup in a text

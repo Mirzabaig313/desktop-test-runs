@@ -12,10 +12,11 @@ use framebind_render::testing::reference::{
 };
 
 use self::dialog_shadow::{DialogShadows, dialog_shadows};
+use super::golden::render_scene;
 use super::weights::{
     CLAMPED, OPAQUE, POCO_WEIGHTS, RISE_TOLERANCE, RUNS, modelled_ns, percent_saved, sum_per_scene,
 };
-use super::{Shown, THEMES, each_scene_job, theme_name};
+use super::{THEMES, drawn_once, every_frame, frame_key};
 use crate::scene_set::{Config, SceneId};
 
 mod dialog_shadow;
@@ -58,15 +59,12 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<OpaqueFrame> {
         w: config.width_px,
         h: config.height_px,
     };
-    let theme = theme_name(dark);
-    let mut shown = Shown::new(id, config, dark);
     let mut frames = Vec::new();
-    for frame in id.frames() {
-        let scene = shown.draw(frame);
+    render_scene(id, config, dark, |frame, shown, scene| {
         shown.apply_uploads();
         let drawn =
-            |ordering| render_ordered(&scene, shown.clear, shown.surface, &shown.atlases, ordering);
-        let before = render_clamped(&scene, shown.clear, shown.surface, &shown.atlases).image;
+            |ordering| render_ordered(scene, shown.clear, shown.surface, &shown.atlases, ordering);
+        let before = render_clamped(scene, shown.clear, shown.surface, &shown.atlases).image;
         let differing = |image: &framebind_render::testing::reference::Image| {
             compare_rgba(&before.pixels, &image.pixels, size.w).differing_pixels
         };
@@ -76,7 +74,7 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<OpaqueFrame> {
             (SceneId::StackedSheets, "dialog") | (SceneId::IslandDialog, "settled")
         );
         frames.push(OpaqueFrame {
-            key: format!("{} | {} | {} | {theme}", id.name(), frame.name, config.name),
+            key: frame_key(id, frame.name, config, dark),
             scene: id.name(),
             config,
             dark,
@@ -87,12 +85,12 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<OpaqueFrame> {
             depth: scene.cost_for(size, &OPAQUE),
             runs: scene.cost_for(size, &RUNS),
             dialog_shadows: if shows_the_dialog {
-                dialog_shadows(&scene, &shown, config, dark)
+                dialog_shadows(scene, shown, config, dark)
             } else {
                 DialogShadows::default()
             },
         });
-    }
+    });
     frames
 }
 
@@ -100,14 +98,7 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<OpaqueFrame> {
 /// error, and every test fails with its message without drawing again.
 fn frames() -> &'static [OpaqueFrame] {
     static ALL: OnceLock<Result<Vec<OpaqueFrame>, String>> = OnceLock::new();
-    let drawn = ALL.get_or_init(|| {
-        let jobs = each_scene_job(measure_scene)?;
-        Ok(jobs.into_iter().flatten().collect())
-    });
-    match drawn {
-        Ok(all) => all,
-        Err(message) => panic!("a scene of the set failed to draw: {message}"),
-    }
+    drawn_once(&ALL, || every_frame(measure_scene))
 }
 
 /// The frames that differ from stage 1's image, named, by `differing` pixels.

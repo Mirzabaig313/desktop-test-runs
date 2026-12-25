@@ -2,6 +2,7 @@ mod backend;
 mod device;
 mod fuzz;
 mod glass;
+mod glass_limits;
 mod glass_pass;
 mod heap;
 mod kinds;
@@ -234,7 +235,7 @@ fn the_push_block_is_48_bytes() {
     assert_eq!(offset_of!(PushBlock, atlas_size), 8);
     assert_eq!(offset_of!(PushBlock, sequence_base), 16);
     assert_eq!(offset_of!(PushBlock, surface_origin), 32);
-    assert_eq!(offset_of!(PushBlock, surface_scale), 40);
+    assert_eq!(offset_of!(PushBlock, reserved_end), 40);
 }
 
 #[test]

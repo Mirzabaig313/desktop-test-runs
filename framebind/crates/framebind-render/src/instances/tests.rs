@@ -17,6 +17,52 @@ fn instance_sizes_match_shader_layout() {
 }
 
 #[test]
+fn glyph_debug_hides_place_and_size() {
+    let mut scene = Scene::default();
+    // Numbers that stand nowhere else in the output.
+    let bounds = Rect {
+        x: 101.0,
+        y: 102.0,
+        w: 103.0,
+        h: 104.0,
+    };
+    let uv = Rect {
+        x: 105.0,
+        y: 106.0,
+        w: 107.0,
+        h: 108.0,
+    };
+    scene.push_glyph(Glyph {
+        bounds,
+        uv,
+        color: Rgba(255, 0, 0, 255),
+    });
+    scene.push_color_glyph(ColorGlyph {
+        bounds,
+        uv,
+        opacity: 128,
+    });
+    let drawn = testing::instances(&scene);
+    assert_eq!(drawn.glyphs[0].uv, [105.0, 106.0, 107.0, 108.0]);
+    let shown = [
+        format!("{:?} {:#?}", drawn.glyphs, drawn.glyphs),
+        format!("{:?} {:#?}", drawn.color_glyphs, drawn.color_glyphs),
+    ];
+    for shown in &shown {
+        for hidden in 101..=108 {
+            assert!(!shown.contains(&hidden.to_string()), "{hidden}: {shown}");
+        }
+        assert!(
+            !shown.contains("uv") && !shown.contains("bounds"),
+            "{shown}"
+        );
+        assert!(shown.contains("clip"), "{shown}");
+    }
+    assert!(shown[0].contains("color: [1.0, 0.0, 0.0, 1.0]"));
+    assert!(shown[1].contains("opacity: 0.5"));
+}
+
+#[test]
 fn the_picture_instance_is_80_bytes() {
     use crate::pipelines::{F1, F4, PICTURE_LAYOUT};
     assert_eq!(size_of::<PictureInstance>(), 80);
@@ -39,33 +85,54 @@ fn the_picture_instance_is_80_bytes() {
 #[test]
 fn glass_instance_layout_matches_table() {
     use crate::pipelines::{F1, F4, GLASS_LAYOUT, U1};
-    assert_eq!(size_of::<GlassInstance>(), 224);
+    assert_eq!(size_of::<GlassInstance>(), 208);
     assert_eq!(size_of::<GlassInstance>() % 16, 0);
     assert_eq!(std::mem::align_of::<GlassInstance>(), 4);
-    assert_eq!(offset_of!(GlassInstance, highlight_at), 96);
-    assert_eq!(offset_of!(GlassInstance, highlight_alpha), 116);
-    assert_eq!(offset_of!(GlassInstance, highlight_width_px), 136);
-    assert_eq!(offset_of!(GlassInstance, border_width), 140);
-    assert_eq!(offset_of!(GlassInstance, backdrop), 144);
-    assert_eq!(offset_of!(GlassInstance, bands), 160);
-    assert_eq!(offset_of!(GlassInstance, filter), 176);
-    assert_eq!(offset_of!(GlassInstance, color_factor), 192);
-    assert_eq!(offset_of!(GlassInstance, backdrop_origin), 196);
-    assert_eq!(offset_of!(GlassInstance, sequence), 200);
-    assert_eq!(offset_of!(GlassInstance, flags), 204);
-    assert_eq!(offset_of!(GlassInstance, opacity), 208);
+    // The vectors the shader reads first, then its scalars, then what no shader reads.
+    let table = [
+        (offset_of!(GlassInstance, bounds), 0),
+        (offset_of!(GlassInstance, radii), 16),
+        (offset_of!(GlassInstance, border), 32),
+        (offset_of!(GlassInstance, clip), 48),
+        (offset_of!(GlassInstance, tone), 64),
+        (offset_of!(GlassInstance, lens_rim), 80),
+        (offset_of!(GlassInstance, rim_c), 96),
+        (offset_of!(GlassInstance, rim_mix), 112),
+        (offset_of!(GlassInstance, backdrop), 128),
+        (offset_of!(GlassInstance, border_width), 144),
+        (offset_of!(GlassInstance, color_factor), 148),
+        (offset_of!(GlassInstance, backdrop_origin), 152),
+        (offset_of!(GlassInstance, opacity), 156),
+        (offset_of!(GlassInstance, sharp_read), 160),
+        (offset_of!(GlassInstance, blurred_read), 164),
+        (offset_of!(GlassInstance, blurred_bend), 168),
+        (offset_of!(GlassInstance, fallback), 172),
+        (offset_of!(GlassInstance, sequence), 188),
+        (offset_of!(GlassInstance, flags), 192),
+    ];
+    for (i, (got, want)) in table.into_iter().enumerate() {
+        assert_eq!(got, want, "field {i} of the table");
+    }
+    assert_eq!(PLACED_GLASS_SEQUENCE, 188);
     // The ring holds a glass surface as its fallback quad, numbered where a quad is.
     assert_eq!(sequence_offset(Kind::Glass), sequence_offset(Kind::Quad));
-    assert_eq!(GLASS_LAYOUT.stride, 224);
-    // Twelve vectors, the darken factor, the origin and the opacity: within the 16 attributes every
-    // Vulkan device has.
+    assert_eq!(GLASS_LAYOUT.stride, 208);
+    // Nine vectors and seven scalars: 16 attributes, the 16 every Vulkan device has.
     let vectors: Vec<(crate::vertex_format::VertexFormat, usize)> =
-        (0..12).map(|i| (F4, 16 * i)).collect();
-    assert_eq!(GLASS_LAYOUT.attrs[..12], vectors[..]);
+        (0..9).map(|i| (F4, 16 * i)).collect();
+    assert_eq!(GLASS_LAYOUT.attrs[..9], vectors[..]);
     assert_eq!(
-        GLASS_LAYOUT.attrs[12..],
-        [(F1, 192), (U1, 196), (F1, 208)],
-        "no attribute reads the number or the flags"
+        GLASS_LAYOUT.attrs[9..],
+        [
+            (F1, 144),
+            (F1, 148),
+            (U1, 152),
+            (F1, 156),
+            (F1, 160),
+            (F1, 164),
+            (F1, 168)
+        ],
+        "no attribute reads the fallback, the number or the flags"
     );
     assert!(GLASS_LAYOUT.attrs.len() <= 16);
 }

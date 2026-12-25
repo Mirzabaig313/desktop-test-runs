@@ -5,11 +5,13 @@
 use accesskit::Role;
 use framebind_core::{BackEvent, Rgba};
 
-use super::accessibility::{is_chosen, labelled_value, one, tree};
+use super::accessibility::{in_order, is_chosen, labelled_value, one, reads, tree};
 use super::glass_pages::{phone_in, set_layout};
 use super::home_page::filled_with;
+use super::support::tap_node;
 use super::{FRAME_NS, H, Phone, SCALE, node_box, phone, quads};
-use crate::{Layout, Page, home_builds, home_glass};
+use crate::build_counts::{Tree, count};
+use crate::{Layout, Page};
 
 /// A screen tall enough that the whole Glass home screen is in the accessibility tree.
 const TALL_H: u32 = 9000;
@@ -17,44 +19,6 @@ const TALL_H: u32 = 9000;
 /// The gallery in the Glass layout, with the default look's tokens, `h` px tall.
 fn glass_phone(h: u32) -> Phone {
     phone_in(Layout::Glass, h)
-}
-
-/// The accessibility tree's `(role, name)` pairs a reader meets, in tree order: a node's
-/// label, or its value when it has no label (a text).
-pub(super) fn reads(p: &mut Phone) -> Vec<(Role, String)> {
-    let u = tree(&mut p.app);
-    u.nodes
-        .iter()
-        .filter(|(_, n)| {
-            matches!(
-                n.role(),
-                Role::Heading
-                    | Role::Label
-                    | Role::Button
-                    | Role::RadioButton
-                    | Role::Switch
-                    | Role::List
-                    | Role::ListItem
-            )
-        })
-        .filter_map(|(_, n)| {
-            let name = n.label().or(n.value())?;
-            Some((n.role(), name.to_owned()))
-        })
-        .collect()
-}
-
-/// Whether `want` is a subsequence of `have`.
-fn in_order(have: &[(Role, String)], want: &[(Role, &str)]) -> bool {
-    let mut at = have.iter();
-    want.iter()
-        .all(|(role, name)| at.any(|(r, n)| r == role && n == name))
-}
-
-pub(super) fn tap_node(p: &mut Phone, role: Role, name: &str) {
-    let b = node_box(p, role, name);
-    p.tap(b);
-    p.settle();
 }
 
 fn set_size(p: &mut Phone, list: &str) -> Option<usize> {
@@ -94,10 +58,10 @@ fn glass_home_reads_in_the_mock_ups_order() {
     assert!(in_order(&all, &want), "{all:?}");
     assert_eq!(set_size(&mut p, "Counter"), Some(2));
     assert_eq!(set_size(&mut p, "Appearance"), Some(3));
-    assert_eq!(set_size(&mut p, "Pages"), Some(11), "a list of eleven");
+    assert_eq!(set_size(&mut p, "Pages"), Some(12), "a list of twelve");
     // The Soft tree's subtitle with the counts is not the Glass tree's.
     assert!(
-        !all.iter().any(|(_, n)| n == "11 pages and 2 plugins"),
+        !all.iter().any(|(_, n)| n == "12 pages and 2 plugins"),
         "{all:?}"
     );
 }
@@ -179,7 +143,7 @@ fn layout_switch_keeps_the_shared_state() {
     tap_node(&mut p, Role::Switch, "Reduce motion");
     set_layout(&mut p, Layout::Soft);
     let u = tree(&mut p.app);
-    labelled_value(&u, "11 pages and 2 plugins");
+    labelled_value(&u, "12 pages and 2 plugins");
     assert_eq!(
         labelled_value(&u, "3").live(),
         Some(accesskit::Live::Polite)
@@ -206,19 +170,23 @@ fn layout_switch_rebuilds_home_once() {
     let mut p = phone();
     p.settle();
     let elements = framebind_core::testing::AppCounts::of(&p.app).live_elements;
-    assert_eq!((home_builds(), home_glass::builds()), (1, 0));
+    assert_eq!((count(Tree::Home), count(Tree::HomeGlass)), (1, 0));
     set_layout(&mut p, Layout::Glass);
-    assert_eq!(home_glass::builds(), 1, "the Glass tree is built once");
+    assert_eq!(count(Tree::HomeGlass), 1, "the Glass tree is built once");
     set_layout(&mut p, Layout::Soft);
-    assert_eq!(home_glass::builds(), 1, "and not again for Soft");
-    assert_eq!(home_builds(), 1, "the root is kept: only its child changes");
+    assert_eq!(count(Tree::HomeGlass), 1, "and not again for Soft");
+    assert_eq!(
+        count(Tree::Home),
+        1,
+        "the root is kept: only its child changes"
+    );
     assert_eq!(
         framebind_core::testing::AppCounts::of(&p.app).live_elements,
         elements,
         "the Glass tree is gone and the Soft tree is back"
     );
     set_layout(&mut p, Layout::Glass);
-    assert_eq!(home_glass::builds(), 2);
+    assert_eq!(count(Tree::HomeGlass), 2);
 }
 
 #[test]
@@ -244,7 +212,7 @@ fn glass_home_at_rest_wants_no_frame() {
 fn glass_home_builds_once_across_a_look_change() {
     let mut p = glass_phone(H);
     p.settle();
-    assert_eq!(home_glass::builds(), 1);
+    assert_eq!(count(Tree::HomeGlass), 1);
     let elements = framebind_core::testing::AppCounts::of(&p.app).live_elements;
     for fill in [Rgba(200, 40, 40, 255), Rgba(30, 90, 220, 255)] {
         p.app
@@ -257,7 +225,7 @@ fn glass_home_builds_once_across_a_look_change() {
     }
     p.app.set_system_dark(true);
     p.settle();
-    assert_eq!(home_glass::builds(), 1, "built once");
+    assert_eq!(count(Tree::HomeGlass), 1, "built once");
     assert_eq!(
         framebind_core::testing::AppCounts::of(&p.app).live_elements,
         elements,
@@ -282,7 +250,7 @@ fn glass_home_follows_font_scale_without_rebuild() {
     assert!(area(&large) > area(&small), "the text grows");
     p.app.set_font_weight_adjustment(300);
     p.settle();
-    assert_eq!(home_glass::builds(), 1, "built once");
+    assert_eq!(count(Tree::HomeGlass), 1, "built once");
     assert_eq!(
         framebind_core::testing::AppCounts::of(&p.app).live_elements,
         elements,

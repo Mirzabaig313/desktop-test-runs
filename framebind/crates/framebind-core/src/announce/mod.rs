@@ -213,7 +213,7 @@ impl Announcer {
             // the app's scope, not by the handler that announced. Its only effect is the change
             // at its deadline, so it gets no frame lead: a frame before it would draw nothing.
             let timer = scope.run(|| {
-                after_without_lead(f32::from(ANNOUNCE_KEEP_MS), move || announcer().expire(id))
+                after_without_lead(u32::from(ANNOUNCE_KEEP_MS), move || announcer().expire(id))
             });
             self.shown.borrow_mut().push_back(Shown {
                 announcement,

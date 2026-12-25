@@ -322,6 +322,42 @@ fn a_scale_change_keeps_the_portals_values() {
 }
 
 #[test]
+fn a_fractional_scale_keeps_the_portals_values() {
+    use crate::wayland::outputs::Outputs;
+    use crate::wayland::scale::WindowScale;
+    let (mut fixture, seen) = settings_app();
+    let (client, slot, _, _) = client();
+    client.value(
+        GNOME_INTERFACE,
+        "text-scaling-factor",
+        &PortalValue::F64(1.25),
+    );
+    client.value(APPEARANCE, "color-scheme", &color_scheme(1));
+    assert!(slot.apply(&mut fixture.driver));
+    let mut scale = WindowScale::new(true);
+    let outputs = Outputs::default();
+    for (step, scale_120ths) in [150_u32, 180, 150].into_iter().enumerate() {
+        assert!(scale.fractional_scale(scale_120ths));
+        let asked = scale.rescale(&outputs).unwrap_or_else(|| {
+            scale.configure(framebind_host::driver::Configure::default(), &outputs)
+        });
+        let at = framebind_host::driver::testing::FRAME_NS * (300 + 10 * step as i64);
+        fixture.configure(asked.configure, at);
+        assert_eq!(
+            fixture.driver.core.density(),
+            scale_120ths as f32 / 120.0,
+            "the window's scale reached the app"
+        );
+        assert_eq!(
+            read(&mut fixture, seen.font_scale),
+            1.25,
+            "the portal's text scale stays at {scale_120ths}/120"
+        );
+        assert!(read(&mut fixture, seen.system_dark), "and its dark setting");
+    }
+}
+
+#[test]
 fn a_value_the_settings_hold_makes_no_wake() {
     let (client, slot, wakes, _) = client();
     client.value(APPEARANCE, "color-scheme", &color_scheme(0));
@@ -665,8 +701,11 @@ mod bus {
     use std::path::PathBuf;
     use std::str::FromStr;
 
+    use framebind_portal::Bus;
     use zbus::Address;
     use zbus::zvariant::OwnedValue;
+
+    use crate::test_support::{APP_ID, APP_ID_TURN};
 
     use super::*;
 
@@ -707,7 +746,7 @@ mod bus {
         let (slot, _) = counted_slot();
         let (log_lines, log) = recording_log();
         let thread = DbusThread::spawn(slot, Arc::new(log), close_wait, move |client, stop| {
-            portal::serve_at(Some(address), client, stop);
+            portal::serve_at(&Bus::At(address), client, stop);
         });
         (thread, log_lines)
     }
@@ -879,21 +918,101 @@ mod bus {
         }
     }
 
+    /// The portal's object.
+    const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+
+    /// The portal's registry, as the test serves it: the id it was told goes to `told`.
+    struct FakeRegistry {
+        told: std::sync::mpsc::SyncSender<String>,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.host.portal.Registry")]
+    impl FakeRegistry {
+        fn register(
+            &self,
+            app_id: String,
+            _options: std::collections::HashMap<String, OwnedValue>,
+        ) {
+            let _ = self.told.try_send(app_id);
+        }
+    }
+
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
-    fn a_fake_portal_on_a_private_bus_reaches_the_slot() {
+    fn the_portal_hears_the_apps_id_first() {
+        // Another test of the process may have set it: the same one.
+        let turn = APP_ID_TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = framebind_portal::set_app_id(APP_ID);
+        drop(turn);
         let (_daemon, address) = private_bus();
+        let (portal, reads) = fake_portal(&address);
+        let (told_tx, told) = std::sync::mpsc::sync_channel(4);
+        zbus::block_on(
+            portal
+                .object_server()
+                .at(PORTAL_PATH, FakeRegistry { told: told_tx }),
+        )
+        .expect("the registry is served");
+        let (mut thread, _) = serve(address);
+        reads.recv_timeout(HANG_GUARD).expect("the client reads");
+        // Told before the read came, so it waits for nothing.
+        assert_eq!(told.try_recv().as_deref(), Ok(APP_ID));
+        thread.close();
+    }
+
+    /// The fake portal on the bus at `address`, and its reads.
+    fn fake_portal(address: &Address) -> (zbus::Connection, std::sync::mpsc::Receiver<()>) {
         let (reads_tx, reads) = std::sync::mpsc::sync_channel(4);
-        let path = "/org/freedesktop/portal/desktop";
         let portal = zbus::block_on(async {
             zbus::connection::Builder::address(address.clone())?
                 .name("org.freedesktop.portal.Desktop")?
-                .serve_at(path, FakeSettings { reads: reads_tx })?
-                .serve_at(path, FakePowerProfiles)?
+                .serve_at(PORTAL_PATH, FakeSettings { reads: reads_tx })?
+                .serve_at(PORTAL_PATH, FakePowerProfiles)?
                 .build()
                 .await
         })
         .expect("the fake portal is on the bus");
+        (portal, reads)
+    }
+
+    /// How many connections the bus has, asked on `peer`.
+    fn count_connections(peer: &zbus::Connection) -> usize {
+        zbus::block_on(async {
+            let bus = zbus::fdo::DBusProxy::new(peer).await?;
+            let names = bus.list_names().await?;
+            zbus::Result::Ok(names.iter().filter(|name| name.starts_with(':')).count())
+        })
+        .expect("the bus lists its names")
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn the_close_leaves_no_connection() {
+        let (_daemon, address) = private_bus();
+        let (portal, reads) = fake_portal(&address);
+        let before = count_connections(&portal);
+        let (mut thread, log_lines) = serve_with(address, CLOSE_WAIT);
+        // The second read comes after the subscriptions: the signal streams are there.
+        for _ in 0..2 {
+            reads
+                .recv_timeout(HANG_GUARD)
+                .expect("the client reads twice");
+        }
+        assert_eq!(count_connections(&portal), before + 1);
+        thread.close();
+        assert!(lines(&log_lines).is_empty(), "ended within the close wait");
+        // The bus sees the closed socket in its own time.
+        let begun = std::time::Instant::now();
+        while count_connections(&portal) > before {
+            assert!(begun.elapsed() < HANG_GUARD, "the connection stays");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_fake_portal_on_a_private_bus_reaches_the_slot() {
+        let (_daemon, address) = private_bus();
+        let (portal, reads) = fake_portal(&address);
         let (wakes_tx, wakes) = std::sync::mpsc::sync_channel(8);
         let slot = SettingsSlot::new(Arc::new(move || {
             let _ = wakes_tx.try_send(());
@@ -901,7 +1020,7 @@ mod bus {
         let (log_lines, log) = recording_log();
         let mut thread = DbusThread::spawn(Arc::clone(&slot), Arc::new(log), HANG_GUARD, {
             let address = address.clone();
-            move |client, stop| portal::serve_at(Some(address), client, stop)
+            move |client, stop| portal::serve_at(&Bus::At(address), client, stop)
         });
         assert!(slot.wait_first_read(HANG_GUARD), "the first read came");
         let mut expected = SystemSettings::default();
@@ -909,6 +1028,9 @@ mod bus {
         expected.take(Change::TextScale(1.5));
         expected.take(Change::PowerSaver(true));
         assert_eq!(slot.take(), Some(expected));
+        wakes
+            .recv_timeout(HANG_GUARD)
+            .expect("the first read's values woke the UI thread");
         // The second `ReadAll` comes after the subscriptions: a signal from then on arrives.
         for _ in 0..2 {
             reads
@@ -918,7 +1040,7 @@ mod bus {
         zbus::block_on(async {
             let settings = portal
                 .object_server()
-                .interface::<_, FakeSettings>(path)
+                .interface::<_, FakeSettings>(PORTAL_PATH)
                 .await?;
             FakeSettings::setting_changed(
                 settings.signal_emitter(),

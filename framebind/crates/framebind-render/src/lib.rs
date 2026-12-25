@@ -37,10 +37,10 @@ mod lines;
 pub mod metal;
 mod pack;
 #[cfg_attr(
-    not(test),
+    all(not(test), target_os = "ios"),
     expect(
         dead_code,
-        reason = "no backend draws pictures, so only the tests call the picture plan"
+        reason = "on iOS the Vulkan backend, the one reader of the failed slots, is not built"
     )
 )]
 mod picture_plan;

@@ -228,7 +228,7 @@ pub(crate) struct Controls {
     pub(crate) blended_dim: bool,
     /// How far S11's sheet has risen, as a share of its height.
     pub(crate) rise: Signal<f32>,
-    /// What S12's bars are made of.
+    /// What S10's and S12's bars are made of: regular glass, which S12's own steps change.
     pub(crate) material: Signal<Material>,
     /// Whether S13 shows its password field under the top bar, and not its five stacked bars.
     pub(crate) secret: Signal<bool>,

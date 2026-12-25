@@ -149,6 +149,12 @@ pub fn start(content: LiveContent) -> Result<LiveUpdate, LiveUpdateError> {
 /// as one end for each live update it closed, so the retry never ends a live update started after
 /// `end_all`.
 ///
+/// On Linux a live update that was shown just before stays up to half a second more, and three
+/// things are out of reach: a desktop's own history, what the app posted while the portal knew it
+/// by another app id (started from a terminal, say), and a post that a slow notification server
+/// had not taken by then. An app that was killed leaves its live updates on screen, and on
+/// GNOME on the disk, until it calls this in its next run.
+///
 /// UI thread, inside the runtime.
 ///
 /// # Panics

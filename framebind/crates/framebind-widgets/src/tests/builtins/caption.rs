@@ -6,7 +6,7 @@ use framebind_render::color::to_linear_premul;
 use framebind_test::{Finder, TestApp};
 
 use super::{assert_follows_theme_without_rebuild, glyph_box, glyph_colors, glyph_height};
-use crate::{ColorRole, TypeRole, caption, column, text, theme};
+use crate::{ColorRole, TypeRole, caption, column, default_theme, text};
 
 /// An app showing `view` alone, in light or dark mode, drawn.
 fn drawn(dark: bool, view: impl View + 'static) -> TestApp {
@@ -21,7 +21,7 @@ fn drawn(dark: bool, view: impl View + 'static) -> TestApp {
 #[test]
 fn a_caption_is_caption_type_and_muted() {
     for dark in [false, true] {
-        let muted = to_linear_premul(theme(dark).colors.get(ColorRole::OnSurfaceMuted));
+        let muted = to_linear_premul(default_theme(dark).colors.get(ColorRole::OnSurfaceMuted));
         let mine = drawn(dark, caption("Updated today"));
         let colors = glyph_colors(&mine);
         assert!(!colors.is_empty(), "it draws glyphs");

@@ -17,9 +17,8 @@ use windows::Win32::Networking::WinHttp;
 use windows::core::PCWSTR;
 
 use crate::engine::{Exchange, Stack, Transfer};
-use crate::winhttp_rules::progress::Bounds;
 use crate::winhttp_rules::settings::{Connections, is_get, keeps_connection, set_session};
-use crate::winhttp_rules::steps::run;
+use crate::winhttp_rules::steps::run_task;
 use handle::Handle;
 use request::{Request, knows_marks};
 
@@ -73,10 +72,11 @@ impl Sessions {
         })
     }
 
-    /// The request of `task`, ready to send, in its session.
-    fn request(&self, task: &TaskSpec) -> Result<Request, ErrorCode> {
+    /// The request of `task`, ready to send, in its session. One `on_new` takes no kept connection and
+    /// keeps none, as a write's does: a `GET` that goes out a second time.
+    fn request(&self, task: &TaskSpec, on_new: bool) -> Result<Request, ErrorCode> {
         let session = match &self.writes {
-            Some(writes) if !is_get(task) => writes,
+            Some(writes) if on_new || !is_get(task) => writes,
             _ => &self.reads,
         };
         let ways = Connections {
@@ -86,7 +86,8 @@ impl Sessions {
         let mark = self
             .has_marks
             .then(|| MARKS.fetch_add(1, Ordering::Relaxed).wrapping_add(1));
-        Request::open(session, task, keeps_connection(task, ways), mark)
+        let keeps = !on_new && keeps_connection(task, ways);
+        Request::open(session, task, keeps, mark)
     }
 }
 
@@ -165,14 +166,13 @@ impl WinHttpTransfer {
 
 impl Transfer for WinHttpTransfer {
     fn perform(&self, task: &TaskSpec, exchange: &mut Exchange<'_>) -> Result<(), ErrorCode> {
-        let bounds = Bounds::starting_now(task);
-        // Declared before the request, so it outlives it.
+        // Outlives the requests.
         let sessions = self.sessions()?;
-        let mut request = sessions.request(task)?;
-        let progress = request.progress();
-        let woken = Arc::clone(&progress);
-        exchange.on_stop(Arc::new(move || woken.wake()));
-        run(&mut request, &progress, &bounds, task, exchange)
+        run_task(task, exchange, |is_again| {
+            let request = sessions.request(task, is_again)?;
+            let progress = request.progress();
+            Ok((request, progress))
+        })
     }
 
     /// Lets go of the sessions. With no request running they close here, with the lock let go;

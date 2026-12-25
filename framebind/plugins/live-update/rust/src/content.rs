@@ -36,13 +36,14 @@ pub struct LiveContent {
     /// A countdown to show, in ms from now, between 1 and `MAX_COUNTDOWN_MS`.
     pub countdown_ms: Option<u32>,
     /// What the lock screen shows. The default, [`LockScreen::Hidden`], shows nothing on Android
-    /// and Windows; a platform that cannot hide a live update there shows the title, and the progress where it
-    /// draws one.
+    /// and Windows; a platform that cannot hide a live update there shows the title, and the
+    /// progress where it draws one.
     pub lock_screen: LockScreen,
     /// How long the live update stays when no update follows, in ms, between `MIN_STALE_AFTER_MS`
     /// and `MAX_STALE_AFTER_MS`; one with a countdown stays at least until a minute after its end.
     /// On Android the system counts it, also when the app no longer runs; elsewhere the platform
-    /// half does, while the app runs.
+    /// half does, while the app runs. An iPhone hides the texts of a stale one by itself when the
+    /// app no longer runs, 2 minutes after the update at the earliest, also for a shorter time.
     pub stale_after_ms: u32,
 }
 
@@ -169,7 +170,8 @@ pub enum LockScreen {
     ///
     /// Linux is such a platform too: the desktop portal has a hint that asks to keep a notification
     /// off the lock screen, which the desktop may ignore. The plugin sets it, and the notification
-    /// draws no progress.
+    /// draws no progress. GNOME keeps the title on the disk, unencrypted, until the live update
+    /// ends: after the app was killed it is shown again at the next login.
     ///
     /// On Windows nothing reaches the lock screen: no balloon is raised. The title is in the
     /// tooltip of an icon in the notification area and the progress on the taskbar's button, both on
@@ -188,7 +190,8 @@ pub enum LockScreen {
     /// a locked screen shows of them, and `public_title` is not used.
     ///
     /// On Linux the notification shows the title and the text, with the portal's hint to hide the
-    /// content on a locked screen, and `public_title` is not used.
+    /// content on a locked screen, and `public_title` is not used. GNOME keeps both on the disk, as
+    /// for [`Hidden`](LockScreen::Hidden).
     ///
     /// On Windows 11 a balloon shows `public_title`, or the name of the app's program file, alone,
     /// whatever the user's settings are. Windows 10 gets no balloon, since it would keep one after

@@ -13,7 +13,7 @@ use super::accessibility::{all, summary, tree};
 use super::{FRAME, Slot, app_at, counted, frame_of, glyph_colors_at, painter, premul, probe};
 use crate::{
     ColorRole, DEFAULT_ILLUSTRATION_DP, Illustration, MAX_ILLUSTRATION_LAYERS,
-    MAX_ILLUSTRATION_MASK_PX, column, icon, icons, illustration, theme,
+    MAX_ILLUSTRATION_MASK_PX, column, default_theme, icon, icons, illustration,
 };
 
 /// Three roles whose light and dark colours differ (checked in `dark_mode_recolours_without_rebuild`).
@@ -63,7 +63,7 @@ fn layers_draw_in_order_with_their_roles() {
     let mut app = app_at(400, 2.0, move || {
         column((probe(stars(&ROLES).size(64.0), &s),))
     });
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let drawn = glyphs(&mut app);
     let colors: Vec<_> = drawn.iter().map(|g| g.color).collect();
     assert_eq!(colors, ROLES.map(|r| premul(c.get(r))), "first layer first");
@@ -88,7 +88,7 @@ fn layers_draw_in_order_with_their_roles() {
 #[test]
 fn layers_past_the_bound_are_cut_with_one_warning() {
     let mut app = app_at(400, 2.0, || column((stars(&TEN_ROLES),)));
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     for (i, a) in TEN_ROLES.iter().enumerate() {
         for b in &TEN_ROLES[i + 1..] {
             assert_ne!(c.get(*a), c.get(*b), "{a:?} and {b:?} tell layers apart");
@@ -155,7 +155,10 @@ fn a_size_not_finite_or_positive_draws_nothing() {
 #[test]
 fn dark_mode_recolours_without_rebuild() {
     for role in ROLES {
-        assert_ne!(theme(false).colors.get(role), theme(true).colors.get(role));
+        assert_ne!(
+            default_theme(false).colors.get(role),
+            default_theme(true).colors.get(role)
+        );
     }
     let builds = Rc::new(Cell::new(0));
     let slot = Slot::default();
@@ -170,7 +173,7 @@ fn dark_mode_recolours_without_rebuild() {
     app.frame(0).expect("frame");
     for dark in [true, false, true] {
         app.set_system_dark(dark);
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         assert_eq!(
             glyph_colors_at(&mut app, FRAME),
             ROLES.map(|r| premul(c.get(r))),

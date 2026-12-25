@@ -2,7 +2,7 @@
 //! drive, and again while that changes the layout, a bounded number of times in a frame and
 //! over the frames that go on with a layout cut off there.
 
-use framebind_layout::Frame as LayoutFrame;
+use framebind_layout::LayoutFrame;
 
 use super::{App, FRAME_EPSILON_DP, Measurer};
 use crate::element::Tree;

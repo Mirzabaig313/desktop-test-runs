@@ -7,7 +7,7 @@ use framebind_render::color::to_linear_premul;
 use framebind_render::geometry::{Rect, Size};
 use framebind_render::instances::QuadInstance;
 use framebind_render::scene::Quad;
-use framebind_widgets::theme;
+use framebind_widgets::default_theme;
 
 use super::{BackEvent, H, Phone, W, node_box, phone, quads};
 use crate::list;
@@ -65,7 +65,7 @@ fn plain_opaque(q: &QuadInstance) -> bool {
 
 impl Meter {
     fn read(scene: &Scene, dark: bool) -> Self {
-        let colors = theme(dark).colors;
+        let colors = default_theme(dark).colors;
         let quads = testing::instances(scene).quads;
         let filled = |role| move |q: &QuadInstance| q.fill == to_linear_premul(role);
         Self {
@@ -120,6 +120,7 @@ impl Meter {
             ("Line", c.line),
             ("Glyph", c.glyph),
             ("ColorGlyph", c.color_glyph),
+            ("Picture", c.picture),
         ];
         for (kind, class) in classes {
             println!(
@@ -365,12 +366,12 @@ fn gpu_energy_list_frame_meter() {
             meter.print(name, dark);
             check_list_baseline(&meter, offset > 0.0);
             let c = &meter.cost;
-            // The cost model has no picture or glass class, and the List draws neither.
+            // The List draws no glass, which has no class of its own.
             let counts = [
                 c.shadow.instances,
                 0,
                 meter.quads().instances,
-                0,
+                c.picture.instances,
                 c.line.instances,
                 c.glyph.instances,
                 c.color_glyph.instances,
@@ -384,7 +385,7 @@ fn gpu_energy_list_frame_meter() {
 
 /// The page backgrounds in the clear colour, as `[x, y, w, h]` px.
 fn page_backgrounds(scene: &Scene) -> Vec<[f32; 4]> {
-    quads(scene, theme(false).colors.background)
+    quads(scene, default_theme(false).colors.background)
 }
 
 #[test]

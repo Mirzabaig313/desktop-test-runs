@@ -99,20 +99,14 @@ fn field(cx: &mut BuildCx) -> (ElementId, Signal<EditBuffer>) {
     );
     cx.text_input(
         text,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(|| InputConfig {
-                kind: InputKind::Text,
-                action: EnterAction::Done,
-                suggestions: true,
-                capitalize: Capitalize::Sentences,
-                read_only: false,
-                copy_allowed: true,
-            }),
-            on_action: None,
-            on_menu: None,
-        },
+        TextInputConfig::new(editable, buffer, || InputConfig {
+            kind: InputKind::Text,
+            action: EnterAction::Done,
+            suggestions: true,
+            capitalize: Capitalize::Sentences,
+            read_only: false,
+            copy_allowed: true,
+        }),
     );
     (text, buffer)
 }
@@ -337,7 +331,7 @@ fn a_panicking_handler_wipes_before_the_next_layout() {
 #[test]
 fn a_timer_wipes_before_its_frame_lays_out() {
     let mut s = shown(|| {
-        after(0.0, wipe_sensitive);
+        after(0, wipe_sensitive);
     });
     tap_at(&mut s.app, LOCK.0, LOCK.1);
     assert!(!s.app.take_purge_request(), "the timer has not fired");

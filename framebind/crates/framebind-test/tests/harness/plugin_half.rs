@@ -15,7 +15,7 @@ use framebind_test::plugin::half::{HalfDriver, SentEvent};
 use crate::support::panic_message;
 
 const LIMIT: usize = 8;
-const PLAIN: Channel = Channel::new("app.half_driver").max_message(LIMIT);
+const PLAIN: Channel = Channel::plain("app.half_driver").max_message(LIMIT);
 
 /// How long a test waits before it fails instead of hanging.
 const HANG_GUARD: Duration = Duration::from_secs(10);

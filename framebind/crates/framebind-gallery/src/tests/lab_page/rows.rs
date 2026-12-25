@@ -12,6 +12,7 @@ use super::super::{FRAME_NS, Phone, SCALE};
 use super::{
     frame_label, full_report, holding, lab, leave, list_pages, one, press_role, scroll_to_top,
 };
+use crate::build_counts::{Tree, count};
 use crate::lab::Choice;
 use crate::scene_set::{Calibration, SceneId};
 
@@ -200,14 +201,14 @@ fn caption_and_last_run_stay_in_view() {
 #[test]
 fn lab_page_builds_once_across_a_look_change() {
     let mut p = lab();
-    let (builds, elements) = (crate::lab::builds(), AppCounts::of(&p.app).live_elements);
+    let (builds, elements) = (count(Tree::Lab), AppCounts::of(&p.app).live_elements);
     for fill in [Rgba(200, 40, 40, 255), Rgba(30, 90, 220, 255)] {
         p.app.update(|| set_look(filled_with(fill)));
         p.settle();
     }
     p.app.set_system_dark(true);
     p.settle();
-    assert_eq!(crate::lab::builds(), builds, "the page is built once");
+    assert_eq!(count(Tree::Lab), builds, "the page is built once");
     assert_eq!(
         AppCounts::of(&p.app).live_elements,
         elements,

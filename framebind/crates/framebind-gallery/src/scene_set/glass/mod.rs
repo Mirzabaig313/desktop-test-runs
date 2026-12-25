@@ -6,8 +6,8 @@
 //! pane is the solid fill of its fallback.
 
 use framebind_core::{
-    Align, BuildCx, Dimension, Edges, ElementId, Justify, LayoutStyle, Offsets, Position, Signal,
-    View, Visual,
+    Align, BuildCx, Dimension, Edges, ElementId, GLASS_LARGE_DP, Justify, LayoutStyle, Offsets,
+    Position, Signal, View, Visual,
 };
 use framebind_widgets::{ColorRole, Flex, TypeRole, column, text};
 
@@ -56,21 +56,28 @@ impl Pane {
                     self.layout
                 }
             });
-            cx.bind_visual(e, move || self.visual(dark.get()));
+            cx.bind_visual(e, move || self.visual(dark.get(), safe_area.get().top));
             e
         }
     }
 
-    fn visual(self, dark: bool) -> Visual {
+    /// What the surface draws, below a status bar of `top` dp.
+    fn visual(self, dark: bool, top: f32) -> Visual {
         let glass = material::style(self.material.get(), self.tier, dark);
-        let shape = Visual::default()
-            .radii(self.radii)
-            .shadow(material::shadow(dark));
-        if self.solid {
-            shape.background(glass.fallback).border(glass.border)
-        } else {
-            shape.glass(glass)
+        let shape = Visual::default().radii(self.radii);
+        if !self.solid {
+            return shape.glass(glass);
         }
+        // The one pane with no height of its own, the sheet, fills a place of the large size.
+        let height = match self.layout.height {
+            Dimension::Dp(height) if self.behind_status_bar => height + top,
+            Dimension::Dp(height) => height,
+            _ => GLASS_LARGE_DP,
+        };
+        shape
+            .shadow(material::solid_shadow(&glass, height))
+            .background(glass.fallback)
+            .border(glass.border)
     }
 }
 

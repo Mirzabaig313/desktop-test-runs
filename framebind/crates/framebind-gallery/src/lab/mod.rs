@@ -30,8 +30,8 @@
 //! The page shows the host's statistics line under the report's numbers, and turns the line
 //! on ([`framebind_core::Env::show_frame_stats`]) while it is open: the host formats a line and
 //! writes the report only for an app that shows them. A frame chosen on the page keeps it on,
-//! since a run's numbers come from that report; a gallery started on a frame (`gallery_on_*`)
-//! leaves it off until the Lab page opens.
+//! since a run's numbers come from that report; a gallery started on a frame
+//! ([`crate::LabStart`]) leaves it off until the Lab page opens.
 //!
 //! The Look control ([`look`]) is a segmented control with "Glass" and "Soft". A tap installs a
 //! look for the whole app with `set_look` and writes the gallery's layout: the gallery's widgets
@@ -58,8 +58,6 @@ mod look;
 mod page;
 pub(crate) mod sequence;
 
-#[cfg(test)]
-pub(crate) use page::builds;
 pub(crate) use page::{pushed, screen};
 
 pub(crate) use look::LookSwitch;
@@ -551,7 +549,7 @@ pub(crate) fn surface(lab: LabState, c: Choice) -> impl View {
             let keep = move |report| lab.last_run.set(Some(LastRun { choice: c, report }));
             SurfaceRun::Frames(new_run(report, keep))
         };
-        after(0.0, move || {
+        after(0, move || {
             apply_steps(c, controls, scale);
             surface_run.start();
         });

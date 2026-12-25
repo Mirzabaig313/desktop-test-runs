@@ -38,7 +38,9 @@ fn get_owned(url: String) -> TaskSpec {
 /// The task of the SEND request `payload`, which passes the check.
 fn accepted(payload: Vec<u8>) -> TaskSpec {
     let hosts = AllowedHosts::new(&["api.example.com"]).expect("a listed host");
-    accept(payload, &hosts).expect("a checked request").task
+    accept(payload.into(), &hosts)
+        .expect("a checked request")
+        .task
 }
 
 fn events() -> Arc<CallEvents> {
@@ -198,7 +200,7 @@ fn the_url_read_back_leaves_no_unwiped_copy() {
     assert_eq!(freed, 0, "every Rust copy of the URL is wiped");
 }
 
-#[cfg(feature = "lab-anchor")]
+#[cfg(framebind_lab)]
 #[test]
 fn the_anchor_names_one_host_and_port() {
     let anchor = crate::lab_anchor::LabAnchor::new("localhost:8443", b"");

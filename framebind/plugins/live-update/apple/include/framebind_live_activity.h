@@ -97,13 +97,17 @@ typedef struct {
  *     no progress.
  *   - The compact and the expanded views show the rest of the content.
  * When it is false every view shows the content, and public_title is none.
+ * Content past its staleDate is shown by no view: the large ones have the app's name alone, and the
+ * small ones its icon.
  *
  * title is never none. progress_max is 1 to 2^31 - 1 for DETERMINATE and JOURNEY, and
  * progress_value is at most that; both are 0 for the others. There are at most 10 segments and 4
  * points, and none unless the kind is JOURNEY; with a count of 0 the pointer must not be read.
  * countdown_ms is the time from now to the countdown's end, 0 for none. stale_after_ms is the time
- * from now to ActivityContent.staleDate. ActivityKit does not remove a stale activity: Rust does,
- * while the app runs. */
+ * from now to ActivityContent.staleDate, as it is: Rust has made it long enough for a countdown, also
+ * for one that is not given here. The system marks an activity stale 2 minutes after the update at
+ * the earliest, also for a shorter time (iOS 18.3 and 26.3). ActivityKit does not remove a stale
+ * activity: Rust does, while the app runs. */
 typedef struct {
     FramebindLiveText title;
     FramebindLiveText text;
@@ -161,17 +165,21 @@ int32_t framebind_live_activity_access(void);
  * activity, after ending what the slot holds. When it is false it updates the slot's activity.
  *
  * DONE: ActivityKit took the content. It does not prove that a view is drawn: an app whose widget
- *   extension cannot start gets it too.
+ *   extension cannot start gets it too. ActivityKit does not say when it refuses an update: a later
+ *   show is then DONE too, and the old content stays.
  * REMOVED: nothing was posted and no activity was started, because is_first is false and the slot
  *   has no activity, or the user or the system ended or dismissed it; or because an end of the slot,
- *   or an end_all, was called after this show and before the show's turn came.
- * FAILED: nothing was posted: ActivityKit refused it, the encoded state is over 4 KB, or the system
- *   is older than iOS 16.2.
+ *   or an end_all, was called after this show and before it was given to ActivityKit.
+ * FAILED: nothing was posted: ActivityKit refused it, the encoded attributes and state are over 4 KB
+ *   together, what the slot held is not dismissed after 5 seconds, or the system is older than iOS
+ *   16.2.
  *
  * An end that is called while ActivityKit works on this show does not stop it: answer DONE when it
  * lands, and Rust ends it again. With no answer in 10 seconds the show has failed for the app. The
  * completion is still needed: a DONE that comes later has Rust end what it posted, if its live update
- * is over. Rust calls no further show while 16 are unanswered. */
+ * is over. A show that ActivityKit never returns from is never answered, and the shows behind it wait
+ * until an end of their slot answers them REMOVED: nothing of them is on screen. Rust calls no further
+ * show while 16 are unanswered. */
 void framebind_live_activity_show(uint32_t slot, bool is_first,
                                   const FramebindLiveContent *FRAMEBIND_LIVE_NONNULL content,
                                   uint64_t call,
@@ -184,9 +192,18 @@ void framebind_live_activity_show(uint32_t slot, bool is_first,
  *
  * It starts at once (ORDER, above). It holds a background task (UIApplication.beginBackgroundTask)
  * from the call to the completion: an app that locks as it leaves the screen is suspended soon after.
+ * The answer ends the waiting and not the asking: an activity that is found later is asked to end too.
  *
  * DONE: each of them is in the state dismissed, or there was none. Before iOS 16.2: always.
- * FAILED: one is not dismissed 5 seconds after the call, or the state cannot be read.
+ * FAILED: one is not dismissed 5 seconds after the call, the list of activities was not read by then,
+ *   or the system took the background task back.
+ *
+ * What DONE proves. An activity that this process started, or that ActivityKit listed once, counts
+ * until it is dismissed, whatever the list says later. For one of an earlier run there is only the
+ * list, and ActivityKit gives an empty one both when there is none and when it cannot read them. An
+ * empty list is therefore read again for 1 second, once in a process, before it counts as none: the
+ * first end of a run with nothing to end takes that long. An activity that ActivityKit never lists
+ * stays unknown, and the end is DONE.
  *
  * On FAILED, and with no answer in 10 seconds, Rust calls it again by itself, after 1 second at first
  * and at most a minute later, until it answers DONE or the app closes. A later answer of the call

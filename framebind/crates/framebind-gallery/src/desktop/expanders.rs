@@ -10,40 +10,38 @@ use super::Card;
 pub(super) const CARD: Card = Card {
     title: "Expanders",
     hint: "a click, Enter, Space, Left and Right",
-    body: body_boxed,
+    body,
 };
-
-fn body_boxed() -> Box<dyn View> {
-    Box::new(body())
-}
 
 /// The card: a line that reads the two states, so a toggle by the mouse, the keys or a screen
 /// reader shows in it, over "Details" (closed at start, a short body) and "Shortcuts" (open at
 /// start, three lines).
-fn body() -> impl View {
+fn body() -> Box<dyn View> {
     let details = signal(false);
     let shortcuts = signal(true);
-    card((
-        caption(move || open_line(details, shortcuts)).max_lines(1),
-        expander("Details", || {
-            column((
-                text("Created on 12 December"),
-                caption("The body is built while the expander is open."),
-            ))
-            .gap(SPACE.xs)
-        })
-        .expanded(details),
-        expander("Shortcuts", || {
-            column((
-                text("Enter or Space opens and closes"),
-                text("Right opens"),
-                text("Left closes"),
-            ))
-            .gap(SPACE.xs)
-        })
-        .expanded(shortcuts),
-    ))
-    .gap(SPACE.s)
+    Box::new(
+        card((
+            caption(move || open_line(details, shortcuts)).max_lines(1),
+            expander("Details", || {
+                column((
+                    text("Created on 12 December"),
+                    caption("The body is built while the expander is open."),
+                ))
+                .gap(SPACE.xs)
+            })
+            .expanded(details),
+            expander("Shortcuts", || {
+                column((
+                    text("Enter or Space opens and closes"),
+                    text("Right opens"),
+                    text("Left closes"),
+                ))
+                .gap(SPACE.xs)
+            })
+            .expanded(shortcuts),
+        ))
+        .gap(SPACE.s),
+    )
 }
 
 /// The card's first line: which of the two expanders are open.

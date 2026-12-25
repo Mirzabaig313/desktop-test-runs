@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use zeroize::Zeroizing;
 
 use super::*;
-use crate::image::cache::jobs::RGBA_COPIES_HERE;
+use crate::image::cache::jobs::{RGBA_COPIES_HERE, covering};
 use crate::image::{MAX_ENCODED_IMAGE_BYTES, MAX_IMAGE_KEY_BYTES, MAX_PENDING_IMAGES};
 use crate::spawn;
 use crate::ui_channel::WorkerStep;
@@ -574,4 +574,30 @@ fn a_bundled_slice_needs_no_reader() {
     h.show(&[&a, &b]);
     h.settle_shown();
     assert_eq!((h.cache().live(), counts.decodes()), (1, 1));
+}
+
+#[test]
+fn a_covering_ask_stays_within_both_caps() {
+    use crate::image::{DecodeAsk, ImageHeader, MAX_DECODED_IMAGE_BYTES, MAX_IMAGE_SIDE_PX};
+    let within = |ask: DecodeAsk| {
+        let (w, h) = (ask.max_width_px(), ask.max_height_px());
+        w <= MAX_IMAGE_SIDE_PX
+            && h <= MAX_IMAGE_SIDE_PX
+            && (w * h * 4) as usize <= MAX_DECODED_IMAGE_BYTES
+    };
+    let header = |w, h| ImageHeader::new(w, h).expect("within the source caps");
+    // Covering 2048 by 1024 in a 128 px square takes the height: 256 by 128.
+    let ask = covering(header(2_048, 1_024), DecodeAsk::new(128, 128));
+    assert_eq!((ask.max_width_px(), ask.max_height_px()), (256, 128));
+    // Never above the source.
+    let ask = covering(header(100, 50), DecodeAsk::new(4_096, 4_096));
+    assert_eq!((ask.max_width_px(), ask.max_height_px()), (100, 50));
+    // The side cap binds: a long strip in a 4,096 px box.
+    let ask = covering(header(32_768, 64), DecodeAsk::new(4_096, 4_096));
+    assert!(within(ask), "{ask:?}");
+    assert_eq!((ask.max_width_px(), ask.max_height_px()), (4_096, 8));
+    // The byte cap binds: 4,096 square would be 64 MiB.
+    let ask = covering(header(8_192, 8_192), DecodeAsk::new(4_096, 4_096));
+    assert!(within(ask), "{ask:?}");
+    assert_eq!((ask.max_width_px(), ask.max_height_px()), (2_048, 2_048));
 }

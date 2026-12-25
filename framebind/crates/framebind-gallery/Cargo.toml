@@ -7,22 +7,22 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-widgets = { path = "../framebind-widgets", version = "=0.1.0" }
 # The Motion page shows the motion helpers.
-framebind-motion = { path = "../framebind-motion", version = "0.1.0" }
+framebind-motion = { path = "../framebind-motion", version = "=0.1.0" }
 # The Plugins page drives the demo plugin.
-framebind-plugin-demo = { path = "../../plugins/demo/rust", version = "0.1.0" }
+framebind-plugin-demo = { path = "../../plugins/demo/rust", version = "=0.1.0" }
 # The Plugins page also drives the Live Updates plugin.
-framebind-plugin-live-update = { path = "../../plugins/live-update/rust", version = "0.1.0" }
+framebind-plugin-live-update = { path = "../../plugins/live-update/rust", version = "=0.1.0" }
 # The Plugins page's HTTPS card and the HTTPS lab screen drive the HTTPS plugin.
-framebind-plugin-https = { path = "../../plugins/https/rust", version = "0.1.0" }
+framebind-plugin-https = { path = "../../plugins/https/rust", version = "=0.1.0" }
 # The Plugins page's Connectivity card follows the connectivity plugin.
-framebind-plugin-connectivity = { path = "../../plugins/connectivity/rust", version = "0.1.0" }
+framebind-plugin-connectivity = { path = "../../plugins/connectivity/rust", version = "=0.1.0" }
 # The Plugins page's File card picks a file through the file picker plugin.
-framebind-plugin-file-picker = { path = "../../plugins/file-picker/rust", version = "0.1.0" }
+framebind-plugin-file-picker = { path = "../../plugins/file-picker/rust", version = "=0.1.0" }
 # The Widgets page shows widgets from a crate outside the framework.
-framebind-widget-pack-example = { path = "../../examples/widget-pack", version = "0.1.0" }
+framebind-widget-pack-example = { path = "../../examples/widget-pack", version = "=0.1.0" }
 # The Fields page counts graphemes, as the fields do (already in the tree through framebind-text).
 unicode-segmentation.workspace = true
 # The HTTPS plugin's request takes its URL as a `Zeroizing<String>` (already in the tree through

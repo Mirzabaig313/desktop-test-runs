@@ -248,7 +248,7 @@ impl Default for LayoutStyle {
 
 /// A node's box relative to its parent's border box.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Frame {
+pub struct LayoutFrame {
     /// Left edge, in dp from the parent's left border edge.
     pub x: f32,
     /// Top edge, in dp from the parent's top border edge.

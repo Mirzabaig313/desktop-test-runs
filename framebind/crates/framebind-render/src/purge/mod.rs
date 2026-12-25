@@ -48,6 +48,16 @@ pub(crate) trait PurgeOps {
     fn present_last(&mut self) -> Result<bool, RenderError>;
     /// Waits until the device is idle.
     fn wait_idle(&mut self) -> Result<(), RenderError>;
+    /// Clears and frees the picture textures a release gave up: those waiting for a frame's
+    /// fence, and those whose release is still queued because no frame of the purge drew it,
+    /// cleared in a submission of their own before any is freed. A live picture with no release
+    /// queued keeps its texture. An error leaves every texture as it was, for the backend's drop
+    /// to clear; the device may then not be idle. A backend that holds no picture texture does
+    /// nothing.
+    ///
+    /// # Safety
+    /// The device is idle: no submission uses a picture texture.
+    unsafe fn free_released_pictures(&mut self) -> Result<(), RenderError>;
     /// Wipes the whole instance ring and every staging slot's last upload
     /// (`vulkan::purge::wipe_ring_and_staging`).
     ///
@@ -64,9 +74,11 @@ pub(crate) trait PurgeOps {
 
 /// Runs a purge over `ops`: forgets the damage state, queues the uploads, presents the kept
 /// last scene ([`presents_due`] times; an error or a frame that does not reach the screen ends
-/// the presents), waits for the device, wipes the ring and staging only if that wait succeeded,
+/// the presents), waits for the device, and only if that wait succeeded clears and frees the
+/// released picture textures, then wipes the ring and staging only if that step succeeded too;
 /// then wipes the spare scene and, unless `keep_last`, the last one, and forgets the damage
-/// state again. Returns the first error, of a present or of the wait, after the wipes.
+/// state again. Returns the first error, of a present, of the wait or of the picture step, after
+/// the wipes.
 ///
 /// # Safety
 /// `ops.wait_idle` returns `Ok` only once the device is idle, so that no submission reads the
@@ -85,16 +97,23 @@ pub(crate) unsafe fn run_purge(ops: &mut impl PurgeOps, purge: Purge) -> Result<
     let due = presents_due(presents, ops.image_count(), waiting);
     let presented = present_kept_frame(ops, due);
     let idle = ops.wait_idle();
-    if idle.is_ok() {
+    let pictures = match idle {
         // SAFETY: `wait_idle` returned `Ok`, which happens only once the device is idle (this
-        // function's contract), so no submission reads the ring or a staging buffer.
+        // function's contract), so no submission uses a picture texture.
+        Ok(()) => unsafe { ops.free_released_pictures() },
+        Err(_) => Ok(()),
+    };
+    if idle.is_ok() && pictures.is_ok() {
+        // SAFETY: `wait_idle` returned `Ok`, which happens only once the device is idle (this
+        // function's contract), and the picture step left it idle (its own contract on `Ok`),
+        // so no submission reads the ring or a staging buffer.
         unsafe { ops.wipe_ring_and_staging() };
     }
     // Scenes are CPU memory the GPU never reads: wiped whatever the wait returned.
     ops.wipe_scenes(keep_last);
     // The presents hashed the masked frame, whose geometry must not outlive the purge either.
     ops.forget_damage();
-    presented.and(idle)
+    presented.and(idle).and(pictures)
 }
 
 /// How many times to present: `asked`, capped at `images - 1` and [`MAX_PURGE_PRESENTS`];

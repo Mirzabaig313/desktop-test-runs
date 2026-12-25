@@ -193,11 +193,19 @@ const _: () = assert!(same(
 ));
 
 const _: () = assert!(same(
-    [codes::TIMEOUT, codes::INCORRECT_STATE, codes::INTERNAL,],
+    [
+        codes::TIMEOUT,
+        codes::INCORRECT_STATE,
+        codes::INTERNAL,
+        codes::UNANSWERED[0],
+        codes::UNANSWERED[1],
+    ],
     [
         WinHttp::ERROR_WINHTTP_TIMEOUT,
         WinHttp::ERROR_WINHTTP_INCORRECT_HANDLE_STATE,
         WinHttp::ERROR_WINHTTP_INTERNAL_ERROR,
+        WinHttp::ERROR_WINHTTP_CONNECTION_ERROR,
+        WinHttp::ERROR_WINHTTP_INVALID_SERVER_RESPONSE,
     ],
 ));
 

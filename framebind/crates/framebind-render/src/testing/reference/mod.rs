@@ -22,6 +22,7 @@
 //! | Non-finite values | The maths gives a defined `f32` result for an infinite or NaN input, and the rasteriser covers nothing for a NaN edge (`raster.rs`) | WGSL leaves such arithmetic undefined, and a GPU's rasteriser may drop or clip the primitive | Not claimed equal |
 //! | Glyphs | A glyph whose bounds have the size of its `uv` rectangle: the nearest texel at `floor(uv × side)`, clamped to the atlas, coverage = byte / 255, times the colour. Any other glyph (the flag `any(bounds.zw != uv.zw)` of the vertex stage): the bilinear blend of the four texels around `uv × side - 0.5`, clamped to the atlas, in `f32` | `textureSampleLevel` with a nearest, clamp-to-edge sampler, or with the linear one for a flagged glyph | Equal in exact arithmetic for the nearest read. The linear read is equal in form: a GPU's filter weights are fixed point with fewer fraction bits, so it may differ in the last bit |
 //! | Colour glyphs | The same texel choice and flag; the texel's sRGB colour decoded by the table below (before the blend, as the format filters decoded values), premultiplied by its alpha, times the opacity | The sampler's sRGB decode (an implementation may use its own table within the format's tolerance) | Close, not claimed equal |
+//! | Pictures | The picture functions of `shaders.rs` in `f32`: the clip test; a quad's rounded coverage; the texel position held inside `uv` inset by half a texel and normalised by the slot texture's size; the nearest texel when the picture's size equals its source rectangle's, else the bilinear blend (clamp to edge); then form U (the encoded premultiplied bytes filtered, divided by alpha held to 1, decoded with the sRGB formula the table is made with, multiplied by alpha) or form S (each texel decoded by the table before the filter); the darken on the colour, the opacity and coverage on all four. A slot with no texture draws nothing. `render_ordered` draws each picture from the scene's instances, the packer packing none, at the number after the last one given | The picture shaders copy this maths (a snapshot test in `src/shaders/pictures/tests.rs`); the Vulkan backend draws them, Metal does not. A GPU's filter weights are fixed point, and in form S its sRGB decode may use its own table | Form U read 1:1 equal in exact arithmetic; a filtered read equal in form, as a glyph's; form S close, as a colour glyph's. The same pictures in an emulated atlas (a one-texel gutter, `uv` offset to the region) draw within one level of a texture per slot, for a source rectangle inside the picture with sides of at least one texel; a side under one texel, drawn scaled, reads the texel next to its middle, which at the picture's edge is the gutter in the atlas and the edge texel from a texture of its own (31 levels apart in the test). The interpolated routing is within one level of the position routing, on at most 12 of the test's 4,096 pixels with the pictures alone (6 measured), against a quad's 0.1%. `render_ordered` differs where pictures alone lie between two quad batches, which the packer joins into one run drawn before them |
 //! | Blending | Premultiplied over in linear `f32`: read the 8-bit sRGB destination, decode, blend, encode with round-to-nearest, write 8 bits. Each primitive is one write | The attachment is `*_SRGB`; blending runs in linear; the tile may keep more precision between draws on some GPUs (not confirmed for Mali) | Per-draw 8-bit quantisation is modelled; both arms of an A/B share it |
 //! | Clear | `to_linear_premul(clear)` encoded to 8-bit sRGB | The clear value converted by the pass | Equal in form |
 //! | sRGB | Colour channels only (alpha is linear). Decode by a 256-entry table made with the formula and checked by a test; encode by searching the table of encoded midpoints, so no `powf` in the per-pixel path | The format's conversion, within the tolerance the format allows | Encode is exact against the table; a GPU's encode may differ by one level for a value at a midpoint (not confirmed) |
@@ -44,6 +45,7 @@ pub(crate) mod fuzz;
 pub(crate) mod glass;
 mod image;
 mod ordered;
+mod pictures;
 mod raster;
 pub(crate) mod shaders;
 mod swapchain;
@@ -224,8 +226,9 @@ fn draw_instance(
         (Kind::Glass, coordinates) => {
             draw_quad_at(target, &glass_fallback_of(&scene.glass[i]), coordinates);
         }
-        // No renderer draws pictures, and neither does the reference.
-        (Kind::Picture, _) => {}
+        (Kind::Picture, coordinates) => {
+            pictures::draw(target, scene, (i, &data.pictures[i]), atlases, coordinates);
+        }
         (Kind::Line, _) => draw_line(target, &data.lines[i]),
         (Kind::Glyph, Coordinates::Position) => draw_glyph(target, &data.glyphs[i], &atlases.grey),
         (Kind::Glyph, Coordinates::Interpolated) => {
@@ -264,8 +267,7 @@ fn draw_quad_at(target: &mut Target, quad: &QuadInstance, coordinates: Coordinat
 
 fn draw_quad(target: &mut Target, quad: &QuadInstance) {
     let (size, pass) = (target.size(), target.pass());
-    let quad = pass.quad(quad);
-    let varying = quad_vs_main(&quad);
+    let varying = quad_vs_main(quad);
     for_each_fragment(rect_of(quad.bounds), size, pass, |x, y, position| {
         if let Some(color) = quad_fs_main(&varying, position) {
             target.write(x, y, color, true);
@@ -285,12 +287,11 @@ fn draw_line_shaded(
     shade: impl Fn(&LineInstance, [f32; 2]) -> Option<[f32; 4]>,
 ) {
     let (size, pass) = (target.size(), target.pass());
-    let line = pass.line(line);
-    for_each_fragment(line_quad_bounds(&line), size, pass, |x, y, position| {
-        if !line_quad_contains(&line, position) {
+    for_each_fragment(line_quad_bounds(line), size, pass, |x, y, position| {
+        if !line_quad_contains(line, position) {
             return;
         }
-        if let Some(color) = shade(&line, position) {
+        if let Some(color) = shade(line, position) {
             target.write(x, y, color, false);
         }
     });
@@ -302,17 +303,12 @@ fn draw_glyph(target: &mut Target, glyph: &GlyphInstance, atlas: &ReferenceAtlas
         return;
     };
     let (size, pass) = (target.size(), target.pass());
-    let varying = glyph_position_vs_main(glyph, side as f32).in_pass(pass);
-    for_each_fragment(
-        pass.glyph_rect(glyph.bounds),
-        size,
-        pass,
-        |x, y, position| {
-            if let Some(color) = glyph_position_fs_main(&varying, position, atlas) {
-                target.write(x, y, color, false);
-            }
-        },
-    );
+    let varying = glyph_position_vs_main(glyph, side as f32);
+    for_each_fragment(rect_of(glyph.bounds), size, pass, |x, y, position| {
+        if let Some(color) = glyph_position_fs_main(&varying, position, atlas) {
+            target.write(x, y, color, false);
+        }
+    });
 }
 
 /// Draws nothing while the colour atlas has no texture, as the backend skips colour glyph
@@ -322,17 +318,12 @@ fn draw_color_glyph(target: &mut Target, glyph: &ColorGlyphInstance, atlas: &Ref
         return;
     };
     let (size, pass) = (target.size(), target.pass());
-    let varying = color_glyph_position_vs_main(glyph, side as f32).in_pass(pass);
-    for_each_fragment(
-        pass.glyph_rect(glyph.bounds),
-        size,
-        pass,
-        |x, y, position| {
-            if let Some(color) = color_glyph_position_fs_main(&varying, position, atlas) {
-                target.write(x, y, color, false);
-            }
-        },
-    );
+    let varying = color_glyph_position_vs_main(glyph, side as f32);
+    for_each_fragment(rect_of(glyph.bounds), size, pass, |x, y, position| {
+        if let Some(color) = color_glyph_position_fs_main(&varying, position, atlas) {
+            target.write(x, y, color, false);
+        }
+    });
 }
 
 #[cfg(test)]

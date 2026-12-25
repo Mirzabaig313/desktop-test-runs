@@ -8,6 +8,7 @@ use std::time::Duration;
 use framebind_text::{Font, TextPainter};
 
 use super::bridge::wiped_by;
+use super::channel::plugin_ui;
 use super::*;
 use crate::reactive::CallScopes;
 use crate::{App, BuildCx, Scope, create_scope};
@@ -15,14 +16,14 @@ use crate::{App, BuildCx, Scope, create_scope};
 mod blocking;
 mod bounds;
 mod half;
+mod listen;
 mod permission;
 mod testing;
 
-const FONT: &[u8] =
-    include_bytes!("../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
-const ECHO: Channel = Channel::new("test.echo");
-const SECRET: Channel = Channel::new("test.secret").sensitive();
+const ECHO: Channel = Channel::plain("test.echo");
+const SECRET: Channel = Channel::secret("test.secret");
 
 /// A real app with a bare root.
 fn app() -> App {
@@ -98,7 +99,7 @@ fn a_call_without_a_native_side_fails_with_missing_on_delivery() {
 fn an_oversized_payload_is_refused_and_not_sent() {
     let mut app = app();
     let native = TestNative::install(&mut app);
-    let small = Channel::new("t").max_message(4);
+    let small = Channel::plain("t").max_message(4);
     let seen = seen();
     let (s, s4) = (record(&seen), record(&seen));
     app.update(|| {
@@ -117,7 +118,7 @@ fn an_oversized_reply_becomes_too_large() {
     let mut app = app();
     let _native = TestNative::install(&mut app);
     let bridge = app.plugin_bridge();
-    let small = Channel::new("t").max_message(4);
+    let small = Channel::plain("t").max_message(4);
     let seen = seen();
     let s = record(&seen);
     app.update(|| small.call(1, vec![], s));
@@ -472,7 +473,7 @@ fn sensitive_payloads_are_wiped_after_delivery_and_after_cancel() {
     app.update(|| sc.dispose());
     assert_eq!(wiped_by(|| assert!(!bridge.reply(3, Ok(vec![2; 4])))), 4);
     // Refused for size, and failed for a missing side: the unsent payload is wiped.
-    let tiny = Channel::new("test.secret").sensitive().max_message(1);
+    let tiny = Channel::secret("test.secret").max_message(1);
     assert_eq!(
         wiped_by(|| app.update(|| {
             tiny.call(1, vec![3; 2], |_| {});
@@ -654,11 +655,11 @@ fn sensitive_replies_are_wiped_wherever_they_drop() {
     assert_eq!(copy.as_ref().map(|p| p.is_sensitive()), Ok(true));
     assert_eq!(wiped_by(|| drop(copy)), 3, "the clone");
     assert_eq!(wiped_by(|| seen.borrow_mut().clear()), 3, "the original");
-    // `into_vec` opts out: nothing is wiped, the bytes are the caller's.
+    // `into_vec` hands the buffer on unwiped, in the wrapper that wipes it.
     let kept = Payload::new(vec![9; 2], true);
-    let mut bytes = Vec::new();
+    let mut bytes = Zeroizing::new(Vec::new());
     assert_eq!(wiped_by(|| bytes = kept.into_vec()), 0);
-    assert_eq!(bytes, [9, 9]);
+    assert_eq!(*bytes, [9, 9]);
 
     // A `call_signal` made by a handler: the call and the value end with that handler call.
     let element = scope(&mut app);
@@ -863,7 +864,7 @@ fn a_listener_hears_only_events_within_its_own_limit() {
     let mut app = app();
     let _native = TestNative::install(&mut app);
     let bridge = app.plugin_bridge();
-    let small = Channel::new("test.echo").max_message(2);
+    let small = Channel::plain("test.echo").max_message(2);
     let log = Rc::new(RefCell::new(Vec::new()));
     let (ls, lb) = (Rc::clone(&log), Rc::clone(&log));
     app.update(|| {

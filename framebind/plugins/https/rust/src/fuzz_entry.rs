@@ -115,7 +115,7 @@ pub fn https_request(bytes: &[u8]) {
                 .all(|&b| b == b'\t' || (0x20..=0x7e).contains(&b))
         );
     }
-    let accepted = accept(bytes.to_vec(), &hosts).expect("the check passed");
+    let accepted = accept(bytes.to_vec().into(), &hosts).expect("the check passed");
     let body = accepted.task.body.as_ref().map(RequestBody::bytes);
     assert_eq!(body, request.body());
 }

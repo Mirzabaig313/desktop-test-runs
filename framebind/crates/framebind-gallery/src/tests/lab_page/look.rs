@@ -5,20 +5,21 @@
 
 use accesskit::{Action, Role};
 use framebind_core::{BackEvent, Density, Rgba};
-use framebind_widgets::{ColorRole, Look, LookInput, SOFT, Theme, theme};
+use framebind_widgets::{ColorRole, Look, LookInput, SOFT, Theme, default_theme};
 
 use super::super::accessibility::{act, is_chosen, one, tree};
 use super::super::{H, Phone, SAFE, SCALE, W, app_on, painter, quads, settle_app_with_clear};
 use super::{LAB_PAGE, click, frame_label, scroll_to_top};
+use crate::build_counts::{Tree, count};
 use crate::scene_set::SceneId;
-use crate::{Layout, gallery_with_looks, home_builds, probe};
+use crate::{Layout, gallery_with_looks, probe};
 
 const START_FILL: Rgba = Rgba(200, 40, 40, 255);
 const GLASS_FILL: Rgba = Rgba(30, 90, 220, 255);
 const GLASS_BACKGROUND: Rgba = Rgba(10, 60, 40, 255);
 
 fn with_fill(input: LookInput, fill: Rgba) -> Theme {
-    let mut themed = theme(input.dark);
+    let mut themed = default_theme(input.dark);
     themed.colors = themed
         .colors
         .with_role(ColorRole::Primary, fill)
@@ -69,7 +70,7 @@ fn gallery_with_looks_installs_the_start_look() {
     let mut p = looking_phone();
     assert!(home_fills(&mut p, START_FILL), "the start look's fill");
     assert!(!home_fills(&mut p, GLASS_FILL));
-    assert!(!home_fills(&mut p, theme(false).colors.primary));
+    assert!(!home_fills(&mut p, default_theme(false).colors.primary));
 }
 
 #[test]
@@ -80,7 +81,7 @@ fn lab_look_switch_repaints_without_rebuild() {
     assert!(p.app.back(BackEvent::Invoked));
     assert!(home_fills(&mut p, GLASS_FILL), "Home paints the new look");
     assert!(!home_fills(&mut p, START_FILL));
-    assert_eq!(home_builds(), 1, "Home is built once");
+    assert_eq!(count(Tree::Home), 1, "Home is built once");
     assert_eq!(p.depth(), 1, "Back left the Lab page");
 }
 
@@ -95,7 +96,7 @@ fn lab_look_soft_button_installs_soft() {
     // look's `surface_pressed`.
     let soft = SOFT.theme(LookInput::new(false, Density::Touch, false, false, false));
     let soft = soft.colors.get(soft.controls.tonal_fill);
-    assert_ne!(soft, theme(false).colors.surface_pressed);
+    assert_ne!(soft, default_theme(false).colors.surface_pressed);
     assert!(home_fills(&mut p, soft), "Soft's quiet fill");
     assert!(!home_fills(&mut p, GLASS_FILL));
 }
@@ -151,7 +152,10 @@ fn surface_clear(p: &mut Phone) -> Rgba {
 #[test]
 fn lab_look_switch_repaints_the_root_background() {
     let mut p = looking_phone();
-    assert_eq!(surface_clear(&mut p), theme(false).colors.background);
+    assert_eq!(
+        surface_clear(&mut p),
+        default_theme(false).colors.background
+    );
     p.open(LAB_PAGE);
     click(&mut p, "Glass");
     assert_eq!(surface_clear(&mut p), GLASS_BACKGROUND, "on the Lab page");

@@ -28,7 +28,7 @@ max-message = 33619968
 # the framework's limits, the wire to the Kotlin half, the strict reply decoder and the client
 # that sends a request from a worker thread with a cancel token.
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 # Wipes the URLs, header values and bodies the plugin holds or drops; already used by
 # framebind-core.
 zeroize.workspace = true

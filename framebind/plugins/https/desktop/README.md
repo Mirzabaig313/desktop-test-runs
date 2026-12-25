@@ -15,13 +15,10 @@ and on this crate, and its `app!` line registers one `HttpsHalf`:
 framebind_desktop::app!(|| {
     use framebind_desktop::AppConfig;
     use framebind_plugin_https_desktop::{DEFAULT_CONCURRENCY, HttpsHalf};
-    let config = AppConfig::new(root);
-    // An entry the grammar refuses is the app's own error: no half, and the channel answers
-    // `Unavailable`.
-    match HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY) {
-        Ok(half) => config.platform_half(half),
-        Err(_) => config,
-    }
+    // The hosts are constants, so `expect` stops a misspelt one at the first start.
+    let https = HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY)
+        .expect("each host is a name, or a name and a port");
+    AppConfig::new(root).platform_half(https)
 });
 ```
 
@@ -128,9 +125,12 @@ A Linux app's package names libcurl as a dependency (`libcurl4` on Debian and Ub
   body WinHTTP decoded.
 - **A request with a body is sent once.** The half hands WinHTTP the body piece by piece, 64 KiB at a
   time, so WinHTTP never has a body to send again. Every method but `GET` goes out on a new
-  connection that is closed after: WinHTTP can send a request again when a kept connection is dead.
-  Its own retries are turned off where Windows takes that setting. A request that goes out again all
+  connection that is closed after, since a request can go out again when a kept connection is dead.
+  WinHTTP's own retries are turned off where Windows takes that setting. A request that goes out again all
   the same, once all of it was out, is answered `HttpsError::Io`.
+- **A `GET` can go out twice.** When the server closed a kept connection and answers nothing, WinHTTP
+  sends the `GET` again on Windows Server 2022, and reports an error on 2025. There the half sends it
+  once more, on a new connection and within the same deadline.
 - **Kept connections.** WinHTTP shares connections between all its users in one process, so the half
   keeps a `GET`'s connection only on a Windows that can keep a write off it: with a pool of its own
   for each session, or with a request that asks for a connection by a mark. On an older one every
@@ -157,13 +157,14 @@ A Linux app's package names libcurl as a dependency (`libcurl4` on Debian and Ub
 
 ### The test-only trust
 
-The feature `lab-anchor`, off by default, adds `HttpsHalf::with_lab_anchor(host_port, der)`: the
+A build with `RUSTFLAGS="--cfg framebind_lab"` has `HttpsHalf::with_lab_anchor(host_port, der)`: the
 half trusts one DER certificate as the only root for one host and port, host-name check kept, and
 the system's trust for every other server. It needs a libcurl of 7.77.0 or later built with a TLS
 library that takes a certificate from memory (OpenSSL does, GnuTLS does not). On Windows it changes
 nothing: WinHTTP takes another root only with its own check turned off, which the half never does,
 so the server needs a certificate that Windows trusts. It is for a measure build and the loopback
-tests only; a store build never turns it on.
+tests only; a store build never sets the flag. It is a compiler flag and not a Cargo feature, because
+any crate in an app's tree can turn a feature on, and none can set the flag.
 
 ## Tests
 
@@ -173,7 +174,7 @@ that call the machine's libcurl too, which reach no network. The tests against a
 machine's loopback are ignored by default; they need `bun` and `openssl`. On Linux:
 
 ```sh
-cargo test -p framebind-plugin-https-desktop --features lab-anchor --test loopback -- --ignored
+RUSTFLAGS="--cfg framebind_lab" cargo test -p framebind-plugin-https-desktop --test loopback -- --ignored
 ```
 
 Each test makes a throwaway certificate and starts the server in a temporary folder of its own,
@@ -184,7 +185,7 @@ test at a time:
 
 ```sh
 cargo test -p framebind-plugin-https-desktop --lib winhttp::tests -- --ignored
-cargo test -p framebind-plugin-https-desktop --features lab-anchor --test loopback -- --ignored --test-threads=1
+RUSTFLAGS="--cfg framebind_lab" cargo test -p framebind-plugin-https-desktop --test loopback -- --ignored --test-threads=1
 ```
 
 Run them on two versions, Windows Server 2022 and 2025: the settings they know can differ, and with

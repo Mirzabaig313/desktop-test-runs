@@ -1,4 +1,4 @@
-//! The test-only trust, behind the feature `lab-anchor`: one certificate as the only root for one
+//! The test-only trust, behind `cfg(framebind_lab)`: one certificate as the only root for one
 //! host and port, the host-name check kept.
 
 use framebind_plugin_https::platform::AllowedHosts;

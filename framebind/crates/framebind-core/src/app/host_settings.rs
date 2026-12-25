@@ -251,6 +251,32 @@ impl App {
         self.flush_then_wipe();
     }
 
+    /// Tells the app whether its window is the one the user works in ([`Env::window_active`]): on a
+    /// desktop system that draws inactive windows apart, false when the window stops being the key
+    /// window and true when it is it again. Only a change writes the signal.
+    pub fn set_window_active(&mut self, active: bool) {
+        let env = self.env;
+        self.rt.enter(|| {
+            if env.window_active.get_untracked() != active {
+                env.window_active.set(active);
+            }
+        });
+        self.flush_then_wipe();
+    }
+
+    /// Tells the app whether the platform blurs what lies behind a surface on this device now
+    /// ([`Env::backdrop_blur_available`]): at start and on every change, by a host whose platform
+    /// says so. Only a change writes the signal.
+    pub fn set_backdrop_blur_available(&mut self, available: bool) {
+        let env = self.env;
+        self.rt.enter(|| {
+            if env.backdrop_blur_available.get_untracked() != available {
+                env.backdrop_blur_available.set(available);
+            }
+        });
+        self.flush_then_wipe();
+    }
+
     /// Tells the app whether the platform takes the copy of a shown secret
     /// ([`Env::secret_copies`]). A host that drops such a copy says false once, before the first
     /// frame; one that says nothing takes it. Only a change writes the signal.
@@ -259,6 +285,19 @@ impl App {
         self.rt.enter(|| {
             if env.secret_copies.get_untracked() != taken {
                 env.secret_copies.set(taken);
+            }
+        });
+        self.flush_then_wipe();
+    }
+
+    /// Tells the app whether a text field shows a handle under its caret after a tap
+    /// ([`Env::caret_handle`]). A host whose platform shows none says false once, before the first
+    /// frame; one that says nothing has it. Only a change writes the signal.
+    pub fn set_caret_handle(&mut self, shown: bool) {
+        let env = self.env;
+        self.rt.enter(|| {
+            if env.caret_handle.get_untracked() != shown {
+                env.caret_handle.set(shown);
             }
         });
         self.flush_then_wipe();

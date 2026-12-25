@@ -5,13 +5,6 @@
 //! keys its entries by it (a path or a loader key compared whole, a bundled slice by its address
 //! and length, bytes and pixels by their handle's number), and every key, path and byte here is
 //! wiped when its last holder drops. No `Debug` prints one: it prints the kind and a length.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the public `Image` and its element are the first makers of sources"
-    )
-)]
 
 use std::cell::Cell;
 use std::fmt;

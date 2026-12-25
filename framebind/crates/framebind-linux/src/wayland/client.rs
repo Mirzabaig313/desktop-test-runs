@@ -18,15 +18,17 @@
 //!
 //! What the handlers run on ([`State`]) is in two parts: [`WindowState`], what belongs to the
 //! window, and [`ProcessState`], the loop's descriptors, the display, the seat (its handlers are
-//! in `seat_client`), the clipboard's objects (`clipboard::client`) and the check run. The
-//! window's objects carry its [`WindowId`] as their user data, so a handler finds the window its
-//! event is for ([`OnlyWindow::find`]), and an event for an id the process does not have is
-//! dropped.
+//! in `seat_client`), the clipboard's objects (`clipboard::client`), the outputs
+//! (`scale_client`, which also has the surface's events and the window's scale) and the check
+//! run. The window's objects carry its [`WindowId`] as their user data, so a handler finds the
+//! window its event is for ([`OnlyWindow::find`]), and an event for an id the process does not
+//! have is dropped.
 //!
-//! The close path, in this order: the D-Bus thread ends (`dbus::DbusThread::close`); the
-//! clipboard clears a sensitive clip still ours and wipes every clip's text; the driver closes
-//! the plugin queue, stops the render thread and drops the window's objects; then the connection
-//! goes. The Vulkan surface holds the
+//! The close path, in this order: the driver closes the plugins (a bounded wait for their platform
+//! halves), stops the render thread and drops the window's objects (`Driver::finish`, in the
+//! handler that ends the loop); the D-Bus thread ends (`dbus::DbusThread::close`); the clipboard
+//! clears a sensitive clip still ours and wipes every clip's text; then the connection goes. The
+//! Vulkan surface holds the
 //! `wl_display` and `wl_surface` pointers, so neither goes before the render thread has dropped
 //! the backend. The event queue holds no C object and drops when the loop ends, before them.
 
@@ -36,8 +38,7 @@ use std::sync::Arc;
 
 use framebind_host::AppConfig;
 use framebind_host::app_config::{CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, WindowIdentity};
-use framebind_host::host::init::init_guarded;
-use framebind_host::host::{HostCore, Log};
+use framebind_host::host::Log;
 use framebind_host::render_thread::error_kind;
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
@@ -49,8 +50,12 @@ use wayland_client::backend::WaylandError;
 use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
-use wayland_client::protocol::wl_surface::{self, WlSurface};
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_decoration_manager_v1::{
     self, ZxdgDecorationManagerV1,
 };
@@ -74,11 +79,13 @@ use crate::wake::WakeLatch;
 use crate::wayland::clipboard::client::ClipboardClient;
 use crate::wayland::decorations::Decorations;
 use crate::wayland::frames::{FrameSource, Ticks, WaylandFrames};
+use crate::wayland::scale::WindowScale;
+use crate::wayland::scale_client::OutputsClient;
 use crate::wayland::seat_client::SeatClient;
 use crate::wayland::surface::{WaylandSurface, vulkan_log_line};
 use crate::wayland::window::{OnlyWindow, WindowId, is_suspended, window_names};
 use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, CheckStep, check_requested};
-use framebind_host::driver::{Configure, Driver, Guarded, UNSCALED, guard_dispatch};
+use framebind_host::driver::{Configure, Driver, Guarded, UNSCALED, guard_dispatch, start_core};
 
 /// No Wayland connection, or one without the window's globals.
 const NO_DISPLAY_LINE: &str = "start_error=NoDisplay";
@@ -94,6 +101,9 @@ pub(super) struct WaylandWindow {
     xdg_surface: XdgSurface,
     toplevel: XdgToplevel,
     decoration: Option<ZxdgToplevelDecorationV1>,
+    /// The surface's viewport and fractional scale, where the compositor offers them.
+    viewport: Option<WpViewport>,
+    fractional: Option<WpFractionalScaleV1>,
 }
 
 impl SurfaceWindow for WaylandWindow {
@@ -103,9 +113,16 @@ impl SurfaceWindow for WaylandWindow {
 }
 
 impl Drop for WaylandWindow {
-    /// The objects go in the order the protocols ask: the decoration and the toplevel before
-    /// their `xdg_surface`, and that before its `wl_surface`.
+    /// The objects go in the order the protocols ask: the viewport, the fractional scale, the
+    /// decoration and the toplevel before the surfaces, the `xdg_surface` before its
+    /// `wl_surface`.
     fn drop(&mut self) {
+        if let Some(viewport) = self.viewport.take() {
+            viewport.destroy();
+        }
+        if let Some(fractional) = self.fractional.take() {
+            fractional.destroy();
+        }
         if let Some(decoration) = self.decoration.take() {
             decoration.destroy();
         }
@@ -128,12 +145,15 @@ pub(super) struct WindowState {
     pub(super) driver: Driver<WaylandWindow, LinuxInput>,
     /// The window until the first configure hands it to the driver.
     window: Option<WaylandWindow>,
-    frames: FrameSource<WaylandFrames>,
+    pub(super) frames: FrameSource<WaylandFrames>,
     /// The ticks the frame source's callbacks brought.
     ticks: Arc<Ticks>,
     timer: DeadlineTimer,
-    /// The last `xdg_toplevel.configure`, applied at its `xdg_surface.configure`.
-    pending: Configure,
+    /// The last `xdg_toplevel.configure`, in logical units, applied at its
+    /// `xdg_surface.configure`.
+    pub(super) pending: Configure,
+    /// The window's scale, and its size in logical units (`scale_client`).
+    pub(super) scale: WindowScale,
     /// The window's own frame where the compositor draws none (`decoration_client`).
     pub(super) decorations: Decorations,
     /// The window's `xdg_toplevel`, for the frame's requests: the driver's surface slot owns
@@ -149,6 +169,8 @@ pub(super) struct ProcessState {
     pub(super) seat: SeatClient,
     /// The clipboard's objects, over the seat's data device.
     pub(super) clipboard: ClipboardClient,
+    /// The outputs, for the scale of the surface on them.
+    pub(super) outputs: OutputsClient,
     /// The `wl_display*` of the connection, which outlives this state.
     display: NonNull<c_void>,
     /// The check run, with `--check`.
@@ -186,17 +208,18 @@ impl WindowState {
             .carry_out(&mut self.driver, press, &process.descriptors);
     }
 
-    /// The configure the compositor asked for, handed to the driver.
+    /// The configure `configure_px`, in physical pixels at the window's scale, handed to the
+    /// driver.
     #[expect(
         unsafe_code,
         reason = "the backend's call: the window outlives the backend (SAFETY below)"
     )]
-    fn configure(&mut self, process: &ProcessState) {
+    pub(super) fn configure(&mut self, configure_px: Configure, process: &ProcessState) {
         let display = process.display;
         let frames = &self.frames;
         let errors = self.driver.errors();
         let made: Result<NextWake, RenderError> = self.driver.configure(
-            self.pending,
+            configure_px,
             now_ns(),
             &mut self.window,
             |window, size, config| {
@@ -210,7 +233,7 @@ impl WindowState {
                 // is its first field, and holds only a number beside the `WindowState`, whose
                 // first field the driver is. So both outlive it.
                 let backend = unsafe { vulkan_backend(display, window, size, config, &errors) }?;
-                Ok(frames.backend(backend))
+                Ok(frames.backend(backend, size))
             },
         );
         match made {
@@ -314,7 +337,7 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     };
     let fling = config.fling_curve();
     let identity = config.window_identity();
-    let Some(core) = init_guarded(errors, || HostCore::new(fonts, errors.clone(), config)) else {
+    let Some(core) = start_core(fonts, errors, config) else {
         return START_REFUSED_EXIT_CODE;
     };
     let driver = Driver::new(
@@ -346,9 +369,10 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     settings.wait_first_read(FIRST_SETTINGS_WAIT);
     settings.apply(driver);
     let code = run_loop(&conn, queue, &mut state, &latch, &settings);
-    // The close path: the D-Bus thread; a sensitive clip still ours cleared, and every clip's
-    // text wiped; the driver's close (plugin queue, render thread, window objects), the destroy
-    // requests sent, then the state and the connection. The event queue went when `run_loop`
+    // The close path after the driver's own close, which ended the loop: the D-Bus thread; a
+    // sensitive clip still ours cleared, and every clip's text wiped; the driver's close again,
+    // which does what a panic cut short and else nothing; the requests sent, then the state and
+    // the connection. The event queue went when `run_loop`
     // returned: it holds no C object, and the objects keep what they need of it.
     dbus.close();
     guard_dispatch(&mut state, State::clipboard_exit);
@@ -385,13 +409,23 @@ fn open_window(
     // Version 7 adds the `constrained_*` states, which the window's own frame reads.
     let wm_base: XdgWmBase = globals.bind(&qh, 1..=7, ()).ok()?;
     let decorations: Option<ZxdgDecorationManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
+    let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
+    let fractional: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
     let offered = decorations.is_some();
     let id = WindowId::FIRST;
     let surface = compositor.create_surface(&qh, id);
+    let viewport = viewporter
+        .as_ref()
+        .map(|viewporter| viewporter.get_viewport(&surface, &qh, id));
+    // A fractional scale needs the viewport to map the buffer back.
+    let fractional = fractional
+        .filter(|_| viewport.is_some())
+        .map(|manager| manager.get_fractional_scale(&surface, &qh, id));
     let ticks = Arc::new(Ticks::default());
     let frames = WaylandFrames::new(
         conn.clone(),
         surface.clone(),
+        viewport.clone(),
         Arc::clone(&ticks),
         descriptors.wake_signal(),
     );
@@ -418,8 +452,11 @@ fn open_window(
             xdg_surface,
             toplevel,
             decoration,
+            viewport,
+            fractional,
         }),
         pending: Configure::default(),
+        scale: WindowScale::new(viewporter.is_some()),
         decorations: Decorations::new(offered),
         toplevel: frame_toplevel,
     };
@@ -427,6 +464,7 @@ fn open_window(
         window: OnlyWindow::new(id, window),
         process: ProcessState {
             clipboard: ClipboardClient::new(globals, &qh, Arc::new(descriptors.wake_signal())),
+            outputs: OutputsClient::new(globals, &qh),
             descriptors,
             seat: SeatClient::new(globals, &qh),
             display,
@@ -558,7 +596,7 @@ fn lost(state: &mut State) -> i32 {
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for State {
-    /// A seat that comes or goes after the start; the other globals are not used.
+    /// A seat or an output that comes or goes after the start; the other globals are not used.
     fn event(
         state: &mut Self,
         registry: &WlRegistry,
@@ -568,6 +606,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
         qh: &QueueHandle<Self>,
     ) {
         guard_dispatch(state, |state| {
+            state.output_global(registry, &event, qh);
             if let wl_registry::Event::GlobalRemove { name } = event {
                 state.seat_removed(name);
             }
@@ -583,20 +622,6 @@ impl Dispatch<WlCompositor, ()> for State {
         _: &WlCompositor,
         _: <WlCompositor as Proxy>::Event,
         _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        guard_dispatch(state, |_| {});
-    }
-}
-
-impl Dispatch<WlSurface, WindowId> for State {
-    /// The outputs the surface enters and its preferred scale are not used.
-    fn event(
-        state: &mut Self,
-        _: &WlSurface,
-        _: wl_surface::Event,
-        _: &WindowId,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
@@ -638,7 +663,7 @@ impl Dispatch<XdgSurface, WindowId> for State {
             if let xdg_surface::Event::Configure { serial } = event {
                 xdg_surface.ack_configure(serial);
                 window.frame_configured();
-                window.configure(&state.process);
+                window.configured(&state.process);
                 state.frame_cursor(Some(*id));
             }
         });

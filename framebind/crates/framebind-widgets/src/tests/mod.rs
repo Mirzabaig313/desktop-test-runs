@@ -15,7 +15,8 @@ use framebind_test::TestApp;
 use framebind_text::Font;
 
 use crate::{
-    ButtonVariant, ColorRole, TypeRole, button, card, column, divider, row, spacer, text, theme,
+    ButtonVariant, ColorRole, TypeRole, button, card, column, default_theme, divider, row, spacer,
+    text,
 };
 
 /// The test binary's allocator: it counts the heap operations a test thread makes inside
@@ -23,7 +24,7 @@ use crate::{
 #[global_allocator]
 static HEAP: framebind_test::heap::CountingAllocator = framebind_test::heap::CountingAllocator;
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
@@ -52,7 +53,7 @@ pub(crate) fn first_reach_step(stiffness: f32, ratio: f32) -> u32 {
 /// light or `dark`, at some alpha above 0. In Soft that is `Surface` in the light theme and `Fill`
 /// in the dark one.
 pub(crate) fn is_sheet(fill: &[f32; 4], dark: bool) -> bool {
-    let t = theme(dark);
+    let t = default_theme(dark);
     let base = premul(match t.materials.sheet {
         crate::Material::Solid(role) => t.colors.get(role),
         _ => t.colors.surface,
@@ -63,7 +64,7 @@ pub(crate) fn is_sheet(fill: &[f32; 4], dark: bool) -> bool {
 /// The alpha of the most opaque of `fills` in the theme's scrim colour (light or `dark`), as a
 /// share of that colour's alpha; 0 for none.
 pub(crate) fn scrim_share(fills: impl Iterator<Item = [f32; 4]>, dark: bool) -> f32 {
-    let scrim = premul(theme(dark).colors.scrim);
+    let scrim = premul(default_theme(dark).colors.scrim);
     fills
         .filter(|f| f[3] > 0.0 && f[3] <= scrim[3] + 0.002)
         .filter(|f| (0..3).all(|c| (f[c] / f[3] - scrim[c] / scrim[3]).abs() < 0.002))
@@ -240,29 +241,16 @@ fn run_frames(app: &mut App, ns: &mut i64, max: usize) -> (usize, bool) {
 
 // ---- contrast ----
 
-fn channel(v: u8) -> f64 {
-    let c = f64::from(v) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn luminance(c: Rgba) -> f64 {
-    0.2126 * channel(c.0) + 0.7152 * channel(c.1) + 0.0722 * channel(c.2)
-}
-
+/// The crate's [`contrast_ratio`](crate::contrast_ratio) as the `f64` the tests' thresholds are
+/// written in.
 fn contrast(a: Rgba, b: Rgba) -> f64 {
-    let (la, lb) = (luminance(a), luminance(b));
-    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
+    f64::from(crate::contrast_ratio(a, b))
 }
 
 #[test]
 fn text_pairs_meet_wcag_aa_in_both_themes() {
     for dark in [false, true] {
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         let pairs = [
             ("on_surface/surface", c.on_surface, c.surface, 4.5),
             ("on_surface/background", c.on_surface, c.background, 4.5),
@@ -305,7 +293,7 @@ fn text_pairs_meet_wcag_aa_in_both_themes() {
 
 #[test]
 fn type_scale_matches_the_spec() {
-    let t = theme(false);
+    let t = default_theme(false);
     // Soft's Touch scale (9.6.1): size, line height in dp and weight.
     let scale = t.type_scale;
     for (role, size, line, weight) in [
@@ -328,7 +316,7 @@ fn type_scale_matches_the_spec() {
         (t.radius.s, t.radius.m, t.radius.l, t.radius.full),
         (8.0, 12.0, 16.0, 999.0)
     );
-    assert_ne!(theme(false).colors, theme(true).colors);
+    assert_ne!(default_theme(false).colors, default_theme(true).colors);
 }
 
 // ---- widgets ----
@@ -341,7 +329,7 @@ fn button_press_color_and_tap() {
         column((button(|| "Go".to_string()).on_tap(move || t.set(t.get() + 1)),))
     });
     app.set_viewport(400, 800, 1.0);
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let at = |p: Rgba| to_linear_premul(p);
     assert_eq!(quad_fills(&mut app), vec![at(c.primary)]);
 
@@ -365,13 +353,13 @@ fn button_variants_use_their_containers() {
     for (variant, rest, pressed) in [
         (
             ButtonVariant::Tonal,
-            Some(theme(false).colors.surface),
-            theme(false).colors.outline,
+            Some(default_theme(false).colors.surface),
+            default_theme(false).colors.outline,
         ),
         (
             ButtonVariant::Plain,
             None,
-            theme(false).colors.surface_pressed,
+            default_theme(false).colors.surface_pressed,
         ),
     ] {
         let mut app = App::new(painter(), move || {
@@ -408,8 +396,8 @@ fn dark_theme_switch_changes_colors_without_rebuild() {
         }
     });
     app.set_viewport(400, 800, 1.0);
-    let light = theme(false).colors;
-    let dark = theme(true).colors;
+    let light = default_theme(false).colors;
+    let dark = default_theme(true).colors;
     let frame = app.frame(0).expect("frame");
     assert_eq!(frame.clear, light.background);
     let fills: Vec<_> = testing::instances(&frame.scene)
@@ -470,12 +458,12 @@ fn card_has_a_line_and_a_radius() {
     assert_eq!(inst.quads[0].radii, [16.0; 4]);
     assert_eq!(
         inst.quads[0].fill,
-        to_linear_premul(theme(false).colors.surface)
+        to_linear_premul(default_theme(false).colors.surface)
     );
     assert_eq!(inst.quads[0].border_width, 1.0);
     assert_eq!(
         inst.quads[0].border,
-        to_linear_premul(theme(false).colors.separator)
+        to_linear_premul(default_theme(false).colors.separator)
     );
 }
 
@@ -572,7 +560,10 @@ fn divider_is_one_dp_in_the_separator_color() {
     let mut app = App::new(painter(), move || column((probe(divider(), &s),)));
     app.set_viewport(300, 200, 2.0);
     let fills = quad_fills(&mut app);
-    assert_eq!(fills, vec![to_linear_premul(theme(false).colors.separator)]);
+    assert_eq!(
+        fills,
+        vec![to_linear_premul(default_theme(false).colors.separator)]
+    );
     assert_eq!(frame_of(&app, &slot).h, 1.0);
 }
 
@@ -673,8 +664,11 @@ mod grouped_list;
 mod hover;
 mod icons;
 mod illustration;
+mod image_heap;
+mod image_view;
 mod inherited;
 mod island_heap;
+mod legible;
 mod levels;
 mod list_accessibility;
 mod look;
@@ -694,4 +688,5 @@ mod tab_bar;
 mod target_reach;
 mod theme_builders;
 mod theme_override;
+mod wcag_ratio;
 mod width_layout;

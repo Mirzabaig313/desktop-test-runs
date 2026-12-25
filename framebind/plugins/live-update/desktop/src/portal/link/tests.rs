@@ -2,16 +2,16 @@
 
 use futures_lite::future;
 
-use super::super::call::{method, send};
+use super::super::call::{Answers, method};
 use super::super::tests::fixture::{TestBus, bounded};
 use super::super::{Bus, NOTIFICATION};
-use super::{Arc, LateWait, Link};
+use super::{Arc, CLOSE_REMOVAL_HOLD_MS, Duration, LateWait, Link, REMOVAL_HOLD_MS};
 
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_message_sent_in_part_ends_the_connection() {
     let bus = TestBus::start();
-    let link = Arc::new(Link::new(bus.bus()));
+    let link = Arc::new(Link::new(bus.bus(), REMOVAL_HOLD_MS));
     let user = link.enter();
     let connection = bounded(link.connection()).expect("the bus takes it");
     link.begin_post(0);
@@ -19,7 +19,9 @@ fn a_message_sent_in_part_ends_the_connection() {
     // More than the socket holds.
     let message =
         method(NOTIFICATION, "AddNotification").and_then(|call| call.build(&"x".repeat(1 << 20)));
-    let sent = zbus::block_on(future::poll_once(send(&link, &connection, message)));
+    let sent = zbus::block_on(future::poll_once(
+        Answers::of(&connection).send(&link, message),
+    ));
     assert!(sent.is_none(), "the bus reads nothing");
     assert!(
         link.lock().connection.is_none(),
@@ -35,7 +37,7 @@ fn a_message_sent_in_part_ends_the_connection() {
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn the_last_user_ends_the_connection() {
     let bus = TestBus::start();
-    let link = Arc::new(Link::new(bus.bus()));
+    let link = Arc::new(Link::new(bus.bus(), REMOVAL_HOLD_MS));
     for closes in [false, true] {
         let (first, second) = (link.enter(), link.enter());
         drop(bounded(link.connection()).expect("the bus takes it"));
@@ -55,7 +57,7 @@ fn the_last_user_ends_the_connection() {
 
 #[test]
 fn a_closed_half_waits_for_no_late_answer() {
-    let link = Arc::new(Link::new(Bus::Session));
+    let link = Arc::new(Link::new(Bus::Session, REMOVAL_HOLD_MS));
     let wait = LateWait::begin(&link, 1).expect("it is open");
     assert!(link.is_late(1) && !link.is_late(0));
     link.close();
@@ -63,4 +65,19 @@ fn a_closed_half_waits_for_no_late_answer() {
     drop(wait);
     assert!(!link.is_late(1));
     assert!(LateWait::begin(&link, 1).is_none());
+}
+
+#[test]
+fn a_removal_waits_for_the_posts_age() {
+    let ms = |ms: u32| Duration::from_millis(ms.into());
+    let link = Arc::new(Link::new(Bus::Session, REMOVAL_HOLD_MS));
+    assert_eq!(link.removal_hold(0), Duration::ZERO, "nothing was posted");
+    link.begin_post(0);
+    assert_eq!(link.removal_hold(0), ms(REMOVAL_HOLD_MS));
+    link.end_post(0);
+    let left = link.removal_hold(0);
+    assert!(left > ms(CLOSE_REMOVAL_HOLD_MS) && left <= ms(REMOVAL_HOLD_MS));
+    assert_eq!(link.removal_hold(1), Duration::ZERO, "another slot's");
+    link.close();
+    assert_eq!(link.removal_hold(0), ms(CLOSE_REMOVAL_HOLD_MS));
 }

@@ -106,7 +106,7 @@ internal class Rig(platformLevel: Int = 36, scheduleLimit: Int = 1_024) {
     val notifications = FakeNotifications()
     val settings = FakeSettingsPage()
     val mainThread = FakeMainThread()
-    val host = TestPluginHost(sensitive = true, scheduleLimit = scheduleLimit)
+    val host = TestPluginHost(scheduleLimit = scheduleLimit)
     val plugin = LiveUpdatePlugin {
         LivePlatform(notifications, settings, mainThread, platformLevel)
     }

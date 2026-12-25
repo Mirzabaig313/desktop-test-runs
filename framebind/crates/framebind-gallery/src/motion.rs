@@ -10,8 +10,8 @@ use framebind_core::{
 };
 use framebind_motion::{animated_show, animated_size, cross_fade};
 use framebind_widgets::{
-    Children, ColorRole, Flex, RADIUS, SPACE, TypeRole, button, caption, card, column, icon, icons,
-    row, scroll_view, text, theme,
+    Children, ColorRole, Flex, RADIUS, SPACE, TypeRole, button, caption, card, column,
+    default_theme, icon, icons, row, scroll_view, text,
 };
 
 use crate::{Gallery, card_header, top_bar};
@@ -21,7 +21,7 @@ const SPRING_TRAVEL: f32 = 100.0;
 /// The spring boxes' and tween dots' side, in dp.
 const BOX: f32 = 40.0;
 const DOT: f32 = 24.0;
-const TWEEN_MS: f32 = 900.0;
+const TWEEN_MS: u32 = 900;
 
 /// What "Show" shows: a panel's title and its line.
 pub(crate) const DETAILS: (&str, &str) = ("Trip details", "Two tickets and a map");
@@ -113,7 +113,7 @@ fn square(cx: &mut BuildCx, side: f32, radius: f32) -> ElementId {
     });
     cx.bind_visual(e, move || {
         Visual::default()
-            .background(theme(dark.get()).colors.primary)
+            .background(default_theme(dark.get()).colors.primary)
             .radii([radius; 4])
     });
     e
@@ -158,7 +158,7 @@ fn tween_track(forward: Signal<bool>, easing: Easing) -> impl View {
         });
         cx.bind_visual(track, move || {
             Visual::default()
-                .background(theme(dark.get()).colors.surface_pressed)
+                .background(default_theme(dark.get()).colors.surface_pressed)
                 .radii([RADIUS.full; 4])
         });
         let frame = cx.frame_signal(track);

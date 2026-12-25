@@ -8,7 +8,7 @@ use framebind_text::{AtlasUpload, Font, IconData, TextPainter};
 
 use crate::{App, BuildCx, PaintRect, Signal, Visual, Warning, signal};
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const ROOT_BG: Rgba = Rgba(10, 20, 30, 255);
 const INK: Rgba = Rgba(255, 255, 255, 255);

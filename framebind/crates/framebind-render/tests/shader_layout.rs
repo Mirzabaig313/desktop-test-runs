@@ -278,9 +278,10 @@ fn color_glyph_attributes_match_rust_struct() {
     assert_eq!(size_of::<ColorGlyphInstance>(), 64);
 }
 
-/// No shader reads a picture, so this pins the struct alone: its public fields at the offsets
-/// the colour glyph's inputs use, with the radii before the clip, and 80 bytes in all (the
-/// paint-order number, the darken factor and the generation fill the last 16).
+/// The struct alone: its public fields at the offsets the colour glyph's inputs use, with the
+/// radii before the clip, and 80 bytes in all (the paint-order number, the darken factor and the
+/// generation fill the last 16). `picture_inputs_follow_the_instance_layout` holds the picture
+/// shaders' inputs to it.
 #[test]
 fn picture_instance_fields_keep_their_offsets() {
     let fields = [
@@ -307,38 +308,36 @@ fn line_attributes_match_rust_struct() {
     assert_eq!(size_of::<LineInstance>(), 64);
 }
 
-/// The glass surface's vertex inputs are `GlassInstance`'s bytes in order up to the paint-order
-/// number: the highlight's ten floats and the two widths are three vectors here, and the last two
-/// inputs, the darken factor and the place's origin, are crate-private.
+/// The glass surface's vertex inputs are `GlassInstance`'s bytes in order up to the opacity, with no
+/// gap; the fallback, the paint-order number and the flags behind it are read by no shader. The
+/// place and its origin are crate-private.
 #[test]
 fn glass_attributes_match_rust_struct() {
-    let stops = offset_of!(GlassInstance, highlight_at);
-    assert_eq!(offset_of!(GlassInstance, highlight_alpha), stops + 20);
-    assert_eq!(offset_of!(GlassInstance, highlight_width_px), stops + 40);
-    assert_eq!(offset_of!(GlassInstance, border_width), stops + 44);
-    let filter = offset_of!(GlassInstance, filter);
+    let border_width = offset_of!(GlassInstance, border_width);
+    let fallback = offset_of!(GlassInstance, fallback);
     let fields = [
         ("bounds", offset_of!(GlassInstance, bounds), 16),
         ("radii", offset_of!(GlassInstance, radii), 16),
-        ("tint", offset_of!(GlassInstance, tint), 16),
-        ("fallback", offset_of!(GlassInstance, fallback), 16),
         ("border", offset_of!(GlassInstance, border), 16),
         ("clip", offset_of!(GlassInstance, clip), 16),
-        ("stops_a", stops, 16),
-        ("stops_b", stops + 16, 16),
-        ("stops_c", stops + 32, 16),
-        // The place, the crate-private field before the bands.
-        ("backdrop", offset_of!(GlassInstance, bands) - 16, 16),
-        ("bands", offset_of!(GlassInstance, bands), 16),
-        ("filters", filter, 16),
-        ("color_factor", filter + 16, 4),
-        ("backdrop_origin", filter + 20, 4),
+        ("tone", offset_of!(GlassInstance, tone), 16),
+        ("lens_rim", offset_of!(GlassInstance, lens_rim), 16),
+        ("rim_c", offset_of!(GlassInstance, rim_c), 16),
+        ("rim_mix", offset_of!(GlassInstance, rim_mix), 16),
+        ("backdrop", offset_of!(GlassInstance, rim_mix) + 16, 16),
+        ("border_width", border_width, 4),
+        ("color_factor", border_width + 4, 4),
+        ("backdrop_origin", border_width + 8, 4),
         ("opacity", offset_of!(GlassInstance, opacity), 4),
+        ("sharp_read", border_width + 16, 4),
+        ("blurred_read", border_width + 20, 4),
+        ("blurred_bend", border_width + 24, 4),
     ];
-    // The paint-order number and the flags lie between the last two, read by no shader.
+    assert_eq!(offset_of!(GlassInstance, opacity), border_width + 12);
+    assert_eq!(fallback, border_width + 28);
     let attributes = vertex_attributes(&parse("glass"));
-    assert_matches_with_gap("glass", &attributes, &fields, 204, Some((200, 8)));
-    assert_eq!(size_of::<GlassInstance>(), 224);
+    assert_matches("glass", &attributes, &fields, 172);
+    assert_eq!(size_of::<GlassInstance>(), 208);
 }
 
 #[test]
@@ -349,7 +348,9 @@ fn glass_shader_is_flat_and_binds_its_target() {
         resource_bindings("glass", shader_source("glass")),
         [
             (0, 0, "backdrop_target".to_owned()),
-            (0, 2, "linear_sampler".to_owned())
+            (0, 2, "linear_sampler".to_owned()),
+            (0, 3, "light_blur".to_owned()),
+            (0, 4, "wide_blurs".to_owned())
         ]
     );
 }
@@ -920,4 +921,165 @@ fn a_glyph_vertex_stage_outputs_a_flat_scaled_flag() {
             })
         ));
     }
+}
+
+// ---- Pictures ----------------------------------------------------------------------------------
+
+/// The files `compose::picture_source` composes the picture shaders from, as `build.rs` reads
+/// them, with the base file of `variant`.
+fn picture_files(variant: &compose::PictureVariant) -> compose::PictureFiles<'static> {
+    let base = match variant.base {
+        "picture" => include_str!("../shaders/picture.wgsl"),
+        "picture_position" => include_str!("../shaders/picture_position.wgsl"),
+        "picture_clamped" => include_str!("../shaders/picture_clamped.wgsl"),
+        other => panic!("unknown picture base {other}"),
+    };
+    compose::PictureFiles {
+        common: COMMON,
+        clamp: CLAMP,
+        rounded_rect: ROUNDED_RECT,
+        decode: include_str!("../shaders/picture_decode.wgsl"),
+        shade: include_str!("../shaders/picture_shade.wgsl"),
+        depth: DEPTH,
+        base,
+        wrapper: include_str!("../shaders/picture_depth.wgsl"),
+    }
+}
+
+/// The module of each picture shader, composed as `build.rs` composes it, with its variant.
+fn picture_modules() -> Vec<(&'static compose::PictureVariant, Module)> {
+    compose::PICTURE_VARIANTS
+        .iter()
+        .map(|variant| {
+            let source = compose::picture_source(variant, &picture_files(variant));
+            let module = naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|e| panic!("{}: {}", variant.name, e.emit_to_string(&source)));
+            (variant, module)
+        })
+        .collect()
+}
+
+/// The picture's attributes, `PictureInstance`'s fields in order: the colour glyph's with the
+/// radii before the clip. The paint-order number sits at byte 68, between the opacity and the
+/// darken factor, which is the crate-private `color_factor` at byte 72.
+fn picture_fields() -> [(&'static str, usize, usize); 6] {
+    let opacity = offset_of!(PictureInstance, opacity);
+    [
+        ("bounds", offset_of!(PictureInstance, bounds), 16),
+        ("uv", offset_of!(PictureInstance, uv), 16),
+        ("radii", offset_of!(PictureInstance, radii), 16),
+        ("clip", offset_of!(PictureInstance, clip), 16),
+        ("opacity", opacity, 4),
+        ("color_factor", opacity + 8, 4),
+    ]
+}
+
+#[test]
+fn picture_inputs_follow_the_instance_layout() {
+    let number = (offset_of!(PictureInstance, opacity) + 4, 4);
+    let modules = picture_modules();
+    assert_eq!(modules.len(), 8, "four variants in each of two forms");
+    for (variant, module) in &modules {
+        let name = variant.name;
+        Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
+            .validate(module)
+            .unwrap_or_else(|e| panic!("{name} does not validate: {e:?}"));
+        let mut attributes = vertex_attributes(module);
+        if variant.depth {
+            // The number, at byte 68, follows the base's six inputs as location 6.
+            assert_eq!(
+                attributes.pop(),
+                Some((6, "sequence".to_owned(), 4)),
+                "{name}"
+            );
+        }
+        assert_matches_with_gap(name, &attributes, &picture_fields(), 72, Some(number));
+        // The set of the glyph atlases: the image at 0, the nearest sampler at 1, the linear at 2.
+        assert_eq!(
+            bindings_of(module),
+            [
+                (0, 0, "picture_texture".to_owned()),
+                (0, 1, "picture_sampler".to_owned()),
+                (0, 2, "picture_sampler_linear".to_owned()),
+            ],
+            "{name}"
+        );
+        let sizes: Vec<u32> = module
+            .global_variables
+            .iter()
+            .filter(|(_, g)| g.space == AddressSpace::Immediate)
+            .map(|(_, g)| module.types[g.ty].inner.size(module.to_ctx()))
+            .collect();
+        assert_eq!(sizes, [48], "{name}: push constants");
+        // The main pass pushes to the vertex stage alone: `size` reaches the fragments flat.
+        assert!(!fragment_reads_push_block(module), "{name}");
+        if variant.base != "picture" {
+            assert_flat_module(name, module);
+        }
+    }
+    assert_eq!(size_of::<PictureInstance>(), 80);
+}
+
+#[test]
+fn a_picture_fragment_stage_tests_its_clip_unless_clamped() {
+    for variant in &compose::PICTURE_VARIANTS {
+        let source = compose::picture_source(variant, &picture_files(variant));
+        let fragment = fragment_stage(&source);
+        let tests_clip = fragment.contains("outside_clip") && fragment.contains("discard");
+        let clamped = variant.base == "picture_clamped";
+        assert_eq!(tests_clip, !clamped, "{}", variant.name);
+        if clamped {
+            assert!(!fragment.contains("clip"), "{}", variant.name);
+        }
+    }
+}
+
+/// The members of the push block that `module` reads anywhere: in an entry point or in a
+/// function either calls.
+fn push_members_read(module: &Module) -> Vec<String> {
+    let (push, block) = module
+        .global_variables
+        .iter()
+        .find(|(_, g)| g.space == AddressSpace::Immediate)
+        .expect("a push block");
+    let TypeInner::Struct { members, .. } = &module.types[block.ty].inner else {
+        panic!("the push block is not a struct");
+    };
+    let functions = module
+        .functions
+        .iter()
+        .map(|(_, f)| f)
+        .chain(module.entry_points.iter().map(|e| &e.function));
+    let mut read: Vec<String> = functions
+        .flat_map(|f| {
+            let expressions = &f.expressions;
+            expressions.iter().filter_map(move |(_, e)| match e {
+                naga::Expression::AccessIndex { base, index } => match expressions[*base] {
+                    naga::Expression::GlobalVariable(g) if g == push => Some(*index),
+                    _ => None,
+                },
+                _ => None,
+            })
+        })
+        .map(|index| members[index as usize].name.clone().unwrap_or_default())
+        .collect();
+    read.sort();
+    read.dedup();
+    read
+}
+
+#[test]
+fn no_picture_shader_reads_a_reserved_word() {
+    // The reserved words of `common.wgsl` belong to later work; a picture reads the viewport (in
+    // `to_clip`, and `snap_clip` when clamped) and the slot texture's size, nothing else.
+    for (variant, module) in &picture_modules() {
+        assert_eq!(
+            push_members_read(module),
+            ["atlas_size", "viewport"],
+            "{}",
+            variant.name
+        );
+    }
+    // Not vacuous: the depth variant of a grey glyph reads its batch's number from the block.
+    assert!(push_members_read(&parse_depth("glyph_depth")).contains(&"sequence_base".to_owned()));
 }

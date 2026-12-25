@@ -8,10 +8,10 @@
 //! the runs, [`choose`], the texts), and the groups and lines both trees show are the
 //! `pub(super)` parts below: each tree reads and calls them, so neither writes any of it again.
 
-use framebind_core::{BuildCx, ElementId, FrameReport, Signal, View};
+use framebind_core::{FrameReport, Signal, View};
 use framebind_widgets::{
     ButtonVariant, ListRow, SPACE, TypeRole, button, caption, card, column, divider, list_row,
-    list_section, row, scroll_view, text,
+    list_section, row, text,
 };
 
 use super::glass;
@@ -23,20 +23,9 @@ use super::{
 };
 use crate::Gallery;
 use crate::home::room_below;
-use crate::layout::by_layout;
+use crate::layout::{by_layout, page_bar, page_scroll};
 use crate::scene_set::SceneId;
-use crate::section::{page_bar, section};
-
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread built the Lab page's elements.
-    static BUILDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn builds() -> u32 {
-    BUILDS.with(std::cell::Cell::get)
-}
+use crate::section::section;
 
 /// The page as a tab's root: the large title. Runs in the screen's own scope.
 pub(crate) fn screen(g: Gallery) -> impl View {
@@ -65,16 +54,12 @@ fn soft_tree(g: Gallery, run: Run, pushed: bool) -> impl View {
         page_bar(g, "Lab", pushed),
         fixed_lines(g),
         divider(),
-        scroll_view((column(body(g, run)).gap(SPACE.m).padding_xy(SPACE.l, 0.0),))
-            .offset(g.lab.offset)
-            .under_bars(),
+        page_scroll(body(g, run), Some(g.lab.offset)),
     ))
     .grow(1.0);
-    move |cx: &mut BuildCx| -> ElementId {
-        #[cfg(test)]
-        BUILDS.with(|builds| builds.set(builds.get() + 1));
-        page.build(cx)
-    }
+    #[cfg(test)]
+    let page = crate::build_counts::counted(crate::build_counts::Tree::Lab, page);
+    page
 }
 
 /// What the scroll view holds, top to bottom.
@@ -86,6 +71,14 @@ fn body(g: Gallery, run: Run) -> Vec<Box<dyn View>> {
         Box::new(frame_section(report)),
         Box::new(stats_line(g)),
     ];
+    push_scenes(g, &mut parts, None);
+    parts
+}
+
+/// Pushes onto `parts` what both trees show under their head: a group for each scene with S1's
+/// footer after the List scene, the calibration scenes, `runs` when given (the Glass tree's runs
+/// group), the footer that says how to come back from a frame, and the room under it.
+pub(super) fn push_scenes(g: Gallery, parts: &mut Vec<Box<dyn View>>, runs: Option<Box<dyn View>>) {
     for id in SceneId::ALL {
         if matches!(id, SceneId::Calibration(_)) {
             continue;
@@ -96,9 +89,9 @@ fn body(g: Gallery, run: Run) -> Vec<Box<dyn View>> {
         }
     }
     parts.push(Box::new(calibration_section(g)));
+    parts.extend(runs);
     parts.push(Box::new(footer(BACK_FOOTER)));
     parts.push(Box::new(room_below()));
-    parts
 }
 
 /// The caption and the last run's line: they stay above the scroll view, so the page says what a

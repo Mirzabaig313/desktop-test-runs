@@ -36,9 +36,26 @@ A later show replaces the notification. The first is of normal priority and the 
 which a desktop can leave the banner out.
 
 With no session bus, no portal, or a portal that refuses the app, a show is answered as with
-notifications off. **A desktop may also show nothing and not say so:** the portal answers a post before
-the desktop took it. GNOME drops the notifications of a program that has no `.desktop` file (GNOME Shell
-48 to 50), so an app installs one whose name is its application id.
+notifications off. A portal that does not start fails the first call too, since an earlier run's
+notification may be on screen.
+
+### What the app must install
+
+**A desktop may show nothing and not say so:** the portal answers a post before the desktop took it. GNOME
+Shell 47 to 50 drops every notification of a program that it does not know, and the show has succeeded
+all the same. It knows a program by two things together:
+
+- **A `.desktop` file named `<app id>.desktop`,** in `applications/` below `~/.local/share`, `/usr/share` or
+  `/usr/local/share`, not in a folder below that. It has `Type=Application`, a `Name`, and an `Exec` whose
+  program exists: an absolute path. It has no `Hidden=true` and no `DBusActivatable=true`.
+- **The app id,** which the portal gives the desktop. The half tells the portal the id that the host set
+  (`framebind_portal::set_app_id`), before each show and each end. The portal takes it from version 1.19.4
+  on, for a program outside a sandbox, and only with that file installed. Without an id, or with an older
+  portal, the portal takes the id from the systemd unit that the desktop started the program in. A program
+  started from a terminal then has none, or the terminal's.
+
+An app id has at least two parts split by dots, of letters, digits, `_` and `-`, none starting with a
+digit, and 247 bytes at most.
 
 ### The lock screen
 
@@ -55,48 +72,70 @@ show on a locked screen does not go in a live update.
 
 A desktop may ignore a hint: GNOME Shell 48 to 50 and the KDE portal up to 6.6 do not read them. A portal
 of the interface's version 1 refuses a post that has one, so the half posts without it there. What a
-locked screen shows is then the user's own setting for the desktop.
+locked screen shows is then the user's own setting for the desktop. GNOME's lock screen shows the app's
+name and a count by default, no title and no text (GNOME Shell 48); the user can turn the details on for
+each app.
 
 ### What an app does
 
 - **At lock and at sign-out: `end_all()`.** The half asks the portal to remove the notifications, and once
-  more a second later, since the portal can carry a removal out before the post ahead of it. When the
-  portal does not answer within 2,000 ms, or left with something on screen, the call fails, and the half
-  asks again until it succeeds, for as long as the app runs.
+  more a second later, since the portal can carry a removal out before the post ahead of it. **A
+  notification that was posted just before stays for up to half a second more:** the GTK and the KDE portal
+  lose one for good that is removed sooner. The call fails when the portal does not answer within 2
+  seconds, when it left with something on screen, and while a post has no answer yet. The half then asks
+  again until it succeeds, for as long as the app runs.
 - **Before it quits: `end_all()`, and wait for its answer.** The portal keeps a notification when its app
-  ends. A close tries the removal once and waits for it for at most 250 ms.
-- **When it starts: `end_all()`.** It removes what an earlier run left. The first live update call of a run
-  does the same.
+  ends. A close tries the removal once, up to 200 ms behind the last post, and waits for it for at most
+  250 ms.
+- **When it starts: `end_all()`.** It removes what an earlier run left, when the portal knows both runs by
+  the same app id. The first live update call of a run does the same.
+
+A show and an end each wait for the desktop at most 2 seconds, and up to half a second more for each
+connection that they end.
 
 ### What can stay after an end
 
 - **A desktop's own history.** The portal removes a notification, not a record of it: once one has
   expired, a server that keeps a history or a log can still list its title and text. A live update shows a
   status, never a secret.
+- **On GNOME, what an app that did not end left.** GNOME Shell writes the title and the text of each
+  notification to the disk, unencrypted, in `~/.local/share/gnome-shell/notifications`. An end takes them
+  out. An app that was killed, or a computer that lost its power, leaves them in the file, and GNOME shows
+  them again after the next login, until the app runs and calls `end_all()`.
+- **What another app id posted.** The portal keeps notifications by app id and name, so an end reaches only
+  those of its own id, and it succeeds without reaching the others. A run from the menu and one from a
+  terminal have different ids unless the half can tell the portal the app's (see "What the app must
+  install").
+- **One whose notification server is slow.** With the GTK and the KDE portal, a post that the server took
+  longer than half a second to answer, or longer than 200 ms at the close, loses its name to a removal that
+  comes before that answer. It stays until it expires: 5 seconds by default on Plasma, and for ever on a
+  server with no time limit, such as `mako` as it is installed.
 - **On KDE Plasma** the portal makes a new notification for each show and removes the newest alone, so
-  there the half removes the old one before each later show, and each one pops up anew. Plasma keeps an
-  expired notification in its history unless its priority is low, so there every one is of low priority;
-  a user who has Plasma keep those too finds them there. The half knows Plasma by `KDE` in
+  there the half removes the old one before each show, and each one pops up anew. Plasma keeps an expired
+  notification in its history unless its priority is low, so there every one is of low priority; a user
+  who has Plasma keep those too finds them there. The half knows Plasma by `KDE` in
   `XDG_CURRENT_DESKTOP`: with KDE's portal on another desktop, earlier shows can stay.
-- **A portal or a notification server that restarted** may no longer know the notification.
-- **A post the portal held for longer than 4 seconds as the app closed** can come after the last removal.
-  The first live update call of the next run removes it.
+- **A portal or a notification server that restarted** may no longer know the notification. GNOME's does.
+- **A post that lands as the app closes.** While the process lives, one that the portal held for longer
+  than about 4 seconds comes after the last removal. An app that quits is gone about 250 ms after the
+  close, so one that lands later than that stays. The first live update call of the next run removes it.
 
 ### Two programs with one name
 
-The four notifications have the same names in every app (`framebind-live-update-0` to `-3`), and the
-portal tells apps apart by their application id. Programs without one, such as two that were started from
-a terminal, share the names: an end in one removes the other's, and on Plasma an end can take away the
-other's in place of its own. The same holds for two running instances of one app.
+The four notifications are named `framebind-live-update-<name>-0` to `-3`. `<name>` is the app id, else the
+program's file name, with `_` for each character other than a letter, a digit, `.`, `_` and `-`, cut at
+128 bytes. Two running copies of one app share the names, and so do two programs with no app id and the
+same file name: the first call or an end in one removes the other's, and on Plasma an end can take away
+the other's in place of its own, which then stays until it expires.
 
 ### What leaves the app
 
 What the tables above show goes over the session bus to the portal and to the desktop's notification
-server, which the half trusts. The texts are borrowed from the call, which is wiped, and a changed copy is
+server, which the half trusts. GNOME also writes it to the disk until the end. The texts are borrowed from the call, which is wiped, and a changed copy is
 wiped too. The message that `zbus` builds from them is freed without a wipe. Nothing is logged.
 
 There is one connection while a notification may be on screen, and none at rest. The thread that calls
-runs it. When the portal did not answer a post within 2,000 ms, the thread `framebind-live-late` waits for
+runs it. The portal is told the app id over it. When the portal did not answer a post within 2,000 ms, the thread `framebind-live-late` waits for
 that answer, so that a post which lands late is removed: one for each live update at most, until the
 answer or the half's close.
 
@@ -161,7 +200,8 @@ after it. A window that hides later keeps the icon.
   starts, as on every system, but on Windows this half cannot reach an icon of an earlier run: it is
   known by a window that is gone. So the title itself is what an app can choose: one that may stay,
   such as "Uploading 3 files" and not a file's name.
-- **A normal exit** tries the removal once and waits for it 250 ms at most. An app calls `end_all()` and
+- **A normal exit,** and the end of the user's session (a log-off or a shutdown), tries the removal once
+  and waits for it 250 ms at most. An app calls `end_all()` and
   waits for its answer before it exits.
 - **What others read.** A screen reader, and an app that may read notifications, keep what they read.
   Windows' notification database may keep a balloon's line.

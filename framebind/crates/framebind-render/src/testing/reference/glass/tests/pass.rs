@@ -7,12 +7,9 @@ use crate::backend::{Atlas, TextureUpload};
 use crate::clip::PixelRect;
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
-use crate::glass::{Pass, level_plan, level_region, level_size, reach_px};
-use crate::scene::{
-    ColorGlyph, Glass, GlassBand, GlassLift, GlassStop, Glyph, Line, Quad, Scene, Shadow,
-    glass_plan,
-};
-use crate::test_support::{glass_at, painted, rect};
+use crate::glass::{DEEPEST_LEVEL, Pass, level_region, level_size, rung_level};
+use crate::scene::{ColorGlyph, Glass, GlassRim, Glyph, Line, Quad, Scene, Shadow, glass_read_px};
+use crate::test_support::{glass_at, lens_of, painted, rect};
 use crate::testing::reference::{Image, ReferenceAtlases, render};
 
 const SURFACE: Size = Size { w: 240, h: 160 };
@@ -22,28 +19,36 @@ const RED: Rgba = Rgba(230, 20, 20, 255);
 const BLUE: Rgba = Rgba(20, 40, 220, 255);
 const NONE: Rgba = Rgba(0, 0, 0, 0);
 
-/// Glass with no tint, filter, lens or light: the blurred backdrop and nothing else.
+/// A rim that draws nothing.
+const NO_RIM: GlassRim = GlassRim {
+    line: [0.0; 2],
+    glow: [0.0; 2],
+    line_px: 0.0,
+    glow_px: 0.0,
+    side_power: 0.0,
+    floor: 0.0,
+};
+
+/// The tone curve that gives the backdrop back.
+const IDENTITY: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+
+/// A tone that draws white whatever lies under it.
+const WHITE_TONE: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
+
+/// Glass with the identity tone and no lens or light that shows its half-size backdrop as it is, and
+/// nothing else: a sharp read under 2 px, and with `mix` all 1 the blur is read nowhere.
 fn bare(bounds: Rect) -> Glass {
-    let no_band = GlassBand {
-        width_px: 0.0,
-        alpha: 0.0,
-    };
     Glass {
         bounds,
         radii: [0.0; 4],
-        tint: NONE,
         border_width: 0.0,
         border: NONE,
-        blur_px: 0.0,
-        lens_px: 0.0,
-        saturation: 1.0,
-        lift: GlassLift {
-            contrast: 1.0,
-            brightness: 1.0,
-        },
-        highlight_width_px: 0.0,
-        specular: no_band,
-        glow: no_band,
+        blur_px: 8.0,
+        sharp_px: 1.0,
+        tone: IDENTITY,
+        mix: [1.0; 2],
+        lens: lens_of(0.0),
+        rim: NO_RIM,
         ..glass_at(bounds)
     }
 }
@@ -55,6 +60,15 @@ fn plain(bounds: Rect, fill: Rgba) -> Quad {
         fill,
         border_width: 0.0,
         border: NONE,
+    }
+}
+
+/// [`bare`] that shows its blur of `blur_px` alone.
+fn blurred(bounds: Rect, blur_px: f32) -> Glass {
+    Glass {
+        blur_px,
+        mix: [0.0; 2],
+        ..bare(bounds)
     }
 }
 
@@ -70,63 +84,41 @@ fn levels_apart(a: [u8; 4], b: [u8; 4]) -> u8 {
     (0..4).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0)
 }
 
-/// `colour` as glass with `g`'s filters and tint shows it, by the CSS formulas in `f64`: saturate,
-/// contrast and brightness on the encoded value, each held to 0..1, then the tint over it in linear
-/// light.
-fn tinted(colour: Rgba, g: &Glass) -> [u8; 4] {
-    let decode = |c: f64| {
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let encode = |c: f64| {
-        if c <= 0.0031308 {
-            c * 12.92
-        } else {
-            1.055 * c.powf(1.0 / 2.4) - 0.055
-        }
-    };
+/// `colour` as glass with `g`'s tone shows it over a flat backdrop, in `f64`: the curve on the
+/// encoded colour's Rec. 709 luma, held to 0..1. The sharp read is the blurred one, so the mix
+/// leaves it.
+fn toned(colour: Rgba, g: &Glass) -> [u8; 4] {
     let unit = |c: u8| f64::from(c) / 255.0;
     let seen = [colour.0, colour.1, colour.2].map(unit);
-    let grey = 0.213 * seen[0] + 0.715 * seen[1] + 0.072 * seen[2];
-    let tint = [g.tint.0, g.tint.1, g.tint.2].map(unit);
-    let alpha = unit(g.tint.3);
+    let y = 0.2126 * seen[0] + 0.7152 * seen[1] + 0.0722 * seen[2];
+    let [q0, q1, q2, s] = g.tone.map(f64::from);
     let channel = |c: usize| {
-        let s = f64::from(g.saturation);
-        let saturated = (grey * (1.0 - s) + seen[c] * s).clamp(0.0, 1.0);
-        let contrasted = ((saturated - 0.5) * f64::from(g.lift.contrast) + 0.5).clamp(0.0, 1.0);
-        let lifted = (contrasted * f64::from(g.lift.brightness)).clamp(0.0, 1.0);
-        let mixed = decode(tint[c]) * alpha + decode(lifted) * (1.0 - alpha);
-        (encode(mixed) * 255.0).round() as u8
+        let out = q0 + q1 * y + q2 * y * y + s * (seen[c] - y);
+        (out.clamp(0.0, 1.0) * 255.0).round() as u8
     };
     [channel(0), channel(1), channel(2), 255]
 }
 
 #[test]
-fn glass_over_flat_colour_is_tinted_flat() {
+fn glass_over_flat_colour_is_toned_flat() {
     let colour = Rgba(180, 90, 40, 255);
     let bar = rect(40.0, 30.0, 160.0, 80.0);
-    for (tint, saturation, contrast, brightness) in [
-        (Rgba(255, 255, 255, 61), 1.6, 1.0, 1.06),
-        (Rgba(40, 40, 44, 41), 1.8, 0.86, 1.1),
-        (NONE, 1.0, 1.0, 1.0),
+    // Dark and light Regular at the slider's middle, large, and the identity.
+    for tone in [
+        [0.120, 0.923, -0.560, 0.95],
+        [0.539, 0.473, -0.014, 0.63],
+        IDENTITY,
     ] {
         let g = Glass {
-            tint,
-            saturation,
-            lift: GlassLift {
-                contrast,
-                brightness,
-            },
+            tone,
+            mix: [0.25, 0.4],
             blur_px: 24.0,
-            lens_px: 24.0,
+            lens: lens_of(24.0),
             radii: [40.0; 4],
             ..bare(bar)
         };
         let image = glass_image(colour, |s| s.push_glass(g));
-        let want = tinted(colour, &g);
+        let want = toned(colour, &g);
         // The lens bends a flat backdrop into itself: the same colour from the edge to the middle.
         for (x, y) in [
             (40, 70),
@@ -140,7 +132,7 @@ fn glass_over_flat_colour_is_tinted_flat() {
             let got = image.pixel(x, y);
             assert!(
                 levels_apart(got, want) <= 1,
-                "({x}, {y}): {got:?} for {want:?}"
+                "{tone:?} at ({x}, {y}): {got:?} for {want:?}"
             );
         }
         assert_eq!(image.pixel(39, 70), [180, 90, 40, 255], "outside it");
@@ -164,7 +156,7 @@ fn lens_mirrors_what_lies_further_in() {
             s.push_quad(plain(rect(80.0, 0.0, 20.0, 160.0), RED));
             s.push_quad(plain(rect(100.0, 0.0, 140.0, 160.0), BLUE));
             s.push_glass(Glass {
-                lens_px,
+                lens: lens_of(lens_px),
                 ..bare(bar)
             });
         })
@@ -197,7 +189,7 @@ fn thin_surface_has_no_seam() {
             ));
         }
         s.push_glass(Glass {
-            lens_px: 36.0,
+            lens: lens_of(36.0),
             ..bare(rect(20.0, 60.0, 200.0, 40.0))
         });
     });
@@ -216,7 +208,7 @@ fn rim_shows_what_the_clip_hides() {
     // hides, so white content there shows, and the reach that guards a secret holds it.
     let bar = rect(40.0, 30.0, 100.0, 100.0);
     let g = Glass {
-        lens_px: 12.0,
+        lens: lens_of(12.0),
         ..bare(bar)
     };
     let hidden = rect(54.0, 30.0, 10.0, 100.0);
@@ -240,79 +232,47 @@ fn rim_shows_what_the_clip_hides() {
     );
 }
 
+/// Dark Regular's rim at the slider's middle, large: a line and a glow brightest at the top and the
+/// bottom, a tenth of it on the sides.
+const RIM: GlassRim = GlassRim {
+    line: [55.1, 20.4],
+    glow: [0.0, 12.5],
+    line_px: 1.0,
+    glow_px: 6.0,
+    side_power: 8.0,
+    floor: 0.1,
+};
+
 #[test]
-fn highlight_strongest_at_top_left() {
+fn rim_strongest_at_top_and_bottom() {
     let bar = rect(40.0, 40.0, 100.0, 100.0);
     let image = glass_image(BLACK, |s| {
         s.push_glass(Glass {
             radii: [20.0; 4],
-            highlight: glass_at(bar).highlight,
-            highlight_width_px: 2.0,
+            rim: RIM,
             ..bare(bar)
         });
     });
     let at = |x, y| image.pixel(x, y)[0];
-    // On the edge, along the axis from the top left corner to the bottom right one. The rounded
-    // corners start the arc about 6 px in.
-    let (top_left, top, right_corner) = (at(46, 46), at(80, 40), at(133, 46));
-    assert!(
-        top_left > top && top > right_corner,
-        "{top_left} {top} {right_corner}"
-    );
-    assert!(top_left > 200, "{top_left}");
-    assert_eq!(right_corner, 0, "nothing between 45% and 78% of the axis");
-    let bottom_right = at(133, 133);
-    assert!(
-        bottom_right > 60 && bottom_right < top_left,
-        "{bottom_right}"
-    );
-    assert_eq!(at(90, 90), 0, "none inside its width");
-    // Its width: two pixels in from the top edge, not a third.
-    assert!(at(70, 41) > 0);
-    assert_eq!(at(70, 42), 0);
+    // The first row in at the middle of each side.
+    let (top, bottom, left, right) = (at(90, 40), at(90, 139), at(40, 90), at(139, 90));
+    assert_eq!(top, bottom, "top and bottom alike");
+    assert_eq!(left, right, "the sides alike");
+    assert!(top > 40 && left < top / 3 && left > 0, "{top} and {left}");
+    // It falls inward, and the middle is the backdrop.
+    let inward: Vec<u8> = (0..20).map(|step| at(90, 40 + step)).collect();
+    assert!(inward.windows(2).all(|p| p[0] >= p[1]), "{inward:?}");
+    assert_eq!(at(90, 90), 0, "the middle is black");
 }
 
 #[test]
-fn light_and_border_draw_in_their_bands() {
+fn border_draws_in_its_band() {
     let bar = rect(40.0, 40.0, 100.0, 60.0);
-    let seen = |change: fn(&mut Glass)| {
-        let mut g = bare(bar);
-        change(&mut g);
-        glass_image(BLACK, |s| s.push_glass(g))
-    };
-    let specular = seen(|g| {
-        g.specular = GlassBand {
-            width_px: 3.0,
-            alpha: 0.95,
-        }
-    });
     let red = |image: &Image, x, y| image.pixel(x, y)[0];
-    assert!(
-        red(&specular, 90, 40) > 150 && red(&specular, 40, 70) > 150,
-        "top and left"
-    );
-    assert_eq!(
-        (red(&specular, 90, 99), red(&specular, 139, 70)),
-        (0, 0),
-        "bottom and right"
-    );
-    assert_eq!(red(&specular, 90, 43), 0, "3 px wide");
-    let glow = seen(|g| {
-        g.glow = GlassBand {
-            width_px: 10.0,
-            alpha: 0.45,
-        }
-    });
-    let inward: Vec<u8> = (0..12).map(|step| red(&glow, 90, 40 + step)).collect();
-    assert!(
-        inward.windows(2).all(|pair| pair[0] >= pair[1]),
-        "{inward:?}"
-    );
-    assert!(inward[0] > 100 && inward[10] == 0, "{inward:?}");
-    let border = seen(|g| {
-        g.border_width = 1.0;
-        g.border = Rgba(255, 255, 255, 128);
-    });
+    let mut g = bare(bar);
+    g.border_width = 1.0;
+    g.border = Rgba(255, 255, 255, 128);
+    let border = glass_image(BLACK, |s| s.push_glass(g));
     assert!(
         red(&border, 90, 40) > 150,
         "over the glass, not in its place"
@@ -320,11 +280,11 @@ fn light_and_border_draw_in_their_bands() {
     assert_eq!(red(&border, 90, 41), 0);
     // A band of no width adds nothing at an edge between pixels either.
     let mut half = bare(rect(40.5, 40.5, 100.0, 60.0));
-    half.specular.alpha = 1.0;
-    half.highlight = [GlassStop {
-        position: 0.0,
-        alpha: 1.0,
-    }; 5];
+    half.rim = GlassRim {
+        line: [255.0; 2],
+        glow: [255.0; 2],
+        ..NO_RIM
+    };
     half.border = WHITE;
     let image = glass_image(BLACK, |s| s.push_glass(half));
     assert_eq!(red(&image, 90, 40), 0, "half covered, and black");
@@ -350,46 +310,41 @@ fn dims_with_the_scene(light: fn(&mut Glass), at: (u32, u32)) {
 }
 
 #[test]
-fn darken_dims_the_glow() {
-    let glow = |g: &mut Glass| {
-        g.glow = GlassBand {
-            width_px: 10.0,
-            alpha: 0.45,
-        }
-    };
-    dims_with_the_scene(glow, (90, 41));
+fn darken_dims_the_tone_lift() {
+    let lift = |g: &mut Glass| g.tone = [0.5, 0.0, 0.0, 0.0];
+    dims_with_the_scene(lift, (90, 70));
 }
 
 #[test]
-fn darken_dims_the_specular_line() {
-    let specular = |g: &mut Glass| {
-        g.specular = GlassBand {
-            width_px: 3.0,
-            alpha: 0.95,
+fn darken_dims_the_rim() {
+    let rim = |g: &mut Glass| {
+        g.rim = GlassRim {
+            line: [200.0, 0.0],
+            ..RIM
         }
     };
-    dims_with_the_scene(specular, (90, 41));
+    dims_with_the_scene(rim, (90, 40));
 }
 
 #[test]
-fn border_draws_before_the_rim() {
-    // A black border and a white rim over the same band: the rim is on top.
+fn border_draws_over_the_rim() {
+    // An opaque black border and the rim over the same band: the border is on top.
     let both = |g: &mut Glass| {
         g.border_width = 2.0;
         g.border = BLACK;
-        g.highlight_width_px = 2.0;
-        g.highlight = [GlassStop {
-            position: 0.0,
-            alpha: 1.0,
-        }; 5];
+        g.rim = RIM;
     };
-    assert_eq!(lit_level(both, (90, 41), 0.0), 255);
+    assert_eq!(lit_level(both, (90, 41), 0.0), 0);
+    assert!(
+        lit_level(|g| g.rim = RIM, (90, 41), 0.0) > 0,
+        "the rim is there"
+    );
 }
 
 #[test]
 fn glass_draws_inside_its_clip() {
     let white = Glass {
-        tint: WHITE,
+        tone: WHITE_TONE,
         ..bare(rect(40.0, 40.0, 100.0, 60.0))
     };
     let image = glass_image(BLACK, |s| {
@@ -412,7 +367,7 @@ fn each_corner_takes_its_own_radius() {
     let image = glass_image(BLACK, |s| {
         s.push_glass(Glass {
             radii,
-            tint: WHITE,
+            tone: WHITE_TONE,
             ..bare(rect(40.0, 40.0, 100.0, 80.0))
         });
     });
@@ -465,25 +420,6 @@ fn a_shadow_under_glass_keeps_its_place() {
         assert!(levels_apart(a, b) <= 8, "({x}, {y}): {a:?} for {b:?}");
     }
     assert!(levels_apart(beside.pixel(110, 80), beside.pixel(146, 80)) > 60);
-}
-
-#[test]
-fn darken_dims_the_light() {
-    let bar = rect(40.0, 40.0, 100.0, 60.0);
-    let seen = |darken: f32| {
-        glass_image(BLACK, |s| {
-            s.set_darken(darken);
-            s.push_glass(Glass {
-                highlight: glass_at(bar).highlight,
-                highlight_width_px: 2.0,
-                ..bare(bar)
-            });
-        })
-        .pixel(42, 40)[0]
-    };
-    let (light, dark) = (seen(0.0), seen(0.5));
-    assert!(light > 200 && dark < light - 40, "{light} and {dark}");
-    assert_eq!(seen(1.0), 0, "nothing of a surface darkened whole is lit");
 }
 
 #[test]
@@ -542,9 +478,8 @@ fn two_places(at: [f32; 2], lens_px: f32, [left, right]: [Rgba; 2]) -> Image {
     scene.push_quad(plain(rect(450.0, 0.0, 450.0, 260.0), right));
     for x in at {
         scene.push_glass(Glass {
-            blur_px: 24.0,
-            lens_px,
-            ..bare(rect(x, 80.0, 27.0, 60.0))
+            lens: lens_of(lens_px),
+            ..blurred(rect(x, 80.0, 68.0, 60.0), 24.0)
         });
     }
     let plan = {
@@ -580,13 +515,13 @@ fn glass_never_samples_outside_subrect() {
         }
     };
     // The first at the left edge: what lies under each goes on past its place, over the other's, so
-    // only the scissor keeps each draw in its own.
+    // only the shrink's region keeps each in its own.
     let image = two_places([0.0, 750.0], 1.0, [RED, BLUE]);
-    keeps(&image, [0, 2, 24], [751, 760, 774]);
+    keeps(&image, [0, 2, 54], [751, 760, 804]);
     // The first at the right edge: its place is cut where the surface ends, and its last pixel
     // reads half of the texel past it, so only the clamp keeps that read out of the other's place.
-    let image = two_places([873.0, 0.0], 0.0, [RED, BLUE]);
-    keeps(&image, [0, 2, 24], [874, 897, 899]);
+    let image = two_places([832.0, 0.0], 0.0, [RED, BLUE]);
+    keeps(&image, [0, 2, 54], [845, 897, 899]);
 }
 
 #[test]
@@ -594,14 +529,14 @@ fn a_packed_place_blurs_as_alone() {
     // One region of a larger level, blurred in place with its neighbours full of another colour,
     // against the same texels blurred as an image of their own.
     let place = PixelRect {
-        x: 24,
-        y: 8,
+        x: 64,
+        y: 64,
         w: 61,
         h: 43,
     };
     let texel = |x: u32, y: u32| [(x * 4) as u8, (y * 5) as u8, ((x * y) % 251) as u8, 255];
     let alone = painted(Size { w: 61, h: 43 }, texel);
-    let half = Size { w: 120, h: 72 };
+    let half = Size { w: 160, h: 128 };
     let packed = painted(half, |x, y| {
         if place.columns().contains(&x) && place.rows().contains(&y) {
             texel(x - place.x, y - place.y)
@@ -609,68 +544,84 @@ fn a_packed_place_blurs_as_alone() {
             [255, 0, 255, 255]
         }
     });
-    for sigma in [3.0, 8.0, 12.0] {
-        let plan = level_plan(sigma);
-        let mut levels: Vec<Texels> = (0..4)
-            .map(|level| level_size(half, level))
-            .map(|size| Texels::zeroed(size.w, size.h))
-            .collect();
-        levels[0] = Texels::decoded(&packed);
-        for (pass, source) in plan.passes() {
-            let to = match pass {
-                Pass::Down => source + 1,
-                Pass::Up => source - 1,
-            };
-            let mut out = levels[usize::from(to)].clone();
-            let regions = (level_region(place, source), level_region(place, to));
-            let from = &levels[usize::from(source)];
-            let offset = plan.offset_texels();
-            run_pass(pass, (from, &mut out), regions, offset, Rounding::EachLevel);
-            levels[usize::from(to)] = out;
-        }
-        let (blurred, want) = (levels[0].encoded(), blur(&alone, plan));
-        for y in 0..place.h {
-            for x in 0..place.w {
+    let magenta = |size: Size| Texels::of_image(&Image::filled(size, [255, 0, 255, 255]));
+    let pass = |pass: Pass, from: &Texels, (source, to): (u8, u8)| {
+        let mut out = magenta(level_size(half, to));
+        let regions = (level_region(place, source), level_region(place, to));
+        run_pass(pass, (from, &mut out), regions, Rounding::EachLevel);
+        out
+    };
+    let mut level = Texels::of_image(&packed);
+    for rung in 1..=DEEPEST_LEVEL {
+        level = pass(Pass::Down, &level, (rung - 1, rung));
+        let to = rung_level(rung);
+        let (written, want) = (
+            pass(Pass::Up, &level, (rung, to)).to_image(),
+            blur(&alone, rung),
+        );
+        let corner = level_region(place, to);
+        for y in 0..want.height {
+            for x in 0..want.width {
                 assert_eq!(
-                    blurred.pixel(place.x + x, place.y + y),
+                    written.pixel(corner.x + x, corner.y + y),
                     want.pixel(x, y),
-                    "{plan:?} at ({x}, {y})"
+                    "rung {rung} at ({x}, {y})"
                 );
             }
         }
-        assert_eq!(
-            blurred.pixel(place.x - 1, place.y),
-            [255, 0, 255, 255],
-            "not written"
-        );
+        let beside = written.pixel(corner.x - 1, corner.y);
+        assert_eq!(beside, [255, 0, 255, 255], "rung {rung}: not written");
     }
 }
 
 #[test]
 fn nothing_past_the_reach_shows() {
-    // White content right of an edge that comes nearer to the bar over black: at the reach it shows
-    // on no pixel of the glass, whatever the lens, and well inside the bar it does.
-    let surface = Size { w: 400, h: 120 };
-    let bar = rect(20.0, 30.0, 60.0, 60.0);
-    for (blur_px, lens_px) in [(0.0, 0.0), (0.0, 9.0), (6.0, 7.0), (24.0, 12.0)] {
-        let g = Glass {
-            blur_px,
-            lens_px,
-            ..bare(bar)
-        };
-        let reach = reach_px(glass_plan(&g));
-        let shows = |x: f32| {
-            let mut scene = Scene::default();
-            scene.push_quad(plain(rect(x, 0.0, 400.0 - x, 120.0), WHITE));
-            scene.push_glass(g);
-            let image = render_glass(&scene, BLACK, surface, &ReferenceAtlases::new());
-            (20..80).any(|x| (30..90).any(|y| image.pixel(x, y) != [0, 0, 0, 255]))
-        };
-        assert!(
-            !shows(80.0 + reach),
-            "blur {blur_px}, lens {lens_px}: past {reach}"
-        );
-        assert!(shows(60.0), "blur {blur_px}, lens {lens_px}: under it");
+    // White content right of an edge that comes nearer to the glass over black. Past the reach it is on
+    // the page of no surface whose reach ends there, but the page holds one pixel more where the reach
+    // ends on an odd one, and an instance that meets the reach is drawn whole. So what the glass shows
+    // is held by the shrink's and the blur's clamps: at every place, odd and even, and every blur, white
+    // from the reach on shows on no pixel, and white well inside the reach does.
+    let surface = Size { w: 700, h: 120 };
+    let reads = [
+        (bare(rect(0.0, 0.0, 1.0, 1.0)), 0.0),
+        (blurred(rect(0.0, 0.0, 1.0, 1.0), 6.0), 7.0),
+        (blurred(rect(0.0, 0.0, 1.0, 1.0), 24.0), 12.0),
+        (blurred(rect(0.0, 0.0, 1.0, 1.0), 85.0), 0.0),
+    ];
+    for (g, lens_px) in reads {
+        for left in [20.0, 21.0] {
+            let g = Glass {
+                bounds: rect(left, 30.0, 60.0, 60.0),
+                lens: lens_of(lens_px),
+                ..g
+            };
+            let reach = glass_read_px(&g);
+            let end = left + 60.0;
+            let shows = |x: f32| {
+                let mut scene = Scene::default();
+                // Black over the whole surface but for the white from `x` on, as one instance that
+                // meets the reach.
+                scene.push_quad(Quad {
+                    border_width: surface.w as f32 - x,
+                    border: WHITE,
+                    ..plain(
+                        rect(
+                            x - 2_000.0,
+                            -3_000.0,
+                            2_000.0 + surface.w as f32 - x,
+                            6_000.0,
+                        ),
+                        BLACK,
+                    )
+                });
+                scene.push_glass(g);
+                let image = render_glass(&scene, BLACK, surface, &ReferenceAtlases::new());
+                (20..81).any(|x| (30..90).any(|y| image.pixel(x, y) != [0, 0, 0, 255]))
+            };
+            let what = format!("blur {}, lens {lens_px}, from {left}", g.blur_px);
+            assert!(!shows(end + reach), "{what}: past {reach}");
+            assert!(shows(end - 4.0 + reach / 3.0), "{what}: well inside it");
+        }
     }
 }
 
@@ -682,13 +633,66 @@ fn odd_surface_shows_no_clear_colour() {
     for blur_px in [0.0, 24.0] {
         let mut scene = Scene::default();
         scene.push_quad(plain(rect(0.0, 0.0, 401.0, 301.0), WHITE));
-        scene.push_glass(Glass {
-            blur_px,
-            ..bare(rect(201.0, 201.0, 200.0, 100.0))
+        scene.push_glass(if blur_px > 0.0 {
+            blurred(rect(201.0, 201.0, 200.0, 100.0), blur_px)
+        } else {
+            bare(rect(201.0, 201.0, 200.0, 100.0))
         });
         let image = render_glass(&scene, BLACK, surface, &ReferenceAtlases::new());
         for (x, y) in [(400, 250), (300, 300), (400, 300), (399, 299)] {
             assert_eq!(image.pixel(x, y), [255; 4], "blur {blur_px} at ({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn glass_at_the_edge_reads_the_page_alone() {
+    // A bar across the end of the surface, over a white page: its place ends where the surface does, so
+    // at no whole texel of the smaller levels. Between two rungs the read stays on the last texel of
+    // both; past the finer one's lies what no pass wrote, or another surface's.
+    for (i, blur_px) in [3.0, 8.0, 16.0, 24.0, 32.0, 60.0, 100.0]
+        .into_iter()
+        .enumerate()
+    {
+        for cut in 0..8 {
+            let surface = Size {
+                w: 300 + cut,
+                h: 200 + (3 * cut + i as u32) % 16,
+            };
+            let (w, h) = (surface.w as f32, surface.h as f32);
+            let mut scene = Scene::default();
+            scene.push_quad(plain(rect(0.0, 0.0, w, h), WHITE));
+            scene.push_glass(blurred(rect(0.0, h - 60.0, w, 60.0), blur_px));
+            let image = render_glass(&scene, BLACK, surface, &ReferenceAtlases::new());
+            for y in [surface.h - 60, surface.h - 1] {
+                for x in [0, surface.w / 2, surface.w - 2, surface.w - 1] {
+                    let what = format!("blur {blur_px} at ({x}, {y}) of {surface:?}");
+                    assert_eq!(image.pixel(x, y), [255; 4], "{what}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tiny_window_shows_no_dark_edge() {
+    // A white page in a window about half a texel of the smallest level wide, where a read held inside that
+    // level lies past the one texel of the finer one: what no pass wrote is black there. Up to the limit
+    // the surface draws its fallback, white here; past it the glass shows white alone.
+    for (blur_px, last) in [(8.0, 2), (16.0, 4), (30.0, 8), (60.0, 16), (120.0, 32)] {
+        for w in last - 1..=last + 1 {
+            let surface = Size { w, h: 200 };
+            let whole = rect(0.0, 0.0, w as f32, 200.0);
+            let mut scene = Scene::default();
+            scene.push_quad(plain(whole, WHITE));
+            scene.push_glass(Glass {
+                fallback: WHITE,
+                ..blurred(whole, blur_px)
+            });
+            let image = render_glass(&scene, BLACK, surface, &ReferenceAtlases::new());
+            let white = Image::filled(surface, [255; 4]);
+            let least = image.pixels.iter().min();
+            assert!(image == white, "blur {blur_px} on {w} px: {least:?}");
         }
     }
 }
@@ -760,9 +764,10 @@ fn one_pixel_scroll_changes_glass_no_more() {
 
 #[test]
 fn a_divider_keeps_its_weight() {
-    // A white line or quad 1 px thick over black, on each row in turn: the light of the glass's
-    // rows sums to one row's, not to two or none by the row it lies on.
-    let tables = crate::testing::reference::blend::srgb();
+    // A white line or quad 1 px thick over black, on each row in turn: a half-size pixel holds it as
+    // the mean of its two rows, half of white as the bytes go, and the glass reads that over two rows
+    // wherever the line lies: its whole weight, not twice it or none by the row.
+    let whole = 1.0;
     for (is_line, across) in [(false, false), (true, false), (false, true), (true, true)] {
         for at in 60..64u8 {
             let at = f32::from(at);
@@ -785,19 +790,18 @@ fn a_divider_keeps_its_weight() {
             });
             let lights = (40..100).map(|i| {
                 let [x, y] = if across { [70, i] } else { [i, 70] };
-                (i as f32 + 0.5, tables.decode(image.pixel(x, y)[0]))
+                (i as f32 + 0.5, f32::from(image.pixel(x, y)[0]) / 255.0)
             });
             let light: f32 = lights.clone().map(|(_, l)| l).sum();
             assert!(
-                (light - 1.0).abs() < 0.02,
+                (light - whole).abs() < 0.03,
                 "line {is_line}, across {across}, at {at}: {light}"
             );
-            // In one target pixel, the one that holds it, read back at the first surface pixel
-            // under it: so at its own row or the one before.
+            // In the one half-size pixel that holds it, whose centre is half a pixel from its own.
             let middle = lights.clone().map(|(i, l)| i * l).sum::<f32>() / light;
             let most = lights.map(|(_, l)| l).fold(0.0, f32::max);
             assert!(
-                (-0.02..1.02).contains(&(at + 0.5 - middle)) && most > 0.3,
+                (at + 0.5 - middle).abs() < 0.52 && most > 0.3,
                 "line {is_line}, across {across}, at {at}: middle {middle}, most {most}"
             );
         }
@@ -832,15 +836,16 @@ fn a_glyph_under_glass_is_its_mean() {
         });
         scene.push_glass(bare(rect(10.0, 10.0, 40.0, 40.0)));
         let image = render_glass(&scene, BLACK, Size { w: 60, h: 60 }, &atlases);
-        // Half in linear light is 188 encoded.
-        assert_eq!(image.pixel(24, 24)[0], 188, "at {x}");
+        // Half of white as the bytes go; the mean of the light would be 188.
+        assert_eq!(image.pixel(24, 24)[0], 128, "at {x}");
     }
 }
 
 #[test]
 fn a_glyph_keeps_its_edge_columns() {
-    // A glyph of full coverage, 8 px wide: the light of the glass's row over black sums to 8
-    // pixels' on an even and on an odd column, so neither its first nor its last column is lost.
+    // A glyph of full coverage, 8 px wide, over black. On an even column four half-size pixels hold
+    // it. On an odd one three are white and one on each side is half white, so neither its first nor
+    // its last column is lost: 8 px of white either way.
     let atlases = glyph_atlas(|_, _| 255);
     for x in [20.0, 21.0] {
         let mut scene = Scene::default();
@@ -851,11 +856,10 @@ fn a_glyph_keeps_its_edge_columns() {
         });
         scene.push_glass(bare(rect(10.0, 10.0, 40.0, 40.0)));
         let image = render_glass(&scene, BLACK, Size { w: 60, h: 60 }, &atlases);
-        let tables = crate::testing::reference::blend::srgb();
         let light = |at: fn(u32) -> (u32, u32)| -> f32 {
             let level = |i| {
                 let (x, y) = at(i);
-                tables.decode(image.pixel(x, y)[0])
+                f32::from(image.pixel(x, y)[0]) / 255.0
             };
             (10..50).map(level).sum()
         };
@@ -883,9 +887,8 @@ fn a_colour_glyph_under_glass_is_its_mean() {
         });
         scene.push_glass(bare(rect(10.0, 10.0, 40.0, 40.0)));
         let image = render_glass(&scene, BLACK, Size { w: 60, h: 60 }, &atlases);
-        // Half white and half nothing, blended straight and then weighed by the half alpha.
-        let want = image.pixel(24, 24)[0];
-        assert!((130..=140).contains(&want), "at {x}: {want}");
+        let want = 128;
+        assert_eq!(image.pixel(24, 24)[0], want, "at {x}");
         assert_eq!(
             image.pixel(25, 25)[0],
             want,
@@ -901,7 +904,7 @@ fn half_size_draws_keep_their_footprint() {
     let surface = Size { w: 120, h: 80 };
     let bar = rect(10.0, 10.0, 40.0, 60.0);
     let atlases = glyph_atlas(|_, _| 255);
-    let reach = reach_px(glass_plan(&bare(bar)));
+    let reach = glass_read_px(&bare(bar));
     let pushes: [(&str, PushAt); 3] = [
         ("line cap", |s, x| {
             s.push_line(Line {
@@ -935,103 +938,6 @@ fn half_size_draws_keep_their_footprint() {
             assert!(!shows(x), "{name} at {x}, past {reach}");
         }
         assert!(shows(44.0), "{name} under the bar shows");
-    }
-}
-
-#[test]
-fn thin_shapes_keep_the_footprint() {
-    // A thin shape is drawn wider than it is. One that ends at the reach shows on no pixel, on each
-    // side of the glass, at every place and thickness; nor does it where the rim of a clipped glass
-    // reads under the part the clip hides.
-    let bar = rect(40.0, 40.0, 80.0, 80.0);
-    let clips = [None, Some(rect(0.0, 0.0, 47.0, 160.0))];
-    for (clip, lens_px) in [(clips[0], 0.0), (clips[0], 13.0), (clips[1], 7.3)] {
-        let g = Glass {
-            lens_px,
-            ..bare(bar)
-        };
-        let shows = |side: usize, gap: f32, thick: f32, is_line: bool| {
-            let image = glass_image(BLACK, |s| {
-                if let Some(clip) = clip {
-                    s.push_clip(clip);
-                }
-                let r = s.glass_reach(&g).expect("it shows");
-                if clip.is_some() {
-                    s.pop_clip();
-                }
-                let at = match side {
-                    0 => r.x - gap - thick,
-                    1 => r.y - gap - thick,
-                    2 => r.x + r.w + gap,
-                    _ => r.y + r.h + gap,
-                };
-                let turned = |[x, y]: [f32; 2]| if side % 2 == 1 { [y, x] } else { [x, y] };
-                let middle = at + thick / 2.0;
-                if is_line {
-                    s.push_line(Line {
-                        from: turned([middle, 0.0]),
-                        to: turned([middle, 240.0]),
-                        width: thick,
-                        color: WHITE,
-                    });
-                } else {
-                    let ([x, y], [w, h]) = (turned([at, 0.0]), turned([thick, 240.0]));
-                    s.push_quad(plain(rect(x, y, w, h), WHITE));
-                }
-                if let Some(clip) = clip {
-                    s.push_clip(clip);
-                }
-                s.push_glass(g);
-                if clip.is_some() {
-                    s.pop_clip();
-                }
-            });
-            let right = if clip.is_some() { 47 } else { 120 };
-            (40..right).any(|x| (40..120).any(|y| image.pixel(x, y) != [0, 0, 0, 255]))
-        };
-        for side in 0..4 {
-            for (thick, is_line) in [0.25, 0.5, 1.0, 1.75]
-                .into_iter()
-                .zip([false; 4])
-                .chain([(1.0, true), (1.75, true)])
-            {
-                for step in 0..8 {
-                    let gap = step as f32 * 0.25;
-                    assert!(
-                        !shows(side, gap, thick, is_line),
-                        "side {side}, {thick} thick, line {is_line}, {gap} past the reach"
-                    );
-                }
-            }
-            // In the glass's outermost pixel it does show. With a lens the rim reads further in.
-            let near = lens_px > 0.0 || shows(side, -4.0, 1.0, false);
-            assert!(near, "side {side}: under the edge it shows");
-        }
-    }
-}
-
-#[test]
-fn a_small_glyph_keeps_to_its_source() {
-    // An empty glyph drawn at a quarter of its size, its neighbours in the atlas lit two texels
-    // past it: the mean of a target pixel at its edge reads none of them.
-    let mut atlases = ReferenceAtlases::new();
-    let lit = |i: u32| if i % 16 > 9 || i / 16 > 9 { 255 } else { 0 };
-    atlases.apply(&[
-        TextureUpload::Resize(16),
-        TextureUpload::region(Atlas::Grey, 0, 0, 16, 16, (0..256).map(lit).collect()),
-    ]);
-    for step in 0..8 {
-        let at = 20.0 + step as f32 * 0.25;
-        let mut scene = Scene::default();
-        scene.push_glyph(Glyph {
-            bounds: rect(at, at, 2.0, 2.0),
-            uv: rect(1.0, 1.0, 8.0, 8.0),
-            color: WHITE,
-        });
-        scene.push_glass(bare(rect(10.0, 10.0, 40.0, 40.0)));
-        let image = render_glass(&scene, BLACK, Size { w: 60, h: 60 }, &atlases);
-        let empty = |i: u32| image.pixel(i % 60, i / 60) == [0, 0, 0, 255];
-        assert!((0..3_600).all(empty), "at {at}");
     }
 }
 
@@ -1072,9 +978,10 @@ fn half_opaque_glass_is_half_of_each() {
 
 #[test]
 fn glass_thinner_than_its_bend_reads_itself() {
-    // A bar 20 px high, 10 dp at 2x, whose lens asks for 13.5 px and so for a bend of 27: each half
-    // of it mirrors its own half. It shows the red past neither edge, and each row shows the row
-    // the held lens says, so no edge row is smeared over others.
+    // A bar 20 px high, 10 dp at 2x, whose lens asks for a curve of 13.5 px and a band of 27: the
+    // band is held to half the side, 10, and the guard holds each read on its own half. It shows
+    // the red past neither edge, and each row shows the row the held lens says, so no edge row is
+    // smeared over others.
     let bar = rect(20.0, 60.0, 200.0, 20.0);
     let image = glass_image(RED, |s| {
         for row in 0..10u8 {
@@ -1083,7 +990,7 @@ fn glass_thinner_than_its_bend_reads_itself() {
             s.push_quad(plain(rect(0.0, y, 240.0, 2.0), Rgba(grey, grey, grey, 255)));
         }
         s.push_glass(Glass {
-            lens_px: 13.5,
+            lens: lens_of(13.5),
             ..bare(bar)
         });
     });
@@ -1091,8 +998,8 @@ fn glass_thinner_than_its_bend_reads_itself() {
         let [r, g, b, _] = image.pixel(120, 60 + u32::from(row));
         assert_eq!((r, g), (g, b), "row {row}: no red");
         let depth = f32::from(row.min(19 - row)) + 0.5;
-        let left = (1.0 - depth / 5.0).max(0.0);
-        let read = depth + 10.0 * left * left;
+        let left = (1.0 - depth / 13.5).max(0.0);
+        let read = depth + (10.0 * left * left).min((10.0 - depth).max(0.0));
         let from_top = if row < 10 { read } else { 20.0 - read };
         // The ramp at that place: 8 levels a pixel, its first row's middle 1 px down.
         let level = 40.0 + 8.0 * (from_top - 1.0);

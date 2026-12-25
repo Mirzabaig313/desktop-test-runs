@@ -10,9 +10,9 @@ license.workspace = true
 # wrapper built from the public API of framebind-core, framebind-widgets and framebind-plugin-demo only (see
 # docs/component-contract.md). Nothing here may reach into a framework crate's private items.
 [dependencies]
-framebind-core = { path = "../../crates/framebind-core", version = "0.1.0" }
-framebind-widgets = { path = "../../crates/framebind-widgets", version = "0.1.0" }
-framebind-plugin-demo = { path = "../../plugins/demo/rust", version = "0.1.0" }
+framebind-core = { path = "../../crates/framebind-core", version = "=0.1.0" }
+framebind-widgets = { path = "../../crates/framebind-widgets", version = "=0.1.0" }
+framebind-plugin-demo = { path = "../../plugins/demo/rust", version = "=0.1.0" }
 
 # The dev-dependencies the component contract names for a widget crate's tests: the tree, the
 # scene's colours and a font.

@@ -15,6 +15,11 @@ use crate::lab_property;
 /// A screen the lab property `debug.framebind.renderer` can ask an app to start on, with a key
 /// of the form `open=<name>`. It reaches the app only through [`AppConfig::with_lab_root`].
 ///
+/// The iPhone and the Mac take the same keys from the launch argument `--lab`, which any
+/// unsandboxed process of the user can pass on a Mac. The lab root's screen replaces the app's
+/// normal root, so an unlock screen there is skipped unless the lab root builds it too. An app
+/// that ships to users leaves [`RendererConfig::with_lab_override`] off.
+///
 /// The enum is `#[non_exhaustive]`: a lab root matches it with a fallback arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -45,6 +50,29 @@ pub enum LabScreen {
     /// platform call. The app's lab root gives that screen the host of the measure server its
     /// build trusts.
     Https,
+    /// `open=images`: the gallery's Images page as a screen of its own, for the comparison of
+    /// pictures against a native page: a hero, rows of photo thumbnails from the app's assets
+    /// and cards of the other picture sources. A fling scrolls the thumbnails.
+    Images,
+    /// `open=list`: the app's list page at its top, at rest.
+    List,
+    /// `open=list_flings`: the list page as for `open=list`, for a run with no person. The Apple
+    /// host flings it a fixed number of times; the other hosts send no fling of their own, so
+    /// there it is `open=list`.
+    ListFlings,
+    /// `open=text`: the app's page of mixed text, at rest.
+    Text,
+    /// `open=fields`: the app's page of text fields, with no field focused.
+    Fields,
+}
+
+/// What [`AppConfig::apply_lab_start`] took from a value.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LabStarted {
+    /// The screen the app starts on, when the value names one.
+    pub screen: Option<LabScreen>,
 }
 
 /// Builds an app around the root an app gave for a lab screen, with the host's text painter and
@@ -71,6 +99,9 @@ pub struct AppConfig {
     /// The app keeps its laid-out text on the move to the background
     /// ([`AppConfig::keep_text_in_background`]); false unless it said so.
     keep_text_in_background: bool,
+    /// The app keeps its pictures' encoded bytes through the background
+    /// ([`AppConfig::keep_pictures_in_background`]); false unless it said so.
+    keep_pictures_in_background: bool,
     /// The app accepts touches another app's window covers
     /// ([`AppConfig::accept_obscured_touches`]); false unless it said so.
     accept_obscured_touches: bool,
@@ -116,6 +147,7 @@ impl AppConfig {
             renderer: RendererConfig::new(),
             fling: FlingCurve::Host,
             keep_text_in_background: false,
+            keep_pictures_in_background: false,
             accept_obscured_touches: false,
             page_colors: None,
             platform_halves: Vec::new(),
@@ -180,24 +212,26 @@ impl AppConfig {
     /// host counts the key as an ignored pair and builds the normal root. An app that does not
     /// allow the lab override never has the property read.
     ///
+    /// On the iPhone and the Mac the launch argument `--lab open=<name>` names the screen, and on
+    /// a Mac any unsandboxed process of the user can pass it. `root(screen)` replaces the app's
+    /// normal root, so an unlock screen there is skipped unless the lab root builds it too. An
+    /// app that ships to users leaves the lab override off.
+    ///
     /// ```
     /// use framebind_host::{AppConfig, LabScreen};
     /// use framebind_render::renderer_config::RendererConfig;
     /// use framebind_core::View;
+    /// use framebind_gallery::LabStart;
     ///
     /// let config = AppConfig::new(framebind_gallery::gallery)
     ///     .with_renderer(RendererConfig::new().with_lab_override(true))
     ///     .with_lab_root(|screen| match screen {
-    ///         LabScreen::SmallChangeAtRest => {
-    ///             Box::new(framebind_gallery::gallery_on_small_change_at_rest()) as Box<dyn View>
-    ///         }
-    ///         LabScreen::CardFeed => Box::new(framebind_gallery::gallery_on_card_feed()),
-    ///         LabScreen::StackedSheets => {
-    ///             Box::new(framebind_gallery::gallery_on_stacked_sheets())
-    ///         }
-    ///         LabScreen::Transition => Box::new(framebind_gallery::gallery_on_transition()),
-    ///         LabScreen::IslandDialog => Box::new(framebind_gallery::gallery_on_island_dialog()),
-    ///         _ => Box::new(framebind_gallery::gallery()),
+    ///         LabScreen::SmallChangeAtRest => LabStart::SmallChangeAtRest.root(),
+    ///         LabScreen::CardFeed => LabStart::CardFeed.root(),
+    ///         LabScreen::StackedSheets => LabStart::StackedSheets.root(),
+    ///         LabScreen::Transition => LabStart::Transition.root(),
+    ///         LabScreen::IslandDialog => LabStart::IslandDialog.root(),
+    ///         _ => Box::new(framebind_gallery::gallery()) as Box<dyn View>,
     ///     });
     /// # let _ = config;
     /// ```
@@ -231,6 +265,32 @@ impl AppConfig {
             info(&lab_property::warning_line(ignored));
         }
         config
+    }
+
+    /// This config for a lab start `value` that may choose a page and the frame report and
+    /// nothing else (`open`, `dim=blend` beside `open=s7`, `report`): the launch argument of the
+    /// Apple host, which a release build reads. The value is the lab property's, read by the same
+    /// parser. It is taken whole or refused whole: `None`, with the config unchanged, for a value
+    /// with any pair the parser ignores, any other key, no key at all, a screen no lab root
+    /// opens, and an app that does not allow the lab override. It logs nothing.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apply_lab_start(self, value: &[u8]) -> (AppConfig, Option<LabStarted>) {
+        let merged = lab_property::merge(self.renderer, value);
+        let taken = self.renderer.allows_lab_override()
+            && lab_property::parse(value).chooses_a_start_only()
+            && merged.ignored == 0
+            && (merged.screen.is_none() || self.lab_root.is_some());
+        if !taken {
+            return (self, None);
+        }
+        let (config, _) = self
+            .with_renderer(merged.renderer)
+            .open_screen(merged.screen);
+        let started = LabStarted {
+            screen: merged.screen,
+        };
+        (config, Some(started))
     }
 
     /// Builds the lab root for `screen`, when there is one to open and the app gave a lab root.
@@ -279,6 +339,37 @@ impl AppConfig {
     /// Whether the app keeps its text on the move to the background.
     pub(crate) fn keeps_text_in_background(&self) -> bool {
         self.keep_text_in_background
+    }
+
+    /// Keeps the encoded bytes of the pictures on screen through the move to the background, so
+    /// they come back on the return without being read again (a file, an asset, a network
+    /// fetch through the app's loader).
+    ///
+    /// By default the move to the background takes every picture off the GPU and drops it with
+    /// its key, its pixels and its encoded bytes, wiped; the return reads and decodes each
+    /// picture on screen again from its source. With this call the textures and pixels still
+    /// go, and the pictures drawn in the last two frames keep their encoded bytes, wiped when
+    /// they drop and at most `MAX_KEPT_ENCODED_BYTES` in all
+    /// ([`App::set_keep_pictures_in_background`](framebind_core::App::set_keep_pictures_in_background)).
+    /// A lock ([`wipe_sensitive`](framebind_core::wipe_sensitive)) drops them whatever this
+    /// says. [`AppConfig::keep_text_in_background`] does not keep pictures; the two switches are
+    /// apart.
+    ///
+    /// ```
+    /// use framebind_host::AppConfig;
+    ///
+    /// let config = AppConfig::new(framebind_gallery::gallery).keep_pictures_in_background();
+    /// # let _ = config;
+    /// ```
+    #[must_use]
+    pub fn keep_pictures_in_background(mut self) -> AppConfig {
+        self.keep_pictures_in_background = true;
+        self
+    }
+
+    /// Whether the app keeps its pictures' encoded bytes through the background.
+    pub(crate) fn keeps_pictures_in_background(&self) -> bool {
+        self.keep_pictures_in_background
     }
 
     /// Turns off the Android host's drop of obscured touches, for an app whose users rely on a
@@ -364,7 +455,7 @@ impl AppConfig {
     ///
     /// impl PlatformHalf for Echo {
     ///     fn channel(&self) -> Channel {
-    ///         Channel::new("example.echo")
+    ///         Channel::plain("example.echo")
     ///     }
     ///
     ///     fn call(&self, call: HalfCall) {

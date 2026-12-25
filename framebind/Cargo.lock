@@ -211,9 +211,9 @@ dependencies = [
 
 [[package]]
 name = "blocking"
-version = "1.7.0"
+version = "1.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa"
+checksum = "e83f8d02be6967315521be875afa792a316e28d57b5a2d401897e2a7921b7f21"
 dependencies = [
  "async-channel",
  "async-task",
@@ -555,8 +555,15 @@ dependencies = [
  "framebind-apple",
  "framebind-core",
  "framebind-gallery",
+ "framebind-host",
  "framebind-look-glass",
+ "framebind-plugin-connectivity-apple",
+ "framebind-plugin-demo-apple",
+ "framebind-plugin-file-picker-apple",
+ "framebind-plugin-https-apple",
+ "framebind-plugin-live-update-apple",
  "framebind-test",
+ "framebind-text",
  "framebind-widgets",
 ]
 
@@ -568,6 +575,11 @@ dependencies = [
  "framebind-desktop",
  "framebind-gallery",
  "framebind-look-glass",
+ "framebind-plugin-connectivity-desktop",
+ "framebind-plugin-demo-desktop",
+ "framebind-plugin-file-picker-desktop",
+ "framebind-plugin-https-desktop",
+ "framebind-plugin-live-update-desktop",
  "framebind-test",
  "framebind-widgets",
 ]
@@ -595,10 +607,11 @@ version = "0.1.0"
 name = "framebind-linux"
 version = "0.1.0"
 dependencies = [
- "async-io",
+ "blocking",
  "framebind-core",
  "framebind-gallery",
  "framebind-host",
+ "framebind-portal",
  "framebind-render",
  "framebind-test",
  "framebind-text",
@@ -887,6 +900,7 @@ dependencies = [
  "framebind-gallery",
  "framebind-host",
  "framebind-render",
+ "framebind-test",
  "framebind-text",
  "windows",
 ]

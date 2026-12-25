@@ -70,6 +70,17 @@ impl InstanceSink for Collect {
     fn placed_glass(&mut self, surface: &PlacedGlass, clip: Rect, reach: Option<Bounds>) {
         self.instance(Kind::Glass, &surface.instance, clip, reach);
     }
+
+    /// The bytes the hash reads; the slot, which it folds in, is not timed apart.
+    fn picture(
+        &mut self,
+        instance: &PictureInstance,
+        _slot: TextureSlot,
+        clip: Rect,
+        reach: Option<Bounds>,
+    ) {
+        self.instance(Kind::Picture, instance, clip, reach);
+    }
 }
 
 /// Microseconds a frame takes on average over `TIMED_FRAMES`, after the warm-up.

@@ -18,18 +18,20 @@ use super::partial::{
     PartialRedraw, PassCommands, PassHandles, PassRequest, PassTarget, begin_pass_with_state,
     choose_pass,
 };
+use super::pictures::{PictureCopies, picture_copies, stage_frame, texture_push};
 use super::present_region::{PresentRegion, PresentTarget, select_present_region};
 use super::present_time::chain_present_time;
 use super::purge::clear_now;
 use super::{VulkanBackend, WAIT_TIMEOUT_NS, vk_err};
 use crate::backend::{Atlas, FrameStats, RenderError, TextureUpload, WARN_RING_OVERFLOW};
 use crate::color::Rgba;
-use crate::damage::FrameFacts;
+use crate::damage::{FrameFacts, atlas_uploaded};
 use crate::draw_plan::GlassForm;
+use crate::draw_plan::PictureTextures;
 use crate::draw_plan::{
-    BindLayout, DrawPlan, FrameLayout, PackRequest, PackedFrame, PackingAsk, SEQUENCE_BASE_OFFSET,
-    SkippedFrame, Step, choose_packing, lab_users_run, opaque_path_ready, pack_frame, plan_draws,
-    replay_skip_counts_warning, skip_counts_warning,
+    BindLayout, DrawPlan, FrameLayout, PackRequest, PackedFrame, PackingAsk, PlannedFrame,
+    SEQUENCE_BASE_OFFSET, SkippedFrame, Step, choose_packing, lab_users_run, opaque_path_ready,
+    pack_frame, plan_draws, replay_skip_counts_warning, skip_counts_warning,
 };
 use crate::frame::{AtlasUse, PassPlan};
 use crate::geometry::Size;
@@ -79,6 +81,14 @@ struct BatchView {
     viewport: vk::Viewport,
     atlases: AtlasUse,
     pipeline_set: PipelineSet,
+}
+
+/// What the frame's command buffer uploads before its render pass: the plans of both glyph
+/// atlases, the picture steps with their staging regions, and the staging buffer that holds them.
+pub(super) struct FrameUploads<'a> {
+    atlases: [&'a UploadPlan<'a>; 2],
+    pictures: (&'a [TextureUpload], &'a PictureCopies<'a>),
+    staging: vk::Buffer,
 }
 
 /// The viewport that covers a surface of `extent`.
@@ -136,6 +146,9 @@ impl FrameOps for Draw<'_> {
         }?;
         // SAFETY: the wait returned `Ok`, before `write_instances` writes the slot again.
         unsafe { self.backend.wipe_stranded_tail(frame) };
+        // SAFETY: the wait returned `Ok`: the frame's last submission, which recorded the clears of
+        // the picture textures it released, is done.
+        unsafe { self.backend.settle_pictures(frame) };
         Ok(())
     }
 
@@ -227,6 +240,7 @@ impl FrameOps for Draw<'_> {
         unsafe { b.finish_check_frame(frame) };
         Ok(FrameStats {
             record_and_submit_us: u32::try_from(elapsed.as_micros()).unwrap_or(u32::MAX),
+            ..FrameStats::default()
         })
     }
 
@@ -349,6 +363,8 @@ impl VulkanBackend {
             max_side,
             grey.staging_bytes,
         );
+        // The picture creates' pixels follow the colour atlas's bytes in the same buffer.
+        let pictures = picture_copies(uploads, color.staging_bytes);
         for &w in grey.warnings.iter().chain(&color.warnings) {
             self.warn(w);
         }
@@ -362,9 +378,10 @@ impl VulkanBackend {
             // SAFETY: frame `fi`'s fence was waited on (this function's contract), so the
             // copies that read its last upload's bytes have finished: they can be wiped, and
             // the buffer replaced and written.
-            let staging_buffer = self.frames[fi].staging.stage(
-                color.staging_bytes,
-                grey.regions.iter().chain(&color.regions),
+            let staging_buffer = stage_frame(
+                &mut self.frames[fi].staging,
+                [&grey, &color],
+                &pictures,
                 |slot, bytes, shrink| ensure_staging(gpu, slot, bytes, shrink),
             )?;
 
@@ -385,8 +402,12 @@ impl VulkanBackend {
             // SAFETY: frame `fi`'s fence was waited on and `image` was acquired (this function's
             // contract); no command buffer of this backend is recording.
             self.begin_check_frame(fi, image);
-            let (cmd, viewport, draws) =
-                self.begin_frame_commands(fi, image, request, &grey, &color, staging_buffer)?;
+            let uploads = FrameUploads {
+                atlases: [&grey, &color],
+                pictures: (uploads, &pictures),
+                staging: staging_buffer,
+            };
+            let (cmd, viewport, draws) = self.begin_frame_commands(fi, image, request, uploads)?;
             let atlases = AtlasUse::existing(self);
             // SAFETY: `cmd` is recording inside the frame's render pass, which
             // `begin_frame_commands` began (it also reset the frame's occlusion query, outside the
@@ -520,8 +541,8 @@ impl VulkanBackend {
         Ok(())
     }
 
-    /// Resets and begins frame `fi`'s command buffer, records the atlas uploads from
-    /// `staging_buffer`, and begins the render pass into `image` (`begin_frame_pass`): the depth
+    /// Resets and begins frame `fi`'s command buffer, records the atlas uploads and the picture
+    /// steps from the frame's staging buffer, and begins the render pass into `image` (`begin_frame_pass`): the depth
     /// pass for a depth frame, else as `request` says (the pass that clears the surface, or the
     /// pass that loads the image and clears the region's box), with its viewport and scissor.
     /// Returns the command buffer, the viewport (the whole surface in every case) and whether the
@@ -537,10 +558,13 @@ impl VulkanBackend {
         fi: usize,
         image: u32,
         request: PassRequest,
-        grey: &UploadPlan<'_>,
-        color: &UploadPlan<'_>,
-        staging_buffer: vk::Buffer,
+        uploads: FrameUploads<'_>,
     ) -> Result<(vk::CommandBuffer, vk::Viewport, bool), RenderError> {
+        let FrameUploads {
+            atlases: [grey, color],
+            pictures: (steps, pictures),
+            staging: staging_buffer,
+        } = uploads;
         // SAFETY (whole body): the device is valid; the frame's previous submission has
         // finished (caller), so its command buffer is free to reset and record. An atlas whose
         // `initialized` is set is in `SHADER_READ_ONLY_OPTIMAL` when `cmd` runs: every earlier
@@ -551,7 +575,9 @@ impl VulkanBackend {
             let d = &self.gpu.device;
             let cmd = self.frames[fi].cmd;
             // None, as in `submit`, is an out-of-date surface.
-            let sc = self.swapchain.as_ref().ok_or(RenderError::OutOfDate)?;
+            if self.swapchain.is_none() {
+                return Err(RenderError::OutOfDate);
+            }
             d.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())
                 .map_err(vk_err)?;
             let begin = vk::CommandBufferBeginInfo::default()
@@ -576,6 +602,11 @@ impl VulkanBackend {
             if let Some(atlas) = self.color_atlas.as_mut() {
                 atlas.record_uploads(d, cmd, staging_buffer, color);
             }
+            // SAFETY: `cmd` is frame `fi`'s, recording outside a render pass; the frame's fence was
+            // waited on and its pictures settled (`wait_fence`); `staging_buffer` holds `pictures`,
+            // made from `steps` (`record`).
+            self.apply_pictures((fi, cmd), staging_buffer, steps, pictures)?;
+            let sc = self.swapchain.as_ref().ok_or(RenderError::OutOfDate)?;
             if let Some(retention) = self
                 .retention
                 .as_mut()
@@ -695,7 +726,8 @@ impl VulkanBackend {
 
     /// What partial redraw needs to know about the frame about to be packed: `Some` only with
     /// the path on, a swapchain, and the app's own frame ([`PartialRedraw::frame_facts`]). An
-    /// atlas upload in the frame is a change the instances do not show.
+    /// atlas upload in the frame is a change the instances do not show; a picture upload is not
+    /// one ([`atlas_uploaded`]).
     fn partial_facts(&mut self, clear: Rgba, uploads: &[TextureUpload]) -> Option<FrameFacts> {
         // `Ordinary` is the app's own frame, and the only kind the lab's passes run for; every
         // other kind is a frame of the retention check.
@@ -706,7 +738,7 @@ impl VulkanBackend {
             w: sc.extent.width,
             h: sc.extent.height,
         };
-        partial.frame_facts(app_frame, surface, clear, !uploads.is_empty())
+        partial.frame_facts(app_frame, surface, clear, atlas_uploaded(uploads))
     }
 
     /// What the frame just hashed into `image` redraws: a region only when the frame was hashed
@@ -772,7 +804,9 @@ impl VulkanBackend {
             // (`write_instances`), `frame_layout` and `runs` are the ones `write_instances`
             // packed, and `query` was reset in `cmd` before that pass (`start_frame`) and is
             // not active: `draw_batches_with` begins it once.
-            unsafe { self.draw_own_batches_with(cmd, scene, offsets, view, query) };
+            let planned = unsafe { self.draw_own_batches_with(cmd, scene, offsets, view, query) };
+            // The app's own frame alone counts its missing pictures, once.
+            self.note_planned_pictures(planned);
         } else if let Some(query) = query {
             // SAFETY: `cmd` is recording inside the render pass and the query was reset before it
             // (this function's contract), and nothing began it: no batch was drawn.
@@ -800,13 +834,14 @@ impl VulkanBackend {
             atlases,
             pipeline_set,
         };
-        // SAFETY: this function's contract; no query is passed.
-        unsafe { self.draw_own_batches_with(cmd, scene, offsets, view, None) };
+        // SAFETY: this function's contract; no query is passed. A lab pass counts no missing
+        // picture: the app's frame does.
+        let _ = unsafe { self.draw_own_batches_with(cmd, scene, offsets, view, None) };
     }
 
     /// Draws the backend's own frame: [`VulkanBackend::draw_batches_with`] with the layout the
     /// packer gave the frame (`frame_layout`) and its runs (`runs`), which are taken out of `self`
-    /// for the call and put back.
+    /// for the call and put back. Returns what the draw plan found of the pictures.
     ///
     /// # Safety
     /// As [`VulkanBackend::draw_batches_with`], with the frame's ring slice holding `offsets` and
@@ -818,7 +853,7 @@ impl VulkanBackend {
         offsets: [(u64, u32); ARRAYS],
         view: BatchView,
         query: Option<PassBQuery>,
-    ) {
+    ) -> PlannedFrame {
         // Taken out of `self` while `draw_batches_with` borrows the rest; put back below. Moving
         // the `Vec` moves no heap memory.
         let runs = std::mem::take(&mut self.runs);
@@ -829,8 +864,9 @@ impl VulkanBackend {
         };
         // SAFETY: this function's contract: the ring slice holds `offsets` and the backend's own
         // layout and runs describe it; the rest is the caller's.
-        unsafe { self.draw_batches_with(cmd, scene, packed, view, query) };
+        let planned = unsafe { self.draw_batches_with(cmd, scene, packed, view, query) };
         self.runs = runs;
+        planned
     }
 
     /// Records the draws of `scene`'s batches into `cmd`, from the ring offsets and counts
@@ -866,13 +902,15 @@ impl VulkanBackend {
             atlases,
             pipeline_set,
         };
-        // SAFETY: this function's contract; no query is passed.
-        unsafe { self.draw_batches_with(cmd, scene, packed, view, None) };
+        // SAFETY: this function's contract; no query is passed. A lab pass counts no missing
+        // picture: the app's frame does.
+        let _ = unsafe { self.draw_batches_with(cmd, scene, packed, view, None) };
     }
 
     /// [`VulkanBackend::draw_batches`] with `query`, when there is one, round pass B: begun
     /// before the first step that binds a pass B pipeline and ended after the last step
     /// ([`PassBMarks`]); a frame with no pass B step begins and ends it with nothing between.
+    /// Returns what the draw plan found of the pictures: the slots it drew nothing for.
     ///
     /// # Safety
     /// As [`VulkanBackend::draw_batches`], and `query`, when given, was reset earlier in `cmd`,
@@ -884,7 +922,7 @@ impl VulkanBackend {
         packed: PackedFrame<'_>,
         view: BatchView,
         query: Option<PassBQuery>,
-    ) {
+    ) -> PlannedFrame {
         let BatchView {
             viewport,
             atlases,
@@ -910,11 +948,17 @@ impl VulkanBackend {
             counts: packed.offsets.map(|(_, count)| count),
             runs: packed.runs,
             routes: &self.line_routes,
+            // The slots with a texture now: before the frame's own picture steps for a lab pass that
+            // runs ahead of them, after them for the frame and the passes recorded after it.
+            textures: PictureTextures {
+                pictures: &scene.pictures,
+                held: self.pictures.held(),
+            },
         };
         let this = &*self;
         let device = &this.gpu.device;
         let mut marks = PassBMarks::new(query);
-        plan_draws(&plan, &batches, &mut |step| {
+        let planned = plan_draws(&plan, &batches, &mut |step| {
             if let Some(query) = marks.before(&step) {
                 // SAFETY: `cmd` is recording inside the layout's render pass, the query was
                 // reset earlier in `cmd` outside any pass and is not active (the caller), and
@@ -930,6 +974,7 @@ impl VulkanBackend {
         // begun by the walk above, or is begun here, exactly when `marks` says so.
         unsafe { marks.finish().record(device, cmd) };
         self.batches = batches;
+        planned
     }
 
     /// Carries out one step of a frame's plan: binds a pipeline with its layout, viewport and
@@ -995,6 +1040,37 @@ impl VulkanBackend {
                 // (caller): `plan_draws` holds every draw to the kept counts (`kept`, `draw_slots`)
                 // whatever a batch or a run says.
                 unsafe { d.cmd_draw(cmd, 4, count, 0, first) };
+            }
+            Step::Texture(slot) => {
+                // The plan gives this step only for a slot in `PictureTextures::held`, which has a
+                // texture until the next picture steps are applied, after the draws.
+                let Some((set, size)) = self.picture_texture(slot) else {
+                    debug_assert!(false, "the plan names a slot with no texture");
+                    return;
+                };
+                let push = texture_push([pushes.grey[0], pushes.grey[1]], size);
+                // SAFETY: `cmd` is recording inside the render pass with the picture pipeline
+                // bound (caller: the plan binds it before this step), whose layout is
+                // `glyph_layout`; the push is 16 bytes at offset 0 of the layout's one range, for
+                // the vertex stage it names, and `set` is a set of the atlases' layout, written
+                // to name the slot's texture, which lives until a fence after this frame.
+                unsafe {
+                    d.cmd_push_constants(
+                        cmd,
+                        p.glyph_layout,
+                        vk::ShaderStageFlags::VERTEX,
+                        0,
+                        bytemuck::bytes_of(&push),
+                    );
+                    d.cmd_bind_descriptor_sets(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        p.glyph_layout,
+                        0,
+                        &[set],
+                        &[],
+                    );
+                }
             }
         }
     }

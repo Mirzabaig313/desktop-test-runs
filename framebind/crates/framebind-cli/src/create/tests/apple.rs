@@ -364,6 +364,17 @@ fn the_plists_carry_the_apps_names() {
     );
 }
 
+/// Without the key an iPhone runs the frame timer at 60 Hz at most, on a 120 Hz screen too.
+#[test]
+fn iphone_apps_may_draw_at_120_hz() {
+    let files = app_for("ios,mac");
+    let key = "<key>CADisableMinimumFrameDurationOnPhone</key>\n\t<true/>";
+    let gallery = include_str!("../../../../../apple/Gallery/Info.plist");
+    assert!(text(&files, "apple/App/iOS/Info.plist").contains(key));
+    assert!(gallery.contains(key), "the gallery");
+    assert!(!text(&files, "apple/App/macOS/Info.plist").contains(key));
+}
+
 #[test]
 fn the_privacy_manifest_marks_the_frameworks_part() {
     let files = app_for("ios");

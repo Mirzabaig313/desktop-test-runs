@@ -14,7 +14,7 @@ use framebind_test::{Finder, TestApp};
 
 use super::super::premul;
 use super::{assert_follows_theme_without_rebuild, glyph_colors, height_of, phone_app};
-use crate::{NoticeTone, SPACE, column, notice, show_when, theme};
+use crate::{NoticeTone, SPACE, column, default_theme, notice, show_when};
 
 const MESSAGE: &str = "Wrong password. Try again.";
 
@@ -124,7 +124,7 @@ fn a_danger_notice_uses_the_danger_roles() {
     for dark in [false, true] {
         app.app_mut().set_system_dark(dark);
         app.frame();
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         assert!(
             quad_fills(&app).contains(&premul(c.danger_container)),
             "the box is the danger container, dark {dark}"
@@ -136,7 +136,7 @@ fn a_danger_notice_uses_the_danger_roles() {
         );
     }
     let info = phone_app(|| column((notice(MESSAGE),)));
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     assert!(quad_fills(&info).contains(&premul(c.fill)), "info: Fill");
     assert!(!quad_fills(&info).contains(&premul(c.danger_container)));
     assert!(
@@ -155,7 +155,7 @@ fn the_button_shows_its_press_on_either_tone() {
         for dark in [false, true] {
             app.app_mut().set_system_dark(dark);
             app.frame();
-            let c = theme(dark).colors;
+            let c = default_theme(dark).colors;
             assert!(
                 !quad_fills(&app).contains(&premul(c.fill_pressed)),
                 "{tone:?}"
@@ -188,7 +188,7 @@ fn the_action_is_a_named_button() {
     assert_eq!(app.nodes(&Finder::label("Try again")).len(), 1, "read once");
     // Drawn at the look's control height, and tapped over its smallest target: a touch just
     // above the drawn box, inside the target, taps it.
-    let controls = theme(false).controls;
+    let controls = default_theme(false).controls;
     let b = found.bounds_dp;
     assert!(b.y1 - b.y0 + 0.01 >= f64::from(controls.control_height));
     let reach = (controls.min_target - (b.y1 - b.y0) as f32) / 2.0;

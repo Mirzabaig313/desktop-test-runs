@@ -14,15 +14,18 @@ use std::ptr::NonNull;
 
 use framebind_host::app_config::check_zero_on_free;
 use framebind_host::handles;
+use framebind_host::host::Log;
 use framebind_host::host::init::init_guarded;
+use framebind_host::lab_property::MAX_PROP_VALUE_BYTES;
 use framebind_host::utf16::MAX_TEXT_UNITS;
 use framebind_text::unwind::drop_panic_payload;
 
 use crate::back::SwipeArgs;
-use crate::codes::{CURSOR_DEFAULT, MAX_IME_QUERY_UNITS};
+use crate::codes::{CURSOR_DEFAULT, LAB_OFF, MAX_IME_QUERY_UNITS};
 use crate::fonts::{self, FontEntry};
 use crate::host::{AppleHost, create_with};
 use crate::ime::{WireEditorInfo, WireRect, WireRequest};
+use crate::lab::LabRun;
 use crate::log::{self, LogFn, error_log, info_log};
 use crate::scroll::ScrollArgs;
 use crate::touch::TouchArgs;
@@ -152,17 +155,57 @@ fn host_of(handle: i64) -> Option<HostRef> {
     handles::lookup(handle).map(HostRef)
 }
 
-/// The steps of `framebind_host_create` after the process-wide installs: check the shell's
-/// values, read the fonts, get the app's config, build the host, hand out its handle. A refusal
-/// is one fixed line on the shell's log and a 0.
+/// A lab value as the shell passed it, unread.
+#[derive(Clone, Copy)]
+struct LabValue {
+    utf8: *const u8,
+    len: usize,
+}
+
+/// The line for a lab value that is refused. It holds nothing of the value.
+const BAD_LAB_VALUE_LINE: &str = "lab_error=BadValue";
+
+/// `config` with the lab value applied, and the lab run it starts. An app that does not allow the
+/// lab override is left as it is and its value is not read. A null value, one of 92 bytes or more
+/// (refused by its length, unread) and one [`AppConfig::apply_lab_start`] refuses leave the
+/// config as it is and write one fixed line to `errors`: the app then starts as without a value.
 ///
 /// # Safety
-/// As `framebind_host_create`.
+/// `lab`'s pointer is null or points to `len` bytes readable for the call.
+unsafe fn start_lab(
+    config: AppConfig,
+    lab: Option<LabValue>,
+    errors: &Log,
+) -> (AppConfig, Option<LabRun>) {
+    let Some(lab) = lab.filter(|_| config.renderer().allows_lab_override()) else {
+        return (config, None);
+    };
+    let value = if lab.utf8.is_null() || lab.len >= MAX_PROP_VALUE_BYTES {
+        &[]
+    } else {
+        // SAFETY: the pointer is not null and, by the caller's duty, `len` bytes are readable for
+        // the call; `len` is under the limit, so the size fits an `isize`. The slice ends here.
+        unsafe { std::slice::from_raw_parts(lab.utf8, lab.len) }
+    };
+    let (config, started) = config.apply_lab_start(value);
+    if started.is_none() {
+        errors(BAD_LAB_VALUE_LINE);
+    }
+    (config, started.map(|started| LabRun::new(started.screen)))
+}
+
+/// The steps of `framebind_host_create` and `framebind_host_create_lab` after the process-wide
+/// installs: check the shell's values, read the fonts, get the app's config, build the host, hand
+/// out its handle. A refusal is one fixed line on the shell's log and a 0.
+///
+/// # Safety
+/// As `framebind_host_create`, and for `lab` as [`start_lab`].
 unsafe fn create(
     fonts: *const FontEntry,
     n: usize,
     locale: *const u8,
     locale_len: usize,
+    lab: Option<LabValue>,
     sink: Option<LogFn>,
 ) -> i64 {
     let info = info_log(sink);
@@ -197,7 +240,12 @@ unsafe fn create(
             return 0;
         }
     };
-    create_with(config, collected, info, errors).map_or(0, hand_out)
+    // SAFETY: the caller's duty for `lab`.
+    let (config, run) = unsafe { start_lab(config, lab, &errors) };
+    create_with(config, collected, info, errors).map_or(0, |mut host| {
+        host.set_lab(run);
+        hand_out(host)
+    })
 }
 
 /// The panic hook and the page lock, installed once per process before the app is built, so a
@@ -244,7 +292,51 @@ pub unsafe extern "C" fn framebind_host_create(
         #[cfg(not(test))]
         install_process_wide(log);
         // SAFETY: the caller's duty.
-        unsafe { create(fonts, n, locale, locale_len, log) }
+        unsafe { create(fonts, n, locale, locale_len, None, log) }
+    })
+}
+
+/// [`framebind_host_create`] with a lab value: the text of the shell's `--lab` launch argument,
+/// which chooses the page the app starts on and turns the frame report on or off (`open=list`,
+/// `report=0`, joined by commas), and nothing else. The app starts whatever the value is; one that
+/// is refused writes the fixed line `lab_error=BadValue`, and an app that did not ask for lab
+/// starts does not read it. A host started on a value answers `framebind_host_lab_tick`.
+///
+/// # Safety
+/// As [`framebind_host_create`], and `lab` is null or points to `lab_len` bytes readable for the
+/// call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn framebind_host_create_lab(
+    fonts: *const FontEntry,
+    n: usize,
+    locale: *const u8,
+    locale_len: usize,
+    lab: *const u8,
+    lab_len: usize,
+    log: Option<LogFn>,
+) -> i64 {
+    guarded("framebind_host_create_lab", 0, || {
+        #[cfg(not(test))]
+        install_process_wide(log);
+        let value = LabValue {
+            utf8: lab,
+            len: lab_len,
+        };
+        // SAFETY: the caller's duty.
+        unsafe { create(fonts, n, locale, locale_len, Some(value), log) }
+    })
+}
+
+/// One tick of the shell's lab timer, at `time_ns` on the frame clock: writes the lab line (the
+/// CPU time and memory of the process, the frames and the gaps between them, as numbers) and, on a
+/// run that flings its page, makes the next fling. A `LAB_*` code: `LAB_OFF` for a host that was
+/// not started on a lab value and for a handle that names no host.
+#[unsafe(no_mangle)]
+pub extern "C" fn framebind_host_lab_tick(host: i64, time_ns: i64) -> i32 {
+    guarded("framebind_host_lab_tick", LAB_OFF, || {
+        host_of(host)
+            .as_deref_mut()
+            .map_or(LAB_OFF, |host| host.lab_tick(time_ns))
     })
 }
 

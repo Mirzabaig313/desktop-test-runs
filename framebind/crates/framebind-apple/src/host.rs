@@ -15,11 +15,13 @@ use framebind_core::{
     ScrollInput, ScrollInputPhase,
 };
 use framebind_host::AppConfig;
+use framebind_host::files::HostFiles;
 use framebind_host::host::init::init_guarded;
 use framebind_host::host::{
     ACTION_CANCEL, ACTION_DOWN, ACTION_POINTER_DOWN, ACTION_UP, AccessibilitySync, HostCore, Log,
     NoAccent, PointerSample, TOOL_TYPE_FINGER, TOOL_TYPE_MOUSE, touch_time,
 };
+use framebind_host::plugin_halves::ShellPlugins;
 use framebind_host::surface::{SurfaceSlot, SurfaceWindow};
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
@@ -27,17 +29,21 @@ use framebind_render::metal::MetalBackend;
 use framebind_render::renderer_config::RendererConfig;
 
 use crate::accessibility::{AppleAccessibility, ElementPort, Hook, PlatformPort};
+use crate::assets::AppleAssets;
 use crate::back::{BackSwipe, SwipeArgs, SwipePhase, codes_of, finite_in_dp, is_swipe_begin};
 use crate::codes::{
     BACK_INVOKED, CURSOR_DEFAULT, CURSOR_NOT_ALLOWED, CURSOR_POINTER, CURSOR_RESIZE_HORIZONTAL,
     CURSOR_RESIZE_VERTICAL, CURSOR_TEXT, DENSITY_COMPACT, DENSITY_TOUCH, DEVICE_IPHONE,
     DEVICE_OTHER, DISPLAY_INCREASE_CONTRAST, DISPLAY_POWER_SAVING, DISPLAY_REDUCE_TRANSPARENCY,
-    EDGE_NONE, KEY_FRAME, KEY_HANDLED, SCROLL_CANCEL,
+    EDGE_NONE, KEY_FRAME, KEY_HANDLED, LAB_FRAME, LAB_OFF, LAB_REST, SCROLL_BEGIN, SCROLL_CANCEL,
+    SCROLL_END, SCROLL_UPDATE,
 };
 use crate::ffi::{AccessibilityHookFn, WakeFn};
 use crate::fonts::Collected;
+use crate::image_decoder::AppleDecoder;
 use crate::ime::{self, Traits, WireEditorInfo, WireRect, WireRequest};
 use crate::keys::{FieldState, KeyAction, key_action, state_for_menu};
+use crate::lab::{FLING_DP_PER_S, LabRun, Usage};
 use crate::menu;
 use crate::scroll::ScrollArgs;
 use crate::touch::TouchArgs;
@@ -115,6 +121,8 @@ pub(crate) struct AppleHost {
     /// What the shell said it runs on (`framebind_host_set_device`): `Some(true)` for an iPhone,
     /// `None` until it says, which counts as not an iPhone. Said once.
     device_iphone: Option<bool>,
+    /// The counts of a lab run, on a host started with a lab value.
+    lab: Option<LabRun>,
     /// A test's answer to "an iPhone?", in place of the target and the shell's word.
     #[cfg(test)]
     iphone_override: Option<bool>,
@@ -123,8 +131,14 @@ pub(crate) struct AppleHost {
 }
 
 impl Drop for AppleHost {
-    /// The render thread drops the backend, and so lets go of the layer, before the host goes.
+    /// On the Mac first a bounded wait for the plugins' platform halves
+    /// ([`HostCore::close_plugins`]), since the process ends after a quit: what a half shows
+    /// outside the app's window goes before it. On an iPhone and in Mac Catalyst a host's end is
+    /// not the process's, and nothing waits. Then the render thread drops the backend, and so lets
+    /// go of the layer, before the host goes.
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.core.close_plugins();
         self.surface.release(&mut self.core);
         self.wipe_held_copy();
     }
@@ -202,12 +216,27 @@ pub(crate) fn create_with(
         info("warning=FontWorkerUnavailable");
     }
     let curve = fling_curve(config.fling_curve());
-    let mut core = init_guarded(&errors, || HostCore::new(fonts, info.clone(), config))?;
+    let mut core = init_guarded(&errors, || {
+        // No shell of Apple's drains the plugin queue: a call on a channel with no platform half
+        // is answered `Missing` at once.
+        HostCore::with_shell_plugins(fonts, info.clone(), config, ShellPlugins::None)
+    })?;
     // The host runs no platform fling, so the default `Host` curve is the decay; before the
     // first frame, so the first release already uses it. The limits are the framework's defaults.
     let limits = FlingConfig::default();
     core.app_mut()
         .set_fling_config(FlingConfig::new(curve, limits.min_speed, limits.max_speed));
+    // UIKit and AppKit show no handle under a plain caret.
+    core.app_mut().set_caret_handle(false);
+    // `Image::from_file`'s reader; on an iPhone and Mac Catalyst it reads no `fstat`.
+    core.app_mut()
+        .set_file_reader(Some(Arc::new(HostFiles::new())));
+    // `Image::from_bytes`, `from_asset` and `from_file`'s decoder: ImageIO (`image_decoder`).
+    core.app_mut()
+        .set_image_decoder(Some(Arc::new(AppleDecoder)));
+    // `Image::from_asset`'s reader: the bundle's `assets/` folder (`assets`).
+    core.app_mut()
+        .set_asset_reader(Some(Arc::new(AppleAssets::from_main_bundle())));
     let mut host = AppleHost {
         core,
         surface: SurfaceSlot::default(),
@@ -221,6 +250,7 @@ pub(crate) fn create_with(
         traits: None,
         held_copy: None,
         device_iphone: None,
+        lab: None,
         #[cfg(test)]
         iphone_override: None,
         info,
@@ -266,6 +296,7 @@ impl AppleHost {
             // Metal did not start and the old layer, if any, was let go first.
             self.end_swipe();
             self.width_px = 0;
+            self.rest_lab();
         }
         made.is_ok()
     }
@@ -288,6 +319,14 @@ impl AppleHost {
         self.end_swipe();
         self.surface.release(&mut self.core);
         self.width_px = 0;
+        self.rest_lab();
+    }
+
+    /// No frames come for a while: a lab run does not count that time as a gap.
+    fn rest_lab(&mut self) {
+        if let Some(lab) = &mut self.lab {
+            lab.rest();
+        }
     }
 
     pub(crate) fn submitted_frames(&self) -> u64 {
@@ -308,7 +347,62 @@ impl AppleHost {
         if now_ns < 0 {
             return false;
         }
-        self.core.frame(now_ns, &mut self.accessibility)
+        let wanted = self.core.frame(now_ns, &mut self.accessibility);
+        if let Some(lab) = &mut self.lab {
+            lab.frame(now_ns, wanted);
+        }
+        wanted
+    }
+
+    /// Makes this the host of a lab run, or leaves it an ordinary one for `None`.
+    pub(crate) fn set_lab(&mut self, lab: Option<LabRun>) {
+        self.lab = lab;
+    }
+
+    /// One tick of the shell's lab timer at `time_ns` on the frame clock: logs the lab line, then
+    /// makes the next fling of a run that has one, while frames come. A `LAB_*` code; `LAB_OFF`
+    /// on a host without a lab run, and nothing for a negative time.
+    pub(crate) fn lab_tick(&mut self, time_ns: i64) -> i32 {
+        let Some(lab) = &mut self.lab else {
+            return LAB_OFF;
+        };
+        if time_ns < 0 {
+            return LAB_REST;
+        }
+        let line = lab.line(time_ns, self.core.submitted_frames(), Usage::now());
+        (self.info)(&line);
+        if self.core.frames_come() && lab.take_fling() && self.fling_page(time_ns) {
+            LAB_FRAME
+        } else {
+            LAB_REST
+        }
+    }
+
+    /// Flings the page up at [`FLING_DP_PER_S`], as a trackpad's two fingers do: a begin and a
+    /// move of -1 dp each, then an end with the speed, all through [`AppleHost::scroll`]. The
+    /// point is in the middle of the height and at three quarters of the width, which is over the
+    /// page beside a sidebar too. True when the app wants a frame.
+    fn fling_page(&mut self, time_ns: i64) -> bool {
+        let size = self.core.size();
+        let dp = self.core.density();
+        let mut wanted = false;
+        for (phase, dy_px, vy) in [
+            (SCROLL_BEGIN, -dp, 0.0),
+            (SCROLL_UPDATE, -dp, 0.0),
+            (SCROLL_END, 0.0, -FLING_DP_PER_S * dp),
+        ] {
+            wanted |= self.scroll(ScrollArgs {
+                phase,
+                x_px: size.w as f32 * 0.75,
+                y_px: size.h as f32 * 0.5,
+                dx_px: 0.0,
+                dy_px,
+                vx: 0.0,
+                vy,
+                time_ns,
+            });
+        }
+        wanted
     }
 
     /// Sets the shell's wake hook for this host, whose handle is `handle`: it is called with
@@ -340,6 +434,7 @@ impl AppleHost {
     /// deadline; `HostCore::foreground` says what each move does.
     pub(crate) fn foreground(&mut self, foreground: bool) {
         self.core.foreground(foreground, &mut self.accessibility);
+        self.rest_lab();
     }
 
     /// One touch of a finger, pen or mouse. True when the app wants a frame. A phase or kind the

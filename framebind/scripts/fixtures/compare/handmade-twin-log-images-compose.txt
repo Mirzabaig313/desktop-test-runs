@@ -1,0 +1,4 @@
+--------- beginning of main
+12-20 12:00:01.204  9120  9120 I ComposeTwin: images=12 decode_p50_us=4200 decode_p95_us=8800 bytes_held=2097152 evictions=0
+12-20 12:00:02.311  9120  9120 I ComposeTwin: images=36 decode_p50_us=4100 decode_p95_us=9600 bytes_held=6291456 evictions=0
+12-20 12:00:05.402  9120  9120 I ComposeTwin: images=40 decode_p50_us=4000 decode_p95_us=9500 bytes_held=5242880 evictions=3

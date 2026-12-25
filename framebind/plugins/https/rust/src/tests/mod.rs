@@ -16,6 +16,7 @@ mod client;
 mod config;
 mod decode;
 mod errors;
+mod image;
 mod logging;
 mod platform;
 mod request;

@@ -1,7 +1,7 @@
 use std::hash::{BuildHasher, Hash};
 
 use super::*;
-use crate::GlyphKey;
+use crate::atlas::GlyphKey;
 
 fn hash(value: impl Hash) -> u64 {
     FxBuildHasher::default().hash_one(value)

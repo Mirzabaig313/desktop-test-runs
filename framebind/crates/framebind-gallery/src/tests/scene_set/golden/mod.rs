@@ -29,8 +29,8 @@ use measured::{
 use ppm::write_ppm_in;
 use ppm::{image_dir, write_ppm};
 
-use super::blank_image;
 use super::weights::{MODELLED_STAGES, POCO_WEIGHTS, modelled_ns};
+use super::{blank_image, drawn_once};
 use crate::scene_set::{Config, SceneId};
 
 /// The golden file, from the framework's root.
@@ -40,23 +40,22 @@ fn golden_path() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(GOLDEN_FILE)
 }
 
+/// The frame loop the other files of the set share.
+pub(super) use measured::render_scene;
+
 /// Every frame, drawn once for all the tests of this file. With `UPDATE_SCENE_SET` set, the
 /// lines of this target in the golden file are rewritten from it before it is returned, so
 /// the tests that read the file next see what was just made. A scene that panics fails each
 /// test with its message, and nothing is drawn again.
 fn measured() -> &'static [Measured] {
     static ALL: OnceLock<Result<Vec<Measured>, String>> = OnceLock::new();
-    let drawn = ALL.get_or_init(|| {
+    drawn_once(&ALL, || {
         let all = measure_all()?;
         if std::env::var_os("UPDATE_SCENE_SET").is_some() {
             rewrite_golden(&all);
         }
         Ok(all)
-    });
-    match drawn {
-        Ok(all) => all,
-        Err(message) => panic!("a scene of the set failed to draw: {message}"),
-    }
+    })
 }
 
 /// The golden file as it is on disk; an absent file holds no line.
@@ -297,6 +296,11 @@ fn themes_change_the_image_not_the_geometry() {
         for cost in [&mut same, &mut other] {
             cost.shadow.area_px = 0.0;
             cost.outside_clip.area_px = 0.0;
+            // The fitted glass blurs by another sigma in each theme, so its reach differs, and with
+            // it what the backdrop holds and how much is blurred. The surfaces and their areas stay.
+            cost.glass.backdrop_instances = 0;
+            cost.glass.backdrop_area_px = 0.0;
+            cost.glass.blur_area_px = 0.0;
         }
         assert_eq!(same, other, "{key}: the same geometry in both themes");
         assert_eq!(light.size, dark.size, "{key}");

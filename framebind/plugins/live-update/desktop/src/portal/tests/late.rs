@@ -1,12 +1,13 @@
 //! What lands after its show or its end: an overtaken post, one whose show gave up on it, and the
 //! close beside both.
 
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use super::fixture::Peer;
+use super::fixture::{Peer, bounded};
 use super::{
     BOUND, FakePortal, IS_SHOWN, SHORT_MS, Serving, TestBus, drive, driver_within, end, end_all,
-    failed, id, post, served, show, surface,
+    failed, id, post, served, show, stacking_surface, surface,
 };
 
 #[test]
@@ -28,25 +29,48 @@ fn a_post_that_lands_late_is_removed() {
     let bus = TestBus::start();
     let portal = FakePortal::serve(&bus.address);
     let driver = driver_within(&bus.address, SHORT_MS);
-    portal.with(|desk| desk.adding = Serving::Held);
+    portal.with(|desk| {
+        desk.adding = Serving::Held;
+        // Sooner than the 50 ms that this half holds a removal back.
+        desk.number_after = Duration::from_millis(30);
+    });
     assert_eq!(show(&driver, 1, "T").answer(), failed());
-    assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
-    // The sweep, the failed show's removal and its second, and the end-all's and its second.
-    let is_quiet = |removed: &[String]| removed.iter().filter(|name| **name == id(3)).count() >= 3;
-    portal.wait_until("every other removal was made", |desk| {
-        is_quiet(&desk.removed)
-    });
-    let removals = portal.with(|desk| {
-        desk.removing = Serving::Held;
-        desk.removed.len()
-    });
+    assert_eq!(end_all(&driver).answer(), failed(), "it may come yet");
+    wait_for_tries(&portal);
+    portal.with(|desk| assert_eq!(count(&desk.removed, 0), 1, "the sweep's alone"));
+    let landed = Instant::now();
     portal.land();
-    assert_eq!(portal.titles().len(), 1, "it landed after them all");
-    portal.wait_until("the engine is told", |desk| desk.removed.len() > removals);
-    // The post counts as on screen: with no portal there its removal has failed, and is made again.
-    let screen = portal.leave();
-    let portal = FakePortal::serve_again(&bus.address, screen);
     portal.wait_until("the late post is removed", |desk| desk.shown.is_empty());
+    assert!(landed.elapsed() < Duration::from_secs(3), "no try was due");
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_post_whose_portal_left_may_have_landed() {
+    let bus = TestBus::start();
+    let portal = FakePortal::serve(&bus.address);
+    let driver = driver_within(&bus.address, SHORT_MS);
+    portal.with(|desk| desk.adding = Serving::Unanswered);
+    assert_eq!(show(&driver, 1, "T").answer(), failed());
+    assert_eq!(end_all(&driver).answer(), failed());
+    wait_for_tries(&portal);
+    let screen = portal.with(|desk| desk.shown.clone());
+    let next = FakePortal::serve_again(&bus.address, screen);
+    let left = Instant::now();
+    drop(portal);
+    next.wait_until("the next one removes it", |desk| desk.shown.is_empty());
+    assert!(left.elapsed() < Duration::from_secs(3), "no try was due");
+}
+
+/// How many removals of `slot` a portal got.
+fn count(removed: &[String], slot: usize) -> usize {
+    removed.iter().filter(|name| **name == id(slot)).count()
+}
+
+/// Waits for the engine's tries 1 s and 3 s after an end-all that failed. The next one is 4 s later.
+fn wait_for_tries(portal: &FakePortal) {
+    // After the sweep's and the end-all's own.
+    portal.wait_until("the engine asks again", |desk| count(&desk.removed, 3) >= 4);
 }
 
 #[test]
@@ -66,6 +90,7 @@ fn a_slot_waits_for_one_answer_at_most() {
     let begun = Instant::now();
     while show(&driver, 1, "last").answer() == failed() {
         assert!(begun.elapsed() < super::fixture::LONG, "it was answered");
+        std::thread::yield_now();
     }
     assert_eq!(portal.titles(), ["\"last\""]);
     assert_eq!(end(&driver, 1).answer(), Ok(Vec::new()));
@@ -138,4 +163,95 @@ fn a_close_beside_a_stuck_show_leaves_nothing() {
     portal.wait_until("the show's own post is removed", |desk| {
         desk.removed.len() > 8 && desk.shown.is_empty()
     });
+}
+
+/// Longer than a post's own call takes, and shorter than a removal is held back.
+const SLOW: Duration = Duration::from_millis(400);
+
+/// The same, for a removal at the close.
+const SLOW_AT_CLOSE: Duration = Duration::from_millis(150);
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn an_end_right_behind_a_post_reaches_it() {
+    for stacks in [false, true] {
+        let bus = TestBus::start();
+        let portal = FakePortal::serve(&bus.address);
+        portal.with(|desk| {
+            desk.stacks = stacks;
+            desk.number_after = SLOW;
+        });
+        let driver = drive(stacking_surface(&bus.address, stacks));
+        let _show = show(&driver, 1, "first");
+        assert_eq!(end(&driver, 1).answer(), Ok(Vec::new()));
+        assert!(portal.titles().is_empty(), "stacks: {stacks}");
+        let _show = show(&driver, 2, "second");
+        let _update = show(&driver, 2, "third");
+        assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
+        assert!(portal.titles().is_empty(), "stacks: {stacks}");
+    }
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_close_right_behind_a_post_reaches_it() {
+    for adding in [Serving::AtOnce, Serving::Unanswered] {
+        let (_bus, portal, driver) = served();
+        portal.with(|desk| {
+            desk.adding = adding;
+            desk.number_after = SLOW_AT_CLOSE;
+        });
+        let _show = show(&driver, 1, "T");
+        portal.wait_until("it is posted", |desk| !desk.added.is_empty());
+        driver.close();
+        portal.wait_until("the close removes it", |desk| desk.shown.is_empty());
+    }
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_first_post_that_was_sent_twice_is_removed() {
+    let bus = TestBus::start();
+    let portal = FakePortal::serve(&bus.address);
+    portal.with(|desk| {
+        desk.stacks = true;
+        desk.adding = Serving::Unanswered;
+    });
+    let surface = stacking_surface(&bus.address, true);
+    let link = Arc::clone(&surface.link);
+    let driver = drive(surface);
+    let _show = show(&driver, 1, "T");
+    portal.wait_until("the show waits", |desk| desk.added.len() == 1);
+    portal.with(|desk| desk.adding = Serving::AtOnce);
+    let connection = bounded(link.connection()).expect("the show has one");
+    bounded(connection.close()).expect("it is closed");
+    driver.wait_for_calls();
+    assert_eq!(portal.with(|desk| desk.added.len()), 2, "it was sent again");
+    assert_eq!(portal.titles(), ["\"T\""], "in place of the first");
+    assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
+    assert!(portal.titles().is_empty());
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_slot_used_again_leaves_nothing() {
+    let bus = TestBus::start();
+    let portal = FakePortal::serve(&bus.address);
+    portal.with(|desk| {
+        desk.stacks = true;
+        desk.adding = Serving::Overtaken;
+    });
+    let driver = drive(stacking_surface(&bus.address, true));
+    let _show = show(&driver, 1, "overtaken");
+    assert_eq!(end(&driver, 1).answer(), Ok(Vec::new()));
+    portal.land();
+    portal.with(|desk| desk.adding = Serving::AtOnce);
+    // The fifth show has the first one's slot, and the engine asks for no second removal there.
+    let _shows = [2, 3, 4].map(|id| show(&driver, id, "other"));
+    let _last = post(&driver, 5, "last");
+    let mut titles = portal.titles();
+    titles.dedup();
+    assert_eq!(titles, ["\"other\"", "\"last\""]);
+    assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
+    assert!(portal.titles().is_empty());
 }

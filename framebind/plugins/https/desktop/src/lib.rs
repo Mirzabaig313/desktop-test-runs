@@ -9,13 +9,10 @@
 //! framebind_desktop::app!(|| {
 //!     use framebind_desktop::AppConfig;
 //!     use framebind_plugin_https_desktop::{DEFAULT_CONCURRENCY, HttpsHalf};
-//!     let config = AppConfig::new(root);
-//!     // An entry the grammar refuses is the app's own error: no half, and the channel answers
-//!     // `Unavailable`.
-//!     match HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY) {
-//!         Ok(half) => config.platform_half(half),
-//!         Err(_) => config,
-//!     }
+//!     // The hosts are constants, so `expect` stops a misspelt one at the first start.
+//!     let https = HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY)
+//!         .expect("each host is a name, or a name and a port");
+//!     AppConfig::new(root).platform_half(https)
 //! });
 //! ```
 //!
@@ -127,7 +124,7 @@ mod curl_rules;
 )]
 mod engine;
 mod half;
-#[cfg(feature = "lab-anchor")]
+#[cfg(framebind_lab)]
 #[cfg_attr(
     not(any(test, target_os = "linux")),
     expect(dead_code, reason = "only Linux has a client, which reads the anchor")

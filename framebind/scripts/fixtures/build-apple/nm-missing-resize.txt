@@ -17,6 +17,7 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 0000000000009214 T _framebind_host_config
 0000000000008ab8 T _framebind_host_copied
 0000000000009298 T _framebind_host_create
+000000000000ab40 T _framebind_host_create_lab
 0000000000006d44 T _framebind_host_deliver
 0000000000009318 T _framebind_host_destroy
 0000000000009354 T _framebind_host_detach_layer
@@ -31,6 +32,7 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 0000000000009b38 T _framebind_host_hover_end
 0000000000009b70 T _framebind_host_insets
 0000000000009c38 T _framebind_host_key
+000000000000ac10 T _framebind_host_lab_tick
 000000000000a7f0 T _framebind_host_menu_enabled
 0000000000009428 T _framebind_host_next_deadline_ns
 0000000000009470 T _framebind_host_page_dark

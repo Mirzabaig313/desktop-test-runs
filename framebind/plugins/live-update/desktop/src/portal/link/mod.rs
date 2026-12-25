@@ -12,17 +12,33 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
+use std::time::{Duration, Instant};
 
 use framebind_plugin_live_update::MAX_LIVE_UPDATES;
-use framebind_portal::{Bus, connect, end_connection};
+use framebind_portal::{Bus, connect, end_connection, register};
 use framebind_text::unwind::drop_panic_payload;
 use zbus::Connection;
 
 #[cfg(test)]
 mod tests;
 
+/// How long after a post its removal is held back, in milliseconds.
+///
+/// The GTK and the KDE portal close a notification by the number that the notification server
+/// answers to its post. A removal before that answer makes them forget the name and closes nothing
+/// (`fdo_remove_notification` in `xdg-desktop-portal-gtk` 1.15.3; `NotifyByPopup::close` in
+/// `knotifications` 6.8.0), and no later one reaches the post. The portal tells no app when it has
+/// the number or what is on screen, so age is the one sign there is. It is counted from the
+/// portal's answer.
+pub(super) const REMOVAL_HOLD_MS: u32 = 500;
+
+/// The same once the half closes, where the engine waits 250 ms for the removal.
+const CLOSE_REMOVAL_HOLD_MS: u32 = 200;
+
 pub(super) struct Link {
     bus: Bus,
+    /// [`REMOVAL_HOLD_MS`], or a test's own.
+    hold_ms: u32,
     state: Mutex<LinkState>,
 }
 
@@ -40,16 +56,29 @@ struct LinkState {
 struct Slot {
     /// A post of this run may be on screen.
     may_show: bool,
+    post: Post,
     /// A post that its show gave up on has no answer.
     is_late: bool,
     /// Wakes the thread that waits for that answer.
     waker: Option<Waker>,
 }
 
+/// The slot's newest post, on screen or not.
+#[derive(Clone, Copy, Default)]
+enum Post {
+    #[default]
+    None,
+    /// On its way.
+    Sent,
+    /// Answered, or given up on, at this time.
+    Over(Instant),
+}
+
 impl Link {
-    pub(super) fn new(bus: Bus) -> Link {
+    pub(super) fn new(bus: Bus, hold_ms: u32) -> Link {
         Link {
             bus,
+            hold_ms,
             state: Mutex::default(),
         }
     }
@@ -65,11 +94,14 @@ impl Link {
         User(Arc::clone(self))
     }
 
-    /// The connection, made when there is none; `None` with no bus. For a [`User`].
+    /// The connection, made when there is none; `None` with no bus. For a [`User`]. The portal
+    /// knows the app on it, also one that restarted since the last call: that one takes the half
+    /// for another app, and answers a removal that reaches nothing as done.
     pub(super) async fn connection(&self) -> Option<Connection> {
         let known = self.lock().connection.clone();
-        if known.is_some() {
-            return known;
+        if let Some(known) = known {
+            register(&known).await;
+            return Some(known);
         }
         let made = connect(&self.bus).await?;
         let mut state = self.lock();
@@ -90,9 +122,41 @@ impl Link {
         state.given_up.extend(known);
     }
 
-    /// Notes that a post of `slot` is on its way or on screen.
+    /// Notes that a post of `slot` is on its way.
     pub(super) fn begin_post(&self, slot: usize) {
-        self.lock().slots[slot].may_show = true;
+        let slot = &mut self.lock().slots[slot];
+        slot.may_show = true;
+        slot.post = Post::Sent;
+    }
+
+    /// Notes that the post of `slot` was answered, or that nobody waits for its answer.
+    pub(super) fn end_post(&self, slot: usize) {
+        let slot = &mut self.lock().slots[slot];
+        if matches!(slot.post, Post::Sent) {
+            slot.post = Post::Over(Instant::now());
+        }
+    }
+
+    /// Notes that a post which its show gave up on landed.
+    pub(super) fn land_post(&self, slot: usize) {
+        let slot = &mut self.lock().slots[slot];
+        slot.may_show = true;
+        slot.post = Post::Over(Instant::now());
+    }
+
+    /// How long the removal of `slot` is held back now.
+    pub(super) fn removal_hold(&self, slot: usize) -> Duration {
+        let state = self.lock();
+        let hold = Duration::from_millis(self.hold_ms.into());
+        let left = match state.slots[slot].post {
+            Post::None => Duration::ZERO,
+            Post::Sent => hold,
+            Post::Over(at) => hold.saturating_sub(at.elapsed()),
+        };
+        if state.is_closing {
+            return left.min(Duration::from_millis(CLOSE_REMOVAL_HOLD_MS.into()));
+        }
+        left
     }
 
     /// Whether a post of `slots` may be on screen, which is forgotten until a post begins. A

@@ -16,7 +16,9 @@ use framebind_core::{
 use framebind_plugin_demo::CHANNEL;
 use framebind_render::color::to_linear_premul;
 use framebind_text::Font;
-use framebind_widgets::{ColorRole, DEFAULT_LOOK, LookInput, Theme, column, set_look, theme};
+use framebind_widgets::{
+    ColorRole, DEFAULT_LOOK, LookInput, Theme, column, default_theme, set_look,
+};
 
 use super::*;
 
@@ -195,7 +197,7 @@ fn assert_steady(app: &mut App) {
 #[test]
 fn strength_meter_fills_one_segment_per_point() {
     let mut b = build(2_u8, |s| strength_meter(move || s.get()));
-    let light = theme(false).colors;
+    let light = default_theme(false).colors;
     let frame = b.app.frame(0).expect("frame");
     let scene = testing::instances(&frame.scene);
     let fills: Vec<_> = scene.quads.iter().map(|q| q.fill).collect();
@@ -235,7 +237,7 @@ fn strength_meter_fills_one_segment_per_point() {
 #[test]
 fn strength_meter_clamps_a_score_over_four() {
     let mut b = build(200_u8, |s| strength_meter(move || s.get()));
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let primary = to_linear_premul(default_theme(false).colors.primary);
     let frame = b.app.frame(0).expect("frame");
     let quads = testing::instances(&frame.scene).quads;
     assert_eq!(quads.len(), 4);
@@ -279,12 +281,12 @@ fn strength_meter_follows_text_and_theme_without_rebuild() {
     b.app.set_system_dark(true);
     let frame = b.app.frame(0).expect("dark repaint");
     let dark = testing::instances(&frame.scene);
-    let primary = to_linear_premul(theme(true).colors.primary);
+    let primary = to_linear_premul(default_theme(true).colors.primary);
     assert_eq!(dark.quads[0].fill, primary, "a dark theme's colours");
     assert_ne!(dark.quads[0].fill, light.quads[0].fill);
     assert_eq!(
         dark.quads[3].fill,
-        to_linear_premul(theme(true).colors.outline)
+        to_linear_premul(default_theme(true).colors.outline)
     );
 
     b.app.set_font_scale(2.0);
@@ -411,7 +413,7 @@ fn segments(app: &mut App) -> Vec<[f32; 4]> {
 #[test]
 fn sparkline_draws_one_segment_per_pair_of_values() {
     let mut b = build_sparkline(vec![1.0, 3.0, 2.0, 5.0]);
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let primary = to_linear_premul(default_theme(false).colors.primary);
     let frame = b.app.frame(0).expect("frame");
     let lines = testing::instances(&frame.scene).lines;
     assert_eq!(lines.len(), 3);
@@ -547,7 +549,10 @@ fn sparkline_takes_a_colour_role_and_a_label() {
     app.set_viewport(400, 800, 2.0);
     let frame = app.frame(0).expect("frame");
     let lines = testing::instances(&frame.scene).lines;
-    assert_eq!(lines[0].color, to_linear_premul(theme(false).colors.danger));
+    assert_eq!(
+        lines[0].color,
+        to_linear_premul(default_theme(false).colors.danger)
+    );
     assert_eq!(
         nodes(&mut app, accesskit::Role::Image, "Failed sign-ins"),
         [(Some("2 values, low 0, high 1, last 1".to_owned()), false)]
@@ -555,7 +560,10 @@ fn sparkline_takes_a_colour_role_and_a_label() {
     app.set_system_dark(true);
     let frame = app.frame(0).expect("dark repaint");
     let lines = testing::instances(&frame.scene).lines;
-    assert_eq!(lines[0].color, to_linear_premul(theme(true).colors.danger));
+    assert_eq!(
+        lines[0].color,
+        to_linear_premul(default_theme(true).colors.danger)
+    );
 }
 
 #[test]
@@ -775,11 +783,11 @@ fn device_badge_follows_theme_and_rests_without_rebuild() {
     let (mut app, builds) = badge_app();
     let native = answer_the_call(&mut app, Ok(device_reply("Pixel 9")));
     let glyphs = testing::instances(&app.frame(0).expect("frame").scene).glyphs;
-    let ink = to_linear_premul(theme(false).colors.on_surface);
+    let ink = to_linear_premul(default_theme(false).colors.on_surface);
     assert!(!glyphs.is_empty() && glyphs.iter().all(|g| g.color == ink));
     app.set_system_dark(true);
     let glyphs = testing::instances(&app.frame(0).expect("dark").scene).glyphs;
-    let ink = to_linear_premul(theme(true).colors.on_surface);
+    let ink = to_linear_premul(default_theme(true).colors.on_surface);
     assert!(glyphs.iter().all(|g| g.color == ink));
 
     // Font scale and bold text reach the line through its bindings.
@@ -955,7 +963,7 @@ fn the_pack_follows_the_installed_look_without_rebuild() {
     app.set_viewport(400, 800, 2.0);
     let frame = app.frame(0).expect("frame");
     let before = testing::instances(&frame.scene);
-    let default = theme(false).colors;
+    let default = default_theme(false).colors;
     assert_eq!(before.quads[0].fill, to_linear_premul(default.danger));
     assert_eq!(before.lines[0].color, to_linear_premul(default.primary));
 

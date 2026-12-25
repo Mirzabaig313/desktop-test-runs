@@ -2,7 +2,7 @@
 
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
-use crate::scene::{Glass, GlassBand, GlassLift, GlassStop, Line, Quad, Scene, Shadow};
+use crate::scene::{Glass, GlassLens, GlassRim, Line, Quad, Scene, Shadow};
 use crate::testing::reference::Image;
 
 /// `common.wgsl`, which every shader is prepended with.
@@ -94,52 +94,37 @@ pub(crate) fn line(from: [f32; 2], to: [f32; 2], width: f32) -> Line {
     }
 }
 
-/// A bar of the Glass look: blur 24 px (sigma 12 at half size), a lens of 6 px.
+/// A lens of a curve of `px` and a band of twice that, which bends both reads.
+pub(crate) const fn lens_of(px: f32) -> GlassLens {
+    GlassLens {
+        band_px: 2.0 * px,
+        curve_px: px,
+        blur_share: 1.0,
+    }
+}
+
+/// A bar like the Glass look's: a blur of 24 px (between rungs 3 and 4 of the ladder, reaching 60 px),
+/// a sharp read of 4 px (between rungs 0 and 1), a lens of 6 px (a band of 12), and a tone, a mix and a
+/// rim near dark Regular's.
 pub(crate) fn glass_at(bounds: Rect) -> Glass {
     Glass {
         bounds,
         radii: [8.0; 4],
-        tint: Rgba(255, 255, 255, 60),
         fallback: Rgba(240, 240, 240, 255),
         border_width: 1.0,
         border: Rgba(255, 255, 255, 90),
         blur_px: 24.0,
-        lens_px: 6.0,
-        saturation: 1.6,
-        lift: GlassLift {
-            contrast: 1.0,
-            brightness: 1.06,
-        },
-        highlight: [
-            GlassStop {
-                position: 0.0,
-                alpha: 0.95,
-            },
-            GlassStop {
-                position: 0.22,
-                alpha: 0.3,
-            },
-            GlassStop {
-                position: 0.45,
-                alpha: 0.0,
-            },
-            GlassStop {
-                position: 0.78,
-                alpha: 0.0,
-            },
-            GlassStop {
-                position: 1.0,
-                alpha: 0.3,
-            },
-        ],
-        highlight_width_px: 2.0,
-        specular: GlassBand {
-            width_px: 1.5,
-            alpha: 0.9,
-        },
-        glow: GlassBand {
-            width_px: 14.0,
-            alpha: 0.45,
+        sharp_px: 4.0,
+        tone: [0.120, 0.923, -0.560, 0.95],
+        mix: [0.25, 0.40],
+        lens: lens_of(6.0),
+        rim: GlassRim {
+            line: [55.1, 20.4],
+            glow: [0.0, 12.5],
+            line_px: 1.0,
+            glow_px: 6.0,
+            side_power: 8.0,
+            floor: 0.1,
         },
         fallback_only: false,
         opacity: 1.0,

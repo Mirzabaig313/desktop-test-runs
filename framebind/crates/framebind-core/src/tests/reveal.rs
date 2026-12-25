@@ -58,20 +58,14 @@ fn text_input_at(cx: &mut BuildCx, top: Signal<f32>, below: Signal<f32>) -> Elem
     );
     cx.text_input(
         text,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(|| InputConfig {
-                kind: InputKind::Text,
-                action: EnterAction::Done,
-                suggestions: true,
-                capitalize: Capitalize::Sentences,
-                read_only: false,
-                copy_allowed: true,
-            }),
-            on_action: None,
-            on_menu: None,
-        },
+        TextInputConfig::new(editable, buffer, || InputConfig {
+            kind: InputKind::Text,
+            action: EnterAction::Done,
+            suggestions: true,
+            capitalize: Capitalize::Sentences,
+            read_only: false,
+            copy_allowed: true,
+        }),
     );
     cx.bind_reveal_below(text, move || below.get());
     text
@@ -320,4 +314,37 @@ fn a_scaled_reveal_follows_pivot_and_translation() {
     assert_eq!((drawn_top, drawn_height), (172.0, 20.0));
     assert_eq!(top + margin, drawn_top + 2.0);
     assert_eq!(bottom - margin, drawn_top + 2.0 + 10.0);
+}
+
+/// What covers the window is drawn at the window's corner, so scrolling the page it is built in moves
+/// none of it: a field in it asks that page's scroller for nothing.
+#[test]
+fn a_field_in_a_window_cover_reveals_nothing() {
+    let asks: Rc<Cell<u32>> = Rc::default();
+    let a = Rc::clone(&asks);
+    let made = slot::<(Signal<Option<ElementId>>, ElementId)>();
+    let m = made.clone();
+    let mut app = App::new(painter(), move || {
+        move |cx: &mut BuildCx| {
+            let viewport = cx.element();
+            cx.bind_layout(viewport, || placed(0.0, 0.0, 400.0, 200.0));
+            cx.on_reveal(viewport, move |_, _| a.set(a.get() + 1));
+            let cover = cx.element();
+            cx.bind_layout(cover, || placed(0.0, 0.0, 400.0, 800.0));
+            cx.set_covers_window(cover, true);
+            let text = text_input_at(cx, signal(500.0), signal(0.0));
+            cx.set_children(cover, &[text]);
+            cx.set_children(viewport, &[cover]);
+            m.set(Some((cx.env().focus, text)));
+            viewport
+        }
+    });
+    app.set_viewport(400, 800, 1.0);
+    app.frame(0).expect("first frame");
+    let (focus, field) = take(&made);
+    app.update(|| focus.set(Some(field)));
+    for frame in 1..4 {
+        app.frame(frame * FRAME_NS);
+    }
+    assert_eq!(asks.get(), 0);
 }

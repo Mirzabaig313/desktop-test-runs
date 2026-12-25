@@ -23,9 +23,9 @@ use crate::text_value::TextValue;
 use crate::theme::{ColorRole, RADIUS, SPACE, Theme, TypeRole};
 
 /// How long a snackbar without an action shows, in ms.
-const SHOW_MS: f32 = 4_000.0;
+const SHOW_MS: u32 = 4_000;
 /// How long one with an action shows, in ms: time to read it and reach the action.
-const SHOW_ACTION_MS: f32 = 10_000.0;
+const SHOW_ACTION_MS: u32 = 10_000;
 /// The widest a snackbar gets, in dp.
 const MAX_WIDTH: f32 = 560.0;
 /// A swipe down this far (dp), or released this fast downwards (dp/s), dismisses it.

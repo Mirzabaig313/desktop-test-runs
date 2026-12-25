@@ -50,7 +50,7 @@ const WITH_CLAMP: [&str; 4] = [
 /// The glass pass's blur shaders. They take `blur_common.wgsl` as their prelude in place of
 /// `common.wgsl` (they draw no instance and need no `to_clip`), in the SPIR-V build and, on Apple
 /// targets, in the MSL; the Metal blur passes (`src/metal/glass.rs`) embed the MSL.
-const BLUR_SHADERS: [&str; 2] = ["blur_down", "blur_up"];
+const BLUR_SHADERS: [&str; 3] = ["blur_shrink", "blur_down", "blur_up"];
 
 // Pass B's six depth-writing variants and how their source is composed (stage 2); the layout
 // test includes the same file.
@@ -147,10 +147,18 @@ fn main() {
         compile(name, &path, &source, &options, &out_dir);
     }
 
+    // The picture shaders, in both colour forms (compose.rs).
+    for variant in &compose::PICTURE_VARIANTS {
+        let path = shader_dir.join(format!("{}.wgsl", variant.base));
+        let source = picture_source(shader_dir, &common, variant);
+        compile(variant.name, &path, &source, &options, &out_dir);
+    }
+
     // The script runs on the host, so `cfg!(target_vendor)` here would read the Mac, not the
     // target: the target's vendor is the environment variable cargo sets for the script.
     if env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple") {
         write_msl(&prelude_of, &blur_common, shader_dir, &out_dir);
+        write_picture_msl(&common, shader_dir, &out_dir);
     }
 }
 
@@ -177,6 +185,20 @@ fn msl_options() -> naga::back::msl::Options {
                 slots::NEAREST_BINDING,
                 BindTarget {
                     sampler: Some(BindSamplerTarget::Resource(slots::NEAREST_SAMPLER)),
+                    ..Default::default()
+                },
+            ),
+            bind(
+                slots::LIGHT_BLUR_BINDING,
+                BindTarget {
+                    texture: Some(slots::LIGHT_BLUR_TEXTURE),
+                    ..Default::default()
+                },
+            ),
+            bind(
+                slots::WIDE_BLURS_BINDING,
+                BindTarget {
+                    texture: Some(slots::WIDE_BLURS_TEXTURE),
                     ..Default::default()
                 },
             ),
@@ -234,6 +256,39 @@ fn write_msl(
     }
     for name in BLUR_SHADERS {
         write(name, name, &|body| format!("{blur_common}\n{body}"));
+    }
+}
+
+/// The source of picture shader `variant`, composed by `compose::picture_source` from the files
+/// in `shader_dir` on `common` (`common.wgsl`, or the MSL prelude made from it).
+fn picture_source(shader_dir: &Path, common: &str, variant: &compose::PictureVariant) -> String {
+    let file = |name: &str| read(&shader_dir.join(format!("{name}.wgsl")));
+    let files = compose::PictureFiles {
+        common,
+        clamp: &file("clamp"),
+        rounded_rect: &file("rounded_rect"),
+        decode: &file("picture_decode"),
+        shade: &file("picture_shade"),
+        depth: &file("depth"),
+        base: &file(variant.base),
+        wrapper: &file("picture_depth"),
+    };
+    compose::picture_source(variant, &files)
+}
+
+/// Writes `<name>.metal` for each of [`msl::MSL_PICTURE_SHADERS`]: the picture shader composed as
+/// the SPIR-V build composes it, on `msl::msl_prelude(common)`, translated by naga.
+fn write_picture_msl(common: &str, shader_dir: &Path, out_dir: &Path) {
+    let options = msl_options();
+    let prelude = msl::msl_prelude(common);
+    for name in msl::MSL_PICTURE_SHADERS {
+        let variant = compose::PICTURE_VARIANTS
+            .iter()
+            .find(|variant| variant.name == name)
+            .unwrap_or_else(|| panic!("{name}: no such picture shader in compose.rs"));
+        let path = shader_dir.join(format!("{}.wgsl", variant.base));
+        let source = picture_source(shader_dir, &prelude, variant);
+        write_one_msl(name, &path, &source, &options, out_dir);
     }
 }
 

@@ -20,7 +20,8 @@
 //!   shell reads it): then nothing is drawn and no tick is asked for until it is shown again;
 //! - the shell's input over the window ([`ShellInput`]): what is open of it ends with the
 //!   window's suspension and its close;
-//! - the close path ([`Driver::close`]): the plugin queue closed, the render thread stopped,
+//! - the close path ([`Driver::close`]): the plugin queue and the plugins' platform halves closed,
+//!   with a bounded wait for the halves ([`HostCore::close_plugins`]), the render thread stopped,
 //!   then the window dropped, in that order, once; and the process's exit code
 //!   ([`Driver::finish`]).
 //!
@@ -28,9 +29,12 @@
 //! shell's own), so a panic in it is logged, closes the window once, and never unwinds into the
 //! OS's C code (desktop spec §14.9).
 
+use crate::AppConfig;
 use crate::boundary::guard_callback;
+use crate::host::init::init_guarded;
 use crate::host::viewport::Viewport;
 use crate::host::{HostCore, Log, NoAccessibility};
+use crate::plugin_halves::ShellPlugins;
 use crate::surface::{SurfaceSlot, SurfaceWindow};
 use crate::vsync_arm::{NextWake, VsyncArm};
 use framebind_core::image::Zeroizing;
@@ -38,9 +42,10 @@ use framebind_core::{Density, FieldKeyRules, FlingCurve, PlatformRequest};
 use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
+use framebind_text::FontCollection;
 
 use check::CheckCounts;
-pub use window_size::Configure;
+pub use window_size::{Configure, DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
 use window_size::{Configured, WindowSize};
 
 pub mod check;
@@ -55,9 +60,18 @@ pub const DISPATCH_PANIC_EXIT_CODE: i32 = 101;
 /// The entry name a panic in a handler of the event loop logs: `panic=dispatch`.
 const DISPATCH_ENTRY: &str = "dispatch";
 
-/// The scale of a window whose surface pixel is a physical pixel: a shell that sets no buffer
-/// scale (Wayland today) gives it with every configure.
+/// The scale of a window whose surface pixel is a physical pixel: Wayland's on a compositor
+/// without `wp_viewporter`, which gives the host no way to map a larger buffer back.
 pub const UNSCALED: f32 = 1.0;
+
+/// The core of a desktop's `config` with `fonts`, or `None` after the fixed line of an app whose
+/// build panicked ([`init_guarded`]). Nothing on a desktop drains the plugin queue, so a call on a
+/// channel with no platform half is answered `Missing` at once ([`ShellPlugins::None`]).
+pub fn start_core(fonts: FontCollection, errors: &Log, config: AppConfig) -> Option<HostCore> {
+    init_guarded(errors, || {
+        HostCore::with_shell_plugins(fonts, errors.clone(), config, ShellPlugins::None)
+    })
+}
 
 /// What a desktop shell keeps of one window's input beside the driver: the presses, the held key
 /// and the dead key that are open, and how it takes the app's platform requests. The shell makes
@@ -304,12 +318,14 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
         self.arm.after_frame(wanted, deadline_ns, now_ns)
     }
 
-    /// The close path, once: the plugin queue is closed (calls in flight end with
-    /// `HostGone`), the render thread stops and drops the backend, and only then the window
-    /// goes. The shell drops its own objects and the connection after this returns.
+    /// The close path, once: the plugins are closed (calls in flight end with `HostGone`, and
+    /// each platform half's `close()` has returned or its bounded wait ended:
+    /// [`HostCore::close_plugins`]), the render thread stops and drops the backend, and only then
+    /// the window goes, since a half's `close()` can need its handle. The shell drops its own
+    /// objects and the connection after this returns.
     pub fn close(&mut self) {
         if !std::mem::replace(&mut self.closed, true) {
-            self.core.plugin_native().close();
+            self.core.close_plugins();
         }
         // Again on a second call: a no-op after a release that finished, and the release itself
         // after a first close that a panic cut short.
@@ -426,7 +442,7 @@ pub fn guard_dispatch<S: Guarded>(state: &mut S, body: impl FnOnce(&mut S)) {
         true
     });
     if !finished {
-        // The close runs app code too (the plugin queue's close, the render thread's stop).
+        // The close runs app code too (the plugins' close, the render thread's stop).
         guard_callback(&*errors, DISPATCH_ENTRY, (), || state.close_after_panic());
     }
 }

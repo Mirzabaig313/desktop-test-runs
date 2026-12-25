@@ -55,7 +55,8 @@ pub const MAX_MESSAGE_BYTES: usize = 64;
 /// The plugin's channel: `framebind.connectivity`, not sensitive, with [`MAX_MESSAGE_BYTES`] as
 /// its message limit. A platform half declares the same name, `sensitive` flag and message
 /// limit.
-pub const CHANNEL: Channel = Channel::new("framebind.connectivity").max_message(MAX_MESSAGE_BYTES);
+pub const CHANNEL: Channel =
+    Channel::plain("framebind.connectivity").max_message(MAX_MESSAGE_BYTES);
 
 /// The state of the device's default network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

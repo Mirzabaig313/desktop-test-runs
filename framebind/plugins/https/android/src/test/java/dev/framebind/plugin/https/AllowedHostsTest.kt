@@ -142,7 +142,7 @@ class AllowedHostsTest {
         val connector = FakeConnector()
         val plugin = HttpsPlugin(connector) { "api.example.com,api.example.com:8443" }
         assertEquals(REFUSED, answerOf(plugin, TestRequest().encode()))
-        plugin.onAttach(TestPluginHost(sensitive = true))
+        plugin.onAttach(TestPluginHost())
         assertEquals(TAKEN, answerOf(plugin, TestRequest().encode()))
         assertEquals(TAKEN, answerOf(plugin, TestRequest(port = 8443).encode()))
         assertEquals(REFUSED, answerOf(plugin, TestRequest(host = "other.example").encode()))
@@ -154,7 +154,7 @@ class AllowedHostsTest {
         for (value in listOf(null, "", "API.example.com", "a.example, b.example")) {
             val connector = FakeConnector()
             val plugin = HttpsPlugin(connector) { value }
-            plugin.onAttach(TestPluginHost(sensitive = true))
+            plugin.onAttach(TestPluginHost())
             assertEquals("'$value'", REFUSED, answerOf(plugin, TestRequest().encode()))
             assertEquals("'$value'", 0, connector.asked)
         }

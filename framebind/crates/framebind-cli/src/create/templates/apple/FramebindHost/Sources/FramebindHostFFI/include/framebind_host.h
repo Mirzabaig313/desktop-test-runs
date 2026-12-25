@@ -231,6 +231,12 @@ extern "C" {
 #define FRAMEBIND_DEVICE_OTHER 0
 #define FRAMEBIND_DEVICE_IPHONE 1
 
+/* framebind_host_lab_tick's answer: the host has no lab run and the caller's timer ends, no frame
+ * is wanted, or a fling started and a frame is wanted. */
+#define FRAMEBIND_LAB_OFF -1
+#define FRAMEBIND_LAB_REST 0
+#define FRAMEBIND_LAB_FRAME 1
+
 /* framebind_host_set_density's code: fingers (the large controls, as on an iPhone), or a window
  * used with a mouse or a trackpad (the small controls, as in a Mac window). Any other number
  * refuses the call. */
@@ -401,6 +407,25 @@ uint32_t framebind_host_abi_version(void);
 framebind_host_t framebind_host_create(const FramebindFontEntry *fonts, size_t n,
                                        const uint8_t *locale, size_t locale_len,
                                        framebind_log_fn log);
+
+/* framebind_host_create with a lab value, for a measure of a release build: lab is the text after
+ * the launch argument --lab, at most 91 bytes, borrowed for the call. It is key=value pairs joined
+ * by commas and may choose the page the app starts on (open=list) and turn the frame report on or
+ * off (report=0), nothing else. The app starts whatever the value is. A value that is null, empty,
+ * too long, not printable ASCII, or holds any other key or value is refused whole and logs
+ * "lab_error=BadValue"; an app that did not ask for lab starts does not read it and logs nothing. */
+framebind_host_t framebind_host_create_lab(const FramebindFontEntry *fonts, size_t n,
+                                           const uint8_t *locale, size_t locale_len,
+                                           const uint8_t *lab, size_t lab_len,
+                                           framebind_log_fn log);
+
+/* One tick of the caller's timer on a host started with a lab value, at time_ns on the clock of
+ * framebind_host_frame. Writes one line of numbers to the host's log: "lab at_ms=<n> cpu_us=<n>
+ * footprint_bytes=<n> frames=<n> longest_us=<n> over_12500us=<n> over_25000us=<n> flings=<n>". A
+ * run that flings its page (open=list_flings) makes its next fling after the line while the app is
+ * shown. Returns a FRAMEBIND_LAB_* code; FRAMEBIND_LAB_OFF, with nothing logged, for a host with no
+ * lab run and a handle that names no host. */
+int32_t framebind_host_lab_tick(framebind_host_t host, int64_t time_ns);
 
 /* Stops the host and frees it. Call it before the view that owns the layer is released, and
  * after the last call that uses the handle returns: the render thread's reference to the layer

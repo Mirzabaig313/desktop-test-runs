@@ -317,7 +317,7 @@ class LiveUpdatePlugin internal constructor(
         /** The Rust `Channel::max_message`: [LiveContentModel.MAX_MESSAGE_BYTES]. */
         const val MAX_MESSAGE_BYTES = LiveContentModel.MAX_MESSAGE_BYTES
 
-        /** The Rust `Channel::sensitive`: a live update's texts are sensitive. */
+        /** The Rust `Channel::secret`: a live update's texts are sensitive. */
         const val SENSITIVE = true
 
         /** `Manifest.permission.POST_NOTIFICATIONS`, a runtime permission from API 33. */

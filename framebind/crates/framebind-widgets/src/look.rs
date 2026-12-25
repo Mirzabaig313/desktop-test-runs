@@ -42,6 +42,41 @@ impl From<SystemAccent> for Accent {
     }
 }
 
+/// WCAG's relative luminance of `color`'s sRGB channels, 0 for black to 1 for white.
+pub(crate) fn relative_luminance(color: Rgba) -> f32 {
+    let linear = |value: u8| {
+        let c = f32::from(value) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.0) + 0.7152 * linear(color.1) + 0.0722 * linear(color.2)
+}
+
+/// The WCAG 2 contrast ratio of two sRGB colours, from 1 (the same luminance) to 21 (black and
+/// white); the order of the two does not matter. Alpha is not read: each colour is taken as
+/// opaque, so the caller lays a see-through colour over what shows through it first.
+pub fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
+    ratio_of_luminances(relative_luminance(a), relative_luminance(b))
+}
+
+/// [`contrast_ratio`] of two colours whose red, green and blue are already in linear light, 0 to
+/// 1, as the renderer's instances carry them. The fourth value, alpha, is not read. A
+/// premultiplied colour is the same colour only when it is opaque: the caller lays a see-through
+/// one over its opaque background first (`top + background * (1 - top alpha)`, channel by
+/// channel) and passes the result.
+pub fn contrast_ratio_linear(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let luminance = |[r, g, b, _]: [f32; 4]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    ratio_of_luminances(luminance(a), luminance(b))
+}
+
+/// WCAG's ratio of two relative luminances, the lighter over the darker, each plus 0.05.
+pub(crate) fn ratio_of_luminances(a: f32, b: f32) -> f32 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 /// What a [`Look`] resolves a [`Theme`] from: the theme, the density and the display settings.
 /// A [`ThemeSource`] reads these from the app's [`Env`](framebind_core::Env). More fields may
 /// come.
@@ -58,6 +93,13 @@ pub struct LookInput {
     pub increase_contrast: bool,
     /// Whether the device asks the app to use less power.
     pub power_saving: bool,
+    /// Whether the app's window is the one the user works in
+    /// ([`Env::window_active`](framebind_core::Env::window_active)).
+    pub window_active: bool,
+    /// Whether the platform blurs what lies behind a surface
+    /// ([`Env::backdrop_blur_available`](framebind_core::Env::backdrop_blur_available)); where it
+    /// does not, a look draws opaque surfaces.
+    pub backdrop_blur_available: bool,
     /// The glass the app chose ([`Env::glass_material`](framebind_core::Env::glass_material)). The
     /// level within it is not here: a widget mixes a glass's tokens by it
     /// ([`GlassTokens::at`](crate::GlassTokens::at)), so a change of it makes no new theme.
@@ -67,7 +109,8 @@ pub struct LookInput {
 }
 
 impl LookInput {
-    /// An input of these values, [`GlassMaterial::Regular`] and no accent.
+    /// An input of these values, in the active window of a platform that blurs, with
+    /// [`GlassMaterial::Regular`] and no accent.
     pub const fn new(
         dark: bool,
         density: Density,
@@ -81,9 +124,25 @@ impl LookInput {
             reduce_transparency,
             increase_contrast,
             power_saving,
+            window_active: true,
+            backdrop_blur_available: true,
             glass_material: GlassMaterial::Regular,
             accent: None,
         }
+    }
+
+    /// This input with [`LookInput::window_active`] set.
+    #[must_use]
+    pub const fn with_window_active(mut self, active: bool) -> Self {
+        self.window_active = active;
+        self
+    }
+
+    /// This input with [`LookInput::backdrop_blur_available`] set.
+    #[must_use]
+    pub const fn with_backdrop_blur_available(mut self, available: bool) -> Self {
+        self.backdrop_blur_available = available;
+        self
     }
 
     /// This input with [`LookInput::glass_material`] set.
@@ -222,8 +281,8 @@ pub struct ThemeSource {
 impl ThemeSource {
     /// The theme for the installed look and the app's values now, through every override the
     /// source was found in. Inside a binding it reads one signal, a memo over the look, `dark`,
-    /// `density`, `reduce_transparency`, `increase_contrast`, `power_saving` and `glass_material`:
-    /// a change of any of them that makes a different theme repaints the binding with no
+    /// `density`, `reduce_transparency`, `increase_contrast`, `power_saving`, `window_active`,
+    /// `backdrop_blur_available` and `glass_material`: a change of any of them that makes a different theme repaints the binding with no
     /// rebuild, and one that makes an equal theme reruns nothing. It allocates nothing.
     pub fn get(&self) -> Theme {
         self.theme.get()
@@ -312,6 +371,8 @@ fn app_input(env: Env) -> LookInput {
         env.increase_contrast.get(),
         env.power_saving.get(),
     )
+    .with_window_active(env.window_active.get())
+    .with_backdrop_blur_available(env.backdrop_blur_available.get())
     .with_glass_material(env.glass_material.get())
 }
 

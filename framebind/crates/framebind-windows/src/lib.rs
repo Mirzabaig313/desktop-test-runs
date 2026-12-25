@@ -24,7 +24,9 @@
 //!   messages;
 //! - `keys` maps virtual keys to the app's keys, and says who gets a key;
 //! - `tsf_map` is the text store's lock bookkeeping, and its calls as keyboard edits;
-//! - `clipboard` and `background` decide when a clip is cleared and when the app masks;
+//! - `clipboard` decides when a clip is cleared and which formats a copy places, and carries the
+//!   copy, the clear and the paste out (`clipboard::service`); `background` decides when the app
+//!   masks;
 //! - `surface` is the Vulkan surface of a window, and makes its Vulkan backend;
 //! - `backend_choice` is the order the backends are tried in, and the lines it logs.
 //!
@@ -34,7 +36,7 @@
 //! `unsafe_code` is denied at the crate root. The items of the Win32 surface (`surface`) allow it
 //! on themselves, with the reason, and so do the modules that call Windows: `window::win32`,
 //! `event_loop::waits`, `vsync::clock`, of `fonts` `direct_write`, `probe_text` and `files`,
-//! `log_sink::output` and `start::win32`.
+//! `log_sink::output`, `start::win32` and `clipboard::win32`.
 
 #![deny(unsafe_code)]
 
@@ -60,12 +62,8 @@ mod background;
 )]
 mod check;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the input messages' parts wait for the window's input; on another target the \
-                  Windows start is not built"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod clipboard;
 #[cfg_attr(
@@ -89,12 +87,8 @@ mod held_backend;
 )]
 mod input;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the input messages' parts wait for the window's input; on another target the \
-                  Windows start is not built"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod keys;
 #[cfg_attr(
@@ -103,12 +97,8 @@ mod keys;
 )]
 mod log_sink;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the input messages' parts wait for the window's input; on another target the \
-                  Windows start is not built"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod messages;
 #[cfg_attr(
@@ -151,11 +141,12 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
-/// The tests of this crate count heap operations over the system allocator.
+/// The tests of this crate count heap operations over the system allocator, and, while
+/// `free_spy::watch` runs, the blocks freed holding a marker text.
 #[cfg(test)]
 #[global_allocator]
-static COUNTING: framebind_host::testing::heap::Counting<std::alloc::System> =
-    framebind_host::testing::heap::Counting::new(std::alloc::System);
+static COUNTING: framebind_host::testing::heap::Counting<framebind_test::free_spy::FreeSpy> =
+    framebind_host::testing::heap::Counting::new(framebind_test::free_spy::FreeSpy);
 
 /// Runs the app an `app!` line declared and returns the process's exit code: installs the panic
 /// hook, takes the config from `config` with the line's `choice` and checks it, then opens the

@@ -4,14 +4,14 @@
 # .ipa, or as a simulator .app in a zip. Run it from any folder; it works in framebind/. Every tool runs with
 # DEVELOPER_DIR (the environment's, else Xcode-beta's) and CARGO_INCREMENTAL=0, and none changes
 # the machine's selected Xcode.
-# Usage: build-apple.sh catalyst [--check] [--release] [--codegen forge|llvm]
-#        build-apple.sh mac [--check] [--release] [--codegen forge|llvm] [--sign <identity>]
+# Usage: build-apple.sh catalyst [--check] [--release] [--codegen forge|llvm] [--assets <dir>] [--lab-https-ca <pem>]
+#        build-apple.sh mac [--check] [--release] [--codegen forge|llvm] [--sign <identity>] [--assets <dir>] [--lab-https-ca <pem>]
 #        build-apple.sh twin [--release]
 #        build-apple.sh twin-mac [--release]
 #        build-apple.sh twin-ipa [--release]
 #        build-apple.sh twin-sim [--release]
-#        build-apple.sh ipa [--release] [--codegen forge|llvm]
-#        build-apple.sh sim [--release] [--codegen forge|llvm]
+#        build-apple.sh ipa [--release] [--codegen forge|llvm] [--assets <dir>] [--lab-https-ca <pem>]
+#        build-apple.sh sim [--release] [--codegen forge|llvm] [--assets <dir>] [--lab-https-ca <pem>]
 #   --check    runs the bundle's executable with --check under a timeout (BUILD_APPLE_TIMEOUT_S
 #              seconds, default 20): the shell exits 0 once the layer accepted the first frame
 #              and its present was committed. The run's log is check.log in the route's log
@@ -28,6 +28,28 @@
 #              scripts/forge/pin.txt (no pin, or a value other than forge or llvm, exits 2; with
 #              --codegen the pin's codegen line is not read). The twins build no Rust and take
 #              no --codegen.
+#   --assets   (the gallery's routes) the app's assets folder, copied into the bundle as assets/
+#              (Contents/Resources/assets/ in a Mac or Catalyst app, assets/ at the root of an
+#              iPhone or simulator app) before the signature, where the Apple host's asset reader
+#              reads it. Default: the folder the Android gallery packs,
+#              android/gallery/src/main/assets/; with no folder there, no assets/ is made. A given
+#              folder that does not exist exits 64. The copy keeps the folder's tree, files and
+#              folders only. A symbolic link, another kind of file, a name the asset paths refuse
+#              (a control character, newline included, `:`, `\`, `.` or `..`, past 1,024 bytes)
+#              or two paths that differ only in ASCII case (APFS takes them for one file, an APK
+#              keeps two) fail the route (exit 1, one line that names the route); so does a copy
+#              whose count of files or folders differs from the source's, which catches every
+#              other pair of names APFS merges (other case pairs, NFC and NFD forms). A name with
+#              a leading dot is copied, as the asset path rules accept it (`.DS_Store` too).
+#   --lab-https-ca  (the gallery's routes) a measure build, never one to give away: the HTTPS
+#              plugin's half allows the gallery's measure server, localhost:8443, and trusts this
+#              throwaway certificate (PEM) for that server alone. The library is built with the
+#              gallery crate's feature lab-https and the compiler flag --cfg framebind_lab, and does not
+#              compile without a certificate. The
+#              app's version ends in "-lab-https". Without the option the half allows no host.
+#              A path that is not a file exits 64, and so does a named identity (--sign) beside it:
+#              such an app would run on other machines. The first and the last line of the output say
+#              that it is a measure build.
 # With forge, the cargo calls for aarch64-apple-ios-macabi, aarch64-apple-ios,
 # aarch64-apple-ios-sim and aarch64-apple-darwin run through the rustc wrapper
 # scripts/forge-rustc.sh (spec docs/specs/2026-12-14-forge-codegen.md, section 4.3). Before the
@@ -98,6 +120,12 @@
 # version (14.0) check, and with --check the run, as the catalyst route's. Its logs are in
 # target/apple/macos/gallery/, a folder only this route clears; it removes its own bundle and
 # leaves the twin's.
+# The gallery's routes link the frameworks that the plugins' Apple halves name in their Cargo.toml
+# (add_half_frameworks). ipa and sim also carry a Live Activity, with the functions of
+# plugins/live-update/apple/swift/build-live-activity.sh: the shim's Swift files in the app's module,
+# ActivityKit loaded weakly and neither WidgetKit nor SwiftUI loaded by the app (each slice checked;
+# exit 1), NSSupportsLiveActivities in its Info.plist, and the widget extension
+# PlugIns/FramebindLiveUpdate.appex, which starts at _NSExtensionMain and is signed before the app.
 # Every route that makes an app compiles apple/Gallery/Assets.xcassets with actool (the AppIcon
 # set) and merges the partial Info.plist it writes into the bundle's before signing; a bundle with
 # no Assets.car or no CFBundleIconName fails the route (exit 1).
@@ -106,11 +134,18 @@
 # required_reason_apis that nm -u or strings -a shows, in a category the manifest does not declare
 # with a reason, fails the route (exit 1, one line that names each), and so does a category or a
 # reason that is not Apple's. The one exception is _fstat from the callers keeps_known_fstat lists,
-# which a "kept undeclared" line names on every build. The other routes do neither: macOS is not in
+# which a "kept undeclared" line names on every build. The widget extension has no manifest of its
+# own, so any API of the list in it fails the route. The other routes do neither: macOS is not in
 # Apple's list, the Catalyst build is not shipped, and the twin is never submitted. ipa, sim and mac,
 # the routes of the apps that ship, link with -dead_strip.
 # ipa, sim and catalyst also refuse a Rust library that links a UIKit name newer than iOS 16
 # (check_launch_symbols), which would stop the app at launch there.
+# No app holds a folder path of whoever built it. Each cargo call gets --remap-path-prefix for the home
+# folder, the repository, the target folder, rustup's and cargo's (find_builder_folders), beside the
+# caller's own rustflags (place_path_flags); swiftc gets the same for the repository and file names
+# without folders, and the linker no folder of the Rust archive. Then every file of the finished bundle,
+# the twins' too, is read for these folders before its signature (check_no_builder_paths; exit 1, one
+# line that names the file and not the path).
 # Exit codes: 0 every step passed; 1 a check failed (one line names it); 2 a tool failed (one
 # line names the tool and the log file in the route's folder under target/apple/); 64 bad
 # arguments. The script prints fixed words, file names inside target/apple/ and numbers, never a
@@ -118,7 +153,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 catalyst [--check] [--release] [--codegen forge|llvm] | mac [--check] [--release] [--codegen forge|llvm] [--sign <identity>] | twin [--release] | twin-mac [--release] | twin-ipa [--release] | twin-sim [--release] | ipa [--release] [--codegen forge|llvm] | sim [--release] [--codegen forge|llvm]" >&2
+  echo "usage: $0 catalyst [--check] [--release] [--codegen forge|llvm] [--assets <dir>] [--lab-https-ca <pem>] | mac [--check] [--release] [--codegen forge|llvm] [--sign <identity>] [--assets <dir>] [--lab-https-ca <pem>] | twin [--release] | twin-mac [--release] | twin-ipa [--release] | twin-sim [--release] | ipa [--release] [--codegen forge|llvm] [--assets <dir>] [--lab-https-ca <pem>] | sim [--release] [--codegen forge|llvm] [--assets <dir>] [--lab-https-ca <pem>]" >&2
   exit 64
 }
 
@@ -127,6 +162,8 @@ release=0
 codegen=""
 sign_given=0
 sign_identity=""
+assets_dir=""
+lab_ca=""
 if [ $# -lt 1 ]; then usage; fi
 route="$1"
 case "$route" in catalyst | mac | twin | twin-mac | twin-ipa | twin-sim | ipa | sim) ;; *) usage ;; esac
@@ -161,6 +198,18 @@ while [ $# -gt 0 ]; do
       sign_identity="$2"
       shift
       ;;
+    --assets)
+      if [ -n "$assets_dir" ] || [ $# -lt 2 ] || [ "$twin_route" = 1 ] || [ ! -d "$2" ]; then usage; fi
+      # Resolved before the script moves to framebind/, so a relative folder is the caller's.
+      assets_dir="$(cd -- "$2" && pwd)" || usage
+      shift
+      ;;
+    --lab-https-ca)
+      if [ -n "$lab_ca" ] || [ $# -lt 2 ] || [ "$twin_route" = 1 ] || [ ! -f "$2" ]; then usage; fi
+      # Resolved here as --assets is; a name that starts with "-" stays a name.
+      lab_ca="$(CDPATH='' cd -- "$(dirname -- "$2")" && pwd)/$(basename -- "$2")" || usage
+      shift
+      ;;
     *) usage ;;
   esac
   shift
@@ -168,6 +217,13 @@ done
 
 timeout_s="${BUILD_APPLE_TIMEOUT_S:-20}"
 if [[ ! "$timeout_s" =~ ^[0-9]+$ ]]; then usage; fi
+if [ -n "$lab_ca" ] && [ "$sign_given" = 1 ] && [ "$sign_identity" != - ]; then usage; fi
+
+# The first and the last line of a measure build's output; nothing for any other build.
+say_measure_build() {
+  if [ -n "$lab_ca" ]; then echo "measure build: not for release"; fi
+}
+say_measure_build
 
 framebind_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$framebind_dir"
@@ -300,6 +356,39 @@ launch_symbols=(
   _UIAccessibilityPriorityHigh
 )
 
+# The folders of whoever builds, and the neutral name of each in the app: folder n of builder_folders
+# has the name n of builder_names. rustc takes the last one that fits, so the home folder comes first. A
+# folder reached through a symbolic link is there in both forms, as some tools write its real path.
+builder_folders=()
+builder_names=()
+add_builder_folder() {
+  local name="$1" folder="${2%/}" real
+  case "$folder" in
+    *[[:cntrl:]]*) setup_failed "a folder of this build has a control character in its name" ;;
+    /*) ;;
+    *) return 0 ;;
+  esac
+  real="$(cd -P -- "$folder" 2>/dev/null && pwd -P)" || real="$folder"
+  builder_folders+=("$folder")
+  builder_names+=("$name")
+  if [ "$real" != "$folder" ] && [ "$real" != / ]; then
+    builder_folders+=("$real")
+    builder_names+=("$name")
+  fi
+}
+# The repository is the git checkout that holds framebind/, else framebind/ itself.
+repo_dir="$(git -C "$framebind_dir" rev-parse --show-toplevel 2>/dev/null)" || repo_dir="$framebind_dir"
+find_builder_folders() {
+  local target_dir="${CARGO_TARGET_DIR:-target}"
+  case "$target_dir" in /*) ;; *) target_dir="$framebind_dir/$target_dir" ;; esac
+  add_builder_folder /home "${HOME:-}"
+  add_builder_folder /src "$repo_dir"
+  add_builder_folder /target "$target_dir"
+  add_builder_folder /rustup "${RUSTUP_HOME:-${HOME:-}/.rustup}"
+  add_builder_folder /cargo "${CARGO_HOME:-${HOME:-}/.cargo}"
+}
+find_builder_folders
+
 # The tool's output goes to a log file; the script names the tool and the file. A label such as
 # cargo-ios names the tool before the dash and the log after it.
 tool_failed() {
@@ -359,6 +448,70 @@ check_forge_units() {
   esac
 }
 
+# Prints "build" and "target" for each kind of rustflags that cargo's config files set: those of this
+# folder and of every folder above it, and the one in cargo's home.
+config_rustflags_kinds() {
+  local folder files=() file
+  folder="$(pwd -P)"
+  while :; do
+    files+=("${folder%/}/.cargo/config" "${folder%/}/.cargo/config.toml")
+    if [ "$folder" = / ]; then break; fi
+    folder="$(dirname "$folder")"
+  done
+  folder="${CARGO_HOME:-${HOME:-}/.cargo}"
+  files+=("$folder/config" "$folder/config.toml")
+  for file in "${files[@]}"; do
+    if [ ! -f "$file" ]; then continue; fi
+    awk '
+      { sub(/#.*/, "") }
+      /^[ \t]*\[/ { section = $0; next }
+      /rustflags/ {
+        place = section $0
+        gsub(/[] \t"\047[]/, "", place)
+        if (place ~ /^target/) print "target"
+        if (place ~ /^build/) print "build"
+      }
+    ' "$file"
+  done | sort -u
+}
+
+# Sets path_args, arguments of cargo, and path_env, variables of its call, so that the call for target
+# $1 gives rustc the neutral names of builder_folders. Cargo takes its rustflags from one source and
+# ignores the rest: CARGO_ENCODED_RUSTFLAGS, else RUSTFLAGS, else the target's, else the build's, the last
+# two each joined from the variable, the config files and --config. The flags go into the source that
+# holds the caller's, so none of those is lost. A forge call sees no variable of the caller's.
+place_path_flags() {
+  local us=$'\037' flags=() flag index kinds="" source=build joined list=""
+  path_args=()
+  path_env=()
+  for index in "${!builder_folders[@]}"; do
+    flags+=("--remap-path-prefix=${builder_folders[index]}=${builder_names[index]}")
+  done
+  if ! on_forge "$1" && [ -n "${CARGO_ENCODED_RUSTFLAGS+set}${RUSTFLAGS+set}" ]; then
+    joined="${CARGO_ENCODED_RUSTFLAGS-$(printf '%s' "${RUSTFLAGS-}" | tr -s ' ' '\037' | sed "s/^$us//; s/$us\$//")}"
+    for flag in "${flags[@]}" ${lab_ca:+--cfg framebind_lab}; do joined+="${joined:+$us}$flag"; done
+    path_env=("CARGO_ENCODED_RUSTFLAGS=$joined")
+    return
+  fi
+  kinds="$(config_rustflags_kinds)"
+  flag="CARGO_TARGET_$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
+  if ! on_forge "$1" && [ -n "${!flag+set}" ]; then
+    source="target.$1"
+  elif [[ "$kinds" == *target* ]]; then
+    source="target.$1"
+    # The target's may be for another target, and then the build's hold: which, only cargo knows.
+    if [[ "$kinds" == *build* ]] || { ! on_forge "$1" && [ -n "${CARGO_BUILD_RUSTFLAGS+set}" ]; }; then
+      setup_failed "cargo's config files set rustflags for a target and for every build, of which cargo takes one: keep one"
+    fi
+  fi
+  # The option's own --config names the build's flags.
+  if [ "$source" != build ]; then flags+=(${lab_ca:+--cfg framebind_lab}); fi
+  for flag in "${flags[@]}"; do
+    list+="${list:+, }\"$(printf '%s' "$flag" | sed 's/[\\"]/\\&/g')\""
+  done
+  path_args=(--config "$source.rustflags=[$list]")
+}
+
 # A forge cargo call: the arguments are the target, the tool's log label and cargo's flags. It
 # runs with the wrapper's variables, LTO off (forge refuses -C lto for a staticlib) and the forge
 # target folder, through env so no other call sees them, and without the inherited FORGE_* and
@@ -384,28 +537,55 @@ forge_cargo_build() {
   check_forge_units "$target" "${label#cargo}"
 }
 
+# The certificate of a measure build as the gallery crate compiles it in: DER, at the path in
+# FRAMEBIND_LAB_HTTPS_CA. openssl refuses a file that holds no certificate.
+read_lab_certificate() {
+  export FRAMEBIND_LAB_HTTPS_CA="$out_dir/lab-https-ca.der"
+  run_tool openssl openssl x509 -in "$lab_ca" -outform DER -out "$FRAMEBIND_LAB_HTTPS_CA"
+}
+
+# Names a measure build in the version of the app's Info.plist $1, as the Android gallery's does.
+mark_measure_build() {
+  local version
+  if [ -z "$lab_ca" ]; then return 0; fi
+  version="$(plutil -extract CFBundleShortVersionString raw -o - "$1" 2>/dev/null)" ||
+    check_failed "plutil: the app's Info.plist has no CFBundleShortVersionString"
+  run_tool plutil plutil -replace CFBundleShortVersionString -string "$version-lab-https" "$1"
+}
+
 # The Rust library is a static archive of Mach-O objects; its minimum version comes from this:
 # macOS 14.0 for the darwin target, iOS 16.0 for every other.
 cargo_build() {
   local target="$1"
   local flags=()
   if [ "$release" = 1 ]; then flags+=(--release); fi
+  if [ -n "$lab_ca" ]; then
+    # The half trusts a certificate only under this compiler flag. Cargo reads it from --config, as a
+    # forge call gets no RUSTFLAGS; where cargo ignores it here, place_path_flags has it too.
+    flags+=(--features lab-https --config 'build.rustflags=["--cfg", "framebind_lab"]')
+    read_lab_certificate
+  fi
+  place_path_flags "$target"
+  flags+=(${path_args[@]+"${path_args[@]}"})
   if on_forge "$target"; then
     forge_cargo_build "$target" "$2" ${flags[@]+"${flags[@]}"}
     return
   fi
   if [ "$target" = aarch64-apple-darwin ]; then
-    MACOSX_DEPLOYMENT_TARGET=14.0 run_tool "$2" cargo build -p framebind-gallery-apple \
+    MACOSX_DEPLOYMENT_TARGET=14.0 run_tool "$2" env ${path_env[@]+"${path_env[@]}"} \
+      cargo build -p framebind-gallery-apple \
       --target "$target" ${flags[@]+"${flags[@]}"}
   else
-    IPHONEOS_DEPLOYMENT_TARGET=16.0 run_tool "$2" cargo build -p framebind-gallery-apple \
+    IPHONEOS_DEPLOYMENT_TARGET=16.0 run_tool "$2" env ${path_env[@]+"${path_env[@]}"} \
+      cargo build -p framebind-gallery-apple \
       --target "$target" ${flags[@]+"${flags[@]}"}
   fi
 }
 
 # Mac Catalyst is platform 6, an iPhone is platform 2, the iOS Simulator is platform 7 and macOS is
 # platform 1; the minimum is expected_minos. The arguments are the executable, the platform and,
-# for a universal executable, the slice (architecture) to read.
+# for a universal executable, the slice (architecture) to read; $4 begins a message about an
+# executable that is not the app's.
 check_build_version() {
   local arch_flags=()
   if [ -n "${3:-}" ]; then arch_flags=(-arch "$3"); fi
@@ -419,8 +599,8 @@ check_build_version() {
   ' "$out_dir/otool.log")"
   platform="${build_version% *}"
   minos="${build_version#* }"
-  if [ "$platform" != "$2" ]; then check_failed "otool: platform is '$platform', expected $2${3:+ ($3 slice)}"; fi
-  if [ "$minos" != "$expected_minos" ]; then check_failed "otool: minimum is '$minos', expected $expected_minos${3:+ ($3 slice)}"; fi
+  if [ "$platform" != "$2" ]; then check_failed "otool: ${4:-}platform is '$platform', expected $2${3:+ ($3 slice)}"; fi
+  if [ "$minos" != "$expected_minos" ]; then check_failed "otool: ${4:-}minimum is '$minos', expected $expected_minos${3:+ ($3 slice)}"; fi
 }
 
 # Sets archive to where cargo wrote the gallery's library for the target: target/forge for a forge
@@ -493,14 +673,118 @@ clear_route_folder() {
   fi
 }
 
+# The app's assets folder: --assets, else the folder the Android gallery packs.
+if [ -z "$assets_dir" ] && [ -d "$framebind_dir/android/gallery/src/main/assets" ]; then
+  assets_dir="$framebind_dir/android/gallery/src/main/assets"
+fi
+
+# The number of entries of type $2 (f or d) below folder $1, counted by NUL so no name splits.
+count_entries() {
+  find "$1" -mindepth 1 -type "$2" -print0 | tr -dc '\000' | wc -c | tr -d ' '
+}
+
+# Copies the assets folder into the bundle folder $1 as assets/, after checking every path in it
+# against the asset path rules (the --assets note above). Nothing is copied when there is no
+# folder. Runs before the signature, so the files are sealed with the bundle.
+copy_assets() {
+  local dest="$1/assets" listed
+  if [ -z "$assets_dir" ]; then return 0; fi
+  # Before the list below, which is split on newlines: a newline in a name would pass as two.
+  if [ -n "$(LC_ALL=C find "$assets_dir" -mindepth 1 -name $'*[\001-\037\177]*' -print -quit)" ]; then
+    check_failed "$route: an assets path the asset path rules refuse"
+  fi
+  if [ -n "$(find "$assets_dir" -mindepth 1 -type l -print -quit)" ]; then
+    check_failed "$route: a symbolic link in the assets folder"
+  fi
+  if [ -n "$(find "$assets_dir" -mindepth 1 ! -type f ! -type d -print -quit)" ]; then
+    check_failed "$route: a file in the assets folder that is not a regular file"
+  fi
+  listed="$(cd "$assets_dir" && find . -mindepth 1 | sed 's|^\./||')"
+  if printf '%s\n' "$listed" | LC_ALL=C command grep -qE '[[:cntrl:]]|:|[\\]|(^|/)[.][.]?(/|$)'; then
+    check_failed "$route: an assets path the asset path rules refuse"
+  fi
+  if printf '%s\n' "$listed" | awk 'length($0) > 1024 { found = 1 } END { exit !found }'; then
+    check_failed "$route: an assets path past 1,024 bytes"
+  fi
+  if [ -n "$(printf '%s\n' "$listed" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sort | uniq -d)" ]; then
+    check_failed "$route: two assets paths that differ only in case"
+  fi
+  run_tool mkdir mkdir -p "$dest"
+  # -X leaves extended attributes behind; codesign refuses a bundle with some of them.
+  run_tool cp cp -R -X "$assets_dir/." "$dest"
+  # Two names APFS takes for one land as one file: the counts then differ.
+  if [ "$(count_entries "$assets_dir" f)" != "$(count_entries "$dest" f)" ] ||
+    [ "$(count_entries "$assets_dir" d)" != "$(count_entries "$dest" d)" ]; then
+    check_failed "$route: two assets paths that are one file in the bundle"
+  fi
+  echo "ok assets"
+}
+
 # The frameworks the gallery links: UIKit's for the iPhone family and Catalyst; the mac route sets
-# AppKit's, with CoreText, which the font discovery calls.
-link_frameworks=(Metal QuartzCore UIKit Foundation)
+# AppKit's, with CoreText, which the font discovery calls. Every route links ImageIO and
+# CoreGraphics, which the Rust library's image decoder declares and calls.
+link_frameworks=(Metal QuartzCore UIKit Foundation ImageIO CoreGraphics)
+
+# Adds to link_frameworks what the plugins' Apple halves name in their Cargo.toml, under
+# [package.metadata.framebind.apple]: a static library's own link line does not reach swiftc's link.
+# The halves are the framebind-plugin-<name>-apple dependencies of the gallery's crate. Each half and
+# each list is read in one form, on one line; any other form of them fails the route, since a missing
+# framework can show only when the app runs. A measure build's certificate also needs Security.
+add_half_frameworks() {
+  local gallery=crates/framebind-gallery-apple/Cargo.toml halves half manifest named framework
+  local other_list='metadata[."[:space:]]*framebind|frameworks["[:space:]'"']*="
+  local list='^frameworks = \["[A-Za-z0-9]+"(, "[A-Za-z0-9]+")*\]$'
+  local other_half='^([[:space:]]+|[[:space:]]*["'"']"'|[[:space:]]*\[.*|[^#]*package *= *["'"']"')framebind-plugin-[a-z0-9-]+-apple'
+  if command grep -qE "$other_half" "$gallery" 2>/dev/null; then
+    check_failed "$gallery names a plugin's Apple half in a form that this script does not read"
+  fi
+  halves="$(sed -n 's/^framebind-plugin-\([a-z0-9-]*\)-apple[ .=].*/\1/p' "$gallery" 2>/dev/null || true)"
+  if [ -z "$halves" ]; then check_failed "$gallery names no Apple half of a plugin"; fi
+  for half in $halves; do
+    manifest="plugins/$half/apple/Cargo.toml"
+    if [ ! -f "$manifest" ]; then check_failed "$manifest does not exist"; fi
+    named="$(awk '/^\[/ { inside = $0 == "[package.metadata.framebind.apple]"; next }
+      inside && /^[ \t]*frameworks/ { print }' "$manifest")"
+    if [ -z "$named" ]; then
+      if sed 's/#.*//' "$manifest" | command grep -qE "$other_list"; then
+        check_failed "$manifest names frameworks in a form that this script does not read"
+      fi
+      continue
+    fi
+    if [[ ! "$named" =~ $list ]]; then check_failed "$manifest: frameworks is not one line of names"; fi
+    for framework in $(printf '%s\n' "${named#*=}" | tr -d '[]",'); do add_framework "$framework"; done
+  done
+  if [ -n "$lab_ca" ]; then add_framework Security; fi
+}
+
+# Adds the framework $1 to link_frameworks, once.
+add_framework() {
+  case " ${link_frameworks[*]} " in
+    *" $1 "*) ;;
+    *) link_frameworks+=("$1") ;;
+  esac
+}
 
 # The ipa, sim and mac routes link with this. A forge library has no LTO, so it carries the parts of
 # std and objc2 nothing calls, and their required-reason APIs (stat, lstat, fstatat,
 # activeInputModes) with them; the linker drops every function the app cannot reach.
 dead_strip=(-Xlinker -dead_strip)
+
+# The Live Updates plugin's build functions: the shim, the load check, the plist key and the widget
+# extension of an iPhone app.
+# shellcheck source=../plugins/live-update/apple/swift/build-live-activity.sh
+source "$framebind_dir/plugins/live-update/apple/swift/build-live-activity.sh"
+
+# What keeps the repository's path out of Swift code: #file is the module and the file's name, in the
+# text of a fatalError too, and debug information has the neutral name. A debug build also writes a
+# source's path as swiftc was given it into the checks of an actor, which neither flag changes, so the
+# sources go to it as paths from framebind/, where it runs.
+swift_path_flags=(-enable-upcoming-feature ConciseMagicFile)
+for index in "${!builder_folders[@]}"; do
+  if [ "${builder_names[index]}" = /src ]; then
+    swift_path_flags+=(-file-prefix-map "${builder_folders[index]}=/src")
+  fi
+done
 
 # Compiles the gallery's Swift files and the Rust archive into the executable $5 with swiftc. The
 # arguments are the tool's log label, the target, the SDK, the archive and the output; the rest go
@@ -508,11 +792,12 @@ dead_strip=(-Xlinker -dead_strip)
 compile_gallery() {
   local label="$1" target="$2" sdk_path="$3" gallery_archive="$4" output="$5" framework
   shift 5
-  local framework_flags=()
+  # For a debugger the linker notes the archive's path, less this folder: cargo's target folder.
+  local framework_flags=(-Xlinker -oso_prefix -Xlinker "${gallery_archive%/*/*/*}/")
   for framework in "${link_frameworks[@]}"; do framework_flags+=(-framework "$framework"); done
-  run_tool "$label" xcrun swiftc -target "$target" -sdk "$sdk_path" "$@" -I "$ffi_dir" \
+  run_tool "$label" xcrun swiftc -target "$target" -sdk "$sdk_path" "$@" -I "$ffi_dir" "${swift_path_flags[@]}" \
     -module-name Gallery -parse-as-library -warnings-as-errors ${optimise[@]+"${optimise[@]}"} \
-    "${swift_files[@]}" "$gallery_archive" "${framework_flags[@]}" -lobjc \
+    "${swift_files[@]#"$framebind_dir"/}" "$gallery_archive" "${framework_flags[@]}" -lobjc \
     -o "$output"
 }
 
@@ -527,6 +812,30 @@ collect_gallery_swift_files() {
     if [ -f "$file" ]; then swift_files+=("$file"); fi
   done
   if [ ${#swift_files[@]} -eq 0 ]; then check_failed "no Swift files"; fi
+}
+
+# No file of the bundle $1 holds one of builder_folders, as it is or as a file URL writes a space. The
+# files are read as bytes, so every slice, symbol table and string is. A folder with one name only
+# (/root) is looked for with the slash after it, since other words can begin that way. The line names the
+# file, never the path.
+check_no_builder_paths() {
+  local folder file patterns=() status seen=0
+  for folder in "${builder_folders[@]}"; do
+    if [[ "$folder" != /*/* ]]; then folder+=/; fi
+    patterns+=(-e "$folder" -e "${folder// /%20}")
+  done
+  while IFS= read -r -d '' file; do
+    seen=$((seen + 1))
+    status=0
+    LC_ALL=C command grep -aqF "${patterns[@]}" -- "$file" 2>/dev/null || status=$?
+    case "$status" in
+      0) check_failed "$route: ${file#"$1"/} holds a folder path of whoever built it" ;;
+      1) ;;
+      *) setup_failed "grep failed on a file of the bundle" ;;
+    esac
+  done < <(find "$1" -type f -print0)
+  if [ "$seen" = 0 ]; then setup_failed "find found no file in the bundle"; fi
+  echo "ok paths"
 }
 
 # The iPhone app: the flat bundle Payload/Framebind Gallery.app and the .ipa that holds it. The
@@ -545,13 +854,20 @@ build_ipa() {
   check_launch_symbols "$archive"
   echo "ok nm"
   collect_gallery_swift_files
+  add_live_activity_shim
+  add_half_frameworks
   run_tool mkdir mkdir -p "$app"
   # Without SDKROOT the link step uses the macOS sysroot and clang warns about it.
   SDKROOT="$sdk" compile_gallery swiftc arm64-apple-ios16.0 "$sdk" "$archive" "$executable" \
-    "${dead_strip[@]}"
+    "${dead_strip[@]}" "${live_activity_flags[@]}"
   echo "ok swiftc"
-  write_iphone_plist "$app" iphoneos apple/Gallery/Info.plist icon
+  check_live_activity_load "$executable" arm64
+  echo "ok live-activity"
+  write_iphone_plist "$app" iphoneos apple/Gallery/Info.plist gallery
   add_privacy_manifest "$app"
+  copy_assets "$app"
+  add_widget_extension "$app" iphoneos arm64
+  check_no_builder_paths "$app"
   run_tool codesign codesign --force --sign - "$app"
   echo "ok codesign"
   check_build_version "$executable" 2
@@ -592,8 +908,8 @@ add_icon() {
 }
 
 # The Info.plist of an iPhone-family bundle ($1): the plist $3 (relative to framebind/) with the
-# keys of ios_plist_keys set (with the values of sim_plist_overrides for the simulator), the icon
-# when $4 is icon, and a plutil -lint. $2 is the platform, iphoneos or iphonesimulator.
+# keys of ios_plist_keys set (with the values of sim_plist_overrides for the simulator), then, when $4
+# is gallery, the icon, the Live Activities key and a measure build's version, and a plutil -lint. $2 is the platform, iphoneos or iphonesimulator.
 write_iphone_plist() {
   local app="$1" platform="$2" source="$3" entry override json
   run_tool cp cp "$framebind_dir/$source" "$app/Info.plist"
@@ -606,9 +922,11 @@ write_iphone_plist() {
     fi
     run_tool plutil plutil -replace "${entry%%|*}" -json "$json" "$app/Info.plist"
   done
-  if [ "${4:-}" = icon ]; then
+  if [ "${4:-}" = gallery ]; then
     icon_name_key=CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName
     add_icon "$app" "$app/Info.plist" --platform "$platform" --target-device iphone --target-device ipad
+    set_live_activity_key "$app/Info.plist"
+    mark_measure_build "$app/Info.plist"
   fi
   run_tool plutil plutil -lint "$app/Info.plist"
   echo "ok plist"
@@ -640,7 +958,7 @@ read_declared_categories() {
   done
 }
 
-# Succeeds when the executable $1 (of a universal one the slice $2) calls fstat only from the
+# Succeeds when the executable $1 (of a universal one the slice $2; $3 ends its logs' names) calls fstat only from the
 # functions that stay linked whatever our code does: std's backtrace printer, and the two lookups of
 # the system's version, std's (behind Swift's #available) and objc2's (behind available!). No reason
 # of Apple's list fits the version lookups: they read SystemVersion.plist through std::fs::read when
@@ -653,7 +971,7 @@ read_declared_categories() {
 # otool shows as a bare address. It reads the two sections Rust and Swift code is in; a third code
 # section beside the linker's two of stubs fails the route.
 keeps_known_fstat() {
-  local suffix="${2:+-$2}" arch_flags=() section kept=0
+  local suffix="$3" arch_flags=() section kept=0
   if [ -n "${2:-}" ]; then arch_flags=(-arch "$2"); fi
   # In otool -l the flag 0x80000000 marks a section that holds only instructions.
   run_tool "otool-sections$suffix" otool ${arch_flags[@]+"${arch_flags[@]}"} -l "$1"
@@ -688,11 +1006,12 @@ keeps_known_fstat() {
 # (declared_categories); the check fails with one line that names every one that is not. The
 # file-timestamp category covers fstat alone, from the callers keeps_known_fstat lists: a manifest
 # that declares it for them does not cover another file-time API or a new caller, which needs a
-# reason of its own and a change here. $2 is the slice of a universal executable. A name reached only
-# through dlsym is not seen.
+# reason of its own and a change here. $2 is the slice of a universal executable, and $3 is extension
+# for the widget extension's executable. A name reached only through dlsym is not seen.
 check_required_reasons() {
-  local suffix="${2:+-$2}" arch_flags=() entry where name categories category log covered known missing=""
-  local prefix=NSPrivacyAccessedAPICategory
+  local suffix="${3:+-$3}${2:+-$2}" arch_flags=() entry where name categories category log covered known missing=""
+  local prefix=NSPrivacyAccessedAPICategory manifest=PrivacyInfo.xcprivacy
+  if [ -n "${3:-}" ]; then manifest="the widget extension has no privacy manifest"; fi
   if [ -n "${2:-}" ]; then arch_flags=(-arch "$2"); fi
   run_tool "nm-undefined$suffix" nm ${arch_flags[@]+"${arch_flags[@]}"} -u "$1"
   run_tool "strings$suffix" strings ${arch_flags[@]+"${arch_flags[@]}"} -a "$1"
@@ -710,7 +1029,7 @@ check_required_reasons() {
       case "$declared_categories" in *" $category "*) covered+=" $category" ;; esac
     done
     known=0
-    if [ "$name" = _fstat ] && keeps_known_fstat "$1" "${2:-}"; then known=1; fi
+    if [ "$name" = _fstat ] && keeps_known_fstat "$1" "${2:-}" "$suffix"; then known=1; fi
     case "$known$covered" in
       "1 FileTimestamp") ;;
       1) echo "kept undeclared: _fstat (no reason of Apple's list fits the two version lookups, and its callers stay linked)" ;;
@@ -718,7 +1037,7 @@ check_required_reasons() {
       "0 FileTimestamp") missing+="${missing:+, }$name is refused even with ${prefix}FileTimestamp declared" ;;
     esac
   done
-  if [ -n "$missing" ]; then check_failed "PrivacyInfo.xcprivacy: $missing${2:+ ($2 slice)}"; fi
+  if [ -n "$missing" ]; then check_failed "$manifest: $missing${2:+ ($2 slice)}"; fi
 }
 
 # The gallery's privacy manifest at the root of an iPhone-family bundle ($1), where Apple's page puts
@@ -732,6 +1051,27 @@ add_privacy_manifest() {
   if [ $# -eq 0 ]; then check_required_reasons "$app/FramebindGallery"; fi
   for slice in "$@"; do check_required_reasons "$app/FramebindGallery" "$slice"; done
   echo "ok privacy"
+}
+
+# Builds the widget extension into the app bundle $1 for the platform $2, signed, and checks each of
+# its slices (the other arguments): its platform, the minimum that its Info.plist names, and the
+# required-reason APIs. The extension has no privacy manifest
+# of its own and the app's is not read for it, so no category counts as declared.
+add_widget_extension() {
+  local app="$1" platform="$2" number=2 slice extension expected_minos
+  if [ "$platform" = iphonesimulator ]; then number=7; fi
+  shift 2
+  add_live_activity_extension "$app" "$platform" "$sdk"
+  extension="$app/PlugIns/$live_activity_extension.appex"
+  # check_build_version reads it.
+  expected_minos="$(plutil -extract MinimumOSVersion raw -o - "$extension/Info.plist" 2>/dev/null)" ||
+    check_failed "plutil: the extension's Info.plist has no MinimumOSVersion"
+  declared_categories=" "
+  for slice in "$@"; do
+    check_build_version "$extension/$live_activity_extension" "$number" "$slice" "the extension's "
+    check_required_reasons "$extension/$live_activity_extension" "$slice" extension
+  done
+  echo "ok extension"
 }
 
 # Joins the simulator slices $1-arm64 and $1-x86_64 into the executable with lipo, removes them, and
@@ -775,6 +1115,8 @@ build_sim() {
   check_launch_symbols "$x86_archive" -x86_64
   echo "ok nm"
   collect_gallery_swift_files
+  add_live_activity_shim
+  add_half_frameworks
   run_tool mkdir mkdir -p "$app"
   local slice
   for slice in arm64 x86_64; do
@@ -782,12 +1124,18 @@ build_sim() {
     if [ "$slice" = x86_64 ]; then slice_archive="$x86_archive"; fi
     # SDKROOT for this call only, as in the ipa route.
     SDKROOT="$sdk" compile_gallery "swiftc-$slice" "$slice-apple-ios16.0-simulator" "$sdk" \
-      "$slice_archive" "$out_dir/FramebindGallery-$slice" "${dead_strip[@]}"
+      "$slice_archive" "$out_dir/FramebindGallery-$slice" "${dead_strip[@]}" \
+      "${live_activity_flags[@]}"
   done
   echo "ok swiftc"
   join_slices "$out_dir/FramebindGallery"
-  write_iphone_plist "$app" iphonesimulator apple/Gallery/Info.plist icon
+  for slice in arm64 x86_64; do check_live_activity_load "$executable" "$slice"; done
+  echo "ok live-activity"
+  write_iphone_plist "$app" iphonesimulator apple/Gallery/Info.plist gallery
   add_privacy_manifest "$app" arm64 x86_64
+  copy_assets "$app"
+  add_widget_extension "$app" iphonesimulator arm64 x86_64
+  check_no_builder_paths "$app"
   run_tool codesign codesign --force --sign - "$app"
   echo "ok codesign"
   check_build_version "$executable" 7 arm64
@@ -820,8 +1168,8 @@ compile_twin() {
   local label="$1" target="$2" sdk_path="$3" output="$4"
   shift 4
   run_tool "$label" xcrun swiftc -target "$target" -sdk "$sdk_path" "$@" \
-    -module-name FramebindSwiftUITwin -parse-as-library -warnings-as-errors \
-    ${optimise[@]+"${optimise[@]}"} "${swift_files[@]}" -o "$output"
+    "${swift_path_flags[@]}" -module-name FramebindSwiftUITwin -parse-as-library -warnings-as-errors \
+    ${optimise[@]+"${optimise[@]}"} "${swift_files[@]#"$framebind_dir"/}" -o "$output"
 }
 
 # The SwiftUI twin: its Swift files in one module, FramebindSwiftUITwin, and nothing from Rust.
@@ -841,6 +1189,7 @@ build_twin() {
     -I "$ios_support/usr/lib/swift" -L "$ios_support/usr/lib/swift"
   echo "ok swiftc"
   run_tool cp cp "$framebind_dir/$twin_dir/Info.plist" "$bundle/Contents/Info.plist"
+  check_no_builder_paths "$bundle"
   run_tool codesign codesign --force --sign - "$bundle"
   echo "ok codesign"
   check_build_version "$executable" 6
@@ -862,6 +1211,7 @@ build_twin_mac() {
   compile_twin swiftc arm64-apple-macos13.0 "$sdk" "$executable"
   echo "ok swiftc"
   run_tool cp cp "$framebind_dir/$twin_dir/Info-mac.plist" "$bundle/Contents/Info.plist"
+  check_no_builder_paths "$bundle"
   run_tool codesign codesign --force --sign - "$bundle"
   echo "ok codesign"
   expected_minos=13.0
@@ -885,6 +1235,7 @@ build_twin_ipa() {
   SDKROOT="$sdk" compile_twin swiftc arm64-apple-ios16.0 "$sdk" "$executable"
   echo "ok swiftc"
   write_iphone_plist "$app" iphoneos "$twin_dir/Info.plist"
+  check_no_builder_paths "$app"
   run_tool codesign codesign --force --sign - "$app"
   echo "ok codesign"
   check_build_version "$executable" 2
@@ -914,6 +1265,7 @@ build_twin_sim() {
   echo "ok swiftc"
   join_slices "$out_dir/FramebindSwiftUITwin"
   write_iphone_plist "$app" iphonesimulator "$twin_dir/Info.plist"
+  check_no_builder_paths "$app"
   run_tool codesign codesign --force --sign - "$app"
   echo "ok codesign"
   check_build_version "$executable" 7 arm64
@@ -986,12 +1338,16 @@ build_mac() {
   echo "ok nm"
   collect_gallery_swift_files macOS apple/Gallery/macOS
   run_tool mkdir mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-  link_frameworks=(Metal QuartzCore AppKit Foundation CoreText)
+  link_frameworks=(Metal QuartzCore AppKit Foundation CoreText ImageIO CoreGraphics)
+  add_half_frameworks
   compile_gallery swiftc arm64-apple-macos14.0 "$sdk" "$archive" "$executable" "${dead_strip[@]}"
   echo "ok swiftc"
   run_tool cp cp "$framebind_dir/apple/Gallery/Info-mac.plist" "$bundle/Contents/Info.plist"
+  mark_measure_build "$bundle/Contents/Info.plist"
   icon_minimum=14.0
   add_icon "$bundle/Contents/Resources" "$bundle/Contents/Info.plist" --platform macosx --target-device mac
+  copy_assets "$bundle/Contents/Resources"
+  check_no_builder_paths "$bundle"
   sign_mac_bundle "$bundle"
   echo "ok codesign"
   expected_minos=14.0
@@ -1003,6 +1359,7 @@ build_mac() {
 
 if [ "$route" = mac ]; then
   build_mac
+  say_measure_build
   exit 0
 fi
 if [ "$route" = twin ]; then
@@ -1023,10 +1380,12 @@ if [ "$route" = twin-sim ]; then
 fi
 if [ "$route" = ipa ]; then
   build_ipa
+  say_measure_build
   exit 0
 fi
 if [ "$route" = sim ]; then
   build_sim
+  say_measure_build
   exit 0
 fi
 
@@ -1053,6 +1412,7 @@ echo "ok nm"
 
 # Step 4: the Swift shell, the C module and the gallery's own files in one module.
 collect_gallery_swift_files
+add_half_frameworks
 ios_support="$sdk/System/iOSSupport"
 run_tool mkdir mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 compile_gallery swiftc arm64-apple-ios16.0-macabi "$sdk" "$archive" "$executable" \
@@ -1063,8 +1423,11 @@ echo "ok swiftc"
 # Step 5: the bundle. The executable is in place; Info.plist, the icon and the ad-hoc signature
 # follow.
 run_tool cp cp "$framebind_dir/apple/Gallery/Info.plist" "$bundle/Contents/Info.plist"
+mark_measure_build "$bundle/Contents/Info.plist"
 add_icon "$bundle/Contents/Resources" "$bundle/Contents/Info.plist" \
   --platform macosx --ui-framework-family uikit --target-device ipad --target-device mac
+copy_assets "$bundle/Contents/Resources"
+check_no_builder_paths "$bundle"
 run_tool codesign codesign --force --sign - "$bundle"
 echo "ok codesign"
 
@@ -1080,3 +1443,4 @@ cargo_build aarch64-apple-ios cargo-ios
 echo "ok cargo-ios"
 
 echo "bundle: $rel_out/Framebind Gallery.app"
+say_measure_build

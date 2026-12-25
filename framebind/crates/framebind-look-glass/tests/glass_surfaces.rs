@@ -1,5 +1,5 @@
 //! The app's glass level and material on the Glass look's surfaces: each glass role's tokens move
-//! with the level and the material, a drawn tab bar follows `Env::glass_level_override` and
+//! with the level and the material, a drawn tab bar's tone and lens follow `Env::glass_level_override` and
 //! `Env::glass_material` without a rebuild, and Reduce Transparency's frosted glass does not move.
 //! On a Mac, the gallery's Home with a dialog open draws every glass surface as glass: none is past
 //! one of the glass pass's bounds (`GlassLayersFull` and the others).
@@ -10,8 +10,7 @@ use std::rc::Rc;
 use framebind_core::{
     BuildCx, Density, ElementId, Env, GlassLevel, GlassMaterial, View, signal, testing,
 };
-use framebind_look_glass::GLASS;
-use framebind_render::color::to_linear_premul;
+use framebind_look_glass::{GLASS, glass_model};
 use framebind_render::instances::GlassInstance;
 use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{
@@ -48,23 +47,39 @@ fn tokens(theme: &Theme, role: MaterialRole) -> GlassTokens {
 }
 
 #[test]
-fn tinted_end_is_more_opaque_on_every_glass_surface() {
+fn the_level_moves_every_glass_surface() {
+    // The fitted model moves with the slider: each of the three levels draws another glass.
     for dark in [false, true] {
         for material in MATERIALS {
             let t = theme(dark, material, false);
             for role in GLASS_ROLES {
                 let g = tokens(&t, role);
-                let alpha = |level| g.at(level).tint.3;
-                let (clear, middle, tinted) = (
-                    alpha(GlassLevel::CLEAR),
-                    alpha(GlassLevel::DEFAULT),
-                    alpha(GlassLevel::TINTED),
-                );
+                let [clear, middle, tinted] =
+                    [GlassLevel::CLEAR, GlassLevel::DEFAULT, GlassLevel::TINTED].map(|l| g.at(l));
                 let what = format!("{role:?} {material:?} dark {dark}");
-                assert!(
-                    clear < middle && middle < tinted,
-                    "{what}: {clear} {middle} {tinted}"
-                );
+                assert!(clear != middle && middle != tinted, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_slider_runs_from_clear_to_tinted() {
+    // The level's clear end is the model's slider at 0 and its tinted end the slider at 1, on every
+    // surface: turned round, a level toward Tinted would show more of the page.
+    for dark in [false, true] {
+        for material in MATERIALS {
+            let t = theme(dark, material, false);
+            for role in GLASS_ROLES {
+                let g = tokens(&t, role);
+                for (level, slider) in [(GlassLevel::CLEAR, 0.0), (GlassLevel::TINTED, 1.0)] {
+                    let drawn = g.at(level);
+                    assert_eq!(
+                        [drawn.small, drawn.large],
+                        glass_model(dark, material, slider),
+                        "{role:?} {material:?} dark {dark} slider {slider}"
+                    );
+                }
             }
         }
     }
@@ -78,8 +93,8 @@ fn the_material_changes_every_glass_surface() {
             let other = theme(dark, material, false);
             for role in GLASS_ROLES {
                 assert_ne!(
-                    tokens(&regular, role).standard,
-                    tokens(&other, role).standard,
+                    tokens(&regular, role).anchors[2],
+                    tokens(&other, role).anchors[2],
                     "{role:?} {material:?} dark {dark}"
                 );
             }
@@ -141,26 +156,25 @@ fn bar(app: &TestApp) -> GlassInstance {
 
 #[test]
 fn a_drawn_bar_follows_the_level_and_the_material() {
+    // The drawn bar's tone follows the level (the fitted model's tone moves with the slider in
+    // Regular), and its lens the material: Blur has none.
     let (mut app, env) = tab_bar_app();
-    let t = theme(false, GlassMaterial::Regular, false);
-    assert_eq!(
-        bar(&app).tint,
-        to_linear_premul(tokens(&t, MaterialRole::Bar).standard.tint)
-    );
-    let g = tokens(&t, MaterialRole::Bar);
-    // The ends are the tokens' own styles, read without `GlassTokens::at`.
-    for (level, want) in [(GlassLevel::CLEAR, g.clear), (GlassLevel::TINTED, g.tinted)] {
+    let regular = bar(&app).lens_rim;
+    assert!(regular[0] > 0.0, "Regular bends: {regular:?}");
+    let middle = bar(&app).tone;
+    assert_ne!(middle, [0.0, 1.0, 0.0, 1.0], "the model's tone");
+    for level in [GlassLevel::CLEAR, GlassLevel::TINTED] {
         app.update(|| env.glass_level_override.set(Some(level)));
         app.settle();
-        assert_eq!(bar(&app).tint, to_linear_premul(want.tint), "{level:?}");
+        assert_ne!(bar(&app).tone, middle, "{level:?}");
     }
     app.update(|| env.glass_level_override.set(None));
-    for material in [GlassMaterial::Clear, GlassMaterial::Blur] {
+    for (material, bends) in [(GlassMaterial::Clear, true), (GlassMaterial::Blur, false)] {
         app.update(|| env.glass_material.set(material));
         app.settle();
-        let t = theme(false, material, false);
-        let want = tokens(&t, MaterialRole::Bar).standard.tint;
-        assert_eq!(bar(&app).tint, to_linear_premul(want), "{material:?}");
+        let lens = bar(&app).lens_rim;
+        assert_eq!(lens[0] > 0.0, bends, "{material:?}: {lens:?}");
+        assert_ne!(lens, regular, "{material:?}");
     }
 }
 

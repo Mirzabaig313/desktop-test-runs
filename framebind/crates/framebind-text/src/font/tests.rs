@@ -1547,21 +1547,17 @@ fn a_panic_in_a_later_call_retires_the_font() {
 /// b.ttf, read on the calling thread: "日" goes to a.ttf, font 1, while it is usable. The
 /// count is of the drops of a.ttf's bytes.
 fn two_fallbacks() -> (crate::FontCollection, Arc<AtomicUsize>) {
-    use crate::test_support::{full_bytes, latin_bytes};
-    let xml = "<familyset><family name=\"sans-serif\"><font>p.ttf</font></family>\
-               <family><font>a.ttf</font></family><family><font>b.ttf</font></family>\
-               </familyset>";
+    use crate::test_support::{chain_of, full_bytes, latin_bytes};
     let drops = Arc::new(AtomicUsize::new(0));
     let counted_a = Arc::clone(&drops);
-    let fonts = crate::FontCollection::from_fonts_xml(xml, None, move |file| match file {
+    let fonts = chain_of(&[("a.ttf", &[]), ("b.ttf", &[])], move |file| match file {
         "p.ttf" => Some(FontData::from(latin_bytes())),
         "a.ttf" => Some(FontData::new(Counted {
             bytes: full_bytes(),
             drops: Arc::clone(&counted_a),
         })),
         _ => Some(FontData::from(full_bytes())),
-    })
-    .expect("collection");
+    });
     (fonts, drops)
 }
 

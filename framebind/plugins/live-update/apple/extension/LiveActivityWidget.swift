@@ -12,7 +12,7 @@ struct LiveActivityWidgets: WidgetBundle {
 
 struct LiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
-        ActivityConfiguration(for: LiveAttributes.self) { context in
+        ActivityConfiguration(for: FramebindLiveUpdateAttributesV1.self) { context in
             LiveLockScreenView(snapshot: LiveSnapshot(context))
         } dynamicIsland: { context in
             let snapshot = LiveSnapshot(context)
@@ -38,7 +38,7 @@ struct LiveActivityWidget: Widget {
 }
 
 extension LiveSnapshot {
-    fileprivate init(_ context: ActivityViewContext<LiveAttributes>) {
+    fileprivate init(_ context: ActivityViewContext<FramebindLiveUpdateAttributesV1>) {
         var isStale = false
         // The app starts no activity before iOS 16.2.
         if #available(iOS 16.2, *) { isStale = context.isStale }

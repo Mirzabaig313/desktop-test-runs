@@ -135,11 +135,13 @@ fn a_stage_metal_lacks_is_counted() {
     assert!(with(RendererStage::ClampedClip, StageChoice::On));
     assert!(with(RendererStage::OpaquePath, StageChoice::On));
     assert!(with(RendererStage::PartialRedraw, StageChoice::On));
+    assert!(with(RendererStage::PictureSrgbTexture, StageChoice::On));
     // A stage left alone, or turned off where Metal has none, asks for nothing.
     assert!(!with(RendererStage::PositionCoordinates, StageChoice::On));
     assert!(!with(RendererStage::ClampedClip, StageChoice::Off));
     assert!(!with(RendererStage::OpaquePath, StageChoice::Off));
     assert!(!with(RendererStage::PartialRedraw, StageChoice::Off));
+    assert!(!with(RendererStage::PictureSrgbTexture, StageChoice::Off));
 }
 
 #[test]

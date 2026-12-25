@@ -3,10 +3,9 @@
 
 use framebind_core::{LiveRegion, View};
 use framebind_plugin_connectivity::{Connectivity, NetworkKind, watch};
-use framebind_widgets::{SPACE, card};
+use framebind_widgets::{SPACE, card, text};
 
 use crate::card_header;
-use crate::plugins::result_line;
 
 /// The line before the first answer, and where no half answers: "not known", never "offline",
 /// as the plugin's docs ask.
@@ -18,11 +17,13 @@ pub(crate) fn connectivity_card() -> impl View {
     let state = watch();
     card((
         card_header("Connectivity", "live"),
-        result_line("Connectivity", LiveRegion::Polite, move || {
+        text(move || {
             state
                 .get()
                 .map_or_else(|| NOT_KNOWN.to_owned(), connectivity_line)
-        }),
+        })
+        .name("Connectivity")
+        .live(LiveRegion::Polite),
     ))
     .gap(SPACE.s)
 }

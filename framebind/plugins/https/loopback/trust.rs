@@ -35,8 +35,8 @@ impl Trusted {
     /// Takes away every certificate that an earlier run left, then puts the DER certificate `file`
     /// among the trusted roots.
     #[cfg_attr(
-        not(feature = "lab-anchor"),
-        expect(dead_code, reason = "without the feature no case trusts a certificate")
+        not(framebind_lab),
+        expect(dead_code, reason = "without the flag no case trusts a certificate")
     )]
     pub fn new(file: &Path) -> Trusted {
         for _ in 0..MAX_LEFTOVERS {

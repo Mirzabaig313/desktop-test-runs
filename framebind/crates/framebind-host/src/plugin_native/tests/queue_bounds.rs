@@ -4,7 +4,7 @@
 use super::*;
 
 /// A channel whose calls may carry more than the whole byte budget.
-const LARGE: Channel = Channel::new("a.large").max_message(32 << 20);
+const LARGE: Channel = Channel::plain("a.large").max_message(32 << 20);
 
 /// Calls `LARGE` once with `len` bytes; returns what its callback got, after a delivery.
 fn call_large(app: &mut App, len: usize) -> Option<Option<PluginError>> {

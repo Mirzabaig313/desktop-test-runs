@@ -12,7 +12,7 @@
 //!
 //! impl PlatformHalf for Echo {
 //!     fn channel(&self) -> Channel {
-//!         Channel::new("com.example.echo").max_message(64)
+//!         Channel::plain("com.example.echo").max_message(64)
 //!     }
 //!     fn call(&self, call: HalfCall) {
 //!         let echo = call.payload().to_vec();

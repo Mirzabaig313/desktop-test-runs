@@ -3,8 +3,8 @@
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLBuffer, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLResourceOptions,
-    MTLSharedEvent,
+    MTLBuffer, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLGPUFamily,
+    MTLResourceOptions, MTLSharedEvent,
 };
 
 use super::METAL_ALLOCATION_FAILED;
@@ -12,6 +12,18 @@ use crate::backend::{RenderError, wipe};
 
 /// A Metal device.
 pub(crate) type Device = ProtocolObject<dyn MTLDevice>;
+
+/// The highest GPU family `apple_family` asks a device about: `MTLGPUFamily::Apple10`, the last
+/// one the bindings name. A device of a later family reads as this value.
+const TOP_APPLE_FAMILY: u32 = 10;
+
+/// The highest `n` for which `device` supports the GPU family `Apple<n>`, or 0 when it supports none.
+pub(crate) fn apple_family(device: &Device) -> u32 {
+    (1..=TOP_APPLE_FAMILY)
+        .rev()
+        .find(|&n| device.supportsFamily(MTLGPUFamily(1000 + n as isize)))
+        .unwrap_or(0)
+}
 
 /// The device, the one queue every frame goes through and the two events that tell when a frame is
 /// done.

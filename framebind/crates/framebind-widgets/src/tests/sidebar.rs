@@ -8,7 +8,7 @@ use std::rc::Rc;
 use accesskit::{NodeId, Role};
 use framebind_core::testing;
 use framebind_core::{
-    BackEvent, BuildCx, Density, ElementId, GlassStyle, Key, KeyEvent, Memo, Modifiers,
+    BackEvent, BuildCx, Density, ElementId, GlassModel, GlassStyle, Key, KeyEvent, Memo, Modifiers,
     PointerEvent, PointerPhase, Rgba, ShadowStyle, Signal, View, signal,
 };
 use framebind_render::instances::QuadInstance;
@@ -20,8 +20,8 @@ use crate::theme::faded;
 use crate::{
     ButtonVariant, ColorRole, GlassTokens, Level, Levels, Look, LookInput,
     MIN_WIDTH_WITH_SIDEBAR_DP, Material, MaterialRole, SOFT, SidebarPane, SidebarStyle, Theme,
-    TypeRole, button, column, dialog, icons, set_look, sidebar, sidebar_button, sidebar_fits, text,
-    theme,
+    TypeRole, button, column, default_theme, dialog, icons, set_look, sidebar, sidebar_button,
+    sidebar_fits, text,
 };
 
 const NAMES: [&str; 4] = ["Home", "List", "Text", "Lab"];
@@ -1100,7 +1100,8 @@ fn dialog_fixture(width: f32) -> DialogFixture {
             keep.set(Some((open, selected)));
             let covered = column((
                 button("Beneath").on_tap(|| {}),
-                dialog(open, "Sure?", text("It goes")),
+                // A tap on the scrim, which covers the pane too, changes nothing.
+                dialog(open, "Sure?", text("It goes")).dismissible(false),
             ))
             .grow(1.0);
             let page = column((sidebar_button("Sidebar", pane), covered)).grow(1.0);
@@ -1125,6 +1126,15 @@ impl DialogFixture {
     fn show_dialog(&mut self, shows: bool) {
         let open = self.open;
         self.app.update(|| open.set(shows));
+        self.app.settle();
+    }
+
+    /// Opens the dialog and taps a point before a frame paints it: the tap is aimed at what the last
+    /// frame showed, so it lands beside the dialog's page.
+    fn open_and_tap_at_once(&mut self, (x, y): (f32, f32)) {
+        let open = self.open;
+        self.app.update(|| open.set(true));
+        self.app.tap_at(x, y);
         self.app.settle();
     }
 
@@ -1153,7 +1163,8 @@ impl DialogFixture {
 fn rows_wait_while_a_dialog_shows() {
     let mut f = dialog_fixture(WIDTH as f32);
     let list = f.app.node(&row("List")).middle_dp();
-    f.show_dialog(true);
+    f.open_and_tap_at_once(list);
+    assert_eq!(f.selected(), 0);
     f.press_at(list);
     assert_eq!(f.selected(), 0);
     assert!(f.app.shows(&Finder::label("Sure?")), "the dialog stays");
@@ -1168,7 +1179,7 @@ fn button_waits_while_a_dialog_shows() {
         let mut f = dialog_fixture(width);
         let beside = f.app.shows(&pane());
         let at = f.app.node(&toggle()).middle_dp();
-        f.show_dialog(true);
+        f.open_and_tap_at_once(at);
         let before = focused(&mut f.app);
         f.press_at(at);
         assert!(!hide_by_key(&mut f.app), "{width}: nor does the key");
@@ -1326,7 +1337,7 @@ const STYLE: SidebarStyle = SidebarStyle::new(200.0, 31.0, 5.0, 9.0, 4.0, 7.0, 1
 
 /// The default look with every token the sidebar reads apart from the others.
 fn marked(input: LookInput) -> Theme {
-    let base = theme(input.dark);
+    let base = default_theme(input.dark);
     let colors = base
         .colors
         .with_role(ColorRole::Hover, HOVER)
@@ -1400,7 +1411,12 @@ fn pane_and_panel_follow_the_sidebar_style() {
     assert_eq!(selected[0].radii, [STYLE.row_radius; 4]);
     let [_, home, _, home_end] = bounds(&mut f.app, &row("Home"));
     let [_, list, ..] = bounds(&mut f.app, &row("List"));
-    let target = f64::from(theme(false).controls.min_target.max(STYLE.row_height));
+    let target = f64::from(
+        default_theme(false)
+            .controls
+            .min_target
+            .max(STYLE.row_height),
+    );
     assert_eq!(home_end - home, target, "at least the target");
     assert_eq!(home_end, list, "rows sit edge to edge");
     // The title is in the muted role; the label of a row that is not selected in its own.
@@ -1630,8 +1646,11 @@ fn pane_draws_only_the_sidebar_material() {
 
 const PANE_GLASS: GlassStyle = GlassStyle::new(Rgba(1, 2, 3, 40), Rgba(33, 66, 99, 255))
     .with_border(0.5, Rgba(0, 0, 0, 80))
+    .with_model(PANE_MODEL, PANE_MODEL);
+/// A blur of 22 dp and a lens of 12 dp.
+const PANE_MODEL: GlassModel = GlassModel::IDENTITY
     .with_blur_dp(22.0)
-    .with_lens_dp(12.0);
+    .with_lens((0.5, 24.0), (0.25, 12.0));
 const GLASS: GlassTokens = GlassTokens::new(PANE_GLASS);
 
 #[test]
@@ -1651,7 +1670,7 @@ fn glass_sidebar_material_draws_its_fallback() {
 
 #[test]
 fn sidebar_roles_and_material_stand_alone() {
-    let base = theme(false);
+    let base = default_theme(false);
     for role in [
         ColorRole::Chrome,
         ColorRole::OnChrome,

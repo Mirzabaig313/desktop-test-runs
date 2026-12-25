@@ -47,10 +47,10 @@ enum FontDiscovery {
         else { return nil }
         let room = Int(FRAMEBIND_MAX_FONT_ENTRIES) - 1 - probes.count
         let cascade = cascadeFiles(of: ui, languages: languages).prefix(room)
-        let probed = probes.compactMap { probe in
+        let probeFiles = probes.compactMap { probe in
             file(of: probed(ui, probe), kind: probe.kind)
         }
-        return [primary] + cascade + probed
+        return [primary] + cascade + probeFiles
     }
 
     /// The cascade's entries that are fonts with a file. The virtual fonts (Apple's own

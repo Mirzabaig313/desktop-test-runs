@@ -1,7 +1,7 @@
 //! The half over the real `NSURLSession` against a TLS server on this Mac's loopback (design
 //! 7.2). Ignored by default; run with
-//! `cargo test -p framebind-plugin-https-apple --features lab-anchor --test loopback -- --ignored`
-//! (needs `bun` and `openssl`). Without the feature only the case that needs no test-only trust
+//! `RUSTFLAGS="--cfg framebind_lab" cargo test -p framebind-plugin-https-apple --test loopback -- --ignored`
+//! (needs `bun` and `openssl`). Without the flag only the case that needs no test-only trust
 //! runs, which shows that a default build trusts no extra certificate.
 //!
 //! Each test starts its own server with a throwaway certificate in a temporary folder of its
@@ -11,17 +11,14 @@
 
 // Without the test-only trust only the untrusted case runs, which needs no reply.
 #[cfg_attr(
-    not(feature = "lab-anchor"),
-    expect(dead_code, reason = "without the feature no case reads a reply")
+    not(framebind_lab),
+    expect(dead_code, reason = "without the flag no case reads a reply")
 )]
 #[path = "../../../loopback/call.rs"]
 mod call;
 #[cfg_attr(
-    not(feature = "lab-anchor"),
-    expect(
-        dead_code,
-        reason = "without the feature no case trusts the certificate"
-    )
+    not(framebind_lab),
+    expect(dead_code, reason = "without the flag no case trusts the certificate")
 )]
 #[path = "../../../loopback/server.rs"]
 mod server;
@@ -31,7 +28,7 @@ mod untrusted;
 #[path = "../../../loopback/wire.rs"]
 mod wire;
 
-#[cfg(feature = "lab-anchor")]
+#[cfg(framebind_lab)]
 #[path = "../../../loopback/anchored.rs"]
 mod anchored;
 
@@ -46,10 +43,10 @@ const LONG: Duration = Duration::from_secs(20);
 const TLS: i32 = 3;
 
 /// The wire's code of a bound that ran out.
-#[cfg(feature = "lab-anchor")]
+#[cfg(framebind_lab)]
 const TIMEOUT: i32 = 2;
 
 /// The body of a 401 whose challenge the platform handles: the half cancels the challenge, which
 /// takes the body with it.
-#[cfg(feature = "lab-anchor")]
+#[cfg(framebind_lab)]
 const CHALLENGED_BODY: &[u8] = b"";

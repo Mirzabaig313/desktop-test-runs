@@ -9,7 +9,7 @@ use framebind_core::{
 use framebind_test::heap;
 
 use super::{Harness, MS, glyphs_in, harness};
-use crate::{TextField, search_field, secret_field, text_field, theme};
+use crate::{TextField, default_theme, search_field, secret_field, text_field};
 
 /// The heap operations of a typed character in a plain field, the key event alone (the field's
 /// handlers, effects and repaint included). Found by running the test once (127 before effect
@@ -88,7 +88,7 @@ fn a_filtered_secret_field_stays_masked() {
         Some(InputKind::Secret { revealed: false }),
         "the keyboard still asks for a secret"
     );
-    let ink = theme(false).colors.on_surface;
+    let ink = default_theme(false).colors.on_surface;
     h.app.repaint_all();
     h.now += 16;
     let frame = h.app.frame(h.now * MS).expect("frame");

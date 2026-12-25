@@ -14,7 +14,7 @@ use super::*;
 mod machine;
 
 const LATIN: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
-const CJK: &[u8] = include_bytes!("../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const CJK: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const UI: &str = r"C:\WINDOWS\FONTS\SEGOEUI.TTF";
 const YU_GOTHIC: &str = r"C:\WINDOWS\FONTS\YUGOTHM.TTC";

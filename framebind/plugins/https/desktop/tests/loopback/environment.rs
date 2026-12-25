@@ -115,7 +115,7 @@ fn a_cancel_and_a_close_do_not_wait_for_a_stalled_lookup() {
     println!("the call ended after {} ms", start.elapsed().as_millis());
 }
 
-#[cfg(feature = "lab-anchor")]
+#[cfg(framebind_lab)]
 mod anchored {
     use std::fs;
 

@@ -9,6 +9,7 @@ use crate::{
     ShadowStyle, Signal, Transform, Visual, signal,
 };
 use framebind_render::color::Rgba;
+use framebind_render::instances::GlyphInstance;
 
 const BOX: Rgba = Rgba(200, 100, 50, 255);
 const EDGE: Rgba = Rgba(50, 60, 70, 255);
@@ -341,12 +342,24 @@ fn an_animated_scale_makes_no_new_layout() {
     );
 }
 
-/// The scene of `app`'s next frame as text, every instance field.
+/// The scene of `app`'s next frame as text, every instance field. A glyph's own `Debug` leaves
+/// its bounds and its place in the atlas out, so its fields are written here.
 fn scene_text(app: &mut App) -> String {
     let i = testing::instances(&app.frame(16).expect("a frame").scene);
+    assert!(i.color_glyphs.is_empty(), "their fields are not written");
+    let glyph = |g: &GlyphInstance| {
+        format!(
+            "GlyphInstance {{ bounds: {:?}, uv: {:?}, color: {:?}, clip: {:?} }}",
+            g.bounds, g.uv, g.color, g.clip
+        )
+    };
+    let glyphs: Vec<String> = i.glyphs.iter().map(glyph).collect();
     format!(
-        "{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
-        i.shadows, i.quads, i.lines, i.glyphs, i.color_glyphs
+        "{:?}\n{:?}\n{:?}\n[{}]\n[]",
+        i.shadows,
+        i.quads,
+        i.lines,
+        glyphs.join(", ")
     )
 }
 

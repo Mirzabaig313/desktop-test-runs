@@ -93,20 +93,14 @@ fn field(cx: &mut BuildCx, seen: &Seen) -> Field {
     let seen = Rc::clone(seen);
     cx.text_input(
         id,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(move || config.get()),
-            on_action: None,
-            on_menu: Some(Box::new(move |action| {
-                seen.borrow_mut().push(format!("{action:?}"));
-                match action {
-                    MenuAction::Copy => buffer.with(|b| clipboard_copy(b.selected_text(), true)),
-                    MenuAction::Paste => clipboard_paste(),
-                    _ => {}
-                }
-            })),
-        },
+        TextInputConfig::new(editable, buffer, move || config.get()).with_on_menu(move |action| {
+            seen.borrow_mut().push(format!("{action:?}"));
+            match action {
+                MenuAction::Copy => buffer.with(|b| clipboard_copy(b.selected_text(), true)),
+                MenuAction::Paste => clipboard_paste(),
+                _ => {}
+            }
+        }),
     );
     Field { id, buffer, config }
 }

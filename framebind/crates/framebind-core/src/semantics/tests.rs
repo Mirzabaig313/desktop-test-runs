@@ -12,7 +12,7 @@ use crate::{
     TextInputConfig, Visual, create_scope, signal,
 };
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 const INK: Rgba = Rgba(255, 255, 255, 255);
 const SECOND_NS: i64 = 1_000_000_000;
 
@@ -201,20 +201,14 @@ fn tree_changes_mark_dirty() {
     app.with_cx(|cx| {
         cx.text_input(
             field,
-            TextInputConfig {
-                editable,
-                buffer,
-                input_config: Box::new(|| InputConfig {
-                    kind: InputKind::Text,
-                    action: EnterAction::Done,
-                    suggestions: true,
-                    capitalize: Capitalize::None,
-                    read_only: false,
-                    copy_allowed: true,
-                }),
-                on_action: None,
-                on_menu: None,
-            },
+            TextInputConfig::new(editable, buffer, || InputConfig {
+                kind: InputKind::Text,
+                action: EnterAction::Done,
+                suggestions: true,
+                capitalize: Capitalize::None,
+                read_only: false,
+                copy_allowed: true,
+            }),
         );
     });
     assert!(app.take_a11y_dirty(), "a text input");
@@ -564,20 +558,14 @@ fn changes_say_how_soon_services_must_hear() {
             let editable = cx.editable(field, buffer, || false, || false, colors);
             cx.text_input(
                 field,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(|| InputConfig {
-                        kind: InputKind::Text,
-                        action: EnterAction::Done,
-                        suggestions: true,
-                        capitalize: Capitalize::None,
-                        read_only: false,
-                        copy_allowed: true,
-                    }),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, || InputConfig {
+                    kind: InputKind::Text,
+                    action: EnterAction::Done,
+                    suggestions: true,
+                    capitalize: Capitalize::None,
+                    read_only: false,
+                    copy_allowed: true,
+                }),
             );
             let tapped = cx.element();
             cx.bind_layout(tapped, || sized(100.0, 20.0));

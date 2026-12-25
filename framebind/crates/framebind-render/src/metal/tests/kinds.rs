@@ -454,6 +454,22 @@ fn color_glyphs_match_the_reference() {
     assert_kind_within_bound("colour glyphs", &scene, CLEAR, 64);
 }
 
+/// The outline of a glass surface at 2 px a dp: a black shape with a soft edge of 0.35 px, one
+/// pixel past the sides and half a pixel past the top and the bottom, square and round.
+#[test]
+fn outlines_match_the_reference() {
+    let mut scene = Scene::default();
+    for (x, radius) in [(4.0, 0.0), (36.0, 10.75)] {
+        scene.push_shadow(Shadow {
+            bounds: rect(x - 1.0, 7.5, 24.0, 41.0),
+            radius,
+            blur: 0.35,
+            color: Rgba(0, 0, 0, 230),
+        });
+    }
+    assert_kind_within_bound("outlines", &scene, Rgba(255, 255, 255, 255), 64);
+}
+
 /// One of every kind inside a 48 by 48 cell at `(x, y)`, on whole pixels or quarters.
 fn push_every_kind(scene: &mut Scene, x: f32, y: f32) {
     let whole = rect(0.0, 0.0, 8.0, 8.0);

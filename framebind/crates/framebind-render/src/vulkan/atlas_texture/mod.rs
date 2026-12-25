@@ -35,64 +35,15 @@ impl AtlasTexture {
     /// # Safety
     /// `gpu` must be valid.
     pub unsafe fn new(gpu: &Gpu, atlas: Atlas, side: u32) -> Result<Self, RenderError> {
-        let format = format(atlas);
-        let d = &gpu.device;
-        let mut t = Self {
-            image: vk::Image::null(),
-            memory: vk::DeviceMemory::null(),
-            view: vk::ImageView::null(),
+        // SAFETY: `gpu` is valid (caller).
+        let image = unsafe { SampledImage::new(gpu, format(atlas), [side, side]) }?;
+        Ok(Self {
+            image: image.image,
+            memory: image.memory,
+            view: image.view,
             side,
             initialized: false,
-        };
-        let info = vk::ImageCreateInfo::default()
-            .image_type(vk::ImageType::TYPE_2D)
-            .format(format)
-            .extent(vk::Extent3D {
-                width: side,
-                height: side,
-                depth: 1,
-            })
-            .mip_levels(1)
-            .array_layers(1)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .tiling(vk::ImageTiling::OPTIMAL)
-            .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
-            .sharing_mode(vk::SharingMode::EXCLUSIVE)
-            .initial_layout(vk::ImageLayout::UNDEFINED);
-        // SAFETY: valid device and create infos; on error every handle made so
-        // far is destroyed (null handles are ignored) and never used again.
-        let made = unsafe {
-            (|| {
-                t.image = d.create_image(&info, None).map_err(vk_err)?;
-                let req = d.get_image_memory_requirements(t.image);
-                let type_index = gpu
-                    .memory_type(req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)
-                    .or_else(|| {
-                        gpu.memory_type(req.memory_type_bits, vk::MemoryPropertyFlags::empty())
-                    })
-                    .ok_or(RenderError::Unsupported("atlas memory"))?;
-                let alloc = vk::MemoryAllocateInfo::default()
-                    .allocation_size(req.size)
-                    .memory_type_index(type_index);
-                t.memory = d.allocate_memory(&alloc, None).map_err(vk_err)?;
-                d.bind_image_memory(t.image, t.memory, 0).map_err(vk_err)?;
-                let view = vk::ImageViewCreateInfo::default()
-                    .image(t.image)
-                    .view_type(vk::ImageViewType::TYPE_2D)
-                    .format(format)
-                    .subresource_range(color_range());
-                t.view = d.create_image_view(&view, None).map_err(vk_err)?;
-                Ok(())
-            })()
-        };
-        match made {
-            Ok(()) => Ok(t),
-            Err(e) => {
-                // SAFETY: never used by the GPU.
-                unsafe { t.destroy(d) };
-                Err(e)
-            }
-        }
+        })
     }
 
     /// Records the copies of `plan` (its regions already written to `staging`), each after the
@@ -188,14 +139,7 @@ impl AtlasTexture {
     unsafe fn record_clear(&self, d: &ash::Device, cmd: vk::CommandBuffer) {
         // SAFETY: guaranteed by the caller.
         unsafe {
-            let zero = vk::ClearColorValue { float32: [0.0; 4] };
-            d.cmd_clear_color_image(
-                cmd,
-                self.image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &zero,
-                &[color_range()],
-            );
+            clear_image(d, cmd, self.image);
             self.record_write_barrier(d, cmd);
         }
     }
@@ -221,31 +165,12 @@ impl AtlasTexture {
         &self,
         d: &ash::Device,
         cmd: vk::CommandBuffer,
-        (old, new): (vk::ImageLayout, vk::ImageLayout),
-        (src_stage, src_access): (vk::PipelineStageFlags, vk::AccessFlags),
-        (dst_stage, dst_access): (vk::PipelineStageFlags, vk::AccessFlags),
+        layouts: (vk::ImageLayout, vk::ImageLayout),
+        src: (vk::PipelineStageFlags, vk::AccessFlags),
+        dst: (vk::PipelineStageFlags, vk::AccessFlags),
     ) {
-        let barrier = [vk::ImageMemoryBarrier::default()
-            .old_layout(old)
-            .new_layout(new)
-            .src_access_mask(src_access)
-            .dst_access_mask(dst_access)
-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .image(self.image)
-            .subresource_range(color_range())];
         // SAFETY: guaranteed by the caller.
-        unsafe {
-            d.cmd_pipeline_barrier(
-                cmd,
-                src_stage,
-                dst_stage,
-                vk::DependencyFlags::empty(),
-                &[],
-                &[],
-                &barrier,
-            );
-        }
+        unsafe { image_barrier(d, cmd, self.image, layouts, src, dst) };
     }
 
     /// Whether an upload was recorded into the texture, so it may hold glyph pixels.
@@ -315,8 +240,151 @@ impl AtlasTexture {
     }
 }
 
+/// A sampled 2D colour image with one level and one layer, usable as a transfer destination,
+/// its device-local memory (any memory type when the device has no device-local one for it) and
+/// its view: what a glyph atlas and a picture texture are made of.
+pub(super) struct SampledImage {
+    pub image: vk::Image,
+    pub memory: vk::DeviceMemory,
+    pub view: vk::ImageView,
+}
+
+impl SampledImage {
+    /// Makes an image of `format` and `width × height` texels, in `UNDEFINED`. On an error every
+    /// handle made so far is destroyed.
+    ///
+    /// # Safety
+    /// `gpu` must be valid.
+    pub(super) unsafe fn new(
+        gpu: &Gpu,
+        format: vk::Format,
+        [width, height]: [u32; 2],
+    ) -> Result<Self, RenderError> {
+        let d = &gpu.device;
+        let mut t = Self {
+            image: vk::Image::null(),
+            memory: vk::DeviceMemory::null(),
+            view: vk::ImageView::null(),
+        };
+        let info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(format)
+            .extent(vk::Extent3D {
+                width,
+                height,
+                depth: 1,
+            })
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .tiling(vk::ImageTiling::OPTIMAL)
+            .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE)
+            .initial_layout(vk::ImageLayout::UNDEFINED);
+        // SAFETY: valid device and create infos; on error every handle made so
+        // far is destroyed (null handles are ignored) and never used again.
+        let made = unsafe {
+            (|| {
+                t.image = d.create_image(&info, None).map_err(vk_err)?;
+                let req = d.get_image_memory_requirements(t.image);
+                let type_index = gpu
+                    .memory_type(req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)
+                    .or_else(|| {
+                        gpu.memory_type(req.memory_type_bits, vk::MemoryPropertyFlags::empty())
+                    })
+                    .ok_or(RenderError::Unsupported("texture memory"))?;
+                let alloc = vk::MemoryAllocateInfo::default()
+                    .allocation_size(req.size)
+                    .memory_type_index(type_index);
+                t.memory = d.allocate_memory(&alloc, None).map_err(vk_err)?;
+                d.bind_image_memory(t.image, t.memory, 0).map_err(vk_err)?;
+                let view = vk::ImageViewCreateInfo::default()
+                    .image(t.image)
+                    .view_type(vk::ImageViewType::TYPE_2D)
+                    .format(format)
+                    .subresource_range(color_range());
+                t.view = d.create_image_view(&view, None).map_err(vk_err)?;
+                Ok(())
+            })()
+        };
+        match made {
+            Ok(()) => Ok(t),
+            Err(e) => {
+                // SAFETY: never used by the GPU.
+                unsafe { t.destroy(d) };
+                Err(e)
+            }
+        }
+    }
+
+    /// # Safety
+    /// The GPU must be done with the image.
+    pub(super) unsafe fn destroy(&mut self, d: &ash::Device) {
+        // SAFETY: guaranteed by the caller; reverse creation order, null handles are ignored.
+        unsafe {
+            d.destroy_image_view(self.view, None);
+            d.destroy_image(self.image, None);
+            d.free_memory(self.memory, None);
+        }
+    }
+}
+
+/// Records a barrier on the whole colour range of `image`, from layout `old` to `new`.
+///
+/// # Safety
+/// `cmd` must be recording outside a render pass, and `old` must be `UNDEFINED` or the image's
+/// layout at this point of `cmd`'s execution.
+pub(super) unsafe fn image_barrier(
+    d: &ash::Device,
+    cmd: vk::CommandBuffer,
+    image: vk::Image,
+    (old, new): (vk::ImageLayout, vk::ImageLayout),
+    (src_stage, src_access): (vk::PipelineStageFlags, vk::AccessFlags),
+    (dst_stage, dst_access): (vk::PipelineStageFlags, vk::AccessFlags),
+) {
+    let barrier = [vk::ImageMemoryBarrier::default()
+        .old_layout(old)
+        .new_layout(new)
+        .src_access_mask(src_access)
+        .dst_access_mask(dst_access)
+        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .image(image)
+        .subresource_range(color_range())];
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        d.cmd_pipeline_barrier(
+            cmd,
+            src_stage,
+            dst_stage,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &barrier,
+        );
+    }
+}
+
+/// Records a clear of the whole colour range of `image` to zero.
+///
+/// # Safety
+/// `cmd` must be recording outside a render pass, with `image` in `TRANSFER_DST_OPTIMAL`.
+pub(super) unsafe fn clear_image(d: &ash::Device, cmd: vk::CommandBuffer, image: vk::Image) {
+    let zero = vk::ClearColorValue { float32: [0.0; 4] };
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        d.cmd_clear_color_image(
+            cmd,
+            image,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            &zero,
+            &[color_range()],
+        );
+    }
+}
+
 /// The copy of region `r` from staging into the texture.
-fn buffer_image_copy(r: &CopyRegion<'_>) -> vk::BufferImageCopy {
+pub(super) fn buffer_image_copy(r: &CopyRegion<'_>) -> vk::BufferImageCopy {
     vk::BufferImageCopy {
         buffer_offset: r.offset,
         // 0 = tightly packed rows of `w` texels.

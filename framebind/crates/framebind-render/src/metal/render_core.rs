@@ -53,6 +53,8 @@ pub(super) struct Slot {
 /// same value on an event of its own.
 pub(super) struct GlassWork {
     pub(super) buffer: CommandBuffer,
+    /// When the frame was drawn.
+    pub(super) drawn: Instant,
     /// It carried the frame's atlas uploads too, so its time is not the glass pass's.
     uploads: bool,
 }
@@ -61,7 +63,11 @@ pub(super) struct GlassWork {
 impl GlassWork {
     /// The work of `buffer`, for a test that makes a slot by hand.
     pub(super) fn new(buffer: CommandBuffer, uploads: bool) -> GlassWork {
-        GlassWork { buffer, uploads }
+        GlassWork {
+            buffer,
+            drawn: Instant::now(),
+            uploads,
+        }
     }
 }
 
@@ -351,7 +357,11 @@ impl MetalOps for SlotFrame<'_> {
             if let Some(work) = self.slots[slot].glass.take()
                 && !work.uploads
             {
-                self.timing.take_glass_buffer(work.buffer);
+                let timed = self.glass.is_timed();
+                let times = self
+                    .timing
+                    .take_glass_buffer(work.buffer, work.drawn, timed);
+                self.glass.note_times(times, self.warnings);
             }
         }
         Ok(ready)
@@ -378,6 +388,7 @@ impl MetalOps for SlotFrame<'_> {
         self.timing.note_render(elapsed);
         Ok(FrameStats {
             record_and_submit_us: u32::try_from(elapsed.as_micros()).unwrap_or(u32::MAX),
+            ..FrameStats::default()
         })
     }
 
@@ -453,6 +464,7 @@ impl SlotFrame<'_> {
             buffer: Some(command_buffer),
             glass: glass_buffer.map(|buffer| GlassWork {
                 buffer,
+                drawn: now,
                 uploads: facts.atlas_uploaded,
             }),
         };
@@ -494,6 +506,7 @@ impl SlotFrame<'_> {
             viewport: self.output.size(),
             atlases: self.atlases.views(),
             glass: self.glass,
+            pictures: &self.scene.pictures,
         };
         if let Some(buffer) = glass_buffer {
             self.glass.encode_backdrops(buffer, &frame, self.clear)?;

@@ -13,7 +13,7 @@ use super::{
 use crate::element::wipes;
 use crate::{AccessibilityChange, App, BuildCx, Env};
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 const FRAME_NS: i64 = 16_666_667;
 const KEEP_NS: i64 = ANNOUNCE_KEEP_MS as i64 * 1_000_000;
 

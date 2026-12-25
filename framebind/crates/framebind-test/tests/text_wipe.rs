@@ -21,7 +21,7 @@
 //! lists used past the most items a run showed, the caches of the font's old model and the paint
 //! budget's tables (D-SEC-12).
 
-use framebind_core::{Rgba, Scene, TextPainter, TextStyle};
+use framebind_core::{EditBuffer, Rgba, Scene, TextPainter, TextStyle};
 use framebind_test::free_spy::{FreeSpy, watch};
 use framebind_test::painter;
 
@@ -116,4 +116,18 @@ fn a_wiped_painter_frees_no_plain_shaped_items() {
 #[test]
 fn a_wiped_painter_frees_no_cached_code_point() {
     assert_eq!(freed_by_the_wipe_of_plain_text(CHARACTERS, CODE_POINT), 0);
+}
+
+/// The buffer lives past the watch: a plain one keeps its text's bytes in its own block.
+#[test]
+fn dropped_cut_text_frees_no_utf8_text() {
+    let mut buffer = EditBuffer::new(WORD);
+    buffer.select_all();
+    let ((), freed) = watch(WORD, || {
+        let cut = buffer.cut();
+        assert_eq!(cut.len(), WORD.len());
+        drop(cut);
+    });
+    assert_eq!(freed, 0);
+    assert!(buffer.text().is_empty());
 }

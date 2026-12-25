@@ -31,7 +31,7 @@ struct Fields {
 /// Reads `reply` as the answer to a request that kept the names `kept`, in that order, with the
 /// body cap `max_body_bytes`.
 ///
-/// The reply's buffer leaves the `Payload` wrapped in `Zeroizing`, so it is wiped on every path:
+/// The reply's buffer leaves the `Payload` in a `Zeroizing`, so it is wiped on every path:
 /// a refused reply before its block is freed, a decoded one when its `Response` drops. The body
 /// moves to the front of that same buffer and the bytes after it are zeroed, so no second copy
 /// of a body of up to `MAX_BODY_BYTES` is made.
@@ -47,7 +47,7 @@ pub(crate) fn decode_reply(
     kept: &[String],
     max_body_bytes: usize,
 ) -> Result<Response, HttpsError> {
-    decode_bytes(Zeroizing::new(reply.into_vec()), kept, max_body_bytes)
+    decode_bytes(reply.into_vec(), kept, max_body_bytes)
 }
 
 /// `decode_reply` on the reply's bytes, already out of the `Payload` and wrapped to be wiped.

@@ -3,9 +3,10 @@
 //! maintainer can try one on the phone.
 //!
 //! The text of every live update here is a fixed string of this file (a number only in the chip),
-//! so nothing a user typed leaves the app. The lock screen shows nothing unless the lock picker
-//! says otherwise (`LockScreen::Hidden` is the default). The card makes no plugin call until a
-//! button is tapped, and it asks for no frame at rest.
+//! so nothing a user typed leaves the app. Android's lock screen shows nothing unless the lock
+//! picker says otherwise (`LockScreen::Hidden` is the default); a platform that cannot hide a live
+//! update there shows its title and progress. The card makes no plugin call until a button is
+//! tapped, and it asks for no frame at rest.
 //!
 //! A Start button asks for the notification permission first and starts in the reply, so a phone
 //! that refuses starts nothing. "Advance every second" steps the bar from a thread of its own
@@ -29,9 +30,9 @@ use framebind_plugin_live_update::{
     self as live, Access, LiveContent, LiveState, LiveUpdate, LiveUpdateError, LockScreen, Point,
     Progress, Promotion, PromotionAccess, Refusal, Segment,
 };
-use framebind_widgets::{ButtonVariant, SPACE, button, card, row};
+use framebind_widgets::{ButtonVariant, SPACE, button, card, row, text};
 
-use super::{Pending, cancel, result_line};
+use super::{Pending, cancel};
 use crate::card_header;
 use stepper::{StepEvent, StepThread};
 
@@ -477,18 +478,22 @@ pub(crate) fn live_update_card() -> impl View {
         end_row(live_card),
         access_row(access),
         settings_row(settings),
-        result_line("Live update", LiveRegion::Polite, move || {
-            state.state_line()
-        }),
+        text(move || state.state_line())
+            .name("Live update")
+            .live(LiveRegion::Polite),
         // The picker's buttons show no choice on screen (`selected` reaches accessibility only).
-        result_line("Lock screen", LiveRegion::Polite, move || {
-            lock.lock.get().words().to_owned()
-        }),
-        result_line("Auto advance", LiveRegion::Polite, move || {
-            if auto.auto.get() { "on" } else { "off" }.to_owned()
-        }),
-        result_line("Access", LiveRegion::Polite, move || access.get()),
-        result_line("Promotion page", LiveRegion::Polite, move || settings.get()),
+        text(move || lock.lock.get().words().to_owned())
+            .name("Lock screen")
+            .live(LiveRegion::Polite),
+        text(move || if auto.auto.get() { "on" } else { "off" }.to_owned())
+            .name("Auto advance")
+            .live(LiveRegion::Polite),
+        text(move || access.get())
+            .name("Access")
+            .live(LiveRegion::Polite),
+        text(move || settings.get())
+            .name("Promotion page")
+            .live(LiveRegion::Polite),
     ))
     .gap(SPACE.s)
 }

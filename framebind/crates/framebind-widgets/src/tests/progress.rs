@@ -15,7 +15,7 @@ use super::accessibility::{all, labelled, tree};
 use super::{
     FRAME, MS, Slot, app_at, counted, fills_at, label, painter, premul, probe, run_frames,
 };
-use crate::{column, progress_bar, spinner, theme};
+use crate::{column, default_theme, progress_bar, spinner};
 
 /// A 200 dp clipping box holding a spinner, moved by `offset` (dp down): far enough, and the
 /// spinner is culled.
@@ -182,7 +182,7 @@ fn a_spinner_is_a_labelled_progress_indicator_in_theme_colours() {
     );
     for dark in [false, true] {
         app.set_system_dark(dark);
-        let lead = premul(theme(dark).colors.primary);
+        let lead = premul(default_theme(dark).colors.primary);
         let fills = fills_at(&mut app, 0);
         assert_eq!(fills.len(), 16, "eight dots each");
         // The lead dot is the theme's colour itself; the others fade it.
@@ -255,7 +255,7 @@ fn a_progress_bar_clamps_and_reports_its_value() {
         column((progress_bar(move || value.get()).label(label("Upload")),)).padding(20.0)
     });
     let value = out.get().expect("built");
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     for (v, said, share) in [
         (Some(0.4), Some("40%"), Some(0.4)),
         (Some(1.5), Some("100%"), Some(1.0)),
@@ -324,7 +324,7 @@ fn a_progress_bar_follows_the_theme_without_a_rebuild() {
     assert_eq!(app.next_deadline_ns(), None, "and waits for nothing");
     for dark in [false, true] {
         app.set_system_dark(dark);
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         assert_eq!(
             fills_at(&mut app, 0),
             [premul(c.outline), premul(c.primary)],

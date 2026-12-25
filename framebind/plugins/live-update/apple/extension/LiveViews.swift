@@ -6,7 +6,7 @@ import SwiftUI
 
 /// One Live Activity as the views see it.
 struct LiveSnapshot: Sendable {
-    let state: LiveAttributes.ContentState
+    let state: FramebindLiveUpdateAttributesV1.ContentState
     let appName: String
     let isStale: Bool
 

@@ -7,7 +7,7 @@ use framebind_test::TestApp;
 
 use super::super::motion_page::{button, lines, page};
 use super::super::{FRAME_NS, MS, Phone, phone, visible_glyphs};
-use super::{act, checked, is_chosen, labelled, one, scroll_through, summary, tree};
+use super::{act, checked, click_in, is_chosen, labelled, one, scroll_through, summary, tree};
 use crate::widgets;
 
 /// The phone with the Widgets page pushed and settled.
@@ -33,8 +33,7 @@ fn run(p: &mut Phone, ms: i64) {
 /// Clicks the one button named `name`, as a service does.
 pub(super) fn click(p: &mut Phone, name: &str) {
     let u = tree(&mut p.app);
-    let id = one(&u, Role::Button, name);
-    assert!(act(&mut p.app, id, Action::Click), "{name} clicks");
+    click_in(p, &u, Role::Button, name);
     run(p, 50);
 }
 
@@ -108,20 +107,6 @@ fn the_widgets_bar_stays_while_its_body_scrolls() {
     );
 }
 
-/// The card's `top_bar`: its title is a heading, its subtitle a label, and its icon buttons are
-/// named buttons that act.
-#[test]
-fn the_top_bar_card_buttons_act() {
-    let mut p = widgets_page();
-    let u = tree(&mut p.app);
-    one(&u, Role::Heading, "Inbox");
-    assert!(shows(&u, "3 unread"), "the subtitle");
-    click(&mut p, "Search");
-    click(&mut p, "Refresh");
-    let u = tree(&mut p.app);
-    assert!(shows(&u, "bar buttons tapped: 2"), "{:?}", summary(&u));
-}
-
 /// The segmented card at the end of the page: a tap on "Month" chooses it, the header says so,
 /// and the icon-only segment is still a radio named "Settings".
 #[test]
@@ -157,20 +142,7 @@ fn the_buttons_card_names_the_sample_tapped() {
 #[test]
 fn the_type_card_shows_the_five_older_roles() {
     let mut p = widgets_page();
-    for _ in 0..12 {
-        let u = tree(&mut p.app);
-        if !labelled(&u, Role::Heading, "Title 22").is_empty() {
-            break;
-        }
-        let scroller = u
-            .nodes
-            .iter()
-            .find(|(_, n)| n.supports_action(Action::ScrollDown))
-            .map(|(id, _)| *id)
-            .expect("the page scrolls");
-        assert!(act(&mut p.app, scroller, Action::ScrollDown));
-        p.settle();
-    }
+    scroll_card_into_view(&mut p, "Title 22", |u| shows(u, "Label 14"));
     let u = tree(&mut p.app);
     one(&u, Role::Heading, "Title 22");
     one(&u, Role::Heading, "Headline 18");
@@ -342,6 +314,28 @@ pub(super) fn scroll_to_button(p: &mut Phone, name: &str) {
     scroll_to(p, Role::Button, name);
 }
 
+/// Scrolls the page down a view at a time until the heading named `heading` is in the tree, then
+/// drags it up 80 dp at a time, too slowly to fling, until `whole` holds of the tree: the card's
+/// lines from its heading to `whole`'s are on screen together, wherever a view's step left them.
+fn scroll_card_into_view(p: &mut Phone, heading: &str, whole: impl Fn(&TreeUpdate) -> bool) {
+    scroll_to(p, Role::Heading, heading);
+    let x = super::super::W as f32 / 2.0;
+    let y = super::super::H as f32 / 2.0;
+    for _ in 0..20 {
+        let u = tree(&mut p.app);
+        if whole(&u) {
+            assert!(
+                !labelled(&u, Role::Heading, heading).is_empty(),
+                "{heading} left"
+            );
+            return;
+        }
+        p.drag((x, y), (x, y - 80.0 * p.scale), 16, 32);
+        p.settle();
+    }
+    panic!("the card under {heading:?} never shows whole");
+}
+
 /// Scrolls the page down a view at a time until a node of `role` named `name` is in the tree.
 fn scroll_to(p: &mut Phone, role: Role, name: &str) {
     for _ in 0..12 {
@@ -380,7 +374,6 @@ fn the_loading_row_is_read_once() {
 #[test]
 fn the_text_card_announces_what_it_says() {
     let mut p = widgets_page();
-    scroll_to_button(&mut p, "Save");
     let live = |u: &TreeUpdate| {
         u.nodes
             .iter()
@@ -388,6 +381,9 @@ fn the_text_card_announces_what_it_says() {
             .filter_map(|(_, n)| n.value().map(str::to_owned))
             .collect::<Vec<_>>()
     };
+    scroll_card_into_view(&mut p, "Text", |u| {
+        !labelled(u, Role::Button, "Save").is_empty()
+    });
     let u = tree(&mut p.app);
     assert!(
         live(&u).contains(&"Not saved yet".to_owned()),
@@ -586,6 +582,7 @@ fn widgets_page_at_rest_wants_no_frame() {
         "Edit",
         "Delete",
         "Refresh",
+        "More",
         "Step",
         "Unknown",
         "Step",

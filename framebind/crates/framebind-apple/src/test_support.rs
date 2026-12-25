@@ -30,7 +30,7 @@ static COUNTING: Counting<std::alloc::System> = Counting::new(std::alloc::System
 /// One frame at 60 Hz, in ns: the step the tests that run an `App` advance its clock by.
 pub const FRAME_NS: i64 = 16_666_667;
 
-const FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 thread_local! {
     /// The lines the calling thread's log callback got, as `(level, text)`.
@@ -74,6 +74,29 @@ pub fn fixture_collected() -> Collected {
 
 /// The turn every test takes before it reads or writes the process-wide log callback.
 static SINK_TURN: Mutex<()> = Mutex::new(());
+
+/// Runs `body` in a process of its own: this test binary again, with `test` alone. For a test
+/// that reads the process's memory footprint, which every test running beside it moves. `test` is
+/// the calling test's path without the crate; a path that runs no test fails.
+pub fn in_own_process(test: &str, body: impl FnOnce()) {
+    const ALONE: &str = "FRAMEBIND_APPLE_TEST_ALONE";
+    if std::env::var(ALONE).is_ok_and(|alone| alone == test) {
+        return body();
+    }
+    let exe = std::env::current_exe().expect("the test binary's path");
+    let output = std::process::Command::new(exe)
+        .args(["--exact", test, "--test-threads=1"])
+        .env(ALONE, test)
+        .output()
+        .expect("the test binary runs again");
+    let out = String::from_utf8_lossy(&output.stdout);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && out.contains("test result: ok. 1 passed"),
+        "{test} alone, {}:\n{out}{err}",
+        output.status
+    );
+}
 
 /// The address of the process-wide log callback, read in its turn, so a test that changes the
 /// callback does not move it under the read.

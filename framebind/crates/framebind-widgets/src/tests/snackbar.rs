@@ -17,7 +17,7 @@ use super::{
     FRAME, MS, NONE, app_at, bounds, fills_at, glyph_colors_at, label, middle, premul, run_frames,
     tap,
 };
-use crate::{column, show_snackbar, snackbar, snackbar_host, text, theme};
+use crate::{column, default_theme, show_snackbar, snackbar, snackbar_host, text};
 
 /// Whether a non-live label in the tree says `text`: shown, not an announcement.
 pub(crate) fn shows(app: &mut App, text: &str) -> bool {
@@ -471,7 +471,7 @@ fn snackbar_follows_the_theme_and_font_scale() {
     };
     for dark in [false, true] {
         app.set_system_dark(dark);
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         assert!(fills_at(&mut app, 0).contains(&premul(c.on_surface)));
         assert!(glyph_colors_at(&mut app, 0).contains(&premul(c.surface)));
     }

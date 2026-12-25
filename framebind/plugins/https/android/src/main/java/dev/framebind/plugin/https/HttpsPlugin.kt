@@ -202,7 +202,7 @@ class HttpsPlugin private constructor(
          */
         const val MAX_MESSAGE_BYTES = 33_619_968
 
-        /** The Rust `Channel::sensitive`: a request and a reply hold tokens and bodies. */
+        /** The Rust `Channel::secret`: a request and a reply hold tokens and bodies. */
         const val SENSITIVE = true
 
         /** The largest request or response body, 32 MiB. Rust twin `MAX_BODY_BYTES`. */

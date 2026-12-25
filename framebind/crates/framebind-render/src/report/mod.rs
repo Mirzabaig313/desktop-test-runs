@@ -38,8 +38,8 @@ pub struct FrameReport {
     /// slot wait before that is kept and read later), so it belongs to a draw two or three before
     /// the latest; a buffer whose times read 0 leaves the number from the buffer before it.
     pub gpu_ns: Option<u64>,
-    /// GPU time of the glass pass's own work in a frame, the backdrops drawn again at half size and
-    /// their blurs, in nanoseconds; the surfaces themselves are drawn with the frame, in `gpu_ns`. It
+    /// GPU time of the glass pass's own work in a frame, the backdrops drawn again and shrunk to half
+    /// size and their blurs, in nanoseconds; the surfaces themselves are drawn with the frame, in `gpu_ns`. It
     /// is in no other number: a frame's GPU time is the two together. It is the time of the last
     /// frame that drew a backdrop and carried no atlas upload (the upload runs with the backdrops,
     /// which read the atlases), read as `gpu_ns` is; a frame whose backdrops are all the last
@@ -205,8 +205,9 @@ fn write_glass(f: &mut fmt::Formatter<'_>, glass: &GlassCost) -> fmt::Result {
     write!(f, " glass_reused={}", glass.reused)
 }
 
-/// The nine classes of a cost with their key stems, in the order the line prints them.
-fn classes(cost: &FrameCost) -> [(&'static str, ClassCost); 9] {
+/// The ten classes of a cost with their key stems, in the order the line prints them. `picture`
+/// comes last, so the keys before it keep their places.
+fn classes(cost: &FrameCost) -> [(&'static str, ClassCost); 10] {
     [
         ("opaque_flat", cost.opaque_flat),
         ("blended_plain", cost.blended_plain),
@@ -217,6 +218,7 @@ fn classes(cost: &FrameCost) -> [(&'static str, ClassCost); 9] {
         ("line", cost.line),
         ("outside_clip", cost.outside_clip),
         ("hidden", cost.hidden),
+        ("picture", cost.picture),
     ]
 }
 

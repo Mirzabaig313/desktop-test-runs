@@ -208,7 +208,7 @@ internal class PendingPick(val call: PluginCall, val answers: BlockingQueue<Plug
  * every array the plugin allocates recorded.
  */
 internal class Harness(val source: FakeSource, cap: Int = FilePickerPlugin.MAX_PICKED_FILE_BYTES) {
-    val host = TestPluginHost(sensitive = true)
+    val host = TestPluginHost()
     val allocated: MutableList<ByteArray> = Collections.synchronizedList(ArrayList())
     private val ended = Semaphore(0)
     private val real = newReader()

@@ -2,12 +2,22 @@ import os
 
 /// The live updates' activities of this process: shows one after the other, ends at once.
 ///
-/// It keeps the activity each slot's first show started, because the system's own list may not have a
-/// new one yet, and because a later show updates that one and no other.
+/// **What counts as gone.** The system's list does not say when it cannot be read: it is empty then.
+/// So every activity that a show started or a list named is remembered until it is dismissed, and an
+/// end covers it whatever the list says later. An activity that no list ever named cannot be known. An
+/// empty list is therefore believed only after the list has once held one in this process, or was
+/// empty for `emptyListProof` from its first read on.
 final class LiveActivities: Sendable {
-    /// The most ends with a call that has not returned, those already answered as failed included.
-    /// One more fails with nothing asked: the system has then left all of them hanging.
-    static let maxOpenEnds = 32
+    /// The most activities whose `end` has not returned. One more waits for one of them.
+    static let maxOpenEndCalls = 8
+    /// The most threads that a hanging list holds. An end past it asks what is known to end, tries
+    /// again at each tick, and fails when it is out of time.
+    static let maxOpenLists = 4
+    /// The most threads that a hanging read of a state holds. A look past it is made at a later tick.
+    static let maxOpenLooks = 8
+    /// How long the list is read again before "empty" is believed, once in a process: just after a
+    /// launch the system may not have it ready.
+    static let emptyListProof: Duration = .seconds(1)
 
     private struct Show: Sendable {
         let slot: Int
@@ -16,21 +26,45 @@ final class LiveActivities: Sendable {
         let answer: LiveAnswer
     }
 
-    private struct State {
+    /// An activity that is not known to be gone.
+    private struct Known: Sendable {
+        let activity: any LiveActivity
+        let slot: Int
+        /// Counts the activities that this process started; 0 for one that the list named.
+        let number: Int
+    }
+
+    private struct State: Sendable {
         /// Their turn has not come. Rust sends no more while 16 are unanswered.
         var waiting: [Show] = []
         var isShowing = false
         /// The slot of the show that has its turn, and whether an end came since that turn.
         var current: (slot: Int, isEnded: Bool)?
-        var started: [Int: any LiveActivity] = [:]
-        var openEnds = 0
+        var known: [String: Known] = [:]
+        /// The activity that each slot's last first show started: later shows update it.
+        var started: [Int: String] = [:]
+        /// How many activities this process started.
+        var startCount = 0
+        var isEmptyListBelieved = false
+        /// The time runs after which an empty list is believed.
+        var waitsForProof = false
+
+        /// The activities of `slots`, or all with `nil`, that are not known to be gone.
+        func activities(in slots: Set<Int>?) -> [any LiveActivity] {
+            known.values.filter { slots?.contains($0.slot) ?? true }.map(\.activity)
+        }
     }
 
     private let system: any LiveSystem
-    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+    private let calls: LiveEnding.Calls
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     init(_ system: any LiveSystem) {
         self.system = system
+        calls = LiveEnding.Calls(
+            ends: LiveEndCalls(system, limit: min(Self.maxOpenEndCalls, system.maxBlockedCalls)),
+            lists: LiveGate(system, limit: Self.maxOpenLists),
+            looks: LiveGate(system, limit: Self.maxOpenLooks))
     }
 
     // MARK: Shows
@@ -43,19 +77,19 @@ final class LiveActivities: Sendable {
         }
         let show = Show(
             slot: post.attributes.slot, isFirst: isFirst, post: post, answer: answer)
-        let begins = state.withLockUnchecked { state in
+        let begins = state.withLock { state in
             state.waiting.append(show)
             defer { state.isShowing = true }
             return !state.isShowing
         }
         guard begins else { return }
-        Task.detached(priority: .userInitiated) {
+        system.runAsync {
             while let show = self.nextShow() { show.answer.give(await self.take(show)) }
         }
     }
 
     private func nextShow() -> Show? {
-        state.withLockUnchecked { state in
+        state.withLock { state in
             guard !state.waiting.isEmpty else {
                 state.isShowing = false
                 state.current = nil
@@ -75,7 +109,9 @@ final class LiveActivities: Sendable {
     }
 
     private func update(_ show: Show) async -> LiveOutcome {
-        let started = state.withLockUnchecked { $0.started[show.slot] }
+        let started = state.withLock { state in
+            state.started[show.slot].flatMap { state.known[$0]?.activity }
+        }
         guard let started, await onThreadOfItsOwn({ started.state }) == .running, !isEnded else {
             return .removed
         }
@@ -87,29 +123,30 @@ final class LiveActivities: Sendable {
         // An end that came while the slot was cleared: the ended text is not posted at all.
         guard !isEnded else { return .removed }
         guard let activity = try? system.request(show.post) else { return .failed }
-        let isEnded = state.withLockUnchecked { state in
-            state.started[show.slot] = activity
+        let id = activity.id
+        let isEnded = state.withLock { state in
+            state.startCount += 1
+            state.known[id] = Known(activity: activity, slot: show.slot, number: state.startCount)
+            state.started[show.slot] = id
             return state.current?.isEnded ?? false
         }
         // An end that came while the system took it may not have found it. Rust ends it again when it
         // hears of it, which a suspended app does not.
-        if isEnded { endAtOnce([activity], list: { [] }, answer: nil) }
+        if isEnded { endAtOnce([activity], list: { ([], true) }, answer: nil) }
         return .done
     }
 
     /// Whether an end of its slot came since the running show had its turn.
     private var isEnded: Bool {
-        state.withLockUnchecked { $0.current?.isEnded ?? false }
+        state.withLock { $0.current?.isEnded ?? false }
     }
 
     private func endLeftovers(of slot: Int) async -> Bool {
-        await withCheckedContinuation { continuation in
-            let ending = makeEnding { gone in continuation.resume(returning: gone != nil) }
-            guard let ending else {
-                continuation.resume(returning: false)
-                return
-            }
-            ending.start(known: started(in: [slot])) { self.list([slot]) }
+        let (known, count) = state.withLock { ($0.activities(in: [slot]), $0.startCount) }
+        return await withCheckedContinuation { continuation in
+            makeEnding(list: { self.list([slot], upTo: count) }) { gone in
+                continuation.resume(returning: gone != nil)
+            }.start(known: known)
         }
     }
 
@@ -127,69 +164,77 @@ final class LiveActivities: Sendable {
     /// Ends every activity of `slots`, or every one there is with `nil`. A show of them whose turn has
     /// not come is over, with nothing posted.
     func end(_ slots: Set<Int>?, _ answer: LiveAnswer) {
-        let over = state.withLockUnchecked { state in
+        let (over, known, count) = state.withLock { state in
             let isIn = { (slot: Int) in slots?.contains(slot) ?? true }
             if let current = state.current, isIn(current.slot) { state.current?.isEnded = true }
             let over = state.waiting.filter { isIn($0.slot) }
             state.waiting.removeAll { isIn($0.slot) }
-            return over
+            return (over, state.activities(in: slots), state.startCount)
         }
         for show in over { show.answer.give(.removed) }
-        endAtOnce(started(in: slots), list: { self.list(slots) }, answer: answer)
+        endAtOnce(known, list: { self.list(slots, upTo: count) }, answer: answer)
     }
 
-    /// Holds a background task from now until `answer` has been given.
+    /// Holds a background task until `answer` has been given. The activities are asked to end first:
+    /// the system refuses the task to an app that it is about to suspend, which is over in no time.
     private func endAtOnce(
-        _ known: [any LiveActivity],
-        list: @escaping @Sendable () -> [any LiveActivity], answer: LiveAnswer?
+        _ known: [any LiveActivity], list: @escaping LiveEnding.List, answer: LiveAnswer?
     ) {
         let hold = LiveHold()
-        let ending = makeEnding { gone in
+        let ending = makeEnding(list: list) { gone in
             answer?.give(gone == nil ? .failed : .done)
             hold.release()
         }
-        guard let ending else {
-            answer?.give(.failed)
-            return
-        }
+        ending.start(known: known)
         hold.set(system.beginBackgroundTask { ending.fail() })
-        ending.start(known: known, list: list)
     }
 
-    /// `nil` with `maxOpenEnds` open.
-    private func makeEnding(_ finish: @escaping LiveEnding.Finish) -> LiveEnding? {
-        let hasRoom = state.withLockUnchecked { state in
-            guard state.openEnds < Self.maxOpenEnds else { return false }
-            state.openEnds += 1
-            return true
+    private func makeEnding(
+        list: @escaping LiveEnding.List, finish: @escaping LiveEnding.Finish
+    ) -> LiveEnding {
+        LiveEnding(system, calls, list: list) { gone in
+            if let gone { self.forget(gone) }
+            finish(gone)
         }
-        guard hasRoom else { return nil }
-        return LiveEnding(
-            system,
-            onClosed: { self.state.withLockUnchecked { $0.openEnds -= 1 } },
-            finish: { gone in
-                if let gone { self.forget(gone) }
-                finish(gone)
-            })
     }
 
     /// Lets go of the activities that are gone, and of the texts in them.
     private func forget(_ gone: Set<String>) {
-        let forgotten = state.withLockUnchecked { state in
-            defer { state.started = state.started.filter { !gone.contains($0.value.id) } }
-            return state.started
+        let forgotten = state.withLock { state in
+            defer {
+                state.known = state.known.filter { !gone.contains($0.key) }
+                state.started = state.started.filter { !gone.contains($0.value) }
+            }
+            return state.known
         }
         // They drop here, with the lock free.
         _ = forgotten
     }
 
-    private func started(in slots: Set<Int>?) -> [any LiveActivity] {
-        state.withLockUnchecked { state in
-            state.started.filter { slots?.contains($0.key) ?? true }.map(\.value)
+    /// What the system lists of `slots`, without the activities that this process started after its
+    /// first `count`: a list that comes late may name one of a live update that began after the end.
+    private func list(
+        _ slots: Set<Int>?, upTo count: Int
+    ) -> (found: [any LiveActivity], isAll: Bool) {
+        let isBelieved = state.withLock { $0.isEmptyListBelieved }
+        let listed = system.activities()
+        let named = listed.map { (id: $0.id, slot: $0.slot, activity: $0) }
+            .filter { slots?.contains($0.slot) ?? true }
+        let (found, waits) = state.withLock { state in
+            for (id, slot, activity) in named where state.known[id] == nil {
+                state.known[id] = Known(activity: activity, slot: slot, number: 0)
+            }
+            let found = named.filter { state.known[$0.id].map { $0.number <= count } ?? true }
+            if !listed.isEmpty { state.isEmptyListBelieved = true }
+            let waits = listed.isEmpty && !isBelieved && !state.waitsForProof
+            if waits { state.waitsForProof = true }
+            return (found.map(\.activity), waits)
         }
-    }
-
-    private func list(_ slots: Set<Int>?) -> [any LiveActivity] {
-        system.activities().filter { slots?.contains($0.slot) ?? true }
+        if waits {
+            system.after(Self.emptyListProof) {
+                self.state.withLock { $0.isEmptyListBelieved = true }
+            }
+        }
+        return (found, isBelieved || !listed.isEmpty)
     }
 }

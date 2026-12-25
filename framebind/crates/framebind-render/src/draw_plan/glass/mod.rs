@@ -10,8 +10,8 @@
 //! [`Scene::for_each_batch`] gives them, with pictures left out (no backend draws one). An
 //! instance's extent is the damage module's: its reach snapped out to whole pixels and cut to its
 //! clip ([`clipped_extent`]). A glass surface's reach is the scene's ([`glass_reach`]: its
-//! visible part and what its lens reads, grown by the level plan's
-//! [`reach_px`](crate::glass::reach_px)), cut to the surface and snapped out.
+//! visible part and what its lens reads, grown by its reads' reach
+//! ([`read_reach_px`](crate::glass::read_reach_px))), cut to the surface and snapped out.
 //!
 //! **Glass layers.** Each glass surface reads what is drawn before it, except the shadows of its
 //! own scene layer (its own shadow; `Scene::push_glass`). A glass layer starts at a surface and
@@ -48,20 +48,29 @@
 //! and place in the target counts pixels of the half-size backdrop target: one such pixel covers
 //! 2 x 2 surface px.
 //!
-//! **The half-size texel's footprint.** The backdrop pass maps target texel `t` of a region to
-//! surface px `2 * (origin_half + t - region) + 0.5` ([`GlassSurface::surface_map`]): the centre of
-//! the first of the 2 x 2 surface pixels the texel covers. The backdrop shaders
-//! (`shaders/backdrop.rs`) are the position shaders, which write a pixel from one sample at that
-//! point, so a quad and a shadow give the texel what they give that surface pixel. A glyph, a line
-//! and a quad thinner than two pixels give it their mean over its four pixels, whose centres lie
-//! within one surface px. So a texel holds nothing farther than one surface px from where it is
-//! drawn, which is [`HALF_TEXEL_FOOTPRINT_PX`](crate::glass::HALF_TEXEL_FOOTPRINT_PX).
+//! **The page.** Each surface's backdrop is drawn on a page first: the surface's own pixels, the 2 x 2
+//! under each texel of the region ([`GlassSurface::page`]), drawn as the main pass draws them. A pass then
+//! shrinks it into the region: each texel is the mean of its four pixels, as sRGB-encoded values, which is
+//! what Apple's glass reads. Drawn at half size straight away, text would be averaged in linear light, which makes light
+//! text on a dark page too bright under the glass, and an edge on an odd pixel would jump by a
+//! pixel as it scrolls. The shrink reads no pixel outside the reach, so a texel holds nothing farther
+//! than one surface px from its centre, which is
+//! [`HALF_TEXEL_FOOTPRINT_PX`](crate::glass::HALF_TEXEL_FOOTPRINT_PX). Pages are drawn one after another
+//! on one target, on which a tall one is cut into strips (`page.rs`).
+//!
+//! **Places too small.** A read between two rungs is held half a texel of the smaller level inside the
+//! surface's place. On a place no longer than half such a texel that lies past the only texel of the
+//! finer level, in what no pass wrote, so the surface draws its fallback
+//! ([`least_place_side`](crate::glass::least_place_side)). Only a window of 32 px or less on a side makes
+//! such a place: a reach is cut by nothing but the window.
 //!
 //! **The backdrop key.** Each layer has one 64-bit key: FNV-1a 64 chained over the surface's
-//! size and clear colour, each surface's index, allocation, region, origin and level plan, and
+//! size and clear colour, each surface's index, reach and rungs, and
 //! each backdrop draw's surface and instance hash (the damage module's [`hash_instance`] of the
 //! instance's kind and bytes as the GPU reads them, an earlier glass surface's being its fallback
-//! quad's), in draw order. [`BackdropKeys`] keeps each layer's key from the last frame; a layer
+//! quad's), in draw order. The reaches give every place, region and origin, and they say more than those
+//! do: two reaches a pixel apart can have one region, and the shrink reads the one's pixel and not the
+//! other's. [`BackdropKeys`] keeps each layer's key from the last frame; a layer
 //! whose key is equal is reused: it emits no step and its target holds its blur. A frame's keys
 //! are pending until [`BackdropKeys::commit`], once the frame was drawn; a frame that was not
 //! drawn calls [`BackdropKeys::frame_failed`], and a frame planned after one that was neither
@@ -72,6 +81,14 @@
 //! [`BackdropKeys::clear`] forgets them for a purge, a new surface and a released target. Two
 //! different backdrops can share a 64-bit key, as two instances can share a damage hash: the
 //! layer then shows the last blur until its backdrop next changes.
+//!
+//! **The blur** (`glass/levels.rs`). A layer's half-size target is level 0 of a ladder of blurs. The
+//! passes down write each smaller level over the regions of the surfaces that need it, then one pass
+//! up writes each rung over the regions of those that read it, from rung 1 on: a pass up into a level
+//! comes after the last pass that reads what the pass down left there. A layer has a second half-size
+//! texture, for rung 1, only where a surface of it reads that rung. The key holds the reach and the rungs
+//! of each surface, so a reused layer holds what its surfaces read: a length that moves with neither
+//! changes the composite's shares alone.
 //!
 //! **Damage.** For partial redraw, a frame's damage that meets a surface's reach grows by the
 //! pixels that surface draws ([`GlassPlan::grow_damage`]); damage that meets no reach leaves the
@@ -85,14 +102,23 @@ use bytemuck::{Pod, bytes_of};
 use crate::clip::PixelRect;
 use crate::damage::{self, Damage, FrameFacts, Region, clipped_extent, hash_instance, rect_reach};
 use crate::geometry::Size;
-use crate::glass::{LevelPlan, MAX_BLUR_LEVELS, Pass};
+use crate::glass::{DEEPEST_LEVEL, Pass, deepest_level, least_place_side};
 use crate::instances::{
     ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, ShadowInstance,
     glass_fallback_of, glass_instance_of, pack_origin, quad_instance_of,
 };
-use crate::scene::{Kind, NO_CLIP, Scene, glass_plan, glass_reach};
+use crate::scene::{Kind, NO_CLIP, Scene, glass_reach, glass_reads};
 use crate::testing::reference::fnv1a_64;
 use crate::warnings::WarningLog;
+
+#[cfg(any(test, target_vendor = "apple"))]
+mod marked;
+mod page;
+
+#[cfg(target_vendor = "apple")]
+pub(crate) use self::marked::MarkedSurfaces;
+use self::page::PageCut;
+pub(crate) use self::page::PageStrip;
 
 /// The most glass layers a frame has, each with a backdrop target of its own. A surface that
 /// would start one more draws its fallback fill, and the frame notes [`WARN_GLASS_LAYERS`] once.
@@ -118,7 +144,15 @@ pub(crate) const MAX_BACKDROP_RUNS: usize = MAX_GLASS_LAYERS * MAX_BACKDROP_INST
 
 /// The side, in pixels of the half-size backdrop target, that every allocation's place and size is
 /// a multiple of: one pixel of the deepest level.
-pub(crate) const ALIGN_PX: u32 = 1 << (MAX_BLUR_LEVELS - 1);
+pub(crate) const ALIGN_PX: u32 = 1 << DEEPEST_LEVEL;
+
+/// The sides of the textures a backend makes for the pass are multiples of this, in the texture's own
+/// pixels: a layer's half-size target and the page target. So a surface that grows by a few pixels a frame
+/// makes a new texture rarely. It is a multiple of [`ALIGN_PX`], so every level is exactly half the one
+/// above it.
+pub(crate) const TARGET_STEP_PX: u32 = 128;
+
+const _: () = assert!(TARGET_STEP_PX.is_multiple_of(ALIGN_PX));
 
 /// Noted once in a frame with a glass surface past [`MAX_GLASS_LAYERS`].
 pub(crate) const WARN_GLASS_LAYERS: &str = "GlassLayersFull";
@@ -149,14 +183,14 @@ const NO_RUN: u32 = u32::MAX;
 const _: () = assert!(MAX_GLASS_SURFACES <= 64);
 
 /// A glass surface the plan gives a backdrop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GlassSurface {
     /// Its index in the scene's glass list.
     pub(crate) glass: u32,
     /// Its glass layer.
     pub(crate) layer: u8,
-    /// Its blur's level plan.
-    pub(crate) plan: LevelPlan,
+    /// The rungs of the blur ladder its two reads mix, as bits.
+    pub(crate) rungs: u8,
     /// Where anything drawn can reach a pixel of it: whole surface px, on the surface.
     pub(crate) reach: PixelRect,
     /// The pixels it draws: its bounds snapped out, cut to its clip and the surface.
@@ -176,45 +210,35 @@ pub(crate) struct GlassSurface {
     open_run: u32,
 }
 
-/// How a backdrop target's pixels map to the surface's for one glass surface's draws: a target
-/// position times `scale`, plus `origin`, is the surface position in px. The two are the push
-/// block's `surface_origin` and `surface_scale`, which the backdrop variants read in both stages
-/// (`shaders/backdrop.rs`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SurfaceMap {
-    /// The surface position that the target's corner maps to. It lies outside the surface (below 0
-    /// too) when the surface's place is not at the target's corner.
-    pub(crate) origin: [f32; 2],
-    /// Surface px to one target pixel.
-    pub(crate) scale: f32,
-}
-
-/// How many surface pixels a backdrop target's pixel covers on each axis: it is half the size.
-const BACKDROP_SCALE: i64 = 2;
-
-/// How far before its own centre a backdrop target's pixel is drawn, in surface px: its centre is
-/// the corner between four surface pixels, and half a pixel before it is the centre of the first of
-/// them. There every shape covers a pixel as it does in the main pass: two shapes that meet on a
-/// pixel's edge leave no seam between them, and the last pixel of a surface of an odd size is on
-/// the surface. The composite adds the quarter of a texel back (`glass.wgsl`).
-const SAMPLE_SHIFT_PX: f32 = 0.5;
-
 impl GlassSurface {
-    /// How its backdrop's draws map the target's pixels to the surface's: the place's corner holds
-    /// the half-size texel [`GlassSurface::origin_half`]. The centre of target pixel `region.x + i`
-    /// maps to surface px `2 * (origin_half[0] + i) + 0.5`, the centre of the first surface pixel
-    /// it covers ([`SAMPLE_SHIFT_PX`]). Multiples of a half, exact in `f32`.
-    pub(crate) fn surface_map(&self) -> SurfaceMap {
-        let origin = |half: u32, place: u32| {
-            (BACKDROP_SCALE * (i64::from(half) - i64::from(place))) as f32 - SAMPLE_SHIFT_PX
-        };
-        SurfaceMap {
-            origin: [
-                origin(self.origin_half[0], self.region.x),
-                origin(self.origin_half[1], self.region.y),
-            ],
-            scale: BACKDROP_SCALE as f32,
+    /// The deepest level its passes go down to: 0 where it reads its half-size backdrop alone.
+    pub(crate) fn deepest(&self) -> u8 {
+        deepest_level(self.rungs)
+    }
+
+    /// Whether it reads rung `rung` of the ladder.
+    pub(crate) fn reads(&self, rung: u8) -> bool {
+        self.rungs & (1 << rung) != 0
+    }
+
+    /// The page its backdrop is drawn on, in surface px: every surface pixel its half-size region
+    /// covers. Its sides are twice the region's, and it can pass its reach by a pixel on each side,
+    /// where the reach starts or ends inside a half-size texel.
+    pub(crate) fn page(&self) -> PixelRect {
+        PixelRect {
+            x: 2 * self.origin_half[0],
+            y: 2 * self.origin_half[1],
+            w: 2 * self.region.w,
+            h: 2 * self.region.h,
         }
+    }
+
+    /// The rows of its page that `extent` meets, first and one past the last. `extent` meets its reach,
+    /// and a page has at most twice [`MAX_BACKDROP_SIDE_PX`] rows.
+    fn rows_on_page(&self, extent: PixelRect) -> [u16; 2] {
+        let page = self.page();
+        let row = |y: u32| y.clamp(page.y, page.y + page.h) - page.y;
+        [row(extent.y), row(extent.y + extent.h)].map(|y| y as u16)
     }
 }
 
@@ -226,6 +250,8 @@ pub(crate) struct GlassLayer {
     end: u16,
     /// Its target's size in half-size texels.
     target: Size,
+    /// A surface of it reads rung 1, which has a half-size texture of its own.
+    light_blur: bool,
     /// The draw position of its first surface: its backdrop is drawn before it.
     start: u32,
     /// The scene layer of its first surface, whose shadows are not in its backdrop.
@@ -245,6 +271,7 @@ impl GlassLayer {
         first: 0,
         end: 0,
         target: Size { w: 0, h: 0 },
+        light_blur: false,
         start: 0,
         scene_layer: 0,
         instances: 0,
@@ -256,6 +283,12 @@ impl GlassLayer {
     /// Its target's size in half-size texels.
     pub(crate) fn target(&self) -> Size {
         self.target
+    }
+
+    /// Whether a surface of it reads rung 1, the light blur with a texture of its own.
+    #[cfg(target_vendor = "apple")]
+    pub(crate) fn has_light_blur(&self) -> bool {
+        self.light_blur
     }
 
     /// The instance draws of its backdrops.
@@ -296,31 +329,40 @@ pub(crate) struct BackdropRun {
     pub(crate) kind: Kind,
     pub(crate) first: u32,
     pub(crate) count: u32,
+    /// The rows of the surface's page its instances draw on: first and one past the last.
+    rows: [u16; 2],
 }
 
 /// One thing the backdrop passes do, in order, before the main pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GlassStep {
-    /// Begin layer `layer`'s backdrop: its half-size target of `target` texels, cleared to the
-    /// frame's clear colour.
+    /// Begin layer `layer`'s backdrop, whose half-size target has `target` texels.
     BackdropBegin { layer: u8, target: Size },
-    /// Draw `count` instances of the scene's list of `kind` from `first` into `surface`'s
-    /// region, mapped to it as the module doc says, in the plain layout; glass as fallback
-    /// quads. The backend scissors the draw to the surface's region
-    /// ([`GlassSurface::region`]): an instance in two surfaces' backdrops is drawn once for each,
-    /// and neither draw may write the other's place.
+    /// Begin a pass over the page target, for a row of strips of `surface`'s page: the first `extent`
+    /// pixels of the target, cleared to the frame's clear colour. No draw or read of the row's strips
+    /// lies past it, and what does is an earlier pass's.
+    PageBegin { surface: u16, extent: Size },
+    /// Draw `count` instances of the scene's list of `kind` from `first` on strip `strip` of `surface`'s
+    /// page ([`GlassPlan::strip`]), as the main pass draws them on the surface, in the plain layout; glass
+    /// as fallback quads.
     BackdropDraw {
         surface: u16,
+        strip: u16,
         kind: Kind,
         first: u32,
         count: u32,
     },
-    /// Begin a blur pass of layer `layer` from level `source`: down to `source + 1` or up to
-    /// `source - 1`.
+    /// Begin the shrink of the strips drawn last, into level 0 of `surface`'s layer's target. `keep`: that
+    /// level holds an earlier shrink's texels, so the rest of it stays.
+    ShrinkBegin { surface: u16, keep: bool },
+    /// Shrink strip `strip` of `surface`'s page into its part of the surface's place.
+    ShrinkStrip { surface: u16, strip: u16 },
+    /// Begin a blur pass of layer `layer` from level `source`: down to `source + 1`, or up to rung
+    /// `source` ([`rung_level`](crate::glass::rung_level)).
     Blur { layer: u8, pass: Pass, source: u8 },
-    /// Blur `surface`'s region in the pass begun last, with its plan's tap offset.
+    /// Blur `surface`'s region in the pass begun last.
     BlurRegion { surface: u16 },
-    /// End layer `layer`'s backdrop: level 0 of its target holds each region's blur.
+    /// End layer `layer`'s backdrop: each region holds the rungs its surface reads.
     BackdropEnd { layer: u8 },
 }
 
@@ -420,7 +462,13 @@ pub(crate) struct GlassPlan {
     layer_count: usize,
     surfaces: Vec<GlassSurface>,
     runs: Vec<BackdropRun>,
+    /// The page target the steps draw on.
+    page: Size,
     reached: Reached,
+    /// Tests: every page is drawn whole, on a target as wide as the widest and as high as the highest, to
+    /// compare the strips with.
+    #[cfg(test)]
+    pub(crate) whole_pages: bool,
 }
 
 impl GlassPlan {
@@ -431,7 +479,10 @@ impl GlassPlan {
             layer_count: 0,
             surfaces: Vec::with_capacity(MAX_GLASS_SURFACES),
             runs: Vec::with_capacity(MAX_BACKDROP_RUNS),
+            page: Size { w: 0, h: 0 },
             reached: Reached::default(),
+            #[cfg(test)]
+            whole_pages: false,
         }
     }
 
@@ -443,6 +494,7 @@ impl GlassPlan {
         self.layer_count = 0;
         self.surfaces.clear();
         self.runs.clear();
+        self.page = Size { w: 0, h: 0 };
         self.reached = Reached::default();
         if scene.glass.is_empty() {
             return;
@@ -456,6 +508,18 @@ impl GlassPlan {
         for (i, layer) in self.layers[..self.layer_count].iter_mut().enumerate() {
             layer.reused = keys.reuse(i, layer.is_live().then_some(layer.key));
         }
+        let drawn =
+            |s: &&GlassSurface| !s.fallback && self.layers[usize::from(s.layer)].has_steps();
+        let pages = self.surfaces.iter().filter(drawn).map(GlassSurface::page);
+        #[cfg(test)]
+        if self.whole_pages {
+            self.page = pages.fold(Size { w: 0, h: 0 }, |target, page| Size {
+                w: target.w.max(page.w),
+                h: target.h.max(page.h),
+            });
+            return;
+        }
+        self.page = page::target_size(pages);
     }
 
     /// The frame's glass layers, in draw order.
@@ -541,20 +605,31 @@ impl GlassPlan {
         self.surfaces.iter().filter(live).filter(reused).count()
     }
 
+    /// The size of the page target that holds every strip [`GlassPlan::steps`] draws: empty when there is
+    /// none.
+    pub(crate) fn page_target(&self) -> Size {
+        self.page
+    }
+
+    /// Strip `strip` of surface `surface`'s page, which [`GlassPlan::steps`] draws. `None` for no such strip,
+    /// and in a frame that draws no page.
+    pub(crate) fn strip(&self, surface: u16, strip: u16) -> Option<PageStrip> {
+        PageStrip::of(self.surfaces.get(usize::from(surface))?, self.page, strip)
+    }
+
     /// Whether [`GlassPlan::steps`] gives any step.
     pub(crate) fn has_steps(&self) -> bool {
         self.layers().iter().any(GlassLayer::has_steps)
     }
 
     /// Writes glass `glass`'s place in its layer's target into its instance, with the half-size
-    /// texel of the surface at the place's corner; all 0 for one that draws its fallback fill. The
+    /// texel of the surface at the place's corner; both 0 for one that draws its fallback fill. The
     /// packer calls it before the damage walk hashes the instance, so a place that moves is a
     /// change of the instance's bytes.
     pub(crate) fn place(&self, glass: usize, instance: &mut GlassInstance) {
         instance.backdrop = self.backdrop_of(glass).unwrap_or([0.0; 4]);
-        instance.backdrop_origin = self
-            .live_surface(glass)
-            .map_or(0, |surface| pack_origin(surface.origin_half));
+        let live = self.live_surface(glass);
+        instance.backdrop_origin = live.map_or(0, |surface| pack_origin(surface.origin_half));
     }
 
     /// Notes each bound the frame reached, once.
@@ -572,9 +647,10 @@ impl GlassPlan {
         }
     }
 
-    /// Gives `emit` the backdrop steps of every layer that is not reused, in order: each layer's
-    /// draws in draw order, then its blur passes down and back up, each over the regions whose
-    /// plan has that level. A layer of one-level plans has no blur pass.
+    /// Gives `emit` the backdrop steps of every layer that is not reused, in order: each surface's strips,
+    /// each strip's draws in draw order, and their shrink, then the layer's blur passes down, each over the regions that need that level, and
+    /// up, each over the regions that read that rung. A layer whose surfaces read their backdrop as it
+    /// is drawn has no blur pass.
     pub(crate) fn steps(&self, emit: &mut impl FnMut(GlassStep)) {
         for (i, layer) in self.layers().iter().enumerate() {
             if !layer.has_steps() {
@@ -585,55 +661,76 @@ impl GlassPlan {
                 layer: id,
                 target: layer.target,
             });
-            for run in &self.runs {
-                if self.surface_draws(run.surface, i) {
-                    emit(GlassStep::BackdropDraw {
-                        surface: run.surface,
-                        kind: run.kind,
-                        first: run.first,
-                        count: run.count,
-                    });
+            let mut keep = false;
+            for surface in layer.first..layer.end {
+                if self.surfaces[usize::from(surface)].fallback {
+                    continue;
                 }
+                self.page_steps(surface, keep, emit);
+                keep = true;
             }
             self.blur_steps(layer, id, emit);
             emit(GlassStep::BackdropEnd { layer: id });
         }
     }
 
-    /// Whether `surface` is in layer `layer` and draws as glass.
-    fn surface_draws(&self, surface: u16, layer: usize) -> bool {
-        let s = &self.surfaces[usize::from(surface)];
-        usize::from(s.layer) == layer && !s.fallback
+    /// The passes over the page of `surface`: for each row of its strips, one that draws them and one that
+    /// shrinks them. `keep`: its layer's level 0 holds an earlier surface's place.
+    fn page_steps(&self, surface: u16, mut keep: bool, emit: &mut impl FnMut(GlassStep)) {
+        let page = self.surfaces[usize::from(surface)].page();
+        let cut = PageCut::of(page, self.page);
+        for first in (0..cut.strips).step_by(usize::from(cut.in_a_row)) {
+            let row = first..cut.strips.min(first + cut.in_a_row);
+            let strips = row.filter_map(|strip| Some((strip, self.strip(surface, strip)?)));
+            let mut extent = Size { w: 0, h: 0 };
+            for (_, PageStrip { place, .. }) in strips.clone() {
+                extent.w = extent.w.max(place.x + place.w);
+                extent.h = extent.h.max(place.h);
+            }
+            emit(GlassStep::PageBegin { surface, extent });
+            for (strip, on_page) in strips.clone() {
+                let runs = self.runs.iter().filter(|run| run.surface == surface);
+                for run in runs.filter(|run| on_page.meets(run.rows, page)) {
+                    emit(GlassStep::BackdropDraw {
+                        surface,
+                        strip,
+                        kind: run.kind,
+                        first: run.first,
+                        count: run.count,
+                    });
+                }
+            }
+            emit(GlassStep::ShrinkBegin { surface, keep });
+            for (strip, _) in strips {
+                emit(GlassStep::ShrinkStrip { surface, strip });
+            }
+            keep = true;
+        }
     }
 
-    /// The blur passes of `layer`: down from level 0 to the deepest level any of its regions
-    /// has, then back up; each pass blurs the regions whose plan reaches its target level.
+    /// The blur passes of `layer`: down from level 0 to the deepest level a surface of it needs, then
+    /// up to each rung a surface of it reads, from rung 1 on.
     fn blur_steps(&self, layer: &GlassLayer, id: u8, emit: &mut impl FnMut(GlassStep)) {
-        let surfaces = usize::from(layer.first)..usize::from(layer.end);
-        let live = || {
-            surfaces
-                .clone()
-                .filter(|&s| !self.surfaces[s].fallback)
-                .map(|s| (s as u16, self.surfaces[s].plan.levels()))
-        };
-        let deepest = live().map(|(_, levels)| levels).max().unwrap_or(1);
-        let mut pass = |pass: Pass, source: u8, needs: u8| {
+        let live = || (layer.first..layer.end).filter(|&s| !self.surfaces[usize::from(s)].fallback);
+        let mut pass = |pass: Pass, source: u8, takes: &dyn Fn(&GlassSurface) -> bool| {
+            let takes = |s: &u16| takes(&self.surfaces[usize::from(*s)]);
+            if !live().any(|s| takes(&s)) {
+                return;
+            }
             emit(GlassStep::Blur {
                 layer: id,
                 pass,
                 source,
             });
-            for (surface, levels) in live() {
-                if levels > needs {
-                    emit(GlassStep::BlurRegion { surface });
-                }
+            for surface in live().filter(takes) {
+                emit(GlassStep::BlurRegion { surface });
             }
         };
-        for source in 0..deepest - 1 {
-            pass(Pass::Down, source, source + 1);
+        for source in 0..DEEPEST_LEVEL {
+            pass(Pass::Down, source, &|s| s.deepest() > source);
         }
-        for source in (1..deepest).rev() {
-            pass(Pass::Up, source, source);
+        for rung in 1..=DEEPEST_LEVEL {
+            pass(Pass::Up, rung, &|s| s.reads(rung));
         }
     }
 
@@ -698,6 +795,12 @@ impl GlassPlan {
             return;
         }
         let reach = clipped_extent(NO_CLIP, Some(glass_reach(c)), surface);
+        let region = half_size(reach);
+        let rungs = glass_reads(&c.item).rungs();
+        if region.w.min(region.h) < least_place_side(rungs) {
+            grouping.drawn(visible);
+            return;
+        }
         let joins = grouping.open && !meets(&grouping.between, reach);
         let surfaces_full = self.surfaces.len() == MAX_GLASS_SURFACES;
         let layers_full = !joins && self.layer_count == MAX_GLASS_LAYERS;
@@ -724,11 +827,11 @@ impl GlassPlan {
         self.surfaces.push(GlassSurface {
             glass: d.index,
             layer: layer as u8,
-            plan: glass_plan(&c.item),
+            rungs,
             reach,
             visible,
             alloc: PixelRect::EMPTY,
-            region: half_size(reach),
+            region,
             origin_half: [reach.x / 2, reach.y / 2],
             fallback: false,
             open_run: NO_RUN,
@@ -737,10 +840,11 @@ impl GlassPlan {
         grouping.drawn(visible);
     }
 
-    /// Places each surface's allocation in its layer's target, in rows, and sizes the targets.
+    /// Places each surface's allocation in its layer's target, in rows, and sizes the target; then whether
+    /// a surface that has a place reads rung 1.
     fn pack(&mut self) {
         for layer in &mut self.layers[..self.layer_count] {
-            let mut shelf = Shelf::default();
+            let mut shelf = Shelf::new(MAX_BACKDROP_SIDE_PX);
             for s in &mut self.surfaces[usize::from(layer.first)..usize::from(layer.end)] {
                 let w = s.region.w.next_multiple_of(ALIGN_PX);
                 let h = s.region.h.next_multiple_of(ALIGN_PX);
@@ -752,6 +856,7 @@ impl GlassPlan {
                 s.alloc = PixelRect { x, y, w, h };
                 s.region.x = x;
                 s.region.y = y;
+                layer.light_blur |= s.reads(1);
             }
             layer.target = shelf.size();
         }
@@ -784,7 +889,7 @@ impl GlassPlan {
             let members = self.members(d, extent, open);
             if members != 0 {
                 let hash = built.hash(scene, d);
-                self.add_draws(d, members, hash);
+                self.add_draws((d, extent), members, hash);
             }
         });
         for layer in &self.layers[..self.layer_count] {
@@ -792,7 +897,8 @@ impl GlassPlan {
         }
     }
 
-    /// The key of layer `i` before its draws: the frame's facts and its surfaces' places.
+    /// The key of layer `i` before its draws: the frame's facts and what its surfaces read. Their reaches
+    /// give every place in the target and hold the pixel a region rounds away.
     fn header_key(&self, i: usize, facts: FrameFacts) -> u64 {
         let layer = &self.layers[i];
         let clear = facts.clear;
@@ -805,15 +911,9 @@ impl GlassPlan {
             .enumerate()
         {
             let s = first + offset;
-            let plan = surface.plan;
             key = fold(key, s as u64);
-            key = fold(
-                key,
-                (u64::from(plan.levels()) << 8) | u64::from(plan.offset_halves()),
-            );
-            key = fold_rect(key, surface.alloc);
-            key = fold_rect(key, surface.region);
-            key = fold(key, pair(surface.origin_half[0], surface.origin_half[1]));
+            key = fold(key, u64::from(surface.rungs));
+            key = fold_rect(key, surface.reach);
         }
         key
     }
@@ -839,9 +939,9 @@ impl GlassPlan {
         members
     }
 
-    /// Adds `d` to the backdrop of each surface of `members`, and its `hash` to each one's
-    /// layer key.
-    fn add_draws(&mut self, d: Drawn, members: u64, hash: u64) {
+    /// Adds `d`, which draws inside `extent`, to the backdrop of each surface of `members`, and its `hash`
+    /// to each one's layer key.
+    fn add_draws(&mut self, (d, extent): (Drawn, PixelRect), members: u64, hash: u64) {
         let mut bits = members;
         while bits != 0 {
             let s = bits.trailing_zeros() as usize;
@@ -856,18 +956,20 @@ impl GlassPlan {
             }
             layer.instances += 1;
             layer.key = fold(fold(layer.key, s as u64), hash);
-            self.extend_run(s, d);
+            self.extend_run(s, d, extent);
         }
     }
 
-    /// Adds `d` to surface `s`'s open run, or opens one.
-    fn extend_run(&mut self, s: usize, d: Drawn) {
+    /// Adds `d`, which draws inside `extent`, to surface `s`'s open run, or opens one.
+    fn extend_run(&mut self, s: usize, d: Drawn, extent: PixelRect) {
         let surface = &mut self.surfaces[s];
+        let rows = surface.rows_on_page(extent);
         if let Some(run) = self.runs.get_mut(surface.open_run as usize)
             && run.kind == d.kind
             && run.first + run.count == d.index
         {
             run.count += 1;
+            run.rows = [run.rows[0].min(rows[0]), run.rows[1].max(rows[1])];
             return;
         }
         // Within the bound: a layer holds at most MAX_BACKDROP_INSTANCES draws, each at most
@@ -878,6 +980,7 @@ impl GlassPlan {
             kind: d.kind,
             first: d.index,
             count: 1,
+            rows,
         });
     }
 
@@ -920,9 +1023,9 @@ impl Grouping {
     }
 }
 
-/// Rows of allocations, left to right, in a target at most [`MAX_BACKDROP_SIDE_PX`] a side.
-#[derive(Default)]
+/// Rows of allocations, left to right, in a target at most `side` a side.
 struct Shelf {
+    side: u32,
     x: u32,
     y: u32,
     row: u32,
@@ -930,14 +1033,24 @@ struct Shelf {
 }
 
 impl Shelf {
+    fn new(side: u32) -> Shelf {
+        Shelf {
+            side,
+            x: 0,
+            y: 0,
+            row: 0,
+            width: 0,
+        }
+    }
+
     /// The place of an allocation of `w` by `h`, or `None` when it does not fit.
     fn place(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
-        if self.x + w > MAX_BACKDROP_SIDE_PX {
+        if self.x + w > self.side {
             self.x = 0;
             self.y += self.row;
             self.row = 0;
         }
-        if w > MAX_BACKDROP_SIDE_PX || self.y + h > MAX_BACKDROP_SIDE_PX {
+        if w > self.side || self.y + h > self.side {
             return None;
         }
         let place = (self.x, self.y);

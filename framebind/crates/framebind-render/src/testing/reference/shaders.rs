@@ -36,7 +36,10 @@
 
 use super::atlas::ReferenceAtlas;
 use super::blend::srgb;
+use super::pictures::{PictureForm, PictureTexture};
+use crate::color::srgb_to_linear;
 use crate::geometry::Rect;
+use crate::instances::PictureInstance;
 use crate::instances::{
     ColorGlyphInstance, GlyphInstance, LineInstance, OpaqueInstance, QuadInstance, ShadowInstance,
 };
@@ -48,10 +51,10 @@ use crate::scene::LINE_FEATHER_PAD;
 pub(crate) enum SurfacePx {
     /// `surface_px` of common.wgsl: the target is the surface.
     MainPass,
-    /// `surface_px` of the backdrop variants, with the numbers of the push block: the target holds
-    /// a part of the surface at half size.
+    /// `surface_px` of the backdrop variants: the target is a page, whose corner lies at this position on
+    /// the surface (the push block's `surface_origin`).
     #[cfg(any(test, feature = "glass"))]
-    Backdrop(crate::draw_plan::glass::SurfaceMap),
+    Page([f32; 2]),
 }
 
 impl SurfacePx {
@@ -61,69 +64,17 @@ impl SurfacePx {
         match self {
             SurfacePx::MainPass => position,
             #[cfg(any(test, feature = "glass"))]
-            SurfacePx::Backdrop(map) => {
-                [0, 1].map(|axis| position[axis] * map.scale + map.origin[axis])
-            }
+            SurfacePx::Page(origin) => [0, 1].map(|axis| position[axis] + origin[axis]),
         }
     }
 
-    /// The surface position of the target's corner, and how many surface pixels one target pixel is:
-    /// where the rasteriser finds a surface rectangle on the target, as `to_clip` places it.
-    pub(super) fn map(self) -> ([f64; 2], f64) {
+    /// The surface position of the target's corner, from which the rasteriser finds a surface rectangle
+    /// on the target, as `to_clip` places it.
+    pub(super) fn origin(self) -> [f64; 2] {
         match self {
-            SurfacePx::MainPass => ([0.0; 2], 1.0),
+            SurfacePx::MainPass => [0.0; 2],
             #[cfg(any(test, feature = "glass"))]
-            SurfacePx::Backdrop(map) => (map.origin.map(f64::from), f64::from(map.scale)),
-        }
-    }
-
-    /// Whether the pass keeps what is thinner than a target pixel, as the backdrop variants do: the
-    /// text `shaders/backdrop.rs` puts in the main pass's shaders, which the functions below copy.
-    fn is_backdrop(self) -> bool {
-        self != SurfacePx::MainPass
-    }
-
-    /// `quad` as the vertex stage of the pass reads it (`KEEP_THIN_QUAD` in the backdrop).
-    pub(super) fn quad(self, quad: &QuadInstance) -> QuadInstance {
-        let mut kept = *quad;
-        if !self.is_backdrop() {
-            return kept;
-        }
-        let mut share = 1.0;
-        for axis in 0..2 {
-            let (at, side) = (quad.bounds[axis], quad.bounds[axis + 2]);
-            if side < 2.0 {
-                kept.bounds[axis] = at + side * 0.5 - 1.5;
-                kept.bounds[axis + 2] = 2.0;
-            }
-            share *= (side * 0.5).clamp(0.0, 1.0);
-        }
-        kept.fill = quad.fill.map(|c| c * share);
-        kept.border = quad.border.map(|c| c * share);
-        kept
-    }
-
-    /// `line` as the vertex stage of the pass reads it (`KEEP_THIN_LINE` in the backdrop).
-    pub(super) fn line(self, line: &LineInstance) -> LineInstance {
-        let mut kept = *line;
-        if self.is_backdrop() {
-            kept.points = line.points.map(|v| v - 0.5);
-            kept.half_width = line.half_width.max(1.0);
-            kept.color = line.color.map(|c| c * line.half_width.min(1.0));
-        }
-        kept
-    }
-
-    /// The rectangle the vertex stage of the glyph shaders draws for a glyph of `bounds`: one pixel
-    /// more on the left and at the top in the backdrop variants.
-    pub(super) fn glyph_rect(self, bounds: [f32; 4]) -> Rect {
-        let [x, y, w, h] = bounds;
-        let more = if self.is_backdrop() { 1.0 } else { 0.0 };
-        Rect {
-            x: x - more,
-            y: y - more,
-            w: w + more,
-            h: h + more,
+            SurfacePx::Page(origin) => origin.map(f64::from),
         }
     }
 }
@@ -376,7 +327,6 @@ pub(crate) struct GlyphPositionVarying {
     color: [f32; 4],
     clip: [f32; 4],
     scaled: bool,
-    mean: bool,
 }
 
 /// `vs_main` of glyph_position.wgsl, for the flat outputs; `atlas_size` is the push constant,
@@ -392,7 +342,6 @@ pub(crate) fn glyph_position_vs_main(
         color: glyph.color,
         clip: glyph.clip,
         scaled: is_scaled(glyph.bounds, glyph.uv),
-        mean: false,
     }
 }
 
@@ -402,24 +351,7 @@ fn position_uv(bounds: [f32; 4], uv_rect: [f32; 4], position: [f32; 2]) -> [f32;
     [0, 1].map(|i| uv_rect[i] + (position[i] - bounds[i]) / bounds[i + 2] * uv_rect[i + 2])
 }
 
-/// `uv` as the `fs_main` of the glyphs' backdrop variants computes it: at the corner between the
-/// four surface pixels under the target pixel, held to the source rectangle.
-fn mean_uv(bounds: [f32; 4], uv_rect: [f32; 4], position: [f32; 2]) -> [f32; 2] {
-    [0, 1].map(|i| {
-        let share = ((position[i] + 0.5 - bounds[i]) / bounds[i + 2]).clamp(0.0, 1.0);
-        uv_rect[i] + share * uv_rect[i + 2]
-    })
-}
-
 impl GlyphPositionVarying {
-    /// The varying as the shaders of `pass` read it: the backdrop variants' `scaled` is always 1,
-    /// and they read the mean of the pixels under each target pixel.
-    pub(crate) fn in_pass(mut self, pass: SurfacePx) -> Self {
-        self.mean = pass.is_backdrop();
-        self.scaled |= self.mean;
-        self
-    }
-
     /// Whether the fragment stage samples with the linear sampler: the flat `scaled` output of
     /// `vs_main`.
     #[cfg(test)]
@@ -429,9 +361,6 @@ impl GlyphPositionVarying {
 
     /// The normalised atlas coordinates of the pixel centre `position`.
     pub(crate) fn uv_at(&self, position: [f32; 2]) -> [f32; 2] {
-        if self.mean {
-            return mean_uv(self.bounds, self.uv_rect, position);
-        }
         position_uv(self.bounds, self.uv_rect, position)
     }
 }
@@ -543,7 +472,6 @@ pub(crate) struct ColorGlyphPositionVarying {
     clip: [f32; 4],
     opacity: f32,
     scaled: bool,
-    mean: bool,
     color_factor: f32,
 }
 
@@ -560,19 +488,11 @@ pub(crate) fn color_glyph_position_vs_main(
         clip: glyph.clip,
         opacity: glyph.opacity,
         scaled: is_scaled(glyph.bounds, glyph.uv),
-        mean: false,
         color_factor: glyph.color_factor,
     }
 }
 
 impl ColorGlyphPositionVarying {
-    /// The varying as the shaders of `pass` write it, as [`GlyphPositionVarying::in_pass`].
-    pub(crate) fn in_pass(mut self, pass: SurfacePx) -> Self {
-        self.mean = pass.is_backdrop();
-        self.scaled |= self.mean;
-        self
-    }
-
     /// Whether the fragment stage samples with the linear sampler: the flat `scaled` output of
     /// `vs_main`.
     #[cfg(test)]
@@ -582,9 +502,6 @@ impl ColorGlyphPositionVarying {
 
     /// The normalised atlas coordinates of the pixel centre `position`.
     pub(crate) fn uv_at(&self, position: [f32; 2]) -> [f32; 2] {
-        if self.mean {
-            return mean_uv(self.bounds, self.uv_rect, position);
-        }
         position_uv(self.bounds, self.uv_rect, position)
     }
 }
@@ -962,4 +879,232 @@ pub(crate) fn color_glyph_depth_z(glyph: &ColorGlyphInstance) -> f32 {
 #[cfg(test)]
 pub(crate) fn glyph_depth_z(sequence_base: u32) -> f32 {
     sequence_z(sequence_base)
+}
+
+// ---- Pictures ---------------------------------------------------------------------------------
+//
+// The maths the picture shaders (`shaders/picture*.wgsl`) copy, named for the stages and files
+// they describe; the snapshot test in `src/shaders/pictures/tests.rs` fails when the shaders change.
+
+/// What the picture shaders' `vs_main` hands its fragments, flat: the picture's rectangle, its
+/// corner radii and source rectangle, the texture's size (the push constant `atlas_size`), the
+/// clip, the fade and darken, whether it is drawn scaled, and the colour form its pipeline has.
+/// `local` and the texel position come per pixel: computed from the position, or interpolated
+/// from [`Self::corner_local`] and [`Self::corner_texel`].
+pub(crate) struct PictureVarying {
+    bounds: [f32; 4],
+    centre: [f32; 2],
+    half_size: [f32; 2],
+    radii: [f32; 4],
+    uv: [f32; 4],
+    size: [f32; 2],
+    clip: [f32; 4],
+    opacity: f32,
+    color_factor: f32,
+    scaled: bool,
+    form: PictureForm,
+}
+
+/// `vs_main` of the picture shaders, for the flat outputs: `size` is the slot texture's width and
+/// height in texels, `form` the colour form of the pipeline. A picture is drawn scaled, and
+/// sampled bilinearly, when its rectangle's size differs from its source rectangle's, as a
+/// glyph is (`any(bounds.zw != uv.zw)`).
+pub(crate) fn picture_vs_main(
+    picture: &PictureInstance,
+    size: [f32; 2],
+    form: PictureForm,
+) -> PictureVarying {
+    let [x, y, w, h] = picture.bounds;
+    let half_size = [w * 0.5, h * 0.5];
+    PictureVarying {
+        bounds: picture.bounds,
+        centre: [x + half_size[0], y + half_size[1]],
+        half_size,
+        radii: picture.radii,
+        uv: picture.uv,
+        size,
+        clip: picture.clip,
+        opacity: picture.opacity,
+        color_factor: picture.color_factor,
+        scaled: is_scaled(picture.bounds, picture.uv),
+        form,
+    }
+}
+
+impl PictureVarying {
+    /// `local` as the position variant computes it: the pixel centre less the rectangle's centre,
+    /// as `quad_position.wgsl` computes it.
+    pub(crate) fn position_local(&self, position: [f32; 2]) -> [f32; 2] {
+        [position[0] - self.centre[0], position[1] - self.centre[1]]
+    }
+
+    /// The texel position the position variant computes for the pixel centre `position`: the
+    /// position's share of the rectangle, carried into the source rectangle, in texels.
+    pub(crate) fn position_texel(&self, position: [f32; 2]) -> [f32; 2] {
+        let (b, uv) = (self.bounds, self.uv);
+        [0, 1].map(|i| uv[i] + (position[i] - b[i]) / b[i + 2] * uv[i + 2])
+    }
+
+    /// The `local` the interpolating `vs_main` writes at the strip corner `corner`:
+    /// `(corner - 0.5) * bounds.zw`, as quad.wgsl's.
+    pub(crate) fn corner_local(&self, corner: [f32; 2]) -> [f32; 2] {
+        [0, 1].map(|i| (corner[i] - 0.5) * self.bounds[i + 2])
+    }
+
+    /// The texel position the interpolating `vs_main` writes at the strip corner `corner`:
+    /// `uv.xy + corner * uv.zw`, in texels, not normalised, so the fragment stage clamps it to the
+    /// source rectangle in texels.
+    pub(crate) fn corner_texel(&self, corner: [f32; 2]) -> [f32; 2] {
+        [0, 1].map(|i| self.uv[i] + corner[i] * self.uv[i + 2])
+    }
+}
+
+/// `fs_main` of `picture_position.wgsl` at the pixel centre `position`, sampling `texture`: the
+/// premultiplied colour it returns, or `None` where it discards.
+pub(crate) fn picture_fs_main(
+    v: &PictureVarying,
+    position: [f32; 2],
+    texture: &PictureTexture,
+) -> Option<[f32; 4]> {
+    let (local, texel) = (v.position_local(position), v.position_texel(position));
+    picture_fs_main_at(v, position, local, texel, texture)
+}
+
+/// `fs_main` of `picture.wgsl` at the pixel centre `position`, with the `local` and the texel
+/// position the vertex stage interpolated to it (the position variant runs the same lines after
+/// computing them).
+pub(crate) fn picture_fs_main_at(
+    v: &PictureVarying,
+    position: [f32; 2],
+    local: [f32; 2],
+    texel: [f32; 2],
+    texture: &PictureTexture,
+) -> Option<[f32; 4]> {
+    if outside_clip(position, v.clip) {
+        return None;
+    }
+    Some(picture_shade(v, local, texel, texture))
+}
+
+/// The lines of the picture shaders' `fs_main` after the clip test, which is the only discard
+/// they have: the rounded coverage at `local`, the texel position held inside the source
+/// rectangle, the sample in the pipeline's colour form, then the darken on red, green and blue
+/// and the fade and coverage on all four. The clamped routing runs these with no clip test.
+pub(crate) fn picture_shade(
+    v: &PictureVarying,
+    local: [f32; 2],
+    texel: [f32; 2],
+    texture: &PictureTexture,
+) -> [f32; 4] {
+    let coverage = rounded_coverage(local, v.half_size, v.radii);
+    let at = inset_texel(texel, v.uv);
+    let normalised = [at[0] / v.size[0], at[1] / v.size[1]];
+    let c = picture_colour(texture, normalised, v);
+    [
+        c[0] * v.color_factor,
+        c[1] * v.color_factor,
+        c[2] * v.color_factor,
+        c[3],
+    ]
+    .map(|channel| channel * v.opacity * coverage)
+}
+
+/// The coverage of a rounded rectangle at `local`, as quad.wgsl's fill without a border has it:
+/// the distance field of `rounded_rect.wgsl` through a one-pixel ramp.
+fn rounded_coverage(local: [f32; 2], half_size: [f32; 2], radii: [f32; 4]) -> f32 {
+    let d = rounded_rect_distance(local, half_size, corner_radius(local, radii));
+    (0.5 - d).clamp(0.0, 1.0)
+}
+
+/// `texel` held inside the source rectangle `uv` inset by half a texel on each side, so that a
+/// bilinear sample reads only texels of the source rectangle (with weight zero for one past its
+/// edge when the edge is a whole texel). A side under one texel is inset by half its own length,
+/// to its middle. `min(max(..))`, not WGSL's `clamp`, which is undefined when the low bound passes
+/// the high one, as rounding can make it here.
+fn inset_texel(texel: [f32; 2], uv: [f32; 4]) -> [f32; 2] {
+    [0, 1].map(|i| {
+        let inset = (uv[i + 2] * 0.5).min(0.5);
+        clamp_wgsl(texel[i], uv[i] + inset, uv[i] + uv[i + 2] - inset)
+    })
+}
+
+/// What the sampler of a picture texture of `size` texels reads at the normalised coordinates
+/// `uv`: the texel `floor(uv * size)` clamped to the texture with the nearest sampler, and with
+/// the linear one the bilinear blend of the four texels around `uv * size - 0.5`, clamped to
+/// the texture (clamp to edge). `fetch` gives a texel's channels as the format hands them to the
+/// filter. [`sample_atlas`] is the same for a square atlas.
+fn sample_texture(
+    uv: [f32; 2],
+    size: [f32; 2],
+    linear: bool,
+    fetch: impl Fn(u32, u32) -> [f32; 4],
+) -> [f32; 4] {
+    let last = [size[0] - 1.0, size[1] - 1.0];
+    if !linear {
+        let x = (uv[0] * size[0]).floor().clamp(0.0, last[0]) as u32;
+        let y = (uv[1] * size[1]).floor().clamp(0.0, last[1]) as u32;
+        return fetch(x, y);
+    }
+    let at = [uv[0] * size[0] - 0.5, uv[1] * size[1] - 0.5];
+    let base = at.map(f32::floor);
+    let weight = [at[0] - base[0], at[1] - base[1]];
+    let texel = |dx: f32, dy: f32| {
+        let x = (base[0] + dx).clamp(0.0, last[0]) as u32;
+        let y = (base[1] + dy).clamp(0.0, last[1]) as u32;
+        fetch(x, y)
+    };
+    let (a, b, c, d) = (
+        texel(0.0, 0.0),
+        texel(1.0, 0.0),
+        texel(0.0, 1.0),
+        texel(1.0, 1.0),
+    );
+    [0, 1, 2, 3].map(|i| {
+        let top = a[i] * (1.0 - weight[0]) + b[i] * weight[0];
+        let bottom = c[i] * (1.0 - weight[0]) + d[i] * weight[0];
+        top * (1.0 - weight[1]) + bottom * weight[1]
+    })
+}
+
+/// The premultiplied, linear colour a picture's pipeline reads from `texture` at the normalised
+/// coordinates `uv`, in its colour form:
+///
+/// - Form U (`R8G8B8A8_UNORM`): the sampler filters the premultiplied encoded bytes as they are;
+///   the shader divides red, green and blue by the alpha (held to 1 at most, so bytes above
+///   their alpha read as full), decodes each with `srgb_to_linear`, the formula the decode table
+///   of `blend.rs` is made with (equal to the table at every byte, which is what a texel of
+///   alpha 255 read 1:1 gives), and multiplies by the alpha again; alpha 0 is transparent black.
+///   Filtering premultiplied values keeps a transparent texel from darkening its neighbour.
+/// - Form S (`R8G8B8A8_SRGB`): the sampler decodes each texel's red, green and blue bytes by the
+///   table before it filters, the alpha linear, and the shader takes the result as it is. The
+///   format decodes premultiplied encoded channels, so a texel of partial alpha reads darker
+///   than form U reads it; an opaque or transparent texel read 1:1 reads the same.
+fn picture_colour(texture: &PictureTexture, uv: [f32; 2], v: &PictureVarying) -> [f32; 4] {
+    match v.form {
+        PictureForm::Unorm => {
+            let bytes = |x, y| texture.texel(x, y).map(|b| f32::from(b) / 255.0);
+            unpremultiplied_decode(sample_texture(uv, v.size, v.scaled, bytes))
+        }
+        PictureForm::Srgb => {
+            let tables = srgb();
+            let decoded = |x, y| {
+                let b = texture.texel(x, y);
+                let rgb = [0, 1, 2].map(|c| tables.decode(b[c]));
+                [rgb[0], rgb[1], rgb[2], f32::from(b[3]) / 255.0]
+            };
+            sample_texture(uv, v.size, v.scaled, decoded)
+        }
+    }
+}
+
+/// Form U's decode of a filtered texel `s` of premultiplied encoded channels: the straight
+/// encoded colour (`s.rgb / s.a`, at most 1), decoded, premultiplied again; alpha 0 gives
+/// transparent black.
+fn unpremultiplied_decode(s: [f32; 4]) -> [f32; 4] {
+    let alpha = s[3];
+    if alpha <= 0.0 {
+        return [0.0; 4];
+    }
+    let rgb = [0, 1, 2].map(|c| srgb_to_linear((s[c] / alpha).min(1.0)) * alpha);
+    [rgb[0], rgb[1], rgb[2], alpha]
 }

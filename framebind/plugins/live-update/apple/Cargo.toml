@@ -15,10 +15,10 @@ readme = "README.md"
 frameworks = ["UserNotifications"]
 
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
-framebind-plugin-live-update = { path = "../rust", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-live-update = { path = "../rust", version = "=0.1.0" }
 # `unwind::drop_panic_payload`, for the callbacks and threads that catch a panic (guideline 53).
-framebind-text = { path = "../../../crates/framebind-text", version = "0.1.0" }
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 block2 = { workspace = true, features = ["alloc"] }

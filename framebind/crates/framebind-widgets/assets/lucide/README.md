@@ -45,6 +45,11 @@ toggle). That makes fifty-two. The SVG files are unchanged. Which of these twelv
 (`layers`, `list`, `type` and `sliders-horizontal` may be) is not checked here; `LICENSE` carries both
 licences, so the notice ships either way.
 
+One more on 2026-12-19 for the gallery's Images page (images plan, task E5-20):
+`image`, fetched from the same commit, unchanged. Its contributors list Feather's author first, so it
+is one of the icons Lucide took from Feather (Feather's `image`), under Feather's MIT licence, which
+`LICENSE` carries. That makes fifty-three.
+
 ## Adding an icon
 
 1. Download `icons/<name>.svg` from the same commit into this folder (another release: update

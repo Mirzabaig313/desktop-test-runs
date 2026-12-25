@@ -8,11 +8,10 @@ use crate::geometry::Rect;
 mod glass;
 mod picture;
 
-pub use glass::{
-    Glass, GlassBand, GlassLift, GlassStop, MAX_GLASS_BAND_PX, MAX_GLASS_BLUR_PX, MAX_GLASS_LIFT,
-    MAX_GLASS_SATURATION,
-};
-pub(crate) use glass::{glass_lens_px, glass_plan, glass_reach, glass_visible};
+#[cfg(test)]
+pub(crate) use glass::glass_read_px;
+pub use glass::{Glass, GlassLens, GlassRim, MAX_GLASS_BAND_PX, MAX_GLASS_BLUR_PX, MAX_GLASS_TONE};
+pub(crate) use glass::{glass_lens_band_px, glass_reach, glass_reads, glass_visible};
 pub use picture::Picture;
 
 /// A rounded rectangle, filled, with an optional border inside its edge. Everything is in
@@ -495,12 +494,14 @@ pub(crate) fn kind_index(kind: Kind) -> usize {
 ///
 /// A glass surface ([`Scene::push_glass`]) starts a new layer unless the current one holds only
 /// shadows and glass, and is placed by its reach, not its bounds. So the shadows in a glass
-/// surface's own layer draw under it and are not in its backdrop. A glass surface's own shadow,
-/// pushed just before it, is always one of them: when the surface starts a new layer and
-/// nothing of a later kind in the current layer meets that layer's last shadow, the new layer
-/// starts at that shadow. So an earlier quad apart from the surface, then its shadow, then the
-/// surface keep the shadow out of the backdrop, as a shadow then the surface in a layer of
-/// shadows do. The rule reads only the last shadow and what covers it, not who pushed it: a
+/// surface's own layer draw under it and are not in its backdrop. A glass surface's own shadows,
+/// pushed just before it, are always among them: when the surface starts a new layer, that layer
+/// takes the shadows pushed since the last primitive of another kind, or else the current layer's
+/// last one, as long as nothing of a later kind in that layer meets them; and a shadow that starts a
+/// layer takes the shadows pushed right before it along in the same way. So an earlier quad apart
+/// from the surface, then its shadows, then the surface keep the shadows out of the backdrop, as
+/// shadows then the surface in a layer of
+/// shadows do. The rule reads only the last shadows and what covers them, not who pushed them: a
 /// shadow with nothing over it that is not the surface's own moves too (a card's shadow whose
 /// card the clip dropped, leaving a sliver of shadow inside the clip, before a surface with no
 /// shadow), and draws under the surface instead of in its backdrop; a shadow with something
@@ -537,6 +538,9 @@ pub struct Scene {
     /// Union of the clipped extents of everything pushed since the last [`Scene::clear`], of
     /// every kind and layer: where a pixel may differ from the clear colour.
     painted: Bounds,
+    /// How many shadows were pushed since the last primitive of another kind: the next glass
+    /// surface's own.
+    shadow_run: usize,
     /// The colour the surface is cleared to ([`Scene::set_clear_color`]).
     clear_color: Option<Rgba>,
     /// The darken the next primitive is stored with ([`Scene::set_darken`]), in steps of 1/255.
@@ -566,6 +570,7 @@ pub struct SceneMark {
     clips: usize,
     drawn: [Bounds; INSTANCE_KINDS],
     painted: Bounds,
+    shadow_run: usize,
 }
 
 /// The extents and the counts tell where text was and how much, so none is printed.
@@ -795,10 +800,20 @@ impl Scene {
             .iter()
             .any(|later| later.overlaps(drawn))
         {
-            self.new_layer();
+            // A shadow brings the ones pushed right before it: they may all be the next glass surface's.
+            let run = if kind == Kind::Shadow {
+                self.own_shadows(self.shadow_run)
+            } else {
+                0
+            };
+            self.new_layer_from(run);
         }
         self.drawn[k] = self.drawn[k].union(drawn);
         self.painted = self.painted.union(drawn);
+        self.shadow_run = match kind {
+            Kind::Shadow => self.shadow_run + 1,
+            _ => 0,
+        };
         Some(clip)
     }
 
@@ -819,6 +834,7 @@ impl Scene {
             clips: self.clips.len(),
             drawn: self.drawn,
             painted: self.painted,
+            shadow_run: self.shadow_run,
         }
     }
 
@@ -850,6 +866,7 @@ impl Scene {
         self.layers.truncate(mark.layers);
         self.drawn = mark.drawn;
         self.painted = mark.painted;
+        self.shadow_run = mark.shadow_run;
     }
 
     /// Whether the scene still holds all it held when it gave `mark`.
@@ -950,6 +967,7 @@ impl Scene {
         self.clips.clear();
         self.drawn = [Bounds::EMPTY; INSTANCE_KINDS];
         self.painted = Bounds::EMPTY;
+        self.shadow_run = 0;
         self.clear_color = None;
         self.darken = 0;
         self.content = ContentId::default();
@@ -1072,33 +1090,30 @@ const ZERO_SHADOW: Clipped<Shadow> = Clipped {
     clip: ZERO_RECT,
     darken: 0,
 };
-const ZERO_GLASS_STOP: GlassStop = GlassStop {
-    position: 0.0,
-    alpha: 0.0,
-};
-const ZERO_GLASS_BAND: GlassBand = GlassBand {
-    width_px: 0.0,
-    alpha: 0.0,
-};
 const ZERO_GLASS: Clipped<Glass> = Clipped {
     item: Glass {
         bounds: ZERO_RECT,
         radii: [0.0; 4],
-        tint: ZERO_RGBA,
         fallback: ZERO_RGBA,
         border_width: 0.0,
         border: ZERO_RGBA,
         blur_px: 0.0,
-        lens_px: 0.0,
-        saturation: 0.0,
-        lift: GlassLift {
-            contrast: 0.0,
-            brightness: 0.0,
+        sharp_px: 0.0,
+        tone: [0.0; 4],
+        mix: [0.0; 2],
+        lens: GlassLens {
+            band_px: 0.0,
+            curve_px: 0.0,
+            blur_share: 0.0,
         },
-        highlight: [ZERO_GLASS_STOP; 5],
-        highlight_width_px: 0.0,
-        specular: ZERO_GLASS_BAND,
-        glow: ZERO_GLASS_BAND,
+        rim: GlassRim {
+            line: [0.0; 2],
+            glow: [0.0; 2],
+            line_px: 0.0,
+            glow_px: 0.0,
+            side_power: 0.0,
+            floor: 0.0,
+        },
         fallback_only: false,
         opacity: 1.0,
     },

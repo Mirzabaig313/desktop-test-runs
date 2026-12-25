@@ -1,0 +1,18 @@
+Have questions, feedback, or issues? Get support by visiting:
+  https://firebase.google.com/support/
+
+Uploading [/tmp/live-activity-probe.zip] to Firebase Test Lab...
+Raw results will be stored in your GCS bucket at [https://console.developers.google.com/storage/browser/test-lab-madeupbucket/framebind-live-activity-probe-2026-12-24-120000/]
+
+Test [matrix-1exampleid] has been created in the Google Cloud.
+Firebase Test Lab will execute your xctest test on 1 device(s).
+
+Test results will be streamed to [ https://console.firebase.google.com/project/madeup-project/testlab/histories/bh.madeup/matrices/1 ].
+More details are available at gs://test-lab-madeupbucket/ for project madeup-project, account madeup@example.com.
+12:00:05 Test is Pending
+12:01:05 Starting attempt 1.
+┌─────────┬──────────────────────────────────┬─────────────────────┐
+│ OUTCOME │         TEST_AXIS_VALUE          │     TEST_DETAILS    │
+├─────────┼──────────────────────────────────┼─────────────────────┤
+│ Passed  │ iphonese3-26.3-en-portrait       │ 1 test cases passed │
+└─────────┴──────────────────────────────────┴─────────────────────┘

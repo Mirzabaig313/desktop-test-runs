@@ -4,7 +4,7 @@
 use framebind_core::{
     BuildCx, ElementId, LayoutStyle, PaintRect, Painter, Rgba, ShadowStyle, View, Visual,
 };
-use framebind_widgets::{Theme, TypeRole, theme};
+use framebind_widgets::{Theme, TypeRole, default_theme};
 
 use super::glass;
 
@@ -192,7 +192,7 @@ pub(super) fn surface(k: Calibration) -> impl View {
             ..LayoutStyle::default()
         };
         let canvas = cx.canvas(grow, move |p| {
-            k.paint(p, &theme(dark.get()), scale.get());
+            k.paint(p, &default_theme(dark.get()), scale.get());
         });
         let pane = match k {
             Calibration::Glass => Some(glass::rectangle().build(cx)),
@@ -203,7 +203,7 @@ pub(super) fn surface(k: Calibration) -> impl View {
         cx.set_children(root, &children);
         cx.bind_layout(root, move || grow);
         cx.bind_visual(root, move || {
-            Visual::default().background(theme(dark.get()).colors.background)
+            Visual::default().background(default_theme(dark.get()).colors.background)
         });
         root
     }

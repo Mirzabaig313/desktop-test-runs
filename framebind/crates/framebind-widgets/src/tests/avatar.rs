@@ -11,7 +11,7 @@ use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
 use super::{premul, quads};
-use crate::{avatar, column, list_row, list_section, theme};
+use crate::{avatar, column, default_theme, list_row, list_section};
 
 const SCALE: f32 = 2.0;
 
@@ -133,7 +133,7 @@ fn theme_at(dark: bool, density: Density) -> crate::Theme {
 #[test]
 fn initials_are_muted_and_a_check_replaces_them() {
     let mut f = fixture();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let colors = |f: &Fixture| glyph_colors(&f.app);
     assert!(
         colors(&f).contains(&premul(c.on_surface_muted)),
@@ -156,7 +156,7 @@ fn initials_are_muted_and_a_check_replaces_them() {
 #[test]
 fn selected_avatar_draws_the_check() {
     let mut f = fixture();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let selected = f.selected;
     let checks = |f: &Fixture| {
         glyph_colors(&f.app)
@@ -226,7 +226,7 @@ fn dark_mode_repaints_the_avatar_without_rebuild() {
     f.app.settle();
     assert_eq!(
         circle(&f.app, 40.0).expect("the circle").fill,
-        premul(theme(true).colors.fill)
+        premul(default_theme(true).colors.fill)
     );
     f.app.app_mut().set_density(Density::Compact);
     f.app.settle();

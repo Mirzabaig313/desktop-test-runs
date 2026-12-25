@@ -12,7 +12,7 @@
 //! under the phone's keyboard for its scroll test (that test drives the Soft tree).
 
 use framebind_core::{Align, BuildCx, Dimension, ElementId, LayoutStyle, Semantics, View};
-use framebind_widgets::{SPACE, TypeRole, column, list_section, row, scroll_view, text, top_bar};
+use framebind_widgets::{SPACE, TypeRole, column, list_section, row, text, top_bar};
 
 use crate::Gallery;
 use crate::fields::{
@@ -21,51 +21,28 @@ use crate::fields::{
     nickname_field, note_field, password_field, read_only_field, search,
 };
 use crate::home::room_below;
-use crate::section::page_bar;
+use crate::layout::{fixed_bar_page, page_bar, scrolling_title_page};
 
 /// The width of a form row's label at font scale 1, in dp: room for "Read only" and "Nickname" in
 /// Body type. It grows with the font scale, so a label keeps one line.
 const LABEL_DP: f32 = 96.0;
 
-#[cfg(test)]
-use std::cell::Cell;
-
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread built the Glass Fields page.
-    static BUILDS: Cell<u32> = const { Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn builds() -> u32 {
-    BUILDS.with(Cell::get)
-}
-
 /// The Glass Fields page over `s`: a tab's root, or pushed from a row when `pushed`.
 pub(crate) fn tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         #[cfg(test)]
-        BUILDS.with(|builds| builds.set(builds.get() + 1));
-        let groups = column((
+        crate::build_counts::bump(crate::build_counts::Tree::FieldsGlass);
+        let groups = (
             account_group(g, s),
             note_group(s),
             states_group(s),
             keys_group(s),
             room_below(),
-        ))
-        .gap(SPACE.m)
-        .padding_xy(SPACE.l, 0.0);
+        );
         if pushed {
-            column((
-                page_bar(g, "Fields", true),
-                scroll_view((groups,)).under_bars(),
-            ))
-            .grow(1.0)
-            .build(cx)
+            fixed_bar_page(page_bar(g, "Fields", true), groups, None).build(cx)
         } else {
-            column((scroll_view((column((top_bar("Fields").large(), groups)),)).under_bars(),))
-                .grow(1.0)
-                .build(cx)
+            scrolling_title_page(top_bar("Fields").large(), groups, None).build(cx)
         }
     }
 }

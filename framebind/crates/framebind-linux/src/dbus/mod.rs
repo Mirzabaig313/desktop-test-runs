@@ -5,8 +5,9 @@
 //! The thread (Linux only, `portal`) connects to the session bus, reads the portal's keys
 //! ([`settings::PORTAL_KEYS`]) and the power-saver property, then follows `SettingChanged` and
 //! the property's changes. It runs `zbus` on its own executor inside `zbus::block_on`, with no
-//! executor thread of `zbus`'s, and every wait races the host's [`Stop`], so the close ends it
-//! wherever it waits, a bus that never answers included. A start that has no answer within its
+//! executor thread of `zbus`'s, and every wait but the end of its connection races the host's
+//! [`Stop`], so the close ends it wherever it waits, a bus that never answers included. The end of
+//! the connection takes at most 250 ms. A start that has no answer within its
 //! bound, or no bus or portal at all, logs [`DEFAULTS_LINE`] once and ends the thread: the app
 //! keeps the defaults.
 //!
@@ -53,7 +54,8 @@ pub(crate) const CLOSE_LATE_LINE: &str = "dbus_error=CloseLate";
 /// The entry name of the boundary guard's `panic=` line.
 const GUARD_ENTRY: &str = "dbus";
 /// How long the host's close waits for the thread to end. The thread's every wait races the
-/// stop, so it ends within a poll; the bound keeps a fault in `zbus` from holding the UI thread.
+/// stop but the end of its connection, which is bounded within this wait
+/// (`portal::END_BOUND_MS`); the bound keeps a fault in `zbus` from holding the UI thread.
 #[cfg(target_os = "linux")]
 const CLOSE_WAIT: Duration = Duration::from_millis(500);
 /// How long the UI thread waits at start, before the first configure draws, for the first read

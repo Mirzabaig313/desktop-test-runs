@@ -17,6 +17,7 @@ use wayland_backend::protocol::Message;
 use wayland_client::protocol::wl_callback::WlCallback;
 use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::{Connection, Proxy};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
 use super::FrameSurface;
 
@@ -56,16 +57,19 @@ pub(crate) struct WaylandFrames {
     conn: Connection,
     surface: WlSurface,
     ticks: Arc<Ticks>,
+    /// The surface's viewport, without `wp_viewporter`: none.
+    viewport: Option<WpViewport>,
     /// Wakes the event loop, which flushes what a flush here left and waits for room.
     unsent: Box<dyn Fn() + Send + Sync>,
 }
 
 impl WaylandFrames {
-    /// The frames of `surface` on `conn`: each tick sets `ticks`, and `unsent` runs, on the
-    /// render thread, when a flush did not send everything.
+    /// The frames of `surface` and its `viewport` on `conn`: each tick sets `ticks`, and
+    /// `unsent` runs, on the render thread, when a flush did not send everything.
     pub(crate) fn new(
         conn: Connection,
         surface: WlSurface,
+        viewport: Option<WpViewport>,
         ticks: Arc<Ticks>,
         unsent: impl Fn() + Send + Sync + 'static,
     ) -> WaylandFrames {
@@ -73,6 +77,7 @@ impl WaylandFrames {
             conn,
             surface,
             ticks,
+            viewport,
             unsent: Box::new(unsent),
         }
     }
@@ -90,6 +95,13 @@ impl FrameSurface for WaylandFrames {
 
     fn commit(&self) {
         self.surface.commit();
+    }
+
+    fn set_destination(&self, width: i32, height: i32) {
+        // The viewport is destroyed only after the render thread is joined.
+        if let Some(viewport) = &self.viewport {
+            viewport.set_destination(width, height);
+        }
     }
 
     fn flush(&self) {

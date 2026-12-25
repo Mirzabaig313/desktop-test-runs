@@ -5,7 +5,7 @@ use framebind_core::{FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, Rgba};
 
 use crate::{
     ButtonShape, ColorRole, Controls, MIN_TOUCH_DP, Material, MaterialRole, Materials,
-    TOUCH_CONTROLS, Theme, ToggleShape, TypeRole, TypeStyle, theme,
+    TOUCH_CONTROLS, Theme, ToggleShape, TypeRole, TypeStyle, default_theme,
 };
 
 const RED: Rgba = Rgba(255, 0, 0, 255);
@@ -52,7 +52,7 @@ fn controls_copies_change_one_field() {
 #[test]
 fn the_added_roles_hold_softs_values() {
     for dark in [false, true] {
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         assert_ne!(
             c.separator, c.outline,
             "the line is lighter than the border, dark {dark}"
@@ -74,7 +74,7 @@ fn the_added_roles_hold_softs_values() {
 
 #[test]
 fn the_new_roles_are_reached_by_role() {
-    let light = theme(false).colors;
+    let light = default_theme(false).colors;
     for role in [
         ColorRole::Separator,
         ColorRole::Fill,
@@ -91,7 +91,7 @@ fn the_new_roles_are_reached_by_role() {
 #[test]
 fn a_type_style_has_a_weight() {
     for dark in [false, true] {
-        let scale = theme(dark).type_scale;
+        let scale = default_theme(dark).type_scale;
         for (role, weight) in [
             (TypeRole::Title, 600),
             (TypeRole::Headline, 600),
@@ -112,7 +112,7 @@ fn a_type_style_has_a_weight() {
 
 #[test]
 fn a_theme_copy_changes_one_part() {
-    let t = theme(false);
+    let t = default_theme(false);
     assert_eq!(t.controls, TOUCH_CONTROLS);
     assert_eq!(t.materials, Materials::default());
     let k = Controls::new(24.0, 24.0, 28.0, 0.5, 0.5, 3.0, 0.0);

@@ -30,14 +30,17 @@ ActivityKit has a Swift interface only, so an iPhone app has two more parts, bot
 
 - **The Swift functions** (`swift/*.swift`), compiled into the app's own Swift module.
   [`include/framebind_live_activity.h`](include/framebind_live_activity.h) declares them. An iPhone app
-  without them does not link. Mac Catalyst and the Mac do not use them.
+  without them does not link. Mac Catalyst and the Mac do not use them. They need Swift 6.3 or later
+  (`@c @implementation`): an older compiler reports a syntax error in them.
 - **A widget extension** (`extension/`, with `swift/LiveAttributes.swift`), which draws the activity.
   Its entry point is `_NSExtensionMain`. With the linker's default the extension starts, exits and
   draws nothing, while every call of the app succeeds.
 
 The app's `Info.plist` sets `NSSupportsLiveActivities`, and the app links ActivityKit weakly, since iOS
 16.0 has none. [`swift/build-live-activity.sh`](swift/build-live-activity.sh) holds all of this as shell
-functions, with a check of the entry point and of the weak link.
+functions, with a check of the entry point and of the weak link. It signs the extension ad hoc: an app
+for a real phone signs it again, with its own identity and a provisioning profile for the extension's
+bundle identifier, before it signs the app.
 
 ## What shows, and where
 
@@ -69,7 +72,8 @@ view has the progress, or the app's icon when there is none.
 
 **Content older than its `stale_after_ms` is not shown.** The half removes a stale live update while
 the app runs. When the app does not run, the activity stays until the system ends it, and shows the
-app's name or icon alone.
+app's name or icon alone, from 2 minutes after the last update at the earliest: the system plans no
+shorter time (seen on iOS 18.3 and 26.3 with 15 seconds asked for).
 
 ## What an app does
 
@@ -82,7 +86,7 @@ app's name or icon alone.
   live update, until it runs again. The app holds a background task until `end_all()` is answered. The
   Swift functions hold one for a Live Activity's end.
 - **Before it quits: `end_all()`, and wait for its answer.** A live update stays on screen when the app
-  is killed, and it can stay after a normal quit too: the process can end before the removal is out.
+  is killed, its texts for at least 2 minutes, and it can stay after a normal quit too: the process can end before the removal is out.
 - **When it starts: `end_all()`.** It removes what an earlier run left. The first live update call of a
   run does the same; an app that makes none leaves it there.
 - **The notification center's delegate.** The system shows a notification while the app is in front only
@@ -102,6 +106,10 @@ app's name or icon alone.
   that the show fails, and no notification takes its place.
 - Two running instances of one Mac app share the names of their notifications: the first live update call
   of the second removes those of the first, and an `end_all()` of either removes both's.
+- ActivityKit does not say when it cannot read its list of activities: the list is empty then, as when
+  there is none. The half remembers each activity that it started or that was listed once, and reads an
+  empty list again for a second at the first end of a run. A Live Activity that a killed run left and
+  that ActivityKit never lists stays on screen, and `end_all()` succeeds.
 - A success of a show of a Live Activity does not prove that anything is drawn: ActivityKit takes the
   content also when the app's widget extension cannot start.
 - A program with no bundle identifier, such as a command line tool, has no notification center: its

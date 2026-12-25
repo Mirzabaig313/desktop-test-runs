@@ -14,7 +14,8 @@ mod surface;
 )]
 mod paths {
     use framebind_portal::{
-        Bus, PORTAL, PORTAL_PATH, connect, drive, end_connection, portal_object, within,
+        AppIdError, Bus, MAX_APP_ID_BYTES, PORTAL, PORTAL_PATH, app_id, connect, drive,
+        end_connection, portal_object, register, set_app_id, within,
     };
 }
 

@@ -123,7 +123,7 @@ fn a_body_past_the_cap_answers_too_large() {
         ..Wire::marked_post()
     };
     let call = Running::send(&half, 1, request.encode());
-    let task = fake.wait_started(1);
+    let task = fake.wait_known(1);
     let chunk = Zeroizing::new(MARKER.as_bytes().to_vec());
     let (flows, freed) = watch(MARKER, || {
         assert_eq!(fake.respond(task, 200, &[], 1_000_000), Disposition::Allow);
@@ -225,7 +225,7 @@ fn a_reply_and_a_failure_wipe_every_copy() {
 fn a_second_response_answers_io() {
     let (fake, half) = vector_half();
     let call = Running::send(&half, 1, vector("request-get-no-body"));
-    let task = fake.wait_started(1);
+    let task = fake.wait_known(1);
     assert_eq!(fake.respond(task, 200, &[], 0), Disposition::Allow);
     assert_eq!(fake.respond(task, 200, &[], 0), Disposition::Cancel);
     assert_eq!(

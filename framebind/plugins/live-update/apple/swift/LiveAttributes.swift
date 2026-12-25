@@ -3,15 +3,18 @@ import Foundation
 #if os(iOS) && !targetEnvironment(macCatalyst)
     import ActivityKit
 
-    extension LiveAttributes: ActivityAttributes {}
+    extension FramebindLiveUpdateAttributesV1: ActivityAttributes {}
 #endif
 
 /// The data of a live update's Live Activity, compiled into the app and into its widget extension:
 /// the app encodes it, ActivityKit carries it, and the extension decodes it.
 ///
-/// An app update must still read an activity that the version before it started, or it cannot end
-/// it: a field added later is optional, and none is renamed.
-struct LiveAttributes: Codable, Hashable, Sendable {
+/// **The name never changes after a release, and no field is renamed or removed.** ActivityKit finds
+/// an app's activities by the type's name, without its module, and stores the fields as they are. An
+/// app update must still find and read an activity that the version before it started, or it can never
+/// end it, and its text stays on the Lock Screen. A field added later is optional. Data that cannot
+/// follow these rules gets a second type, `...V2`, and an end then covers both.
+struct FramebindLiveUpdateAttributesV1: Codable, Hashable, Sendable {
     /// The most bytes of the attributes and the state together, encoded. Apple: "can't exceed a
     /// combined size of 4 KB".
     static let maxEncodedBytes = 4_096
@@ -55,7 +58,7 @@ struct LiveMark: Codable, Hashable, Sendable {
     var color: UInt32
 }
 
-extension LiveAttributes {
+extension FramebindLiveUpdateAttributesV1 {
     /// Whether ActivityKit takes these attributes with `state`.
     func fits(_ state: ContentState) -> Bool {
         let encoder = JSONEncoder()
@@ -67,7 +70,7 @@ extension LiveAttributes {
 }
 
 /// Lengths only: a state that ends up in a message carries no text there.
-extension LiveAttributes.ContentState: CustomStringConvertible, CustomDebugStringConvertible {
+extension FramebindLiveUpdateAttributesV1.ContentState: CustomStringConvertible, CustomDebugStringConvertible {
     var description: String {
         "ContentState(titleBytes: \(title.utf8.count), textBytes: \(text?.utf8.count ?? 0), "
             + "chipBytes: \(chipText?.utf8.count ?? 0))"
@@ -76,6 +79,6 @@ extension LiveAttributes.ContentState: CustomStringConvertible, CustomDebugStrin
     var debugDescription: String { description }
 }
 
-extension LiveAttributes.ContentState: CustomReflectable {
+extension FramebindLiveUpdateAttributesV1.ContentState: CustomReflectable {
     var customMirror: Mirror { Mirror(self, children: []) }
 }

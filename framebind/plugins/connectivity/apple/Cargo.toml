@@ -19,10 +19,10 @@ exclude = ["tests/public_api.rs"]
 frameworks = ["Network"]
 
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
-framebind-plugin-connectivity = { path = "../rust", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-connectivity = { path = "../rust", version = "=0.1.0" }
 # `unwind::drop_panic_payload`, for the callbacks that catch a panic (guideline 53).
-framebind-text = { path = "../../../crates/framebind-text", version = "0.1.0" }
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 
 # Network framework's path monitor. Apple targets only (`scripts/check-target-deps.sh`).
 [target.'cfg(target_vendor = "apple")'.dependencies]

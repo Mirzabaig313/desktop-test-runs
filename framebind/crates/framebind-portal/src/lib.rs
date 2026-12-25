@@ -1,9 +1,9 @@
-//! The session-bus connection to the Linux desktop portal that Framebind's plugin halves share:
-//! made to a Unix socket only, driven by the thread that uses it, and ended so that nothing of it
-//! stays.
+//! The session-bus connection to the Linux desktop portal that Framebind's plugin halves and its
+//! Linux host share: made to a Unix socket only, driven by the thread that uses it, and ended so
+//! that nothing of it stays.
 //!
-//! It is for the halves of Framebind's own plugins, and holds only what more than one of them
-//! needs. The types of `zbus` in its signatures are the halves' too.
+//! It is for the halves of Framebind's own plugins and for `framebind-linux`, and holds only what
+//! more than one of them needs. The types of `zbus` in its signatures are theirs too.
 //!
 //! One use of a connection, on a thread that may block:
 //!
@@ -30,14 +30,21 @@
 //! # }
 //! ```
 //!
+//! The host names the app once with [`set_app_id`], and every connection of [`connect`]'s tells the
+//! portal that id ([`register`]).
+//!
 //! On any system but Linux the crate is empty.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 #[cfg(target_os = "linux")]
 mod connection;
+#[cfg(target_os = "linux")]
+mod identity;
 
 #[cfg(target_os = "linux")]
 pub use connection::{
     Bus, PORTAL, PORTAL_PATH, connect, drive, end_connection, portal_object, within,
 };
+#[cfg(target_os = "linux")]
+pub use identity::{AppIdError, MAX_APP_ID_BYTES, app_id, register, set_app_id};

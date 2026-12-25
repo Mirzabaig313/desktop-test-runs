@@ -16,7 +16,7 @@ fn backed_row() -> AppConfig {
             // The page's colour, so the row's (Surface) is not the clear colour.
             let root = cx.element();
             cx.bind_visual(root, || {
-                Visual::default().background(theme(false).colors.background)
+                Visual::default().background(default_theme(false).colors.background)
             });
             let content = |cx: &mut BuildCx| {
                 let r = cx.element();
@@ -25,7 +25,7 @@ fn backed_row() -> AppConfig {
                     ..LayoutStyle::default()
                 });
                 cx.bind_visual(r, || {
-                    Visual::default().background(theme(false).colors.surface)
+                    Visual::default().background(default_theme(false).colors.surface)
                 });
                 r
             };
@@ -43,7 +43,7 @@ fn backed_row() -> AppConfig {
 /// The one Danger background `d` shows, checked against the moved content's quad: from the
 /// row's edge to 1 px under the content's edge, the row's height. `None` when none shows.
 fn checked_strip(d: &Drawn) -> Option<[f32; 4]> {
-    let colors = theme(false).colors;
+    let colors = default_theme(false).colors;
     let red = filled(d, colors.danger);
     let content = filled(d, colors.surface);
     assert_eq!(content.len(), 1, "{content:?}");

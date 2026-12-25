@@ -1,5 +1,6 @@
-// Shared by the four clamped shaders only: build.rs prepends this file, after common.wgsl, to
-// shadow_clamped.wgsl, quad_clamped.wgsl, glyph_clamped.wgsl and color_glyph_clamped.wgsl. It
+// Shared by the clamped shaders only: build.rs prepends this file, after common.wgsl, to
+// shadow_clamped.wgsl, quad_clamped.wgsl, glyph_clamped.wgsl and color_glyph_clamped.wgsl, and
+// compose.rs's `picture_source` to picture_clamped.wgsl in both colour forms. It
 // is a file of its own, not part of common.wgsl, because naga writes an unused function into
 // the SPIR-V words of every shader that includes it, which would change today's and 0b's words.
 

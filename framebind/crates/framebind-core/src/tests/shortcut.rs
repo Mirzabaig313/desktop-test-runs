@@ -97,20 +97,15 @@ fn field(cx: &mut BuildCx, runs: &Rc<Runs>) -> ElementId {
     let mut menu = count(runs, |r| &r.menu);
     cx.text_input(
         text,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(|| InputConfig {
-                kind: InputKind::Text,
-                action: EnterAction::Done,
-                suggestions: true,
-                capitalize: Capitalize::Sentences,
-                read_only: false,
-                copy_allowed: true,
-            }),
-            on_action: None,
-            on_menu: Some(Box::new(move |_| menu())),
-        },
+        TextInputConfig::new(editable, buffer, || InputConfig {
+            kind: InputKind::Text,
+            action: EnterAction::Done,
+            suggestions: true,
+            capitalize: Capitalize::Sentences,
+            read_only: false,
+            copy_allowed: true,
+        })
+        .with_on_menu(move |_| menu()),
     );
     text
 }

@@ -10,6 +10,11 @@ pub(crate) const INCORRECT_STATE: u32 = 12_019;
 /// `ERROR_WINHTTP_INTERNAL_ERROR`, for a fault the half finds itself in what WinHTTP gives.
 pub(crate) const INTERNAL: u32 = 12_004;
 
+/// The errors of a kept connection that its server closed as a request went out on it, with no
+/// answer: `ERROR_WINHTTP_CONNECTION_ERROR` (12030) and `ERROR_WINHTTP_INVALID_SERVER_RESPONSE`
+/// (12152), which Windows Server 2025 gives where 2022 sends the request again by itself.
+pub(crate) const UNANSWERED: [u32; 2] = [12_030, 12_152];
+
 /// No server or proxy was reached: `ERROR_WINHTTP_NAME_NOT_RESOLVED` (12007),
 /// `ERROR_WINHTTP_CANNOT_CONNECT` (12029), and the errors of the search for a proxy:
 /// `ERROR_WINHTTP_BAD_AUTO_PROXY_SCRIPT` (12166), `ERROR_WINHTTP_UNABLE_TO_DOWNLOAD_SCRIPT`

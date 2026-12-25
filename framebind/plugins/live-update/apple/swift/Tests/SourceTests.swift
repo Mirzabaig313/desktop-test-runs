@@ -24,7 +24,7 @@ final class SourceTests: XCTestCase {
     /// A text goes to ActivityKit and nowhere else, and no line stops the app with one in its message.
     func testNoTextIsLoggedOrStored() throws {
         let sources = try sources()
-        XCTAssertGreaterThanOrEqual(sources.count, 9)
+        XCTAssertGreaterThanOrEqual(sources.count, 10)
         let words = [
             "print(", "dump(", "NSLog", "os_log", "Logger", "OSLog", "signpost", "UserDefaults",
             "AppStorage", "FileManager", ".write(", "FileHandle", "fatalError", "precondition",
@@ -33,6 +33,18 @@ final class SourceTests: XCTestCase {
         for (name, code) in sources {
             for word in words where code.contains(word) { XCTFail("\(name) has \(word)") }
         }
+    }
+
+    /// What no test on the Mac runs: with another policy the text stays on the Lock Screen for hours,
+    /// and with another reading of a state an end is done too early.
+    func testTheShimEndsAtOnceAndReadsDismissedAlone() throws {
+        let shim = try XCTUnwrap(sources().first { $0.name == "LiveActivityShim.swift" }).code
+        let count = { (text: String) in shim.components(separatedBy: text).count - 1 }
+        XCTAssertEqual(count("activity.end("), 1)
+        XCTAssertEqual(count("activity.end(nil, dismissalPolicy: .immediate)"), 1)
+        XCTAssertEqual(count("dismissalPolicy"), 1)
+        XCTAssertEqual(count("self = .dismissed"), 1)
+        XCTAssertEqual(count("case .dismissed: self = .dismissed"), 1)
     }
 
     /// `@_cdecl` compiles a function whose signature is not the header's.

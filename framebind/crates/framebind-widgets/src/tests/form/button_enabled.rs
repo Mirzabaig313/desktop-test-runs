@@ -16,7 +16,7 @@ use super::{app_at, assert_steady, bounds, middle, tap};
 use crate::button::DISABLED_OPACITY;
 use crate::tests::accessibility::{act, labelled, tree};
 use crate::tests::{Slot, probe};
-use crate::{ButtonVariant, button, column, theme};
+use crate::{ButtonVariant, button, column, default_theme};
 
 const NONE: Modifiers = Modifiers {
     shift: false,
@@ -132,7 +132,7 @@ impl Form {
 fn a_disabled_button_ignores_touch() {
     let mut f = Form::new(false);
     let (x, y) = f.send_middle();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let at_rest = [c.primary_fill, dimmed(c.primary_fill), c.primary_fill].map(to_linear_premul);
     assert_eq!(fills(&mut f.app), at_rest);
 
@@ -194,7 +194,7 @@ fn disabling_the_focused_button_stops_it() {
 fn enabling_again_needs_no_rebuild() {
     let mut f = Form::new(false);
     f.set(true);
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     assert_eq!(fills(&mut f.app), [c.primary_fill; 3].map(to_linear_premul));
     let u = tree(&mut f.app);
     let (send, node) = labelled(&u, Role::Button, "Send");
@@ -253,7 +253,7 @@ fn a_disabled_button_is_dimmed_in_both_themes() {
     let mut f = Form::new(false);
     for dark in [false, true] {
         f.app.set_system_dark(dark);
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         let want = [c.primary_fill, dimmed(c.primary_fill), c.primary_fill].map(to_linear_premul);
         assert_eq!(fills(&mut f.app), want, "dark={dark}");
     }
@@ -316,7 +316,7 @@ fn a_button_without_enabled_is_unchanged() {
             button(label("Go")).on_tap(move || t.set(t.get() + 1)),
         ))
     });
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     assert_eq!(
         fills(&mut app),
         [c.surface, c.primary_fill].map(to_linear_premul),
@@ -345,7 +345,7 @@ fn glyph_tints(app: &mut App) -> Vec<[f32; 4]> {
 fn a_press_under_way_when_disabled_neither_taps_nor_stays_pressed() {
     let mut f = Form::new(true);
     let (x, y) = f.send_middle();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     f.app
         .pointer(PointerEvent::touch(PointerPhase::Down, 0, x, y, 0));
     let pressed = [c.primary_fill, c.primary_pressed, c.primary_fill].map(to_linear_premul);
@@ -367,8 +367,8 @@ fn a_disabled_button_dims_its_label_too() {
     f.set(false);
     let disabled = glyph_tints(&mut f.app);
     assert_eq!(enabled.len(), disabled.len(), "the same glyphs");
-    let on_primary = to_linear_premul(theme(false).colors.on_primary);
-    let dim_on_primary = to_linear_premul(dimmed(theme(false).colors.on_primary));
+    let on_primary = to_linear_premul(default_theme(false).colors.on_primary);
+    let dim_on_primary = to_linear_premul(dimmed(default_theme(false).colors.on_primary));
     // "Send" is the middle label: its glyphs are dimmed, the others keep their tint.
     assert!(
         enabled.iter().all(|&t| t == on_primary),

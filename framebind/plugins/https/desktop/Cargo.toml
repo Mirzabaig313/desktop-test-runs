@@ -14,21 +14,16 @@ categories = ["network-programming", "web-programming::http-client"]
 exclude = ["tests/public_api.rs", "tests/loopback/"]
 
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
-framebind-plugin-https = { path = "../rust", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-https = { path = "../rust", version = "=0.1.0" }
 # `unwind::drop_panic_payload`, for the callbacks that catch a panic (guideline 53).
-framebind-text = { path = "../../../crates/framebind-text", version = "0.1.0" }
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 # Wipes the request's copies and the reply the half builds; already used by framebind-core.
 zeroize.workspace = true
 
 # WinHTTP, the system's own HTTPS client. Windows only (`scripts/check-target-deps.sh`).
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }
-
-[features]
-# The test-only trust of a measure build and the loopback tests: one certificate for one host and
-# port. Off by default; never in a store build.
-lab-anchor = []
 
 [dev-dependencies]
 framebind-test = { path = "../../../crates/framebind-test" }

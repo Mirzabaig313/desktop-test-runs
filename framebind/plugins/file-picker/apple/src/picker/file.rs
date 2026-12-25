@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::ffi::{CStr, OsStr};
 use std::fs::{File, OpenOptions};
+use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -96,13 +97,24 @@ fn read_at(url: &NSURL, picked: &NSURL, reader: &ItemReader<'_>) -> Result<PickR
     let content_type = unsafe { NSURLContentTypeKey };
     let mime_type = value::<UTType>(url, content_type).and_then(|known| known.mime_type());
     let name = picked.lastPathComponent().as_deref().and_then(text_of);
-    let mut file = open(url)?;
+    let mut bytes = PlainRead(open(url)?);
     reader.read(
         name.as_ref().map_or("", |name| name.as_str()),
         mime_type.as_ref().map(|mime_type| mime_type.as_str()),
         size_of(url),
-        &mut file,
+        &mut bytes,
     )
+}
+
+/// A file as `ItemReader` reads it: `read` alone. A `File` handed over as `dyn Read` brings std's own
+/// `read_to_end` for files into the app, which nothing calls and which asks for the size with
+/// `fstat`, on an iPhone an API that needs a declared reason.
+struct PlainRead(File);
+
+impl Read for PlainRead {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buffer)
+    }
 }
 
 /// Refuses a file for what the system says of it without its bytes: one that is not a regular file,

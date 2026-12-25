@@ -7,13 +7,14 @@ use framebind_core::testing::AppCounts;
 use framebind_core::{EnterAction, ImeEdit, InputKind, PlatformRequest, Rgba};
 use framebind_widgets::DEFAULT_LOOK;
 
-use super::accessibility::{act, holding, one, tree};
+use super::accessibility::{act, has_back, holding, line_holding, one, tree};
 use super::home_page::filled_with;
 use super::{FRAME_NS, H, Phone, SAFE, SCALE, W, app_on, node_box, painter, phone_with};
+use crate::build_counts::{self, Tree};
+use crate::lab::Choice;
 use crate::lab::sequence::SequenceResult;
-use crate::lab::{Choice, glass as lab_glass};
 use crate::scene_set::SceneId;
-use crate::{Layout, Page, fields_glass, gallery_with_looks, list_glass, pages_glass, probe};
+use crate::{Layout, Page, gallery_with_looks, list_glass, probe};
 
 /// A screen tall enough that a whole page is in the accessibility tree.
 const TALL_H: u32 = 9000;
@@ -140,18 +141,6 @@ pub(super) fn press(p: &mut Phone, role: Role, label: &str) {
     }
 }
 
-/// The text of the one node that holds `needle`.
-fn line(u: &TreeUpdate, needle: &str) -> String {
-    let found = holding(u, needle);
-    assert_eq!(found.len(), 1, "one line holds {needle:?}");
-    let (_, n) = u
-        .nodes
-        .iter()
-        .find(|(id, _)| *id == found[0])
-        .expect("node");
-    n.value().or(n.label()).expect("text").to_owned()
-}
-
 fn lists(u: &TreeUpdate) -> Vec<String> {
     named(u, &[Role::List])
 }
@@ -164,7 +153,7 @@ fn glass_pages_page_lists_every_page() {
     one(&u, Role::Heading, "Pages");
     let pages = one(&u, Role::List, "Pages");
     let (_, list) = u.nodes.iter().find(|(i, _)| *i == pages).expect("list");
-    assert_eq!(list.size_of_set(), Some(11), "one group of eleven");
+    assert_eq!(list.size_of_set(), Some(12), "one group of twelve");
     let titles: Vec<&str> = Page::ALL.iter().map(|page| page.title()).collect();
     assert_eq!(named(&u, &[Role::ListItem]), titles);
     // Rows as on the Glass home: List's count as its value, and no subtitle.
@@ -178,7 +167,11 @@ fn glass_pages_page_lists_every_page() {
             page.title()
         );
     }
-    assert_eq!(pages_glass::builds(), 1, "the Glass tree is the one shown");
+    assert_eq!(
+        build_counts::count(Tree::PagesGlass),
+        1,
+        "the Glass tree is the one shown"
+    );
 }
 
 #[test]
@@ -223,7 +216,11 @@ fn glass_fields_keep_their_names_and_order() {
             .collect();
         assert!(again.is_empty(), "{name} is read once: {again:?}");
     }
-    assert_eq!(fields_glass::builds(), 1, "the Glass tree is the one shown");
+    assert_eq!(
+        build_counts::count(Tree::FieldsGlass),
+        1,
+        "the Glass tree is the one shown"
+    );
 }
 
 /// The glyphs of the form-row label beside the field named `name`: those that end before the
@@ -254,7 +251,7 @@ fn form_labels_keep_one_line_at_large_scales() {
     for scale in [1.0, 1.5, 2.0] {
         let mut p = phone_in(Layout::Glass, TALL_H);
         show_tab(&mut p, "Fields");
-        let built = fields_glass::builds();
+        let built = build_counts::count(Tree::FieldsGlass);
         p.app.set_font_scale(scale);
         let scene = p.settle();
         for name in ["Nickname", "Password", "Read only"] {
@@ -273,7 +270,11 @@ fn form_labels_keep_one_line_at_large_scales() {
                 "{name} at {scale}: one line ({low} to {high})"
             );
         }
-        assert_eq!(fields_glass::builds(), built, "a font scale builds nothing");
+        assert_eq!(
+            build_counts::count(Tree::FieldsGlass),
+            built,
+            "a font scale builds nothing"
+        );
     }
 }
 
@@ -329,7 +330,11 @@ fn glass_lab_reads_as_its_groups() {
     // The caption says what a tap does; the scripts read its first words.
     assert_eq!(holding(&u, "Choose a frame").len(), 1);
     assert_eq!(holding(&u, "No run yet").len(), 1);
-    assert_eq!(lab_glass::builds(), 1, "the Glass tree is the one shown");
+    assert_eq!(
+        build_counts::count(Tree::LabGlass),
+        1,
+        "the Glass tree is the one shown"
+    );
 }
 
 #[test]
@@ -425,7 +430,7 @@ fn layout_switch_keeps_the_shared_state() {
     set_layout(&mut p, Layout::Glass);
     let u = tree(&mut p.app);
     assert!(lists(&u).contains(&"Runs".to_owned()), "the Glass tree");
-    assert_eq!(line(&u, "Frames run"), "Frames run: 20 of 20");
+    assert_eq!(line_holding(&u, "Frames run"), "Frames run: 20 of 20");
     let (lab, env) = (p.g.lab, p.g.env);
     assert!(
         p.app.update(|| env.show_frame_stats.get_untracked()),
@@ -451,13 +456,6 @@ fn layout_switch_keeps_the_shared_state() {
         p.app.update(|| env.show_frame_stats.get_untracked()),
         "stats stay on"
     );
-}
-
-/// Whether `u` has a button named "Back".
-fn has_back(u: &TreeUpdate) -> bool {
-    u.nodes
-        .iter()
-        .any(|(_, n)| n.role() == Role::Button && n.label() == Some("Back"))
 }
 
 #[test]
@@ -509,15 +507,15 @@ fn heading_bottom(u: &TreeUpdate, title: &str) -> Option<f64> {
         .map(|b| b.y1)
 }
 
-/// A page's tab, and how many times its Glass tree was built.
-type GlassPage = (&'static str, fn() -> u32);
+/// A page's tab, and its Glass tree, whose builds the tests count.
+type GlassPage = (&'static str, Tree);
 
 /// The three pages of this file.
 fn glass_pages() -> [GlassPage; 3] {
     [
-        ("Pages", pages_glass::builds),
-        ("Fields", fields_glass::builds),
-        ("Lab", lab_glass::builds),
+        ("Pages", Tree::PagesGlass),
+        ("Fields", Tree::FieldsGlass),
+        ("Lab", Tree::LabGlass),
     ]
 }
 
@@ -536,10 +534,14 @@ fn glass_pages_at_rest_want_no_frame() {
 
 #[test]
 fn glass_pages_build_once_across_a_look_change() {
-    for (tab, builds) in glass_pages() {
+    for (tab, glass) in glass_pages() {
         let mut p = phone_in(Layout::Glass, H);
         show_tab(&mut p, tab);
-        assert_eq!(builds(), 1, "{tab}: the Glass tree is shown");
+        assert_eq!(
+            build_counts::count(glass),
+            1,
+            "{tab}: the Glass tree is shown"
+        );
         let elements = AppCounts::of(&p.app).live_elements;
         for fill in [Rgba(200, 40, 40, 255), Rgba(30, 90, 220, 255)] {
             p.app
@@ -549,7 +551,7 @@ fn glass_pages_build_once_across_a_look_change() {
         p.app.set_system_dark(true);
         p.app.set_font_scale(1.5);
         p.settle();
-        assert_eq!(builds(), 1, "{tab}: built once");
+        assert_eq!(build_counts::count(glass), 1, "{tab}: built once");
         assert_eq!(
             AppCounts::of(&p.app).live_elements,
             elements,

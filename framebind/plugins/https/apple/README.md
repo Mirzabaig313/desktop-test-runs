@@ -14,13 +14,10 @@ and on this crate, and its `app!` line registers one `HttpsHalf`:
 framebind_apple::app!(|| {
     use framebind_apple::AppConfig;
     use framebind_plugin_https_apple::{DEFAULT_CONCURRENCY, HttpsHalf};
-    let config = AppConfig::new(root);
-    // An entry the grammar refuses is the app's own error: no half, and the channel answers
-    // `Unavailable`.
-    match HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY) {
-        Ok(half) => config.platform_half(half),
-        Err(_) => config,
-    }
+    // The hosts are constants, so `expect` stops a misspelt one at the first start.
+    let https = HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY)
+        .expect("each host is a name, or a name and a port");
+    AppConfig::new(root).platform_half(https)
 });
 ```
 
@@ -85,10 +82,13 @@ compiles there; its half answers every call as with no half (`PluginError::Missi
 
 ### The test-only trust
 
-The feature `lab-anchor`, off by default, adds `HttpsHalf::with_lab_anchor(host_port, der)`:
+A build with `RUSTFLAGS="--cfg framebind_lab"` has `HttpsHalf::with_lab_anchor(host_port, der)`:
 the half trusts one DER certificate as the only root for one host and port, host-name check
 kept, and the system's trust for every other server. It is for a measure build and the loopback
-tests only; a store build never turns it on.
+tests only; a store build never sets the flag. It is a compiler flag and not a Cargo feature,
+because any crate in an app's tree can turn a feature on, and none can set the flag.
+It calls Security framework, so an app built with it links that framework too
+(`scripts/build-apple.sh` does for a measure build of the gallery).
 
 ## Tests
 
@@ -97,7 +97,7 @@ every host, and on a Mac the session's tests that need no network. The tests aga
 server on this Mac's loopback are ignored by default; they need `bun` and `openssl`:
 
 ```sh
-cargo test -p framebind-plugin-https-apple --features lab-anchor --test loopback -- --ignored
+RUSTFLAGS="--cfg framebind_lab" cargo test -p framebind-plugin-https-apple --test loopback -- --ignored
 ```
 
 Each test makes a throwaway certificate and starts the server in a temporary folder of its own,

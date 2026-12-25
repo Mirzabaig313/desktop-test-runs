@@ -32,7 +32,7 @@ group demo cargo test -p $half-demo-desktop --lib -- --include-ignored
 group live-update cargo test -p $half-live-update-desktop --lib -- --include-ignored --skip by_hand
 group https cargo test -p $half-https-desktop --lib
 group https-winhttp cargo test -p $half-https-desktop --lib winhttp::tests -- --ignored
-group https-loopback cargo test -p $half-https-desktop --features lab-anchor --test loopback -- \
+group https-loopback env RUSTFLAGS="--cfg framebind_lab" cargo test -p $half-https-desktop --test loopback -- \
   --ignored --test-threads=1 --nocapture
 
 level=notice

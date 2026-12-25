@@ -1,6 +1,8 @@
 //! The steps of one request, in their order, over the calls of WinHTTP: the headers out, the body
 //! out piece by piece, the response's head in, its body in. Each step is made once.
 
+use std::sync::Arc;
+
 use framebind_plugin_https::platform::{ErrorCode, TaskSpec};
 
 use super::codes::code_of;
@@ -49,6 +51,34 @@ pub(crate) trait RequestCalls {
     fn head(&mut self) -> Result<WideText, u32>;
     /// The first `len` bytes of the buffer; `None` while an operation runs or past its end.
     fn piece(&self, len: usize) -> Option<&[u8]>;
+}
+
+/// Sends `task` with the request that `open` makes, and hands the response to `exchange`. A `GET`
+/// that found a kept connection dead goes out once more: `open`, given true, then makes a request
+/// that takes no kept connection. No other request goes out twice.
+///
+/// # Errors
+///
+/// The code of a request that got no complete response, or of `open`.
+pub(crate) fn run_task<C: RequestCalls>(
+    task: &TaskSpec,
+    exchange: &mut Exchange<'_>,
+    mut open: impl FnMut(bool) -> Result<(C, Arc<Progress>), ErrorCode>,
+) -> Result<(), ErrorCode> {
+    let bounds = Bounds::starting_now(task);
+    let mut attempt = |is_again, bounds: &Bounds| {
+        let (mut calls, progress) = open(is_again)?;
+        let woken = Arc::clone(&progress);
+        exchange.on_stop(Arc::new(move || woken.wake()));
+        let ended = run(&mut calls, &progress, bounds, task, exchange);
+        Ok((ended, progress.lost_a_kept_connection()))
+    };
+    let (ended, has_lost_kept) = attempt(false, &bounds)?;
+    if ended.is_ok() || !has_lost_kept || !is_get(task) {
+        return ended;
+    }
+    // A stop that came meanwhile ends it before its first step.
+    attempt(true, &bounds.connecting_anew(bounds.elapsed()))?.0
 }
 
 /// Sends `task` with `calls`, whose reports come to `progress`, within `bounds`, and hands the

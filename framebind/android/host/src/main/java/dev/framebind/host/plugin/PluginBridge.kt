@@ -31,8 +31,12 @@ import kotlin.random.Random
  *   its call is answered with a plugin error, another hook's throw is ignored. Only a
  *   `VirtualMachineError` (out of memory, stack overflow) goes on, after the call is answered.
  * - Sensitive bytes are zero-filled once handed on: the message from Rust after decoding, a
- *   call's payload (see [PluginCall]) and its reply, and every array a [Plugin.sensitive]
- *   plugin gives to [PluginHost.emit], sent or dropped.
+ *   call's payload (see [PluginCall]) and its reply, and every array any plugin gives to
+ *   [PluginHost.emit], sent or dropped.
+ * - A call whose sensitive flag differs from its plugin's [Plugin.sensitive] is answered
+ *   [REPLY_BAD_MESSAGE] before any other check, its payload zero-filled, and never reaches the
+ *   plugin, as a Rust platform half's host refuses it. A Listen carries no flag, so a channel
+ *   Rust only listens on is not checked.
  * - [Plugin.maxMessage] is enforced here as in Rust: a call over it is answered
  *   [REPLY_TOO_LARGE] without reaching the plugin, a reply over it is replaced by
  *   [REPLY_TOO_LARGE], and an event over it is dropped, before anything is copied into Rust.
@@ -109,7 +113,7 @@ internal class PluginBridge private constructor(
             if (status == REPLY_OK && payload != null && payload.size > maxMessage) {
                 // A sensitive plugin's array is wiped before the refusal leaves, so no reader of
                 // the refusal can find the bytes still there; the call's own answer wipes it
-                // again afterwards, and wipes it then for a call that only Rust marked sensitive.
+                // again afterwards.
                 if (sensitive) payload.fill(0)
                 send(id, REPLY_TOO_LARGE, 0, null, null)
             } else {
@@ -129,8 +133,9 @@ internal class PluginBridge private constructor(
                 }
                 if (wanted) postDeliver()
             } finally {
-                // Rust has its copy, or the event was dropped.
-                if (sensitive) payload.fill(0)
+                // Rust has its copy, or the event was dropped. Whatever [sensitive] says: no
+                // message shows a Rust half that only listens and disagrees.
+                payload.fill(0)
             }
         }
 
@@ -228,6 +233,15 @@ internal class PluginBridge private constructor(
 
     /** Tests only: runs for each code [allocateCode] looks at. Null in production. */
     @Volatile internal var onCodeProbe: (() -> Unit)? = null
+
+    /**
+     * Tests only: runs on the pump thread with the payload of a call refused for its sensitive
+     * flag, zero-filled by then; no plugin sees that array. Null in production.
+     */
+    @Volatile internal var afterFlagRefusal: ((ByteArray) -> Unit)? = null
+
+    /** Tests only: how many calls are handed to a plugin and not ended. */
+    internal val pendingCalls: Int get() = pending.size
 
     /** Tests only: [plugin]'s waiting scheduled blocks ([MAX_SCHEDULED_BLOCKS]). */
     internal fun scheduledBlocks(plugin: Plugin): Int =
@@ -564,15 +578,22 @@ internal class PluginBridge private constructor(
                 send(id, REPLY_MISSING, 0, null, null)
                 return
             }
-            val wipes = sensitive || entry.sensitive
+            if (sensitive != entry.sensitive) {
+                // The two halves disagree: one of them may hold a secret it does not wipe.
+                // First, so no other answer says anything about such a call.
+                payload.fill(0)
+                afterFlagRefusal?.invoke(payload)
+                send(id, REPLY_BAD_MESSAGE, 0, null, null)
+                return
+            }
             if (payload.size > entry.maxMessage) {
                 // Over the plugin's limit: refused here as Rust would, and onCall never runs.
-                if (wipes) payload.fill(0)
+                if (sensitive) payload.fill(0)
                 send(id, REPLY_TOO_LARGE, 0, null, null)
                 return
             }
             val call = PluginCall(
-                id, method, payload, sensitive, channel, entry.background, entry.sink, wipes,
+                id, method, payload, sensitive, channel, entry.background, entry.sink,
             )
             handOn(entry, call)
         } catch (e: DecodeException) {

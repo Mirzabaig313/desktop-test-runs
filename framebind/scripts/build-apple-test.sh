@@ -1,430 +1,13 @@
 #!/usr/bin/env bash
 # Tests build-apple.sh's argument handling and its decisions on stub tools and recorded output,
-# with no Xcode, Cargo or window. The script and the header it reads are copied into a temporary
-# tree laid out as framebind/ is. One stub, linked under the names cargo, xcrun, nm, strings, otool,
-# codesign, plutil, zip and ditto, logs each call (tool, DEVELOPER_DIR, CARGO_INCREMENTAL,
-# IPHONEOS_DEPLOYMENT_TARGET, arguments) in order, and MACOSX_DEPLOYMENT_TARGET and SDKROOT in logs
-# of their own. The stub xcrun answers `--sdk`, plays actool
-# (it writes Assets.car and a partial plist) and lipo, and otherwise plays swiftc: it writes the
-# executable, which is the same stub and plays the app. plutil, zip and ditto run the real tools
-# after the log unless a case makes them fail, so the .ipa, the zip and the plists are read for
-# real. The stubs read their answers from the variables set in reset_stubs. nm-pass.txt lists the
-# names of the real header: a function added to the header fails the passing cases until the
-# fixture is recorded again. To record it: build the macabi archive, run `nm -gU` on it, and copy
-# the `T _framebind_host_*` lines of the framebind_apple object, with its header line. The
-# failing copy nm-missing-resize.txt also holds a mangled `T` line and a `U` line that contain
-# the missing name, as the real table does.
-# The stub answers `nm -u`, `strings` and `otool -v -V -s` on the executable from fixtures of their
-# own (nm-undefined-*.txt, strings-*.txt, otool-calls-*.txt: lines of a real release .ipa's output,
-# and of a debug one for otool-calls-debug*.txt, with longer names that only contain a listed one,
-# and the names the failing cases add), and the gallery's real PrivacyInfo.xcprivacy is in the tree.
-# `nm -u` on an archive (a .a file) answers from nm-archive-undefined-*.txt instead, lines of a real
-# release archive's output, and exits 1 as the real nm does on Rust's bitcode objects.
-# The stub also logs, for every call, the variables a forge build sets or removes (RUSTC_WRAPPER,
-# FRAMEBIND_FORGE_PLUGIN, CARGO_PROFILE_RELEASE_LTO, CARGO_TARGET_DIR, FORGE_LTO,
-# __FORGE_LLVM_CODEGEN, FORGE_HOME), and in a log of its own the rustflags sources and
-# RUSTC_WORKSPACE_WRAPPER (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, the call's own
-# CARGO_TARGET_<TRIPLE>_RUSTFLAGS), by name, never the whole environment. The tree's
-# scripts/forge/pin.txt starts at codegen=llvm, so the cases above the forge section build as they
-# did before forge; stub forge-pin.sh and forge-units.sh log their calls among the tools'.
-# The stub codesign also writes its arguments one a line to codesign-args, and prints them, as the
-# real tool prints the identity it was given; the stub log is the test's own record and holds the
-# identity, the script's logs and output must not.
+# with no Xcode, Cargo or window. The tree, the stubs and the helpers are in
+# build-apple-test-support.sh; build-apple-plugins-test.sh holds the cases of the plugins' Apple halves,
+# the Live Activity and the measure build.
 # Usage: scripts/build-apple-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
-# The cases set CARGO_TARGET_DIR and the forge variables themselves; ones the caller exported must
-# not reach the others.
-unset CARGO_TARGET_DIR RUSTC_WRAPPER FRAMEBIND_FORGE_PLUGIN CARGO_PROFILE_RELEASE_LTO
-unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTC_WORKSPACE_WRAPPER
-for name in $(compgen -e); do
-  case "$name" in FORGE_* | __FORGE_* | CARGO_TARGET_*_RUSTFLAGS) unset "$name" ;; esac
-done
-
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-fixtures="$here/fixtures/build-apple"
-work="$(mktemp -d "${TMPDIR:-/tmp}/build-apple-test.XXXXXX")"
-# The folder as the script's `cd ... && pwd` prints it (TMPDIR may end in a slash).
-work="$(cd "$work" && pwd)"
-trap 'rm -rf "$work"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-fb="$work/framebind"
-shell="$fb/apple/FramebindHost/Sources/FramebindHost"
-ffi="$fb/apple/FramebindHost/Sources/FramebindHostFFI/include"
-mkdir -p "$fb/scripts" "$ffi" "$shell/Common" "$shell/iOS" "$shell/macOS" \
-  "$fb/apple/Gallery/Gallery" "$fb/apple/Gallery/macOS" "$fb/benchmarks/apple-swiftui/Sources" \
-  "$work/bin" "$work/sdk" "$work/iphone-sdk" "$work/sim-sdk"
-cp "$here/build-apple.sh" "$fb/scripts/build-apple.sh"
-cp "$here/../apple/FramebindHost/Sources/FramebindHostFFI/include/framebind_host.h" "$ffi/"
-# The real manifest, so the passing cases lint and read the file the gallery ships. Until it
-# exists the routes that need it fail.
-real_manifest="$here/../apple/Gallery/PrivacyInfo.xcprivacy"
-if [ -f "$real_manifest" ]; then cp "$real_manifest" "$fb/apple/Gallery/"; fi
-for file in "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
-  "$shell/iOS/HostView.swift" "$shell/iOS/HostSceneDelegate.swift" \
-  "$shell/macOS/HostWindow.swift" "$shell/macOS/HostApp.swift" \
-  "$fb/apple/Gallery/Gallery/AppDelegate.swift" "$fb/apple/Gallery/Gallery/SceneDelegate.swift" \
-  "$fb/apple/Gallery/macOS/AppDelegate.swift"; do
-  : >"$file"
-done
-# The shared plist as Catalyst has it: device family [2, 6]. The ipa route starts from it.
-mkdir -p "$fb/apple/Gallery/Assets.xcassets"
-printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-  '<plist version="1.0"><dict><key>CFBundleName</key><string>Gallery</string><key>UIDeviceFamily</key><array><integer>2</integer><integer>6</integer></array></dict></plist>' \
-  >"$fb/apple/Gallery/Info.plist"
-# The Mac gallery's own plist; the mac route copies it as it is.
-printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-  '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.framebind.gallery.mac</string><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>' \
-  >"$fb/apple/Gallery/Info-mac.plist"
-twin="$fb/benchmarks/apple-swiftui"
-for file in "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" \
-  "$twin/Sources/ListPage.swift"; do
-  : >"$file"
-done
-# The twin's plist as Catalyst has it: device family [2, 6]. The twin-ipa and twin-sim routes start
-# from it.
-printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-  '<plist version="1.0"><dict><key>CFBundleName</key><string>Framebind SwiftUI Twin</string><key>UIDeviceFamily</key><array><integer>2</integer><integer>6</integer></array></dict></plist>' \
-  >"$twin/Info.plist"
-printf '%s\n' '<plist version="1.0"><dict><key>twinmac</key><true/></dict></plist>' >"$twin/Info-mac.plist"
-
-# One stub for every tool. The executable the stub swiftc writes is a copy of it, named
-# FramebindGallery, and reaches the last case.
-stub="$work/bin/stub"
-command cat >"$stub" <<'STUB'
-#!/usr/bin/env bash
-name="$(basename "$0")"
-printf '%s|%s\n' "$name" "${SDKROOT-unset}" >>"$STUB_LOG/sdkroots"
-printf '%s|%s\n' "$name" "${MACOSX_DEPLOYMENT_TARGET-unset}" >>"$STUB_LOG/macos-targets"
-printf '%s|%s|%s|%s|%s\n' "$name" "${DEVELOPER_DIR-unset}" "${CARGO_INCREMENTAL-unset}" \
-  "${IPHONEOS_DEPLOYMENT_TARGET-unset}" "$*" >>"$STUB_LOG/calls"
-printf '%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$name" "${RUSTC_WRAPPER-unset}" \
-  "${FRAMEBIND_FORGE_PLUGIN-unset}" "${CARGO_PROFILE_RELEASE_LTO-unset}" "${CARGO_TARGET_DIR-unset}" \
-  "${FORGE_LTO-unset}" "${__FORGE_LLVM_CODEGEN-unset}" "${FORGE_HOME-unset}" "$*" >>"$STUB_LOG/forge-vars"
-stub_target="" prev=""
-for arg in "$@"; do
-  if [ "$prev" = --target ]; then stub_target="$arg"; fi
-  prev="$arg"
-done
-target_flags="CARGO_TARGET_$(printf '%s' "$stub_target" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
-printf '%s|%s|%s|%s|%s|%s|%s\n' "$name" "${RUSTFLAGS-unset}" "${CARGO_ENCODED_RUSTFLAGS-unset}" \
-  "${CARGO_BUILD_RUSTFLAGS-unset}" "${!target_flags-unset}" "${RUSTC_WORKSPACE_WRAPPER-unset}" "$*" \
-  >>"$STUB_LOG/rustflags"
-case "$name" in
-  cargo)
-    cargo_exit="$CARGO_EXIT"
-    if [[ "$*" == *"--target x86_64-apple-ios"* ]]; then cargo_exit="${CARGO_EXIT_X86_64:-$CARGO_EXIT}"; fi
-    if [ "$cargo_exit" != 0 ]; then
-      echo "TOOL-OUTPUT-MARKER" >&2
-      exit "$cargo_exit"
-    fi
-    target="" profile="debug"
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --target) target="$2"; shift ;;
-        --release) profile="release" ;;
-      esac
-      shift
-    done
-    # Cargo's target folder: CARGO_TARGET_DIR, a relative one against the folder cargo runs in.
-    folder="${CARGO_TARGET_DIR:-target}"
-    case "$folder" in /*) ;; *) folder="$PWD/$folder" ;; esac
-    mkdir -p "$folder/$target/$profile"
-    : >"$folder/$target/$profile/libframebind_gallery_apple.a"
-    ;;
-  xcrun)
-    if [ "$1" = "--sdk" ]; then
-      case "$2" in
-        iphoneos) printf '%s\n' "$FAKE_IPHONE_SDK" ;;
-        iphonesimulator) printf '%s\n' "$FAKE_SIM_SDK" ;;
-        *) printf '%s\n' "$FAKE_SDK" ;;
-      esac
-      exit 0
-    fi
-    if [ "$1" = actool ]; then
-      printf '%s\n' "$@" >"$STUB_LOG/actool-args"
-      if [ "$ACTOOL_EXIT" != 0 ]; then
-        echo "TOOL-OUTPUT-MARKER" >&2
-        exit "$ACTOOL_EXIT"
-      fi
-      partial="" compile="" actool_call="$*"
-      while [ $# -gt 0 ]; do
-        case "$1" in
-          --output-partial-info-plist) partial="$2" ;;
-          --compile) compile="$2" ;;
-        esac
-        shift
-      done
-      # Like the real actool, it does not make the folder it compiles into.
-      if [ ! -d "$compile" ]; then
-        echo "TOOL-OUTPUT-MARKER" >&2
-        exit 1
-      fi
-      # empty: a catalog with no image for the platform (exit 0, no Assets.car, an empty partial
-      # plist, as the real actool answered the Mac call on an iOS-only icon set); nokeys: the
-      # catalog but no icon keys.
-      if [ "$ACTOOL_PARTIAL" != empty ]; then : >"$compile/Assets.car"; fi
-      if [ "$ACTOOL_PARTIAL" = bad ]; then
-        echo "not a plist" >"$partial"
-      elif [ "$ACTOOL_PARTIAL" = empty ] || [ "$ACTOOL_PARTIAL" = nokeys ]; then
-        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict/></plist>' >"$partial"
-      elif [[ "$actool_call" == *"--platform iphone"* ]]; then
-        # For an iPhone and the simulator the real actool writes the name inside CFBundleIcons
-        # only, not at the top level as for macOS.
-        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-          '<plist version="1.0"><dict><key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconName</key><string>AppIcon</string></dict></dict></dict></plist>' >"$partial"
-      else
-        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-          '<plist version="1.0"><dict><key>CFBundleIconName</key><string>AppIcon</string></dict></plist>' >"$partial"
-      fi
-      exit 0
-    fi
-    if [ "$1" = lipo ]; then
-      printf '%s\n' "$@" >>"$STUB_LOG/lipo-args"
-      if [ "$LIPO_EXIT" != 0 ]; then
-        echo "TOOL-OUTPUT-MARKER" >&2
-        exit "$LIPO_EXIT"
-      fi
-      if [ "$2" = -archs ]; then
-        printf '%s\n' "$LIPO_ARCHS"
-        exit 0
-      fi
-      out=""
-      while [ $# -gt 0 ]; do
-        if [ "$1" = -output ]; then out="$2"; fi
-        shift
-      done
-      cp "$STUB_APP" "$out"
-      chmod +x "$out"
-      exit 0
-    fi
-    n=0
-    while [ -e "$STUB_LOG/swiftc-args.$n" ]; do n=$((n + 1)); done
-    printf '%s\n' "$@" >"$STUB_LOG/swiftc-args.$n"
-    printf '%s\n' "${SDKROOT-unset}" >"$STUB_LOG/swiftc-sdkroot.$n"
-    cp "$STUB_LOG/swiftc-args.$n" "$STUB_LOG/swiftc-args"
-    cp "$STUB_LOG/swiftc-sdkroot.$n" "$STUB_LOG/swiftc-sdkroot"
-    if [ "$SWIFTC_EXIT" != 0 ]; then
-      echo "TOOL-OUTPUT-MARKER" >&2
-      exit "$SWIFTC_EXIT"
-    fi
-    out=""
-    while [ $# -gt 0 ]; do
-      if [ "$1" = "-o" ]; then out="$2"; fi
-      shift
-    done
-    cp "$STUB_APP" "$out"
-    chmod +x "$out"
-    ;;
-  nm)
-    # The undefined symbols of a linked executable, the x86_64 slice's its own when set.
-    if [[ " $* " == *" -u "*.a" " ]]; then
-      fixture="$NM_ARCHIVE_UNDEFINED"
-      if [[ "$*" == *x86_64-apple-ios* ]]; then fixture="${NM_ARCHIVE_UNDEFINED_X86_64:-$NM_ARCHIVE_UNDEFINED}"; fi
-      command cat "$fixture"
-      echo "TOOL-OUTPUT-MARKER Not an int attribute" >&2
-      exit 1
-    fi
-    if [[ " $* " == *" -u "* ]]; then
-      fixture="$NM_UNDEFINED"
-      if [[ "$*" == *"-arch x86_64"* ]]; then fixture="${NM_UNDEFINED_X86_64:-$NM_UNDEFINED}"; fi
-      if [ "$NM_UNDEFINED_EXIT" != 0 ]; then
-        echo "TOOL-OUTPUT-MARKER" >&2
-        exit "$NM_UNDEFINED_EXIT"
-      fi
-      command cat "$fixture"
-      exit 0
-    fi
-    # The x86_64 simulator archive can get a table of its own.
-    fixture="$NM_FIXTURE"
-    if [[ "$*" == *x86_64-apple-ios* ]]; then fixture="${NM_FIXTURE_X86_64:-$NM_FIXTURE}"; fi
-    command cat "$fixture"
-    if [ -n "$NM_STDERR" ]; then echo "$NM_STDERR" >&2; fi
-    exit "$NM_EXIT"
-    ;;
-  strings)
-    if [ "$STRINGS_EXIT" != 0 ]; then
-      echo "TOOL-OUTPUT-MARKER" >&2
-      exit "$STRINGS_EXIT"
-    fi
-    command cat "$STRINGS_FIXTURE"
-    ;;
-  otool)
-    # `otool -v -V -s __TEXT <section>` disassembles one section: the fixture's part of that name.
-    if [[ " $* " == *" -V -s __TEXT "* ]]; then
-      section="$(printf '%s\n' "$@" | command grep '^__text')"
-      awk -v want="Contents of (__TEXT,$section) section" '/^Contents of/ { inside = $0 == want } inside' "$CALLS_FIXTURE"
-      if [ "$CALLS_EXIT" != 0 ]; then echo "TOOL-OUTPUT-MARKER" >&2; fi
-      exit "$CALLS_EXIT"
-    fi
-    # `otool -arch <slice> -l` reads OTOOL_FIXTURE_<slice> when set.
-    fixture="$OTOOL_FIXTURE"
-    if [ "$1" = -arch ]; then
-      slice_var="OTOOL_FIXTURE_$2"
-      fixture="${!slice_var:-$OTOOL_FIXTURE}"
-    fi
-    command cat "$fixture"
-    ;;
-  plutil)
-    if [[ " $* " == *" -lint "* ]] && [ "$PLUTIL_EXIT" != 0 ]; then
-      echo "TOOL-OUTPUT-MARKER" >&2
-      exit "$PLUTIL_EXIT"
-    fi
-    exec /usr/bin/plutil "$@"
-    ;;
-  ditto)
-    if [ "$DITTO_EXIT" != 0 ]; then
-      echo "TOOL-OUTPUT-MARKER" >&2
-      exit "$DITTO_EXIT"
-    fi
-    exec /usr/bin/ditto "$@"
-    ;;
-  zip)
-    if [ "$ZIP_EXIT" != 0 ]; then
-      echo "TOOL-OUTPUT-MARKER" >&2
-      exit "$ZIP_EXIT"
-    fi
-    exec /usr/bin/zip "$@"
-    ;;
-  codesign)
-    # One argument a line, so an identity with spaces reads as one argument. The real tool names
-    # the identity it was given in what it prints (`<identity>: no identity found`), so the stub
-    # prints its arguments on every call, and its identity line on a failure.
-    printf '%s\n' "$@" >"$STUB_LOG/codesign-args"
-    echo "codesign $*"
-    if [ "${CODESIGN_EXIT-0}" != 0 ]; then
-      echo "TOOL-OUTPUT-MARKER" >&2
-      echo "${3-}: no identity found" >&2
-      exit "$CODESIGN_EXIT"
-    fi
-    # A real build leaves extended attributes (macOS adds com.apple.provenance); ditto turns them
-    # into ._ files in a zip unless it is told not to.
-    plist="${*: -1}/Info.plist"
-    if [ -f "$plist" ]; then xattr -w test.attribute 1 "$plist"; fi
-    ;;
-  *)
-    command cat "$APP_FIXTURE" >&2
-    if [ "$APP_HANG" = 1 ]; then exec sleep 60; fi
-    exit "$APP_EXIT"
-    ;;
-esac
-STUB
-chmod +x "$stub"
-for tool in cargo xcrun nm strings otool codesign plutil zip ditto; do ln -s stub "$work/bin/$tool"; done
-export STUB_LOG="$work/log" STUB_APP="$stub" FAKE_SDK="$work/sdk" FAKE_IPHONE_SDK="$work/iphone-sdk" FAKE_SIM_SDK="$work/sim-sdk"
-mkdir -p "$STUB_LOG"
-
-# The forge stubs log their calls in the tools' log, so the order shows. forge-pin.sh exits with
-# FORGE_PIN_EXIT; forge-units.sh prints the real script's line on a pass and exits with
-# FORGE_UNITS_EXIT. A failing stub prints the marker no script output may carry.
-mkdir -p "$fb/scripts/forge"
-write_pin() { printf 'plugin=backend/librustc_codegen_forge.dylib\ncodegen=%s\n' "$1" >"$fb/scripts/forge/pin.txt"; }
-write_pin llvm
-: >"$fb/scripts/forge-rustc.sh"
-command cat >"$fb/scripts/forge-pin.sh" <<'STUB'
-#!/usr/bin/env bash
-printf '%s|%s|%s|%s|%s\n' forge-pin "${DEVELOPER_DIR-unset}" - - "$*" >>"$STUB_LOG/calls"
-if [ "${FORGE_PIN_EXIT:-0}" != 0 ]; then echo "TOOL-OUTPUT-MARKER" >&2; fi
-exit "${FORGE_PIN_EXIT:-0}"
-STUB
-command cat >"$fb/scripts/forge-units.sh" <<'STUB'
-#!/usr/bin/env bash
-printf '%s|%s|%s|%s|%s\n' forge-units "${DEVELOPER_DIR-unset}" - - "$*" >>"$STUB_LOG/calls"
-if [ "${FORGE_UNITS_EXIT:-0}" != 0 ]; then
-  echo "TOOL-OUTPUT-MARKER" >&2
-  exit "$FORGE_UNITS_EXIT"
-fi
-echo "forge-units: 53 units of $4 for $3 $5 on forge; llvm_units: none"
-STUB
-chmod +x "$fb/scripts/forge-pin.sh" "$fb/scripts/forge-units.sh"
-export FORGE_HOME="$work/forge-home"
-
-failures=0
-fail() {
-  echo "FAIL: $1" >&2
-  failures=$((failures + 1))
-}
-
-reset_stubs() {
-  export CARGO_EXIT=0 SWIFTC_EXIT=0 CODESIGN_EXIT=0 PLUTIL_EXIT=0 ZIP_EXIT=0 DITTO_EXIT=0 ACTOOL_EXIT=0 ACTOOL_PARTIAL=good LIPO_EXIT=0 APP_EXIT=0 APP_HANG=0
-  # The real nm prints the whole table, reports Rust's bitcode objects on standard error and exits 1.
-  export NM_EXIT=1 NM_STDERR="TOOL-OUTPUT-MARKER Not an int attribute"
-  export NM_FIXTURE="$fixtures/nm-pass.txt" OTOOL_FIXTURE="$fixtures/otool-pass.txt"
-  export NM_UNDEFINED="$fixtures/nm-undefined-pass.txt" NM_UNDEFINED_EXIT=0 STRINGS_EXIT=0 CALLS_EXIT=0
-  export NM_ARCHIVE_UNDEFINED="$fixtures/nm-archive-undefined-pass.txt"
-  export STRINGS_FIXTURE="$fixtures/strings-pass.txt" CALLS_FIXTURE="$fixtures/otool-calls-pass.txt"
-  export APP_FIXTURE="$fixtures/check-pass.txt"
-  export BUILD_APPLE_TIMEOUT_S=5
-  export LIPO_ARCHS="x86_64 arm64" NM_FIXTURE_X86_64="$fixtures/nm-pass.txt"
-  unset DEVELOPER_DIR SDKROOT MACOSX_DEPLOYMENT_TARGET OTOOL_FIXTURE_arm64 OTOOL_FIXTURE_x86_64 NM_UNDEFINED_X86_64 NM_ARCHIVE_UNDEFINED_X86_64
-}
-
-# Runs the script from framebind/ with the arguments; sets out, err and status.
-run() {
-  rm -rf "$STUB_LOG"
-  if [ -z "${KEEP_TARGET-}" ]; then rm -rf "$fb/target"; fi
-  mkdir -p "$STUB_LOG"
-  : >"$STUB_LOG/calls"
-  : >"$STUB_LOG/sdkroots"
-  : >"$STUB_LOG/macos-targets"
-  status=0
-  (cd "$fb" && PATH="$work/bin:$PATH" bash "$fb/scripts/build-apple.sh" "$@") \
-    >"$work/out" 2>"$work/err" || status=$?
-  out="$(command cat "$work/out")"
-  err="$(command cat "$work/err")"
-  calls="$(command cat "$STUB_LOG/calls")"
-  forge_vars="$(command cat "$STUB_LOG/forge-vars" 2>/dev/null || true)"
-  rustflags="$(command cat "$STUB_LOG/rustflags" 2>/dev/null || true)"
-  sdkroots="$(command cat "$STUB_LOG/sdkroots" 2>/dev/null || true)"
-  macos_targets="$(command cat "$STUB_LOG/macos-targets" 2>/dev/null || true)"
-}
-
-# Runs the script with target/apple a file, so the route cannot make its folder; sets out, err and
-# status, and removes the file. Unlike run, it starts no stub log: no tool is reached.
-run_with_apple_a_file() {
-  rm -rf "$fb/target"
-  mkdir -p "$fb/target"
-  : >"$fb/target/apple"
-  status=0
-  (cd "$fb" && PATH="$work/bin:$PATH" bash "$fb/scripts/build-apple.sh" "$1") \
-    >"$work/out" 2>"$work/err" || status=$?
-  err="$(command cat "$work/err")"
-  out="$(command cat "$work/out")"
-  rm -f "$fb/target/apple"
-}
-
-expect_status() {
-  if [ "$status" != "$2" ]; then fail "$1: exit $status, expected $2 (stderr: $err)"; fi
-}
-
-expect_err() {
-  if [[ "$err" != *"$2"* ]]; then fail "$1: stderr lacks '$2' (stderr: $err)"; fi
-}
-
-# One line on standard error, and none of a tool's own output anywhere.
-expect_one_line() {
-  if [ "$(printf '%s\n' "$err" | awk 'END { print NR }')" != 1 ]; then
-    fail "$1: stderr is not one line (stderr: $err)"
-  fi
-  if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "$1: the script printed a tool's output"; fi
-}
-
-expect_no_tool() {
-  if [ -n "$calls" ]; then fail "$1: a tool ran ($calls)"; fi
-}
-
-# The value of key $2 of the plist $1 as JSON, or `raw` text when $4 is raw; "missing" when absent.
-plist_value() { plutil -extract "$2" "${3:-json}" -o - "$1" 2>/dev/null || echo missing; }
-
-expect_plist_key() {
-  local got
-  got="$(plist_value "$2" "$3" "${5:-json}")"
-  if [ "$got" != "$4" ]; then fail "$1: $3 is '$got', expected '$4'"; fi
-}
-
-tools_of() { printf '%s\n' "$calls" | awk -F'|' 'NF { print $1 }' | tr '\n' ' '; }
+# shellcheck source=build-apple-test-support.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build-apple-test-support.sh"
 
 # --- Arguments: none reaches a tool ---------------------------------------------------------------
 reset_stubs
@@ -470,7 +53,6 @@ expect_status "twin-mac unknown option" 64
 expect_no_tool "twin-mac unknown option"
 
 # --- DEVELOPER_DIR and the environment of each call -----------------------------------------------
-xcode="/Applications/Xcode-beta.app/Contents/Developer"
 run catalyst
 expect_status "passing build" 0
 if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "passing build: the script printed a tool's output"; fi
@@ -524,9 +106,9 @@ args="$(command cat "$STUB_LOG/swiftc-args")"
 for want_arg in "swiftc" "-target" "arm64-apple-ios16.0-macabi" "-sdk" "$sdk" "-Fsystem" \
   "$sdk/System/iOSSupport/System/Library/Frameworks" "$sdk/System/iOSSupport/usr/lib/swift" \
   "-module-name" "Gallery" "-parse-as-library" "$ffi" \
-  "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
-  "$shell/iOS/HostView.swift" "$shell/iOS/HostSceneDelegate.swift" \
-  "$fb/apple/Gallery/Gallery/AppDelegate.swift" "$fb/apple/Gallery/Gallery/SceneDelegate.swift" \
+  "$shell_files/Common/HostLog.swift" "$shell_files/Common/HostSession.swift" \
+  "$shell_files/iOS/HostView.swift" "$shell_files/iOS/HostSceneDelegate.swift" \
+  "apple/Gallery/Gallery/AppDelegate.swift" "apple/Gallery/Gallery/SceneDelegate.swift" \
   "$fb/target/aarch64-apple-ios-macabi/debug/libframebind_gallery_apple.a" \
   "-framework" "Metal" "QuartzCore" "UIKit" "-o" "$bundle/Contents/MacOS/FramebindGallery"; do
   if ! printf '%s\n' "$args" | command grep -qxF -- "$want_arg"; then fail "swiftc: no argument '$want_arg'"; fi
@@ -664,7 +246,7 @@ targs="$(command cat "$STUB_LOG/swiftc-args")"
 for want_arg in "swiftc" "-target" "arm64-apple-ios16.0-macabi" "-sdk" "$sdk" "-Fsystem" \
   "$sdk/System/iOSSupport/System/Library/Frameworks" "$sdk/System/iOSSupport/usr/lib/swift" \
   "-module-name" "FramebindSwiftUITwin" "-parse-as-library" "-warnings-as-errors" \
-  "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" "$twin/Sources/ListPage.swift" \
+  "${twin#"$fb"/}/Sources/TwinApp.swift" "${twin#"$fb"/}/Sources/HomePage.swift" "${twin#"$fb"/}/Sources/ListPage.swift" \
   "-o" "$tbundle/Contents/MacOS/FramebindSwiftUITwin"; do
   if ! printf '%s\n' "$targs" | command grep -qxF -- "$want_arg"; then fail "twin swiftc: no argument '$want_arg'"; fi
 done
@@ -774,8 +356,10 @@ expect_iphone_plist() {
 expect_lint_after_keys() {
   local plutil_lines lint_line sign_line last_replace
   plutil_lines="$(printf '%s\n' "$calls" | awk -F'|' '{ print NR "|" $1 "|" $5 }' | command grep '|plutil|' || true)"
+  # The app's own plist and signature: the widget extension inside it has a plist and a signature too.
+  plutil_lines="$(printf '%s\n' "$plutil_lines" | command grep -F -- " $2/Info.plist" || true)"
   lint_line="$(printf '%s\n' "$plutil_lines" | command grep -F -- "-lint $2/Info.plist" | cut -d'|' -f1 || true)"
-  sign_line="$(printf '%s\n' "$calls" | awk -F'|' '$1 == "codesign" { print NR }')"
+  sign_line="$(printf '%s\n' "$calls" | awk -F'|' -v want="--force --sign - $2" '$1 == "codesign" && $5 == want { print NR }')"
   last_replace="$(printf '%s\n' "$plutil_lines" | command grep -F -- "-replace" | tail -n 1 | cut -d'|' -f1 || true)"
   if [ -z "$lint_line" ] || [ -z "$last_replace" ] || [ "$last_replace" -ge "$lint_line" ] || [ "$lint_line" -ge "$sign_line" ]; then
     fail "$1: plutil -lint is not between the keys and codesign ($plutil_lines)"
@@ -784,17 +368,13 @@ expect_lint_after_keys() {
 
 # --- ipa: the iPhone build packed into an .ipa, signed ad hoc, never run -------------------------
 reset_stubs
-ios_out="$fb/target/apple/ios"
-ios_app="$ios_out/Payload/Framebind Gallery.app"
-isdk="$work/iphone-sdk"
-ipa_file="$ios_out/Framebind Gallery.ipa"
+# The steps of the widget extension, before the app's signature: swiftc for each slice, lipo, otool
+# twice for each slice, the signature and its check, then otool, nm and strings for each slice.
+ipa_extension="xcrun xcrun xcrun xcrun codesign codesign otool nm strings "
+sim_extension="xcrun xcrun xcrun xcrun xcrun xcrun xcrun codesign codesign otool nm strings otool nm strings "
 kept_line="kept undeclared: _fstat (no reason of Apple's list fits the two version lookups, and its callers stay linked)"
 shared_plist_kept="$work/shared-plist.kept"
 cp "$fb/apple/Gallery/Info.plist" "$shared_plist_kept"
-# otool-platform-2.txt equals the LC_BUILD_VERSION command of a real iPhone build (platform 2,
-# minimum 16.0, from `otool -l`, trimmed); otool-ios-minos-15.txt is that file with the minimum
-# edited to 15.0. The Catalyst cases read it as a wrong platform.
-ios_otool="$fixtures/otool-platform-2.txt"
 export OTOOL_FIXTURE="$ios_otool"
 
 run ipa --check
@@ -813,9 +393,9 @@ mkdir -p "$ios_out"
 KEEP_TARGET=1 run ipa
 expect_status "ipa" 0
 if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "ipa: the script printed a tool's output"; fi
-want="xcrun cargo nm nm xcrun xcrun nm strings otool otool otool codesign otool zip "
+want="xcrun cargo nm nm xcrun xcrun xcrun nm strings otool otool otool ${ipa_extension}codesign otool zip "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "ipa order: '$(tools_of)', expected '$want' with plutil"; fi
-want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok plist"$'\n'"$kept_line"$'\n'"ok privacy"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"ipa: target/apple/ios/Framebind Gallery.ipa"
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok live-activity"$'\n'"ok icon"$'\n'"ok plist"$'\n'"$kept_line"$'\n'"ok privacy"$'\n'"ok extension"$'\n'"ok paths"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"ipa: target/apple/ios/Framebind Gallery.ipa"
 if [ "$out" != "$want_out" ]; then fail "ipa: output is '$out'"; fi
 while IFS='|' read -r name developer _; do
   if [ "$developer" != "$xcode" ]; then fail "ipa, unset DEVELOPER_DIR: $name saw '$developer'"; fi
@@ -837,9 +417,9 @@ fi
 iargs="$(command cat "$STUB_LOG/swiftc-args")"
 for want_arg in "swiftc" "-target" "arm64-apple-ios16.0" "-sdk" "$isdk" "-module-name" "Gallery" \
   "-parse-as-library" "-warnings-as-errors" "-I" "$ffi" \
-  "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
-  "$shell/iOS/HostView.swift" "$shell/iOS/HostSceneDelegate.swift" \
-  "$fb/apple/Gallery/Gallery/AppDelegate.swift" "$fb/apple/Gallery/Gallery/SceneDelegate.swift" \
+  "$shell_files/Common/HostLog.swift" "$shell_files/Common/HostSession.swift" \
+  "$shell_files/iOS/HostView.swift" "$shell_files/iOS/HostSceneDelegate.swift" \
+  "apple/Gallery/Gallery/AppDelegate.swift" "apple/Gallery/Gallery/SceneDelegate.swift" \
   "$fb/target/aarch64-apple-ios/debug/libframebind_gallery_apple.a" \
   "-framework" "Metal" "QuartzCore" "UIKit" "Foundation" "-lobjc" "-o" "$ios_app/FramebindGallery"; do
   if ! printf '%s\n' "$iargs" | command grep -qxF -- "$want_arg"; then fail "ipa swiftc: no argument '$want_arg'"; fi
@@ -1059,17 +639,8 @@ reset_stubs
 
 # --- sim: the universal simulator build, a zipped .app, never run --------------------------------
 reset_stubs
-sim_out="$fb/target/apple/sim"
-sim_app="$sim_out/Framebind Gallery.app"
-sim_zip="$sim_out/Framebind Gallery.zip"
-ssdk="$work/sim-sdk"
 arm_archive="$fb/target/aarch64-apple-ios-sim/debug/libframebind_gallery_apple.a"
 x86_archive="$fb/target/x86_64-apple-ios/debug/libframebind_gallery_apple.a"
-# otool-sim-pass.txt is the LC_BUILD_VERSION command of a real simulator build (platform 7, minimum
-# 16.0, from `otool -arch <slice> -l`, trimmed); otool-sim-minos-15.txt is that file with the
-# minimum edited to 15.0. otool-platform-2.txt (an iPhone build) and otool-pass.txt (Catalyst) are
-# wrong platforms for it.
-sim_otool="$fixtures/otool-sim-pass.txt"
 export OTOOL_FIXTURE="$sim_otool"
 
 run sim --check
@@ -1093,9 +664,9 @@ mkdir -p "$sim_out" "$fb/target/apple/ios" "$fb/target/apple/catalyst"
 KEEP_TARGET=1 run sim
 expect_status "sim" 0
 if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "sim: the script printed a tool's output"; fi
-want="xcrun cargo cargo nm nm nm nm xcrun xcrun xcrun xcrun xcrun nm strings otool otool otool nm strings otool otool otool codesign otool otool ditto "
+want="xcrun cargo cargo nm nm nm nm xcrun xcrun xcrun xcrun xcrun xcrun xcrun nm strings otool otool otool nm strings otool otool otool ${sim_extension}codesign otool otool ditto "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "sim order: '$(tools_of)', expected '$want' with plutil"; fi
-want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok lipo"$'\n'"ok icon"$'\n'"ok plist"$'\n'"$kept_line"$'\n'"$kept_line"$'\n'"ok privacy"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"sim: target/apple/sim/Framebind Gallery.zip"
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok lipo"$'\n'"ok live-activity"$'\n'"ok icon"$'\n'"ok plist"$'\n'"$kept_line"$'\n'"$kept_line"$'\n'"ok privacy"$'\n'"ok extension"$'\n'"ok paths"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"sim: target/apple/sim/Framebind Gallery.zip"
 if [ "$out" != "$want_out" ]; then fail "sim: output is '$out'"; fi
 while IFS='|' read -r name developer _; do
   if [ "$developer" != "$xcode" ]; then fail "sim, unset DEVELOPER_DIR: $name saw '$developer'"; fi
@@ -1126,9 +697,9 @@ expect_sim_swiftc() {
   args="$(command cat "$STUB_LOG/swiftc-args.$n" 2>/dev/null || true)"
   for want_arg in "swiftc" "-target" "$target" "-sdk" "$ssdk" "-module-name" "Gallery" \
     "-parse-as-library" "-warnings-as-errors" "-I" "$ffi" \
-    "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
-    "$shell/iOS/HostView.swift" "$shell/iOS/HostSceneDelegate.swift" \
-    "$fb/apple/Gallery/Gallery/AppDelegate.swift" "$fb/apple/Gallery/Gallery/SceneDelegate.swift" \
+    "$shell_files/Common/HostLog.swift" "$shell_files/Common/HostSession.swift" \
+    "$shell_files/iOS/HostView.swift" "$shell_files/iOS/HostSceneDelegate.swift" \
+    "apple/Gallery/Gallery/AppDelegate.swift" "apple/Gallery/Gallery/SceneDelegate.swift" \
     "$archive" "-framework" "Metal" "QuartzCore" "UIKit" "Foundation" "-lobjc" \
     "-o" "$sim_out/FramebindGallery-$slice"; do
     if ! printf '%s\n' "$args" | command grep -qxF -- "$want_arg"; then fail "sim swiftc $slice: no argument '$want_arg'"; fi
@@ -1489,7 +1060,7 @@ fi
 margs="$(command cat "$STUB_LOG/swiftc-args")"
 for want_arg in "swiftc" "-target" "arm64-apple-macos13.0" "-sdk" "$sdk" \
   "-module-name" "FramebindSwiftUITwin" "-parse-as-library" "-warnings-as-errors" \
-  "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" "$twin/Sources/ListPage.swift" \
+  "${twin#"$fb"/}/Sources/TwinApp.swift" "${twin#"$fb"/}/Sources/HomePage.swift" "${twin#"$fb"/}/Sources/ListPage.swift" \
   "-o" "$mbundle/Contents/MacOS/FramebindSwiftUITwin"; do
   if ! printf '%s\n' "$margs" | command grep -qxF -- "$want_arg"; then fail "twin-mac swiftc: no argument '$want_arg'"; fi
 done
@@ -1600,7 +1171,7 @@ expect_status "twin-ipa" 0
 if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "twin-ipa: the script printed a tool's output"; fi
 want="xcrun xcrun codesign otool zip "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "twin-ipa order: '$(tools_of)', expected '$want' with plutil"; fi
-want_out="ok sdk"$'\n'"ok swiftc"$'\n'"ok plist"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"ipa: target/apple/twin-ios/Framebind SwiftUI Twin.ipa"
+want_out="ok sdk"$'\n'"ok swiftc"$'\n'"ok plist"$'\n'"ok paths"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"ipa: target/apple/twin-ios/Framebind SwiftUI Twin.ipa"
 if [ "$out" != "$want_out" ]; then fail "twin-ipa: output is '$out'"; fi
 while IFS='|' read -r name developer _; do
   if [ "$developer" != "$xcode" ]; then fail "twin-ipa, unset DEVELOPER_DIR: $name saw '$developer'"; fi
@@ -1623,7 +1194,7 @@ if [ -e "$STUB_LOG/actool-args" ]; then fail "twin-ipa: actool ran (the twin has
 tiargs="$(command cat "$STUB_LOG/swiftc-args" 2>/dev/null || true)"
 for want_arg in "swiftc" "-target" "arm64-apple-ios16.0" "-sdk" "$isdk" \
   "-module-name" "FramebindSwiftUITwin" "-parse-as-library" "-warnings-as-errors" \
-  "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" "$twin/Sources/ListPage.swift" \
+  "${twin#"$fb"/}/Sources/TwinApp.swift" "${twin#"$fb"/}/Sources/HomePage.swift" "${twin#"$fb"/}/Sources/ListPage.swift" \
   "-o" "$tios_app/FramebindSwiftUITwin"; do
   if ! printf '%s\n' "$tiargs" | command grep -qxF -- "$want_arg"; then fail "twin-ipa swiftc: no argument '$want_arg'"; fi
 done
@@ -1795,7 +1366,7 @@ expect_status "twin-sim" 0
 if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "twin-sim: the script printed a tool's output"; fi
 want="xcrun xcrun xcrun xcrun xcrun codesign otool otool ditto "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "twin-sim order: '$(tools_of)', expected '$want' with plutil"; fi
-want_out="ok sdk"$'\n'"ok swiftc"$'\n'"ok lipo"$'\n'"ok plist"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"sim: target/apple/twin-sim/Framebind SwiftUI Twin.zip"
+want_out="ok sdk"$'\n'"ok swiftc"$'\n'"ok lipo"$'\n'"ok plist"$'\n'"ok paths"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"ok zip"$'\n'"sim: target/apple/twin-sim/Framebind SwiftUI Twin.zip"
 if [ "$out" != "$want_out" ]; then fail "twin-sim: output is '$out'"; fi
 while IFS='|' read -r name developer _; do
   if [ "$developer" != "$xcode" ]; then fail "twin-sim, unset DEVELOPER_DIR: $name saw '$developer'"; fi
@@ -1823,7 +1394,7 @@ for entry in "0|arm64" "1|x86_64"; do
   args="$(command cat "$STUB_LOG/swiftc-args.$n" 2>/dev/null || true)"
   for want_arg in "swiftc" "-target" "$slice-apple-ios16.0-simulator" "-sdk" "$ssdk" \
     "-module-name" "FramebindSwiftUITwin" "-parse-as-library" "-warnings-as-errors" \
-    "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" "$twin/Sources/ListPage.swift" \
+    "${twin#"$fb"/}/Sources/TwinApp.swift" "${twin#"$fb"/}/Sources/HomePage.swift" "${twin#"$fb"/}/Sources/ListPage.swift" \
     "-o" "$tsim_out/FramebindSwiftUITwin-$slice"; do
     if ! printf '%s\n' "$args" | command grep -qxF -- "$want_arg"; then fail "twin-sim swiftc $slice: no argument '$want_arg'"; fi
   done
@@ -2009,7 +1580,7 @@ expect_status "mac" 0
 if [[ "$out$err" == *TOOL-OUTPUT-MARKER* ]]; then fail "mac: the script printed a tool's output"; fi
 want="xcrun cargo nm xcrun xcrun codesign otool "
 if [ "$(tools_of)" != "$want" ]; then fail "mac order: '$(tools_of)', expected '$want'"; fi
-want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"bundle: target/apple/macos/Framebind Gallery.app"
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok paths"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"bundle: target/apple/macos/Framebind Gallery.app"
 if [ "$out" != "$want_out" ]; then fail "mac: output is '$out'"; fi
 while IFS='|' read -r name developer _; do
   if [ "$developer" != "$xcode" ]; then fail "mac, unset DEVELOPER_DIR: $name saw '$developer'"; fi
@@ -2041,9 +1612,9 @@ fi
 margs="$(command cat "$STUB_LOG/swiftc-args" 2>/dev/null || true)"
 for want_arg in "swiftc" "-target" "arm64-apple-macos14.0" "-sdk" "$sdk" "-I" "$ffi" \
   "-module-name" "Gallery" "-parse-as-library" "-warnings-as-errors" \
-  "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
-  "$shell/macOS/HostApp.swift" "$shell/macOS/HostWindow.swift" \
-  "$fb/apple/Gallery/macOS/AppDelegate.swift" "$mac_archive" \
+  "$shell_files/Common/HostLog.swift" "$shell_files/Common/HostSession.swift" \
+  "$shell_files/macOS/HostApp.swift" "$shell_files/macOS/HostWindow.swift" \
+  "apple/Gallery/macOS/AppDelegate.swift" "$mac_archive" \
   "-framework" "Metal" "QuartzCore" "AppKit" "Foundation" "CoreText" "-lobjc" "-o" "$mac_executable"; do
   if ! printf '%s\n' "$margs" | command grep -qxF -- "$want_arg"; then fail "mac swiftc: no argument '$want_arg'"; fi
 done
@@ -2176,7 +1747,7 @@ if [ "$(tools_of)" != "xcrun cargo nm xcrun xcrun codesign otool FramebindGaller
   fail "mac check order: '$(tools_of)'"
 fi
 if ! printf '%s\n' "$calls" | command grep -q '^FramebindGallery|.*|--check$'; then fail "mac check: the app got no --check"; fi
-want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"fonts=1"$'\n'"metal=apple9"$'\n'"ok check"$'\n'"bundle: target/apple/macos/Framebind Gallery.app"
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok paths"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"fonts=1"$'\n'"metal=apple9"$'\n'"ok check"$'\n'"bundle: target/apple/macos/Framebind Gallery.app"
 if [ "$out" != "$want_out" ]; then fail "mac check: output is '$out'"; fi
 if ! cmp -s "$mac_out/check.log" "$fixtures/check-pass.txt"; then fail "mac check: no run log at target/apple/macos/gallery/check.log"; fi
 
@@ -2308,7 +1879,7 @@ expect_codesign_args "mac ad hoc" --force --sign - "$mac_bundle"
 run mac --check --sign "$sign_marker" --release
 expect_status "mac --sign" 0
 expect_codesign_args "mac --sign" --force --sign "$sign_marker" --options runtime "$mac_bundle"
-want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"fonts=1"$'\n'"metal=apple9"$'\n'"ok check"$'\n'"bundle: target/apple/macos/Framebind Gallery.app"
+want_out="ok sdk"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok paths"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"fonts=1"$'\n'"metal=apple9"$'\n'"ok check"$'\n'"bundle: target/apple/macos/Framebind Gallery.app"
 if [ "$out" != "$want_out" ]; then fail "mac --sign: output is '$out'"; fi
 expect_no_marker "mac --sign"
 
@@ -2338,27 +1909,6 @@ manifest="$fb/apple/Gallery/PrivacyInfo.xcprivacy"
 shipped_manifest="$work/PrivacyInfo.kept"
 cp "$manifest" "$shipped_manifest" 2>/dev/null || fail "privacy: apple/Gallery/PrivacyInfo.xcprivacy does not exist"
 restore_manifest() { cp "$shipped_manifest" "$manifest" 2>/dev/null || rm -f "$manifest"; }
-use_route() {
-  reset_stubs
-  case "$1" in
-    ipa) export OTOOL_FIXTURE="$ios_otool" ;;
-    sim) export OTOOL_FIXTURE="$sim_otool" ;;
-    mac) export OTOOL_FIXTURE="$fixtures/otool-macos14-pass.txt" ;;
-    *) export OTOOL_FIXTURE="$fixtures/otool-pass.txt" ;;
-  esac
-}
-# A fixture ($1) with the line $2 added, in a file of its own whose path it prints.
-with_line() {
-  { command cat "$1"; printf '%s\n' "$2"; } >"$work/with-line.txt"
-  echo "$work/with-line.txt"
-}
-# The run failed before the signature, with one line, and packed nothing.
-expect_refused() {
-  expect_status "$1" "$2"
-  expect_one_line "$1"
-  if [[ "$(tools_of)" == *codesign* ]]; then fail "$1: codesign ran"; fi
-  if [ -e "$ipa_file" ] || [ -e "$sim_zip" ]; then fail "$1: an .ipa or a zip was made"; fi
-}
 
 # The shipped manifest: no tracking, no collected data, and one category with its reason.
 if [ -f "$shipped_manifest" ]; then
@@ -2759,7 +2309,7 @@ fi
 if [[ "$(printf '%s\n' "$calls" | awk -F'|' '$1 == "cargo"')" != *"|16.0|build -p framebind-gallery-apple --target aarch64-apple-ios-macabi"* ]]; then
   fail "forge catalyst: the cargo call lost IPHONEOS_DEPLOYMENT_TARGET=16.0"
 fi
-want_out="ok sdk"$'\n'"ok forge-pin"$'\n'"forge-units: 53 units of framebind-gallery-apple for aarch64-apple-ios-macabi debug on forge; llvm_units: none"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"forge-units: 53 units of framebind-gallery-apple for aarch64-apple-ios debug on forge; llvm_units: none"$'\n'"ok cargo-ios"$'\n'"bundle: target/apple/catalyst/Framebind Gallery.app"
+want_out="ok sdk"$'\n'"ok forge-pin"$'\n'"forge-units: 53 units of framebind-gallery-apple for aarch64-apple-ios-macabi debug on forge; llvm_units: none"$'\n'"ok cargo"$'\n'"ok nm"$'\n'"ok swiftc"$'\n'"ok icon"$'\n'"ok paths"$'\n'"ok codesign"$'\n'"ok otool"$'\n'"forge-units: 53 units of framebind-gallery-apple for aarch64-apple-ios debug on forge; llvm_units: none"$'\n'"ok cargo-ios"$'\n'"bundle: target/apple/catalyst/Framebind Gallery.app"
 if [ "$out" != "$want_out" ]; then fail "forge catalyst: output is '$out'"; fi
 
 run catalyst --release --check
@@ -2821,7 +2371,7 @@ reset_stubs
 export OTOOL_FIXTURE="$fixtures/otool-platform-2.txt"
 run ipa --release
 expect_status "forge ipa" 0
-want="xcrun forge-pin cargo forge-units nm nm xcrun xcrun nm strings otool otool otool codesign otool zip "
+want="xcrun forge-pin cargo forge-units nm nm xcrun xcrun xcrun nm strings otool otool otool ${ipa_extension}codesign otool zip "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "forge ipa order: '$(tools_of)', expected '$want' with plutil"; fi
 if [ "$(forge_calls)" != "forge-pin check"$'\n'"$(units_args aarch64-apple-ios release)" ]; then
   fail "forge ipa: forge steps '$(forge_calls)'"
@@ -2837,7 +2387,7 @@ reset_stubs
 export OTOOL_FIXTURE="$fixtures/otool-sim-pass.txt"
 run sim --release
 expect_status "forge sim" 0
-want="xcrun forge-pin cargo forge-units cargo nm nm nm nm xcrun xcrun xcrun xcrun xcrun nm strings otool otool otool nm strings otool otool otool codesign otool otool ditto "
+want="xcrun forge-pin cargo forge-units cargo nm nm nm nm xcrun xcrun xcrun xcrun xcrun xcrun xcrun nm strings otool otool otool nm strings otool otool otool ${sim_extension}codesign otool otool ditto "
 if [ "$(tools_of | sed 's/plutil //g')" != "$want" ]; then fail "forge sim order: '$(tools_of)', expected '$want' with plutil"; fi
 if [ "$(forge_calls)" != "forge-pin check"$'\n'"$(units_args aarch64-apple-ios-sim release)" ]; then
   fail "forge sim: forge steps '$(forge_calls)'"
@@ -2917,6 +2467,8 @@ rustflags_for() {
   printf '%s\n' "$rustflags" | awk -F'|' -v t="$1" \
     '$1 == "cargo" && index(" " $7 " ", " --target " t " ") { print $2 "|" $3 "|" $4 "|" $5 "|" $6 }'
 }
+# The script adds the flags for the builder's folders to CARGO_ENCODED_RUSTFLAGS, after the caller's.
+without_path_flags() { tr '\037' '~' | sed -E 's/(~--remap-path-prefix=[^~|]*)+//g'; }
 # Inherited rustflags and RUSTC_WORKSPACE_WRAPPER reach no forge cargo call, since a flag there
 # changes forge's code with no error; the LLVM calls (the x86_64 slice, every call of an llvm
 # build) still get them, as before forge.
@@ -2939,12 +2491,12 @@ for entry in "catalyst|otool-pass.txt|aarch64-apple-ios-macabi aarch64-apple-ios
     for triple in ${rest#*|}; do
       want="unset|unset|unset|unset|unset"
       if [ "$codegen_arg" = llvm ]; then want="$inherited"; fi
-      got="$(rustflags_for "$triple")"
+      got="$(rustflags_for "$triple" | without_path_flags)"
       if [ "$got" != "$want" ]; then
         fail "$flags_route --codegen $codegen_arg, inherited rustflags: cargo for $triple saw '$got', expected '$want'"
       fi
     done
-    if [ "$flags_route" = sim ] && [ "$(rustflags_for x86_64-apple-ios)" != "$inherited" ]; then
+    if [ "$flags_route" = sim ] && [ "$(rustflags_for x86_64-apple-ios | without_path_flags)" != "$inherited" ]; then
       fail "sim --codegen $codegen_arg, inherited rustflags: the x86_64 call saw '$(rustflags_for x86_64-apple-ios)'"
     fi
   done
@@ -3034,6 +2586,147 @@ if [ "$(printf '%s\n' "$calls" | awk -F'|' '$1 == "cargo"' | wc -l | tr -d ' ')"
 fi
 reset_stubs
 write_pin llvm
+
+# --- the bundle's assets ----------------------------------------------------------------------------
+# Each gallery route copies the assets folder into the bundle, before the signature: Contents/
+# Resources/assets/ in a Mac or Catalyst app, assets/ at the root of an iPhone or simulator app.
+reset_stubs
+for route in catalyst mac ipa sim; do
+  export OTOOL_FIXTURE
+  OTOOL_FIXTURE="$(otool_for "$route")"
+  run "$route" --assets "$fixtures/assets"
+  expect_status "assets, $route" 0
+  placed="$(assets_in "$route")"
+  for file in images/grey.png notes/note.txt; do
+    if ! cmp -s "$fixtures/assets/$file" "$placed/$file"; then fail "assets, $route: $file is not in the bundle's assets/"; fi
+  done
+  if [ "$(cd "$placed" && find . -type f | wc -l | tr -d ' ')" != 2 ]; then fail "assets, $route: assets/ holds other files"; fi
+  if [[ "$out" != *"ok assets"*"ok codesign"* ]]; then fail "assets, $route: the copy is not before the signature ($out)"; fi
+  # No folder given and none at the default place: no assets/.
+  run "$route"
+  expect_status "no assets, $route" 0
+  if [ -e "$(assets_in "$route")" ]; then fail "no assets, $route: an assets/ was made"; fi
+done
+
+# The default folder is the one the Android gallery packs.
+mkdir -p "$fb/android/gallery/src/main/assets/images"
+cp "$fixtures/assets/images/grey.png" "$fb/android/gallery/src/main/assets/images/"
+export OTOOL_FIXTURE="$fixtures/otool-macos14-pass.txt"
+run mac
+expect_status "default assets" 0
+if ! cmp -s "$fixtures/assets/images/grey.png" "$(assets_in mac)/images/grey.png"; then fail "default assets: the gallery's folder was not copied"; fi
+
+# --assets takes another folder in place of the default.
+other="$work/other-assets"
+mkdir -p "$other"
+printf 'other\n' >"$other/only.txt"
+run mac --assets "$other"
+expect_status "other assets" 0
+if [ "$(cd "$(assets_in mac)" && find . -type f)" != "./only.txt" ]; then fail "other assets: assets/ is not the given folder"; fi
+rm -rf "$fb/android"
+
+# A refused folder fails the route with exit 1 and one line that names the route, before the
+# signature.
+bad="$work/bad-assets"
+refuse_assets() {
+  local label="$1" route="$2" want="$3"
+  export OTOOL_FIXTURE
+  OTOOL_FIXTURE="$(otool_for "$route")"
+  run "$route" --assets "$bad"
+  expect_status "$label" 1
+  expect_err "$label" "check failed: $route: $want"
+  expect_one_line "$label"
+  if [[ "$(tools_of)" == *codesign* ]]; then fail "$label: codesign ran"; fi
+  rm -rf "$bad"
+}
+for route in catalyst mac ipa sim; do
+  mkdir -p "$bad/images"
+  printf 'x' >"$bad/images/a.png"
+  ln -s "$bad/images/a.png" "$bad/images/link.png"
+  refuse_assets "assets link, $route" "$route" "a symbolic link in the assets folder"
+done
+# APFS folds case by default, so the two names live on a case-sensitive disk image of the test's own
+# ($case_mount, set with the EXIT trap).
+hdiutil create -quiet -size 8m -fs "Case-sensitive APFS" -volname framebind-case "$work/case.dmg"
+hdiutil attach -quiet -nobrowse -mountpoint "$case_mount" "$work/case.dmg"
+bad="$case_mount/bad-assets"
+mkdir -p "$bad"
+printf 'x' >"$bad/Photo.png"
+printf 'y' >"$bad/photo.png"
+refuse_assets "assets case" mac "two assets paths that differ only in case"
+# A pair outside ASCII passes the case check; APFS merges it in the bundle, and the counts after
+# the copy catch it.
+mkdir -p "$bad/images"
+printf 'x' >"$bad/images/"$'\xc3\x84'".png"
+printf 'y' >"$bad/images/"$'\xc3\xa4'".png"
+refuse_assets "assets merged in the bundle" sim "two assets paths that are one file in the bundle"
+hdiutil detach -quiet "$case_mount"
+bad="$work/bad-assets"
+mkdir -p "$bad"
+printf 'x' >"$bad/a"$'\n'"b.png"
+refuse_assets "assets newline" mac "an assets path the asset path rules refuse"
+mkdir -p "$bad/images"
+printf 'x' >"$bad/images/a"$'\001'"b.png"
+refuse_assets "assets control character" catalyst "an assets path the asset path rules refuse"
+mkdir -p "$bad"
+printf 'x' >"$bad/a:b.png"
+refuse_assets "assets colon" ipa "an assets path the asset path rules refuse"
+mkdir -p "$bad"
+printf 'x' >"$bad/a\\b.png"
+refuse_assets "assets backslash" sim "an assets path the asset path rules refuse"
+mkdir -p "$bad"
+mkfifo "$bad/pipe.png"
+refuse_assets "assets fifo" catalyst "a file in the assets folder that is not a regular file"
+mkdir -p "$bad"
+printf 'x' >"$bad/...png"
+export OTOOL_FIXTURE="$fixtures/otool-macos14-pass.txt"
+run mac --assets "$bad"
+expect_status "assets dots in a name" 0
+rm -rf "$bad"
+# A leading dot is a name the asset path rules accept, so the file is copied.
+mkdir -p "$bad/images"
+printf 'x' >"$bad/.hidden"
+printf 'y' >"$bad/images/.DS_Store"
+run mac --assets "$bad"
+expect_status "assets dot-files" 0
+for file in .hidden images/.DS_Store; do
+  if ! cmp -s "$bad/$file" "$(assets_in mac)/$file"; then fail "assets dot-files: $file is not in the bundle's assets/"; fi
+done
+rm -rf "$bad"
+
+# --assets twice, with no folder, with a folder that does not exist, and on a twin route: 64.
+run mac --assets "$fixtures/assets" --assets "$fixtures/assets"
+expect_status "assets twice" 64
+run mac --assets
+expect_status "assets with no folder" 64
+run ipa --assets "$work/no-such-folder"
+expect_status "assets missing folder" 64
+expect_no_tool "assets missing folder"
+run twin-mac --assets "$fixtures/assets"
+expect_status "assets on a twin" 64
+reset_stubs
+
+# --- the image frameworks ---------------------------------------------------------------------------
+# Every gallery route links ImageIO and CoreGraphics, which the Rust library's image decoder calls:
+# each swiftc call carries `-framework ImageIO` and `-framework CoreGraphics`.
+reset_stubs
+export OTOOL_FIXTURE="$fixtures/otool-pass.txt"
+for route in catalyst mac ipa sim; do
+  case "$route" in
+    mac) export OTOOL_FIXTURE="$fixtures/otool-macos14-pass.txt" ;;
+    ipa) export OTOOL_FIXTURE="$fixtures/otool-platform-2.txt" ;;
+    sim) export OTOOL_FIXTURE="$fixtures/otool-sim-pass.txt" ;;
+    *) export OTOOL_FIXTURE="$fixtures/otool-pass.txt" ;;
+  esac
+  run "$route"
+  expect_status "image frameworks, $route" 0
+  for file in "$STUB_LOG"/swiftc-args.*; do
+    for framework in ImageIO CoreGraphics; do
+      if ! links_framework "$file" "$framework"; then fail "image frameworks, $route: $(basename "$file") lacks -framework $framework"; fi
+    done
+  done
+done
+reset_stubs
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed" >&2

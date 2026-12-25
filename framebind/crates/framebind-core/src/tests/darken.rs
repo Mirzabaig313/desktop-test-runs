@@ -10,7 +10,7 @@ use crate::{
 use framebind_render::color::Rgba;
 use framebind_render::geometry::Rect;
 use framebind_render::scene::{Quad, Scene};
-use framebind_text::{FontCollection, TextPainter, TextStyle};
+use framebind_text::{ChainFont, FaceName, FontCollection, TextPainter, TextStyle};
 
 const CARET: Rgba = Rgba(10, 200, 10, 255);
 const SELECTION: Rgba = Rgba(30, 90, 200, 120);
@@ -46,14 +46,15 @@ fn dark(c: Rgba, k: f32) -> [f32; 4] {
 
 /// A painter whose fonts hold the text font and the colour emoji font.
 fn emoji_painter() -> TextPainter {
-    let xml = "<familyset><family name=\"sans-serif\"><font>text.ttf</font></family>\
-        <family lang=\"und-Zsye\"><font>emoji.ttf</font></family></familyset>";
-    let fonts = FontCollection::from_fonts_xml(xml, None, |file| match file {
+    let font = |file: &str, langs| ChainFont::new(file.to_owned(), FaceName::Index(0), langs);
+    let emoji = font("emoji.ttf", vec!["und-Zsye".to_owned()]);
+    let load = |file: &str| match file {
         "text.ttf" => Some(FONT.to_vec()),
         "emoji.ttf" => Some(EMOJI_FONT.to_vec()),
         _ => None,
-    })
-    .expect("the fixture fonts form a collection");
+    };
+    let fonts = FontCollection::from_chain(font("text.ttf", vec![]), vec![emoji], None, load)
+        .expect("the fixture fonts form a collection");
     TextPainter::with_collection(fonts)
 }
 

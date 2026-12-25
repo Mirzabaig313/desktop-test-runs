@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLCommandBuffer, MTLPixelFormat, MTLTexture};
+use objc2_metal::{MTLCommandBuffer, MTLPixelFormat, MTLSamplerState, MTLTexture};
 
 use super::device::Device;
 use super::encode::EncodeFrame;
@@ -15,6 +15,7 @@ use crate::color::Rgba;
 use crate::damage::FrameFacts;
 use crate::draw_plan::GlassForm;
 use crate::geometry::Size;
+use crate::glass::GlassTime;
 use crate::scene::Scene;
 use crate::warnings::WarningLog;
 
@@ -23,6 +24,9 @@ pub(crate) struct SurfaceDraw<'a> {
     pub(crate) pipeline: &'a PipelineState,
     pub(crate) backdrop: &'a ProtocolObject<dyn MTLTexture>,
     pub(crate) size: Size,
+    pub(crate) light_blur: &'a ProtocolObject<dyn MTLTexture>,
+    pub(crate) wide_blurs: &'a ProtocolObject<dyn MTLTexture>,
+    pub(crate) sampler: &'a ProtocolObject<dyn MTLSamplerState>,
 }
 
 /// No glass pass.
@@ -33,6 +37,19 @@ type Encoded = Result<(), RenderError>;
 impl GlassPass {
     pub(crate) fn new(_format: MTLPixelFormat) -> GlassPass {
         GlassPass
+    }
+
+    pub(crate) fn limit_on(&mut self, _device: &Device, _warnings: &mut WarningLog) {}
+
+    pub(crate) fn is_timed(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn note_times(
+        &mut self,
+        _times: [Option<GlassTime>; 2],
+        _warnings: &mut WarningLog,
+    ) {
     }
 
     pub(crate) fn begin(

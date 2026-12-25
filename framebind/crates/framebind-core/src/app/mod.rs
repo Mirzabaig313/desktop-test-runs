@@ -32,11 +32,11 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
-use framebind_layout::{Frame as LayoutFrame, Measure, NodeId};
+use framebind_layout::{LayoutFrame, Measure, NodeId};
 use framebind_render::color::Rgba;
 use framebind_render::scene::{INSTANCE_KINDS, Scene};
 use framebind_text::hash::{FxBuildHasher, FxHashMap};
-use framebind_text::{EditBuffer, FirstDraws, Motion, TextPainter};
+use framebind_text::{CaretMotion, EditBuffer, FirstDraws, TextPainter};
 
 use crate::accessibility::{self, A11yIds, BuiltText, CachedText, FieldText, FocusOrder, Part};
 use crate::activation::{self, gated_target};
@@ -132,6 +132,7 @@ fn default_clear(dark: bool) -> Rgba {
 }
 
 /// One frame to draw.
+#[non_exhaustive]
 pub struct FrameOutput {
     /// What to draw, in physical pixels.
     pub scene: Scene,
@@ -1198,16 +1199,27 @@ impl App {
         let surface = (self.viewport.0 as f32 / s, self.viewport.1 as f32 / s);
         // In the runtime: a canvas's paint callback reads signals.
         let text = &mut self.text;
+        let (images, warnings) = (&mut self.images, &self.warnings);
         // Into the spare list, swapped with the last paint's below: both keep their room.
         let (walk, hits) = (&mut self.walk, &mut self.spare_hits);
         self.rt.enter(|| {
-            paint::paint(&mut tree, text, &mut scene, surface, clear, walk, hits);
+            let painters = paint::Painters {
+                text: &mut *text,
+                images: &mut *images,
+                warnings,
+            };
+            paint::paint(&mut tree, painters, &mut scene, surface, clear, walk, hits);
         });
         if text.atlas_generation() != generation {
             // `Scene::clear` forgot the clear colour; the walk tells the scene again.
             scene.clear();
             self.rt.enter(|| {
-                paint::paint(&mut tree, text, &mut scene, surface, clear, walk, hits);
+                let painters = paint::Painters {
+                    text: &mut *text,
+                    images: &mut *images,
+                    warnings,
+                };
+                paint::paint(&mut tree, painters, &mut scene, surface, clear, walk, hits);
             });
         }
         tree.paint_dirty = false;
@@ -1221,6 +1233,7 @@ impl App {
         // Before `wants_next` is read: a hover handler may write a signal.
         self.recheck_hover();
         self.publish_edit_geometry();
+        self.publish_image_states();
         self.finish_pending_step();
         self.reveal_focus(true);
         self.last_drawn = scene.instance_counts();
@@ -2796,7 +2809,11 @@ impl App {
                     Some(to) => self.keyboard_edit(input, |b| select_to(b, anchor, to, extend)),
                     // Not painted yet: the text's own edge.
                     None => {
-                        let m = if end { Motion::End } else { Motion::Start };
+                        let m = if end {
+                            CaretMotion::End
+                        } else {
+                            CaretMotion::Start
+                        };
                         self.keyboard_edit(input, |b| b.move_caret(m, extend));
                     }
                 }
@@ -2835,9 +2852,9 @@ impl App {
         let Some((to, x)) = self.rt.enter(|| editable.line_motion(focus, lines, goal)) else {
             // Not painted yet: Up and Down at the first and last line go to the text's edges.
             let m = if lines < 0 {
-                Motion::Start
+                CaretMotion::Start
             } else {
-                Motion::End
+                CaretMotion::End
             };
             self.keyboard_edit(input, |b| b.move_caret(m, extend));
             return;
@@ -3308,6 +3325,9 @@ fn reveal_request(
     let mut steps = 0;
     let (target_id, target) = loop {
         let el = tree.elements.get(cur)?;
+        if el.covers_window {
+            return None; // drawn at the window's corner: no scroller around it moves it
+        }
         let parent_id = el.parent?;
         let parent = tree.elements.get(parent_id)?;
         let f = tree.layout.frame(el.node);

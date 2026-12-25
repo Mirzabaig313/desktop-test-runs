@@ -16,7 +16,9 @@ use framebind_portal::Bus;
 use framebind_test::plugin::half::{CallTicket, HalfDriver};
 use zbus::Address;
 
-use super::{MAX_NOTIFY_CALL_MS, PortalSurface, is_plasma};
+use super::{
+    MAX_NAME_BYTES, MAX_NOTIFY_CALL_MS, PortalSurface, REMOVAL_HOLD_MS, app_name, is_plasma,
+};
 use crate::half::LiveUpdateHalf;
 
 mod connection;
@@ -45,11 +47,17 @@ const IS_OFF: [u8; 2] = [1, 3];
 
 /// The portal's name of a slot's notification.
 fn id(slot: usize) -> String {
-    format!("framebind-live-update-{slot}")
+    format!("framebind-live-update-test_app-{slot}")
 }
 
 fn surface(address: &Address) -> PortalSurface {
-    PortalSurface::on(Bus::At(address.clone()), false)
+    stacking_surface(address, false)
+}
+
+/// A surface that knows its portal to put posts beside each other, or not.
+fn stacking_surface(address: &Address, stacks_posts: bool) -> PortalSurface {
+    let bus = Bus::At(address.clone());
+    PortalSurface::on(bus, stacks_posts, "test app", REMOVAL_HOLD_MS)
 }
 
 fn drive(surface: PortalSurface) -> HalfDriver {
@@ -65,7 +73,9 @@ fn driver(address: &Address) -> HalfDriver {
 
 /// A half whose calls wait `bound_ms` for the portal.
 fn driver_within(address: &Address, bound_ms: u32) -> HalfDriver {
-    let mut surface = surface(address);
+    // A removal is held back for a part of the bound.
+    let bus = Bus::At(address.clone());
+    let mut surface = PortalSurface::on(bus, false, "test app", bound_ms / 4);
     surface.bound_ms = bound_ms;
     drive(surface)
 }
@@ -145,6 +155,23 @@ fn plasma_is_known_by_its_name() {
     ] {
         assert_eq!(is_plasma(desktop), is_so, "{desktop}");
     }
+}
+
+#[test]
+fn a_name_is_safe_and_the_apps_own() {
+    let long = "é".repeat(200);
+    for (app_id, program, name) in [
+        (Some("org.example.App"), "app", "org.example.App"),
+        (None, "app-1.2_x", "app-1.2_x"),
+        (None, "my app:é", "my_app__"),
+        (None, "app (deleted)", "app"),
+        (None, &long, &"_".repeat(MAX_NAME_BYTES)),
+        (None, "", ""),
+    ] {
+        assert_eq!(app_name(app_id, program), name, "{program}");
+    }
+    let own = PortalSurface::new();
+    assert!(!own.program.is_empty(), "the test's program has a name");
 }
 
 #[test]
@@ -253,9 +280,9 @@ fn a_portal_of_version_1_gets_no_hint() {
     portal.with(|desk| desk.version = 1);
     let _show = driver.call(SHOW, content(1, "T", HIDDEN));
     driver.wait_for_calls();
-    let shown = portal.with(|desk| desk.shown.clone());
+    let shown = portal.with(|desk| desk.shown[0].keys.clone());
     let posted = keys(&[("title", "\"T\""), ("priority", "\"normal\"")]);
-    assert_eq!(shown, [(id(0), posted)]);
+    assert_eq!(shown, posted);
 }
 
 #[test]
@@ -281,8 +308,6 @@ fn a_portal_that_refuses_is_notifications_off() {
         "org.freedesktop.DBus.Error.AccessDenied",
         "org.freedesktop.DBus.Error.UnknownInterface",
         "org.freedesktop.DBus.Error.UnknownMethod",
-        "org.freedesktop.DBus.Error.Spawn.ChildExited",
-        "org.freedesktop.systemd1.UnitMasked",
     ] {
         portal.with(|desk| {
             desk.adding = Serving::Error(name);
@@ -295,6 +320,25 @@ fn a_portal_that_refuses_is_notifications_off() {
     }
     portal.with(|desk| desk.adding = Serving::Error("org.example.Error"));
     assert_eq!(show(&driver, 1, "T").answer(), failed());
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_portal_that_cannot_start_may_have_left_one() {
+    for name in [
+        "org.freedesktop.DBus.Error.Spawn.ChildExited",
+        "org.freedesktop.systemd1.UnitMasked",
+    ] {
+        let (_bus, portal, driver) = served();
+        portal.with(|desk| desk.removing = Serving::Error(name));
+        assert_eq!(end_all(&driver).answer(), failed(), "{name}");
+        portal.with(|desk| {
+            desk.removing = Serving::AtOnce;
+            desk.adding = Serving::Error(name);
+        });
+        assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
+        assert_eq!(show(&driver, 1, "T").answer(), Ok(IS_OFF.to_vec()));
+    }
 }
 
 #[test]
@@ -314,7 +358,7 @@ fn a_portal_that_stacks_posts_keeps_none() {
     let bus = TestBus::start();
     let portal = FakePortal::serve(&bus.address);
     portal.with(|desk| desk.stacks = true);
-    let driver = drive(PortalSurface::on(Bus::At(bus.address.clone()), true));
+    let driver = drive(stacking_surface(&bus.address, true));
     for title in ["first", "second", "third"] {
         let _show = post(&driver, 1, title);
         assert_eq!(portal.titles(), [format!("\"{title}\"")]);

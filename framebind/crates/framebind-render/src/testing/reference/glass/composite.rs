@@ -3,13 +3,16 @@
 //! same order of operations; `tests/composite.rs` pins the shader's text, so a change there fails
 //! until this file follows.
 //!
-//! What it does not model: the GPU's `pow`, whose last bits differ from the host's `powf`, and its
-//! filter's fixed-point weights. The lens moves the sample by any fraction of a texel, so the weights
-//! are not the multiples of 1/4 of the blur; a weight's step of 1/256 moves a blurred backdrop, whose
-//! neighbouring texels differ by little, by less than a level.
+//! The read: the sharp read and the blurred one each lie on the blur ladder (`glass/levels.rs`), on one
+//! rung of the layer's or between two.
+//!
+//! What it does not model: the GPU's `pow` and `exp`, whose last bits differ from the host's. The
+//! lens moves the sample by any fraction of a texel, so the read weighs its texels as the GPU's
+//! sampler does, in steps of 1/256 ([`Texels::sampled`]): with the identity tone and the small blur
+//! of Clear, a sharp edge under the lens reads up to 6 levels off with exact weights.
 
 use super::Texels;
-use crate::glass::LENS_BEND;
+use crate::glass::rung_level;
 use crate::instances::GlassInstance;
 use crate::testing::reference::shaders::{corner_radius, outside_clip, rounded_rect_distance};
 
@@ -18,23 +21,23 @@ pub(crate) struct GlassVarying {
     centre: [f32; 2],
     half_size: [f32; 2],
     radii: [f32; 4],
-    tint: [f32; 4],
+    tone: [f32; 4],
     border: [f32; 4],
     clip: [f32; 4],
-    stops_a: [f32; 4],
-    stops_b: [f32; 4],
-    stops_c: [f32; 4],
-    inside: [f32; 4],
+    lens_rim: [f32; 4],
+    rim_c: [f32; 4],
+    rim_mix: [f32; 4],
+    sharp_inside: [f32; 4],
+    blurred_inside: [f32; 4],
     offset: [f32; 2],
-    bands: [f32; 4],
-    filters: [f32; 4],
+    reads: [f32; 3],
+    border_width: f32,
     color_factor: f32,
     opacity: f32,
 }
 
-/// `vs_main` of glass.wgsl, for the flat outputs. The stops and the two widths are the 48
-/// consecutive bytes the shader reads as three vectors. The target's size, which the shader divides
-/// by for the sampler's normalised coordinates, has no part here: [`Texels`] is read in texels.
+/// `vs_main` of glass.wgsl, for the flat outputs. The target's size, which the shader divides by
+/// for the sampler's normalised coordinates, has no part here: [`Texels`] is read in texels.
 pub(crate) fn glass_vs_main(glass: &GlassInstance) -> GlassVarying {
     let [x, y, w, h] = glass.bounds;
     let half_size = [w * 0.5, h * 0.5];
@@ -43,45 +46,28 @@ pub(crate) fn glass_vs_main(glass: &GlassInstance) -> GlassVarying {
         (glass.backdrop_origin >> 16) as f32,
     ];
     let place = glass.backdrop;
-    let (at, alpha) = (glass.highlight_at, glass.highlight_alpha);
     GlassVarying {
         centre: [x + half_size[0], y + half_size[1]],
         half_size,
         radii: glass.radii,
-        tint: glass.tint,
+        tone: glass.tone,
         border: glass.border,
         clip: glass.clip,
-        stops_a: [at[0], at[1], at[2], at[3]],
-        stops_b: [at[4], alpha[0], alpha[1], alpha[2]],
-        stops_c: [
-            alpha[3],
-            alpha[4],
-            glass.highlight_width_px,
-            glass.border_width,
-        ],
-        inside: [
-            place[0] + 0.5,
-            place[1] + 0.5,
-            place[0] + place[2] - 0.5,
-            place[1] + place[3] - 0.5,
-        ],
-        offset: [place[0] - origin[0] + 0.25, place[1] - origin[1] + 0.25],
-        bands: glass.bands,
-        filters: glass.filter,
+        lens_rim: glass.lens_rim,
+        rim_c: glass.rim_c,
+        rim_mix: glass.rim_mix,
+        sharp_inside: inside_place(glass.sharp_read, place),
+        blurred_inside: inside_place(glass.blurred_read, place),
+        offset: [place[0] - origin[0], place[1] - origin[1]],
+        reads: [glass.sharp_read, glass.blurred_read, glass.blurred_bend],
+        border_width: glass.border_width,
         color_factor: glass.color_factor,
         opacity: glass.opacity,
     }
 }
 
-/// `LIGHT` of glass.wgsl: the unit vector to the light, at the top left.
-#[expect(
-    clippy::approx_constant,
-    reason = "the shader's literal, which the replica copies digit for digit"
-)]
-const LIGHT: [f32; 2] = [-0.70710678, -0.70710678];
-
-/// `LUMINANCE` of glass.wgsl.
-const LUMINANCE: [f32; 3] = [0.213, 0.715, 0.072];
+/// `REC709` of glass.wgsl: what each channel weighs in the luma the tone curve reads.
+const REC709: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
 /// `rounded_rect_normal` of glass.wgsl: the outward unit normal of the rounded rectangle at `p`.
 pub(crate) fn rounded_rect_normal(p: [f32; 2], half_size: [f32; 2], radius: f32) -> [f32; 2] {
@@ -98,30 +84,93 @@ pub(crate) fn rounded_rect_normal(p: [f32; 2], half_size: [f32; 2], radius: f32)
     [0.0, side[1]]
 }
 
-/// `lens_bend` of glass.wgsl: how far in along the normal the backdrop is read `depth` px in.
-pub(crate) fn lens_bend(depth: f32, lens_px: f32) -> f32 {
-    if depth >= lens_px {
+/// `lens_bend` of glass.wgsl: how far in along the normal the backdrop is read `depth` px in, for
+/// a lens of band `band` and curve `curve` on a surface whose middle is `half` px in.
+pub(crate) fn lens_bend(depth: f32, band: f32, curve: f32, half: f32) -> f32 {
+    if depth >= curve {
         return 0.0;
     }
-    let left = 1.0 - depth / lens_px;
-    LENS_BEND * lens_px * left * left
+    let left = 1.0 - depth / curve;
+    (band * left * left).min((half - depth).max(0.0))
 }
 
-/// `backdrop_at` of glass.wgsl: the blurred backdrop at the surface position `at`, linear, read
-/// from `level`, the layer's target decoded.
-fn backdrop_at(v: &GlassVarying, at: [f32; 2], level: &Texels) -> [f32; 3] {
-    let texel =
-        |axis: usize| (at[axis] * 0.5 + v.offset[axis]).clamp(v.inside[axis], v.inside[axis + 2]);
-    let [r, g, b, _] = level.bilinear(texel(0), texel(1));
+/// What the composite reads of a glass layer: the textures glass.wgsl binds, sRGB-encoded as they
+/// hold it.
+#[derive(Clone)]
+pub(crate) struct LayerRungs {
+    /// The half-size target and the smaller levels, each holding its rung after the blur.
+    pub(crate) levels: Vec<Texels>,
+    /// Rung 1: zero where no surface of the layer reads it.
+    pub(crate) light_blur: Texels,
+}
+
+impl LayerRungs {
+    /// A layer whose rung 0 is `level`, with no blur made.
+    #[cfg(test)]
+    pub(crate) fn of_level(level: Texels) -> LayerRungs {
+        LayerRungs {
+            levels: vec![level],
+            light_blur: Texels::zeroed(0, 0),
+        }
+    }
+
+    /// A layer no surface reads.
+    pub(crate) fn none() -> LayerRungs {
+        LayerRungs {
+            levels: Vec::new(),
+            light_blur: Texels::zeroed(0, 0),
+        }
+    }
+}
+
+/// `inside_place` of glass.wgsl: where a read at `read` on the ladder may lie in the backdrop target.
+fn inside_place(read: f32, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    let texels = [read.floor(), read.ceil()].map(|rung| f32::from(1u8 << rung_level(rung as u8)));
+    let axis = |place: f32, side: f32| {
+        let [finer, smaller] = texels.map(|texel| (side / texel).ceil() * texel - 0.5 * texel);
+        let start = place + 0.5 * texels[1];
+        (start, start.max(place + finer.min(smaller)))
+    };
+    let ((x0, x1), (y0, y1)) = (axis(x, w), axis(y, h));
+    [x0, y0, x1, y1]
+}
+
+/// What the sampler reads of rung `rung` at `at`, a position in the texels of the half-size target.
+fn rung_at(rungs: &LayerRungs, rung: u8, at: [f32; 2]) -> [f32; 3] {
+    let level = rung_level(rung);
+    let scale = 1.0 / f32::from(1u8 << level);
+    let texels = if rung == 1 {
+        &rungs.light_blur
+    } else {
+        &rungs.levels[usize::from(level)]
+    };
+    let [r, g, b, _] = texels.sampled(at[0] * scale, at[1] * scale);
     [r, g, b]
 }
 
-fn srgb_encoded(linear: f32) -> f32 {
-    if linear <= 0.0031308 {
-        linear * 12.92
-    } else {
-        1.055 * linear.powf(1.0 / 2.4) - 0.055
+/// `backdrop_at` of glass.wgsl: the backdrop at the surface position `at`, read at `read` on the
+/// ladder, held `inside` the surface's place. Every mix of two rungs is one here, the sampler's between
+/// two mip levels too.
+fn backdrop_at(
+    rungs: &LayerRungs,
+    read: f32,
+    at: [f32; 2],
+    (inside, offset): ([f32; 4], [f32; 2]),
+) -> [f32; 3] {
+    let held =
+        [0, 1].map(|axis| (at[axis] * 0.5 + offset[axis]).clamp(inside[axis], inside[axis + 2]));
+    let rung = read.floor();
+    let share = read - rung;
+    let lower = rung_at(rungs, rung as u8, held);
+    if share <= 0.0 {
+        return lower;
     }
+    blend(lower, rung_at(rungs, rung as u8 + 1, held), share)
+}
+
+/// WGSL's `mix(a, b, t)`, channel by channel: `a (1 - t) + b t`.
+fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [0, 1, 2].map(|c| a[c] * (1.0 - t) + b[c] * t)
 }
 
 fn srgb_decoded(encoded: f32) -> f32 {
@@ -132,68 +181,60 @@ fn srgb_decoded(encoded: f32) -> f32 {
     }
 }
 
-/// `processed` of glass.wgsl: `linear` saturated and lifted on its sRGB-encoded value, back in
-/// linear light. `filters` starts with the saturation, the contrast and the brightness.
-pub(crate) fn processed(linear: [f32; 3], filters: [f32; 4]) -> [f32; 3] {
-    let encoded = linear.map(|c| srgb_encoded(c.clamp(0.0, 1.0)));
-    let grey = encoded[0] * LUMINANCE[0] + encoded[1] * LUMINANCE[1] + encoded[2] * LUMINANCE[2];
-    encoded.map(|c| {
-        let saturated = (grey + (c - grey) * filters[0]).clamp(0.0, 1.0);
-        let contrasted = ((saturated - 0.5) * filters[1] + 0.5).clamp(0.0, 1.0);
-        srgb_decoded((contrasted * filters[2]).clamp(0.0, 1.0))
+/// `mixed` of glass.wgsl: the sharp read `sharp` over the blurred `blurred`, both sRGB-encoded,
+/// by `mix[0]` where it is darker and `mix[1]` where it is lighter.
+pub(crate) fn mixed(sharp: [f32; 3], blurred: [f32; 3], mix: [f32; 2]) -> [f32; 3] {
+    [0, 1, 2].map(|c| {
+        let apart = sharp[c] - blurred[c];
+        blurred[c] + mix[0] * apart.min(0.0) + mix[1] * apart.max(0.0)
     })
 }
 
-/// `band_share` of glass.wgsl: the share of the pixel's covered part under a band `width` px in.
-fn band_share(d: f32, width: f32, outer: f32) -> f32 {
-    (outer - (0.5 - (d + width)).clamp(0.0, 1.0)) / outer
+/// `toned` of glass.wgsl: the tone curve on the luma of the encoded `color`, its lift q0 times
+/// `factor`.
+pub(crate) fn toned(color: [f32; 3], tone: [f32; 4], factor: f32) -> [f32; 3] {
+    let y = color[0] * REC709[0] + color[1] * REC709[1] + color[2] * REC709[2];
+    let curve = tone[0] * factor + tone[1] * y + tone[2] * (y * y);
+    color.map(|c| curve + tone[3] * (c - y))
 }
 
-/// `glow_fall` of glass.wgsl: the glow's strength `depth` px in.
-fn glow_fall(depth: f32, width: f32) -> f32 {
-    if depth >= width {
+/// `side_share` of glass.wgsl: the part of the rim a pixel keeps whose normal's vertical part is
+/// `upright`.
+fn side_share(upright: f32, power: f32, floor: f32) -> f32 {
+    let mut share = 1.0;
+    if power > 0.0 {
+        share = 0.0;
+        if upright > 0.0 {
+            share = upright.powf(power);
+        }
+    }
+    floor + (1.0 - floor) * share
+}
+
+/// `fall` of glass.wgsl: a rim term's strength `depth` px in, 1/e at `width`; none for no width.
+fn fall(depth: f32, width: f32) -> f32 {
+    if width <= 0.0 {
         return 0.0;
     }
-    let left = 1.0 - depth / width;
-    left * left
+    (-depth / width).exp()
 }
 
-/// `ramp` of glass.wgsl.
-fn ramp(t: f32, low: f32, high: f32, start: f32, end: f32) -> f32 {
-    start + (end - start) * ((t - low) / (high - low))
+/// `rim_light` of glass.wgsl: what the rim of `v` adds to the toned, encoded `color`, `depth` px
+/// in, where the normal's vertical part is `upright`.
+fn rim_light(v: &GlassVarying, color: [f32; 3], depth: f32, upright: f32) -> f32 {
+    let (c, factor) = (v.rim_c, v.color_factor);
+    let dark = (1.0 - (color[0] + color[1] + color[2]) / 3.0).clamp(0.0, 1.0);
+    let line = (c[0] + c[2] * dark) * fall(depth, v.lens_rim[2]);
+    let glow = (c[1] + c[3] * dark) * fall(depth, v.lens_rim[3]);
+    side_share(upright, v.rim_mix[0], v.rim_mix[1]) * (line + glow) / 255.0 * factor
 }
 
-/// `highlight_alpha` of glass.wgsl: the highlight's alpha at `t` along its axis.
-fn highlight_alpha(t: f32, a: [f32; 4], b: [f32; 4], c: [f32; 4]) -> f32 {
-    if t <= a[0] {
-        return b[1];
-    }
-    if t <= a[1] {
-        return ramp(t, a[0], a[1], b[1], b[2]);
-    }
-    if t <= a[2] {
-        return ramp(t, a[1], a[2], b[2], b[3]);
-    }
-    if t <= a[3] {
-        return ramp(t, a[2], a[3], b[3], c[0]);
-    }
-    if t <= b[0] {
-        return ramp(t, a[3], b[0], c[0], c[1]);
-    }
-    c[1]
-}
-
-/// `lit` of glass.wgsl: `color` under white of `factor` at `alpha`.
-fn lit(color: [f32; 3], factor: f32, alpha: f32) -> [f32; 3] {
-    color.map(|c| c + (factor - c) * alpha)
-}
-
-/// `fs_main` of glass.wgsl at the surface position `position`, reading the blurred backdrop from
-/// `level`: the premultiplied colour it returns, or `None` where it discards.
+/// `fs_main` of glass.wgsl at the surface position `position`, reading the layer's
+/// `rungs`: the premultiplied colour it returns, or `None` where it discards.
 pub(crate) fn glass_fs_main(
     v: &GlassVarying,
     position: [f32; 2],
-    level: &Texels,
+    rungs: &LayerRungs,
 ) -> Option<[f32; 4]> {
     if outside_clip(position, v.clip) {
         return None;
@@ -207,30 +248,31 @@ pub(crate) fn glass_fs_main(
     }
     let depth = (-d).max(0.0);
     let normal = rounded_rect_normal(local, v.half_size, radius);
-    let bend = lens_bend(depth, v.filters[3]);
-    let bent = [
-        position[0] - normal[0] * bend,
-        position[1] - normal[1] * bend,
-    ];
-    let seen = processed(backdrop_at(v, bent, level), v.filters);
-    let mut color = [0, 1, 2].map(|c| v.tint[c] + seen[c] * (1.0 - v.tint[3]));
-    color = lit(
-        color,
-        v.color_factor,
-        v.bands[3] * glow_fall(depth, v.bands[2]),
+    let half = v.half_size[0].min(v.half_size[1]);
+    let bend = lens_bend(depth, v.lens_rim[0], v.lens_rim[1], half);
+    let from = |bend: f32| [0, 1].map(|axis| position[axis] - normal[axis] * bend);
+    let sharp = backdrop_at(rungs, v.reads[0], from(bend), (v.sharp_inside, v.offset));
+    let blurred = backdrop_at(
+        rungs,
+        v.reads[1],
+        from(bend * v.reads[2]),
+        (v.blurred_inside, v.offset),
     );
-    let facing = (normal[0] * LIGHT[0] + normal[1] * LIGHT[1]).max(0.0);
-    let specular = v.bands[1] * facing * band_share(d, v.bands[0], outer);
-    color = lit(color, v.color_factor, specular);
-    let line = band_share(d, v.stops_c[3], outer);
+    let tonal = toned(
+        mixed(sharp, blurred, [v.rim_mix[2], v.rim_mix[3]]),
+        v.tone,
+        v.color_factor,
+    );
+    let upright = normal[1].abs();
+    let rim = rim_light(v, tonal, depth, upright);
+    let mut color = tonal.map(|c| srgb_decoded((c + rim).clamp(0.0, 1.0)));
+    let line = band_share(d, v.border_width, outer);
     color = [0, 1, 2].map(|c| color[c] * (1.0 - v.border[3] * line) + v.border[c] * line);
-    let t = 0.5 + 0.5 * (local[0] + local[1]) / (v.half_size[0] + v.half_size[1]);
-    let rim = highlight_alpha(t, v.stops_a, v.stops_b, v.stops_c);
-    color = lit(
-        color,
-        v.color_factor,
-        rim * band_share(d, v.stops_c[2], outer),
-    );
     let [r, g, b] = color.map(|c| c * outer);
     Some([r, g, b, outer].map(|c| c * v.opacity))
+}
+
+/// `band_share` of glass.wgsl: the share of the pixel's covered part under a band `width` px in.
+fn band_share(d: f32, width: f32, outer: f32) -> f32 {
+    (outer - (0.5 - (d + width)).clamp(0.0, 1.0)) / outer
 }
