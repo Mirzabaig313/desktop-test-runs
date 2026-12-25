@@ -73,3 +73,8 @@ framebind/apple/Gallery/Assets.xcassets/Contents.json
 framebind/apple/Gallery/Assets.xcassets/AppIcon.appiconset/Contents.json
 # Files the Android crates include at build time (found by sync.sh's include check).
 framebind/android/host/src/main/java/dev/framebind/host/HostValues.kt
+
+# The two photos the gallery embeds, and where they come from (CC0).
+framebind/android/gallery/src/main/assets/images/majorca-sunset.jpg
+framebind/android/gallery/src/main/assets/images/carnival-mask.png
+framebind/android/gallery/src/main/assets/images/SOURCES.txt
