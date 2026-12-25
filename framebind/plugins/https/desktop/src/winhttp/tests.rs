@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use framebind_plugin_https::platform::{Accepted, AllowedHosts, ErrorCode, accept};
 use windows::Win32::Networking::WinHttp;
+use windows::core::PCWSTR;
 
 use super::handle::Handle;
 use super::request::{Context, Request, knows_marks, open_handles};
@@ -165,12 +166,41 @@ fn refusing_proxy(status: u32) -> (String, Receiver<String>) {
     (address, heads)
 }
 
-/// A request of `task` through the proxy at `address`. Its server's name is never looked up.
-fn through_proxy(sessions: &Sessions, accepted: &Accepted, address: &str) -> Request {
+/// Sessions whose every request goes through the proxy at `address`, `host:port`; no setting of the
+/// system or the user changes. A session that looks for its proxy, as the half's do, lets no request
+/// name one: Windows Server 2022 and 2025 answer 12011, "cannot be set".
+fn sessions_through(address: &str) -> Sessions {
+    let address: Vec<u16> = address.encode_utf16().chain([0]).collect();
+    let open = || {
+        // SAFETY: the address ends in a NUL and is live for the call; the other texts are null.
+        let session = unsafe {
+            WinHttp::WinHttpOpen(
+                PCWSTR::null(),
+                WinHttp::WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+                PCWSTR(address.as_ptr()),
+                PCWSTR::null(),
+                WinHttp::WINHTTP_FLAG_SECURE_DEFAULTS,
+            )
+        };
+        let session = Handle::new(session).expect("a session with a proxy");
+        let set = set_session(true, |setting| session.set(setting));
+        let has_own_pool = set.unwrap_or_else(|code| panic!("{code:?}"));
+        (session, has_own_pool)
+    };
+    let (reads, _) = open();
+    let (writes, has_own_pool) = open();
+    let has_marks = knows_marks(&reads);
+    Sessions {
+        reads,
+        writes: has_own_pool.then_some(writes),
+        has_marks,
+    }
+}
+
+/// The request of `accepted`, whose server's name is never looked up: the proxy gets it.
+fn request_of(sessions: &Sessions, accepted: &Accepted) -> Request {
     let request = sessions.request(&accepted.task);
-    let request = request.unwrap_or_else(|code| panic!("{code:?}"));
-    assert_eq!(request.use_proxy(address), Ok(()));
-    request
+    request.unwrap_or_else(|code| panic!("{code:?}"))
 }
 
 fn accepted_write() -> Accepted {
@@ -185,11 +215,11 @@ fn accepted_write() -> Accepted {
 #[test]
 #[ignore = "calls this machine's WinHTTP"]
 fn no_answer_of_a_proxy_is_the_servers() {
-    let sessions = Sessions::open().expect("a session");
     for status in [200, 302, 401, 403, 404, 407, 503] {
         let (address, heads) = refusing_proxy(status);
+        let sessions = sessions_through(&address);
         let accepted = accepted_write();
-        let mut request = through_proxy(&sessions, &accepted, &address);
+        let mut request = request_of(&sessions, &accepted);
         let (progress, stop) = (request.progress(), Stop::default());
         let bounds = Bounds::starting_now(&accepted.task);
         let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &stop);
@@ -219,10 +249,10 @@ fn no_answer_of_a_proxy_is_the_servers() {
 #[test]
 #[ignore = "calls this machine's WinHTTP"]
 fn winhttp_names_a_proxys_answer() {
-    let sessions = Sessions::open().expect("a session");
     let (address, _heads) = refusing_proxy(407);
+    let sessions = sessions_through(&address);
     let accepted = accepted_write();
-    let mut request = through_proxy(&sessions, &accepted, &address);
+    let mut request = request_of(&sessions, &accepted);
     let bounds = Bounds::starting_now(&accepted.task);
     let progress = request.progress();
     assert_eq!(request.send(0), Ok(()));

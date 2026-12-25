@@ -118,19 +118,6 @@ impl Request {
         Arc::clone(&self.context.progress)
     }
 
-    /// Sends the request through the proxy at `address`, `host:port`, for this request only: no
-    /// setting of the system or the user changes.
-    #[cfg(test)]
-    pub(super) fn use_proxy(&self, address: &str) -> Result<(), u32> {
-        let address: Vec<u16> = address.encode_utf16().chain([0]).collect();
-        // `WINHTTP_PROXY_INFO`: the kind of access, the proxy and the names that go past it, none.
-        let access = WinHttp::WINHTTP_ACCESS_TYPE_NAMED_PROXY.0;
-        let access = usize::try_from(access).map_err(|_| INTERNAL)?;
-        let info = [access, address.as_ptr().expose_provenance(), 0];
-        const _: () = assert!(size_of::<WinHttp::WINHTTP_PROXY_INFO>() == size_of::<[usize; 3]>());
-        self.handle.set_words(WinHttp::WINHTTP_OPTION_PROXY, &info)
-    }
-
     /// The context, which this does not keep alive.
     #[cfg(test)]
     pub(super) fn context_for_test(&self) -> std::sync::Weak<Context> {
