@@ -126,8 +126,7 @@ impl Steps {
 ///
 /// The phase is a plain cell, not a signal: a frame in which the ticker runs is drawn whole
 /// (though its ticker then sleeps), so the owner's paint reads each new phase anyway, and
-/// writing a signal notifies through the runtime at a cost of heap operations on every write
-/// (measured: about a dozen), which a steady animation must not pay
+/// a signal would only add a walk of its readers on every step. The steps touch no heap
 /// (`a_spinning_spinner_does_no_ui_heap_operations` in `framebind-android`).
 #[derive(Clone)]
 struct PaintedClock {

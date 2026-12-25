@@ -5,6 +5,7 @@
 use framebind_core::{IconData, PaintRect, Painter, Rgba, Visual};
 
 use crate::control_styles::{CheckboxStyle, RadioStyle};
+use crate::hover::{blended, over};
 use crate::icons;
 use crate::theme::{ColorRole, Colors, Theme};
 
@@ -19,24 +20,24 @@ pub(crate) const CHECKBOX_LINE_DP: f32 = 1.0;
 pub(crate) const CHECK_INSET_DP: f32 = 2.0;
 
 /// The box's fill by state, its border while empty and its corners, over `visual`.
-pub(crate) fn box_visual(visual: Visual, c: &Colors, on: bool, pressed: bool) -> Visual {
-    let fill = match (on, pressed) {
+pub(crate) fn box_visual(visual: Visual, c: &Colors, state: BoxState) -> Visual {
+    let fill = match (state.filled, state.pressed) {
         (true, false) => c.control_accent,
         (true, true) => c.primary_pressed,
-        (false, false) => c.surface,
+        (false, false) => empty_fill(c, state.hover),
         (false, true) => c.surface_pressed,
     };
-    let border = (!on).then_some((CHECKBOX_LINE_DP, c.field_border));
+    let border = (!state.filled).then_some((CHECKBOX_LINE_DP, c.field_border));
     shaped(visual, fill, border, CHECKBOX_RADIUS_DP)
 }
 
 /// What a checkbox's box or a radio's ring shows: filled (checked, mixed or chosen), pressed, and
-/// under the pointer.
+/// how strongly it is under the pointer, 0 to 1.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BoxState {
     pub(crate) filled: bool,
     pub(crate) pressed: bool,
-    pub(crate) hovered: bool,
+    pub(crate) hover: f32,
 }
 
 /// A checkbox's box by state, sized by `style`: filled in `ControlAccent` (`PrimaryPressed`
@@ -67,13 +68,18 @@ pub(crate) fn radio_visual(
 /// The fill of a checkbox or a radio: `ControlAccent` while filled, `PrimaryPressed` when it is
 /// pressed too; `Surface` while empty, `FillPressed` when pressed and `Hover` under the pointer.
 fn choice_fill(c: &Colors, state: BoxState) -> Rgba {
-    match (state.filled, state.pressed, state.hovered) {
-        (true, true, _) => c.primary_pressed,
-        (true, false, _) => c.control_accent,
-        (false, true, _) => c.fill_pressed,
-        (false, false, true) => c.hover,
-        (false, false, false) => c.surface,
+    match (state.filled, state.pressed) {
+        (true, true) => c.primary_pressed,
+        (true, false) => c.control_accent,
+        (false, true) => c.fill_pressed,
+        (false, false) => empty_fill(c, state.hover),
     }
+}
+
+/// `Surface`, with `Hover` over it at the strength `hover`.
+fn empty_fill(c: &Colors, hover: f32) -> Rgba {
+    let lit = over(c.hover, Some(c.surface));
+    blended(Some(c.surface), lit, hover).unwrap_or(lit)
 }
 
 /// The border of an empty checkbox or radio: `role`, or `OnSurface` under the pointer. A filled
@@ -84,12 +90,11 @@ fn choice_border(
     line_width: f32,
     state: BoxState,
 ) -> Option<(f32, Rgba)> {
-    let role = if state.hovered {
-        ColorRole::OnSurface
-    } else {
-        role
-    };
-    (!state.filled).then(|| (line_width, c.get(role)))
+    if state.filled {
+        return None;
+    }
+    let color = blended(Some(c.get(role)), c.on_surface, state.hover);
+    color.map(|color| (line_width, color))
 }
 
 /// The fill, the border and the corners of a box, over `visual`.

@@ -30,7 +30,8 @@ use super::view::Control;
 ///   an accessibility page, a caret reveal or a jump stops it, as they stop a fling.
 /// - [`ScrollHandle::jump_to_row`] and [`ScrollHandle::animate_to_row`] bring a list's row to
 ///   the top of the viewport (as near as the range allows); on a plain scroll view they do
-///   nothing.
+///   nothing. A [measured](crate::VirtualList::measured) list keeps the row there while its rows
+///   are measured.
 ///
 /// Its `Debug` output shows no state.
 #[derive(Clone, Copy)]
@@ -91,9 +92,9 @@ impl ScrollHandle {
     /// As [`ScrollHandle::jump_to`].
     pub fn jump_to_row(&self, index: usize) {
         if let Some(control) = self.control()
-            && let Some(top) = control.row_top(index)
+            && let Some(top) = control.call_row(index)
         {
-            control.jump_to(top);
+            control.jump_to_row(top);
         }
     }
 
@@ -104,9 +105,9 @@ impl ScrollHandle {
     /// As [`ScrollHandle::jump_to`].
     pub fn animate_to_row(&self, index: usize) {
         if let Some(control) = self.control()
-            && let Some(top) = control.row_top(index)
+            && let Some(top) = control.call_row(index)
         {
-            control.animate_to(top);
+            control.animate_to_row(top);
         }
     }
 

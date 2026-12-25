@@ -3,8 +3,19 @@ name = "framebind-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
-license.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
+# The tool carries the Gradle wrapper (the JAR, gradlew and gradlew.bat) in its app template,
+# under the Apache License 2.0 only; its own code is MIT OR Apache-2.0.
+license = "(MIT OR Apache-2.0) AND Apache-2.0"
+description = "The framebind tool: creates, checks, builds and runs a Framebind app by running the developer's own tools."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "cli", "sdk", "android", "build"]
+categories = ["command-line-utilities", "development-tools"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/pins.rs", "tests/template.rs"]
 
 # The `framebind` tool: creates, checks, builds and runs a Framebind app. It depends on no
 # `framebind-*` crate and none depends on it, and it has no dependency at all: it runs the

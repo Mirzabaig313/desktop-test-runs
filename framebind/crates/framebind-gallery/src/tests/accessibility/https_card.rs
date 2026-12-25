@@ -15,8 +15,8 @@ use framebind_test::TestApp;
 use framebind_widgets::{SPACE, column};
 
 use super::{
-    PLUGINS, Phone, button_finder, click, line, line_text, phone, plugin_calls, press_button,
-    scroll_through,
+    PLUGINS, Phone, PluginCall, button_finder, click, line, line_text, phone, plugin_calls,
+    press_button, scroll_through,
 };
 use crate::plugins::https::lab::{REQUESTS, runs_card};
 use crate::plugins::https::{self, Size, https_card};
@@ -97,7 +97,7 @@ fn runs_app(set_answers: impl FnOnce(&TestNative)) -> (TestApp, Arc<TestNative>)
 }
 
 /// Sets a wake hook that tells the test of each value sent to the UI thread.
-fn wake_channel(app: &mut TestApp) -> Receiver<()> {
+pub(super) fn wake_channel(app: &mut TestApp) -> Receiver<()> {
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
     app.app_mut().set_wake(Arc::new(move || {
@@ -110,7 +110,7 @@ fn wake_channel(app: &mut TestApp) -> Receiver<()> {
 
 /// Waits until `read` gives something other than `pending`, settling after each wake, and
 /// returns it. The worker may have finished before the wait starts: `read` is looked at first.
-fn wait_until_changed(
+pub(super) fn wait_until_changed(
     app: &mut TestApp,
     woken: &Receiver<()>,
     pending: &str,
@@ -276,6 +276,15 @@ fn refuses(native: &TestNative) {
     });
 }
 
+/// The calls of the HTTPS channel that reached the fake native side since the last look: on the
+/// Plugins page the Connectivity card asks on its own channel too.
+fn https_calls(native: &TestNative) -> Vec<PluginCall> {
+    plugin_calls(native)
+        .into_iter()
+        .filter(|call| call.channel == CHANNEL)
+        .collect()
+}
+
 /// The Plugins page with `TestNative` answering as `set_answers` says, scrolled until the HTTPS
 /// card is in the tree.
 fn plugins_page_at_card(set_answers: impl FnOnce(&TestNative)) -> (Phone, Arc<TestNative>) {
@@ -326,9 +335,9 @@ fn page_line_after_send(p: &mut Phone) -> String {
 fn the_plugins_page_card_shows_the_refusal() {
     let (mut p, native) = plugins_page_at_card(refuses);
     assert_eq!(line(&mut p, "HTTPS"), https::NOT_SENT);
-    assert!(plugin_calls(&native).is_empty(), "no call at page open");
+    assert!(https_calls(&native).is_empty(), "no call at page open");
     assert_eq!(page_line_after_send(&mut p), https::REFUSED);
-    let calls = plugin_calls(&native);
+    let calls = https_calls(&native);
     assert_eq!(calls.len(), 1, "one GET: {calls:?}");
     assert!(asks_for(&calls[0].payload, "/1mib"));
     assert!(p.frame().is_none(), "no frame at rest after the line");
@@ -342,7 +351,7 @@ fn the_plugins_page_card_shows_the_status() {
         page_line_after_send(&mut p),
         format!("Status 200, {} bytes", BODY.len())
     );
-    assert_eq!(plugin_calls(&native).len(), 1);
+    assert_eq!(https_calls(&native).len(), 1);
     assert!(p.frame().is_none(), "no frame at rest after the line");
     assert_eq!(p.app.next_deadline_ns(), None, "no timer at rest");
 }

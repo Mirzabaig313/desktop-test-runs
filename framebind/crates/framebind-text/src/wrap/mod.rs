@@ -16,6 +16,13 @@ use unicode_linebreak::{BreakOpportunity, linebreaks};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use zeroize::Zeroize;
 
+mod wipe;
+
+#[cfg(test)]
+pub(crate) use wipe::list_wipes;
+use wipe::{reserve_entries, retain_wiping};
+pub(crate) use wipe::{reserve_wiped, wipe_vec};
+
 /// Text style for [`crate::TextPainter::layout`].
 ///
 /// Other crates build one with [`TextStyle::new`] or [`TextStyle::default`] and the `with_`
@@ -49,10 +56,12 @@ pub struct TextStyle {
     /// and chunk. A style that stops being sensitive makes later layouts plain and cacheable again.
     /// The [`TextLayout`] wipes itself when it drops, and the painter's own working copies (each
     /// paragraph's glyphs, clusters, grapheme boundaries, break opportunities and positions, and
-    /// each chunk's run) are wiped before the layout returns. These copies are not reached and rely
-    /// on the app's global allocator zeroing what it frees: the shaper's buffer (a sensitive layout
-    /// shapes in one of its own, dropped when the layout returns, not zeroed before) and harfrust's
-    /// own working lists, which its API does not expose; each font's run before a paragraph's runs
+    /// each chunk's run) are wiped before the layout returns, and so is the shaper's buffer: a
+    /// sensitive layout shapes in one of its own, which is zeroed over the items it showed before
+    /// each run and when the layout returns. These copies are not reached and rely on the app's
+    /// global allocator zeroing what it frees: what harfrust keeps that its API does not expose
+    /// (a digest and a glyph set, and a run that outgrows the room the buffer was given up front,
+    /// twice the text and 8 items); each font's run before a paragraph's runs
     /// are joined, and the itemiser's run ranges; the byte offsets where the paragraphs and the
     /// chunks of a long paragraph end; the old blocks a list leaves when it grows while the layout
     /// is built (for example the line list, a paragraph's boundary lists, a joined run); on a panic
@@ -409,25 +418,6 @@ impl TextLayout {
     }
 }
 
-/// Overwrites `v` with `zero` up to its capacity and leaves it that long, so no element it held
-/// and no slot of its room past the end keeps a value. Allocates nothing: the length never
-/// passes the capacity. The list's capacity, and so the size of the block it frees, is left as
-/// it was.
-///
-/// Every list of shaped or laid-out text is wiped here, not with `zeroize`'s own wipe for
-/// `Vec`: one function counts every list for the tests, and it leaves the list at its full
-/// capacity, so a test reads that the room past the old length is zero too.
-pub(crate) fn wipe_vec<T: Copy>(v: &mut Vec<T>, zero: T) {
-    // A list of a zero-sized type has a capacity of `usize::MAX`: refused when compiled.
-    const { assert!(size_of::<T>() > 0, "wipe_vec of a zero-sized type") };
-    v.clear();
-    v.resize(v.capacity(), zero);
-    // Keeps the writes from being removed as dead stores before the free that follows.
-    zeroize::optimization_barrier(v.as_slice());
-    #[cfg(test)]
-    count_wipe(Wiped::List);
-}
-
 /// x of the last caret stop at or before `byte` on `line` (the first stop when there is none).
 fn stop_x(line: &TextLine, byte: usize) -> f32 {
     let i = line.carets.partition_point(|&(b, _)| b <= byte);
@@ -547,7 +537,7 @@ pub(crate) fn layout(
     // kept buffer never holds its glyphs.
     let mut own = None;
     let shaper = if style.sensitive {
-        own.insert(Shaper::new())
+        own.insert(Shaper::sensitive())
     } else {
         shaper
     };
@@ -686,12 +676,27 @@ impl Drop for Cached {
                     p.wipe();
                 }
             }
-            Shaped::Run(r, _) => {
+            Shaped::Run(r, carry) => {
                 if let Some(r) = Arc::get_mut(r) {
                     r.wipe();
                 }
+                carry.wipe();
             }
         }
+        // A `Paragraph` kind keeps the stale bytes of the chunk it shares its room with, which
+        // were once a text's own (the fonts and script its text before left). A defined chunk
+        // is written first and its carry wiped, so no payload byte is left in the entry.
+        self.kind = Kind::Chunk {
+            ends_paragraph: false,
+            carry: Carry::default(),
+            context: (0, 0),
+        };
+        if let Kind::Chunk { carry, .. } = &mut self.kind {
+            carry.wipe();
+        }
+        zeroize::optimization_barrier(&self.kind);
+        self.kind = Kind::Paragraph;
+        zeroize::optimization_barrier(&self.value);
     }
 }
 
@@ -749,7 +754,7 @@ impl ParaCache {
             return;
         };
         let size = &mut self.size;
-        bucket.retain(|c| {
+        retain_wiping(bucket, |c| {
             let same = *c.text == *text && c.kind.bucket() == kind.bucket();
             if same {
                 *size -= c.value.size();
@@ -789,17 +794,16 @@ impl ParaCache {
 
     fn insert(&mut self, text: &str, shape: ShapeKey, kind: Kind, value: Shaped) {
         self.size += value.size();
-        self.entries
-            .entry(ParaCache::key(text, kind))
-            .or_default()
-            .push(Cached {
-                text: text.into(),
-                shape,
-                kind,
-                value,
-                used: self.tick,
-                used_seq: self.seq,
-            });
+        let bucket = self.entries.entry(ParaCache::key(text, kind)).or_default();
+        reserve_entries(bucket, 1);
+        bucket.push(Cached {
+            text: text.into(),
+            shape,
+            kind,
+            value,
+            used: self.tick,
+            used_seq: self.seq,
+        });
     }
 
     /// Over [`MAX_CACHED_BOUNDS`], drops the least recently used entries down to three
@@ -827,7 +831,7 @@ impl ParaCache {
             cutoff = used + 1;
         }
         self.entries.retain(|_, bucket| {
-            bucket.retain(|c| c.used >= cutoff);
+            retain_wiping(bucket, |c| c.used >= cutoff);
             !bucket.is_empty()
         });
         self.size = self
@@ -839,7 +843,7 @@ impl ParaCache {
         if self.size > 2 * MAX_CACHED_BOUNDS {
             let seq = self.seq;
             self.entries.retain(|_, bucket| {
-                bucket.retain(|c| c.used_seq == seq);
+                retain_wiping(bucket, |c| c.used_seq == seq);
                 !bucket.is_empty()
             });
             self.size = self

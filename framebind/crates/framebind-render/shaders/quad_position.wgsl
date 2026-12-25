@@ -2,7 +2,7 @@
 // The position variant of `quad.wgsl` (stage 0b): the same maths, but `local` is computed in
 // the fragment stage from `@builtin(position)` and the rectangle's flat centre, where `quad.wgsl`
 // interpolates it from the vertices. It is built beside `quad.wgsl` so the device can compare
-// the two; the helper functions are copies of `quad.wgsl`'s, and a test fails when they differ.
+// the two; both take the distance field from `rounded_rect.wgsl`, which build.rs prepends.
 // The CPU replica in `src/testing/reference/shaders.rs` copies vs_main and fs_main; a snapshot test in
 // `src/testing/reference/tests/position.rs` fails when these change.
 
@@ -45,27 +45,13 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, quad: QuadInput) -> QuadVar
     return out;
 }
 
-// Radii are top-left, top-right, bottom-right, bottom-left; y points down.
-fn corner_radius(p: vec2<f32>, radii: vec4<f32>) -> f32 {
-    if p.y < 0.0 {
-        return select(radii.y, radii.x, p.x < 0.0);
-    }
-    return select(radii.z, radii.w, p.x < 0.0);
-}
-
-// Signed distance to a rounded rect centred on the origin; negative inside.
-fn rounded_rect_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
-    let r = min(radius, min(half_size.x, half_size.y));
-    let q = abs(p) - half_size + vec2<f32>(r);
-    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
-
 @fragment
 fn fs_main(in: QuadVarying) -> @location(0) vec4<f32> {
-    if outside_clip(in.position.xy, in.clip) {
+    let position = surface_px(in.position.xy);
+    if outside_clip(position, in.clip) {
         discard;
     }
-    let local = in.position.xy - in.centre;
+    let local = position - in.centre;
     let d = rounded_rect_distance(local, in.half_size, corner_radius(local, in.radii));
     // Analytic 1-pixel antialiasing: distances are in physical pixels.
     let outer = clamp(0.5 - d, 0.0, 1.0);

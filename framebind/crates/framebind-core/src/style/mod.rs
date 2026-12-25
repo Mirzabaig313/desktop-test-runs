@@ -4,6 +4,12 @@
 use framebind_layout::MAX_DP;
 use framebind_render::color::Rgba;
 
+mod glass;
+mod plain_visual;
+
+pub use glass::GlassStyle;
+pub(crate) use plain_visual::PlainVisual;
+
 /// How an element paints itself. Changing it repaints without a relayout.
 ///
 /// More properties may come, so outside this crate it is built from [`Visual::default`] (no
@@ -21,6 +27,40 @@ pub struct Visual {
     pub border: Option<(f32, Rgba)>,
     /// A drop shadow under the element's box.
     pub shadow: Option<ShadowStyle>,
+    /// Draws the element's box as glass: what was painted before it shows through, blurred and
+    /// tinted as the [`GlassStyle`] says. `None`, the default, draws none. The glass has its own
+    /// border and fallback fill, so an element with glass paints neither its
+    /// [`Visual::background`] nor its [`Visual::border`]: with both set, the glass alone is
+    /// drawn. Its shadow, its corner radii and its children are as without glass.
+    ///
+    /// A build without the `glass` feature, and a renderer that draws no glass, fill the box with
+    /// [`GlassStyle::fallback`] and its border.
+    ///
+    /// **A secret is never read through glass.** Where the glass could show a secret painted
+    /// before it, it draws its fallback too, opaque whatever its alpha. What counts is
+    /// everything the blur and the lens read: the blur reaches past the element's box, and the
+    /// lens under the part of the box that a clip hides.
+    ///
+    /// Covered by itself:
+    /// - a text input whose kind or buffer is a secret
+    ///   ([`InputKind::holds_secret`](crate::InputKind::holds_secret)), from the time it first was
+    ///   one until its element goes, with everything drawn in it;
+    /// - text in a [`TextStyle::sensitive`](crate::TextStyle) style, a canvas's included.
+    ///
+    /// Nothing else is known to be a secret. An app marks it with
+    /// [`BuildCx::mark_secret`](crate::BuildCx::mark_secret): a code drawn on a canvas as shapes,
+    /// a picture, an icon, a copy in plain text.
+    ///
+    /// A frame that paints more than [`MAX_GLASS_SECRETS`](crate::MAX_GLASS_SECRETS) secrets draws
+    /// every later glass as its fallback and queues one `GlassSecretsFull` warning
+    /// ([`App::take_warnings`](crate::App::take_warnings)). A password field on top of a glass
+    /// sheet is painted after it, so it leaves the sheet glass.
+    ///
+    /// [`Visual::opacity`] fades the surface as a whole, its blur with it; at 0 nothing is drawn.
+    /// What lies under it shows through by the rest, as under any solid element that fades, and
+    /// so does a secret: a fallback at opacity 0.4 covers it by 0.4, no less than the same
+    /// element with a plain background would.
+    pub glass: Option<GlassStyle>,
     /// 0..=1, multiplied into the alpha of every color this element and its descendants
     /// paint. Nothing is drawn to an offscreen layer, so overlapping descendants show through each
     /// other instead of fading as one group. Opacity does not affect input: an element with
@@ -91,6 +131,7 @@ impl Default for Visual {
             radii: [0.0; 4],
             border: None,
             shadow: None,
+            glass: None,
             opacity: 1.0,
             darken: 0.0,
             clip: false,
@@ -255,6 +296,13 @@ impl Visual {
     #[must_use]
     pub fn shadow(mut self, shadow: impl Into<Option<ShadowStyle>>) -> Self {
         self.shadow = shadow.into();
+        self
+    }
+
+    /// Sets [`Visual::glass`], or `None` for none.
+    #[must_use]
+    pub fn glass(mut self, glass: impl Into<Option<GlassStyle>>) -> Self {
+        self.glass = glass.into();
         self
     }
 

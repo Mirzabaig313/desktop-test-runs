@@ -23,6 +23,11 @@ use crate::codes::{
     REQUEST_SELECTION_CHANGED, REQUEST_SHOW_KEYBOARD, REQUEST_START_INPUT, REQUEST_TRAITS_CHANGED,
     RETURN_DEFAULT, RETURN_DONE, RETURN_GO, RETURN_NEXT, RETURN_SEARCH, RETURN_SEND,
 };
+use crate::codes::{
+    HAPTIC_CONFIRM, HAPTIC_LONG_PRESS, HAPTIC_REJECT, HAPTIC_SELECTION, HAPTIC_TAP,
+    HAPTIC_THRESHOLD, HAPTIC_TOGGLE_OFF, HAPTIC_TOGGLE_ON, REQUEST_HAPTIC,
+    REQUEST_OPEN_APP_SETTINGS, REQUEST_OPEN_URL, REQUEST_SHARE_TEXT,
+};
 use crate::fonts::FontEntry;
 
 use crate::test_support::{SECRET_FLAGS, input_config, secret_config, utf16};
@@ -766,5 +771,196 @@ fn only_a_told_iphone_device_hands_over() {
     assert!(!is_iphone(true, None), "not told: not an iPhone");
     for told in [Some(true), Some(false), None] {
         assert!(!is_iphone(false, told), "another target: {told:?}");
+    }
+}
+
+#[test]
+fn a_field_without_copy_keeps_its_text_from_the_system() {
+    let plain = InputConfig::new(
+        InputKind::Text,
+        EnterAction::Done,
+        true,
+        Capitalize::Sentences,
+    );
+    let (keyboard, return_key, capitalize, flags) = editor_traits(&plain);
+    assert_eq!(flags, 0, "an ordinary field asks for nothing");
+    assert_eq!(
+        editor_traits(&plain.with_copy_allowed(false)),
+        (
+            keyboard,
+            return_key,
+            capitalize,
+            EDITOR_NO_WRITING_TOOLS | EDITOR_NO_SUGGESTIONS
+        ),
+        "no secure entry: it is no secret"
+    );
+}
+
+#[test]
+fn host_actions_encode_their_fixed_codes() {
+    // Android's numbers (`framebind-android`'s `ime::request`): 10 to 13, and a haptic's kind
+    // in the first number, 0 to 7 in `Haptic`'s order.
+    assert_eq!(
+        (REQUEST_OPEN_URL, REQUEST_SHARE_TEXT, REQUEST_HAPTIC),
+        (10, 11, 12)
+    );
+    assert_eq!(REQUEST_OPEN_APP_SETTINGS, 13);
+    let mut last = None;
+    let url = encode(
+        PlatformRequest::OpenUrl {
+            url: "https://example.org/a?b#c".into(),
+        },
+        &mut last,
+        None,
+    )
+    .expect("a link is carried out");
+    assert_eq!(url.kind, REQUEST_OPEN_URL);
+    assert_eq!((url.flags, url.numbers), (0, [0; 4]));
+    assert_eq!(url.text.as_deref(), Some("https://example.org/a?b#c"));
+    let share = encode(
+        PlatformRequest::ShareText {
+            text: "héllo\nworld".into(),
+        },
+        &mut last,
+        None,
+    )
+    .expect("a share is carried out");
+    assert_eq!(share.kind, REQUEST_SHARE_TEXT);
+    assert_eq!((share.flags, share.numbers), (0, [0; 4]));
+    assert_eq!(share.text.as_deref(), Some("héllo\nworld"));
+    let settings = encode(PlatformRequest::OpenAppSettings, &mut last, None).expect("encoded");
+    assert_eq!(settings.kind, REQUEST_OPEN_APP_SETTINGS);
+    assert_eq!((settings.numbers, settings.text.is_none()), ([0; 4], true));
+    assert_eq!(last, None, "no traits were told");
+}
+
+#[test]
+fn each_haptic_has_its_number() {
+    use framebind_core::Haptic;
+    let kinds = [
+        (Haptic::Tap, HAPTIC_TAP),
+        (Haptic::LongPress, HAPTIC_LONG_PRESS),
+        (Haptic::Selection, HAPTIC_SELECTION),
+        (Haptic::ToggleOn, HAPTIC_TOGGLE_ON),
+        (Haptic::ToggleOff, HAPTIC_TOGGLE_OFF),
+        (Haptic::Confirm, HAPTIC_CONFIRM),
+        (Haptic::Reject, HAPTIC_REJECT),
+        (Haptic::Threshold, HAPTIC_THRESHOLD),
+    ];
+    for (number, (kind, code)) in kinds.into_iter().enumerate() {
+        assert_eq!(code, i64::try_from(number).expect("small"), "{kind:?}");
+        let request = encode(PlatformRequest::Haptic(kind), &mut None, None).expect("encoded");
+        assert_eq!(request.kind, REQUEST_HAPTIC);
+        assert_eq!(request.numbers, [code, 0, 0, 0], "{kind:?}");
+        assert!(request.text.is_none());
+    }
+}
+
+#[test]
+fn a_bad_link_is_refused_and_wiped() {
+    let long = format!(
+        "https://example.org/{}",
+        "a".repeat(framebind_core::MAX_URL_BYTES)
+    );
+    let refused = [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "HTTPS://example.org",
+        "https//example.org",
+        "",
+        "https://example.org/a b",
+        "https://example.org/\n",
+        "https://example.org/\u{7f}",
+        "https://exämple.org",
+        // A `\\` is no character of a link: one parser reads `a.b` as the host, another `evil.org`.
+        "https://a.b\\@evil.org/",
+        "mailto:a\\b@c.d",
+        // A web link names a host.
+        "https:",
+        "https:example.org",
+        "https:/example.org",
+        "https://",
+        "https:///path",
+        "https://?q=1",
+        "http://user@/",
+        "http://:8080/",
+        "http:file:///etc/passwd",
+        "https://[::1",
+        "https://[]:8443/",
+        long.as_str(),
+    ];
+    for url in refused {
+        let before = wipes();
+        let request = PlatformRequest::OpenUrl { url: url.into() };
+        assert!(encode(request, &mut None, None).is_none(), "{url:?}");
+        assert_eq!(wipes() - before, 1, "the refused link is wiped: {url:?}");
+    }
+    for url in [
+        "http://a.b",
+        "https://user@example.org:8443/",
+        "https://[2001:db8::1]:8443/",
+        "https://a.b?q=1",
+        "mailto:a@b.c",
+        "tel:+15550100",
+    ] {
+        let request = PlatformRequest::OpenUrl { url: url.into() };
+        assert!(encode(request, &mut None, None).is_some(), "{url:?}");
+    }
+}
+
+#[test]
+fn a_bad_share_is_refused_and_wiped() {
+    let long = "a".repeat(framebind_core::MAX_SHARE_TEXT_BYTES + 1);
+    for text in ["", "a\0b", long.as_str()] {
+        let before = wipes();
+        let request = PlatformRequest::ShareText { text: text.into() };
+        assert!(encode(request, &mut None, None).is_none());
+        assert_eq!(wipes() - before, 1, "the refused text is wiped");
+    }
+    let most = "a".repeat(framebind_core::MAX_SHARE_TEXT_BYTES);
+    assert!(encode(PlatformRequest::ShareText { text: most }, &mut None, None).is_some());
+}
+
+#[test]
+fn no_unknown_kind_is_produced() {
+    // Every kind `encode` hands the shell is one the header names; flings are never handed.
+    let named = [
+        REQUEST_START_INPUT,
+        REQUEST_HIDE_KEYBOARD,
+        REQUEST_SELECTION_CHANGED,
+        REQUEST_COPY,
+        REQUEST_CLEAR_CLIPBOARD,
+        REQUEST_PASTE,
+        REQUEST_SHOW_KEYBOARD,
+        REQUEST_RESTART_INPUT,
+        REQUEST_OPEN_URL,
+        REQUEST_SHARE_TEXT,
+        REQUEST_HAPTIC,
+        REQUEST_OPEN_APP_SETTINGS,
+    ];
+    let requests = [
+        start_input(InputKind::Text, true),
+        start_input(InputKind::Text, false),
+        PlatformRequest::ShowKeyboard,
+        PlatformRequest::HideKeyboard,
+        PlatformRequest::SelectionChanged(selection(1, 1)),
+        PlatformRequest::Copy {
+            text: "x".into(),
+            sensitive: false,
+            serial: 1,
+        },
+        PlatformRequest::ClearClipboard { serial: 1 },
+        PlatformRequest::Paste,
+        PlatformRequest::OpenUrl {
+            url: "https://a.b".into(),
+        },
+        PlatformRequest::ShareText { text: "x".into() },
+        PlatformRequest::Haptic(framebind_core::Haptic::Threshold),
+        PlatformRequest::OpenAppSettings,
+    ];
+    let mut last = None;
+    for request in requests {
+        let encoded = encode(request, &mut last, None).expect("encoded");
+        assert!(named.contains(&encoded.kind), "{}", encoded.kind);
     }
 }

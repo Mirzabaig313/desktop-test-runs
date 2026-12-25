@@ -52,7 +52,8 @@ impl Scaffold {
 
     /// Puts the body in a scroll view, in a column padded [`SPACE.l`](SPACE) with its children
     /// [`SPACE.m`](SPACE) apart, for a form that is taller than the screen or than what the
-    /// keyboard leaves.
+    /// keyboard leaves. The scroll view takes the inset of a [`bars_inset`](crate::bars_inset)
+    /// around the scaffold ([`ScrollView::under_bars`](crate::ScrollView::under_bars)).
     pub fn scroll(mut self) -> Self {
         self.scroll = true;
         self
@@ -94,7 +95,8 @@ impl View for Scaffold {
             snackbars,
         } = self;
         let body: Box<dyn View> = if scroll {
-            let view = scroll_view((body.padding(SPACE.l).gap(SPACE.m),));
+            // Under the bars an app floats over its pages (`bars_inset`).
+            let view = scroll_view((body.padding(SPACE.l).gap(SPACE.m),)).under_bars();
             Box::new(match offset {
                 Some(shown) => view.offset(shown),
                 None => view,

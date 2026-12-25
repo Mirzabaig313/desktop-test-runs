@@ -9,7 +9,7 @@ use super::{delivered, reply_with};
 use crate::{HttpsError, MAX_BODY_BYTES, Response, wire};
 
 /// The prefix of a reply line's name.
-const REPLY_PREFIX: &str = "reply-";
+pub(super) const REPLY_PREFIX: &str = "reply-";
 
 /// The prefix of a refused reply line's name.
 const REFUSED_PREFIX: &str = "refused-";
@@ -24,9 +24,9 @@ const FILL: u8 = b'a';
 const MARKER: &str = "framebind-https-reply-secret";
 
 /// The request a reply answers: its kept names, in order, and its body cap.
-struct Asked {
-    kept: &'static [&'static str],
-    max_body_bytes: usize,
+pub(super) struct Asked {
+    pub(super) kept: &'static [&'static str],
+    pub(super) max_body_bytes: usize,
 }
 
 /// A request with no kept name, under the default configuration.
@@ -54,7 +54,7 @@ const LIMITS: Asked = Asked {
 };
 
 /// The request each reply or refused line's comment states.
-fn asked_by(name: &str) -> Option<&'static Asked> {
+pub(super) fn asked_by(name: &str) -> Option<&'static Asked> {
     Some(match name {
         "reply-ok-json" | "reply-status-100" | "reply-status-599" => &NO_KEPT,
         "reply-kept-headers" => &RETRY_AND_ETAG,
@@ -77,14 +77,14 @@ fn asked_by(name: &str) -> Option<&'static Asked> {
 }
 
 /// What a reply line's comment says the reply holds.
-struct Expected {
-    status: u16,
-    headers: Vec<(&'static str, Option<String>)>,
-    body: Vec<u8>,
+pub(super) struct Expected {
+    pub(super) status: u16,
+    pub(super) headers: Vec<(&'static str, Option<String>)>,
+    pub(super) body: Vec<u8>,
 }
 
 /// The reply each reply line's comment states.
-fn expected_by(name: &str) -> Option<Expected> {
+pub(super) fn expected_by(name: &str) -> Option<Expected> {
     let empty = |status| Expected {
         status,
         headers: Vec::new(),
@@ -136,7 +136,7 @@ fn message(name: &str, hex: &str) -> Vec<u8> {
 }
 
 /// The message of the line called `name`.
-fn vector(name: &str) -> Vec<u8> {
+pub(super) fn vector(name: &str) -> Vec<u8> {
     let found: Vec<_> = lines().into_iter().filter(|(n, _)| *n == name).collect();
     assert_eq!(found.len(), 1, "one line is called {name}");
     message(name, found[0].1)

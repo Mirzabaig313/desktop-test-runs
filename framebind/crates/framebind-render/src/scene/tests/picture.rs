@@ -10,7 +10,7 @@ fn a_picture_lands_in_its_kind_and_slot() {
     let mut s = Scene::default();
     s.push_clip(rect(0.0, 0.0, 30.0, 30.0));
     s.push_picture(picture_at(rect(2.0, 2.0, 8.0, 8.0)));
-    assert_eq!(s.instance_counts(), [0, 0, 1, 0, 0, 0]);
+    assert_eq!(s.instance_counts(), [0, 0, 0, 1, 0, 0, 0]);
     assert_eq!(s.batches(), [b(Kind::Picture, 0, 1)]);
     let stored = &s.pictures[0];
     assert_eq!(stored.item.texture, TextureSlot::new(3));

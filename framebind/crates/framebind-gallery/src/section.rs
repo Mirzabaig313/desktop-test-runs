@@ -4,7 +4,7 @@
 use framebind_core::{
     Align, BuildCx, Direction, Edges, ElementId, LayoutStyle, Role, Semantics, View,
 };
-use framebind_widgets::{TopBar, TypeRole, theme_source, top_bar};
+use framebind_widgets::{TopBar, caption, theme_source, top_bar};
 
 use crate::Gallery;
 
@@ -53,20 +53,7 @@ pub(crate) fn section(
 /// separates a section from the one before it.
 fn label_line(cx: &mut BuildCx, label: &'static str, hint: Option<&'static str>) -> ElementId {
     let source = theme_source(cx);
-    let caption = move |cx: &mut BuildCx, content: &'static str, weight: Option<u16>| {
-        cx.text(
-            move || content.to_owned(),
-            move || {
-                let theme = source.get();
-                let mut style = theme.type_scale.get(TypeRole::Caption);
-                if let Some(weight) = weight {
-                    style = style.with_weight(weight);
-                }
-                (style.text_style(), theme.colors.on_surface_muted)
-            },
-        )
-    };
-    let mut parts = vec![caption(cx, label, Some(LABEL_WEIGHT))];
+    let mut parts = vec![caption(label).weight(LABEL_WEIGHT).build(cx)];
     if let Some(hint) = hint {
         let gap = cx.element();
         cx.bind_layout(gap, || LayoutStyle {
@@ -74,7 +61,7 @@ fn label_line(cx: &mut BuildCx, label: &'static str, hint: Option<&'static str>)
             ..LayoutStyle::default()
         });
         parts.push(gap);
-        parts.push(caption(cx, hint, None));
+        parts.push(caption(hint).build(cx));
     }
     let line = cx.element();
     cx.set_children(line, &parts);

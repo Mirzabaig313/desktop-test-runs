@@ -1,5 +1,12 @@
 framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 0000000000009108 T _framebind_host_abi_version
+0000000000006b10 T _framebind_host_accessibility_appear
+0000000000006bd4 T _framebind_host_accessibility_attach
+0000000000006c2c T _framebind_host_accessibility_elements
+0000000000006c80 T _framebind_host_accessibility_flush
+0000000000006cd4 T _framebind_host_accessibility_focused
+0000000000006d08 T _framebind_host_accessibility_hit_test
+0000000000006d9c T _framebind_host_accessibility_report
 0000000000009148 T _framebind_host_attach_layer
 0000000000008dc4 T _framebind_host_back
 0000000000008e3c T _framebind_host_back_swipe
@@ -9,6 +16,7 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 0000000000009214 T _framebind_host_config
 0000000000008ab8 T _framebind_host_copied
 0000000000009298 T _framebind_host_create
+0000000000006d44 T _framebind_host_deliver
 0000000000009318 T _framebind_host_destroy
 0000000000009354 T _framebind_host_detach_layer
 00000000000063d8 T _framebind_host_editor_info
@@ -22,6 +30,7 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 0000000000009b38 T _framebind_host_hover_end
 0000000000009b70 T _framebind_host_insets
 0000000000009c38 T _framebind_host_key
+000000000000a7f0 T _framebind_host_menu_enabled
 0000000000009428 T _framebind_host_next_deadline_ns
 0000000000009470 T _framebind_host_page_dark
 00000000000094a0 T _framebind_host_page_color
@@ -30,9 +39,11 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 0000000000006740 T _framebind_host_request_text
 0000000000009504 T _framebind_host_resize
 0000000000009570 T _framebind_host_scroll
+000000000000aaec T _framebind_host_secondary_click
 0000000000009598 T _framebind_host_set_density
 000000000000979c T _framebind_host_set_device
 00000000000095c8 T _framebind_host_set_display
+0000000000007514 T _framebind_host_set_wake
 0000000000009624 T _framebind_host_submitted_frames
 0000000000006910 T _framebind_host_take_request
 0000000000006964 T _framebind_host_text_view

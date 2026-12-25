@@ -113,3 +113,21 @@ fn another_message_is_no_dpi_change() {
         assert_eq!(dpi_change(msg, words(96, 96), [0, 0, 800, 600]), None);
     }
 }
+
+#[test]
+fn losing_the_focus_or_activation_ends_the_input() {
+    assert!(input_lost(WM_KILLFOCUS, 0));
+    assert!(input_lost(WM_CANCELMODE, 0));
+    // WA_INACTIVE, with the minimised flag in the high word or not.
+    assert!(input_lost(WM_ACTIVATE, 0));
+    assert!(input_lost(WM_ACTIVATE, words(0, 1)));
+}
+
+#[test]
+fn an_activation_keeps_the_input() {
+    // WA_ACTIVE and WA_CLICKACTIVE.
+    assert!(!input_lost(WM_ACTIVATE, 1));
+    assert!(!input_lost(WM_ACTIVATE, 2));
+    assert!(!input_lost(WM_SIZE, 0));
+    assert!(!input_lost(WM_DPICHANGED, 0));
+}

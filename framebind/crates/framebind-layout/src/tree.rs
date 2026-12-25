@@ -51,6 +51,9 @@ pub(crate) struct Node {
     /// How many levels below this node the computations behind its caches went; one past the
     /// last laid-out level when the depth cap cut the subtree. Reset when the node is dirtied.
     pub reach: usize,
+    /// Whether an in-flow descendant has an aspect ratio (see `flex::holds_ratio`); `None`
+    /// until asked, and again whenever the node or a descendant is dirtied.
+    pub holds_ratio: Option<bool>,
     /// Scratch stamp for `set_children` (see [`LayoutTree::stamps`]); meaningless outside it.
     mark: u32,
 }
@@ -111,6 +114,7 @@ impl LayoutTree {
             sizes: Vec::new(),
             cache_depth: 0,
             reach: 0,
+            holds_ratio: None,
             mark: 0,
         };
         if let Some(index) = self.free.pop() {
@@ -161,6 +165,7 @@ impl LayoutTree {
             node.dirty = true;
             node.sizes.clear();
             node.reach = 0;
+            node.holds_ratio = None;
             cur = node.parent;
             steps += 1;
             if steps > self.slots.len() {

@@ -21,16 +21,15 @@
 #                        -Pframebind.labHttpsCa=<absolute path>; the gallery then trusts it for
 #                        localhost alone and allows the plugin that host. A build without it
 #                        carries no such anchor. Never use for a store build.
-#   --codegen            The codegen of the gallery's arm64 library for this build. Default: codegen=
-#                        in scripts/forge/pin.txt. With forge, and only when the app is the gallery
-#                        and arm64-v8a is among the processor types, the script runs
+#   --codegen            The codegen of the arm64 library for this build. Default: codegen= in
+#                        scripts/forge/pin.txt. With forge, and only when the app is the gallery or
+#                        ../mobile/app and arm64-v8a is among the processor types, the script runs
 #                        scripts/forge-pin.sh check, passes Gradle -Pframebind.forgeWrapper and
 #                        -Pframebind.forgePlugin (the plugin then builds through scripts/forge-rustc.sh
 #                        into <workspace>/target/forge, LTO off), and after the build runs
 #                        scripts/forge-units.sh check and reads the APK's arm64 library with the NDK's
 #                        llvm-readelf: no PT_TLS segment, no TLS relocation, .eh_frame and
-#                        .eh_frame_hdr present. Any other app (../mobile/app among them) and an
-#                        x86_64-only build stay on LLVM.
+#                        .eh_frame_hdr present. Any other app and an x86_64-only build stay on LLVM.
 # One build at a time: two builds that compile a changed build-logic at once can fail, so a
 # second invocation exits while the lock folder android/build-logic/.gradle/app-build.lock exists.
 set -euo pipefail
@@ -81,7 +80,7 @@ check_forge_build() {
   cargo_profile=release
   if [ "$profile" = debug ]; then cargo_profile=android-dev; fi
   if ! "$framebind_dir/scripts/forge-units.sh" check "$workspace_dir/target/forge/framebind-forge-units.log" \
-    aarch64-linux-android "$(manifest_value app.rust.crate "$manifest")" "$cargo_profile"; then
+    aarch64-linux-android "$(manifest_value app.rust.crate "$manifest")" "$cargo_profile" "$workspace_dir"; then
     fail_check "a crate of the library was not compiled by forge (scripts/forge-units.sh)"
   fi
   library="lib/arm64-v8a/lib$(manifest_value app.rust.crate "$manifest" | tr - _).so"
@@ -227,8 +226,10 @@ esac
 # The plugin builds and packages exactly these (`abiFilters`, `cargo ndk -t`).
 gradle_props+=("-Pframebind.abis=$(IFS=,; echo "${abis[*]}")")
 
-# forge compiles only the gallery's arm64 library (the first-party app stays on LLVM until its
-# crypto tests pass on forge-built code); the pin's switch, else this build's --codegen.
+# forge compiles the arm64 library of our own two apps, the gallery and the first-party app,
+# whose known-answer, tamper, wrong-key and wipe tests pass on forge-built code (D-PROC-18).
+# The pin's switch, else this build's --codegen.
+first_party_app="$(cd "$framebind_dir/../mobile/app" 2>/dev/null && pwd)" || first_party_app=""
 pin="$framebind_dir/scripts/forge/pin.txt"
 if [ -z "$codegen" ]; then
   if [ ! -f "$pin" ]; then fail_setup "$pin not found"; fi
@@ -239,7 +240,8 @@ if [ -z "$codegen" ]; then
   esac
 fi
 forge=0
-if [ "$codegen" = forge ] && [ "$app_dir" = "$framebind_dir/android/gallery" ] &&
+if [ "$codegen" = forge ] &&
+  { [ "$app_dir" = "$framebind_dir/android/gallery" ] || [ "$app_dir" = "$first_party_app" ]; } &&
   [[ " ${abis[*]} " == *" arm64-v8a "* ]]; then
   forge=1
 fi

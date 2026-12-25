@@ -2,6 +2,7 @@ use super::*;
 use crate::alloc_count::heap_ops;
 use crate::color::Rgba;
 use crate::damage::{DamageTracker, FrameFacts};
+use crate::draw_plan::GlassForm;
 use crate::geometry::Rect;
 use crate::instances::{ColorGlyphInstance, LineInstance, OpaqueInstance, ShadowInstance};
 use crate::pack::{
@@ -638,7 +639,7 @@ fn layered_scene() -> Scene {
 fn pack_numbered(scene: &Scene) -> (Packed, Vec<u8>) {
     let ring = Ring::new(RING_BYTES, 2);
     let mut bytes = vec![0u8; RING_BYTES as usize];
-    let packed = pack_sequenced(&ring, 0, scene, None, |at, data| {
+    let packed = pack_sequenced(&ring, 0, (scene, GlassForm::Fallback), None, |at, data| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     (packed, bytes)
@@ -655,7 +656,8 @@ fn number_of(kind: Kind, packed: &Packed, bytes: &[u8], i: u32) -> Option<u32> {
     let array = packed.arrays[kind_index(kind)];
     match kind {
         Kind::Shadow => Some(read_instance::<ShadowInstance>(bytes, array, i).sequence),
-        Kind::Quad => Some(read_instance::<QuadInstance>(bytes, array, i).sequence),
+        // A glass surface is packed as its fallback quad.
+        Kind::Quad | Kind::Glass => Some(read_instance::<QuadInstance>(bytes, array, i).sequence),
         Kind::Line => Some(read_instance::<LineInstance>(bytes, array, i).sequence),
         Kind::ColorGlyph => Some(read_instance::<ColorGlyphInstance>(bytes, array, i).sequence),
         _ => None,
@@ -799,6 +801,38 @@ fn a_picture_batch_takes_no_number() {
 }
 
 #[test]
+fn a_glass_batch_numbers_each_surface() {
+    // Each surface is drawn as a quad, so it takes a number as a quad does, and the glyph
+    // batches on either side of it have numbers of their own.
+    let ink = |x: f32| Glyph {
+        bounds: rect(x, 0.0, 8.0, 8.0),
+        uv: rect(0.0, 0.0, 8.0, 8.0),
+        color: Rgba(0, 0, 0, 255),
+    };
+    let mut s = Scene::default();
+    s.push_quad(Quad {
+        bounds: rect(0.0, 0.0, 8.0, 8.0),
+        radii: [0.0; 4],
+        fill: Rgba(1, 2, 3, 255),
+        border_width: 0.0,
+        border: Rgba(0, 0, 0, 0),
+    });
+    s.push_glyph(ink(20.0));
+    // The glass starts a layer over the glyph; the glyph after it joins that layer.
+    s.push_glass(crate::test_support::glass_at(rect(40.0, 0.0, 30.0, 10.0)));
+    s.push_glass(crate::test_support::glass_at(rect(80.0, 0.0, 30.0, 10.0)));
+    s.push_glyph(ink(400.0));
+    let batches = s.batches();
+    let kinds: Vec<Kind> = batches.iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, [Kind::Quad, Kind::Glyph, Kind::Glass, Kind::Glyph]);
+    let mut sequencer = Sequencer::new();
+    let firsts: Vec<u32> = batches.iter().map(|b| sequencer.batch(b)).collect();
+    assert_eq!(firsts, [1, 2, 3, 5]);
+    let (packed, bytes) = pack_numbered(&s);
+    assert_eq!(numbers_in_draw_order(&s, &packed, &bytes), [1, 3, 4]);
+}
+
+#[test]
 fn a_batch_starts_at_its_first_number() {
     // The recorder asks for each batch's first number, a glyph batch's from the push constants:
     // what the packer wrote into the batch's instances is that number and the ones after it.
@@ -920,7 +954,7 @@ fn the_stage_off_writes_no_numbers() {
     let s = layered_scene();
     let ring = Ring::new(RING_BYTES, 2);
     let mut bytes = vec![0u8; RING_BYTES as usize];
-    let packed = pack_instances(&ring, 0, &s, |at, data| {
+    let packed = pack_instances(&ring, 0, &s, GlassForm::Fallback, |at, data| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     assert!(!packed.sequenced);
@@ -934,7 +968,7 @@ fn a_frame_that_drops_is_not_numbered() {
     let ring = Ring::new(512, 2);
     let s = layered_scene();
     let mut bytes = vec![0u8; 512];
-    let packed = pack_sequenced(&ring, 0, &s, None, |at, data| {
+    let packed = pack_sequenced(&ring, 0, (&s, GlassForm::Fallback), None, |at, data| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     assert!(packed.dropped);
@@ -967,9 +1001,21 @@ fn numbers_do_not_change_the_hashes() {
         write[at as usize..at as usize + data.len()].copy_from_slice(data);
     };
     let mut plain = DamageTracker::new();
-    let plain_packed = crate::pack::pack_with(&ring, 0, &s, Some((&mut plain, facts())), &mut put);
+    let plain_packed = crate::pack::pack_with(
+        &ring,
+        0,
+        (&s, GlassForm::Fallback),
+        Some((&mut plain, facts())),
+        &mut put,
+    );
     let mut numbered = DamageTracker::new();
-    let numbered_packed = pack_sequenced(&ring, 0, &s, Some((&mut numbered, facts())), &mut put);
+    let numbered_packed = pack_sequenced(
+        &ring,
+        0,
+        (&s, GlassForm::Fallback),
+        Some((&mut numbered, facts())),
+        &mut put,
+    );
     assert!(numbered_packed.sequenced);
     assert_eq!(numbered.hashes(), plain.hashes());
     assert_eq!(numbered.hashes().len(), 8);
@@ -985,7 +1031,7 @@ fn numbering_allocates_nothing() {
     let ops = heap_ops(|| {
         let ordering = std::hint::black_box(frame_ordering(&s));
         assert_eq!(ordering, FrameOrdering::Depth);
-        pack_sequenced(&ring, 0, &s, None, |at, data| {
+        pack_sequenced(&ring, 0, (&s, GlassForm::Fallback), None, |at, data| {
             bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
         });
     });
@@ -996,9 +1042,21 @@ fn numbering_allocates_nothing() {
     let mut write = |at: u64, data: &[u8]| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     };
-    pack_sequenced(&ring, 0, &s, Some((&mut tracker, facts())), &mut write);
+    pack_sequenced(
+        &ring,
+        0,
+        (&s, GlassForm::Fallback),
+        Some((&mut tracker, facts())),
+        &mut write,
+    );
     let tracked = heap_ops(|| {
-        pack_sequenced(&ring, 1, &s, Some((&mut tracker, facts())), &mut write);
+        pack_sequenced(
+            &ring,
+            1,
+            (&s, GlassForm::Fallback),
+            Some((&mut tracker, facts())),
+            &mut write,
+        );
     });
     assert_eq!(tracked, 0, "numbered and hashed");
 }
@@ -1094,6 +1152,7 @@ fn pack_cut_on(
     let mut runs = Vec::new();
     let frame = SplitFrame {
         scene,
+        glass: GlassForm::Fallback,
         surface,
         ordering,
     };
@@ -1423,7 +1482,7 @@ fn a_frame_too_big_packs_unsplit() {
     let (packed, bytes, runs) = pack_cut_on(PHONE, &scene, 400, FrameOrdering::Runs);
     let ring = Ring::new(400, 1);
     let mut plain_bytes = vec![0u8; 400];
-    let plain = pack_with(&ring, 0, &scene, None, |at, data| {
+    let plain = pack_with(&ring, 0, (&scene, GlassForm::Fallback), None, |at, data| {
         plain_bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
     });
     assert!(!packed.split && packed.split_skipped);
@@ -1527,6 +1586,7 @@ fn run_splitting_allocates_nothing() {
         let mut runs: Vec<Run> = Vec::new();
         let frame = SplitFrame {
             scene: &scene,
+            glass: GlassForm::Fallback,
             surface: PHONE,
             ordering,
         };
@@ -1568,7 +1628,7 @@ fn a_split_frame_hashes_like_an_unsplit_one() {
     let plain_packed = pack_with(
         &ring,
         0,
-        &scene,
+        (&scene, GlassForm::Fallback),
         Some((&mut plain, phone_facts())),
         &mut write,
     );
@@ -1576,6 +1636,7 @@ fn a_split_frame_hashes_like_an_unsplit_one() {
         let mut tracker = DamageTracker::new();
         let frame = SplitFrame {
             scene: &scene,
+            glass: GlassForm::Fallback,
             surface: PHONE,
             ordering,
         };
@@ -1600,8 +1661,8 @@ fn unsplit_packers_leave_the_opaque_array_empty() {
     let ring = Ring::new(CUT_RING, 2);
     let mut write = |_: u64, _: &[u8]| {};
     for packed in [
-        pack_instances(&ring, 0, &scene, &mut write),
-        pack_sequenced(&ring, 0, &scene, None, &mut write),
+        pack_instances(&ring, 0, &scene, GlassForm::Fallback, &mut write),
+        pack_sequenced(&ring, 0, (&scene, GlassForm::Fallback), None, &mut write),
     ] {
         assert_eq!(packed.arrays[OPAQUE_ARRAY].1, 0);
         assert!(!packed.split && !packed.split_skipped);

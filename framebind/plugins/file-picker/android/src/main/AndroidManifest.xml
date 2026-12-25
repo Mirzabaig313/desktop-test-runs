@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The file picker plugin declares no permission and no component: ACTION_OPEN_DOCUMENT shows
+     the system's document picker, which grants the app read access to the one document the user
+     picks. The plugin neither requests nor takes a persistable grant. -->
+<manifest />

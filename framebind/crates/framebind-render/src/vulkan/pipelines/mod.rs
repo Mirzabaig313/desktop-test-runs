@@ -291,11 +291,11 @@ impl Pipelines {
 
     /// The pipeline that draws `kind` from `set`: a null handle for a kind of the position or
     /// the clamped set before [`Self::create_position_set`] or [`Self::create_clamped_set`] has
-    /// made it, and in every set for a picture, which no pipeline draws. `VulkanBackend` chooses
-    /// either set only after that call succeeded, and the draw plan draws no picture batch, so a
-    /// draw does not meet the null handle. In the clamped set the line is the one with no clip test,
-    /// which draws only a line that lies inside its clip: a draw of lines takes
-    /// [`Self::line_pipeline`], by each line's route.
+    /// made it, and in every set for glass and a picture, which have no pipeline. `VulkanBackend`
+    /// chooses either set only after that call succeeded, and the draw plan draws a glass batch
+    /// with the quad's pipeline and no picture batch, so a draw does not meet the null handle. In
+    /// the clamped set the line is the one with no clip test, which draws only a line that lies
+    /// inside its clip: a draw of lines takes [`Self::line_pipeline`], by each line's route.
     pub fn pipeline(&self, set: PipelineSet, kind: Kind) -> vk::Pipeline {
         let variant = |variants: &[SetVariant], slots: &[vk::Pipeline]| {
             variants
@@ -313,6 +313,8 @@ impl Pipelines {
         }
         match kind {
             Kind::Shadow => self.shadow,
+            // No glass pipeline is made: the draw plan draws glass with the quad's.
+            Kind::Glass => vk::Pipeline::null(),
             Kind::Quad => self.quad,
             // No picture pipeline is made: the draw plan draws no picture batch.
             Kind::Picture => vk::Pipeline::null(),
@@ -352,6 +354,8 @@ impl Pipelines {
         match pipeline {
             PipelineRef::Kind(set, kind) => self.pipeline(set, kind),
             PipelineRef::Line(route, pass) => self.line_pipeline(route, pass),
+            // No glass pipeline is made: this backend's frames draw every surface as its fallback.
+            PipelineRef::Glass { .. } => vk::Pipeline::null(),
             PipelineRef::PassB(kind) => PASS_B_VARIANTS
                 .iter()
                 .position(|variant| variant.kind == kind)
@@ -423,9 +427,9 @@ impl Pipelines {
             RenderPassUse::ColourOnly,
             "`render_pass` is the colour-only pass"
         );
-        // SAFETY: the caller's contract. The shader reads no descriptor set and the 32-byte push
+        // SAFETY: the caller's contract. The shader reads no descriptor set and the 48-byte push
         // constant block `plain_layout` declares (`the_opaque_shader_is_flat_and_binds_nothing`
-        // and `every_shader_declares_the_32_byte_push_constant` in `tests/shader_layout.rs`), and
+        // and `every_shader_declares_the_48_byte_push_constant` in `tests/shader_layout.rs`), and
         // its vertex inputs are `OPAQUE_LAYOUT`'s (`the_opaque_vertex_reads_32_bytes`). The plan's
         // state has no depth, which the colour-only pass has no attachment for.
         self.opaque_runs = unsafe {
@@ -517,9 +521,9 @@ impl Pipelines {
                     return Ok(());
                 }
                 // SAFETY: the caller's contract. The shader reads no descriptor set and the
-                // 32-byte push constant block `plain_layout` declares
+                // 48-byte push constant block `plain_layout` declares
                 // (`the_opaque_shader_is_flat_and_binds_nothing` and
-                // `every_shader_declares_the_32_byte_push_constant` in `tests/shader_layout.rs`),
+                // `every_shader_declares_the_48_byte_push_constant` in `tests/shader_layout.rs`),
                 // and its vertex inputs are `OPAQUE_LAYOUT`'s (`the_opaque_vertex_reads_32_bytes`).
                 self.opaque_depth = unsafe {
                     create_pipeline(d, self.depth_pass, self.plain_layout, words, layout, state)
@@ -824,8 +828,8 @@ unsafe fn create_variants(
         // darken factor at location 4 so the number is at 5,
         // `colour_glyph_factor_is_four_and_number_five` too), the same
         // `@group`/`@binding` resources (`the_variants_declare_the_same_bindings`,
-        // `a_depth_variant_keeps_bindings_and_flat_outputs`) and the same 32-byte push
-        // constant block (`every_shader_declares_the_32_byte_push_constant`,
+        // `a_depth_variant_keeps_bindings_and_flat_outputs`) and the same 48-byte push
+        // constant block (`every_shader_declares_the_48_byte_push_constant`,
         // `every_depth_variant_validates_and_has_both_stages`) as their base's, all in
         // `tests/shader_layout.rs` and `pipelines/pass_b/tests.rs`, so the base's pipeline layout
         // fits them.

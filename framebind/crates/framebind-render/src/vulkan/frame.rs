@@ -25,6 +25,7 @@ use super::{VulkanBackend, WAIT_TIMEOUT_NS, vk_err};
 use crate::backend::{Atlas, FrameStats, RenderError, TextureUpload, WARN_RING_OVERFLOW};
 use crate::color::Rgba;
 use crate::damage::FrameFacts;
+use crate::draw_plan::GlassForm;
 use crate::draw_plan::{
     BindLayout, DrawPlan, FrameLayout, PackRequest, PackedFrame, PackingAsk, SEQUENCE_BASE_OFFSET,
     SkippedFrame, Step, choose_packing, lab_users_run, opaque_path_ready, pack_frame, plan_draws,
@@ -570,10 +571,10 @@ impl VulkanBackend {
                 occlusion.start_frame(d, cmd, fi);
             }
             if let Some(atlas) = self.atlas.as_mut() {
-                atlas.record_uploads(d, cmd, staging_buffer, &grey.regions, grey.clear);
+                atlas.record_uploads(d, cmd, staging_buffer, grey);
             }
             if let Some(atlas) = self.color_atlas.as_mut() {
-                atlas.record_uploads(d, cmd, staging_buffer, &color.regions, color.clear);
+                atlas.record_uploads(d, cmd, staging_buffer, color);
             }
             if let Some(retention) = self
                 .retention
@@ -905,6 +906,7 @@ impl VulkanBackend {
             layout: packed.layout,
             set: pipeline_set,
             atlases,
+            glass: GlassForm::Fallback,
             counts: packed.offsets.map(|(_, count)| count),
             runs: packed.runs,
             routes: &self.line_routes,
@@ -1097,6 +1099,7 @@ impl VulkanBackend {
             ring: &self.ring,
             frame: fi as u32,
             scene,
+            glass: GlassForm::Fallback,
             packing,
             // Read only by a split frame, which has a surface.
             surface: surface.unwrap_or(Size { w: 0, h: 0 }),

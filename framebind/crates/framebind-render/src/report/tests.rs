@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use super::*;
 use crate::color::Rgba;
-use crate::cost::COST_CALLS;
+use crate::cost::{COST_CALLS, GlassCost};
 use crate::geometry::Rect;
 use crate::scene::Quad;
 
@@ -24,10 +24,19 @@ fn sample() -> FrameReport {
     cost.batches = 12;
     cost.draws = 13;
     cost.clip_runs = 14;
+    let mut glass = GlassCost::new();
+    glass.surfaces = 16;
+    glass.backdrop_instances = 17;
+    glass.backdrop_area_px = 180.0;
+    glass.blur_area_px = 190.0;
+    glass.composite_area_px = 200.0;
+    glass.reused = 21;
+    cost.glass = glass;
     let mut report = FrameReport::new();
     report.ui_ns = 300_000;
     report.render_ns = 120_000;
     report.gpu_ns = Some(90_000);
+    report.glass_gpu_ns = Some(40_000);
     report.replay_median_ns = Some(70_000);
     report.damage_pixels = Some(24_336);
     report.hidden_pixels = Some(51_234);
@@ -162,6 +171,7 @@ fn the_line_has_one_key_per_field() {
         ui_ns,
         render_ns,
         gpu_ns,
+        glass_gpu_ns,
         replay_median_ns,
         damage_pixels,
         hidden_pixels,
@@ -183,6 +193,7 @@ fn the_line_has_one_key_per_field() {
         batches,
         draws,
         clip_runs,
+        glass,
     } = cost;
     let mut want: Vec<(String, String)> = vec![
         ("ui_ns".into(), ui_ns.to_string()),
@@ -224,6 +235,36 @@ fn the_line_has_one_key_per_field() {
         want.push((format!("{name}_instances"), instances.to_string()));
         want.push((format!("{name}_area_px"), format!("{area_px:.0}")));
     }
+    // Named in full, so a field added to the glass cost is a compile error here too.
+    let GlassCost {
+        surfaces,
+        backdrop_instances,
+        backdrop_area_px,
+        blur_area_px,
+        composite_area_px,
+        reused,
+    } = glass;
+    want.extend([
+        ("glass_surfaces".into(), surfaces.to_string()),
+        (
+            "glass_backdrop_instances".into(),
+            backdrop_instances.to_string(),
+        ),
+        (
+            "glass_backdrop_area_px".into(),
+            format!("{backdrop_area_px:.0}"),
+        ),
+        ("glass_blur_area_px".into(), format!("{blur_area_px:.0}")),
+        (
+            "glass_composite_area_px".into(),
+            format!("{composite_area_px:.0}"),
+        ),
+        ("glass_reused".into(), reused.to_string()),
+        (
+            "glass_gpu_ns".into(),
+            glass_gpu_ns.expect("sample has one").to_string(),
+        ),
+    ]);
     assert_eq!(tokens(&sample()), want);
 }
 
@@ -268,7 +309,7 @@ fn on(
         kept,
         extent,
         SIZE,
-        ClipRouting::FragmentTest,
+        (ClipRouting::FragmentTest, GlassForm::Fallback),
     )
 }
 
@@ -284,7 +325,7 @@ fn a_report_off_computes_no_cost() {
             Some(&scene),
             None,
             SIZE,
-            ClipRouting::FragmentTest,
+            (ClipRouting::FragmentTest, GlassForm::Fallback),
         );
     });
     assert_eq!(report, None);
@@ -344,12 +385,15 @@ fn the_cost_follows_the_routing_in_use() {
     let by = |routing| {
         FrameReport::of_kept_frame(true, 0, None, Some(&scene), None, SIZE, routing).expect("on")
     };
-    let tested = by(ClipRouting::FragmentTest);
+    let tested = by((ClipRouting::FragmentTest, GlassForm::Fallback));
     assert_eq!(tested.cost, scene.cost(SIZE));
     assert!(tested.cost.outside_clip.area_px > 0.0, "{:?}", tested.cost);
-    let cut = by(clamped);
+    let cut = by((clamped, GlassForm::Fallback));
     assert_eq!(cut.cost.outside_clip.area_px, 0.0);
-    assert_eq!(cut.cost, scene.cost_routed(SIZE, clamped));
+    assert_eq!(
+        cut.cost,
+        scene.cost_routed(SIZE, clamped, GlassForm::Fallback)
+    );
 }
 
 #[test]
@@ -360,4 +404,17 @@ fn no_kept_scene_gives_an_empty_cost() {
     });
     assert_eq!(calls, 0);
     assert_eq!(calls_report.expect("on").cost, FrameCost::new());
+}
+
+#[test]
+fn the_report_line_ends_with_the_glass() {
+    let line = sample().to_string();
+    assert!(
+        line.ends_with(
+            " glass_surfaces=16 glass_backdrop_instances=17 glass_backdrop_area_px=180 \
+             glass_blur_area_px=190 glass_composite_area_px=200 glass_reused=21 \
+             glass_gpu_ns=40000"
+        ),
+        "{line}"
+    );
 }

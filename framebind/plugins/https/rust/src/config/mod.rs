@@ -2,6 +2,8 @@
 
 pub(crate) mod host;
 
+use std::fmt;
+
 use crate::error::ConfigError;
 use crate::limits::{
     DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_DEADLINE_MS, MAX_ALLOWED_HOSTS, MAX_BODY_BYTES,
@@ -57,10 +59,70 @@ pub(crate) struct AllowedHost {
     pub(crate) port: u16,
 }
 
-/// A configuration that passed the check: its entries as (host, port) pairs, and its limits.
+/// The hosts and ports a request may go to, each pair once, in the grammar of
+/// `HttpsConfig::allowed_hosts`: `Https::new` checks an app's list into one, and a platform half
+/// written in Rust makes its own with [`AllowedHosts::new`] and checks each request it reads
+/// against it (`WireRequest::check`). Holds names and ports only, never a request. Kotlin twin
+/// `AllowedHosts`.
+#[derive(Clone)]
+pub struct AllowedHosts {
+    pairs: Vec<AllowedHost>,
+}
+
+impl AllowedHosts {
+    /// The allowed pairs of `entries`, each `host` (port 443) or `host:port`, as
+    /// `HttpsConfig::allowed_hosts` documents them. Kotlin twin `AllowedHosts.of`.
+    ///
+    /// # Errors
+    ///
+    /// `ConfigError::NoHost` for no entry, `ConfigError::TooManyHosts` for more than
+    /// `MAX_ALLOWED_HOSTS`, and `ConfigError::BadHost` for an entry outside the grammar or a
+    /// pair named twice (`host` and `host:443` are one pair).
+    pub fn new(entries: &[&str]) -> Result<AllowedHosts, ConfigError> {
+        let pairs = check_hosts(entries)?;
+        Ok(AllowedHosts { pairs })
+    }
+
+    /// The pair of `host`, already in lower case, and `port`, if one is allowed. The port is
+    /// compared as the `u32` the wire carries, so no value is cut to 16 bits first. Every pair
+    /// passed the grammar, so a match is a DNS name and a port of 1 to 65535.
+    pub(crate) fn find(&self, host: &str, port: u32) -> Option<&AllowedHost> {
+        self.pairs
+            .iter()
+            .find(|allowed| allowed.host == host && u32::from(allowed.port) == port)
+    }
+
+    /// Whether `host`, in lower case, and `port` are one of the pairs. Kotlin twin
+    /// `AllowedHosts.allows`.
+    pub fn allows(&self, host: &str, port: u32) -> bool {
+        self.find(host, port).is_some()
+    }
+
+    /// The pairs, in the order of the entries.
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &AllowedHost> {
+        self.pairs.iter()
+    }
+
+    /// The number of pairs.
+    pub(crate) fn len(&self) -> usize {
+        self.pairs.len()
+    }
+}
+
+/// The number of pairs; never a host or a port.
+impl fmt::Debug for AllowedHosts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AllowedHosts")
+            .field("pairs", &self.pairs.len())
+            .finish()
+    }
+}
+
+/// A configuration that passed the check: its allowed pairs, and its limits.
 #[derive(Debug)]
 pub(crate) struct CheckedConfig {
-    pub(crate) hosts: Vec<AllowedHost>,
+    pub(crate) hosts: AllowedHosts,
     pub(crate) connect_timeout_ms: u32,
     pub(crate) deadline_ms: u32,
     pub(crate) max_body_bytes: usize,
@@ -68,7 +130,9 @@ pub(crate) struct CheckedConfig {
 
 /// Checks `config`: the host list, then each limit.
 pub(crate) fn check(config: HttpsConfig) -> Result<CheckedConfig, ConfigError> {
-    let hosts = check_hosts(&config.allowed_hosts)?;
+    let hosts = AllowedHosts {
+        pairs: check_hosts(&config.allowed_hosts)?,
+    };
     if !(1..=MAX_CONNECT_TIMEOUT_MS).contains(&config.connect_timeout_ms) {
         return Err(ConfigError::ConnectTimeout);
     }
@@ -88,7 +152,7 @@ pub(crate) fn check(config: HttpsConfig) -> Result<CheckedConfig, ConfigError> {
 
 /// The entries as (host, port) pairs, in order; a duplicate pair is refused, so `host` and
 /// `host:443` cannot both be listed.
-fn check_hosts(entries: &[String]) -> Result<Vec<AllowedHost>, ConfigError> {
+fn check_hosts<S: AsRef<str>>(entries: &[S]) -> Result<Vec<AllowedHost>, ConfigError> {
     if entries.is_empty() {
         return Err(ConfigError::NoHost);
     }
@@ -97,7 +161,7 @@ fn check_hosts(entries: &[String]) -> Result<Vec<AllowedHost>, ConfigError> {
     }
     let mut hosts: Vec<AllowedHost> = Vec::with_capacity(entries.len());
     for entry in entries {
-        let (host, port) = host::parse_entry(entry).ok_or(ConfigError::BadHost)?;
+        let (host, port) = host::parse_entry(entry.as_ref()).ok_or(ConfigError::BadHost)?;
         if hosts
             .iter()
             .any(|seen| seen.host == host && seen.port == port)

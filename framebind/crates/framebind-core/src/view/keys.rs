@@ -1,7 +1,9 @@
-//! Keys a focused element claims: [`BuildCx::on_key`].
+//! Keys a focused element claims ([`BuildCx::on_key`]), and the ones a text field gives up while its
+//! own menu shows ([`BuildCx::on_menu_key`]).
 
 use super::{BuildCx, owned};
-use crate::element::{ElementId, KeyHandler};
+use crate::element::{ElementId, KeyHandler, MenuKeys};
+use crate::reactive::Memo;
 use crate::text_input::KeyEvent;
 
 impl BuildCx<'_> {
@@ -17,7 +19,8 @@ impl BuildCx<'_> {
     /// [disabled](crate::Semantics::disabled), or has an [enabled value](Self::bind_enabled)
     /// that reads false. A repeat of a held key reaches `f` with [`KeyEvent::repeat`] set.
     ///
-    /// The order `key_event` tries a key in: Tab; the context-menu key's
+    /// The order `key_event` tries a key in: the keys of a focused field's menu while it shows
+    /// ([`on_menu_key`](Self::on_menu_key)); Tab; the context-menu key's
     /// [`on_context_key`](Self::on_context_key) handler; the focused field's own keys; these
     /// claims; the [adjustable keys](Self::on_adjust); the arrows' focus moves (a focus group's
     /// among them); Enter and Space on the focused element; [shortcuts](Self::on_shortcut).
@@ -37,5 +40,42 @@ impl BuildCx<'_> {
         }
         // The replaced (or refused) handler is dropped with no borrow held.
         drop(handler);
+    }
+
+    /// Offers `f` the keys that work a menu while the text input `field` has the focus and `shown`
+    /// reads true, before the field and before Tab: so the menu a field opens is used from the
+    /// keyboard, and the field keeps the focus and its selection. `f` returns true when it takes
+    /// the key; false lets the key go on as ever. `shown` is the menu's own state.
+    ///
+    /// The keys are Up, Down, Left, Right, Home, End, Enter, Escape and Space, each with no
+    /// modifier held. Tab is never one: it moves the focus on, which closes the menu. An Escape
+    /// `f` takes while `shown` stays true goes on as if the menu had no handler, so a menu that
+    /// does not hide never holds Escape. No other key comes here: **a character typed into the
+    /// field, a secret field's above all, never reaches `f`**. A menu that closes on typing follows
+    /// the field's buffer.
+    ///
+    /// `f` is not asked while `shown` reads false, while the field composes (an input method has
+    /// the keys then), while `field` is disabled or behind a shown
+    /// [modal](crate::Semantics::modal) element, and for a `field` that is no
+    /// [text input](Self::text_input). A repeat of a held key comes with [`KeyEvent::repeat`] set.
+    /// A platform that gives a field's Escape or Space to something else first asks
+    /// [`App::menu_keys_wanted`](crate::App::menu_keys_wanted).
+    ///
+    /// One handler per element: a later call replaces the earlier one, which is dropped.
+    pub fn on_menu_key(
+        &mut self,
+        field: ElementId,
+        shown: Memo<bool>,
+        f: impl FnMut(KeyEvent) -> bool + 'static,
+    ) {
+        let mut keys = Some(Box::new(MenuKeys {
+            shown,
+            handler: Some(Box::new(owned(f))),
+        }));
+        if let Some(element) = self.tree.borrow_mut().elements.get_mut(field) {
+            std::mem::swap(&mut element.menu_keys, &mut keys);
+        }
+        // The replaced (or refused) handler is dropped with no borrow held.
+        drop(keys);
     }
 }

@@ -5,10 +5,11 @@ use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::fake::{FakeSystem, RunMode, TempFolder, non_utf8_argument};
+use super::fake::{FakeSystem, RunMode, TempFolder, non_utf8_argument, with_slashes};
 use super::{
-    Captured, Invocation, MAX_CAPTURE_BYTES, MAX_INPUT_LINE_BYTES, MAX_READ_BYTES, Os, RealSystem,
-    Status, System, read_answer, read_capped,
+    Captured, ErrorTo, FirstEnd, Invocation, MAX_CAPTURE_BYTES, MAX_INPUT_LINE_BYTES,
+    MAX_LINE_BYTES, MAX_READ_BYTES, Os, RealSystem, Status, System, read_answer, read_capped,
+    read_lines,
 };
 
 #[test]
@@ -165,6 +166,49 @@ fn the_fake_records_and_answers_invocations() {
     let status = fake.stream(&invocation).expect("answered");
     assert!(status.succeeded());
     assert_eq!(fake.invocations(), [invocation.clone(), invocation]);
+}
+
+#[test]
+fn a_unix_run_is_recorded_with_slashes() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.answer(
+        "/bin/cargo",
+        &["--path", "/work/plugin/rust"],
+        Captured::exited(0, "", ""),
+    );
+    // Each path is joined as the code under test joins it, with this machine's separator.
+    let program = Path::new("/bin").join("cargo");
+    let rust = Path::new("/work").join("plugin").join("rust");
+    let run = Invocation::new(program, Path::new("/work").join("app"))
+        .args([OsString::from("--path"), rust.clone().into_os_string()]);
+    fake.run(&run.set("RUST", rust.clone())).expect("answered");
+    let recorded = &fake.invocations()[0];
+    assert_eq!(recorded.program().as_os_str(), "/bin/cargo");
+    assert_eq!(recorded.arguments(), ["--path", "/work/plugin/rust"]);
+    assert_eq!(recorded.folder().as_os_str(), "/work/app");
+    assert_eq!(recorded.variables_set()[0].1, rust, "kept as it was made");
+}
+
+#[test]
+fn a_fake_windows_run_keeps_its_separators() {
+    let argument = r"C:\work\plugin/rust";
+    let fake = fake_answering(r"C:\bin\cargo.exe", &[argument]);
+    fake.run(&Invocation::new(r"C:\bin\cargo.exe", r"C:\work").arg(argument))
+        .expect("answered");
+    let recorded = &fake.invocations()[0];
+    assert_eq!(recorded.program().as_os_str(), r"C:\bin\cargo.exe");
+    assert_eq!(recorded.arguments(), [argument]);
+    assert_eq!(recorded.folder().as_os_str(), r"C:\work");
+}
+
+#[test]
+fn only_the_named_separator_becomes_a_slash() {
+    assert_eq!(with_slashes(r"/a\b/c".as_ref(), '\\'), "/a/b/c");
+    assert_eq!(with_slashes(r"/a\b/c".as_ref(), '/'), r"/a\b/c");
+    assert_eq!(
+        with_slashes(&non_utf8_argument(), '\\'),
+        non_utf8_argument()
+    );
 }
 
 #[test]
@@ -427,4 +471,342 @@ fn the_fake_writes_new_files_only() {
         fake.list_dir(Path::new("/a")).expect_err("refused").kind(),
         ErrorKind::PermissionDenied
     );
+}
+
+#[test]
+fn the_real_port_replaces_a_file_whole() {
+    let folder = TempFolder::new("replace");
+    let file = folder.path().join("settings.gradle.kts");
+    std::fs::write(&file, b"old").expect("the old file");
+    RealSystem.replace(&file, b"new").expect("replaced");
+    assert_eq!(RealSystem.read(&file).expect("read"), b"new");
+    let names = RealSystem.list_dir(folder.path()).expect("listed");
+    assert_eq!(names, [OsString::from("settings.gradle.kts")]);
+}
+
+/// A file cannot be renamed over a folder that holds a file, so the rename step fails after the
+/// temporary file is written: the folder stays as it was, and no temporary file is left.
+#[test]
+fn a_failed_replace_leaves_no_temporary_file() {
+    let folder = TempFolder::new("replace-failed");
+    let blocked = folder.path().join("blocked");
+    std::fs::create_dir_all(blocked.join("inside")).expect("a folder in the way");
+    RealSystem
+        .replace(&blocked, b"new")
+        .expect_err("a folder is not replaced");
+    assert!(blocked.join("inside").is_dir());
+    let names = RealSystem.list_dir(folder.path()).expect("listed");
+    assert_eq!(names, [OsString::from("blocked")]);
+}
+
+#[test]
+fn the_fake_replaces_unless_told_to_refuse() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.file(Path::new("/a/one.txt"), b"old")
+        .file(Path::new("/a/two.txt"), b"old")
+        .refuse_replace(Path::new("/a/two.txt"));
+    fake.replace(Path::new("/a/one.txt"), b"new")
+        .expect("replaced");
+    assert_eq!(fake.read(Path::new("/a/one.txt")).expect("read"), b"new");
+    fake.replace(Path::new("/a/two.txt"), b"new")
+        .expect_err("refused");
+    assert_eq!(fake.read(Path::new("/a/two.txt")).expect("read"), b"old");
+}
+
+/// A link is followed to its target, as `std::fs::canonicalize` does. Unix only, as making a
+/// link needs `std::os::unix::fs::symlink`; lane K's Windows job runs the real port there.
+#[cfg(unix)]
+#[test]
+fn the_real_port_resolves_a_link() {
+    let folder = TempFolder::new("resolve");
+    let target = folder.path().join("target");
+    std::fs::create_dir_all(&target).expect("the target");
+    let link = folder.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).expect("a link");
+    let resolved = RealSystem.resolve(&link).expect("resolved");
+    assert_eq!(resolved, RealSystem.resolve(&target).expect("resolved"));
+    assert!(resolved.ends_with("target"));
+    let missing = RealSystem
+        .resolve(&folder.path().join("missing"))
+        .expect_err("nothing there");
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+}
+
+#[test]
+fn the_fake_resolves_its_links() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.folder(Path::new("/b/c"))
+        .folder(Path::new("/a"))
+        .link(Path::new("/a/l"), Path::new("/b"));
+    assert_eq!(
+        fake.resolve(Path::new("/a/l/c")).expect("resolved"),
+        PathBuf::from("/b/c")
+    );
+    assert_eq!(
+        fake.resolve(Path::new("/a")).expect("resolved"),
+        PathBuf::from("/a")
+    );
+    fake.link(Path::new("/a/gone"), Path::new("/nowhere"));
+    let missing = fake
+        .resolve(Path::new("/a/gone"))
+        .expect_err("nothing there");
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+}
+
+/// Unix only, as a file's mode bits are Unix's; lane K's Windows job runs the real port there.
+#[cfg(unix)]
+#[test]
+fn a_replaced_file_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = TempFolder::new("replace-mode");
+    let file = folder.path().join("framebind-app.properties");
+    std::fs::write(&file, b"old").expect("the old file");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("0600");
+    RealSystem.replace(&file, b"new").expect("replaced");
+    let mode = std::fs::metadata(&file)
+        .expect("metadata")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(RealSystem.read(&file).expect("read"), b"new");
+}
+
+#[test]
+fn a_read_only_file_is_not_replaced() {
+    let folder = TempFolder::new("replace-read-only");
+    let file = folder.path().join("settings.gradle.kts");
+    std::fs::write(&file, b"old").expect("the old file");
+    let mut permissions = std::fs::metadata(&file).expect("metadata").permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions).expect("read only");
+    let refused = RealSystem.replace(&file, b"new").expect_err("refused");
+    assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
+    assert_eq!(RealSystem.read(&file).expect("read"), b"old");
+    let names = RealSystem.list_dir(folder.path()).expect("listed");
+    assert_eq!(names, [OsString::from("settings.gradle.kts")]);
+}
+
+/// Unix only, as making a link needs `std::os::unix::fs::symlink`; lane K's Windows job runs
+/// the real port there.
+#[cfg(unix)]
+#[test]
+fn a_linked_file_is_not_replaced() {
+    let folder = TempFolder::new("replace-link");
+    let target = folder.path().join("target.kts");
+    std::fs::write(&target, b"old").expect("the target");
+    let link = folder.path().join("build.gradle.kts");
+    std::os::unix::fs::symlink(&target, &link).expect("a link");
+    let refused = RealSystem.replace(&link, b"new").expect_err("refused");
+    assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+    assert_eq!(RealSystem.read(&target).expect("read"), b"old");
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .expect("still there")
+            .file_type()
+            .is_symlink()
+    );
+}
+
+/// Every line `read_lines` hands over, as owned text.
+fn lines_of(mut input: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    read_lines(&mut input, &mut |line| found.push(line.to_owned())).expect("read");
+    found
+}
+
+#[test]
+fn lines_come_without_their_endings() {
+    assert_eq!(lines_of(b"a\r\nb\n\nc"), ["a", "b", "", "c"]);
+    assert!(lines_of(b"").is_empty());
+    assert_eq!(lines_of(b"\xffz\n"), ["\u{fffd}z"]);
+}
+
+#[test]
+fn an_overlong_line_is_cut() {
+    let mut input = vec![b'x'; MAX_LINE_BYTES * 3 + 7];
+    input.extend(b"\nnext\n");
+    let found = lines_of(&input);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].len(), MAX_LINE_BYTES);
+    assert_eq!(found[1], "next");
+}
+
+#[test]
+fn a_line_at_the_bound_stays_whole() {
+    let mut input = vec![b'y'; MAX_LINE_BYTES - 1];
+    input.extend(b"\nz\n");
+    let found = lines_of(&input);
+    assert_eq!(found, ["y".repeat(MAX_LINE_BYTES - 1), "z".to_owned()]);
+}
+
+#[test]
+fn the_fake_answers_line_by_line() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.answer(
+        "/usr/bin/nm",
+        &["-u", "/a.out"],
+        Captured::exited(0, "one\ntwo\n", "warning\n"),
+    );
+    let invocation = Invocation::new("/usr/bin/nm", "/work").args(["-u", "/a.out"]);
+    let mut found = Vec::new();
+    let kept = fake
+        .run_lines(&invocation, ErrorTo::Kept, &mut |line| {
+            found.push(line.to_owned());
+        })
+        .expect("answered");
+    assert_eq!(found, ["one", "two"]);
+    assert!(kept.status.succeeded());
+    assert!(kept.output.is_empty());
+    assert_eq!(kept.error_lines(), ["warning"]);
+    let terminal = fake
+        .run_lines(&invocation, ErrorTo::Terminal, &mut |_| {})
+        .expect("answered");
+    assert!(terminal.error.is_empty());
+    assert_eq!(fake.recorded().len(), 2);
+}
+
+#[test]
+fn the_real_port_reads_lines() {
+    let folder = TempFolder::new("lines");
+    let mut count = 0_usize;
+    let kept = RealSystem
+        .run_lines(
+            &Invocation::new(this_test_binary(), folder.path()).arg("--help"),
+            ErrorTo::Kept,
+            &mut |_| count += 1,
+        )
+        .expect("the test binary runs");
+    assert!(kept.status.succeeded());
+    assert!(count > 0);
+    let refused = RealSystem
+        .run_lines(
+            &Invocation::new(this_test_binary(), folder.path()).arg("--no-such-option"),
+            ErrorTo::Kept,
+            &mut |_| {},
+        )
+        .expect("the test binary runs");
+    assert!(!refused.status.succeeded());
+    assert!(!refused.error.is_empty());
+}
+
+#[test]
+fn the_real_port_removes_a_folder() {
+    let folder = TempFolder::new("remove");
+    let target = folder.path().join("out");
+    std::fs::create_dir_all(target.join("inner")).expect("folders");
+    std::fs::write(target.join("inner/file"), b"x").expect("file");
+    RealSystem.remove_dir_all(&target).expect("removed");
+    assert!(!target.exists());
+    RealSystem
+        .remove_dir_all(&target)
+        .expect("a folder that is not there is already removed");
+}
+
+/// Unix only, as making a link needs `std::os::unix::fs::symlink`.
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_unlinked_not_followed() {
+    let folder = TempFolder::new("remove-link");
+    let kept = folder.path().join("kept");
+    std::fs::create_dir_all(&kept).expect("folder");
+    std::fs::write(kept.join("file"), b"x").expect("file");
+    let link = folder.path().join("link");
+    std::os::unix::fs::symlink(&kept, &link).expect("a link");
+    RealSystem.remove_dir_all(&link).expect("removed");
+    assert!(std::fs::symlink_metadata(&link).is_err());
+    assert!(kept.join("file").is_file());
+}
+
+#[test]
+fn the_fake_removes_a_folder() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.file(Path::new("/app/out/a/b.txt"), b"x")
+        .file(Path::new("/app/out2/c.txt"), b"y");
+    fake.remove_dir_all(Path::new("/app/out")).expect("removed");
+    assert!(!fake.exists(Path::new("/app/out")));
+    assert!(!fake.exists(Path::new("/app/out/a/b.txt")));
+    assert!(fake.is_file(Path::new("/app/out2/c.txt")));
+}
+
+#[test]
+fn the_fake_keeps_private_files_apart_and_removes_them() {
+    let fake = FakeSystem::new(Os::MacOs);
+    let secret = Path::new("/app/.secret");
+    fake.write_private(secret, b"x").expect("written");
+    assert!(fake.is_private(secret));
+    assert_eq!(
+        fake.write_private(secret, b"y").expect_err("exists").kind(),
+        ErrorKind::AlreadyExists
+    );
+    fake.write(Path::new("/app/plain"), b"z").expect("written");
+    assert!(!fake.is_private(Path::new("/app/plain")));
+    fake.remove_file(secret).expect("removed");
+    assert!(!fake.exists(secret));
+    fake.remove_file(secret).expect("already removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_real_port_makes_a_file_for_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = TempFolder::new("private");
+    let file = folder.path().join("secret");
+    RealSystem.write_private(&file, b"team").expect("written");
+    let mode = std::fs::metadata(&file)
+        .expect("exists")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(std::fs::read(&file).expect("read"), b"team");
+    assert_eq!(
+        RealSystem
+            .write_private(&file, b"again")
+            .expect_err("exists")
+            .kind(),
+        ErrorKind::AlreadyExists
+    );
+    RealSystem.remove_file(&file).expect("removed");
+    assert!(!file.exists());
+    RealSystem.remove_file(&file).expect("already removed");
+}
+
+#[test]
+fn the_fake_follows_the_log_then_the_app() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.answer("/usr/bin/log", &["stream"], Captured::exited(0, "", ""));
+    fake.answer("/app/hello", &[], Captured::exited(3, "", ""));
+    let log = Invocation::new("/usr/bin/log", "/work").arg("stream");
+    let app = Invocation::new("/app/hello", "/work");
+    let followed = fake.follow(&app, &log).expect("both answered");
+    assert_eq!(followed.first, FirstEnd::App);
+    assert_eq!(followed.app.code, Some(3));
+    assert_eq!(followed.log.code, Some(0));
+    assert_eq!(
+        fake.recorded(),
+        [(RunMode::Followed, log), (RunMode::Followed, app)],
+        "the log is started first"
+    );
+}
+
+#[test]
+fn the_fake_ends_with_a_failed_log() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.answer("/usr/bin/log", &[], Captured::exited(2, "", ""));
+    fake.answer("/app/hello", &[], Captured::exited(0, "", ""));
+    let log = Invocation::new("/usr/bin/log", "/work");
+    let app = Invocation::new("/app/hello", "/work");
+    assert_eq!(
+        fake.follow(&app, &log).expect("both answered").first,
+        FirstEnd::Log
+    );
+}
+
+#[test]
+fn the_fake_refuses_an_unsafe_batch_follow() {
+    let fake = FakeSystem::new(Os::Windows);
+    let batch = Invocation::new("C:\\t\\tool.bat", "C:\\").arg("a&b");
+    let app = Invocation::new("C:\\app.exe", "C:\\");
+    let error = fake.follow(&app, &batch).expect_err("refused");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert!(fake.recorded().is_empty());
 }

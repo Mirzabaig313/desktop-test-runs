@@ -25,27 +25,30 @@ const DRAWN: &str = "abcdefgh";
 
 /// The heap operations of the frame that shows a text of eight glyphs the atlas holds, at the
 /// same sub-pixel positions as `DRAWN`'s: the repaint and the eight quads, nothing rasterised.
-const KNOWN_GLYPHS_OPS: u64 = 17;
+/// 17 before the runtime kept its lists' room (2026-12-17): the binding's rerun made 8, and
+/// every frame below is 8 lower for it. 2 lower again since the reveal's `set` reuses its box
+/// (2026-12-18).
+const KNOWN_GLYPHS_OPS: u64 = 7;
 
 /// The same frame when one of the eight glyphs is new: the base plus one outline glyph at
 /// 17 px rasterised and its atlas upload, 2 operations: recorded with swash 0.2.10, and the same
-/// with read-fonts' outline filled by zeno, whose lists and scratch the painter keeps.
-const ONE_NEW_GLYPH_OPS: u64 = 19;
+/// with read-fonts' outline filled by `raster/fill`, whose lists and grid the painter keeps.
+const ONE_NEW_GLYPH_OPS: u64 = 9;
 
 /// The same frame when all eight glyphs are new. The cost is not linear in the glyphs: 1, 2,
 /// 4, 5 and 8 new glyphs add 2, 3, 5, 7 and 12 over the base (measured with the texts
 /// `abcdefgQ`, `abcdefQR`, `abcdQRST`, `abcQRSTU`, `QRSTUVWX`), about one per glyph plus the
 /// steps where the frame's lists grow.
-const EIGHT_NEW_GLYPHS_OPS: u64 = 29;
+const EIGHT_NEW_GLYPHS_OPS: u64 = 19;
 
 /// In the same app, after a frame that showed one new glyph: the frame that shows a second
 /// text with one new glyph. It is 2 over `LATER_KNOWN_FRAME_OPS`, as the first such frame is
 /// over its base: the cost comes with every frame that rasterises, not once per painter.
-const LATER_MISS_FRAME_OPS: u64 = 14;
+const LATER_MISS_FRAME_OPS: u64 = 4;
 
 /// In the same app, after a frame that showed one new glyph: the frame that shows a second
 /// text whose glyphs the atlas holds (the base of `LATER_MISS_FRAME_OPS`).
-const LATER_KNOWN_FRAME_OPS: u64 = 12;
+const LATER_KNOWN_FRAME_OPS: u64 = 2;
 
 /// Placed at `(x, y)` dp, `w` dp wide and `height` high. A text's height is `Auto`, so the
 /// layout pass measures it, culled or not.

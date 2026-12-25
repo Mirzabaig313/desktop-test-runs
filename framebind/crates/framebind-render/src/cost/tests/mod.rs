@@ -387,7 +387,7 @@ fn cost_allocates_nothing() {
         radii: [4.0; 4],
         ..plain(rect(0.0, 0.0, 50.0, 50.0), 128)
     });
-    assert_eq!(s.instance_counts(), [1, 2, 0, 1, 1, 1]);
+    assert_eq!(s.instance_counts(), [1, 0, 2, 0, 1, 1, 1]);
     let mut c = FrameCost::default();
     assert_eq!(heap_ops(|| c = s.cost(SURFACE)), 0);
     assert_eq!(c.instances, 6);
@@ -629,8 +629,12 @@ fn a_kept_line_count_bounds_the_runs() {
     let surface = Size { w: 64, h: 64 };
     let s = mixed_batch();
     let draws = |kept| {
-        s.cost_routed(surface, ClipRouting::Clamped { kept_lines: kept })
-            .draws
+        s.cost_routed(
+            surface,
+            ClipRouting::Clamped { kept_lines: kept },
+            GlassForm::Fallback,
+        )
+        .draws
     };
     assert_eq!((draws(5), draws(3), draws(1), draws(0)), (4, 3, 1, 1));
     assert_eq!(draws(u32::MAX), s.cost_for(surface, &CLAMPED).draws);
@@ -656,4 +660,5 @@ fn cost_for_allocates_nothing() {
     );
 }
 
+mod glass;
 mod opaque;

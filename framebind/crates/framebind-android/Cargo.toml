@@ -3,8 +3,14 @@ name = "framebind-android"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The Android host of Framebind: the JNI entry points and the UI-thread host that run a Framebind app in an Android activity."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "android", "jni", "ui", "host"]
+categories = ["os::android-apis", "gui"]
 
 # A library: an app's `cdylib` (such as `framebind-gallery-android`) links it and declares its root view
 # with `framebind_android::app!`; the JNI entry points are exported from that library.
@@ -16,7 +22,13 @@ crate-type = ["rlib"]
 # The accessibility bridge (`a11y`): the tree types and handler traits, and the Android adapter.
 # Not Android-only, so the host's accessibility tests run on the build machine.
 accesskit.workspace = true
-accesskit_android.workspace = true
+# AccessKit's low-level Android adapter, which turns `accesskit::TreeUpdate`s into
+# `AccessibilityNodeInfo`s and events for TalkBack: our fork of `accesskit_android` 0.9.1, under a
+# name of its own so that it reaches every app (its PATCHES.md). The library's name is
+# `accesskit_android`. Brings jni 0.21.1 (re-exported as `accesskit_android::jni`) beside our
+# 0.22.4; both sit on jni-sys 0.3.1/0.4, so a `jobject` is the same type in both.
+# (MIT OR Apache-2.0) AND BSD-3-Clause.
+framebind-accesskit-android = { path = "../../vendor/accesskit_android", version = "0.1.0" }
 framebind-core = { path = "../framebind-core", version = "0.1.0" }
 framebind-host = { path = "../framebind-host", version = "0.1.0" }
 framebind-render = { path = "../framebind-render", version = "0.1.0" }

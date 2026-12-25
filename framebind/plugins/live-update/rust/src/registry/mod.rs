@@ -9,15 +9,18 @@
 //! No `RefCell` borrow is held while a signal is set or a call is made. Every call of the plugin
 //! runs inside the plugin's own scope, so a screen's scope ending never cancels one.
 
+pub(crate) mod end_timer;
 mod pacing;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use framebind_core::{
     Scope, Signal, UiSender, app_local, create_root_scope, create_scope, signal, ui_channel,
 };
 
+use self::end_timer::EndTimer;
 use crate::handle::LiveUpdate;
 use crate::limits::MAX_LIVE_UPDATES;
 use crate::wipe::Wiped;
@@ -32,15 +35,28 @@ pub(crate) enum Wake {
     ShowAgain(u32),
     /// An end that was answered busy is sent again; the count is the sends made again so far.
     EndAgain(End, u32),
+    /// The ends that are owed are sent again.
+    SendOwed,
 }
 
 /// What an end addresses.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum End {
     One(u32),
     /// An end-all, with the ids of the live updates it closed. A busy end-all is sent again as
-    /// one end for each of them, so the retry cannot cancel a live update started after it.
+    /// one end for each of them, so the retry cannot cancel a live update started after it. With
+    /// no id it is for what an earlier run of the app left, and is sent again as it is while no
+    /// live update is shown.
     All(Vec<u32>),
+}
+
+/// An end that a full queue refused more than `MAX_BUSY_RETRIES` times in a row: what it is for may
+/// still be on screen, so it is kept until the platform half takes it.
+struct OwedEnd {
+    /// One live update, or an end-all with no id.
+    end: End,
+    /// It was sent again and is not answered.
+    is_sent: bool,
 }
 
 /// The plugin's scope, which nothing owns, and the sender of its receiver.
@@ -48,6 +64,7 @@ pub(crate) enum End {
 struct Plugin {
     scope: Scope,
     wake: UiSender<Wake>,
+    timer: Arc<EndTimer>,
 }
 
 /// One live update.
@@ -56,8 +73,8 @@ struct Slot {
     /// Owns `state`; a child of the plugin's scope, disposed with the slot.
     scope: Scope,
     state: Signal<LiveState>,
-    /// Set by the handle's `Drop` when its send was refused, so the next `start` still releases
-    /// the slot.
+    /// Set by the handle's `Drop` when its send was refused: the plugin releases the slot when it
+    /// next runs.
     lost: Rc<Cell<bool>>,
     /// The newest content, waiting to be sent. A newer one replaces it. The slot holds the
     /// content's texts, which is why they are wiped when they drop or are replaced; each send
@@ -82,7 +99,26 @@ struct Slot {
 struct Inner {
     plugin: Option<Plugin>,
     slots: Vec<Slot>,
+    /// The ends that are kept. Each id counts as one of the `MAX_LIVE_UPDATES`, and an end-all
+    /// with no id is here at most once.
+    owed: Vec<OwedEnd>,
     next_id: u32,
+}
+
+impl Inner {
+    /// The live updates that hold a slot, and the ended ones whose end is owed.
+    fn live_count(&self) -> usize {
+        let is_apart = |owed: &&OwedEnd| match owed.end {
+            End::One(id) => !self.slots.iter().any(|slot| slot.id == id),
+            End::All(_) => false,
+        };
+        self.slots.len() + self.owed.iter().filter(is_apart).count()
+    }
+
+    fn holds_id(&self, id: u32) -> bool {
+        self.slots.iter().any(|slot| slot.id == id)
+            || self.owed.iter().any(|owed| owed.end == End::One(id))
+    }
 }
 
 /// The state of every live update of the app. The private key of its `app_local` value.
@@ -105,7 +141,8 @@ impl Registry {
         }
         let scope = create_root_scope();
         let wake = scope.run(|| ui_channel(|wake: Wake| registry().wake(wake)));
-        let plugin = Plugin { scope, wake };
+        let timer = EndTimer::new();
+        let plugin = Plugin { scope, wake, timer };
         self.inner.borrow_mut().plugin = Some(plugin.clone());
         plugin
     }
@@ -115,7 +152,7 @@ impl Registry {
         // From here every path drops the content wiped, a refused one included.
         let content = Wiped::new(content);
         content.validate()?;
-        self.release_lost();
+        self.catch_up();
         let live = self.add_slot(content)?;
         self.pump(live.id());
         Ok(live)
@@ -123,7 +160,7 @@ impl Registry {
 
     fn add_slot(&self, content: Wiped<LiveContent>) -> Result<LiveUpdate, LiveUpdateError> {
         let plugin = self.plugin();
-        if self.inner.borrow().slots.len() >= MAX_LIVE_UPDATES {
+        if self.inner.borrow().live_count() >= MAX_LIVE_UPDATES {
             return Err(LiveUpdateError::TooManyLiveUpdates);
         }
         let id = self.next_free_id();
@@ -143,7 +180,7 @@ impl Registry {
             posted: false,
             shown_once: false,
         });
-        Ok(LiveUpdate::new(id, state, plugin.wake, lost))
+        Ok(LiveUpdate::new(id, state, plugin.wake, plugin.timer, lost))
     }
 
     /// The next id no live update holds. Ids count up and wrap.
@@ -152,7 +189,7 @@ impl Registry {
         loop {
             inner.next_id = inner.next_id.wrapping_add(1);
             let id = inner.next_id;
-            if !inner.slots.iter().any(|slot| slot.id == id) {
+            if !inner.holds_id(id) {
                 return id;
             }
         }
@@ -201,6 +238,13 @@ impl Registry {
         slot.scope.dispose();
     }
 
+    /// Does what is left over, wherever the plugin runs: releases the lost slots and sends the owed
+    /// ends again.
+    fn catch_up(&self) {
+        self.release_lost();
+        self.send_owed_ends();
+    }
+
     /// Releases every slot whose handle was dropped without its end reaching the receiver.
     fn release_lost(&self) {
         let lost: Vec<u32> = self
@@ -221,7 +265,7 @@ impl Registry {
     pub(crate) fn end_all(&self) {
         self.release_lost();
         let plugin = self.plugin();
-        let mut ids = Vec::new();
+        let mut ids = self.take_owed_ends();
         let mut ended: Vec<Signal<LiveState>> = Vec::new();
         {
             let mut inner = self.inner.borrow_mut();
@@ -244,15 +288,20 @@ impl Registry {
         pacing::send_end(&plugin, End::All(ids), 0);
     }
 
+    #[cfg(test)]
+    pub(crate) fn timer(&self) -> Arc<EndTimer> {
+        self.plugin().timer
+    }
+
     /// The receiver of the plugin's scope.
     fn wake(&self, wake: Wake) {
-        self.release_lost();
+        self.catch_up();
         match wake {
             Wake::Release(id) => self.release(id),
             Wake::ShowAgain(id) => self.pump(id),
-            Wake::EndAgain(end, sent_again) => {
-                pacing::send_end_again(&self.plugin(), end, sent_again)
-            }
+            // Sent above.
+            Wake::SendOwed => {}
+            Wake::EndAgain(end, sent_again) => self.send_end_again(end, sent_again),
         }
     }
 
@@ -261,5 +310,14 @@ impl Registry {
     /// channel with the app's label.
     pub(crate) fn send_channel_name(&self, payload: Vec<u8>) {
         pacing::call_in_plugin_scope(&self.plugin(), crate::wire::SET_CHANNEL_NAME, payload, drop);
+    }
+}
+
+/// The app is gone, and the end timer's thread with it.
+impl Drop for Registry {
+    fn drop(&mut self) {
+        if let Some(plugin) = &self.inner.get_mut().plugin {
+            plugin.timer.stop();
+        }
     }
 }

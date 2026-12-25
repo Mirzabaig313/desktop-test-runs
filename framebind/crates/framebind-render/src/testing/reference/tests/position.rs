@@ -9,6 +9,7 @@ use crate::scene::ColorGlyph;
 use crate::test_support::{normalise, wgsl_function};
 use crate::testing::reference::coordinates::{Coordinates, interpolate_strip};
 use crate::testing::reference::fuzz::SplitMix64;
+use crate::testing::reference::raster::for_each_covered;
 use crate::testing::reference::shaders::{
     color_glyph_position_vs_main, glyph_position_vs_main, quad_vs_main, shadow_flat_outputs,
     shadow_vs_main,
@@ -51,10 +52,11 @@ const POSITION_REPLICATED_WGSL: [(&str, &str, &str); 8] = [
         "fs_main",
         "@fragment
         fn fs_main(in: QuadVarying) -> @location(0) vec4<f32> {
-            if outside_clip(in.position.xy, in.clip) {
+            let position = surface_px(in.position.xy);
+            if outside_clip(position, in.clip) {
                 discard;
             }
-            let local = in.position.xy - in.centre;
+            let local = position - in.centre;
             let d = rounded_rect_distance(local, in.half_size, corner_radius(local, in.radii));
             let outer = clamp(0.5 - d, 0.0, 1.0);
             let inner = clamp(0.5 - (d + in.border_width), 0.0, 1.0);
@@ -87,10 +89,11 @@ const POSITION_REPLICATED_WGSL: [(&str, &str, &str); 8] = [
         "fs_main",
         "@fragment
         fn fs_main(in: ShadowVarying) -> @location(0) vec4<f32> {
-            if outside_clip(in.position.xy, in.clip) {
+            let position = surface_px(in.position.xy);
+            if outside_clip(position, in.clip) {
                 discard;
             }
-            let p = in.position.xy - in.centre;
+            let p = position - in.centre;
             return in.color * shadow_alpha(p, in.sigma, in.radius, in.half_size);
         }",
     ),
@@ -115,10 +118,11 @@ const POSITION_REPLICATED_WGSL: [(&str, &str, &str); 8] = [
         "fs_main",
         "@fragment
         fn fs_main(in: GlyphVarying) -> @location(0) vec4<f32> {
-            if outside_clip(in.position.xy, in.clip) {
+            let position = surface_px(in.position.xy);
+            if outside_clip(position, in.clip) {
                 discard;
             }
-            let uv = in.uv_rect.xy + (in.position.xy - in.bounds.xy) / in.bounds.zw * in.uv_rect.zw;
+            let uv = in.uv_rect.xy + (position - in.bounds.xy) / in.bounds.zw * in.uv_rect.zw;
             var coverage: f32;
             if in.scaled != 0u {
                 coverage = textureSampleLevel(atlas, atlas_sampler_linear, uv, 0.0).r;
@@ -150,10 +154,11 @@ const POSITION_REPLICATED_WGSL: [(&str, &str, &str); 8] = [
         "fs_main",
         "@fragment
         fn fs_main(in: ColorGlyphVarying) -> @location(0) vec4<f32> {
-            if outside_clip(in.position.xy, in.clip) {
+            let position = surface_px(in.position.xy);
+            if outside_clip(position, in.clip) {
                 discard;
             }
-            let uv = in.uv_rect.xy + (in.position.xy - in.bounds.xy) / in.bounds.zw * in.uv_rect.zw;
+            let uv = in.uv_rect.xy + (position - in.bounds.xy) / in.bounds.zw * in.uv_rect.zw;
             var texel: vec4<f32>;
             if in.scaled != 0u {
                 texel = textureSampleLevel(atlas, atlas_sampler_linear, uv, 0.0);
@@ -189,28 +194,28 @@ fn the_position_replicas_match_the_variant_sources() {
 
 #[test]
 fn the_variants_keep_their_bases_helper_functions() {
-    // WGSL has no includes, so a variant carries its own copy of the maths functions it calls;
-    // the replicas copy them once, so each copy must equal the base's.
-    for (base, variant, helpers) in [
-        (
-            QUAD_WGSL,
-            QUAD_POSITION_WGSL,
-            &["corner_radius", "rounded_rect_distance"][..],
-        ),
-        (
-            SHADOW_WGSL,
-            SHADOW_POSITION_WGSL,
-            &[
-                "gaussian",
-                "erf2",
-                "shadow_x",
-                "blurred_rect",
-                "on_straight_edge",
-                "four_samples",
-                "shadow_alpha",
-            ][..],
-        ),
-    ] {
+    // The quads keep no copy: build.rs prepends the one `rounded_rect.wgsl` to them, and none
+    // defines a second.
+    for quad in [QUAD_WGSL, QUAD_POSITION_WGSL] {
+        for helper in ["corner_radius", "rounded_rect_distance"] {
+            assert!(!quad.contains(&format!("fn {helper}")), "a second {helper}");
+        }
+    }
+    // WGSL has no includes, so a shadow variant carries its own copy of the maths functions it
+    // calls; the replicas copy them once, so each copy must equal the base's.
+    for (base, variant, helpers) in [(
+        SHADOW_WGSL,
+        SHADOW_POSITION_WGSL,
+        &[
+            "gaussian",
+            "erf2",
+            "shadow_x",
+            "blurred_rect",
+            "on_straight_edge",
+            "four_samples",
+            "shadow_alpha",
+        ][..],
+    )] {
         for helper in helpers {
             assert_eq!(
                 wgsl_function(variant, helper),

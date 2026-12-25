@@ -1009,18 +1009,40 @@ fn the_card_adds_nothing_at_rest() {
     app.assert_steady();
 }
 
+/// Scrolls the Plugins page a page at a time until the card's first and last buttons are both
+/// in the tree, and returns that tree: the card sits below the fold, above the Platform cards.
+fn scroll_to_the_card(p: &mut super::super::Phone) -> accesskit::TreeUpdate {
+    let holds = |u: &accesskit::TreeUpdate, name: &str| {
+        u.nodes
+            .iter()
+            .any(|(_, n)| n.role() == Role::Button && n.label() == Some(name))
+    };
+    for _ in 0..12 {
+        let u = scroll_through(p, "Plugins", 0).remove(0);
+        if holds(&u, BUTTONS[0]) && holds(&u, BUTTONS[BUTTONS.len() - 1]) {
+            return u;
+        }
+        scroll_through(p, "Plugins", 1);
+    }
+    panic!("a scroll brings the live update card into the tree");
+}
+
 #[test]
 fn the_plugins_page_holds_the_card() {
     let mut p = super::super::phone();
     let native = TestNative::install(&mut p.app);
     p.open(PLUGINS);
-    // The card is the last of the page: a scroll to the end brings it into the tree.
-    let trees = scroll_through(&mut p, "Plugins", 12);
-    let u = trees.last().expect("one tree at least");
-    one(u, Role::Button, "Start");
-    one(u, Role::Label, "Live update");
-    // Opening the page asks the plugin nothing.
-    assert!(plugin_calls(&native).is_empty());
+    let u = scroll_to_the_card(&mut p);
+    one(&u, Role::Button, "Start");
+    one(&u, Role::Label, "Live update");
+    // Opening the page asks no plugin anything but the Connectivity card's first ask.
+    let calls = plugin_calls(&native);
+    assert!(
+        calls
+            .iter()
+            .all(|call| call.channel == "framebind.connectivity"),
+        "{calls:?}"
+    );
 }
 
 #[test]
@@ -1028,7 +1050,7 @@ fn leaving_the_page_ends_the_live_update() {
     let mut p = super::super::phone();
     let native = TestNative::install_with(&mut p.app, allow_all);
     p.open(PLUGINS);
-    scroll_through(&mut p, "Plugins", 12);
+    scroll_to_the_card(&mut p);
     super::click(&mut p, "Start");
     let (_, show) = the_show(plugin_calls(&native));
     assert_eq!(
@@ -1046,7 +1068,7 @@ fn leaving_the_page_stops_the_auto_advance() {
     let mut p = super::super::phone();
     let native = TestNative::install_with(&mut p.app, allow_all);
     p.open(PLUGINS);
-    scroll_through(&mut p, "Plugins", 12);
+    scroll_to_the_card(&mut p);
     super::click(&mut p, "Start");
     super::click(&mut p, "Advance every second");
     assert_eq!(super::line(&mut p, "Auto advance"), "on");
@@ -1066,10 +1088,10 @@ fn the_card_follows_the_dark_theme() {
     let mut p = super::super::phone();
     p.open(PLUGINS);
     p.app.set_system_dark(true);
-    scroll_through(&mut p, "Plugins", 12);
+    scroll_to_the_card(&mut p);
     let scene = p.settle();
-    // The page has Back and Cancel in view at the end of the scroll; the card adds the tonal
-    // buttons below its first row.
+    // The page has Back in view, and Cancel above the card; the card adds the tonal buttons
+    // below its first row.
     assert!(tonal(&scene, true).len() >= 8, "{:?}", tonal(&scene, true));
     assert_eq!(
         tonal(&scene, false),

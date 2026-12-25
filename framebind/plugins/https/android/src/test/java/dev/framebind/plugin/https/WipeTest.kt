@@ -2,6 +2,7 @@ package dev.framebind.plugin.https
 
 import dev.framebind.host.plugin.PluginCall
 import dev.framebind.host.plugin.PluginHost
+import dev.framebind.host.plugin.PluginTesting.isZeroFilled
 import dev.framebind.host.plugin.TestPluginHost
 import java.io.IOException
 import org.junit.Assert.assertEquals
@@ -23,10 +24,10 @@ class WipeTest {
 
     /** Asserts that every array [harness] saw for its last call is zero-filled. */
     private fun assertWiped(case: String, harness: Harness) {
-        assertTrue("$case: the payload", isZero(harness.payload))
+        assertTrue("$case: the payload", isZeroFilled(harness.payload))
         assertTrue("$case: the reply buffers", harness.everyBufferIsZero())
         for (c in harness.opened) {
-            assertTrue("$case: the written body", c.output.arrays.all(::isZero))
+            assertTrue("$case: the written body", c.output.arrays.all(::isZeroFilled))
         }
     }
 
@@ -50,7 +51,7 @@ class WipeTest {
         harness = Harness(
             Script(
                 body = ByteArray(10),
-                onRead = { wipedAtRead = harness.connection.output.arrays.all(::isZero) },
+                onRead = { wipedAtRead = harness.connection.output.arrays.all(::isZeroFilled) },
             ),
         )
         harness.run(secret)
@@ -100,11 +101,11 @@ class WipeTest {
         plugin.onAttach(TestPluginHost(sensitive = true, scheduleLimit = 0))
         val payload = secret.encode()
         assertEquals(errorOf(HttpsErrorCode.IO), answerOf(plugin, payload))
-        assertTrue("the payload", isZero(payload))
+        assertTrue("the payload", isZeroFilled(payload))
         val copies = recording.arrays
         assertEquals("the body and two header values", 3, copies.size)
         assertTrue("the copies were read", copies.all { it.isNotEmpty() })
-        assertTrue("the copies are zero-filled", copies.all(::isZero))
+        assertTrue("the copies are zero-filled", copies.all(::isZeroFilled))
     }
 
     /** A connector that keeps the request's own arrays, then hands the call to [inner]. */

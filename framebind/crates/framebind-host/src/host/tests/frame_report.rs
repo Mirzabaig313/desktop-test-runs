@@ -29,6 +29,9 @@ impl Watched {
     /// As [`Watched::new`], with the report the backend gives (`None`: it gives none).
     fn with_report(show: bool, report: Option<FrameReport>, reading: bool) -> Watched {
         let (mut host, log_lines) = host_with(gallery());
+        // The `frames=` lines are on by default only in a debug build; these tests read them in
+        // every profile.
+        host.set_frame_stats_logged(true);
         assert!(host.config(DENSITY, 1.0, 0, false));
         let (mut fake, probe) = FakeBackend::new();
         fake.recycles = true;
@@ -373,14 +376,16 @@ fn report_step(host: &mut TestHost) {
 }
 
 /// What the report step of a frame (`HostCore::write_report_to_app`) costs on the UI thread when
-/// the report differs from the one the app holds: the signal's write, and nothing to read it.
-const REPORT_WRITE_HEAP_OPS: u64 = 2;
+/// the report differs from the one the app holds: none, as the signal's write reuses its box
+/// (2 before 2026-12-18).
+const REPORT_WRITE_HEAP_OPS: u64 = 0;
 
 /// What the statistics line costs in the frame that writes it, when its text is the same as
 /// before (the string is made and dropped; see `the_stats_line_is_one_allocation`) and when
-/// it changed (the signal's write, which boxes the new string and frees the old one, more).
+/// it changed (the string is made and kept, and the old one's text freed: the signal's write
+/// reuses its box; 4 before 2026-12-18).
 const STATS_LINE_SAME_HEAP_OPS: u64 = 2;
-const STATS_LINE_CHANGED_HEAP_OPS: u64 = 4;
+const STATS_LINE_CHANGED_HEAP_OPS: u64 = 2;
 
 fn line_heap_ops(frame: &CountedFrame) -> u64 {
     if frame.line_changed {

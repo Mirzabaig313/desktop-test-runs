@@ -7,13 +7,15 @@
 //! being built. On any other target [`run`] is this crate's own, which starts nothing and
 //! returns [`UNSUPPORTED_PLATFORM_EXIT_CODE`], so an app still builds there.
 //!
-//! The one check here is [`require_zero_on_free_reason`], which `app!`'s `zero_on_free = off`
-//! form runs at compile time on the app's `framebind-app.toml`.
+//! The checks here run at compile time in `app!`'s expansion: [`require_zero_on_free_reason`],
+//! which its `zero_on_free = off` form runs on the app's `framebind-app.toml`, and the check of
+//! the window title and app id it reads from `FRAMEBIND_DESKTOP_TITLE` and
+//! `FRAMEBIND_DESKTOP_APP_ID`.
 
 #![forbid(unsafe_code)]
 
 pub use framebind_host::app_config::{
-    CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, UNSUPPORTED_PLATFORM_EXIT_CODE,
+    CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, UNSUPPORTED_PLATFORM_EXIT_CODE, WindowIdentity,
 };
 pub use framebind_host::{AppConfig, LabScreen, ZeroOnFree, ZeroOnFreeChoice};
 pub use framebind_render::renderer_config::RendererConfig;
@@ -269,6 +271,49 @@ const fn reason_end(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
     None
 }
 
+/// The window identity an `app!` line read at compile time from `FRAMEBIND_DESKTOP_TITLE`
+/// (`title`) and `FRAMEBIND_DESKTOP_APP_ID` (`app_id`), which `framebind build` and
+/// `framebind run` set from `framebind-desktop.properties`: `None` when neither is set, the
+/// identity when both are and pass [`WindowIdentity`]'s checks. In `app!`'s `const` item a
+/// panic is a compile error with a fixed message that names the variable, never its value.
+/// `app!` calls it; an app writes [`app!`], never this.
+///
+/// # Panics
+/// When only one is set, or a set value fails its check.
+#[doc(hidden)]
+pub const fn __declared_identity(
+    title: Option<&'static str>,
+    app_id: Option<&'static str>,
+) -> Option<WindowIdentity> {
+    match (title, app_id) {
+        (None, None) => None,
+        (Some(title), Some(app_id)) => {
+            if !WindowIdentity::is_title(title) {
+                panic!(concat!(
+                    crate::__title_variable!(),
+                    " is not a window title: 1 to 50 printable ASCII characters, none of \
+                     `<>&\"'\\`, not starting with `@`, `?` or a space, not ending with a space"
+                ));
+            }
+            if !WindowIdentity::is_app_id(app_id) {
+                panic!(concat!(
+                    crate::__app_id_variable!(),
+                    " is not an app id: 3 to 255 bytes of ASCII letters, digits, `_` and `.`, \
+                     at least two segments, each starting with a letter"
+                ));
+            }
+            Some(WindowIdentity::new(title, app_id))
+        }
+        _ => panic!(concat!(
+            "set both ",
+            crate::__title_variable!(),
+            " and ",
+            crate::__app_id_variable!(),
+            ", or neither: `framebind build` sets both from framebind-desktop.properties"
+        )),
+    }
+}
+
 /// Declares the app the desktop host runs, writes its `fn main`, and by default installs
 /// [`ZeroOnFree`] as its global allocator. Use it once, in the app's `src/main.rs`, which holds
 /// no `fn main` of its own. It has three forms, the same as `framebind_android::app!` and
@@ -308,28 +353,34 @@ const fn reason_end(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
 /// The default form beside an allocator of the app's own fails to build, with rustc's error
 /// that a binary cannot define more than one global allocator.
 ///
-/// What it expands to: the constant `FRAMEBIND_ZERO_ON_FREE` (the line's choice), the function
-/// `__framebind_desktop_app` that calls `config`, `fn main`, which exits the process with
-/// [`run`]'s code, and, in the first two forms, the `#[global_allocator]` static
-/// `__FRAMEBIND_ALLOCATOR`; in the third, a `const` item that runs
-/// [`require_zero_on_free_reason`]. None of it is `unsafe`.
+/// What it expands to: the constant `FRAMEBIND_ZERO_ON_FREE` (the line's choice), the constant
+/// `FRAMEBIND_WINDOW_IDENTITY` (the checked variables) and a `const` item that evaluates it,
+/// the function `__framebind_desktop_app` that calls `config` and gives the config that
+/// identity when it has none, `fn main`, which exits the process with [`run`]'s code, and, in
+/// the first two forms, the `#[global_allocator]` static `__FRAMEBIND_ALLOCATOR`; in the third,
+/// a `const` item that runs [`require_zero_on_free_reason`]. None of it is `unsafe`.
+///
+/// **The window's title and app id.** Every form reads the compile-time variables
+/// `FRAMEBIND_DESKTOP_TITLE` and `FRAMEBIND_DESKTOP_APP_ID` with `option_env!`, where the line
+/// is written. `framebind build` and `framebind run` set both from `framebind-desktop.properties`,
+/// and the config the line hands the host gets them as its [`WindowIdentity`], unless the app
+/// set one itself with [`AppConfig::with_window_identity`]. A `const` item checks them with the
+/// host's rules, so a bad value, or one variable set without the other, fails the build (error
+/// E0080) with a fixed message that names the variable, never its value. With neither set (a
+/// plain `cargo build`), the config has no identity and the host names the window after the
+/// program's file.
 ///
 /// A crate with no `app!` line has no `fn main`, and rustc's own error says so.
 #[macro_export]
 macro_rules! app {
     (@main $config:expr, $choice:expr) => {
-        /// Which allocator this crate's `framebind_desktop::app!` line installed. It reports
-        /// what the line wrote, not which allocator the process runs.
-        pub const FRAMEBIND_ZERO_ON_FREE: $crate::ZeroOnFreeChoice = $choice;
-
-        /// The app's config, for the host (see `framebind_desktop::app!`).
-        fn __framebind_desktop_app() -> $crate::AppConfig {
-            ($config)()
-        }
-
-        fn main() {
-            ::std::process::exit($crate::run(__framebind_desktop_app, FRAMEBIND_ZERO_ON_FREE));
-        }
+        // Read here, in the app's crate, so the app's build sees the variables.
+        $crate::__app_main!(
+            $config,
+            $choice,
+            ::core::option_env!($crate::__title_variable!()),
+            ::core::option_env!($crate::__app_id_variable!()),
+        );
     };
     ($config:expr $(,)?) => {
         // The default is the `allocator:` form over the system allocator, so one expansion
@@ -391,5 +442,73 @@ macro_rules! __app_zero_on_free_off {
     ($config:expr, $manifest:expr $(,)?) => {
         const _: () = $crate::require_zero_on_free_reason($manifest);
         $crate::app!(@main $config, $crate::ZeroOnFreeChoice::Off);
+    };
+}
+
+/// The name of the compile-time variable that holds the window's title, which `framebind build`
+/// and `framebind run` set: the one place it is written, so `app!`'s read and its check's
+/// messages cannot differ. An app writes [`app!`], never this.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __title_variable {
+    () => {
+        "FRAMEBIND_DESKTOP_TITLE"
+    };
+}
+
+/// The name of the compile-time variable that holds the app id, as [`__title_variable!`] is
+/// the title's.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __app_id_variable {
+    () => {
+        "FRAMEBIND_DESKTOP_APP_ID"
+    };
+}
+
+/// The items every form of [`app!`] writes, with the two identity variables' values given, so a
+/// test compiles the expansion with values of its own. An app writes [`app!`], never this.
+///
+/// ```compile_fail,E0080
+/// framebind_desktop::__app_main!(
+///     || framebind_desktop::AppConfig::new(framebind_gallery::gallery),
+///     framebind_desktop::ZeroOnFreeChoice::On,
+///     Some("Notes & Keys"),
+///     Some("dev.example.notes"),
+/// );
+/// ```
+///
+/// ```
+/// framebind_desktop::__app_main!(
+///     || framebind_desktop::AppConfig::new(framebind_gallery::gallery),
+///     framebind_desktop::ZeroOnFreeChoice::On,
+///     Some("Notes and Keys"),
+///     Some("dev.example.notes"),
+/// );
+/// let identity = __framebind_desktop_app().window_identity().expect("both variables set");
+/// assert_eq!(identity.title(), "Notes and Keys");
+/// ```
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __app_main {
+    ($config:expr, $choice:expr, $title:expr, $app_id:expr $(,)?) => {
+        /// Which allocator this crate's `framebind_desktop::app!` line installed. It reports
+        /// what the line wrote, not which allocator the process runs.
+        pub const FRAMEBIND_ZERO_ON_FREE: $crate::ZeroOnFreeChoice = $choice;
+
+        /// The window's title and app id this crate's `app!` line read when it was built.
+        const FRAMEBIND_WINDOW_IDENTITY: ::core::option::Option<$crate::WindowIdentity> =
+            $crate::__declared_identity($title, $app_id);
+        // Evaluated on every build, used or not, so a bad value always fails it.
+        const _: ::core::option::Option<$crate::WindowIdentity> = FRAMEBIND_WINDOW_IDENTITY;
+
+        /// The app's config, for the host (see `framebind_desktop::app!`).
+        fn __framebind_desktop_app() -> $crate::AppConfig {
+            ($config)().__with_declared_identity(FRAMEBIND_WINDOW_IDENTITY)
+        }
+
+        fn main() {
+            ::std::process::exit($crate::run(__framebind_desktop_app, FRAMEBIND_ZERO_ON_FREE));
+        }
     };
 }

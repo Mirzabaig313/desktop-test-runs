@@ -11,6 +11,7 @@ use super::*;
 fn every_kind_is_counted_by_the_energy_meter() {
     let counted = [
         Kind::Shadow,
+        Kind::Glass,
         Kind::Quad,
         Kind::Picture,
         Kind::Line,
@@ -20,6 +21,7 @@ fn every_kind_is_counted_by_the_energy_meter() {
     for kind in counted {
         let name = match kind {
             Kind::Shadow => "Shadow",
+            Kind::Glass => "Glass",
             Kind::Quad => "Quad",
             Kind::Picture => "Picture",
             Kind::Line => "Line",
@@ -35,6 +37,7 @@ fn every_kind_is_counted_by_the_energy_meter() {
 fn each_kind_indexes_its_place_in_the_order() {
     let ordered = [
         Kind::Shadow,
+        Kind::Glass,
         Kind::Quad,
         Kind::Picture,
         Kind::Line,

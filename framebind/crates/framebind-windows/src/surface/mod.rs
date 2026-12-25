@@ -2,14 +2,18 @@
 //! `VK_KHR_win32_surface`.
 //!
 //! It is compiled on every target with the Vulkan backend, so its answers are tested on the
-//! build machine; nothing makes one outside the tests.
+//! build machine; nothing makes one outside the tests. [`Win32Surface::vulkan_backend`] makes the
+//! Vulkan backend of the window, under the duty its `new` carries.
 
 use std::ffi::CStr;
 use std::num::NonZero;
 
-use framebind_render::vulkan::PlatformSurface;
+use framebind_render::backend::RenderError;
+use framebind_render::geometry::Size;
+use framebind_render::renderer_config::RendererConfig;
 use framebind_render::vulkan::ash::khr::win32_surface;
 use framebind_render::vulkan::ash::{self, vk};
+use framebind_render::vulkan::{PlatformSurface, VulkanBackend};
 
 #[cfg(test)]
 mod tests;
@@ -41,6 +45,25 @@ impl Win32Surface {
         hwnd: NonZero<vk::HWND>,
     ) -> Self {
         Self { hinstance, hwnd }
+    }
+
+    /// The Vulkan backend of the window, at `size`, with what the app asked of the renderer.
+    ///
+    /// # Errors
+    /// What [`VulkanBackend::new`] refuses: `RenderError::Unsupported` without a Vulkan loader or
+    /// a device that presents to the window.
+    #[expect(
+        unsafe_code,
+        reason = "the window outlives the backend: the duty of `Win32Surface::new`"
+    )]
+    pub(crate) fn vulkan_backend(
+        &self,
+        size: Size,
+        config: &RendererConfig,
+    ) -> Result<VulkanBackend, RenderError> {
+        // SAFETY: the window and its module stay alive until every backend made with this
+        // surface is dropped, this one too (the contract of `Win32Surface::new`).
+        unsafe { VulkanBackend::new(self, size, config) }
     }
 }
 

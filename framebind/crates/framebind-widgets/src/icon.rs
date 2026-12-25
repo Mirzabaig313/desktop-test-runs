@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use framebind_core::{BuildCx, ElementId, IconData, Role, Semantics, View};
+use framebind_core::{BuildCx, Dimension, ElementId, IconData, LayoutStyle, Role, Semantics, View};
 
 use crate::TextValue;
 use crate::containers::hidden;
@@ -12,6 +12,17 @@ use crate::theme::ColorRole;
 
 /// An icon's size when none is given, in dp: the size the bundled icons are drawn for.
 pub(crate) const ICON_SIZE: f32 = 24.0;
+
+/// The layout of an icon drawn `side` dp tall, whatever size it was made at: for one that follows
+/// the look's type scale.
+pub(crate) fn square(side: f32) -> LayoutStyle {
+    LayoutStyle {
+        width: Dimension::Dp(side),
+        height: Dimension::Dp(side),
+        shrink: 0.0,
+        ..LayoutStyle::default()
+    }
+}
 
 /// An icon: see [`icon`].
 pub struct Icon {

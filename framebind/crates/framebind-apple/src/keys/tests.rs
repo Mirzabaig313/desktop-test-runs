@@ -3,7 +3,7 @@
 
 use framebind_core::{Key, KeyEvent, Modifiers};
 
-use super::{FieldState, KeyAction, key_action};
+use super::{FieldState, KeyAction, key_action, state_for_menu};
 use crate::codes::{
     KEY_BACKSPACE, KEY_CHARACTER, KEY_CONTEXT_MENU, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER,
     KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_TAB, KEY_UP,
@@ -620,6 +620,99 @@ fn command_v_in_a_field_goes_to_uikit() {
             typed(letter, MOD_COMMAND, FieldState::Focused),
             app(Key::Char(letter), ctrl()),
             "Command {letter} in a field stays the app's"
+        );
+    }
+}
+
+#[test]
+fn control_command_s_is_the_sidebars_key() {
+    let sidebar = app(
+        Key::Char('s'),
+        Modifiers {
+            ctrl: true,
+            meta: true,
+            ..NO_MODS
+        },
+    );
+    let both = MOD_CONTROL | MOD_COMMAND;
+    for field in [
+        FieldState::None,
+        FieldState::Focused,
+        FieldState::FocusedBare,
+    ] {
+        assert_eq!(typed('s', both, field), sidebar, "{field:?}");
+    }
+    assert_eq!(typed('S', both, FieldState::None), sidebar, "Caps Lock");
+    let held = key_action(
+        KEY_CHARACTER,
+        u32::from('s'),
+        both,
+        true,
+        false,
+        FieldState::None,
+    );
+    assert!(
+        matches!(held, Some(KeyAction::App(event)) if event.repeat),
+        "a held key repeats as any other"
+    );
+    for (letter, mods) in [
+        ('s', MOD_COMMAND),
+        ('s', MOD_CONTROL),
+        ('s', both | MOD_SHIFT),
+        ('s', both | MOD_OPTION),
+        ('d', both),
+        ('c', both),
+    ] {
+        assert_eq!(
+            typed(letter, mods, FieldState::None),
+            Some(KeyAction::PassOn),
+            "{letter} with {mods}"
+        );
+    }
+    assert_eq!(
+        typed('s', both, FieldState::Composing),
+        Some(KeyAction::PassOn),
+        "the input method owns the keys"
+    );
+}
+
+#[test]
+fn a_shown_menu_gets_escape_and_space() {
+    let space = u32::from(' ');
+    for field in [FieldState::Focused, FieldState::FocusedBare] {
+        for (key, character) in [(KEY_ESCAPE, 0), (KEY_CHARACTER, space)] {
+            assert_eq!(
+                state_for_menu(key, character, 0, field, true),
+                FieldState::None,
+                "{field:?}, key {key}: the app's, as with no field"
+            );
+            assert_eq!(
+                state_for_menu(key, character, 0, field, false),
+                field,
+                "{field:?}, key {key}: no menu shows"
+            );
+        }
+        // What is typed stays the text system's, and so does every key with a modifier.
+        for (key, character, modifiers) in [
+            (KEY_CHARACTER, u32::from('a'), 0),
+            (KEY_CHARACTER, 0xA0, 0),
+            (KEY_CHARACTER, space, MOD_SHIFT),
+            (KEY_CHARACTER, space, MOD_OPTION),
+            (KEY_ESCAPE, 0, MOD_COMMAND),
+            (KEY_DOWN, 0, 0),
+        ] {
+            assert_eq!(
+                state_for_menu(key, character, modifiers, field, true),
+                field,
+                "key {key} with {modifiers}"
+            );
+        }
+    }
+    for field in [FieldState::Composing, FieldState::None] {
+        assert_eq!(
+            state_for_menu(KEY_ESCAPE, 0, 0, field, true),
+            field,
+            "a composition keeps its keys"
         );
     }
 }

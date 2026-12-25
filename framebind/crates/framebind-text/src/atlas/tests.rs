@@ -258,6 +258,271 @@ fn repack_bumps_generation_and_moves_entries() {
     assert_ne!(before, after);
 }
 
+/// Fills an atlas of 100 px, its largest size, with small and tall bitmaps in turn: each new shelf
+/// is as high as the tall ones, so the small ones waste half of theirs. Returns it with the first
+/// key that found no room, a tall one's.
+fn untidy_atlas() -> (GlyphAtlas, u16) {
+    let mut atlas = GlyphAtlas::new(100, 100);
+    atlas.begin_frame();
+    for i in 0u16.. {
+        let is_tall = i % 10 == 0;
+        // At the largest size with everything in use: the packer alone is asked.
+        atlas.packed_in = Some(atlas.frame);
+        if atlas
+            .insert(key(i), bmp(9, if is_tall { 19 } else { 9 }))
+            .is_none()
+        {
+            assert!(is_tall);
+            return (atlas, i);
+        }
+    }
+    unreachable!("an atlas ends")
+}
+
+#[test]
+fn a_full_atlas_is_packed_more_tightly() {
+    let (mut atlas, next) = untidy_atlas();
+    let generation = atlas.generation();
+    assert!(atlas.may_make_room_later(), "a later frame may pack it");
+    atlas.begin_frame();
+    for i in 0..next {
+        assert!(atlas.get(key(i)).is_some(), "all are in use");
+    }
+    assert!(atlas.insert(key(next), bmp(9, 19)).is_some());
+    assert_eq!(atlas.generation(), generation + 1, "the entries moved");
+    assert_eq!(atlas.len(), usize::from(next) + 1, "none was dropped");
+    assert_gutters(&atlas);
+}
+
+/// One that packs first moves nothing for a bitmap without room, not even past entries that are
+/// stale, and is packed before the next frame draws: more tightly, or without the stale ones.
+#[test]
+fn an_atlas_that_packs_first_waits_for_the_next_frame() {
+    for is_in_use in [true, false] {
+        let (mut atlas, next) = untidy_atlas();
+        atlas.set_packs_first(true);
+        let generation = atlas.generation();
+        for _ in 0..2 {
+            atlas.begin_frame();
+            for i in (0..next).filter(|_| is_in_use) {
+                atlas.get(key(i));
+            }
+            assert!(atlas.insert(key(next), bmp(9, 19)).is_none());
+            assert_eq!(atlas.generation(), generation, "nothing moves");
+            assert!(atlas.may_make_room_later());
+        }
+        atlas.begin_frame();
+        atlas.make_room();
+        assert_eq!(atlas.generation(), generation + 1);
+        assert_eq!(atlas.len(), if is_in_use { usize::from(next) } else { 0 });
+        assert!(atlas.insert(key(next), bmp(9, 19)).is_some());
+    }
+}
+
+/// Whether the first upload is a region of all of the atlas, with the rows it had when it was
+/// packed again: those of what is in it now, but for what was put in since.
+fn uploads_the_pixels(atlas: &mut GlyphAtlas) -> bool {
+    let mut now = vec![0; atlas.pixels.len()];
+    let side = atlas.size as usize;
+    for upload in atlas.take_uploads() {
+        let AtlasUpload::Region { x, y, w, h, data } = &upload else {
+            return false;
+        };
+        for (row, line) in data.chunks_exact(*w as usize).enumerate().take(*h as usize) {
+            now[(*y as usize + row) * side + *x as usize..][..line.len()].copy_from_slice(line);
+        }
+    }
+    now == atlas.pixels
+}
+
+/// Bitmaps of random sizes that fit the atlas together, put in in a random order: all of them get
+/// room, those that found none in the first frame two frames later at most, and none is lost.
+#[test]
+fn bitmaps_that_fit_together_all_get_room() {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut below = |n: u32| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % u64::from(n)) as u32
+    };
+    let mut packed_again = 0;
+    for seed in 0..400 {
+        let (least, spread) = (14 + below(24), 1 + below(24));
+        let mut sizes: Vec<(u32, u32)> = Vec::new();
+        let fits = |sizes: &[(u32, u32)]| {
+            let mut sorted = sizes.to_vec();
+            sorted.sort_unstable_by_key(|&size| std::cmp::Reverse(size));
+            let mut packer = Packer::default();
+            (sorted.iter()).all(|&(h, w)| packer.place(256, w, h).is_some())
+        };
+        loop {
+            sizes.push((least + below(spread), least + below(spread)));
+            if !fits(&sizes) {
+                sizes.pop();
+                break;
+            }
+        }
+        for at in (1..sizes.len()).rev() {
+            sizes.swap(at, below(at as u32 + 1) as usize);
+        }
+        let mut atlas = GlyphAtlas::new(256, 256);
+        atlas.set_packs_first(true);
+        let frame = |atlas: &mut GlyphAtlas| {
+            atlas.begin_frame();
+            atlas.make_room();
+            let generation = atlas.generation();
+            let mut missing = 0;
+            for (i, &(h, w)) in sizes.iter().enumerate() {
+                let key = key(i as u16);
+                if atlas.get(key).is_none() && atlas.insert(key, bmp(w, h)).is_none() {
+                    missing += 1;
+                }
+            }
+            assert_eq!(atlas.generation(), generation, "seed {seed}");
+            missing
+        };
+        let missing = frame(&mut atlas);
+        assert!(missing <= MAX_KEPT_CELLS, "seed {seed}: {missing}");
+        if missing > 0 {
+            packed_again += 1;
+            assert!(atlas.may_make_room_later());
+            assert_eq!(frame(&mut atlas), 0, "seed {seed}: of {}", sizes.len());
+        }
+        assert_eq!(atlas.len(), sizes.len());
+        assert_gutters(&atlas);
+    }
+    assert!(packed_again > 200, "{packed_again}");
+}
+
+/// One that fits is found among those that do not: here the lowest is too wide beside what is there.
+#[test]
+fn a_bitmap_that_fits_is_found_behind_one_that_does_not() {
+    let mut atlas = GlyphAtlas::new(32, 32);
+    atlas.set_packs_first(true);
+    for _ in 0..3 {
+        atlas.begin_frame();
+        atlas.make_room();
+        for (i, (h, w)) in [(18, 18), (18, 26), (20, 4)].into_iter().enumerate() {
+            if atlas.get(key(i as u16)).is_none() {
+                atlas.insert(key(i as u16), bmp(w, h));
+            }
+        }
+    }
+    assert!(atlas.contains(key(0)) && atlas.contains(key(2)));
+    assert!(!atlas.contains(key(1)));
+}
+
+/// Neither the sizes of what found no room nor the cells kept for it outlive a clear, and a glyph
+/// tried again is not noted twice.
+#[test]
+fn clear_forgets_what_found_no_room() {
+    let (mut atlas, next) = untidy_atlas();
+    atlas.set_packs_first(true);
+    atlas.begin_frame();
+    for i in 0..next {
+        atlas.get(key(i));
+    }
+    for _ in 0..3 {
+        assert!(atlas.insert(key(next), bmp(9, 19)).is_none());
+    }
+    assert_eq!(atlas.refused.0.len(), 1);
+    atlas.begin_frame();
+    atlas.make_room();
+    assert_eq!(atlas.packer.kept.len(), 1);
+    while atlas.insert(key(next + 1), bmp(40, 40)).is_some() {}
+    assert!(!atlas.refused.0.is_empty());
+    atlas.clear();
+    assert!(atlas.refused.0.is_empty() && atlas.packer.kept.is_empty());
+    assert!(!atlas.may_make_room_later());
+}
+
+/// Packing again leaves nothing of the pixels before it in the block that goes to the upload.
+#[test]
+fn a_repacked_atlas_uploads_what_it_holds() {
+    let (mut atlas, next) = untidy_atlas();
+    atlas.take_uploads();
+    atlas.begin_frame();
+    for i in (0..next).step_by(3) {
+        atlas.get(key(i));
+    }
+    atlas.begin_frame();
+    atlas.make_room();
+    let uploads = atlas.take_uploads();
+    let [
+        AtlasUpload::Region {
+            w: 100,
+            h: 100,
+            data,
+            ..
+        },
+    ] = &uploads[..]
+    else {
+        panic!("one region of all of it");
+    };
+    assert!(*data == atlas.pixels);
+    assert!(atlas.len() < usize::from(next));
+}
+
+/// Drawing goes over a frame once more when entries moved, and no third time.
+#[test]
+fn an_atlas_is_packed_once_a_frame() {
+    let (mut atlas, next) = untidy_atlas();
+    atlas.begin_frame();
+    for i in 0..next {
+        atlas.get(key(i));
+    }
+    let generation = atlas.generation();
+    let more = (next..2_000).take_while(|&i| atlas.insert(key(i), bmp(9, 9)).is_some());
+    assert!(more.count() > 1);
+    assert_eq!(atlas.generation(), generation + 1);
+}
+
+/// Bitmaps that find no room in a tidy atlas do not each have it looked at again.
+#[test]
+fn a_tidy_atlas_is_not_packed_again() {
+    let mut atlas = GlyphAtlas::new(100, 100);
+    for frame in 0..6u16 {
+        atlas.begin_frame();
+        for i in 0..200 {
+            if atlas.get(key(i)).is_none() {
+                atlas.insert(key(i), bmp(9, 9));
+            }
+        }
+        assert_eq!(atlas.generation(), 0, "frame {frame}: nothing to gain");
+    }
+    assert!(!atlas.may_make_room_later());
+}
+
+/// A grow sends the atlas as it was, not the empty room around it, and nothing twice.
+#[test]
+fn growing_queues_the_old_pixels_alone() {
+    let mut atlas = GlyphAtlas::new(64, 256);
+    fill(&mut atlas, 0..9);
+    let old = atlas.pixels.clone();
+    fill(&mut atlas, 9..10);
+    let uploads = atlas.take_uploads();
+    assert_eq!(kinds(&uploads), "RGG");
+    let AtlasUpload::Region {
+        x: 0,
+        y: 0,
+        w: 64,
+        h: 64,
+        data,
+    } = &uploads[1]
+    else {
+        panic!("unexpected {:?}", uploads[1]);
+    };
+    assert_eq!(data, &old);
+    assert_eq!(replay(&uploads, 64, 1), atlas.pixels);
+    // With the queue taken before, and twice in one frame.
+    fill(&mut atlas, 10..120);
+    assert_eq!(atlas.size(), 256);
+    let uploads = atlas.take_uploads();
+    assert!(matches!(uploads[0], AtlasUpload::Resize(256)));
+    assert_eq!(replay(&uploads, 128, 1), atlas.pixels);
+}
+
 #[test]
 fn growing_keeps_generation() {
     let mut atlas = GlyphAtlas::new(64, 128);
@@ -469,12 +734,17 @@ fn clear_forgets_every_glyph_and_wipes_the_pixels() {
 #[test]
 fn pixels_and_regions_let_go_of_are_wiped() {
     let area = 64 * 64;
-    // Nine 20 px glyphs fill a 64 px atlas; the tenth grows it: the old pixels go.
+    // Nine 20 px glyphs fill a 64 px atlas; the tenth grows it: the queued regions go, and the
+    // old pixels are handed on as the one that takes their place.
     let mut atlas = GlyphAtlas::new(64, 128);
     fill(&mut atlas, 0..9);
-    drop(atlas.take_uploads());
-    assert_eq!(wiped_by(|| fill(&mut atlas, 9..10)), area, "grow");
+    assert_eq!(wiped_by(|| fill(&mut atlas, 9..10)), 9 * 20 * 20, "grow");
     assert_eq!(atlas.size(), 128);
+    assert_eq!(
+        wiped_by(|| drop(atlas)),
+        4 * area + area + 20 * 20,
+        "the atlas and its queue"
+    );
     // A repack after eviction: the old pixels go.
     let mut atlas = GlyphAtlas::new(64, 64);
     fill(&mut atlas, 0..9);
@@ -482,7 +752,9 @@ fn pixels_and_regions_let_go_of_are_wiped() {
     for _ in 0..3 {
         atlas.begin_frame();
     }
-    assert_eq!(wiped_by(|| fill(&mut atlas, 9..10)), area, "repack");
+    // ... as the new ones are written over them, in the block that is the upload.
+    assert_eq!(wiped_by(|| fill(&mut atlas, 9..10)), 0, "repack");
+    assert!(uploads_the_pixels(&mut atlas));
     // Regions nobody took collapse into one copy: the ones dropped go.
     let mut atlas = GlyphAtlas::new(64, 64);
     drop(atlas.take_uploads());
@@ -691,7 +963,8 @@ fn replay(uploads: &[AtlasUpload], mut side: u32, bpp: usize) -> Vec<u8> {
         match u {
             AtlasUpload::Resize(s) => {
                 side = *s;
-                texture = vec![0xEE; area(side, bpp as u32)];
+                // Every backend zeroes a new texture.
+                texture = vec![0; area(side, bpp as u32)];
             }
             AtlasUpload::Clear => texture.fill(0),
             AtlasUpload::Region { x, y, w, h, data } => {
@@ -783,4 +1056,51 @@ fn atlas_debug_shows_sizes_only() {
     assert_eq!(format!("{region:?}"), "Region { w: 2, h: 3, len: 6, .. }");
     assert_eq!(format!("{:?}", AtlasUpload::Resize(512)), "Resize(512)");
     assert_eq!(format!("{:?}", AtlasUpload::Clear), "Clear");
+}
+
+/// Whether room may come is known from counts, which hold whatever happens to the entries: used
+/// again, replaced, blank, evicted, or left for more than one frame.
+#[test]
+fn the_counts_of_use_match_the_entries() {
+    let mut atlas = GlyphAtlas::new(32, 64);
+    let mut seed = 7_u64;
+    let mut below = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) % n
+    };
+    let mut evictions = 0;
+    for _ in 0..4_000 {
+        let icon = IconKey {
+            icon: below(40) as u32,
+            px: 1,
+        };
+        match below(12) {
+            0..=4 => {
+                atlas.get(icon);
+            }
+            5..=8 => {
+                let side = below(4) as u32 * 5;
+                let before = atlas.generation();
+                atlas.insert(icon, bmp(side, side));
+                evictions += u32::from(atlas.generation() != before);
+            }
+            9 | 10 => atlas.begin_frame(),
+            _ => atlas.set_frame(atlas.frame() + below(3)),
+        }
+        atlas.take_uploads();
+        let taken: Vec<u64> = atlas
+            .icons
+            .values()
+            .filter(|s| s.w > 0)
+            .map(|s| s.last_used)
+            .collect();
+        let frame = atlas.frame();
+        let count = |is: &dyn Fn(u64) -> bool| taken.iter().filter(|used| is(**used)).count();
+        assert_eq!(atlas.taken.all, taken.len());
+        assert_eq!(atlas.taken.used, count(&|used| used == frame));
+        assert_eq!(atlas.taken.stale, count(&|used| used + 1 < frame));
+    }
+    assert!(evictions > 20, "{evictions}");
 }

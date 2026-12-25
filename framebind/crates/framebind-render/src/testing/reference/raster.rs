@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use super::shaders::SurfacePx;
 use crate::clip::PixelRect;
 use crate::geometry::{Rect, Size};
 use crate::scene::Bounds;
@@ -11,20 +12,31 @@ use crate::scene::Bounds;
 /// leftwards or upwards, as the rasteriser covers the mirrored quad; a NaN edge covers
 /// nothing.
 pub(crate) fn covered_pixels(r: Rect, surface: Size) -> (Range<u32>, Range<u32>) {
+    covered_in_pass(r, surface, SurfacePx::MainPass)
+}
+
+/// The pixel columns and rows of a target of `size` whose centre, on the surface as `pass` maps it,
+/// lies in `r`, with the edges of [`covered_pixels`].
+fn covered_in_pass(r: Rect, size: Size, pass: SurfacePx) -> (Range<u32>, Range<u32>) {
     let b = Bounds::covered(r);
     if b.is_empty() {
         return (0..0, 0..0);
     }
+    let ([x, y], scale) = pass.map();
     (
-        centres_in(b.x0, b.x1, surface.w),
-        centres_in(b.y0, b.y1, surface.h),
+        centres_in(b.x0, b.x1, size.w, (x, scale)),
+        centres_in(b.y0, b.y1, size.h, (y, scale)),
     )
 }
 
-/// The `n` in `0..limit` with `lo <= n + 0.5 < hi`: from `ceil(lo - 0.5)` to
-/// `ceil(hi - 0.5)`, end exclusive. Exact: an f32 less 0.5 is exact in f64.
-fn centres_in(lo: f32, hi: f32, limit: u32) -> Range<u32> {
-    let clamp = |v: f32| (f64::from(v) - 0.5).ceil().clamp(0.0, f64::from(limit)) as u32;
+/// The `n` in `0..limit` with `lo <= origin + scale * (n + 0.5) < hi`: from
+/// `ceil((lo - origin) / scale - 0.5)` to the same of `hi`, end exclusive. Exact for the main pass
+/// (an f32 less 0.5 is exact in f64) and for the backdrop's whole origin and scale of 2.
+fn centres_in(lo: f32, hi: f32, limit: u32, (origin, scale): (f64, f64)) -> Range<u32> {
+    let clamp = |v: f32| {
+        let centre = (f64::from(v) - origin) / scale;
+        (centre - 0.5).ceil().clamp(0.0, f64::from(limit)) as u32
+    };
     let (start, end) = (clamp(lo), clamp(hi));
     start..end.max(start)
 }
@@ -33,6 +45,19 @@ fn centres_in(lo: f32, hi: f32, limit: u32) -> Range<u32> {
 pub(crate) fn for_each_covered(r: Rect, surface: Size, f: impl FnMut(u32, u32, [f32; 2])) {
     let (columns, rows) = covered_pixels(r, surface);
     for_each_pixel(columns, rows, f);
+}
+
+/// Calls `f(x, y, position)` for each fragment of `r` on a target of `size` drawn in `pass`, row by
+/// row: the pixels [`covered_in_pass`] gives, each with the position on the surface that the
+/// shaders of `pass` read through `surface_px`.
+pub(crate) fn for_each_fragment(
+    r: Rect,
+    size: Size,
+    pass: SurfacePx,
+    mut f: impl FnMut(u32, u32, [f32; 2]),
+) {
+    let (columns, rows) = covered_in_pass(r, size, pass);
+    for_each_pixel(columns, rows, |x, y, centre| f(x, y, pass.of(centre)));
 }
 
 /// Calls `f(x, y, centre)` for each pixel `covered_pixels` gives that `clip` holds, row by

@@ -11,8 +11,11 @@ use framebind_core::{
 
 use crate::TextValue;
 use crate::containers::hidden;
+use crate::focus_ring::focus_ring;
+use crate::hover::{Hover, blended};
 use crate::look::{ThemeSource, theme_source};
 use crate::material::MaterialRole;
+use crate::overlay_warnings::held_by_dialog;
 use crate::theme::{ColorRole, RADIUS, Theme, TypeRole};
 
 /// The most tabs a [`tab_bar`] shows. Tabs past it are left out: a bar with more than five items
@@ -25,6 +28,15 @@ const ATTACHED_TOP_DP: f32 = 10.0;
 
 /// The space between a tab's pill and its label, in dp.
 const LABEL_GAP_DP: f32 = 4.0;
+
+/// The width a floating bar gives each tab, in dp, when the window has room: the bar hugs its
+/// tabs at this width each (four tabs fill a phone's width between the margins) and is centred
+/// in a wider window, as Apple's floating tab bar is. It grows with the text size
+/// (`Env::font_scale` above 1), so a large accessibility size leaves the labels room.
+const FLOATING_TAB_DP: f32 = 90.0;
+
+/// The widest a floating bar grows, in dp, however wide the window.
+const MAX_FLOATING_BAR_DP: f32 = 480.0;
 
 /// The space between a tab's icon and its label inside a pill, in dp.
 const IN_PILL_GAP_DP: f32 = 2.0;
@@ -74,7 +86,9 @@ pub struct TabBar {
 /// with no side inset is attached to the screen's bottom edge: `Surface` with a `Separator` line on
 /// top, the chosen tab's icon in an [`AccentTint`](ColorRole::AccentTint) pill (a 56 x 30 pill and
 /// 22 dp icons in the default look). A bar with a side inset floats as a capsule on the look's
-/// `Bar` material, with the label inside the chosen tab's pill. Either way the bar keeps
+/// `Bar` material, with the label inside the chosen tab's pill: centred, 90 dp wide a tab (times
+/// the text scale when it is above 1), at least the side inset from each side and at most 480 dp
+/// wide. Either way the bar keeps
 /// [`Env::safe_area`](framebind_core::Env::safe_area)'s bottom edge clear: an attached bar grows
 /// to draw under it, a floating one rests above it. Put the bar outside any box that pads the safe
 /// area itself. The same sizes hold at both densities.
@@ -167,6 +181,9 @@ impl View for TabBar {
         // it does not.
         let hide = memo(hidden);
         let slot = cx.element();
+        // The bar's own box takes touches: the margin a floating bar keeps around it in the slot
+        // lets them through to what lies under it.
+        cx.set_pass_through(slot, true);
         cx.bind_layout(slot, move || {
             if hide.get() {
                 LayoutStyle {
@@ -176,7 +193,11 @@ impl View for TabBar {
                     ..LayoutStyle::default()
                 }
             } else {
-                LayoutStyle::default()
+                // A column, so a floating bar centres itself across it.
+                LayoutStyle {
+                    direction: Direction::Column,
+                    ..LayoutStyle::default()
+                }
             }
         });
         cx.bind_children(slot, move |cx| {
@@ -208,7 +229,7 @@ fn build_bar(cx: &mut BuildCx, shared: &Rc<Shared>) -> ElementId {
     bind_row(cx, row, source);
     cx.set_children(root, &[line, row]);
     cx.set_focus_group(root, true);
-    bind_root(cx, root, source, safe_area);
+    bind_root(cx, root, (source, safe_area), shared.tabs.len());
     let (name, count) = (Rc::clone(&shared.name), shared.tabs.len());
     cx.bind_semantics(root, move || Semantics {
         role: Role::TabList,
@@ -221,12 +242,31 @@ fn build_bar(cx: &mut BuildCx, shared: &Rc<Shared>) -> ElementId {
 
 /// The bar's box: the look's `Bar` material (`Surface` in the default look), a capsule when it
 /// floats, its height and the bottom edge it keeps clear.
-fn bind_root(cx: &mut BuildCx, root: ElementId, source: ThemeSource, safe_area: Signal<Edges>) {
+fn bind_root(
+    cx: &mut BuildCx,
+    root: ElementId,
+    (source, safe_area): (ThemeSource, Signal<Edges>),
+    tabs: usize,
+) {
+    let (window, font_scale) = (cx.env().window_size, cx.env().font_scale);
     cx.bind_layout(root, move || {
         let theme = source.get();
         let style = theme.controls.tab_bar;
         let inset = safe_area.get().bottom;
         if floats(&theme) {
+            // As wide as its tabs at `FLOATING_TAB_DP` each, grown with the text size, within the
+            // window's width less the margins and within `MAX_FLOATING_BAR_DP`.
+            let room = window.get().width - 2.0 * style.side_inset;
+            let grown = font_scale.get();
+            let grown = if grown.is_finite() {
+                grown.max(1.0)
+            } else {
+                1.0
+            };
+            let width = (tabs as f32 * FLOATING_TAB_DP * grown)
+                .min(MAX_FLOATING_BAR_DP)
+                .min(room)
+                .max(0.0);
             LayoutStyle {
                 direction: Direction::Column,
                 margin: Edges {
@@ -236,6 +276,9 @@ fn bind_root(cx: &mut BuildCx, root: ElementId, source: ThemeSource, safe_area: 
                     ..Edges::ZERO
                 },
                 min_height: Dimension::Dp(style.height),
+                width: Dimension::Dp(width),
+                // Centred and as wide as its tabs, not stretched over a wide window.
+                align_self: Some(Align::Center),
                 shrink: 0.0,
                 ..LayoutStyle::default()
             }
@@ -254,12 +297,9 @@ fn bind_root(cx: &mut BuildCx, root: ElementId, source: ThemeSource, safe_area: 
     });
     cx.bind_visual(root, move || {
         let theme = source.get();
-        let (fill, border) = theme.materials.get(MaterialRole::Bar).paint(&theme.colors);
+        let bar = source.surface(&theme, MaterialRole::Bar);
         let radius = if floats(&theme) { RADIUS.full } else { 0.0 };
-        Visual::default()
-            .background(fill)
-            .border(border)
-            .radii([radius; 4])
+        bar.on(Visual::default().radii([radius; 4]), bar.border())
     });
 }
 
@@ -329,7 +369,7 @@ fn build_tab(
     let tab = shared.tabs[index].clone();
     let selected = shared.selected;
     let chosen: Memo<bool> = memo(move || selected.get() == index);
-    let pressed = signal(false);
+    let (pressed, hover) = (signal(false), Hover::new());
     let root = cx.element();
     let pill = cx.element();
     let mut inside = Vec::with_capacity(1);
@@ -345,11 +385,17 @@ fn build_tab(
     cx.set_children(pill, &inside);
     cx.set_children(root, &[pill, text]);
     bind_tab_layout(cx, root, pill, source);
-    bind_tab_look(cx, root, pill, source, chosen, pressed);
-    cx.on_press_change(root, move |down| pressed.set(down));
+    bind_tab_look(cx, root, pill, source, chosen, pressed, hover);
+    let held = held_by_dialog(cx, root);
+    cx.on_press_change(root, move |down| pressed.set(down && !held()));
+    hover.follow_while(cx, root, move || !chosen.get());
     let label = Rc::clone(&tab.label);
     let open = Rc::clone(shared);
+    let held = held_by_dialog(cx, root);
     cx.on_tap(root, move || {
+        if held() {
+            return;
+        }
         open.selected.set(index);
         if let Some(on_open) = open.on_open.borrow_mut().as_mut() {
             on_open(index);
@@ -448,9 +494,9 @@ fn bind_tab_layout(cx: &mut BuildCx, root: ElementId, pill: ElementId, source: T
 }
 
 /// A tab's look: the fill of the chosen tab's pill (the strong tint while a finger is on it) on
-/// the icon's box, or on the whole tab where the pill holds the label, and the focus ring around
-/// the tab. The look has no hover state for tabs: a hover fill goes in `fill` below, between the
-/// pressed and the chosen fill.
+/// the icon's box, or on the whole tab where the pill holds the label, the same shape in `Hover`
+/// under the pointer for a tab that is not chosen, and the focus ring around the tab, its gap in
+/// the bar's colour.
 fn bind_tab_look(
     cx: &mut BuildCx,
     root: ElementId,
@@ -458,14 +504,16 @@ fn bind_tab_look(
     source: ThemeSource,
     chosen: Memo<bool>,
     pressed: Signal<bool>,
+    hover: Hover,
 ) {
     let fill = move |theme: &Theme| {
+        let hover = hover.strength(!chosen.get());
         if pressed.get() {
             Some(theme.colors.accent_tint_strong)
         } else if chosen.get() {
             Some(theme.colors.get(theme.controls.tab_bar.pill_role))
         } else {
-            None
+            blended(None, theme.colors.hover, hover)
         }
     };
     cx.bind_visual(pill, move || {
@@ -477,13 +525,11 @@ fn bind_tab_look(
     });
     cx.bind_visual(root, move || {
         let theme = source.get();
-        let controls = theme.controls;
-        let style = controls.tab_bar;
-        Visual::default()
+        let style = theme.controls.tab_bar;
+        let visual = Visual::default()
             .background(fill(&theme).filter(|_| style.label_in_pill))
-            .radii([style.pill_height / 2.0; 4])
-            .focus_ring(theme.colors.focus)
-            .focus_ring_width(controls.focus_ring_width)
-            .focus_ring_offset(controls.focus_ring_offset)
+            .radii([style.pill_height / 2.0; 4]);
+        let bar = theme.materials.get(MaterialRole::Bar).fill(&theme.colors);
+        focus_ring(visual, &theme, bar)
     });
 }

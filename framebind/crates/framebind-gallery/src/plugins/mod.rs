@@ -1,7 +1,9 @@
 //! The Plugins page: the demo plugin (`framebind-plugin-demo`, channel `framebind.demo`) driven from widgets,
-//! in `live_update`, the Live Updates plugin (channel `framebind.live_update`), and in `https`,
+//! in `live_update`, the Live Updates plugin (channel `framebind.live_update`), in `https`,
 //! the HTTPS plugin's card (channel `framebind.https`), which sends one `GET` to the measure
-//! server and shows the status, or the refused line in a build that does not allow its host.
+//! server and shows the status, or the refused line in a build that does not allow its host,
+//! and in `platform`, the Platform cards after them: the host actions, the host and `Env`
+//! values, the demo plugin's permission, the connectivity plugin and the file picker plugin.
 //! Device info and Fail show a reply or the error's `Debug` text; Slow waits five seconds on
 //! the native side, and Cancel cancels it; the ticks line counts the plugin's events while the
 //! page is shown.
@@ -11,11 +13,13 @@
 //! listens again from 0. A second tap on a button cancels that button's pending call first, so
 //! taps do not pile calls up.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use framebind_core::plugin::CallHandle;
-use framebind_core::{BuildCx, ElementId, LiveRegion, Role, Semantics, Signal, View, signal};
+use framebind_core::plugin::{CallHandle, CancelToken};
+use framebind_core::{
+    BuildCx, ElementId, LiveRegion, Role, Semantics, Signal, View, on_cleanup, signal,
+};
 use framebind_widgets::{
     ButtonVariant, SPACE, TypeRole, button, card, column, row, scroll_view, text,
 };
@@ -24,9 +28,12 @@ use crate::{Gallery, card_header, top_bar};
 
 pub(crate) mod https;
 pub(crate) mod live_update;
+pub(crate) mod platform;
 
 /// The plugins the Plugins page counts: the demo plugin and the Live Updates plugin. The HTTPS
-/// card is not counted: its request reaches a server only in a measure build.
+/// card is not counted: its request reaches a server only in a measure build. Nor are the
+/// connectivity and file picker plugins of the Platform cards: the count names the page's
+/// plugin demos, and the home screen's texts stay as they were.
 const PLUGIN_NAMES: [&str; 2] = ["demo", "live update"];
 
 /// How many plugins the home screen's subtitle and the Plugins row count.
@@ -47,6 +54,48 @@ fn cancel(pending: &Pending) -> bool {
     handle.map(CallHandle::cancel).is_some()
 }
 
+/// The call in flight of one button: its token, which the next start and the end of the scope
+/// cancel, and a count of starts, so the value of a call a newer one replaced is not shown.
+struct Calls {
+    token: RefCell<Option<CancelToken>>,
+    started: Cell<u32>,
+}
+
+impl Calls {
+    /// Calls whose token is cancelled when the current scope ends.
+    fn scoped() -> Rc<Calls> {
+        let calls = Rc::new(Calls {
+            token: RefCell::new(None),
+            started: Cell::new(0),
+        });
+        let ending = Rc::clone(&calls);
+        on_cleanup(move || ending.cancel());
+        calls
+    }
+
+    /// Cancels the call before, and gives the new call's token and number.
+    fn start(&self) -> (CancelToken, u32) {
+        self.cancel();
+        let token = CancelToken::new();
+        *self.token.borrow_mut() = Some(token.clone());
+        let number = self.started.get().wrapping_add(1);
+        self.started.set(number);
+        (token, number)
+    }
+
+    /// Whether call `number` is the newest.
+    fn is_newest(&self, number: u32) -> bool {
+        self.started.get() == number
+    }
+
+    fn cancel(&self) {
+        let token = self.token.borrow_mut().take();
+        if let Some(token) = token {
+            token.cancel();
+        }
+    }
+}
+
 /// Runs in the screen's own scope, which the tick listener belongs to.
 pub(crate) fn screen(g: Gallery) -> impl View {
     let ticks = signal(0_u64);
@@ -59,9 +108,15 @@ pub(crate) fn screen(g: Gallery) -> impl View {
             ticks_card(ticks),
             https::https_card(crate::MEASURE_HOST),
             live_update::live_update_card(),
+            platform::actions_card(),
+            platform::values_card(g.lab.looks()),
+            platform::permission_card(),
+            platform::connectivity_card(),
+            platform::file_card(),
         ))
         .gap(SPACE.m)
-        .padding(SPACE.l),)),
+        .padding(SPACE.l),))
+        .under_bars(),
     ))
     .grow(1.0)
 }

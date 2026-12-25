@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::alloc_count::heap_ops;
+use crate::test_support::glass_at;
 
 /// A scene with every kind, a second layer, a clip and a clear colour.
 fn shown() -> Scene {
@@ -22,6 +23,8 @@ fn shown() -> Scene {
     s.push_picture(picture_at(rect(1.0, 1.0, 5.0, 5.0)));
     // A quad over the glyphs starts a second layer.
     s.push_quad(quad_at(rect(2.0, 2.0, 3.0, 3.0)));
+    // A glass surface over all of it starts a third.
+    s.push_glass(glass_at(rect(1.0, 1.0, 9.0, 9.0)));
     s
 }
 
@@ -40,6 +43,14 @@ fn fill_to_capacity(s: &mut Scene) {
     });
     fill(&mut s.quads, || Clipped {
         item: quad_at(R),
+        clip: R,
+        darken: 200,
+    });
+    fill(&mut s.glass, || Clipped {
+        item: Glass {
+            fallback_only: true,
+            ..glass_at(R)
+        },
         clip: R,
         darken: 200,
     });
@@ -80,7 +91,7 @@ const ZERO: Rect = rect(0.0, 0.0, 0.0, 0.0);
 ///
 /// # Safety
 /// Every slot of `v`'s spare capacity holds initialised bytes that are a valid `T`.
-unsafe fn room<T>(v: &mut Vec<T>) -> &[T] {
+pub(super) unsafe fn room<T>(v: &mut Vec<T>) -> &[T] {
     let spare = v.spare_capacity_mut();
     // SAFETY: every slot of the room holds a valid `T` (this function's contract), and
     // `MaybeUninit<T>` has `T`'s layout, so the slice may be read as `[T]`.
@@ -121,7 +132,7 @@ fn a_wiped_scene_is_a_fresh_one() {
         border_width: 0.0,
         ..quad_at(rect(1.0, 1.0, 5.0, 5.0))
     });
-    assert_eq!(s.instance_counts(), [0, 1, 0, 0, 0, 0]);
+    assert_eq!(s.instance_counts(), [0, 0, 1, 0, 0, 0, 0]);
     // Nothing painted before the wipe counts: told the colour again, a quad over the old
     // content is dropped.
     let mut s = shown();
@@ -144,9 +155,10 @@ fn a_wiped_scene_is_a_fresh_one() {
 }
 
 /// Where each list's block starts.
-fn blocks(s: &Scene) -> [usize; 8] {
+fn blocks(s: &Scene) -> [usize; 9] {
     [
         s.shadows.as_ptr().addr(),
+        s.glass.as_ptr().addr(),
         s.quads.as_ptr().addr(),
         s.pictures.as_ptr().addr(),
         s.lines.as_ptr().addr(),
@@ -168,7 +180,8 @@ fn wipe_overwrites_every_slot_of_every_list_with_zeros() {
     // the wipe, the only thing run since, overwrote them with zeros. Every list's element
     // type (the clipped primitives, `[u32; INSTANCE_KINDS]`, `Rect`) is built from `f32`, `u32`
     // and `u8` (through `Rect`, `Rgba` and `TextureSlot`), for which any initialised bytes are a
-    // valid value, and a picture's `opaque` `bool`, which the fill wrote as 1 and the wipe as 0.
+    // valid value, and a picture's `opaque` and a glass surface's `fallback_only` `bool`, which
+    // the fill wrote as 1 and the wipe as 0.
     unsafe {
         assert_primitives_zero(&mut s);
         assert!(
@@ -189,9 +202,10 @@ fn wipe_overwrites_every_slot_of_every_list_with_zeros() {
 unsafe fn assert_primitives_zero(s: &mut Scene) {
     const NONE: Rgba = Rgba(0, 0, 0, 0);
     // SAFETY: every slot of each list holds a valid value (this function's contract).
-    let (shadows, quads, pictures, lines, glyphs, color_glyphs) = unsafe {
+    let (shadows, glass, quads, pictures, lines, glyphs, color_glyphs) = unsafe {
         (
             room(&mut s.shadows),
+            room(&mut s.glass),
             room(&mut s.quads),
             room(&mut s.pictures),
             room(&mut s.lines),
@@ -206,6 +220,28 @@ unsafe fn assert_primitives_zero(s: &mut Scene) {
             (ZERO, 0.0, 0.0, NONE)
         );
         assert_eq!((c.clip, c.darken), (ZERO, 0));
+    }
+    let zero_stop = GlassStop {
+        position: 0.0,
+        alpha: 0.0,
+    };
+    let zero_band = GlassBand {
+        width_px: 0.0,
+        alpha: 0.0,
+    };
+    for c in glass {
+        let i = &c.item;
+        assert_eq!((i.bounds, i.radii, c.clip), (ZERO, [0.0; 4], ZERO));
+        assert_eq!((i.tint, i.fallback, i.border), (NONE, NONE, NONE));
+        assert_eq!((i.border_width, i.blur_px, i.lens_px), (0.0, 0.0, 0.0));
+        assert_eq!(
+            (i.saturation, i.lift.contrast, i.lift.brightness),
+            (0.0, 0.0, 0.0)
+        );
+        assert_eq!(i.highlight, [zero_stop; 5]);
+        assert_eq!(i.highlight_width_px, 0.0);
+        assert_eq!((i.specular, i.glow), (zero_band, zero_band));
+        assert_eq!((i.fallback_only, c.darken), (false, 0));
     }
     for c in quads {
         let i = &c.item;

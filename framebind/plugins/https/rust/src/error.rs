@@ -5,10 +5,7 @@ use std::fmt;
 
 use framebind_core::plugin::PluginError;
 
-use crate::wire::{
-    CODE_CONNECT, CODE_IO, CODE_PLATFORM_STORES, CODE_REFUSED, CODE_TIMEOUT, CODE_TLS,
-    CODE_TOO_LARGE,
-};
+use crate::wire::ErrorCode;
 
 /// Why a configuration is refused; its variants below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +29,9 @@ pub enum ConfigError {
     Deadline,
     /// `HttpsConfig::max_body_bytes` is 0 or over its cap, `MAX_BODY_BYTES`.
     BodyLimit,
+    /// A platform half's concurrency is outside 1 to `framebind_core::plugin::MAX_HALF_THREADS`
+    /// (8): the Apple half's `HttpsHalf::new` refuses it, as the Kotlin half's constructor does.
+    Concurrency,
 }
 
 impl fmt::Display for ConfigError {
@@ -43,6 +43,7 @@ impl fmt::Display for ConfigError {
             ConfigError::ConnectTimeout => "the connect timeout is 0 or over its cap",
             ConfigError::Deadline => "the deadline is 0 or over its cap",
             ConfigError::BodyLimit => "the body limit is 0 or over its cap",
+            ConfigError::Concurrency => "the concurrency is not 1 to 8",
         })
     }
 }
@@ -84,9 +85,12 @@ pub enum RequestFault {
     ///
     /// A name that is not an HTTP token (RFC 9110), a value with a byte outside printable ASCII
     /// and tab, a name given twice (ASCII case-insensitive), `Host`, `Content-Length`,
-    /// `Transfer-Encoding` or `Connection`, more than `MAX_HEADERS` headers or more than
+    /// `Transfer-Encoding`, `Connection` or `Expect`, more than `MAX_HEADERS` headers or more than
     /// `MAX_HEADER_BYTES` bytes of names and values together; or a body, an empty one
     /// included, with no `Content-Type` header.
+    ///
+    /// `Expect` is refused because a server's 417 to it makes libcurl, the platform's stack on
+    /// Linux, send the request again with its body.
     Header,
     /// A kept header name.
     ///
@@ -213,17 +217,19 @@ impl HttpsError {
         }
     }
 
-    /// A platform half's error code; any code outside 1 to 7 is `Io`.
+    /// A platform half's error code, read as its `ErrorCode`; any code outside 1 to 7 is `Io`.
     fn from_code(code: i32) -> HttpsError {
+        let Some(code) = ErrorCode::from_code(code) else {
+            return HttpsError::Io;
+        };
         match code {
-            CODE_CONNECT => HttpsError::Connect,
-            CODE_TIMEOUT => HttpsError::Timeout,
-            CODE_TLS => HttpsError::Tls,
-            CODE_IO => HttpsError::Io,
-            CODE_TOO_LARGE => HttpsError::TooLarge,
-            CODE_REFUSED => HttpsError::Refused(RequestFault::PlatformHalf),
-            CODE_PLATFORM_STORES => HttpsError::PlatformStores,
-            _ => HttpsError::Io,
+            ErrorCode::Connect => HttpsError::Connect,
+            ErrorCode::Timeout => HttpsError::Timeout,
+            ErrorCode::Tls => HttpsError::Tls,
+            ErrorCode::Io => HttpsError::Io,
+            ErrorCode::TooLarge => HttpsError::TooLarge,
+            ErrorCode::Refused => HttpsError::Refused(RequestFault::PlatformHalf),
+            ErrorCode::PlatformStores => HttpsError::PlatformStores,
         }
     }
 }

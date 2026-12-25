@@ -86,20 +86,62 @@ impl Run {
 
 /// The shaper's working buffer, kept from run to run so a layout does not allocate one per
 /// run: each run clears it (keeping its room) and sets everything it reads. The text painter
-/// keeps one for plain text; a sensitive layout shapes in one of its own, dropped with it, so
-/// the kept buffer never holds a secret's glyphs.
+/// keeps one for plain text; a sensitive layout shapes in one of its own ([`Shaper::sensitive`]),
+/// wiped when it drops, so the kept buffer never holds a secret's glyphs.
 ///
 /// No `Debug`: it holds the last run's glyphs.
 pub(crate) struct Shaper {
     buffer: harfrust::Buffer,
+    /// The most items the buffer held after the text of a run was pushed into it and after the
+    /// run was shaped, since the last wipe: harfrust's lists are never longer than this over
+    /// what a caller can see, and [`Shaper::wipe`] zeroes that many.
+    high_water: usize,
+    /// Whether the buffer holds a secret's text: it is wiped before each run reuses it and when
+    /// it drops.
+    sensitive: bool,
 }
 
 impl Shaper {
-    /// A shaper with an empty buffer.
+    /// A shaper with an empty buffer, for plain text.
     pub(crate) fn new() -> Shaper {
         Shaper {
             buffer: harfrust::Buffer::new(),
+            high_water: 0,
+            sensitive: false,
         }
+    }
+
+    /// A shaper for one sensitive layout: it wipes its buffer before every run and when it drops.
+    pub(crate) fn sensitive() -> Shaper {
+        Shaper {
+            buffer: harfrust::Buffer::new(),
+            high_water: 0,
+            sensitive: true,
+        }
+    }
+
+    /// Overwrites what the buffer's lists held with zeros. harfrust gives no call that writes
+    /// over its lists, but `clear` empties both and `set_length` after it fills both with
+    /// default items up to the length asked for, in the blocks they already own (read in
+    /// harfrust 0.16.2's `buffer.rs`: `enlarge` resizes both lists), so the buffer is cleared,
+    /// set to `high_water` items and left with that many zero items. Room that shaping used
+    /// past that length inside one call is not observable through harfrust's API and is not
+    /// reached, nor are its digest and glyph set (what the shaper writes to `pos` while it
+    /// shapes is zeroed with the items up to `high_water`).
+    pub(crate) fn wipe(&mut self) {
+        let buffer = &mut self.buffer;
+        buffer.clear();
+        wipe_context(buffer);
+        // After `clear` the length asked for is under harfrust's bound, so this cannot answer
+        // `false`; a failed allocation aborts the process.
+        let set = buffer.set_length(self.high_water);
+        debug_assert!(set, "a length under the bound is always set");
+        // The whole buffer is passed to the barrier, so the writes into `pos`, which
+        // `glyph_infos` does not show, are kept too.
+        zeroize::optimization_barrier(&*buffer);
+        #[cfg(test)]
+        record_wiped_buffer(buffer);
+        self.high_water = 0;
     }
 
     /// The glyph ids the buffer holds from its last run.
@@ -110,6 +152,16 @@ impl Shaper {
             .iter()
             .map(|i| i.glyph_id)
             .collect()
+    }
+}
+
+/// A sensitive shaper wipes itself when it drops, unwinding included: an unwind through the
+/// layout skips any call made after it (rule 37).
+impl Drop for Shaper {
+    fn drop(&mut self) {
+        if self.sensitive {
+            self.wipe();
+        }
     }
 }
 
@@ -154,6 +206,38 @@ impl ShapeConfig {
         flags.set(harfrust::BufferFlags::END_OF_TEXT, self.ends_paragraph);
         flags
     }
+}
+
+/// Items a sensitive run's buffer has room for beyond twice its characters.
+const SENSITIVE_ROOM_SLACK: usize = 8;
+
+/// Gives a sensitive run's buffer room for its text twice over and a little more, made in one
+/// block of zeros after the wipe, so harfrust's own growth while it shapes (decomposition,
+/// reordering) rarely frees a block that holds the run; the wipe zeroes all of it. Answers the
+/// room, in items.
+fn reserve_room(buffer: &mut harfrust::Buffer, text: &str) -> usize {
+    let room = text
+        .chars()
+        .count()
+        .saturating_mul(2)
+        .saturating_add(SENSITIVE_ROOM_SLACK);
+    let reserved = buffer.reserve(room);
+    debug_assert!(reserved, "a room under the bound is always made");
+    #[cfg(test)]
+    RESERVED_RUNS.with(|n| n.set(n.get() + 1));
+    room
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many runs on this thread were given room up front ([`reserve_room`]).
+    static RESERVED_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The runs on this thread that were given room up front (test builds only).
+#[cfg(test)]
+pub(crate) fn reserved_runs() -> u64 {
+    RESERVED_RUNS.with(std::cell::Cell::get)
 }
 
 /// The most characters on each side of a run that the shaper reads as context: harfrust
@@ -347,7 +431,6 @@ fn shape_group<'a>(
     out: &mut Run,
 ) {
     let (len, advance) = (out.glyphs.len(), out.advance);
-    let buffer = &mut shaper.buffer;
     let kept = font.shape_plans();
     let shaped = font.call_at(weight, |model| {
         let Some(units) = crate::font::units_per_em(model) else {
@@ -357,10 +440,10 @@ fn shape_group<'a>(
         let mut plans = GroupPlans::default();
         for job in jobs.filter(|job| !job.text.is_empty()) {
             let shaping = (model, &shaper_font, kept, &mut plans);
-            shape_in(buffer, shaping, (font_id, units), &job, out);
+            shape_in(shaper, shaping, (font_id, units), &job, out);
         }
     });
-    wipe_context(buffer);
+    wipe_context(&mut shaper.buffer);
     if shaped.is_none() {
         out.glyphs.truncate(len);
         out.advance = advance;
@@ -412,7 +495,7 @@ type Shaping<'s, 'm> = (
 /// advance so far. A shaper error appends nothing. The context stays in the buffer: the
 /// group wipes it.
 fn shape_in(
-    buffer: &mut harfrust::Buffer,
+    shaper: &mut Shaper,
     (model, shaper_font, kept, group): Shaping<'_, '_>,
     (font_id, units): (u32, u16),
     job: &RunJob<'_>,
@@ -420,11 +503,25 @@ fn shape_in(
 ) {
     let (config, context, text) = (job.config, job.context, job.text);
     let scale = config.px / f32::from(units);
+    // A longer run makes harfrust grow its lists, which frees the blocks they had: a secret's
+    // buffer holds nothing of the last run by then.
+    if shaper.sensitive {
+        shaper.wipe();
+    }
+    let Shaper {
+        buffer,
+        high_water,
+        sensitive,
+    } = shaper;
     // Everything a run sets is set again here: `clear` keeps the flags, and leaves a buffer
     // that a panic left mid-shaping usable.
     buffer.clear();
+    if *sensitive {
+        *high_water = (*high_water).max(reserve_room(buffer, text));
+    }
     buffer.set_flags(config.flags());
     buffer.push_str(text);
+    *high_water = (*high_water).max(buffer.len());
     set_context(buffer, &context);
     if context.script != harfrust::Script::COMMON {
         buffer.set_script(Some(context.script));
@@ -442,7 +539,9 @@ fn shape_in(
     record_run(buffer, text.len(), config);
     let plan = group.get((model, kept), buffer.script(), buffer.direction());
     let options = harfrust::ShapeOptions::new().plan(Some(&plan));
-    if harfrust::shape(shaper_font, buffer, options).is_err() {
+    let shaped = harfrust::shape(shaper_font, buffer, options);
+    *high_water = (*high_water).max(buffer.len());
+    if shaped.is_err() {
         return;
     }
     let (x0, start) = (out.advance, job.start);
@@ -518,6 +617,30 @@ thread_local! {
     /// it.
     static RUN_CONTEXTS: std::cell::RefCell<Vec<RunContextRecord>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What each [`Shaper::wipe`] on this thread left in its buffer: the items it holds and how
+    /// many of them are not zero, in order.
+    static WIPED_BUFFERS: std::cell::RefCell<Vec<(usize, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Notes what a wipe left in `buffer` (test builds only).
+#[cfg(test)]
+fn record_wiped_buffer(buffer: &harfrust::Buffer) {
+    let infos = buffer.glyph_infos();
+    let used = infos.iter().filter(|i| i.glyph_id != 0 || i.cluster != 0);
+    let left = (infos.len(), used.count());
+    WIPED_BUFFERS.with(|w| w.borrow_mut().push(left));
+}
+
+/// What the wipes of shaper buffers on this thread left since the last call, in order, as
+/// (items, items not zero) (test builds only).
+#[cfg(test)]
+pub(crate) fn take_wiped_buffers() -> Vec<(usize, usize)> {
+    WIPED_BUFFERS.with(|w| std::mem::take(&mut *w.borrow_mut()))
 }
 
 #[cfg(test)]

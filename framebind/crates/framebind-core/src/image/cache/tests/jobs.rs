@@ -247,6 +247,34 @@ fn set_wake_wakes_for_a_waiting_picture() {
     }
 }
 
+/// A result that asked hook A before the host replaced it wakes the new hook B once, at
+/// `set_wake`: B was never asked.
+#[test]
+fn replaced_hook_wakes_for_a_waiting_picture() {
+    let mut app = App::new(painter(), || |cx: &mut BuildCx| cx.element());
+    app.set_viewport(400, 800, 1.0);
+    let first = Arc::new(AtomicUsize::new(0));
+    let f = Arc::clone(&first);
+    app.set_wake(Arc::new(move || {
+        f.fetch_add(1, Ordering::SeqCst);
+    }));
+    TestDecoder::sized(8, 8).install(&mut app);
+    // A refused job's result comes back at once and asks hook A.
+    app.image_cache().pool().refuse_thread_starts();
+    app.image_cache().scripted = vec![(bytes_handle(1), ASK)];
+    app.repaint_all();
+    let frame = app.frame(FRAME_NS).expect("a repainted frame draws");
+    app.recycle_scene(frame.scene);
+    assert!(app.plugin_work_pending());
+    assert_eq!(first.load(Ordering::SeqCst), 1, "hook A asked once");
+    let second = Arc::new(AtomicUsize::new(0));
+    let s = Arc::clone(&second);
+    app.set_wake(Arc::new(move || {
+        s.fetch_add(1, Ordering::SeqCst);
+    }));
+    assert_eq!(second.load(Ordering::SeqCst), 1, "hook B");
+}
+
 /// A source waits for the large-decode permit while another holds it; its entry drops: its
 /// job ends at once, while the permit is still held.
 #[test]

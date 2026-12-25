@@ -15,6 +15,9 @@ platform half and the strict decoder of the platform half's reply.
 - Paths: a path with a `.` or `..` segment, written plainly or with `%2e` (`/a/../b`,
   `/%2e%2e/b`), is refused before any I/O, since the platform's URL parser can resolve it and
   send another path than the one checked. A dot inside a segment (`/.well-known/`) is accepted.
+- Headers: a request that names `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` or
+  `Expect` is refused before any I/O. Only the platform writes the first four; a server's 417 to
+  an `Expect` makes libcurl, the Linux half's stack, send the request again with its body.
 - No redirects, no response cache and no cookie store: the platform half refuses a call while
   the platform stores cookies or responses.
 - A connect bound (DNS, TCP and the TLS handshake), a whole-request deadline and a body cap, each
@@ -35,6 +38,17 @@ The Android half is the Kotlin class `dev.framebind.plugin.https.HttpsPlugin`, p
 The crate's API names no platform. The channel, the wire, the platform half's error codes and
 the shared wire vectors are one contract, and a half for another platform answers on the same
 channel and wire. Where no half is registered, `Https::send` returns `HttpsError::Unavailable`.
+
+### Writing a platform half in Rust
+
+A platform half written in Rust uses the module `platform`, which an app does not call:
+`decode_request` reads a request off the channel strictly, `WireRequest::check` repeats every
+check `Https::send` makes against the half's own `AllowedHosts` and the framework's caps,
+`WireRequest::url` gives the URL to send once the check passed, `ReplyWriter` writes the reply
+in one buffer and refuses a status, a kept value or a body the wire does not allow, and
+`ErrorCode` names the codes 1 to 7 with their fixed messages. The half treats every request as
+hostile, since any crate of an app can write to the channel: a request that does not decode or
+fails the check is answered `ErrorCode::Refused` before any connection.
 
 ### What an Android app plans for
 
@@ -130,6 +144,11 @@ let _worker = thread::spawn(move || -> Result<(), HttpsError> {
 session.cancel();
 # Ok::<(), ConfigError>(())
 ```
+
+## Repository-only tests
+
+The package leaves out `tests/public_api.rs`, which reads files from the rest of the Framebind
+repository. It runs there.
 
 ## Licence
 

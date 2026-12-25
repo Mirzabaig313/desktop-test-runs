@@ -1,0 +1,4 @@
+module FramebindHostFFI {
+    header "framebind_host.h"
+    export *
+}

@@ -1,0 +1,52 @@
+name: plugins
+
+# The plugins' Windows halves: their own tests, then the ones that ask this machine's Windows.
+# The tests that need a person at the screen (`by_hand`) are left out.
+on:
+  push:
+    paths:
+      - ".github/workflows/plugins.yml"
+      - "framebind/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugins-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      # The loopback tests trust a certificate for as long as each runs. The user's own store would
+      # ask at the screen; this machine is thrown away after the job.
+      FRAMEBIND_LOOPBACK_ROOTS: machine
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+          npm install --global --no-fund --no-audit bun@1.5.0
+          bun --version
+          openssl version
+
+      - name: Tests
+        run: ../tools/plugin-tests.sh "$RUNNER_TEMP"

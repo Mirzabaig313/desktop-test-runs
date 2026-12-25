@@ -287,3 +287,32 @@ fn an_uncommitted_resize_keeps_the_old_texture() {
         assert_eq!(atlases.views()[0].as_ref().map(|view| view.side), Some(4));
     });
 }
+
+/// A grow sends the old square alone: every texel beside it is zero, though the new texture's
+/// memory was not (a test build fills it with ones first), and glyphs over the square win.
+#[test]
+fn a_grown_texture_is_zero_beside_the_old_square() {
+    for atlas in [Atlas::Grey, Atlas::Color] {
+        let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(16))) else {
+            return;
+        };
+        let steps = Steps(atlas);
+        let mut reference = ReferenceAtlases::new();
+        let first = vec![steps.resize(8), steps.region([1, 1, 3, 3], 40)];
+        let grown = vec![
+            steps.resize(16),
+            steps.region([0, 0, 8, 8], 90),
+            steps.region([2, 2, 3, 3], 10),
+            steps.region([5, 2, 6, 3], 50),
+            steps.region([4, 3, 2, 2], 170),
+        ];
+        for uploads in [first, grown] {
+            reference.apply(&uploads);
+            draw_image(&mut renderer, &Scene::default(), uploads, CLEAR);
+            assert!(
+                matches_reference(&mut renderer, atlas, &reference),
+                "texels"
+            );
+        }
+    }
+}

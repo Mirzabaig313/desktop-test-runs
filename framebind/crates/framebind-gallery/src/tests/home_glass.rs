@@ -21,7 +21,7 @@ fn glass_phone(h: u32) -> Phone {
 
 /// The accessibility tree's `(role, name)` pairs a reader meets, in tree order: a node's
 /// label, or its value when it has no label (a text).
-fn reads(p: &mut Phone) -> Vec<(Role, String)> {
+pub(super) fn reads(p: &mut Phone) -> Vec<(Role, String)> {
     let u = tree(&mut p.app);
     u.nodes
         .iter()
@@ -51,7 +51,7 @@ fn in_order(have: &[(Role, String)], want: &[(Role, &str)]) -> bool {
         .all(|(role, name)| at.any(|(r, n)| r == role && n == name))
 }
 
-fn tap_node(p: &mut Phone, role: Role, name: &str) {
+pub(super) fn tap_node(p: &mut Phone, role: Role, name: &str) {
     let b = node_box(p, role, name);
     p.tap(b);
     p.settle();
@@ -82,16 +82,22 @@ fn glass_home_reads_in_the_mock_ups_order() {
         (Role::RadioButton, "Light"),
         (Role::RadioButton, "Dark"),
         (Role::Switch, "Reduce motion"),
+        (Role::RadioButton, "Regular"),
+        (Role::RadioButton, "Clear"),
+        (Role::RadioButton, "Blur"),
+        (Role::Label, "50 %"),
+        (Role::Button, "Default"),
+        (Role::Label, "A glass bar"),
         (Role::List, "Pages"),
     ];
     want.extend(Page::ALL.iter().map(|page| (Role::ListItem, page.title())));
     assert!(in_order(&all, &want), "{all:?}");
     assert_eq!(set_size(&mut p, "Counter"), Some(2));
-    assert_eq!(set_size(&mut p, "Appearance"), Some(2));
-    assert_eq!(set_size(&mut p, "Pages"), Some(9), "a list of nine");
+    assert_eq!(set_size(&mut p, "Appearance"), Some(3));
+    assert_eq!(set_size(&mut p, "Pages"), Some(11), "a list of eleven");
     // The Soft tree's subtitle with the counts is not the Glass tree's.
     assert!(
-        !all.iter().any(|(_, n)| n == "9 pages and 2 plugins"),
+        !all.iter().any(|(_, n)| n == "11 pages and 2 plugins"),
         "{all:?}"
     );
 }
@@ -173,7 +179,7 @@ fn layout_switch_keeps_the_shared_state() {
     tap_node(&mut p, Role::Switch, "Reduce motion");
     set_layout(&mut p, Layout::Soft);
     let u = tree(&mut p.app);
-    labelled_value(&u, "9 pages and 2 plugins");
+    labelled_value(&u, "11 pages and 2 plugins");
     assert_eq!(
         labelled_value(&u, "3").live(),
         Some(accesskit::Live::Polite)

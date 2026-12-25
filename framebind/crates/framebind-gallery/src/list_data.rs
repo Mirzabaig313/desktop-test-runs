@@ -151,7 +151,7 @@ fn age_minutes(id: u32) -> u64 {
 }
 
 /// How many days before the first row's day row `id` is: 0 for the first day.
-fn day(id: u32) -> u64 {
+pub(crate) fn day(id: u32) -> u64 {
     let age = age_minutes(id);
     if age <= FIRST_ROW_MINUTES {
         return 0;
@@ -159,12 +159,19 @@ fn day(id: u32) -> u64 {
     1 + (age - FIRST_ROW_MINUTES - 1) / DAY_MINUTES
 }
 
+/// The minutes after midnight of row `id`'s clock time, on whichever day it falls: 09:41 is 581.
+pub(crate) fn minute_of_day(id: u32) -> u64 {
+    // Adding a day's minutes for each day back keeps the subtraction in `u64`.
+    let back = age_minutes(id) % DAY_MINUTES;
+    (FIRST_ROW_MINUTES + DAY_MINUTES - back) % DAY_MINUTES
+}
+
 /// The time shown at the end of the row: the clock on the first day, then "Yesterday" and "N days
 /// ago".
 pub(crate) fn time_text(id: u32) -> String {
     match day(id) {
         0 => {
-            let minutes = FIRST_ROW_MINUTES - age_minutes(id);
+            let minutes = minute_of_day(id);
             format!("{:02}:{:02}", minutes / 60, minutes % 60)
         }
         1 => "Yesterday".to_owned(),

@@ -13,6 +13,8 @@ use super::select::{
 use super::vk_err;
 use crate::backend::RenderError;
 
+mod loader;
+
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
 
 /// The instance extensions the EXT form of swapchain maintenance needs besides the device's:
@@ -161,7 +163,8 @@ impl DeviceName {
 /// Everything that lives as long as the surface: created once, destroyed in
 /// [`Gpu::destroy`].
 pub(crate) struct Gpu {
-    /// Kept alive because it owns the loaded `libvulkan`.
+    /// Kept alive because it owns the loaded `libvulkan`; on Windows the loader is never freed
+    /// (`loader`).
     _entry: ash::Entry,
     pub instance: ash::Instance,
     pub surface_fn: khr::surface::Instance,
@@ -231,10 +234,7 @@ impl Gpu {
             &ash::Instance,
         ) -> ash::prelude::VkResult<vk::SurfaceKHR>,
     ) -> Result<Self, RenderError> {
-        // SAFETY: loading the system Vulkan loader; ash keeps the library
-        // alive inside `Entry`, which `Gpu` owns for its whole life.
-        let entry =
-            unsafe { ash::Entry::load() }.map_err(|_| RenderError::Unsupported("vulkan loader"))?;
+        let entry = loader::load_entry()?;
         // SAFETY: plain query on a loaded entry; `None` means Vulkan 1.0.
         let version = unsafe { entry.try_enumerate_instance_version() }
             .map_err(vk_err)?
@@ -340,7 +340,7 @@ impl Gpu {
 
     /// Keeps the Vulkan loader loaded for the rest of the process, for a backend whose objects
     /// are leaked because a submission may still run in the driver: a clone of the entry,
-    /// forgotten, holds the library.
+    /// forgotten, holds the library (on Windows the loader is never freed in any case).
     pub fn keep_loader_loaded(&self) {
         std::mem::forget(self._entry.clone());
     }

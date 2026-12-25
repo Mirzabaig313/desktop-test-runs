@@ -66,7 +66,8 @@ fn soft_tree(g: Gallery, run: Run, pushed: bool) -> impl View {
         fixed_lines(g),
         divider(),
         scroll_view((column(body(g, run)).gap(SPACE.m).padding_xy(SPACE.l, 0.0),))
-            .offset(g.lab.offset),
+            .offset(g.lab.offset)
+            .under_bars(),
     ))
     .grow(1.0);
     move |cx: &mut BuildCx| -> ElementId {

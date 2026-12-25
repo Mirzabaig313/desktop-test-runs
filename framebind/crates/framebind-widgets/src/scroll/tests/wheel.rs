@@ -316,10 +316,10 @@ fn a_step_then_a_release_still_decays() {
 }
 
 /// The heap operations an update makes: it writes the view's offset signal and the offset it
-/// shows, and each write wakes what reads it (a write of a signal with one bound transform
-/// costs 10 operations in a `TestApp`, an unwatched write 2, which is `App::update`'s own).
-/// A touch move of the same list makes the same number.
-const UPDATE_OPS: u64 = 22;
+/// shows, each in place, and each write wakes what reads it, which reruns off the heap: none
+/// (22 before 2026-12-17, then 4 before 2026-12-18). A touch move of the same list makes the
+/// same number.
+const UPDATE_OPS: u64 = 0;
 
 /// The heap operations of each of ten steady updates, and of the frame after each, after a
 /// begin and four warm-up updates. The moves are 1 dp, so no row comes into view and the

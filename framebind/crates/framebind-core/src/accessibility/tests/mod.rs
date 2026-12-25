@@ -10,7 +10,7 @@ use framebind_layout::{Dimension, Direction, LayoutStyle};
 use framebind_render::color::Rgba;
 use framebind_text::{EditBuffer, Font, TextPainter, TextStyle};
 
-use super::{A11yIds, Part, ROOT};
+use super::{A11yIds, EXTRA_ACTION_CLASS, Part, ROOT};
 use crate::{
     App, Axis, BuildCx, Capitalize, EditColors, Editable, ElementId, EnterAction, InputConfig,
     InputKind, PlatformRequest, Role, Semantics, ShadowStyle, Signal, TextInputConfig, Transform,
@@ -542,10 +542,16 @@ fn extra_actions_are_buttons_after_the_children() {
         assert_eq!(n.role(), AkRole::Button);
         assert_eq!(n.label(), Some(label));
         assert!(n.supports_action(Action::Click));
+        assert_eq!(n.class_name(), Some(EXTRA_ACTION_CLASS), "its mark");
         assert_eq!(n.bounds(), row_node.bounds(), "the element's box");
         assert_eq!(app.a11y_key(id), Some((row, Part::Action(index))));
     }
     assert!(!row_node.supports_action(Action::Click));
+    let marked = update
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.class_name().is_some());
+    assert_eq!(marked.count(), 2, "no other node carries a class name");
 
     // Built again: the same ids.
     let update = tree_of(&mut app);
@@ -665,6 +671,7 @@ fn config(kind: InputKind) -> InputConfig {
         suggestions: false,
         capitalize: Capitalize::None,
         read_only: false,
+        copy_allowed: true,
     }
 }
 
@@ -2937,6 +2944,7 @@ fn panicking_action_handlers_are_kept() {
 // ---- keyboard focus ----------------------------------------------------------------
 
 mod error;
+mod expanded;
 mod keys;
 mod merge;
 mod ring_disabled;

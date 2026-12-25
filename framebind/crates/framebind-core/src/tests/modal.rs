@@ -391,3 +391,48 @@ fn modal_gone_since_paint_holds_nothing_back() {
         );
     }
 }
+
+/// What [`BuildCx::behind_modal`] says of an element beside the modal one, of one inside it and of
+/// the modal one itself, as it is marked, hidden and shown again.
+#[test]
+fn behind_modal_follows_the_shown_one() {
+    type Asks = [Box<dyn Fn() -> bool>; 3];
+    let out = slot::<(Signal<bool>, Signal<bool>)>();
+    let asks: Rc<std::cell::RefCell<Option<Asks>>> = Rc::default();
+    let (o, keep) = (out.clone(), asks.clone());
+    let mut app = App::new(painter(), move || {
+        move |cx: &mut BuildCx| {
+            let (modal, hidden) = (signal(false), signal(false));
+            let taps = Rc::new(Cell::new(0));
+            let (root, boxed) = (cx.element(), cx.element());
+            let beside = tappable(cx, "Beside", &taps);
+            let inside = tappable(cx, "Inside", &taps);
+            cx.set_children(boxed, &[inside]);
+            cx.bind_semantics(boxed, move || Semantics {
+                modal: modal.get(),
+                hidden: hidden.get(),
+                ..Semantics::default()
+            });
+            cx.set_children(root, &[beside, boxed]);
+            *keep.borrow_mut() = Some([
+                Box::new(cx.behind_modal(beside)),
+                Box::new(cx.behind_modal(inside)),
+                Box::new(cx.behind_modal(boxed)),
+            ]);
+            o.set(Some((modal, hidden)));
+            root
+        }
+    });
+    let (modal, hidden) = take(&out);
+    let asks = asks.borrow_mut().take().expect("built");
+    let says = |app: &mut App| app.update(|| [0, 1, 2].map(|i| asks[i]()));
+    assert_eq!(says(&mut app), [false; 3], "nothing is modal");
+    app.update(|| modal.set(true));
+    assert_eq!(says(&mut app), [true, false, false], "before any paint");
+    app.update(|| hidden.set(true));
+    assert_eq!(says(&mut app), [false; 3], "a hidden one holds nothing");
+    app.update(|| hidden.set(false));
+    assert_eq!(says(&mut app), [true, false, false]);
+    drop(app);
+    assert!(!asks[0](), "the app is gone");
+}

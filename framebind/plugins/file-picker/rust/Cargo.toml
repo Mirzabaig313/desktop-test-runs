@@ -1,0 +1,38 @@
+[package]
+name = "framebind-plugin-file-picker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
+license.workspace = true
+description = "A file picker for Framebind apps: the user chooses one file and the app gets its bytes, name and type."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "file-picker", "files", "plugin"]
+categories = ["filesystem", "gui"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
+
+# What the app's build checks against its manifest and the plugin's platform half: the channel,
+# whether its messages are sensitive, and the largest message (`MAX_MESSAGE_BYTES`: the largest
+# picked file plus 64 KiB for its name, its type and the framing).
+[package.metadata.framebind]
+kind = "plugin"
+channel = "framebind.file_picker"
+sensitive = true
+max-message = 33619968
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+# Wipes the picked file's bytes, name and type, on drop and on every refusal; already used by
+# framebind-core.
+zeroize.workspace = true
+
+# `framebind-test` is the harness the tests build an app and a fake platform half with.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+[lints]
+workspace = true

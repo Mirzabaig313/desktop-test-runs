@@ -1,5 +1,5 @@
-//! The field's touch handlers (tap, double tap, long press and its drag, an accessibility
-//! click), and the effects that hide its handles and menu.
+//! The field's touch handlers (tap, double tap, long press and its drag, a right click, an
+//! accessibility click), and the effects that hide its handles and menu.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -48,7 +48,7 @@ pub(super) fn hide_controls(cx: &mut BuildCx, p: Parts, touch: Touch) {
 }
 
 /// The field's touch handlers: an accessibility click, a tap, a double tap, a long press and
-/// the drag after it.
+/// the drag after it, and a right click.
 pub(super) fn handle_touches(
     cx: &mut BuildCx,
     field: ElementId,
@@ -83,11 +83,11 @@ pub(super) fn handle_touches(
         }
     };
     activate_and_tap(cx, field, take_focus, c);
-    // A double tap or a long press on the text selects a word and shows the menu, with no
-    // caret handle. Off the text (past a line's end, on an empty line, above or below the
-    // lines) it places the caret instead and shows the menu with the caret handle, as
-    // Android's `Editor.performLongClick` does. True when it selected a word.
-    let select_at = move |x: f32, y: f32| {
+    // A double tap, a long press or a right click on the text selects a word and shows the menu
+    // (at `menu_at`), with no caret handle. Off the text (past a line's end, on an empty line,
+    // above or below the lines) it places the caret instead and shows the menu with the caret
+    // handle, as Android's `Editor.performLongClick` does. True when it selected a word.
+    let select_at = move |x: f32, y: f32, menu_at: Option<(f32, f32)>| {
         let (x, y) = place.to_text(x, y);
         let on_text = editable.on_text(x, y) == Some(true);
         if let Some(at) = editable.offset_at(x, y) {
@@ -101,16 +101,60 @@ pub(super) fn handle_touches(
             touch.caret_handle,
             !on_text && !untrack(|| is_read_only(c.read_only)),
         );
-        Touch::put(touch.menu, true);
+        touch.open_menu(menu_at);
         if !on_text {
             touch.touch();
         }
         on_text
     };
     cx.on_double_tap_at(field, move |x, y| {
-        select_at(x, y);
+        select_at(x, y, None);
     });
-    select_by_long_press(cx, field, take_focus, select_at, masked, c);
+    open_by_right_click(cx, field, focus, select_at, c);
+    // The key changes neither the selection nor the caret, and the focus is here already.
+    cx.on_context_key(field, move || touch.open_menu_by_key());
+    let select_here = move |x, y| select_at(x, y, None);
+    select_by_long_press(cx, field, take_focus, select_here, masked, c);
+}
+
+/// A right click, as on a Mac: it focuses the field and opens the menu at the pointer, over the
+/// selection when the click is in it, else over what `select_at` selects there. The selection of a
+/// field that had no focus was not shown, so it is none. Windows and Linux put the caret at the
+/// click and select nothing.
+fn open_by_right_click(
+    cx: &mut BuildCx,
+    field: ElementId,
+    focus: Signal<Option<ElementId>>,
+    select_at: impl Fn(f32, f32, Option<(f32, f32)>) -> bool + 'static,
+    c: Controls,
+) {
+    let Controls {
+        buffer,
+        editable,
+        place,
+        focused,
+        touch,
+        ..
+    } = c;
+    cx.on_secondary_click_at(field, move |x, y| {
+        let had = focused.get_untracked();
+        if !had {
+            focus.set(Some(field));
+        }
+        let (text_x, text_y) = place.to_text(x, y);
+        let selection = read(buffer, EditBuffer::selection);
+        let in_selection = had
+            && !selection.is_empty()
+            && editable.on_text(text_x, text_y) == Some(true)
+            && editable
+                .offset_at(text_x, text_y)
+                .is_some_and(|at| (selection.start..=selection.end).contains(&at));
+        if in_selection {
+            touch.open_menu(Some((x, y)));
+        } else {
+            select_at(x, y, Some((x, y)));
+        }
+    });
 }
 
 /// An accessibility service's click and a tap: each focuses the field (or asks for the

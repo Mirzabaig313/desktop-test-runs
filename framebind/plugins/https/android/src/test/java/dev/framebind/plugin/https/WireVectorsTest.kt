@@ -1,6 +1,8 @@
 package dev.framebind.plugin.https
 
 import dev.framebind.host.plugin.WireVectors
+import dev.framebind.host.plugin.WireVectors.hexBytes
+import dev.framebind.host.plugin.WireVectors.hexText
 import java.io.ByteArrayInputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -66,8 +68,7 @@ class WireVectorsTest {
     @Test
     fun everyUnsentVectorIsRefusedBeforeAnyConnection() {
         for ((name, hex) in unsent) {
-            val request = TestRequest(path = UNSENT.getValue(name))
-            assertEquals(name, hex, hexText(request.encode()))
+            assertEquals(name, hex, hexText(UNSENT.getValue(name).encode()))
             val connector = FakeConnector()
             val plugin = HttpsPlugin(VECTOR_HOSTS, connector)
             assertEquals(name, REFUSED, answerOf(plugin, hexBytes(hex)))
@@ -150,14 +151,16 @@ class WireVectorsTest {
         const val REPLY_PREFIX = "reply-"
         const val UNSENT_PREFIX = "unsent-"
 
-        /** Every `unsent-` line's path: a GET under the default configuration. */
-        val UNSENT: Map<String, String> = mapOf(
-            "unsent-dot-dot" to "/v1/../admin",
-            "unsent-dot" to "/v1/./items",
-            "unsent-encoded-dot-dot" to "/v1/%2e%2e/admin",
-            "unsent-mixed-case-dot-dot" to "/v1/.%2E/admin",
-            "unsent-encoded-dot-last" to "/v1/%2E",
-            "unsent-dot-dot-before-query" to "/v1/..?x=1",
+        /** Every `unsent-` line's request: a GET under the default configuration. */
+        val UNSENT: Map<String, TestRequest> = mapOf(
+            "unsent-dot-dot" to TestRequest(path = "/v1/../admin"),
+            "unsent-dot" to TestRequest(path = "/v1/./items"),
+            "unsent-encoded-dot-dot" to TestRequest(path = "/v1/%2e%2e/admin"),
+            "unsent-mixed-case-dot-dot" to TestRequest(path = "/v1/.%2E/admin"),
+            "unsent-encoded-dot-last" to TestRequest(path = "/v1/%2E"),
+            "unsent-dot-dot-before-query" to TestRequest(path = "/v1/..?x=1"),
+            "unsent-expect" to
+                TestRequest(path = "/a", headers = listOf("Expect" to "100-continue")),
         )
 
         /** A `-filled` line's hex stops after the body's length; the body is this byte. */

@@ -2,17 +2,6 @@ package dev.framebind.plugin.liveupdate
 
 import dev.framebind.host.plugin.MessageWriter
 
-/** Hex text to bytes; `-` is an empty payload. */
-internal fun hexBytes(hex: String): ByteArray {
-    if (hex == "-") return ByteArray(0)
-    require(hex.length % 2 == 0) { "odd hex" }
-    return ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-}
-
-/** Bytes to lowercase hex; an empty array is `-`, as the vector file writes it. */
-internal fun hexText(bytes: ByteArray): String =
-    if (bytes.isEmpty()) "-" else bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-
 /**
  * A reference writer of the requests, written from the header of `wire-vectors.txt` and not from
  * the code under test, so a vector line checks both the file and [LiveContentModel]'s reader.

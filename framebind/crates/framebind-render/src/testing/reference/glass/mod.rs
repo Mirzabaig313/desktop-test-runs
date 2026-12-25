@@ -1,7 +1,8 @@
-//! The reference of the glass pass's blur: the dual Kawase blur of the level plan
-//! (`src/glass/levels.rs`), pass by pass as the GPU runs it, on the CPU in `f32`.
+//! The reference of the glass pass. Here, its blur: the dual Kawase blur of the level plan
+//! (`src/glass/levels.rs`), pass by pass as the GPU runs it, on the CPU in `f32`. `pass.rs` runs the
+//! whole pass, and `composite.rs` is the glass shader.
 //!
-//! How each step matches the GPU:
+//! How each step of the blur matches the GPU:
 //!
 //! - **Sampling.** Each tap is a bilinear read at a position in source texels, computed from the
 //!   output pixel's centre as the shaders compute it from the fragment position, and clamped
@@ -17,15 +18,18 @@
 //!   a value at a midpoint the other way, and its filter and its decode may keep fewer bits than
 //!   `f32`: not modelled. [`Rounding::Never`] keeps every level in `f32`, for the tests that
 //!   measure the plan's response.
-#![cfg(test)]
 
-#[path = "../../../glass/mod.rs"]
-pub(crate) mod plan;
-
-use self::plan::{LevelPlan, Pass, level_size};
 use super::Image;
 use super::blend::{encode_pixel, srgb};
+use crate::clip::PixelRect;
+#[cfg(test)]
 use crate::geometry::Size;
+use crate::glass::Pass;
+#[cfg(test)]
+use crate::glass::{LevelPlan, level_size};
+
+mod composite;
+pub(crate) mod pass;
 
 /// Whether each level is rounded to what its 8-bit target stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +38,7 @@ pub(crate) enum Rounding {
     /// `RGBA8Unorm_sRGB` targets hold it: the blur the GPU runs.
     EachLevel,
     /// Every level stays in `f32`: the plan's own response, with nothing lost to rounding.
+    #[cfg(test)]
     Never,
 }
 
@@ -76,6 +81,7 @@ impl Texels {
     }
 
     /// The texels as an `RGBA8Unorm_sRGB` target stores them.
+    #[cfg(test)]
     pub(crate) fn encoded(&self) -> Image {
         Image {
             width: self.width,
@@ -99,6 +105,7 @@ impl Texels {
         self.texels[i] = value;
     }
 
+    #[cfg(test)]
     fn size(&self) -> Size {
         Size {
             w: self.width,
@@ -106,10 +113,14 @@ impl Texels {
         }
     }
 
-    /// Every texel as its 8-bit target stores it and the next pass reads it back.
-    fn round_to_target(&mut self) {
-        for texel in &mut self.texels {
-            *texel = decode(&encode_pixel(*texel));
+    /// Its whole area, as a region of itself.
+    #[cfg(test)]
+    fn area(&self) -> PixelRect {
+        PixelRect {
+            x: 0,
+            y: 0,
+            w: self.width,
+            h: self.height,
         }
     }
 
@@ -133,33 +144,65 @@ impl Texels {
     }
 }
 
-/// One pass of `pass` over `source` into a level of `size`: each output texel the weighted sum
-/// of the pass's taps around its centre mapped into the source, `offset` texels apart, divided
-/// by the weights' sum.
-fn run_pass(pass: Pass, source: &Texels, size: Size, offset: f32) -> Texels {
-    let mut out = Texels::zeroed(size.w, size.h);
-    for y in 0..size.h {
+/// One pass of `pass` over the region `from` of `source` into the region `to` of `out`: each output
+/// texel the weighted sum of the pass's taps around its centre mapped into the source, `offset`
+/// texels apart, each tap clamped half a texel inside `from`, divided by the weights' sum and
+/// rounded as `rounding` says. The texels of `out` outside `to` stay.
+fn run_pass(
+    pass: Pass,
+    (source, out): (&Texels, &mut Texels),
+    (from, to): (PixelRect, PixelRect),
+    offset: f32,
+    rounding: Rounding,
+) {
+    let inside =
+        |at: f32, start: u32, side: u32| at.clamp(start as f32 + 0.5, (start + side) as f32 - 0.5);
+    for y in to.rows() {
         let cy = pass.source_centre(y as f32 + 0.5);
-        for x in 0..size.w {
+        for x in to.columns() {
             let cx = pass.source_centre(x as f32 + 0.5);
             let mut sum = [0.0f32; 4];
             for tap in pass.taps() {
                 let sample = source.bilinear(
-                    cx + f32::from(tap.x) * offset,
-                    cy + f32::from(tap.y) * offset,
+                    inside(cx + f32::from(tap.x) * offset, from.x, from.w),
+                    inside(cy + f32::from(tap.y) * offset, from.y, from.h),
                 );
                 let weight = f32::from(tap.weight);
                 for c in 0..4 {
                     sum[c] += weight * sample[c];
                 }
             }
-            out.set(x, y, sum.map(|v| v / pass.weight_sum()));
+            let value = sum.map(|v| v / pass.weight_sum());
+            out.set(
+                x,
+                y,
+                match rounding {
+                    Rounding::EachLevel => decode(&encode_pixel(value)),
+                    #[cfg(test)]
+                    Rounding::Never => value,
+                },
+            );
         }
     }
+}
+
+/// [`run_pass`] over the whole of `source` into a level of `size`.
+#[cfg(test)]
+fn run_whole_pass(
+    pass: Pass,
+    source: &Texels,
+    size: Size,
+    offset: f32,
+    rounding: Rounding,
+) -> Texels {
+    let mut out = Texels::zeroed(size.w, size.h);
+    let regions = (source.area(), out.area());
+    run_pass(pass, (source, &mut out), regions, offset, rounding);
     out
 }
 
 /// `source` (the half-size level) blurred by `plan`, each level rounded as `rounding` says.
+#[cfg(test)]
 pub(crate) fn blur_texels(source: Texels, plan: LevelPlan, rounding: Rounding) -> Texels {
     let half = source.size();
     let offset = plan.offset_texels();
@@ -169,10 +212,7 @@ pub(crate) fn blur_texels(source: Texels, plan: LevelPlan, rounding: Rounding) -
             Pass::Down => from + 1,
             Pass::Up => from - 1,
         };
-        level = run_pass(pass, &level, level_size(half, to), offset);
-        if rounding == Rounding::EachLevel {
-            level.round_to_target();
-        }
+        level = run_whole_pass(pass, &level, level_size(half, to), offset, rounding);
     }
     level
 }
@@ -180,18 +220,18 @@ pub(crate) fn blur_texels(source: Texels, plan: LevelPlan, rounding: Rounding) -
 /// The first level below `src` (the half-size backdrop as its 8-bit target holds it) after the
 /// first down pass of `plan`, as its `RGBA8Unorm_sRGB` target stores it. Only the Metal blur's
 /// test reads it.
-#[cfg(target_vendor = "apple")]
+#[cfg(all(test, target_vendor = "apple"))]
 pub(crate) fn first_level(src: &Image, plan: LevelPlan) -> Image {
     let source = Texels::decoded(src);
     let size = level_size(source.size(), 1);
-    let mut level = run_pass(Pass::Down, &source, size, plan.offset_texels());
-    level.round_to_target();
-    level.encoded()
+    let offset = plan.offset_texels();
+    run_whole_pass(Pass::Down, &source, size, offset, Rounding::EachLevel).encoded()
 }
 
 /// What a half-size texel holds of `surface` (a level at surface size): the mean of the surface
 /// texels it covers, two by two (one or two at an odd edge). It models where a half-size texel
 /// reads, its footprint, and not how the backdrop pass draws it, for the reach's tests.
+#[cfg(test)]
 pub(crate) fn half_size_read(surface: &Texels) -> Texels {
     let half = level_size(surface.size(), 1);
     let mut out = Texels::zeroed(half.w, half.h);
@@ -214,12 +254,14 @@ pub(crate) fn half_size_read(surface: &Texels) -> Texels {
 }
 
 /// The composite's read of `half` (a half-size level) at each pixel of a surface of `surface`:
-/// the bilinear read at the surface pixel's centre mapped to half size, clamped to the level.
+/// the bilinear read at the surface pixel's centre mapped to half size, where a texel's centre
+/// stands for the centre of the first of its two surface pixels, clamped to the level.
+#[cfg(test)]
 pub(crate) fn composite_read(half: &Texels, surface: Size) -> Texels {
     let mut out = Texels::zeroed(surface.w, surface.h);
     for y in 0..surface.h {
         for x in 0..surface.w {
-            let at = |p: u32| (p as f32 + 0.5) * 0.5;
+            let at = |p: u32| (p as f32 + 0.5) * 0.5 + 0.25;
             out.set(x, y, half.bilinear(at(x), at(y)));
         }
     }
@@ -229,8 +271,10 @@ pub(crate) fn composite_read(half: &Texels, surface: Size) -> Texels {
 /// `src`, the half-size backdrop as its 8-bit sRGB target holds it, blurred by `plan` with each
 /// level rounded as the GPU's targets store it ([`Rounding::EachLevel`]). A plan of one level
 /// returns the image as it is.
+#[cfg(test)]
 pub(crate) fn blur(src: &Image, plan: LevelPlan) -> Image {
     blur_texels(Texels::decoded(src), plan, Rounding::EachLevel).encoded()
 }
 
+#[cfg(test)]
 mod tests;

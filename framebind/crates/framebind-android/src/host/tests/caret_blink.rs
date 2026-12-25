@@ -33,11 +33,12 @@ fn blinking_config(made: Blink) -> AppConfig {
     })
 }
 
-/// The UI thread's heap operations of one write of the colour's signal: a signal write boxes
-/// its notification and the editor's marks effect runs again. It belongs to the signal
-/// machinery, as `CARET_MOVE_OPS` of a caret move does; the paint of either half adds none.
-/// Measured and pinned.
-const SWITCH_WRITE_OPS: u64 = 10;
+/// The UI thread's heap operations of one write of the colour's signal: the write boxes its new
+/// value (and frees the old one), and the editor's marks effect runs again, off the heap. It
+/// belongs to the signal machinery, as `CARET_MOVE_OPS` of a caret move does; the paint of
+/// either half adds none. Measured and pinned (10 before effect reruns kept their lists' room,
+/// 2026-12-17).
+const SWITCH_WRITE_OPS: u64 = 0;
 
 /// Draws a repainted frame `n`, returning its UI-thread heap operations, whether it wrote the
 /// statistics line, and what it drew.

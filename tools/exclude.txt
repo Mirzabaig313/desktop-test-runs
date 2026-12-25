@@ -9,3 +9,11 @@
 # The framework's own licence files stay out (third-party licences travel with their files).
 framebind/plugins/*LICENSE-MIT
 framebind/plugins/*LICENSE-APACHE
+framebind/crates/framebind-*/LICENSE-MIT
+framebind/crates/framebind-*/LICENSE-APACHE
+
+# Name another project of the author.
+framebind/scripts/forge-units-test.sh
+# Not needed to test the framework.
+framebind/scripts/lab-*
+framebind/plugins/live-update/apple/lab/*

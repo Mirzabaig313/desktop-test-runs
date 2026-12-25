@@ -16,9 +16,11 @@ mod notice;
 mod overlay_traps;
 mod safe_area;
 mod scaffold;
+mod sensitive_text;
 mod show_when;
 mod spinner_text;
 mod text_value;
+mod text_weight;
 mod top_bar;
 mod two_apps;
 

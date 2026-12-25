@@ -2,11 +2,11 @@
 
 use framebind_core::{
     Align, BuildCx, Dimension, Direction, Edges, ElementId, FlexWrap, Justify, LayoutStyle,
-    Offsets, Position, Rgba, Semantics, ShadowStyle, View, Visual,
+    Offsets, Position, Semantics, ShadowStyle, View, Visual,
 };
 
-use crate::look::theme_source;
-use crate::material::MaterialRole;
+use crate::look::{ThemeSource, theme_source};
+use crate::material::{MaterialRole, Surface};
 use crate::theme::{ColorRole, SPACE, Theme};
 
 /// A group of views, built in order: a tuple of 1 to 12 views, of any types, or a `Vec` of
@@ -52,10 +52,10 @@ tuple_children!(A, B, C, D, E, F, G, H, I, J, K);
 tuple_children!(A, B, C, D, E, F, G, H, I, J, K, L);
 
 /// The default look's shadow for a raised surface that has no level of its own, the one
-/// [`Flex::shadow`] draws: the menu's (E2), 6 dp down with a Gaussian sigma of 10 dp, zinc 950 at
-/// 0.10 in the light theme and black at 0.50 in the dark one. A card has a line and no shadow;
-/// a menu, a snackbar and a dialog take their shadow from [`Theme::levels`]. Call it inside a
-/// binding that reads `Env.dark`.
+/// [`Flex::shadow`] draws under the default look (its raised level's): the menu's (E2), 6 dp down
+/// with a Gaussian sigma of 10 dp, zinc 950 at 0.10 in the light theme and black at 0.50 in the
+/// dark one. A card has a line and no shadow; a menu, a snackbar and a dialog take their shadow
+/// from [`Theme::levels`]. Call it inside a binding that reads `Env.dark`.
 pub fn raised_shadow_style(dark: bool) -> ShadowStyle {
     crate::soft::menu_shadow(dark)
 }
@@ -63,12 +63,10 @@ pub fn raised_shadow_style(dark: bool) -> ShadowStyle {
 /// The look of a raised sheet that floats over a screen (a row's context sheet, a field's
 /// selection menu): the look's sheet material and its raised level. Call it inside a binding
 /// that reads the theme source.
-pub(crate) fn raised_sheet(theme: &Theme) -> Visual {
-    let (fill, border) = theme.materials.sheet.paint(&theme.colors);
-    theme
-        .levels
-        .raised
-        .visual(&theme.colors, Some(fill), border)
+pub(crate) fn raised_sheet(source: ThemeSource) -> Visual {
+    let theme = source.get();
+    let sheet = source.surface(&theme, MaterialRole::Sheet);
+    theme.levels.raised.visual(&theme.colors, sheet)
 }
 
 /// A layout that fills the parent's box: absolute, with every edge at 0.
@@ -197,8 +195,8 @@ impl Flex {
         self
     }
 
-    /// Makes the box of what the look makes `role` of: a solid fill, or a glass's fallback fill
-    /// with its border. It takes the place of [`background`](Self::background), which it
+    /// Makes the box of what the look makes `role` of: a solid fill, or glass, which shows what was
+    /// painted before it. It takes the place of [`background`](Self::background), which it
     /// overrides, and follows a look or display-setting change with no rebuild.
     pub fn material(mut self, role: MaterialRole) -> Self {
         self.material = Some(role);
@@ -211,7 +209,10 @@ impl Flex {
         self
     }
 
-    /// A drop shadow: [`raised_shadow_style`].
+    /// A drop shadow: the raised level's of the theme around the box
+    /// ([`Levels::raised`](crate::Levels::raised)), so it follows the look and a
+    /// [`theme_override`](crate::theme_override). Under the default look it is
+    /// [`raised_shadow_style`]; a look whose raised level has no shadow draws none.
     pub fn shadow(mut self) -> Self {
         self.shadow = true;
         self
@@ -232,7 +233,6 @@ impl Flex {
 
 impl View for Flex {
     fn build(self, cx: &mut BuildCx) -> ElementId {
-        let dark = cx.env().dark;
         let source = theme_source(cx);
         let root = cx.element();
         let kids = (self.children)(cx);
@@ -265,18 +265,17 @@ impl View for Flex {
                     background,
                     material,
                     radius,
-                    shadow: has_shadow.then(|| raised_shadow_style(dark.get())),
+                    shadow: raised_shadow(&source.get(), has_shadow),
                 };
-                card_visual(&source.get(), explicit)
+                card_visual(source, explicit)
             });
         } else if background.is_some() || material.is_some() || radius > 0.0 || has_shadow {
             cx.bind_visual(root, move || {
-                let (fill, border) = surface_paint(&source.get(), background, material);
-                Visual::default()
-                    .background(fill)
-                    .border(border)
+                let surface = surface_of(source, &source.get(), background, material);
+                let shape = Visual::default()
                     .radii([radius; 4])
-                    .shadow(has_shadow.then(|| raised_shadow_style(dark.get())))
+                    .shadow(raised_shadow(&source.get(), has_shadow));
+                surface.on(shape, surface.border())
             });
         }
         root
@@ -295,13 +294,14 @@ struct Explicit {
 /// A card's look: the look's card material (unless the caller set a background or a material)
 /// at its card level. An explicit radius replaces the level's, and an explicit shadow replaces
 /// the level's, or stands where the level has none.
-fn card_visual(theme: &Theme, explicit: Explicit) -> Visual {
+fn card_visual(source: ThemeSource, explicit: Explicit) -> Visual {
+    let theme = source.get();
     let level = theme.levels.card;
     let material = explicit
         .material
         .or(explicit.background.is_none().then_some(MaterialRole::Card));
-    let (fill, border) = surface_paint(theme, explicit.background, material);
-    let mut visual = level.visual(&theme.colors, fill, border);
+    let surface = surface_of(source, &theme, explicit.background, material);
+    let mut visual = level.visual(&theme.colors, surface);
     if explicit.radius > 0.0 {
         visual = visual.radii([explicit.radius; 4]);
     }
@@ -311,18 +311,25 @@ fn card_visual(theme: &Theme, explicit: Explicit) -> Visual {
     }
 }
 
-/// The fill and the border of a box: its material's when it has one, else its background role's.
-fn surface_paint(
+/// The shadow of a box that asked for one (`Flex::shadow`): the raised level's of `theme`.
+fn raised_shadow(theme: &Theme, has_shadow: bool) -> Option<ShadowStyle> {
+    if has_shadow {
+        theme.levels.raised.shadow
+    } else {
+        None
+    }
+}
+
+/// What a box is drawn with: its material when it has one, else its background role.
+fn surface_of(
+    source: ThemeSource,
     theme: &Theme,
     background: Option<ColorRole>,
     material: Option<MaterialRole>,
-) -> (Option<Rgba>, Option<(f32, Rgba)>) {
+) -> Surface {
     match material {
-        Some(role) => {
-            let (fill, border) = theme.materials.get(role).paint(&theme.colors);
-            (Some(fill), border)
-        }
-        None => (background.map(|role| theme.colors.get(role)), None),
+        Some(role) => source.surface(theme, role),
+        None => Surface::fill(background.map(|role| theme.colors.get(role))),
     }
 }
 

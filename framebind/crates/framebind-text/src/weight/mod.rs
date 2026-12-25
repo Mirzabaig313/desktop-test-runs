@@ -7,7 +7,7 @@
 //! Every variation decision is made here, on the font model: whether a face's axis is usable
 //! (`has_wght_axis`); shaping (`shape/mod.rs`) and outlines (`raster/outline.rs`) use the
 //! model's instance at the weight (`instance`, kept in `Instances`), and rasterising
-//! (`layout/mod.rs`) takes the synthetic bold and the instance's coordinates (`raster`).
+//! (`layout/mod.rs`) takes the synthetic bold (`raster`).
 
 use read_fonts::TableProvider;
 use read_fonts::model;
@@ -34,13 +34,10 @@ pub(crate) fn clamp(weight: u16) -> u16 {
     weight.clamp(MIN, MAX)
 }
 
-/// How a face's glyphs are rasterised at one weight and size.
+/// How a face's glyphs are rasterised at one weight and size: outlines and `COLR` glyphs take
+/// the variation from the instance at the weight, so what is left is the synthetic bold.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Raster {
-    /// The normalized variation coordinates (F2Dot14) of the face's instance at the weight, one
-    /// per axis, for swash's scaler (color bitmaps and `COLR` v0 layers); empty for its default
-    /// instance. Outlines take the instance itself.
-    pub coords: Vec<i16>,
     /// Synthetic bold: how far `raster/embolden.rs` moves each outline edge, in px; 0 for none.
     pub embolden: f32,
 }
@@ -98,26 +95,24 @@ pub(crate) fn has_wght_axis(font: &model::Font) -> bool {
 }
 
 /// How glyphs of `font`, the font at `weight` (its [`instance`] there when it has a usable
-/// `wght` axis, the font as it is otherwise), come out at `weight` and `px`: at the instance's
-/// coordinates, and emboldened when the weight is [`FAKE_BOLD_FROM`] or more and
+/// `wght` axis, the font as it is otherwise), come out at `weight` and `px`: emboldened when the
+/// weight is [`FAKE_BOLD_FROM`] or more and
 /// [`FAKE_BOLD_GAP`] or more above what the face reaches (the end of its axis, or its own
 /// `OS/2` weight), unless it has `color` glyphs, which never are.
 pub(crate) fn raster(font: &model::Font, weight: u16, px: f32, color: bool) -> Raster {
     let weight = clamp(weight);
+    // The axis is read for each glyph, so only where it decides.
+    if color || weight < FAKE_BOLD_FROM {
+        return Raster { embolden: 0.0 };
+    }
     let wanted = f32::from(weight);
     let reached = match wght_axis(font) {
         // Not `clamp`, which would panic on a range turned around (`wght_axis` makes none).
         Some((min, max)) => wanted.min(max).max(min),
         None => f32::from(clamp(os2_weight(font))),
     };
-    let fake = !color && weight >= FAKE_BOLD_FROM && wanted - reached >= FAKE_BOLD_GAP;
-    let coords = font
-        .normalized_coords()
-        .iter()
-        .map(|c| c.to_bits())
-        .collect();
+    let fake = wanted - reached >= FAKE_BOLD_GAP;
     Raster {
-        coords,
         embolden: if fake { embolden_strength(px) } else { 0.0 },
     }
 }

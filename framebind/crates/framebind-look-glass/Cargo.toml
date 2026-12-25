@@ -3,19 +3,29 @@ name = "framebind-look-glass"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The Glass look for Framebind: the colours, type scale and control sizes of Apple's design language, as a theme an app installs."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "theme", "glass", "design", "ui"]
+categories = ["gui"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs", "tests/tab_shell.rs"]
 
 [dependencies]
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
+# The glass pass: the look's glass surfaces need it.
+framebind-core = { path = "../framebind-core", version = "0.1.0", features = ["glass"] }
 framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
 
 [dev-dependencies]
 # The tests build the gallery's Home with the look in a `TestApp`, at both densities, and read
 # the scene's fills as the renderer takes them.
-framebind-gallery = { path = "../framebind-gallery", version = "0.1.0" }
-framebind-render = { path = "../framebind-render", version = "0.1.0" }
-framebind-test = { path = "../framebind-test", version = "0.1.0" }
+framebind-gallery = { path = "../framebind-gallery" }
+framebind-render = { path = "../framebind-render" }
+framebind-test = { path = "../framebind-test" }
 
 [lints]
 workspace = true

@@ -44,6 +44,7 @@ fn every_kind(s: &mut Scene) {
     });
     s.push_color_glyph(color_glyph_at(rect(60.0, 0.0, 8.0, 8.0)));
     s.push_picture(picture_at(rect(80.0, 0.0, 8.0, 8.0)));
+    s.push_glass(crate::test_support::glass_at(rect(60.0, 0.0, 8.0, 8.0)));
 }
 
 /// The scene `every_kind` makes under `darken`, set before the first push.
@@ -59,6 +60,7 @@ fn instance_bytes(s: &Scene) -> Vec<Vec<u8>> {
     let d = testing::instances(s);
     vec![
         bytemuck::cast_slice::<_, u8>(&d.shadows).to_vec(),
+        bytemuck::cast_slice::<_, u8>(&d.glass).to_vec(),
         bytemuck::cast_slice::<_, u8>(&d.quads).to_vec(),
         bytemuck::cast_slice::<_, u8>(&d.pictures).to_vec(),
         bytemuck::cast_slice::<_, u8>(&d.lines).to_vec(),
@@ -138,13 +140,14 @@ fn set_darken_takes_steps_of_one_255th() {
     assert_eq!(darkened(0.3).quads[0].darken, 77);
 }
 
-/// The first red, green and blue of `kind`'s first instance summed, or for a colour glyph and a
-/// picture its factor: what a darken lowers.
+/// The first red, green and blue of `kind`'s first instance summed (a glass surface's tint),
+/// or for a colour glyph and a picture its factor: what a darken lowers.
 fn weight(s: &Scene, kind: Kind) -> f32 {
     let d = testing::instances(s);
     let rgb = |c: [f32; 4]| c[0] + c[1] + c[2];
     match kind {
         Kind::Shadow => rgb(d.shadows[0].color),
+        Kind::Glass => rgb(d.glass[0].tint),
         Kind::Quad => rgb(d.quads[0].fill),
         Kind::Picture => d.pictures[0].color_factor,
         Kind::Line => rgb(d.lines[0].color),
@@ -159,6 +162,7 @@ fn every_kind_takes_the_darken() {
     // and then this test fails until the kind's conversion applies the darken.
     let kinds = [
         Kind::Shadow,
+        Kind::Glass,
         Kind::Quad,
         Kind::Picture,
         Kind::Line,
@@ -237,7 +241,7 @@ fn a_darkened_clear_coloured_quad_is_kept() {
     s.set_clear_color(BASE);
     s.set_darken(0.3);
     s.push_quad(base_quad());
-    assert_eq!(s.instance_counts(), [0, 1, 0, 0, 0, 0]);
+    assert_eq!(s.instance_counts(), [0, 0, 1, 0, 0, 0, 0]);
     let fill = testing::instances(&s).quads[0].fill;
     assert_eq!(fill, expected(BASE, FACTOR_77), "kept, and darkened");
 }
@@ -261,5 +265,5 @@ fn a_kept_darkened_quad_keeps_later_clear_quads() {
     s.push_quad(base_quad());
     s.set_darken(0.0);
     s.push_quad(base_quad());
-    assert_eq!(s.instance_counts(), [0, 2, 0, 0, 0, 0]);
+    assert_eq!(s.instance_counts(), [0, 0, 2, 0, 0, 0, 0]);
 }

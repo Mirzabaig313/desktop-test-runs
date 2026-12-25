@@ -22,7 +22,7 @@ mod sequence;
 mod stats_line;
 
 /// The Lab row's place in the Pages list.
-const LAB_PAGE: usize = 8;
+const LAB_PAGE: usize = 9;
 
 /// A phone with the lab page open.
 fn lab() -> Phone {
@@ -277,8 +277,8 @@ fn the_lab_page_lists_every_scene_frame() {
     expected_rows.sort();
     assert_eq!(
         expected_rows.len(),
-        48,
-        "43 frames of the nine shapes and the calibration scenes, and five report rows"
+        62,
+        "57 frames of the thirteen shapes and the calibration scenes, and five report rows"
     );
     assert_eq!(rows, expected_rows, "every frame, and nothing else");
 }
@@ -299,7 +299,7 @@ fn choosing_a_scene_shows_it_and_rests() {
             } else {
                 // The scene fills the surface: the page draws nothing around it.
                 let counts = shown.instance_counts();
-                assert_eq!(counts == [0; 6], empty, "{label}: {counts:?}");
+                assert_eq!(counts == [0; 7], empty, "{label}: {counts:?}");
             }
             // The caret and the spinner keep a timer; a held back is the host's, not shown.
             let timer = matches!(f.timer, Some(Timer::Caret | Timer::Spinner));
@@ -377,7 +377,7 @@ fn a_shown_frame_is_the_scene_sets_picture() {
             }
         }
     }
-    assert_eq!(compared, 2 * 20, "the exact frames, in both themes");
+    assert_eq!(compared, 2 * 32, "the exact frames, in both themes");
 }
 
 #[test]
@@ -646,6 +646,10 @@ fn frames_missing_a_host_step_say_so() {
         (
             "S9 Island dialog half way: part way",
             "The dialog's motion runs at once",
+        ),
+        (
+            "S10 Glass bars: spinner only",
+            "The spinner steps by itself",
         ),
     ];
     let steps: Vec<String> = (1..=10)

@@ -6,7 +6,8 @@ import UIKit
 /// front of the after-call step: after every call into the host and every frame. A request is
 /// never taken by two drains at once; an edit the drain sends (the reset of a new connection, a
 /// paste, a copy's confirmation) does not start a second drain, and the loop takes whatever it
-/// queued. Copy, clear and paste go to the pasteboard (`Clipboard.swift`).
+/// queued. Copy, clear and paste go to the pasteboard (`Clipboard.swift`), the host actions to
+/// `PlatformActions.swift`.
 extension HostView {
     /// Takes every waiting request and carries it out. The frames the edits it sends want are
     /// asked for through the text input view's `afterCall`.
@@ -41,8 +42,9 @@ extension HostView {
             // the pasteboard is read within the system's paste action (to-verify 10 not read).
             keyInputView.afterCall?(clipboard.paste(session: session))
         default:
-            // Rust queues no other kind for this host (Android's flings never come).
-            break
+            // A link, a share, a haptic or the settings page (`PlatformActions.swift`); Rust
+            // queues no other kind for this host (Android's flings never come).
+            _ = performAction(request, session)
         }
     }
 

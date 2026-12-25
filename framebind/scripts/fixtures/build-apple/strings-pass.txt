@@ -1,0 +1,5 @@
+processInfo
+systemUptime
+timestamp
+reads systemUptime and activeInputModes
+NSUserDefaultsDidChangeNotification

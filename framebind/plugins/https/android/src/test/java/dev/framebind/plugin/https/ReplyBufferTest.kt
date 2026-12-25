@@ -1,11 +1,13 @@
 package dev.framebind.plugin.https
 
+import dev.framebind.host.plugin.PluginTesting.isZeroFilled
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -155,5 +157,15 @@ class ReplyBufferTest {
         for (bad in listOf("\r", "\n", "\u0000", "\u001f", "\u007f", "\u0080", "ÿ", "é")) {
             assertFalse("0x%x".format(bad[0].code), ReplyBuffer.isKeptValue("a${bad}b"))
         }
+    }
+
+    @Test
+    fun aFailedPrefixWriteLeavesTheArrayZeroFilled() {
+        // A kept value of chars above one byte never passes isKeptValue; written anyway, the
+        // prefix write throws after the version and status are in the array.
+        assertThrows(IllegalArgumentException::class.java) {
+            buffer(status = 200, kept = listOf("a\u0100"))
+        }
+        assertTrue(isZeroFilled(allocated.single()))
     }
 }

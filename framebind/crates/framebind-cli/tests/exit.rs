@@ -43,18 +43,6 @@ fn bad_arguments_print_the_usage_and_exit_64() {
     }
 }
 
-/// A command whose task has not landed exits 1 with its fixed sentence. Each test below uses
-/// arguments that the landed command refuses or finds nothing for, so none writes a file; the
-/// command's task deletes its test when its arm lands.
-fn assert_not_in_this_build(arguments: &[&str], name: &str) {
-    let output = framebind(arguments);
-    assert_eq!(output.status.code(), Some(1), "{name}");
-    assert_eq!(
-        text(&output.stderr),
-        format!("framebind {name} is not in this build\n")
-    );
-}
-
 #[test]
 fn create_refuses_a_bad_crate_name_with_64() {
     let folder = TempFolder::new("exit-refused");
@@ -107,14 +95,96 @@ fn create_offline_writes_the_app_and_exits_0() {
     assert!(printed.ends_with("  framebind run\n"), "{printed}");
 }
 
+/// The wrapper script runs after `create` on macOS and Linux, and no other file does. Windows
+/// has no mode bits, so this test is Unix only (lane K's Windows job runs the generated
+/// `gradlew.bat` instead).
+#[cfg(unix)]
 #[test]
-fn run_is_not_in_this_build() {
-    assert_not_in_this_build(&["run"], "run");
+fn create_makes_only_gradlew_executable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = TempFolder::new("exit-mode");
+    let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
+        .args(["create", "hello", "--offline"])
+        .current_dir(&folder.path)
+        .env("PATH", "")
+        .output()
+        .expect("the framebind binary runs");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let mode = |file: &str| {
+        let path = folder.path.join("hello").join(file);
+        std::fs::metadata(&path)
+            .expect("written")
+            .permissions()
+            .mode()
+            & 0o111
+    };
+    assert_eq!(
+        mode("android/gradlew") & 0o100,
+        0o100,
+        "the owner runs gradlew"
+    );
+    for file in [
+        "android/gradlew.bat",
+        "android/gradle/wrapper/gradle-wrapper.jar",
+        "Cargo.toml",
+    ] {
+        assert_eq!(mode(file), 0, "{file} is not executable");
+    }
 }
 
 #[test]
-fn add_is_not_in_this_build() {
-    assert_not_in_this_build(&["add", "--plugin", "no-such-folder"], "add");
+fn run_outside_an_app_exits_2_and_a_bad_serial_64() {
+    let folder = TempFolder::new("exit-run");
+    for (arguments, code, start) in [
+        (
+            &["run"][..],
+            2,
+            "no framebind-app.properties in this folder or above",
+        ),
+        (
+            &["run", "--device", "a b"],
+            64,
+            "--device takes a serial of letters, digits",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
+            .args(arguments)
+            .current_dir(&folder.path)
+            .env("PATH", "")
+            .env_remove("ANDROID_SERIAL")
+            .output()
+            .expect("the framebind binary runs");
+        assert_eq!(output.status.code(), Some(code), "{arguments:?}");
+        assert!(text(&output.stderr).starts_with(start), "{arguments:?}");
+    }
+}
+
+#[test]
+fn add_outside_an_app_exits_2_bad_64() {
+    let folder = TempFolder::new("exit-add");
+    for (arguments, code, start) in [
+        (
+            &["add", "--plugin", "no-such-folder"][..],
+            2,
+            "no framebind-app.properties in this folder or above",
+        ),
+        (&["add", "serde"], 2, "no framebind-app.properties"),
+        (
+            &["add", "--features", "derive"],
+            64,
+            "framebind add needs a crate",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
+            .args(arguments)
+            .current_dir(&folder.path)
+            .env("PATH", "")
+            .output()
+            .expect("the framebind binary runs");
+        assert_eq!(output.status.code(), Some(code), "{arguments:?}");
+        assert!(text(&output.stderr).starts_with(start), "{arguments:?}");
+    }
 }
 
 /// The write end of a pipe whose read end is already closed, so every write fails at once
@@ -173,7 +243,8 @@ fn help_names_every_command_and_exits_0() {
     let help = text(&output.stdout);
     for form in [
         "doctor [--fix] [--offline]",
-        "create <folder> [--id <application id>] [--name <label>] [--offline]",
+        "create <folder> [--id <application id>] [--name <label>] [--platforms <list>] [--offline]",
+        "--platforms takes android, ios and mac joined by commas",
         "build [debug|release] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots]",
         "run [debug|release] [--device <serial>]",
         "add <crate> [cargo add options]",

@@ -66,11 +66,12 @@ fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: LineVarying) -> @location(0) vec4<f32> {
-    if outside_clip(in.position.xy, in.clip) {
+    // The fragment's pixel centre, in the same pixels as the endpoints.
+    let position = surface_px(in.position.xy);
+    if outside_clip(position, in.clip) {
         discard;
     }
-    // The fragment's pixel centre, in the same pixels as the endpoints.
-    let d = segment_distance(in.position.xy, in.points.xy, in.points.zw) - in.half_width;
+    let d = segment_distance(position, in.points.xy, in.points.zw) - in.half_width;
     // Analytic 1-pixel antialiasing, as quad.wgsl's edges.
     let coverage = clamp(0.5 - d, 0.0, 1.0);
     return in.color * coverage;

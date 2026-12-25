@@ -1577,7 +1577,18 @@ fn layout_feedback_is_bounded() {
     let frame = app.frame(0).expect("frame");
     assert!(frame.effects_capped, "the feedback loop was cut");
     assert_eq!(runs.get(), 4, "three publish rounds");
-    assert_eq!(app.layout_of(take(&bar_slot)).map(|f| f.w), Some(40.0));
+    let bar = take(&bar_slot);
+    assert_eq!(app.layout_of(bar).map(|f| f.w), Some(40.0));
+    // A cut layout asks for the next frame, which goes on with three rounds more, so that one
+    // which only needs time settles. This one never does: it stops after 8 such frames.
+    assert!(frame.wants_next, "the next frame goes on");
+    for k in 1..=8 {
+        let frame = app.frame(0).expect("a continued frame");
+        assert!(frame.effects_capped, "continued frame {k}");
+        assert_eq!(runs.get(), 4 + 3 * k, "three publish rounds in frame {k}");
+        assert_eq!(frame.wants_next, k < 8, "continued frame {k}");
+    }
+    assert_eq!(app.layout_of(bar).map(|f| f.w), Some(280.0));
     assert!(app.frame(0).is_none(), "and it stops there");
 
     // A binding that settles is not capped.
@@ -3102,6 +3113,22 @@ fn setting_the_same_host_value_requests_no_frame() {
     assert!(app.frame(0).is_some(), "a new emoji state");
 }
 
+/// The host's word that it drops the copy of a shown secret reaches `Env::secret_copies`, true at
+/// start; only a change writes it.
+#[test]
+fn secret_copies_reach_the_env_once() {
+    let (mut app, env) = host_fed_app();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    app.update(move || {
+        crate::effect(move || s.borrow_mut().push(env.secret_copies.get()));
+    });
+    app.set_secret_copies(false);
+    app.set_secret_copies(false);
+    assert_eq!(*seen.borrow(), [true, false]);
+    assert!(app.frame(0).is_none(), "nothing shown reads it");
+}
+
 /// P2 Task 6, fix round 6: the host's power-saving state reaches `Env::power_saving`, false at
 /// start; only a change writes it (what reads it runs once per change).
 #[test]
@@ -3156,14 +3183,25 @@ mod bindings;
 mod caches;
 mod claimed_keys;
 mod clear_color;
+mod content_inset;
+mod continued_layout;
 mod darken;
 mod deep_tree;
 mod density;
 mod down_end;
+mod first_draws;
 mod focus_group;
 mod focus_ring;
+mod glass;
+mod glass_level;
+mod glass_material;
+mod glass_mix;
 mod hit_outset;
+pub(crate) mod inherited;
 mod keyboard_inset;
+mod lifecycle;
+mod locale;
+mod menu_keys;
 mod modal;
 mod on_top;
 mod panics;
@@ -3173,6 +3211,7 @@ mod reveal;
 mod scale;
 mod scaled_input;
 mod shortcut;
+mod system_accent;
 mod teardown;
 mod transform;
 mod warnings;

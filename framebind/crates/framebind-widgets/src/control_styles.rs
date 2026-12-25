@@ -1,6 +1,6 @@
 //! The metrics of the controls a look sizes per density, in dp: the switch, the grouped list, the
-//! bottom bar, the chip, the top bar, the search field, the checkbox, the radio and the slider. A
-//! look sets one of each per density in
+//! bottom bar, the chip, the top bar, the search field, the checkbox, the radio, the slider, the
+//! sidebar and the scroll bar. A look sets one of each per density in
 //! [`Controls`](crate::Controls); a widget reads it from
 //! [`Theme::controls`](crate::Theme::controls). The default look's `Touch` values are the
 //! `TOUCH_*` constants here; they are what [`Controls::new`](crate::Controls::new) sets.
@@ -141,7 +141,9 @@ pub struct TabBarStyle {
     pub icon_size: f32,
     /// The space between the bar and the screen's bottom edge.
     pub bottom_inset: f32,
-    /// The space between the bar and the screen's sides.
+    /// The least space between the bar and the screen's sides; 0 attaches the bar to the bottom
+    /// edge. A floating bar is centred, 90 dp wide a tab (times the text scale when it is above 1),
+    /// at least this far from each side and at most 480 dp wide.
     pub side_inset: f32,
     /// The colour role of the chosen item's pill.
     pub pill_role: ColorRole,
@@ -442,6 +444,112 @@ impl SliderStyle {
     }
 }
 
+/// The metrics of a [`sidebar`](fn@crate::sidebar), in dp: the pane of rows at the leading side and
+/// the content panel beside it. A panel with a [`SidebarStyle::content_inset`] is raised: it draws
+/// the look's card, at [`SidebarStyle::content_radius`], on
+/// [`Chrome`](ColorRole::Chrome). One with no inset is flat: the page's
+/// [`Background`](ColorRole::Background) fills the window, under the pane too. More fields may come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SidebarStyle {
+    /// The width of the pane.
+    pub width: f32,
+    /// The least height of a row. A row is never shorter than the smallest target.
+    pub row_height: f32,
+    /// The corner radius of a row.
+    pub row_radius: f32,
+    /// The space between a row and the pane's sides.
+    pub row_inset: f32,
+    /// The space around the pane.
+    pub pane_inset: f32,
+    /// The space between a raised content panel and the window's edges; 0 for a flat one. The
+    /// panel has none at the side of a shown pane.
+    pub content_inset: f32,
+    /// The corner radius of a raised content panel.
+    pub content_radius: f32,
+    /// The corner radius of the pane.
+    pub pane_radius: f32,
+    /// The fill of a row under the pointer: a colour role, and how much of it is drawn, 0 to 1.
+    pub hover: (ColorRole, f32),
+    /// Whether the selected row draws the look's [`Levels::lift`](crate::Levels::lift).
+    pub selected_lift: bool,
+    /// The colour of the focus ring of a row that is not selected, which has to reach 3:1 on the
+    /// pane. The selected row's ring is in [`ColorRole::OnSidebarSelected`].
+    pub focus_role: ColorRole,
+}
+
+impl SidebarStyle {
+    /// A style with these sizes, a pane with square corners, a hover fill of all of
+    /// [`ColorRole::Hover`], a selected row with no lift and a focus ring in [`ColorRole::Focus`].
+    pub const fn new(
+        width: f32,
+        row_height: f32,
+        row_radius: f32,
+        row_inset: f32,
+        pane_inset: f32,
+        content_inset: f32,
+        content_radius: f32,
+    ) -> Self {
+        Self {
+            width,
+            row_height,
+            row_radius,
+            row_inset,
+            pane_inset,
+            content_inset,
+            content_radius,
+            pane_radius: 0.0,
+            hover: (ColorRole::Hover, 1.0),
+            selected_lift: false,
+            focus_role: ColorRole::Focus,
+        }
+    }
+
+    /// The colour the content panel stands on: [`ColorRole::Chrome`] under a raised one, and the
+    /// page's own [`ColorRole::Background`] under a flat one. An app paints it behind the sidebar, so
+    /// a strip that the safe area keeps clear reads as part of the window.
+    pub const fn ground(&self) -> ColorRole {
+        if self.is_raised() {
+            ColorRole::Chrome
+        } else {
+            ColorRole::Background
+        }
+    }
+
+    /// Whether the content panel is a card that stands on the window's chrome.
+    pub(crate) const fn is_raised(&self) -> bool {
+        self.content_inset > 0.0
+    }
+
+    /// This style with [`SidebarStyle::pane_radius`] set.
+    #[must_use]
+    pub const fn with_pane_radius(mut self, radius: f32) -> Self {
+        self.pane_radius = radius;
+        self
+    }
+
+    /// This style with `share` (0 to 1) of the colour of `role` under the pointer.
+    #[must_use]
+    pub const fn with_hover(mut self, role: ColorRole, share: f32) -> Self {
+        self.hover = (role, share);
+        self
+    }
+
+    /// This style with the look's lift on the selected row.
+    #[must_use]
+    pub const fn with_selected_lift(mut self) -> Self {
+        self.selected_lift = true;
+        self
+    }
+
+    /// This style with [`SidebarStyle::focus_role`] set.
+    #[must_use]
+    pub const fn with_focus_role(mut self, role: ColorRole) -> Self {
+        self.focus_role = role;
+        self
+    }
+}
+
 /// The shadow under the default look's switch knob: 1 dp down, sigma 1, zinc 950 at 0.2.
 const KNOB_SHADOW: ShadowStyle = ShadowStyle::new(1.0, 1.0, Rgba(9, 9, 11, 51));
 
@@ -485,3 +593,78 @@ pub(crate) const TOUCH_RADIO: RadioStyle = RadioStyle::new(20.0, 1.5, 8.0);
 /// The default look's slider at `Density::Touch`, proposed (the design draws no slider): a 4 dp
 /// track, a 20 dp thumb that is 24 while pressed, as tall as the target.
 pub(crate) const TOUCH_SLIDER: SliderStyle = SliderStyle::new(4.0, 20.0, 24.0);
+
+/// The default look's sidebar, the same at both densities: a 236 dp pane against the window's
+/// edges, rows of 30 dp with a radius of 7 and 8 dp beside them, and a content panel 6 dp from the
+/// window's edges with a radius of 8. A row under the pointer takes 0.55 of
+/// [`ColorRole::FillPressed`], since `Hover` is the light pane's own colour, and the selected one
+/// the lift.
+pub const DEFAULT_SIDEBAR_STYLE: SidebarStyle =
+    SidebarStyle::new(236.0, 30.0, 7.0, 8.0, 0.0, 6.0, 8.0)
+        .with_hover(ColorRole::FillPressed, 0.55)
+        .with_selected_lift();
+
+/// The metrics of a scroll view's bar, in dp: a thumb along the viewport's end edge (its bottom
+/// edge for a horizontal view), as long as the share of the content that shows, and never shorter
+/// than [`ScrollBarStyle::min_thumb`]. A look sets one per density in
+/// [`Controls::scroll_bar`](crate::Controls::scroll_bar); with
+/// [`ScrollBar::Look`](crate::ScrollBar::Look) the bar shows at `Density::Compact` only. More
+/// fields may come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ScrollBarStyle {
+    /// The thumb's size across the axis.
+    pub thickness: f32,
+    /// The space between the thumb and the viewport's edges, across the axis and at both ends.
+    pub inset: f32,
+    /// The shortest thumb.
+    pub min_thumb: f32,
+    /// Whether the bar fades out once the view stops scrolling (an overlay bar), or stays.
+    pub fades: bool,
+    /// The colour role of the thumb.
+    pub thumb_role: ColorRole,
+    /// The colour role of the track behind the thumb; `None` draws none.
+    pub track_role: Option<ColorRole>,
+}
+
+impl ScrollBarStyle {
+    /// A bar with these sizes that fades, its thumb in `OnSurfaceMuted`, with no track. Change
+    /// those with [`ScrollBarStyle::with_fades`], [`ScrollBarStyle::with_thumb_role`] and
+    /// [`ScrollBarStyle::with_track_role`].
+    pub const fn new(thickness: f32, inset: f32, min_thumb: f32) -> Self {
+        Self {
+            thickness,
+            inset,
+            min_thumb,
+            fades: true,
+            thumb_role: ColorRole::OnSurfaceMuted,
+            track_role: None,
+        }
+    }
+
+    /// This style with [`ScrollBarStyle::fades`] set.
+    #[must_use]
+    pub const fn with_fades(mut self, fades: bool) -> Self {
+        self.fades = fades;
+        self
+    }
+
+    /// This style with [`ScrollBarStyle::thumb_role`] set.
+    #[must_use]
+    pub const fn with_thumb_role(mut self, role: ColorRole) -> Self {
+        self.thumb_role = role;
+        self
+    }
+
+    /// This style with a track in the colour of `role` behind the thumb.
+    #[must_use]
+    pub const fn with_track_role(mut self, role: ColorRole) -> Self {
+        self.track_role = Some(role);
+        self
+    }
+}
+
+/// The default scroll bar, the same at both densities (proposed, after the Mac's overlay
+/// scroller): a 6 dp thumb 3 dp from the edges, at least 24 dp long, that fades, with no track.
+/// [`ScrollBar::Look`](crate::ScrollBar::Look) shows it at `Density::Compact` only.
+pub const DEFAULT_SCROLL_BAR_STYLE: ScrollBarStyle = ScrollBarStyle::new(6.0, 3.0, 24.0);

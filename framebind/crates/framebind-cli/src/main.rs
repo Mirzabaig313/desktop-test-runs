@@ -4,8 +4,11 @@
 
 #![forbid(unsafe_code)]
 
+mod add;
 mod apk;
+mod apple;
 mod arguments;
+mod binary;
 mod create;
 mod device;
 mod doctor;
@@ -13,12 +16,13 @@ mod exit;
 mod output;
 mod pins;
 mod project;
+mod run;
 mod system;
 mod tools;
 
 use std::process::ExitCode;
 
-use arguments::{Action, Command, Request};
+use arguments::{Action, Command, Platform, Request};
 use exit::{Failure, Outcome};
 use system::{RealSystem, System};
 
@@ -61,16 +65,14 @@ fn dispatch(command: Command, verbose: bool, system: &dyn System) -> Result<(), 
     match command {
         Command::Doctor(options) => doctor::run(&options, verbose, system),
         Command::Create(options) => create::run(&options, verbose, system),
-        Command::Build(options) => apk::run(&options, verbose, system),
-        Command::Run(_) => not_in_this_build("run", verbose, system),
-        Command::Add(_) => not_in_this_build("add", verbose, system),
+        Command::Build(options) if options.platform == Platform::Android => {
+            apk::run(&options, verbose, system)
+        }
+        Command::Build(options) => apple::run(&options, verbose, system),
+        Command::Run(options) if options.platform == Platform::Android => {
+            run::run(&options, verbose, system)
+        }
+        Command::Run(options) => apple::run_app(&options, verbose, system),
+        Command::Add(options) => add::run(&options, verbose, system),
     }
-}
-
-/// The answer of a command this build does not hold; it takes `dispatch`'s arguments so each
-/// arm keeps one form until its command lands.
-fn not_in_this_build(command: &str, _verbose: bool, _system: &dyn System) -> Result<(), Failure> {
-    Err(Failure::step_failed(format!(
-        "framebind {command} is not in this build"
-    )))
 }

@@ -4,7 +4,8 @@ use framebind_core::{BuildCx, Edges, ElementId};
 
 use crate::button::MIN_TOUCH_DP;
 use crate::control_styles::{
-    CheckboxStyle, ChipStyle, ListStyle, RadioStyle, SearchStyle, SliderStyle, SwitchStyle,
+    CheckboxStyle, ChipStyle, DEFAULT_SCROLL_BAR_STYLE, DEFAULT_SIDEBAR_STYLE, ListStyle,
+    RadioStyle, ScrollBarStyle, SearchStyle, SidebarStyle, SliderStyle, SwitchStyle,
     TOUCH_CHECKBOX, TOUCH_CHIP, TOUCH_LIST, TOUCH_RADIO, TOUCH_SEARCH, TOUCH_SLIDER, TOUCH_SWITCH,
     TOUCH_TAB_BAR, TOUCH_TOP_BAR, TabBarStyle, TopBarStyle,
 };
@@ -132,7 +133,7 @@ pub struct Controls {
     /// The distance between the focus ring and the control it surrounds.
     pub focus_ring_offset: f32,
     /// Whether the focus ring leaves a gap between itself and the control, drawn in the surface
-    /// colour. No widget draws the gap.
+    /// colour. A ring that hugs its row, with no offset, has none.
     pub focus_ring_gap: bool,
     /// The shape of a button's container.
     pub button_shape: ButtonShape,
@@ -161,13 +162,18 @@ pub struct Controls {
     pub radio: RadioStyle,
     /// The metrics of a slider.
     pub slider: SliderStyle,
+    /// The metrics of a sidebar.
+    pub sidebar: SidebarStyle,
+    /// The metrics of a scroll view's bar.
+    pub scroll_bar: ScrollBarStyle,
 }
 
 impl Controls {
     /// Controls with these sizes, no focus ring gap, capsule buttons, track toggles, a tonal
     /// fill of `SurfacePressed` and the default look's `Touch` metrics for the segmented control
     /// ([`TOUCH_SEGMENTED`]), the switch, the list, the tab bar, the chip, the top bar, the
-    /// search field, the checkbox, the radio and the slider.
+    /// search field, the checkbox, the radio and the slider, [`DEFAULT_SIDEBAR_STYLE`] and
+    /// [`DEFAULT_SCROLL_BAR_STYLE`].
     pub const fn new(
         min_target: f32,
         control_height: f32,
@@ -199,6 +205,8 @@ impl Controls {
             checkbox: TOUCH_CHECKBOX,
             radio: TOUCH_RADIO,
             slider: TOUCH_SLIDER,
+            sidebar: DEFAULT_SIDEBAR_STYLE,
+            scroll_bar: DEFAULT_SCROLL_BAR_STYLE,
         }
     }
 
@@ -296,6 +304,20 @@ impl Controls {
     #[must_use]
     pub const fn with_slider(mut self, style: SliderStyle) -> Self {
         self.slider = style;
+        self
+    }
+
+    /// These controls with [`Controls::sidebar`] set.
+    #[must_use]
+    pub const fn with_sidebar(mut self, style: SidebarStyle) -> Self {
+        self.sidebar = style;
+        self
+    }
+
+    /// These controls with [`Controls::scroll_bar`] set.
+    #[must_use]
+    pub const fn with_scroll_bar(mut self, style: ScrollBarStyle) -> Self {
+        self.scroll_bar = style;
         self
     }
 

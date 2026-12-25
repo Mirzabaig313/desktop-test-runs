@@ -3,6 +3,7 @@ package dev.framebind.plugin.liveupdate
 import android.content.ActivityNotFoundException
 import dev.framebind.host.plugin.MessageWriter
 import dev.framebind.host.plugin.PluginAnswer
+import dev.framebind.host.plugin.WireVectors.hexBytes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

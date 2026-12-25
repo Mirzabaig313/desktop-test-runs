@@ -90,3 +90,14 @@ pub fn width_app() -> (TestApp, Signal<u32>) {
 pub fn first_quad_width(app: &TestApp) -> f32 {
     testing::instances(app.scene()).quads[0].bounds[2]
 }
+
+/// What `f` panics with, as text.
+pub fn panic_message(f: impl FnOnce()) -> String {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .expect_err("the closure was meant to panic");
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .expect("a text payload")
+}

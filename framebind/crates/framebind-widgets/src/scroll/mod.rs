@@ -9,9 +9,11 @@
 //! ([`FlingCurve::Host`](framebind_core::FlingCurve::Host)), which follows the platform's clock
 //! through the host's reports.
 
+mod bar;
 mod decay;
 mod glide;
 mod handle;
+mod inset;
 mod phase;
 mod physics;
 mod spline;
@@ -21,10 +23,14 @@ use framebind_core::{BuildCx, Dimension, Direction, ElementId, LayoutStyle, Sema
 
 use crate::containers::Children;
 
+pub use bar::ScrollBar;
 pub use handle::ScrollHandle;
+pub use inset::{ContentInset, bars_inset};
+pub(crate) use inset::{Inset, InsetSource};
 use phase::PhaseListener;
 pub use phase::ScrollPhase;
-pub(crate) use view::ShiftHook;
+pub(crate) use physics::LastMove;
+pub(crate) use view::ScrollHook;
 
 pub(crate) use physics::{rubber, unrubber};
 // The physics tests in `tests/mod.rs` reach these through `super`.
@@ -41,9 +47,11 @@ type BuildChildren = Box<dyn FnOnce(&mut BuildCx, ElementId, Signal<f32>) -> Vec
 /// What the viewport tells accessibility services.
 type BuildSemantics = Box<dyn Fn() -> Semantics>;
 
-/// The top of a row, in dp, for a row index (clamped into the rows); `None` when there is no
-/// row. A list gives its scroll view one for [`ScrollHandle::jump_to_row`].
-pub(crate) type RowTop = Box<dyn Fn(usize) -> Option<f32>>;
+/// What a handle's row call ([`ScrollHandle::jump_to_row`], [`ScrollHandle::animate_to_row`])
+/// asks the list: the top, in dp, of the row with an index (clamped into the rows), or `None`
+/// when there is no row. The scroll view goes there next, so a measured list notes the row and
+/// keeps the view on it.
+pub(crate) type RowCall = Box<dyn Fn(usize) -> Option<f32>>;
 
 /// A scroll view: see [`scroll_view`].
 pub struct ScrollView {
@@ -54,8 +62,10 @@ pub struct ScrollView {
     semantics: Option<BuildSemantics>,
     on_phase: Option<PhaseListener>,
     handle: Option<ScrollHandle>,
-    row_top: Option<RowTop>,
-    shift_hook: Option<ShiftHook>,
+    row_call: Option<RowCall>,
+    scroll_hook: Option<ScrollHook>,
+    scroll_bar: ScrollBar,
+    inset: InsetSource,
 }
 
 /// A vertical scroll view over `content`, stacked top to bottom ([`ScrollView::horizontal`]
@@ -113,6 +123,15 @@ pub struct ScrollView {
 ///   axis, page it when the focus would leave it while it has more that way, then focus what
 ///   came into view. With no control showing inside, it takes the focus itself (a `Primary`
 ///   ring), so text alone still scrolls by keys.
+/// - **Scroll bar** ([`ScrollView::scroll_bar`]): a bar along its end edge (its bottom edge when it
+///   scrolls sideways) shows where it is scrolled, as the look draws it
+///   ([`Controls::scroll_bar`](crate::Controls::scroll_bar)): a thin bar that fades after
+///   scrolling and lies over the content's edge, or one that stays and takes room beside the
+///   content. A drag of the thumb scrolls the view, and a click on the track beside the thumb
+///   pages it as an accessibility page does. It shows only while there is something to scroll,
+///   and lets input through while it does not show. With [`ScrollBar::Look`], the default, the
+///   view has a bar at `Density::Compact` and none at `Density::Touch`, where it builds none;
+///   [`ScrollBar::Always`] has one at every density and [`ScrollBar::Never`] none.
 /// - To accessibility services it is a scroll view that tells them where it is scrolled
 ///   ([`BuildCx::bind_scroll_position`]) and pages ([`BuildCx::on_scroll_page`]): a page jumps one
 ///   viewport less 48 dp (at most half a viewport is kept, in a short one), clamped to the
@@ -126,8 +145,10 @@ pub fn scroll_view<C: Children + 'static>(content: C) -> ScrollView {
         semantics: None,
         on_phase: None,
         handle: None,
-        row_top: None,
-        shift_hook: None,
+        row_call: None,
+        scroll_hook: None,
+        scroll_bar: ScrollBar::Look,
+        inset: InsetSource::None,
     }
 }
 
@@ -146,8 +167,10 @@ pub(crate) fn scroll_view_over(
         semantics: Some(Box::new(semantics)),
         on_phase: None,
         handle: None,
-        row_top: None,
-        shift_hook: None,
+        row_call: None,
+        scroll_hook: None,
+        scroll_bar: ScrollBar::Look,
+        inset: InsetSource::None,
     }
 }
 
@@ -231,20 +254,52 @@ impl ScrollView {
         self
     }
 
-    /// Gives the view the tops of its rows, for a handle's row calls (a list's).
-    pub(crate) fn row_top(mut self, row_top: RowTop) -> Self {
-        self.row_top = Some(row_top);
+    /// Whether the view draws a scroll bar: [`ScrollBar::Look`] (the default) as the look and the
+    /// density say, [`ScrollBar::Always`] a bar that stays at any density, [`ScrollBar::Never`]
+    /// none. A bar that stays takes room beside the content; one that fades lies over it. The bar
+    /// is hidden from accessibility services, which scroll the view through its own pages.
+    pub fn scroll_bar(mut self, bar: ScrollBar) -> Self {
+        self.scroll_bar = bar;
         self
     }
 
-    /// Binds `hook` to the view: its [`ShiftHook::shift`] then moves this view's position and
-    /// keeps its motion (a list's, when rows above the ones in view change height).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no list keeps its rows still by a shift today")
-    )]
-    pub(crate) fn shift_hook(mut self, hook: ShiftHook) -> Self {
-        self.shift_hook = Some(hook);
+    /// Keeps `inset`'s room at each end of the content for bars that float over it: the content
+    /// is laid out that much further in (its first row rests `start` dp from the viewport's
+    /// start and its last `end` dp from its end), and scrolls under the bars to the viewport's
+    /// edges. The scroll bar runs between the insets, a focused field's caret and an
+    /// accessibility page keep to the box between them, and a list builds the rows under the
+    /// bars too. It follows `inset`: a write lays the content out again (the keyboard came up and
+    /// the bar went). A later call, or [`ScrollView::under_bars`], replaces it.
+    pub fn content_inset(mut self, inset: Signal<ContentInset>) -> Self {
+        self.inset = InsetSource::Own(inset);
+        self
+    }
+
+    /// Takes the content inset of the nearest [`bars_inset`] around the view, as
+    /// [`ScrollView::content_inset`] does with its own; outside one it keeps no room. A page
+    /// sets it once, and the place that lays the bars over its pages says how much room they
+    /// take. A later call, or [`ScrollView::content_inset`], replaces it.
+    pub fn under_bars(mut self) -> Self {
+        self.inset = InsetSource::Bars;
+        self
+    }
+
+    /// The inset of a view built for a list, which resolved it already.
+    pub(crate) fn inset_source(mut self, inset: InsetSource) -> Self {
+        self.inset = inset;
+        self
+    }
+
+    /// Gives the view what a handle's row calls ask (a list's).
+    pub(crate) fn row_call(mut self, row_call: RowCall) -> Self {
+        self.row_call = Some(row_call);
+        self
+    }
+
+    /// Binds `hook` to the view: its [`ScrollHook::correct`] then moves this view's position and
+    /// keeps its motion (a measured list's, when rows above the ones in view change height).
+    pub(crate) fn scroll_hook(mut self, hook: ScrollHook) -> Self {
+        self.scroll_hook = Some(hook);
         self
     }
 }
@@ -283,4 +338,4 @@ pub(crate) fn finite(v: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -1,5 +1,5 @@
 //! The Pages page, the Pages tab's root. Its root shows the Soft tree here or the Glass tree
-//! (`pages_glass.rs`), by the gallery's layout. The Soft tree: a large title over the nine pages
+//! (`pages_glass.rs`), by the gallery's layout. The Soft tree: a large title over the eleven pages
 //! as one grouped list, each row as on the home screen.
 
 use framebind_core::View;
@@ -37,7 +37,8 @@ fn tree(g: Gallery) -> impl View {
         top_bar("Pages").large(),
         scroll_view((column((pages_section(g), room_below()))
             .gap(SPACE.m)
-            .padding_xy(SPACE.l, 0.0),)),
+            .padding_xy(SPACE.l, 0.0),))
+        .under_bars(),
     ))
     .grow(1.0)
 }

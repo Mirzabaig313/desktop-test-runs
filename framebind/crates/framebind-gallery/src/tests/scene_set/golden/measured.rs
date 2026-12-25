@@ -4,10 +4,10 @@
 use framebind_core::Scene;
 use framebind_render::cost::FrameCost;
 use framebind_render::geometry::Size;
-use framebind_render::testing::reference::{Image, Rendered, fnv1a_64};
+use framebind_render::testing::reference::{Image, fnv1a_64};
 
 use super::super::weights::{MODELLED_STAGES, modelled_ns};
-use super::super::{Shown, THEMES, each_scene_job, theme_name};
+use super::super::{Shown, THEMES, each_scene_job, has_glass, theme_name};
 use super::lines::{Kind, Line};
 use crate::scene_set::{Config, Frame, SceneId};
 
@@ -19,6 +19,8 @@ pub(super) struct Measured {
     pub(super) dark: bool,
     pub(super) size: [u32; 2],
     pub(super) hash: u64,
+    /// The hash of the image with the glass pass run, for a frame with a glass surface.
+    pub(super) glass_hash: Option<u64>,
     pub(super) hidden_writes: u64,
     pub(super) cost: FrameCost,
     /// The cost under each of [`MODELLED_STAGES`], in their order.
@@ -55,7 +57,7 @@ impl Measured {
     }
 
     pub(super) fn image_line(&self, triple: &str) -> Line {
-        let fields = vec![
+        let mut fields = vec![
             (
                 "size".to_owned(),
                 format!("{}x{}", self.size[0], self.size[1]),
@@ -63,6 +65,9 @@ impl Measured {
             ("hash".to_owned(), format!("{:016x}", self.hash)),
             ("hidden_writes".to_owned(), self.hidden_writes.to_string()),
         ];
+        if let Some(hash) = self.glass_hash {
+            fields.push(("glass_hash".to_owned(), format!("{hash:016x}")));
+        }
         Line::new(Kind::Image, triple, &self.image_key(), fields)
     }
 
@@ -87,12 +92,19 @@ impl Measured {
         let stages = MODELLED_STAGES.iter().zip(&self.staged);
         let line = |((stage, _), cost): (&(&str, _), &FrameCost)| {
             let ns = format!("{:.1}", modelled_ns(cost));
-            let fields = vec![("ns".to_owned(), ns)];
+            let mut fields = vec![("ns".to_owned(), ns)];
+            if self.glass_hash.is_some() {
+                fields.push(("glass".to_owned(), UNWEIGHTED.to_owned()));
+            }
             Line::new(Kind::Modelled, triple, &self.modelled_key(stage), fields)
         };
         stages.map(line).collect()
     }
 }
+
+/// What the field `glass` of a `modelled` line says: no weight of the glass pass was measured, so
+/// the line's time holds each surface as its fallback quad.
+pub(super) const UNWEIGHTED: &str = "unweighted";
 
 /// The tolerance of an area in the golden file, in px²: the areas are f32 rectangles summed
 /// in f64, and the file keeps one decimal.
@@ -100,7 +112,9 @@ pub(super) const AREA_TOLERANCE_PX: f64 = 1.0;
 
 /// Every number of a cost as `name=value`: counts as integers, areas with one decimal. A name
 /// that ends in `area_px` or `surface_px` is an area. A class prints only when the frame has
-/// instances of it, so a new class changes only the lines of the frames that draw it.
+/// instances of it, so a new class changes only the lines of the frames that draw it; so do the
+/// glass pass's numbers, for the surfaces that run it. The classes hold each glass surface as its
+/// fallback quad.
 pub(super) fn cost_fields(cost: &FrameCost) -> Vec<(String, String)> {
     let classes = [
         ("opaque_flat", cost.opaque_flat),
@@ -124,6 +138,19 @@ pub(super) fn cost_fields(cost: &FrameCost) -> Vec<(String, String)> {
         fields.push((format!("{name}.instances"), class.instances.to_string()));
         fields.push((format!("{name}.area_px"), format!("{:.1}", class.area_px)));
     }
+    let glass = cost.glass;
+    if glass.surfaces > 0 {
+        fields.push(("glass.surfaces".to_owned(), glass.surfaces.to_string()));
+        let instances = glass.backdrop_instances.to_string();
+        fields.push(("glass.backdrop_instances".to_owned(), instances));
+        for (name, area_px) in [
+            ("backdrop", glass.backdrop_area_px),
+            ("blur", glass.blur_area_px),
+            ("composite", glass.composite_area_px),
+        ] {
+            fields.push((format!("glass.{name}_area_px"), format!("{area_px:.1}")));
+        }
+    }
     fields
 }
 
@@ -133,18 +160,17 @@ pub(super) fn is_area(name: &str) -> bool {
 }
 
 /// Draws every frame of `id` at `config` in the light or dark theme and hands each to `each`
-/// with the scene the app drew and the reference's rendering of it.
+/// with the app that drew it, whose atlases hold the frame's uploads, and the scene it drew.
 pub(super) fn render_scene(
     id: SceneId,
     config: Config,
     dark: bool,
-    mut each: impl FnMut(&Frame, &Scene, Rendered),
+    mut each: impl FnMut(&Frame, &mut Shown, &Scene),
 ) {
     let mut shown = Shown::new(id, config, dark);
     for frame in id.frames() {
         let scene = shown.draw(frame);
-        let rendered = shown.render(&scene);
-        each(frame, &scene, rendered);
+        each(frame, &mut shown, &scene);
     }
 }
 
@@ -155,7 +181,9 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<Measured> {
         h: config.height_px,
     };
     let mut frames = Vec::new();
-    render_scene(id, config, dark, |frame, scene, rendered| {
+    render_scene(id, config, dark, |frame, shown, scene| {
+        let rendered = shown.render(scene);
+        let glass = has_glass(scene).then(|| shown.render_glass(scene));
         frames.push(Measured {
             scene: id,
             frame: frame.name,
@@ -163,6 +191,7 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<Measured> {
             dark,
             size: [rendered.image.width, rendered.image.height],
             hash: fnv1a_64(&rendered.image.pixels),
+            glass_hash: glass.map(|image| fnv1a_64(&image.pixels)),
             hidden_writes: rendered.hidden_writes,
             cost: scene.cost(size),
             staged: MODELLED_STAGES.map(|(_, config)| scene.cost_for(size, &config)),
@@ -184,16 +213,17 @@ pub(super) fn measure_all() -> Result<Vec<Measured>, String> {
 }
 
 /// The images of the frames of `first`'s scene, configuration and theme called `names`, drawn
-/// again in one run of the scene (the set keeps hashes, not images), in the order of `names`.
+/// again in one run of the scene (the set keeps hashes, not images), in the order of `names`. A
+/// frame with glass is drawn with the glass pass, which shows more than its fallbacks do.
 pub(super) fn images_of(first: &Measured, names: &[&str]) -> Vec<Image> {
     let mut images: Vec<Option<Image>> = names.iter().map(|_| None).collect();
     render_scene(
         first.scene,
         first.config,
         first.dark,
-        |frame, _, rendered| {
+        |frame, shown, scene| {
             if let Some(i) = names.iter().position(|n| *n == frame.name) {
-                images[i] = Some(rendered.image);
+                images[i] = Some(shown.render_glass(scene));
             }
         },
     );

@@ -4,16 +4,17 @@
 //! [`soft_theme`].
 //!
 //! The widgets read its levels, radii, tonal fill, field border, danger roles and sheet material.
-//! A part the design draws that no token carries is left out: the hover steps of the field border
-//! and the accent on controls have no widget, and a secondary button's lift shadow and its
-//! text-coloured label, and a snackbar's own fill and label colours in the dark theme, each need
-//! a token for one widget. The design's table 9.6.5 keeps their values.
+//! A part the design draws that no token carries is left out: the hover steps of the primary fill
+//! and the accent on controls (a filled button goes half way to its pressed fill in their place, an
+//! on switch does not change), a secondary button's lift shadow and its text-coloured label, and a
+//! snackbar's own fill and label colours in the dark theme, each need a token for one widget. The
+//! design's table 9.6.5 keeps their values.
 
 use framebind_core::{Density, Rgba, ShadowStyle};
 
 use crate::control_styles::{
-    CheckboxStyle, ChipStyle, ListStyle, RadioStyle, SliderStyle, SwitchStyle, TOUCH_SEARCH,
-    TOUCH_SWITCH, TOUCH_TAB_BAR, TopBarStyle,
+    CheckboxStyle, ChipStyle, ListStyle, RadioStyle, ScrollBarStyle, SliderStyle, SwitchStyle,
+    TOUCH_SEARCH, TOUCH_SWITCH, TOUCH_TAB_BAR, TopBarStyle,
 };
 use crate::controls::{ButtonShape, Controls, FOCUS_RING_DP, SegmentedStyle, TOUCH_CONTROLS};
 use crate::level::{Level, Levels};
@@ -59,7 +60,8 @@ const WHITE: Rgba = Rgba(255, 255, 255, 255);
 /// the accent on controls and the on track are indigo 600, the tiles are `Fill` with zinc 700
 /// symbols, the accent tints are indigo 600 at 0.08 and 0.14, faint text is zinc 400, the chip
 /// is zinc 900 with a zinc 50 label, a pressed fill is zinc 200 and the off track is zinc 500
-/// (600 on hover). A notice's danger container is red 100 with red 900 text (8.20:1).
+/// (600 on hover). A notice's danger container is red 100 with red 900 text (8.20:1). The window
+/// chrome is zinc 100 with zinc 600 text (7.03:1), and a sidebar's selected row is the surface.
 const LIGHT: Colors = Colors {
     background: ZINC_50,
     surface: WHITE,
@@ -106,6 +108,12 @@ const LIGHT: Colors = Colors {
     switch_off_hover: ZINC_600,
     danger_container: RED_100,
     on_danger_container: RED_900,
+    chrome: ZINC_100,
+    on_chrome: ZINC_600,
+    on_chrome_muted: ZINC_600,
+    sidebar_selected: WHITE,
+    on_sidebar_selected: ZINC_900,
+    sidebar_icon: ZINC_600,
 };
 
 /// The dark theme. Surfaces lift by lightness (950, 900, 800), the accent text and the ring move
@@ -113,7 +121,8 @@ const LIGHT: Colors = Colors {
 /// and the on track are indigo 500 (3.97:1 on the surface, where indigo 600 is 2.82:1), the
 /// accent tints are indigo 400 at 0.12 and 0.20, faint text is zinc 500, the chip is zinc 50 with
 /// a zinc 950 label, a pressed fill is zinc 700 and the off track is zinc 500 (400 on hover).
-/// A notice's danger container is red 950 with red 200 text (11.16:1).
+/// A notice's danger container is red 950 with red 200 text (11.16:1). The window chrome is the
+/// page's zinc 950 with zinc 400 text (7.76:1), and a sidebar's selected row is `Fill`.
 const DARK: Colors = Colors {
     background: ZINC_950,
     surface: ZINC_900,
@@ -160,6 +169,12 @@ const DARK: Colors = Colors {
     switch_off_hover: ZINC_400,
     danger_container: RED_950,
     on_danger_container: RED_200,
+    chrome: ZINC_950,
+    on_chrome: ZINC_400,
+    on_chrome_muted: ZINC_400,
+    sidebar_selected: ZINC_800,
+    on_sidebar_selected: ZINC_50,
+    sidebar_icon: ZINC_400,
 };
 
 /// A role of the type scale: size and line height in dp, and weight.
@@ -228,6 +243,17 @@ const RADIO_COMPACT: RadioStyle = RadioStyle::new(16.0, 1.5, 6.0);
 /// A 4 dp track and a 14 dp thumb that is 16 while pressed (proposed: the design draws no slider).
 const SLIDER_COMPACT: SliderStyle = SliderStyle::new(4.0, 14.0, 16.0);
 
+/// A bar that stays (proposed: the design draws no scroll bar): an 8 dp `Outline` thumb 2 dp from
+/// the edges, at least 24 dp long, with no track.
+const SCROLL_BAR_COMPACT: ScrollBarStyle = ScrollBarStyle::new(8.0, 2.0, 24.0)
+    .with_fades(false)
+    .with_thumb_role(ColorRole::Outline);
+
+/// `Hover` at `Compact` as a share of `SurfacePressed`. A button with no fill of its own presses to
+/// `SurfacePressed`, so its hover is a step weaker. `Touch`, which no pointer hovers, keeps the two
+/// equal.
+const HOVER_SHARE: f32 = 0.6;
+
 /// 24 dp targets, 32 dp controls and rows. A narrow `Compact` window shows the bottom bar, at
 /// `Touch`'s sizes; the search field is `Touch`'s too.
 const CONTROLS_COMPACT: Controls =
@@ -243,7 +269,8 @@ const CONTROLS_COMPACT: Controls =
         .with_search(TOUCH_SEARCH)
         .with_checkbox(CHECKBOX_COMPACT)
         .with_radio(RADIO_COMPACT)
-        .with_slider(SLIDER_COMPACT);
+        .with_slider(SLIDER_COMPACT)
+        .with_scroll_bar(SCROLL_BAR_COMPACT);
 
 /// The shadow of a raised surface: zinc 950 at `light_alpha` in the light theme, black at
 /// `dark_alpha` in the dark one.
@@ -348,9 +375,9 @@ fn accented(colors: Colors, accent: Accent, dark: bool) -> Colors {
         .with_role(crate::ColorRole::AccentTintStrong, faded(color, strong))
 }
 
-/// The Soft look's theme for `input`: the density picks the type scale, the radii and the
-/// controls, the theme picks the colours, stronger contrast darkens the separators and the
-/// secondary text, and the accent replaces the indigo roles. Every material is solid, so reduced
+/// The Soft look's theme for `input`: the density picks the type scale, the radii, the controls and
+/// the strength of `Hover`, the theme picks the colours, stronger contrast darkens the separators
+/// and the secondary text, and the accent replaces the indigo roles. Every material is solid, so reduced
 /// transparency and power saving change nothing.
 pub(crate) fn soft_theme(input: LookInput) -> Theme {
     let compact = input.density == Density::Compact;
@@ -360,6 +387,9 @@ pub(crate) fn soft_theme(input: LookInput) -> Theme {
     }
     if let Some(accent) = input.accent {
         colors = accented(colors, accent, input.dark);
+    }
+    if compact {
+        colors.hover = faded(colors.surface_pressed, HOVER_SHARE);
     }
     let (type_scale, radius, controls) = if compact {
         (TYPE_COMPACT, RADIUS_COMPACT, CONTROLS_COMPACT)

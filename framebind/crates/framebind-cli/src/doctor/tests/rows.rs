@@ -122,6 +122,39 @@ fn an_unreadable_app_channel_fails() {
 }
 
 #[test]
+fn a_path_or_option_channel_is_not_read() {
+    for channel in [
+        "/tmp/x", "../x", "C:/x", "--force", "-x", ".x", "a/b", "x:y",
+    ] {
+        let mut machine = Machine::healthy(Os::MacOs);
+        let app = machine.enter_app();
+        machine.fake.file(
+            &app.join("rust-toolchain.toml"),
+            format!("[toolchain]\nchannel = \"{channel}\"\n").as_bytes(),
+        );
+        let report = machine.report(true);
+        assert_eq!(
+            report.row(Check::Toolchain).found,
+            "the app's rust-toolchain.toml names no channel this tool reads",
+            "{channel}"
+        );
+        assert_fails_with(
+            report.row(Check::Toolchain),
+            "Set channel = \"1.100.1\" in the app's rust-toolchain.toml",
+        );
+        // No rustup run carries the value.
+        let carried = machine.fake.invocations().iter().any(|invocation| {
+            invocation.arguments().iter().any(|word| word == channel)
+                || invocation
+                    .variables_set()
+                    .iter()
+                    .any(|(_, value)| value == channel)
+        });
+        assert!(!carried, "{channel}");
+    }
+}
+
+#[test]
 fn no_cargo_fails_with_the_cargo_hint() {
     let mut machine = Machine::healthy(Os::MacOs);
     let cargo = machine.cargo();
@@ -871,6 +904,13 @@ fn every_row_prints_in_the_spec_order() {
             Check::Packages,
             Check::Licences,
             Check::Device,
+            Check::Xcode,
+            Check::XcodeVersion,
+            Check::XcodeTools,
+            Check::AppleSdks,
+            Check::AppleTargets,
+            Check::SigningIdentities,
+            Check::SimulatorRuntimes,
             Check::CratesIo,
             Check::MavenCentral,
             Check::PluginPortal,

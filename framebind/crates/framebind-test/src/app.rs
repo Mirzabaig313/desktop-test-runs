@@ -5,7 +5,7 @@ use std::sync::Arc;
 use accesskit::TreeUpdate;
 use framebind_core::image::ImageDecoder;
 use framebind_core::plugin::TestNative;
-use framebind_core::{App, Edges, FrameOutput, Scene, TextPainter, View};
+use framebind_core::{App, BuildCx, Edges, FrameOutput, HostValues, Scene, TextPainter, View};
 
 use crate::font::painter;
 
@@ -35,6 +35,9 @@ pub struct TestAppConfig {
     /// The app's text painter; `None` uses [`painter`](crate::painter), the fixture font. Pass
     /// one for text in a script the fixture font lacks.
     pub painter: Option<TextPainter>,
+    /// Whether a frame draws new glyphs only up to a budget, as on a host
+    /// ([`App::set_first_draws_bounded`]). Off by default: every line is in the first frame that has it.
+    pub first_draws_bounded: bool,
 }
 
 impl std::fmt::Debug for TestAppConfig {
@@ -46,6 +49,7 @@ impl std::fmt::Debug for TestAppConfig {
             .field("scale", &self.scale)
             .field("safe_area", &self.safe_area)
             .field("painter", &self.painter.is_some())
+            .field("first_draws_bounded", &self.first_draws_bounded)
             .finish()
     }
 }
@@ -58,6 +62,7 @@ impl Default for TestAppConfig {
             scale: 2.75,
             safe_area: Edges::default(),
             painter: None,
+            first_draws_bounded: false,
         }
     }
 }
@@ -102,10 +107,16 @@ impl TestApp {
         TestApp::from_config(TestAppConfig::default(), root)
     }
 
+    /// An app whose root is one empty element, at [`TestAppConfig::default`], with no native
+    /// side: for a test of a plugin's calls, which needs a runtime and a bridge but no view.
+    pub fn bare() -> TestApp {
+        TestApp::new(|| |cx: &mut BuildCx| cx.element())
+    }
+
     /// An app showing `root`'s view, set up by `config`. It sets the viewport and the safe
     /// area, and draws the first frame at [`FRAME_NS`], so the scene can be read at once.
     pub fn from_config<V: View>(config: TestAppConfig, root: impl FnOnce() -> V) -> TestApp {
-        TestApp::make(config, root, |_| ()).0
+        TestApp::make(config, HostValues::new(), root, |_| ()).0
     }
 
     /// An app at [`TestAppConfig::default`] whose [`TestNative`] is installed before the first
@@ -118,7 +129,7 @@ impl TestApp {
         root: impl FnOnce() -> V,
         set_answers: impl FnOnce(&TestNative),
     ) -> (TestApp, Arc<TestNative>) {
-        TestApp::make(TestAppConfig::default(), root, |app| {
+        TestApp::make(TestAppConfig::default(), HostValues::new(), root, |app| {
             TestNative::install_with(app, set_answers)
         })
     }
@@ -131,15 +142,26 @@ impl TestApp {
         root: impl FnOnce() -> V,
         decoder: Arc<dyn ImageDecoder>,
     ) -> TestApp {
-        TestApp::make(TestAppConfig::default(), root, |app| {
+        TestApp::make(TestAppConfig::default(), HostValues::new(), root, |app| {
             app.set_image_decoder(Some(decoder));
         })
         .0
     }
 
-    /// Builds the app, runs `before_first_frame` on it, and draws the first frame.
+    /// An app at [`TestAppConfig::default`] built with the host's `values`
+    /// ([`App::with_host_values`]), so [`app_folders`](framebind_core::app_folders),
+    /// [`device_info`](framebind_core::device_info) and
+    /// [`app_version`](framebind_core::app_version) answer from them in the root's build and
+    /// after, as on a host that sets them. A test of code that keeps files gives it folders under
+    /// a temporary folder of its own.
+    pub fn with_host_values<V: View>(values: HostValues, root: impl FnOnce() -> V) -> TestApp {
+        TestApp::make(TestAppConfig::default(), values, root, |_| ()).0
+    }
+
+    /// Builds the app on `values`, runs `before_first_frame` on it, and draws the first frame.
     fn make<V: View, B>(
         config: TestAppConfig,
+        values: HostValues,
         root: impl FnOnce() -> V,
         before_first_frame: impl FnOnce(&mut App) -> B,
     ) -> (TestApp, B) {
@@ -149,8 +171,10 @@ impl TestApp {
             scale,
             safe_area,
             painter: custom,
+            first_draws_bounded,
         } = config;
-        let mut app = App::new(custom.unwrap_or_else(painter), root);
+        let mut app = App::with_host_values(custom.unwrap_or_else(painter), values, root);
+        app.set_first_draws_bounded(first_draws_bounded);
         app.set_viewport(width_px, height_px, scale);
         app.set_safe_area(safe_area);
         let kept = before_first_frame(&mut app);

@@ -11,6 +11,8 @@ use framebind_core::{
 
 use crate::TextValue;
 use crate::containers::{fill_parent, hidden};
+use crate::focus_ring::focus_ring;
+use crate::hover::Hover;
 use crate::look::{ThemeSource, theme_source};
 use crate::theme::{SPACE, TypeRole};
 use crate::toggle_box::{BoxState, draw_dot, radio_visual};
@@ -170,12 +172,17 @@ struct Row {
     enabled: Option<EnabledValue>,
     source: ThemeSource,
     pressed: Signal<bool>,
-    hovered: Signal<bool>,
+    hover: Hover,
 }
 
 impl Row {
     fn is_usable(&self) -> bool {
         self.on_change.is_some() && self.enabled.is_none_or(EnabledValue::get)
+    }
+
+    /// Whether the pointer shows on it: a filled one keeps its fill.
+    fn shows_hover(&self) -> bool {
+        self.is_usable() && !self.chosen.get()
     }
 
     fn opacity(&self) -> f32 {
@@ -212,7 +219,7 @@ fn build_row(cx: &mut BuildCx, group: &Group, index: usize, item: Radio) -> Elem
         enabled: both_enabled(group.enabled, enabled),
         source: group.source,
         pressed: signal(false),
-        hovered: signal(false),
+        hover: Hover::new(),
     };
     let line = cx.element();
     let ring = build_ring(cx, &row);
@@ -238,9 +245,11 @@ fn wire_input(cx: &mut BuildCx, line: ElementId, row: &Row, index: usize) {
     if let Some(value) = row.enabled {
         cx.bind_enabled(line, value);
     }
-    let (pressed, hovered) = (row.pressed, row.hovered);
+    let pressed = row.pressed;
     cx.on_press_change(line, move |down| pressed.set(down));
-    cx.on_hover_change(line, move |over| hovered.set(over));
+    let shown = row.clone();
+    row.hover
+        .follow_while(cx, line, move || shown.shows_hover());
     let Some(on_change) = row.on_change.clone() else {
         return;
     };
@@ -285,7 +294,7 @@ fn build_ring(cx: &mut BuildCx, row: &Row) -> ElementId {
         let state = BoxState {
             filled: shown.chosen.get(),
             pressed: usable && shown.pressed.get(),
-            hovered: usable && shown.hovered.get(),
+            hover: shown.hover.strength(shown.shows_hover()),
         };
         radio_visual(
             Visual::default(),
@@ -316,14 +325,10 @@ fn bind_line_look(cx: &mut BuildCx, line: ElementId, row: &Row) {
     let row = row.clone();
     cx.bind_visual(line, move || {
         let theme = row.source.get();
-        let (c, controls) = (theme.colors, theme.controls);
-        Visual::default()
+        let visual = Visual::default()
             .radii([theme.radius.s; 4])
-            .focus_ring(c.focus)
-            .focus_ring_width(controls.focus_ring_width)
-            .focus_ring_offset(controls.focus_ring_offset)
-            .focus_ring_gap(controls.focus_ring_gap.then_some(c.surface))
-            .opacity(row.opacity())
+            .opacity(row.opacity());
+        focus_ring(visual, &theme, theme.colors.surface)
     });
 }
 

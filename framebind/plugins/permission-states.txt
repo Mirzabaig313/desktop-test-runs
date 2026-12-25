@@ -1,0 +1,17 @@
+# The wire codes of a runtime permission's state, shared by the Rust test
+# `framebind-core/src/plugin/tests/permission.rs` (against `PermissionState::to_wire` and
+# `from_wire`) and the Kotlin test `PermissionStatesTest` (against the constants of
+# `dev.framebind.host.plugin.PermissionState`). Both read this file and check that every name in
+# it has a state of that name and code on their side, and that they have no state the file
+# lacks; change it only with both sides.
+#
+# A plugin's reply carries the code as one byte. 0 is no state, so a reply left zero-filled is
+# refused and never reads as a grant; every byte not listed here is refused (`BadMessage`).
+#
+# Format: one `NAME = code` per line, a whole number from 1 to 255; lines starting with '#' and
+# blank lines are skipped. Each name and each code appears once.
+
+GRANTED = 1
+DENIED = 2
+BLOCKED = 3
+NOT_DECLARED = 4

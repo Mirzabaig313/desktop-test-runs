@@ -1,29 +1,35 @@
-# Patched accesskit_android 0.9.1
+# The changes of this fork against accesskit_android 0.9.1
 
-A copy of [`accesskit_android` 0.9.1](https://crates.io/crates/accesskit_android/0.9.1)
-(AccessKit commit `f3026222559c7f5f46d8f25cb7404de68eb149f0`, `adapters/android`), MIT OR
-Apache-2.0, with the changes below. `framebind/Cargo.toml` puts it in place of the crates.io
-release through `[patch.crates-io]` and lists it as a workspace member, so our clippy and tests
-cover it. The version stays `0.9.1`, so the `=0.9.1` pin still resolves.
+The package `framebind-accesskit-android` is a copy of
+[`accesskit_android` 0.9.1](https://crates.io/crates/accesskit_android/0.9.1) (AccessKit commit
+`f3026222559c7f5f46d8f25cb7404de68eb149f0`, `adapters/android`) with the changes below. It has a
+name and a version of its own, so it is published on crates.io and reaches every app that uses
+`framebind-android`. The library's name stays `accesskit_android`. In the Framebind repository it
+is in `vendor/accesskit_android`, a workspace member, so the workspace's clippy and tests cover it.
 
-**Drop this copy once upstream releases these changes:** remove `vendor/accesskit_android`,
-the `[patch.crates-io]` entry and the member line, and pin the release that has them.
+**Drop this fork once upstream releases these changes:** make `framebind-android` depend on the
+upstream release that has them, and remove `vendor/accesskit_android` and its member line. Release
+that `framebind-android` first, as a patch of every minor version in use, and yank the versions of
+this crate only then: a new project can no longer resolve a `framebind-android` that depends on a
+yanked version, and has to find a newer one.
 
 ## What was copied, and what was left out
 
-- Kept: `src/`, `Cargo.toml` (the normalised one from the crate, with the one line listed
-  below), `README.md`, `CHANGELOG.md`.
+- Kept: `src/` and `CHANGELOG.md` (upstream's).
+- Written for the fork: `Cargo.toml` (the dependencies and their versions are upstream's) and
+  `README.md`.
 - Added: `LICENSE-APACHE`, `LICENSE-MIT` and `LICENSE.chromium` from the root of the AccessKit
-  repository. The published crate has no licence files, and the sources name these files
-  (`node.rs` and `adapter.rs` are derived from Chromium and Flutter code).
-- Left out: `classes.dex`, `java/` and `build-dex.sh`. Only `InjectingAdapter` uses them, and
-  we use the low-level `Adapter`. Turning on the `embedded-dex` feature would now fail to
-  build (`include_bytes!("../classes.dex")`); we never turn it on. Also left out:
+  repository. The published upstream crate has no licence files, and the sources name these files
+  (`node.rs`, `adapter.rs` and `event.rs` are derived from Chromium and Flutter code).
+- Left out: `classes.dex`, `java/` and `build-dex.sh`, which only `InjectingAdapter` uses
+  (Framebind uses the low-level `Adapter`), and with them the `embedded-dex` feature, which could
+  not build without `classes.dex` (see the table). Also left out: `examples/`,
   `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`.
 
 ## Changes against 0.9.1
 
-Upstream code is otherwise untouched and unformatted by us; only the lines below differ.
+Upstream code is otherwise untouched and unformatted by us; only the lines below differ, and one
+line under the header of each changed file that says so.
 
 | File | Function | Change | Why |
 | --- | --- | --- | --- |
@@ -33,14 +39,15 @@ Upstream code is otherwise untouched and unformatted by us; only the lines below
 | `src/node.rs` | `NodeWrapper::is_edit_text` (new), `class_name` | The `EditText` roles moved into `is_edit_text`; `class_name` uses it. Same mapping. | Shared with the hint. |
 | `src/node.rs` | `NodeWrapper::content_description` | `None` for an edit text. | TalkBack reads an `EditText`'s content description in place of its text, so some versions never read what was typed. Other nodes keep their description. |
 | `src/node.rs` | `NodeWrapper::content_description`, `value_in_description` (new), `text` | A node that is neither an edit text nor named by its value (a `Label`) and has a non-empty value gets the content description "label, value" (the value alone without a label), and no text: only an edit text keeps its value as text. Exception: a `Document` or `Terminal` (or `Label`) node with text runs keeps its document's text as text; when it is single-line its value falls back to that text too, so it is read in both. `framebind-core` gives no such node text runs. | TalkBack speaks a non-text node's content description and not its text, so an image's or a progress bar's value ("Weak, 1 of 4", "40%") was never read. Kept out of the text so it is not read twice. |
-| `src/node.rs` | `NodeWrapper::content_description` | A `Label` node (named by its value) that has a name of its own gets the content description "name, value". Without a name it stays the value alone; with an empty value it is the name. | A text with a name (`Text::name` in `framebind-widgets`) was read by its words alone and its name dropped. The maintainer's decision, 2026-12-08. Test: `a_label_with_a_name_is_read_as_name_then_value`; the label case of `labels_text_inputs_and_label_only_nodes_keep_their_description_and_text` has no name. |
+| `src/node.rs` | `NodeWrapper::content_description` | A `Label` node (named by its value) that has a name of its own gets the content description "name, value". Without a name it stays the value alone; with an empty value it is the name. | A text with a name (`Text::name` in `framebind-widgets`) was read by its words alone and its name dropped. Test: `a_label_with_a_name_is_read_as_name_then_value`; the label case of `labels_text_inputs_and_label_only_nodes_keep_their_description_and_text` has no name. |
 | `src/node.rs` | `NodeWrapper::hint_text` (new), `populate_node_info` | An edit text gets `setHintText`: its label, then its placeholder while the consumer exposes it (only while the input is empty), joined by ", ", as Material's `TextInputLayout` builds its hint. A placeholder equal to the label is read once. | 0.9.1 has no placeholder mapping, and puts the label where TalkBack hides the text. A password input's hint holds only label and placeholder, never its value. |
 | `src/node.rs` | `NodeWrapper::error_text` (new), `populate_node_info` | A node with `invalid` set gets `setContentInvalid(true)` and `setError(description)`. Its content description is unchanged (an edit text still has none). | 0.9.1 maps no invalid state, so a screen reader never learns of a field's error; `framebind-core` sets an element's `Semantics::error` as the description with `Invalid::True`. The error is read from the description only, never from the value. |
 | `src/adapter.rs` | `Adapter::revert_text_selection` (new), `PendingTextSelection` (new), `set_text_selection_common`, `update_if_active`, `perform_action` | `set_text_selection_common` keeps the node as it was before its optimistic move. `revert_text_selection` puts it back through `update_tree` into an events `Vec` it drops, so nothing is raised. `update_if_active` forgets the pending node (the app's tree is the truth after it), and so does `perform_action` before it runs (a revert only ever refers to the action performed last, so it can't undo a move the app took before a later, refused action). | When the app refuses a selection move, the host can undo it without a full rebuild that raises `TextSelectionChanged` and `WindowContentChanged` for a move TalkBack never heard of. |
 | `src/adapter.rs` | `Adapter::set_data_sensitive` and `Adapter::data_sensitive` (new), `finish_events` (new), `update_if_active`, `perform_action`, `on_hover_event`, `create_accessibility_node_info` | An opt-in flag (off by default), with a getter so a host can check it. While on, every `QueuedEvents` the adapter returns carries it, and every node info it creates is marked with `setAccessibilityDataSensitive(true)` on API 34+. | AccessKit sends events through `parent.requestSendAccessibilityEvent`, so `View.sendAccessibilityEvent` never runs and the host view's `ACCESSIBILITY_DATA_SENSITIVE_YES` may not reach them. Marking node infos here means the host needs no extra call. |
-| `src/util.rs`, `src/adapter.rs` | `NodeIdMap::remove` and `NodeIdMap::len` (new, `len` for tests only), `AdapterChangeHandler::node_removed` | A node that leaves the tree loses its Java id: both maps drop it. A later query for that id finds nothing, as for any unknown id, and the node gets a new id if it comes back. Test: `a_removed_node_leaves_the_id_map`. | 0.9.1 never prunes the map, so it grew by a few entries per announcement until accessibility was turned off (decisions.md, the cost of the live-region announcements; sweep row O-158). |
+| `src/util.rs`, `src/adapter.rs` | `NodeIdMap::remove` and `NodeIdMap::len` (new, `len` for tests only), `AdapterChangeHandler::node_removed` | A node that leaves the tree loses its Java id: both maps drop it. A later query for that id finds nothing, as for any unknown id, and the node gets a new id if it comes back. Test: `a_removed_node_leaves_the_id_map`. | 0.9.1 never prunes the map, so it grew by a few entries per announcement until accessibility was turned off. |
 | `src/event.rs` | `QueuedEvents`, `QueuedEvents::new` (new), `raise`, `new_event`, every `send_*` | `QueuedEvents` is now a struct of the events and the flag. `raise` reads `SDK_INT` once and passes the flag down; `new_event` marks each event with `setAccessibilityDataSensitive(true)` when set. `send_text_traversed` has `#[allow(clippy::too_many_arguments)]` (8 arguments with the flag), as upstream allows lints item by item. | As above. |
 | `src/util.rs` | `sdk_int`, `supports_data_sensitive`, `can_mark_data_sensitive`, `mark_data_sensitive` (new) | `Build.VERSION.SDK_INT` read once and cached in a `OnceLock`, as the accessibility manager is. | `setAccessibilityDataSensitive` came in API 34. |
+| `Cargo.toml`, `src/inject.rs` | the `embedded-dex` feature, `delegate_class`, the documentation of `InjectingAdapter` | The feature is gone, with the branch of `delegate_class` it switched on; the branch without it, upstream's default, is unchanged. The documentation says where the Java class's source is. | The feature embeds `classes.dex`, which is not in this package, so turning it on failed to build. |
 | `Cargo.toml` | `[lints]` (new, empty) | An empty `[lints]` table at the end. | Cargo 1.100's `cargo::missing_lints_inheritance` warns on a workspace member without `[lints]`. The empty table is Cargo's own way to state that the crate does not inherit `[workspace.lints]`: upstream code keeps its bare `#[allow]`s, which the workspace's `allow_attributes_without_reason` refuses. |
 | `src/util.rs`, `src/node.rs` | `Range::from_node`, `NodeWrapper::range` | `Range::from_node` no longer refuses a node with a value (0.9.1: `if node.has_value() { return None; }`). `NodeWrapper::range` keeps that rule for an edit text, whose value is what was typed. So a slider with a spoken value keeps its `RangeInfo`, `ACTION_SET_PROGRESS` (when it takes `SetValue`) and the range event of `node_updated`. Tests: `a_slider_with_a_value_keeps_its_range`, `an_edit_text_keeps_no_range`, `a_slider_value_change_raises_a_range_event`. | `framebind-core` puts a slider's spoken value (`Semantics::value`) on the node beside its range, and 0.9.1 then dropped the range. Android's `ProgressBar` (AOSP `ProgressBar.java`, `onInitializeAccessibilityNodeInfoInternal`) sets its `RangeInfo` whatever the state description, and a state description set on the view replaces its percentage; Compose's `AndroidComposeViewAccessibilityDelegateCompat` sets `RangeInfo` from `ProgressBarRangeInfo` and lets a set `StateDescription` win over its percentage (`getInfoStateDescriptionOrNull`). |
 | `src/node.rs`, `src/util.rs` | `NodeWrapper::content_description`, `content_description_at`, `state_description`, `range_value` and `description_with` (new; `description_with` holds the old body), `populate_node_info`; `supports_state_description` (new) | From API 30 the value of a node with a range is its state description (`setStateDescription`), and its content description is the label alone. Below API 30 (no `setStateDescription`) the value stays in the content description, "label, value", as before. A node with a value and no range is unchanged. `content_description()` is the API 30 form, which the adapter's live-region checks use; `populate_node_info` reads `sdk_int` once. Tests: `a_ranged_value_is_the_state_description`, `a_value_without_a_range_is_unchanged`, `state_description_needs_api_30`. | Read once, in the state description, as the platform's `SeekBar` and Compose's slider read a state description set on them. The `framebind` host's `minSdk` is 30. |
@@ -92,12 +99,8 @@ Not changed, and why:
 - A live region on an edit text announced its content description; an edit text now has
   none, so its label changes are not announced as a live region. Live edit texts are rare,
   and the window-content-changed event still goes out.
-- `NodeIdMap` (`util.rs`) only grows: it keeps two entries for every node that ever got a
-  Java id, and `node_removed` drops none, so reading through a long virtual list leaves an
-  entry pair per row behind (about 20,000 for the gallery's 10,000 rows); `next_java_id` is an
-  `i32` with no overflow check, out of reach in practice. Upstream code, left as it is; the
-  upstream proposal mentions it. Our host drops the whole adapter, map included, when
-  accessibility is turned off (`Host::a11y_deactivate`).
+- `next_java_id` in `NodeIdMap` (`util.rs`) is an `i32` with no overflow check, out of reach in
+  practice. (0.9.1 also never dropped a node's id; this fork does, see the table.)
 
 ## Upstream status (checked 2026-11-12; the range, mixed and role rows on 2026-12-12)
 
@@ -115,9 +118,8 @@ Not changed, and why:
   `size_of_set` / `position_in_set`, hints or placeholders; our change fits beside it.
 - Placeholder history: #417 exposed `placeholder` on the other adapters; #607 made the consumer
   expose it only on empty text inputs, which `hint_text` relies on.
-- AccessKit takes no pull requests from external contributors (`CONTRIBUTING.md`): changes
-  are proposed in an issue first. The proposal (issue text, PR texts and a four-patch series
-  against `main`, one per change above) is kept outside the repository and has not been sent;
-  the maintainer reviews it first.
-
-Note (2026-11-16): two comment lines in `src/node.rs` that are part of our own patch named the crate `ui-core`; they were renamed to `framebind-core` when the framework was renamed. No upstream line changed.
+- AccessKit takes no pull requests from external contributors (its `CONTRIBUTING.md`, read again
+  on 2026-12-23): a change is proposed in an issue first, and a contributor with a reasonable plan
+  is given repository membership. Nothing has been sent yet.
+- 2026-12-23, AccessKit `main` and `accesskit_android` 0.10.0 (2026-12-06): 0.10.0 moves to `jni`
+  0.22 and has none of these changes.

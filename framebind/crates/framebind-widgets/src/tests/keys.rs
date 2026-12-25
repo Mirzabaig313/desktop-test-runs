@@ -75,16 +75,16 @@ fn selection(app: &mut App, b: Signal<EditBuffer>) -> (usize, usize) {
 }
 
 /// The focus-ring quads of a frame drawn at `ms`: no fill, a border 2 dp wide, in the
-/// primary colour.
+/// look's focus colour.
 fn rings(app: &mut App, ms: i64) -> Vec<QuadInstance> {
     let Some(frame) = app.frame(ms * MS) else {
         return Vec::new();
     };
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let color = to_linear_premul(theme(false).colors.focus);
     testing::instances(&frame.scene)
         .quads
         .into_iter()
-        .filter(|q| q.fill[3] == 0.0 && q.border == primary && q.border_width == 2.0)
+        .filter(|q| q.fill[3] == 0.0 && q.border == color && q.border_width == 2.0)
         .collect()
 }
 
@@ -517,10 +517,10 @@ fn full_width_row_ring_shows_inside_its_clip() {
         .expect("bounds");
     let frame = app.frame(16 * MS).expect("the ring repaints");
     let quads = testing::instances(&frame.scene).quads;
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let color = to_linear_premul(theme(false).colors.focus);
     let last = quads.last().expect("quads");
     assert!(
-        last.fill[3] == 0.0 && last.border == primary && last.border_width == 2.0,
+        last.fill[3] == 0.0 && last.border == color && last.border_width == 2.0,
         "nothing is painted after the ring: {last:?}"
     );
     let [x, y, w, h] = last.bounds;
@@ -852,8 +852,9 @@ const ADJUST_KEY_OPS: u64 = 0;
 /// The heap operations of a service's `Increment` on an adjustable element.
 const INCREMENT_ACTION_OPS: u64 = 0;
 /// The heap operations of an arrow that moves the focus off a plain tappable element: the
-/// same before and after the adjustable step joined the key routing.
-const FOCUS_ARROW_OPS: u64 = 25;
+/// same before and after the adjustable step joined the key routing (25 before effect and memo
+/// reruns kept their lists' room, 2026-12-17).
+const FOCUS_ARROW_OPS: u64 = 15;
 
 /// An app over one 48 dp tall adjustable element, 50 in 0 to 100, whose handler adds one to
 /// the returned signal in place for an `Increment`.

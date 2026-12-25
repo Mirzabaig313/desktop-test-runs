@@ -1,9 +1,10 @@
-//! The Fields page, the Glass tree: three inset groups. "Account" holds form rows (a label at the
+//! The Fields page, the Glass tree: four inset groups. "Account" holds form rows (a label at the
 //! start, its field after it) for the name, the email and the password with its eye, then
-//! Continue; "Note" the echo line and the note; "States" the code, the nickname with the button
-//! that disables it, and the read-only, disabled, error and search fields, in the Soft tree's
-//! order. A tab root has the large title in the content, so it scrolls away with it; the page
-//! pushed from a row has the standard bar with Back.
+//! Continue; "Note" the echo line and the note; "States" the code, the digits, the nickname with
+//! the button that disables it, and the read-only, disabled, error and search fields, in the Soft
+//! tree's order; "Keys" the box that takes the arrow keys. A tab root has the large title in the
+//! content, so it scrolls away with it; the page pushed from a row has the standard bar with
+//! Back.
 //!
 //! It is a view only: every field and button is a `fields.rs` part over the one [`FieldsState`]
 //! the page's root makes, so text typed in one tree shows in the other and the secret rules are
@@ -15,9 +16,9 @@ use framebind_widgets::{SPACE, TypeRole, column, list_section, row, scroll_view,
 
 use crate::Gallery;
 use crate::fields::{
-    FieldsState, code_field, continue_button, disable_button, disabled_field, echo_text,
-    email_field, error_field, name_field, nickname_field, note_field, password_field,
-    read_only_field, search,
+    FieldsState, code_field, continue_button, digits_field, disable_button, disabled_field,
+    echo_text, email_field, error_field, keys_box, keys_hint, name_field, nickname_counter,
+    nickname_field, note_field, password_field, read_only_field, search,
 };
 use crate::home::room_below;
 use crate::section::page_bar;
@@ -49,16 +50,20 @@ pub(crate) fn tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
             account_group(g, s),
             note_group(s),
             states_group(s),
+            keys_group(s),
             room_below(),
         ))
         .gap(SPACE.m)
         .padding_xy(SPACE.l, 0.0);
         if pushed {
-            column((page_bar(g, "Fields", true), scroll_view((groups,))))
-                .grow(1.0)
-                .build(cx)
+            column((
+                page_bar(g, "Fields", true),
+                scroll_view((groups,)).under_bars(),
+            ))
+            .grow(1.0)
+            .build(cx)
         } else {
-            column((scroll_view((column((top_bar("Fields").large(), groups)),)),))
+            column((scroll_view((column((top_bar("Fields").large(), groups)),)).under_bars(),))
                 .grow(1.0)
                 .build(cx)
         }
@@ -92,13 +97,23 @@ fn states_group(s: FieldsState) -> impl View {
         "States",
         (
             form_row("Code", code_field(s)),
+            form_row("Digits", digits_field(s)),
             form_row("Nickname", nickname_field(s)),
+            padded(nickname_counter(s)),
             padded(row((disable_button(s),))),
             form_row("Read only", read_only_field(s)),
             form_row("Disabled", disabled_field(s)),
             form_row("Error", error_field(s)),
             form_row("Search", search(s)),
         ),
+    )
+}
+
+/// The box that takes the arrow keys.
+fn keys_group(s: FieldsState) -> impl View {
+    list_section(
+        "Keys",
+        (padded(column((keys_hint(), keys_box(s))).gap(SPACE.s)),),
     )
 }
 

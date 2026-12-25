@@ -15,7 +15,6 @@ const QUAD_CLAMPED_WGSL: &str = include_str!("../../../../shaders/quad_clamped.w
 const SHADOW_CLAMPED_WGSL: &str = include_str!("../../../../shaders/shadow_clamped.wgsl");
 const GLYPH_CLAMPED_WGSL: &str = include_str!("../../../../shaders/glyph_clamped.wgsl");
 const COLOR_GLYPH_CLAMPED_WGSL: &str = include_str!("../../../../shaders/color_glyph_clamped.wgsl");
-const QUAD_POSITION_WGSL: &str = include_str!("../../../../shaders/quad_position.wgsl");
 const SHADOW_POSITION_WGSL: &str = include_str!("../../../../shaders/shadow_position.wgsl");
 const GLYPH_POSITION_WGSL: &str = include_str!("../../../../shaders/glyph_position.wgsl");
 const COLOR_GLYPH_POSITION_WGSL: &str =
@@ -95,7 +94,7 @@ fn clamped_and_clip_test_images_are_equal() {
     let (whole, _) = both_routings(&unclipped, surface);
     assert!(differing_pixels(&tested, &whole) > 100);
     // Every kind drew into the clip: a quad, a shadow, a line, two glyph kinds.
-    assert_eq!(clipped.instance_counts(), [1, 1, 0, 1, 1, 1]);
+    assert_eq!(clipped.instance_counts(), [1, 0, 1, 0, 1, 1, 1]);
 }
 
 #[test]
@@ -105,7 +104,8 @@ fn a_quad_clamped_to_nothing_draws_nothing() {
     // No pixel centre lies in 2.6 to 2.9.
     s.push_clip(rect(2.6, 0.0, 0.3, 4.0));
     s.push_quad(quad(rect(0.0, 0.0, 8.0, 4.0), WHITE));
-    assert_eq!(s.instance_counts()[1], 1, "the scene keeps the quad");
+    let quads = crate::scene::Kind::Quad.index();
+    assert_eq!(s.instance_counts()[quads], 1, "the scene keeps the quad");
     let (tested, clamped) = both_routings(&s, surface);
     let cleared = draw(surface, BLACK, |_| {});
     assert_eq!(differing_pixels(&tested, &cleared), 0);
@@ -339,27 +339,27 @@ fn the_clamped_replicas_match_the_sources() {
             "{shader}.wgsl defines its own snap_clip"
         );
     }
-    // The helpers each shader keeps are its position twin's, which the replicas copy once.
-    for (clamped, twin, helpers) in [
-        (
-            QUAD_CLAMPED_WGSL,
-            QUAD_POSITION_WGSL,
-            &["corner_radius", "rounded_rect_distance"][..],
-        ),
-        (
-            SHADOW_CLAMPED_WGSL,
-            SHADOW_POSITION_WGSL,
-            &[
-                "gaussian",
-                "erf2",
-                "shadow_x",
-                "blurred_rect",
-                "on_straight_edge",
-                "four_samples",
-                "shadow_alpha",
-            ][..],
-        ),
-    ] {
+    // The quad keeps no helper: build.rs prepends the one `rounded_rect.wgsl`.
+    for helper in ["corner_radius", "rounded_rect_distance"] {
+        assert!(
+            !QUAD_CLAMPED_WGSL.contains(&format!("fn {helper}")),
+            "a second {helper}"
+        );
+    }
+    // The helpers the shadow keeps are its position twin's, which the replicas copy once.
+    for (clamped, twin, helpers) in [(
+        SHADOW_CLAMPED_WGSL,
+        SHADOW_POSITION_WGSL,
+        &[
+            "gaussian",
+            "erf2",
+            "shadow_x",
+            "blurred_rect",
+            "on_straight_edge",
+            "four_samples",
+            "shadow_alpha",
+        ][..],
+    )] {
         for helper in helpers {
             assert_eq!(
                 wgsl_function(clamped, helper),

@@ -275,10 +275,13 @@ fn a_field_draws_the_field_border_and_the_medium_radius() {
 fn a_divider_draws_the_separator_role_at_the_separator_width() {
     let mut app = app_at(400, 1.0, || column((divider(),)));
     let i = draw_with(&mut app, PROBE);
+    // Not `==`: in a release build `premul(SEPARATOR)` is folded at compile time, and the
+    // `powf` of the folded value and of the painter's run-time one differ in the last bit.
+    let want = premul(SEPARATOR);
     let line = i
         .quads
         .iter()
-        .find(|q| q.fill == premul(SEPARATOR))
+        .find(|q| q.fill.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6))
         .expect("a quad in the separator colour");
     assert_eq!(line.bounds[3], 1.75, "as tall as the separator width");
 }

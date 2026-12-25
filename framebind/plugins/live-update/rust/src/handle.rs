@@ -3,9 +3,11 @@
 use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use framebind_core::{Signal, UiSender};
+use framebind_core::{Signal, UiSendError, UiSender};
 
+use crate::registry::end_timer::EndTimer;
 use crate::registry::{Wake, registry};
 use crate::{LiveContent, LiveState, LiveUpdateError};
 
@@ -14,9 +16,10 @@ use crate::{LiveContent, LiveState, LiveUpdateError};
 /// Dropping the handle ends the live update, so a screen or a task that forgets to end one
 /// cannot leave "Uploading 40%" behind. The drop needs no runtime and never calls into one: it
 /// sends the live update's id to the plugin, which ends it at the next delivery. A drop after the
-/// app is gone sends nothing. A drop while the app's queue is full sends nothing either, and the
-/// plugin sends that end with the next [`start`]; until then, and after the app is gone, the
-/// notification goes when the Kotlin half's `onDetach` cancels it or its timeout passes.
+/// app is gone sends nothing: the platform half removes what it posted when the host closes. A drop
+/// while the app's queue is full is remembered, and the plugin sends that end a second later, or
+/// earlier when it runs for another reason. An end that a full queue of the host refuses is sent
+/// again until it is taken.
 ///
 /// `Debug` shows no text.
 pub struct LiveUpdate {
@@ -24,6 +27,8 @@ pub struct LiveUpdate {
     /// Owned by the plugin's scope, so it outlives the screen that started the live update.
     state: Signal<LiveState>,
     wake: UiSender<Wake>,
+    /// Wakes the plugin for an end whose send was refused.
+    timer: Arc<EndTimer>,
     /// Shared with the live update's slot: set when the drop's send was refused.
     lost: Rc<Cell<bool>>,
 }
@@ -33,12 +38,14 @@ impl LiveUpdate {
         id: u32,
         state: Signal<LiveState>,
         wake: UiSender<Wake>,
+        timer: Arc<EndTimer>,
         lost: Rc<Cell<bool>>,
     ) -> LiveUpdate {
         LiveUpdate {
             id,
             state,
             wake,
+            timer,
             lost,
         }
     }
@@ -88,10 +95,13 @@ impl LiveUpdate {
 
 impl Drop for LiveUpdate {
     fn drop(&mut self) {
-        // The plugin releases the slot and sends the end. A refused send (the app is gone or
-        // its queue is full) is remembered, so the next `start` still ends it.
-        if self.wake.send(Wake::Release(self.id)).is_err() {
+        // The plugin releases the slot and sends the end. A refused send is remembered, and with
+        // a full queue the timer wakes the plugin later; with the app gone nothing is left to do.
+        if let Err(refused) = self.wake.send(Wake::Release(self.id)) {
             self.lost.set(true);
+            if matches!(refused, UiSendError::Full(_)) {
+                self.timer.start(&self.wake);
+            }
         }
     }
 }
@@ -119,7 +129,8 @@ impl fmt::Debug for LiveUpdate {
 ///
 /// [`LiveUpdateError::Content`] when the content breaks a rule, and
 /// [`LiveUpdateError::TooManyLiveUpdates`] when `MAX_LIVE_UPDATES` live updates hold a slot. A
-/// refused or removed live update keeps its slot until its handle is ended or dropped.
+/// refused or removed live update keeps its slot until its handle is ended or dropped, and one
+/// whose end the host's full queue refused counts until the end is taken.
 ///
 /// # Panics
 ///
@@ -133,8 +144,10 @@ pub fn start(content: LiveContent) -> Result<LiveUpdate, LiveUpdateError> {
 /// end of a session. The state of each open handle becomes [`LiveState::Ended`]; a handle that is
 /// refused or removed keeps that state. The slots stay taken until their handles are dropped.
 ///
-/// A busy end-all is sent again as one end for each live update it closed, so the retry never
-/// ends a live update started after `end_all`.
+/// Nothing more is needed of the app: an end-all that a full queue refuses is sent again until it is
+/// taken, a second later at first and then at growing waits of at most a minute. It is sent again
+/// as one end for each live update it closed, so the retry never ends a live update started after
+/// `end_all`.
 ///
 /// UI thread, inside the runtime.
 ///

@@ -23,7 +23,8 @@
 //! A reallocation is a new block, a copy and a free of the old block, so a growing buffer always
 //! frees its old bytes, whatever the system allocator would have done in place. Watching is per
 //! thread, like [`heap`](crate::heap). A binary holds one global allocator, so a test binary
-//! installs this one or the counting allocator, not both.
+//! installs this one, or a counting allocator that wraps it and passes every call on to it (as
+//! `framebind-linux`'s tests wrap it in `framebind_host::testing::heap::Counting`).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

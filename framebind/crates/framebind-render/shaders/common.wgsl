@@ -2,11 +2,14 @@
 // textually to shadow.wgsl, quad.wgsl, line.wgsl, glyph.wgsl and
 // color_glyph.wgsl.
 
-// Push constant block, 32 bytes, the same layout for all five pipelines.
+// Push constant block, 48 bytes, the same layout for every pipeline.
 // Both sizes are in physical pixels; `atlas_size` is the side of the atlas
-// the pipeline samples (grey or color). `sequence_base` is the paint-order
-// number of a glyph batch, which has no per-instance number; no shader reads
-// it. The last three words are reserved.
+// the pipeline samples (grey or color), and for the glass surface the size of
+// its backdrop target. `sequence_base` is the paint-order number of a glyph
+// batch, which has no per-instance number; of this file's shaders only its
+// depth variant reads it. `surface_origin` and `surface_scale` map a backdrop
+// target's pixels to the surface's: only the backdrop variants read them
+// (backdrop.rs). The other words are reserved.
 struct PushConstants {
     viewport: vec2<f32>,
     atlas_size: vec2<f32>,
@@ -14,6 +17,9 @@ struct PushConstants {
     reserved_0: u32,
     reserved_1: u32,
     reserved_2: u32,
+    surface_origin: vec2<f32>,
+    surface_scale: f32,
+    reserved_3: u32,
 }
 
 // naga 30 spells WGSL push constants `var<immediate>`; the SPIR-V backend
@@ -32,11 +38,21 @@ fn to_clip(pixel: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(pixel / pc.viewport * 2.0 - 1.0, 0.0, 1.0);
 }
 
+// The surface position, in physical pixels, of a fragment whose
+// @builtin(position) is `position`: the shaders that compute from the position
+// read it through this function only. In the main pass the target is the
+// surface, so it is the position itself, bit for bit, and reads no push
+// constant. The backdrop variants replace it, as they replace `to_clip`
+// (backdrop.rs): their target holds a part of the surface at half size.
+fn surface_px(position: vec2<f32>) -> vec2<f32> {
+    return position;
+}
+
 // True when a fragment lies outside an instance's clip rectangle (x, y, w, h
-// in pixels). `position` is the fragment's @builtin(position), the pixel
-// centre in framebuffer pixels, so a clip edge on a whole pixel keeps or
-// drops whole pixels. Hard edges, axis-aligned only: rounded clips are not
-// supported.
+// in pixels). `position` is the fragment's position on the surface, the pixel
+// centre in physical pixels (in the main pass its @builtin(position)), so a
+// clip edge on a whole pixel keeps or drops whole pixels. Hard edges,
+// axis-aligned only: rounded clips are not supported.
 fn outside_clip(position: vec2<f32>, clip: vec4<f32>) -> bool {
     return any(position < clip.xy) || any(position >= clip.xy + clip.zw);
 }

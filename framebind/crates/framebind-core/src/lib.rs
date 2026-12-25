@@ -33,9 +33,16 @@ mod element;
 mod fling;
 mod focus_handle;
 mod gesture;
+mod glass_level;
+mod glass_material;
+mod glass_secrets;
+mod host_actions;
+mod host_values;
 mod icon;
 pub mod image;
 mod input;
+mod lifecycle;
+mod locale;
 mod paint;
 mod path;
 pub mod plugin;
@@ -43,6 +50,7 @@ pub mod reactive;
 mod scroll_input;
 mod semantics;
 mod style;
+mod system_accent;
 pub mod testing;
 mod text_input;
 mod ui_channel;
@@ -56,6 +64,7 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub use accessibility::EXTRA_ACTION_CLASS;
 pub use activation::EnabledValue;
 pub use animation::{
     Animated, Easing, SpringConfig, Ticker, Timer, Tween, after, frame_time, spring, ticker, tween,
@@ -75,19 +84,35 @@ pub use fling::{
 };
 pub use focus_handle::FocusHandle;
 pub use gesture::{Axis, DOUBLE_TAP_NS, LONG_PRESS_MS, PanEvent, PanPhase};
+pub use glass_level::GlassLevel;
+pub use glass_material::GlassMaterial;
+pub use glass_secrets::MAX_GLASS_SECRETS;
+pub use host_actions::{
+    ActionError, Haptic, MAX_SHARE_TEXT_BYTES, MAX_URL_BYTES, URL_SCHEMES, haptic,
+    open_app_settings, open_url, share_text,
+};
+pub use host_values::{
+    AppFolders, AppVersion, DeviceInfo, HostValueError, HostValues, MAX_DEVICE_TEXT_BYTES,
+    MAX_FOLDER_PATH_BYTES, app_folders, app_version, device_info,
+};
 pub use input::{BackEdge, BackEvent, PointerButton, PointerEvent, PointerKind, PointerPhase};
+pub use lifecycle::Lifecycle;
+pub use locale::{Locale, MAX_LOCALE_TAG_BYTES};
 pub use path::{FillRule, MAX_PATH_POINTS, MAX_PATH_VERBS, Path};
 pub use reactive::{
     FlushReport, Memo, Runtime, Scope, Signal, app_local, create_root_scope, create_scope, effect,
-    memo, on_cleanup, signal, untrack,
+    inherited, memo, on_cleanup, signal, untrack,
 };
 pub use scroll_input::{AxisScroll, ScrollInput, ScrollInputPhase};
 pub use semantics::RangeValue;
 pub use semantics::{AccessibilityChange, Adjust, LiveRegion, Role, ScrollStep, Semantics};
 pub use style::{
-    FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, MAX_FOCUS_RING_DP, MAX_TRANSFORM_SCALE,
+    FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, GlassStyle, MAX_FOCUS_RING_DP, MAX_TRANSFORM_SCALE,
     MIN_TRANSFORM_SCALE, ShadowStyle, Transform, Visual,
 };
+pub use system_accent::SystemAccent;
+pub use text_input::EditFilter;
+pub use text_input::FieldKeyRules;
 pub use text_input::KeyCode;
 pub use text_input::{
     Capitalize, EnterAction, ImeEdit, ImeSelection, ImeText, InputConfig, InputKind, Key, KeyEvent,
@@ -98,7 +123,7 @@ pub use ui_channel::{
     MAX_INBOX_VALUES, SPAWN_QUEUE_CAPACITY, SPAWN_THREADS, UI_CHANNEL_CAPACITY, UiSendError,
     UiSender, spawn, ui_channel,
 };
-pub use view::{BuildCx, Env, View};
+pub use view::{BuildCx, Env, View, provide};
 pub use warnings::{Warning, warn};
 pub use window_size::{
     MIN_EXPANDED_WIDTH_DP, MIN_EXTRA_LARGE_WIDTH_DP, MIN_LARGE_WIDTH_DP, MIN_MEDIUM_WIDTH_DP,
@@ -116,6 +141,8 @@ pub use framebind_render::cost::{ClassCost, FrameCost};
 pub use framebind_render::renderer_config::{RendererConfig, RendererStage, StageChoice};
 pub use framebind_render::report::FrameReport;
 pub use framebind_render::scene::Scene;
+/// What a [`GlassStyle`]'s rim highlight and lift are made of.
+pub use framebind_render::scene::{GlassLift, GlassStop};
 /// The editing model an [`Editable`] shows, for widget crates that only depend on this one.
 pub use framebind_text::{DEFAULT_MAX_LEN_BYTES, EditBuffer, Motion};
 pub use framebind_text::{IconData, IconProblem, TextPainter, TextStyle};

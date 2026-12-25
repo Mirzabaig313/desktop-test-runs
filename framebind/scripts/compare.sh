@@ -1351,7 +1351,7 @@ wait_quiet() {
   echo "warning: $layer still drew after 30 s" >&2
 }
 # Taps the control labelled $1 and waits for quiet on the current layer. The gallery's Home lists
-# its nine pages in a grouped list under the Counter and Theme cards: a row below the fold is not
+# its ten pages in a grouped list under the Counter and Theme cards: a row below the fold is not
 # in the UI dump, so when the label is not found one fling scrolls Home to its end, where every
 # row shows, and the dump is read again.
 open_page() {

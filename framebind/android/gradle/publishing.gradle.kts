@@ -1,9 +1,10 @@
-// The release metadata every published Gradle artifact of the framework shares: `:host` and
-// `:plugin-https` (Maven Central) and the Gradle plugin in `build-logic` (the Gradle Plugin
-// Portal) apply this file after their publishing plugins. It sets the group and version, the
-// POM fields Maven Central asks for, the plugin's website and VCS URL, and signing from the
-// maintainer's own keys. It publishes nothing by itself, and refuses to sign or publish while a
-// `gradle.properties` of the repository sets a signing or Plugin Portal secret.
+// The release metadata every published Gradle artifact of the framework shares: `:host`,
+// `:plugin-https`, `:plugin-connectivity` and `:plugin-file-picker` (Maven Central) and the Gradle
+// plugin in `build-logic` (the Gradle Plugin Portal) apply this file after their publishing
+// plugins. It sets the group and version, the POM fields Maven Central asks for, the plugin's
+// website and VCS URL, and signing from the maintainer's own keys. It publishes nothing by itself,
+// and refuses to sign or publish while a `gradle.properties` of the repository sets a signing or
+// Plugin Portal secret.
 
 import org.gradle.plugin.devel.GradlePluginDevelopmentExtension
 import org.gradle.plugins.signing.Sign

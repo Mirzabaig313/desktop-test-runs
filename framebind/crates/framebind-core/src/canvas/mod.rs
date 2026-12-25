@@ -27,7 +27,7 @@ use framebind_layout::Frame as LayoutFrame;
 use framebind_render::color::Rgba;
 use framebind_render::geometry::Rect;
 use framebind_render::scene::{Line, Quad, Scene, Shadow};
-use framebind_text::{IconData, TextLayout, TextPainter, TextStyle};
+use framebind_text::{IconData, TextLayout, TextPainter, TextStyle, TextTurn};
 
 use crate::element::{TextAdjust, wipe};
 #[cfg(debug_assertions)]
@@ -283,10 +283,13 @@ impl Painter<'_> {
         let (Some(at), Some(color)) = (self.point(at), self.color(color)) else {
             return;
         };
+        let mut turn = self.texts.slots[slot].1;
         if let Some(layout) = self.texts.layout(slot, self.text, text, style, self.adjust) {
+            let at = (at[0], at[1]);
             self.text
-                .draw_layout(self.scene, layout, (at[0], at[1]), color);
+                .draw_text_layout(self.scene, layout, at, 1.0, color, &mut turn);
         }
+        self.texts.slots[slot].1 = turn;
     }
 
     /// The size [`Painter::text`] draws `text` at with `style`, `(width, line height)` in dp,
@@ -476,6 +479,12 @@ impl Canvas {
         });
     }
 
+    /// Whether the last paint drew or measured text in a
+    /// [sensitive](TextStyle::sensitive) style.
+    pub fn shows_secret(&self) -> bool {
+        self.texts.hold_secret()
+    }
+
     /// Drops the kept text layouts (wiping the copies of secrets): the fonts, the text
     /// settings or the lock path cleared every text cache.
     pub fn clear_texts(&mut self) {
@@ -490,7 +499,9 @@ impl Canvas {
 /// at that call's layout instead of keeping its own. At most [`MAX_PAINTER_TEXTS`] slots.
 #[derive(Default)]
 pub(crate) struct Texts {
-    slots: Vec<Slot>,
+    /// Each with what became of its text in the last paint, for the text painter: a label whose
+    /// text changes keeps that.
+    slots: Vec<(Slot, TextTurn)>,
     /// The next call's index in this paint.
     next: usize,
     /// Whether this canvas has raised its [`TEXTS_CUT`] warning.
@@ -556,7 +567,7 @@ impl Texts {
         }
         self.next += 1;
         if i == self.slots.len() {
-            self.slots.push(Slot::Empty);
+            self.slots.push((Slot::Empty, TextTurn::default()));
         }
         Some(i)
     }
@@ -576,11 +587,11 @@ impl Texts {
         if text.is_empty() || !style.px.is_finite() || style.px <= 0.0 {
             return None;
         }
-        let own = |s: &Slot| match s {
+        let own = |s: &(Slot, TextTurn)| match &s.0 {
             Slot::Own(k) => k.is(text, style, adjust),
             _ => false,
         };
-        let found = match self.slots[slot] {
+        let found = match self.slots[slot].0 {
             Slot::Own(ref k) if k.is(text, style, adjust) => Some(slot),
             Slot::Same(j) if j < slot && own(&self.slots[j]) => Some(j),
             _ => None,
@@ -591,14 +602,14 @@ impl Texts {
                 let earlier = slot.saturating_sub(TEXT_LOOK_BACK)..slot;
                 // The one replaced drops here (and is wiped if it was a secret).
                 if let Some(j) = earlier.rev().find(|&j| own(&self.slots[j])) {
-                    self.slots[slot] = Slot::Same(j);
+                    self.slots[slot].0 = Slot::Same(j);
                     j
                 } else {
                     let laid = adjust
                         .apply(style)
                         .with_max_lines(Some(1))
                         .with_editable(false);
-                    self.slots[slot] = Slot::Own(KeptText {
+                    self.slots[slot].0 = Slot::Own(KeptText {
                         text: text.to_owned(),
                         style: *style,
                         adjust,
@@ -614,10 +625,18 @@ impl Texts {
                 }
             }
         };
-        match &self.slots[at] {
+        match &self.slots[at].0 {
             Slot::Own(k) => Some(&k.layout),
             _ => None,
         }
+    }
+
+    /// Whether a kept text is a secret's. A slot that shares an earlier call's layout needs no
+    /// look: the earlier one is kept too.
+    fn hold_secret(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|(slot, _)| matches!(slot, Slot::Own(kept) if kept.style.sensitive))
     }
 
     /// Drops the layouts of calls this paint did not make.

@@ -5,12 +5,18 @@ mod adjust;
 mod claimed_keys;
 mod clipboard;
 mod env_and_root;
+mod filter;
 mod handlers;
 mod hit_path;
 mod host_settings;
+mod host_values;
 mod hover;
 mod images;
 mod ime_geometry;
+mod inset;
+mod layout_rounds;
+mod lifecycle;
+mod menu_keys;
 mod plugins;
 mod pointer_buttons;
 mod scroll;
@@ -30,9 +36,9 @@ use framebind_layout::{Frame as LayoutFrame, Measure, NodeId};
 use framebind_render::color::Rgba;
 use framebind_render::scene::{INSTANCE_KINDS, Scene};
 use framebind_text::hash::{FxBuildHasher, FxHashMap};
-use framebind_text::{EditBuffer, Motion, TextPainter};
+use framebind_text::{EditBuffer, FirstDraws, Motion, TextPainter};
 
-use crate::accessibility::{self, A11yIds, BuiltText, CachedText, FieldText, Part};
+use crate::accessibility::{self, A11yIds, BuiltText, CachedText, FieldText, FocusOrder, Part};
 use crate::activation::{self, gated_target};
 use crate::animation::{Clock, TickerCall, Timer, after, after_without_lead, clock, frame_time};
 use crate::announce::{Announcer, announcer};
@@ -41,6 +47,7 @@ use crate::element::{DownCall, Element, ElementId, Elements, TextAdjust, Tree, w
 use crate::fling::{HostFlings, host_flings};
 use crate::focus_handle::{self, Applied};
 use crate::gesture::{Action, Arena, Axis, PanEvent, TimerKind, participants};
+use crate::host_values::HostValues;
 use crate::input::{BackEvent, PointerEvent, PointerPhase, SLOP_DP};
 use crate::paint::{self, Hit, Lift, Placement};
 use crate::plugin::{PluginUi, plugin_ui};
@@ -49,9 +56,9 @@ use crate::scroll_input::ScrollRouting;
 use crate::semantics::{AccessibilityChange, ScrollStep};
 use crate::style::Transform;
 use crate::text_input::{
-    Goal, ImeEdit, ImeSelection, ImeState, ImeText, InputConfig, InputKind, Key, KeyCommand,
-    KeyEvent, Modifiers, Outbox, PlatformRequest, Reported, TextInputSlot, ime_selection,
-    key_command, outbox,
+    FieldKeyRules, Goal, ImeEdit, ImeSelection, ImeState, ImeText, InputConfig, InputKind, Key,
+    KeyCommand, KeyEvent, Modifiers, Outbox, PlatformRequest, Reported, TextInputSlot,
+    ime_selection, key_command, outbox,
 };
 use crate::ui_channel::{UiInbox, ui_inbox};
 use crate::unwind::{drop_panic_payload, keep_first_panic};
@@ -89,25 +96,9 @@ const MAX_FONT_WEIGHT_ADJUSTMENT: i32 =
 /// The first panic a touch's `Down` handlers raised, rethrown once every one has run.
 type DownPanic = Option<Box<dyn std::any::Any + Send>>;
 
-/// Layout-and-publish rounds per frame: a frame signal whose effects keep changing the layout
-/// is cut off after this many.
-const MAX_LAYOUT_ROUNDS: usize = 3;
-
 /// A frame signal is written only when a coordinate moved more than this (dp), so float noise
 /// from a relayout does not wake its effects.
 const FRAME_EPSILON_DP: f32 = 1e-3;
-
-/// Whether `old` and `new` differ by more than [`FRAME_EPSILON_DP`] in any coordinate.
-fn moved(old: LayoutFrame, new: LayoutFrame) -> bool {
-    let differs = |a: f32, b: f32| {
-        if a.is_nan() || b.is_nan() {
-            a.is_nan() != b.is_nan()
-        } else {
-            a != b && (a - b).abs() > FRAME_EPSILON_DP
-        }
-    };
-    differs(old.x, new.x) || differs(old.y, new.y) || differs(old.w, new.w) || differs(old.h, new.h)
-}
 
 /// Flush-and-check rounds per flush: dropping a focus that went bad writes the focus signal,
 /// whose effects run in the next round.
@@ -146,17 +137,23 @@ pub struct FrameOutput {
     pub scene: Scene,
     /// The root element's background, or white (black when dark) without one.
     pub clear: Rgba,
-    /// Another frame is wanted: an animation is running, a timer is due within a frame, or
-    /// something changed while painting. A finger resting on the screen wants none; its next
-    /// move asks again (see [`App::pointer`]).
+    /// Another frame is wanted: an animation is running, a timer is due within a frame,
+    /// something changed while painting, or this frame's layout was cut off and the next one
+    /// goes on with it (see [`FrameOutput::effects_capped`]). A finger resting on the screen
+    /// wants none; its next move asks again (see [`App::pointer`]).
     pub wants_next: bool,
     /// A flush since the previous frame stopped at its round cap: effects kept re-scheduling
     /// each other, and the leftover work was dropped. Reported once, on the next frame that is
     /// drawn (a capped flush that changed nothing visible waits for one); the host should log it.
     ///
     /// Also set when this frame's layout kept moving [frame signals](crate::BuildCx::frame_signal)
-    /// after 3 layout rounds (a binding that grows with its own size): the frame is painted
-    /// from the last layout, and the signals that still differ keep their previous frame.
+    /// after 3 layout rounds: the frame is painted from the last layout, the signals that still
+    /// differ keep their previous frame, and [`FrameOutput::wants_next`] asks for the next
+    /// frame, which goes on from there. At most 8 such frames follow each other while nothing
+    /// else changes the layout, and each one cut off reports it again: then a layout that never
+    /// settles (a binding that grows with its own size) rests as last painted, until something
+    /// else changes the layout. A layout that reads [`frame_time`](crate::frame_time) changes in
+    /// each of those frames, and they count all the same.
     pub effects_capped: bool,
 }
 
@@ -213,6 +210,13 @@ pub struct App {
     _env_scope: Scope,
     /// Sticky: some flush since the last reported frame was capped.
     capped: Cell<bool>,
+    /// The last layout was cut off with frame signals that still differ: the next frame
+    /// publishes them, and one is wanted for that (see `App::layout_and_publish`).
+    frames_unpublished: bool,
+    /// The frames in a row that went on with a cut layout, at most `MAX_CONTINUED_FRAMES`
+    /// (`layout_rounds.rs`). It has a meaning only while `frames_unpublished` is set: a frame
+    /// that starts without it and lays out sets the count to 0.
+    continued_frames: u8,
     /// What the keyboard was told about the focus. Borrowed only briefly, never while user
     /// code runs.
     ime: RefCell<ImeState>,
@@ -261,6 +265,13 @@ pub struct App {
     buttons: PointerButtons,
     /// The image cache, with the ports the host installed (see [`App::set_image_decoder`]).
     images: crate::image::cache::ImageCache,
+    /// What keys do in a field on the host's platform (see [`App::set_field_key_rules`]).
+    field_key_rules: FieldKeyRules,
+    /// The host's last [`App::set_active`], true at start: the lifecycle on the return to the
+    /// foreground, which `Env::lifecycle` cannot hold while it reads `Background`.
+    active: bool,
+    /// A frame draws new glyphs only up to a budget (see [`App::set_first_draws_bounded`]).
+    first_draws_bounded: bool,
 }
 
 /// The [`reveal_focus_again`] request, kept in the runtime so a handler can make it.
@@ -396,10 +407,22 @@ impl App {
     /// (`Scope::current()` there), a child of the private scope that owns the env signals; both
     /// live as long as the app unless user code disposes the view scope, which removes the view.
     pub fn new<V: View>(text: TextPainter, root: impl FnOnce() -> V) -> App {
+        App::with_host_values(text, HostValues::new(), root)
+    }
+
+    /// The body of [`App::with_host_values`]: [`App::new`]'s build, with `values` kept before
+    /// the root's.
+    fn build_with_values<V: View>(
+        text: TextPainter,
+        values: HostValues,
+        root: impl FnOnce() -> V,
+    ) -> App {
         let rt = Runtime::new();
         // First, so the view's build can make calls, and on the UI thread, which the bridge
         // records.
         let plugins = rt.enter(plugin_ui);
+        // Before the root's build, which may read them.
+        rt.enter(|| crate::host_values::store(values));
         let tree = Rc::new(RefCell::new(Tree::new()));
         let (env_scope, env, root_id) = rt.enter(|| build_env_and_root(&tree, root));
         {
@@ -446,6 +469,8 @@ impl App {
             down_placements: FxHashMap::default(),
             _env_scope: env_scope,
             capped: Cell::new(false),
+            frames_unpublished: false,
+            continued_frames: 0,
             ime: RefCell::default(),
             reveal: RefCell::default(),
             key_mode: Cell::new(false),
@@ -466,6 +491,9 @@ impl App {
             hover: HoverState::default(),
             buttons: PointerButtons::default(),
             images,
+            field_key_rules: FieldKeyRules::new(),
+            active: true,
+            first_draws_bounded: false,
         };
         app.flush();
         app
@@ -1010,6 +1038,11 @@ impl App {
     }
 
     fn wants_frame(&self) -> bool {
+        self.frames_unpublished || self.wants_frame_otherwise()
+    }
+
+    /// A frame is wanted for something other than going on with a layout that was cut off.
+    fn wants_frame_otherwise(&self) -> bool {
         let dirty = {
             let tree = self.tree.borrow();
             tree.layout_dirty || tree.paint_dirty
@@ -1020,6 +1053,7 @@ impl App {
             || self.clock.wants_frame()
             || self.wipe_waits()
             || self.images.wants_frame()
+            || self.text.owes_glyphs()
     }
 
     /// The focus moved, since the last reveal check, to an element inside an
@@ -1097,7 +1131,9 @@ impl App {
     ///
     /// After a layout, the [frame signals](BuildCx::frame_signal) of the elements that moved
     /// are written and their effects run before the paint; when those change the layout, it
-    /// is laid out again, up to 3 rounds (see [`FrameOutput::effects_capped`]).
+    /// is laid out again, up to 3 rounds. A layout that still moves then is painted as it is,
+    /// and the next frame goes on with it, for at most 8 frames in a row (see
+    /// [`FrameOutput::effects_capped`]).
     ///
     /// After the paint, the [geometry](crate::Editable::geometry) of each editable whose
     /// geometry changed is written and its effects run; what they change waits for the next
@@ -1122,6 +1158,8 @@ impl App {
         self.clock.begin_frame(now_ns);
         // Before the tickers: one following a fling the watchdog drops sees it this frame.
         self.flings.begin_frame(now_ns, &self.outbox);
+        // Before the frame time is written: what reads it changes in every frame.
+        let only_continues = self.only_continues_layout();
         // Timers set during the frame count from its time.
         let _at = self.clock.dispatch_at(now_ns);
         let ticked = self.deliver_and_tick(now_ns);
@@ -1136,7 +1174,7 @@ impl App {
         }
         // This frame shows the pointer's moves so far.
         self.gesture.drew();
-        self.layout_and_publish();
+        self.layout_and_publish(only_continues);
         // Before the paint: pictures decoded since get their slots, so this frame draws them.
         self.images.begin_frame(&self.warnings);
         let env = self.env;
@@ -1145,8 +1183,14 @@ impl App {
         // Known before the paint: the scene drops backgrounds in it with nothing under them.
         let clear = paint::clear_color(&tree, default_clear(dark));
         // As the M0 host does: a repack during the paint moves glyphs the scene already holds,
-        // so paint once more (every glyph is in the atlas by then).
-        self.text.atlas_mut().begin_frame();
+        // so paint once more (every glyph the frame's budget had room for is in the atlas by then).
+        let text_is_new = std::mem::take(&mut tree.text_renewed);
+        self.text
+            .begin_frame(match (self.first_draws_bounded, text_is_new) {
+                (false, _) => FirstDraws::All,
+                (true, true) => FirstDraws::Window,
+                (true, false) => FirstDraws::Frame,
+            });
         let generation = self.text.atlas_generation();
         // A recycled scene is empty and keeps its memory: a steady frame allocates none.
         let mut scene = self.spare_scene.take().unwrap_or_default();
@@ -1401,6 +1445,10 @@ impl App {
     ///   and [`Adjust::Decrement`](crate::Adjust::Decrement); `SetValue` with a number calls it
     ///   with [`Adjust::Set`](crate::Adjust::Set) of the number clamped into the range. None of
     ///   them moves the focus.
+    /// - **`Expand`** and **`Collapse`** reach what the tree offers them on: a
+    ///   [disclosure](crate::Semantics::expanded) that is not disabled and has something a click
+    ///   runs, Expand while it is closed and Collapse while it is open. Each runs what `Click`
+    ///   runs, which toggles it.
     /// - **`SetTextSelection`** on a text input selects between its two ends, positions in
     ///   text runs of that input in the last tree, mapped to bytes by those runs (a masked
     ///   secret's bullets map to its graphemes). An index past a run's end is the run's end.
@@ -1413,6 +1461,7 @@ impl App {
     /// hidden or faded out since); another tree; any action on a disabled element's node or on
     /// one of its extra actions (or a page of a disabled scroller); a `Click` or `Focus` on what
     /// is neither clickable nor focusable, or a text input whose buffer is gone; an
+    /// `Expand` or `Collapse` on what opens nothing or is already in that state; an
     /// `Increment`, `Decrement` or `SetValue` on an element with no adjust handler or no usable
     /// range, or while its [enabled value](BuildCx::bind_enabled) reads false; a `SetValue`
     /// whose number is not finite (NaN or an infinity); any other action, or data that does
@@ -1452,6 +1501,19 @@ impl App {
             (A::Focus, Part::Element, None) => {
                 self.a11y_focus(e);
                 true
+            }
+            // Offered by `accessibility::expand_action`, so a stale request is refused.
+            (action @ (A::Expand | A::Collapse), Part::Element, None)
+                if self
+                    .tree
+                    .borrow()
+                    .elements
+                    .get(e)
+                    .and_then(accessibility::expand_action)
+                    == Some(action) =>
+            {
+                self.note_press(Some(e));
+                self.a11y_click(e)
             }
             (A::ScrollUp | A::ScrollLeft, Part::Element, _) if page => {
                 self.a11y_scroll(e, ScrollStep::Back)
@@ -1763,29 +1825,6 @@ impl App {
         kept
     }
 
-    /// Lays out (when dirty), then publishes the frame signals that moved and flushes what
-    /// they drive, which may dirty the layout again: at most [`MAX_LAYOUT_ROUNDS`] rounds. When
-    /// the layout still moves a signal after the last round, the tree is laid out once more
-    /// (so the paint matches it), that signal keeps its older frame, and the frame reports
-    /// `effects_capped`; the loop resumes at the next layout.
-    fn layout_and_publish(&mut self) {
-        if !self.layout() {
-            return;
-        }
-        for _ in 0..MAX_LAYOUT_ROUNDS {
-            if !self.publish_frames(true) {
-                return;
-            }
-            self.flush();
-            if !self.layout() {
-                return;
-            }
-        }
-        if self.publish_frames(false) {
-            self.capped.set(true);
-        }
-    }
-
     /// Writes the editables' geometry signals that differ from their last paint, then flushes
     /// what they drive.
     fn publish_edit_geometry(&self) {
@@ -1934,64 +1973,6 @@ impl App {
         }
     }
 
-    /// Whether some frame signal differs from its element's frame; writes them when `write`.
-    fn publish_frames(&self, write: bool) -> bool {
-        let pending = self.tree.borrow_mut().frame_signals();
-        if pending.is_empty() {
-            return false;
-        }
-        // No tree borrow is held here: `set` only queues effects, which run at the flush.
-        self.rt.enter(|| {
-            let mut any = false;
-            for (s, frame) in pending {
-                if s.try_get_untracked().is_some_and(|old| moved(old, frame)) {
-                    any = true;
-                    if !write {
-                        break;
-                    }
-                    s.set(frame);
-                }
-            }
-            any
-        })
-    }
-
-    /// Lays out the tree when it is dirty. Returns whether it did.
-    fn layout(&mut self) -> bool {
-        let mut tree = self.tree.borrow_mut();
-        if !tree.layout_dirty {
-            return false;
-        }
-        let s = tree.scale;
-        let text_adjust = tree.text_adjust();
-        let available = (self.viewport.0 as f32 / s, self.viewport.1 as f32 / s);
-        let root = tree.root.and_then(|r| tree.elements.get(r)).map(|e| e.node);
-        if let Some(root) = root {
-            let Tree {
-                elements,
-                layout,
-                measure_calls,
-                ..
-            } = &mut *tree;
-            let mut m = Measurer {
-                elements,
-                text: &mut self.text,
-                scale: s,
-                text_adjust,
-                calls: measure_calls,
-            };
-            layout.compute(root, available, &mut m);
-        }
-        // Levels past layout's depth cap were left out: the host's log hears of it.
-        let cuts = tree.layout.take_depth_cuts();
-        if cuts > 0 {
-            self.warnings.note("LayoutTooDeep", u64::from(cuts));
-        }
-        tree.layout_dirty = false;
-        tree.layout_passes += 1;
-        true
-    }
-
     /// Repaints everything at the next frame, for a new surface that starts blank. Layout is
     /// kept: nothing is laid out again unless something else changed. (The host still has the
     /// glyph atlas uploaded again for a new GPU texture.)
@@ -2020,6 +2001,12 @@ impl App {
     #[cfg(test)]
     pub(crate) fn back_target_count(&self) -> usize {
         self.tree.borrow().back_targets.len()
+    }
+
+    /// How many elements have a content inset (see [`Tree::set_content_inset`]).
+    #[cfg(test)]
+    pub(crate) fn content_inset_count(&self) -> usize {
+        self.tree.borrow().content_inset_count()
     }
 
     /// How many layout nodes are alive now (one per element). Read by
@@ -2060,21 +2047,31 @@ impl App {
     ///
     /// After an edit the keyboard gets a [`PlatformRequest::SelectionChanged`] with where the
     /// selection ended up, even when it did not move (a caret placed inside a grapheme is
-    /// rounded), never a restart. Inside `BeginBatch`/`EndBatch` (they nest) the report waits
-    /// for the outermost end; an unbalanced `EndBatch` is ignored. `Action` and `Menu` go to
-    /// the field's `on_action` and `on_menu`. `Reset` (a new connection, which reads the
+    /// rounded), not a restart (unless the edit filter changed the edit, below). Inside
+    /// `BeginBatch`/`EndBatch` (they nest) the report, or the filter's restart, waits for the
+    /// outermost end; an unbalanced `EndBatch` is ignored. `Action` and `Menu` go to the
+    /// field's `on_action` and `on_menu`. `Reset` (a new connection, which reads the
     /// field's state itself) finishes the composition and closes any batch the old connection
     /// left open, and reports nothing. Like [`App::back`], the effects it wakes run before this
     /// returns.
     ///
     /// On a [read-only](InputConfig::read_only) field `Commit`, `Compose`, `ComposeRegion` and
     /// the two deletes change nothing and return false (the text of a commit or composition is
-    /// wiped); the other calls work.
+    /// wiped); the other calls work. On a field that [allows no copy](InputConfig::copy_allowed)
+    /// a `Menu` of Copy or Cut does nothing and returns false.
+    ///
+    /// The field's [edit filter](crate::EditFilter) runs on the text of a `Commit` and a
+    /// `Compose`. When it changes that text, the keyboard gets a
+    /// [`PlatformRequest::StartInput`] with `focus_moved` false in place of the selection
+    /// report (at the outermost `EndBatch` inside a batch; none after a `Reset`): its idea of
+    /// the text is wrong, so it starts again from the field's own. A filter that disposes the
+    /// field's buffer drops the edit.
     ///
     /// # Panics
     ///
-    /// When a handler panics (after the flush; it is kept), or re-raises the first panic of an
-    /// effect the flush ran.
+    /// When a handler or the field's edit filter panics (after the flush; it is kept, and a
+    /// filter's panic leaves the buffer as it was), or re-raises the first panic of an effect
+    /// the flush ran.
     pub fn ime_edit(&mut self, edit: ImeEdit) -> bool {
         self.pending_step.set(None);
         let Some((id, input)) = self.keyboard_input() else {
@@ -2086,6 +2083,14 @@ impl App {
             wipe::wipe_dropped_edit(edit);
             return false;
         }
+        if let ImeEdit::Menu(action) = edit
+            && self
+                .rt
+                .enter(|| untrack(|| (input.config)()))
+                .refuses_menu(action)
+        {
+            return false;
+        }
         let ran = catch_unwind(AssertUnwindSafe(|| self.run_ime_edit(id, &input, edit)));
         self.flush_then_finish(ran);
         self.wipe_if_asked();
@@ -2094,20 +2099,13 @@ impl App {
 
     fn run_ime_edit(&self, id: ElementId, input: &TextInputSlot, edit: ImeEdit) {
         let buffer = input.buffer;
-        let secret = self.is_secret_input(input);
         match edit {
-            ImeEdit::Commit { mut text, cursor } => self.keyboard_edit(input, |b| {
-                b.commit_text(&text, cursor);
-                if secret || b.is_secret() {
-                    wipe(&mut text);
-                }
-            }),
-            ImeEdit::Compose { mut text, cursor } => self.keyboard_edit(input, |b| {
-                b.set_composing_text(&text, cursor);
-                if secret || b.is_secret() {
-                    wipe(&mut text);
-                }
-            }),
+            ImeEdit::Commit { text, cursor } => {
+                self.keyboard_insert(id, input, text, cursor, false)
+            }
+            ImeEdit::Compose { text, cursor } => {
+                self.keyboard_insert(id, input, text, cursor, true)
+            }
             ImeEdit::ComposeRegion { start, end } => {
                 self.keyboard_edit(input, |b| b.set_composing_region(start, end));
             }
@@ -2144,6 +2142,9 @@ impl App {
                 let mut ime = self.ime.borrow_mut();
                 ime.batch = 0;
                 ime.pending = false;
+                // The new connection reads the field's own state: a restart a batch held is
+                // not needed.
+                ime.restart = false;
                 // A read-only field has no keyboard to reset.
                 ime.reported = (!config.read_only).then_some(seen);
             }
@@ -2237,6 +2238,14 @@ impl App {
         Some(self.keyboard_config(&input))
     }
 
+    /// The element that has the keyboard focus ([`Env::focus`]), or `None`. A host that repeats
+    /// a held key compares it with the one at the press, so a held key does not go on typing
+    /// into an element the focus moved to. No heap operation.
+    pub fn focused_element(&self) -> Option<ElementId> {
+        let focus = self.env.focus;
+        self.rt.enter(|| focus.get_untracked())
+    }
+
     /// Handles one key press (a hardware keyboard's, a D-pad's, or one a soft keyboard sent);
     /// true when handled. False for keys that are neither the focused field's nor moves of the
     /// focus (Escape, control characters, Meta and unknown Ctrl shortcuts, any key when
@@ -2250,7 +2259,9 @@ impl App {
     /// is inside it, so the focus cannot leave it.
     ///
     /// - **Tab** and **Shift+Tab** move the focus to the next and the previous element,
-    ///   wrapping at the ends (from nothing focused: the first and the last).
+    ///   wrapping at the ends (from nothing focused: the first and the last, passing over those
+    ///   under a bar over their scroller, [`BuildCx::bind_content_inset`], so nothing scrolls
+    ///   back).
     /// - **A [focus group](BuildCx::set_focus_group)** is one Tab stop: Tab leaves it in one
     ///   step and enters it at its selected member (else the first, or the last going
     ///   backwards). Arrows inside it stay in it and stop at its ends, with no paging.
@@ -2292,10 +2303,20 @@ impl App {
     ///     is selected; with nowhere to go, it moves the caret. A soft keyboard's Up and Down
     ///     always stay with the caret.
     ///   - **Home and End** go to the line's edges, with Ctrl to the text's.
-    ///   - **Backspace, Delete and characters** edit at the selection.
+    ///   - **Backspace, Delete and characters** edit at the selection. A character goes
+    ///     through the field's [edit filter](crate::EditFilter): one it refuses, or one that
+    ///     does not fit, is still the field's key and inserts nothing in place of the selection;
+    ///     over an empty selection with nothing composing it changes nothing and the keyboard
+    ///     hears nothing.
     ///   - **Enter** calls `on_action` with the config's action in a one-line field (false
-    ///     when it has none) and types a newline in a multiline one.
-    ///   - **Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V** go to `on_menu` (false when it has none).
+    ///     when it has none), once for a held Enter: its repeats are taken and call nothing, since
+    ///     each could submit again. It types a newline in a multiline one, repeats included.
+    ///   - **Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V** go to `on_menu` (false when it has none). On a
+    ///     field that [allows no copy](InputConfig::copy_allowed) Ctrl+C and Ctrl+X are taken and
+    ///     do nothing.
+    ///   - **Shift+Insert, Ctrl+Insert and Shift+Delete** are Ctrl+V, Ctrl+C and Ctrl+X, and a
+    ///     **character with Alt** is left to a shortcut, each where the host set that rule
+    ///     ([`App::set_field_key_rules`]).
     ///   - **A soft keyboard's Tab** moves only between text inputs.
     ///
     ///   The keyboard hears of the result as a selection change, as after [`App::ime_edit`].
@@ -2305,7 +2326,8 @@ impl App {
     ///   as it has the focus; it does not handle Backspace, Delete, characters or a multiline
     ///   Enter, and its moves, Ctrl shortcuts and Enter action work.
     ///
-    /// The steps, in the order a key is tried, each taking the key from the ones after it: Tab;
+    /// The steps, in the order a key is tried, each taking the key from the ones after it: the
+    /// focused field's menu while it shows ([`BuildCx::on_menu_key`]); Tab;
     /// the context-menu key; the focused field's own keys; claimed keys; the adjustable keys;
     /// the arrows' focus moves (a focus group's among them); Enter and Space on the focused
     /// element; shortcuts.
@@ -2345,6 +2367,10 @@ impl App {
             shift: true,
             ..Modifiers::default()
         };
+        let routed = self.menu_key(e);
+        if routed != Routed::Unhandled {
+            return routed;
+        }
         if key == Key::Tab {
             let moved = (plain || mods == shift)
                 && self.move_focus(Move {
@@ -2395,7 +2421,7 @@ impl App {
     fn field_key(&self, id: ElementId, input: &TextInputSlot, e: KeyEvent) -> Routed {
         let config = self.rt.enter(|| untrack(|| (input.config)()));
         let multiline = config.kind == InputKind::Multiline;
-        let Some(command) = key_command(e.key, e.mods, multiline) else {
+        let Some(command) = key_command(e.key, e.mods, multiline, self.field_key_rules) else {
             return Routed::Unhandled;
         };
         // Typing and deleting are what a read-only field refuses; its moves, Copy, Select all
@@ -2407,6 +2433,28 @@ impl App {
             )
         {
             return Routed::Unhandled;
+        }
+        if let KeyCommand::Menu(action) = command
+            && config.refuses_menu(action)
+        {
+            // Taken, with nothing done: a shortcut of the app's on the key is not the field's
+            // Copy, and would run in its place.
+            return Routed::Edited;
+        }
+        // A held Enter runs the action once: each repeat could be one more sign-in. A field with
+        // no action leaves the repeat to the platform, as it does the press.
+        if command == KeyCommand::Action && e.repeat {
+            let has_action = self
+                .tree
+                .borrow_mut()
+                .elements
+                .get_mut(id)
+                .is_some_and(|el| ime_action_slot(el).is_some());
+            return if has_action {
+                Routed::Edited
+            } else {
+                Routed::Unhandled
+            };
         }
         if let KeyCommand::Line(lines, false) = command
             && !e.soft
@@ -2455,21 +2503,33 @@ impl App {
             let alive = |e| self.input_of(e).is_some();
             accessibility::focus_order(&tree, &self.hits, &alive, from, m.inputs_only)
         };
-        // An arrow inside a focus group stays in it: it stops at the ends and pages nothing.
-        let in_group = m.axis.is_some() && order.starts_in_group();
-        let next = if in_group {
-            order.step_in_group(m.forward).map(|e| (e, false))
-        } else {
-            order.step(m.forward)
-        };
-        // Rows below a scroller's edge are not painted, so not in the order yet: a move that
-        // would leave the scroller, or wrap, pages it while it has more that way. Not from
-        // behind a shown modal element: the move goes into the modal instead.
         let behind_modal = from.is_some_and(|f| {
             let tree = self.tree.borrow();
             accessibility::modal_root(&tree, &self.hits).is_some_and(|modal| !tree.within(f, modal))
         });
-        if let Some(scroller) = from
+        // An arrow inside a focus group stays in it: it stops at the ends and pages nothing. From
+        // behind a shown modal element it goes into the modal, as every move does.
+        let in_group = m.axis.is_some() && order.starts_in_group() && !behind_modal;
+        let next = if in_group {
+            self.group_neighbour(&order, from, m.forward)
+                .map(|e| (e, false))
+        } else {
+            self.step_into_view(&order, from, m.forward)
+        };
+        // Rows below a scroller's edge are not painted, so not in the order yet: a move that
+        // would leave the scroller, or wrap, pages it while it has more that way. Not from
+        // behind a shown modal element.
+        // A Tab leaves a group in one step, so it pages no scroller that is part of the group.
+        let around = match order.own_group() {
+            Some(group) => self
+                .tree
+                .borrow()
+                .elements
+                .get(group)
+                .and_then(|g| g.parent),
+            None => from,
+        };
+        if let Some(scroller) = around
             .filter(|_| !behind_modal && !in_group)
             .and_then(|e| self.scroller_of(e, m.axis))
         {
@@ -2493,9 +2553,62 @@ impl App {
         let Some((next, _)) = next.filter(|&(next, _)| Some(next) != from) else {
             return false;
         };
+        let next = self.group_entry(&order, next);
         self.rt.enter(|| focus.set(Some(next)));
         self.flush();
         true
+    }
+
+    /// The next stop of `order` from `from` (see [`FocusOrder::step`]). From nothing focused it
+    /// is the first stop clear of the start bars over the scrollers around it (the last one
+    /// clear of the end bars, going back; [`BuildCx::bind_content_inset`]), so the focus starts
+    /// on a row in view and nothing scrolls; the first (last) stop when none is.
+    fn step_into_view(
+        &self,
+        order: &FocusOrder,
+        from: Option<ElementId>,
+        forward: bool,
+    ) -> Option<(ElementId, bool)> {
+        if from.is_none() {
+            let tree = self.tree.borrow();
+            let clear = |&e: &ElementId| inset::clear_behind(&tree, &self.hits, e, forward);
+            if let Some(e) = order.entries(forward).find(clear) {
+                return Some((e, false));
+            }
+        }
+        order.step(forward)
+    }
+
+    /// Where a move to `next` lands: the chosen member of the focus group it enters, also when
+    /// that one is scrolled out of view. The focus brings it in: the reveal check after the next
+    /// paint asks its scroller to show it.
+    fn group_entry(&self, order: &FocusOrder, next: ElementId) -> ElementId {
+        let Some(group) = order.enters_unchosen(next) else {
+            return next;
+        };
+        let alive = |e| self.input_of(e).is_some();
+        let chosen = accessibility::Member::Chosen;
+        accessibility::out_of_view(&self.tree.borrow(), &alive, group, chosen).unwrap_or(next)
+    }
+
+    /// Where an arrow key goes inside the focus group `from` is in: to the neighbour that shows,
+    /// else to one that a scroller has out of view.
+    fn group_neighbour(
+        &self,
+        order: &FocusOrder,
+        from: Option<ElementId>,
+        forward: bool,
+    ) -> Option<ElementId> {
+        order.step_in_group(forward).or_else(|| {
+            let (from, group) = (from?, order.own_group()?);
+            let wanted = if forward {
+                accessibility::Member::After(from)
+            } else {
+                accessibility::Member::Before(from)
+            };
+            let alive = |e| self.input_of(e).is_some();
+            accessibility::out_of_view(&self.tree.borrow(), &alive, group, wanted)
+        })
     }
 
     /// Pages `scroller` on (back when `!forward`); true when it moved, which is a press on
@@ -2548,6 +2661,7 @@ impl App {
                 None if p.forward => order.ids().find(|&e| inside(e)),
                 None => order.ids().rfind(|&e| inside(e)),
             };
+            let next = next.map(|e| self.group_entry(&order, e));
             // The scroller only when it is a stop itself (the keyboard and a service agree):
             // otherwise the focus stays where it was, still in view in the page's overlap.
             next.or_else(|| order.ids().any(|e| e == p.scroller).then_some(p.scroller))
@@ -2689,9 +2803,7 @@ impl App {
             }
             KeyCommand::Backspace => self.keyboard_edit(input, EditBuffer::backspace),
             KeyCommand::Delete => self.keyboard_edit(input, EditBuffer::delete_forward),
-            KeyCommand::Insert(c) => {
-                wipe::with_encoded(c, |text| self.keyboard_edit(input, |b| b.insert(text)));
-            }
+            KeyCommand::Insert(c) => self.typed_insert(id, input, c),
         }
         handled
     }
@@ -2740,24 +2852,30 @@ impl App {
     /// Pastes `text` (the clipboard's, after a [`PlatformRequest::Paste`]) over the focused
     /// field's selection, as much of it as fits the buffer's limit, and returns true. Empty
     /// text changes nothing. False without a focused field, and on a
-    /// [read-only](InputConfig::read_only) one, which the text is not pasted into. The keyboard
-    /// hears of it as a selection change.
+    /// [read-only](InputConfig::read_only) one, which the text is not pasted into. The field's
+    /// [edit filter](crate::EditFilter) runs on it first. The keyboard hears of it as a
+    /// selection change, unless the filter left nothing of it over an empty selection with
+    /// nothing composing: that changes nothing, and the keyboard hears nothing.
     ///
     /// # Panics
     ///
-    /// Re-raises the first panic of an effect the flush ran.
+    /// When the field's edit filter panics (after the flush; the buffer is as it was), or
+    /// re-raises the first panic of an effect the flush ran.
     pub fn paste(&mut self, text: &str) -> bool {
         self.pending_step.set(None);
-        let Some((_, input)) = self.keyboard_input() else {
+        let Some((id, input)) = self.keyboard_input() else {
             return false;
         };
         if self.is_read_only_input(&input) {
             return false;
         }
-        if !text.is_empty() {
-            self.keyboard_edit(&input, |b| b.insert(text));
-        }
-        self.flush_then_wipe();
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            if !text.is_empty() {
+                self.paste_insert(id, &input, text);
+            }
+        }));
+        self.flush_then_finish(ran);
+        self.wipe_if_asked();
         true
     }
 
@@ -2813,7 +2931,8 @@ impl App {
 
     /// Edits the focused field's buffer on behalf of the keyboard or a key. The keyboard
     /// knows of the new text (it made it), so the next report is a selection change, not a
-    /// restart; it is sent even if the selection did not move.
+    /// restart; it is sent even if the selection did not move. An edit the filter changed asks
+    /// for the restart itself (`ImeState::restart`).
     fn keyboard_edit(&self, input: &TextInputSlot, f: impl FnOnce(&mut EditBuffer)) {
         self.secure_buffer(input);
         let buffer = input.buffer;
@@ -2954,10 +3073,10 @@ impl App {
         finished
     }
 
-    /// Queues `StartInput` when `id` is newly focused, its config changed or its text changed
-    /// behind the keyboard's back; otherwise `SelectionChanged` when its selection or
-    /// composition changed or a keyboard edit is waiting for its report, unless a batch is
-    /// open. When the focus moved, the field it left stops composing first. True when that
+    /// Queues `StartInput` when `id` is newly focused, its config changed, its text changed
+    /// behind the keyboard's back, or the edit filter changed a keyboard edit and no batch is
+    /// open; otherwise `SelectionChanged` when its selection or composition changed or a
+    /// keyboard edit is waiting for its report, unless a batch is open. When the focus moved, the field it left stops composing first. True when that
     /// wrote a buffer, so its effects need a flush.
     fn report(&self, id: ElementId, input: &TextInputSlot) -> bool {
         let left = self.ime.borrow().focused.filter(|&f| f != id);
@@ -2982,7 +3101,10 @@ impl App {
             return wrote | self.hold_read_only(id, buffer);
         }
         let focus_moved = ime.focused != Some(id);
+        // The filter's restart waits for the keyboard's outermost batch end, as a selection
+        // report does: a batch is one edit to the keyboard.
         let restart = focus_moved
+            || (ime.restart && ime.batch == 0)
             || ime
                 .reported
                 .as_ref()
@@ -2996,6 +3118,7 @@ impl App {
             ime.focused = Some(id);
             ime.batch = 0;
             ime.pending = false;
+            ime.restart = false;
             ime.reported = Some(seen);
             drop(ime);
             let (selection, len_utf16) = self.rt.enter(|| untrack(|| buffer.with(ime_selection)));
@@ -3021,6 +3144,21 @@ impl App {
         };
         self.outbox.push(request);
         wrote
+    }
+
+    /// Whether a frame draws new glyphs only up to a budget of counted work, so that a page full
+    /// of letters never shown before does not hold the frame up: about 1.5 ms of a release build on
+    /// an Apple M4, and about 8 ms in a frame in which all of the window's text is new (the first
+    /// one, and those after a new scale, font scale, weight or font and after a wipe). The lines
+    /// that need more are left out of the scene, whole (a [text input](crate::Editable) shows the
+    /// letters it has), and come in the next frames, which are wanted until the last one is there
+    /// ([`FrameOutput::wants_next`]). The layout and the accessibility tree have the whole text
+    /// from the first frame. See [`TextPainter::begin_frame`].
+    ///
+    /// Off by default, so a test draws every line in one frame; the hosts of the framework turn
+    /// it on.
+    pub fn set_first_draws_bounded(&mut self, on: bool) {
+        self.first_draws_bounded = on;
     }
 
     /// The text painter, for the host to take atlas uploads.
@@ -3098,7 +3236,7 @@ impl App {
         // The frame's working lists keep their peak room between frames; under memory
         // pressure they give it back (the next frame grows them again). The last paint's hit
         // list stays, at its length: input needs it until then.
-        self.walk = paint::Walk::default();
+        self.walk.release();
         self.spare_hits = Vec::new();
         self.hits.shrink_to_fit();
         drop(self.ticker_calls.take());
@@ -3140,6 +3278,8 @@ impl Drop for App {
     /// flight goes on. A panic in the native side's `Drop` during the bridge's close skips
     /// the inbox's close here: the inbox closes when it drops, as the app's fields drop during
     /// that unwind.
+    ///
+    /// A link's or a shared text's request the host never took is wiped with the copies.
     fn drop(&mut self) {
         self.wipe_queued_copies();
         self.plugins.bridge.close();

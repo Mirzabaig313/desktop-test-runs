@@ -55,6 +55,9 @@ pub const SCROLL_END: i32 = 3;
 /// `framebind_host_scroll`'s `phase`: the system cancelled or failed it. The app gets an end with
 /// no velocity, and a Back swipe ends as cancelled.
 pub const SCROLL_CANCEL: i32 = 4;
+/// `framebind_host_scroll`'s `phase`: two fingers came to rest on the trackpad and have not moved.
+/// What glides under the pointer stops. It starts no scroll, so no end or cancel follows it.
+pub const SCROLL_TOUCH_DOWN: i32 = 5;
 
 /// `framebind_host_back`'s `kind`: a back gesture started. The same number as
 /// `framebind_host`'s `BACK_STARTED`, which the function hands on (`tests/header.rs` compares
@@ -153,6 +156,33 @@ pub const REQUEST_SHOW_KEYBOARD: i32 = 6;
 /// restart input, and show no keyboard. Kinds 7 and 8 are Android's platform flings, which this
 /// host never queues.
 pub const REQUEST_RESTART_INPUT: i32 = 9;
+/// `FramebindRequest::kind`: open a link (`text_units` is its length; Rust checked it with
+/// `ime`'s link rule, and the shell checks its scheme again).
+pub const REQUEST_OPEN_URL: i32 = 10;
+/// `FramebindRequest::kind`: show the share sheet with a text (`text_units` is its length).
+pub const REQUEST_SHARE_TEXT: i32 = 11;
+/// `FramebindRequest::kind`: play a haptic, its kind (`HAPTIC_*`) the first number.
+pub const REQUEST_HAPTIC: i32 = 12;
+/// `FramebindRequest::kind`: open the app's own page of the system settings.
+pub const REQUEST_OPEN_APP_SETTINGS: i32 = 13;
+
+/// A `REQUEST_HAPTIC`'s first number, one per `framebind_core::Haptic` in its order: Android's
+/// `HAPTIC_*` numbers (`framebind-android`'s `ime::request`).
+pub const HAPTIC_TAP: i64 = 0;
+/// A long press was recognised.
+pub const HAPTIC_LONG_PRESS: i64 = 1;
+/// The selection moved to another item.
+pub const HAPTIC_SELECTION: i64 = 2;
+/// A switch turned on.
+pub const HAPTIC_TOGGLE_ON: i64 = 3;
+/// A switch turned off.
+pub const HAPTIC_TOGGLE_OFF: i64 = 4;
+/// An action finished as asked.
+pub const HAPTIC_CONFIRM: i64 = 5;
+/// An action was refused or failed.
+pub const HAPTIC_REJECT: i64 = 6;
+/// A drag crossed the point where its action fires.
+pub const HAPTIC_THRESHOLD: i64 = 7;
 
 /// `FramebindRequest::flags`, a bit: the editor's traits differ from the last ones a start or
 /// restart request carried, so the shell reloads the keyboard for a restart.
@@ -229,6 +259,23 @@ pub const MENU_COPY: i32 = 1;
 pub const MENU_PASTE: i32 = 2;
 /// `EDIT_MENU`'s `a`: select all.
 pub const MENU_SELECT_ALL: i32 = 3;
+
+/// `framebind_host_menu_enabled`'s answer, a bit: the Cut item of a menu bar does something now.
+/// The first four bits are `1 << MENU_*`.
+pub const MENU_ENABLED_CUT: u32 = 1;
+/// `framebind_host_menu_enabled`'s answer, a bit: Copy does something now.
+pub const MENU_ENABLED_COPY: u32 = 2;
+/// `framebind_host_menu_enabled`'s answer, a bit: Paste does something now, when the pasteboard
+/// holds a text (nothing reads the pasteboard to find out).
+pub const MENU_ENABLED_PASTE: u32 = 4;
+/// `framebind_host_menu_enabled`'s answer, a bit: Select All does something now.
+pub const MENU_ENABLED_SELECT_ALL: u32 = 8;
+/// `framebind_host_menu_enabled`'s answer, a bit: a sidebar that can be hidden and shown is on
+/// screen, so Control-Command-S does something now.
+pub const MENU_ENABLED_SIDEBAR: u32 = 16;
+/// `framebind_host_menu_enabled`'s answer, a bit: the app can go back, so Command-[ does something
+/// now.
+pub const MENU_ENABLED_BACK: u32 = 32;
 
 /// `framebind_host_set_device`'s `device`: anything but an iPhone or iPad running its own build:
 /// Mac Catalyst, an iPhone app on a Mac ("Designed for iPhone", PlayCover) or on visionOS, the

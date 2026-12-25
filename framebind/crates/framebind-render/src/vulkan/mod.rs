@@ -50,6 +50,7 @@ use crate::backend::{Backend, FramePacket, FrameStats, Purge, RenderError, Warni
 use crate::color::Rgba;
 use crate::cost::ClipRouting;
 use crate::draw_plan::FrameLayout;
+use crate::draw_plan::GlassForm;
 use crate::frame::{FRAMES_IN_FLIGHT, RING_BYTES};
 use crate::geometry::Size;
 use crate::lines::LineRoutes;
@@ -738,7 +739,7 @@ impl VulkanBackend {
             kept,
             self.swapchain_extent(),
             self.size,
-            self.cost_routing(kept),
+            (self.cost_routing(kept), GlassForm::Fallback),
         )?;
         Some(FrameReport {
             replay_median_ns: self.lab.as_ref().and_then(Lab::median_ns),

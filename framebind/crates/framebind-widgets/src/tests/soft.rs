@@ -13,6 +13,8 @@ use framebind_core::{
 use framebind_test::{TestApp, heap};
 
 use super::{MS, Slot, app_at, contrast, premul, probe};
+use crate::hover::{half_way, over};
+use crate::theme::faded;
 use crate::{
     Accent, ButtonShape, ButtonVariant, ColorRole, Colors, Controls, DEFAULT_LOOK, Levels, Look,
     LookInput, Material, MaterialRole, RADIUS, SOFT, SPACE, SegmentedStyle, TOUCH_CONTROLS, Theme,
@@ -79,6 +81,12 @@ const LIGHT: Colors = Colors {
     switch_off_hover: Rgba(82, 82, 91, 255),     // Off track on hover: zinc 600
     danger_container: Rgba(254, 226, 226, 255),  // Notice, danger: red 100
     on_danger_container: Rgba(127, 29, 29, 255), // Its text: red 900
+    chrome: Rgba(244, 244, 245, 255),            // Window chrome: zinc 100
+    on_chrome: Rgba(82, 82, 91, 255),            // Text on it: zinc 600
+    on_chrome_muted: Rgba(82, 82, 91, 255),
+    sidebar_selected: WHITE, // The selected sidebar row: Surface
+    on_sidebar_selected: Rgba(24, 24, 27, 255), // Text: zinc 900
+    sidebar_icon: Rgba(82, 82, 91, 255), // As the label
 };
 
 /// 9.6.5 as a `Colors`, dark.
@@ -128,6 +136,12 @@ const DARK: Colors = Colors {
     switch_off_hover: Rgba(161, 161, 170, 255),   // Off track on hover: zinc 400
     danger_container: Rgba(69, 10, 10, 255),      // Notice, danger: red 950
     on_danger_container: Rgba(254, 202, 202, 255), // Its text: red 200
+    chrome: Rgba(9, 9, 11, 255),                  // Window chrome: zinc 950
+    on_chrome: Rgba(161, 161, 170, 255),          // Text on it: zinc 400
+    on_chrome_muted: Rgba(161, 161, 170, 255),
+    sidebar_selected: Rgba(39, 39, 42, 255), // The selected sidebar row: Fill
+    on_sidebar_selected: Rgba(250, 250, 250, 255), // Text: zinc 50
+    sidebar_icon: Rgba(161, 161, 170, 255),  // As the label
 };
 
 /// Size, line height in dp and weight of each role, `Touch` then `Compact`, as 9.6.1 gives them.
@@ -196,8 +210,17 @@ fn assert_type(theme: &crate::Theme, table: &[(TypeRole, f32, f32, u16)], name: 
 #[test]
 fn soft_matches_the_design_tables() {
     for density in [Density::Touch, Density::Compact] {
-        assert_colors(soft(false, density).colors, LIGHT, "light");
-        assert_colors(soft(true, density).colors, DARK, "dark");
+        // The tables give `Hover` the value of `Fill` (9.6.5), and so does `Touch`. At `Compact`,
+        // where a pointer hovers, it is `SurfacePressed` at 0.6: see
+        // `the_compact_hover_is_weaker_than_a_press`.
+        let table = |table: Colors| match density {
+            Density::Compact => {
+                table.with_role(ColorRole::Hover, faded(table.surface_pressed, 0.6))
+            }
+            _ => table,
+        };
+        assert_colors(soft(false, density).colors, table(LIGHT), "light");
+        assert_colors(soft(true, density).colors, table(DARK), "dark");
     }
     assert_type(&soft(false, Density::Touch), &TYPE_TOUCH, "touch");
     assert_type(&soft(true, Density::Touch), &TYPE_TOUCH, "touch dark");
@@ -229,6 +252,33 @@ fn soft_matches_the_design_tables() {
                 ColorRole::Surface
             };
             assert_eq!(t.materials.get(role), Material::Solid(colour), "{role:?}");
+        }
+    }
+}
+
+#[test]
+fn the_compact_hover_is_weaker_than_a_press() {
+    for dark in [false, true] {
+        let touch = soft(dark, Density::Touch).colors;
+        assert_eq!(touch.hover, touch.surface_pressed, "touch, dark {dark}");
+        let c = soft(dark, Density::Compact).colors;
+        let Rgba(r, g, b, _) = c.surface_pressed;
+        assert_eq!(c.hover, Rgba(r, g, b, 153), "compact, dark {dark}");
+        // What a plain button draws on each: on the sheet (a dialog, a menu), which is `Fill` in the
+        // dark theme, half of `FillPressed`.
+        let sheet = soft(dark, Density::Compact).materials.sheet.fill(&c);
+        let on_sheet = half_way(None, c.fill_pressed);
+        for (name, under, hover, pressed) in [
+            ("surface", c.surface, c.hover, c.surface_pressed),
+            ("page", c.background, c.hover, c.surface_pressed),
+            ("sheet", sheet, on_sheet, c.fill_pressed),
+        ] {
+            let lit = over(hover, Some(under));
+            assert_ne!(lit, under, "it shows on the {name}, dark {dark}");
+            assert_ne!(lit, pressed, "and is no press on the {name}, dark {dark}");
+            assert_ne!(pressed, under, "the press on the {name}, dark {dark}");
+            let ratio = contrast(c.on_surface, lit);
+            assert!(ratio >= 4.5, "text on it, dark {dark}: {ratio:.2}");
         }
     }
 }
@@ -271,7 +321,13 @@ fn soft_controls_match_touch_and_compact() {
         // The checkbox, the radio and the slider (`control_tokens.rs` has the numbers).
         .with_checkbox(crate::CheckboxStyle::new(16.0, 4.0, 1.5, 2.0))
         .with_radio(crate::RadioStyle::new(16.0, 1.5, 6.0))
-        .with_slider(crate::SliderStyle::new(4.0, 14.0, 16.0));
+        .with_slider(crate::SliderStyle::new(4.0, 14.0, 16.0))
+        // A scroll bar that stays (`control_tokens.rs` has no scroll bar: proposed).
+        .with_scroll_bar(
+            crate::ScrollBarStyle::new(8.0, 2.0, 24.0)
+                .with_fades(false)
+                .with_thumb_role(ColorRole::Outline),
+        );
     for dark in [false, true] {
         // 9.6.6: the secondary button is white in the light theme and `Fill` in the dark one.
         let tonal = if dark {
@@ -614,16 +670,18 @@ fn compact_soft(input: LookInput) -> crate::Theme {
     })
 }
 
-/// The heap operations of `set_look(SOFT)` on a warm page that shows `COMPACT_SOFT`: the look
-/// signal's write, the theme memo's rerun and the bindings it reruns (94 before the controls'
-/// hit-outset bindings, which read the theme: four more operations for each of the page's
-/// three controls, the button, the field and the icon button).
-const INSTALL_OPS: u64 = 106;
+/// The heap operations of `set_look(SOFT)` on a warm page that shows `COMPACT_SOFT`: the new
+/// values of the memos that follow the look signal. The look signal's write reuses its box and
+/// the bindings it reruns touch no heap (106 before they kept their lists' room, 2026-12-17,
+/// then 20 before a set reused its box, 2026-12-18; 94 before the controls' hit-outset bindings,
+/// which read the theme).
+const INSTALL_OPS: u64 = 18;
 /// The heap operations of the first frame after it: Soft's type scale and controls differ from
 /// the other look's, so text and boxes are laid out again (a colour-only switch draws that
 /// frame with none). 195 on rustybuzz 0.20.1: 5 layouts, each 10 operations fewer on harfrust
-/// with the Latin fixture font (2026-12-12).
-const FIRST_FRAME_OPS: u64 = 145;
+/// with the Latin fixture font (2026-12-12). 145 before effect reruns kept their lists' room
+/// (2026-12-17), then 111 before a set reused its box (2026-12-18).
+const FIRST_FRAME_OPS: u64 = 103;
 
 #[test]
 fn installing_soft_allocates_as_pinned_then_steady() {

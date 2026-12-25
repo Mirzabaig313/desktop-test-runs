@@ -91,7 +91,8 @@
 //! change the order. Number 0 is depth 1.0, the clear value, which no draw passes, so 0 is
 //! never given.
 //!
-//! A shadow, a quad, a line and a colour glyph each take one number, written into the spare
+//! A shadow, a glass surface (as its fallback quad), a quad, a line and a colour glyph each take
+//! one number, written into the spare
 //! bytes of its instance ([`crate::instances::sequence_offset`]); a quad's interior and strips
 //! share the quad's number, because strips are copies of its instance and the interior takes
 //! its number. A grey glyph has no spare bytes, and a glyph batch never needs ordering against
@@ -260,8 +261,8 @@ impl Sequencer {
     /// The first number of `batch`, in draw order. A batch of a kind with numbers in its
     /// instances uses one for each instance; a glyph batch uses one for the batch, none when
     /// it follows another glyph batch. A picture batch uses none and returns the last number
-    /// given: no picture is packed, so the packer never asks for a picture's number, and the
-    /// glyph batches on either side of a picture batch number as if it were not there.
+    /// given: no picture is packed, so the packer never asks for its number, and the glyph
+    /// batches on either side of one number as if it were not there.
     pub(crate) fn batch(&mut self, batch: &Batch) -> u32 {
         if batch.kind == Kind::Picture {
             return self.last;

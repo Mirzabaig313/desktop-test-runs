@@ -3,8 +3,17 @@ name = "framebind-render"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The renderer of Framebind: the scene display list, the GPU instance types, the Vulkan backend and, on Apple targets, the Metal backend."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "renderer", "vulkan", "metal", "gpu"]
+categories = ["rendering::graphics-api", "graphics"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
 
 [dependencies]
 bytemuck.workspace = true
@@ -51,6 +60,12 @@ objc2-quartz-core = { workspace = true, features = [
   "CAMetalLayer",
   "objc2-metal",
 ] }
+
+[features]
+# The glass pass: the glass plan, its shaders, the reference's pass and Metal's. `Kind::Glass`, `GlassInstance` and
+# `Scene::push_glass` exist in every build. Without the feature, and on Vulkan with it, each glass surface is drawn as its
+# fallback quad. `framebind-core`'s `glass` feature turns it on.
+glass = []
 
 [build-dependencies]
 naga = { workspace = true, features = ["wgsl-in", "spv-out", "msl-out"] }

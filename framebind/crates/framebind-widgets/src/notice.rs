@@ -4,7 +4,7 @@ use framebind_core::{
     Align, BuildCx, Direction, Edges, ElementId, LayoutStyle, LiveRegion, View, Visual,
 };
 
-use crate::button::OnContainer;
+use crate::button::{Container, OnContainer};
 use crate::look::theme_source;
 use crate::theme::{ColorRole, SPACE};
 use crate::{ButtonVariant, TextValue, button, text};
@@ -96,12 +96,18 @@ impl Notice {
 /// The notice's button, in a box that does not shrink: a long message wraps instead of
 /// squeezing the button's label. It presses to `FillPressed`, a step stronger than the info
 /// tone's `Fill`, so the press shows on either tone's box.
-fn end_button(cx: &mut BuildCx, action: NoticeButton, label_role: ColorRole) -> ElementId {
+fn end_button(
+    cx: &mut BuildCx,
+    action: NoticeButton,
+    label_role: ColorRole,
+    box_role: ColorRole,
+) -> ElementId {
     let built = button(action.label)
         .variant(ButtonVariant::Plain)
         .on_container(OnContainer {
             label: label_role,
             pressed: ColorRole::FillPressed,
+            container: Container::Role(box_role),
         })
         .on_tap(action.on_tap)
         .build(cx);
@@ -133,7 +139,7 @@ impl View for Notice {
         });
         let mut parts = vec![words];
         if let Some(action) = action {
-            parts.push(end_button(cx, action, label_role));
+            parts.push(end_button(cx, action, label_role, fill));
         }
         cx.set_children(root, &parts);
         cx.bind_layout(root, || LayoutStyle {

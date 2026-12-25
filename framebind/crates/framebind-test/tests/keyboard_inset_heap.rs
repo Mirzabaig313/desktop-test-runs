@@ -18,9 +18,12 @@ const DARK: Rgba = Rgba(30, 30, 30, 255);
 /// The keyboard's height on a phone in portrait, in dp.
 const KEYBOARD_DP: f32 = 300.0;
 
-/// The heap operations of a signal write that reruns one binding: the runtime's own cost
-/// (`docs/architecture.md` §8), the number `density_heap.rs` pins for the same kind of write.
-const BINDING_WRITE_OPS: u64 = 10;
+/// The heap operations of a signal write that reruns one binding: none. The new value takes the
+/// old one's place in its box (`Signal::set`), and the write's walk and the binding's rerun
+/// touch no heap, as the runtime keeps its lists' room (`reactive_heap.rs`,
+/// `docs/architecture.md` §8; 10 before 2026-12-17, then 2, the box, before 2026-12-18).
+/// The number `density_heap.rs` pins for the same kind of write.
+const BINDING_WRITE_OPS: u64 = 0;
 
 /// A box whose fill follows whether the keyboard is up, and a text, painted and at rest.
 fn app_following_keyboard() -> TestApp {

@@ -133,6 +133,7 @@ fn a_border_band_blends_border_over_fill() {
 }
 
 const QUAD_WGSL: &str = include_str!("../../../../shaders/quad.wgsl");
+const ROUNDED_RECT_WGSL: &str = include_str!("../../../../shaders/rounded_rect.wgsl");
 
 /// The shader functions the quad replica copies, as they were when it was last brought in
 /// line with them.
@@ -164,7 +165,7 @@ const QUAD_REPLICATED_WGSL: [(&str, &str, &str); 5] = [
         }",
     ),
     (
-        "quad.wgsl",
+        "rounded_rect.wgsl",
         "corner_radius",
         "fn corner_radius(p: vec2<f32>, radii: vec4<f32>) -> f32 {
             if p.y < 0.0 {
@@ -174,7 +175,7 @@ const QUAD_REPLICATED_WGSL: [(&str, &str, &str); 5] = [
         }",
     ),
     (
-        "quad.wgsl",
+        "rounded_rect.wgsl",
         "rounded_rect_distance",
         "fn rounded_rect_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
             let r = min(radius, min(half_size.x, half_size.y));
@@ -201,10 +202,10 @@ const QUAD_REPLICATED_WGSL: [(&str, &str, &str); 5] = [
 #[test]
 fn the_quad_replica_matches_the_shader_source() {
     for (file, name, snapshot) in QUAD_REPLICATED_WGSL {
-        let source = if file == "common.wgsl" {
-            COMMON_WGSL
-        } else {
-            QUAD_WGSL
+        let source = match file {
+            "common.wgsl" => COMMON_WGSL,
+            "rounded_rect.wgsl" => ROUNDED_RECT_WGSL,
+            _ => QUAD_WGSL,
         };
         assert_eq!(
             wgsl_function(source, name),

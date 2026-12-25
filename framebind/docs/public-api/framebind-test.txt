@@ -23,7 +23,9 @@ app.rs: TestApp::settle
 app.rs: TestApp::settle_within
 app.rs: TestApp::update
 app.rs: TestApp::with_decoder
+app.rs: TestApp::with_host_values
 app.rs: TestApp::with_native
+app.rs: TestAppConfig.first_draws_bounded
 app.rs: TestAppConfig.height_px
 app.rs: TestAppConfig.painter
 app.rs: TestAppConfig.safe_area
@@ -84,7 +86,10 @@ lib.rs: use framebind_core::plugin::TestNative
 native.rs: TestApp::install_native
 pointer.rs: TestApp::double_tap
 pointer.rs: TestApp::drag
+pointer.rs: TestApp::hover
+pointer.rs: TestApp::hover_end
 pointer.rs: TestApp::long_press
+pointer.rs: TestApp::secondary_click
 pointer.rs: TestApp::tap
 pointer.rs: TestApp::tap_at
 pointer.rs: TestApp::trackpad_scroll

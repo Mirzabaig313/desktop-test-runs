@@ -527,11 +527,14 @@ fn push_frames(bar: impl FnOnce(Navigator) -> TopBar + 'static) -> Vec<u64> {
 /// shapes one run, 10 and 6 fewer operations with the Latin fixture font. Since each font keeps
 /// its shape plans (2026-12-15) the run finds its plan: each first frame is 27 fewer, 58 and 59.
 /// Since a run's glyphs go straight into the paragraph's list (2026-12-15), 2 fewer again.
+/// Since effect and memo reruns keep their lists' room (2026-12-17), each frame after the first
+/// is 38 fewer. Since the letters of a line that are far outside the window are not drawn at their
+/// new positions (2026-12-23), the eighth frame is 1 fewer and the eleventh 2.
 const LARGE_PUSH_OPS: [u64; 22] = [
-    56, 66, 54, 50, 56, 48, 46, 50, 49, 47, 48, 46, 48, 46, 48, 46, 46, 46, 46, 46, 46, 46,
+    56, 24, 12, 8, 14, 6, 4, 7, 7, 5, 4, 4, 6, 4, 6, 4, 4, 4, 4, 4, 4, 4,
 ];
 const PLAIN_PUSH_OPS: [u64; 22] = [
-    57, 64, 58, 49, 55, 48, 46, 47, 50, 46, 48, 46, 46, 46, 48, 46, 46, 46, 46, 46, 46, 46,
+    57, 22, 16, 7, 13, 6, 4, 4, 8, 4, 4, 4, 4, 4, 6, 4, 4, 4, 4, 4, 4, 4,
 ];
 
 #[test]

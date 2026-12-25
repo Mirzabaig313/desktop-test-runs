@@ -43,7 +43,7 @@ fn painter() -> TextPainter {
 
 /// The coverage of `icon` at `px` (drawn by `rasterise` directly), as rows.
 fn mask(icon: &IconData, px: u32) -> Vec<u8> {
-    let bmp = rasterise(icon, px).expect("draws");
+    let bmp = rasterise(icon, px, &mut FillGrid::default(), &Work::unbounded()).expect("draws");
     assert_eq!((bmp.w, bmp.h), (px, px));
     bmp.data
 }
@@ -419,7 +419,10 @@ fn a_hostile_path_stays_linear_or_is_refused() {
         paths: Vec::leak(vec![long]),
         stroke: Some(2.0),
     };
-    assert!(matches!(rasterise(&many, 24), Err(IconProblem::Malformed)));
+    assert!(matches!(
+        rasterise(&many, 24, &mut FillGrid::default(), &Work::unbounded()),
+        Err(IconProblem::Malformed)
+    ));
     // Past the byte cap, across paths: malformed before anything is parsed.
     let half: &'static str = String::leak(format!("M0 0{}", " ".repeat(MAX_ICON_PATH_BYTES / 2)));
     let wide = IconData {
@@ -428,12 +431,18 @@ fn a_hostile_path_stays_linear_or_is_refused() {
         paths: Vec::leak(vec![half, half, half]),
         stroke: Some(2.0),
     };
-    assert!(matches!(rasterise(&wide, 24), Err(IconProblem::Malformed)));
+    assert!(matches!(
+        rasterise(&wide, 24, &mut FillGrid::default(), &Work::unbounded()),
+        Err(IconProblem::Malformed)
+    ));
     let two = IconData {
         paths: Vec::leak(vec![half]),
         ..wide
     };
-    assert!(rasterise(&two, 24).is_ok(), "under the cap");
+    assert!(
+        rasterise(&two, 24, &mut FillGrid::default(), &Work::unbounded()).is_ok(),
+        "under the cap"
+    );
 }
 
 #[test]
@@ -455,7 +464,10 @@ fn closes_count_towards_the_command_cap() {
         paths: Vec::leak(vec![first, "M2 2h4"]),
         stroke: Some(2.0),
     };
-    assert!(matches!(rasterise(&after, 24), Err(IconProblem::Malformed)));
+    assert!(matches!(
+        rasterise(&after, 24, &mut FillGrid::default(), &Work::unbounded()),
+        Err(IconProblem::Malformed)
+    ));
     // Exactly at the cap is fine: a move, then closes up to it.
     let at_cap = format!("M0 0{}", "z".repeat(MAX_ICON_COMMANDS - 1));
     let mut out = Vec::new();
@@ -538,11 +550,14 @@ fn icon_pixels_are_wiped_on_eviction() {
     let wiped = wiped_by(|| {
         p.draw_icon(&mut scene, &icon(9), at(0.0, 0.0, 16.0), INK);
     });
-    assert_eq!(wiped, 64 * 64, "the old pixels");
+    assert_eq!(wiped, 0, "the new pixels are written over the old ones");
     assert_eq!(p.atlas().len(), 1, "the stale icons are gone");
     // Clearing the glyphs (memory pressure, lock) wipes icons too.
     drop(p.atlas_mut().take_uploads());
-    assert_eq!(wiped_by(|| p.clear_glyphs()), 64 * 64);
+    // The masks, and the grid the icons are filled in: 64 tiles of 512 bytes, and no block for
+    // masks this small.
+    let grid = 64 * 512;
+    assert_eq!(wiped_by(|| p.clear_glyphs()), 64 * 64 + grid);
     assert!(p.atlas().is_empty());
 }
 

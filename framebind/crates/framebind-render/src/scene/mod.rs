@@ -1,11 +1,18 @@
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::backend::TextureSlot;
 use crate::color::Rgba;
 use crate::geometry::Rect;
 
+mod glass;
 mod picture;
 
+pub use glass::{
+    Glass, GlassBand, GlassLift, GlassStop, MAX_GLASS_BAND_PX, MAX_GLASS_BLUR_PX, MAX_GLASS_LIFT,
+    MAX_GLASS_SATURATION,
+};
+pub(crate) use glass::{glass_lens_px, glass_plan, glass_reach, glass_visible};
 pub use picture::Picture;
 
 /// A rounded rectangle, filled, with an optional border inside its edge. Everything is in
@@ -163,7 +170,9 @@ pub(crate) fn line_alpha_scale(width: f32) -> f32 {
     width.min(1.0)
 }
 
-/// Primitive kinds, in the order a layer draws them. Pictures draw over quads (a card's cover
+/// Primitive kinds, in the order a layer draws them. Glass draws right after shadows: a glass
+/// surface is a background its content sits on, and its own shadow draws under it. Pictures
+/// draw over quads (a card's cover
 /// over its background), lines over pictures (a chart over its card) and under text. Color
 /// glyphs draw in the text slot, right after the grey glyphs; they are a kind of their own
 /// because they use another pipeline.
@@ -172,6 +181,8 @@ pub(crate) fn line_alpha_scale(width: f32) -> f32 {
 pub enum Kind {
     /// [`Shadow`]s.
     Shadow,
+    /// [`Glass`] surfaces.
+    Glass,
     /// [`Quad`]s.
     Quad,
     /// [`Picture`]s.
@@ -193,11 +204,12 @@ impl Kind {
     pub const fn index(self) -> usize {
         match self {
             Kind::Shadow => 0,
-            Kind::Quad => 1,
-            Kind::Picture => 2,
-            Kind::Line => 3,
-            Kind::Glyph => 4,
-            Kind::ColorGlyph => 5,
+            Kind::Glass => 1,
+            Kind::Quad => 2,
+            Kind::Picture => 3,
+            Kind::Line => 4,
+            Kind::Glyph => 5,
+            Kind::ColorGlyph => 6,
         }
     }
 }
@@ -205,8 +217,8 @@ impl Kind {
 /// The number of primitive kinds the scene batches: one per [`Kind`], so one instance array
 /// each. It is the length of the arrays [`Scene::instance_counts`] and
 /// [`Scene::instance_capacities`] return, whose entries follow [`Kind`]'s order: shadows,
-/// quads, pictures, lines, glyphs, colour glyphs.
-pub const INSTANCE_KINDS: usize = 6;
+/// glass, quads, pictures, lines, glyphs, colour glyphs.
+pub const INSTANCE_KINDS: usize = 7;
 
 /// A contiguous run of instances of one kind; `range` indexes the matching
 /// vector in [`crate::testing::InstanceData`].
@@ -470,8 +482,8 @@ pub(crate) fn kind_index(kind: Kind) -> usize {
 }
 
 /// Display list in physical pixels. Layers draw in order; inside a layer
-/// every shadow draws first, then every quad, then every picture, then every
-/// line, then every glyph, then every color glyph.
+/// every shadow draws first, then every glass surface, then every quad, then
+/// every picture, then every line, then every glyph, then every color glyph.
 ///
 /// Pushes keep painter's order: a primitive that would draw under an earlier
 /// primitive of a later kind in the current layer, and overlaps it, starts a
@@ -480,6 +492,20 @@ pub(crate) fn kind_index(kind: Kind) -> usize {
 ///
 /// Clips are axis-aligned rectangles with hard edges. Rounded clips are not
 /// supported: a rounded container clips its children to its bounding box.
+///
+/// A glass surface ([`Scene::push_glass`]) starts a new layer unless the current one holds only
+/// shadows and glass, and is placed by its reach, not its bounds. So the shadows in a glass
+/// surface's own layer draw under it and are not in its backdrop. A glass surface's own shadow,
+/// pushed just before it, is always one of them: when the surface starts a new layer and
+/// nothing of a later kind in the current layer meets that layer's last shadow, the new layer
+/// starts at that shadow. So an earlier quad apart from the surface, then its shadow, then the
+/// surface keep the shadow out of the backdrop, as a shadow then the surface in a layer of
+/// shadows do. The rule reads only the last shadow and what covers it, not who pushed it: a
+/// shadow with nothing over it that is not the surface's own moves too (a card's shadow whose
+/// card the clip dropped, leaving a sliver of shadow inside the clip, before a surface with no
+/// shadow), and draws under the surface instead of in its backdrop; a shadow with something
+/// over it stays, in the backdrop where it meets the reach. Every shadow of the layer a glass
+/// surface starts is out of the backdrop of every surface of that layer, its own or not.
 /// Primitives entirely outside the current clip are dropped on push. So is a quad or shadow
 /// with a NaN in its shape (a quad's radius or border width, a shadow's radius or blur): a
 /// shader's result for NaN is undefined, so it could not be drawn any one way.
@@ -492,6 +518,8 @@ pub(crate) fn kind_index(kind: Kind) -> usize {
 #[derive(Default)]
 pub struct Scene {
     pub(crate) shadows: Vec<Clipped<Shadow>>,
+    /// Numbers already checked and clamped by [`Scene::push_glass`].
+    pub(crate) glass: Vec<Clipped<Glass>>,
     pub(crate) quads: Vec<Clipped<Quad>>,
     /// Shape and slot already checked by [`Scene::push_picture`].
     pub(crate) pictures: Vec<Clipped<Picture>>,
@@ -513,6 +541,38 @@ pub struct Scene {
     clear_color: Option<Rgba>,
     /// The darken the next primitive is stored with ([`Scene::set_darken`]), in steps of 1/255.
     darken: u8,
+    /// Changed by each [`Scene::clear`], for the marks.
+    content: ContentId,
+}
+
+/// Names what a scene holds from one [`Scene::clear`] to the next: no two in a process are equal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ContentId(u64);
+
+impl Default for ContentId {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        ContentId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Where a scene stood when [`Scene::mark`] was called: how many primitives of each kind and how
+/// many layers it had, and the extents they covered. It holds no primitive.
+#[derive(Clone, Copy)]
+pub struct SceneMark {
+    content: ContentId,
+    ends: [u32; INSTANCE_KINDS],
+    layers: usize,
+    clips: usize,
+    drawn: [Bounds; INSTANCE_KINDS],
+    painted: Bounds,
+}
+
+/// The extents and the counts tell where text was and how much, so none is printed.
+impl std::fmt::Debug for SceneMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SceneMark").finish_non_exhaustive()
+    }
 }
 
 /// The alpha byte of a black layer of alpha `darken`: the steps of 1/255 that `set_darken` takes,
@@ -749,10 +809,62 @@ impl Scene {
         self.drawn = [Bounds::EMPTY; INSTANCE_KINDS];
     }
 
+    /// Notes where the scene stands, for [`Self::rewind`]. It allocates nothing.
+    #[must_use]
+    pub fn mark(&self) -> SceneMark {
+        SceneMark {
+            content: self.content,
+            ends: self.ends(),
+            layers: self.layers.len(),
+            clips: self.clips.len(),
+            drawn: self.drawn,
+            painted: self.painted,
+        }
+    }
+
+    /// Takes back every primitive pushed and every layer started since `mark`, which this scene
+    /// gave since its last [`Self::clear`]: what is pushed next is placed as if they had never
+    /// been. The clip, the darken and the clear colour are left as they are, so the caller has
+    /// popped every clip it pushed since. It allocates nothing. The bytes of what is taken back
+    /// stay in the lists' room, as after [`Self::clear`], and [`Self::wipe`] overwrites them.
+    ///
+    /// A mark of another scene, one from before the last [`Self::clear`], or one made after the
+    /// mark of an earlier `rewind` takes nothing back: the scene stays as it is, and a debug build
+    /// panics.
+    pub fn rewind(&mut self, mark: SceneMark) {
+        let is_own = self.holds(&mark);
+        debug_assert!(is_own, "a mark of something else than the scene holds");
+        if !is_own {
+            return;
+        }
+        debug_assert_eq!(self.clips.len(), mark.clips, "a clip pushed since the mark");
+        let [shadows, glass, quads, pictures, lines, glyphs, color_glyphs] =
+            mark.ends.map(|end| end as usize);
+        self.shadows.truncate(shadows);
+        self.glass.truncate(glass);
+        self.quads.truncate(quads);
+        self.pictures.truncate(pictures);
+        self.lines.truncate(lines);
+        self.glyphs.truncate(glyphs);
+        self.color_glyphs.truncate(color_glyphs);
+        self.layers.truncate(mark.layers);
+        self.drawn = mark.drawn;
+        self.painted = mark.painted;
+    }
+
+    /// Whether the scene still holds all it held when it gave `mark`.
+    fn holds(&self, mark: &SceneMark) -> bool {
+        let is_longer = |(now, then): (&u32, &u32)| now >= then;
+        mark.content == self.content
+            && self.ends().iter().zip(&mark.ends).all(is_longer)
+            && self.layers.len() >= mark.layers
+    }
+
     /// The length of each kind's vector, indexed by [`kind_index`].
     fn ends(&self) -> [u32; INSTANCE_KINDS] {
         [
             len32(&self.shadows),
+            len32(&self.glass),
             len32(&self.quads),
             len32(&self.pictures),
             len32(&self.lines),
@@ -828,6 +940,7 @@ impl Scene {
     /// Empties the scene for the next frame, keeping every allocation.
     pub fn clear(&mut self) {
         self.shadows.clear();
+        self.glass.clear();
         self.quads.clear();
         self.pictures.clear();
         self.lines.clear();
@@ -839,6 +952,7 @@ impl Scene {
         self.painted = Bounds::EMPTY;
         self.clear_color = None;
         self.darken = 0;
+        self.content = ContentId::default();
     }
 
     /// Overwrites everything the scene holds with zeros, then empties it, keeping every
@@ -853,12 +967,14 @@ impl Scene {
     /// Allocates nothing. The zeros are followed by `zeroize::optimization_barrier`, so the
     /// compiler keeps them even when the scene is dropped right after. Each entry's stored
     /// darken byte is overwritten with the rest. The padding bytes inside an entry (the bytes
-    /// after the darken byte, and three more in each colour glyph and two in each picture) are
-    /// not promised to be overwritten; they never hold a field's value.
+    /// after the darken byte, and three more in each colour glyph, two in each picture and
+    /// three in each glass surface) are not promised to be overwritten; they never hold a
+    /// field's value.
     pub fn wipe(&mut self) {
         #[cfg(test)]
         SCENE_WIPES.with(|w| w.set(w.get() + 1));
         wipe_list(&mut self.shadows, || ZERO_SHADOW);
+        wipe_list(&mut self.glass, || ZERO_GLASS);
         wipe_list(&mut self.quads, || ZERO_QUAD);
         wipe_list(&mut self.pictures, || ZERO_PICTURE);
         wipe_list(&mut self.lines, || ZERO_LINE);
@@ -873,9 +989,10 @@ impl Scene {
     }
 
     #[cfg(test)]
-    pub(crate) fn capacities(&self) -> [usize; 8] {
+    pub(crate) fn capacities(&self) -> [usize; 9] {
         [
             self.shadows.capacity(),
+            self.glass.capacity(),
             self.quads.capacity(),
             self.pictures.capacity(),
             self.lines.capacity(),
@@ -909,8 +1026,15 @@ impl Scene {
     /// Calls `f` with each of the scene's batches in draw order, as [`Scene::batches`] lists
     /// them, without allocating.
     pub(crate) fn for_each_batch(&self, mut f: impl FnMut(Batch)) {
+        self.for_each_layer_batch(|_, batch| f(batch));
+    }
+
+    /// [`Scene::for_each_batch`], with the index of the layer each batch is in (0 for the first
+    /// layer; a layer with no instance has an index and no batch).
+    pub(crate) fn for_each_layer_batch(&self, mut f: impl FnMut(usize, Batch)) {
         let kinds = [
             Kind::Shadow,
+            Kind::Glass,
             Kind::Quad,
             Kind::Picture,
             Kind::Line,
@@ -918,12 +1042,12 @@ impl Scene {
             Kind::ColorGlyph,
         ];
         let mut start = [0; INSTANCE_KINDS];
-        for end in self.layers.iter().copied().chain([self.ends()]) {
+        for (layer, end) in self.layers.iter().copied().chain([self.ends()]).enumerate() {
             for kind in kinds {
                 let k = kind_index(kind);
                 let range = start[k]..end[k];
                 if !range.is_empty() {
-                    f(Batch { kind, range });
+                    f(layer, Batch { kind, range });
                 }
             }
             start = end;
@@ -944,6 +1068,39 @@ const ZERO_SHADOW: Clipped<Shadow> = Clipped {
         radius: 0.0,
         blur: 0.0,
         color: ZERO_RGBA,
+    },
+    clip: ZERO_RECT,
+    darken: 0,
+};
+const ZERO_GLASS_STOP: GlassStop = GlassStop {
+    position: 0.0,
+    alpha: 0.0,
+};
+const ZERO_GLASS_BAND: GlassBand = GlassBand {
+    width_px: 0.0,
+    alpha: 0.0,
+};
+const ZERO_GLASS: Clipped<Glass> = Clipped {
+    item: Glass {
+        bounds: ZERO_RECT,
+        radii: [0.0; 4],
+        tint: ZERO_RGBA,
+        fallback: ZERO_RGBA,
+        border_width: 0.0,
+        border: ZERO_RGBA,
+        blur_px: 0.0,
+        lens_px: 0.0,
+        saturation: 0.0,
+        lift: GlassLift {
+            contrast: 0.0,
+            brightness: 0.0,
+        },
+        highlight: [ZERO_GLASS_STOP; 5],
+        highlight_width_px: 0.0,
+        specular: ZERO_GLASS_BAND,
+        glow: ZERO_GLASS_BAND,
+        fallback_only: false,
+        opacity: 1.0,
     },
     clip: ZERO_RECT,
     darken: 0,

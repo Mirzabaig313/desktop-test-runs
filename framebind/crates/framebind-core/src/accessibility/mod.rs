@@ -18,7 +18,7 @@ use crate::announce::Urgency;
 use crate::editable::{RunsKey, TextRuns};
 use crate::element::{Element, ElementId, Tree, wipe};
 use crate::gesture::Axis;
-use crate::paint::Hit;
+use crate::paint::{Hit, Lift, outside};
 use crate::semantics::{A11yAction, LiveRegion, RangeValue, Role, Semantics};
 use crate::style::opacity;
 use crate::text_input::InputKind;
@@ -37,6 +37,13 @@ pub(crate) const ROOT: NodeId = NodeId(0);
 /// [`App::set_toolkit_name`](crate::App::set_toolkit_name)). Taken from the crate's name so it
 /// follows a rename.
 pub(crate) const DEFAULT_TOOLKIT: &str = env!("CARGO_PKG_NAME");
+
+/// The class name of the button node an extra action
+/// ([`BuildCx::accessibility_action`](crate::BuildCx::accessibility_action)) is in the tree. It
+/// lies over its owner's whole box and nothing of it is drawn, so a platform adapter that has
+/// custom actions offers it as one of those instead of a button, and leaves it out of a hit
+/// test. No other node carries a class name.
+pub const EXTRA_ACTION_CLASS: &str = "framebind.extra_action";
 
 /// Which node of an element: the element itself, or one it brings along.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -341,6 +348,9 @@ fn set_flags(node: &mut Node, semantics: &Semantics, modal: bool) {
     if let Some(selected) = semantics.selected {
         node.set_selected(selected);
     }
+    if let Some(expanded) = semantics.expanded {
+        node.set_expanded(expanded);
+    }
     if semantics.live == LiveRegion::Polite {
         node.set_live(accesskit::Live::Polite);
     }
@@ -402,6 +412,9 @@ fn add_actions(
     } else if stop || adjustable(element) {
         node.add_action(Action::Focus);
     }
+    if let Some(action) = expand_action(element) {
+        node.add_action(action);
+    }
     if adjust_range(element).is_some() {
         node.add_action(Action::Increment);
         node.add_action(Action::Decrement);
@@ -450,7 +463,8 @@ fn text_runs(
     runs
 }
 
-/// A button node over the owner's box for each of `actions`; `owner` is the owner's hit, its
+/// A button node of the class [`EXTRA_ACTION_CLASS`] over the owner's box for each of `actions`;
+/// `owner` is the owner's hit, its
 /// bounds and its node's index. Each is recorded in `extras`, to join the owner's children last.
 fn push_extra_actions(
     ids: &mut A11yIds,
@@ -465,6 +479,7 @@ fn push_extra_actions(
         let mut button = Node::new(accesskit::Role::Button);
         button.set_bounds(bounds);
         button.set_label(action.label.clone());
+        button.set_class_name(EXTRA_ACTION_CLASS);
         button.add_action(Action::Click);
         nodes.push((id, button));
         extras.push((index, id));
@@ -601,7 +616,7 @@ pub(crate) fn scroll_axis(element: &Element) -> Axis {
 
 /// A scroller's [position](crate::BuildCx::bind_scroll_position), `(offset, max)` with the offset
 /// clamped into `0..=max`; `None` without a finite one.
-fn scroll_position(element: &Element) -> Option<(f32, f32)> {
+pub(crate) fn scroll_position(element: &Element) -> Option<(f32, f32)> {
     element
         .scroll_position
         .filter(|(offset, max)| offset.is_finite() && max.is_finite())
@@ -641,6 +656,19 @@ pub(crate) fn focusable(element: &Element, input_alive: bool) -> bool {
 /// handler alone only shows a pressed look). Disabled or not.
 pub(crate) fn runs_on_click(element: &Element) -> bool {
     element.on_activate.is_some() || element.on_tap.is_some() || element.on_tap_at.is_some()
+}
+
+/// What a service may ask of a [disclosure](crate::Semantics::expanded): Expand while it is
+/// closed, Collapse while it is open, each carried out as a click. `None` for an element that
+/// opens nothing, a text input, a disabled element, or one with nothing a click runs.
+pub(crate) fn expand_action(element: &Element) -> Option<Action> {
+    if disabled(element) || element.text_input.is_some() || !runs_on_click(element) {
+        return None;
+    }
+    match element.semantics.as_ref()?.expanded? {
+        true => Some(Action::Collapse),
+        false => Some(Action::Expand),
+    }
 }
 
 /// Whether `element` is adjustable ([`BuildCx::on_adjust`](crate::BuildCx::on_adjust)) and not
@@ -746,11 +774,40 @@ impl FocusOrder {
         Some((self.order[self.entry(at, forward)].id, wrapped))
     }
 
+    /// The elements that moves from outside every group land on, from the first on (from the
+    /// last back when `!forward`): each stop in no group, and one member of each group, the one
+    /// [`step`](Self::step) enters it at.
+    pub fn entries(&self, forward: bool) -> impl Iterator<Item = ElementId> + '_ {
+        let n = self.order.len();
+        let mut next = if forward { Some(0) } else { n.checked_sub(1) };
+        std::iter::from_fn(move || {
+            let at = next.filter(|&at| at < n)?;
+            let (first, last) = self.members(at);
+            next = if forward {
+                Some(last + 1)
+            } else {
+                first.checked_sub(1)
+            };
+            Some(self.order[self.entry(at, forward)].id)
+        })
+    }
+
     /// The stop a move that reaches `at` lands on: `at` itself, or for a stop inside a group the
     /// group's selected member, else its first (last) one.
     fn entry(&self, at: usize, forward: bool) -> usize {
-        let Some(group) = self.order[at].group else {
+        if self.order[at].group.is_none() {
             return at;
+        }
+        let (first, last) = self.members(at);
+        (first..=last)
+            .find(|&i| self.order[i].chosen)
+            .unwrap_or(if forward { first } else { last })
+    }
+
+    /// The first and the last stop of the group that the stop `at` is in; `at` twice in none.
+    fn members(&self, at: usize) -> (usize, usize) {
+        let Some(group) = self.order[at].group else {
+            return (at, at);
         };
         let mut first = at;
         while first > 0 && self.order[first - 1].group == Some(group) {
@@ -760,9 +817,7 @@ impl FocusOrder {
         while last + 1 < self.order.len() && self.order[last + 1].group == Some(group) {
             last += 1;
         }
-        (first..=last)
-            .find(|&i| self.order[i].chosen)
-            .unwrap_or(if forward { first } else { last })
+        (first, last)
     }
 
     /// The neighbour of `from` inside its focus group (an arrow key), `None` at the group's end
@@ -783,6 +838,103 @@ impl FocusOrder {
     pub fn starts_in_group(&self) -> bool {
         self.from_group.is_some()
     }
+
+    /// The outermost focus group `from` is inside.
+    pub fn own_group(&self) -> Option<ElementId> {
+        self.from_group
+    }
+
+    /// The focus group a move to the stop `id` enters from outside it, when none of its stops
+    /// says it is the chosen one: the chosen member may be out of view, and so no stop (see
+    /// [`out_of_view`]).
+    pub fn enters_unchosen(&self, id: ElementId) -> Option<ElementId> {
+        let stop = self.order.iter().find(|stop| stop.id == id)?;
+        let group = stop.group.filter(|&g| Some(g) != self.from_group)?;
+        let mut stops = self.order.iter().filter(|stop| stop.group == Some(group));
+        (!stops.any(|stop| stop.chosen)).then_some(group)
+    }
+}
+
+/// The member of a focus group that [`out_of_view`] looks for.
+#[derive(Clone, Copy)]
+pub(crate) enum Member {
+    /// The one that says it is chosen.
+    Chosen,
+    /// The one after the member given.
+    After(ElementId),
+    /// The one before the member given.
+    Before(ElementId),
+}
+
+/// The member `wanted` of the focus group `group`, of those that take the focus and that a scroller
+/// can bring into view ([`can_be_revealed`]), whether or not they were painted; `None` when there is
+/// none. For a move that no painted stop answers: the walk is of the group alone, once for such a
+/// move.
+pub(crate) fn out_of_view(
+    tree: &Tree,
+    input_alive: &dyn Fn(ElementId) -> bool,
+    group: ElementId,
+    wanted: Member,
+) -> Option<ElementId> {
+    let mut stack = vec![group];
+    let (mut last, mut passed) = (None, false);
+    // `Tree::set_children` refuses cycles; the bound is a second guard.
+    for _ in 0..=tree.elements.len() {
+        let id = stack.pop()?;
+        match wanted {
+            Member::Before(from) if from == id => return last,
+            Member::After(from) if from == id => passed = true,
+            _ => {}
+        }
+        let Some(element) = tree.elements.get(id) else {
+            continue;
+        };
+        let semantics = element.semantics.as_ref();
+        if semantics.is_some_and(|s| s.hidden) || faded(element) {
+            continue;
+        }
+        let alive = element.text_input.is_some() && input_alive(id);
+        let asked = match wanted {
+            Member::Chosen => semantics.is_some_and(is_chosen),
+            Member::After(from) => passed && from != id,
+            Member::Before(_) => true,
+        };
+        if asked && takes_control_focus(element, alive) && can_be_revealed(tree, id) {
+            match wanted {
+                Member::Before(_) => last = Some(id),
+                Member::Chosen | Member::After(_) => return Some(id),
+            }
+        }
+        stack.extend(element.children.iter().rev());
+    }
+    None
+}
+
+/// Whether a scroller can bring `e` into view: it has an [`on_reveal`](crate::BuildCx::on_reveal)
+/// ancestor, and no clip on the way to the nearest one cuts `e` off wholly, as a half-open box does
+/// with what it has folded away. By the last layout.
+fn can_be_revealed(tree: &Tree, e: ElementId) -> bool {
+    let Some(element) = tree.elements.get(e) else {
+        return false;
+    };
+    let own = tree.layout.frame(element.node);
+    let (mut lift, mut cur) = (Lift::SELF, element);
+    for _ in 0..=tree.elements.len() {
+        let Some(parent) = cur.parent.and_then(|id| tree.elements.get(id)) else {
+            return false;
+        };
+        let (at, size) = (tree.layout.frame(cur.node), tree.layout.frame(parent.node));
+        lift = lift.up((at.x, at.y), (size.w, size.h), &parent.transform);
+        if parent.on_reveal.is_some() {
+            return true;
+        }
+        let seen = (lift.at.0, lift.at.1, lift.k * own.w, lift.k * own.h);
+        if parent.visual.clip && outside(seen, (0.0, 0.0, size.w, size.h)) {
+            return false;
+        }
+        cur = parent;
+    }
+    false
 }
 
 /// An element the walk of [`focus_order`] has still to visit.

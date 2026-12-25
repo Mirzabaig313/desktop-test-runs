@@ -15,7 +15,7 @@
 //! APK path is the script's.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -85,6 +85,34 @@ pub(crate) fn prepare(
             check_batch_argument(OsStr::new(argument)).map_err(BatchRefusal::user_argument)?;
         }
     }
+    let app = find_app(system)?;
+    let sdk = project::android_sdk(system, Some(&app.android_project))?.ok_or_else(|| {
+        Failure::setup(
+            "no Android SDK: set sdk.dir in the local.properties of the folder \
+             app.android.project names, or ANDROID_HOME; framebind doctor shows how",
+        )
+    })?;
+    let zipalign = tools::zipalign(system, &sdk.folder).ok_or_else(|| {
+        Failure::setup(
+            "the SDK has no zipalign of build-tools 36.0.0; framebind doctor shows how to \
+             install it",
+        )
+    })?;
+    let cargo = require_cargo(system)?;
+    let gradlew = wrapper(system, &app.android_project)?;
+    Ok(Prepared {
+        app,
+        sdk,
+        cargo,
+        zipalign,
+        gradlew,
+    })
+}
+
+/// The app, its Gradle root and workspace tidied of `.` and `..`; a Gradle root with no
+/// `settings.gradle.kts` or a workspace with no `Cargo.toml` is exit 2. `add` finds the app
+/// the same way.
+pub(crate) fn find_app(system: &dyn System) -> Result<App, Failure> {
     let found = project::find(system)?;
     let app = App {
         android_project: tidy(&found.android_project),
@@ -101,30 +129,15 @@ pub(crate) fn prepare(
             "the folder app.rust.workspace names has no Cargo.toml",
         ));
     }
-    let sdk = project::android_sdk(system, Some(&app.android_project))?.ok_or_else(|| {
-        Failure::setup(
-            "no Android SDK: set sdk.dir in the local.properties of the folder \
-             app.android.project names, or ANDROID_HOME; framebind doctor shows how",
-        )
-    })?;
-    let zipalign = tools::zipalign(system, &sdk.folder).ok_or_else(|| {
-        Failure::setup(
-            "the SDK has no zipalign of build-tools 36.0.0; framebind doctor shows how to \
-             install it",
-        )
-    })?;
-    let cargo = tools::cargo(system).ok_or_else(|| {
+    Ok(app)
+}
+
+/// cargo, found as the Gradle plugin finds it; none is exit 2.
+pub(crate) fn require_cargo(system: &dyn System) -> Result<PathBuf, Failure> {
+    tools::cargo(system).ok_or_else(|| {
         Failure::setup(
             "cargo is not on PATH or in ~/.cargo/bin; framebind doctor shows how to install it",
         )
-    })?;
-    let gradlew = wrapper(system, &app.android_project)?;
-    Ok(Prepared {
-        app,
-        sdk,
-        cargo,
-        zipalign,
-        gradlew,
     })
 }
 
@@ -189,7 +202,19 @@ fn device_abi(
              unplug the others or give the ABI with --abi",
         ),
     })?;
-    let text = device::property(system, verbose, &adb, folder, &one.serial, ABI_PROPERTY)
+    abi_of_device(system, verbose, &adb, folder, &one.serial)
+}
+
+/// The ABI of device `serial`, from `getprop`: no answer is exit 1, an ABI no build makes is
+/// exit 2. `run` asks it for the device it chose.
+pub(crate) fn abi_of_device(
+    system: &dyn System,
+    verbose: bool,
+    adb: &Path,
+    folder: &Path,
+    serial: &str,
+) -> Result<&'static str, Failure> {
+    let text = device::property(system, verbose, adb, folder, serial, ABI_PROPERTY)
         .ok_or_else(|| Failure::step_failed("adb did not report the device's ABI"))?;
     device::abi_of(&text).ok_or_else(|| {
         Failure::setup("the device's ABI is not arm64-v8a or x86_64, the two a build makes")
@@ -205,26 +230,7 @@ pub(crate) fn assemble(
     options: &BuildOptions,
     abis: &[&str],
 ) -> Result<PathBuf, Failure> {
-    let workspace = &prepared.app.rust_workspace;
-    if !system.is_file(&workspace.join(CARGO_LOCK)) {
-        cargo_step(
-            system,
-            verbose,
-            &prepared.cargo,
-            workspace,
-            &["generate-lockfile"],
-        )?;
-    }
-    // The build's cargo runs are --locked --offline, so the crates the lock names are fetched
-    // here, and `cargo pkgid` in the version check needs them too.
-    cargo_step(
-        system,
-        verbose,
-        &prepared.cargo,
-        workspace,
-        &["fetch", "--locked"],
-    )?;
-    version::check(system, verbose, &prepared.app, &prepared.cargo)?;
+    ready_workspace(system, verbose, &prepared.app, &prepared.cargo)?;
     let invocation = Invocation::new(&prepared.gradlew, &prepared.app.android_project)
         .args(gradle_arguments(options, abis));
     announce(&invocation, verbose);
@@ -245,6 +251,24 @@ pub(crate) fn assemble(
     }
     check_alignment(system, verbose, prepared, &apk)?;
     Ok(apk)
+}
+
+/// The lock when there is none, `cargo fetch --locked`, then the version check: what `build`
+/// and `add` run before their own step.
+pub(crate) fn ready_workspace(
+    system: &dyn System,
+    verbose: bool,
+    app: &App,
+    cargo: &Path,
+) -> Result<(), Failure> {
+    let workspace = &app.rust_workspace;
+    if !system.is_file(&workspace.join(CARGO_LOCK)) {
+        cargo_step(system, verbose, cargo, workspace, &["generate-lockfile"])?;
+    }
+    // The build's cargo runs are --locked --offline, so the crates the lock names are fetched
+    // here, and `cargo pkgid` in the version check needs them too.
+    cargo_step(system, verbose, cargo, workspace, &["fetch", "--locked"])?;
+    version::check(system, verbose, app, cargo)
 }
 
 /// Streams `cargo <arguments>` in the workspace with the plugin's cargo environment; a failure
@@ -296,19 +320,25 @@ fn apk_path(app: &App, profile: Profile) -> PathBuf {
         Profile::Debug => "debug",
         Profile::Release => "release",
     };
-    let names: Vec<&str> = app
-        .android_module
-        .split(':')
-        .filter(|name| !name.is_empty())
-        .collect();
-    let mut path = app.android_project.clone();
-    path.extend(&names);
-    let name = names.last().copied().unwrap_or_default();
+    let path = module_folder(app);
+    let name = app.android_module.rsplit(':').next().unwrap_or_default();
     path.join("build")
         .join("outputs")
         .join("apk")
         .join(profile)
         .join(format!("{name}-{profile}.apk"))
+}
+
+/// The folder of the app's module in the Gradle root, as the script computes it: module
+/// `:apps:shell` is folder `apps/shell`.
+pub(crate) fn module_folder(app: &App) -> PathBuf {
+    let mut path = app.android_project.clone();
+    path.extend(
+        app.android_module
+            .split(':')
+            .filter(|name| !name.is_empty()),
+    );
+    path
 }
 
 /// `zipalign -c -P 16 -v 4 <apk>`: every uncompressed library starts on a 16 KB boundary. On
@@ -350,7 +380,7 @@ pub(crate) fn bad_lines(captured: &Captured) -> String {
 
 /// `path` without `.` parts, and with each `..` taking away the name before it, as a shell's
 /// `cd` reads a path (`app/../android` is `android`). A `..` with no name before it stays.
-fn tidy(path: &Path) -> PathBuf {
+pub(crate) fn tidy(path: &Path) -> PathBuf {
     let mut tidied = PathBuf::new();
     for component in path.components() {
         match component {

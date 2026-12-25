@@ -208,9 +208,14 @@ fn cancels_past_the_bound_are_dropped_and_counted() {
     let mut host = host(with_half(half), ShellPlugins::None);
     fake.state.park_in_cancel.store(true, Ordering::SeqCst);
     let handles: Vec<CallHandle> = (0..MAX_QUEUED + 2)
-        .map(|_| host.call_handle(HALF, KEEP, &[]).0)
+        .map(|_| {
+            // Each call is seen before the next is made: made at once, the last could find
+            // the queue's own bound and be refused as busy.
+            let handle = host.call_handle(HALF, KEEP, &[]).0;
+            fake.calls(1);
+            handle
+        })
         .collect();
-    fake.calls(MAX_QUEUED + 2);
     let mut handles = handles.into_iter();
     host.cancel(handles.next().expect("made above"));
     assert!(

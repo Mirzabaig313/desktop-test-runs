@@ -2,6 +2,7 @@
 //! moving, and the timer a frame at rest keeps.
 
 use super::SceneId;
+use super::glass::material::Material;
 
 /// What happens before a frame is drawn. The scene's steps go through
 /// [`Controls::apply`](super::Controls::apply); the host's (`FontScale`, `BackHeld`,
@@ -18,6 +19,12 @@ pub(crate) enum Step {
     ShowSheet,
     /// The dialog opens (S3).
     OpenDialog,
+    /// The glass sheet rises to this share of its height (S11).
+    RaiseSheet(f32),
+    /// The bars are made of this material (S12).
+    UseMaterial(Material),
+    /// The password field shows under the top bar (S13).
+    ShowSecret,
     /// The form's first field takes the focus (S5).
     Focus,
     /// The navigator pushes the text page (S7).
@@ -42,6 +49,9 @@ impl Step {
             | Step::ScrollByPx(_)
             | Step::ShowSheet
             | Step::OpenDialog
+            | Step::RaiseSheet(_)
+            | Step::UseMaterial(_)
+            | Step::ShowSecret
             | Step::Focus
             | Step::Push => false,
         }
@@ -214,6 +224,34 @@ const ISLAND_FRAMES: &[Frame] = &[
     at_rest("settled", &[]),
 ];
 
+const GLASS_BARS_FRAMES: &[Frame] = &[
+    at_rest("scrolled", &[Step::ScrollTo(FEED_SCROLL_DP)]),
+    at_rest("scrolled 1 px down", &[Step::ScrollByPx(1.0)]),
+    // The spinner is on the screen at the top only.
+    with_timer("top", &[Step::ScrollTo(0.0)], Timer::Spinner),
+    spinner_step("spinner only"),
+];
+
+const GLASS_SHEET_FRAMES: &[Frame] = &[
+    at_rest("half way", &[Step::RaiseSheet(0.5)]),
+    at_rest("settled", &[Step::RaiseSheet(1.0)]),
+];
+
+const GLASS_MATERIALS_FRAMES: &[Frame] = &[
+    at_rest("regular", &[]),
+    at_rest("clear", &[Step::UseMaterial(Material::Clear)]),
+    at_rest("blur", &[Step::UseMaterial(Material::Blur)]),
+    at_rest(
+        "reduce transparency",
+        &[Step::UseMaterial(Material::ReducedTransparency)],
+    ),
+];
+
+const GLASS_FALLBACK_FRAMES: &[Frame] = &[
+    at_rest("five layers", &[]),
+    at_rest("over a secret", &[Step::ShowSecret]),
+];
+
 const CALIBRATION_FRAMES: &[Frame] = &[at_rest("full surface", &[])];
 
 /// The frames of `id`, in the order they are reached.
@@ -228,6 +266,10 @@ pub(super) fn of(id: SceneId) -> &'static [Frame] {
         SceneId::Transition => TRANSITION_FRAMES,
         SceneId::DialogScaled => DIALOG_SCALED_FRAMES,
         SceneId::IslandDialog => ISLAND_FRAMES,
+        SceneId::GlassBars => GLASS_BARS_FRAMES,
+        SceneId::GlassSheet => GLASS_SHEET_FRAMES,
+        SceneId::GlassMaterials => GLASS_MATERIALS_FRAMES,
+        SceneId::GlassFallback => GLASS_FALLBACK_FRAMES,
         SceneId::Calibration(_) => CALIBRATION_FRAMES,
     }
 }

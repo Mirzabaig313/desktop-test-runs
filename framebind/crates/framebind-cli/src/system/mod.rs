@@ -21,6 +21,7 @@
     )
 )]
 
+mod follow;
 mod real;
 
 #[cfg(test)]
@@ -32,6 +33,7 @@ use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub(crate) use real::RealSystem;
 
@@ -44,6 +46,10 @@ pub(crate) const MAX_READ_BYTES: u64 = 1024 * 1024;
 /// The most bytes [`System::run`] keeps of a tool's standard output, and of its standard error;
 /// the rest is read and dropped, so a talkative tool never blocks on a full pipe.
 pub(crate) const MAX_CAPTURE_BYTES: usize = 1024 * 1024;
+
+/// The most bytes of one line [`System::run_lines`] hands over; the rest of a longer line is read
+/// and dropped, so no single line grows without bound.
+pub(crate) const MAX_LINE_BYTES: usize = 64 * 1024;
 
 /// The most bytes [`System::read_line`] reads for one answer to a prompt.
 pub(crate) const MAX_INPUT_LINE_BYTES: u64 = 1024;
@@ -66,8 +72,9 @@ impl Os {
     pub(crate) const ALL: [Self; 3] = [Self::MacOs, Self::Linux, Self::Windows];
 }
 
-/// One run of a tool: its absolute path, its arguments, its working folder, and the variables
-/// set and removed on top of the tool's own environment.
+/// One run of a tool: its absolute path, its arguments, its working folder, the variables set
+/// and removed on top of the tool's own environment, and whether a streamed run shares the
+/// tool's standard input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Invocation {
     program: PathBuf,
@@ -75,6 +82,8 @@ pub(crate) struct Invocation {
     folder: PathBuf,
     variables_set: Vec<(String, OsString)>,
     variables_removed: Vec<String>,
+    /// Set by [`Invocation::without_input`].
+    input_closed: bool,
 }
 
 impl Invocation {
@@ -87,6 +96,7 @@ impl Invocation {
             folder: folder.into(),
             variables_set: Vec::new(),
             variables_removed: Vec::new(),
+            input_closed: false,
         }
     }
 
@@ -112,6 +122,18 @@ impl Invocation {
     pub(crate) fn remove(mut self, name: &str) -> Self {
         self.variables_removed.push(name.to_owned());
         self
+    }
+
+    /// Gives a streamed run no standard input, so it reads nothing the developer typed or piped
+    /// to the tool. [`System::run`] and [`System::capture_output`] never give one.
+    pub(crate) fn without_input(mut self) -> Self {
+        self.input_closed = true;
+        self
+    }
+
+    /// Whether a streamed run reads the tool's own standard input.
+    pub(crate) fn reads_input(&self) -> bool {
+        !self.input_closed
     }
 
     pub(crate) fn program(&self) -> &Path {
@@ -196,6 +218,33 @@ fn lines(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// Where a standard error goes in [`System::run_lines`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ErrorTo {
+    /// Kept in the result, up to [`MAX_CAPTURE_BYTES`].
+    Kept,
+    /// The tool's own terminal, unchanged.
+    Terminal,
+}
+
+/// Which of the two tools of [`System::follow`] ended first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FirstEnd {
+    /// The app ended (or was ended from outside); the log was stopped.
+    App,
+    /// The log ended; the app was stopped.
+    Log,
+}
+
+/// How a [`System::follow`] ended: which tool ended first, and how each ended. The tool that
+/// was stopped ended by a signal, so its `code` is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Followed {
+    pub(crate) first: FirstEnd,
+    pub(crate) app: Status,
+    pub(crate) log: Status,
+}
+
 /// What the tool asks of the operating system. The real port is [`RealSystem`]; tests use the
 /// fake in `fake.rs`.
 pub(crate) trait System {
@@ -211,6 +260,11 @@ pub(crate) trait System {
     /// The whole file at `path`; a file over [`MAX_READ_BYTES`] is refused with
     /// `ErrorKind::FileTooLarge`.
     fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
+
+    /// The real path of `path`: absolute, with every link followed and no `.` or `..` left, as
+    /// `std::fs::canonicalize` gives it (on Windows a junction is followed too). Nothing at the
+    /// path, or at a link's target, is `ErrorKind::NotFound`.
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf>;
 
     /// Whether anything exists at `path`.
     fn exists(&self, path: &Path) -> bool;
@@ -234,11 +288,44 @@ pub(crate) trait System {
     /// result's `error` is empty.
     fn capture_output(&self, invocation: &Invocation) -> io::Result<Captured>;
 
-    /// Runs `invocation` on the tool's own terminal: its output reaches the developer unchanged.
+    /// Runs `invocation` with no standard input and hands each line of its standard output, up to
+    /// [`MAX_LINE_BYTES`] of it, to `each` as it is read, so an output of any size (a symbol
+    /// table, a disassembly) is seen whole and never held. Standard error goes where `error`
+    /// says; the result's `output` is empty and its `error` empty for [`ErrorTo::Terminal`].
+    fn run_lines(
+        &self,
+        invocation: &Invocation,
+        error: ErrorTo,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Captured>;
+
+    /// Runs `invocation` on the tool's own terminal: its output reaches the developer unchanged,
+    /// and it reads the tool's standard input unless it was made [`Invocation::without_input`].
     fn stream(&self, invocation: &Invocation) -> io::Result<Status>;
+
+    /// Runs `log`, then `app`, together on the tool's own terminal (both without standard
+    /// input), until one of them ends; the other is stopped, and both are waited for, so no
+    /// process of the run is left behind. The log starts first, so the app's first lines are in
+    /// it. A tool that cannot start is an error, and the one that did start is stopped.
+    ///
+    /// The tool has no signal handler, so a Ctrl-C reaches the run as the end of the tool itself.
+    /// The real port keeps a guard process that stops both tools when the tool ends in any way,
+    /// a signal sent to the tool alone included.
+    fn follow(&self, app: &Invocation, log: &Invocation) -> io::Result<Followed>;
+
+    /// Runs `tool` on the tool's own terminal like [`System::stream`], with no standard input,
+    /// in a process group of its own and under the same guard as [`System::follow`]: a signal
+    /// that ends the tool alone ends `tool` too.
+    fn supervise(&self, tool: &Invocation) -> io::Result<Status>;
 
     /// Writes `bytes` to `path`, replacing a file there.
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// Replaces the file at `path` with `bytes` whole: the bytes go to a new temporary file in
+    /// the same folder, which is then renamed over `path`, so a failure leaves the old file or
+    /// the new one, never a part of either, and removes the temporary file. The new file keeps
+    /// the old one's permissions; a file that is a link or read-only is refused and left as it is.
+    fn replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
 
     /// Writes `bytes` to a new file at `path`. Anything already there, a file, a folder or a
     /// link (which is not followed, even when it points nowhere), is refused with
@@ -248,12 +335,29 @@ pub(crate) trait System {
     /// Creates folder `path` and its missing parents.
     fn create_dir_all(&self, path: &Path) -> io::Result<()>;
 
+    /// Writes `bytes` to a new file at `path` that only its owner can read or write (mode 0600
+    /// on macOS and Linux), for text the tool must keep off other users' reach, such as a
+    /// provisioning profile's entitlements. Anything already there is refused with
+    /// `ErrorKind::AlreadyExists`, as [`System::write_new`] does.
+    fn write_private(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// Removes file `path`; a file that is not there is already removed.
+    fn remove_file(&self, path: &Path) -> io::Result<()>;
+
+    /// Removes folder `path` and everything in it; nothing there is already done. A link at
+    /// `path` is removed itself and never followed.
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()>;
+
     /// Gives file `path` the executable bits on macOS and Linux; does nothing on Windows.
     fn set_executable(&self, path: &Path) -> io::Result<()>;
 
     /// One line of standard input, read by [`read_answer`]: at most [`MAX_INPUT_LINE_BYTES`]
     /// of it kept, the rest of the line read and dropped; none at the end of input.
     fn read_line(&self) -> io::Result<Option<String>>;
+
+    /// Waits for `duration` between two tries of one step. The fake records the duration and
+    /// returns at once, so no test waits on a clock.
+    fn pause(&self, duration: Duration);
 }
 
 /// Prints `invocation`'s command line on standard error when `-v` was given, so standard
@@ -278,6 +382,41 @@ pub(crate) fn read_capped(reader: &mut impl Read, max: usize) -> io::Result<Vec<
         };
         let room = max.saturating_sub(kept.len());
         kept.extend_from_slice(&chunk[..count.min(room)]);
+    }
+}
+
+/// Hands each line of `input` to `each`, without its line ending (`\n`, `\r\n`) and decoded
+/// leniently. A line longer than [`MAX_LINE_BYTES`] is cut there and the rest of it read and
+/// dropped, so the next line is whole.
+pub(crate) fn read_lines(input: &mut impl BufRead, each: &mut dyn FnMut(&str)) -> io::Result<()> {
+    let bound = u64::try_from(MAX_LINE_BYTES).unwrap_or(u64::MAX);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = input.by_ref().take(bound).read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok(());
+        }
+        if !line.ends_with(b"\n") && line.len() >= MAX_LINE_BYTES {
+            drop_rest_of_line(input)?;
+        }
+        let text = String::from_utf8_lossy(&line);
+        each(text.trim_end_matches(['\n', '\r']));
+    }
+}
+
+/// Reads and drops what is left of a line.
+fn drop_rest_of_line(input: &mut impl BufRead) -> io::Result<()> {
+    let mut dropped = Vec::new();
+    loop {
+        dropped.clear();
+        let count = input
+            .by_ref()
+            .take(MAX_INPUT_LINE_BYTES)
+            .read_until(b'\n', &mut dropped)?;
+        if count == 0 || dropped.ends_with(b"\n") {
+            return Ok(());
+        }
     }
 }
 

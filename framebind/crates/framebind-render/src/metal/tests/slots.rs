@@ -19,6 +19,7 @@ pub(crate) fn stall_slot(renderer: &mut Renderer, slot: usize) {
     renderer.core.slots[slot] = Slot {
         value: renderer.core.next_value + 1_000_000,
         buffer: Some(command_buffer),
+        glass: None,
     };
 }
 

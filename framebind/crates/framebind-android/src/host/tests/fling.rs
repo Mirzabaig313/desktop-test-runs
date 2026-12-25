@@ -401,7 +401,7 @@ fn fling_samples_touch_no_heap() {
     assert_eq!(r.sample(1).map(|s| s.state), Some(FlingState::Finished));
 }
 
-/// Frames of the List page's fling measured after the release.
+/// Frames of a gallery page's fling measured after the release.
 const FLING_FRAMES: i64 = 24;
 
 /// A fake platform scroller in px: distance and speed `t` s after a start at `v` px/s (an
@@ -417,7 +417,7 @@ fn drain_drawn(probe: &Probe) {
     while probe.drawn.recv_timeout(Duration::from_millis(200)).is_ok() {}
 }
 
-/// A host that has flicked the gallery's List page and released it.
+/// A host that has flicked a list of the gallery and released it.
 struct Flicked {
     host: Host,
     probe: Probe,
@@ -434,6 +434,17 @@ struct Flicked {
 /// statistics window and lets the renderer hand scenes back). The phone offers its scroller
 /// (`fling_config`) when `platform_scroller` is set.
 fn flick_list(config: AppConfig, platform_scroller: bool) -> Flicked {
+    flick_page(config, platform_scroller, &[LIST_PAGE])
+}
+
+/// The steps from the Home screen to the List page: the label of the row to tap.
+const LIST_PAGE: &str = "List";
+/// The steps to the Mixed heights screen: a row of Home, then a row of the Lists page.
+const MIXED_PAGE: [&str; 2] = ["Lists", "Mixed heights"];
+
+/// [`flick_list`] on the screen at the end of `path`, the label of the row to tap on each screen
+/// from Home on; each is settled before the next tap.
+fn flick_page(config: AppConfig, platform_scroller: bool, path: &[&str]) -> Flicked {
     let (mut host, log_lines) = host_with(config);
     assert!(host.config(DENSITY, 1.0, 0, false));
     let (mut fake, probe) = FakeBackend::new();
@@ -444,14 +455,16 @@ fn flick_list(config: AppConfig, platform_scroller: bool) -> Flicked {
     }
     draw(&mut host, &probe, 0);
     start_a11y(&mut host);
-    let tree = host.core.app.accessibility_tree();
-    assert!(act(&mut host, Action::Click, node_labelled(&tree, "List")));
-    host.a11y_deactivate();
     let mut n = 1;
-    while host.frame(n * FRAME_NS) {
-        n += 1;
-        assert!(n < 600, "the List page never settled");
+    for label in path {
+        let tree = host.core.app.accessibility_tree();
+        assert!(act(&mut host, Action::Click, node_labelled(&tree, label)));
+        while host.frame(n * FRAME_NS) {
+            n += 1;
+            assert!(n < 600 * path.len() as i64, "{label} never settled");
+        }
     }
+    host.a11y_deactivate();
     drain_drawn(&probe);
     drop(drain(&mut host));
     let (x, mut y) = (540.0, 1_800.0);
@@ -505,10 +518,15 @@ fn flick_list(config: AppConfig, platform_scroller: bool) -> Flicked {
 }
 
 /// The UI thread's heap operations in each of [`FLING_FRAMES`] frames of a flick on the
-/// gallery's List page, after the release, on the spline or (`host_curve`) on a fake platform
+/// gallery's List page (or the screen at the end of `path`), after the release, on the spline or (`host_curve`) on a fake platform
 /// scroller that reports before each frame as Kotlin does. `None` for a frame in which the
 /// host wrote its statistics line.
 fn list_fling_heap(host_curve: bool) -> Vec<Option<u64>> {
+    page_fling_heap(host_curve, &[LIST_PAGE])
+}
+
+/// [`list_fling_heap`] for the screen at the end of `path`.
+fn page_fling_heap(host_curve: bool, path: &[&str]) -> Vec<Option<u64>> {
     let Flicked {
         mut host,
         probe,
@@ -516,7 +534,7 @@ fn list_fling_heap(host_curve: bool) -> Vec<Option<u64>> {
         n,
         up_ns,
         start,
-    } = flick_list(gallery(), host_curve);
+    } = flick_page(gallery(), host_curve, path);
     assert_eq!(start.is_some(), host_curve, "a host fling starts");
     let logged = || log_lines.lock().expect("log lock").len();
     (1..=FLING_FRAMES)
@@ -571,13 +589,36 @@ fn a_host_fling_frame_costs_no_more_heap_than_a_spline_fling_frame() {
     heap::mark(heap::Role::Ui);
     let spline = list_fling_heap(false);
     let host = list_fling_heap(true);
-    let fewest = |frames: &[Option<u64>]| frames[4..].iter().flatten().min().copied();
-    let (spline_min, host_min) = (fewest(&spline), fewest(&host));
+    let (spline_min, host_min) = (fewest_fling_ops(&spline), fewest_fling_ops(&host));
     assert!(spline_min.is_some() && host_min.is_some());
     assert!(
         host_min <= spline_min,
         "UI heap operations per frame: host {host:?}, spline {spline:?}"
     );
+}
+
+/// The fewest operations of a mid-fling frame: the frame that only moves the list.
+fn fewest_fling_ops(frames: &[Option<u64>]) -> Option<u64> {
+    frames[4..].iter().flatten().min().copied()
+}
+
+/// A mid-fling frame of the Mixed heights screen (a measured, keyed list) costs no more heap
+/// operations than the same frame of the List page's fixed list, under the spline and under the
+/// host's curve: measuring adds nothing to a frame that builds no row.
+#[test]
+fn mixed_list_fling_frame_costs_a_fixed_ones() {
+    let _serial = heap::exclusive();
+    heap::mark(heap::Role::Ui);
+    for host_curve in [false, true] {
+        let fixed = list_fling_heap(host_curve);
+        let mixed = page_fling_heap(host_curve, &MIXED_PAGE);
+        let (fixed_min, mixed_min) = (fewest_fling_ops(&fixed), fewest_fling_ops(&mixed));
+        assert!(fixed_min.is_some() && mixed_min.is_some());
+        assert!(
+            mixed_min <= fixed_min,
+            "UI heap operations per frame (host curve {host_curve}): mixed {mixed:?}, list {fixed:?}"
+        );
+    }
 }
 
 /// A fling start taken right after a finger's `Up` carries that `Up`'s event time as its fourth

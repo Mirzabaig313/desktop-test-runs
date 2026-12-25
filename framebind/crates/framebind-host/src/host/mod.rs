@@ -15,6 +15,7 @@ use framebind_core::{
     App, BackEdge, BackEvent, Density, Edges, ImeEdit, PlatformRequest, PointerEvent, PointerKind,
     PointerPhase, Rgba,
 };
+use framebind_core::{Locale, SystemAccent};
 use framebind_render::backend::{FramePacket, RenderBackend};
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
@@ -30,6 +31,7 @@ use crate::statistics::StatsWindow;
 use crate::utf16;
 use event_time::fling_release_time;
 pub use event_time::touch_time;
+pub use key_input::TypingField;
 use touch_input::ObscuredFilter;
 pub use touch_input::PointerSample;
 
@@ -38,6 +40,7 @@ mod desktop_input;
 pub mod event_time;
 mod hover_input;
 pub mod init;
+mod key_input;
 pub mod touch_input;
 pub mod viewport;
 
@@ -125,8 +128,8 @@ pub trait AccessibilitySync {
 }
 
 /// An [`AccessibilitySync`] for a host with no accessibility adapter: it hands nothing to a
-/// screen reader, builds no tree and has no deadline. The Apple host uses it until its adapter
-/// exists, and the tests of this crate use it.
+/// screen reader, builds no tree and has no deadline. The Linux host and the native Mac's library
+/// use it, and the tests of this crate.
 pub struct NoAccessibility;
 
 impl AccessibilitySync for NoAccessibility {
@@ -204,6 +207,15 @@ pub struct HostCore {
     /// How close together the app sets its controls, as last forwarded to it (see
     /// [`HostCore::control_density`]).
     control_density: Density,
+    /// The locale last forwarded to the app (see [`HostCore::locale`]); at start the one the
+    /// app was built with.
+    locale: Locale,
+    /// The accent last forwarded to the app (see [`HostCore::system_accent`]); at start the one
+    /// the app was built with.
+    system_accent: Option<SystemAccent>,
+    /// Whether the app takes input while shown, as last forwarded to it (see
+    /// [`HostCore::active`]); true at start, as the app's own value is.
+    active: bool,
     /// System bar insets in physical px: left, top, right, bottom.
     pub(crate) insets: [u32; 4],
     /// The soft keyboard's height in physical px, 0 while none is shown (see
@@ -302,7 +314,9 @@ impl HostCore {
         let obscured = ObscuredFilter::new(config.accepts_obscured_touches());
         let obscured_buttons = ObscuredFilter::new(config.accepts_obscured_touches());
         let page_colors = config.page_colors();
+        let (locale, system_accent) = config.start_env();
         let mut app = config.build(TextPainter::with_collection(fonts));
+        app.set_first_draws_bounded(true);
         let plugins = QueueNative::new(app.plugin_bridge());
         let halves = if shell == ShellPlugins::Queue
             && registered.halves.is_empty()
@@ -349,6 +363,9 @@ impl HostCore {
             reduce_transparency: false,
             increase_contrast: false,
             control_density: Density::Touch,
+            locale,
+            system_accent,
+            active: true,
             insets: [0; 4],
             keyboard_px: 0,
             frame_due: false,
@@ -861,6 +878,48 @@ impl HostCore {
         true
     }
 
+    /// The system's locale ([`Env::locale`](framebind_core::Env::locale)), checked by the
+    /// caller with [`Locale::parse`], on each change; its start value goes in
+    /// [`HostValues::with_locale`](framebind_core::HostValues::with_locale). Only a change
+    /// reaches the app; the first call compares with the start value. Returns true when it
+    /// changed, as [`HostCore::power_saving`] does.
+    pub fn locale(&mut self, locale: Locale) -> bool {
+        if self.locale == locale {
+            return false;
+        }
+        self.locale = locale;
+        self.app.set_locale(locale);
+        true
+    }
+
+    /// The platform's accent colour
+    /// ([`Env::system_accent`](framebind_core::Env::system_accent)), `None` when it has none,
+    /// on each change; its start value goes in
+    /// [`HostValues::with_system_accent`](framebind_core::HostValues::with_system_accent). Only
+    /// a change reaches the app; the first call compares with the start value. Returns true
+    /// when it changed, as [`HostCore::power_saving`] does.
+    pub fn system_accent(&mut self, accent: Option<SystemAccent>) -> bool {
+        if self.system_accent == accent {
+            return false;
+        }
+        self.system_accent = accent;
+        self.app.set_system_accent(accent);
+        true
+    }
+
+    /// Whether the app takes input while shown ([`App::set_active`]): false while a system
+    /// dialog covers it or the recent apps show, true again after (Android's `onPause` and
+    /// `onResume`). [`HostCore::foreground`] stays the background's call. Only a change reaches
+    /// the app. Returns true when it changed, as [`HostCore::power_saving`] does.
+    pub fn active(&mut self, active: bool) -> bool {
+        if active == self.active {
+            return false;
+        }
+        self.active = active;
+        self.app.set_active(active);
+        true
+    }
+
     /// The app, for a platform's own calls into it.
     pub fn app(&self) -> &App {
         &self.app
@@ -1049,7 +1108,7 @@ impl HostCore {
     }
 
     /// Copies `report`, the one the statistics step read, into the app, when the backend makes
-    /// one. Two heap operations (the signal's write).
+    /// one. No heap operation: the signal's write reuses its box.
     pub(crate) fn write_report_to_app(&mut self, report: Option<FrameReport>) {
         if let Some(report) = report {
             self.app.set_frame_report(report);

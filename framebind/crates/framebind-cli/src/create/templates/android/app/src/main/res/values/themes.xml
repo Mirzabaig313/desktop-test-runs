@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The platform has no DayNight theme without an action bar, so this is one. The app
+         draws the window's surface itself (HostActivity), so the window background is never
+         drawn into it: it shows only in the windows the system puts up before the app's first
+         frame (the starting window, the snapshot on return), which a dark system gets dark
+         (no white launch flash). -->
+    <style name="Theme.App" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

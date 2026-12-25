@@ -136,22 +136,31 @@ icon/mod.rs: IconProblem::TooBig
 icon/mod.rs: IconProblem::kind
 icon/mod.rs: enum IconProblem
 icon/mod.rs: struct IconData
+layout/first_draws/mod.rs: FirstDraws::All
+layout/first_draws/mod.rs: FirstDraws::Frame
+layout/first_draws/mod.rs: FirstDraws::Window
+layout/first_draws/mod.rs: enum FirstDraws
+layout/first_draws/mod.rs: struct TextTurn
 layout/mod.rs: TextPainter::atlas
 layout/mod.rs: TextPainter::atlas_generation
 layout/mod.rs: TextPainter::atlas_mut
+layout/mod.rs: TextPainter::begin_frame
 layout/mod.rs: TextPainter::cached_paragraphs
 layout/mod.rs: TextPainter::clear_glyphs
 layout/mod.rs: TextPainter::clear_text_caches
 layout/mod.rs: TextPainter::color_atlas
 layout/mod.rs: TextPainter::draw
+layout/mod.rs: TextPainter::draw_field_layout
 layout/mod.rs: TextPainter::draw_icon
 layout/mod.rs: TextPainter::draw_icon_scaled
 layout/mod.rs: TextPainter::draw_layout
 layout/mod.rs: TextPainter::draw_layout_scaled
+layout/mod.rs: TextPainter::draw_text_layout
 layout/mod.rs: TextPainter::emoji_without_color
 layout/mod.rs: TextPainter::fonts_pending
 layout/mod.rs: TextPainter::layout
 layout/mod.rs: TextPainter::new
+layout/mod.rs: TextPainter::owes_glyphs
 layout/mod.rs: TextPainter::poll_fonts
 layout/mod.rs: TextPainter::reupload_all
 layout/mod.rs: TextPainter::take_uploads
@@ -159,6 +168,8 @@ layout/mod.rs: TextPainter::wipe
 layout/mod.rs: TextPainter::with_atlas
 layout/mod.rs: TextPainter::with_collection
 layout/mod.rs: struct TextPainter
+layout/mod.rs: use first_draws::FirstDraws
+layout/mod.rs: use first_draws::TextTurn
 lib.rs: mod atlas
 lib.rs: mod edit
 lib.rs: mod fallback
@@ -188,7 +199,9 @@ lib.rs: use font::MAX_COLLECTION_FACES
 lib.rs: use font::TextError
 lib.rs: use icon::IconData
 lib.rs: use icon::IconProblem
+lib.rs: use layout::FirstDraws
 lib.rs: use layout::TextPainter
+lib.rs: use layout::TextTurn
 lib.rs: use secret_memory::LockedMemory
 lib.rs: use secret_memory::PageLock
 lib.rs: use secret_memory::install_page_lock

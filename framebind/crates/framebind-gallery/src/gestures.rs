@@ -49,7 +49,8 @@ pub(crate) fn screen(g: Gallery) -> impl View {
         top_bar(g, "Gestures"),
         scroll_view((column((tap_card(), long_press_card(), drag_area()))
             .gap(SPACE.m)
-            .padding(SPACE.l),)),
+            .padding(SPACE.l),))
+        .under_bars(),
     ))
     .grow(1.0)
 }

@@ -52,15 +52,30 @@ pub const MAX_COUNTDOWN_MS: u32 = 86_400_000;
 /// The shortest time between two shows of one live update that reach Android, in ms. Four live
 /// updates at this rate stay under the system's limit of 5 updates a second for a package. The
 /// crate sends the next show of a live update when the answer to the last arrives, and relies on
-/// the Kotlin half to answer this long after it posts a show; no Rust code measures the interval.
+/// the platform half to answer this long after it posts a show: the Kotlin half, or
+/// [`platform::LiveUpdateEngine`](crate::platform::LiveUpdateEngine) for a half written in Rust.
 /// The Kotlin twin is `LiveContentModel.MIN_UPDATE_INTERVAL_MS` in `plugins/live-update/android`.
 pub const MIN_UPDATE_INTERVAL_MS: u32 = 1_000;
 
-/// How many times in a row a show or an end that a full queue answered `Busy` is sent again
-/// before it is given up: the show is refused as failed, and an end is left to the
-/// notification's timeout.
+/// How many times in a row a show or an end that a full queue answered `Busy` is sent again at the
+/// next delivery. A show is then refused as failed. An end is then owed: it is sent again when the
+/// plugin next runs, and after waits of a second to a minute, until the platform half takes it.
 /// The Kotlin half has no twin: only this crate retries a send.
 pub const MAX_BUSY_RETRIES: u32 = 3;
+
+/// The first wait before an end is sent again that a full queue refused, and before a platform half
+/// written in Rust makes a failed removal again, in ms. Each later wait is twice as long.
+/// The Kotlin half has no twin.
+pub(crate) const FIRST_END_RETRY_MS: u32 = 1_000;
+
+/// The longest such wait, in ms. The tries go on at this pace until one succeeds.
+/// The Kotlin half has no twin.
+pub(crate) const MAX_END_RETRY_MS: u32 = 60_000;
+
+/// How much longer than its countdown a live update with one stays when no update follows, in ms,
+/// where a platform half written in Rust removes it.
+/// The Kotlin twin is `LiveContentModel.COUNTDOWN_GRACE_MS` in `plugins/live-update/android`.
+pub(crate) const COUNTDOWN_GRACE_MS: u32 = 60_000;
 
 /// The largest message on the plugin's channel, in bytes, in both directions. The largest valid
 /// show is under 700 bytes (a test encodes it). `CHANNEL` sets it as the channel's message limit.

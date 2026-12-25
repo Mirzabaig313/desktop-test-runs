@@ -858,6 +858,16 @@ impl FontCollection {
         }
     }
 
+    /// Parses the model of every font again (see `Font::renew_model`).
+    pub(crate) fn renew_models(&self) {
+        self.primary.renew_model();
+        for slot in &self.slots {
+            if let State::Loaded(font, _) = &slot.state {
+                font.renew_model();
+            }
+        }
+    }
+
     /// Whether the font with this id is a fallback font that a panic retired.
     pub(crate) fn is_retired(&self, id: u32) -> bool {
         let slot = usize::try_from(id).ok().and_then(|i| self.slots.get(i));

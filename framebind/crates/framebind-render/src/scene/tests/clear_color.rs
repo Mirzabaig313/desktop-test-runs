@@ -41,7 +41,7 @@ fn a_clear_coloured_quad_over_nothing_is_dropped() {
         radii: [8.0; 4],
         ..base_quad(rect(0.5, 20.25, 50.3, 40.7))
     });
-    assert_eq!(s.instance_counts(), [0; 6]);
+    assert_eq!(s.instance_counts(), [0; 7]);
     assert!(s.batches().is_empty());
 }
 
@@ -298,7 +298,7 @@ fn a_root_background_with_nothing_else_is_the_cleared_surface() {
     // empty and every pixel of the surface is the clear colour.
     let mut s = based();
     s.push_quad(base_quad(SCREEN));
-    assert_eq!(s.instance_counts(), [0; 6]);
+    assert_eq!(s.instance_counts(), [0; 7]);
     let diff = compare_rgba(&shown(&s).pixels, &cleared().pixels, SURFACE.w);
     assert_eq!(diff.differing_pixels, 0, "{diff:?}");
 }

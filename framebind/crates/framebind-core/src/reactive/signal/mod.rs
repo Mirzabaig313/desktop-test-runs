@@ -120,6 +120,10 @@ impl<T: 'static> Signal<T> {
 
     /// Replaces the value and marks every dependant dirty. Effects run at the next flush.
     ///
+    /// The new value takes the old one's place in its box, so a set allocates nothing, unless a
+    /// [`Signal::with`] further up the stack holds the old value: then it gets a new box and the
+    /// reader keeps the old one. The old value is dropped before `set` returns.
+    ///
     /// # Panics
     ///
     /// When the signal was disposed, or outside [`Runtime::enter`](super::Runtime::enter).
@@ -172,7 +176,6 @@ impl<T: 'static> Signal<T> {
     ///
     /// As [`Signal::try_get`].
     pub fn try_set(&self, value: T) -> Option<()> {
-        let value: Rc<dyn Any> = Rc::new(value);
         let refused = with_runtime_of(self.id, |rt| rt.set_signal(self.id, value));
         // A refused value is dropped here, with no runtime borrow held (its `Drop` is user code).
         refused.ok()

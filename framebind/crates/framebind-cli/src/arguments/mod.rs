@@ -9,7 +9,7 @@
 //! nothing a user typed is printed back.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::slice;
 
 use crate::exit::Failure;
@@ -29,13 +29,21 @@ pub(crate) const HELP: &str = concat!(
     "commands:\n",
     "  doctor [--fix] [--offline]\n",
     "      checks this machine and, inside an app's folder, the app\n",
-    "  create <folder> [--id <application id>] [--name <label>] [--offline]\n",
-    "      writes a new app into <folder>\n",
+    "  create <folder> [--id <application id>] [--name <label>] [--platforms <list>] [--offline]\n",
+    "      writes a new app into <folder>; --platforms takes android, ios and mac joined by commas",
+    " (all three by default)\n",
     "  build [debug|release] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots]",
     " [-- <Gradle arguments>]\n",
     "      builds the app's APK\n",
+    "  build ios|ios-sim|mac [debug|release] [--sign <identity> [--profile <file>]]\n",
+    "      builds the app for an iPhone (.ipa), the iOS Simulator (.zip) or the Mac (.app), on a Mac;",
+    " ad hoc signed unless --sign is given (an iPhone takes --sign with --profile, a Mac --sign",
+    " alone)\n",
     "  run [debug|release] [--device <serial>]\n",
-    "      builds, installs and starts the app on a device, then follows its log\n",
+    "      builds, installs and starts the app on an Android device, then follows its log\n",
+    "  run ios|ios-sim|mac [debug|release] [--device <id>] [--sign <identity> [--profile <file>]]\n",
+    "      builds the app and runs it on a connected iPhone (needs --sign and --profile), in the booted",
+    " iOS Simulator, or on this Mac, then follows its log; --device names an iPhone or a simulator\n",
     "  add <crate> [cargo add options]\n",
     "  add --plugin <folder>\n",
     "      adds a Rust package, or a plugin package from a local folder\n",
@@ -95,13 +103,15 @@ pub(crate) struct DoctorOptions {
     pub(crate) offline: bool,
 }
 
-/// `create <folder> [--id <id>] [--name <label>] [--offline]`. The id and the label are
-/// checked by `create`, not here.
+/// `create <folder> [--id <id>] [--name <label>] [--platforms <list>] [--offline]`. The id, the
+/// label and the platforms are checked by `create`, not here.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CreateOptions {
     pub(crate) folder: PathBuf,
     pub(crate) id: Option<String>,
     pub(crate) name: Option<String>,
+    /// The platforms the app builds for, as given: `android`, `ios` and `mac` joined by commas.
+    pub(crate) platforms: Option<String>,
     /// Leave `Cargo.lock` for the first build.
     pub(crate) offline: bool,
 }
@@ -138,21 +148,89 @@ impl Abi {
     }
 }
 
-/// `build [debug|release] [--abi <abi>] [--allow-screenshots] [-- <Gradle arguments>]`.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// What `build` makes: the Android APK, or an Apple app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Platform {
+    #[default]
+    Android,
+    /// An `.ipa` for an iPhone.
+    Ios,
+    /// A `.zip` of the app for the iOS Simulator.
+    IosSim,
+    /// A Mac `.app`.
+    Mac,
+}
+
+impl Platform {
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "ios" => Some(Self::Ios),
+            "ios-sim" => Some(Self::IosSim),
+            "mac" => Some(Self::Mac),
+            _ => None,
+        }
+    }
+}
+
+/// `build [ios|ios-sim|mac] [debug|release] [--abi <abi>] [--allow-screenshots]
+/// [--sign <identity>] [--profile <file>] [-- <Gradle arguments>]`. The Android options go with
+/// no platform, `--sign` and `--profile` with an Apple one, as `build` checks. `Debug` prints no
+/// identity name.
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct BuildOptions {
+    pub(crate) platform: Platform,
     pub(crate) profile: Profile,
     pub(crate) abi: Abi,
     pub(crate) allow_screenshots: bool,
     /// Everything after `--`, unchanged.
     pub(crate) gradle_arguments: Vec<String>,
+    /// `--sign`: the signing identity's name, which only `codesign` reads.
+    pub(crate) sign: Option<String>,
+    /// `--profile`: the provisioning profile file, as given.
+    pub(crate) provisioning_profile: Option<PathBuf>,
 }
 
-/// `run [debug|release] [--device <serial>]`.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// `run [ios|ios-sim|mac] [debug|release] [--device <id>] [--sign <identity>] [--profile <file>]`.
+/// With no platform the app runs on an Android device and `--device` is its serial; with an
+/// Apple one `--device` names an iPhone or a simulator and the signing options are `build`'s.
+/// `Debug` prints no identity name.
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct RunOptions {
+    pub(crate) platform: Platform,
     pub(crate) profile: Profile,
+    /// `--device`: an Android serial, an iPhone's name or identifier, or a simulator's UDID. Only
+    /// the tool that asks the device reads it.
     pub(crate) device: Option<String>,
+    /// `--sign`: the signing identity's name, which only `codesign` reads.
+    pub(crate) sign: Option<String>,
+    /// `--profile`: the provisioning profile file, as given.
+    pub(crate) provisioning_profile: Option<PathBuf>,
+}
+
+impl RunOptions {
+    /// The options of the build a run starts with: the same platform, build type and signing.
+    pub(crate) fn build_options(&self) -> BuildOptions {
+        BuildOptions {
+            platform: self.platform,
+            profile: self.profile,
+            sign: self.sign.clone(),
+            provisioning_profile: self.provisioning_profile.clone(),
+            ..BuildOptions::default()
+        }
+    }
+}
+
+impl std::fmt::Debug for RunOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RunOptions")
+            .field("platform", &self.platform)
+            .field("profile", &self.profile)
+            .field("device", &self.device.as_ref().map(|_| "<device>"))
+            .field("sign", &self.sign.as_ref().map(|_| "<identity>"))
+            .field("provisioning_profile", &self.provisioning_profile)
+            .finish()
+    }
 }
 
 /// `add <crate> [cargo add options]` or `add --plugin <folder>`.
@@ -166,6 +244,21 @@ pub(crate) enum AddOptions {
     },
     /// A plugin package in a local folder.
     Plugin { folder: PathBuf },
+}
+
+impl std::fmt::Debug for BuildOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BuildOptions")
+            .field("platform", &self.platform)
+            .field("profile", &self.profile)
+            .field("abi", &self.abi)
+            .field("allow_screenshots", &self.allow_screenshots)
+            .field("gradle_arguments", &self.gradle_arguments)
+            .field("sign", &self.sign.as_ref().map(|_| "<identity>"))
+            .field("provisioning_profile", &self.provisioning_profile)
+            .finish()
+    }
 }
 
 /// Parses the arguments after the program name.
@@ -258,19 +351,19 @@ const DOCTOR: Spec = Spec {
 const CREATE: Spec = Spec {
     command: "create",
     flags: &["--offline"],
-    values: &["--id", "--name"],
+    values: &["--id", "--name", "--platforms"],
 };
 
 const BUILD: Spec = Spec {
     command: "build",
     flags: &["--allow-screenshots"],
-    values: &["--abi"],
+    values: &["--abi", "--sign", "--profile"],
 };
 
 const RUN: Spec = Spec {
     command: "run",
     flags: &[],
-    values: &["--device"],
+    values: &["--device", "--sign", "--profile"],
 };
 
 /// The refusal of an empty argument, such as `framebind create ""`.
@@ -311,8 +404,9 @@ fn words(spec: &Spec, options: &[String]) -> Result<Vec<Word>, Failure> {
 }
 
 /// One option, `--name`, `--name value` or `--name=value`. A value given apart may not start
-/// with `-`, so `--id --offline` reads as a missing value; `--name=-x` passes such a value. An
-/// empty value is no value, in either form.
+/// with `-` unless it is a bare `-` (the ad-hoc identity), so `--id --offline` reads as a missing
+/// value; `--name=-x` passes such a value, except `--sign=--x`, which would be an option for
+/// `codesign`. An empty value is no value, in either form.
 fn option_word(
     spec: &Spec,
     option: &str,
@@ -334,12 +428,17 @@ fn option_word(
     let value = match inline {
         Some(value) => value,
         None => match rest.next() {
-            Some(value) if !value.starts_with('-') => value.as_str(),
+            Some(value) if !value.starts_with('-') || value == "-" => value.as_str(),
             _ => "",
         },
     };
     if value.is_empty() {
         return Err(Failure::bad_arguments(format!("{key} needs a value")));
+    }
+    if *key == "--sign" && value.starts_with("--") {
+        return Err(Failure::bad_arguments(
+            "--sign takes an identity, not an option",
+        ));
     }
     Ok(Word::Value(key, value.to_owned()))
 }
@@ -360,12 +459,14 @@ fn create(options: &[String]) -> Result<CreateOptions, Failure> {
     let mut folder = None;
     let mut id = None;
     let mut name = None;
+    let mut platforms = None;
     let mut offline = false;
     for word in words(&CREATE, options)? {
         match word {
-            Word::Positional(given) if folder.is_none() => folder = Some(PathBuf::from(given)),
+            Word::Positional(given) if folder.is_none() => folder = Some(folder_argument(&given)?),
             Word::Value("--id", value) => id = Some(value),
             Word::Value("--name", value) => name = Some(value),
+            Word::Value("--platforms", value) => platforms = Some(value),
             Word::Flag("--offline") => offline = true,
             _ => return Err(not_taken(CREATE.command)),
         }
@@ -375,6 +476,7 @@ fn create(options: &[String]) -> Result<CreateOptions, Failure> {
         folder,
         id,
         name,
+        platforms,
         offline,
     })
 }
@@ -396,40 +498,111 @@ fn set_profile(profile: &mut Option<Profile>, word: &str, command: &str) -> Resu
 
 fn build(options: &[String], gradle_arguments: Vec<String>) -> Result<BuildOptions, Failure> {
     let mut profile = None;
+    let mut platform = None;
+    let mut abi_given = false;
     let mut parsed = BuildOptions {
         gradle_arguments,
         ..BuildOptions::default()
     };
     for word in words(&BUILD, options)? {
         match word {
-            Word::Positional(given) => set_profile(&mut profile, &given, BUILD.command)?,
+            Word::Positional(given) => {
+                platform_or_profile(&given, &mut platform, &mut profile, BUILD.command)?;
+            }
             Word::Value("--abi", value) => {
+                abi_given = true;
                 parsed.abi = Abi::from_word(&value).ok_or_else(|| {
                     Failure::bad_arguments("--abi takes arm64-v8a, x86_64, all or device")
                 })?;
+            }
+            Word::Value("--sign", value) => parsed.sign = Some(value),
+            Word::Value("--profile", value) => {
+                parsed.provisioning_profile = Some(PathBuf::from(value));
             }
             Word::Flag("--allow-screenshots") => parsed.allow_screenshots = true,
             _ => return Err(not_taken(BUILD.command)),
         }
     }
+    parsed.platform = platform.unwrap_or_default();
     parsed.profile = profile.unwrap_or_default();
+    check_platform_options(&parsed, abi_given)?;
     Ok(parsed)
 }
 
+/// A positional word of `build` or `run`: the platform or the build type, each once.
+fn platform_or_profile(
+    word: &str,
+    platform: &mut Option<Platform>,
+    profile: &mut Option<Profile>,
+    command: &str,
+) -> Result<(), Failure> {
+    let Some(given) = Platform::from_word(word) else {
+        return set_profile(profile, word, command);
+    };
+    match platform.replace(given) {
+        None => Ok(()),
+        Some(_) => Err(Failure::bad_arguments(
+            "the platform is given more than once",
+        )),
+    }
+}
+
+/// The options `build` takes with each platform: the Android ones with none, `--sign` and
+/// `--profile` as the platform's signing takes them (an iPhone both, a Mac the identity alone,
+/// the simulator neither). The sentences quote no value.
+fn check_platform_options(parsed: &BuildOptions, abi_given: bool) -> Result<(), Failure> {
+    let signing = parsed.sign.is_some() || parsed.provisioning_profile.is_some();
+    let refused = match parsed.platform {
+        Platform::Android if signing => "--sign and --profile are for the Apple builds",
+        Platform::Android => return Ok(()),
+        _ if abi_given || parsed.allow_screenshots || !parsed.gradle_arguments.is_empty() => {
+            "--abi, --allow-screenshots and the arguments after -- are for the Android build"
+        }
+        Platform::IosSim if signing => {
+            "the simulator build is signed ad hoc and takes no --sign or --profile"
+        }
+        Platform::Ios
+            if parsed.sign.as_deref() == Some("-") && parsed.provisioning_profile.is_some() =>
+        {
+            "--profile needs --sign with a named identity, not -"
+        }
+        Platform::Ios if parsed.sign.is_some() != parsed.provisioning_profile.is_some() => {
+            "an iPhone build takes --sign and --profile together"
+        }
+        Platform::Mac if parsed.provisioning_profile.is_some() => {
+            "a Mac build takes --sign and no --profile"
+        }
+        _ => return Ok(()),
+    };
+    Err(Failure::bad_arguments(refused))
+}
+
 fn run(options: &[String]) -> Result<RunOptions, Failure> {
+    let mut parsed = RunOptions::default();
     let mut profile = None;
-    let mut device = None;
+    let mut platform = None;
     for word in words(&RUN, options)? {
         match word {
-            Word::Positional(given) => set_profile(&mut profile, &given, RUN.command)?,
-            Word::Value("--device", value) => device = Some(value),
+            Word::Positional(given) => {
+                platform_or_profile(&given, &mut platform, &mut profile, RUN.command)?;
+            }
+            Word::Value("--device", value) => parsed.device = Some(value),
+            Word::Value("--sign", value) => parsed.sign = Some(value),
+            Word::Value("--profile", value) => {
+                parsed.provisioning_profile = Some(PathBuf::from(value));
+            }
             _ => return Err(not_taken(RUN.command)),
         }
     }
-    Ok(RunOptions {
-        profile: profile.unwrap_or_default(),
-        device,
-    })
+    parsed.platform = platform.unwrap_or_default();
+    parsed.profile = profile.unwrap_or_default();
+    if parsed.platform == Platform::Mac && parsed.device.is_some() {
+        return Err(Failure::bad_arguments(
+            "a Mac run has no device; --device is for an iPhone or a simulator",
+        ));
+    }
+    check_platform_options(&parsed.build_options(), false)?;
+    Ok(parsed)
 }
 
 fn is_plugin_option(word: &str) -> bool {
@@ -456,10 +629,43 @@ fn add(options: &[String]) -> Result<AddOptions, Failure> {
             "framebind add takes a crate or --plugin <folder>, not both",
         ));
     }
+    if let Some(option) = rest.iter().find_map(|word| retargeting_option(word)) {
+        return Err(Failure::bad_arguments(format!(
+            "framebind add chooses the crate cargo add changes, so it does not pass {option} on \
+             to cargo add"
+        )));
+    }
     Ok(AddOptions::Crate {
         name: first.clone(),
         cargo_arguments: rest.to_vec(),
     })
+}
+
+/// The `cargo add` options that would point it at another manifest, another package of the
+/// workspace or other configuration, each by its long name.
+const RETARGETING_OPTIONS: [&str; 3] = ["--manifest-path", "--package", "--config"];
+
+/// The long name of the retargeting option `word` gives, in any spelling cargo takes: the long
+/// name alone or with `=value`, or `-m` or `-p` as a short option alone, with its value joined,
+/// or inside a cluster of flags (`-nm`, `-qp`). In a cluster, `-F` and `-Z` take the rest of
+/// the word as their value, so `-Fmp` names features, not a package.
+fn retargeting_option(word: &str) -> Option<&'static str> {
+    if let Some(long) = word.strip_prefix("--") {
+        let name = long.split('=').next().unwrap_or_default();
+        return RETARGETING_OPTIONS
+            .into_iter()
+            .find(|option| option.strip_prefix("--") == Some(name));
+    }
+    let cluster = word.strip_prefix('-')?;
+    for short in cluster.chars() {
+        match short {
+            'm' => return Some(RETARGETING_OPTIONS[0]),
+            'p' => return Some(RETARGETING_OPTIONS[1]),
+            'F' | 'Z' => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn add_needs_a_crate() -> Failure {
@@ -486,8 +692,21 @@ fn plugin(options: &[String]) -> Result<AddOptions, Failure> {
         }
     };
     Ok(AddOptions::Plugin {
-        folder: PathBuf::from(folder),
+        folder: folder_argument(folder)?,
     })
+}
+
+/// The folder a user names. On Windows `C:app` means the current folder of drive C, which is not
+/// the folder the tool runs in, so a drive with no `\` after it is refused.
+fn folder_argument(given: &str) -> Result<PathBuf, Failure> {
+    let folder = Path::new(given);
+    let names_a_drive = matches!(folder.components().next(), Some(Component::Prefix(_)));
+    if names_a_drive && !folder.has_root() {
+        return Err(Failure::bad_arguments(
+            "a folder on another drive is given in full, with a \\ after the drive's colon",
+        ));
+    }
+    Ok(folder.to_path_buf())
 }
 
 #[cfg(test)]

@@ -4,13 +4,14 @@
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use super::{
-    Captured, Invocation, MAX_CAPTURE_BYTES, MAX_READ_BYTES, Os, Status, System, read_answer,
-    read_capped, refuse_unsafe_batch, too_large,
+    Captured, ErrorTo, Followed, Invocation, MAX_CAPTURE_BYTES, MAX_READ_BYTES, Os, Status, System,
+    follow, read_answer, read_capped, read_lines, refuse_unsafe_batch, too_large,
 };
 
 /// The machine the tool runs on.
@@ -47,6 +48,10 @@ impl System for RealSystem {
         Ok(bytes)
     }
 
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+        std::fs::canonicalize(path)
+    }
+
     fn exists(&self, path: &Path) -> bool {
         path.exists()
     }
@@ -78,12 +83,33 @@ impl System for RealSystem {
         capture(invocation, Stdio::inherit())
     }
 
+    fn run_lines(
+        &self,
+        invocation: &Invocation,
+        error: ErrorTo,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Captured> {
+        lines(invocation, error, each)
+    }
+
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         refuse_unsafe_batch(invocation)?;
-        let status = command(invocation).status()?;
+        let mut command = command(invocation);
+        if !invocation.reads_input() {
+            command.stdin(Stdio::null());
+        }
+        let status = command.status()?;
         Ok(Status {
             code: status.code(),
         })
+    }
+
+    fn follow(&self, app: &Invocation, log: &Invocation) -> io::Result<Followed> {
+        follow::follow(app, log)
+    }
+
+    fn supervise(&self, tool: &Invocation) -> io::Result<Status> {
+        follow::supervise(tool)
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -98,8 +124,63 @@ impl System for RealSystem {
         file.flush()
     }
 
+    /// A link at `path` is refused (`InvalidInput`), as the rename would put a file in its
+    /// place, and so is a read-only file (`PermissionDenied`), which the rename would replace
+    /// with only the folder's write permission. The temporary file is made with `create_new`,
+    /// so it is never one already there or a link, takes the old file's permissions, and is
+    /// synced before the rename, so the renamed file holds the bytes.
+    fn replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let old = std::fs::symlink_metadata(path)?;
+        if old.file_type().is_symlink() {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        if old.permissions().readonly() {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        let temporary = temporary_beside(path)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        let written = file
+            .write_all(bytes)
+            .and_then(|()| file.set_permissions(old.permissions()))
+            .and_then(|()| file.sync_all());
+        drop(file);
+        let replaced = written.and_then(|()| std::fs::rename(&temporary, path));
+        if replaced.is_err() {
+            drop(std::fs::remove_file(&temporary));
+        }
+        replaced
+    }
+
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         std::fs::create_dir_all(path)
+    }
+
+    /// `create_new` as in [`Self::write_new`], with the owner-only mode set at creation, so the
+    /// file is never readable by others, not even for a moment.
+    fn write_private(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        private_mode(&mut options);
+        let mut file = options.open(path)?;
+        file.write_all(bytes)?;
+        file.flush()
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    }
+
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+        match std::fs::remove_dir_all(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
     }
 
     fn set_executable(&self, path: &Path) -> io::Result<()> {
@@ -108,6 +189,10 @@ impl System for RealSystem {
 
     fn read_line(&self) -> io::Result<Option<String>> {
         read_answer(&mut io::stdin().lock())
+    }
+
+    fn pause(&self, duration: Duration) {
+        std::thread::sleep(duration);
     }
 }
 
@@ -141,7 +226,55 @@ fn capture(invocation: &Invocation, error: Stdio) -> io::Result<Captured> {
     })
 }
 
-fn command(invocation: &Invocation) -> Command {
+/// Runs `invocation` with no standard input, hands each line of its standard output to `each`
+/// as it is read and keeps its standard error or leaves it on the terminal. When reading fails,
+/// the child is killed and waited for, as in [`capture`].
+fn lines(
+    invocation: &Invocation,
+    error: ErrorTo,
+    each: &mut dyn FnMut(&str),
+) -> io::Result<Captured> {
+    refuse_unsafe_batch(invocation)?;
+    let mut child = command(invocation)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(match error {
+            ErrorTo::Kept => Stdio::piped(),
+            ErrorTo::Terminal => Stdio::inherit(),
+        })
+        .spawn()?;
+    let output = child.stdout.take();
+    let error_pipe = child.stderr.take();
+    let read = std::thread::scope(|scope| {
+        let error_reader = scope.spawn(move || read_pipe(error_pipe));
+        let lines = match output {
+            Some(pipe) => read_lines(&mut BufReader::new(pipe), each),
+            None => Ok(()),
+        };
+        let kept = error_reader
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("the standard error reader stopped")));
+        lines.and(kept)
+    });
+    let kept = match read {
+        Ok(kept) => kept,
+        Err(failure) => {
+            drop(child.kill());
+            drop(child.wait());
+            return Err(failure);
+        }
+    };
+    let status = child.wait()?;
+    Ok(Captured {
+        status: Status {
+            code: status.code(),
+        },
+        output: Vec::new(),
+        error: kept,
+    })
+}
+
+pub(super) fn command(invocation: &Invocation) -> Command {
     let mut command = Command::new(invocation.program());
     command
         .args(invocation.arguments())
@@ -177,6 +310,18 @@ fn read_pipe(pipe: Option<impl Read>) -> io::Result<Vec<u8>> {
     }
 }
 
+/// `.<name>.<process id>.framebind-tmp` beside `path`: hidden, in the same folder (a rename
+/// stays on one file system), and the process id keeps two runs apart.
+fn temporary_beside(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut temporary = OsString::from(".");
+    temporary.push(name);
+    temporary.push(format!(".{}.framebind-tmp", std::process::id()));
+    Ok(path.with_file_name(temporary))
+}
+
 #[cfg(unix)]
 fn has_executable_bit(metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -201,3 +346,14 @@ fn mark_executable(path: &Path) -> io::Result<()> {
 fn mark_executable(_path: &Path) -> io::Result<()> {
     Ok(())
 }
+
+/// Sets the owner-only mode of a new file on Unix; Windows has no such mode and leaves the file
+/// in its folder's rights.
+#[cfg(unix)]
+fn private_mode(options: &mut OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o600);
+}
+
+#[cfg(not(unix))]
+fn private_mode(_options: &mut OpenOptions) {}

@@ -29,6 +29,7 @@ use framebind_host::plugin_native::QueueNative;
 use framebind_render::backend::RenderBackend;
 
 pub(crate) mod fling;
+pub(crate) mod values;
 
 /// Android's host: the [`HostCore`] and what only Android adds to it.
 pub struct Host {
@@ -383,6 +384,27 @@ impl Host {
     /// move to the background replaces it by a fresh one.
     pub fn foreground(&mut self, foreground: bool) {
         self.core.foreground(foreground, &mut self.a11y);
+    }
+
+    /// The system's locale after a change (`nativeLocale`): `tag` as Rust read it, checked by
+    /// [`values::locale`]. A tag it refuses logs one fixed line to `log` and changes nothing,
+    /// so the app keeps the last good locale; an unread tag (`None`) changes nothing either.
+    /// True when a frame is wanted ([`HostCore::locale`]).
+    pub fn locale(&mut self, tag: Option<&str>, log: &dyn Fn(&str)) -> bool {
+        values::locale(tag, log).is_some_and(|locale| self.core.locale(locale))
+    }
+
+    /// The platform's accent after a change (`nativeSystemAccent`), checked by
+    /// [`values::accent`]: a pair that is not opaque logs one fixed line to `log` and is
+    /// written as none. True when a frame is wanted ([`HostCore::system_accent`]).
+    pub fn system_accent(&mut self, argb: values::AccentArgb, log: &dyn Fn(&str)) -> bool {
+        let accent = values::accent(argb, log);
+        self.core.system_accent(accent)
+    }
+
+    /// See [`HostCore::active`] (`onResume` true, `onPause` false).
+    pub fn active(&mut self, active: bool) -> bool {
+        self.core.active(active)
     }
 
     /// See [`HostCore::power_saving`].

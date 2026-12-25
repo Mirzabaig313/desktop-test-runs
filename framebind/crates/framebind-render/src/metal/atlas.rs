@@ -20,7 +20,7 @@ use super::encode::AtlasView;
 use super::leak;
 use super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED};
 use crate::backend::{Atlas, RenderError, TextureUpload};
-use crate::upload_plan::{UploadPlan, plan_uploads};
+use crate::upload_plan::{CopyRegion, UploadPlan, plan_uploads};
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
@@ -84,6 +84,15 @@ pub(super) fn encode_clear(
     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
     texture: &ProtocolObject<dyn MTLTexture>,
 ) -> Result<(), RenderError> {
+    encode_fill(command_buffer, texture, 0.0)
+}
+
+/// Encodes a render pass that sets every channel of every texel of `texture` to `value`.
+fn encode_fill(
+    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+    texture: &ProtocolObject<dyn MTLTexture>,
+    value: f64,
+) -> Result<(), RenderError> {
     let pass = MTLRenderPassDescriptor::renderPassDescriptor();
     // SAFETY: attachment 0 is below Metal's 8 colour attachments, and the array belongs to the
     // descriptor just made.
@@ -92,10 +101,10 @@ pub(super) fn encode_clear(
     attachment.setLoadAction(MTLLoadAction::Clear);
     attachment.setStoreAction(MTLStoreAction::Store);
     attachment.setClearColor(MTLClearColor {
-        red: 0.0,
-        green: 0.0,
-        blue: 0.0,
-        alpha: 0.0,
+        red: value,
+        green: value,
+        blue: value,
+        alpha: value,
     });
     let encoder = command_buffer
         .renderCommandEncoderWithDescriptor(&pass)
@@ -139,8 +148,10 @@ impl Atlases {
 
     /// Encodes the plans' steps into `command_buffer`, before any pass that samples the atlases:
     /// for an atlas with a resize, a zeroing pass on the old texture (before its last reference
-    /// goes) and a new texture, zeroed, kept staged; for a clear, a zeroing pass; then one blit
-    /// encoder that copies each region from `staging`. A texture Metal does not make is
+    /// goes) and a new texture, zeroed, kept staged; for a clear, a zeroing pass; then the copies
+    /// of the regions from `staging`, in one blit encoder unless regions overlap: each further copy
+    /// of a plan has an encoder of its own, whose writes Metal puts after those of the one before
+    /// (a tracked texture). A texture Metal does not make is
     /// `Device(METAL_ALLOCATION_FAILED)`. Either way the caller ends the frame with
     /// [`Atlases::commit_staged`] (the command buffer was committed) or
     /// [`Atlases::discard_staged`] (it was not).
@@ -162,12 +173,22 @@ impl Atlases {
         if plans.iter().all(|plan| plan.regions.is_empty()) {
             return Ok(());
         }
-        let blit = command_buffer
-            .blitCommandEncoder()
-            .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))?;
+        let next_blit = || {
+            command_buffer
+                .blitCommandEncoder()
+                .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
+        };
+        let mut blit = next_blit()?;
         for (atlas, plan) in [Atlas::Grey, Atlas::Color].into_iter().zip(plans) {
-            if let Some(target) = self.in_frame(atlas) {
-                copy_regions(&blit, staging, atlas, plan, &target.texture);
+            let Some(target) = self.in_frame(atlas) else {
+                continue;
+            };
+            for (i, regions) in plan.copies().enumerate() {
+                if i > 0 {
+                    blit.endEncoding();
+                    blit = next_blit()?;
+                }
+                copy_regions(&blit, staging, atlas, regions, &target.texture);
             }
         }
         blit.endEncoding();
@@ -188,6 +209,9 @@ impl Atlases {
             if let Some(old) = &self.current[i] {
                 encode_clear(command_buffer, &old.texture)?;
             }
+            // Metal mostly hands out zeroed memory, which would hide a clear that is missing.
+            #[cfg(test)]
+            encode_fill(command_buffer, &fresh.texture, 1.0)?;
             encode_clear(command_buffer, &fresh.texture)?;
             self.staged[i] = Some(fresh);
         } else if plan.clear
@@ -259,16 +283,16 @@ impl Atlases {
     }
 }
 
-/// Encodes the copy of each region of `plan` from `staging` to `texture`.
+/// Encodes the copy of each of `regions` from `staging` to `texture`.
 fn copy_regions(
     blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,
     staging: &ProtocolObject<dyn MTLBuffer>,
     atlas: Atlas,
-    plan: &UploadPlan<'_>,
+    regions: &[CopyRegion<'_>],
     texture: &ProtocolObject<dyn MTLTexture>,
 ) {
     let texel = atlas.bytes_per_texel();
-    for region in &plan.regions {
+    for region in regions {
         let row_bytes = region.w as usize * texel;
         // SAFETY: the plan placed `region.data` at `region.offset` of the staging buffer, which
         // was written there before this command buffer was committed (`Staging::stage_into`) and

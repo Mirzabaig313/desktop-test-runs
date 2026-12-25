@@ -13,7 +13,7 @@ use framebind_core::{
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
-use super::premul;
+use super::{premul, quads};
 use crate::{
     ColorRole, DEFAULT_LOOK, ListRow, LookInput, Theme, column, icons, list_row, list_row_height,
     list_section, switch_row, theme, virtual_list,
@@ -123,10 +123,6 @@ fn node_of(app: &mut TestApp, find: &Finder) -> Node {
         .find(|(node, _)| *node == id)
         .expect("in the tree")
         .1
-}
-
-fn quads(app: &TestApp) -> Vec<QuadInstance> {
-    testing::instances(app.scene()).quads
 }
 
 fn glass_colors(app: &TestApp) -> Vec<[f32; 4]> {
@@ -726,9 +722,11 @@ fn list_at_rest_wants_no_frame() {
 }
 
 /// The heap operations of a finger going down on a row and the frame after it, and of the lift and
-/// its frame. Found by running the test once.
-const PRESS_OPS: u64 = 36;
-const RELEASE_OPS: u64 = 11;
+/// its frame. Found by running the test once. They were 36 and 11 before the fill's binding
+/// read the row's hover strength (2026-12-16), and 37 and 12 before effect and memo reruns kept
+/// their lists' room (2026-12-17).
+const PRESS_OPS: u64 = 24;
+const RELEASE_OPS: u64 = 1;
 
 #[test]
 fn row_press_costs_its_pinned_count() {

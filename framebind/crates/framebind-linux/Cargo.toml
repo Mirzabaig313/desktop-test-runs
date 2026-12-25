@@ -3,10 +3,16 @@ name = "framebind-linux"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The Linux host of Framebind: runs a Framebind app in a Wayland window."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "linux", "wayland", "window", "ui"]
+categories = ["gui", "os::linux-apis"]
 
-# The Linux host (`rlib`): Wayland and X11 under one binary, over `framebind-host`. An app reaches
+# The Linux host (`rlib`): Wayland only, over `framebind-host`. An app reaches
 # it through `framebind-desktop`, whose manifest depends on it for `target_os = "linux"` only. It
 # builds on every target, so its tests run on any machine; only the OS calls are
 # `cfg(target_os = "linux")`.
@@ -23,16 +29,23 @@ framebind-render = { path = "../framebind-render", version = "0.1.0" }
 # `FontCollection`, which the host is built with.
 framebind-text = { path = "../framebind-text", version = "0.1.0" }
 
-# The Wayland connection and the event loop's descriptors: Linux only (D-SCOPE-11).
+# The Wayland connection, the event loop's descriptors and the keyboard's layout: Linux only
+# (D-SCOPE-11).
 [target.'cfg(target_os = "linux")'.dependencies]
+async-io = { workspace = true }
+futures-lite = { workspace = true }
 rustix = { workspace = true }
 wayland-backend = { workspace = true }
 wayland-client = { workspace = true }
 wayland-protocols = { workspace = true }
+xkbcommon-dl = { workspace = true }
+zbus = { workspace = true }
 
 [dev-dependencies]
 # The tests give `run` the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
+# `free_spy`, under the tests' counting allocator: the input method's text is wiped.
+framebind-test = { path = "../framebind-test" }
 
 [lints]
 workspace = true

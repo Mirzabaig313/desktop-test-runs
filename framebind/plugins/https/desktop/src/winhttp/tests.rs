@@ -1,0 +1,297 @@
+//! WinHTTP on this machine: every option alone, the context's life, a proxy's answers, and how fast
+//! a request that is given up lets go. No test here leaves the machine: a server that never answers
+//! and a proxy that refuses listen on the loopback, and the proxy is set on the test's own request.
+//! Ignored by default, since they call the system's WinHTTP and most depend on its proxy settings;
+//! run on Windows with
+//! `cargo test -p framebind-plugin-https-desktop --lib winhttp::tests -- --ignored`.
+
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
+use framebind_plugin_https::platform::{Accepted, AllowedHosts, ErrorCode, accept};
+use windows::Win32::Networking::WinHttp;
+
+use super::handle::Handle;
+use super::request::{Context, Request, knows_marks, open_handles};
+use super::{Sessions, Slot, WinHttpTransfer, open_with};
+use crate::engine::{Exchange, Stop, Transfer};
+use crate::tests::{GET, POST, Wire, task_of};
+use crate::winhttp_rules::progress::Bounds;
+use crate::winhttp_rules::settings::{Role, Setting, request_settings, set_session};
+use crate::winhttp_rules::steps::{RequestCalls, run};
+use crate::winhttp_rules::text::{target, verb};
+
+/// A hang guard only.
+const LONG: Duration = Duration::from_secs(20);
+
+/// A listener that takes each connection, hands it to the test and answers nothing.
+fn silent_server() -> (u32, Receiver<TcpStream>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("bound").port();
+    let (send, taken) = channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            if send.send(stream).is_err() {
+                return;
+            }
+        }
+    });
+    (u32::from(port), taken)
+}
+
+fn accepted(port: u32) -> Accepted {
+    let mut wire = Wire::new(GET)
+        .header("X-A", b"a")
+        .header("X-Empty", b"")
+        .header("Authorization", b"Bearer x");
+    wire.host = "localhost";
+    wire.port = port;
+    let hosts = AllowedHosts::new(&[&format!("localhost:{port}")]).expect("an entry");
+    accept(wire.encode(), &hosts).unwrap_or_else(|_| panic!("it passes"))
+}
+
+/// Waits until WinHTTP gave the context back.
+fn wait_for_the_end_of(context: &Weak<Context>) {
+    let start = Instant::now();
+    while context.strong_count() > 0 {
+        assert!(start.elapsed() < LONG, "HANDLE_CLOSING came");
+        std::thread::yield_now();
+    }
+}
+
+/// The options of `table` that `set` finds refused, each with its number, its role and its error. A
+/// refusal is a fault of one that protects, and of any other but for
+/// `ERROR_WINHTTP_INVALID_OPTION`: this Windows does not know it.
+fn refused(table: &[Setting], set: impl Fn(&Setting) -> Result<(), u32>) -> Vec<String> {
+    let mut refused = Vec::new();
+    for setting in table {
+        let Err(error) = set(setting) else {
+            continue;
+        };
+        if setting.role == Role::Protects || error != WinHttp::ERROR_WINHTTP_INVALID_OPTION {
+            refused.push(format!("{setting:?}: error {error}"));
+        }
+    }
+    refused
+}
+
+/// A session of each kind this Windows opens, with whether WinHTTP bounds its TLS versions.
+fn each_session() -> Vec<(bool, Handle)> {
+    let flags = [
+        (true, WinHttp::WINHTTP_FLAG_SECURE_DEFAULTS),
+        (false, WinHttp::WINHTTP_FLAG_ASYNC),
+    ];
+    let open = |(is_bounded, flags)| open_with(flags).map(|session| (is_bounded, session));
+    flags.into_iter().filter_map(open).collect()
+}
+
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn each_option_alone_is_taken_or_unknown() {
+    let sessions = each_session();
+    assert!(sessions.iter().any(|(is_bounded, _)| !is_bounded));
+    for (is_bounded, session) in &sessions {
+        let mut table = Vec::new();
+        let all = set_session(*is_bounded, |setting| {
+            table.push(*setting);
+            Ok(())
+        });
+        assert!(all.is_ok());
+        let faults = refused(&table, |setting| session.set(setting));
+        assert!(
+            faults.is_empty(),
+            "a session, bounded {is_bounded}: {faults:#?}"
+        );
+        let mark = knows_marks(session).then_some(1);
+        for method in [GET, POST] {
+            let task = task_of(&Wire::new(method));
+            let target = target(&task).unwrap_or_else(|code| panic!("{code:?}"));
+            let handles = open_handles(session, &target, &verb(task.method));
+            let (_connection, request) = handles.expect("a request handle");
+            let table = request_settings(&task, false, mark);
+            let faults = refused(&table, |setting| request.set(setting));
+            assert!(
+                faults.is_empty(),
+                "a request, bounded {is_bounded}: {faults:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn secure_defaults_refuse_an_older_tls() {
+    // `ERROR_ACCESS_DENIED`, as the `WinHttpOpen` page says.
+    const ACCESS_DENIED: u32 = 5;
+    let old = [WinHttp::WINHTTP_FLAG_SECURE_PROTOCOL_TLS1];
+    for (is_bounded, session) in each_session() {
+        let set = session.set_words(WinHttp::WINHTTP_OPTION_SECURE_PROTOCOLS, &old);
+        let want = if is_bounded {
+            Err(ACCESS_DENIED)
+        } else {
+            Ok(())
+        };
+        assert_eq!(set, want, "bounded {is_bounded}");
+    }
+}
+
+/// A proxy that reads the head of each request it gets, hands it to the test, answers `status`
+/// with a body and closes. After a 200 it sends bytes that are no TLS.
+fn refusing_proxy(status: u32) -> (String, Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = listener.local_addr().expect("bound").to_string();
+    let (send, heads) = channel();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let (mut head, mut byte) = (Vec::new(), [0]);
+            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
+                head.push(byte[0]);
+            }
+            let text = String::from_utf8_lossy(&head).to_ascii_lowercase();
+            let answer = format!(
+                "HTTP/1.1 {status} Proxy\r\nX-Kept: proxy\r\nLocation: /b\r\n\
+                 Proxy-Authenticate: Negotiate\r\nWWW-Authenticate: Negotiate\r\n\
+                 Content-Length: 5\r\n\r\nproxy"
+            );
+            let _ = stream.write_all(answer.as_bytes());
+            if send.send(text).is_err() {
+                return;
+            }
+        }
+    });
+    (address, heads)
+}
+
+/// A request of `task` through the proxy at `address`. Its server's name is never looked up.
+fn through_proxy(sessions: &Sessions, accepted: &Accepted, address: &str) -> Request {
+    let request = sessions.request(&accepted.task);
+    let request = request.unwrap_or_else(|code| panic!("{code:?}"));
+    assert_eq!(request.use_proxy(address), Ok(()));
+    request
+}
+
+fn accepted_write() -> Accepted {
+    let mut wire = Wire::new(POST)
+        .header("Authorization", b"Bearer app-token")
+        .header("Content-Type", b"text/plain");
+    wire.body = Some(b"app-body".to_vec());
+    let hosts = AllowedHosts::new(&["api.example.com"]).expect("an entry");
+    accept(wire.encode(), &hosts).unwrap_or_else(|_| panic!("it passes"))
+}
+
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn no_answer_of_a_proxy_is_the_servers() {
+    let sessions = Sessions::open().expect("a session");
+    for status in [200, 302, 401, 403, 404, 407, 503] {
+        let (address, heads) = refusing_proxy(status);
+        let accepted = accepted_write();
+        let mut request = through_proxy(&sessions, &accepted, &address);
+        let (progress, stop) = (request.progress(), Stop::default());
+        let bounds = Bounds::starting_now(&accepted.task);
+        let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &stop);
+        let ended = run(
+            &mut request,
+            &progress,
+            &bounds,
+            &accepted.task,
+            &mut exchange,
+        );
+        assert!(ended.is_err(), "{status} came back as an answer");
+        drop(request);
+        let head = heads.recv_timeout(LONG).expect("the proxy got a request");
+        assert!(head.starts_with("connect api.example.com:443"), "{head}");
+        for hidden in ["app-token", "app-body", "\r\nauthorization", "text/plain"] {
+            assert!(!head.contains(hidden), "{head}");
+        }
+        assert!(!head.contains("proxy-authorization"), "{head}");
+        assert!(
+            heads.try_recv().is_err(),
+            "{status} was met with one request"
+        );
+        assert!(progress.sendings() > 0, "this Windows reports no sending");
+    }
+}
+
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn winhttp_names_a_proxys_answer() {
+    let sessions = Sessions::open().expect("a session");
+    let (address, _heads) = refusing_proxy(407);
+    let accepted = accepted_write();
+    let mut request = through_proxy(&sessions, &accepted, &address);
+    let bounds = Bounds::starting_now(&accepted.task);
+    let progress = request.progress();
+    assert_eq!(request.send(0), Ok(()));
+    let sent = progress.wait(&bounds, || false);
+    assert!(sent.is_ok(), "a refused tunnel ends the send: {sent:?}");
+    assert_eq!(request.receive(), Ok(()));
+    let received = progress.wait(&bounds, || false);
+    assert!(received.is_ok(), "or the receive: {received:?}");
+    let origin = request.origin();
+    let origin = origin.unwrap_or_else(|error| panic!("option 104: error {error}"));
+    assert!(!origin.has_certificate, "{origin:?}");
+    assert!(origin.is_a_proxys, "{origin:?}");
+}
+
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn an_unsent_request_gives_its_context_back() {
+    let sessions = Sessions::open().expect("a session");
+    let request = Request::open(&sessions.reads, &accepted(443).task, false, None);
+    let request = request.unwrap_or_else(|code| panic!("{code:?}"));
+    let context = request.context_for_test();
+    assert_eq!(context.strong_count(), 2, "the request's and the handle's");
+    drop(request);
+    wait_for_the_end_of(&context);
+}
+
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn a_request_closed_in_flight_gives_its_context_back() {
+    let (port, taken) = silent_server();
+    let sessions = Sessions::open().expect("a session");
+    let request = Request::open(&sessions.reads, &accepted(port).task, false, None);
+    let mut request = request.unwrap_or_else(|code| panic!("{code:?}"));
+    let context = request.context_for_test();
+    assert_eq!(request.send(0), Ok(()));
+    let mut stream = taken.recv_timeout(LONG).expect("WinHTTP connects");
+    // The handshake's first bytes: the operation runs.
+    assert!(stream.read(&mut [0; 16]).expect("bytes") > 0);
+    assert!(request.piece(1).is_none(), "the buffer is WinHTTP's");
+    let start = Instant::now();
+    drop(request);
+    assert!(start.elapsed() < Duration::from_secs(1));
+    wait_for_the_end_of(&context);
+}
+
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn a_close_beside_a_request_returns_at_once() {
+    let (port, taken) = silent_server();
+    let transfer = Arc::new(WinHttpTransfer::new());
+    let running = Arc::clone(&transfer);
+    let (stop, ended) = (Arc::new(Stop::default()), channel());
+    let stopped = Arc::clone(&stop);
+    std::thread::spawn(move || {
+        let accepted = accepted(port);
+        let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &stopped);
+        let _ = ended.0.send(running.perform(&accepted.task, &mut exchange));
+    });
+    let _stream = taken.recv_timeout(LONG).expect("WinHTTP connects");
+    let start = Instant::now();
+    stop.set();
+    transfer.close();
+    assert!(start.elapsed() < Duration::from_secs(1));
+    let ended = ended.1.recv_timeout(LONG).expect("the request ends");
+    assert_eq!(ended, Err(ErrorCode::Io));
+    assert!(matches!(*transfer.lock(), Slot::Closed));
+    let accepted = accepted(port);
+    let late = Stop::default();
+    let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &late);
+    let refused = transfer.perform(&accepted.task, &mut exchange);
+    assert_eq!(refused, Err(ErrorCode::Io));
+}

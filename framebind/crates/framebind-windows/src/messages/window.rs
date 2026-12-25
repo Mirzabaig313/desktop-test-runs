@@ -1,4 +1,5 @@
-//! The size and DPI messages (`WM_SIZE`, `WM_DPICHANGED`).
+//! The size and DPI messages (`WM_SIZE`, `WM_DPICHANGED`), and those that end the input
+//! (`WM_KILLFOCUS`, `WM_ACTIVATE`, `WM_CANCELMODE`).
 
 use std::ops::RangeInclusive;
 
@@ -8,6 +9,12 @@ use super::{high_word, low_word};
 
 pub(crate) const WM_SIZE: u32 = 0x0005;
 pub(crate) const WM_DPICHANGED: u32 = 0x02E0;
+pub(crate) const WM_ACTIVATE: u32 = 0x0006;
+pub(crate) const WM_KILLFOCUS: u32 = 0x0008;
+pub(crate) const WM_CANCELMODE: u32 = 0x001F;
+
+/// `WM_ACTIVATE`'s `wparam` low word for a window that is deactivated.
+const WA_INACTIVE: u16 = 0;
 
 /// `WM_SIZE`'s `wparam`. `SIZE_MAXSHOW` (3) and `SIZE_MAXHIDE` (4) are about another window.
 const SIZE_RESTORED: usize = 0;
@@ -103,4 +110,17 @@ fn window_rect([left, top, right, bottom]: [i32; 4]) -> Option<WindowRect> {
         width_px: side(left, right)?,
         height_px: side(top, bottom)?,
     })
+}
+
+/// Whether a message ends what is open of the input, with no lift and no release to come: the
+/// window lost the keyboard focus (`WM_KILLFOCUS`) or was deactivated (`WM_ACTIVATE` with
+/// `WA_INACTIVE`), or a modal loop of Windows' own begins (`WM_CANCELMODE`: the window menu, a
+/// move or a resize of the window). Minimising and the session lock end it through the move to
+/// the background.
+pub(crate) fn input_lost(msg: u32, wparam: usize) -> bool {
+    match msg {
+        WM_KILLFOCUS | WM_CANCELMODE => true,
+        WM_ACTIVATE => low_word(wparam) == WA_INACTIVE,
+        _ => false,
+    }
 }

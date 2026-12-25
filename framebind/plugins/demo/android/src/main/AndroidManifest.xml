@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The demo plugin needs no permission and declares no component. Any permission a plugin
-     declares is merged into the app's manifest, where the app's allowlist
-     (the `permission.*` keys of the app's `framebind-app.properties`) must name it. -->
-<manifest />
+<!-- The demo plugin declares one permission, for its method 4 (the worked example of a plugin
+     that needs a permission), and no component. A permission a plugin declares is merged into
+     the app's manifest, where the app's allowlist (the `permission.*` keys of the app's
+     `framebind-app.properties`) must name it; the gallery's lists this one. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+</manifest>

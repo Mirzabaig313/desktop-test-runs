@@ -10,6 +10,8 @@ use framebind_core::{
     View,
 };
 use framebind_render::color::to_linear_premul;
+use framebind_render::instances::QuadInstance;
+use framebind_test::TestApp;
 use framebind_text::Font;
 
 use crate::{
@@ -88,6 +90,42 @@ fn probe<T: View + 'static>(view: T, slot: &Slot) -> impl View + 'static + use<T
 
 fn frame_of(app: &App, slot: &Slot) -> LayoutFrame {
     app.layout_of(slot.get().expect("built")).expect("alive")
+}
+
+/// The quads of the last frame a `TestApp` drew.
+fn quads(app: &TestApp) -> Vec<QuadInstance> {
+    testing::instances(app.scene()).quads
+}
+
+/// A filled box of the last frame: a quad, or a glass surface as the fallback it stands in for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FilledBox {
+    bounds: [f32; 4],
+    radii: [f32; 4],
+    fill: [f32; 4],
+    border: [f32; 4],
+    border_width: f32,
+}
+
+/// The filled boxes of the last frame: a surface of glass is a quad with core's `glass` feature
+/// off and a glass surface with it on, and a test of the widgets holds both ways.
+fn boxes(app: &TestApp) -> Vec<FilledBox> {
+    let i = testing::instances(app.scene());
+    let quads = i.quads.iter().map(|q| FilledBox {
+        bounds: q.bounds,
+        radii: q.radii,
+        fill: q.fill,
+        border: q.border,
+        border_width: q.border_width,
+    });
+    let glass = i.glass.iter().map(|g| FilledBox {
+        bounds: g.bounds,
+        radii: g.radii,
+        fill: g.fallback,
+        border: g.border,
+        border_width: g.border_width,
+    });
+    quads.chain(glass).collect()
 }
 
 fn quad_fills(app: &mut App) -> Vec<[f32; 4]> {
@@ -628,21 +666,32 @@ mod dialog;
 mod dialog_island;
 mod dialog_motion;
 mod dialog_slide;
+mod edit_filter;
+mod env;
 mod form;
 mod grouped_list;
+mod hover;
 mod icons;
+mod illustration;
+mod inherited;
 mod island_heap;
 mod levels;
+mod list_accessibility;
 mod look;
 mod progress;
 mod radio;
 mod raised_shadow;
 mod search_field;
 mod segmented;
+mod sidebar;
+mod slider;
 mod snackbar;
 mod snackbar_text;
 mod soft;
+mod surfaces;
 mod switch;
 mod tab_bar;
 mod target_reach;
 mod theme_builders;
+mod theme_override;
+mod width_layout;

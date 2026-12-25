@@ -1,0 +1,75 @@
+# Connectivity plugin wire vectors: the contract every platform half of the plugin implements.
+# The Rust half's tests (`plugins/connectivity/rust`) read this file, and so do the tests of each
+# platform half that has them; change it only with every half.
+#
+# The channel is `framebind.connectivity`: not sensitive, 64 bytes the largest message. Every
+# message is one message of the plugin codec (`plugins/codec-vectors.txt`): a bool is one byte,
+# 0 or 1; a u8 is one byte. A message that has bytes left after its last field is refused.
+#
+# Methods and their request payloads:
+#   state    (1) no payload
+# Its reply, `state-reply` in the vectors, written by the platform half and read by the Rust half:
+#   bool online, bool metered, u8 kind
+# Events, sent by the platform half when the default network changes and read by the Rust half:
+#   changed  (1) bool online, bool metered, u8 kind (the layout of `state-reply`)
+# `online` is true when the default network has internet and the system has validated it.
+# `metered` is true when the platform reports the network as metered. A kind is
+# 0 none, 1 wifi, 2 cellular, 3 wired, 4 other. The three fields are read on their own: `online`
+# false with kind wifi (a Wi-Fi network not validated) is valid.
+#
+# File format (UTF-8, '\n' line ends):
+# - Lines starting with '#' are comments; blank lines are skipped. The line `# invalid`
+#   starts the second section; everything before it is the valid section.
+# - Separators are exactly " => " (space, arrow, space). Nothing is trimmed inside a line.
+# - Hex is lowercase, two digits per byte, no spaces; `-` is an empty payload.
+#
+# Valid section, one vector per line: `name => fields => hex`. Writing what the fields describe
+# must give exactly the hex, and reading the hex must give back the same fields. `fields` is `-`
+# for a message with no content, and otherwise `key=value` pairs joined by " | ":
+#   online=true|false, metered=true|false, kind=none|wifi|cellular|wired|other
+#
+# Invalid section, one vector per line: `name => hex => refusal`. The payload must be refused;
+# nothing may throw or panic. The refusal is always `BadMessage`: a payload that is not three
+# bytes, a flag byte other than 0 or 1, or a kind past 4. A line holds one fault only. A platform
+# half refuses a `state` request with a payload; the Rust half reads every `state-reply` and
+# `changed` line as `PluginError::BadMessage`.
+#
+# Requests.
+state => - => -
+# Replies of `state`: every kind, and each flag both ways.
+state-reply => online=true | metered=false | kind=wifi => 010001
+state-reply => online=true | metered=true | kind=cellular => 010102
+state-reply => online=true | metered=false | kind=wired => 010003
+state-reply => online=false | metered=false | kind=none => 000000
+state-reply => online=true | metered=true | kind=other => 010104
+state-reply => online=false | metered=true | kind=wifi => 000101
+# Events.
+changed => online=true | metered=false | kind=wifi => 010001
+changed => online=true | metered=true | kind=cellular => 010102
+changed => online=false | metered=false | kind=wired => 000003
+changed => online=false | metered=false | kind=none => 000000
+changed => online=true | metered=false | kind=other => 010004
+
+# invalid
+# A request with a payload.
+state => 00 => BadMessage
+# Replies and events of the wrong length: empty, one byte, two bytes, four bytes.
+state-reply => - => BadMessage
+state-reply => 01 => BadMessage
+state-reply => 0100 => BadMessage
+state-reply => 01000100 => BadMessage
+changed => - => BadMessage
+changed => 01 => BadMessage
+changed => 0100 => BadMessage
+changed => 01000100 => BadMessage
+# A flag byte other than 0 or 1, in each position.
+state-reply => 020001 => BadMessage
+state-reply => 010201 => BadMessage
+state-reply => ff0001 => BadMessage
+changed => 020001 => BadMessage
+changed => 010201 => BadMessage
+# A kind past 4.
+state-reply => 010005 => BadMessage
+state-reply => 0100ff => BadMessage
+changed => 010005 => BadMessage
+changed => 0100ff => BadMessage

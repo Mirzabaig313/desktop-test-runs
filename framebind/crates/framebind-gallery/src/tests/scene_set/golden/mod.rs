@@ -14,6 +14,7 @@ use framebind_render::geometry::Size;
 use framebind_render::testing::reference::{ReferenceAtlases, render};
 
 mod anchors;
+mod codegen;
 mod failures;
 mod lines;
 mod measured;
@@ -21,7 +22,9 @@ mod ppm;
 
 use failures::{MAX_FAILURE_IMAGES, write_failure_images};
 use lines::{Golden, Kind, Line, host_triple};
-use measured::{AREA_TOLERANCE_PX, Measured, cost_fields, images_of, is_area, measure_all};
+use measured::{
+    AREA_TOLERANCE_PX, Measured, UNWEIGHTED, cost_fields, images_of, is_area, measure_all,
+};
 #[cfg(unix)]
 use ppm::write_ppm_in;
 use ppm::{image_dir, write_ppm};
@@ -128,11 +131,20 @@ fn every_scene_frame_matches_its_golden_hash() {
         };
         let size = format!("{}x{}", m.size[0], m.size[1]);
         let hash = format!("{:016x}", m.hash);
-        if (line.field("size"), line.field("hash")) == (Some(&size), Some(&hash)) {
+        let hash = codegen::as_recorded(&key, hash);
+        let glass = m.glass_hash.map(|hash| format!("{hash:016x}"));
+        let drawn = (Some(size.as_str()), Some(hash.as_str()), glass.as_deref());
+        let golden = (
+            line.field("size"),
+            line.field("hash"),
+            line.field("glass_hash"),
+        );
+        if drawn == golden {
             continue;
         }
-        let golden = (line.field("size"), line.field("hash"));
-        problems.push(format!("{key}: size {size} hash {hash}, golden {golden:?}"));
+        problems.push(format!(
+            "{key}: size, hash and glass hash {drawn:?}, golden {golden:?}"
+        ));
         failing.push(m);
     }
     let written = write_failure_images(&failing, MAX_FAILURE_IMAGES, images_of, write_ppm);
@@ -206,8 +218,15 @@ fn every_scene_has_a_modelled_cost() {
             };
             let have = modelled_ns(cost);
             let want = line.field("ns").and_then(|v| v.parse::<f64>().ok());
-            if line.fields.len() != 1 || want.is_none_or(|w| (w - have).abs() > tolerance) {
-                problems.push(format!("{key}: {have:.1} ns, golden {want:?}"));
+            // A frame with glass says that the pass has no weight; no other frame has the field.
+            let glass = m.glass_hash.map(|_| UNWEIGHTED);
+            let fields = 1 + usize::from(glass.is_some());
+            let marked = line.fields.len() == fields && line.field("glass") == glass;
+            if !marked || want.is_none_or(|w| (w - have).abs() > tolerance) {
+                let mark = line.field("glass");
+                problems.push(format!(
+                    "{key}: {have:.1} ns {glass:?}, golden {want:?} {mark:?}"
+                ));
             }
         }
     }
@@ -382,6 +401,7 @@ fn failing_step(step: usize, config: Config) -> Measured {
         dark: false,
         size: [1, 1],
         hash: 0,
+        glass_hash: None,
         hidden_writes: 0,
         cost: FrameCost::new(),
         staged: [FrameCost::new(); MODELLED_STAGES.len()],
@@ -558,4 +578,34 @@ fn a_failing_frame_is_written_as_a_ppm() {
     for tracked in ["crates", "screenshots", "docs"] {
         assert!(!path.starts_with(root.join(tracked)), "{path:?}");
     }
+}
+
+/// Every forge variant names a frame of the golden file and the hash it records there, so a
+/// re-recorded frame cannot leave a stale variant behind.
+#[test]
+fn forge_variants_name_the_recorded_hashes() {
+    if host_triple() != "aarch64-apple-darwin" {
+        return;
+    }
+    let golden = read_golden();
+    let images = host_lines(&golden, Kind::Image);
+    for (frame, recorded, forge) in codegen::FORGE_VARIANTS {
+        let line = images
+            .get(frame)
+            .unwrap_or_else(|| panic!("{frame}: no golden line"));
+        assert_eq!(line.field("hash"), Some(recorded), "{frame}");
+        assert_ne!(recorded, forge, "{frame}");
+    }
+}
+
+/// A forge hash maps to the recorded one only for its own frame.
+#[test]
+fn a_forge_variant_maps_only_its_own_frame() {
+    let (frame, recorded, forge) = codegen::FORGE_VARIANTS[0];
+    let other = codegen::FORGE_VARIANTS[1].0;
+    if host_triple() == "aarch64-apple-darwin" {
+        assert_eq!(codegen::as_recorded(frame, forge.to_owned()), recorded);
+    }
+    assert_eq!(codegen::as_recorded(other, forge.to_owned()), forge);
+    assert_eq!(codegen::as_recorded(frame, "0".repeat(16)), "0".repeat(16));
 }

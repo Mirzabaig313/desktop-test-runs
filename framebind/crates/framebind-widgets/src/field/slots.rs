@@ -3,13 +3,15 @@
 //! They are crate-private: [`TextField`] has no public option for them.
 
 use framebind_core::{
-    Align, BuildCx, Dimension, Direction, Edges, ElementId, EnabledValue, Justify, Key,
+    Align, BuildCx, Cursor, Dimension, Direction, Edges, ElementId, EnabledValue, Justify, Key,
     LayoutStyle, Memo, Modifiers, Offsets, Position, Role, Semantics, Visual, memo, signal,
     untrack,
 };
 
 use super::{Parts, Reader, TextField, edit, is_enabled};
 use crate::containers::hidden;
+use crate::focus_ring::focus_ring;
+use crate::hover::{Hover, blended};
 use crate::icons;
 use crate::theme::RADIUS;
 
@@ -93,8 +95,8 @@ pub(super) fn build_clear(
 }
 
 /// The button: an `x` in a circle as wide as the box is tall, pressed fill while a finger is on
-/// it, tapped over the look's target above and below. It empties the buffer and takes no focus,
-/// so a field that had the focus keeps it and its keyboard.
+/// it and `Hover` under a pointer, tapped over the look's target above and below. It empties the
+/// buffer and takes no focus, so a field that had the focus keeps it and its keyboard.
 fn clear_button(
     cx: &mut BuildCx,
     p: Parts,
@@ -102,7 +104,7 @@ fn clear_button(
     enabled: Option<EnabledValue>,
 ) -> ElementId {
     let (source, buffer) = (p.source, p.buffer);
-    let pressed = signal(false);
+    let (pressed, hover) = (signal(false), Hover::new());
     let root = cx.element();
     let glyph = cx.icon(icons::X, ICON_DP, move || {
         source.get().colors.on_surface_faint
@@ -130,16 +132,24 @@ fn clear_button(
         }
     });
     cx.bind_visual(root, move || {
-        let c = source.get().colors;
-        Visual::default()
-            .background(pressed.get().then_some(c.fill_pressed))
-            .radii([RADIUS.full; 4])
-            .focus_ring(c.primary)
+        let theme = source.get();
+        let c = theme.colors;
+        let hover = hover.strength(is_enabled(enabled));
+        let fill = if pressed.get() {
+            Some(c.fill_pressed)
+        } else {
+            blended(None, c.hover, hover)
+        };
+        let visual = Visual::default().background(fill).radii([RADIUS.full; 4]);
+        focus_ring(visual, &theme, c.get(theme.controls.search.fill))
     });
     if let Some(value) = enabled {
         cx.bind_enabled(root, value);
     }
     cx.on_press_change(root, move |down| pressed.set(down));
+    hover.follow_while(cx, root, move || is_enabled(enabled));
+    // A button, not text: the field's own cursor ends here.
+    cx.set_cursor(root, Cursor::Default);
     cx.on_tap(root, move || edit(buffer, |b| b.set_text("")));
     cx.bind_semantics(root, move || Semantics {
         role: Role::Button,

@@ -8,8 +8,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use super::{
-    adb, batch_name, cargo, cargo_ndk, check_batch_argument, curl, exe_name, gradlew, home,
-    is_absolute_entry, java, ndk, rust_probe, rustup, sdkmanager, split_path_list, zipalign,
+    adb, apple_tool, batch_name, cargo, cargo_ndk, check_batch_argument, curl, exe_name, gradlew,
+    home, is_absolute_entry, java, ndk, plist_buddy, rust_probe, rustup, sdkmanager, security,
+    split_path_list, xcode_select, xcodebuild, xcrun, zipalign,
 };
 use crate::exit::Outcome;
 use crate::pins::{BUILD_TOOLS_VERSION, NDK_VERSION};
@@ -310,6 +311,38 @@ fn curl_comes_from_the_path() {
 }
 
 #[test]
+fn the_mac_tools_come_from_the_absolute_path_entries() {
+    type Lookup = fn(&dyn crate::system::System) -> Option<PathBuf>;
+    let lookups: [(&str, Lookup); 4] = [
+        ("xcode-select", xcode_select),
+        ("xcodebuild", xcodebuild),
+        ("xcrun", xcrun),
+        ("security", security),
+    ];
+    for os in Os::ALL {
+        let at = places(os);
+        for (name, lookup) in lookups {
+            let mut fake = fake_with_path(os, &["bin", at.first, at.second]);
+            assert_eq!(lookup(&fake), None, "{os:?} {name}");
+            // A relative entry is skipped, and the first absolute entry that has it wins.
+            fake.executable(&tool(os, "bin", name))
+                .executable(&tool(os, at.second, name));
+            assert_eq!(
+                lookup(&fake),
+                Some(tool(os, at.second, name)),
+                "{os:?} {name}"
+            );
+            fake.executable(&tool(os, at.first, name));
+            assert_eq!(
+                lookup(&fake),
+                Some(tool(os, at.first, name)),
+                "{os:?} {name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn adb_comes_from_the_sdk_first() {
     for os in Os::ALL {
         let at = places(os);
@@ -535,4 +568,32 @@ fn a_refused_machine_path_exits_2() {
              safely (% \" ^ & | < > ! or a line break); move it to a path without one"
         )
     );
+}
+
+#[test]
+fn an_apple_tool_is_found_on_the_path() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.variable("PATH", "relative/bin:/one:/usr/bin")
+        .executable(Path::new("relative/bin/codesign"))
+        .executable(Path::new("/usr/bin/codesign"));
+    assert_eq!(
+        apple_tool(&fake, "codesign"),
+        Some(PathBuf::from("/usr/bin/codesign"))
+    );
+    assert_eq!(apple_tool(&fake, "zip"), None);
+}
+
+#[test]
+fn plist_buddy_is_found_on_the_path_first() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.variable("PATH", "/stub")
+        .executable(Path::new("/usr/libexec/PlistBuddy"));
+    assert_eq!(
+        plist_buddy(&fake),
+        Some(PathBuf::from("/usr/libexec/PlistBuddy"))
+    );
+    fake.executable(Path::new("/stub/PlistBuddy"));
+    assert_eq!(plist_buddy(&fake), Some(PathBuf::from("/stub/PlistBuddy")));
+    let empty = FakeSystem::new(Os::MacOs);
+    assert_eq!(plist_buddy(&empty), None);
 }

@@ -1,7 +1,9 @@
 //! The recorded public surface of a framework crate (shared by the `public_api` tests of
 //! `framebind-core`, `framebind-widgets`, `framebind-layout`, `framebind-text`,
 //! `framebind-render`, `framebind-test`, `framebind-look-glass`, `framebind-motion` and the
-//! plugin crate `framebind-plugin-https`): every `pub` item a crate's sources declare, every
+//! plugin crates `framebind-plugin-https`, `framebind-plugin-https-apple`,
+//! `framebind-plugin-connectivity` and `framebind-plugin-file-picker`): every `pub` item a
+//! crate's sources declare, every
 //! name a `pub use` exports, and the `pub` methods and associated constants, the `pub` fields
 //! and the variants of its public types,
 //! compared with a list checked in under `docs/public-api/`. Removing or renaming one fails
@@ -35,7 +37,8 @@
 //!
 //! ```sh
 //! for c in framebind-core framebind-widgets framebind-layout framebind-text framebind-render \
-//!     framebind-test framebind-look-glass framebind-motion framebind-plugin-https; do
+//!     framebind-test framebind-look-glass framebind-motion framebind-plugin-https \
+//!     framebind-plugin-https-apple framebind-plugin-connectivity framebind-plugin-file-picker; do
 //!     UPDATE_PUBLIC_API=1 cargo test -p $c --test public_api
 //! done
 //! ```

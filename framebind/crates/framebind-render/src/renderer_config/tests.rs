@@ -505,3 +505,32 @@ fn the_other_stages_leave_present_timing_alone() {
     assert!(config.is_stage_on(TIMING));
     assert_eq!(config.stage_choice(TIMING), StageChoice::Default);
 }
+
+#[test]
+fn a_new_config_prefers_the_default_backend() {
+    assert_eq!(
+        RendererConfig::new().backend_preference(),
+        BackendPreference::Default
+    );
+    assert_eq!(
+        RendererConfig::default().backend_preference(),
+        BackendPreference::default()
+    );
+}
+
+#[test]
+fn the_backend_preference_is_set_by_its_builder() {
+    let config = RendererConfig::new().with_backend_preference(BackendPreference::Vulkan);
+    assert_eq!(config.backend_preference(), BackendPreference::Vulkan);
+    // A later call replaces it; the other builders leave it alone, and it changes no stage.
+    let later = config
+        .with_backend_preference(BackendPreference::Direct3D)
+        .with_frame_report(true)
+        .with_lab_override(true);
+    assert_eq!(later.backend_preference(), BackendPreference::Direct3D);
+    for stage in [POSITION, CLAMPED, OPAQUE, TIMING] {
+        assert!(config.is_stage_on(stage), "{stage:?}");
+    }
+    assert!(!config.is_stage_on(PARTIAL));
+    assert!(!config.wants_frame_report());
+}

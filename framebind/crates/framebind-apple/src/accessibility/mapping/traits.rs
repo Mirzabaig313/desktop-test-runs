@@ -11,6 +11,7 @@ use accesskit::{Live, Role, Toggled};
 use accesskit_consumer::{NodeRef, common_filter};
 
 use super::filter::is_modal_group;
+use super::toggle_state;
 
 /// A set of accessibility traits, as bits of this crate's own.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -61,12 +62,6 @@ impl fmt::Debug for TraitSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "TraitSet({:#014b})", self.bits())
     }
-}
-
-/// The on or off state UIKit shows as a toggle: none for a radio, whose state is a choice. UIKit
-/// has no radio; a `UISegmentedControl` segment is a button with the selected trait.
-pub(super) fn toggle_state(node: &NodeRef) -> Option<Toggled> {
-    node.toggled().filter(|_| node.role() != Role::RadioButton)
 }
 
 /// Whether `node` is the chosen radio of its group, which UIKit marks as selected.

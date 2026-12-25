@@ -39,20 +39,35 @@ enum KeyPress {
     /// its own sends 0 as its character, as the header says. `isARepeat` is the repeat flag:
     /// AppKit sends a `keyDown` for each of the system's repeats of a held key.
     ///
-    /// The character is `charactersIgnoringModifiers`, which AppKit documents as the key's
-    /// characters with Shift applied and no other modifier: Option-e, a dead key on a US layout,
-    /// gives "e", so it is sent as `e` with the Option bit. It is read for a key down only.
+    /// The character is `character(of:)`'s.
     static func sample(of event: NSEvent) -> KeySample? {
         let modifiers = modifierBits(event.modifierFlags)
         if let code = code(ofVirtualKey: event.keyCode) {
             return KeySample(key: code, character: 0, modifiers: modifiers, isRepeat: event.isARepeat, soft: false)
         }
-        guard let scalars = event.charactersIgnoringModifiers?.unicodeScalars, scalars.count == 1,
-            let scalar = scalars.first, !functionKeyCharacters.contains(scalar.value)
-        else { return nil }
+        guard let scalar = character(of: event) else { return nil }
         return KeySample(
             key: Int32(FRAMEBIND_KEY_CHARACTER), character: scalar.value, modifiers: modifiers,
             isRepeat: event.isARepeat, soft: false)
+    }
+
+    /// The one character a key down stands for, nil when there is none, when there are several and
+    /// for a function key. It is read for a key down only.
+    ///
+    /// It is `charactersIgnoringModifiers`, which AppKit documents as the key's characters with
+    /// Shift applied and no other modifier: Option-e, a dead key on a US layout, gives "e", so it
+    /// is sent as `e` with the Option bit. With Command held it is what the layout gives for the
+    /// key with Command (and Shift): a layout that is not Latin gives its Latin letter there, so
+    /// Command-C is `c` on a Russian keyboard too, and every Latin layout gives its own letter.
+    static func character(of event: NSEvent) -> Unicode.Scalar? {
+        let flags = event.modifierFlags
+        let withCommand =
+            flags.contains(.command)
+            ? event.characters(byApplyingModifiers: flags.intersection([.command, .shift])) : nil
+        guard let scalars = (withCommand ?? event.charactersIgnoringModifiers)?.unicodeScalars,
+            scalars.count == 1, let scalar = scalars.first, !functionKeyCharacters.contains(scalar.value)
+        else { return nil }
+        return scalar
     }
 
     private static func code(ofVirtualKey key: UInt16) -> Int32? {

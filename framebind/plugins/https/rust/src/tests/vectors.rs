@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use framebind_core::plugin::Reader;
+use framebind_test::wire_vectors::hex_bytes;
 use zeroize::Zeroizing;
 
 use super::{allowing, checked, encoded, request_to, vector_config};
@@ -14,10 +15,13 @@ use crate::{HttpsConfig, Method, Request, RequestFault, wire};
 pub(super) const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
 /// The prefix of a request line's name.
-const REQUEST_PREFIX: &str = "request-";
+pub(super) const REQUEST_PREFIX: &str = "request-";
+
+/// The unsent request line whose fault is a header; every other one's is its path.
+pub(super) const UNSENT_EXPECT: &str = "unsent-expect";
 
 /// The prefix of an unsent request line's name.
-const UNSENT_PREFIX: &str = "unsent-";
+pub(super) const UNSENT_PREFIX: &str = "unsent-";
 
 /// The `name => hex` lines of the file, in file order.
 pub(super) fn lines() -> Vec<(&'static str, &'static str)> {
@@ -34,16 +38,7 @@ pub(super) fn lines() -> Vec<(&'static str, &'static str)> {
 
 /// `text` as bytes, from lowercase hex with two digits a byte.
 pub(super) fn from_hex(text: &str) -> Vec<u8> {
-    assert_eq!(text.len() % 2, 0, "{text}");
-    assert!(
-        text.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-        "{text}"
-    );
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("two hex digits, checked above"))
-        .collect()
+    hex_bytes(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
 
 fn header(request: Request, name: &str, value: &str) -> Request {
@@ -55,7 +50,7 @@ fn body(request: Request, bytes: &[u8]) -> Request {
 }
 
 /// The request each line's comment states, under the default configuration.
-fn request_named(name: &str) -> Option<Request> {
+pub(super) fn request_named(name: &str) -> Option<Request> {
     let items = "https://api.example.com/v1/items/7";
     Some(match name {
         "request-get-no-body" => {
@@ -90,7 +85,7 @@ fn request_named(name: &str) -> Option<Request> {
 }
 
 /// The file's `limits` configuration.
-fn limits_config() -> HttpsConfig {
+pub(super) fn limits_config() -> HttpsConfig {
     HttpsConfig {
         connect_timeout_ms: 5_000,
         deadline_ms: 20_000,
@@ -155,17 +150,26 @@ fn head_of(bytes: &[u8]) -> (u8, String, u16, String) {
 }
 
 #[test]
-fn every_unsent_vector_is_refused_as_a_path() {
+fn every_unsent_vector_is_refused_by_its_fault() {
     let config = vector_config();
     let unsent: Vec<_> = lines()
         .into_iter()
         .filter(|(name, _)| name.starts_with(UNSENT_PREFIX))
         .collect();
-    assert_eq!(unsent.len(), 6);
+    assert_eq!(unsent.len(), 7);
     for (name, hex) in unsent {
         let bytes = from_hex(hex);
         let (method, host, port, path) = head_of(&bytes);
         assert_eq!(method, 0, "{name} is a GET");
+        let expect = [(
+            "Expect".to_owned(),
+            Zeroizing::new("100-continue".to_owned()),
+        )];
+        let (headers, fault) = if name == UNSENT_EXPECT {
+            (&expect[..], RequestFault::Header)
+        } else {
+            (&[][..], RequestFault::Path)
+        };
         // The whole line is that GET under the default configuration and nothing more, written
         // as if no check ran.
         let unchecked = Checked {
@@ -173,7 +177,7 @@ fn every_unsent_vector_is_refused_as_a_path() {
             host: &host,
             port,
             path: &path,
-            headers: &[],
+            headers,
             kept: &[],
             body: None,
             connect_timeout_ms: config.connect_timeout_ms,
@@ -186,12 +190,12 @@ fn every_unsent_vector_is_refused_as_a_path() {
         } else {
             format!("https://{host}:{port}{path}")
         };
-        let request = request_to(Method::Get, &url);
-        assert_eq!(
-            encoded(&request, &config),
-            Err(RequestFault::Path),
-            "{name}"
-        );
+        let request = headers
+            .iter()
+            .fold(request_to(Method::Get, &url), |request, (name, value)| {
+                header(request, name, value)
+            });
+        assert_eq!(encoded(&request, &config), Err(fault), "{name}");
     }
 }
 

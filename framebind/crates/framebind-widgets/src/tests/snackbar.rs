@@ -619,3 +619,30 @@ fn press_at(app: &mut App, (x, y): (f32, f32), down: i64, up: i64) {
     app.pointer(PointerEvent::touch(PointerPhase::Down, 0, x, y, down));
     app.pointer(PointerEvent::touch(PointerPhase::Up, 0, x, y, up));
 }
+
+/// The bottom of the snackbar "Saved" in a host inside a `bars_inset` whose end is `bar_dp`.
+fn snackbar_bottom(bar_dp: f32) -> f64 {
+    let mut app = framebind_test::TestApp::new(move || {
+        let inset = signal(crate::ContentInset::new(0.0, bar_dp));
+        crate::bars_inset(inset, || snackbar_host(column((text("Page"),)).grow(1.0)))
+    });
+    app.update(|| show_snackbar("Saved"));
+    app.settle();
+    let tree = app.tree();
+    let (_, node) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.value() == Some("Saved"))
+        .expect("the snackbar shows");
+    node.bounds().expect("placed").y1
+}
+
+/// A snackbar rests above a bar that floats over the screen's bottom, not under it.
+#[test]
+fn a_snackbar_rests_above_a_floating_bar() {
+    let (free, under_bar) = (snackbar_bottom(0.0), snackbar_bottom(100.0));
+    assert!(
+        (free - under_bar - 100.0).abs() < 0.5,
+        "{free} and {under_bar}"
+    );
+}

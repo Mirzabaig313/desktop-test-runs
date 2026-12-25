@@ -65,7 +65,7 @@ fn lab_page_reads_as_its_sections() {
             "{id:?}"
         );
     }
-    assert_eq!(list_size(&trees, "Calibration"), Some(7));
+    assert_eq!(list_size(&trees, "Calibration"), Some(9));
     for name in ["Runs", "Frame", "Calibration", "S1 List"] {
         // The visible label is hidden, so the section is read once.
         for u in &trees {
@@ -169,7 +169,7 @@ fn frame_rows_open_their_frames() {
 fn the_calibration_scenes_share_one_list() {
     let mut p = lab();
     let trees = trees_from_top(&mut p);
-    assert_eq!(list_size(&trees, "Calibration"), Some(7));
+    assert_eq!(list_size(&trees, "Calibration"), Some(9));
     for c in Calibration::ALL {
         let label = frame_label(SceneId::Calibration(c), 0);
         let seen = trees.iter().any(|u| {

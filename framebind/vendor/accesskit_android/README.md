@@ -1,25 +1,62 @@
-# AccessKit Android adapter
+# framebind-accesskit-android
 
-This is the Android adapter for [AccessKit](https://accesskit.dev/).
+A fork of [`accesskit_android`](https://crates.io/crates/accesskit_android) 0.9.1, the Android
+adapter of [AccessKit](https://accesskit.dev/). It is AccessKit's code, written by the AccessKit
+contributors, with a set of changes that [Framebind](https://github.com/Framebind/Framebind), a
+Rust GPU UI framework, needs. It is not an AccessKit release, and the AccessKit project does not
+maintain it: report a problem with this crate to Framebind.
 
-This adapter is implemented in two layers:
+- **Based on:** `accesskit_android` 0.9.1, AccessKit commit
+  `f3026222559c7f5f46d8f25cb7404de68eb149f0`, folder `adapters/android`. The fork's own version
+  number says nothing about the upstream version.
+- **Changes:** [PATCHES.md](PATCHES.md) lists each one, with its reason and its tests.
+  [CHANGELOG.md](CHANGELOG.md) is upstream's, up to 0.9.1.
 
-* The `Adapter` struct is the core low-level adapter. It provides maximum flexibility in the application threading model, the interface between Java and native code, and the implementation of action callbacks, at the expense of requiring its caller to provide glue code.
-* The `InjectingAdapter` struct injects accessibility into an arbitrary Android view without requiring the view class to be modified, at the expense of depending on a specific Java class and providing less flexibility in the aspects listed above.
+## Why it exists
 
-The most convenient way to use `InjectingAdapter` is to embed a precompiled `.dex` file containing the associated Java class and its inner classes into the native code. This approach requires the `embedded-dex` Cargo feature.
+`framebind-android` calls functions that upstream does not have, and Android's screen reader,
+TalkBack, needs information that upstream does not pass on: the size of a list and the position
+of an item in it, a text field's hint and error, the value of a progress bar or a slider, a partly
+checked checkbox, and a mark on the nodes and events of an app with sensitive data. Cargo's
+`[patch]` works only in the workspace that declares it, so an app that takes Framebind from
+crates.io would get the upstream crate. A crate with a name of its own reaches every app.
 
-## Example
+## How long it stays
 
-The `examples/` directory contains a runnable example built on the low-level `Adapter`:
+Until upstream has these changes. A new Framebind release then depends on `accesskit_android`
+again, and after it the versions of this crate are yanked: a project with a lock file keeps
+building, and a new one gets the newer Framebind. If you do not use Framebind, use upstream's
+crate.
 
-### Running the example
+## Use
 
-Install [cargo-ndk](https://github.com/bbqsrc/cargo-ndk) (version 4 or later) and the Rust target for your device, e.g. `rustup target add aarch64-linux-android`. The Android SDK must be discoverable by Gradle (through `ANDROID_HOME` or a `local.properties` file), and cargo-ndk needs an NDK, which it finds inside the SDK or through `ANDROID_NDK_HOME`. Then, with a device connected or an emulator running:
+The package is `framebind-accesskit-android`; the library in it keeps upstream's name:
 
-```sh
-cd examples/showcase_app
-./gradlew installDebug
+```rust
+use accesskit_android::{Adapter, PlatformAction, QueuedEvents};
 ```
 
-By default, the Rust library is only built for `arm64-v8a`. Pass `-PrustAbis=arm64-v8a,x86_64` to build for additional ABIs, such as for an emulator on an x86-64 host. The project can also be opened in Android Studio.
+A package that also depends on upstream's `accesskit_android` itself has to rename one of the two
+(`other_name = { package = "...", version = "..." }`), as both libraries have the same name. Their
+types are different types. Two packages of one app can use one each.
+
+`Adapter` is the low-level adapter, which Framebind uses. `InjectingAdapter` wraps it, so it has
+this fork's behaviour too; its own code is upstream's, without the `embedded-dex` feature: the
+application package must hold the Java class `dev.accesskit.android.Delegate`, whose source is in
+`adapters/android/java` of the [AccessKit repository](https://github.com/AccessKit/accesskit).
+
+## Licence
+
+`(MIT OR Apache-2.0) AND BSD-3-Clause`.
+
+- AccessKit's code, copyright the AccessKit Authors, is under either of the Apache License,
+  Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) or the MIT licence ([LICENSE-MIT](LICENSE-MIT)),
+  at your option. The changes of this fork are under the same terms.
+- `src/inject.rs` is derived in part from jni-rs, copyright 2016 Prevoty, Inc. and jni-rs
+  contributors, under the same two licences.
+- `src/node.rs` is derived in part from Chromium, copyright 2018 The Chromium Authors, and
+  `src/adapter.rs` and `src/event.rs` from the Flutter engine, copyright 2013 The Flutter Authors,
+  under the BSD 3-Clause License ([LICENSE.chromium](LICENSE.chromium)).
+
+The licence files are the ones of the AccessKit repository, unchanged, and each source file keeps
+its own copyright lines.

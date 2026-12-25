@@ -8,7 +8,7 @@ use framebind_text::Motion;
 #[cfg(doc)]
 use framebind_text::EditBuffer;
 
-use super::{Key, MenuAction, Modifiers};
+use super::{FieldKeyRules, Key, MenuAction, Modifiers};
 
 /// What a key does in the focused field. `None`: not handled. `Debug` hides the character of
 /// an `Insert` (rule 7: it is typed text).
@@ -51,7 +51,18 @@ impl fmt::Debug for KeyCommand {
 /// Maps a key to its command, as Android's `ArrowKeyMovementMethod` and `TextView` shortcuts
 /// do: Ctrl with the arrows moves by word, with Home/End to the text's ends; Ctrl+A/C/X/V are
 /// menu actions; Enter is the action in a one-line field and a newline in a multiline one.
-pub(crate) fn key_command(key: Key, mods: Modifiers, multiline: bool) -> Option<KeyCommand> {
+/// `rules` adds what only some platforms have.
+pub(crate) fn key_command(
+    key: Key,
+    mods: Modifiers,
+    multiline: bool,
+    rules: FieldKeyRules,
+) -> Option<KeyCommand> {
+    if rules.clipboard_keys
+        && let Some(action) = clipboard_key(key, mods)
+    {
+        return Some(KeyCommand::Menu(action));
+    }
     let shift = mods.shift;
     let word = mods.ctrl;
     Some(match key {
@@ -76,6 +87,8 @@ pub(crate) fn key_command(key: Key, mods: Modifiers, multiline: bool) -> Option<
         | Key::PageDown
         | Key::Insert
         | Key::F(_) => return None,
+        // Before Ctrl's: Ctrl and Alt with a character is a shortcut of the app's, not Copy.
+        Key::Char(_) if mods.alt && rules.alt_shortcuts => return None,
         Key::Char(c) if mods.ctrl => match c.to_ascii_lowercase() {
             'a' => KeyCommand::Menu(MenuAction::SelectAll),
             'c' => KeyCommand::Menu(MenuAction::Copy),
@@ -88,6 +101,25 @@ pub(crate) fn key_command(key: Key, mods: Modifiers, multiline: bool) -> Option<
         Key::Char(c) if c.is_control() => return None,
         Key::Char(c) => KeyCommand::Insert(c),
     })
+}
+
+/// The menu action of a clipboard key older than Ctrl+C, Ctrl+X and Ctrl+V, pressed with exactly
+/// its modifier ([`FieldKeyRules::clipboard_keys`]).
+fn clipboard_key(key: Key, mods: Modifiers) -> Option<MenuAction> {
+    let only_shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    let only_ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    match key {
+        Key::Insert if mods == only_shift => Some(MenuAction::Paste),
+        Key::Insert if mods == only_ctrl => Some(MenuAction::Copy),
+        Key::Delete if mods == only_shift => Some(MenuAction::Cut),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

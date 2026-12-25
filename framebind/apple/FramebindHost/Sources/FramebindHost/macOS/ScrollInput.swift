@@ -92,6 +92,8 @@ extension HostView {
     private static let pointsPerLine: CGFloat = 10
 
     /// Every scroll event that reaches the view:
+    /// - fingers that come to rest on the trackpad (`.mayBegin`) are told as they are, so a glide
+    ///   under the pointer stops;
     /// - a momentum event (after the fingers lift) is dropped: the host glides from the end's
     ///   velocity;
     /// - an event with no phase is a wheel notch, one `FRAMEBIND_SCROLL_STEP`;
@@ -103,6 +105,10 @@ extension HostView {
     /// or in the framework turns them again. The host decides whether a trackpad scroll is a
     /// scroll or a Back swipe (`framebind_host_trackpad_back`); this sends the same calls for both.
     override func scrollWheel(with event: NSEvent) {
+        if event.phase.contains(.mayBegin) {
+            fingersRested(event)
+            return
+        }
         guard event.momentumPhase.isEmpty else { return }
         if event.phase.isEmpty {
             wheelStep(event)
@@ -124,6 +130,14 @@ extension HostView {
                 timeNanoseconds: FrameDriver.nanoseconds(ofSeconds: CACurrentMediaTime()) ?? 0))
     }
 
+    /// Fingers rest on the trackpad and have not moved: one `FRAMEBIND_SCROLL_TOUCH_DOWN`, which
+    /// starts no scroll. When they lift without moving AppKit sends `.cancelled`, which then has
+    /// nothing to cancel. A scroll whose end never came is cancelled first.
+    private func fingersRested(_ event: NSEvent) {
+        cancelScroll()
+        sendScroll(ScrollInputPhase.touchDown, event, delta: .zero)
+    }
+
     private func wheelStep(_ event: NSEvent) {
         let perLine = event.hasPreciseScrollingDeltas ? 1 : Self.pointsPerLine
         let delta = CGPoint(x: event.scrollingDeltaX * perLine, y: event.scrollingDeltaY * perLine)
@@ -133,9 +147,7 @@ extension HostView {
 
     /// `.began` starts a gesture and its moves count, `.changed` is a move, `.ended` the last
     /// move and an end with the release velocity, `.cancelled` a cancel (which the host takes as
-    /// an end with no velocity, and as a cancelled Back swipe). `.mayBegin` (fingers down, not
-    /// moved) and `.stationary` send nothing, so fingers that come to rest on the trackpad during
-    /// a glide do not stop it: the header has no phase for that.
+    /// an end with no velocity, and as a cancelled Back swipe). `.stationary` sends nothing.
     private func trackpadScrolled(_ event: NSEvent) {
         if event.phase.contains(.began) {
             scrollGesture.reset()
@@ -192,5 +204,6 @@ enum ScrollInputPhase {
     static let update = Int32(FRAMEBIND_SCROLL_UPDATE)
     static let end = Int32(FRAMEBIND_SCROLL_END)
     static let cancel = Int32(FRAMEBIND_SCROLL_CANCEL)
+    static let touchDown = Int32(FRAMEBIND_SCROLL_TOUCH_DOWN)
 }
 #endif

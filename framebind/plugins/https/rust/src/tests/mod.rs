@@ -1,11 +1,11 @@
-use std::sync::{Mutex, PoisonError};
-use std::thread;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use framebind_core::BuildCx;
-use framebind_core::plugin::{Payload, PluginError, Writer};
+use framebind_core::plugin::{Payload, TestNative, Writer};
 use framebind_test::TestApp;
 use framebind_test::free_spy::FreeSpy;
+use framebind_test::plugin;
 use zeroize::Zeroizing;
 
 use crate::config::CheckedConfig;
@@ -17,7 +17,10 @@ mod config;
 mod decode;
 mod errors;
 mod logging;
+mod platform;
 mod request;
+mod running;
+mod task;
 mod vectors;
 
 // Counts the blocks freed while they still hold a marker text, so a test can see that a reply's
@@ -25,13 +28,9 @@ mod vectors;
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// A timeout no test reaches: the calls end by their answer or a refusal.
-const LONG: Duration = Duration::from_secs(30);
-
-/// An app with a bare root.
-fn app() -> TestApp {
-    TestApp::new(|| |cx: &mut BuildCx| cx.element())
-}
+/// How long a test waits for another thread before it fails instead of hanging; no call in these
+/// tests takes it.
+const HANG_GUARD: Duration = Duration::from_secs(10);
 
 /// A configuration that allows `hosts`, with the default limits.
 fn allowing(hosts: &[&str]) -> HttpsConfig {
@@ -48,7 +47,27 @@ fn make_in(app: &mut TestApp, config: HttpsConfig) -> Result<Https, ConfigError>
 
 /// `Https::new(config)`, inside the runtime of a new app.
 fn make(config: HttpsConfig) -> Result<Https, ConfigError> {
-    make_in(&mut app(), config)
+    make_in(&mut TestApp::bare(), config)
+}
+
+/// An app with `TestNative` installed by `set_answers`, and its client made from `config`.
+fn client_with(
+    config: HttpsConfig,
+    set_answers: impl FnOnce(&TestNative),
+) -> (TestApp, Arc<TestNative>, Https) {
+    let mut app = TestApp::bare();
+    let native = app.install_native(set_answers);
+    let https = make_in(&mut app, config).expect("accepted");
+    (app, native, https)
+}
+
+/// An app with a `TestNative` that answers nothing, behind an announcing native side, and its
+/// client made from `config`: the receiver gets one message per message the native side gets.
+fn announcing_client(config: HttpsConfig) -> (TestApp, Arc<TestNative>, Https, Receiver<()>) {
+    let mut app = TestApp::bare();
+    let (native, announced) = app.install_announcing_native(|_| {});
+    let https = make_in(&mut app, config).expect("accepted");
+    (app, native, https, announced)
 }
 
 /// The checked (host, port) pairs of a configuration that must be accepted.
@@ -88,20 +107,7 @@ fn encoded(request: &Request, config: &CheckedConfig) -> Result<Vec<u8>, Request
 /// call returns, which holds `reply`'s own buffer (same address and capacity). The app and the
 /// fake native side are gone when it returns, so they free nothing later.
 fn delivered(reply: Vec<u8>) -> Payload {
-    let mut app = app();
-    let answer = Mutex::new(Some(reply));
-    app.install_native(move |native| {
-        native.answer(CHANNEL.name(), move |_, _| {
-            let mut answer = answer.lock().unwrap_or_else(PoisonError::into_inner);
-            answer.take().ok_or(PluginError::BadMessage)
-        });
-    });
-    let channel = app.update(|| CHANNEL.blocking());
-    // A blocking call on the UI thread trips a debug assertion.
-    thread::spawn(move || channel.call(wire::SEND, Vec::new(), LONG))
-        .join()
-        .expect("the caller returns")
-        .expect("the fake native side answers")
+    plugin::delivered(CHANNEL, wire::SEND, reply)
 }
 
 /// A reply with status 200, the kept values `values` and `body`, written field by field.

@@ -294,7 +294,8 @@ fn drain_one(host: &mut Host) -> Option<ime::Request> {
 /// field. The host makes no `String` of its own for either: the text the keyboard call needs
 /// is the only heap copy, and the core wipes it. Counted exactly (rule 11): the held accent's
 /// call, and the commit that follows it, which had made a second copy of the character
-/// (one `String`, two heap operations) before the host encoded it into a stack buffer.
+/// (one `String`, two heap operations) before the host encoded it into a stack buffer. 97 and
+/// 96 before effect and memo reruns kept their lists' room (2026-12-17).
 #[test]
 fn a_dead_key_composes_without_a_heap_copy() {
     let (mut host, _probe, buffer) = focused_field(true);
@@ -307,7 +308,7 @@ fn a_dead_key_composes_without_a_heap_copy() {
     assert_eq!(text_of(&mut host, buffer), "é");
     assert_eq!(
         (held, composed),
-        (97, 96),
+        (27, 26),
         "heap operations of the two calls"
     );
 }

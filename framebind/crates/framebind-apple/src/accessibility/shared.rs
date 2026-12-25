@@ -2,9 +2,9 @@
 //! the view's address, the bounded action queue, the flags of the action path, and the shell's
 //! hook.
 //!
-//! UIKit calls an element outside any export, so an element reaches the tree and the other
+//! The system calls an element outside any export, so an element reaches the tree and the other
 //! elements only through a `Weak<Shared>`. Every borrow here is a `try_borrow`: a read that
-//! finds a borrow held answers nothing, and no panic reaches UIKit. No borrow is held while the
+//! finds a borrow held answers nothing, and no panic reaches the system. No borrow is held while the
 //! hook runs, and an element leaves the map under a borrow but is dropped after it, since an
 //! element's drop can read the map.
 
@@ -16,6 +16,8 @@ use std::ptr::NonNull;
 
 use accesskit::{Action, NodeId, TreeId};
 use accesskit_consumer::Tree;
+
+use super::mapping::ElementRule;
 
 /// Element actions that wait for the next flush, at most. A person acts far slower than the
 /// main queue turns, so a full queue means the flush is not running: the newest action is
@@ -64,6 +66,9 @@ pub(crate) struct Shared<E> {
     deactivated: Cell<bool>,
     flush_scheduled: Cell<bool>,
     retry_wanted: Cell<bool>,
+    /// An action of the last flush changed the app, or panicked and may have. It is here and not
+    /// in the flush's answer, so a panic in a later action does not take it away.
+    frame_wanted: Cell<bool>,
     /// Questions and element methods running now.
     busy: Cell<u32>,
 }
@@ -83,6 +88,7 @@ impl<E> Default for Shared<E> {
             deactivated: Cell::new(false),
             flush_scheduled: Cell::new(false),
             retry_wanted: Cell::new(false),
+            frame_wanted: Cell::new(false),
             busy: Cell::new(0),
         }
     }
@@ -100,6 +106,20 @@ impl<E> Drop for Question<'_, E> {
         self.shared.busy.set(busy);
         if busy == 0 && self.shared.retry_wanted.replace(false) {
             self.shared.call_hook();
+        }
+    }
+}
+
+/// Held while a flush runs the queued actions. On drop, a panic's unwind included, it asks for
+/// another flush when actions still wait: a panic leaves those behind it in the queue.
+pub(super) struct Running<'a, E> {
+    shared: &'a Shared<E>,
+}
+
+impl<E> Drop for Running<'_, E> {
+    fn drop(&mut self) {
+        if self.shared.queued() > 0 {
+            self.shared.schedule();
         }
     }
 }
@@ -169,6 +189,7 @@ impl<E> Shared<E> {
     }
 
     /// Notes the element VoiceOver's cursor is on, or none.
+    #[cfg(any(test, target_os = "ios"))]
     pub(crate) fn set_platform_focus(&self, node: Option<NodeId>) {
         self.platform_focus.set(node);
     }
@@ -181,6 +202,37 @@ impl<E> Shared<E> {
     /// Pixels per point.
     pub(crate) fn scale(&self) -> f64 {
         self.scale.get()
+    }
+}
+
+/// Clones of a kept element: for a platform's object, one more reference to it.
+impl<E: Clone> Shared<E> {
+    /// The element of `node`: the one the map keeps, or the one `make` gives, kept. `None` for the
+    /// root (the view stands for it), a node the tree lacks or hides (a kept element too: a node
+    /// that turned hidden keeps its element until it leaves the tree, but is not handed out),
+    /// while the tree or the map is borrowed, and when `make` gives none. No borrow is held while
+    /// `make` runs, and an element the new one replaces is dropped after the borrow.
+    pub(crate) fn element_or_make(
+        &self,
+        node: NodeId,
+        make: impl FnOnce() -> Option<E>,
+    ) -> Option<E> {
+        let listed = self.read_tree(|tree| {
+            tree.state()
+                .node_by_tree_local_id(node, TreeId::ROOT)
+                .is_some_and(|found| {
+                    !found.is_root() && ElementRule::of(&found) != ElementRule::Hidden
+                })
+        })?;
+        if !listed {
+            return None;
+        }
+        if let Some(kept) = self.read_elements(|map| map.get(&node).cloned())? {
+            return Some(kept);
+        }
+        let element = make()?;
+        self.insert_element(node, element.clone())
+            .then_some(element)
     }
 }
 
@@ -259,6 +311,23 @@ impl<E> Shared<E> {
         self.retry_wanted.set(true);
     }
 
+    /// Marks the queued actions as running, until the guard drops.
+    pub(super) fn running(&self) -> Running<'_, E> {
+        Running { shared: self }
+    }
+
+    /// Runs one action. A frame is wanted when it answers true, and when it panics.
+    pub(super) fn run_action(&self, action: impl FnOnce() -> bool) {
+        let before = self.frame_wanted.replace(true);
+        let wanted = action();
+        self.frame_wanted.set(before || wanted);
+    }
+
+    /// Whether an action wants a frame, and forgets it.
+    pub(super) fn take_frame_wanted(&self) -> bool {
+        self.frame_wanted.replace(false)
+    }
+
     pub(super) fn begin_flush(&self) {
         self.flush_scheduled.set(false);
     }
@@ -279,8 +348,9 @@ impl<E> Shared<E> {
         }
     }
 
-    /// Takes the tree and every element out, and drops them after the borrows.
-    pub(super) fn drop_tree(&self) {
+    /// Takes the tree and every element out. The tree is dropped after the borrows; the elements
+    /// are the caller's to drop, with no borrow held.
+    pub(super) fn drop_tree(&self) -> HashMap<NodeId, E> {
         let (tree, elements) = (self.tree.try_borrow_mut(), self.elements.try_borrow_mut());
         // The glue drops the tree from its own calls only (the background, a lock, a
         // deactivation, its drop), which run inside an export, and an element method never
@@ -294,18 +364,16 @@ impl<E> Shared<E> {
         let elements = elements.ok().map(|mut map| std::mem::take(&mut *map));
         self.platform_focus.set(None);
         drop(tree);
-        drop(elements);
+        elements.unwrap_or_default()
     }
 
-    /// Takes the elements of `removed` out of the map, and drops them after the borrow. An id
-    /// with no element is ignored.
-    pub(super) fn drop_elements(&self, removed: &[NodeId]) {
+    /// Takes the elements of `removed` out of the map, for the caller to drop with no borrow held.
+    /// An id with no element is ignored.
+    pub(super) fn take_elements(&self, removed: &[NodeId]) -> Vec<E> {
         let Ok(mut map) = self.elements.try_borrow_mut() else {
-            return;
+            return Vec::new();
         };
-        let gone: Vec<E> = removed.iter().filter_map(|id| map.remove(id)).collect();
-        drop(map);
-        drop(gone);
+        removed.iter().filter_map(|id| map.remove(id)).collect()
     }
 
     fn schedule(&self) {
@@ -334,6 +402,10 @@ impl<E> Shared<E> {
 
     pub(crate) fn retry_wanted(&self) -> bool {
         self.retry_wanted.get()
+    }
+
+    pub(crate) fn frame_wanted(&self) -> bool {
+        self.frame_wanted.get()
     }
 
     pub(crate) fn hold_elements(&self) -> RefMut<'_, HashMap<NodeId, E>> {

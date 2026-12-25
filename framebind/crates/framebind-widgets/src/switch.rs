@@ -14,9 +14,11 @@ use framebind_core::{
 use crate::TextValue;
 use crate::containers::{fill_parent, hidden};
 use crate::controls::ToggleShape;
+use crate::focus_ring::{focus_ring, hugging_focus_ring};
+use crate::hover::{Hover, blended};
 use crate::look::{ThemeSource, theme_source};
 use crate::theme::{ColorRole, SPACE, Theme, TypeRole};
-use crate::toggle_box::{box_visual, draw_check};
+use crate::toggle_box::{BoxState, box_visual, draw_check};
 
 /// A disabled control's opacity, track and knob together; a disabled row dims its text too.
 const DISABLED_OPACITY: f32 = 0.45;
@@ -161,21 +163,31 @@ struct Shared {
     enabled: Option<EnabledValue>,
     source: ThemeSource,
     pressed: Signal<bool>,
+    hover: Hover,
+    /// The control is a row: the row shows the pointer, not its track.
+    in_row: bool,
 }
 
 impl Shared {
-    fn new(cx: &mut BuildCx, options: Options) -> Self {
+    fn new(cx: &mut BuildCx, options: Options, in_row: bool) -> Self {
         Shared {
             toggled: options.toggled,
             on_change: options.on_change.map(|f| Rc::new(RefCell::new(f))),
             enabled: options.enabled,
             source: theme_source(cx),
             pressed: signal(false),
+            hover: Hover::new(),
+            in_row,
         }
     }
 
     fn is_usable(&self) -> bool {
         self.on_change.is_some() && self.enabled.is_none_or(EnabledValue::get)
+    }
+
+    /// Whether the pointer shows on the control: an on track keeps its fill.
+    fn shows_hover(&self) -> bool {
+        self.is_usable() && (self.in_row || !(self.toggled)())
     }
 
     fn opacity(&self) -> f32 {
@@ -190,7 +202,7 @@ impl Shared {
 impl View for Switch {
     fn build(self, cx: &mut BuildCx) -> ElementId {
         let Switch { label, options } = self;
-        let shared = Shared::new(cx, options);
+        let shared = Shared::new(cx, options, false);
         let track = build_track(cx, &shared, true);
         bind_target_reach(cx, track, shared.source);
         wire_input(cx, track, &shared);
@@ -213,7 +225,7 @@ impl View for SwitchRow {
             subtitle,
             options,
         } = self;
-        let shared = Shared::new(cx, options);
+        let shared = Shared::new(cx, options, true);
         let root = cx.element();
         let words = build_words(cx, &shared, &title, subtitle.as_ref());
         let track = build_track(cx, &shared, false);
@@ -234,9 +246,9 @@ impl View for SwitchRow {
     }
 }
 
-/// The tap that toggles `e`, its press state, and the gate of the enabled value. A control
-/// without an `on_change` has no tap and no press state, so it is no focus stop and never looks
-/// pressed.
+/// The tap that toggles `e`, its press and hover states, and the gate of the enabled value. A
+/// control without an `on_change` has no tap and neither state, so it is no focus stop and never
+/// looks pressed or hovered.
 fn wire_input(cx: &mut BuildCx, e: ElementId, shared: &Shared) {
     if let Some(value) = shared.enabled {
         cx.bind_enabled(e, value);
@@ -246,6 +258,10 @@ fn wire_input(cx: &mut BuildCx, e: ElementId, shared: &Shared) {
     };
     let pressed = shared.pressed;
     cx.on_press_change(e, move |down| pressed.set(down));
+    let shown = shared.clone();
+    shared
+        .hover
+        .follow_while(cx, e, move || shown.shows_hover());
     let toggled = Rc::clone(&shared.toggled);
     cx.on_tap(e, move || {
         let next = !toggled();
@@ -276,21 +292,28 @@ fn build_track(cx: &mut BuildCx, shared: &Shared, alone: bool) -> ElementId {
 }
 
 /// The track's or the box's look: the fill by state, the shape's corners, the focus ring and the
-/// opacity.
+/// opacity. Under the pointer an off track goes to `SwitchOffHover`; an on one keeps its fill, as
+/// no role holds a hover step of `SwitchOn`. In a row the row shows the hover, not the track.
 fn track_visual(shared: &Shared, alone: bool) -> Visual {
     let theme = shared.source.get();
     let (c, controls) = (theme.colors, theme.controls);
     let on = (shared.toggled)();
-    let visual = Visual::default()
-        .focus_ring(c.focus)
-        .focus_ring_width(controls.focus_ring_width)
-        .focus_ring_offset(controls.focus_ring_offset)
-        .focus_ring_gap(controls.focus_ring_gap.then_some(c.surface))
-        .opacity(if alone { shared.opacity() } else { 1.0 });
+    let visual = Visual::default().opacity(if alone { shared.opacity() } else { 1.0 });
+    let visual = focus_ring(visual, &theme, c.surface);
+    let hover = shared.hover.strength(alone && shared.shows_hover());
     if controls.toggle_shape == ToggleShape::Checkbox {
-        return box_visual(visual, &c, on, shared.pressed.get());
+        let state = BoxState {
+            filled: on,
+            pressed: shared.pressed.get(),
+            hover,
+        };
+        return box_visual(visual, &c, state);
     }
-    let fill = if on { c.switch_on } else { c.switch_off };
+    let fill = if on {
+        Some(c.switch_on)
+    } else {
+        blended(Some(c.switch_off), c.switch_off_hover, hover)
+    };
     visual
         .background(fill)
         .radii([controls.switch.track_height / 2.0; 4])
@@ -460,8 +483,8 @@ fn word(
 }
 
 /// The row's layout (the list's row height, padding at the sides, the track at the end), and its
-/// look: no fill at rest, `FillPressed` while pressed, the focus ring hugging the row, and the
-/// opacity of a disabled control.
+/// look: no fill at rest, `Hover` under the pointer, `FillPressed` while pressed, the focus ring
+/// hugging the row, and the opacity of a disabled control.
 fn bind_row_look(cx: &mut BuildCx, root: ElementId, shared: &Shared, two_lines: bool) {
     let source = shared.source;
     cx.bind_layout(root, move || {
@@ -488,15 +511,13 @@ fn bind_row_look(cx: &mut BuildCx, root: ElementId, shared: &Shared, two_lines: 
     let shared = shared.clone();
     cx.bind_visual(root, move || {
         let theme = shared.source.get();
-        let fill = shared
-            .pressed
-            .get()
-            .then_some(theme.colors.get(ColorRole::FillPressed));
-        Visual::default()
-            .background(fill)
-            .focus_ring(theme.colors.focus)
-            .focus_ring_width(theme.controls.focus_ring_width)
-            .focus_ring_offset(0.0)
-            .opacity(shared.opacity())
+        let hover = shared.hover.strength(shared.shows_hover());
+        let fill = if shared.pressed.get() {
+            Some(theme.colors.fill_pressed)
+        } else {
+            blended(None, theme.colors.hover, hover)
+        };
+        let visual = Visual::default().background(fill).opacity(shared.opacity());
+        hugging_focus_ring(visual, &theme)
     });
 }

@@ -520,7 +520,11 @@ fn the_scene_before_the_last_becomes_the_spare_emptied() {
     kept.keep(scene(1), Rgba(2, 0, 0, 255));
     let spare = kept.spare.take().expect("the first scene comes back");
     assert!(spare.is_empty());
-    assert!(spare.capacities()[1] >= 100, "its memory is kept");
+    let quads = crate::scene::Kind::Quad.index();
+    assert!(spare.capacities()[quads] >= 100, "its memory is kept");
     let (last, clear) = kept.last.as_ref().expect("the newest scene stays");
-    assert_eq!((last.instance_counts()[1], *clear), (1, Rgba(2, 0, 0, 255)));
+    assert_eq!(
+        (last.instance_counts()[quads], *clear),
+        (1, Rgba(2, 0, 0, 255))
+    );
 }

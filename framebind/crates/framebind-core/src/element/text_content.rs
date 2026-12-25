@@ -7,7 +7,7 @@ use std::rc::Rc;
 use framebind_render::color::Rgba;
 #[cfg(doc)]
 use framebind_text::EditBuffer;
-use framebind_text::{TextLayout, TextPainter, TextStyle};
+use framebind_text::{TextLayout, TextPainter, TextStyle, TextTurn};
 use zeroize::Zeroize;
 
 #[cfg(doc)]
@@ -58,6 +58,8 @@ pub(crate) struct TextContent {
     /// them, which is the same as keying on all of them. Shared, so an editor keeps the one it
     /// painted.
     pub(super) layouts: Vec<(Option<f32>, Rc<TextLayout>)>,
+    /// What became of the text in the last frame that drew it, for the painter.
+    pub turn: TextTurn,
     /// Set once the element is an editor ([`BuildCx::editable`](crate::BuildCx::editable)).
     pub edit: Option<EditDecor>,
     /// The element is the editor of a text input whose kind is a secret
@@ -153,6 +155,7 @@ impl TextContent {
             style: TextStyle::default(),
             color: Rgba(0, 0, 0, 0),
             layouts: Vec::new(),
+            turn: TextTurn::default(),
             edit: None,
             secret_input: false,
             plain_layouts_dropped: false,

@@ -126,10 +126,11 @@ fn shadow_alpha(p: vec2<f32>, sigma: f32, radius: f32, half_size: vec2<f32>) -> 
 
 @fragment
 fn fs_main(in: ShadowVarying) -> @location(0) vec4<f32> {
+    let position = surface_px(in.position.xy);
     // The clip also cuts the blur that spreads past the bounds.
-    if outside_clip(in.position.xy, in.clip) {
+    if outside_clip(position, in.clip) {
         discard;
     }
-    let p = in.position.xy - in.centre;
+    let p = position - in.centre;
     return in.color * shadow_alpha(p, in.sigma, in.radius, in.half_size);
 }

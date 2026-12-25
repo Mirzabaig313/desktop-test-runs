@@ -1,13 +1,33 @@
 //! `framebind doctor`: checks the machine and, inside an app's folder, the app, as the spec's
-//! table of checks lists them, and prints one line per check (`ok`, `warn` or `fail`, with what
-//! it found) and the fix for this OS under each `fail`. Exit 0 when no check fails, 2 otherwise.
+//! table of checks lists them, and prints one line per check (`ok`, `warn`, `fail` or `n/a`,
+//! with what it found) and the fix for this OS under each `fail` and under a `warn` that has one.
+//! Exit 0 when no check fails, 2 otherwise. `--fix` then offers the commands that install what a
+//! failed row found missing (`fix`).
+//!
+//! The Apple rows (`apple`) hold on a Mac; on Linux and Windows each is `n/a` with "not
+//! applicable on this OS". The signing identity row prints counts by kind and never a name, a
+//! hash or a team id.
+//!
+//! Inside an app, `app.platforms` of its manifest (no key: an Android app) decides which rows
+//! apply. An app that builds for neither `ios` nor `mac` reads the Apple rows as `n/a` ("not
+//! applicable: the app's platforms do not include ios or mac"), runs none of their tools, and
+//! `--fix` adds no Apple target; an app that has no `android` reads the Android rows and the
+//! app's Gradle rows so. An app that builds for only one of `ios` and `mac` has the Apple
+//! targets of that one checked and installed; the other Apple rows (Xcode, its tools and SDKs,
+//! the identities, the simulator runtimes) run for any Apple app. The registry rows do not
+//! depend on the platforms. Outside an app, and in an app whose manifest cannot be read, every
+//! row runs.
 //!
 //! Every check runs before the report prints, since a row early in the report (the SDK) reads
-//! what a later one finds (the app's `sdk.dir`). A row prints fixed sentences, the versions it
-//! found, and nothing else: no path, serial or other value read from a file or a tool is in the
-//! report (`-v` shows each command line).
+//! what a later one finds (the app's `sdk.dir`). A row prints fixed sentences, the versions and
+//! counts it found, and nothing else: no path, serial, name or other value read from a file or
+//! a tool is in the report (`-v` shows each command line). No probe has a time-out of its own
+//! except the registries' `curl --max-time`: a tool that hangs (`adb devices`, `xcrun simctl`)
+//! holds the run.
 
+mod apple;
 mod checks;
+mod fix;
 mod hints;
 
 #[cfg(test)]
@@ -17,6 +37,7 @@ use crate::arguments::DoctorOptions;
 use crate::exit::Failure;
 use crate::output;
 use crate::system::System;
+use fix::{Install, Printer};
 
 /// What a check found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +47,9 @@ enum Level {
     /// needs a part another row reports missing.
     Warn,
     Fail,
+    /// The check holds on another OS only (the Apple rows off a Mac), or for a platform the app
+    /// does not build for (the Apple rows of an Android app); it never fails the run.
+    NotApplicable,
 }
 
 impl Level {
@@ -35,6 +59,7 @@ impl Level {
             Self::Ok => "ok  ",
             Self::Warn => "warn",
             Self::Fail => "fail",
+            Self::NotApplicable => "n/a ",
         }
     }
 }
@@ -61,6 +86,14 @@ enum Check {
     AppVersion,
     AppManifest,
     AppWrapper,
+    AppleSettings,
+    Xcode,
+    XcodeVersion,
+    XcodeTools,
+    AppleSdks,
+    AppleTargets,
+    SigningIdentities,
+    SimulatorRuntimes,
 }
 
 impl Check {
@@ -85,7 +118,30 @@ impl Check {
             Self::AppVersion => "app version",
             Self::AppManifest => "app manifest",
             Self::AppWrapper => "app Gradle wrapper",
+            Self::AppleSettings => "Apple settings",
+            Self::Xcode => "Xcode",
+            Self::XcodeVersion => "Xcode version",
+            Self::XcodeTools => "Command-line tools",
+            Self::AppleSdks => "Apple SDKs",
+            Self::AppleTargets => "Apple targets",
+            Self::SigningIdentities => "signing identities",
+            Self::SimulatorRuntimes => "simulator runtimes",
         }
+    }
+
+    /// Whether this is one of the Apple rows, which hold on a Mac only.
+    #[cfg(test)]
+    const fn is_apple(self) -> bool {
+        matches!(
+            self,
+            Self::Xcode
+                | Self::XcodeVersion
+                | Self::XcodeTools
+                | Self::AppleSdks
+                | Self::AppleTargets
+                | Self::SigningIdentities
+                | Self::SimulatorRuntimes
+        )
     }
 }
 
@@ -96,8 +152,11 @@ struct Row {
     level: Level,
     /// What the check found: a fixed sentence, with found versions only.
     found: String,
-    /// The fix for this OS; set on a `fail` row only.
+    /// The fix for this OS; set on a `fail` row, and on a `warn` row that has one.
     fix: Option<String>,
+    /// What `--fix` installs for this row: set by the checks on a `fail` row it can install
+    /// (see `fix::Install` for when), none on every other row.
+    install: Option<Install>,
 }
 
 impl Row {
@@ -107,6 +166,7 @@ impl Row {
             level: Level::Ok,
             found: found.into(),
             fix: None,
+            install: None,
         }
     }
 
@@ -116,6 +176,34 @@ impl Row {
             level: Level::Warn,
             found: found.into(),
             fix: None,
+            install: None,
+        }
+    }
+
+    /// A warning with the line that clears it.
+    fn warn_with_fix(check: Check, found: impl Into<String>, fix: impl Into<String>) -> Self {
+        Self {
+            fix: Some(fix.into()),
+            ..Self::warn(check, found)
+        }
+    }
+
+    /// A row of a check that holds on another OS.
+    fn not_applicable(check: Check) -> Self {
+        Self {
+            level: Level::NotApplicable,
+            ..Self::ok(check, "not applicable on this OS")
+        }
+    }
+
+    /// A row of a check for a platform the app does not build for, as `app.platforms` says.
+    fn not_in_platforms(check: Check, platforms: &str) -> Self {
+        Self {
+            level: Level::NotApplicable,
+            ..Self::ok(
+                check,
+                format!("not applicable: the app's platforms do not include {platforms}"),
+            )
         }
     }
 
@@ -125,6 +213,15 @@ impl Row {
             level: Level::Fail,
             found: found.into(),
             fix: Some(fix.into()),
+            install: None,
+        }
+    }
+
+    /// This row with what `--fix` installs for it.
+    fn with_install(self, install: Install) -> Self {
+        Self {
+            install: Some(install),
+            ..self
         }
     }
 }
@@ -136,7 +233,7 @@ struct Report {
 }
 
 impl Report {
-    /// The report's text: `<level> <check>: <found>`, and `     fix: <fix>` under a `fail`.
+    /// The report's text: `<level> <check>: <found>`, and `     fix: <fix>` under a row with one.
     fn render(&self) -> String {
         let mut text = String::new();
         for row in &self.rows {
@@ -172,19 +269,27 @@ impl Report {
     }
 }
 
-/// Runs every check, prints the report on standard output, and ends with its verdict. `--fix`
-/// is not in this build: the checks run and a sentence says so.
+/// Runs every check, prints the report on standard output, and ends with its verdict; with
+/// `--fix`, first offers the commands that install what failed (`fix::run`).
 pub(crate) fn run(
     options: &DoctorOptions,
     verbose: bool,
     system: &dyn System,
 ) -> Result<(), Failure> {
+    doctor(options, verbose, system, &mut output::write_out)
+}
+
+/// The steps of [`run`], each text it prints passed to `print`.
+fn doctor(
+    options: &DoctorOptions,
+    verbose: bool,
+    system: &dyn System,
+    print: Printer<'_>,
+) -> Result<(), Failure> {
     let report = checks::report(system, verbose, options.offline)?;
-    output::write_out(&report.render())?;
+    print(&report.render())?;
     if options.fix {
-        output::write_error(
-            "framebind doctor --fix is not in this build; run the fix lines above yourself\n",
-        );
+        return fix::run(&report, options, verbose, system, print);
     }
     report.verdict()
 }

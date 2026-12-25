@@ -18,6 +18,10 @@ mod backend;
 mod device;
 mod encode;
 mod flow;
+#[cfg(any(test, feature = "glass"))]
+mod glass;
+#[cfg(not(any(test, feature = "glass")))]
+#[path = "no_glass.rs"]
 mod glass;
 mod layer;
 mod layout;
@@ -37,12 +41,14 @@ use std::mem::ManuallyDrop;
 
 use objc2::rc::autoreleasepool;
 use objc2_foundation::NSError;
-use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLPixelFormat};
+use objc2_metal::{MTLCommandQueue, MTLPixelFormat};
 
 use self::device::{Gpu, SharedBuffer};
 use self::output::Output;
 use self::pipelines::Pipelines;
-use self::render_core::{RenderCore, Slot, wait_for_slot};
+#[cfg(test)]
+use self::render_core::Slot;
+use self::render_core::{RenderCore, wait_for_slot};
 use self::target::Offscreen;
 use crate::backend::{FrameStats, RenderError, TextureUpload, Warning};
 use crate::color::Rgba;
@@ -161,7 +167,7 @@ impl Renderer {
             _ => return Err(RenderError::Unsupported(NO_UNREAD_FRAME)),
         };
         autoreleasepool(|_| {
-            if !wait_for_slot(&self.core.gpu.event, &self.core.slots[slot])? {
+            if !wait_for_slot(&self.core.gpu, &self.core.slots[slot])? {
                 return Err(RenderError::Device(METAL_WAIT_TIMED_OUT));
             }
             // SAFETY: `wait_for_slot` saw the last committed frame done, and the queue runs
@@ -195,6 +201,16 @@ impl<O: Output> Renderer<O> {
         self.core.draw(&mut *self.output, scene, uploads, clear)
     }
 
+    /// Turns the frame report on or off.
+    pub(crate) fn set_report(&mut self, on: bool) {
+        self.core.set_report(on);
+    }
+
+    /// Forgets every glass backdrop's key, so the next frame draws and blurs each again.
+    pub(crate) fn forget_glass_backdrops(&mut self) {
+        self.core.glass.forget_backdrops();
+    }
+
     /// The warnings due since the last call.
     pub(crate) fn take_warnings(&mut self) -> Vec<Warning> {
         self.core.warnings.take()
@@ -212,22 +228,26 @@ impl<O: Output> Renderer<O> {
     /// committed draw's CPU time to record and commit, and `gpu_ns` the GPU time of a draw two or
     /// three before the latest (a slot's buffer is taken when the slot is used again and read
     /// once its status is `Completed`), `None` before one was read. The numbers are not all of
-    /// one frame. `ui_ns` is 0: the host sets it.
+    /// one frame. `glass_gpu_ns` is the same for the glass pass's command buffer, of the last frame
+    /// that had one and no atlas upload. A surface the last frame drew as glass is priced so. `ui_ns`
+    /// is 0: the host sets it.
     pub(crate) fn frame_report(&self, kept: Option<&Scene>) -> Option<FrameReport> {
         let timing = &self.core.timing;
-        FrameReport::of_kept_frame(
+        let mut report = FrameReport::of_kept_frame(
             timing.is_on(),
             timing.render_ns(),
             timing.gpu_ns(),
             kept,
             None,
             self.output.size(),
-            ClipRouting::FragmentTest,
-        )
+            (ClipRouting::FragmentTest, self.core.glass.form()),
+        )?;
+        report.glass_gpu_ns = timing.glass_gpu_ns();
+        Some(report)
     }
 
-    /// Commits one command buffer that zeroes the target texture and both atlas textures and
-    /// waits for it. True at once when no frame was committed: nothing was drawn, and no atlas
+    /// Commits one command buffer that zeroes the target texture, both atlas textures and the glass
+    /// pass's targets and waits for it. True at once when no frame was committed: nothing was drawn, and no atlas
     /// has a texture, since an atlas texture becomes current only with a committed frame. False
     /// when the buffer could not be made or committed, or the wait ended before the buffer did:
     /// the textures are then not known to be cleared. A buffer that ended in an error counts as
@@ -240,30 +260,25 @@ impl<O: Output> Renderer<O> {
             return false;
         };
         if self.core.atlases.encode_release(&command_buffer).is_err()
+            || self.core.glass.encode_release(&command_buffer).is_err()
             || self.output.encode_release(&command_buffer).is_err()
         {
             return false;
         }
-        let value = self.core.next_value;
-        self.core.next_value += 1;
-        command_buffer.encodeSignalEvent_value(self.core.gpu.event.as_ref(), value);
-        command_buffer.commit();
-        let release = Slot {
-            value,
-            buffer: Some(command_buffer),
-        };
-        self.core.slot_is_idle(&release)
+        self.core.commit_and_wait(command_buffer)
     }
 
-    /// Hands the target texture and the atlas textures to a leak: they stay alive for good.
+    /// Hands the target texture, the atlas textures and the glass pass's targets to a leak: they stay
+    /// alive for good.
     fn leak_textures(&self) {
         self.output.leak_textures();
         self.core.atlases.leak_textures();
+        self.core.glass.leak_textures();
     }
 
     /// The second half of the drop. With `idle` (the GPU is done with every committed frame) it
     /// drops the staging, ring and target buffers, which wipes them; with `cleared` too (the
-    /// texture clear ran to an end, or no frame was committed) it releases the target and atlas
+    /// texture clear ran to an end, or no frame was committed) it releases the target, atlas and glass
     /// textures, else the textures stay alive. Without `idle`, the GPU may still read the ring
     /// and staging and write the readback buffer: every buffer and texture stays alive and
     /// unwiped, as Vulkan's drop leaks after a failed idle wait, except an output that
@@ -274,7 +289,7 @@ impl<O: Output> Renderer<O> {
     /// `idle` is true only after the wait on every slot that keeps a command buffer saw the GPU
     /// done with it, and `cleared` only when the texture clear's command buffer ran to an end (or
     /// no frame was committed); and no field this drops (`staging`, `ring`, `output`, and with
-    /// `cleared` `atlases`) is used afterwards: only `Drop::drop` and a test seam that drops the
+    /// `cleared` `atlases` and `glass`) is used afterwards: only `Drop::drop` and a test seam that drops the
     /// renderer call it, and both use only other fields after it.
     unsafe fn release(&mut self, idle: bool, cleared: bool) {
         if std::mem::replace(&mut self.released, true) {
@@ -304,8 +319,9 @@ impl<O: Output> Renderer<O> {
             if cleared {
                 // SAFETY: as above; `cleared` means the clear's command buffer ran to an end
                 // (completed, or ended in an error, which also ends its GPU use), or no frame
-                // was committed, so the GPU holds no use of the atlas textures.
+                // was committed, so the GPU holds no use of the atlas textures or the glass targets.
                 ManuallyDrop::drop(&mut self.core.atlases);
+                ManuallyDrop::drop(&mut self.core.glass);
             }
         }
     }

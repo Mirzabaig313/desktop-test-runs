@@ -1,7 +1,7 @@
 //! The Lab page: the renderer's scene set on the phone, one frame at a time, with the numbers
 //! of the frame report and a run of 20 frames for the lab's replay mode.
 //!
-//! The page lists every frame of every scene ([`SceneId::ALL`]). A frame of S2 to S9 or of a
+//! The page lists every frame of every scene ([`SceneId::ALL`]). A frame of S2 to S13 or of a
 //! calibration scene is shown on the whole surface: the gallery swaps its shell (the safe
 //! area, the navigator) for the scene's own root ([`surface`]), so the picture is
 //! the one the scene-set tests draw. The scene's own steps of the frames up to the chosen one
@@ -62,7 +62,7 @@ pub(crate) mod sequence;
 pub(crate) use page::builds;
 pub(crate) use page::{pushed, screen};
 
-use look::LookSwitch;
+pub(crate) use look::LookSwitch;
 use sequence::{SEQUENCE_STEPS, SEQUENCE_TURNS, SequenceResult, log_result, new_sequence};
 
 /// How many frames a run steps: the lab's replay window.
@@ -209,9 +209,10 @@ impl LabState {
         }
     }
 
-    /// Takes the frame off the surface and shows the Lab tab: the shell is built again with the
-    /// page the frame was opened from, whichever tab that page was on.
+    /// Takes the frame off the surface and shows the Lab page: the shell is built again with the
+    /// page the frame was opened from, whichever tab or row that page was in.
     fn close_frame(self) {
+        self.navigation.select(Page::Lab);
         self.navigation.show_tab(Tab::Lab);
         self.shown.set(None);
     }
@@ -225,6 +226,11 @@ impl LabState {
     /// The frame on the whole surface, tracked.
     pub(crate) fn shown(self) -> Option<Choice> {
         self.shown.get()
+    }
+
+    /// The Look control's looks and choice, which the Plugins page's accent switch shares.
+    pub(crate) fn looks(self) -> LookSwitch {
+        self.looks
     }
 }
 
@@ -509,7 +515,7 @@ fn choose(g: Gallery, c: Choice) {
         ..Controls::new()
     };
     apply_steps(c, controls, g.env.scale.get_untracked());
-    g.push_page(Page::List, move || list::screen_at(g, offset));
+    g.nav.push(move || list::screen_at(g, offset));
 }
 
 /// The frame `c` on the whole surface: the scene's own root, with nothing of the page around

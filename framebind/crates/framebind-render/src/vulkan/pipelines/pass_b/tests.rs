@@ -18,7 +18,7 @@ fn base_layout(kind: Kind) -> &'static InstanceLayout {
     match kind {
         Kind::Shadow => &SHADOW_LAYOUT,
         Kind::Quad => &QUAD_LAYOUT,
-        Kind::Picture => unreachable!("no picture pipeline"),
+        Kind::Picture | Kind::Glass => unreachable!("no picture or glass pipeline"),
         Kind::Line => &LINE_LAYOUT,
         Kind::Glyph => &GLYPH_LAYOUT,
         Kind::ColorGlyph => &COLOR_GLYPH_LAYOUT,

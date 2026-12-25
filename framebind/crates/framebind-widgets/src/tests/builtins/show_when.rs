@@ -153,3 +153,50 @@ fn show_when_at_rest_allocates_nothing() {
         app.assert_steady();
     }
 }
+
+/// The live reactive nodes after `on` is set to `shown` and a frame is drawn.
+fn nodes_when(app: &mut TestApp, on: Signal<bool>, shown: bool) -> usize {
+    app.update(|| on.set(shown));
+    app.frame();
+    app.counts().live_reactive_nodes
+}
+
+/// An app with a hidden button in a `show_when`, after `first` in a column, and its switch.
+fn app_with_hidden_button<V: View + 'static>(
+    first: impl Fn() -> V + 'static,
+) -> (TestApp, Signal<bool>) {
+    let made = Rc::new(Cell::new(None));
+    let slot = made.clone();
+    let app = TestApp::new(move || {
+        let on = signal(false);
+        slot.set(Some(on));
+        column((first(), show_when(move || on.get(), || button("Child"))))
+    });
+    (app, made.get().expect("built"))
+}
+
+#[test]
+fn only_the_first_themed_show_adds_a_node() {
+    // Nothing before the hidden button reads the app's theme memo, so the button's first build
+    // computes it, and the computation's run scope stays with the memo (which lives as long as
+    // the app): one node more after the first show and hide, made once per app.
+    let (mut app, on) = app_with_hidden_button(|| move |cx: &mut BuildCx| cx.element());
+    let start = app.counts().live_reactive_nodes;
+    assert!(
+        nodes_when(&mut app, on, true) > start,
+        "the button is shown"
+    );
+    let after_show = nodes_when(&mut app, on, false);
+    assert_eq!(after_show, start + 1, "the theme memo's run scope");
+    for round in 0..10 {
+        nodes_when(&mut app, on, true);
+        assert_eq!(nodes_when(&mut app, on, false), after_show, "round {round}");
+    }
+    // A text before it reads the theme while the root builds: then no show leaves a node.
+    let (mut app, on) = app_with_hidden_button(|| text("Before"));
+    let start = app.counts().live_reactive_nodes;
+    for round in 0..10 {
+        nodes_when(&mut app, on, true);
+        assert_eq!(nodes_when(&mut app, on, false), start, "round {round}");
+    }
+}

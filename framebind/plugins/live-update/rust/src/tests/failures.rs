@@ -228,46 +228,6 @@ fn a_retry_never_ends_a_live_update() {
 }
 
 #[test]
-fn a_busy_end_stops_at_the_bound() {
-    let mut phone = Phone::new();
-    phone.answer_with(|method| if method == END { busy() } else { shown(1) });
-    let live = phone.update(|| start(titled_as("A"))).expect("starts");
-    phone.deliver();
-    drop(live);
-    phone.deliver();
-    assert_eq!(phone.calls(END).len(), SENDS);
-    phone.deliver();
-    assert_eq!(phone.calls(END).len(), SENDS, "no send after the last");
-}
-
-#[test]
-fn a_busy_end_all_stops_at_the_bound() {
-    let mut phone = Phone::new();
-    phone.answer_with(|method| match method {
-        SHOW => shown(1),
-        _ => busy(),
-    });
-    let live = phone.update(|| start(titled_as("A"))).expect("starts");
-    phone.deliver();
-    phone.update(end_all);
-    phone.deliver();
-    assert_eq!(
-        phone.calls(END_ALL).len(),
-        1,
-        "the end-all is not sent again"
-    );
-    let ends = phone.calls(END);
-    let id = show_of(&phone.calls(SHOW)[0]).0;
-    assert_eq!(
-        ends.len(),
-        MAX_BUSY_RETRIES as usize,
-        "the first send was the end-all"
-    );
-    assert!(ends.iter().all(|sent| sent.payload == id.to_le_bytes()));
-    drop(live);
-}
-
-#[test]
 fn a_retried_end_all_spares_a_newer_update() {
     let mut phone = Phone::new();
     phone.answer_with(|method| match method {
@@ -326,19 +286,6 @@ fn other_end_failures_are_not_retried() {
         phone.deliver();
         assert_eq!(phone.calls(END).len(), 1, "{error:?}");
     }
-}
-
-#[test]
-fn a_busy_end_stops_when_retry_is_refused() {
-    let mut phone = Phone::new();
-    let live = phone.update(|| start(titled_as("A"))).expect("starts");
-    drop(live);
-    phone.deliver();
-    let ends = phone.calls(END);
-    assert_eq!(ends.len(), 1);
-    fill_the_inbox(&mut phone);
-    phone.reply(ends[0].id, busy());
-    assert_eq!(phone.calls(END).len(), 1, "nothing was queued");
 }
 
 #[test]

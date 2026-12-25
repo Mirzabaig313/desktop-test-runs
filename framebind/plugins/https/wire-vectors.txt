@@ -17,7 +17,8 @@
 #   str path and query, from the first `/` after the host to the end of the URL; no segment of
 #     the path (the part before any `?`) is `.` or `..`, written plainly or with `%2e` for a
 #     dot in either case (`%2e`, `.%2E`, `%2e.`, `%2E%2e`)
-#   list of headers, each str name then bytes value (printable ASCII and tab)
+#   list of headers, each str name then bytes value (printable ASCII and tab); no name is `Host`,
+#     `Content-Length`, `Transfer-Encoding`, `Connection` or `Expect`, in any case
 #   list of kept response header names, each str
 #   u32 connect bound in ms
 #   u32 deadline in ms (the request's, else the configuration's)
@@ -73,8 +74,9 @@
 #   comment's request refuses it.
 # - An unsent request's name starts with `unsent-`: a request no half sends. Its hex is the
 #   request the comment states, under the default configuration, written in the request layout
-#   as if no check ran. The Rust half refuses to send that request (`RequestFault::Path`), and a
-#   platform half that reads the hex answers code 6 before any connection.
+#   as if no check ran. The Rust half refuses to send that request (`RequestFault::Header` for
+#   `unsent-expect`, `RequestFault::Path` for the others), and a platform half that reads the hex
+#   answers code 6 before any connection.
 # - A name that ends in `-filled` keeps the file small: its hex stops after the body's length,
 #   and the message is the hex followed by that many bytes 0x61 (`a`).
 
@@ -133,6 +135,10 @@ unsent-encoded-dot-last => 010f0000006170692e6578616d706c652e636f6dbb01000000070
 
 # GET https://api.example.com/v1/..?x=1, no header, no body: the segment before the query.
 unsent-dot-dot-before-query => 010f0000006170692e6578616d706c652e636f6dbb010000000a0000002f76312f2e2e3f783d31000000000000000010270000307500000000000200
+
+# GET https://api.example.com/a, header `Expect: 100-continue`, no body: a server's 417 to it makes
+# libcurl send the request again, its body included.
+unsent-expect => 010f0000006170692e6578616d706c652e636f6dbb01000000020000002f6101000000060000004578706563740c0000003130302d636f6e74696e75650000000010270000307500000000000200
 
 # No kept name: status 200, body `{"ok":true}`.
 reply-ok-json => 01c8000000000000000b0000007b226f6b223a747275657d

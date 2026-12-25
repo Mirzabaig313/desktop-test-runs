@@ -2,21 +2,25 @@
 //! field, the note under the keyboard, Continue and the email's error, and the form states
 //! card (the one-time code and the nickname that a button disables).
 
-use accesskit::{Action, Invalid, Node, NodeId, Role, Toggled, TreeUpdate};
+use accesskit::{
+    Action, ActionData, ActionRequest, Invalid, Node, NodeId, Role, Toggled, TreeId, TreeUpdate,
+};
 use framebind_core::testing;
 use framebind_core::testing::AppCounts;
 use framebind_core::{
-    Capitalize, EnterAction, ImeEdit, InputConfig, InputKind, Key, KeyEvent, MenuAction, Modifiers,
-    PlatformRequest, PointerPhase, Rgba, Scene,
+    Capitalize, Density, EnterAction, ImeEdit, InputConfig, InputKind, Key, KeyEvent, MenuAction,
+    Modifiers, PlatformRequest, PointerPhase, Rgba, Scene,
 };
 use framebind_render::color::to_linear_premul;
 use framebind_widgets::theme;
 
+use super::lab_page::click;
 use super::{H, MS, Phone, SAFE, SCALE, W, accessibility, field_boxes, phone, visible};
 use crate::fields::{self, EMAIL_ERROR, FieldsState};
+use crate::probe;
 
 /// The Fields page's button on the home screen.
-const FIELDS_PAGE: usize = 4;
+const FIELDS_PAGE: usize = 5;
 
 /// The keyboard's height on a phone in portrait, in dp.
 const KEYBOARD: f32 = 300.0;
@@ -639,10 +643,11 @@ fn the_nickname_field_is_disabled_by_its_switch() {
     );
     assert_eq!(p.app.input_config(), None);
 
-    // Tab from the code goes past its eye to the switch, skipping the nickname.
+    // Tab from the code goes past its eye and the digits field to the switch, skipping the
+    // nickname.
     p.tap_named(Role::PasswordInput, "Code");
     assert!(p.app.input_config().is_some(), "the code has the focus");
-    for _ in 0..2 {
+    for _ in 0..3 {
         assert!(p.key(Key::Tab, false));
         p.settle();
     }
@@ -802,6 +807,11 @@ fn fields_page_reads_as_its_sections() {
             assert_eq!(accessibility::holding(u, hint), [], "{name}'s hint");
         }
     }
+    // The Keys card is a group with no hint.
+    assert!(
+        trees.iter().any(|u| groups_named(u, "Keys") == 1),
+        "a group named Keys"
+    );
     // The title is the page's one heading.
     accessibility::one(&trees[0], Role::Heading, "Fields");
 }
@@ -970,7 +980,7 @@ fn tab_roots_have_a_large_title_and_no_back() {
 #[test]
 fn pushed_pages_have_back_and_a_standard_title() {
     let mut p = phone();
-    p.open(8);
+    p.open(crate::Page::Lab.index());
     let u = p.tree();
     assert!(has_back(&u), "Lab pushed has Back");
     let mut tab = phone();
@@ -998,4 +1008,231 @@ fn focusing_the_read_only_field_keeps_the_bar() {
     let (focused, _) = node(&u, Role::TextInput, "Read only");
     assert_eq!(u.focus, focused, "the field has the focus");
     assert!(has_tab_bar(&u), "no keyboard is up: the bar stays");
+}
+
+// ---- The code's and the nickname's options, and the Keys card ----
+
+/// The code's text.
+fn code_text(p: &mut Phone, s: FieldsState) -> String {
+    p.app.update(|| s.code.with(|b| b.text().to_owned()))
+}
+
+/// The nickname's text.
+fn nickname_text(p: &mut Phone, s: FieldsState) -> String {
+    p.app.update(|| s.nickname.with(|b| b.text().to_owned()))
+}
+
+#[test]
+fn the_code_field_takes_six_digits() {
+    let mut p = phone();
+    let (s, _) = p.open_fields();
+    p.scroll_to_end();
+    p.tap_named(Role::PasswordInput, "Code");
+    p.commit("12a3b-4 5678");
+    assert_eq!(code_text(&mut p, s), "123456", "digits only, at most six");
+    assert!(p.app.paste("99x"));
+    assert_eq!(code_text(&mut p, s), "123456", "a full code takes no more");
+    // A secret field still: the keyboard reads bullets.
+    assert_eq!(
+        p.app.ime_text(framebind_core::ImeText::Before(32)),
+        Some("••••••".into())
+    );
+}
+
+#[test]
+fn the_nickname_stops_at_twenty_and_counts() {
+    let mut p = phone();
+    let (s, _) = p.open_fields();
+    p.scroll_to_end();
+    assert_eq!(accessibility::holding(&p.tree(), "0 / 20").len(), 1);
+    p.tap_named(Role::TextInput, "Nickname");
+    p.commit("Nickname dev");
+    p.settle();
+    assert_eq!(accessibility::holding(&p.tree(), "12 / 20").len(), 1);
+    assert!(p.app.paste("0123456789 and more"));
+    p.settle();
+    assert_eq!(nickname_text(&mut p, s), "Nickname dev01234567");
+    assert_eq!(accessibility::holding(&p.tree(), "20 / 20").len(), 1);
+    // The counter counts what a person sees: an accent on its own letter (two scalars), a family
+    // of three joined people (five scalars) and a letter are three, not eight characters.
+    let seen = "e\u{301}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x";
+    assert_eq!(seen.chars().count(), 8);
+    p.app.update(|| s.nickname.update(|b| b.set_text(seen)));
+    p.settle();
+    assert_eq!(accessibility::holding(&p.tree(), "3 / 20").len(), 1);
+}
+
+/// The Keys card's number.
+fn number(p: &mut Phone, s: FieldsState) -> i32 {
+    p.app.update(|| s.number.get())
+}
+
+/// Taps the Search field and presses Tab: the way into the Keys box, as its hint says. Returns the
+/// box's node, which has the focus.
+fn tab_to_the_number(p: &mut Phone) -> NodeId {
+    p.tap_named(Role::TextInput, "Search");
+    assert!(p.key(Key::Tab, false), "Tab moves the focus");
+    p.settle();
+    let (id, _) = node(&p.tree(), Role::Slider, "Number");
+    assert_eq!(p.tree().focus, id, "Tab from Search reaches the box");
+    id
+}
+
+#[test]
+fn the_keys_card_takes_the_arrows() {
+    let mut p = phone();
+    let (s, _) = p.open_fields();
+    p.scroll_to_end();
+    assert_eq!(number(&mut p, s), fields::NUMBER_START);
+    let id = tab_to_the_number(&mut p);
+    for (key, change) in [
+        (Key::Up, 1),
+        (Key::Right, 1),
+        (Key::Down, -1),
+        (Key::Left, -1),
+    ] {
+        let before = number(&mut p, s);
+        assert!(p.key(key, false), "{key:?} is taken");
+        assert_eq!(number(&mut p, s), before + change, "{key:?}");
+    }
+    assert!(!p.key(Key::Char('a'), false), "other keys are not taken");
+    assert_eq!(number(&mut p, s), fields::NUMBER_START);
+    // The ends hold the number, and the box still takes the key.
+    for _ in 0..2 * fields::MAX_NUMBER {
+        assert!(p.key(Key::Up, false));
+    }
+    assert_eq!(number(&mut p, s), fields::MAX_NUMBER);
+    for _ in 0..2 * fields::MAX_NUMBER {
+        assert!(p.key(Key::Down, false));
+    }
+    assert_eq!(number(&mut p, s), fields::MIN_NUMBER);
+    // The box shows the number it holds.
+    p.settle();
+    let u = p.tree();
+    assert_eq!(node(&u, Role::Slider, "Number").1.value(), Some("0"));
+    // Tab is never claimed: it leaves the box.
+    assert!(p.key(Key::Tab, false));
+    p.settle();
+    assert_ne!(p.tree().focus, id, "Tab leaves the box");
+}
+
+/// `action` with `data` on `id`, as a service does.
+fn act_with(p: &mut Phone, id: NodeId, action: Action, data: ActionData) -> bool {
+    p.app.accessibility_action(ActionRequest {
+        action,
+        target_tree: TreeId::ROOT,
+        target_node: id,
+        data: Some(data),
+    })
+}
+
+#[test]
+fn the_number_is_a_slider_for_services() {
+    let mut p = phone();
+    let (s, _) = p.open_fields();
+    p.scroll_to_end();
+    let u = p.tree();
+    let (id, n) = node(&u, Role::Slider, "Number");
+    assert_eq!(n.numeric_value(), Some(f64::from(fields::NUMBER_START)));
+    assert_eq!(n.min_numeric_value(), Some(f64::from(fields::MIN_NUMBER)));
+    assert_eq!(n.max_numeric_value(), Some(f64::from(fields::MAX_NUMBER)));
+    assert_eq!(n.numeric_value_step(), Some(1.0));
+    assert!(accessibility::act(&mut p.app, id, Action::Increment));
+    assert_eq!(number(&mut p, s), fields::NUMBER_START + 1, "Increment");
+    assert!(accessibility::act(&mut p.app, id, Action::Decrement));
+    assert_eq!(number(&mut p, s), fields::NUMBER_START, "Decrement");
+    assert!(act_with(
+        &mut p,
+        id,
+        Action::SetValue,
+        ActionData::NumericValue(99.0)
+    ));
+    assert_eq!(
+        number(&mut p, s),
+        fields::MAX_NUMBER,
+        "a value past the range is clamped"
+    );
+    assert!(!act_with(
+        &mut p,
+        id,
+        Action::SetValue,
+        ActionData::NumericValue(f64::NAN)
+    ));
+    assert_eq!(
+        number(&mut p, s),
+        fields::MAX_NUMBER,
+        "a value that is not a number is refused"
+    );
+    p.settle();
+    let u = p.tree();
+    let (_, n) = node(&u, Role::Slider, "Number");
+    assert_eq!(n.numeric_value(), Some(f64::from(fields::MAX_NUMBER)));
+    assert_eq!(n.value(), Some("10"));
+}
+
+#[test]
+fn a_tap_on_the_number_does_not_focus_it() {
+    let mut p = phone();
+    p.open_fields();
+    p.scroll_to_end();
+    let at = px(node(&p.tree(), Role::Slider, "Number").1);
+    p.tap(at);
+    p.settle();
+    let (id, _) = node(&p.tree(), Role::Slider, "Number");
+    assert_ne!(p.tree().focus, id, "no pointer path focuses it");
+}
+
+#[test]
+fn the_page_at_rest_with_the_number_focused() {
+    let mut p = phone();
+    p.open_fields();
+    p.scroll_to_end();
+    tab_to_the_number(&mut p);
+    for _ in 0..3 {
+        p.now += super::FRAME_NS;
+        assert!(p.app.frame(p.now).is_none(), "no frame at rest");
+    }
+    assert_eq!(p.app.next_deadline_ns(), None, "no timer at rest");
+}
+
+#[test]
+fn the_keys_box_and_counter_fit_compact() {
+    for (density, least) in [(Density::Touch, 48.0), (Density::Compact, 24.0)] {
+        let mut p = phone();
+        // The density chooses the gallery's form, so it comes before the page.
+        p.app.set_density(density);
+        p.settle();
+        click(&mut p, "Fields");
+        p.g = probe().expect("the shell is built");
+        p.scroll_to_end();
+        let u = p.tree();
+        let b = node(&u, Role::Slider, "Number").1.bounds().expect("a box");
+        let tall = b.y1 - b.y0;
+        assert!(tall >= least, "{density:?}: {tall} dp tall");
+        let counters = accessibility::holding(&u, "0 / 20").len();
+        assert_eq!(counters, 1, "{density:?}: the counter");
+    }
+}
+
+#[test]
+fn the_digits_field_keeps_digits_only() {
+    let mut p = phone();
+    let (s, _) = p.open_fields();
+    p.scroll_to_end();
+    p.tap_named(Role::TextInput, "Digits");
+    assert_eq!(
+        p.app.input_config().map(|c| c.kind),
+        Some(InputKind::Text),
+        "a plain field: the keyboard shows letters"
+    );
+    p.commit("a1b2");
+    assert_eq!(
+        p.app.update(|| s.digits.with(|b| b.text().to_owned())),
+        "12"
+    );
+    assert!(p.app.paste("-3 4x"));
+    assert_eq!(
+        p.app.update(|| s.digits.with(|b| b.text().to_owned())),
+        "1234"
+    );
 }

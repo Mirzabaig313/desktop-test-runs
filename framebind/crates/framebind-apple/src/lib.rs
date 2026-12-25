@@ -15,9 +15,14 @@
 //!
 //! Outside tests, `unsafe` in this crate is in `ffi` (the exports that read the shell's pointers,
 //! the handle table's addresses, `pthread_main_np` and the `extern "Rust"` call of the app's
-//! config), `fonts` (the font entry array and the byte ranges it points to) and `host` (the layer
-//! pointer handed to the backend). The page lock's kernel calls are `framebind_host`'s. The log
-//! callback is a safe function pointer, and its duty is on `framebind_host_create`.
+//! config), `fonts` (the font entry array and the byte ranges it points to), `host` (the layer
+//! pointer handed to the backend, and the view pointer whose class is asked),
+//! `accessibility::lookup` (an element's weak reference taken out once), and the element classes
+//! with the system's constants and functions: `accessibility::uikit` on iOS targets and
+//! `accessibility::appkit` on the native Mac. The page lock's kernel calls are `framebind_host`'s.
+//! The log callback, the wake hook and the accessibility hook are safe function pointers, and
+//! their duties are on `framebind_host_create`, `framebind_host_set_wake` and
+//! `framebind_host_accessibility_attach`.
 
 pub mod codes;
 
@@ -37,6 +42,8 @@ mod ime;
 mod keys;
 #[cfg(target_vendor = "apple")]
 mod log;
+#[cfg(target_vendor = "apple")]
+mod menu;
 #[cfg(target_vendor = "apple")]
 mod page_lock;
 #[cfg(target_vendor = "apple")]

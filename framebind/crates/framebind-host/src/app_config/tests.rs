@@ -220,7 +220,7 @@ mod lab_root {
     }
 
     /// Starts a host on `config`, which runs the root it chose.
-    fn start(config: AppConfig) {
+    pub(super) fn start(config: AppConfig) {
         let (_, log) = recording_log();
         drop(Host::new(
             FontCollection::single(font()),
@@ -535,5 +535,83 @@ mod platform_halves {
         );
         let again = config.take_platform_halves();
         assert_eq!((again.halves.len(), again.past_bound), (0, 0));
+    }
+}
+
+mod host_values {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use framebind_core::{AppVersion, HostValues, app_version};
+    use framebind_render::renderer_config::RendererConfig;
+    use framebind_widgets::spacer;
+
+    use super::super::AppConfig;
+    use super::lab_root::start;
+
+    /// What each root that ran read from `app_version`, with the root's name.
+    type Seen = Rc<RefCell<Vec<(&'static str, Option<AppVersion>)>>>;
+
+    fn version() -> AppVersion {
+        AppVersion::new("3.1", 31).expect("short, printable")
+    }
+
+    /// A config whose normal root and lab root note what they read, with the lab override on.
+    fn recording_config() -> (AppConfig, Seen) {
+        let seen = Seen::default();
+        let normal = Rc::clone(&seen);
+        let lab = Rc::clone(&seen);
+        let config = AppConfig::new(move || {
+            normal.borrow_mut().push(("normal", app_version()));
+            spacer()
+        })
+        .with_renderer(RendererConfig::new().with_lab_override(true))
+        .with_lab_root(move |_| {
+            lab.borrow_mut().push(("lab", app_version()));
+            spacer()
+        });
+        (config, seen)
+    }
+
+    fn open_lab(config: AppConfig) -> AppConfig {
+        config.apply_lab_property(b"open=s6", &|line: &str| panic!("refused: {line}"))
+    }
+
+    #[test]
+    fn app_config_passes_the_values_to_the_app() {
+        let (config, seen) = recording_config();
+        start(config.with_host_values(HostValues::new().with_app_version(version())));
+        assert_eq!(*seen.borrow(), [("normal", Some(version()))]);
+    }
+
+    #[test]
+    fn a_config_without_values_gives_none() {
+        let (config, seen) = recording_config();
+        start(config);
+        assert_eq!(*seen.borrow(), [("normal", None)]);
+    }
+
+    #[test]
+    fn the_lab_root_gets_the_values_too() {
+        let values = HostValues::new().with_app_version(version());
+        // The host may set the values before or after the lab property is applied.
+        let (config, seen) = recording_config();
+        start(open_lab(config.with_host_values(values.clone())));
+        assert_eq!(*seen.borrow(), [("lab", Some(version()))]);
+        let (config, seen) = recording_config();
+        start(open_lab(config).with_host_values(values));
+        assert_eq!(*seen.borrow(), [("lab", Some(version()))]);
+    }
+
+    #[test]
+    fn a_later_call_replaces_the_values() {
+        let (config, seen) = recording_config();
+        let other = AppVersion::new("4.0", 40).expect("short, printable");
+        start(
+            config
+                .with_host_values(HostValues::new().with_app_version(version()))
+                .with_host_values(HostValues::new().with_app_version(other.clone())),
+        );
+        assert_eq!(*seen.borrow(), [("normal", Some(other))]);
     }
 }

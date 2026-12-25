@@ -10,6 +10,8 @@ use framebind_core::{
 
 use crate::TextValue;
 use crate::containers::{fill_parent, hidden};
+use crate::focus_ring::focus_ring;
+use crate::hover::Hover;
 use crate::icons;
 use crate::look::{ThemeSource, theme_source};
 use crate::theme::{SPACE, TypeRole};
@@ -107,12 +109,17 @@ struct Shared {
     enabled: Option<EnabledValue>,
     source: ThemeSource,
     pressed: Signal<bool>,
-    hovered: Signal<bool>,
+    hover: Hover,
 }
 
 impl Shared {
     fn is_usable(&self) -> bool {
         self.on_change.is_some() && self.enabled.is_none_or(EnabledValue::get)
+    }
+
+    /// Whether the pointer shows on it: a filled one keeps its fill.
+    fn shows_hover(&self) -> bool {
+        self.is_usable() && !self.is_filled()
     }
 
     fn opacity(&self) -> f32 {
@@ -145,7 +152,7 @@ impl View for Checkbox {
             enabled,
             source: theme_source(cx),
             pressed: signal(false),
-            hovered: signal(false),
+            hover: Hover::new(),
         };
         let boxed = build_box(cx, &shared);
         let root = if box_only {
@@ -179,9 +186,12 @@ fn wire_input(cx: &mut BuildCx, e: ElementId, shared: &Shared) {
     if let Some(value) = shared.enabled {
         cx.bind_enabled(e, value);
     }
-    let (pressed, hovered) = (shared.pressed, shared.hovered);
+    let pressed = shared.pressed;
     cx.on_press_change(e, move |down| pressed.set(down));
-    cx.on_hover_change(e, move |over| hovered.set(over));
+    let shown = shared.clone();
+    shared
+        .hover
+        .follow_while(cx, e, move || shown.shows_hover());
     let Some(on_change) = shared.on_change.clone() else {
         return;
     };
@@ -239,7 +249,7 @@ fn bind_root_visual(cx: &mut BuildCx, root: ElementId, boxed: ElementId, shared:
         let state = BoxState {
             filled: box_shared.is_filled(),
             pressed: usable && box_shared.pressed.get(),
-            hovered: usable && box_shared.hovered.get(),
+            hover: box_shared.hover.strength(box_shared.shows_hover()),
         };
         let visual = if alone {
             ring(&box_shared)
@@ -262,13 +272,8 @@ fn bind_root_visual(cx: &mut BuildCx, root: ElementId, boxed: ElementId, shared:
 /// The look's focus ring and the opacity of a disabled checkbox.
 fn ring(shared: &Shared) -> Visual {
     let theme = shared.source.get();
-    let (c, controls) = (theme.colors, theme.controls);
-    Visual::default()
-        .focus_ring(c.focus)
-        .focus_ring_width(controls.focus_ring_width)
-        .focus_ring_offset(controls.focus_ring_offset)
-        .focus_ring_gap(controls.focus_ring_gap.then_some(c.surface))
-        .opacity(shared.opacity())
+    let visual = Visual::default().opacity(shared.opacity());
+    focus_ring(visual, &theme, theme.colors.surface)
 }
 
 /// The line's layout: the box, then the label, centred on a line at least as tall and as wide as

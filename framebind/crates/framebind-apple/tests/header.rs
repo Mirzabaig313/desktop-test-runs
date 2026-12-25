@@ -143,6 +143,7 @@ fn rust_type_of(c_type: &str) -> String {
         "uint32_t" => "u32",
         "uint64_t" => "u64",
         "float" => "f32",
+        "double" => "f64",
         "bool" => "bool",
         "size_t" => "usize",
         "void*" => "*mutc_void",
@@ -154,6 +155,8 @@ fn rust_type_of(c_type: &str) -> String {
         "FramebindRect*" => "*mutWireRect",
         "constFramebindFontEntry*" => "*constFontEntry",
         "framebind_log_fn" => "Option<LogFn>",
+        "framebind_wake_fn" => "Option<WakeFn>",
+        "framebind_accessibility_hook_fn" => "Option<AccessibilityHookFn>",
         "void" => "",
         other => panic!("the header uses a type this test does not know: {other}"),
     }
@@ -255,7 +258,21 @@ fn header_and_exports_have_the_same_parameters() {
         );
     }
     // The new exports are in the list the loop walked.
-    for name in ["framebind_host_touch", "framebind_host_next_deadline_ns"] {
+    for name in [
+        "framebind_host_touch",
+        "framebind_host_next_deadline_ns",
+        "framebind_host_set_wake",
+        "framebind_host_deliver",
+        "framebind_host_accessibility_attach",
+        "framebind_host_accessibility_appear",
+        "framebind_host_accessibility_elements",
+        "framebind_host_accessibility_hit_test",
+        "framebind_host_accessibility_focused",
+        "framebind_host_accessibility_flush",
+        "framebind_host_accessibility_report",
+        "framebind_host_secondary_click",
+        "framebind_host_menu_enabled",
+    ] {
         assert!(names.contains(name), "{name} is declared");
     }
 }
@@ -324,6 +341,7 @@ fn header_codes_match_the_rust_codes() {
         ("FRAMEBIND_SCROLL_UPDATE", codes::SCROLL_UPDATE),
         ("FRAMEBIND_SCROLL_END", codes::SCROLL_END),
         ("FRAMEBIND_SCROLL_CANCEL", codes::SCROLL_CANCEL),
+        ("FRAMEBIND_SCROLL_TOUCH_DOWN", codes::SCROLL_TOUCH_DOWN),
         ("FRAMEBIND_BACK_STARTED", codes::BACK_STARTED),
         ("FRAMEBIND_BACK_PROGRESS", codes::BACK_PROGRESS),
         ("FRAMEBIND_BACK_CANCELLED", codes::BACK_CANCELLED),
@@ -379,6 +397,13 @@ fn header_codes_match_the_rust_codes() {
             "FRAMEBIND_REQUEST_RESTART_INPUT",
             codes::REQUEST_RESTART_INPUT,
         ),
+        ("FRAMEBIND_REQUEST_OPEN_URL", codes::REQUEST_OPEN_URL),
+        ("FRAMEBIND_REQUEST_SHARE_TEXT", codes::REQUEST_SHARE_TEXT),
+        ("FRAMEBIND_REQUEST_HAPTIC", codes::REQUEST_HAPTIC),
+        (
+            "FRAMEBIND_REQUEST_OPEN_APP_SETTINGS",
+            codes::REQUEST_OPEN_APP_SETTINGS,
+        ),
         ("FRAMEBIND_KEYBOARD_DEFAULT", codes::KEYBOARD_DEFAULT),
         ("FRAMEBIND_KEYBOARD_EMAIL", codes::KEYBOARD_EMAIL),
         ("FRAMEBIND_KEYBOARD_URL", codes::KEYBOARD_URL),
@@ -431,6 +456,19 @@ fn header_codes_match_the_rust_codes() {
     ] {
         assert_eq!(defined(&header, name), i64::from(value), "{name}");
     }
+    // A haptic's kind travels in the request's first number, an `int64_t`.
+    for (name, value) in [
+        ("FRAMEBIND_HAPTIC_TAP", codes::HAPTIC_TAP),
+        ("FRAMEBIND_HAPTIC_LONG_PRESS", codes::HAPTIC_LONG_PRESS),
+        ("FRAMEBIND_HAPTIC_SELECTION", codes::HAPTIC_SELECTION),
+        ("FRAMEBIND_HAPTIC_TOGGLE_ON", codes::HAPTIC_TOGGLE_ON),
+        ("FRAMEBIND_HAPTIC_TOGGLE_OFF", codes::HAPTIC_TOGGLE_OFF),
+        ("FRAMEBIND_HAPTIC_CONFIRM", codes::HAPTIC_CONFIRM),
+        ("FRAMEBIND_HAPTIC_REJECT", codes::HAPTIC_REJECT),
+        ("FRAMEBIND_HAPTIC_THRESHOLD", codes::HAPTIC_THRESHOLD),
+    ] {
+        assert_eq!(defined(&header, name), value, "{name}");
+    }
     // The flag bits are `uint32_t` values.
     for (name, value) in [
         (
@@ -447,6 +485,18 @@ fn header_codes_match_the_rust_codes() {
             "FRAMEBIND_EDITOR_NO_WRITING_TOOLS",
             codes::EDITOR_NO_WRITING_TOOLS,
         ),
+        ("FRAMEBIND_MENU_ENABLED_CUT", codes::MENU_ENABLED_CUT),
+        ("FRAMEBIND_MENU_ENABLED_COPY", codes::MENU_ENABLED_COPY),
+        ("FRAMEBIND_MENU_ENABLED_PASTE", codes::MENU_ENABLED_PASTE),
+        (
+            "FRAMEBIND_MENU_ENABLED_SELECT_ALL",
+            codes::MENU_ENABLED_SELECT_ALL,
+        ),
+        (
+            "FRAMEBIND_MENU_ENABLED_SIDEBAR",
+            codes::MENU_ENABLED_SIDEBAR,
+        ),
+        ("FRAMEBIND_MENU_ENABLED_BACK", codes::MENU_ENABLED_BACK),
         (
             "FRAMEBIND_DISPLAY_REDUCE_TRANSPARENCY",
             codes::DISPLAY_REDUCE_TRANSPARENCY,

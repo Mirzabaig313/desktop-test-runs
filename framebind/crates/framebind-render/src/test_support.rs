@@ -2,7 +2,7 @@
 
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
-use crate::scene::{Line, Scene};
+use crate::scene::{Glass, GlassBand, GlassLift, GlassStop, Line, Quad, Scene, Shadow};
 use crate::testing::reference::Image;
 
 /// `common.wgsl`, which every shader is prepended with.
@@ -92,6 +92,124 @@ pub(crate) fn line(from: [f32; 2], to: [f32; 2], width: f32) -> Line {
         width,
         color: DISTINCT_CHANNELS,
     }
+}
+
+/// A bar of the Glass look: blur 24 px (sigma 12 at half size), a lens of 6 px.
+pub(crate) fn glass_at(bounds: Rect) -> Glass {
+    Glass {
+        bounds,
+        radii: [8.0; 4],
+        tint: Rgba(255, 255, 255, 60),
+        fallback: Rgba(240, 240, 240, 255),
+        border_width: 1.0,
+        border: Rgba(255, 255, 255, 90),
+        blur_px: 24.0,
+        lens_px: 6.0,
+        saturation: 1.6,
+        lift: GlassLift {
+            contrast: 1.0,
+            brightness: 1.06,
+        },
+        highlight: [
+            GlassStop {
+                position: 0.0,
+                alpha: 0.95,
+            },
+            GlassStop {
+                position: 0.22,
+                alpha: 0.3,
+            },
+            GlassStop {
+                position: 0.45,
+                alpha: 0.0,
+            },
+            GlassStop {
+                position: 0.78,
+                alpha: 0.0,
+            },
+            GlassStop {
+                position: 1.0,
+                alpha: 0.3,
+            },
+        ],
+        highlight_width_px: 2.0,
+        specular: GlassBand {
+            width_px: 1.5,
+            alpha: 0.9,
+        },
+        glow: GlassBand {
+            width_px: 14.0,
+            alpha: 0.45,
+        },
+        fallback_only: false,
+        opacity: 1.0,
+    }
+}
+
+/// The quad `g` is drawn as where no glass pass runs: its fallback fill and its border.
+pub(crate) fn fallback_quad(g: &Glass) -> Quad {
+    Quad {
+        bounds: g.bounds,
+        radii: g.radii,
+        fill: g.fallback,
+        border_width: g.border_width,
+        border: g.border,
+    }
+}
+
+/// Pushes `g`, or with `as_glass` false its fallback quad in its place.
+pub(crate) fn push_glass_or_quad(scene: &mut Scene, g: Glass, as_glass: bool) {
+    if as_glass {
+        scene.push_glass(g);
+    } else {
+        scene.push_quad(fallback_quad(&g));
+    }
+}
+
+/// Four glass surfaces between other primitives on a 96 by 96 px surface, or with `as_glass`
+/// false the same scene with each one's fallback quad pushed in its place: an opaque bar over the
+/// page, half under a shadow and a card that has an interior; a translucent one under a clip and
+/// a darken with a surface over it in the same batch; and a fallback-only one under a scrim.
+pub(crate) fn glass_page(as_glass: bool) -> Scene {
+    let plain = |bounds, fill| Quad {
+        bounds,
+        radii: [0.0; 4],
+        fill,
+        border_width: 0.0,
+        border: Rgba(0, 0, 0, 0),
+    };
+    let bar = |bounds, fallback| Glass {
+        fallback,
+        ..glass_at(bounds)
+    };
+    let mut s = Scene::default();
+    s.push_quad(plain(rect(0.0, 0.0, 96.0, 96.0), Rgba(230, 230, 236, 255)));
+    let blue = Rgba(60, 120, 200, 255);
+    push_glass_or_quad(&mut s, bar(rect(4.5, 4.25, 72.0, 28.0), blue), as_glass);
+    s.push_shadow(Shadow {
+        bounds: rect(40.0, 14.0, 44.0, 34.0),
+        radius: 6.0,
+        blur: 4.0,
+        color: Rgba(0, 0, 0, 120),
+    });
+    s.push_quad(Quad {
+        radii: [6.0; 4],
+        ..plain(rect(40.0, 12.0, 44.0, 34.0), Rgba(250, 200, 60, 255))
+    });
+    s.push_line(line([8.0, 20.0], [80.0, 24.0], 2.0));
+    s.push_clip(rect(10.5, 50.0, 60.0, 26.0));
+    s.set_darken(0.25);
+    let green = Rgba(40, 180, 90, 150);
+    push_glass_or_quad(&mut s, bar(rect(6.0, 44.0, 50.0, 30.0), green), as_glass);
+    let pink = Rgba(220, 90, 160, 255);
+    push_glass_or_quad(&mut s, bar(rect(36.0, 56.0, 50.0, 30.0), pink), as_glass);
+    s.set_darken(0.0);
+    s.pop_clip();
+    let mut only = bar(rect(8.0, 78.0, 30.0, 14.0), Rgba(90, 60, 30, 255));
+    only.fallback_only = true;
+    push_glass_or_quad(&mut s, only, as_glass);
+    s.push_quad(plain(rect(0.0, 60.0, 96.0, 36.0), Rgba(0, 0, 0, 60)));
+    s
 }
 
 /// Five lines in one batch under one clip, on a 64 by 64 surface: inside, crossing, inside,

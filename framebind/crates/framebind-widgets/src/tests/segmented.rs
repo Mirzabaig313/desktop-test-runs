@@ -406,9 +406,10 @@ fn theme_font_and_bold_changes_rebuild_nothing() {
     f.app.update(|| set_look(SOFT));
     f.app.frame();
     assert_eq!(f.builds.get(), 1, "built once");
+    let quads = framebind_render::scene::Kind::Quad.index();
     assert_eq!(
-        f.app.scene().instance_counts()[1],
-        before[1],
+        f.app.scene().instance_counts()[quads],
+        before[quads],
         "the same quads"
     );
 }
@@ -511,9 +512,10 @@ fn a_settled_control_is_steady_and_asks_for_nothing() {
 }
 
 /// The heap operations of the frame that follows a change of choice in Soft, where only the
-/// colour changes, and of the frames of the thumb's slide. Found by running the test once.
-const CHANGE_FRAME_OPS: u64 = 15;
-const SLIDE_FRAME_OPS: u64 = 12;
+/// colour changes, and of the frames of the thumb's slide. Found by running the test once (15
+/// and 12 before effect and memo reruns kept their lists' room, 2026-12-17).
+const CHANGE_FRAME_OPS: u64 = 12;
+const SLIDE_FRAME_OPS: u64 = 2;
 
 #[test]
 fn a_change_costs_a_pinned_number_of_heap_operations() {
@@ -550,8 +552,8 @@ fn bold_look(input: crate::LookInput) -> crate::Theme {
 /// with no script of their own (at 500 and 600) find the plan of no script; a Latin plan costs
 /// 27 operations to build with this font (the top bar's push), so each plan of no script costs
 /// 25. 119 before a run's glyphs went straight into the paragraph's list (2026-12-15): 2 fewer
-/// for each of the 3 runs.
-const BOLD_CHANGE_FRAME_OPS: u64 = 113;
+/// for each of the 3 runs. 113 before effect and memo reruns kept their lists' room (2026-12-17).
+const BOLD_CHANGE_FRAME_OPS: u64 = 110;
 
 #[test]
 fn a_bold_selected_label_reshapes_once_and_then_rests() {

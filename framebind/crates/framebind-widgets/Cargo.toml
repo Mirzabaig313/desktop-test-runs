@@ -3,8 +3,19 @@ name = "framebind-widgets"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
-license.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
+# The bundled Lucide icons (assets/lucide/LICENSE) are ISC, and those taken from Feather are
+# MIT; the code is MIT OR Apache-2.0 like the rest of the framework.
+license = "(MIT OR Apache-2.0) AND ISC AND MIT"
+description = "The theme tokens and basic widgets of Framebind: text, buttons, fields, scroll view, virtual list, dialogs and the bundled icons."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "widgets", "ui", "theme", "icons"]
+categories = ["gui"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
 
 [dependencies]
 framebind-core = { path = "../framebind-core", version = "0.1.0" }

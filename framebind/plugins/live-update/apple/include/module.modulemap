@@ -1,0 +1,4 @@
+module FramebindLiveActivity {
+    header "framebind_live_activity.h"
+    export *
+}

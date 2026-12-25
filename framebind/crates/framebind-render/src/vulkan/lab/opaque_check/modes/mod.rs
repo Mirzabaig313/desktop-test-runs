@@ -28,6 +28,7 @@
 
 use std::ops::Range;
 
+use crate::draw_plan::GlassForm;
 use crate::draw_plan::{FrameLayout, PackRequest, PackingAsk, choose_packing, pack_frame};
 use crate::geometry::Size;
 use crate::pack::opaque::{FrameOrdering, Run, frame_ordering};
@@ -293,6 +294,7 @@ fn place(
         ring: &ring,
         frame: 0,
         scene: request.scene,
+        glass: GlassForm::Fallback,
         packing,
         surface: request.surface,
     };

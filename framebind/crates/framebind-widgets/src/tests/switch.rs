@@ -13,7 +13,7 @@ use framebind_core::{
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
-use super::premul;
+use super::{premul, quads};
 use crate::{
     ColorRole, DEFAULT_LOOK, Look, LookInput, SwitchStyle, Theme, ToggleShape, column, set_look,
     switch, switch_row, theme,
@@ -124,10 +124,6 @@ fn fixture_in(kind: Kind, look: Look) -> Fixture {
 fn key(app: &mut TestApp, key: Key) -> bool {
     app.app_mut()
         .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
-fn quads(app: &TestApp) -> Vec<QuadInstance> {
-    testing::instances(app.scene()).quads
 }
 
 /// The track's quad: the one in `fill`.
@@ -694,11 +690,12 @@ fn toggle_spring_settles_then_wants_no_frame() {
 
 /// The heap operations of the frame that follows a toggle (the colours change), of each frame of
 /// the knob's slide, and of the frames of the 120 ms slide with reduce motion. Found by running
-/// the test once.
-const TOGGLE_FRAME_OPS: u64 = 10;
-const REDUCED_TOGGLE_FRAME_OPS: u64 = 5;
-const SLIDE_FRAME_OPS: u64 = 12;
-const REDUCED_SLIDE_FRAME_OPS: u64 = 12;
+/// the test once (10, 5, 12 and 12 before effect and memo reruns kept their lists' room,
+/// 2026-12-17).
+const TOGGLE_FRAME_OPS: u64 = 7;
+const REDUCED_TOGGLE_FRAME_OPS: u64 = 2;
+const SLIDE_FRAME_OPS: u64 = 2;
+const REDUCED_SLIDE_FRAME_OPS: u64 = 2;
 
 /// Operations of the frames after a tap, until none is wanted.
 fn frame_costs(f: &mut Fixture) -> Vec<u64> {

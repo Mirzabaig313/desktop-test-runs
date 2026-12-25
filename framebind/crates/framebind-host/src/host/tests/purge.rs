@@ -90,13 +90,18 @@ fn plain(made: &Made) -> AppConfig {
     vault(made, false)
 }
 
+/// Waits until `n` purges in all have reached the fake.
+fn wait_for_purges(probe: &Probe, n: usize) {
+    while purges(&probe.calls.lock().expect("calls lock")).len() < n {
+        probe.called.recv_timeout(WAIT).expect("the purge came");
+    }
+}
+
 /// Waits for `n` purges in all to reach the fake (a stop drops a purge still waiting), stops
 /// the render thread (which joins it), and returns every call the fake saw after its first
 /// frame.
 fn calls_after_first(host: &mut TestHost, probe: &Probe, n: usize) -> Vec<Call> {
-    while purges(&probe.calls.lock().expect("calls lock")).len() < n {
-        probe.called.recv_timeout(WAIT).expect("the purge came");
-    }
+    wait_for_purges(probe, n);
     host.detach();
     let mut calls = std::mem::take(&mut *probe.calls.lock().expect("calls lock"));
     assert!(
@@ -214,6 +219,9 @@ fn one_purge_reaches_the_renderer_per_move() {
         host.foreground(false);
         host.foreground(false);
         assert_eq!(handed(&host), 1, "one move");
+        // The move's masked frame and purge reach the fake before the return: a frame handed
+        // over while they wait replaces the masked frame and takes the purge's atlas clear.
+        wait_for_purges(&probe, 1);
         host.foreground(true);
         draw(&mut host, &probe, 1);
         host.foreground(false);

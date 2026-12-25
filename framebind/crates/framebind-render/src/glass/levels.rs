@@ -9,6 +9,7 @@
 //! into the source, so each bilinear weight is a multiple of 1/4 on each axis and the GPU's
 //! filter computes it exactly (`offsets_are_whole_half_texels` tests it).
 
+use crate::clip::PixelRect;
 use crate::geometry::Size;
 
 /// The most levels a plan has, the half-size target counted as the first: down to a sixteenth
@@ -272,7 +273,8 @@ pub(crate) fn support_px(plan: LevelPlan) -> f32 {
 /// How far, in surface px, anything drawn under a glass surface can reach a pixel of it: the
 /// half-size texel's footprint ([`HALF_TEXEL_FOOTPRINT_PX`]), the blur's taps ([`support_px`])
 /// and the composite's read ([`COMPOSITE_READ_PX`]). A pixel of the surface depends on nothing
-/// farther than this, on either axis, so content past the bounds grown by it (and by the lens)
+/// farther than this, on either axis, from the place it reads (its own, or the lens's), so content
+/// past the places read grown by it
 /// never shows through the glass. 3 for [`LevelPlan::NONE`].
 pub(crate) fn reach_px(plan: LevelPlan) -> f32 {
     HALF_TEXEL_FOOTPRINT_PX + support_px(plan) + COMPOSITE_READ_PX
@@ -285,5 +287,25 @@ pub(crate) fn level_size(half: Size, level: u8) -> Size {
     Size {
         w: shrink(half.w),
         h: shrink(half.h),
+    }
+}
+
+/// A region of the half-size target on `level`: its corner and its size halved as the level's are,
+/// the size rounded up. The glass plan places a region at a multiple of the deepest level's texel
+/// (`ALIGN_PX`), so the corner is whole on every level and no two regions share a texel. A pass
+/// writes it and clamps its taps to the source level's.
+pub(crate) fn level_region(region: PixelRect, level: u8) -> PixelRect {
+    let size = level_size(
+        Size {
+            w: region.w,
+            h: region.h,
+        },
+        level,
+    );
+    PixelRect {
+        x: region.x >> level,
+        y: region.y >> level,
+        w: size.w,
+        h: size.h,
     }
 }

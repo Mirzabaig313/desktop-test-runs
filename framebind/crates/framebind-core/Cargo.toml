@@ -3,8 +3,17 @@ name = "framebind-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The core of Framebind: a fine-grained reactive runtime and the element tree with layout, paint, hit testing, input and accessibility."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "gui", "ui", "reactive", "accessibility"]
+categories = ["gui"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs", "tests/surface/"]
 
 [dependencies]
 # The accessibility tree (`App::accessibility_tree`).
@@ -12,8 +21,15 @@ accesskit.workspace = true
 framebind-layout = { path = "../framebind-layout", version = "0.1.0" }
 framebind-render = { path = "../framebind-render", version = "0.1.0" }
 framebind-text = { path = "../framebind-text", version = "0.1.0" }
+# Counts what a person sees as one character for an edit filter's limit (`EditFilter`).
+unicode-segmentation.workspace = true
 # Wipes the copy of a revealed secret an editable element lays out.
 zeroize.workspace = true
+
+[features]
+# The glass pass in the renderer (`framebind-render`'s `glass` feature); `framebind-look-glass`
+# turns it on.
+glass = ["framebind-render/glass"]
 
 [dev-dependencies]
 # Every test `TreeUpdate` must build a consumer tree, which panics on a malformed one.

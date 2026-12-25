@@ -32,6 +32,58 @@ base glyphs' own `glyf` outlines are empty, as in the full font.
 
 See `test_support` in `src/lib.rs`. Licence: `OFL.txt`.
 
+## MPLUS1p-Latin-COLRv0.ttf
+
+`MPLUS1p-Latin.ttf` with a `COLR` version 0 table and a `CPAL` added: "O" is four overlapping
+layers ("O" in blue at alpha 128, "g" in opaque green, "@" in red at alpha 160, "W" in the
+text foreground) and "I" one layer of "I" in opaque green. It is made by
+`colr_v0_fixture_bytes` in `src/layout/tests.rs`, and `colr_v0_fixture_is_its_builders_output`
+checks that the file is that function's output (`UPDATE_COLR_V0_FIXTURE=1` writes it again).
+`framebind-test`'s `color_heap.rs` and the `colr` fuzz target read it. Licence: `OFL.txt`, as
+the font it is made from (it names no Reserved Font Name).
+
+- sha256: `fc23e332f7d6915dc88680e5a42b4ff55c4e0feea568e8f1d9cf8b4aa6e1d874` (35,124 bytes)
+
+## MPLUS1p-Latin-CBDT.ttf
+
+`MPLUS1p-Latin.ttf` with `CBLC` and `CBDT` tables added: one strike at 32 ppem in which "I"
+and "O" are the same red disc of 32 by 32 px (image format 17, its top 28 px above the
+baseline), an RGBA PNG filtered with Paeth and compressed in one block with Huffman codes of
+its own. It is made by `strike_fixture_bytes` in `src/layout/tests.rs` with the test PNG
+writer (`src/raster/png/tests/encode.rs`), and `strike_fixtures_are_their_builders_output` checks
+that the file is that function's output (`UPDATE_STRIKE_FIXTURE=1` writes it again).
+`framebind-test`'s `color_heap.rs` reads it. Licence: `OFL.txt`, as the font it is made from.
+
+- sha256: `a3a794a47dd4b96241c4d0e5096342e3a2d7e715552e1589d9d484412b48dcae` (35,812 bytes)
+
+## MPLUS1p-Latin-sbix.ttf
+
+`MPLUS1p-Latin.ttf` with an `sbix` table added, one strike at 32 ppem in which "I" and "O" are
+the red disc of `MPLUS1p-Latin-CBDT.ttf` with an origin offset of 0, and its `name` table
+replaced by one record that names the family "Apple Color Emoji", so the `sbix` placement rule
+for that font applies (the font is the Latin fixture, not Apple's). It is made by
+`sbix_fixture_bytes` in `src/layout/tests.rs`, and `strike_fixtures_are_their_builders_output`
+checks that the file is that function's output (`UPDATE_STRIKE_FIXTURE=1` writes it again).
+`framebind-test`'s `color_heap.rs` reads it. Licence: `OFL.txt`, as the font it is made from.
+
+- sha256: `2ecec0ba73e8a7a689bf57883782a0591c16ab313657b712153a43116c0da4e6` (36,488 bytes)
+
+## noto-png/
+
+Three PNGs taken whole from the `CBDT` strikes of Google's Noto Color Emoji, for the PNG
+decoder's tests and the `strike_png` fuzz target's seeds: `flag-palette8.png` (glyph 208 of
+`NotoColorEmoji-flagsonly.ttf`, the largest of its 8-bit palette flags, 7,227 bytes),
+`flag-palette4.png` (glyph 9 of the same font, the smallest of its 4-bit palette flags, 187
+bytes) and `emoji-rgba.png` (glyph 490 of `NotoColorEmoji.ttf`, its one RGBA PNG, 395 bytes),
+each 136 by 128 px. Licensed under the SIL Open Font License 1.1: see `OFL-NotoColorEmoji.txt`.
+
+- Source: `https://raw.githubusercontent.com/googlefonts/noto-emoji/v2026-09-24-unicode18_0/2D/fonts/NotoColorEmoji-flagsonly.ttf`
+  (sha256 `6d3b266ee9631119cd6fea9eea7ea2226874a441532e18908c5b839322f3c5dd`) and
+  `.../2D/fonts/NotoColorEmoji.ttf` (sha256 `15671215ab769fdc7162a045d56fd7d7e477c51b04e6b3c761d914d8fdd6cc44`)
+- sha256: `flag-palette8.png` `95e2072d003eefb9fa851cc9874fd66e98a36c1ed761f7529b9eea10369e1f89`,
+  `flag-palette4.png` `8760d4f6bd7604a4edc93b7e9f21e528261774b391a6eb453e7798d9baa42193`,
+  `emoji-rgba.png` `9eda25d3642963bf26ef94c11f693fd92ee0558494e0a0645ba58fd5d3ce2699`
+
 ## fonts.xml
 
 Written for these tests; see the comment at its top.

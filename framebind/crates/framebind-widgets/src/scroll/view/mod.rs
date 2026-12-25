@@ -5,15 +5,18 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use framebind_core::{
-    Axis, AxisScroll, BuildCx, Direction, ElementId, FlingAxis, FlingConfig, FlingSample,
-    HostFling, LayoutFrame, LayoutStyle, PanEvent, PanPhase, Role, Semantics, Signal, Ticker,
-    Transform, View, Visual, effect, host_fling, reveal_focus_again, signal, ticker, untrack,
+    Axis, AxisScroll, BuildCx, Direction, Edges, ElementId, FlingAxis, FlingConfig, FlingSample,
+    HostFling, LayoutFrame, LayoutStyle, PanEvent, PanPhase, Role, ScrollStep, Semantics, Signal,
+    Ticker, Transform, View, Visual, effect, host_fling, reveal_focus_again, signal, ticker,
+    untrack,
 };
 
+use super::bar::{self, BarView};
 use super::handle::ScrollHandle;
 use super::phase::{PhaseListener, PhaseReport};
-use super::physics::Scroll;
-use super::{BuildSemantics, RowTop, ScrollView, Size, finite};
+use super::physics::{LastMove, Scroll};
+use super::{BuildSemantics, Inset, RowCall, ScrollBar, ScrollView, Size, finite};
+use crate::focus_ring::focus_ring;
 use crate::look::theme_source;
 
 /// The scroll state shared by the view's handlers, effects and ticker, and the offset signals.
@@ -88,8 +91,8 @@ impl Shared {
 
     /// Tells the app's listener the scroll's phase when it changed. Every handler, effect and
     /// frame that changes the scroll calls it last, after its fling start or stop and its
-    /// `publish`; a shift ([`ShiftHook::shift`]) does not, since it keeps the phase. Call with
-    /// no borrow held.
+    /// `publish`; a correction ([`ScrollHook::correct`]) does not, since it keeps the phase. Call
+    /// with no borrow held.
     fn tell_phase(&self) {
         self.phase.tell(|| self.scroll.borrow().phase());
     }
@@ -110,16 +113,25 @@ impl Shared {
     }
 
     /// Changes the scroll with `apply`, then stops the host's fling unless the content still
-    /// glides on it. Every change of the scroll but a shift goes through here, so a touch, a
+    /// glides on it. Every change of the scroll but a correction goes through here, so a touch, a
     /// jump, a page, a reveal, a resize out of range and an edge all stop it, and no path can
-    /// forget to. A shift ([`ShiftHook::shift`]) keeps the motion, a glide included, so it has
-    /// nothing to stop.
+    /// forget to. A correction ([`ScrollHook::correct`]) keeps the motion, a glide included, so it
+    /// has nothing to stop.
     fn change<R>(&self, apply: impl FnOnce(&mut Scroll) -> R) -> R {
         let result = apply(&mut self.scroll.borrow_mut());
         if !self.scroll.borrow().gliding() && self.host.is_running() {
             self.host.stop();
         }
         result
+    }
+
+    /// Whether the app wrote the offset signal and the view has not jumped there so far: its
+    /// jump effect runs later in the same flush. A view that published over it would lose the
+    /// jump.
+    fn jump_waits(&self) -> bool {
+        self.signal
+            .try_get_untracked()
+            .is_some_and(|asked| asked.to_bits() != self.written.get().to_bits())
     }
 
     /// Asks the host to run a fling at `speed` dp/s along the view's axis; whether it will.
@@ -152,6 +164,8 @@ impl View for ScrollView {
         let horizontal = self.horizontal;
         let viewport = cx.element();
         let content = cx.element();
+        // Resolved here, where a `bars_inset` around the view is found.
+        let inset = self.inset.resolve();
         let shared = Rc::new(Shared::new(
             self.offset,
             horizontal,
@@ -161,11 +175,33 @@ impl View for ScrollView {
         let kids = crate::overlay_warnings::building_scroll_content(|| {
             (self.content)(cx, viewport, shared.shown)
         });
-        lay_out(cx, (viewport, content), &kids, self.size, horizontal);
-        dress_viewport(cx, viewport, self.semantics);
         let fling = step_each_frame(&shared);
-        bind_handle(cx, self.handle, &shared, fling, self.row_top);
-        if let Some(hook) = self.shift_hook {
+        let control = Rc::new(Control {
+            shared: shared.clone(),
+            fling,
+            reduce_motion: cx.env().reduce_motion,
+            row_call: None,
+        });
+        let bar_view = BarView {
+            viewport,
+            content,
+            shown: shared.shown,
+            horizontal,
+            control,
+            inset,
+        };
+        lay_out(
+            cx,
+            (viewport, content),
+            (self.size, inset),
+            horizontal,
+            self.scroll_bar,
+        );
+        // The bar last, so it paints over the content.
+        put_in_content(cx, content, kids, self.scroll_bar, bar_view);
+        dress_viewport(cx, viewport, self.semantics);
+        bind_handle(cx, self.handle, &shared, fling, self.row_call);
+        if let Some(hook) = self.scroll_hook {
             hook.bind(&shared);
         }
         paint_at_offset(cx, viewport, shared.shown, horizontal);
@@ -174,48 +210,106 @@ impl View for ScrollView {
         scroll_on_input(cx, viewport, &shared, fling, horizontal);
         reveal_on_ask(cx, viewport, &shared, fling);
         page_on_ask(cx, viewport, &shared, fling);
-        follow_sizes(cx, (viewport, content), &shared, fling, horizontal);
+        follow_sizes(cx, (viewport, content), (&shared, inset), fling, horizontal);
         follow_scale(cx, &shared);
         jump_on_outside_writes(shared, fling);
         viewport
     }
 }
 
-/// Puts `kids` in the content box and the content in the viewport, and lays them out along
-/// the axis.
+/// Puts the content in the viewport, and lays them out along the axis. The content leaves room at
+/// its end edge for a scroll bar that stays ([`bar::lasting_width`]): a layout change on a look or
+/// density switch only. Along the axis it is padded by the content inset, so its ends rest clear of
+/// the bars over them: a layout change when the inset changes.
 fn lay_out(
     cx: &mut BuildCx,
     (viewport, content): (ElementId, ElementId),
-    kids: &[ElementId],
-    size: Size,
+    (size, inset): (Size, Inset),
     horizontal: bool,
+    choice: ScrollBar,
 ) {
     let direction = if horizontal {
         Direction::Row
     } else {
         Direction::Column
     };
-    cx.set_children(content, kids);
     cx.set_children(viewport, &[content]);
     cx.bind_layout(viewport, move || size.layout(direction));
+    let (source, density) = (theme_source(cx), cx.env().density);
     // Its full length along the axis (it never shrinks), stretched across it.
-    cx.bind_layout(content, move || LayoutStyle {
-        direction,
-        shrink: 0.0,
-        ..LayoutStyle::default()
+    cx.bind_layout(content, move || {
+        let gutter = if choice == ScrollBar::Never {
+            0.0
+        } else {
+            bar::lasting_width(choice, density.get(), source)
+        };
+        let room = inset.get();
+        let padding = if horizontal {
+            Edges {
+                bottom: gutter,
+                start: room.start(),
+                end: room.end(),
+                ..Edges::default()
+            }
+        } else {
+            Edges {
+                end: gutter,
+                top: room.start(),
+                bottom: room.end(),
+                ..Edges::default()
+            }
+        };
+        LayoutStyle {
+            direction,
+            shrink: 0.0,
+            padding,
+            ..LayoutStyle::default()
+        }
     });
+}
+
+/// Puts `kids` in the content box, with the bar for `choice` after them where it can show. With
+/// [`ScrollBar::Look`] the bar follows the density: the children are bound, and a switch builds
+/// the bar or drops it while `kids`, built outside the binding, stay as they are.
+fn put_in_content(
+    cx: &mut BuildCx,
+    content: ElementId,
+    mut kids: Vec<ElementId>,
+    choice: ScrollBar,
+    view: BarView,
+) {
+    match choice {
+        ScrollBar::Never => cx.set_children(content, &kids),
+        ScrollBar::Always => {
+            kids.push(bar::build(cx, choice, view));
+            cx.set_children(content, &kids);
+        }
+        _ => {
+            let density = cx.env().density;
+            cx.bind_children(content, move |cx| {
+                let mut children = kids.clone();
+                if bar::can_show(choice, density.get()) {
+                    children.push(bar::build(cx, choice, view.clone()));
+                }
+                children
+            });
+        }
+    }
 }
 
 /// The viewport's clip and focus ring, its delayed press highlights, and what it tells
 /// accessibility services (`semantics`, or a plain scroll view's).
 fn dress_viewport(cx: &mut BuildCx, viewport: ElementId, semantics: Option<BuildSemantics>) {
-    // A scroller with no control showing takes the keyboard focus itself (see
-    // `App::key_event`): its ring is `Primary`.
+    // A scroller with no control showing takes the keyboard focus itself (see `App::key_event`):
+    // its ring is the look's, with the gap in the page's colour.
     let source = theme_source(cx);
     cx.bind_visual(viewport, move || {
-        Visual::default()
-            .clip(true)
-            .focus_ring(source.get().colors.primary)
+        let theme = source.get();
+        focus_ring(
+            Visual::default().clip(true),
+            &theme,
+            theme.colors.background,
+        )
     });
     cx.set_scrollable(viewport, true);
     match semantics {
@@ -245,18 +339,31 @@ fn step_each_frame(shared: &Rc<Shared>) -> Ticker {
 }
 
 /// What a [`ScrollHandle`] bound to the view reaches: its scroll, its frame ticker, the app's
-/// `Env::reduce_motion`, and on a list the top of a row.
+/// `Env::reduce_motion`, and on a list what a row call asks it.
 pub(crate) struct Control {
     shared: Rc<Shared>,
     fling: Ticker,
     reduce_motion: Signal<bool>,
-    row_top: Option<RowTop>,
+    row_call: Option<RowCall>,
 }
 
 impl Control {
     /// Jumps to `dp`, as a write of the offset signal from outside does.
     pub(crate) fn jump_to(&self, dp: f32) {
-        jump(&self.shared, self.fling, dp);
+        self.jump(dp, false);
+    }
+
+    /// Jumps to a list's row, whose top lies at `top` dp, and keeps the view on it (see
+    /// `Scroll::bring_row`).
+    pub(crate) fn jump_to_row(&self, top: f32) {
+        self.jump(top, true);
+    }
+
+    fn jump(&self, dp: f32, to_row: bool) {
+        let jumped = jump(&self.shared, self.fling, dp);
+        if jumped && to_row {
+            self.shared.scroll.borrow_mut().bring_row();
+        }
         self.shared.publish();
         self.shared.tell_phase();
     }
@@ -264,15 +371,28 @@ impl Control {
     /// Springs the content to `dp` (see `Scroll::animate_to`); with `Env::reduce_motion`, a
     /// jump there. A change a listener makes when it hears `Animating` is told after it.
     pub(crate) fn animate_to(&self, dp: f32) {
+        self.animate(dp, false);
+    }
+
+    /// [`Control::animate_to`] to a list's row, whose top lies at `top` dp, keeping the view on
+    /// it (see `Scroll::bring_row`).
+    pub(crate) fn animate_to_row(&self, top: f32) {
+        self.animate(top, true);
+    }
+
+    fn animate(&self, dp: f32, to_row: bool) {
         // Refused before anything runs: a motion on its way is left exactly as it is.
         if !dp.is_finite() {
             return;
         }
         if self.reduce_motion.try_get_untracked().unwrap_or(false) {
-            return self.jump_to(dp);
+            return self.jump(dp, to_row);
         }
         let sh = &self.shared;
         let moving = sh.change(|scroll| scroll.animate_to(dp));
+        if to_row {
+            sh.scroll.borrow_mut().bring_row();
+        }
         if moving {
             // The animation replaces what moved the content: a reveal refused during a drag
             // it ended is not done over it.
@@ -286,11 +406,17 @@ impl Control {
     }
 
     /// The top of row `index` (clamped into the rows), in dp; `None` on a plain scroll view and
-    /// on a list with no rows. Read untracked: an effect that calls a handle does not follow
-    /// the rows.
-    pub(crate) fn row_top(&self, index: usize) -> Option<f32> {
-        let row_top = self.row_top.as_ref()?;
-        untrack(|| row_top(index))
+    /// on a list with no rows. The list takes it as the call itself (see [`RowCall`]), so it is
+    /// asked only right before the view goes there. Read untracked: an effect that calls a handle
+    /// does not follow the rows.
+    pub(crate) fn call_row(&self, index: usize) -> Option<f32> {
+        let row_call = self.row_call.as_ref()?;
+        untrack(|| row_call(index))
+    }
+
+    /// Pages back or forward, as an accessibility page does. Whether it moved.
+    pub(crate) fn page(&self, step: ScrollStep) -> bool {
+        page(&self.shared, self.fling, step)
     }
 }
 
@@ -301,7 +427,7 @@ fn bind_handle(
     handle: Option<ScrollHandle>,
     shared: &Rc<Shared>,
     fling: Ticker,
-    row_top: Option<RowTop>,
+    row_call: Option<RowCall>,
 ) {
     let Some(handle) = handle else {
         return;
@@ -310,37 +436,67 @@ fn bind_handle(
         shared: shared.clone(),
         fling,
         reduce_motion: cx.env().reduce_motion,
-        row_top,
+        row_call,
     }));
 }
 
-/// A shift of a scroll view's position that keeps its motion (see `Scroll::shift`): what a
-/// list calls to keep its rows still on screen when rows above them change height. The list
-/// makes it and gives a clone to its view ([`ScrollView::shift_hook`]), which binds it when it
-/// is built. Unbound, or once the view is gone, a shift does nothing.
+/// A scroll view's position as a measured list corrects it (see `Scroll::correct`): what the
+/// list reads and moves to keep its rows still on screen when rows above them change height. The
+/// list makes it and gives a clone to its view ([`ScrollView::scroll_hook`]), which binds it when
+/// it is built. Unbound, or once the view is gone, it has no position and corrects nothing.
 #[derive(Clone, Default)]
-pub(crate) struct ShiftHook(Rc<RefCell<Weak<Shared>>>);
+pub(crate) struct ScrollHook(Rc<RefCell<Weak<Shared>>>);
 
-impl ShiftHook {
+impl ScrollHook {
     /// Binds the hook to the view whose state is `shared`, replacing an earlier binding.
     fn bind(&self, shared: &Rc<Shared>) {
         *self.0.borrow_mut() = Rc::downgrade(shared);
     }
 
-    /// Moves the view's position by `delta_dp` and keeps its motion (see `Scroll::shift`), and
-    /// writes the offset signals. Not through [`Shared::change`] or a jump: no motion stops, no
-    /// fling the host runs is stopped, no frame ticker starts or stops, and the phase stays, so
-    /// nothing is told. A write of the offset that follows is the view's own, not a jump. Call
-    /// with no borrow of the view held (a list's effect, a handler).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no list keeps its rows still by a shift today")
-    )]
-    pub(crate) fn shift(&self, delta_dp: f32) {
+    fn read<R>(&self, read: impl FnOnce(&Scroll) -> R) -> Option<R> {
+        let shared = self.0.borrow().upgrade()?;
+        let scroll = shared.scroll.borrow();
+        Some(read(&scroll))
+    }
+
+    /// The offset shown, in dp.
+    pub(crate) fn offset(&self) -> Option<f32> {
+        self.read(|scroll| scroll.offset)
+    }
+
+    /// The viewport's length, in dp.
+    pub(crate) fn viewport(&self) -> f32 {
+        self.read(Scroll::viewport).unwrap_or(0.0)
+    }
+
+    /// What moved the view last.
+    pub(crate) fn last_move(&self) -> LastMove {
+        self.read(Scroll::last_move).unwrap_or(LastMove::Other)
+    }
+
+    /// Whether the content moves with no finger on it.
+    pub(crate) fn moves_by_itself(&self) -> bool {
+        self.read(Scroll::moves_by_itself).unwrap_or(false)
+    }
+
+    /// Moves the view's position by `by_dp` for content `content_dp` long, towards the row of the
+    /// last row call when its top lies at `row_top_dp` now (see `Scroll::correct`), and writes
+    /// the offset signals. Not through [`Shared::change`] or a jump: no motion stops, no fling
+    /// the host runs is stopped, no frame ticker starts or stops, and the phase stays, so nothing
+    /// is told. A write of the offset that follows is the view's own, not a jump. It does nothing
+    /// when the app wrote the offset and the view has not jumped there so far. Call with no
+    /// borrow of the view held (a list's effect, a handler).
+    pub(crate) fn correct(&self, by_dp: f32, content_dp: f32, row_top_dp: Option<f32>) {
         let Some(shared) = self.0.borrow().upgrade() else {
             return;
         };
-        shared.scroll.borrow_mut().shift(delta_dp);
+        if shared.jump_waits() {
+            return;
+        }
+        shared
+            .scroll
+            .borrow_mut()
+            .correct(by_dp, content_dp, row_top_dp);
         shared.publish();
     }
 }
@@ -570,25 +726,29 @@ fn reveal_on_ask(cx: &mut BuildCx, viewport: ElementId, shared: &Rc<Shared>, fli
 /// An accessibility page jumps a page and stops any motion.
 fn page_on_ask(cx: &mut BuildCx, viewport: ElementId, shared: &Rc<Shared>, fling: Ticker) {
     let sh = shared.clone();
-    cx.on_scroll_page(viewport, move |step| {
-        let moved = sh.change(|scroll| scroll.page(step));
-        if moved {
-            // The user moved on: a reveal refused before is not done over this.
-            sh.refused.set(None);
-            fling.stop();
-            sh.publish();
-        }
-        sh.tell_phase();
-        moved
-    });
+    cx.on_scroll_page(viewport, move |step| page(&sh, fling, step));
+}
+
+/// Jumps a page back or forward (see `Scroll::page`) and stops any motion. Whether it moved.
+fn page(sh: &Shared, fling: Ticker, step: ScrollStep) -> bool {
+    let moved = sh.change(|scroll| scroll.page(step));
+    if moved {
+        // The user moved on: a reveal refused before is not done over this.
+        sh.refused.set(None);
+        fling.stop();
+        sh.publish();
+    }
+    sh.tell_phase();
+    moved
 }
 
 /// Tells accessibility services where it is scrolled, and clamps the offset when the content
-/// or the viewport changes size.
+/// or the viewport changes size. The physics gets the inset with the sizes, so a reveal and a
+/// page keep to the box between the bars.
 fn follow_sizes(
     cx: &mut BuildCx,
     (viewport, content): (ElementId, ElementId),
-    shared: &Rc<Shared>,
+    (shared, inset): (&Rc<Shared>, Inset),
     fling: Ticker,
     horizontal: bool,
 ) {
@@ -599,9 +759,18 @@ fn follow_sizes(
             - main_size(horizontal, viewport_frame.get());
         (shown.get(), max.max(0.0))
     });
+    if inset.is_set() {
+        // The keys read it too: a row under a bar is not in view for them.
+        cx.bind_content_inset(viewport, move || {
+            let room = inset.get();
+            (room.start(), room.end())
+        });
+    }
     let sh = shared.clone();
     effect(move || {
         let (v, c) = (viewport_frame.get(), content_frame.get());
+        let room = inset.get();
+        sh.scroll.borrow_mut().set_insets(room.start(), room.end());
         let stopped = sh
             .change(|scroll| scroll.set_sizes(main_size(horizontal, v), main_size(horizontal, c)));
         if stopped {

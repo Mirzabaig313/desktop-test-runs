@@ -86,6 +86,7 @@ pub(crate) fn screen(g: Gallery, model: ListModel, offset: Signal<f32>) -> impl 
             // A row keeps its number's key and a header its section's, so a delete above moves
             // them with their entries.
             .key(move |index| model.grouped_at(index).map(Entry::key))
+            .under_bars()
         }),
         list::back_catcher(model),
     ))

@@ -67,7 +67,8 @@ impl Mods {
         })
     }
 
-    /// The app's modifiers: Shift as it is, and Control as given.
+    /// The app's modifiers: Shift as it is, and Control as given. Command is never one of them: a
+    /// field takes no character with it, and the table maps its keys.
     fn for_app(self, ctrl: bool) -> Modifiers {
         Modifiers {
             shift: self.shift,
@@ -109,6 +110,27 @@ fn checked_character(code: i32, character: u32) -> Option<Option<char>> {
     char::from_u32(character)
         .filter(|c| !c.is_control())
         .map(Some)
+}
+
+/// The state the press `key` with `character` and `modifiers` is routed by, given the target's own
+/// state `field` and whether the focused field's `menu` takes keys (`App::menu_keys_wanted`). Escape
+/// and Space are the menu's then, and go to the app as with no field: in a focused field both are
+/// the text system's. Every other key goes the field's way, where the app offers the arrows and
+/// Return to the menu first.
+pub(crate) fn state_for_menu(
+    key: i32,
+    character: u32,
+    modifiers: i32,
+    field: FieldState,
+    menu: bool,
+) -> FieldState {
+    let named = key == KEY_ESCAPE || (key == KEY_CHARACTER && character == u32::from(' '));
+    let in_field = matches!(field, FieldState::Focused | FieldState::FocusedBare);
+    if menu && in_field && named && modifiers == 0 {
+        FieldState::None
+    } else {
+        field
+    }
 }
 
 /// What the key press `key` with `character` and `modifiers` does while the keyboard's target is
@@ -184,9 +206,24 @@ fn is_paste(named: Key, mods: Mods) -> bool {
     plain && matches!(named, Key::Char(letter) if letter.eq_ignore_ascii_case(&'v'))
 }
 
+/// Whether a press with Command held is the Mac's key for a sidebar: Control-Command-S, nothing
+/// else held.
+fn is_sidebar(named: Key, mods: Mods) -> bool {
+    let chord = mods.control && !(mods.shift || mods.option);
+    chord && matches!(named, Key::Char(letter) if letter.eq_ignore_ascii_case(&'s'))
+}
+
 /// A key with Command held. Only the rows of the table are the app's; Shift, Control and Option
-/// with a row's key make another shortcut, which is the system's.
+/// with a row's key make another shortcut, which is the system's, but for Control-Command-S.
 fn command_row(named: Key, mods: Mods) -> Route {
+    if is_sidebar(named, mods) {
+        // The one key the app gets with Command as it is: the sidebar's shortcut.
+        let mods = Modifiers {
+            meta: true,
+            ..mods.for_app(true)
+        };
+        return Route::App(Key::Char('s'), mods);
+    }
     if mods.control || mods.option {
         return Route::PassOn;
     }

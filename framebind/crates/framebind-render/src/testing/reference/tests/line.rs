@@ -115,31 +115,31 @@ fn thin_lines_keep_their_total_coverage_wherever_they_sit() {
 /// The shader functions the CPU replica in `src/testing/reference/shaders.rs` copies, as they were
 /// when it was last brought in line with them.
 const REPLICATED_WGSL: [(&str, &str, &str); 6] = [
-        (
-            "common.wgsl",
-            "unit_corner",
-            "fn unit_corner(vertex_index: u32) -> vec2<f32> {
+    (
+        "common.wgsl",
+        "unit_corner",
+        "fn unit_corner(vertex_index: u32) -> vec2<f32> {
                 return vec2<f32>(f32(vertex_index & 1u), f32((vertex_index >> 1u) & 1u));
             }",
-        ),
-        (
-            "common.wgsl",
-            "to_clip",
-            "fn to_clip(pixel: vec2<f32>) -> vec4<f32> {
+    ),
+    (
+        "common.wgsl",
+        "to_clip",
+        "fn to_clip(pixel: vec2<f32>) -> vec4<f32> {
                 return vec4<f32>(pixel / pc.viewport * 2.0 - 1.0, 0.0, 1.0);
             }",
-        ),
-        (
-            "common.wgsl",
-            "outside_clip",
-            "fn outside_clip(position: vec2<f32>, clip: vec4<f32>) -> bool {
+    ),
+    (
+        "common.wgsl",
+        "outside_clip",
+        "fn outside_clip(position: vec2<f32>, clip: vec4<f32>) -> bool {
                 return any(position < clip.xy) || any(position >= clip.xy + clip.zw);
             }",
-        ),
-        (
-            "line.wgsl",
-            "vs_main",
-            "@vertex
+    ),
+    (
+        "line.wgsl",
+        "vs_main",
+        "@vertex
             fn vs_main(@builtin(vertex_index) vertex_index: u32, line: LineInput) -> LineVarying {
                 let start = line.points.xy;
                 let delta = line.points.zw - start;
@@ -161,11 +161,11 @@ const REPLICATED_WGSL: [(&str, &str, &str); 6] = [
                 out.half_width = line.half_width;
                 return out;
             }",
-        ),
-        (
-            "line.wgsl",
-            "segment_distance",
-            "fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    ),
+    (
+        "line.wgsl",
+        "segment_distance",
+        "fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
                 let pa = p - a;
                 let ba = b - a;
                 let len2 = dot(ba, ba);
@@ -175,21 +175,22 @@ const REPLICATED_WGSL: [(&str, &str, &str); 6] = [
                 }
                 return length(pa - ba * t);
             }",
-        ),
-        (
-            "line.wgsl",
-            "fs_main",
-            "@fragment
+    ),
+    (
+        "line.wgsl",
+        "fs_main",
+        "@fragment
             fn fs_main(in: LineVarying) -> @location(0) vec4<f32> {
-                if outside_clip(in.position.xy, in.clip) {
+                let position = surface_px(in.position.xy);
+                if outside_clip(position, in.clip) {
                     discard;
                 }
-                let d = segment_distance(in.position.xy, in.points.xy, in.points.zw) - in.half_width;
+                let d = segment_distance(position, in.points.xy, in.points.zw) - in.half_width;
                 let coverage = clamp(0.5 - d, 0.0, 1.0);
                 return in.color * coverage;
             }",
-        ),
-    ];
+    ),
+];
 
 #[test]
 fn the_cpu_replica_matches_the_shader_source() {

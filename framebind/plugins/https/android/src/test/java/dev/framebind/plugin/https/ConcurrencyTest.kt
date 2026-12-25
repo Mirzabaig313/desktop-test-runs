@@ -1,6 +1,7 @@
 package dev.framebind.plugin.https
 
 import dev.framebind.host.plugin.PluginAnswer
+import dev.framebind.host.plugin.PluginTesting.isZeroFilled
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -254,8 +255,8 @@ class ConcurrencyTest {
             pool.start(a)
             assertTrue(a.awaitDone())
             assertEquals(errorOf(HttpsErrorCode.TOO_LARGE), a.answer)
-            assertTrue("a's payload", isZero(a.payload))
-            assertTrue("a's body", harness.connectionTo("/a").output.arrays.all(::isZero))
+            assertTrue("a's payload", isZeroFilled(a.payload))
+            assertTrue("a's body", harness.connectionTo("/a").output.arrays.all(::isZeroFilled))
             assertTrue("a's reply buffer", harness.everyBufferIsZero())
             aDone.countDown()
             assertTrue(b.awaitAnswer())
@@ -286,8 +287,8 @@ class ConcurrencyTest {
             pool.start(a)
             assertTrue(a.awaitDone())
             assertEquals(errorOf(HttpsErrorCode.TOO_LARGE), a.answer)
-            assertTrue("a's buffer", harness.connectionTo("/a").input.targets.all(::isZero))
-            assertFalse("b's buffer", harness.connectionTo("/b").input.targets.all(::isZero))
+            assertTrue("a's buffer", harness.connectionTo("/a").input.targets.all(::isZeroFilled))
+            assertFalse("b's buffer", harness.connectionTo("/b").input.targets.all(::isZeroFilled))
             aDone.countDown()
             assertTrue(b.awaitAnswer())
             assertEquals(replyOf(200, body = B_BODY), b.answer)

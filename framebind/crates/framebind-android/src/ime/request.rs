@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use framebind_core::{FlingAxis, ImeSelection, PlatformRequest};
+use framebind_core::{FlingAxis, Haptic, ImeSelection, PlatformRequest};
 use zeroize::Zeroize;
 
 /// The length of `nativeTakeRequest`'s array: the kind, then a request's four numbers. A
@@ -26,10 +26,27 @@ pub const REQUEST_FLING_STOP: i32 = 8;
 /// A `StartInput` on the field that had the focus already (`focus_moved` false): Kotlin
 /// restarts input and does not show the keyboard.
 pub const REQUEST_RESTART_INPUT: i32 = 9;
+/// The host actions: open a link (its text is the link), share a text (its text), play a
+/// haptic (`SLOT_HAPTIC_KIND`), open the app's settings page (no number, no text).
+pub const REQUEST_OPEN_URL: i32 = 10;
+pub const REQUEST_SHARE_TEXT: i32 = 11;
+pub const REQUEST_HAPTIC: i32 = 12;
+pub const REQUEST_OPEN_APP_SETTINGS: i32 = 13;
 
 /// A fling start's axis number (`REQUEST_FLING_START`'s third number).
 pub const FLING_AXIS_VERTICAL: i64 = 0;
 pub const FLING_AXIS_HORIZONTAL: i64 = 1;
+
+/// A haptic's kind number (`REQUEST_HAPTIC`'s `SLOT_HAPTIC_KIND`), one per `Haptic` in its
+/// order (`HostActivity`'s `HAPTIC_*` twins).
+pub const HAPTIC_TAP: i64 = 0;
+pub const HAPTIC_LONG_PRESS: i64 = 1;
+pub const HAPTIC_SELECTION: i64 = 2;
+pub const HAPTIC_TOGGLE_ON: i64 = 3;
+pub const HAPTIC_TOGGLE_OFF: i64 = 4;
+pub const HAPTIC_CONFIRM: i64 = 5;
+pub const HAPTIC_REJECT: i64 = 6;
+pub const HAPTIC_THRESHOLD: i64 = 7;
 
 /// Slots of `nativeTakeRequest`'s array, by kind (`HostActivity`'s `SLOT_*` twins); slot 0
 /// holds the kind. `StartInput`, `RestartInput` and `SelectionChanged`: the selection and the
@@ -49,9 +66,11 @@ pub const SLOT_FLING_ID: usize = 1;
 pub const SLOT_FLING_SPEED_PX: usize = 2;
 pub const SLOT_FLING_AXIS: usize = 3;
 pub const SLOT_FLING_UP_NS: usize = 4;
+/// `Haptic`: the kind's number (`HAPTIC_*`).
+pub const SLOT_HAPTIC_KIND: usize = 1;
 
 /// One platform request as `nativeTakeRequest` hands it over: `kind` (a `REQUEST_*`), four
-/// numbers and, for a copy, its text. Unused numbers are 0.
+/// numbers and, for a copy, a link or a share, its text. Unused numbers are 0.
 ///
 /// The text is wiped when this drops, and its `Debug` shows only its length.
 #[derive(PartialEq, Eq)]
@@ -105,6 +124,8 @@ impl Drop for Request {
 /// - `FlingStart`: the id, the speed in whole px/s at `density` (1 to `i32::MAX`), and the
 ///   axis (`FLING_AXIS_*`); the fourth number is 0 here, and `Host::take_request` sets it to
 ///   the checked time of the finger `Up` that started the fling; `FlingStop`: the id;
+/// - `OpenUrl` and `ShareText`: no numbers, and the link or the text;
+/// - `Haptic`: the kind's number (`HAPTIC_*`);
 /// - the others: no numbers.
 pub fn encode(r: PlatformRequest, density: f32) -> Request {
     let n = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
@@ -182,6 +203,32 @@ pub fn encode(r: PlatformRequest, density: f32) -> Request {
         PlatformRequest::FlingStop { id } => {
             numbers(REQUEST_FLING_STOP, &[(SLOT_FLING_ID, i64::from(id.get()))])
         }
+        PlatformRequest::OpenUrl { url } => with_text(numbers(REQUEST_OPEN_URL, &[]), url),
+        PlatformRequest::ShareText { text } => with_text(numbers(REQUEST_SHARE_TEXT, &[]), text),
+        PlatformRequest::Haptic(kind) => {
+            numbers(REQUEST_HAPTIC, &[(SLOT_HAPTIC_KIND, haptic_number(kind))])
+        }
+        PlatformRequest::OpenAppSettings => numbers(REQUEST_OPEN_APP_SETTINGS, &[]),
+    }
+}
+
+/// `request` with `text`, which it wipes when it drops.
+fn with_text(mut request: Request, text: String) -> Request {
+    request.text = Some(text);
+    request
+}
+
+/// A haptic's kind number (`HAPTIC_*`).
+fn haptic_number(kind: Haptic) -> i64 {
+    match kind {
+        Haptic::Tap => HAPTIC_TAP,
+        Haptic::LongPress => HAPTIC_LONG_PRESS,
+        Haptic::Selection => HAPTIC_SELECTION,
+        Haptic::ToggleOn => HAPTIC_TOGGLE_ON,
+        Haptic::ToggleOff => HAPTIC_TOGGLE_OFF,
+        Haptic::Confirm => HAPTIC_CONFIRM,
+        Haptic::Reject => HAPTIC_REJECT,
+        Haptic::Threshold => HAPTIC_THRESHOLD,
     }
 }
 

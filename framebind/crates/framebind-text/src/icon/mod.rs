@@ -25,11 +25,13 @@
 //! stroke width) draws nothing and is reported once, and nothing in here panics on it.
 
 use zeno::{
-    Angle, ArcSize, ArcSweep, Cap, Command, Fill, Join, Mask, PathBuilder, Stroke, Style, Vector,
+    Angle, ArcSize, ArcSweep, Cap, Command, Fill, Join, PathBuilder, Stroke, Style, Vector,
 };
 
 use crate::atlas::{Bitmap, wipe};
 use crate::hash::FxHashMap;
+use crate::raster::fill::{FillGrid, FirstRow, MAX_FILL_SIDE_PX, Placed};
+use crate::raster::work::Work;
 
 /// A vector icon: outlines in a square view box, stroked or filled.
 ///
@@ -218,9 +220,22 @@ impl IconIds {
     }
 }
 
+/// What a command costs besides its fill, in the units of [`crate::raster::work`]: read from the
+/// path data, and turned into the outline of its stroke.
+const COMMAND_WORK: u64 = 200;
+
+/// The bytes of its masks that cost one unit: made, laid over each other and looked through.
+const MASK_BYTES_A_UNIT: u64 = 8;
+
 /// `icon` as a `px` × `px` coverage mask, or why it cannot be drawn. A mask with no coverage
-/// comes back empty (0 × 0), for the atlas to remember as blank.
-pub(crate) fn rasterise(icon: &IconData, px: u32) -> Result<Bitmap, IconProblem> {
+/// comes back empty (0 × 0), for the atlas to remember as blank. Its paths are filled in `grid`,
+/// and what they cost is counted in `work`, which refuses nothing: an icon comes with the app.
+pub(crate) fn rasterise(
+    icon: &IconData,
+    px: u32,
+    grid: &mut FillGrid,
+    work: &Work,
+) -> Result<Bitmap, IconProblem> {
     let view_box = icon.view_box;
     if !(view_box.is_finite() && view_box > 0.0) {
         return Err(IconProblem::Malformed);
@@ -234,6 +249,9 @@ pub(crate) fn rasterise(icon: &IconData, px: u32) -> Result<Bitmap, IconProblem>
     if bytes > MAX_ICON_PATH_BYTES {
         return Err(IconProblem::Malformed);
     }
+    if px > MAX_FILL_SIDE_PX {
+        return Err(IconProblem::TooBig);
+    }
     let scale = px as f32 / view_box;
     // Every path is read (and checked) before anything is drawn.
     let (mut commands, mut scratch) = (Vec::new(), Vec::new());
@@ -245,13 +263,15 @@ pub(crate) fn rasterise(icon: &IconData, px: u32) -> Result<Bitmap, IconProblem>
         ends.push(commands.len());
     }
     let len = px as usize * px as usize;
+    let masks = 1 + icon.paths.len() as u64;
+    work.spend(commands.len() as u64 * COMMAND_WORK + masks * len as u64 / MASK_BYTES_A_UNIT);
     let mut data = vec![0u8; len];
     match width {
         // One stroke of every path: where outlines overlap they cover once, not twice.
         Some(w) => {
             let mut stroke = Stroke::new(w * scale);
             stroke.cap(Cap::Round).join(Join::Round);
-            render(&commands, stroke.into(), px, &mut data);
+            render(&commands, stroke.into(), px, (grid, work), &mut data);
         }
         // Each path filled on its own and laid over the ones before, as SVG paints them.
         None => {
@@ -259,7 +279,8 @@ pub(crate) fn rasterise(icon: &IconData, px: u32) -> Result<Bitmap, IconProblem>
             let mut start = 0;
             for &end in &ends {
                 layer.fill(0);
-                render(&commands[start..end], Fill::NonZero.into(), px, &mut layer);
+                let path = &commands[start..end];
+                render(path, Fill::NonZero.into(), px, (grid, work), &mut layer);
                 for (d, &l) in data.iter_mut().zip(&layer) {
                     *d = over(*d, l);
                 }
@@ -268,6 +289,7 @@ pub(crate) fn rasterise(icon: &IconData, px: u32) -> Result<Bitmap, IconProblem>
             wipe(&mut layer);
         }
     }
+    grid.free_large();
     if data.iter().all(|&c| c == 0) {
         return Ok(Bitmap {
             w: 0,
@@ -289,7 +311,7 @@ pub(crate) fn rasterise(icon: &IconData, px: u32) -> Result<Bitmap, IconProblem>
 /// Appends `path`'s commands, in pixels (`scale` px per view-box unit), to `out`, using
 /// `scratch` for the view-box ones; more than `room` commands is malformed. Malformed when it
 /// does not parse (see [`parse_path`]) or has a point that is not finite or lies more than a
-/// mask's side outside the `px` × `px` mask: the rasteriser takes points in fixed point and
+/// mask's side outside the `px` × `px` mask: the fill takes points in fixed point and
 /// steps long edges inexactly, so they stay near the mask.
 fn outline(
     path: &str,
@@ -593,15 +615,28 @@ impl Reader<'_> {
     }
 }
 
-/// Renders `commands` (pixels) with `style` into the `px` × `px` mask `into`.
-fn render(commands: &[Command], style: Style<'_>, px: u32, into: &mut [u8]) {
+/// Fills `commands` (pixels), or their stroke, as `style` says, into the `px` × `px` mask
+/// `into`, which is all zero, and counts the work.
+fn render(
+    commands: &[Command],
+    style: Style<'_>,
+    px: u32,
+    (grid, work): (&mut FillGrid, &Work),
+    into: &mut [u8],
+) {
     if commands.is_empty() {
         return;
     }
-    Mask::new(commands)
-        .style(style)
-        .size(px, px)
-        .render_into(into, None);
+    let placed = Placed {
+        width: px,
+        height: px,
+        shift: Vector::ZERO,
+        first_row: FirstRow::Lowest,
+        is_dense: true,
+    };
+    grid.fill_within(work, placed, (0, 0), into, |edges| {
+        zeno::apply(commands, style, None, edges);
+    });
 }
 
 /// Coverage `top` laid over `under`: `under + top × (1 − under)`, rounded.

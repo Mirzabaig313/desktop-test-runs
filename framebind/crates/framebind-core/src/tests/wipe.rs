@@ -108,6 +108,7 @@ fn field(cx: &mut BuildCx) -> (ElementId, Signal<EditBuffer>) {
                 suggestions: true,
                 capitalize: Capitalize::Sentences,
                 read_only: false,
+                copy_allowed: true,
             }),
             on_action: None,
             on_menu: None,

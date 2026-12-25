@@ -318,3 +318,40 @@ fn copy_is_allowed_by_default() {
         assert_eq!(f.copies(), [true], "a revealed secret copies as sensitive");
     }
 }
+
+#[test]
+fn the_field_tells_the_host_about_copy() {
+    for allow in [None, Some(true), Some(false)] {
+        let mut f = Field::new(false, allow);
+        f.focus_by_tap();
+        let told = f.app.input_config().expect("a focused field");
+        assert_eq!(told.copy_allowed, allow.unwrap_or(true), "{allow:?}");
+    }
+}
+
+#[test]
+fn a_refused_copy_runs_no_shortcut() {
+    let mut f = Field::new(false, Some(false));
+    f.focus_by_tap();
+    f.ctrl('a');
+    // The app's own meaning of Ctrl+C would be taken for the field's.
+    assert!(f.ctrl('c') && f.ctrl('x'), "each key is taken");
+    assert_eq!(f.copies(), [] as [bool; 0], "and does nothing");
+    assert!(!f.app.ime_edit(ImeEdit::Menu(MenuAction::Copy)));
+    assert!(!f.app.ime_edit(ImeEdit::Menu(MenuAction::Cut)));
+}
+
+#[test]
+fn a_shown_secret_offers_no_copy_the_host_drops() {
+    for (taken, menu) in [(true, vec!["Copy", "Paste"]), (false, vec!["Paste"])] {
+        let mut f = revealed_and_selected(None);
+        f.app.set_secret_copies(taken);
+        f.frames(2);
+        assert_eq!(f.menu_buttons(), menu, "taken {taken}");
+    }
+    // A field that holds no secret keeps both.
+    let mut f = Field::new(false, None);
+    f.app.set_secret_copies(false);
+    f.long_press(f.on_text(10.0));
+    assert_eq!(f.menu_buttons(), ["Cut", "Copy", "Paste", "Select all"]);
+}

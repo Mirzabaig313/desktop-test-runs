@@ -1,13 +1,14 @@
 //! The golden file's text: a line per image and a line per cost, each tied to a target triple.
 //!
 //! ```text
-//! image <triple> | <scene> | <frame> | <config> | <theme> | size=WxH hash=<16 hex> hidden_writes=<n>
+//! image <triple> | <scene> | <frame> | <config> | <theme> | size=WxH hash=<16 hex> hidden_writes=<n> [glass_hash=<16 hex>]
 //! cost <triple> | <scene> | <frame> | <config> | <name>=<value> <name>=<value> ...
-//! modelled <triple> | <scene> | <frame> | <config> | <stage> | ns=<value>
+//! modelled <triple> | <scene> | <frame> | <config> | <stage> | ns=<value> [glass=unweighted]
 //! ```
 //!
 //! An `image` or `modelled` line has the same fields in every file, so a diff of the file shows
-//! one changed number on one line. A `cost` line has the six totals and then one pair per class
+//! one changed number on one line; the fields in brackets are on the lines of the frames with a glass
+//! surface only. A `cost` line has the six totals and then one pair per class
 //! the frame has, so a class that appears or goes adds or removes a pair. Lines starting with
 //! `#` and blank lines are comments.
 
@@ -158,7 +159,10 @@ const HEADER: &str = "\
 # stages 1 and 2 opted out), `clamp` (stages 0b and 1 with stage 2 opted out), `depth` (stages 0b
 # to 2 with depth, the default on a device that has it) or `runs` (the same in runs, the default
 # on a device without depth) (`weights.rs`). The lines of a target triple are made on that
-# target: the shadow maths calls the platform's `exp` and `sqrt`.
+# target: the shadow maths calls the platform's `exp` and `sqrt`. A frame with glass has both its
+# images: `hash` with each surface drawn as its solid fallback (every renderer that does not run
+# the glass pass), `glass_hash` with the pass run. Its `modelled` cost holds the fallbacks and no
+# weight of the pass, which `glass=unweighted` says.
 # Rewrite with: UPDATE_SCENE_SET=1 cargo test -p framebind-gallery scene_set
 ";
 

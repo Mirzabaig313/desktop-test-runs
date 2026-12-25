@@ -3,9 +3,14 @@
 //! `--cfg fuzzing`, so the public-API list and the stable build never see it.
 
 use framebind_core::ImeEdit;
+use framebind_core::image::{
+    DecodeAsk, IMAGE_SIZE_STEP_PX, ImageHeader, MAX_DECODED_IMAGE_BYTES, MAX_SOURCE_PIXELS,
+    MAX_SOURCE_SIDE_PX,
+};
 
 use framebind_host::utf16::{self, MAX_TEXT_UNITS};
 
+use crate::image_decoder::plan::{self, Plan, Rows, Sides};
 use crate::ime::{
     self, OP_COMMIT, OP_COMPOSE, OP_COMPOSE_REGION, OP_DELETE_SURROUNDING,
     OP_DELETE_SURROUNDING_CODE_POINTS, OP_RESET, OP_SET_SELECTION,
@@ -61,4 +66,67 @@ pub fn decode_utf16(units: &[u16]) {
                 || char::decode_utf16(units.iter().copied()).any(|c| c.is_err())
         ),
     }
+}
+
+/// One picture's numbers, as a hostile file could make the platform answer them: the header's
+/// sides, the ask, the sampled size, the smallest row stride and a result code.
+/// - A header that passes has each side from 1 to `MAX_SOURCE_SIDE_PX` and at most
+///   `MAX_SOURCE_PIXELS`.
+/// - The target, and a sampled size that passes, are within the ask, the source and
+///   `MAX_DECODED_IMAGE_BYTES`.
+/// - Rows exist only for a stride of 4 bytes a pixel, and make a buffer of `width * height * 4`
+///   bytes.
+/// - The target stands in for itself, and a sampled size that passes stands in for it exactly
+///   when no side is short of the target's by a whole `IMAGE_SIZE_STEP_PX` or by more than an
+///   eighth of it.
+/// - Only the code 0 is a success.
+pub fn image_plan(
+    source: (i32, i32),
+    ask: (u32, u32),
+    sampled: (i32, i32),
+    stride: usize,
+    code: i32,
+) {
+    assert!(plan::check_result(code).is_ok() == (code == 0));
+    let Ok(header) = plan::read_header(source) else {
+        return;
+    };
+    assert!((1..=MAX_SOURCE_SIDE_PX).contains(&header.width_px()));
+    assert!((1..=MAX_SOURCE_SIDE_PX).contains(&header.height_px()));
+    assert!(header.pixels() <= MAX_SOURCE_PIXELS);
+
+    let ask = DecodeAsk::new(ask.0, ask.1);
+    let plan = Plan::new(header, ask);
+    assert!(plan.sample() >= 1);
+    check_output(plan.target(), header, ask, stride);
+    assert!(plan.is_close(plan.target()));
+    if let Some(sampled) = plan.allowed(sampled) {
+        check_output(sampled, header, ask, stride);
+        assert!(plan.is_close(sampled) == within_shortfall(sampled, plan.target()));
+    }
+}
+
+/// Each side of `sampled` plus the shortfall the target allows reaches the target's side: at
+/// most one px less than `IMAGE_SIZE_STEP_PX`, and at most an eighth of the side (the plan's
+/// private divisor, 8). Worked out by addition, apart from `Plan::is_close`'s subtraction.
+fn within_shortfall(sampled: Sides, target: Sides) -> bool {
+    let reaches = |side: u32, target: u32| {
+        let allowed = (IMAGE_SIZE_STEP_PX - 1).min(target / 8);
+        u64::from(side) + u64::from(allowed) >= u64::from(target)
+    };
+    reaches(sampled.width_px(), target.width_px())
+        && reaches(sampled.height_px(), target.height_px())
+}
+
+/// `sides` are within every bound of an output, and `stride` makes rows only when it fits them.
+fn check_output(sides: Sides, source: ImageHeader, ask: DecodeAsk, stride: usize) {
+    let (width, height) = (sides.width_px(), sides.height_px());
+    assert!(width >= 1 && width <= source.width_px() && width <= ask.max_width_px());
+    assert!(height >= 1 && height <= source.height_px() && height <= ask.max_height_px());
+    let row = width as usize * 4;
+    let len = row * height as usize;
+    assert!(len <= MAX_DECODED_IMAGE_BYTES);
+    let rows = Rows::new(sides, row).expect("a stride of 4 bytes a pixel fits");
+    assert!(rows.stride() == row && rows.len() == len);
+    assert!(Rows::new(sides, stride).is_ok() == (stride == row));
 }

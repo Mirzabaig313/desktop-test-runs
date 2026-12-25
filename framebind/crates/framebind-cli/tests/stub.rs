@@ -4,13 +4,16 @@
 #![cfg(unix)]
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 mod support;
+mod version;
 
 use support::TempFolder;
+use version::pin;
 
 /// Writes `text` to `path` with its parents.
 fn write(path: &Path, text: &str) {
@@ -25,20 +28,62 @@ fn stub(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("the stub runs");
 }
 
-/// A machine of stubs: rustup, cargo, cargo-ndk, java and adb in `bin`, and an SDK with every
-/// package but the NDK.
+/// The Apple targets the stub `rustup` lists, as `echo` lines: a Mac's rows check them.
+const APPLE_TARGET_ECHOES: &str =
+    r#"echo "aarch64-apple-ios"; echo "aarch64-apple-ios-sim"; echo "aarch64-apple-darwin""#;
+
+/// The name and the hash the stub `security` prints for one identity: the report must hold
+/// neither.
+const IDENTITY_NAME: &str = "Apple Development: Jane Doe (TEAM123456)";
+const IDENTITY_HASH: &str = "0A1B2C3D4E5F60718293A4B5C6D7E8F901234567";
+
+/// Stubs of the Mac's own tools in `bin`, answering as a healthy Mac does: a selected Xcode
+/// folder that exists, Xcode 26.1, every tool and SDK, one identity, one simulator runtime.
+/// Off a Mac the Apple rows are not applicable and none of them runs.
+fn apple_stubs(root: &Path, bin: &Path) {
+    let developer = root.join("Xcode.app/Contents/Developer");
+    fs::create_dir_all(&developer).expect("the developer folder is created");
+    stub(
+        &bin.join("xcode-select"),
+        &format!(r#"echo "{}""#, developer.display()),
+    );
+    stub(
+        &bin.join("xcodebuild"),
+        r#"echo "Xcode 26.1"; echo "Build version 17B55""#,
+    );
+    stub(
+        &bin.join("xcrun"),
+        r#"case "$1" in
+--find) echo "/stub/$2" ;;
+--sdk) echo "/stub/$2.sdk" ;;
+simctl) echo "== Runtimes =="; echo "iOS 26.1 (26.1 - 23B80) - com.apple.CoreSimulator.SimRuntime.iOS-26-1" ;;
+*) exit 1 ;;
+esac"#,
+    );
+    stub(
+        &bin.join("security"),
+        &format!(
+            r#"echo "  1) {IDENTITY_HASH} \"{IDENTITY_NAME}\""; echo "     1 valid identities found""#
+        ),
+    );
+}
+
+/// A machine of stubs: rustup, cargo, cargo-ndk, java and adb in `bin`, the Mac's tools, and an
+/// SDK with every package but the NDK.
 fn stub_machine(root: &Path) -> (PathBuf, PathBuf) {
     let bin = root.join("bin");
     let sdk = root.join("sdk");
     stub(
         &bin.join("rustup"),
-        r#"case "$1" in
+        &r#"case "$1" in
 --version) echo "rustup 1.29.3 (stub)" ;;
 toolchain) echo "1.100.1-aarch64-apple-darwin (default)" ;;
-target) echo "aarch64-linux-android"; echo "x86_64-linux-android" ;;
+target) echo "aarch64-linux-android"; echo "x86_64-linux-android"; APPLE_ECHOES ;;
 *) exit 1 ;;
-esac"#,
+esac"#
+            .replace("APPLE_ECHOES", APPLE_TARGET_ECHOES),
     );
+    apple_stubs(root, &bin);
     stub(
         &bin.join("cargo"),
         r#"if [ "$1" = ndk ] && [ "$2" = --version ]; then echo "cargo-ndk 4.1.2"; exit 0; fi
@@ -85,6 +130,7 @@ fn doctor_in(root: &Path, folder: &Path, bin: &Path, sdk: &Path, extra: &[&str])
         .env("HOME", root)
         .env("ANDROID_HOME", sdk)
         .env_remove("JAVA_HOME")
+        .env_remove("DEVELOPER_DIR")
         .env_remove("ANDROID_SERIAL")
         .output()
         .expect("the framebind binary runs")
@@ -116,17 +162,208 @@ fn doctor_reports_a_missing_ndk_end_to_end() {
 }
 
 #[test]
-fn fix_is_announced_as_not_in_this_build() {
-    let folder = TempFolder::new("fix");
+fn doctor_prints_the_apple_rows_end_to_end() {
+    let folder = TempFolder::new("doctor-apple");
     let (bin, sdk) = stub_machine(&folder.path);
-    let output = doctor_in(&folder.path, &folder.path, &bin, &sdk, &["--fix"]);
-    let error = String::from_utf8(output.stderr).expect("the error is UTF-8");
-    assert_eq!(output.status.code(), Some(2));
+    let output = doctor(&folder.path, &bin, &sdk);
+    let report = String::from_utf8(output.stdout).expect("the report is UTF-8");
+    let rows = [
+        "Xcode",
+        "Xcode version",
+        "Command-line tools",
+        "Apple SDKs",
+        "Apple targets",
+        "signing identities",
+        "simulator runtimes",
+    ];
+    if cfg!(target_os = "macos") {
+        for line in [
+            "ok   Xcode: selected with xcode-select\n",
+            "ok   Xcode version: 26.1\n",
+            "ok   Command-line tools: swiftc, actool, codesign and lipo\n",
+            "ok   Apple SDKs: iphoneos, iphonesimulator and macosx\n",
+            "ok   Apple targets: aarch64-apple-ios, aarch64-apple-ios-sim and aarch64-apple-darwin\n",
+            "ok   signing identities: Apple Development: 1, Apple Distribution: 0, Developer ID \
+             Application: 0, other: 0\n",
+            "ok   simulator runtimes: 1 iOS runtime\n",
+        ] {
+            assert!(report.contains(line), "{line}in {report}");
+        }
+    } else {
+        for row in rows {
+            let line = format!("n/a  {row}: not applicable on this OS\n");
+            assert!(report.contains(&line), "{line}in {report}");
+        }
+    }
+    // Neither the identity's name nor its hash, nor the stub folder, reaches the report.
+    for secret in [IDENTITY_NAME, IDENTITY_HASH, "Jane", "TEAM123456"] {
+        assert!(!report.contains(secret), "{secret} in {report}");
+    }
     assert!(
-        error.starts_with(
-            "framebind doctor --fix is not in this build; run the fix lines above yourself\n"
+        !report.contains(&*folder.path.to_string_lossy()),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_failing_security_with_v_leaks_no_identity_end_to_end() {
+    let folder = TempFolder::new("doctor-apple-v");
+    let (bin, sdk) = stub_machine(&folder.path);
+    // The identity is on standard output and on standard error of a failing `security`.
+    stub(
+        &bin.join("security"),
+        &format!(
+            r#"echo "  1) {IDENTITY_HASH} \"{IDENTITY_NAME}\""; echo "{IDENTITY_NAME} {IDENTITY_HASH}" >&2; exit 44"#
         ),
-        "{error}"
+    );
+    let output = doctor_in(&folder.path, &folder.path, &bin, &sdk, &["-v"]);
+    let report = String::from_utf8(output.stdout).expect("the report is UTF-8");
+    let error = String::from_utf8(output.stderr).expect("the error is UTF-8");
+    if cfg!(target_os = "macos") {
+        assert!(
+            report
+                .contains("warn signing identities: not checked: security find-identity failed\n"),
+            "{report}"
+        );
+        // `-v` prints the command line, which holds no identity.
+        assert!(
+            error.contains("security find-identity -v -p codesigning\n"),
+            "{error}"
+        );
+    }
+    for secret in [IDENTITY_NAME, IDENTITY_HASH, "Jane", "TEAM123456"] {
+        assert!(!report.contains(secret), "{secret} in {report}");
+        assert!(!error.contains(secret), "{secret} in {error}");
+    }
+}
+
+// --- doctor --fix ------------------------------------------------------------------------------
+// The stubs log their arguments in `STUB_LOG`; a fix leaves a file there, so the stub's answer
+// to the checks run again changes.
+
+/// Runs `framebind doctor --offline --fix` in `root`, with `HOME` at `root` and `STUB_LOG` at
+/// `log`, writing `input` to its standard input from another thread: a reader that stops reading
+/// closes the pipe, and the write then ends with an error, which is dropped.
+fn fix_with_input(root: &Path, bin: &Path, sdk: &Path, log: &Path, input: Vec<u8>) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_framebind"))
+        .args(["doctor", "--offline", "--fix"])
+        .current_dir(root)
+        .env("PATH", bin)
+        .env("HOME", root)
+        .env("ANDROID_HOME", sdk)
+        .env("STUB_LOG", log)
+        .env_remove("JAVA_HOME")
+        .env_remove("DEVELOPER_DIR")
+        .env_remove("ANDROID_SERIAL")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the framebind binary runs");
+    let mut stdin = child.stdin.take().expect("standard input is piped");
+    let writer = std::thread::spawn(move || drop(stdin.write_all(&input)));
+    let output = child.wait_with_output().expect("the run ends");
+    writer.join().expect("the writer ends");
+    output
+}
+
+/// A stub machine for `--fix` and its log folder.
+fn fix_machine(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let (bin, sdk) = stub_machine(root);
+    let log = root.join("log");
+    fs::create_dir_all(&log).expect("the log folder is created");
+    (bin, sdk, log)
+}
+
+#[test]
+fn fix_installs_a_missing_target_end_to_end() {
+    let folder = TempFolder::new("fix-target");
+    let (bin, sdk, log) = fix_machine(&folder.path);
+    let ndk = pin("ndk");
+    write(
+        &sdk.join("ndk").join(&ndk).join("source.properties"),
+        &format!("Pkg.Revision = {ndk}\n"),
+    );
+    let rust = pin("rust");
+    let targets = pin("rust-targets");
+    let (first, second) = targets.split_once(' ').expect("two targets");
+    stub(
+        &bin.join("rustup"),
+        &format!(
+            r#"echo "$*" >>"$STUB_LOG/rustup"
+case "$1" in
+--version) echo "rustup 1.29.3 (stub)" ;;
+toolchain) echo "{rust}-aarch64-apple-darwin (default)" ;;
+target)
+  if [ "$2" = add ]; then : >"$STUB_LOG/added"; exit 0; fi
+  echo "{first}"
+  {APPLE_TARGET_ECHOES}
+  if [ -f "$STUB_LOG/added" ]; then echo "{second}"; fi ;;
+*) exit 1 ;;
+esac"#
+        ),
+    );
+    let output = fix_with_input(&folder.path, &bin, &sdk, &log, b"y\n".to_vec());
+    let report = String::from_utf8(output.stdout).expect("the report is UTF-8");
+    let error = String::from_utf8(output.stderr).expect("the error is UTF-8");
+    assert_eq!(output.status.code(), Some(0), "{report}{error}");
+    let add = format!("target add --toolchain {rust} {second}");
+    assert!(
+        report.contains(&format!(
+            "fail Android targets: missing: {second}\n     fix: rustup {add}\n"
+        )),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!(
+            "runs these commands, in order:\n  rustup {add}\nRun these commands? [y/N] "
+        )),
+        "{report}"
+    );
+    let (_, again) = report
+        .split_once("The checks, run again:\n")
+        .unwrap_or_else(|| panic!("no second report in {report}"));
+    assert!(
+        again.contains(&format!("ok   Android targets: {first} and {second}\n")),
+        "{again}"
+    );
+    let logged = fs::read_to_string(log.join("rustup")).expect("rustup ran");
+    assert_eq!(
+        logged.lines().filter(|line| *line == add).count(),
+        1,
+        "{logged}"
+    );
+}
+
+#[test]
+fn fix_gives_sdkmanager_no_standard_input() {
+    let folder = TempFolder::new("fix-input");
+    let (bin, sdk, log) = fix_machine(&folder.path);
+    let ndk = pin("ndk");
+    let ndk_folder = sdk.join("ndk").join(&ndk);
+    fs::create_dir_all(&ndk_folder).expect("the NDK folder is created");
+    // The stub keeps every line it reads, as a licence prompt would read the answer.
+    stub(
+        &sdk.join("cmdline-tools/latest/bin/sdkmanager"),
+        &format!(
+            r#"while read -r line; do echo "$line" >>"$STUB_LOG/sdkmanager-input"; done
+echo "$*" >>"$STUB_LOG/sdkmanager"
+echo "Pkg.Revision = {ndk}" >"{}/source.properties""#,
+            ndk_folder.display()
+        ),
+    );
+    // Far more than the tool's own read takes from the pipe, so a fix command that shared the
+    // tool's standard input would read the rest.
+    let input = b"y\n".repeat(64 * 1024);
+    let output = fix_with_input(&folder.path, &bin, &sdk, &log, input);
+    let report = String::from_utf8(output.stdout).expect("the report is UTF-8");
+    let error = String::from_utf8(output.stderr).expect("the error is UTF-8");
+    assert_eq!(output.status.code(), Some(0), "{report}{error}");
+    let logged = fs::read_to_string(log.join("sdkmanager")).expect("sdkmanager ran");
+    assert_eq!(logged, format!("ndk;{ndk}\n"));
+    assert!(
+        !log.join("sdkmanager-input").exists(),
+        "sdkmanager read the tool's standard input"
     );
 }
 
@@ -249,11 +486,22 @@ exit "${GRADLE_EXIT:-0}""#,
     /// Runs `framebind build` with `arguments` in `folder`, after clearing the logs, with the
     /// variables `extra`.
     fn build(&self, folder: &Path, arguments: &[&str], extra: &[(&str, &str)]) -> BuildRun {
+        self.command("build", folder, arguments, extra)
+    }
+
+    /// Runs `framebind <command>` as [`Self::build`] describes.
+    fn command(
+        &self,
+        command: &str,
+        folder: &Path,
+        arguments: &[&str],
+        extra: &[(&str, &str)],
+    ) -> BuildRun {
         for name in ["cargo", "gradle", "zipalign", "adb"] {
             drop(fs::remove_file(self.log.join(name)));
         }
         let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
-            .arg("build")
+            .arg(command)
             .args(arguments)
             .current_dir(folder)
             .env("PATH", &self.bin)
@@ -519,4 +767,349 @@ fn a_nested_module_and_no_lock_end_to_end() {
         "{}",
         run.log_of("cargo")
     );
+}
+
+// --- run ---------------------------------------------------------------------------------------
+// `run` on the build machine, with a stub adb that answers the whole sequence: `ADB_DEVICES`,
+// `ADB_ABI`, `ADB_RESOLVE` (the resolve answer, with `\n` escapes), `ADB_NO_PIDOF`,
+// `ADB_INSTALL_EXIT` and `ADB_LOGCAT_EXIT` set its answers. No test touches a device.
+
+const RUN_ID: &str = "dev.framebind.example";
+const RUN_COMPONENT: &str = "dev.framebind.example/dev.framebind.example.MainActivity";
+const INSTALL_NOTICE: &str = "Confirm the install on the phone if it asks.\n";
+const FOLLOWING_NOTICE: &str = "Following the log of the app (tag Framebind); Ctrl-C ends it.\n";
+
+/// A build machine whose adb answers every call `run` makes.
+fn run_machine(name: &str) -> BuildMachine {
+    let machine = BuildMachine::new(name);
+    stub(
+        &machine.sdk.join("platform-tools/adb"),
+        &format!(
+            r#"echo "$PWD | $*" >>"$STUB_LOG/adb"
+case "$1" in
+devices) echo "List of devices attached"; printf '%b' "$ADB_DEVICES" ;;
+-s)
+  shift 2
+  case "$1" in
+  install) echo "Performing Streamed Install"; echo "Success"; exit "${{ADB_INSTALL_EXIT:-0}}" ;;
+  logcat) echo "I/Framebind( 4242): hello from the app"; exit "${{ADB_LOGCAT_EXIT:-0}}" ;;
+  shell)
+    shift
+    case "$1" in
+    getprop) echo "$ADB_ABI" ;;
+    cmd) printf '%b' "${{ADB_RESOLVE:-priority=0 isDefault=true\n{RUN_COMPONENT}\n}}" ;;
+    am) echo "Starting: Intent {{ cmp={RUN_COMPONENT} }}" ;;
+    pidof)
+      if [ -n "${{ADB_NO_PIDOF:-}}" ]; then echo "pidof: not found" >&2; exit 127; fi
+      echo 4242 ;;
+    ps) echo "  PID NAME"; echo "    1 init"; echo " 4242 {RUN_ID}" ;;
+    *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+  esac ;;
+*) exit 1 ;;
+esac"#
+        ),
+    );
+    machine
+}
+
+fn run_app(machine: &BuildMachine) -> (PathBuf, PathBuf) {
+    let app = machine.app("good", "");
+    let apk = app.join("android/app/build/outputs/apk/debug/app-debug.apk");
+    make_apk(&apk);
+    (app, apk)
+}
+
+#[test]
+fn run_installs_and_starts_end_to_end() {
+    let machine = run_machine("run-whole");
+    let (app, apk) = run_app(&machine);
+    let run = machine.command(
+        "run",
+        &app.join("app"),
+        &[],
+        &[("ADB_DEVICES", "R5CT\\tdevice\\n"), ("ADB_ABI", "x86_64")],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.err);
+    assert_eq!(run.err, "");
+    assert_eq!(
+        run.out,
+        format!(
+            "{INSTALL_NOTICE}Performing Streamed Install\nSuccess\n{FOLLOWING_NOTICE}\
+             I/Framebind( 4242): hello from the app\n"
+        ),
+        "the notice comes before the install, adb's output and the log are unchanged"
+    );
+    assert!(
+        run.log_of("gradle")
+            .ends_with("| -Pframebind.abis=x86_64 assembleDebug\n")
+    );
+    let folder = app.join("app");
+    let line = |rest: &str| format!("{} | -s R5CT {rest}\n", folder.display());
+    assert_eq!(
+        run.log_of("adb"),
+        format!(
+            "{}| devices\n{}{}{}{}{}{}",
+            format_args!("{} ", folder.display()),
+            line("shell getprop ro.product.cpu.abi"),
+            line(&format!("install -r {}", apk.display())),
+            line(&format!(
+                "shell cmd package resolve-activity --brief -c \
+                 android.intent.category.LAUNCHER {RUN_ID}"
+            )),
+            line(&format!("shell am start -n {RUN_COMPONENT}")),
+            line(&format!("shell pidof {RUN_ID}")),
+            line("logcat --pid=4242 -s Framebind"),
+        )
+    );
+}
+
+#[test]
+fn run_chooses_the_device_end_to_end() {
+    let machine = run_machine("run-choice");
+    let (app, _) = run_app(&machine);
+    let two = "a1\\tdevice\\nb2\\tdevice\\n";
+    let run = machine.command("run", &app.join("app"), &[], &[("ADB_DEVICES", two)]);
+    assert_eq!(run.code, Some(2), "{}", run.err);
+    assert_eq!(
+        run.err,
+        "adb lists more than one device; choose one with --device <serial> or ANDROID_SERIAL\n"
+    );
+    run.assert_no_build("two devices");
+    assert_eq!(run.log_of("adb").lines().count(), 1, "only adb devices ran");
+    let env = [
+        ("ADB_DEVICES", two),
+        ("ADB_ABI", "arm64-v8a"),
+        ("ANDROID_SERIAL", "b2"),
+    ];
+    make_apk(&app.join("android/app/build/outputs/apk/debug/app-debug.apk"));
+    let run = machine.command("run", &app.join("app"), &[], &env);
+    assert_eq!(run.code, Some(0), "{}", run.err);
+    assert!(run.log_of("adb").contains("| -s b2 install -r "));
+    let run = machine.command("run", &app.join("app"), &["--device", "a1"], &env);
+    assert_eq!(run.code, Some(0), "{}", run.err);
+    let log = run.log_of("adb");
+    assert!(log.contains("| -s a1 install -r "), "the flag wins: {log}");
+    assert!(!log.contains("-s b2"), "{log}");
+}
+
+#[test]
+fn run_stops_at_each_failing_step_end_to_end() {
+    let machine = run_machine("run-failures");
+    let (app, _) = run_app(&machine);
+    let one = ("ADB_DEVICES", "R5CT\\tdevice\\n");
+    let abi = ("ADB_ABI", "arm64-v8a");
+    let folder = app.join("app");
+    let run = machine.command("run", &folder, &[], &[one, abi, ("ADB_INSTALL_EXIT", "1")]);
+    assert_eq!(run.code, Some(1));
+    assert_eq!(run.err, "adb install failed; its message is above\n");
+    assert!(!run.log_of("adb").contains("resolve-activity"));
+    let bad = ("ADB_RESOLVE", "dev.framebind.example/.Main;reboot\\n");
+    let run = machine.command("run", &folder, &[], &[one, abi, bad]);
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        run.err,
+        "adb gave no single launcher activity in the form package/class\n"
+    );
+    assert!(
+        !run.log_of("adb").contains("am start"),
+        "nothing was started"
+    );
+    let run = machine.command("run", &folder, &[], &[one, abi, ("ADB_LOGCAT_EXIT", "1")]);
+    assert_eq!(run.code, Some(1));
+    assert_eq!(run.err, "adb logcat ended with an error\n");
+    let run = machine.command(
+        "run",
+        &folder,
+        &[],
+        &[one, abi, ("ADB_DEVICES", "R5CT\\tunauthorized\\n")],
+    );
+    assert_eq!(run.code, Some(2));
+    assert_eq!(
+        run.err,
+        "the attached device is not authorized: allow USB debugging on the device\n"
+    );
+    run.assert_no_build("unauthorized");
+    let run = machine.command("run", &folder, &["--device", "a b"], &[]);
+    assert_eq!(run.code, Some(64));
+    assert_eq!(run.log_of("adb"), "", "no adb call for a bad serial");
+}
+
+#[test]
+fn run_falls_back_to_ps_end_to_end() {
+    let machine = run_machine("run-ps");
+    let (app, _) = run_app(&machine);
+    let run = machine.command(
+        "run",
+        &app.join("app"),
+        &[],
+        &[
+            ("ADB_DEVICES", "R5CT\\tdevice\\n"),
+            ("ADB_ABI", "arm64-v8a"),
+            ("ADB_NO_PIDOF", "1"),
+        ],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.err);
+    let log = run.log_of("adb");
+    assert!(log.contains("shell pidof "), "{log}");
+    assert!(log.contains("shell ps -A -o PID,NAME"), "{log}");
+    assert!(log.ends_with("logcat --pid=4242 -s Framebind\n"), "{log}");
+}
+
+// --- add ---------------------------------------------------------------------------------------
+// `add --plugin` on an app `framebind create --offline` wrote, with the fixture plugin package
+// `tests/fixtures/star-rating` copied beside it and a stub cargo that logs `<folder> | <arguments>`.
+// The fixture's manifest is stored as `Cargo.toml.in`, as the template's are, since `cargo package`
+// leaves out a folder that holds a `Cargo.toml`; the copy writes it as `Cargo.toml`.
+
+/// Copies the folder `from` into `to`, file by file, writing `Cargo.toml.in` as `Cargo.toml`.
+fn copy_folder(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).expect("the fixture folder is read") {
+        let entry = entry.expect("an entry");
+        let name = entry.file_name();
+        let target = if name == "Cargo.toml.in" {
+            to.join("Cargo.toml")
+        } else {
+            to.join(name)
+        };
+        if entry.file_type().expect("a type").is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            fs::create_dir_all(to).expect("the folder is created");
+            fs::copy(entry.path(), &target).expect("the file is copied");
+        }
+    }
+}
+
+/// Every file under `folder` with its bytes, keyed by its path inside `folder`.
+fn snapshot(folder: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(next) = folders.pop() {
+        for entry in fs::read_dir(&next).expect("the folder is read") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let bytes = fs::read(&path).expect("the file is read");
+                let inside = path.strip_prefix(folder).expect("inside").to_path_buf();
+                files.insert(inside, bytes);
+            }
+        }
+    }
+    files
+}
+
+#[test]
+fn add_plugin_rewrites_every_file_end_to_end() {
+    let machine = BuildMachine::new("add");
+    let apps = machine.root.join("apps");
+    fs::create_dir_all(&apps).expect("the apps folder is created");
+    let create = machine.command("create", &apps, &["hello", "--offline"], &[]);
+    assert_eq!(create.code, Some(0), "{}", create.err);
+    let plugin = machine.root.join("plugins/star-rating");
+    copy_folder(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/star-rating"),
+        &plugin,
+    );
+    let app = apps.join("hello");
+    let before = snapshot(&app);
+
+    let add = machine.command("add", &app, &["--plugin", "../../plugins/star-rating"], &[]);
+    assert_eq!(add.code, Some(0), "{}", add.err);
+    assert!(add.out.contains("checkPermissions"), "{}", add.out);
+    let after = snapshot(&app);
+    let changed: Vec<&PathBuf> = after
+        .iter()
+        .filter(|(path, bytes)| before.get(*path) != Some(*bytes))
+        .map(|(path, _)| path)
+        .collect();
+    let kotlin = PathBuf::from("android/app/src/main/java/com/example/hello/FramebindPlugins.kt");
+    assert_eq!(
+        changed,
+        [
+            &PathBuf::from("android/app/build.gradle.kts"),
+            &kotlin,
+            &PathBuf::from("android/settings.gradle.kts"),
+            &PathBuf::from("framebind-app.properties"),
+        ],
+        "only the four files change, and no temporary file is left"
+    );
+    let text = |files: &std::collections::BTreeMap<PathBuf, Vec<u8>>, path: &str| {
+        String::from_utf8(files[&PathBuf::from(path)].clone()).expect("UTF-8")
+    };
+    assert_eq!(
+        text(&after, "android/settings.gradle.kts"),
+        text(&before, "android/settings.gradle.kts").replace(
+            "// framebind add: plugins end",
+            "include(\":plugin-star-rating\")\nproject(\":plugin-star-rating\").projectDir = \
+             file(\"../../../plugins/star-rating/android\")\n// framebind add: plugins end"
+        )
+    );
+    assert_eq!(
+        text(&after, "android/app/build.gradle.kts"),
+        text(&before, "android/app/build.gradle.kts").replace(
+            "    // framebind add: plugins end",
+            "    implementation(project(\":plugin-star-rating\"))\n    \
+             // framebind add: plugins end"
+        )
+    );
+    assert_eq!(
+        text(&after, "framebind-app.properties"),
+        format!(
+            "{}plugin.star-rating.module = :plugin-star-rating\n\
+             plugin.star-rating.class = org.example.starrating.StarRatingPlugin\n",
+            text(&before, "framebind-app.properties")
+        )
+    );
+    assert!(
+        text(&after, kotlin.to_str().expect("UTF-8"))
+            .ends_with("listOf(\n    org.example.starrating.StarRatingPlugin(),\n)\n")
+    );
+    let views = app.join("crates/hello");
+    let rust = plugin.join("rust");
+    assert!(
+        add.log_of("cargo").ends_with(&format!(
+            "{} | add --path {}\n",
+            views.display(),
+            rust.display()
+        )),
+        "{}",
+        add.log_of("cargo")
+    );
+
+    let again = machine.command("add", &app, &["--plugin", "../../plugins/star-rating"], &[]);
+    assert_eq!(again.code, Some(2), "{}", again.err);
+    assert_eq!(snapshot(&app), after, "a second add changes nothing");
+    assert_eq!(again.log_of("cargo"), "", "a second add runs no tool");
+}
+
+#[test]
+fn add_refuses_a_linked_half_end_to_end() {
+    let machine = BuildMachine::new("add-link");
+    let apps = machine.root.join("apps");
+    fs::create_dir_all(&apps).expect("the apps folder is created");
+    let create = machine.command("create", &apps, &["hello", "--offline"], &[]);
+    assert_eq!(create.code, Some(0), "{}", create.err);
+    let plugin = machine.root.join("plugins/star-rating");
+    copy_folder(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/star-rating"),
+        &plugin,
+    );
+    let outside = machine.root.join("outside/android");
+    fs::create_dir_all(outside.parent().expect("a parent")).expect("the folder is created");
+    fs::rename(plugin.join("android"), &outside).expect("the half is moved out");
+    std::os::unix::fs::symlink(&outside, plugin.join("android")).expect("a link");
+    let app = apps.join("hello");
+    let before = snapshot(&app);
+    let add = machine.command("add", &app, &["--plugin", "../../plugins/star-rating"], &[]);
+    assert_eq!(add.code, Some(2), "{}", add.err);
+    assert_eq!(
+        add.err,
+        "plugin.android in framebind-plugin.properties names a link to a folder outside the \
+         plugin's folder; framebind add takes only folders inside it\n"
+    );
+    assert_eq!(snapshot(&app), before, "nothing written");
+    assert_eq!(add.log_of("cargo"), "", "no tool ran");
 }

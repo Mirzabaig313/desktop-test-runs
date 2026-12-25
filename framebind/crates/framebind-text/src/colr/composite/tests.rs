@@ -21,7 +21,7 @@ fn blend_functions_hit_their_edge_cases() {
     let src = [0.3, 0.2, 0.1, 0.5];
     for mode in [
         CompositeMode::Multiply,
-        CompositeMode::Hue,
+        CompositeMode::HslHue,
         CompositeMode::ColorBurn,
     ] {
         let out = composite(mode, src, [0.0; 4]);
@@ -29,5 +29,29 @@ fn blend_functions_hit_their_edge_cases() {
             out.iter().zip(src).all(|(a, b)| (a - b).abs() < 1e-6),
             "{mode:?}"
         );
+    }
+}
+
+/// Each mode, by its number in the format, and one the format does not define.
+fn modes() -> impl Iterator<Item = CompositeMode> {
+    (0..=28).map(CompositeMode::new)
+}
+
+#[test]
+fn a_mode_that_keeps_the_backdrop_keeps_every_bit() {
+    // Premultiplied channels, with a rounding error over the alpha and over 1.
+    let alphas = [0.0, 1.0 / 255.0, 0.3, 128.0 / 255.0, 0.999_999_9, 1.0];
+    let shares = [0.0, 0.1, 1.0 / 3.0, 0.77, 1.0, 1.000_000_1];
+    for mode in modes() {
+        assert_eq!(composite(mode, CLEAR, CLEAR), CLEAR, "{mode:?}");
+        let backdrops = alphas.iter().flat_map(|a| {
+            let channels = shares.map(|s| s * a);
+            channels.map(|r| channels.map(|g| channels.map(|b| [r, g, b, *a])))
+        });
+        let changed = backdrops
+            .flatten()
+            .flatten()
+            .filter(|d| composite(mode, CLEAR, *d).map(f32::to_bits) != d.map(f32::to_bits));
+        assert!(!keeps_backdrop(mode) || changed.count() == 0, "{mode:?}");
     }
 }

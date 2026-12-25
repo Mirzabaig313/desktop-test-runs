@@ -36,7 +36,8 @@ pub(super) fn app_toolchain() -> String {
     )
 }
 
-/// The Android `targets` of the toolchain the app's `rust-toolchain.toml` names are missing.
+/// The Rust `targets` (Android's or Apple's) of the toolchain the app's `rust-toolchain.toml`
+/// names are missing.
 pub(super) fn app_targets(targets: &[&str]) -> String {
     format!(
         "rustup target add --toolchain <that toolchain> {}, with the toolchain the app's \
@@ -45,7 +46,7 @@ pub(super) fn app_targets(targets: &[&str]) -> String {
     )
 }
 
-/// The Android `targets` of toolchain `channel` are missing.
+/// The Rust `targets` (Android's or Apple's) of toolchain `channel` are missing.
 pub(super) fn targets(channel: &str, targets: &[&str]) -> String {
     format!(
         "rustup target add --toolchain {channel} {}",
@@ -183,6 +184,11 @@ pub(super) fn manifest() -> String {
     "Edit framebind-app.properties as the line above says".to_owned()
 }
 
+/// The Apple settings cannot be read; the row names the line or the key.
+pub(super) fn apple_settings() -> String {
+    "Edit framebind-apple.properties as the line above says".to_owned()
+}
+
 /// `gradlew` is there without the executable bit (macOS and Linux).
 pub(super) fn wrapper_mode() -> String {
     "chmod +x gradlew, run in the folder app.android.project names".to_owned()
@@ -201,4 +207,45 @@ pub(super) fn wrapper_missing(os: Os) -> String {
         }
     }
     .to_owned()
+}
+
+/// No Xcode (or no developer folder, or an Xcode below the version the App Store takes).
+pub(super) fn xcode() -> &'static str {
+    "Install Xcode from the App Store, then run Xcode once"
+}
+
+/// `DEVELOPER_DIR` names no usable folder.
+pub(super) fn developer_dir() -> &'static str {
+    "Set DEVELOPER_DIR to the Developer folder inside Xcode (Xcode.app/Contents/Developer), or \
+     unset it"
+}
+
+/// One of the Xcode tools `xcrun` finds is missing.
+pub(super) fn xcode_components() -> &'static str {
+    "Run Xcode once to install its components"
+}
+
+/// An SDK name of `xcrun --sdk` (`iphoneos`, `iphonesimulator`, `macosx`) has no SDK: the
+/// platform to add, each named once.
+pub(super) fn apple_platforms(missing: &[&str]) -> String {
+    let ios = missing
+        .iter()
+        .any(|sdk| matches!(*sdk, "iphoneos" | "iphonesimulator"));
+    let mac = missing.contains(&"macosx");
+    match (ios, mac) {
+        (true, true) => "Add the iOS and macOS platforms in Xcode's settings",
+        (false, true) => "Add the macOS platform in Xcode's settings",
+        _ => "Add the iOS platform in Xcode's settings",
+    }
+    .to_owned()
+}
+
+/// The Mac holds no valid signing identity.
+pub(super) fn signing_identity() -> &'static str {
+    "Sign in with your Apple ID in Xcode's Accounts settings"
+}
+
+/// The Mac holds no iOS Simulator runtime.
+pub(super) fn simulator_runtime() -> &'static str {
+    "Add an iOS Simulator runtime in Xcode's settings"
 }

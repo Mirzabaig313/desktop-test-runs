@@ -1,15 +1,20 @@
 //! What the host tells the app about the platform and the user's settings: the toolkit name,
 //! the viewport, the font scale and weight, the foreground, the dark setting, the safe area,
 //! the keyboard's inset, power saving, the display settings and the density, the fling config
-//! and the flings the host runs, colour emoji, and the frame statistics line and report.
+//! and the flings the host runs, colour emoji, the locale, the system accent, and the frame
+//! statistics line and report.
 
 use framebind_layout::Edges;
 
+use super::lifecycle::write_lifecycle;
 use super::{
     App, MAX_FONT_SCALE, MAX_FONT_WEIGHT_ADJUSTMENT, MAX_SCALE, MIN_FONT_SCALE, MIN_SCALE,
 };
 use crate::fling::{FlingConfig, FlingId, FlingState};
-use crate::{Density, FrameReport, WindowSize};
+use crate::lifecycle::Lifecycle;
+use crate::locale::Locale;
+use crate::system_accent::SystemAccent;
+use crate::{Density, FieldKeyRules, FrameReport, WindowSize};
 // Named only by the doc links.
 #[cfg(doc)]
 use crate::{Env, PlatformRequest};
@@ -93,20 +98,27 @@ impl App {
     /// there drops (and wipes) those waiting or shown, so none is spoken stale on return. Going
     /// there also drops every fling the host runs ([`App::drop_host_flings`]): they end where
     /// they show, and nothing jumps on return.
+    /// It also drops the host actions still waiting ([`open_url`](crate::open_url) and the
+    /// others), a link's and a share's text wiped, as the host can carry none out there.
+    /// In the same flush it writes [`Env::lifecycle`]: `Background` on false, and on true
+    /// `Active` or `Inactive` by the last [`App::set_active`] (only a change writes it).
     pub fn set_foreground(&mut self, foreground: bool) {
         // First, so an effect reacting to the change cannot keep one.
         self.announcer.set_foreground(foreground);
         let env = self.env;
+        let lifecycle = Lifecycle::of(foreground, self.active);
         self.rt.enter(|| {
             if env.foreground.get_untracked() != foreground {
                 env.foreground.set(foreground);
             }
+            write_lifecycle(env, lifecycle);
         });
         self.flush_then_wipe();
         // After the flush: whatever its effects did, nothing is left.
         if !foreground {
             self.drop_announcements();
             self.drop_host_flings();
+            crate::host_actions::drop_pending(&self.outbox);
         }
     }
 
@@ -118,6 +130,35 @@ impl App {
         self.rt.enter(|| {
             if env.system_dark.get_untracked() != dark {
                 env.system_dark.set(dark);
+            }
+        });
+        self.flush_then_wipe();
+    }
+
+    /// Tells the app the device's language and region ([`Env::locale`]) on every change; the
+    /// start value comes in [`HostValues::with_locale`](crate::HostValues::with_locale). Only a
+    /// change writes the signal; a write allocates nothing (the tag is held in the value).
+    pub fn set_locale(&mut self, locale: Locale) {
+        let env = self.env;
+        self.rt.enter(|| {
+            if env.locale.get_untracked() != locale {
+                env.locale.set(locale);
+            }
+        });
+        self.flush_then_wipe();
+    }
+
+    /// Tells the app the platform's accent colour ([`Env::system_accent`]) on every change,
+    /// `None` when the platform has none; the start value comes in
+    /// [`HostValues::with_system_accent`](crate::HostValues::with_system_accent). An accent with
+    /// either alpha below 255 is refused and written as `None`: a see-through accent breaks the
+    /// contrast a look checks. Only a change writes the signal.
+    pub fn set_system_accent(&mut self, accent: Option<SystemAccent>) {
+        let accent = SystemAccent::opaque(accent);
+        let env = self.env;
+        self.rt.enter(|| {
+            if env.system_accent.get_untracked() != accent {
+                env.system_accent.set(accent);
             }
         });
         self.flush_then_wipe();
@@ -210,6 +251,19 @@ impl App {
         self.flush_then_wipe();
     }
 
+    /// Tells the app whether the platform takes the copy of a shown secret
+    /// ([`Env::secret_copies`]). A host that drops such a copy says false once, before the first
+    /// frame; one that says nothing takes it. Only a change writes the signal.
+    pub fn set_secret_copies(&mut self, taken: bool) {
+        let env = self.env;
+        self.rt.enter(|| {
+            if env.secret_copies.get_untracked() != taken {
+                env.secret_copies.set(taken);
+            }
+        });
+        self.flush_then_wipe();
+    }
+
     /// Tells the app how close together to set its controls ([`Env::density`]): the host
     /// chooses [`Density::Compact`] for a window used with a mouse or a trackpad and
     /// [`Density::Touch`] for fingers. Only a change writes the signal.
@@ -240,6 +294,13 @@ impl App {
             }
         });
         self.flush_then_wipe();
+    }
+
+    /// Tells the app which keys a focused field has on this platform beside the ones of every
+    /// platform ([`FieldKeyRules`]). The host calls it once at start; neither rule holds
+    /// before.
+    pub fn set_field_key_rules(&mut self, rules: FieldKeyRules) {
+        self.field_key_rules = rules;
     }
 
     /// Hands the app the host's report on one fling it runs ([`HostFling`](crate::HostFling)):

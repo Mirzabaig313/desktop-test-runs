@@ -5,7 +5,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Dimension, FlingConfig, FlingCurve, FlingState, LayoutStyle, PlatformRequest,
+    App, BuildCx, Dimension, FlingConfig, FlingCurve, FlingState, LayoutStyle, PlatformRequest,
     PointerEvent, PointerPhase, Signal, View, signal,
 };
 use framebind_test::{FRAME_NS, TestApp, heap};
@@ -193,7 +193,7 @@ fn touch_stopping_fling_reports_dragging_then_idle() {
         p.flick(600.0, 20.0);
         if curve == FlingCurve::Host {
             // The host's report keeps the glide going, as the platform's scroller does.
-            let id = the_host_fling(&mut p.app);
+            let id = the_host_fling(p.app.app_mut());
             let at = p.app.now_ns() + FRAME_NS;
             p.app
                 .app_mut()
@@ -338,9 +338,8 @@ fn trackpad_scroll_reports_dragging_then_flinging() {
 }
 
 /// The id of the one fling the view asked the host for.
-pub(super) fn the_host_fling(app: &mut TestApp) -> framebind_core::FlingId {
+pub(crate) fn the_host_fling(app: &mut App) -> framebind_core::FlingId {
     let ids: Vec<_> = app
-        .app_mut()
         .take_requests()
         .into_iter()
         .filter_map(|r| match r {
@@ -358,7 +357,7 @@ pub(super) fn the_host_fling(app: &mut TestApp) -> framebind_core::FlingId {
 fn host_glide_reports_flinging_until_finished() {
     let mut p = Phased::new(Setup::new(40, FlingCurve::Host));
     p.flick(600.0, 20.0);
-    let id = the_host_fling(&mut p.app);
+    let id = the_host_fling(p.app.app_mut());
     assert_eq!(p.heard(), [Dragging, Flinging]);
     let start = p.app.now_ns();
     for n in 1..=6 {

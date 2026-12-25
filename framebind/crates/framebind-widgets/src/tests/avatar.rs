@@ -10,7 +10,7 @@ use framebind_core::{BuildCx, Density, ElementId, Signal, View, signal};
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
-use super::premul;
+use super::{premul, quads};
 use crate::{avatar, column, list_row, list_section, theme};
 
 const SCALE: f32 = 2.0;
@@ -48,10 +48,6 @@ fn fixture() -> Fixture {
         selected: slot.get().expect("built"),
         builds,
     }
-}
-
-fn quads(app: &TestApp) -> Vec<QuadInstance> {
-    testing::instances(app.scene()).quads
 }
 
 /// The circle: the quad as wide as the look's avatar, in dp.
@@ -250,9 +246,9 @@ fn avatar_at_rest_wants_no_frame() {
 }
 
 /// The heap operations of the frame after a selection change, both ways. Found by running the
-/// test once.
-const SELECT_FRAME_OPS: u64 = 35;
-const DESELECT_FRAME_OPS: u64 = 18;
+/// test once (35 and 18 before effect and memo reruns kept their lists' room, 2026-12-17).
+const SELECT_FRAME_OPS: u64 = 17;
+const DESELECT_FRAME_OPS: u64 = 0;
 
 #[test]
 fn selection_change_costs_its_pinned_count() {

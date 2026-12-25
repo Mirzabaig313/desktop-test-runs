@@ -528,9 +528,9 @@ fn a_disabled_read_only_field_stays_disabled() {
 }
 
 /// The heap operations of the frame after a tap and after an arrow key, found by running them
-/// once.
-const TAP_OPS: u64 = 59;
-const KEY_OPS: u64 = 59;
+/// once (59 each before effect and memo reruns kept their lists' room, 2026-12-17).
+const TAP_OPS: u64 = 8;
+const KEY_OPS: u64 = 8;
 
 #[test]
 fn a_read_only_field_costs_pinned_heap_operations() {

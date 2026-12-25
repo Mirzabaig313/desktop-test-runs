@@ -13,7 +13,10 @@ pub struct Text {
     content: TextValue,
     role: TypeRole,
     color: ColorRole,
+    /// `None`: the type role's own weight.
+    weight: Option<u16>,
     max_lines: Option<u32>,
+    sensitive: bool,
     live: LiveRegion,
     name: Option<Rc<dyn Fn() -> String>>,
 }
@@ -35,7 +38,9 @@ impl Text {
             content,
             role: TypeRole::Body,
             color: ColorRole::OnSurface,
+            weight: None,
             max_lines: None,
+            sensitive: false,
             live: LiveRegion::Off,
             name: None,
         }
@@ -53,9 +58,31 @@ impl Text {
         self
     }
 
+    /// The font weight, in place of the one of the [style](Text::style): 400 is regular and 700
+    /// bold, held to 1..=1000. The user's bold text setting still adds to it, so the text
+    /// follows that setting with no rebuild. The size and line height stay the role's.
+    pub fn weight(mut self, weight: u16) -> Self {
+        self.weight = Some(weight);
+        self
+    }
+
     /// Cuts the text after `n` lines with an ellipsis.
     pub fn max_lines(mut self, n: u32) -> Self {
         self.max_lines = Some(n);
+        self
+    }
+
+    /// Marks the text as a secret the app shows, such as a recovery code or a decrypted note: its
+    /// layout is kept in no cache and is wiped when it goes, as is the element's copy of the
+    /// words ([`TextStyle::sensitive`](framebind_core::TextStyle)), and a glass surface over it
+    /// draws solid ([`Visual::glass`](framebind_core::Visual)).
+    ///
+    /// Give such a text as a closure that reads it where it is kept. A fixed text stays in memory
+    /// as long as the widget does and is not wiped. Accessibility services still read the
+    /// words out; a value that nobody should hear belongs in a
+    /// [`secret_field`](fn@crate::secret_field).
+    pub fn sensitive(mut self) -> Self {
+        self.sensitive = true;
         self
     }
 
@@ -94,7 +121,9 @@ impl View for Text {
             content,
             role,
             color,
+            weight,
             max_lines,
+            sensitive,
             live,
             name,
         } = self;
@@ -104,12 +133,13 @@ impl View for Text {
             move || read(),
             move || {
                 let theme = source.get();
+                let style = theme.type_scale.get(role);
+                let style = weight.map_or(style, |weight| style.with_weight(weight));
                 (
-                    theme
-                        .type_scale
-                        .get(role)
+                    style
                         .text_style()
-                        .with_max_lines(max_lines),
+                        .with_max_lines(max_lines)
+                        .with_sensitive(sensitive),
                     theme.colors.get(color),
                 )
             },

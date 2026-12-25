@@ -1,6 +1,10 @@
 //! Finding the app, its four keys and the Android SDK, through the fake system.
 
+mod apple;
+mod bundle;
 mod included;
+mod layout;
+mod platforms;
 pub(crate) mod properties;
 mod version;
 

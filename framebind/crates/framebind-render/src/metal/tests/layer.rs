@@ -11,11 +11,12 @@ use objc2::rc::Retained;
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::CAMetalLayer;
 
+use super::super::Renderer;
 use super::super::atlas::Atlases;
 use super::super::backend::MetalBackend;
 use super::super::layer::dropped_by;
 use super::super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED};
-use super::{CLEAR, atlas_uploads, every_kind_scene, metal_or_skip, surface};
+use super::{CLEAR, atlas_uploads, cost_with_glass, every_kind_scene, metal_or_skip, surface};
 use crate::alloc_count::heap_ops;
 use crate::backend::{
     Backend, FramePacket, Purge, RenderBackend, RenderError, TextureUpload, wiped_by,
@@ -112,7 +113,7 @@ fn the_layer_backend_reports_only_when_asked() {
     on.draw(packet(atlas_uploads())).expect("frame");
     let report = on.frame_report().expect("asked for");
     assert!(report.render_ns > 0);
-    assert_eq!(report.cost, every_kind_scene().cost(size));
+    assert_eq!(report.cost, cost_with_glass(&every_kind_scene(), size));
 }
 
 #[test]
@@ -262,6 +263,40 @@ fn purge_presents_and_wipes() {
     assert!(backend.take_spare_scene().is_none());
     backend.redraw().expect("nothing kept");
     assert_eq!(backend.presented_frames(), 2);
+}
+
+#[test]
+fn purge_wipes_glass_targets() {
+    let size = surface(64);
+    let Some((_layer, mut backend)) = backend_over(size, size, &RendererConfig::new()) else {
+        return;
+    };
+    let Some(mut reader) = metal_or_skip(|| Renderer::new(size)) else {
+        return;
+    };
+    let mut holds_pixels = |texture: &_| {
+        let bytes = reader.read_texture(texture).expect("the texture reads");
+        bytes.iter().any(|byte| *byte != 0)
+    };
+    backend
+        .draw(packet(atlas_uploads()))
+        .expect("the frame draws");
+    // Asked to keep the scene and to present: the purge draws it again, over a new target.
+    for presents in [1, 0] {
+        let targets = backend.glass_textures();
+        assert!(holds_pixels(&targets[0]), "a blurred backdrop");
+        let purge = Purge {
+            uploads: Vec::new(),
+            presents,
+            keep_last: true,
+        };
+        backend.purge(purge).expect("the purge runs");
+        for (i, texture) in targets.iter().enumerate() {
+            assert!(!holds_pixels(texture), "texture {i} holds pixels");
+        }
+        assert!(backend.glass_textures().is_empty(), "no target is left");
+        backend.draw(packet(Vec::new())).expect("the frame draws");
+    }
 }
 
 #[test]

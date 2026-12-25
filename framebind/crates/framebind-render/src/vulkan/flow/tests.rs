@@ -4,6 +4,7 @@ use super::*;
 use crate::alloc_count::heap_ops;
 use crate::color::Rgba;
 use crate::damage::{Damage, DamageTracker, FrameFacts, hash_calls};
+use crate::draw_plan::GlassForm;
 use crate::draw_plan::{
     DrawPlan, FrameLayout, PackRequest, PackingAsk, PipelineRef, Step, choose_packing, pack_frame,
     plan_draws,
@@ -186,6 +187,7 @@ impl FakeOps {
             ring: &self.ring,
             frame: frame as u32,
             scene,
+            glass: GlassForm::Fallback,
             packing,
             surface,
         };
@@ -207,6 +209,7 @@ impl FakeOps {
                 grey: true,
                 color: true,
             },
+            glass: GlassForm::Fallback,
             counts: packed.arrays.map(|(_, count)| count),
             runs: &self.runs,
             routes: &self.routes,
@@ -302,7 +305,13 @@ impl FrameOps for FakeOps {
                 atlas_uploaded: false,
             };
             let tracking = Some(partial.tracking(facts));
-            let packed = pack_with(&self.ring, frame as u32, &self.scene, tracking, write);
+            let packed = pack_with(
+                &self.ring,
+                frame as u32,
+                (&self.scene, GlassForm::Fallback),
+                tracking,
+                write,
+            );
             self.own_damage
                 .push(packed.damage.expect("a tracker was given"));
             let plan = partial.plan(&self.history, image);
@@ -319,7 +328,7 @@ impl FrameOps for FakeOps {
             pack_with(
                 &self.ring,
                 frame as u32,
-                &self.scene,
+                (&self.scene, GlassForm::Fallback),
                 Some((&mut *tracker, facts)),
                 write,
             );
@@ -328,7 +337,13 @@ impl FrameOps for FakeOps {
             let _region = tracker.region_for_image(last);
             tracker.commit();
         } else {
-            pack_instances(&self.ring, frame as u32, &self.scene, write);
+            pack_instances(
+                &self.ring,
+                frame as u32,
+                &self.scene,
+                GlassForm::Fallback,
+                write,
+            );
         }
         self.scene.batches_into(&mut self.batches);
         self.submits.pop_front().unwrap_or(Ok(()))?;
@@ -760,7 +775,7 @@ fn cards() -> Scene {
     cards_in(Rgba(10, 20, 30, 255))
 }
 
-/// [`cards`] in the colour `ink`.
+/// [`cards`] in the colour `ink`, under a glass bar whose fallback is that colour.
 fn cards_in(ink: Rgba) -> Scene {
     let mut s = Scene::default();
     for row in 0..20 {
@@ -788,6 +803,11 @@ fn cards_in(ink: Rgba) -> Scene {
         }
         s.push_quad(quad(rect(20.0, y + 10.0, 40.0, 12.0)));
     }
+    let bar = rect(10.0, 40.0, 300.0, 60.0);
+    s.push_glass(crate::scene::Glass {
+        fallback: ink,
+        ..crate::test_support::glass_at(bar)
+    });
     s
 }
 

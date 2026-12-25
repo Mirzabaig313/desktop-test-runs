@@ -8,7 +8,7 @@ use accesskit::Role;
 use framebind_core::{
     App, BuildCx, Density, Dimension, EditBuffer, ElementId, LayoutStyle, View, signal,
 };
-use framebind_test::TestApp;
+use framebind_test::{Finder, TestApp};
 
 use super::accessibility::tree;
 use super::snackbar::snackbar_app;
@@ -291,4 +291,67 @@ fn a_density_switch_leaves_steady_frames_and_rest() {
     app.settle();
     app.assert_steady();
     app.assert_at_rest();
+}
+
+/// A page of a measured list, a slider and a field lives through a change of density:
+/// each takes the new sizes and no row is built again. The list's scroll bar is the only
+/// element made: its three elements at `Compact`, none at `Touch`.
+#[test]
+fn a_list_lives_through_a_density_change() {
+    let built = Rc::new(Cell::new(0_u32));
+    let count = Rc::clone(&built);
+    let mut app = TestApp::new(move || {
+        move |cx: &mut BuildCx| {
+            let buffer = signal(EditBuffer::new("name"));
+            let count = Rc::clone(&count);
+            let rows = crate::virtual_list(
+                || 4,
+                56.0,
+                move |index| {
+                    count.set(count.get() + 1);
+                    crate::list_row(format!("Row {index}"))
+                },
+            )
+            .measured();
+            column((
+                column((rows,)).grow(1.0),
+                crate::slider("Number").value(|| 3.0),
+                text_field(buffer),
+            ))
+            .grow(1.0)
+            .build(cx)
+        }
+    });
+    app.settle();
+    let tall = |app: &mut TestApp, name: &str| {
+        let b = app.node(&Finder::label(name)).bounds_dp;
+        (b.y1 - b.y0) as f32
+    };
+    let (rows, elements) = (built.get(), app.counts().live_elements);
+    assert_eq!(rows, 4);
+    for density in [Density::Compact, Density::Touch] {
+        app.app_mut().set_density(density);
+        app.settle();
+        let theme = DEFAULT_LOOK.theme(LookInput::new(false, density, false, false, false));
+        for index in 0..4 {
+            let want = crate::list_row_height(&theme, 1.0, 1);
+            let drawn = tall(&mut app, &format!("Row {index}"));
+            assert!((drawn - want).abs() < 0.75, "{density:?}: {drawn}, {want}");
+        }
+        assert!(tall(&mut app, "Number") >= theme.controls.min_target);
+        let field = app.node(&Finder::role(Role::TextInput));
+        let high = (field.bounds_dp.y1 - field.bounds_dp.y0) as f32;
+        let least = theme.controls.control_height;
+        assert!(high >= least, "{density:?}: {high}, {least}");
+        let kept = |n: &accesskit::Node| n.value() == Some("name");
+        let text = app
+            .tree()
+            .nodes
+            .iter()
+            .any(|(id, n)| *id == field.id && kept(n));
+        assert!(text, "{density:?}: the field keeps its text");
+        assert_eq!(built.get(), rows, "{density:?}: no row is built again");
+        let bar = if density == Density::Compact { 3 } else { 0 };
+        assert_eq!(app.counts().live_elements, elements + bar, "{density:?}");
+    }
 }

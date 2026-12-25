@@ -2,6 +2,7 @@
 
 use framebind_core::{Rgba, ShadowStyle, Visual};
 
+use crate::material::Surface;
 use crate::theme::{ColorRole, Colors};
 
 /// The edge of a raised surface: how round its corners are, whether a line frames it, and the one
@@ -55,17 +56,15 @@ impl Level {
             .or(material_border)
     }
 
-    /// The look of a box at this level: `fill`, the level's line (else `material_border`), its
-    /// radius and its shadow.
-    pub(crate) fn visual(
-        &self,
-        colors: &Colors,
-        fill: Option<Rgba>,
-        material_border: Option<(f32, Rgba)>,
-    ) -> Visual {
+    /// The look of a box of `surface` at this level: the level's line (else the surface's own
+    /// border), its radius and its shadow.
+    pub(crate) fn visual(&self, colors: &Colors, surface: Surface) -> Visual {
+        surface.on(self.shape(), self.edge(colors, surface.border()))
+    }
+
+    /// This level's radius and shadow, with no fill and no edge.
+    pub(crate) fn shape(&self) -> Visual {
         Visual::default()
-            .background(fill)
-            .border(self.edge(colors, material_border))
             .radii([self.radius; 4])
             .shadow(self.shadow)
     }

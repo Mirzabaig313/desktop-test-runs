@@ -1,14 +1,14 @@
 //! The pacing of the shows and the ends: one show in flight and one waiting content per live
 //! update, the newest content replacing the waiting one, and what each `PluginError` does.
 //!
-//! The Kotlin half answers a show `MIN_UPDATE_INTERVAL_MS` after it posts, so the answer is the
+//! The platform half answers a show `MIN_UPDATE_INTERVAL_MS` after it posts, so the answer is the
 //! interval: the next show goes out when it arrives. No Rust timer is involved, which matters
 //! because a frame-driven timer does not run while the app has no surface.
 
 use framebind_core::Signal;
 use framebind_core::plugin::{Payload, PluginError, Writer};
 
-use super::{End, Plugin, Registry, Slot, Wake, registry};
+use super::{End, OwedEnd, Plugin, Registry, Slot, Wake, registry};
 use crate::limits::MAX_BUSY_RETRIES;
 use crate::status::Refusal;
 use crate::wire::{self, Outcome, ShowReply};
@@ -50,34 +50,20 @@ pub(super) fn call_in_plugin_scope(
     });
 }
 
-/// Sends an end. `sent_again` counts the sends made again so far: a busy answer sends it again
-/// up to `MAX_BUSY_RETRIES` times, and then leaves the notification to its timeout.
+/// Sends an end. `sent_again` counts the sends made again at once so far: a busy answer sends it
+/// again up to `MAX_BUSY_RETRIES` times, and then the end is owed (`Registry::end_refused`).
 pub(super) fn send_end(plugin: &Plugin, end: End, sent_again: u32) {
     let (method, payload) = match &end {
         End::One(id) => (wire::END, wire::end(*id)),
         End::All(_) => (wire::END_ALL, Vec::new()),
     };
-    let wake = plugin.wake.clone();
     call_in_plugin_scope(plugin, method, payload, move |reply| {
-        if matches!(reply, Err(PluginError::Busy)) && sent_again < MAX_BUSY_RETRIES {
-            // A refused send (the app is gone, or its queue is full) leaves the end to the
-            // notification's timeout, as an exhausted retry does.
-            let _ = wake.send(Wake::EndAgain(end, sent_again + 1));
+        if matches!(reply, Err(PluginError::Busy)) {
+            registry().end_refused(end, sent_again);
+        } else {
+            registry().end_taken(&end);
         }
     });
-}
-
-/// The retry of a busy end. An end-all becomes one end for each live update it closed, so the
-/// retry never reaches a live update that was started after it.
-pub(super) fn send_end_again(plugin: &Plugin, end: End, sent_again: u32) {
-    match end {
-        End::One(id) => send_end(plugin, End::One(id), sent_again),
-        End::All(ids) => {
-            for id in ids {
-                send_end(plugin, End::One(id), sent_again);
-            }
-        }
-    }
 }
 
 /// What a `PluginError` means for a show. A busy queue is handled before this.
@@ -177,6 +163,107 @@ impl Slot {
     }
 }
 
+/// The ends: each is sent until the platform half takes it, for as long as the app runs.
+impl Registry {
+    /// The retry of a busy end. An end-all becomes one end for each live update it closed, so the
+    /// retry never reaches a live update that was started after it; one that closed none goes out
+    /// again only while none is shown, since the next show has the platform half clear the screen
+    /// first.
+    pub(super) fn send_end_again(&self, end: End, sent_again: u32) {
+        let plugin = self.plugin();
+        match end {
+            End::All(ids) if ids.is_empty() => {
+                if !self.inner.borrow().slots.iter().any(|slot| slot.posted) {
+                    send_end(&plugin, End::All(ids), sent_again);
+                }
+            }
+            End::All(ids) => {
+                for id in ids {
+                    send_end(&plugin, End::One(id), sent_again);
+                }
+            }
+            End::One(_) => send_end(&plugin, end, sent_again),
+        }
+    }
+
+    /// A full queue refused an end. It is sent again at the next delivery, `MAX_BUSY_RETRIES` times,
+    /// and is owed after that, or when the app's own queue is full too.
+    fn end_refused(&self, end: End, sent_again: u32) {
+        let plugin = self.plugin();
+        let again = Wake::EndAgain(end.clone(), sent_again + 1);
+        if sent_again < MAX_BUSY_RETRIES && plugin.wake.send(again).is_ok() {
+            return;
+        }
+        match end {
+            End::All(ids) if !ids.is_empty() => {
+                for id in ids {
+                    self.owe(End::One(id));
+                }
+            }
+            End::One(_) | End::All(_) => self.owe(end),
+        }
+        plugin.timer.start(&plugin.wake);
+    }
+
+    fn owe(&self, end: End) {
+        let owed = &mut self.inner.borrow_mut().owed;
+        match owed.iter_mut().find(|owed| owed.end == end) {
+            Some(known) => known.is_sent = false,
+            None => owed.push(OwedEnd {
+                end,
+                is_sent: false,
+            }),
+        }
+    }
+
+    /// The platform half answered an end: nothing is owed for it. An answer that is an error is no
+    /// refusal: the half got the end, and makes a removal that failed again by itself.
+    fn end_taken(&self, end: &End) {
+        let mut inner = self.inner.borrow_mut();
+        inner.owed.retain(|owed| owed.end != *end);
+        if inner.owed.is_empty()
+            && let Some(plugin) = &inner.plugin
+        {
+            plugin.timer.reset();
+        }
+    }
+
+    /// Sends each owed end that is not on its way. A refusal starts the timer again.
+    pub(super) fn send_owed_ends(&self) {
+        let mut inner = self.inner.borrow_mut();
+        let is_shown = inner.slots.iter().any(|slot| slot.posted);
+        // The next show had the platform half clear the screen, so an end-all is owed no more.
+        inner
+            .owed
+            .retain(|owed| owed.is_sent || !is_shown || matches!(owed.end, End::One(_)));
+        let waiting = inner.owed.iter_mut().filter(|owed| !owed.is_sent);
+        let ends: Vec<End> = waiting
+            .map(|owed| {
+                owed.is_sent = true;
+                owed.end.clone()
+            })
+            .collect();
+        drop(inner);
+        for end in ends {
+            send_end(&self.plugin(), end, MAX_BUSY_RETRIES);
+        }
+    }
+
+    /// The ids of the owed ends that are not on their way, for an end-all that takes them over.
+    pub(super) fn take_owed_ends(&self) -> Vec<u32> {
+        let mut inner = self.inner.borrow_mut();
+        let (sent, waiting) = std::mem::take(&mut inner.owed)
+            .into_iter()
+            .partition(|owed| owed.is_sent);
+        inner.owed = sent;
+        let id = |owed: OwedEnd| match owed.end {
+            End::One(id) => Some(id),
+            End::All(_) => None,
+        };
+        Vec::into_iter(waiting).filter_map(id).collect()
+    }
+}
+
 impl Registry {
     /// Sends the waiting content of live update `id` when no show of it is in flight.
     pub(super) fn pump(&self, id: u32) {
@@ -215,7 +302,7 @@ impl Registry {
     fn show_answered(&self, id: u32, result: Result<Payload, PluginError>) {
         // A live update whose handle is gone, though its end was refused, is ended here and not
         // answered.
-        self.release_lost();
+        self.catch_up();
         let step = {
             let mut inner = self.inner.borrow_mut();
             let Some(slot) = inner.slots.iter_mut().find(|slot| slot.id == id) else {

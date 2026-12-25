@@ -5,13 +5,11 @@
 use std::path::Path;
 
 use crate::exit::Failure;
-use crate::project::is_application_id;
+use crate::project::apple::is_label;
+use crate::project::{is_application_id, is_bundle_id};
 
 /// The most characters a crate name holds: the first letter and 39 more.
 const MAX_CRATE_NAME_CHARS: usize = 40;
-
-/// The most characters a launcher label holds.
-const MAX_LABEL_CHARS: usize = 50;
 
 /// The framework's own prefix, which no app's crate takes.
 const FRAMEWORK_PREFIX: &str = "framebind";
@@ -164,10 +162,6 @@ const FRAMEWORK_ID: [&str; 2] = ["dev", "framebind"];
 /// The first two names of the placeholder ids app stores refuse.
 const EXAMPLE_ID: [&str; 2] = ["com", "example"];
 
-/// The characters a label may not hold, so it goes into `strings.xml` and a Rust string literal
-/// with no escaping.
-const LABEL_REFUSED_CHARACTERS: [char; 6] = ['<', '>', '&', '"', '\'', '\\'];
-
 /// The app's crate name: the last part of `folder`, a lowercase letter and then at most 39
 /// lowercase letters, digits, `-` or `_`, not starting with `framebind`, not a name Windows
 /// keeps for a device, and not a Rust keyword or built-in crate's name once each `-` is `_`.
@@ -254,6 +248,25 @@ pub(crate) fn check_id(id: &str) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The bundle identifier of an app whose application id is `id`: the same names with each `_` as
+/// `-`, since Apple's identifiers hold no underscore and the application id may.
+pub(crate) fn apple_id(id: &str) -> String {
+    id.replace('_', "-")
+}
+
+/// Checks a bundle identifier against Apple's characters. One made by [`apple_id`] from a checked
+/// application id always passes; the check keeps a change to either rule from writing an id
+/// Apple refuses.
+pub(crate) fn check_bundle_id(id: &str) -> Result<(), Failure> {
+    if is_bundle_id(id) {
+        return Ok(());
+    }
+    Err(Failure::bad_arguments(
+        "the Apple bundle identifier made from the application id is not one: two or more names \
+         joined by dots, each a letter followed by letters, digits or hyphens",
+    ))
+}
+
 /// Whether `id` is under `com.example`, which app stores refuse.
 pub(crate) fn is_example_id(id: &str) -> bool {
     starts_with_names(id, EXAMPLE_ID, false)
@@ -277,14 +290,7 @@ fn starts_with_names(id: &str, names: [&str; 2], any_case: bool) -> bool {
 /// or a backslash, no `@` or `?` first (Android reads those as a reference), and no space at
 /// either end (Android trims it, and a label of spaces only would show nothing).
 pub(crate) fn check_label(label: &str) -> Result<(), Failure> {
-    let printable = label
-        .chars()
-        .all(|character| character.is_ascii_graphic() || character == ' ');
-    let fits = (1..=MAX_LABEL_CHARS).contains(&label.len());
-    let plain = !label.contains(LABEL_REFUSED_CHARACTERS)
-        && !label.starts_with(['@', '?', ' '])
-        && !label.ends_with(' ');
-    if printable && fits && plain {
+    if is_label(label) {
         return Ok(());
     }
     Err(Failure::bad_arguments(

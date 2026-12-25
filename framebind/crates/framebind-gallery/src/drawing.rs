@@ -1,6 +1,9 @@
 //! The Drawing page: custom-drawn widgets on the canvas element. A line chart fed by a signal,
 //! with a button that changes its data (a repaint, never a relayout), a row of shapes: filled,
-//! stroked, shadowed and clipped, and the bundled icons, at two sizes in two colour roles.
+//! stroked, shadowed and clipped, a layout card (a 16:9 box, and two panels in one column or two
+//! by the window's width class), a theme override card (a button in the look's theme beside one
+//! in a theme of its own), and the bundled icons, at two sizes in two colour roles. The icons
+//! stay last: at the page's end both of their grids show whole.
 //!
 //! Every colour is resolved from the theme inside the paint callbacks and the icons' colour
 //! bindings, so a theme switch repaints them, and nothing in them allocates: the chart's
@@ -8,11 +11,11 @@
 
 use framebind_core::{
     BuildCx, Dimension, ElementId, IconData, LayoutStyle, PaintRect, Rgba, Role, Semantics,
-    ShadowStyle, Signal, View, signal,
+    ShadowStyle, Signal, View, WidthClass, signal,
 };
 use framebind_widgets::{
-    ButtonVariant, ColorRole, RADIUS, SPACE, TypeRole, button, card, column, icons, row,
-    scroll_view, text, theme,
+    ButtonVariant, ColorRole, Flex, LookInput, RADIUS, SPACE, Theme, TypeRole, button, card,
+    column, icons, row, scroll_view, text, theme, theme_override, width_layout,
 };
 
 use crate::{Gallery, card_header, top_bar};
@@ -34,9 +37,16 @@ const TILE: f32 = 64.0;
 pub(crate) fn screen(g: Gallery) -> impl View {
     column((
         top_bar(g, "Drawing"),
-        scroll_view((column((chart_card(), shapes_card(), icons_card()))
-            .gap(SPACE.m)
-            .padding(SPACE.l),)),
+        scroll_view((column((
+            chart_card(),
+            shapes_card(),
+            layout_card(),
+            override_card(),
+            icons_card(),
+        ))
+        .gap(SPACE.m)
+        .padding(SPACE.l),))
+        .under_bars(),
     ))
     .grow(1.0)
 }
@@ -268,4 +278,85 @@ fn icon_tile(icon: IconData, size: f32, role: ColorRole) -> impl View {
         });
         e
     }
+}
+
+/// The two panels of the Layout card.
+pub(crate) const PANELS: [&str; 2] = ["Notes", "Secrets"];
+
+/// The Layout card's line for `class`: the class's name, and how many columns the panels take.
+pub(crate) fn class_line(class: WidthClass) -> &'static str {
+    match class {
+        WidthClass::Compact => "Compact width: one column",
+        WidthClass::Medium => "Medium width: two columns",
+        WidthClass::Expanded => "Expanded width: two columns",
+        WidthClass::Large => "Large width: two columns",
+        WidthClass::ExtraLarge => "Extra-large width: two columns",
+        _ => "Wider: two columns",
+    }
+}
+
+/// A box of 16:9, and the two panels: one under the other in a compact window, side by side
+/// from medium on, built again only when the window's width class changes.
+fn layout_card() -> impl View {
+    card((
+        card_header("Layout", "aspect ratio and width classes"),
+        column((text("16:9")
+            .style(TypeRole::Caption)
+            .color(ColorRole::OnSurfaceMuted),))
+        .aspect_ratio(16.0 / 9.0)
+        .padding(SPACE.s)
+        .radius(RADIUS.m)
+        .background(ColorRole::Fill),
+        width_layout(|class| {
+            let panels = (layout_panel(PANELS[0]), layout_panel(PANELS[1]));
+            let panels = if class >= WidthClass::Medium {
+                row(panels)
+            } else {
+                column(panels)
+            };
+            column((
+                text(class_line(class)).color(ColorRole::OnSurfaceMuted),
+                panels.gap(SPACE.s),
+            ))
+            .gap(SPACE.s)
+        }),
+    ))
+    .gap(SPACE.s)
+}
+
+/// One panel of the Layout card, which shares a row's width with the other.
+fn layout_panel(name: &'static str) -> Flex {
+    column((text(name),))
+        .padding(SPACE.m)
+        .radius(RADIUS.m)
+        .background(ColorRole::Fill)
+        .grow(1.0)
+}
+
+/// The Theme override card's two buttons: one in the look's theme, one in a theme of its own.
+pub(crate) const OVERRIDE_BUTTONS: [&str; 2] = ["Look's theme", "Own theme"];
+
+/// A filled button in the look's theme beside one under a `theme_override` that fills buttons
+/// in ink.
+fn override_card() -> impl View {
+    card((
+        card_header("Theme override", "one button in a theme of its own"),
+        row((
+            button(OVERRIDE_BUTTONS[0]),
+            theme_override(ink_buttons, button(OVERRIDE_BUTTONS[1])),
+        ))
+        .gap(SPACE.s),
+    ))
+    .gap(SPACE.s)
+}
+
+/// Filled buttons in ink: the theme's text colour, labelled in its surface colour, so the
+/// button follows light and dark as the text does.
+fn ink_buttons(_: LookInput, base: Theme) -> Theme {
+    let mut themed = base;
+    themed.colors = base
+        .colors
+        .with_role(ColorRole::PrimaryFill, base.colors.on_surface)
+        .with_role(ColorRole::OnPrimary, base.colors.surface);
+    themed
 }

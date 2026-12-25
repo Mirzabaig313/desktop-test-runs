@@ -18,18 +18,35 @@ extension HostView {
     }
 
     /// The primary button: a `FRAMEBIND_POINTER_MOUSE` touch with id 0, from its down to its up,
-    /// with the drags between. A Control-click is the Mac's secondary click, which the host has no
-    /// code for, so it is not sent and goes on to AppKit, as the other buttons do. A click makes
-    /// the view the window's first responder again when something else took it, so the keys come
-    /// back to the host.
+    /// with the drags between. A Control-click is the Mac's secondary click, sent as one. A click
+    /// makes the view the window's first responder again when something else took it, so the keys
+    /// come back to the host.
     override func mouseDown(with event: NSEvent) {
         guard !event.modifierFlags.contains(.control) else {
-            super.mouseDown(with: event)
+            secondaryClick(event)
             return
         }
         if let window, window.firstResponder !== self { window.makeFirstResponder(self) }
         pointerDown = true
-        sendTouch(event, phase: Int32(FRAMEBIND_TOUCH_BEGAN), first: true)
+        userAction { sendTouch(event, phase: Int32(FRAMEBIND_TOUCH_BEGAN), first: true) }
+    }
+
+    /// The right button, or two fingers on a trackpad.
+    override func rightMouseDown(with event: NSEvent) {
+        secondaryClick(event)
+    }
+
+    /// One secondary click, the whole of it as the button goes down, when AppKit opens its own
+    /// context menus; its drags and its way up send nothing. In a window that is not the key one it
+    /// makes it so first, since the menu it may open takes the keys' focus.
+    private func secondaryClick(_ event: NSEvent) {
+        if let window, !window.isKeyWindow {
+            NSApplication.shared.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
+        if let window, window.firstResponder !== self { window.makeFirstResponder(self) }
+        let (x, y) = pixelPosition(of: event)
+        onSecondaryClick?(x, y, Self.eventNanoseconds(event))
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -47,7 +64,7 @@ extension HostView {
             return
         }
         pointerDown = false
-        sendTouch(event, phase: Int32(FRAMEBIND_TOUCH_ENDED), first: false)
+        userAction { sendTouch(event, phase: Int32(FRAMEBIND_TOUCH_ENDED), first: false) }
         let point = convert(event.locationInWindow, from: nil)
         pointerInside = bounds.contains(point) && window?.isKeyWindow == true
         if pointerInside {

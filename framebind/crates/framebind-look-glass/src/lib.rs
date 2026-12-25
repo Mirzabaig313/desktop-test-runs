@@ -18,14 +18,20 @@
 //! detail), the field's own radius (about 7; the field reads the medium radius, 12) and its
 //! fill (white, and 23, 23, 24 in dark; the field fills with `Surface`).
 //!
-//! Bars, floating controls and sheets carry glass tokens. No renderer draws glass, so each
-//! paints its opaque fallback fill. With Reduce Transparency, Increase Contrast or power saving
-//! on, the glass tokens are opaque; Increase Contrast also gives the surface a 1 dp border.
+//! Bars, floating controls, sheets, the snackbar and the sidebar carry glass tokens: three styles, the
+//! clearest, the standard and the most tinted, which the widgets mix at the app's
+//! [`Env::glass_level`](framebind_core::Env::glass_level), of the material the app picks
+//! ([`Env::glass_material`](framebind_core::Env::glass_material): Regular, Clear or Blur). The
+//! widgets ask the renderer for glass on those surfaces; a backend without the glass pass draws
+//! each as its fallback fill. Every glass value is an estimate until it is measured against
+//! Apple's glass. With Reduce Transparency the glass is frosted (a heavy tint and a wide blur, no
+//! lens, no light) at every level; with Increase Contrast or power saving the tokens are opaque
+//! and the surface is a plain fill, and Increase Contrast also gives it a 1 dp border.
 //!
 //! An app's accent goes through [`Look::with_accent`](framebind_widgets::Look::with_accent): it
-//! replaces `Primary` and `PrimaryFill`, and the focus ring and the pressed fill follow it.
-//! The light secondary text, the blue and the red as text, and white on a pressed filled button
-//! are below 4.5:1, as Apple's own colours are; the tests list each such pair with its measured
+//! replaces `Primary` and `PrimaryFill`, and the focus ring, the pressed fill and a sidebar's
+//! selected row follow it. The light secondary text, the blue and the red as text, and white on a
+//! pressed filled button and on a selected sidebar row are below 4.5:1, as Apple's own colours are; the tests list each such pair with its measured
 //! ratio.
 
 #![forbid(unsafe_code)]
@@ -33,6 +39,7 @@
 
 use framebind_widgets::Look;
 
+mod blend;
 mod tokens;
 
 #[cfg(test)]

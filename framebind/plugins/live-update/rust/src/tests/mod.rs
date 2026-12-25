@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use framebind_core::plugin::{Outgoing, PluginError, TestNative};
-use framebind_core::{BuildCx, MAX_INBOX_VALUES, Rgba, UI_CHANNEL_CAPACITY, ui_channel};
+use framebind_core::{MAX_INBOX_VALUES, Rgba, UI_CHANNEL_CAPACITY, ui_channel};
 use framebind_test::TestApp;
 use framebind_test::heap::CountingAllocator;
+use framebind_test::plugin::sent_calls;
 
 use crate::{CHANNEL, LiveContent, Point, Progress, Segment};
 
@@ -13,8 +14,10 @@ mod content;
 mod drops;
 mod errors;
 mod failures;
+mod logging;
+mod owed_ends;
 mod pacing;
-mod vectors;
+pub(crate) mod vectors;
 mod wipe;
 
 /// The counting allocator pins that a live update that waits makes no heap operation in a
@@ -75,7 +78,7 @@ struct Phone {
 
 impl Phone {
     fn new() -> Phone {
-        let mut app = TestApp::new(|| |cx: &mut BuildCx| cx.element());
+        let mut app = TestApp::bare();
         let native = app.install_native(|_| {});
         Phone {
             app,
@@ -101,32 +104,23 @@ impl Phone {
     /// Delivers what waits for the UI thread until nothing is left, then files the calls the
     /// native side received.
     fn deliver(&mut self) {
-        for _ in 0..32 {
-            if !self.app.app_mut().deliver_plugin() {
-                break;
-            }
-        }
+        self.app.deliver_plugins();
         self.file();
     }
 
     /// Files the calls the native side received since the last time.
     fn file(&mut self) {
-        for message in self.native.take() {
-            match message {
-                Outgoing::Call {
-                    id,
-                    method,
-                    sensitive,
-                    ref payload,
-                    ..
-                } => self.log.push(Sent {
-                    id,
-                    method,
-                    sensitive,
-                    payload: payload.clone(),
-                }),
-                Outgoing::Cancel { id, .. } => self.cancels.push(id),
-                _ => {}
+        let sent = self.native.take();
+        self.log
+            .extend(sent_calls(&sent).into_iter().map(|call| Sent {
+                id: call.id,
+                method: call.method,
+                sensitive: call.sensitive,
+                payload: call.payload.to_vec(),
+            }));
+        for message in &sent {
+            if let Outgoing::Cancel { id, .. } = message {
+                self.cancels.push(*id);
             }
         }
     }

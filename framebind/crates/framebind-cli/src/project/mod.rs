@@ -1,23 +1,20 @@
-//! Finding the app: the nearest `framebind-app.properties` at or above the current folder, the
-//! four keys the tool needs before Gradle runs, and the Android SDK the Gradle root names.
+//! Finding the app: the nearest `framebind-app.properties` (the Android manifest) or
+//! `framebind-apple.properties` (the Apple settings, `apple`) at or above the current folder, the
+//! keys the tool needs before Gradle runs, and the Android SDK the Gradle root names. Which
+//! platforms an app has follows from which files it holds.
 //!
-//! The Gradle plugin reads and checks the whole manifest at build time; the tool reads
+//! The Gradle plugin reads and checks the whole manifest at build time; [`find`] reads
 //! `app.android.project`, `app.android.module` (default `:app`), `app.rust.workspace` and
-//! `app.android.id`, as `scripts/build-android.sh` does. It also refuses what the plugin's line
+//! `app.android.id`, as `scripts/build-android.sh` does, and [`manifest`] gives `add` the whole
+//! file for `app.rust.crate` and the plugin entries. Both refuse what the plugin's line
 //! scan refuses (`ManifestLineScan`: a key given twice, a backslash in a key, a continued line,
-//! a malformed `\u` escape), and checks the id and the module with the plugin's patterns
+//! a malformed `\u` escape), and `find` checks the id and the module with the plugin's patterns
 //! (`ManifestValidator`), since the id reaches `adb` and the module names a folder. No message
 //! quotes a value or a key from the file; each names the file, the key or the line.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the commands that find the app land in their own tasks"
-    )
-)]
-
+pub(crate) mod apple;
 pub(crate) mod included;
+pub(crate) mod platforms;
 pub(crate) mod properties;
 pub(crate) mod version;
 
@@ -78,8 +75,8 @@ pub(crate) struct Sdk {
     pub(crate) source: SdkSource,
 }
 
-/// The folder of the nearest `framebind-app.properties` at or above the current folder, up to
-/// the file system root (on Windows the drive root, by the same `Path::parent` rule); none
+/// The folder of the nearest `framebind-app.properties` or `framebind-apple.properties` at or
+/// above the current folder, up to the file system root (on Windows the drive root, by the same `Path::parent` rule); none
 /// outside an app, so `doctor` tells "no app here" from a broken manifest without [`find`]'s
 /// refusal. A current folder that cannot be read: exit 2.
 pub(crate) fn locate(system: &dyn System) -> Result<Option<PathBuf>, Failure> {
@@ -88,7 +85,10 @@ pub(crate) fn locate(system: &dyn System) -> Result<Option<PathBuf>, Failure> {
         .map_err(|_| Failure::setup("the current folder cannot be read"))?;
     Ok(start
         .ancestors()
-        .find(|folder| system.is_file(&folder.join(MANIFEST_FILE)))
+        .find(|folder| {
+            system.is_file(&folder.join(MANIFEST_FILE))
+                || system.is_file(&folder.join(apple::APPLE_FILE))
+        })
         .map(Path::to_path_buf))
 }
 
@@ -104,6 +104,13 @@ pub(crate) fn find(system: &dyn System) -> Result<App, Failure> {
         ));
     };
     let manifest = folder.join(MANIFEST_FILE);
+    if !system.is_file(&manifest) {
+        return Err(Failure::setup(
+            "framebind-app.properties is not in this app's folder, and this command works on \
+             the Android half (the app has framebind-apple.properties only); for its Apple \
+             half name a platform: framebind run or framebind build with mac, ios-sim or ios",
+        ));
+    }
     let properties = read_properties(system, &manifest, MANIFEST_FILE)?;
     refuse_what_the_plugin_refuses(&properties)?;
     let android_id = required(&properties, ID_KEY)?;
@@ -190,9 +197,21 @@ fn local_sdk_dir(
     Ok(Some(PathBuf::from(value)))
 }
 
+/// The app's whole manifest, read and checked as [`find`] reads it, for a command that needs
+/// more than the four keys (`add`: `app.rust.crate` and the plugin entries).
+pub(crate) fn manifest(system: &dyn System, app: &App) -> Result<Properties, Failure> {
+    let properties = read_properties(system, &app.manifest, MANIFEST_FILE)?;
+    refuse_what_the_plugin_refuses(&properties)?;
+    Ok(properties)
+}
+
 /// Reads and parses the properties file at `path`, named `name` in a refusal. A leading
 /// byte-order mark is skipped, as the plugin skips it.
-fn read_properties(system: &dyn System, path: &Path, name: &str) -> Result<Properties, Failure> {
+pub(crate) fn read_properties(
+    system: &dyn System,
+    path: &Path,
+    name: &str,
+) -> Result<Properties, Failure> {
     let bytes = system
         .read(path)
         .map_err(|_| Failure::setup(format!("{name} cannot be read")))?;
@@ -215,16 +234,20 @@ fn line_failure(name: &str, error: LineError) -> Failure {
 /// The plugin's line scan on top of `Properties`' rules: a key given twice and a key written
 /// with a backslash are refused, so the key on each line is the key the plugin loads.
 fn refuse_what_the_plugin_refuses(properties: &Properties) -> Result<(), Failure> {
+    refuse_line_faults(properties, MANIFEST_FILE)
+}
+
+/// A key given twice and a key written with a backslash in the file `file`, which is refused
+/// naming the line.
+fn refuse_line_faults(properties: &Properties, file: &str) -> Result<(), Failure> {
     if let Some(line) = properties.escaped_key_line() {
         return Err(Failure::setup(format!(
-            "line {line} of {MANIFEST_FILE} holds a backslash in its key; write the key \
-             without escapes"
+            "line {line} of {file} holds a backslash in its key; write the key without escapes"
         )));
     }
     if let Some((first, line)) = properties.repeated_key() {
         return Err(Failure::setup(format!(
-            "line {line} of {MANIFEST_FILE} repeats a key given on line {first}; give each key \
-             once"
+            "line {line} of {file} repeats a key given on line {first}; give each key once"
         )));
     }
     Ok(())
@@ -232,11 +255,16 @@ fn refuse_what_the_plugin_refuses(properties: &Properties) -> Result<(), Failure
 
 /// The value of `key`; a missing or empty one is refused naming the key.
 fn required(properties: &Properties, key: &str) -> Result<String, Failure> {
+    required_in(properties, MANIFEST_FILE, key)
+}
+
+/// The value of `key` in the file `file`; a missing or empty one is refused naming the key.
+fn required_in(properties: &Properties, file: &str, key: &str) -> Result<String, Failure> {
     properties
         .get(key)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
-        .ok_or_else(|| Failure::setup(format!("{MANIFEST_FILE} has no {key}; add it")))
+        .ok_or_else(|| Failure::setup(format!("{file} has no {key}; add it")))
 }
 
 /// `ManifestValidator`'s application id pattern,
@@ -250,6 +278,21 @@ pub(crate) fn is_application_id(id: &str) -> bool {
                 .next()
                 .is_some_and(|first| first.is_ascii_alphabetic())
                 && characters.all(|rest| rest.is_ascii_alphanumeric() || rest == '_')
+        })
+}
+
+/// An Apple bundle identifier (`CFBundleIdentifier`): two or more names joined by dots, each a
+/// letter followed by letters, digits or hyphens. The application id's rule with a hyphen where
+/// it has the underscore, which Apple refuses (App IDs cannot hold one).
+pub(crate) fn is_bundle_id(id: &str) -> bool {
+    let names: Vec<&str> = id.split('.').collect();
+    names.len() >= 2
+        && names.iter().all(|name| {
+            let mut characters = name.chars();
+            characters
+                .next()
+                .is_some_and(|first| first.is_ascii_alphabetic())
+                && characters.all(|rest| rest.is_ascii_alphanumeric() || rest == '-')
         })
 }
 

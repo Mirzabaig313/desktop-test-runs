@@ -276,9 +276,10 @@ impl Case {
             bytes.extend(n.to_le_bytes());
         }
         self.extend_with_darkening(&mut bytes);
-        // The generator draws no picture, so the picture count, always 0, is left out.
+        // The generator draws no picture or glass, so their counts, always 0, are left out.
+        let unused = [kind_index(Kind::Picture), kind_index(Kind::Glass)];
         let counts = self.scene.instance_counts().into_iter().enumerate();
-        for (_, n) in counts.filter(|&(k, _)| k != kind_index(Kind::Picture)) {
+        for (_, n) in counts.filter(|(k, _)| !unused.contains(k)) {
             bytes.extend((n as u64).to_le_bytes());
         }
         bytes.extend(

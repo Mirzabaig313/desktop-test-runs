@@ -23,9 +23,10 @@ const DOT: IconData = IconData::new("dot", 24.0, &["M4 4h16v16H4z"], None);
 const STEPS: usize = 24;
 
 /// The heap operations of one frame of an animated darken, which is those of an animated
-/// opacity: the write of the signal that moves it and the re-run of the binding that reads it.
-/// The paint walk and the scene's conversion add none.
-const DARKEN_FRAME_OPS: u64 = 10;
+/// opacity: none. The write of the signal that moves it reuses its box, and the re-run of the
+/// binding that reads it, the paint walk and the scene's conversion add none (10 before
+/// 2026-12-17, then 2 before 2026-12-18).
+const DARKEN_FRAME_OPS: u64 = 0;
 
 fn placed(x: f32, y: f32, w: f32, h: f32) -> LayoutStyle {
     LayoutStyle {

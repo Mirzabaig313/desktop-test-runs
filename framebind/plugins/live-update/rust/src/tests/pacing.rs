@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use framebind_core::effect;
 use framebind_core::plugin::PluginError;
-use framebind_core::{BuildCx, effect};
 use framebind_test::TestApp;
 
 use super::{Phone, screen, show_of, shown, titled_as, titles};
@@ -319,7 +319,7 @@ fn every_live_update_has_its_own_id() {
 #[test]
 fn with_no_native_side_the_state_is_unavailable() {
     // An app that never got a native side: its calls are answered `Missing`.
-    let mut bare = TestApp::new(|| |cx: &mut BuildCx| cx.element());
+    let mut bare = TestApp::bare();
     let live = bare.update(|| start(titled_as("A"))).expect("starts");
     assert_eq!(bare.update(|| live.state()), LiveState::Starting);
     bare.app_mut().deliver_plugin();

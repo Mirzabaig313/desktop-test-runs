@@ -21,10 +21,13 @@ max-message = 1048576
 # `plugins/demo/android` (Kotlin `dev.framebind.plugin.demo.DemoPlugin`).
 [dependencies]
 framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+# The tick thread drops a caught panic's payload with `unwind::drop_panic_payload`; the tests build
+# an `App`, whose text painter needs a font.
+framebind-text = { path = "../../../crates/framebind-text", version = "0.1.0" }
 
 [dev-dependencies]
-# Tests build an `App`, whose text painter needs a font.
-framebind-text = { path = "../../../crates/framebind-text" }
+# The plugin checks: the manifest against `CHANNEL`, the message limit, the no-logging scan.
+framebind-test = { path = "../../../crates/framebind-test" }
 
 [lints]
 workspace = true

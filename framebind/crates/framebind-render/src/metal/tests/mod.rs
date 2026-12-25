@@ -2,6 +2,7 @@ mod backend;
 mod device;
 mod fuzz;
 mod glass;
+mod glass_pass;
 mod heap;
 mod kinds;
 mod layer;
@@ -31,6 +32,10 @@ use super::{
 };
 use crate::backend::{Atlas, RenderError, TextureUpload};
 use crate::color::Rgba;
+use crate::cost::{ClipRouting, FrameCost};
+use crate::damage::FrameFacts;
+use crate::draw_plan::GlassForm;
+use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
 use crate::frame::RING_BYTES;
 use crate::geometry::{Rect, Size};
 use crate::instances::{QuadInstance, ShadowInstance};
@@ -135,7 +140,7 @@ pub(super) fn draw_image(
 /// `meets_coordinates_bound`), which compares one GPU against itself and stays as it is. Its
 /// twin is `MAX_METAL_CHANNEL_DELTA` in `framebind-gallery`'s `src/tests/scene_set/metal.rs`;
 /// the two change together (rule 90).
-pub(super) const MAX_METAL_CHANNEL_DELTA: u8 = 4;
+pub(crate) const MAX_METAL_CHANNEL_DELTA: u8 = 4;
 
 /// How many pixels of `image` differ from `reference` by more than [`MAX_METAL_CHANNEL_DELTA`]
 /// in a channel, and the largest channel difference of all.
@@ -152,7 +157,7 @@ fn metal_excess(reference: &Image, image: &Image) -> (u64, u8) {
 /// Draws `scene` on a fresh renderer of `surface`, renders the reference from the same
 /// `uploads`, and panics when a pixel differs by more than [`MAX_METAL_CHANNEL_DELTA`]. The
 /// message holds `name` and two counts, never a pixel or a position (rule 7).
-pub(super) fn assert_within_metal_bound(
+pub(crate) fn assert_within_metal_bound(
     name: &str,
     scene: &Scene,
     uploads: Vec<TextureUpload>,
@@ -223,10 +228,13 @@ fn the_metal_timeout_equals_the_vulkan_timeout() {
 }
 
 #[test]
-fn the_push_block_is_32_bytes() {
+fn the_push_block_is_48_bytes() {
+    assert_eq!(PUSH_CONSTANT_BYTES, 48);
     assert_eq!(size_of::<PushBlock>(), PUSH_CONSTANT_BYTES as usize);
     assert_eq!(offset_of!(PushBlock, atlas_size), 8);
     assert_eq!(offset_of!(PushBlock, sequence_base), 16);
+    assert_eq!(offset_of!(PushBlock, surface_origin), 32);
+    assert_eq!(offset_of!(PushBlock, surface_scale), 40);
 }
 
 #[test]
@@ -308,9 +316,22 @@ fn a_dropped_renderer_wipes_its_buffers() {
     assert_eq!(wiped as u64, RING_BYTES + 4 * 16 * 16);
 }
 
+/// The cost of `scene` on a surface of `size`, with the surfaces the glass plan places priced as glass:
+/// what Metal draws.
+pub(super) fn cost_with_glass(scene: &Scene, size: Size) -> FrameCost {
+    let facts = FrameFacts {
+        surface: size,
+        clear: CLEAR,
+        atlas_uploaded: false,
+    };
+    let mut plan = GlassPlan::new();
+    plan.make(scene, facts, &mut BackdropKeys::new());
+    scene.cost_routed(size, ClipRouting::FragmentTest, GlassForm::Pass(&plan))
+}
+
 /// A scene with every kind the position shaders draw on a 64 by 64 surface: a quad, a shadow, a
 /// line, a nearest glyph (bounds and source the same size), a scaled glyph (bounds twice the
-/// source) and a colour glyph.
+/// source) and a colour glyph; and a glass surface, drawn as its fallback quad.
 pub(super) fn every_kind_scene() -> Scene {
     let rect = |x: f32, y: f32, w: f32, h: f32| Rect { x, y, w, h };
     let source = rect(0.0, 0.0, 8.0, 8.0);
@@ -349,6 +370,7 @@ pub(super) fn every_kind_scene() -> Scene {
         uv: source,
         opacity: 255,
     });
+    scene.push_glass(crate::test_support::glass_at(rect(44.0, 4.0, 16.0, 12.0)));
     scene
 }
 
@@ -605,9 +627,10 @@ impl Renderer {
             Ok(Slot {
                 value,
                 buffer: Some(command_buffer),
+                glass: None,
             })
         })?;
-        if !wait_for_slot(&self.core.gpu.event, &copied)? {
+        if !wait_for_slot(&self.core.gpu, &copied)? {
             // The copy may still write the buffer: leave it alive and unwiped.
             buffer.leak();
             return Err(RenderError::Device(METAL_WAIT_TIMED_OUT));

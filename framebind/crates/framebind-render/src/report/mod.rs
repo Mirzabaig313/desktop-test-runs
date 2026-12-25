@@ -6,7 +6,8 @@
 
 use std::fmt;
 
-use crate::cost::{ClassCost, ClipRouting, FrameCost};
+use crate::cost::{ClassCost, ClipRouting, FrameCost, GlassCost};
+use crate::draw_plan::GlassForm;
 use crate::geometry::Size;
 use crate::scene::Scene;
 
@@ -37,6 +38,14 @@ pub struct FrameReport {
     /// slot wait before that is kept and read later), so it belongs to a draw two or three before
     /// the latest; a buffer whose times read 0 leaves the number from the buffer before it.
     pub gpu_ns: Option<u64>,
+    /// GPU time of the glass pass's own work in a frame, the backdrops drawn again at half size and
+    /// their blurs, in nanoseconds; the surfaces themselves are drawn with the frame, in `gpu_ns`. It
+    /// is in no other number: a frame's GPU time is the two together. It is the time of the last
+    /// frame that drew a backdrop and carried no atlas upload (the upload runs with the backdrops,
+    /// which read the atlases), read as `gpu_ns` is; a frame whose backdrops are all the last
+    /// frame's does none of this work and leaves the number. `None` before one was read, and on a
+    /// backend that does not run the glass pass (Vulkan).
+    pub glass_gpu_ns: Option<u64>,
     /// The lab's replay mode: the median time of one replay pass, in nanoseconds, over the last
     /// 20 lab frames ([`RendererConfig::with_replay_passes`](crate::renderer_config::RendererConfig::with_replay_passes)).
     /// `None` when replay is off, and until 20 lab frames have been measured.
@@ -95,6 +104,7 @@ impl FrameReport {
             ui_ns: 0,
             render_ns: 0,
             gpu_ns: None,
+            glass_gpu_ns: None,
             replay_median_ns: None,
             damage_pixels: None,
             hidden_pixels: None,
@@ -106,7 +116,8 @@ impl FrameReport {
     /// walked and nothing is computed, so one branch per frame is the whole price. `kept` is
     /// the backend's kept scene, costed on `extent` (the swapchain's size) or, with no
     /// swapchain, on `size`; with no kept scene the cost is empty. The cost is the scene's as
-    /// the backend draws it, through `routing` ([`Scene::cost_for`]).
+    /// the backend draws it, through `routing` ([`Scene::cost_for`]) and with its glass drawn as the
+    /// second of the two says.
     pub(crate) fn of_kept_frame(
         on: bool,
         render_ns: u64,
@@ -114,7 +125,7 @@ impl FrameReport {
         kept: Option<&Scene>,
         extent: Option<(u32, u32)>,
         size: Size,
-        routing: ClipRouting,
+        (routing, glass): (ClipRouting, GlassForm<'_>),
     ) -> Option<Self> {
         on.then(|| {
             let surface = extent.map_or(size, |(w, h)| Size { w, h });
@@ -122,10 +133,13 @@ impl FrameReport {
                 ui_ns: 0,
                 render_ns,
                 gpu_ns,
+                glass_gpu_ns: None,
                 replay_median_ns: None,
                 damage_pixels: None,
                 hidden_pixels: None,
-                cost: kept.map_or_else(FrameCost::new, |scene| scene.cost_routed(surface, routing)),
+                cost: kept.map_or_else(FrameCost::new, |scene| {
+                    scene.cost_routed(surface, routing, glass)
+                }),
             }
         })
     }
@@ -133,7 +147,9 @@ impl FrameReport {
 
 /// One line of `key=value` numbers, in a fixed order: the three times, the replay median, the
 /// damage pixels, the hidden pixels, the scene's counts and its overdraw factor, then each
-/// class's instances and area. An unknown number (no GPU time, no replay median, no damage with
+/// class's instances and area, then the glass pass's surfaces and areas
+/// ([`GlassCost`]) and its GPU time, last so a reader by position finds the rest where
+/// it was. An unknown number (no GPU time, no replay median, no damage with
 /// the stage off, no hidden pixels sampled, or an area that is not finite) prints as `--`.
 impl fmt::Display for FrameReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -164,8 +180,29 @@ impl fmt::Display for FrameReport {
             write!(f, " {key}_area_px=")?;
             write_number(f, class.area_px, 0)?;
         }
-        Ok(())
+        write_glass(f, &cost.glass)?;
+        f.write_str(" glass_gpu_ns=")?;
+        write_optional(f, self.glass_gpu_ns)
     }
+}
+
+/// The glass pass's numbers of a report line.
+fn write_glass(f: &mut fmt::Formatter<'_>, glass: &GlassCost) -> fmt::Result {
+    write!(
+        f,
+        " glass_surfaces={} glass_backdrop_instances={}",
+        glass.surfaces, glass.backdrop_instances
+    )?;
+    let areas = [
+        ("backdrop", glass.backdrop_area_px),
+        ("blur", glass.blur_area_px),
+        ("composite", glass.composite_area_px),
+    ];
+    for (key, area_px) in areas {
+        write!(f, " glass_{key}_area_px=")?;
+        write_number(f, area_px, 0)?;
+    }
+    write!(f, " glass_reused={}", glass.reused)
 }
 
 /// The nine classes of a cost with their key stems, in the order the line prints them.

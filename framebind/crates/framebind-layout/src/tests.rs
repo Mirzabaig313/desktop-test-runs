@@ -2484,3 +2484,268 @@ fn a_content_sized_row_does_not_grow_ratio_boxes() {
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 0.0, 0.0));
     assert_eq!(t.frame(after), fr(0.0, 0.0, 10.0, 10.0));
 }
+
+/// The image widget's box: a ratio, no grow, stretched across its parent.
+fn picture() -> LayoutStyle {
+    LayoutStyle {
+        align_self: Some(Align::Stretch),
+        ..ratio(1.0)
+    }
+}
+
+/// A tree of [`cells_of`], laid out once.
+struct Cells {
+    t: LayoutTree,
+    root: NodeId,
+    /// The box with no size of its own that holds the cells.
+    inner: NodeId,
+    cells: Vec<NodeId>,
+    /// One box in each cell.
+    pics: Vec<NodeId>,
+    /// The 10 by 10 box after `inner`.
+    after: NodeId,
+}
+
+/// A root `root` holding a box with no size of its own (styled `inner`) that holds three
+/// cells (styled `cell`), each holding a [`picture`], then a box 10 by 10, laid out once.
+fn cells_of_pictures(root: LayoutStyle, inner: LayoutStyle, cell: LayoutStyle) -> Cells {
+    cells_of(root, inner, cell, picture())
+}
+
+/// [`cells_of_pictures`] with `pic` in place of the picture.
+fn cells_of(root: LayoutStyle, inner: LayoutStyle, cell: LayoutStyle, pic: LayoutStyle) -> Cells {
+    let mut t = LayoutTree::new();
+    let r = t.new_node(root, false);
+    let w = t.new_node(inner, false);
+    let cells: Vec<NodeId> = (0..3).map(|_| t.new_node(cell, false)).collect();
+    let pics: Vec<NodeId> = cells
+        .iter()
+        .map(|&c| {
+            let p = t.new_node(pic, false);
+            t.set_children(c, &[p]);
+            p
+        })
+        .collect();
+    let after = t.new_node(boxed(10.0, 10.0), false);
+    t.set_children(w, &cells);
+    t.set_children(r, &[w, after]);
+    run(&mut t, r, (500.0, 900.0));
+    Cells {
+        t,
+        root: r,
+        inner: w,
+        cells,
+        pics,
+        after,
+    }
+}
+
+/// A cell that grows.
+fn growing() -> LayoutStyle {
+    LayoutStyle {
+        grow: 1.0,
+        ..Default::default()
+    }
+}
+
+/// Asserts a row of three 100 dp cells, each holding a 100 by 100 picture, as `c` holds.
+fn assert_three_squares(c: &Cells) {
+    for (i, (&cell, &p)) in c.cells.iter().zip(&c.pics).enumerate() {
+        let x = 100.0 * i as f32;
+        assert_eq!(c.t.frame(p), fr(0.0, 0.0, 100.0, 100.0), "picture {i}");
+        assert_eq!(c.t.frame(cell), fr(x, 0.0, 100.0, 100.0), "cell {i}");
+    }
+    assert_eq!(c.t.frame(c.inner), fr(0.0, 0.0, 300.0, 100.0));
+    assert_eq!(c.t.frame(c.after), fr(0.0, 100.0, 10.0, 10.0));
+}
+
+#[test]
+fn a_ratio_child_of_a_growing_cell() {
+    // The column stretches the row to 300 dp and the cells grow to 100 dp each: each picture
+    // takes its cell's width and is as tall, and so are the cells and the row (CSS agrees).
+    let c = cells_of_pictures(boxed(300.0, 800.0), content_row(), growing());
+    assert_three_squares(&c);
+}
+
+#[test]
+fn a_ratio_child_of_a_fixed_cell() {
+    let cell = LayoutStyle {
+        width: dp(100.0),
+        ..Default::default()
+    };
+    let c = cells_of_pictures(boxed(300.0, 800.0), content_row(), cell);
+    assert_three_squares(&c);
+}
+
+#[test]
+fn a_ratio_child_of_a_fixed_column() {
+    let (mut t, r, k) = tree_with(boxed(100.0, 800.0), &[picture(), boxed(10.0, 10.0)]);
+    run(&mut t, r, (500.0, 900.0));
+    assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 100.0, 100.0));
+    assert_eq!(t.frame(k[1]), fr(0.0, 100.0, 10.0, 10.0));
+}
+
+#[test]
+fn a_ratio_child_of_a_growing_column_cell() {
+    // The first case turned a quarter: the row stretches the column to 300 dp tall and the
+    // cells, rows, grow to 100 dp each. Each picture is stretched to its cell's height and its
+    // width follows. The column grows to hold the pictures, so it and the cells are 100 dp
+    // wide. CSS differs: it sizes the column from its items before they flex, when the
+    // pictures add no width, so the column and the cells are 0 wide and the pictures overflow.
+    let cell = LayoutStyle {
+        grow: 1.0,
+        ..content_row()
+    };
+    let c = cells_of_pictures(row(800.0, 300.0), LayoutStyle::default(), cell);
+    for (i, (&cell, &p)) in c.cells.iter().zip(&c.pics).enumerate() {
+        let y = 100.0 * i as f32;
+        assert_eq!(c.t.frame(p), fr(0.0, 0.0, 100.0, 100.0), "picture {i}");
+        assert_eq!(c.t.frame(cell), fr(0.0, y, 100.0, 100.0), "cell {i}");
+    }
+    assert_eq!(c.t.frame(c.inner), fr(0.0, 0.0, 100.0, 300.0));
+    assert_eq!(c.t.frame(c.after), fr(100.0, 0.0, 10.0, 10.0));
+}
+
+#[test]
+fn a_ratio_set_later_is_seen() {
+    // Whether a box holds a ratio box is kept between passes; a style change below forgets it.
+    let plain = LayoutStyle {
+        aspect_ratio: None,
+        ..picture()
+    };
+    let mut c = cells_of(boxed(300.0, 800.0), content_row(), growing(), plain);
+    assert_eq!(
+        c.t.frame(c.inner),
+        fr(0.0, 0.0, 300.0, 0.0),
+        "no ratio: no height"
+    );
+    for &p in &c.pics {
+        c.t.set_style(p, picture());
+    }
+    run(&mut c.t, c.root, (500.0, 900.0));
+    assert_three_squares(&c);
+}
+
+#[test]
+fn a_moved_or_removed_ratio_box_is_seen() {
+    // Two stretched rows, each holding a growing cell; one picture moves between them. Each
+    // row is as tall as the picture while it holds it in the flow, and 0 tall otherwise.
+    let mut t = LayoutTree::new();
+    let r = t.new_node(boxed(300.0, 800.0), false);
+    let (a, b) = (
+        t.new_node(content_row(), false),
+        t.new_node(content_row(), false),
+    );
+    let (cell_a, cell_b) = (t.new_node(growing(), false), t.new_node(growing(), false));
+    let pic = t.new_node(picture(), false);
+    t.set_children(cell_a, &[pic]);
+    t.set_children(a, &[cell_a]);
+    t.set_children(b, &[cell_b]);
+    t.set_children(r, &[a, b]);
+    let heights = |t: &mut LayoutTree| {
+        run(t, r, (500.0, 900.0));
+        (t.frame(a).h, t.frame(b).h)
+    };
+    assert_eq!(heights(&mut t), (300.0, 0.0), "in the first row");
+    t.set_children(cell_b, &[pic]);
+    assert_eq!(heights(&mut t), (0.0, 300.0), "moved to the second row");
+    let placed = LayoutStyle {
+        position: Position::Absolute,
+        ..growing()
+    };
+    t.set_style(cell_b, placed);
+    assert_eq!(heights(&mut t), (0.0, 0.0), "its cell out of the flow");
+    t.set_style(cell_b, growing());
+    assert_eq!(heights(&mut t), (0.0, 300.0), "its cell back in the flow");
+    t.remove(pic);
+    assert_eq!(heights(&mut t), (0.0, 0.0), "removed");
+}
+
+/// A row with no height of its own and a gap of 10, holding `first` and a column with
+/// `grow: 4.0` that holds a 100 by 20 box (a line of text), then a box 10 by 10, all in a
+/// column 300 wide; with `outer`, that column sits in a root 400 by 800. Returns the tree,
+/// the row, its two children and the box after it.
+fn row_beside_text(first: LayoutStyle, outer: bool) -> (LayoutTree, NodeId, [NodeId; 2], NodeId) {
+    let mut t = LayoutTree::new();
+    let column = if outer {
+        LayoutStyle {
+            width: dp(300.0),
+            ..Default::default()
+        }
+    } else {
+        boxed(300.0, 800.0)
+    };
+    let c = t.new_node(column, false);
+    let w = t.new_node(
+        LayoutStyle {
+            gap: 10.0,
+            ..content_row()
+        },
+        false,
+    );
+    let a = t.new_node(first, false);
+    let text_column = LayoutStyle {
+        grow: 4.0,
+        ..Default::default()
+    };
+    let b = t.new_node(text_column, false);
+    let line = t.new_node(boxed(100.0, 20.0), false);
+    let after = t.new_node(boxed(10.0, 10.0), false);
+    t.set_children(b, &[line]);
+    t.set_children(w, &[a, b]);
+    t.set_children(c, &[w, after]);
+    let root = if outer {
+        let r = t.new_node(boxed(400.0, 800.0), false);
+        t.set_children(r, &[c]);
+        r
+    } else {
+        c
+    };
+    run(&mut t, root, (500.0, 900.0));
+    (t, w, [a, b], after)
+}
+
+/// Asserts the row of [`row_beside_text`] with a first child `side` dp square.
+fn assert_square_beside_text(t: &LayoutTree, w: NodeId, k: [NodeId; 2], after: NodeId, side: f32) {
+    assert_eq!(t.frame(k[0]), fr(0.0, 0.0, side, side), "the square");
+    let x = side + 10.0;
+    assert_eq!(
+        t.frame(k[1]),
+        fr(x, 0.0, 300.0 - x, side),
+        "the text column"
+    );
+    assert_eq!(t.frame(w), fr(0.0, 0.0, 300.0, side), "the row");
+    assert_eq!(
+        t.frame(after),
+        fr(0.0, side, 10.0, 10.0),
+        "the box after the row"
+    );
+}
+
+#[test]
+fn a_growing_ratio_box_beside_text() {
+    // The box's base is 0 and the text column's 100: the box takes a fifth of the 190 dp
+    // left, 38, and is as tall. The row is measured 38 tall and laid out so.
+    let grown = LayoutStyle {
+        grow: 1.0,
+        ..ratio(1.0)
+    };
+    let (t, w, k, after) = row_beside_text(grown, false);
+    assert_square_beside_text(&t, w, k, after, 38.0);
+}
+
+#[test]
+fn a_growing_ratio_box_beside_text_nested() {
+    let grown = LayoutStyle {
+        grow: 1.0,
+        ..ratio(1.0)
+    };
+    let (t, w, k, after) = row_beside_text(grown, true);
+    assert_square_beside_text(&t, w, k, after, 38.0);
+}
+
+#[test]
+fn a_fixed_box_beside_text() {
+    let (t, w, k, after) = row_beside_text(boxed(40.0, 40.0), false);
+    assert_square_beside_text(&t, w, k, after, 40.0);
+}

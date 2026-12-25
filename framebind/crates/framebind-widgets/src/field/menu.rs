@@ -17,12 +17,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use framebind_core::{
-    Axis, BuildCx, Dimension, Direction, EditBuffer, EditGeometry, Editable, ElementId,
-    EnabledValue, LayoutFrame, LayoutStyle, MAX_DP, Memo, MenuAction, Offsets, PanEvent, PanPhase,
-    Position, Signal, Transform, View, Visual, after, effect, memo, signal, untrack,
+    Axis, BuildCx, Cursor, Dimension, Direction, EditBuffer, EditGeometry, Editable, ElementId,
+    EnabledValue, Key, LayoutFrame, LayoutStyle, MAX_DP, Memo, MenuAction, Offsets, PanEvent,
+    PanPhase, Position, Signal, Transform, Urgency, View, Visual, WindowSize, after, announce,
+    effect, memo, signal, untrack,
 };
 
-use crate::button::{ButtonVariant, button};
+use crate::button::{ButtonVariant, OnContainer, button};
 use crate::containers::{hidden, raised_sheet};
 use crate::field::geometry::TextPlace;
 use crate::field::input::menu;
@@ -45,6 +46,11 @@ pub(crate) struct Touch {
     pub caret_handle: Signal<bool>,
     /// The menu was asked for. It shows while the field has the focus and nothing is dragged.
     pub menu: Signal<bool>,
+    /// Where a right click asked for the menu, in the field's local dp; `None`: over the text.
+    pub menu_at: Signal<Option<(f32, f32)>>,
+    /// The item the keys chose last, by its place; `None` in a menu the pointer opened, which
+    /// leaves the keys to the field. Held to the last item where the menu has fewer.
+    pub highlight: Signal<Option<usize>>,
     /// A handle, or a long press, is being dragged.
     pub dragging: Signal<bool>,
     /// Bumped on every tap on the field and every touch of a handle: the caret handle's 4 s
@@ -57,6 +63,8 @@ impl Touch {
         Touch {
             caret_handle: signal(false),
             menu: signal(false),
+            menu_at: signal(None),
+            highlight: signal(None),
             dragging: signal(false),
             touched: signal(0),
         }
@@ -67,6 +75,20 @@ impl Touch {
         if s.get_untracked() != v {
             s.set(v);
         }
+    }
+
+    /// Shows the menu at `at` in the field's local dp, or over the text when there is none.
+    pub(crate) fn open_menu(self, at: Option<(f32, f32)>) {
+        Touch::put(self.menu_at, at);
+        Touch::put(self.highlight, None);
+        Touch::put(self.menu, true);
+    }
+
+    /// Shows the menu over the text with its first item highlighted: the context-menu key.
+    pub(crate) fn open_menu_by_key(self) {
+        Touch::put(self.menu_at, None);
+        Touch::put(self.highlight, Some(0));
+        Touch::put(self.menu, true);
     }
 
     pub(crate) fn touch(self) {
@@ -91,18 +113,20 @@ pub(crate) struct Controls {
     pub enabled: Option<EnabledValue>,
     /// What the field follows while it is read-only; `None`: never.
     pub read_only: Option<Memo<bool>>,
+    /// Whether the platform takes the copy of a shown secret.
+    pub secret_copies: Signal<bool>,
     /// Copy and Cut may be offered ([`TextField::allow_copy`](crate::TextField::allow_copy)).
     pub copy_allowed: bool,
 }
 
-/// The handles and the menu, as children for the field's box (after its other children).
-pub(crate) fn build(cx: &mut BuildCx, c: Controls) -> Vec<ElementId> {
+/// The handles and the menu of `field`, as children for its box (after its other children).
+pub(crate) fn build(cx: &mut BuildCx, field: ElementId, c: Controls) -> Vec<ElementId> {
     caret_handle_timer(c);
     vec![
         handle(cx, c, Which::Caret),
         handle(cx, c, Which::Start),
         handle(cx, c, Which::End),
-        selection_menu(cx, c),
+        selection_menu(cx, field, c),
     ]
 }
 
@@ -114,6 +138,7 @@ fn caret_handle_timer(c: Controls) {
         menu,
         dragging,
         touched,
+        ..
     } = c.touch;
     effect(move || {
         touched.get();
@@ -258,7 +283,11 @@ fn bind_handle_touches(
         touch.touch();
         // On Android a tap on the caret handle shows or hides its menu.
         if which == Which::Caret {
-            touch.menu.set(!touch.menu.get_untracked());
+            if touch.menu.get_untracked() {
+                touch.menu.set(false);
+            } else {
+                touch.open_menu(None);
+            }
         }
     });
     // A handle held still past 500 ms is still dragged, never long-pressed into a new word.
@@ -351,9 +380,9 @@ fn at_origin(size: Dimension) -> LayoutStyle {
 /// The actions that apply now, in menu order; empty while the menu is hidden, and while the
 /// geometry is not yet of the buffer as it is (see the module docs). Cut and Copy need a
 /// selection, Paste always shows (an empty clipboard pastes nothing), and Select all
-/// shows unless everything is selected. A secret never offers Cut, and offers Copy only
-/// while it is revealed. A field that does not allow copy offers neither. A read-only field
-/// offers neither Cut nor Paste.
+/// shows unless everything is selected. A secret never offers Cut, and offers Copy only while it is
+/// revealed and the platform takes such a copy ([`Env::secret_copies`](framebind_core::Env)). A
+/// field that does not allow copy offers neither. A read-only field offers neither Cut nor Paste.
 fn actions(c: Controls) -> Vec<MenuAction> {
     if !c.touch.menu.get() || c.touch.dragging.get() || !c.focused.get() {
         return Vec::new();
@@ -373,7 +402,7 @@ fn actions(c: Controls) -> Vec<MenuAction> {
         if copyable && !secret && !read_only {
             out.push(MenuAction::Cut);
         }
-        if copyable && (!secret || revealed) {
+        if copyable && (!secret || (revealed && c.secret_copies.get())) {
             out.push(MenuAction::Copy);
         }
         if !read_only {
@@ -398,9 +427,10 @@ fn label(a: MenuAction) -> &'static str {
 /// The menu: a row of text buttons in the look's sheet material and raised level, 8 dp above the selection (or the
 /// caret), or 8 dp below it and its handles when the window has no room above. Centred on
 /// the selection, kept inside the field when it fits, and inside the window: never past its
-/// right edge, nor (for a menu wider than the window) its left.
-/// Tapping an action runs it and hides the menu.
-fn selection_menu(cx: &mut BuildCx, c: Controls) -> ElementId {
+/// right edge, nor (for a menu wider than the window) its left. A right click opens it at the
+/// pointer instead ([`place_at_pointer`]).
+/// Tapping an action runs it and hides the menu, and so do the keys ([`follow_menu_keys`]).
+fn selection_menu(cx: &mut BuildCx, field: ElementId, c: Controls) -> ElementId {
     let actions = memo(move || actions(c));
     let wrapper = cx.element();
     let row = cx.element();
@@ -414,23 +444,27 @@ fn selection_menu(cx: &mut BuildCx, c: Controls) -> ElementId {
         ..at_origin(Dimension::Auto)
     });
     let row_frame = cx.frame_signal(row);
-    let place = menu_place(c, actions, row_frame);
+    let place = menu_place(c, actions, row_frame, cx.env().window_size);
     cx.bind_transform(wrapper, move || {
         let (x, y) = place.get().unwrap_or_default();
         Transform::translate(x, y)
     });
     cx.set_on_top(row, true);
+    // Buttons, not text: the field's own cursor ends here.
+    cx.set_cursor(row, Cursor::Default);
     cx.bind_pass_through(row, move || actions.with(Vec::is_empty));
     let source = c.source;
     cx.bind_visual(row, move || {
         if actions.with(Vec::is_empty) {
             return Visual::default();
         }
-        raised_sheet(&source.get())
+        raised_sheet(source)
     });
-    // Holding a button selects no word under it.
+    // Holding a button selects no word under it, and a right click on one opens no new menu.
     cx.on_long_press(row, || {});
+    cx.on_secondary_click_at(row, |_, _| {});
     menu_buttons(cx, row, c, actions);
+    follow_menu_keys(cx, field, c, actions);
     wrapper
 }
 
@@ -440,6 +474,7 @@ fn menu_place(
     c: Controls,
     actions: Memo<Vec<MenuAction>>,
     row_frame: Signal<LayoutFrame>,
+    window: Signal<WindowSize>,
 ) -> Memo<Option<(f32, f32)>> {
     let geometry = c.editable.geometry();
     memo(move || {
@@ -449,6 +484,16 @@ fn menu_place(
         let g = geometry.get();
         let [x, y, w, h] = g.selection_bounds.unwrap_or(g.caret);
         let (size, field) = (row_frame.get(), c.field_frame.get());
+        if let Some(at) = c.touch.menu_at.get() {
+            let origin = c.place.to_field(0.0, 0.0);
+            return Some(place_at_pointer(
+                at,
+                (size.w, size.h),
+                origin,
+                &g,
+                window.get(),
+            ));
+        }
         let (left, top) = c.place.to_field(x, y);
         // The menu shows inside what shows of the field's scroller, which cuts it (or inside
         // the window): a top and bottom edge and a left and right one, in window dp.
@@ -492,6 +537,121 @@ fn menu_place(
     })
 }
 
+/// The place, in the field's local dp, of a menu of `size` that a right click asked for at `at`
+/// there: its top left corner at the pointer, its bottom edge at the pointer when it does not fit
+/// below, and moved to stay inside `window` (and inside what shows of the field's scroller, which
+/// cuts it). `text_origin` is where the text's own origin is in the field.
+fn place_at_pointer(
+    at: (f32, f32),
+    size: (f32, f32),
+    text_origin: (f32, f32),
+    g: &EditGeometry,
+    window: WindowSize,
+) -> (f32, f32) {
+    let z = g.zoom;
+    let field = (
+        g.window_origin.0 - z * text_origin.0,
+        g.window_origin.1 - z * text_origin.1,
+    );
+    let (x, y) = (field.0 + z * at.0, field.1 + z * at.1);
+    let (w, h) = (z * size.0, z * size.1);
+    let [left, top, right, bottom] = match g.scroller {
+        Some([sx, sy, sw, sh]) => [
+            sx.max(0.0),
+            sy.max(0.0),
+            (sx + sw).min(window.width),
+            (sy + sh).min(window.height),
+        ],
+        None => [0.0, 0.0, window.width, window.height],
+    };
+    let y = if y + h <= bottom { y } else { y - h };
+    // The left and the top edge win when both cannot.
+    let x = x.min(right - w).max(left);
+    let y = y.min(bottom - h).max(top);
+    ((x - field.0) / z, (y - field.1) / z)
+}
+
+/// The item the keys chose, in a menu of `count` items.
+fn highlighted(c: Controls, count: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    c.touch.highlight.get().map(|at| at.min(last))
+}
+
+/// Closes the menu and runs `action`.
+fn choose(c: Controls, action: MenuAction) {
+    Touch::put(c.touch.menu, false);
+    let read_only = untrack(|| is_read_only(c.read_only));
+    menu(
+        action,
+        c.buffer,
+        c.secret,
+        c.revealed,
+        c.copy_allowed,
+        read_only,
+    );
+}
+
+/// The keys of the menu of `field`, which keeps the focus and its selection. In a menu a key
+/// opened, the arrows, Home and End move the highlight and stop at the ends, and Return and Space
+/// choose the highlighted item. Escape closes a menu however it was opened. Tab closes it and goes
+/// on; typing closes it as any edit does. Each item the highlight comes to is said to a screen
+/// reader, whose own focus stays in the field.
+fn follow_menu_keys(
+    cx: &mut BuildCx,
+    field: ElementId,
+    c: Controls,
+    actions: Memo<Vec<MenuAction>>,
+) {
+    let shown = memo(move || actions.with(|a| !a.is_empty()));
+    // The item the highlight is on; subscribes what runs now.
+    let chosen = move || actions.with(|a| a.get(highlighted(c, a.len())?).copied());
+    let mut said = None;
+    effect(move || {
+        // The item with its place, "Copy, 2 of 4", as a native menu's item is said.
+        let placed = actions.with(|a| {
+            let at = highlighted(c, a.len())?;
+            Some((*a.get(at)?, at + 1, a.len()))
+        });
+        let action = placed.map(|(action, ..)| action);
+        if let Some((action, place, count)) = placed.filter(|_| action != said) {
+            announce(
+                format!("{}, {place} of {count}", label(action)),
+                Urgency::Polite,
+            );
+        }
+        said = action;
+    });
+    cx.on_menu_key(field, shown, move |e| {
+        let close = || Touch::put(c.touch.menu, false);
+        if e.key == Key::Escape {
+            close();
+            return true;
+        }
+        let count = untrack(|| actions.with(Vec::len));
+        let Some(at) = untrack(|| highlighted(c, count)) else {
+            return false;
+        };
+        let to = match e.key {
+            Key::Up | Key::Left => at.saturating_sub(1),
+            Key::Down | Key::Right => (at + 1).min(count - 1),
+            Key::Home => 0,
+            Key::End => count - 1,
+            Key::Enter | Key::Char(' ') => {
+                // A held key chooses nothing: it may be the one that opened the menu.
+                if let Some(action) = untrack(chosen).filter(|_| !e.repeat) {
+                    choose(c, action);
+                }
+                return true;
+            }
+            // `on_menu_key` hands `f` only the keys above and Escape, taken first; `Key` has
+            // more, so the match needs an arm, and a key it never gets goes on.
+            _ => return false,
+        };
+        Touch::put(c.touch.highlight, Some(to));
+        true
+    });
+}
+
 /// The menu's buttons in `row`, one text button per action in `actions`: a tap hides the menu
 /// and runs it.
 fn menu_buttons(cx: &mut BuildCx, row: ElementId, c: Controls, actions: Memo<Vec<MenuAction>>) {
@@ -499,14 +659,13 @@ fn menu_buttons(cx: &mut BuildCx, row: ElementId, c: Controls, actions: Memo<Vec
         actions
             .get()
             .into_iter()
-            .map(|a| {
+            .enumerate()
+            .map(|(place, a)| {
                 button(move || label(a).to_owned())
                     .variant(ButtonVariant::Plain)
-                    .on_tap(move || {
-                        Touch::put(c.touch.menu, false);
-                        let read_only = untrack(|| is_read_only(c.read_only));
-                        menu(a, c.buffer, c.secret, c.revealed, c.copy_allowed, read_only);
-                    })
+                    .on_container(OnContainer::SHEET)
+                    .highlighted(move || highlighted(c, actions.with(Vec::len)) == Some(place))
+                    .on_tap(move || choose(c, a))
                     .build(cx)
             })
             .collect()

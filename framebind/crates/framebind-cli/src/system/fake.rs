@@ -6,18 +6,29 @@
 //! The files are keyed by `PathBuf`, so a Windows path (`C:\Users\me`) is a key on any machine
 //! as long as the test builds it with the same `Path::join` as the code under test. Parents are
 //! the `Path::parent` of each key, so a test that walks up folders uses Unix forms.
+//!
+//! `Path::join` writes the separator of the machine the tests run on, so on Windows a run of a
+//! fake Mac would hold `/work\hello`. The fake matches and records each run of a fake Mac or
+//! Linux machine with that machine's `/` in its program, arguments and folder
+//! ([`FakeSystem::on_this_machine`]), so one expected text holds on every machine. Nothing else
+//! is rewritten: a run's variables and the bytes of every written file are kept as the code under
+//! test made them.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use super::{
-    Captured, Invocation, MAX_READ_BYTES, Os, Status, System, read_answer, refuse_unsafe_batch,
-    too_large,
+    Captured, ErrorTo, FirstEnd, Followed, Invocation, MAX_READ_BYTES, Os, Status, System,
+    read_answer, refuse_unsafe_batch, too_large,
 };
+
+/// The most links [`System::resolve`] follows in the fake before it gives up.
+const MAX_FAKE_LINK_STEPS: usize = 40;
 
 /// How a recorded invocation ran: which method of the port started it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +39,12 @@ pub(crate) enum RunMode {
     OutputCaptured,
     /// [`System::stream`]: both on the terminal.
     Streamed,
+    /// [`System::run_lines`]: standard output read line by line.
+    Lines,
+    /// [`System::follow`]: run beside another tool until one of the two ends.
+    Followed,
+    /// [`System::supervise`]: one tool on the terminal under the guard.
+    Supervised,
 }
 
 /// A run's program and arguments, the key of the answer table.
@@ -38,6 +55,10 @@ struct FakeFile {
     bytes: Vec<u8>,
     executable: bool,
 }
+
+/// A watched file as an invocation started: its bytes and whether it was private; none when it
+/// was not there.
+pub(crate) type Noted = Option<(Vec<u8>, bool)>;
 
 /// The fake system. Setters take `&mut self` and return it for chaining; the port's methods
 /// take `&self` and keep their changes behind `RefCell`s.
@@ -58,6 +79,24 @@ pub(crate) struct FakeSystem {
     /// as a link that points nowhere does.
     dangling: BTreeSet<PathBuf>,
     input: RefCell<VecDeque<u8>>,
+    /// Links, from the path where each sits to its target, which [`System::resolve`] follows.
+    links: BTreeMap<PathBuf, PathBuf>,
+    /// Whether [`System::current_dir`] fails, as a folder removed after the tool started.
+    current_folder_unreadable: bool,
+    /// Files whose [`System::replace`] fails, as a file the user cannot write.
+    unreplaceable: BTreeSet<PathBuf>,
+    /// The durations asked of [`System::pause`], in order.
+    pauses: RefCell<Vec<Duration>>,
+    /// Files a tool leaves when it runs with exactly these arguments, as `actool` leaves
+    /// `Assets.car`: written each time the run is answered.
+    effects: HashMap<AnswerKey, Vec<(PathBuf, Vec<u8>)>>,
+    /// The files made with [`System::write_private`].
+    private: RefCell<BTreeSet<PathBuf>>,
+    /// Every path [`System::read`] was asked for, in order.
+    reads: RefCell<Vec<PathBuf>>,
+    /// Files whose bytes and privacy are noted as each invocation starts.
+    watched: Vec<PathBuf>,
+    snapshots: RefCell<Vec<Vec<Noted>>>,
 }
 
 impl FakeSystem {
@@ -76,6 +115,15 @@ impl FakeSystem {
             unlistable: BTreeSet::new(),
             dangling: BTreeSet::new(),
             input: RefCell::default(),
+            links: BTreeMap::new(),
+            current_folder_unreadable: false,
+            unreplaceable: BTreeSet::new(),
+            pauses: RefCell::default(),
+            effects: HashMap::new(),
+            private: RefCell::default(),
+            reads: RefCell::default(),
+            watched: Vec::new(),
+            snapshots: RefCell::default(),
         }
     }
 
@@ -103,6 +151,16 @@ impl FakeSystem {
         self
     }
 
+    /// Whether file `path` has the executable bit itself, which [`System::set_executable`] sets
+    /// on macOS and Linux and leaves alone on Windows. [`System::is_executable`] cannot tell:
+    /// on Windows it answers true for every file.
+    pub(crate) fn has_executable_bit(&self, path: &Path) -> bool {
+        self.files
+            .borrow()
+            .get(path)
+            .is_some_and(|file| file.executable)
+    }
+
     /// Creates a folder and its parents.
     pub(crate) fn folder(&mut self, path: &Path) -> &mut Self {
         self.add_folders(path);
@@ -119,15 +177,29 @@ impl FakeSystem {
         arguments: &[&str],
         captured: Captured,
     ) -> &mut Self {
-        let key = (
-            PathBuf::from(program),
-            arguments.iter().map(OsString::from).collect(),
-        );
+        let key = self.answer_key(program, arguments);
         self.answers
             .get_mut()
             .entry(key)
             .or_default()
             .push_back(captured);
+        self
+    }
+
+    /// Makes every run of `program` with exactly `arguments` leave the file `path` holding
+    /// `bytes`, as a tool that writes its output does.
+    pub(crate) fn effect(
+        &mut self,
+        program: &str,
+        arguments: &[&str],
+        path: &Path,
+        bytes: &[u8],
+    ) -> &mut Self {
+        let key = self.answer_key(program, arguments);
+        self.effects
+            .entry(key)
+            .or_default()
+            .push((path.to_path_buf(), bytes.to_vec()));
         self
     }
 
@@ -139,10 +211,7 @@ impl FakeSystem {
         arguments: &[&str],
         captured: Captured,
     ) -> &mut Self {
-        let key = (
-            PathBuf::from(program),
-            arguments.iter().map(OsString::from).collect(),
-        );
+        let key = self.answer_key(program, arguments);
         self.answers.get_mut().remove(&key);
         self.answer(program, arguments, captured)
     }
@@ -169,6 +238,31 @@ impl FakeSystem {
         self.folders
             .get_mut()
             .retain(|folder| !folder.starts_with(path));
+        self
+    }
+
+    /// Puts a link at `path` to `target`, which [`System::resolve`] follows. The other methods do
+    /// not follow it: a test puts the files it reads at the paths the code reads.
+    pub(crate) fn link(&mut self, path: &Path, target: &Path) -> &mut Self {
+        self.links.insert(path.to_path_buf(), target.to_path_buf());
+        self
+    }
+
+    /// Takes away the link at `path`.
+    pub(crate) fn unlink(&mut self, path: &Path) -> &mut Self {
+        self.links.remove(path);
+        self
+    }
+
+    /// Makes [`System::current_dir`] fail.
+    pub(crate) fn current_folder_unreadable(&mut self) -> &mut Self {
+        self.current_folder_unreadable = true;
+        self
+    }
+
+    /// Makes [`System::replace`] of `path` fail and leave the file as it is.
+    pub(crate) fn refuse_replace(&mut self, path: &Path) -> &mut Self {
+        self.unreplaceable.insert(path.to_path_buf());
         self
     }
 
@@ -199,9 +293,58 @@ impl FakeSystem {
         self.files_at_runs.borrow().clone()
     }
 
+    /// Whether the file at `path` was made with [`System::write_private`].
+    pub(crate) fn is_private(&self, path: &Path) -> bool {
+        self.private.borrow().contains(path)
+    }
+
+    /// Notes the bytes of `path` and whether it is private as each invocation starts, so a test
+    /// sees a file a tool is given before the command that made it goes away.
+    pub(crate) fn watch(&mut self, path: &Path) -> &mut Self {
+        self.watched.push(path.to_path_buf());
+        self
+    }
+
+    /// For each invocation so far, in order, what each watched file held when it started: its
+    /// bytes and whether it was private, or none when it was not there.
+    pub(crate) fn watched_at_runs(&self) -> Vec<Vec<Noted>> {
+        self.snapshots.borrow().clone()
+    }
+
+    /// Every path [`System::read`] was asked for so far, in order.
+    pub(crate) fn reads(&self) -> Vec<PathBuf> {
+        self.reads.borrow().clone()
+    }
+
+    /// Every pause asked for so far, in order; none of them waited.
+    pub(crate) fn pauses(&self) -> Vec<Duration> {
+        self.pauses.borrow().clone()
+    }
+
     /// The path of every file, sorted.
     pub(crate) fn file_paths(&self) -> Vec<PathBuf> {
         self.files.borrow().keys().cloned().collect()
+    }
+
+    /// The key of a run of `program` with `arguments` as a test names them.
+    fn answer_key(&self, program: &str, arguments: &[&str]) -> AnswerKey {
+        let run = self.on_this_machine(&Invocation::new(program, "").args(arguments));
+        (run.program, run.arguments)
+    }
+
+    /// `invocation` with the separators of the fake machine: its program, arguments and folder
+    /// written with `/` when the machine is a Mac or Linux and the tests run on Windows, and
+    /// `invocation` itself otherwise.
+    fn on_this_machine(&self, invocation: &Invocation) -> Invocation {
+        let mut run = invocation.clone();
+        if self.os != Os::Windows {
+            run.program = with_slashes(run.program.as_os_str(), MAIN_SEPARATOR).into();
+            run.folder = with_slashes(run.folder.as_os_str(), MAIN_SEPARATOR).into();
+            for argument in &mut run.arguments {
+                *argument = with_slashes(argument, MAIN_SEPARATOR);
+            }
+        }
+        run
     }
 
     fn put(&self, path: &Path, bytes: Vec<u8>, executable: bool) {
@@ -226,28 +369,49 @@ impl FakeSystem {
     /// recorded, as it never starts.
     fn answer_for(&self, invocation: &Invocation, mode: RunMode) -> io::Result<Captured> {
         refuse_unsafe_batch(invocation)?;
-        self.invocations
-            .borrow_mut()
-            .push((mode, invocation.clone()));
+        let run = self.on_this_machine(invocation);
+        self.invocations.borrow_mut().push((mode, run.clone()));
         self.files_at_runs
             .borrow_mut()
             .push(self.files.borrow().len());
-        let key = (
-            invocation.program().to_path_buf(),
-            invocation.arguments().to_vec(),
-        );
+        let noted = self
+            .watched
+            .iter()
+            .map(|path| {
+                let files = self.files.borrow();
+                files
+                    .get(path)
+                    .map(|file| (file.bytes.clone(), self.private.borrow().contains(path)))
+            })
+            .collect();
+        self.snapshots.borrow_mut().push(noted);
+        let key = (run.program, run.arguments);
+        for (path, bytes) in self.effects.get(&key).into_iter().flatten() {
+            self.put(path, bytes.clone(), false);
+        }
         let mut answers = self.answers.borrow_mut();
         let queued = answers.get_mut(&key).filter(|queued| !queued.is_empty());
         match queued {
             Some(queued) if queued.len() > 1 => Ok(queued.pop_front().expect("checked above")),
             Some(queued) => Ok(queued[0].clone()),
-            None => panic!(
-                "unexpected invocation: {} {:?}",
-                invocation.program().display(),
-                invocation.arguments()
-            ),
+            None => panic!("unexpected invocation: {} {:?}", key.0.display(), key.1),
         }
     }
+}
+
+/// `text` with the separators `Path::join` writes on the machine the tests run on written as
+/// `/`, for a test that compares a printed or listed path with one text on every machine. The
+/// bytes of a written file are never read through it: they are compared as they are.
+pub(crate) fn in_unix_form(text: &str) -> String {
+    text.replace(MAIN_SEPARATOR, "/")
+}
+
+/// `text` with each `separator` written as `/`; a text that is not UTF-8 is kept as it is.
+pub(super) fn with_slashes(text: &OsStr, separator: char) -> OsString {
+    text.to_str().map_or_else(
+        || text.to_owned(),
+        |text| text.replace(separator, "/").into(),
+    )
 }
 
 impl System for FakeSystem {
@@ -268,10 +432,41 @@ impl System for FakeSystem {
     }
 
     fn current_dir(&self) -> io::Result<PathBuf> {
+        if self.current_folder_unreadable {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
         Ok(self.current_folder.clone())
     }
 
+    /// Follows the links whose path starts `path`, at most [`MAX_FAKE_LINK_STEPS`] times, as a
+    /// real system refuses a loop; the result must exist.
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+        let mut resolved = path.to_path_buf();
+        for _ in 0..MAX_FAKE_LINK_STEPS {
+            let Some((from, to)) = self
+                .links
+                .iter()
+                .find(|(from, _)| resolved.starts_with(from))
+            else {
+                break;
+            };
+            let rest = resolved
+                .strip_prefix(from)
+                .expect("checked above")
+                .to_path_buf();
+            resolved = to.join(rest);
+        }
+        // `join` of an empty rest leaves a trailing separator; the components drop it.
+        let resolved: PathBuf = resolved.components().collect();
+        if self.exists(&resolved) {
+            Ok(resolved)
+        } else {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        }
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.reads.borrow_mut().push(path.to_path_buf());
         let files = self.files.borrow();
         let file = files
             .get(path)
@@ -327,11 +522,62 @@ impl System for FakeSystem {
         Ok(captured)
     }
 
+    /// The answer's standard output goes line by line to `each`; its standard error is kept or
+    /// dropped as the real port does.
+    fn run_lines(
+        &self,
+        invocation: &Invocation,
+        error: ErrorTo,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Captured> {
+        let mut captured = self.answer_for(invocation, RunMode::Lines)?;
+        for line in captured.output_lines() {
+            each(&line);
+        }
+        captured.output.clear();
+        if error == ErrorTo::Terminal {
+            captured.error.clear();
+        }
+        Ok(captured)
+    }
+
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         Ok(self.answer_for(invocation, RunMode::Streamed)?.status)
     }
 
+    /// Records the log, then the app, as [`RunMode::Followed`] and answers each with its
+    /// queued answer's status. The app ends first unless the log's answer is a failure, which
+    /// stands for a log that stopped before the app did; the tool that did not end first has
+    /// its status as answered (a real one was stopped by a signal, which the answer cannot
+    /// tell).
+    fn follow(&self, app: &Invocation, log: &Invocation) -> io::Result<Followed> {
+        let log_status = self.answer_for(log, RunMode::Followed)?.status;
+        let app_status = self.answer_for(app, RunMode::Followed)?.status;
+        let first = if log_status.succeeded() {
+            FirstEnd::App
+        } else {
+            FirstEnd::Log
+        };
+        Ok(Followed {
+            first,
+            app: app_status,
+            log: log_status,
+        })
+    }
+
+    fn supervise(&self, tool: &Invocation) -> io::Result<Status> {
+        Ok(self.answer_for(tool, RunMode::Supervised)?.status)
+    }
+
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.put(path, bytes.to_vec(), false);
+        Ok(())
+    }
+
+    fn replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        if self.unreplaceable.contains(path) {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
         self.put(path, bytes.to_vec(), false);
         Ok(())
     }
@@ -344,6 +590,18 @@ impl System for FakeSystem {
         Ok(())
     }
 
+    fn write_private(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.write_new(path, bytes)?;
+        self.private.borrow_mut().insert(path.to_path_buf());
+        Ok(())
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        self.files.borrow_mut().remove(path);
+        self.private.borrow_mut().remove(path);
+        Ok(())
+    }
+
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         if path
             .ancestors()
@@ -352,6 +610,16 @@ impl System for FakeSystem {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
         }
         self.add_folders(path);
+        Ok(())
+    }
+
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+        self.files
+            .borrow_mut()
+            .retain(|file, _| !file.starts_with(path));
+        self.folders
+            .borrow_mut()
+            .retain(|folder| !folder.starts_with(path));
         Ok(())
     }
 
@@ -369,6 +637,10 @@ impl System for FakeSystem {
 
     fn read_line(&self) -> io::Result<Option<String>> {
         read_answer(&mut *self.input.borrow_mut())
+    }
+
+    fn pause(&self, duration: Duration) {
+        self.pauses.borrow_mut().push(duration);
     }
 }
 

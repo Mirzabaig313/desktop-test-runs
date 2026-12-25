@@ -17,6 +17,7 @@ use super::atlas::Atlases;
 use super::device::{Gpu, SharedBuffer};
 use super::encode::{EncodeFrame, encode_draws};
 use super::flow::{Begun, BufferState, MetalLoop, MetalOps, slot_idle, slot_ready};
+use super::glass::GlassPass;
 use super::output::Output;
 use super::pipelines::Pipelines;
 use super::report::Timing;
@@ -28,6 +29,7 @@ use super::{
 use crate::backend::WARN_RING_OVERFLOW;
 use crate::backend::{FrameStats, RenderError, TextureUpload};
 use crate::color::{Rgba, to_linear_premul};
+use crate::damage::FrameFacts;
 use crate::frame::{FRAMES_IN_FLIGHT, RING_BYTES};
 use crate::pack::{Packed, Ring, pack_instances};
 use crate::scene::{Batch, Scene};
@@ -43,6 +45,24 @@ type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 pub(super) struct Slot {
     pub(super) value: u64,
     pub(super) buffer: Option<CommandBuffer>,
+    /// The frame's glass pass, when it ran one.
+    pub(super) glass: Option<GlassWork>,
+}
+
+/// The command buffer of a frame's glass pass, committed before the frame's own and signalling the
+/// same value on an event of its own.
+pub(super) struct GlassWork {
+    pub(super) buffer: CommandBuffer,
+    /// It carried the frame's atlas uploads too, so its time is not the glass pass's.
+    uploads: bool,
+}
+
+#[cfg(test)]
+impl GlassWork {
+    /// The work of `buffer`, for a test that makes a slot by hand.
+    pub(super) fn new(buffer: CommandBuffer, uploads: bool) -> GlassWork {
+        GlassWork { buffer, uploads }
+    }
 }
 
 /// Everything a Metal renderer draws with except what it draws into.
@@ -57,6 +77,7 @@ pub(super) struct RenderCore {
     pub(super) ring: ManuallyDrop<SharedBuffer>,
     pub(super) staging: ManuallyDrop<[Staging<SharedBuffer>; FRAMES_IN_FLIGHT as usize]>,
     pub(super) atlases: ManuallyDrop<Atlases>,
+    pub(super) glass: ManuallyDrop<GlassPass>,
     ring_layout: Ring,
     pub(super) flow: MetalLoop,
     pub(super) slots: [Slot; FRAMES_IN_FLIGHT as usize],
@@ -73,12 +94,14 @@ pub(super) struct RenderCore {
 impl RenderCore {
     /// A core over `gpu` and `pipelines`, with the ring `ring` of `RING_BYTES`.
     pub(super) fn new(gpu: Gpu, pipelines: Pipelines, ring: SharedBuffer) -> RenderCore {
+        let glass = GlassPass::new(pipelines.format());
         RenderCore {
             gpu: ManuallyDrop::new(gpu),
             pipelines: ManuallyDrop::new(pipelines),
             ring: ManuallyDrop::new(ring),
             staging: ManuallyDrop::new(Default::default()),
             atlases: ManuallyDrop::new(Atlases::new()),
+            glass: ManuallyDrop::new(glass),
             ring_layout: Ring::new(RING_BYTES, FRAMES_IN_FLIGHT),
             flow: MetalLoop::default(),
             slots: Default::default(),
@@ -143,6 +166,7 @@ impl RenderCore {
                 ring: &mut self.ring,
                 staging: &mut self.staging,
                 atlases: &mut self.atlases,
+                glass: &mut self.glass,
                 ring_layout: &self.ring_layout,
                 slots: &mut self.slots,
                 next_value: &mut self.next_value,
@@ -165,7 +189,7 @@ impl RenderCore {
     /// `Device(METAL_WAIT_TIMED_OUT)`, and a frame that ended in an error is that error.
     pub(super) fn wait_all_slots(&self) -> Result<(), RenderError> {
         for slot in self.slots.iter().filter(|slot| slot.buffer.is_some()) {
-            if !wait_for_slot(&self.gpu.event, slot)? {
+            if !wait_for_slot(&self.gpu, slot)? {
                 return Err(RenderError::Device(METAL_WAIT_TIMED_OUT));
             }
         }
@@ -202,7 +226,40 @@ impl RenderCore {
     /// Whether the GPU is done with `slot`'s command buffer: the one wait-then-status path, as
     /// [`slot_idle`] reads it.
     pub(super) fn slot_is_idle(&self, slot: &Slot) -> bool {
-        slot_idle(&wait_for_slot(&self.gpu.event, slot))
+        slot_idle(&wait_for_slot(&self.gpu, slot))
+    }
+
+    /// Commits `command_buffer`, which clears textures and is no frame's, and waits for it, at most
+    /// [`WAIT_TIMEOUT_MS`]: whether it ended.
+    pub(super) fn commit_and_wait(&mut self, command_buffer: CommandBuffer) -> bool {
+        let value = self.next_value;
+        self.next_value += 1;
+        command_buffer.encodeSignalEvent_value(self.gpu.event.as_ref(), value);
+        command_buffer.commit();
+        self.slot_is_idle(&Slot {
+            value,
+            buffer: Some(command_buffer),
+            glass: None,
+        })
+    }
+
+    /// Zeroes the glass pass's targets and lets them go, and waits until the GPU did it. The next
+    /// frame with glass draws and blurs every backdrop again. When Metal makes no command buffer for
+    /// it, the targets stay, to be zeroed by the next frame or at the drop.
+    pub(super) fn release_glass_targets(&mut self) {
+        self.glass.retire_all();
+        if !self.glass.has_targets() {
+            return;
+        }
+        autoreleasepool(|_| {
+            let Some(command_buffer) = self.gpu.queue.commandBuffer() else {
+                return;
+            };
+            if self.glass.encode_retired(&command_buffer).is_ok() {
+                self.commit_and_wait(command_buffer);
+                self.glass.drop_retired();
+            }
+        });
     }
 }
 
@@ -215,19 +272,32 @@ fn wait_timeout_ms() -> u64 {
     WAIT_TIMEOUT_MS
 }
 
-/// Waits at most [`WAIT_TIMEOUT_MS`] for `slot`'s event value, then reads its kept command
-/// buffer's status, after a timeout too (a failed buffer may never signal), and decides with
-/// [`slot_ready`]. A slot with no kept buffer has one that was seen done.
-pub(super) fn wait_for_slot(
+/// Waits for `slot`'s command buffers, each at most [`WAIT_TIMEOUT_MS`]: the glass pass's, when the
+/// frame ran one, and the frame's. The slot is ready when both are done. One still running makes it
+/// late, whatever the other says, and otherwise the first error is the slot's.
+pub(super) fn wait_for_slot(gpu: &Gpu, slot: &Slot) -> Result<bool, RenderError> {
+    let glass = slot.glass.as_ref().map(|work| &*work.buffer);
+    let glass = wait_for_buffer(&gpu.glass_event, slot.value, glass);
+    let frame = wait_for_buffer(&gpu.event, slot.value, slot.buffer.as_deref());
+    if matches!(glass, Ok(false)) || matches!(frame, Ok(false)) {
+        return Ok(false);
+    }
+    glass.and(frame)
+}
+
+/// Waits at most [`WAIT_TIMEOUT_MS`] for `value` of `event`, then reads the status of the command
+/// buffer that signals it, after a timeout too (a failed buffer may never signal), and decides with
+/// [`slot_ready`]. With no kept buffer there is none, or it was seen done.
+fn wait_for_buffer(
     event: &ProtocolObject<dyn MTLSharedEvent>,
-    slot: &Slot,
+    value: u64,
+    buffer: Option<&ProtocolObject<dyn MTLCommandBuffer>>,
 ) -> Result<bool, RenderError> {
-    let signalled = event.waitUntilSignaledValue_timeoutMS(slot.value, wait_timeout_ms());
-    let state = slot
-        .buffer
-        .as_deref()
-        .map_or(BufferState::Completed, buffer_state);
-    slot_ready(signalled, state)
+    let Some(buffer) = buffer else {
+        return Ok(true);
+    };
+    let signalled = event.waitUntilSignaledValue_timeoutMS(value, wait_timeout_ms());
+    slot_ready(signalled, buffer_state(buffer))
 }
 
 /// What a command buffer's status says about its slot.
@@ -254,6 +324,7 @@ struct SlotFrame<'a> {
     ring: &'a mut SharedBuffer,
     staging: &'a mut [Staging<SharedBuffer>; FRAMES_IN_FLIGHT as usize],
     atlases: &'a mut Atlases,
+    glass: &'a mut GlassPass,
     ring_layout: &'a Ring,
     slots: &'a mut [Slot; FRAMES_IN_FLIGHT as usize],
     next_value: &'a mut u64,
@@ -270,12 +341,17 @@ impl MetalOps for SlotFrame<'_> {
         if self.slots[slot].buffer.is_none() {
             return Ok(true);
         }
-        let ready = wait_for_slot(&self.gpu.event, &self.slots[slot])?;
+        let ready = wait_for_slot(self.gpu, &self.slots[slot])?;
         if ready {
             // The one place a frame waits for an earlier buffer. The event can signal before the
             // buffer's status is `Completed`, so the timing keeps a buffer that is not yet.
             if let Some(buffer) = self.slots[slot].buffer.take() {
                 self.timing.take_buffer(buffer);
+            }
+            if let Some(work) = self.slots[slot].glass.take()
+                && !work.uploads
+            {
+                self.timing.take_glass_buffer(work.buffer);
             }
         }
         Ok(ready)
@@ -297,7 +373,7 @@ impl MetalOps for SlotFrame<'_> {
         uploads: &[TextureUpload],
     ) -> Result<FrameStats, RenderError> {
         let start = Instant::now();
-        autoreleasepool(|_| self.encode(slot, uploads))?;
+        autoreleasepool(|_| self.encode(slot, uploads, start))?;
         let elapsed = start.elapsed();
         self.timing.note_render(elapsed);
         Ok(FrameStats {
@@ -313,48 +389,117 @@ impl MetalOps for SlotFrame<'_> {
 impl SlotFrame<'_> {
     /// Stages `uploads` in slot `slot`'s staging buffer and encodes the atlas steps, packs the
     /// scene into slot `slot`'s ring range, encodes the render pass, the output's steps after it
-    /// and the event signal into one command buffer, and commits it.
-    fn encode(&mut self, slot: usize, uploads: &[TextureUpload]) -> Result<(), RenderError> {
-        let encoded = self.encode_frame(slot, uploads);
+    /// and the event signal into one command buffer, and commits it. A frame that blurs a glass
+    /// backdrop has a command buffer more, committed first, with the glass pass and the atlas steps,
+    /// since the backdrops sample the atlases. `now` is the time the frame is drawn at.
+    fn encode(
+        &mut self,
+        slot: usize,
+        uploads: &[TextureUpload],
+        now: Instant,
+    ) -> Result<(), RenderError> {
+        let encoded = self.encode_frame(slot, uploads, now);
         if encoded.is_err() {
-            // Nothing was committed: the old atlas textures stay current, the new ones go.
+            // Nothing was committed: the old atlas textures stay current, the new ones go, and no
+            // glass target holds what its frame planned.
             self.atlases.discard_staged();
+            self.glass.frame_failed();
         }
         encoded
     }
 
-    fn encode_frame(&mut self, slot: usize, uploads: &[TextureUpload]) -> Result<(), RenderError> {
-        let command_buffer = self
-            .gpu
-            .queue
-            .commandBuffer()
-            .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))?;
+    fn encode_frame(
+        &mut self,
+        slot: usize,
+        uploads: &[TextureUpload],
+        now: Instant,
+    ) -> Result<(), RenderError> {
+        let command_buffer = self.new_command_buffer()?;
         // The loop called `begin` before `encode_and_commit`; a texture it did not leave is one
         // Metal did not make.
         let texture = self
             .texture
             .take()
             .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))?;
-        self.encode_uploads(slot, uploads, &command_buffer)?;
+        let facts = FrameFacts {
+            surface: self.output.size(),
+            clear: self.clear,
+            atlas_uploaded: !uploads.is_empty(),
+        };
+        self.glass
+            .begin(&self.gpu.device, self.scene, facts, now, self.warnings)?;
+        let glass_buffer = match self.glass.has_backdrops() {
+            true => Some(self.new_command_buffer()?),
+            false => None,
+        };
+        let first = glass_buffer.as_ref().unwrap_or(&command_buffer);
+        self.encode_uploads(slot, uploads, first)?;
         let packed = self.pack(slot);
         if packed.dropped {
             self.warnings.note(WARN_RING_OVERFLOW);
         }
         self.scene.batches_into(self.batches);
-        self.encode_pass(&command_buffer, &packed, &texture)?;
+        self.encode_passes(&command_buffer, glass_buffer.as_deref(), &packed, &texture)?;
         self.output.finish(&command_buffer)?;
         let value = *self.next_value;
+        if let Some(buffer) = &glass_buffer {
+            buffer.encodeSignalEvent_value(self.gpu.glass_event.as_ref(), value);
+            buffer.commit();
+        }
         command_buffer.encodeSignalEvent_value(self.gpu.event.as_ref(), value);
         command_buffer.commit();
         self.slots[slot] = Slot {
             value,
             buffer: Some(command_buffer),
+            glass: glass_buffer.map(|buffer| GlassWork {
+                buffer,
+                uploads: facts.atlas_uploaded,
+            }),
         };
         *self.next_value += 1;
         *self.last = Some(slot);
-        // Committed: the clears of the old atlas textures are queued, so the new ones replace them.
+        // Committed: the clears of the old atlas textures and of the glass targets let go are queued,
+        // so the new ones replace them.
         self.atlases.commit_staged();
+        self.glass.frame_committed();
+        if packed.dropped {
+            // The backdrops drew only the instances the ring kept, while the keys hash them all: a
+            // later frame must not reuse a blur that lacks some.
+            self.glass.forget_backdrops();
+        }
         Ok(())
+    }
+
+    fn new_command_buffer(&self) -> Result<CommandBuffer, RenderError> {
+        self.gpu
+            .queue
+            .commandBuffer()
+            .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
+    }
+
+    /// The frame's render passes: the glass pass's into `glass_buffer` when the frame has one, then
+    /// the one on `texture` into `command_buffer`.
+    fn encode_passes(
+        &self,
+        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+        glass_buffer: Option<&ProtocolObject<dyn MTLCommandBuffer>>,
+        packed: &Packed,
+        texture: &ProtocolObject<dyn MTLTexture>,
+    ) -> Result<(), RenderError> {
+        let frame = EncodeFrame {
+            pipelines: self.pipelines,
+            ring: self.ring.buffer(),
+            arrays: packed.arrays,
+            batches: self.batches,
+            viewport: self.output.size(),
+            atlases: self.atlases.views(),
+            glass: self.glass,
+        };
+        if let Some(buffer) = glass_buffer {
+            self.glass.encode_backdrops(buffer, &frame, self.clear)?;
+        }
+        self.glass.encode_retired(command_buffer)?;
+        self.encode_pass(command_buffer, &frame, texture)
     }
 
     /// Notes the plans' warnings, wipes what slot `slot`'s last upload staged, stages this
@@ -395,14 +540,15 @@ impl SlotFrame<'_> {
             // part, which a command buffer may still read, is not written.
             unsafe { ring.write(offset, bytes) }
         };
-        pack_instances(self.ring_layout, slot as u32, self.scene, write)
+        let glass = self.glass.form();
+        pack_instances(self.ring_layout, slot as u32, self.scene, glass, write)
     }
 
     /// The render pass on `texture`: clear to the clear colour, draw the scene, store.
     fn encode_pass(
         &self,
         command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-        packed: &Packed,
+        frame: &EncodeFrame<'_>,
         texture: &ProtocolObject<dyn MTLTexture>,
     ) -> Result<(), RenderError> {
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -422,7 +568,7 @@ impl SlotFrame<'_> {
         let encoder = command_buffer
             .renderCommandEncoderWithDescriptor(&pass)
             .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))?;
-        let size = self.output.size();
+        let size = frame.viewport;
         encoder.setViewport(MTLViewport {
             originX: 0.0,
             originY: 0.0,
@@ -431,15 +577,7 @@ impl SlotFrame<'_> {
             znear: 0.0,
             zfar: 1.0,
         });
-        let frame = EncodeFrame {
-            pipelines: self.pipelines,
-            ring: self.ring.buffer(),
-            arrays: packed.arrays,
-            batches: self.batches,
-            viewport: size,
-            atlases: self.atlases.views(),
-        };
-        let drawn = encode_draws(&encoder, &frame);
+        let drawn = encode_draws(&encoder, frame);
         // Ended on an error too: an encoder must end before its command buffer is dropped.
         encoder.endEncoding();
         drawn

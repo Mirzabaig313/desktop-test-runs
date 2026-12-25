@@ -7,16 +7,20 @@ use std::rc::{Rc, Weak};
 
 use framebind_core::{
     Align, Axis, BuildCx, Dimension, Direction, Edges, ElementId, Justify, LayoutStyle, Offsets,
-    PanPhase, Position, Role, Scope, Semantics, Signal, SpringConfig, Ticker, Timer, Transform,
-    Urgency, View, Visual, after, announce, app_local, signal, ticker, untrack, warn,
+    PanPhase, Position, Rgba, Role, Scope, Semantics, Signal, SpringConfig, Ticker, Timer,
+    Transform, Urgency, View, Visual, after, announce, app_local, signal, ticker, untrack, warn,
 };
 
 use crate::containers::hidden;
+use crate::focus_ring::focus_ring;
+use crate::hover::{Hover, blended, half_way};
 use crate::look::{ThemeSource, theme_source};
+use crate::material::{Material, MaterialRole};
 use crate::overlay_warnings;
+use crate::scroll::InsetSource;
 use crate::settle::{RestFrame, spring_toward, valid_scale};
 use crate::text_value::TextValue;
-use crate::theme::{ColorRole, RADIUS, SPACE, TypeRole};
+use crate::theme::{ColorRole, RADIUS, SPACE, Theme, TypeRole};
 
 /// How long a snackbar without an action shows, in ms.
 const SHOW_MS: f32 = 4_000.0;
@@ -225,7 +229,9 @@ pub struct SnackbarHost {
 
 /// Wraps a screen (`content`, in a column that fills its parent: give `content` `grow` to
 /// fill the height) and provides the place where snackbars show: at its bottom, above the
-/// safe area's bottom edge, at most 560 dp wide. Touches beside a snackbar reach the screen.
+/// safe area's bottom edge and above a bar that floats over the screen's bottom (the end of a
+/// [`bars_inset`](crate::bars_inset) around the host), at most 560 dp wide. Touches beside a
+/// snackbar reach the screen.
 ///
 /// It shows one snackbar at a time: a new one replaces the one showing. Each goes after 4 s
 /// (10 s with an action), when its action is tapped, or when it is swiped down (a shorter
@@ -254,6 +260,7 @@ impl View for SnackbarHost {
     fn build(self, cx: &mut BuildCx) -> ElementId {
         let env = cx.env();
         let (source, safe_area) = (theme_source(cx), env.safe_area);
+        let bars = InsetSource::Bars.resolve();
         let current = signal(None::<Shown>);
         let host = Rc::new(Host {
             scope: Scope::current(),
@@ -286,7 +293,7 @@ impl View for SnackbarHost {
             inset: Offsets {
                 start: Some(SPACE.l),
                 end: Some(SPACE.l),
-                bottom: Some(safe_area.get().bottom + SPACE.l),
+                bottom: Some(safe_area.get().bottom.max(bars.get().end()) + SPACE.l),
                 ..Offsets::default()
             },
             align_items: Align::Center,
@@ -314,6 +321,36 @@ impl View for SnackbarHost {
     }
 }
 
+/// The colours of what is on a snackbar: on the inverse fill (`Solid(OnSurface)`, the default) they
+/// are the inverse ones; on any other solid fill and on glass, which shows the page, they are the
+/// page's own.
+struct Inks {
+    words: Rgba,
+    /// The action's fill while it is pressed, and half of it under the pointer.
+    pressed: Rgba,
+    /// The action's focus ring. `Focus` is made for a surface, and on the inverse fill of the
+    /// default look's dark theme it is 2.86:1.
+    ring: Rgba,
+}
+
+impl Inks {
+    fn of(theme: &Theme) -> Inks {
+        let c = &theme.colors;
+        match theme.materials.get(MaterialRole::Snackbar) {
+            Material::Solid(ColorRole::OnSurface) => Inks {
+                words: c.surface,
+                pressed: c.on_surface_muted,
+                ring: c.surface,
+            },
+            Material::Solid(_) | Material::Glass(_) => Inks {
+                words: c.on_surface,
+                pressed: c.fill_pressed,
+                ring: c.focus,
+            },
+        }
+    }
+}
+
 /// One snackbar.
 fn bar(cx: &mut BuildCx, host: &Rc<Host>, s: Shown, source: ThemeSource) -> ElementId {
     let e = cx.element();
@@ -324,7 +361,7 @@ fn bar(cx: &mut BuildCx, host: &Rc<Host>, s: Shown, source: ThemeSource) -> Elem
             let t = source.get();
             (
                 t.type_scale.get(TypeRole::Body).text_style(),
-                t.colors.get(ColorRole::Surface),
+                Inks::of(&t).words,
             )
         },
     );
@@ -360,11 +397,8 @@ fn bar(cx: &mut BuildCx, host: &Rc<Host>, s: Shown, source: ThemeSource) -> Elem
     let back = spring_back(cx, drop_by);
     cx.bind_visual(e, move || {
         let theme = source.get();
-        theme.levels.snackbar.visual(
-            &theme.colors,
-            Some(theme.colors.get(ColorRole::OnSurface)),
-            None,
-        )
+        let bar = source.surface(&theme, MaterialRole::Snackbar);
+        theme.levels.snackbar.visual(&theme.colors, bar)
     });
     let wrapper = cx.element();
     cx.set_children(wrapper, &[e]);
@@ -447,7 +481,8 @@ fn bind_swipe_down(
     });
 }
 
-/// The action's button: `Surface` text on the snackbar, `OnSurfaceMuted` while pressed.
+/// The action's button, in the snackbar's [`Inks`]. Its focus ring has the look's width, offset and
+/// gap, the gap in the snackbar's own fill.
 fn action(
     cx: &mut BuildCx,
     host: &Rc<Host>,
@@ -466,13 +501,13 @@ fn action(
                     .get(TypeRole::Label)
                     .text_style()
                     .with_max_lines(Some(1)),
-                t.colors.get(ColorRole::Surface),
+                Inks::of(&t).words,
             )
         },
     );
     cx.set_children(e, &[label]);
     cx.bind_semantics(label, hidden);
-    let pressed = signal(false);
+    let (pressed, hover) = (signal(false), Hover::new());
     cx.bind_layout(e, move || LayoutStyle {
         direction: Direction::Row,
         align_items: Align::Center,
@@ -487,13 +522,23 @@ fn action(
         ..LayoutStyle::default()
     });
     cx.bind_visual(e, move || {
-        let c = source.get().colors;
-        Visual::default()
-            .background(pressed.get().then(|| c.get(ColorRole::OnSurfaceMuted)))
-            .radii([RADIUS.full; 4])
-            .focus_ring(c.get(ColorRole::Surface))
+        let theme = source.get();
+        let inks = Inks::of(&theme);
+        let hover = hover.strength(true);
+        let fill = if pressed.get() {
+            Some(inks.pressed)
+        } else {
+            blended(None, half_way(None, inks.pressed), hover)
+        };
+        let visual = Visual::default().background(fill).radii([RADIUS.full; 4]);
+        let under = theme
+            .materials
+            .get(MaterialRole::Snackbar)
+            .fill(&theme.colors);
+        focus_ring(visual, &theme, under).focus_ring(inks.ring)
     });
     cx.on_press_change(e, move |down| pressed.set(down));
+    hover.follow(cx, e);
     let h = Rc::downgrade(host);
     cx.on_tap(e, move || {
         // Dismissed first, so a snackbar the action shows stays.

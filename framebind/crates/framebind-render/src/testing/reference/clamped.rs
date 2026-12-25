@@ -22,13 +22,15 @@ use super::{ReferenceAtlases, draw_line, draw_line_shaded, rect_of};
 use crate::clip::snap_clip;
 use crate::instances::{
     ColorGlyphInstance, GlyphInstance, LineInstance, QuadInstance, ShadowInstance,
+    glass_fallback_of,
 };
 use crate::lines::line_inside_clip;
 use crate::scene::{Kind, Scene};
 use crate::testing::InstanceData;
 
 /// Draws instance `i` of `kind` (`at` is the kind and the index) with no per-pixel clip test,
-/// except for a line that crosses its clip. `scene` holds the lines the router reads.
+/// except for a line that crosses its clip. `scene` holds the lines the router reads and the glass
+/// surfaces, each drawn as its fallback quad.
 pub(super) fn draw_instance(
     target: &mut Target,
     scene: &Scene,
@@ -40,6 +42,7 @@ pub(super) fn draw_instance(
     match kind {
         Kind::Shadow => draw_shadow(target, &data.shadows[i]),
         Kind::Quad => draw_quad(target, &data.quads[i]),
+        Kind::Glass => draw_quad(target, &glass_fallback_of(&scene.glass[i])),
         // No renderer draws pictures, and neither does the reference.
         Kind::Picture => {}
         Kind::Line => draw_routed_line(target, scene, i, &data.lines[i]),
@@ -79,7 +82,7 @@ fn draw_shadow(target: &mut Target, shadow: &ShadowInstance) {
     );
 }
 
-fn draw_quad(target: &mut Target, quad: &QuadInstance) {
+pub(super) fn draw_quad(target: &mut Target, quad: &QuadInstance) {
     let varying = quad_vs_main(quad);
     let clip = snap_clip(quad.clip, target.size());
     for_each_covered_within(rect_of(quad.bounds), target.size(), clip, |x, y, centre| {

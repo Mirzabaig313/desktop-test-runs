@@ -7,8 +7,9 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
 use framebind_core::{
-    Axis, AxisScroll, BackEvent, BuildCx, Cursor, Density, Dimension, Edges, FlingConfig,
-    FlingCurve, LayoutStyle, Offsets, Position, Signal, Visual, signal,
+    Axis, AxisScroll, BackEvent, BuildCx, Capitalize, Cursor, Density, Dimension, Edges,
+    EditBuffer, EditColors, EnterAction, FlingConfig, FlingCurve, InputConfig, InputKind, Key,
+    LayoutStyle, Modifiers, Offsets, Position, Signal, TextInputConfig, Visual, memo, signal,
 };
 use framebind_host::handles;
 use framebind_host::host::{ACTION_MOVE, NoAccent, PointerSample, TOOL_TYPE_MOUSE, touch_time};
@@ -35,24 +36,33 @@ use crate::test_support::{
     with_process_sink,
 };
 
+mod accessibility;
 mod back;
 mod clipboard;
 mod display;
 mod fonts;
+mod host_actions;
 mod input;
 mod insets;
 mod keys;
+mod menu;
 mod pointer;
 mod queries;
 mod scale;
+mod secondary_click;
 mod secrets;
 mod swipe;
+mod touch_down;
+mod wake;
 
 /// What the test binary's `app!` hands the create shell.
 #[derive(Clone, Copy)]
 enum AppMode {
     /// The gallery, declared as the macro declares it.
     Declared,
+    /// [`AppMode::Declared`] that keeps its text in the background.
+    #[cfg(not(target_os = "ios"))]
+    KeepsText,
     /// The gallery from `AppConfig::new`, which no `app!` line made.
     NotDeclared,
     /// A root closure that panics.
@@ -79,6 +89,14 @@ enum AppMode {
     /// A root with a 100 dp box at its top left that records its hover and asks for the text
     /// cursor (`pointer.rs`).
     Hover,
+    /// A root with a 100 dp box at its top left that records its clicks, over a back handler that
+    /// records its events (`secondary_click.rs`).
+    Clicks,
+    /// A root with a shortcut of Control-C (`menu.rs`).
+    CopyShortcut,
+    /// A focused field whose menu shows and takes no key, over a back handler that records its
+    /// events (`keys.rs`).
+    IdleMenu,
 }
 
 /// The `Env` signals `framebind_host_set_density` and `framebind_host_set_display` write.
@@ -90,12 +108,23 @@ struct DisplaySignals {
     power_saving: Signal<bool>,
 }
 
+/// A click on the box of `AppMode::Clicks`: a tap, or a secondary click at a point in its dp.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BoxClick {
+    Tap,
+    Secondary(f32, f32),
+}
+
 thread_local! {
     static APP_MODE: Cell<AppMode> = const { Cell::new(AppMode::Declared) };
     /// `Env::fling` of the app that `AppMode::Fling` built.
     static ENV_FLING: Cell<Option<Signal<FlingConfig>>> = const { Cell::new(None) };
     /// What the hover box of `AppMode::Hover` saw: `true` for an entry, `false` for an exit.
     static HOVER_LOG: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+    /// The clicks the box of `AppMode::Clicks` got, in order.
+    static CLICKS: RefCell<Vec<BoxClick>> = const { RefCell::new(Vec::new()) };
+    /// How often the shortcut of `AppMode::CopyShortcut` ran.
+    static SHORTCUTS: Cell<u32> = const { Cell::new(0) };
     /// The display signals of the app that `AppMode::Display` built.
     static ENV_DISPLAY: Cell<Option<DisplaySignals>> = const { Cell::new(None) };
     /// `Env::safe_area` of the app that `AppMode::SafeArea` built.
@@ -119,6 +148,10 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
         AppMode::Declared => {
             AppConfig::new(framebind_gallery::gallery).__declared_by_app(ZeroOnFreeChoice::On)
         }
+        #[cfg(not(target_os = "ios"))]
+        AppMode::KeepsText => AppConfig::new(framebind_gallery::gallery)
+            .keep_text_in_background()
+            .__declared_by_app(ZeroOnFreeChoice::On),
         AppMode::NotDeclared => AppConfig::new(framebind_gallery::gallery),
         AppMode::Panics => panic!("a root closure that panics"),
         AppMode::Spinner => AppConfig::new(framebind_gallery::gallery_on_small_change_at_rest)
@@ -218,6 +251,22 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
             }
         })
         .__declared_by_app(ZeroOnFreeChoice::On),
+        AppMode::Clicks => AppConfig::new(|| clickable_box).__declared_by_app(ZeroOnFreeChoice::On),
+        AppMode::IdleMenu => AppConfig::new(|| idle_menu).__declared_by_app(ZeroOnFreeChoice::On),
+        AppMode::CopyShortcut => AppConfig::new(|| {
+            |cx: &mut BuildCx| {
+                let root = cx.element();
+                let ctrl = Modifiers {
+                    ctrl: true,
+                    ..Modifiers::default()
+                };
+                cx.on_shortcut(root, Key::Char('c'), ctrl, || {
+                    SHORTCUTS.set(SHORTCUTS.get() + 1);
+                });
+                root
+            }
+        })
+        .__declared_by_app(ZeroOnFreeChoice::On),
         AppMode::SwipePages => AppConfig::new(|| {
             let enabled = signal(SWIPE_CAN_GO_BACK.get());
             move |cx: &mut BuildCx| swipe_pages(cx, enabled)
@@ -236,6 +285,61 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
         })
         .__declared_by_app(ZeroOnFreeChoice::On),
     }
+}
+
+/// The root of `AppMode::IdleMenu`.
+fn idle_menu(cx: &mut BuildCx) -> framebind_core::ElementId {
+    let root = cx.element();
+    cx.on_back(root, signal(true), |event| {
+        BACK_EVENTS.with(|events| events.borrow_mut().push(event));
+        true
+    });
+    let buffer = signal(EditBuffer::new("hello"));
+    let ink = Rgba(20, 20, 20, 255);
+    let field = cx.text(String::new, move || (TextStyle::new(16.0), ink));
+    let colors = move || EditColors::new(ink, ink, ink);
+    let editable = cx.editable(field, buffer, || false, || true, colors);
+    let config = || InputConfig::new(InputKind::Text, EnterAction::Done, false, Capitalize::None);
+    cx.text_input(
+        field,
+        TextInputConfig {
+            editable,
+            buffer,
+            input_config: Box::new(config),
+            on_action: None,
+            on_menu: None,
+        },
+    );
+    cx.on_menu_key(field, memo(|| true), |_| false);
+    cx.set_children(root, &[field]);
+    cx.env().focus.set(Some(field));
+    root
+}
+
+/// The root of `AppMode::Clicks`.
+fn clickable_box(cx: &mut BuildCx) -> framebind_core::ElementId {
+    let root = cx.element();
+    cx.on_back(root, signal(true), |event| {
+        BACK_EVENTS.with(|events| events.borrow_mut().push(event));
+        true
+    });
+    let place = cx.element();
+    cx.bind_layout(place, || LayoutStyle {
+        position: Position::Absolute,
+        inset: Offsets {
+            start: Some(0.0),
+            top: Some(0.0),
+            ..Offsets::default()
+        },
+        width: Dimension::Dp(100.0),
+        height: Dimension::Dp(100.0),
+        ..LayoutStyle::default()
+    });
+    let log = |click| CLICKS.with(|clicks| clicks.borrow_mut().push(click));
+    cx.on_tap(place, move || log(BoxClick::Tap));
+    cx.on_secondary_click_at(place, move |x, y| log(BoxClick::Secondary(x, y)));
+    cx.set_children(root, &[place]);
+    root
 }
 
 /// The root of `AppMode::SwipePages`: a back handler on the root, and over the window's top
@@ -287,13 +391,18 @@ fn new_host() -> i64 {
 }
 
 fn new_host_logging_to(sink: crate::log::LogFn) -> i64 {
+    new_host_of(__framebind_apple_app(), sink)
+}
+
+/// A host of `config`'s app, with no layer, logging to `sink`, and its handle.
+fn new_host_of(config: AppConfig, sink: crate::log::LogFn) -> i64 {
     let host = create_with(
-        __framebind_apple_app(),
+        config,
         fixture_collected(),
         info_log(Some(sink)),
         error_log(Some(sink)),
     )
-    .expect("the gallery host is built");
+    .expect("the app's host is built");
     hand_out(host)
 }
 
@@ -338,9 +447,12 @@ fn a_zero_handle_is_refused() {
     assert!(!framebind_host_back_swipe(0, 0, 0.0, 0.0));
     framebind_host_trackpad_back(0, true);
     assert_eq!(framebind_host_key(0, 5, 0, 0, false, false), 0);
+    assert!(!framebind_host_secondary_click(0, 1.0, 1.0, 1_000));
+    assert_eq!(framebind_host_menu_enabled(0), 0);
     framebind_host_text_view(0, true);
     input::refuses_a_handle_that_names_no_host(0);
     queries::queries_refuse_a_handle_that_names_no_host(0);
+    accessibility::refuses_a_handle_that_names_no_host(0);
     assert_eq!(framebind_host_next_deadline_ns(0), -1);
     framebind_host_foreground(0, false);
     framebind_host_destroy(0);
@@ -371,6 +483,7 @@ fn a_destroyed_handle_is_refused() {
     framebind_host_text_view(host, true);
     input::refuses_a_handle_that_names_no_host(host);
     queries::queries_refuse_a_handle_that_names_no_host(host);
+    accessibility::refuses_a_handle_that_names_no_host(host);
     assert_eq!(framebind_host_next_deadline_ns(host), -1);
     framebind_host_foreground(host, false);
     // A second destroy frees nothing and does not fault.
@@ -784,14 +897,19 @@ impl Clock {
 /// The window is no layer: the slot holds a dangling address that nothing reads.
 fn gallery_host(w_px: u32, h_px: u32, fake: FakeBackend) -> (i64, Clock) {
     let host = new_host();
+    let clock = draw_into(host, Size { w: w_px, h: h_px }, fake);
+    (host, clock)
+}
+
+/// Draws `host` into `fake` at `size` and scale 2 from now on, its first frame settled.
+fn draw_into(host: i64, size: Size, fake: FakeBackend) -> Clock {
     assert!(framebind_host_config(host, SCALE, 1.0, 0, false));
-    let size = Size { w: w_px, h: h_px };
     host_of(host)
         .expect("a live host")
         .attach_backend(size, Box::new(fake));
     let mut clock = Clock(FRAME_NS);
     settle(host, &mut clock);
-    (host, clock)
+    clock
 }
 
 /// Draws frames until the app wants no more.
@@ -1516,7 +1634,7 @@ fn a_scroll_nothing_takes_wants_no_frame() {
 fn scroll_refuses_unknown_phases() {
     let (host, mut clock) = list_host();
     let before = first_row(host);
-    for phase in [-1, 5, 7, i32::MIN, i32::MAX] {
+    for phase in [-1, 6, 7, i32::MIN, i32::MAX] {
         let taken = scroll(host, phase, (0.0, -400.0), (0.0, 0.0), &mut clock);
         assert!(!taken, "phase {phase}");
     }

@@ -90,20 +90,17 @@
 //! Every step is pure and allocates nothing after the tracker is made. The module is
 //! platform-neutral, so a Metal backend can use it.
 
-use std::mem::size_of;
-
 use bytemuck::{Pod, bytes_of};
 
 use crate::clip::{PixelRect, snap_clip};
 use crate::color::Rgba;
+use crate::draw_plan::GlassForm;
 use crate::geometry::{Rect, Size};
-use crate::instances::{
-    ColorGlyphInstance, GlyphInstance, LineInstance, QuadInstance, ShadowInstance,
-};
+use crate::hash::{fnv1a_64, fnv1a_64_from};
+use crate::instances::{GlassInstance, QuadInstance, glass_fallback_of};
 use crate::scene::{
     Bounds, Clipped, Kind, LINE_FEATHER_PAD, Line, Scene, Shadow, line_half_width, shadow_extent,
 };
-use crate::testing::reference::fnv1a_64;
 
 pub(crate) mod skip;
 
@@ -130,23 +127,6 @@ pub(crate) const MAX_DAMAGE_PERCENT: u64 = 50;
 /// this crate targets. It is what lets an extent be stored as four `u16`. A larger surface is
 /// full damage.
 pub(crate) const MAX_DAMAGE_SURFACE_PX: u32 = 16_384;
-
-const fn larger(a: usize, b: usize) -> usize {
-    if a > b { a } else { b }
-}
-
-/// The largest instance struct, in bytes.
-const MAX_INSTANCE_BYTES: usize = larger(
-    larger(size_of::<QuadInstance>(), size_of::<ShadowInstance>()),
-    larger(
-        larger(size_of::<GlyphInstance>(), size_of::<LineInstance>()),
-        size_of::<ColorGlyphInstance>(),
-    ),
-);
-
-/// What one hash reads: the kind's tag and the instance. The instance holds its clip, and a
-/// new surface size is full damage, so the clip snapped to pixels adds nothing to compare.
-const HASH_INPUT_BYTES: usize = 1 + MAX_INSTANCE_BYTES;
 
 /// What the caller knows about a frame besides its instances.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,7 +171,7 @@ impl Region {
     /// Adds `rect`. An empty one and one inside a rectangle already held change nothing; with
     /// the region full, `rect` merges into the rectangle it enlarges least (the first of
     /// equals), which then holds both.
-    fn add(&mut self, rect: PixelRect) {
+    pub(crate) fn add(&mut self, rect: PixelRect) {
         if is_empty(&rect) || self.rects().iter().any(|held| contains(held, &rect)) {
             return;
         }
@@ -281,12 +261,12 @@ impl DamageTracker {
         facts.surface == self.surface && self.skip.is_skipping()
     }
 
-    /// Hashes `scene` and returns this frame's own damage, the one an incremental present
-    /// passes. The frame is pending until [`Self::commit`] or [`Self::frame_failed`].
+    /// Hashes `scene`, each glass surface as its fallback quad, and returns this frame's own damage,
+    /// the one an incremental present passes. The frame is pending until [`Self::commit`] or [`Self::frame_failed`].
     pub(crate) fn track(&mut self, scene: &Scene, facts: FrameFacts) -> Damage {
         let total = scene.instance_counts().iter().sum();
         let mut walk = self.begin(facts, total);
-        walk_scene(&mut walk, scene);
+        walk_scene(&mut walk, scene, GlassForm::Fallback);
         walk.finish()
     }
 
@@ -573,32 +553,51 @@ pub(crate) trait InstanceSink {
     /// was pushed under and the area its pixels can reach (`None` for a NaN in it, which
     /// makes its extent the whole surface).
     fn instance<T: Pod>(&mut self, kind: Kind, instance: &T, clip: Rect, reach: Option<Bounds>);
+
+    /// The next instance in draw order when it is a surface drawn as glass.
+    fn placed_glass(&mut self, surface: &PlacedGlass, clip: Rect, reach: Option<Bounds>);
+}
+
+/// A glass surface that is drawn as glass.
+pub(crate) struct PlacedGlass {
+    /// Its slot in the ring's placed array.
+    pub(crate) slot: u32,
+    /// What the main pass draws, with its place in the backdrop target.
+    pub(crate) instance: GlassInstance,
+    /// What a later glass layer's backdrop draws of it: its fallback quad.
+    pub(crate) fallback: QuadInstance,
 }
 
 impl InstanceSink for FrameWalk<'_> {
     fn instance<T: Pod>(&mut self, kind: Kind, instance: &T, clip: Rect, reach: Option<Bounds>) {
-        const { assert!(size_of::<T>() <= MAX_INSTANCE_BYTES) };
+        self.record(|| hash_instance(kind, bytes_of(instance)), clip, reach);
+    }
+
+    /// The hash is the placed instance's: its bytes hold the tint, the blur's place and every other
+    /// value the glass shows, so a change of one is damage.
+    fn placed_glass(&mut self, surface: &PlacedGlass, clip: Rect, reach: Option<Bounds>) {
+        self.instance(Kind::Glass, &surface.instance, clip, reach);
+    }
+}
+
+impl FrameWalk<'_> {
+    /// Records the next instance in draw order: its hash, made by `hash` only when the walk keeps
+    /// it, and its extent, compared with the previous frame's when the walk compares.
+    fn record(&mut self, hash: impl FnOnce() -> u64, clip: Rect, reach: Option<Bounds>) {
         let position = self.index;
         self.index += 1;
         if self.skipped || position >= MAX_DAMAGE_INSTANCES {
             return;
         }
-        let snapped = snap_clip(clip.to_array(), self.surface);
-        let hash = hash_instance(kind, bytes_of(instance));
-        let nan_clip = clip.to_array().iter().any(|v| v.is_nan());
-        let extent = match reach {
-            Some(reach) if !nan_clip => extent_of(reach, &snapped, self.surface),
-            _ => whole(self.surface),
-        };
+        let hash = hash();
+        let extent = clipped_extent(clip, reach, self.surface);
         if self.compare {
             self.compare_at(position, hash, extent);
         }
         self.tracker.hashes[position] = hash;
         self.tracker.extents[position] = pack(&extent);
     }
-}
 
-impl FrameWalk<'_> {
     /// Adds to the damage what the instance at `position` changes against the previous frame.
     fn compare_at(&mut self, position: usize, hash: u64, extent: PixelRect) {
         if self.saturated {
@@ -655,6 +654,17 @@ impl FrameWalk<'_> {
     }
 }
 
+/// Where an instance drawn under `clip` with `reach` changes pixels on a surface of `surface`:
+/// `reach` snapped out to whole pixels and cut to the clip snapped to pixels; the whole surface
+/// for a NaN in the clip or no reach (a NaN in the instance).
+pub(crate) fn clipped_extent(clip: Rect, reach: Option<Bounds>, surface: Size) -> PixelRect {
+    let nan_clip = clip.to_array().iter().any(|v| v.is_nan());
+    match reach {
+        Some(reach) if !nan_clip => extent_of(reach, &snap_clip(clip.to_array(), surface), surface),
+        _ => whole(surface),
+    }
+}
+
 /// Whether `bounds` covers more than [`MAX_DAMAGE_PERCENT`] of a surface of `surface` pixels.
 fn exceeds_percent(bounds: &PixelRect, surface: Size) -> bool {
     let surface = u64::from(surface.w) * u64::from(surface.h);
@@ -665,14 +675,16 @@ fn history_slot(frame: u64) -> usize {
     (frame % MAX_DAMAGE_FRAMES as u64) as usize
 }
 
-/// Hands every instance of `scene` to `walk` in draw order.
-pub(crate) fn walk_scene(walk: &mut impl InstanceSink, scene: &Scene) {
+/// Hands every instance of `scene` to `walk` in draw order, each glass surface as `glass` draws it.
+pub(crate) fn walk_scene(walk: &mut impl InstanceSink, scene: &Scene, glass: GlassForm<'_>) {
     // One cursor for each kind: a kind's batches are consecutive runs of its array.
     let mut shadows = scene.shadow_instances();
     let mut quads = scene.quad_instances();
     let mut lines = scene.line_instances();
     let mut glyphs = scene.glyph_instances();
     let mut color_glyphs = scene.color_glyph_instances();
+    let mut placed = glass.placed_instances(scene);
+    let mut next_slot = 0;
     scene.for_each_batch(|batch| {
         for i in batch.range.start as usize..batch.range.end as usize {
             match batch.kind {
@@ -684,8 +696,30 @@ pub(crate) fn walk_scene(walk: &mut impl InstanceSink, scene: &Scene) {
                     let c = &scene.quads[i];
                     give(walk, Kind::Quad, quads.next(), c, rect_reach(c.item.bounds));
                 }
-                // No backend draws pictures, so none is given: a frame with pictures counts
-                // fewer instances than its scene has and ends as full damage.
+                // The walk gives what a surface is drawn as. The damage of one drawn as its fallback
+                // is that quad's, so a change of the tint, blur, lens, saturation, lift or highlight
+                // alone is none.
+                Kind::Glass => {
+                    let c = &scene.glass[i];
+                    let (fallback, reach) = (glass_fallback_of(c), rect_reach(c.item.bounds));
+                    let Some((slot, _)) = glass.placed(i) else {
+                        give(walk, Kind::Glass, Some(fallback), c, reach);
+                        continue;
+                    };
+                    // The slots rise with the surfaces; one between is a surface that turned to its
+                    // fallback when its backdrop was placed.
+                    if let Some(instance) = placed.nth((slot - next_slot) as usize) {
+                        let surface = PlacedGlass {
+                            slot,
+                            instance,
+                            fallback,
+                        };
+                        walk.placed_glass(&surface, c.clip, reach);
+                    }
+                    next_slot = slot + 1;
+                }
+                // No backend draws pictures, so none is given: a frame with one counts fewer
+                // instances than its scene has and ends as full damage.
                 Kind::Picture => {}
                 Kind::Line => {
                     let c = &scene.lines[i];
@@ -726,8 +760,10 @@ fn give<T: Pod, P>(
 }
 
 /// The hash of one instance: its kind's tag and its bytes. The tag matters because two kinds
-/// can have the same size (`ShadowInstance` and `GlyphInstance` are both 64 bytes).
-fn hash_instance(kind: Kind, instance: &[u8]) -> u64 {
+/// can have the same size (`ShadowInstance` and `GlyphInstance` are both 64 bytes). The instance
+/// holds its clip, and a new surface size is full damage, so the clip snapped to pixels would add
+/// nothing to compare.
+pub(crate) fn hash_instance(kind: Kind, instance: &[u8]) -> u64 {
     #[cfg(test)]
     {
         HASHES.with(|hashes| hashes.set(hashes.get() + 1));
@@ -735,11 +771,7 @@ fn hash_instance(kind: Kind, instance: &[u8]) -> u64 {
             return stub_hash(kind, instance);
         }
     }
-    let mut input = [0_u8; HASH_INPUT_BYTES];
-    input[0] = kind as u8;
-    let end = 1 + instance.len();
-    input[1..end].copy_from_slice(instance);
-    fnv1a_64(&input[..end])
+    fnv1a_64_from(fnv1a_64(&[kind as u8]), instance)
 }
 
 /// A rectangle's reach: its edges ordered, as the rasteriser covers a negative size.
@@ -751,7 +783,7 @@ pub(crate) fn rect_reach(r: Rect) -> Option<Bounds> {
 }
 
 /// A shadow's reach: its bounds grown by the blur.
-fn shadow_reach(s: &Shadow) -> Option<Bounds> {
+pub(crate) fn shadow_reach(s: &Shadow) -> Option<Bounds> {
     if s.blur.is_nan() {
         return None;
     }
@@ -760,7 +792,7 @@ fn shadow_reach(s: &Shadow) -> Option<Bounds> {
 
 /// A line's reach: the box of its rotated quad, the segment's box grown by the half-width
 /// and the feather pad along each axis of the quad's turn.
-fn line_reach(l: &Line) -> Option<Bounds> {
+pub(crate) fn line_reach(l: &Line) -> Option<Bounds> {
     if l.from.iter().chain(&l.to).any(|v| v.is_nan()) || l.width.is_nan() {
         return None;
     }

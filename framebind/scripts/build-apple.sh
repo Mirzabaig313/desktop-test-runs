@@ -5,7 +5,7 @@
 # DEVELOPER_DIR (the environment's, else Xcode-beta's) and CARGO_INCREMENTAL=0, and none changes
 # the machine's selected Xcode.
 # Usage: build-apple.sh catalyst [--check] [--release] [--codegen forge|llvm]
-#        build-apple.sh mac [--check] [--release] [--codegen forge|llvm]
+#        build-apple.sh mac [--check] [--release] [--codegen forge|llvm] [--sign <identity>]
 #        build-apple.sh twin [--release]
 #        build-apple.sh twin-mac [--release]
 #        build-apple.sh twin-ipa [--release]
@@ -18,6 +18,12 @@
 #              folder (target/apple/catalyst/, target/apple/macos/gallery/).
 #              MTL_DEBUG_LAYER and other variables reach the app through the environment.
 #   --release  builds the Rust library with --release and the Swift shell with -O.
+#   --sign     (mac only) signs the bundle with this identity and the hardened runtime
+#              (codesign --options runtime) in place of the ad-hoc signature. `--sign -` is
+#              ad hoc under the hardened runtime ("-" is codesign's name for ad hoc). An empty
+#              identity, or one that starts with "--", is refused. The script prints no
+#              identity name: with a named identity codesign's output, which names it, is
+#              not kept. It adds no secure timestamp (--timestamp), which notarisation needs.
 #   --codegen  the codegen of the arm64 Rust libraries for this build. Default: codegen= in
 #              scripts/forge/pin.txt (no pin, or a value other than forge or llvm, exits 2; with
 #              --codegen the pin's codegen line is not read). The twins build no Rust and take
@@ -88,12 +94,23 @@
 # arm64-apple-macos14.0 over the shell's Common/ and macOS/ parts and apple/Gallery/macOS/ (no iOS/
 # file), the bundle target/apple/macos/Framebind Gallery.app (apple/Gallery/Info-mac.plist, bundle
 # id dev.framebind.gallery.mac, beside the twin-mac bundle), the icon for macOS 14.0, an ad-hoc
-# signature, the platform (1) and minimum version (14.0) check, and with --check the run, as the
-# catalyst route's. Its logs are in target/apple/macos/gallery/, a folder only this route clears;
-# it removes its own bundle and leaves the twin's.
+# signature (with --sign, the identity's and the hardened runtime), the platform (1) and minimum
+# version (14.0) check, and with --check the run, as the catalyst route's. Its logs are in
+# target/apple/macos/gallery/, a folder only this route clears; it removes its own bundle and
+# leaves the twin's.
 # Every route that makes an app compiles apple/Gallery/Assets.xcassets with actool (the AppIcon
 # set) and merges the partial Info.plist it writes into the bundle's before signing; a bundle with
 # no Assets.car or no CFBundleIconName fails the route (exit 1).
+# ipa and sim put apple/Gallery/PrivacyInfo.xcprivacy at the bundle's root, check it with plutil
+# -lint, and check the executable (each slice for sim) against it before signing: an API of
+# required_reason_apis that nm -u or strings -a shows, in a category the manifest does not declare
+# with a reason, fails the route (exit 1, one line that names each), and so does a category or a
+# reason that is not Apple's. The one exception is _fstat from the callers keeps_known_fstat lists,
+# which a "kept undeclared" line names on every build. The other routes do neither: macOS is not in
+# Apple's list, the Catalyst build is not shipped, and the twin is never submitted. ipa, sim and mac,
+# the routes of the apps that ship, link with -dead_strip.
+# ipa, sim and catalyst also refuse a Rust library that links a UIKit name newer than iOS 16
+# (check_launch_symbols), which would stop the app at launch there.
 # Exit codes: 0 every step passed; 1 a check failed (one line names it); 2 a tool failed (one
 # line names the tool and the log file in the route's folder under target/apple/); 64 bad
 # arguments. The script prints fixed words, file names inside target/apple/ and numbers, never a
@@ -101,13 +118,15 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 catalyst [--check] [--release] [--codegen forge|llvm] | mac [--check] [--release] [--codegen forge|llvm] | twin [--release] | twin-mac [--release] | twin-ipa [--release] | twin-sim [--release] | ipa [--release] [--codegen forge|llvm] | sim [--release] [--codegen forge|llvm]" >&2
+  echo "usage: $0 catalyst [--check] [--release] [--codegen forge|llvm] | mac [--check] [--release] [--codegen forge|llvm] [--sign <identity>] | twin [--release] | twin-mac [--release] | twin-ipa [--release] | twin-sim [--release] | ipa [--release] [--codegen forge|llvm] | sim [--release] [--codegen forge|llvm]" >&2
   exit 64
 }
 
 check=0
 release=0
 codegen=""
+sign_given=0
+sign_identity=""
 if [ $# -lt 1 ]; then usage; fi
 route="$1"
 case "$route" in catalyst | mac | twin | twin-mac | twin-ipa | twin-sim | ipa | sim) ;; *) usage ;; esac
@@ -131,6 +150,15 @@ while [ $# -gt 0 ]; do
         forge | llvm) codegen="$2" ;;
         *) usage ;;
       esac
+      shift
+      ;;
+    --sign)
+      if [ "$sign_given" = 1 ] || [ $# -lt 2 ] || [ "$route" != mac ] || [ -z "$2" ]; then usage; fi
+      # An option in the identity's place (`--sign --check`) is a mistake: codesign would take it
+      # as a name and the option would be lost. "-" and names with one leading dash stay valid.
+      case "$2" in --*) usage ;; esac
+      sign_given=1
+      sign_identity="$2"
       shift
       ;;
     *) usage ;;
@@ -216,6 +244,60 @@ ios_plist_keys=(
 sim_plist_overrides=(
   'CFBundleSupportedPlatforms|["iPhoneSimulator"]'
   'DTPlatformName|"iphonesimulator"'
+)
+
+# The APIs of Apple's required-reason list (developer.apple.com, NSPrivacyAccessedAPIType, read
+# 2026-12-16), as a linked executable shows each: where (symbol: a line of `nm -u`; string: a line of
+# `strings -a`, for an Objective-C selector or a class found by name, which nm does not list), the
+# name, and its category or categories without the NSPrivacyAccessedAPICategory prefix. The whole
+# executable's strings are read, not a grep of apple/: they hold what ships, and a selector that Rust
+# sends through objc2 is in them too.
+required_reason_apis=(
+  'symbol _stat FileTimestamp'
+  'symbol _fstat FileTimestamp'
+  'symbol _fstatat FileTimestamp'
+  'symbol _lstat FileTimestamp'
+  'symbol _getattrlist FileTimestamp DiskSpace'
+  'symbol _fgetattrlist FileTimestamp DiskSpace'
+  'symbol _getattrlistat FileTimestamp DiskSpace'
+  'symbol _getattrlistbulk FileTimestamp'
+  'symbol _NSFileCreationDate FileTimestamp'
+  'symbol _NSFileModificationDate FileTimestamp'
+  'symbol _NSURLContentModificationDateKey FileTimestamp'
+  'symbol _NSURLCreationDateKey FileTimestamp'
+  'string fileModificationDate FileTimestamp'
+  'symbol _mach_absolute_time SystemBootTime'
+  'string systemUptime SystemBootTime'
+  'symbol _statfs DiskSpace'
+  'symbol _statvfs DiskSpace'
+  'symbol _fstatfs DiskSpace'
+  'symbol _fstatvfs DiskSpace'
+  'symbol _NSURLVolumeAvailableCapacityKey DiskSpace'
+  'symbol _NSURLVolumeAvailableCapacityForImportantUsageKey DiskSpace'
+  'symbol _NSURLVolumeAvailableCapacityForOpportunisticUsageKey DiskSpace'
+  'symbol _NSURLVolumeTotalCapacityKey DiskSpace'
+  'symbol _NSFileSystemFreeSize DiskSpace'
+  'symbol _NSFileSystemSize DiskSpace'
+  'string activeInputModes ActiveKeyboards'
+  "symbol _OBJC_CLASS_\$_NSUserDefaults UserDefaults"
+  'string NSUserDefaults UserDefaults'
+)
+
+# The reasons Apple's page gives for each category.
+required_reason_codes=(
+  'FileTimestamp DDA9.1 C617.1 3B52.1 0A2A.1'
+  'SystemBootTime 35F9.1 8FFB.1 3D61.1'
+  'DiskSpace 85F4.1 E174.1 7D9E.1 B728.1'
+  'ActiveKeyboards 3EC4.1 54BD.1'
+  'UserDefaults CA92.1 1C8F.1 C56D.1 AC6B.1'
+)
+
+# UIKit's names newer than the minimum, iOS 16, that the Apple host looks up by name (they exist
+# from iOS 17).
+launch_symbols=(
+  _UIAccessibilityTraitToggleButton
+  _UIAccessibilitySpeechAttributeAnnouncementPriority
+  _UIAccessibilityPriorityHigh
 )
 
 # The tool's output goes to a log file; the script names the tool and the file. A label such as
@@ -379,6 +461,24 @@ check_nm() {
   done
 }
 
+# The archive $1 links none of launch_symbols: a static reference to a symbol iOS 16 lacks stops the
+# app at launch there, so the host finds them with dlsym. The archive is read, not the app, since
+# Swift may name them behind #available, which links them weakly. The logs are nm-launch$2.log and
+# nm-launch-err$2.log. As in check_nm, nm's status is not the check: a table with no symbol is a
+# tool failure.
+check_launch_symbols() {
+  local name
+  nm -u "$1" >"$out_dir/nm-launch${2:-}.log" 2>"$out_dir/nm-launch-err${2:-}.log" || true
+  if ! awk '$NF ~ /^_/ { found = 1 } END { exit !found }' "$out_dir/nm-launch${2:-}.log"; then
+    tool_failed "nm-launch-err${2:-}"
+  fi
+  for name in "${launch_symbols[@]}"; do
+    if awk -v symbol="$name" '$NF == symbol { found = 1 } END { exit !found }' "$out_dir/nm-launch${2:-}.log"; then
+      check_failed "nm: the archive needs $name, which exists from iOS 17"
+    fi
+  done
+}
+
 # Empties and makes the folder of a route ($1, relative to framebind/; the other arguments are more
 # paths to remove) and sets rel_out and out_dir to it. The catalyst route does not use it: its
 # folder also holds the twin's, so it removes only its own bundle and logs.
@@ -396,6 +496,11 @@ clear_route_folder() {
 # The frameworks the gallery links: UIKit's for the iPhone family and Catalyst; the mac route sets
 # AppKit's, with CoreText, which the font discovery calls.
 link_frameworks=(Metal QuartzCore UIKit Foundation)
+
+# The ipa, sim and mac routes link with this. A forge library has no LTO, so it carries the parts of
+# std and objc2 nothing calls, and their required-reason APIs (stat, lstat, fstatat,
+# activeInputModes) with them; the linker drops every function the app cannot reach.
+dead_strip=(-Xlinker -dead_strip)
 
 # Compiles the gallery's Swift files and the Rust archive into the executable $5 with swiftc. The
 # arguments are the tool's log label, the target, the SDK, the archive and the output; the rest go
@@ -437,13 +542,16 @@ build_ipa() {
   find_archive aarch64-apple-ios
   echo "ok cargo"
   check_nm "$archive"
+  check_launch_symbols "$archive"
   echo "ok nm"
   collect_gallery_swift_files
   run_tool mkdir mkdir -p "$app"
   # Without SDKROOT the link step uses the macOS sysroot and clang warns about it.
-  SDKROOT="$sdk" compile_gallery swiftc arm64-apple-ios16.0 "$sdk" "$archive" "$executable"
+  SDKROOT="$sdk" compile_gallery swiftc arm64-apple-ios16.0 "$sdk" "$archive" "$executable" \
+    "${dead_strip[@]}"
   echo "ok swiftc"
   write_iphone_plist "$app" iphoneos apple/Gallery/Info.plist icon
+  add_privacy_manifest "$app"
   run_tool codesign codesign --force --sign - "$app"
   echo "ok codesign"
   check_build_version "$executable" 2
@@ -457,6 +565,11 @@ build_ipa() {
 # The minimum version actool compiles the icon for: the iPhone family's and Catalyst's 16.0; the
 # mac route sets macOS's 14.0.
 icon_minimum=16.0
+
+# Where actool's partial plist names the icon: at the top level for macOS and Catalyst;
+# write_iphone_plist sets the key inside CFBundleIcons, the only place Xcode 27's actool writes it
+# for an iPhone and the simulator.
+icon_name_key=CFBundleIconName
 
 # The app icon. actool compiles the shared asset catalog into $1 (the folder the platform keeps
 # its resources in; the other arguments are actool's platform ones), and the partial Info.plist it
@@ -472,7 +585,7 @@ add_icon() {
     "$framebind_dir/apple/Gallery/Assets.xcassets"
   run_tool plistbuddy /usr/libexec/PlistBuddy -c "Merge \"$out_dir/icon-partial.plist\"" "$plist"
   if [ ! -f "$resources/Assets.car" ]; then check_failed "actool wrote no Assets.car (see $rel_out/actool.log)"; fi
-  if ! /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$plist" >/dev/null 2>&1; then
+  if ! /usr/libexec/PlistBuddy -c "Print :$icon_name_key" "$plist" >/dev/null 2>&1; then
     check_failed "the bundle's Info.plist has no CFBundleIconName (see $rel_out/actool.log)"
   fi
   echo "ok icon"
@@ -494,10 +607,131 @@ write_iphone_plist() {
     run_tool plutil plutil -replace "${entry%%|*}" -json "$json" "$app/Info.plist"
   done
   if [ "${4:-}" = icon ]; then
+    icon_name_key=CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName
     add_icon "$app" "$app/Info.plist" --platform "$platform" --target-device iphone --target-device ipad
   fi
   run_tool plutil plutil -lint "$app/Info.plist"
   echo "ok plist"
+}
+
+# Sets declared_categories to the categories the privacy manifest $1 declares with at least one
+# reason, without the NSPrivacyAccessedAPICategory prefix, each between spaces. A category, or a
+# reason of it, that required_reason_codes does not list fails the route: App Store Connect refuses
+# a manifest with a value that is not Apple's.
+read_declared_categories() {
+  local prefix=NSPrivacyAccessedAPICategory index=0 reason_index entry category codes reason
+  declared_categories=" "
+  while entry="NSPrivacyAccessedAPITypes.$index" && plutil -extract "$entry" xml1 -o - "$1" >/dev/null 2>&1; do
+    category="$(plutil -extract "$entry.NSPrivacyAccessedAPIType" raw -o - "$1" 2>/dev/null)" || category=""
+    codes="$(printf '%s\n' "${required_reason_codes[@]}" | awk -v name="${category#"$prefix"}" '$1 == name')"
+    if [ -z "$codes" ] || [ "$category" = "${category#"$prefix"}" ]; then
+      check_failed "PrivacyInfo.xcprivacy: ${category:-an entry with no category} is not a category of Apple's list"
+    fi
+    reason_index=0
+    while reason="$(plutil -extract "$entry.NSPrivacyAccessedAPITypeReasons.$reason_index" raw -o - "$1" 2>/dev/null)"; do
+      case " ${codes#* } " in
+        *" $reason "*) ;;
+        *) check_failed "PrivacyInfo.xcprivacy: $reason is not a reason of $category" ;;
+      esac
+      reason_index=$((reason_index + 1))
+    done
+    if [ "$reason_index" -gt 0 ]; then declared_categories+="${category#"$prefix"} "; fi
+    index=$((index + 1))
+  done
+}
+
+# Succeeds when the executable $1 (of a universal one the slice $2) calls fstat only from the
+# functions that stay linked whatever our code does: std's backtrace printer, and the two lookups of
+# the system's version, std's (behind Swift's #available) and objc2's (behind available!). No reason
+# of Apple's list fits the version lookups: they read SystemVersion.plist through std::fs::read when
+# the sysctl fails, and always in the simulator. A debug build inlines neither objc2's
+# version_from_plist into its lookup_version nor the generic wrapper std::fs::read into that, so
+# there the reader is version_from_plist and the wrapper is a function of its own, whose callers are
+# checked as fs::read's inner function's are. Any other caller, an fs::read of our own too, and an
+# executable in which no caller is found or the callers have no names (its symbols stripped), fail.
+# Limits: it sees calls, so not a function held as a plain pointer or in a table of data, nor a call
+# otool shows as a bare address. It reads the two sections Rust and Swift code is in; a third code
+# section beside the linker's two of stubs fails the route.
+keeps_known_fstat() {
+  local suffix="${2:+-$2}" arch_flags=() section kept=0
+  if [ -n "${2:-}" ]; then arch_flags=(-arch "$2"); fi
+  # In otool -l the flag 0x80000000 marks a section that holds only instructions.
+  run_tool "otool-sections$suffix" otool ${arch_flags[@]+"${arch_flags[@]}"} -l "$1"
+  section="$(awk '
+    $1 == "sectname" { section = $2 }
+    $1 == "segname" { segment = $2 }
+    $1 == "flags" && length($2) == 10 && $2 ~ /^0x[89a-f]/ {
+      name = segment "," section
+      if (name !~ /^__TEXT,(__text|__text_cold|__stubs|__objc_stubs)$/) { print name; exit }
+    }
+  ' "$out_dir/otool-sections$suffix.log")"
+  if [ -n "$section" ]; then check_failed "otool: the _fstat check does not read the code section $section${2:+ ($2 slice)}"; fi
+  for section in __text __text_cold; do
+    run_tool "otool-text$suffix$section" otool ${arch_flags[@]+"${arch_flags[@]}"} -v -V -s __TEXT "$section" "$1"
+  done
+  awk '
+    /^[^0-9a-f \t].*:$/ { caller = $0; next }
+    { known = caller ~ /objc2.*os_version.*(14lookup_version|18version_from_plist):$|_3std3sys16platform_version6darwin/ }
+    /: _fstat$/ {
+      callers++
+      if (!known && caller !~ /_3std12backtrace_rs9symbolize5gimli4mmap:$|_3std2fs4read5inner:$/) others++
+    }
+    /[ \t]_[^ \t]*_3std2fs4read[^ \t]*$/ { if (!known && caller !~ /_3std2fs4readR[^ \t]*:$/) others++ }
+    END { exit !(callers && !others) }
+  ' "$out_dir/otool-text$suffix"__text.log "$out_dir/otool-text$suffix"__text_cold.log || kept=1
+  # The disassembly is many times the size of the app.
+  rm -f "$out_dir/otool-text$suffix"__text.log "$out_dir/otool-text$suffix"__text_cold.log
+  return "$kept"
+}
+
+# Each required-reason API the executable $1 names is in a category the manifest declares
+# (declared_categories); the check fails with one line that names every one that is not. The
+# file-timestamp category covers fstat alone, from the callers keeps_known_fstat lists: a manifest
+# that declares it for them does not cover another file-time API or a new caller, which needs a
+# reason of its own and a change here. $2 is the slice of a universal executable. A name reached only
+# through dlsym is not seen.
+check_required_reasons() {
+  local suffix="${2:+-$2}" arch_flags=() entry where name categories category log covered known missing=""
+  local prefix=NSPrivacyAccessedAPICategory
+  if [ -n "${2:-}" ]; then arch_flags=(-arch "$2"); fi
+  run_tool "nm-undefined$suffix" nm ${arch_flags[@]+"${arch_flags[@]}"} -u "$1"
+  run_tool "strings$suffix" strings ${arch_flags[@]+"${arch_flags[@]}"} -a "$1"
+  # Every app imports symbols and holds strings, so an empty table is a tool that read nothing.
+  for log in "nm-undefined$suffix" "strings$suffix"; do
+    if [ ! -s "$out_dir/$log.log" ]; then tool_failed "$log"; fi
+  done
+  for entry in "${required_reason_apis[@]}"; do
+    read -r where name categories <<<"$entry"
+    log="nm-undefined$suffix"
+    if [ "$where" = string ]; then log="strings$suffix"; fi
+    if ! command grep -qxF -- "$name" "$out_dir/$log.log"; then continue; fi
+    covered=""
+    for category in $categories; do
+      case "$declared_categories" in *" $category "*) covered+=" $category" ;; esac
+    done
+    known=0
+    if [ "$name" = _fstat ] && keeps_known_fstat "$1" "${2:-}"; then known=1; fi
+    case "$known$covered" in
+      "1 FileTimestamp") ;;
+      1) echo "kept undeclared: _fstat (no reason of Apple's list fits the two version lookups, and its callers stay linked)" ;;
+      0) missing+="${missing:+, }$name needs $prefix${categories/ / or $prefix}" ;;
+      "0 FileTimestamp") missing+="${missing:+, }$name is refused even with ${prefix}FileTimestamp declared" ;;
+    esac
+  done
+  if [ -n "$missing" ]; then check_failed "PrivacyInfo.xcprivacy: $missing${2:+ ($2 slice)}"; fi
+}
+
+# The gallery's privacy manifest at the root of an iPhone-family bundle ($1), where Apple's page puts
+# it, checked by plutil and then against the executable; the other arguments are its slices.
+add_privacy_manifest() {
+  local app="$1" manifest="$1/PrivacyInfo.xcprivacy" slice
+  shift
+  run_tool cp cp "$framebind_dir/apple/Gallery/PrivacyInfo.xcprivacy" "$manifest"
+  run_tool plutil plutil -lint "$manifest"
+  read_declared_categories "$manifest"
+  if [ $# -eq 0 ]; then check_required_reasons "$app/FramebindGallery"; fi
+  for slice in "$@"; do check_required_reasons "$app/FramebindGallery" "$slice"; done
+  echo "ok privacy"
 }
 
 # Joins the simulator slices $1-arm64 and $1-x86_64 into the executable with lipo, removes them, and
@@ -537,6 +771,8 @@ build_sim() {
   echo "ok cargo"
   check_nm "$arm_archive" -arm64
   check_nm "$x86_archive" -x86_64
+  check_launch_symbols "$arm_archive" -arm64
+  check_launch_symbols "$x86_archive" -x86_64
   echo "ok nm"
   collect_gallery_swift_files
   run_tool mkdir mkdir -p "$app"
@@ -546,11 +782,12 @@ build_sim() {
     if [ "$slice" = x86_64 ]; then slice_archive="$x86_archive"; fi
     # SDKROOT for this call only, as in the ipa route.
     SDKROOT="$sdk" compile_gallery "swiftc-$slice" "$slice-apple-ios16.0-simulator" "$sdk" \
-      "$slice_archive" "$out_dir/FramebindGallery-$slice"
+      "$slice_archive" "$out_dir/FramebindGallery-$slice" "${dead_strip[@]}"
   done
   echo "ok swiftc"
   join_slices "$out_dir/FramebindGallery"
   write_iphone_plist "$app" iphonesimulator apple/Gallery/Info.plist icon
+  add_privacy_manifest "$app" arm64 x86_64
   run_tool codesign codesign --force --sign - "$app"
   echo "ok codesign"
   check_build_version "$executable" 7 arm64
@@ -718,6 +955,21 @@ run_check() {
   echo "ok check"
 }
 
+# The Mac bundle's signature. With no --sign it is the ad-hoc one every route makes. With --sign it
+# adds the hardened runtime; "-" stays ad hoc. codesign names a named identity in what it prints
+# (`<identity>: no identity found`), so with one its output goes nowhere and the failure line names
+# no log: no log of the script holds an identity's name.
+sign_mac_bundle() {
+  if [ "$sign_given" = 0 ]; then
+    run_tool codesign codesign --force --sign - "$1"
+  elif [ "$sign_identity" = - ]; then
+    run_tool codesign codesign --force --sign - --options runtime "$1"
+  elif ! codesign --force --sign "$sign_identity" --options runtime "$1" >/dev/null 2>&1; then
+    echo "error: codesign failed (its output is not kept, as it names the identity); re-run with --sign - to test the bundle" >&2
+    exit 2
+  fi
+}
+
 # The gallery as a native Mac app: its own log folder, target/apple/macos/gallery/, and its bundle
 # beside the twin's in target/apple/macos/; it clears those two only. It sets the script's output
 # variables; the script exits right after it.
@@ -735,12 +987,12 @@ build_mac() {
   collect_gallery_swift_files macOS apple/Gallery/macOS
   run_tool mkdir mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
   link_frameworks=(Metal QuartzCore AppKit Foundation CoreText)
-  compile_gallery swiftc arm64-apple-macos14.0 "$sdk" "$archive" "$executable"
+  compile_gallery swiftc arm64-apple-macos14.0 "$sdk" "$archive" "$executable" "${dead_strip[@]}"
   echo "ok swiftc"
   run_tool cp cp "$framebind_dir/apple/Gallery/Info-mac.plist" "$bundle/Contents/Info.plist"
   icon_minimum=14.0
   add_icon "$bundle/Contents/Resources" "$bundle/Contents/Info.plist" --platform macosx --target-device mac
-  run_tool codesign codesign --force --sign - "$bundle"
+  sign_mac_bundle "$bundle"
   echo "ok codesign"
   expected_minos=14.0
   check_build_version "$executable" 1
@@ -793,8 +1045,10 @@ cargo_build aarch64-apple-ios-macabi cargo
 find_archive aarch64-apple-ios-macabi
 echo "ok cargo"
 
-# Step 3: each function the header declares is defined in the archive.
+# Step 3: each function the header declares is defined in the archive, and the archive links no UIKit
+# name iOS 16 lacks.
 check_nm "$archive"
+check_launch_symbols "$archive"
 echo "ok nm"
 
 # Step 4: the Swift shell, the C module and the gallery's own files in one module.

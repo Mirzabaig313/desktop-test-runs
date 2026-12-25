@@ -1525,10 +1525,17 @@ fn app_jump_beats_a_culled_fields_retry_while_the_finger_rests() {
     assert_eq!(app.update(move || offset.get_untracked()), 300.0);
 }
 
+mod bar;
 mod decay;
 mod handle;
+mod inset;
+mod inset_keys;
 mod phase;
 mod scaled;
 mod settle;
 mod shift;
 mod wheel;
+
+// A measured list's tests run flings on the fake host too (`list/tests/anchor.rs`).
+pub(crate) use super::view::tests::fake_report;
+pub(crate) use phase::the_host_fling;

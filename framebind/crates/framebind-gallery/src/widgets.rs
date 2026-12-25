@@ -5,18 +5,20 @@
 //! snackbar host, and a text card (a live status line, a caption and a labelled value), an empty
 //! state with a button, and two notices (an info one, and a danger one with a button); widgets
 //! from a crate outside the framework (`framebind-widget-pack-example`), built from its public
-//! API only; and last, two segmented controls (text, and icons with one icon-only segment).
+//! API only; two segmented controls (text, and icons with one icon-only segment), the buttons,
+//! the type scale and the controls in their states (`control_states`); and last, two panels that
+//! each read a value shared with that panel alone (`provide` and `inherited`).
 //!
 //! The page is a `scaffold` with a scrolled body: the top bar stays while the cards scroll, the
 //! dialogs are its overlays, outside the scroll view, so their scrim covers the page, and its
 //! snackbar host serves the snackbars. The spinner and the bar's sweep move only once a control
 //! starts them: the page is idle when opened, as every page is.
 
-use framebind_core::{Align, LiveRegion, Signal, View, signal};
+use framebind_core::{Align, LiveRegion, Signal, View, inherited, provide, signal};
 use framebind_widgets::{
-    ButtonVariant, ColorRole, DialogMotion, NoticeTone, SPACE, TypeRole, button, caption, card,
-    column, dialog, empty_state, icon, icon_button, icons, labelled, notice, progress_bar, row,
-    scaffold, segment, segmented, show_snackbar, show_when, snackbar, spinner, text,
+    ButtonVariant, ColorRole, DialogMotion, NoticeTone, RADIUS, SPACE, TypeRole, button, caption,
+    card, column, dialog, empty_state, icon, icon_button, icons, labelled, notice, progress_bar,
+    row, scaffold, segment, segmented, show_snackbar, show_when, snackbar, spinner, text,
 };
 
 use framebind_widget_pack_example::{MAX_STRENGTH, device_badge, sparkline, strength_meter};
@@ -44,7 +46,8 @@ pub(crate) fn screen(g: Gallery) -> impl View {
         segmented_card(),
         buttons_card(g),
         type_card(),
-        control_states::section(),
+        // These two share a slot as well.
+        column((control_states::section(), shared_value_card())).gap(SPACE.m),
     ))
     .top_bar(top_bar(g, "Widgets"))
     .scroll()
@@ -325,4 +328,45 @@ fn outside_card() -> impl View {
         device_badge(),
     ))
     .gap(SPACE.s)
+}
+
+/// The value a panel of [`shared_value_card`] shares with what is in it. A type of its own,
+/// since `inherited` finds a value by its type.
+struct SharedValue(Signal<u32>);
+
+/// Two panels side by side, each in a `provide` of its own with a value of the same type.
+/// "Change first" writes the first panel's signal, and the second panel stays as it is.
+fn shared_value_card() -> impl View {
+    let (first, second) = (signal(1_u32), signal(10_u32));
+    card((
+        card_header("Shared value", "one for each panel"),
+        row((
+            provide(SharedValue(first), || value_panel("First panel")),
+            provide(SharedValue(second), || value_panel("Second panel")),
+        ))
+        .gap(SPACE.s),
+        button("Change first")
+            .variant(ButtonVariant::Tonal)
+            .on_tap(move || first.set(first.get_untracked().saturating_add(1))),
+    ))
+    .gap(SPACE.s)
+}
+
+/// A panel that is given its name and no value.
+fn value_panel(name: &'static str) -> impl View {
+    column((caption(name), inherited_value()))
+        .gap(SPACE.xs)
+        .padding(SPACE.m)
+        .radius(RADIUS.m)
+        .background(ColorRole::Fill)
+        .grow(1.0)
+}
+
+/// The value of the panel this line is in.
+fn inherited_value() -> impl View {
+    let value = inherited::<SharedValue>().map(|shared| shared.0);
+    text(move || match value {
+        Some(value) => format!("Value {}", value.get()),
+        None => "No value".to_owned(),
+    })
 }

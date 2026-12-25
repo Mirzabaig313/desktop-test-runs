@@ -352,6 +352,13 @@ impl MetalBackend {
     pub(super) fn drop_after_failed_wait(self) {
         self.renderer.drop_after_failed_wait();
     }
+
+    /// The textures of the glass pass's targets.
+    pub(super) fn glass_textures(
+        &self,
+    ) -> Vec<Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLTexture>>> {
+        self.renderer.core.glass.textures()
+    }
 }
 
 impl PurgeOps for MetalBackend {
@@ -390,7 +397,10 @@ impl PurgeOps for MetalBackend {
         self.kept.wipe_scenes(keep_last);
     }
 
+    /// Metal keeps no damage state: every frame is drawn in full. What it keeps of the screen is the
+    /// glass pass's backdrops: they are zeroed and let go, here before the presents and again after
+    /// them, when the kept frame was drawn over new ones.
     fn forget_damage(&mut self) {
-        // Metal keeps no damage state: every frame is drawn in full.
+        self.renderer.core.release_glass_targets();
     }
 }

@@ -647,9 +647,9 @@ fn an_edit_without_a_field_wants_no_frame() {
 }
 
 /// The heap operations of a one-character commit through the export with an array built before
-/// the call: the core's own call of the edit (152) and the one string the export decodes the text
-/// into.
-const COMMIT_HEAP_OPS: u64 = 153;
+/// the call: the core's own call of the edit (56) and the one string the export decodes the text
+/// into. 153 before effect and memo reruns kept their lists' room (2026-12-17).
+const COMMIT_HEAP_OPS: u64 = 57;
 
 #[test]
 fn an_edit_counts_its_heap() {

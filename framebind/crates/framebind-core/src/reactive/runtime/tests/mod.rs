@@ -5,6 +5,8 @@ use super::MAX_FLUSH_ROUNDS;
 use crate::{FlushReport, Runtime, create_scope, effect, signal};
 
 mod app_local;
+mod inherited;
+mod room;
 
 #[test]
 fn set_inside_effect_runs_once_more() {

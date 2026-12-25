@@ -1,8 +1,11 @@
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 
-use framebind_core::plugin::{Outgoing, TestNative, Writer};
+use framebind_core::plugin::{Outgoing, PermissionState, TestNative, Writer};
 use framebind_core::{App, BuildCx, TextPainter, create_scope};
+use framebind_test::TestApp;
+use framebind_test::plugin::{assert_channel_contract, assert_channel_limit, assert_no_logging};
 use framebind_text::Font;
 
 use super::*;
@@ -240,41 +243,72 @@ fn ticks_arrive_only_while_listening() {
 
 #[test]
 fn the_channel_is_declared_as_the_manifest_says() {
-    let manifest = include_str!("../Cargo.toml");
+    assert_channel_contract(CHANNEL, include_str!("../Cargo.toml"));
     assert_eq!(CHANNEL.name(), "framebind.demo");
-    assert!(manifest.contains(&format!("channel = \"{}\"", CHANNEL.name())));
-    assert!(manifest.contains("sensitive = false"));
-    assert!(manifest.contains(&format!("max-message = {DEFAULT_MESSAGE_LIMIT}")));
+    assert!(!CHANNEL.is_sensitive());
+    assert_eq!(CHANNEL.message_limit(), DEFAULT_MESSAGE_LIMIT);
 }
 
-/// The limit `Channel::new` starts with, which `CHANNEL` keeps: `Channel` has no getter for it.
+/// The limit `Channel::new` starts with, which `CHANNEL` keeps (`Channel::message_limit` reads
+/// it): written as a number, so a changed default fails the tests that use it.
 const DEFAULT_MESSAGE_LIMIT: usize = 1 << 20;
 
 #[test]
 fn the_channel_is_not_sensitive_and_takes_one_mebibyte() {
-    let mut app = app();
-    let native = TestNative::install(&mut app);
-    let seen = log();
-    let (at_limit, over_limit) = (record(&seen), record(&seen));
-    app.update(|| {
-        CHANNEL.call(DEVICE_INFO, vec![0; DEFAULT_MESSAGE_LIMIT], |r| {
-            at_limit(r.map(|_| ()))
-        });
-        CHANNEL.call(DEVICE_INFO, vec![0; DEFAULT_MESSAGE_LIMIT + 1], |r| {
-            over_limit(r.map(|_| ()))
-        });
-    });
-    app.deliver_plugin();
-    let sent = native.take();
-    let [
-        Outgoing::Call {
-            sensitive, payload, ..
-        },
-    ] = sent.as_slice()
-    else {
-        panic!("only the message at the limit is sent");
-    };
-    assert!(!sensitive);
-    assert_eq!(payload.len(), DEFAULT_MESSAGE_LIMIT);
-    assert_eq!(*seen.borrow(), [Err(PluginError::TooLarge)]);
+    assert!(!CHANNEL.is_sensitive());
+    assert_eq!(CHANNEL.message_limit(), DEFAULT_MESSAGE_LIMIT);
+    assert_channel_limit(&mut TestApp::bare(), CHANNEL, DEVICE_INFO);
+}
+
+#[test]
+fn no_source_file_prints_or_logs() {
+    // A device's model and versions and the permission states never reach a console or a log
+    // (rule 7).
+    assert_no_logging(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &[]);
+}
+
+/// Each state's reply byte, as the Kotlin half writes it, read back to the state; `access` asks
+/// with `false` and `request_access` with `true`, on method 4.
+#[test]
+fn notification_access_decodes_each_state() {
+    let states = [
+        PermissionState::Granted,
+        PermissionState::Denied,
+        PermissionState::Blocked,
+        PermissionState::NotDeclared,
+    ];
+    for state in states {
+        for ask in [false, true] {
+            let mut app = app();
+            let native = TestNative::install(&mut app);
+            native.answer(CHANNEL.name(), move |m, p| {
+                assert_eq!(m, 4);
+                assert_eq!(p, [u8::from(ask)]);
+                Ok(vec![state.to_wire()])
+            });
+            let seen = log();
+            let s = record(&seen);
+            if ask {
+                app.update(|| request_access(s));
+            } else {
+                app.update(|| access(s));
+            }
+            app.deliver_plugin();
+            assert_eq!(*seen.borrow(), [Ok(state)]);
+        }
+    }
+}
+
+#[test]
+fn a_bad_state_reply_is_a_bad_message() {
+    for reply in [vec![], vec![0], vec![5], vec![1, 0]] {
+        let mut app = app();
+        let native = TestNative::install(&mut app);
+        native.answer(CHANNEL.name(), move |_, _| Ok(reply.clone()));
+        let seen = log();
+        let s = record(&seen);
+        app.update(|| request_access(s));
+        app.deliver_plugin();
+        assert_eq!(*seen.borrow(), [Err(PluginError::BadMessage)]);
+    }
 }

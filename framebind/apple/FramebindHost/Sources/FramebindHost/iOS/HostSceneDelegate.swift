@@ -33,6 +33,14 @@ import UIKit
 /// After every call into the host and after every frame it reads whether Back is possible
 /// (`afterCall`, `syncBack`), and the view's left-edge pan is on only then. The pan and the
 /// VoiceOver escape go to the host as back events.
+/// A delivery posted by the host's wake hook (a channel value, a `spawn` result or a
+/// picture that came from another thread at rest) ends with the same after-call step
+/// (`HostSession.onWake`).
+///
+/// The app's accessibility elements hang under the view (`connectAccessibility`): the view's two
+/// questions go to the session, and the after-call step begins with the flush that runs what the
+/// elements queued and posts UIKit's notifications.
+///
 /// `sceneDidEnterBackground` hides the app and `sceneWillEnterForeground` shows it. On
 /// `sceneDidDisconnect` it stops the driver and ends the host first and releases the view after.
 class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -42,6 +50,10 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var driver: FrameDriver?
     private var hostView: HostView?
     private var displaySettings: DisplaySettings?
+    private var assistiveTechnology: AssistiveTechnology?
+    /// The context of Rust's accessibility hook, which keeps only its address: it goes after the
+    /// host ends.
+    private var accessibilityHook: AccessibilityHook?
     private var layerAttached = false
     /// The display scale the last `config` call sent, so a later layout sends it again only when
     /// the scale changed (a window moved to a screen of another density).
@@ -86,6 +98,9 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
                 return self.afterFrame()
             }
             self.driver = driver
+            // A value from another thread at rest: the delivery its wake posted ends with the
+            // after-call step, as a touch does, so a wanted frame unpauses the link.
+            session.onWake = { [weak self] wanted in self?.afterCall(wanted) }
             view.onTouch = { [weak self] sample in
                 guard let session = self?.session else { return }
                 self?.afterCall(session.touch(sample))
@@ -139,6 +154,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
             view.onLayout = { [weak self] width, height, scale in
                 self?.layout(widthPixels: width, heightPixels: height, scale: scale)
             }
+            connectAccessibility(session, view)
             hostView = view
             controller.view = view
         } else {
@@ -165,6 +181,10 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneWillEnterForeground(_ scene: UIScene) {
         guard let session, let driver else { return }
         session.setForeground(true)
+        // The move to the background dropped the tree. With VoiceOver running it is built again
+        // now, so an announcement made before UIKit's first question is spoken. With none running
+        // nothing is said: a tree UIKit asked for on its own stays on.
+        if layerAttached, AssistiveTechnology.isRunning { session.accessibilityAppear(running: true) }
         driver.scheduleFrame(true)
         syncBack()
     }
@@ -180,8 +200,13 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         driver = nil
         displaySettings?.stop()
         displaySettings = nil
+        assistiveTechnology?.stop()
+        assistiveTechnology = nil
         session?.destroy()
         session = nil
+        accessibilityHook = nil
+        hostView?.onAccessibilityElements = nil
+        hostView?.onAccessibilityHitTest = nil
         hostView?.onLayout = nil
         hostView?.onTraitChange = nil
         hostView?.pageColor = nil
@@ -209,22 +234,46 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var inFrame = false
     private var frameOwed = false
 
-    /// What every call into the host ends with: the platform requests the call queued, carried
-    /// out, then the frame it asked for, then whether Back is possible, since a tap or a frame may
-    /// have pushed or popped a page.
+    /// Connects the app's accessibility elements to `view`: its address and the hook to Rust,
+    /// UIKit's two questions to the session, and the system's assistive technologies to
+    /// `accessibilityAppear`, which the first layout with a layer also calls.
+    private func connectAccessibility(_ session: HostSession, _ view: HostView) {
+        let hook = AccessibilityHook { [weak self] in self?.afterCall(false) }
+        accessibilityHook = hook
+        if !session.attachAccessibility(view: view, hook: AccessibilityHook.call, context: hook) {
+            // Only a mistake in this file is refused here: the app then runs with no elements.
+            if HostSession.isCheckRun { session.failCheck() }
+            assertionFailure("the accessibility attach was refused")
+        }
+        view.onAccessibilityElements = { [weak self] in self?.session?.accessibilityElements() }
+        view.onAccessibilityHitTest = { [weak self] point in
+            self?.session?.accessibilityHitTest(x: Double(point.x), y: Double(point.y))
+        }
+        let technology = AssistiveTechnology()
+        technology.start { [weak self] in
+            self?.session?.accessibilityAppear(running: AssistiveTechnology.isRunning)
+        }
+        assistiveTechnology = technology
+    }
+
+    /// What every call into the host ends with: the accessibility flush, then the platform
+    /// requests the call or the flush queued, carried out (a field an accessibility action
+    /// focused gets the keyboard in this turn), then the frame either asked for, then whether Back
+    /// is possible, since a tap or a frame may have pushed or popped a page.
     private func afterCall(_ wanted: Bool) {
+        let flushed = session?.flushAccessibility() ?? false
         if let session { hostView?.drainRequests(session) }
         if inFrame {
-            frameOwed = frameOwed || wanted
+            frameOwed = frameOwed || wanted || flushed
         } else {
-            driver?.scheduleFrame(wanted)
+            driver?.scheduleFrame(wanted || flushed)
         }
         syncBack()
         hostView?.syncCursor()
     }
 
-    /// The after-call step of a frame, which runs the drain and follows Back. True when the drain
-    /// asked for another frame.
+    /// The after-call step of a frame, which runs the flush and the drain and follows Back. True
+    /// when one of them asked for another frame.
     private func afterFrame() -> Bool {
         inFrame = true
         frameOwed = false
@@ -254,6 +303,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
             hostView.takeKeyboardIfFree()
             if HostSession.isCheckRun { session.startCheckTimer() }
             driver.drawNow()
+            // VoiceOver running at launch gets the tree with no question and no notification.
+            session.accessibilityAppear(running: AssistiveTechnology.isRunning)
         } else if HostSession.isCheckRun {
             session.failCheck()
         }
@@ -278,6 +329,37 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         label.textColor = .label
         label.backgroundColor = .systemBackground
         return label
+    }
+}
+
+/// The assistive technologies the system reports as running: VoiceOver and Switch Control.
+/// `start` calls back on the main queue after one starts or stops. The others do not say that
+/// they run (Voice Control, Full Keyboard Access; for Speak Screen UIKit reports the setting, not
+/// the speaking), and UIKit's first question for the elements stands for them.
+private final class AssistiveTechnology {
+    private var observers: [NSObjectProtocol] = []
+
+    deinit { stop() }
+
+    /// Whether one of them runs now.
+    static var isRunning: Bool {
+        UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+    }
+
+    func start(onChange: @escaping () -> Void) {
+        let names: [Notification.Name] = [
+            UIAccessibility.voiceOverStatusDidChangeNotification,
+            UIAccessibility.switchControlStatusDidChangeNotification,
+        ]
+        observers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in onChange() }
+        }
+    }
+
+    /// Stops the callbacks.
+    func stop() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
     }
 }
 #endif

@@ -13,12 +13,17 @@ use std::ops::Range;
 
 use bytemuck::Pod;
 
-use crate::damage::{Damage, DamageTracker, FrameFacts, FrameWalk, InstanceSink, walk_scene};
+use crate::damage::{
+    Damage, DamageTracker, FrameFacts, FrameWalk, InstanceSink, PlacedGlass, walk_scene,
+};
+use crate::draw_plan::GlassForm;
 use crate::geometry::{Rect, Size};
 use crate::instances::{
-    ColorGlyphInstance, GlyphInstance, LineInstance, OpaqueInstance, PictureInstance, QuadInstance,
-    ShadowInstance, sequence_offset,
+    ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, OpaqueInstance,
+    PLACED_GLASS_SEQUENCE, PictureInstance, QuadInstance, ShadowInstance, glass_fallback_of,
+    sequence_offset,
 };
+use crate::pipelines::{GLASS_LAYOUT, QUAD_LAYOUT};
 use crate::scene::{Bounds, Kind, Scene, kind_index};
 
 use self::opaque::{FrameOrdering, Run, Sequencer, Splitter};
@@ -26,14 +31,21 @@ use self::opaque::{FrameOrdering, Run, Sequencer, Splitter};
 /// Instance arrays start on 16 bytes (their strides are multiples of 16).
 const INSTANCE_ALIGN: u64 = 16;
 
-/// Instance arrays in ring order: shadows, quads, pictures, lines, glyphs, color glyphs (the
-/// scene's kinds), then the opaque path's interiors ([`OPAQUE_ARRAY`]). The picture array is
-/// always empty: no backend draws pictures, so none is packed.
-pub(crate) const ARRAYS: usize = crate::scene::INSTANCE_KINDS + 1;
+/// Instance arrays in ring order: shadows, glass, quads, pictures, lines, glyphs, color glyphs
+/// (the scene's kinds), then the opaque path's interiors ([`OPAQUE_ARRAY`]) and the surfaces drawn
+/// as glass ([`PLACED_GLASS_ARRAY`]). The glass array holds every surface's fallback quad, a
+/// [`QuadInstance`] ([`glass_fallback_of`]): the main pass draws it for a surface that is not drawn
+/// as glass, and a later glass layer's backdrop for any. The picture array is always empty: no
+/// backend draws pictures, so none is packed.
+pub(crate) const ARRAYS: usize = crate::scene::INSTANCE_KINDS + 2;
 
-/// The index of the interiors' array: the last, so the six scene arrays keep their offsets.
+/// The index of the interiors' array: after the seven scene arrays, so they keep their offsets.
 /// It is empty unless the frame is packed split ([`pack_split`]).
 pub(crate) const OPAQUE_ARRAY: usize = crate::scene::INSTANCE_KINDS;
+
+/// The index of the array of the surfaces drawn as glass, a [`GlassInstance`] each with its place in
+/// the backdrop target: the last. It is empty unless the frame's [`GlassForm`] runs the glass pass.
+pub(crate) const PLACED_GLASS_ARRAY: usize = crate::scene::INSTANCE_KINDS + 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ring {
@@ -151,22 +163,34 @@ pub(crate) type Tracking<'a> = (&'a mut DamageTracker, FrameFacts);
 /// The size of each array's instance, in ring order.
 const STRIDES: [u64; ARRAYS] = [
     size_of::<ShadowInstance>() as u64,
+    // A glass surface's fallback quad.
+    size_of::<QuadInstance>() as u64,
     size_of::<QuadInstance>() as u64,
     size_of::<PictureInstance>() as u64,
     size_of::<LineInstance>() as u64,
     size_of::<GlyphInstance>() as u64,
     size_of::<ColorGlyphInstance>() as u64,
     size_of::<OpaqueInstance>() as u64,
+    size_of::<GlassInstance>() as u64,
 ];
 
-/// How many instances of each scene array `scene` has, and `opaque` interiors, in ring order;
-/// none for the pictures, which no backend draws.
-fn wanted_counts(scene: &Scene, opaque: u32) -> [u32; ARRAYS] {
+// The draw plan draws the glass array with the quad pipeline and the placed array with the glass
+// one; each steps by its layout's stride.
+const _: () = assert!(STRIDES[Kind::Glass.index()] == QUAD_LAYOUT.stride as u64);
+const _: () = assert!(STRIDES[PLACED_GLASS_ARRAY] == GLASS_LAYOUT.stride as u64);
+
+/// How many instances of each scene array `scene` has, `opaque` interiors, and the surfaces `glass`
+/// draws as glass, in ring order; none for the pictures, which no backend draws.
+fn wanted_counts(scene: &Scene, opaque: u32, glass: GlassForm<'_>) -> [u32; ARRAYS] {
     let mut counts = scene
         .instance_counts()
         .map(|n| u32::try_from(n).unwrap_or(u32::MAX));
     counts[kind_index(Kind::Picture)] = 0;
-    std::array::from_fn(|k| counts.get(k).copied().unwrap_or(opaque))
+    std::array::from_fn(|k| match k {
+        OPAQUE_ARRAY => opaque,
+        PLACED_GLASS_ARRAY => glass.placed_count(),
+        k => counts[k],
+    })
 }
 
 /// How many of `wants` a frame's slice of `ring` keeps ([`fit`]), in ring order.
@@ -179,13 +203,18 @@ fn kept_counts(ring: &Ring, wants: [u32; ARRAYS]) -> [u32; ARRAYS] {
 
 /// How many instances of each array `scene` has, and how many of them a frame's slice of `ring`
 /// keeps ([`fit`]), in ring order. The scene is not split, so the opaque array holds none.
-fn wanted_and_kept(ring: &Ring, scene: &Scene) -> ([u32; ARRAYS], [u32; ARRAYS]) {
-    let wants = wanted_counts(scene, 0);
+fn wanted_and_kept(
+    ring: &Ring,
+    scene: &Scene,
+    glass: GlassForm<'_>,
+) -> ([u32; ARRAYS], [u32; ARRAYS]) {
+    let wants = wanted_counts(scene, 0, glass);
     (wants, kept_counts(ring, wants))
 }
 
 /// How many of `scene`'s lines a frame's slice of `ring` keeps: the count `pack_with` writes
-/// for the line array when the slice exists. The line router is bounded by it.
+/// for the line array when the slice exists. The line router is bounded by it. The surfaces drawn as
+/// glass come after every line, so they take no room from one.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -194,20 +223,22 @@ fn wanted_and_kept(ring: &Ring, scene: &Scene) -> ([u32; ARRAYS], [u32; ARRAYS])
     )
 )]
 pub(crate) fn kept_line_count(ring: &Ring, scene: &Scene) -> u32 {
-    wanted_and_kept(ring, scene).1[kind_index(Kind::Line)]
+    wanted_and_kept(ring, scene, GlassForm::Fallback).1[kind_index(Kind::Line)]
 }
 
 /// Writes `scene`'s instances back to back into frame `frame`'s slice of `ring`, through
 /// `write(offset, bytes)` one instance at a time, dropping from the end of each array what does
 /// not fit (see [`fit`]). Nothing is collected first, so a frame allocates nothing here. This is
-/// the packing with the partial redraw stage off: no instance is hashed.
+/// the packing with the partial redraw stage off: no instance is hashed. `glass` says how the glass
+/// surfaces are drawn.
 pub(crate) fn pack_instances(
     ring: &Ring,
     frame: u32,
     scene: &Scene,
+    glass: GlassForm<'_>,
     write: impl FnMut(u64, &[u8]),
 ) -> Packed {
-    pack_with(ring, frame, scene, None, write)
+    pack_with(ring, frame, (scene, glass), None, write)
 }
 
 /// [`pack_instances`], and with a `tracking` also each instance's hash for the damage
@@ -231,11 +262,11 @@ pub(crate) fn pack_instances(
 pub(crate) fn pack_with(
     ring: &Ring,
     frame: u32,
-    scene: &Scene,
+    (scene, glass): (&Scene, GlassForm<'_>),
     tracking: Option<Tracking<'_>>,
     mut write: impl FnMut(u64, &[u8]),
 ) -> Packed {
-    let (wants, counts) = wanted_and_kept(ring, scene);
+    let (wants, counts) = wanted_and_kept(ring, scene, glass);
     let Some(range) = ring.slice(frame, arrays_bytes(&counts), INSTANCE_ALIGN) else {
         let damage = tracking.map(|tracking| unhashed_frame(scene, tracking));
         return Packed {
@@ -256,14 +287,14 @@ pub(crate) fn pack_with(
         Some((tracker, facts)) if counts == wants && !skipped => {
             let instances = scene.instance_counts().iter().sum();
             let walk = Some(tracker.begin(facts, instances));
-            pack_in_draw_order(scene, walk, None, None, starts, &mut write)
+            pack_in_draw_order((scene, glass), walk, None, None, starts, &mut write)
         }
         Some(tracking) => {
-            put_by_kind(scene, starts, counts, &mut write);
+            put_by_kind((scene, glass), starts, counts, &mut write);
             Some(unhashed_frame(scene, tracking))
         }
         None => {
-            put_by_kind(scene, starts, counts, &mut write);
+            put_by_kind((scene, glass), starts, counts, &mut write);
             None
         }
     };
@@ -303,13 +334,14 @@ fn unhashed_frame(scene: &Scene, (tracker, facts): Tracking<'_>) -> Damage {
 
 /// Writes each kind's kept instances from its start offset, kind by kind.
 fn put_by_kind(
-    scene: &Scene,
+    (scene, glass_form): (&Scene, GlassForm<'_>),
     starts: [u64; ARRAYS],
     counts: [u32; ARRAYS],
     write: &mut impl FnMut(u64, &[u8]),
 ) {
-    let [shadows, quads, lines, glyphs, color_glyphs] = [
+    let [shadows, glass, quads, lines, glyphs, color_glyphs] = [
         Kind::Shadow,
+        Kind::Glass,
         Kind::Quad,
         Kind::Line,
         Kind::Glyph,
@@ -318,6 +350,8 @@ fn put_by_kind(
     .map(|kind| (counts[kind_index(kind)], starts[kind_index(kind)]));
     // No picture is packed (`wanted_counts`).
     put(scene.shadow_instances(), shadows.0, shadows.1, write);
+    let fallbacks = scene.glass.iter().map(glass_fallback_of);
+    put(fallbacks, glass.0, glass.1, write);
     put(scene.quad_instances(), quads.0, quads.1, write);
     put(scene.line_instances(), lines.0, lines.1, write);
     put(scene.glyph_instances(), glyphs.0, glyphs.1, write);
@@ -327,6 +361,9 @@ fn put_by_kind(
         color_glyphs.1,
         write,
     );
+    let placed = glass_form.placed_instances(scene);
+    let at = PLACED_GLASS_ARRAY;
+    put(placed, counts[at], starts[at], write);
 }
 
 /// Writes the first `count` of `items` from byte offset `start` on.
@@ -348,7 +385,7 @@ fn put<T: Pod>(
 /// `split`, and returns the frame's damage (`None` without a walk). Every instance fits: the
 /// caller checked.
 fn pack_in_draw_order(
-    scene: &Scene,
+    (scene, glass): (&Scene, GlassForm<'_>),
     walk: Option<FrameWalk<'_>>,
     sequencer: Option<Sequencer>,
     split: Option<Splitter<'_>>,
@@ -362,7 +399,7 @@ fn pack_in_draw_order(
         next: starts,
         write,
     };
-    walk_scene(&mut packer, scene);
+    walk_scene(&mut packer, scene, glass);
     if let Some(split) = &mut packer.split {
         split.finish();
     }
@@ -377,7 +414,8 @@ struct DrawOrderPacker<'a, W> {
     walk: Option<FrameWalk<'a>>,
     sequencer: Option<Sequencer>,
     split: Option<Splitter<'a>>,
-    /// The next byte offset to write, per array. The opaque array's slot is the splitter's.
+    /// The next byte offset to write, per array; the placed array's stays at its start, as each
+    /// surface has its slot there. The opaque array's slot is the splitter's.
     next: [u64; ARRAYS],
     write: &'a mut W,
 }
@@ -420,17 +458,22 @@ impl<W: FnMut(u64, &[u8])> DrawOrderPacker<'_, W> {
     /// them where the kind has room for it.
     fn put_plain(&mut self, kind: Kind, bytes: &[u8], number: Option<u32>) {
         let k = kind_index(kind);
-        match number.and_then(|number| sequence_offset(kind).map(|at| (number, at))) {
-            Some((number, at)) => {
-                let mut stamped = [0_u8; MAX_STAMPED_BYTES];
-                let stamped = &mut stamped[..bytes.len()];
-                stamped.copy_from_slice(bytes);
-                stamped[at..at + size_of::<u32>()].copy_from_slice(&number.to_ne_bytes());
-                (self.write)(self.next[k], stamped);
-            }
-            None => (self.write)(self.next[k], bytes),
-        }
+        self.put_stamped(self.next[k], bytes, number.zip(sequence_offset(kind)));
         self.next[k] += bytes.len() as u64;
+    }
+
+    /// Writes `bytes` at byte offset `to`, with a number stamped into them when `stamp` gives one and
+    /// its place.
+    fn put_stamped(&mut self, to: u64, bytes: &[u8], stamp: Option<(u32, usize)>) {
+        let Some((number, at)) = stamp else {
+            (self.write)(to, bytes);
+            return;
+        };
+        let mut stamped = [0_u8; MAX_STAMPED_BYTES];
+        let stamped = &mut stamped[..bytes.len()];
+        stamped.copy_from_slice(bytes);
+        stamped[at..at + size_of::<u32>()].copy_from_slice(&number.to_ne_bytes());
+        (self.write)(to, stamped);
     }
 }
 
@@ -447,17 +490,34 @@ impl<W: FnMut(u64, &[u8])> InstanceSink for DrawOrderPacker<'_, W> {
             walk.instance(kind, instance, clip, reach);
         }
     }
+
+    /// Writes both forms: the fallback quad at the glass array's next slot, and the surface at its
+    /// slot of the placed array, each with the surface's one number.
+    fn placed_glass(&mut self, surface: &PlacedGlass, clip: Rect, reach: Option<Bounds>) {
+        let number = self.sequencer.as_mut().map(|s| s.number_for(Kind::Glass));
+        if let Some(split) = &mut self.split {
+            split.other_kind();
+        }
+        self.put_plain(Kind::Glass, bytemuck::bytes_of(&surface.fallback), number);
+        let slot = u64::from(surface.slot) * STRIDES[PLACED_GLASS_ARRAY];
+        let to = self.next[PLACED_GLASS_ARRAY] + slot;
+        let stamp = number.map(|number| (number, PLACED_GLASS_SEQUENCE));
+        self.put_stamped(to, bytemuck::bytes_of(&surface.instance), stamp);
+        if let Some(walk) = &mut self.walk {
+            walk.placed_glass(surface, clip, reach);
+        }
+    }
 }
 
-/// The largest instance a packer stamps a number into: the quad's, the biggest of the kinds.
-const MAX_STAMPED_BYTES: usize = size_of::<QuadInstance>();
+/// The largest instance a packer stamps a number into: the glass surface's, the biggest of the kinds.
+const MAX_STAMPED_BYTES: usize = size_of::<GlassInstance>();
 
-/// [`pack_with`], with each shadow, quad, line and colour glyph carrying its paint-order number
-/// ([`Sequencer`]), for the opaque path's depth test. The instances are written in the
-/// scene's draw order, so the numbers rise in paint order whichever array an instance is in; the
-/// bytes are the ones [`pack_with`] writes except the numbers. The damage hash covers an
-/// instance without its number (equal hashes in a position mean equal kinds before it, which
-/// fix every number).
+/// [`pack_with`], with each shadow, glass fallback, quad, line and colour glyph carrying its
+/// paint-order number ([`Sequencer`]), for the opaque path's depth test. The instances are
+/// written in the scene's draw order, so the numbers rise in paint order whichever array an
+/// instance is in; the bytes are the ones [`pack_with`] writes except the numbers. The damage
+/// hash covers an instance without its number (equal hashes in a position mean equal kinds
+/// before it, which fix every number).
 ///
 /// A frame that does not fit its slice (instances dropped, or no slice) is packed by
 /// [`pack_with`], with no numbers and [`Packed::sequenced`] false: dropping from the end of each
@@ -469,20 +529,20 @@ const MAX_STAMPED_BYTES: usize = size_of::<QuadInstance>();
 pub(crate) fn pack_sequenced(
     ring: &Ring,
     frame: u32,
-    scene: &Scene,
+    (scene, glass): (&Scene, GlassForm<'_>),
     tracking: Option<Tracking<'_>>,
     mut write: impl FnMut(u64, &[u8]),
 ) -> Packed {
-    let (wants, counts) = wanted_and_kept(ring, scene);
+    let (wants, counts) = wanted_and_kept(ring, scene, glass);
     let slice = ring.slice(frame, arrays_bytes(&counts), INSTANCE_ALIGN);
     let Some(range) = slice.filter(|_| counts == wants) else {
-        return pack_with(ring, frame, scene, tracking, write);
+        return pack_with(ring, frame, (scene, glass), tracking, write);
     };
     let starts = array_starts(range.start, &counts);
     let instances = scene.instance_counts().iter().sum();
     let walk = tracking.map(|(tracker, facts)| tracker.begin(facts, instances));
     let sequencer = Some(Sequencer::new());
-    let damage = pack_in_draw_order(scene, walk, sequencer, None, starts, &mut write);
+    let damage = pack_in_draw_order((scene, glass), walk, sequencer, None, starts, &mut write);
     Packed {
         arrays: std::array::from_fn(|k| (starts[k], counts[k])),
         dropped: false,
@@ -498,6 +558,8 @@ pub(crate) fn pack_sequenced(
 pub(crate) struct SplitFrame<'a> {
     /// The frame's scene.
     pub(crate) scene: &'a Scene,
+    /// How its glass surfaces are drawn.
+    pub(crate) glass: GlassForm<'a>,
     /// The surface's size, for the snapped clips the cut needs.
     pub(crate) surface: Size,
     /// [`FrameOrdering::Depth`]: numbered, the opaque array nearest first, runs ended only by
@@ -537,6 +599,7 @@ pub(crate) fn pack_split(
 ) -> Packed {
     let SplitFrame {
         scene,
+        glass,
         surface,
         ordering,
     } = split;
@@ -545,13 +608,13 @@ pub(crate) fn pack_split(
         "a frame past MAX_DEPTH_SEQUENCE numbers cannot be ordered by depth"
     );
     let pieces = opaque::count_pieces(scene, surface);
-    let mut wants = wanted_counts(scene, pieces.interiors);
+    let mut wants = wanted_counts(scene, pieces.interiors, glass);
     wants[kind_index(Kind::Quad)] = pieces.quads;
     let counts = kept_counts(ring, wants);
     let slice = ring.slice(frame, arrays_bytes(&counts), INSTANCE_ALIGN);
     let Some(range) = slice.filter(|_| counts == wants) else {
         runs.clear();
-        let mut packed = pack_with(ring, frame, scene, tracking, write);
+        let mut packed = pack_with(ring, frame, (scene, glass), tracking, write);
         packed.split_skipped = true;
         return packed;
     };
@@ -567,7 +630,14 @@ pub(crate) fn pack_split(
         pieces.interiors,
         runs,
     );
-    let damage = pack_in_draw_order(scene, walk, sequencer, Some(splitter), starts, &mut write);
+    let damage = pack_in_draw_order(
+        (scene, glass),
+        walk,
+        sequencer,
+        Some(splitter),
+        starts,
+        &mut write,
+    );
     Packed {
         arrays: std::array::from_fn(|k| (starts[k], counts[k])),
         dropped: false,

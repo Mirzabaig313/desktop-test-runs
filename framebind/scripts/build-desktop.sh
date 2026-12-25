@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build and check the gallery for a desktop OS (desktop spec section 17.3).
 # Usage: build-desktop.sh linux|windows [debug|release] [--target <triple>] [--check] [--allow-screenshots]
+#        [--codegen forge|llvm]
 #   linux      cargo build -p framebind-gallery-desktop (--target x86_64-unknown-linux-gnu or
 #              aarch64-unknown-linux-gnu; default the machine's own), then readelf -d on the binary:
 #              every NEEDED library is on allowed_libraries below, because the host loads the rest
@@ -8,6 +9,12 @@
 #              is among them, so an output this script cannot read never passes. It needs a
 #              Linux machine with binutils: the container of scripts/desktop/run-container.sh. It
 #              looks readelf up before cargo runs (READELF names another one).
+#   --codegen  linux only, for one build; without it, the codegen line of scripts/forge/pin.txt. With
+#              forge the script runs scripts/forge-pin.sh check, builds for a named target through
+#              scripts/forge-rustc.sh with LTO off into <target folder>/forge, and then runs
+#              scripts/forge-units.sh check: a crate not compiled by forge fails (spec
+#              docs/specs/2026-12-14-forge-codegen.md, section 4.5). With llvm, cargo's arguments
+#              and environment are the caller's.
 #   --check    linux only: runs the binary with --check for up to 20 s (BUILD_DESKTOP_TIMEOUT_S)
 #              and passes once the run's log holds a presented= line with a count of 1 or more and,
 #              after it, a rest line whose two counters read 0 (read_check_verdict), and the run
@@ -27,7 +34,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 linux|windows [debug|release] [--target <triple>] [--check] [--allow-screenshots]" >&2
+  echo "usage: $0 linux|windows [debug|release] [--target <triple>] [--check] [--allow-screenshots] [--codegen forge|llvm]" >&2
   exit 64
 }
 
@@ -51,6 +58,7 @@ if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then
   shift
 fi
 target=""
+codegen=""
 check=0
 allow_screenshots=0
 while [ $# -gt 0 ]; do
@@ -58,6 +66,11 @@ while [ $# -gt 0 ]; do
     --target)
       if [ $# -lt 2 ] || [ -n "$target" ]; then usage; fi
       target="$2"
+      shift
+      ;;
+    --codegen)
+      if [ $# -lt 2 ] || [ -n "$codegen" ] || [ "$route" != linux ]; then usage; fi
+      case "$2" in forge | llvm) codegen="$2" ;; *) usage ;; esac
       shift
       ;;
     --check)
@@ -88,6 +101,8 @@ if [[ ! "$exit_timeout_s" =~ ^[0-9]+$ ]] || [ "$exit_timeout_s" = 0 ]; then usag
 
 framebind_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$framebind_dir"
+# shellcheck source=forge-pin.sh
+. "$framebind_dir/scripts/forge-pin.sh"
 export CARGO_INCREMENTAL=0
 rel_out="target/desktop/$route"
 out_dir="$framebind_dir/$rel_out"
@@ -238,19 +253,71 @@ check_libraries() {
   echo "ok readelf"
 }
 
+# cargo build of the gallery with the script's profile and target.
+cargo_build() {
+  local target_flag=()
+  if [ -n "$target" ]; then target_flag=(--target "$target"); fi
+  cargo build --locked -p framebind-gallery-desktop ${release_flag[@]+"${release_flag[@]}"} ${target_flag[@]+"${target_flag[@]}"}
+}
+
+# cargo_build through forge's wrapper with plugin $1, in a subshell so nothing else sees the
+# variables, and without the inherited ones that change the code forge writes with no error.
+forge_cargo_build() (
+  # shellcheck disable=SC2119 # no FORGE_* name is kept, so there is none to pass
+  if ! forge_unset_internal || ! forge_unset_knobs; then
+    forge_unset_refusal "FORGE_ or __FORGE_"
+    exit 2
+  fi
+  unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTC_WORKSPACE_WRAPPER \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS
+  export RUSTC_WRAPPER="$framebind_dir/scripts/forge-rustc.sh" FRAMEBIND_FORGE_PLUGIN="$1" \
+    CARGO_PROFILE_RELEASE_LTO=false CARGO_TARGET_DIR="$target_dir"
+  cargo_build
+)
+
+# The build on forge: the pin, cargo, then every crate of the binary. It sets target, since the
+# wrapper picks forge by --target, and target_dir, a folder of its own.
+build_on_forge() {
+  local home plugin status=0
+  target="${target:-$(uname -m)-unknown-linux-gnu}"
+  if ! is_forge_triple "$target"; then
+    echo "error: no forge build for $target (--codegen llvm builds without forge)" >&2
+    exit 2
+  fi
+  case "$target_dir" in /*) ;; *) target_dir="$framebind_dir/$target_dir" ;; esac
+  target_dir="$target_dir/forge"
+  scripts/forge-pin.sh check >"$out_dir/forge-pin.log" 2>&1 || tool_failed forge-pin
+  echo "ok forge-pin"
+  home="$(forge_home)"
+  plugin="$(pin_required plugin)"
+  forge_cargo_build "$home/$plugin" >"$out_dir/cargo.log" 2>&1 || tool_failed cargo
+  scripts/forge-units.sh check "$target_dir/framebind-forge-units.log" "$target" framebind-gallery-desktop \
+    "$profile" >"$out_dir/forge-units.log" 2>&1 || status=$?
+  case "$status" in
+    0) tail -n 1 "$out_dir/forge-units.log" ;;
+    1) check_failed "a crate of the binary was not compiled by forge (see $rel_out/forge-units.log)" ;;
+    *) tool_failed forge-units ;;
+  esac
+}
+
 build_linux() {
-  local target_flag=() binary_dir
+  local target_dir="${CARGO_TARGET_DIR:-$framebind_dir/target}"
   readelf="${READELF:-readelf}"
   if ! command -v "$readelf" >/dev/null 2>&1; then
     echo "error: readelf not found: the linux route runs on Linux with binutils (scripts/desktop/run-container.sh)" >&2
     exit 2
   fi
-  if [ -n "$target" ]; then target_flag=(--target "$target"); fi
-  cargo build --locked -p framebind-gallery-desktop ${release_flag[@]+"${release_flag[@]}"} ${target_flag[@]+"${target_flag[@]}"} \
-    >"$out_dir/cargo.log" 2>&1 || tool_failed cargo
+  # A machine forge has no plugin for has no pin of its own, and builds on LLVM.
+  case "${codegen:=$(pin_value codegen || echo llvm)}" in
+    forge) build_on_forge ;;
+    llvm) cargo_build >"$out_dir/cargo.log" 2>&1 || tool_failed cargo ;;
+    *)
+      echo "error: scripts/forge/pin.txt: codegen is neither forge nor llvm" >&2
+      exit 2
+      ;;
+  esac
   echo "ok cargo"
-  binary_dir="${CARGO_TARGET_DIR:-$framebind_dir/target}/${target:+$target/}$profile"
-  binary="$binary_dir/framebind-gallery-desktop"
+  binary="$target_dir/${target:+$target/}$profile/framebind-gallery-desktop"
   if [ ! -f "$binary" ]; then check_failed "cargo made no binary at $binary"; fi
   check_libraries
   if [ "$allow_screenshots" = 1 ]; then echo "screenshots: nothing to set on Linux"; fi

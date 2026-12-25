@@ -3,8 +3,14 @@ name = "framebind-windows"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 license.workspace = true
+description = "The Windows host of Framebind: runs a Framebind app in a Win32 window."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "windows", "win32", "window", "ui"]
+categories = ["gui", "os::windows-apis"]
 
 # The Windows host (`rlib`): Win32, over `framebind-host`. An app reaches it through
 # `framebind-desktop`, whose manifest depends on it for `target_os = "windows"` only. It builds
@@ -20,6 +26,30 @@ framebind-core = { path = "../framebind-core", version = "0.1.0" }
 framebind-host = { path = "../framebind-host", version = "0.1.0" }
 # The Vulkan backend's `PlatformSurface` port, which the Win32 surface implements, and its `ash`.
 framebind-render = { path = "../framebind-render", version = "0.1.0" }
+# `FontCollection` and its chain, which the system's fonts are built into.
+framebind-text = { path = "../framebind-text", version = "0.1.0" }
+
+# The Win32 and DirectWrite calls: Windows only (D-SCOPE-11). Each feature is a module of bindings,
+# with the calls that need it.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",                # the handles, results and messages' numbers of every call
+    "Win32_Globalization",             # GetUserDefaultLocaleName
+    "Win32_Graphics_DirectWrite",      # the system's fonts and their fallback
+    "Win32_Graphics_Dwm",              # DwmFlush
+    "Win32_Graphics_Gdi",              # WNDCLASSEXW's brush, with which RegisterClassExW comes
+    "Win32_Security",                  # the attributes CreateEventW and CreateWaitableTimerExW take
+    "Win32_Storage_FileSystem",        # GetDriveTypeW, whether a font is on a disk of this machine
+    "Win32_System_Com",                # CoInitializeEx, the UI thread's apartment
+    "Win32_System_Diagnostics_Debug",  # ReadProcessMemory, for an address in a message; OutputDebugStringW
+    "Win32_System_LibraryLoader",      # GetModuleHandleW, LoadLibraryExW, GetProcAddress
+    "Win32_System_Performance",        # QueryPerformanceCounter
+    "Win32_System_RemoteDesktop",      # WTSRegisterSessionNotification, the session lock's messages
+    "Win32_System_SystemInformation",  # GetSystemWindowsDirectoryW
+    "Win32_System_Threading",          # the wake, release and timer handles; GetProcessTimes
+    "Win32_UI_HiDpi",                  # the DPI awareness and the window's DPI
+    "Win32_UI_WindowsAndMessaging",    # the window, its messages and the loop's wait
+] }
 
 [dev-dependencies]
 # The tests give `run` the widget gallery as their app.

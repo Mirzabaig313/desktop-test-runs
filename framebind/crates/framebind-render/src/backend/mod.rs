@@ -216,12 +216,23 @@ impl Drop for PictureUpload {
 
 /// One step of an upload stream: a glyph atlas's step, each atlas with its own stream told apart
 /// by [`TextureUpload::atlas`], or a picture slot's step ([`TextureUpload::Picture`]). An atlas's
-/// stream starts with a resize, and every resize is followed by a full-atlas region or a clear.
+/// stream starts with a resize, and a resize makes a new texture whose every texel is zero.
+///
+/// **A backend must zero that texture itself**, as graphics APIs hand out memory with what was in
+/// it: after a resize the stream sends only the texels that are not zero. A new atlas sends its
+/// glyphs, a grown one its old, smaller square. A backend that leaves the rest as it was shows old
+/// memory in place of empty texels.
+///
+/// A region may overlap one before it in the same frame (the old square, then a glyph in its free
+/// room): the later one wins. An API that leaves the order of the regions of one copy command open,
+/// or does not allow them to overlap, as Vulkan, needs a command of its own for the later one.
+///
 /// The grey atlas keeps the variant names it had before the color atlas existed.
 #[derive(PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TextureUpload {
-    /// (Re)create the square grey atlas with this side in pixels.
+    /// (Re)create the square grey atlas with this side in pixels. The backend sets every texel of
+    /// it to zero; no region or clear that covers it need follow.
     Resize(u32),
     /// Tightly packed R8 rows of width `w` for the grey atlas; `data.len() == w * h`. A
     /// region that does not fit the atlas, or whose data has another length, is dropped with a
@@ -238,7 +249,8 @@ pub enum TextureUpload {
         /// The texels, row by row; wiped when the upload is dropped.
         data: Vec<u8>,
     },
-    /// (Re)create the square color atlas with this side in pixels.
+    /// (Re)create the square color atlas with this side in pixels, every texel of it set to zero
+    /// by the backend (see [`TextureUpload::Resize`]).
     ColorResize(u32),
     /// Tightly packed RGBA rows of width `w` for the color atlas (see [`Atlas::Color`]);
     /// `data.len() == w * h * 4`.

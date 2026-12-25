@@ -3,10 +3,19 @@ name = "framebind-test"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
 # The crate ships the M+ 1p fixture font (fonts/, with OFL.txt) under the SIL Open Font
 # License 1.1; its code is MIT OR Apache-2.0 like the rest of the framework.
 license = "(MIT OR Apache-2.0) AND OFL-1.1"
+description = "The test harness for Framebind apps, widgets and plugins: a test app with a fake clock and a fixture font, read through the accessibility tree."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "testing", "test-harness", "ui", "accessibility"]
+categories = ["development-tools::testing", "gui"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs", "tests/color_heap.rs", "tests/font_open_heap.rs", "tests/shaping_heap.rs"]
 
 # The test harness for app, widget and plugin crates: add it under `[dev-dependencies]` only.
 # It uses framebind-core and framebind-text (for `Font`, which core does not re-export).

@@ -1,6 +1,10 @@
 //! `create` through the fake system: the folder rule, the writing, the lock and what it prints.
 
+mod apple;
+mod blocks;
+mod icon;
 mod names;
+mod platforms;
 mod render;
 
 use std::ffi::OsString;
@@ -63,6 +67,7 @@ fn options(folder: &str, offline: bool) -> CreateOptions {
         folder: PathBuf::from(folder),
         id: None,
         name: None,
+        platforms: None,
         offline,
     }
 }
@@ -370,4 +375,28 @@ fn an_executable_file_gets_the_bit() {
             b"#!/bin/sh\n"
         );
     }
+}
+
+#[test]
+fn gradlew_is_executable_on_unix() {
+    for os in [Os::MacOs, Os::Linux] {
+        let fake = machine(os, 0);
+        make_app(&options("hello", true), false, &fake).expect("created");
+        let android = app_root(os).join("android");
+        assert!(fake.has_executable_bit(&android.join("gradlew")), "{os:?}");
+        let batch = android.join("gradlew.bat");
+        assert!(
+            !fake.has_executable_bit(&batch),
+            "{os:?}: only gradlew runs"
+        );
+    }
+}
+
+#[test]
+fn windows_writes_no_executable_bit() {
+    let fake = machine(Os::Windows, 0);
+    make_app(&options("hello", true), false, &fake).expect("created");
+    let gradlew = app_root(Os::Windows).join("android").join("gradlew");
+    assert!(fake.is_file(&gradlew));
+    assert!(!fake.has_executable_bit(&gradlew));
 }

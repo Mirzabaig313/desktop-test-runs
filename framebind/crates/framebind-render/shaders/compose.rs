@@ -1,6 +1,12 @@
-//! How a depth variant's WGSL source is composed from its base shader. Included by `build.rs`
-//! (`#[path]`, which compiles the words) and by `tests/shader_layout.rs`, so the build and the
-//! layout test read the same source. WGSL has no includes, so composing is text.
+//! Which shaders include `rounded_rect.wgsl`, and how a depth variant's WGSL source is composed
+//! from its base shader. Included by `build.rs` (`#[path]`, which compiles the words) and by
+//! `tests/shader_layout.rs`, so the build and the layout test read the same source. WGSL has no
+//! includes, so composing is text.
+
+/// The shaders that include `rounded_rect.wgsl` (the rounded rectangle's distance field), after
+/// `common.wgsl`. naga writes an unused function into a shader's words, so no other shader
+/// includes it.
+pub const WITH_ROUNDED_RECT: [&str; 4] = ["quad", "quad_position", "quad_clamped", "glass"];
 
 /// Pass B's six depth-writing variants (stage 2), each `(name, base shader)`. A variant is its
 /// base with the base's `vs_main` made the plain function `vs_base`, and a wrapper `vs_main`

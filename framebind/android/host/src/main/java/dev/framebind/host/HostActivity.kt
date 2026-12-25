@@ -9,14 +9,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
-import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
-import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -39,6 +37,7 @@ import dev.framebind.host.plugin.JniRustPluginQueue
 import dev.framebind.host.plugin.Plugin
 import dev.framebind.host.plugin.PluginBridge
 import dev.framebind.host.plugin.PluginPlatform
+import dev.framebind.host.plugin.requestedPermissions
 
 /**
  * The Activity that hosts a Rust app: it owns the surface, the frame loop, input, the keyboard,
@@ -57,9 +56,9 @@ import dev.framebind.host.plugin.PluginPlatform
  *   (`HardwareRenderer.preload`) with its own GPU context: about 10 MB on the maintainer's
  *   phone. A start with it on fails in a debuggable build.
  * - `android:configChanges` with at least `orientation|screenSize|smallestScreenSize|
- *   screenLayout` (the gallery's list adds the theme, text size, density and keyboard
- *   changes). Without them a change of size alone recreates the activity in the old window,
- *   kept for it: the new activity gets the window's surface holder but never
+ *   screenLayout` (the gallery's list adds the theme, text size, density, keyboard and
+ *   language changes). Without them a change of size alone recreates the activity in the old
+ *   window, kept for it: the new activity gets the window's surface holder but never
  *   `surfaceCreated`, because the surface already exists. The host then starts drawing at the
  *   window's first `surfaceChanged` or redraw request; until one comes nothing is drawn (the
  *   window shows the old activity's last frame, or nothing), and a release build does not say
@@ -217,9 +216,10 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             return
         }
         // A library without the host's entry points (its crate has no `framebind_android::app!`)
-        // loads, and fails here: treated as a failed start, as 0 is.
+        // loads, and fails here: treated as a failed start, as 0 is. The host values (folders,
+        // version, device, accent) go in the same call, so the app's first screen reads them.
         host = try {
-            RustBridge.nativeCreate(fontPath)
+            HostValues.create(this, fontPath)
         } catch (e: UnsatisfiedLinkError) {
             0L
         }
@@ -229,6 +229,14 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             // not logged.
             showMessage(R.string.app_failed)
             return
+        }
+        // The app's pictures in the APK's assets/ folder are read through this, from Rust. A
+        // library built without the entry point throws here: its pictures from assets then fail
+        // (`ImageError::Unavailable`), and the app runs on.
+        try {
+            RustBridge.nativeSetAssets(host, assets)
+        } catch (e: UnsatisfiedLinkError) {
+            // Nothing to hand over to; Kotlin never logs.
         }
         // Frames come from Rust's vsync callback where it exists (API 33 and later), so each
         // frame's present can ask for the time of its vsync; older phones keep Java's.
@@ -298,7 +306,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         bridge.shutdown()
     }
 
-    /** What the plugin bridge needs from the activity; main thread only. */
+    /** What the plugin bridge needs from the activity; main thread only, but [isGranted]. */
     private inner class ActivityPlatform : PluginPlatform {
         override val activity: Activity
             get() = this@HostActivity
@@ -331,6 +339,15 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
                 pluginBridge?.onActivityResult(requestCode, RESULT_CANCELED, null)
             }
         }
+
+        // Any thread: the package manager's check is.
+        override fun isGranted(permission: String) =
+            checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+        override fun showsRationale(permission: String) =
+            shouldShowRequestPermissionRationale(permission)
+
+        override fun declaredPermissions() = requestedPermissions(this@HostActivity)
     }
 
     override fun onRequestPermissionsResult(
@@ -405,6 +422,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     override fun onResume() {
         super.onResume()
         Clipboard.clearExpired(this, windowFocused = false)
+        // `Env::lifecycle` reads `Active` again (a dialog or the recent apps went).
+        if (host != 0L) scheduleFrame(RustBridge.nativeActive(host, true))
     }
 
     // Under memory pressure the laid-out text goes (it holds what was shown); Rust decides
@@ -417,6 +436,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     override fun onPause() {
         // A press left open would keep asking for frames.
         cancelTouch()
+        // `Env::lifecycle` reads `Inactive` while a dialog or the recent apps cover the app.
+        if (host != 0L) scheduleFrame(RustBridge.nativeActive(host, false))
         super.onPause()
     }
 
@@ -844,7 +865,11 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             minPx = vc.scaledMinimumFlingVelocity,
             maxPx = vc.scaledMaximumFlingVelocity,
         )
-        scheduleFrame(configChanged || flingChanged)
+        // A language change arrives here too (`locale|layoutDirection` in `configChanges`); Rust
+        // reads the locale itself. The accent follows the wallpaper's palette.
+        val localeChanged = RustBridge.nativeLocale(host)
+        val accentChanged = HostValues.syncAccent(host, this)
+        scheduleFrame(configChanged || flingChanged || localeChanged || accentChanged)
         syncBarIcons()
     }
 
@@ -919,7 +944,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
 
     /**
      * Carries out the requests the UI queued (the keyboard, the clipboard, flings to start or
-     * stop), oldest first. Called after every native call, from [scheduleFrame].
+     * stop, the host actions of [PlatformActions]), oldest first. Called after every native
+     * call, from [scheduleFrame].
      */
     private fun drainRequests() {
         if (draining) return
@@ -949,6 +975,14 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             REQUEST_FLING_STOP -> { flings.stop(request[SLOT_FLING_ID]); return }
         }
         val view = view ?: return
+        // The host actions: a start waits for a started activity, else it is dropped.
+        if (!PlatformActions.runs(kind, started)) return
+        when (kind) {
+            REQUEST_OPEN_URL -> { PlatformActions.openUrl(this, view, text); return }
+            REQUEST_SHARE_TEXT -> { PlatformActions.shareText(this, view, text); return }
+            REQUEST_HAPTIC -> { PlatformActions.haptic(view, request[SLOT_HAPTIC_KIND]); return }
+            REQUEST_OPEN_APP_SETTINGS -> { PlatformActions.openAppSettings(this, view); return }
+        }
         val imm = getSystemService(InputMethodManager::class.java) ?: return
         when (kind) {
             REQUEST_START_INPUT, REQUEST_RESTART_INPUT -> {
@@ -976,7 +1010,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
                 // one (too large, or a secret below API 33) gets the paste refusal's buzz.
                 if (text != null) {
                     if (!Clipboard.copy(this, text, sensitive, serial)) {
-                        refuseClipboard(view)
+                        PlatformActions.refuse(view)
                     } else if (host != 0L) {
                         scheduleFrame(RustBridge.nativeCopied(host, serial))
                     }
@@ -987,25 +1021,13 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             REQUEST_PASTE -> when (val clip = Clipboard.text(this)) {
                 is Clipboard.Paste.Text -> if (host != 0L) {
                     val taken = RustBridge.nativePaste(host, clip.text)
-                    if (!taken) refuseClipboard(view)
+                    if (!taken) PlatformActions.refuse(view)
                     scheduleFrame(taken)
                 }
-                Clipboard.Paste.Refused -> refuseClipboard(view)
+                Clipboard.Paste.Refused -> PlatformActions.refuse(view)
                 Clipboard.Paste.Empty -> {}
             }
         }
-    }
-
-    /**
-     * A paste the field cannot take (see [Clipboard.Paste.Refused], and Rust's refusal over
-     * 512 Ki units) and a copy the clipboard refused (see [Clipboard.copy]) get a buzz and the
-     * "invalid key" click, which need no words translated. Each follows its own system
-     * setting (touch feedback, touch sounds).
-     */
-    private fun refuseClipboard(view: HostView) {
-        view.performHapticFeedback(HapticFeedbackConstants.REJECT)
-        getSystemService(AudioManager::class.java)
-            ?.playSoundEffect(AudioManager.FX_KEYPRESS_INVALID)
     }
 
     /**
@@ -1078,9 +1100,9 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         /** The saved-state key for [graphicsFailed]. */
         private const val STATE_GRAPHICS_FAILED = "framebind.host.graphicsFailed"
 
-        // The codes and slots below cross JNI. Their Rust twins are in `framebind-android`'s
-        // `host/mod.rs` (`BACK_*`, `EDGE_NONE`) and `ime/request.rs` (the rest), under the same
-        // names; both sides' tests read one shared list of them,
+        // The codes, slots and haptic numbers below cross JNI. Their Rust twins are in
+        // `framebind-android`'s `host/mod.rs` (`BACK_*`, `EDGE_NONE`) and `ime/request.rs` (the
+        // rest), under the same names; both sides' tests read one shared list of them,
         // `src/test/resources/request-and-back-codes.txt`. Internal so that test reads them.
 
         /** `nativeBack` kinds. */
@@ -1109,6 +1131,15 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         internal const val REQUEST_RESTART_INPUT = 9
 
         /**
+         * The host actions: open a link and share a text (each with its text), play a haptic
+         * ([SLOT_HAPTIC_KIND]), open the app's settings page.
+         */
+        internal const val REQUEST_OPEN_URL = 10
+        internal const val REQUEST_SHARE_TEXT = 11
+        internal const val REQUEST_HAPTIC = 12
+        internal const val REQUEST_OPEN_APP_SETTINGS = 13
+
+        /**
          * Slots of the request array, by kind. Start input, restart input and selection
          * changed: the selection and the composing range in UTF-16 units (-1 and -1 without
          * one).
@@ -1133,6 +1164,19 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         internal const val SLOT_FLING_SPEED_PX = 2
         internal const val SLOT_FLING_AXIS = 3
         internal const val SLOT_FLING_UP_NS = 4
+
+        /** Haptic: the kind's number, one of the `HAPTIC_*` below. */
+        internal const val SLOT_HAPTIC_KIND = 1
+
+        /** A haptic's kind numbers, one per Rust `Haptic` in its order. */
+        internal const val HAPTIC_TAP = 0
+        internal const val HAPTIC_LONG_PRESS = 1
+        internal const val HAPTIC_SELECTION = 2
+        internal const val HAPTIC_TOGGLE_ON = 3
+        internal const val HAPTIC_TOGGLE_OFF = 4
+        internal const val HAPTIC_CONFIRM = 5
+        internal const val HAPTIC_REJECT = 6
+        internal const val HAPTIC_THRESHOLD = 7
 
         private val FONT_PATHS = listOf(
             "/system/fonts/Roboto-Regular.ttf",

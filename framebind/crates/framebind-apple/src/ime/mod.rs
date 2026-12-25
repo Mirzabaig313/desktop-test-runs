@@ -16,8 +16,8 @@
 use std::fmt;
 
 use framebind_core::{
-    Capitalize, EnterAction, ImeEdit, ImeSelection, InputConfig, InputKind, MenuAction,
-    PlatformRequest,
+    Capitalize, EnterAction, Haptic, ImeEdit, ImeSelection, InputConfig, InputKind,
+    MAX_SHARE_TEXT_BYTES, MAX_URL_BYTES, MenuAction, PlatformRequest, URL_SCHEMES,
 };
 use framebind_host::utf16::decode_utf16;
 use zeroize::Zeroize;
@@ -26,12 +26,14 @@ use crate::codes::{
     CAPITALIZE_NONE, CAPITALIZE_SENTENCES, CAPITALIZE_WORDS, EDIT_ACTION, EDIT_BEGIN_BATCH,
     EDIT_COMMIT, EDIT_COMPOSE, EDIT_END_BATCH, EDIT_FINISH_COMPOSING, EDIT_MENU, EDIT_RESET,
     EDIT_SET_SELECTION, EDITOR_MULTILINE, EDITOR_NO_SUGGESTIONS, EDITOR_NO_WRITING_TOOLS,
-    EDITOR_SECURE, KEYBOARD_ASCII, KEYBOARD_DEFAULT, KEYBOARD_EMAIL, KEYBOARD_NUMBERS,
-    KEYBOARD_URL, MAX_IME_QUERY_UNITS, MENU_COPY, MENU_CUT, MENU_PASTE, MENU_SELECT_ALL,
-    REQUEST_CLEAR_CLIPBOARD, REQUEST_COPY, REQUEST_HIDE_KEYBOARD, REQUEST_PASTE,
-    REQUEST_RESTART_INPUT, REQUEST_SELECTION_CHANGED, REQUEST_SHOW_KEYBOARD, REQUEST_START_INPUT,
-    REQUEST_TRAITS_CHANGED, RETURN_DEFAULT, RETURN_DONE, RETURN_GO, RETURN_NEXT, RETURN_SEARCH,
-    RETURN_SEND,
+    EDITOR_SECURE, HAPTIC_CONFIRM, HAPTIC_LONG_PRESS, HAPTIC_REJECT, HAPTIC_SELECTION, HAPTIC_TAP,
+    HAPTIC_THRESHOLD, HAPTIC_TOGGLE_OFF, HAPTIC_TOGGLE_ON, KEYBOARD_ASCII, KEYBOARD_DEFAULT,
+    KEYBOARD_EMAIL, KEYBOARD_NUMBERS, KEYBOARD_URL, MAX_IME_QUERY_UNITS, MENU_COPY, MENU_CUT,
+    MENU_PASTE, MENU_SELECT_ALL, REQUEST_CLEAR_CLIPBOARD, REQUEST_COPY, REQUEST_HAPTIC,
+    REQUEST_HIDE_KEYBOARD, REQUEST_OPEN_APP_SETTINGS, REQUEST_OPEN_URL, REQUEST_PASTE,
+    REQUEST_RESTART_INPUT, REQUEST_SELECTION_CHANGED, REQUEST_SHARE_TEXT, REQUEST_SHOW_KEYBOARD,
+    REQUEST_START_INPUT, REQUEST_TRAITS_CHANGED, RETURN_DEFAULT, RETURN_DONE, RETURN_GO,
+    RETURN_NEXT, RETURN_SEARCH, RETURN_SEND,
 };
 
 #[cfg(test)]
@@ -96,7 +98,9 @@ pub(crate) fn capped_end(start: usize, end: usize) -> usize {
 ///
 /// A secret, masked or revealed, has `EDITOR_SECURE`, `EDITOR_NO_SUGGESTIONS` and
 /// `EDITOR_NO_WRITING_TOOLS` with the ASCII keyboard and no capitals: a reveal changes what the
-/// framework draws, not what the system does with the input, so it changes no trait. Email, URL,
+/// framework draws, not what the system does with the input, so it changes no trait. A field that
+/// allows no copy has `EDITOR_NO_SUGGESTIONS` and `EDITOR_NO_WRITING_TOOLS`: it says that its text
+/// stays in the field, and both hand the text to a service of the system. Email, URL,
 /// number and secret fields capitalize nothing. A multi-line field's Return types a newline, so
 /// its return key is the default one.
 pub(crate) fn editor_traits(config: &InputConfig) -> Traits {
@@ -118,9 +122,12 @@ pub(crate) fn editor_traits(config: &InputConfig) -> Traits {
     };
     let mut flags = 0;
     if secret {
-        flags |= EDITOR_SECURE | EDITOR_NO_WRITING_TOOLS;
+        flags |= EDITOR_SECURE;
     }
-    if secret || !config.suggestions {
+    if secret || !config.copy_allowed {
+        flags |= EDITOR_NO_WRITING_TOOLS;
+    }
+    if secret || !config.copy_allowed || !config.suggestions {
         flags |= EDITOR_NO_SUGGESTIONS;
     }
     if multiline {
@@ -339,7 +346,8 @@ pub(crate) fn is_refused(request: &Request, on_iphone: bool) -> bool {
 }
 
 /// `r` as the shell reads it, or `None` for a platform fling, which this host never starts (it
-/// runs the decay itself).
+/// runs the decay itself), and for a link that [`opens`] refuses or a text that [`shares`]
+/// refuses, whose text is wiped.
 ///
 /// - A start of input is `REQUEST_START_INPUT` when the focus moved and `REQUEST_RESTART_INPUT`
 ///   when the field that had it changed its config or text. Both carry the selection and the
@@ -348,6 +356,7 @@ pub(crate) fn is_refused(request: &Request, on_iphone: bool) -> bool {
 /// - A selection change carries the same numbers. `config` is the focused field's config: for a
 ///   secret field the request prints no number.
 /// - A copy carries 1 when sensitive and its serial, and its text; a clear carries its serial.
+/// - A link and a share carry their text and no number; a haptic its `HAPTIC_*` number first.
 pub(crate) fn encode(
     r: PlatformRequest,
     last_traits: &mut Option<Traits>,
@@ -398,5 +407,80 @@ pub(crate) fn encode(
             request
         }
         PlatformRequest::FlingStart { .. } | PlatformRequest::FlingStop { .. } => return None,
+        // The host actions. A link or a text that breaks the rule is dropped, wiped first.
+        PlatformRequest::OpenUrl { url } => with_text(REQUEST_OPEN_URL, url, opens)?,
+        PlatformRequest::ShareText { text } => with_text(REQUEST_SHARE_TEXT, text, shares)?,
+        PlatformRequest::Haptic(kind) => {
+            let mut request = Request::new(REQUEST_HAPTIC);
+            request.numbers[0] = haptic_number(kind);
+            request
+        }
+        PlatformRequest::OpenAppSettings => Request::new(REQUEST_OPEN_APP_SETTINGS),
     })
+}
+
+/// A request of `kind` that carries `text`, or `None` when `allowed` refuses the text, which is
+/// wiped then.
+fn with_text(kind: i32, mut text: String, allowed: fn(&str) -> bool) -> Option<Request> {
+    if !allowed(&text) {
+        wipe(&mut text);
+        return None;
+    }
+    let mut request = Request::new(kind);
+    request.text = Some(text);
+    Some(request)
+}
+
+/// Whether the shell may open `url`: core's rule for `open_url` checked again at the boundary. At
+/// most `MAX_URL_BYTES`, printable ASCII only (no space, no control byte) with no `\`, a scheme of
+/// `URL_SCHEMES` in lower case, as core queues it, and for a web link `//` and a host.
+pub(crate) fn opens(url: &str) -> bool {
+    if url.is_empty() || url.len() > MAX_URL_BYTES {
+        return false;
+    }
+    if !url
+        .bytes()
+        .all(|b| (0x21..=0x7e).contains(&b) && b != b'\\')
+    {
+        return false;
+    }
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    let web = matches!(scheme, "https" | "http");
+    URL_SCHEMES.contains(&scheme) && (!web || names_a_host(rest))
+}
+
+/// Whether `rest`, what follows a web link's `scheme:`, is `//` and a host that is not empty: what
+/// the authority (up to the first `/`, `?` or `#`) holds after its last `@` and before a port, or
+/// between `[` and `]`.
+fn names_a_host(rest: &str) -> bool {
+    let Some(after) = rest.strip_prefix("//") else {
+        return false;
+    };
+    let authority = after.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    match host.strip_prefix('[') {
+        Some(bracketed) => bracketed.find(']').is_some_and(|end| end > 0),
+        None => !host.is_empty() && !host.starts_with(':'),
+    }
+}
+
+/// Whether the shell may share `text`: not empty, at most `MAX_SHARE_TEXT_BYTES`, no NUL.
+pub(crate) fn shares(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_SHARE_TEXT_BYTES && !text.contains('\0')
+}
+
+/// A haptic's `HAPTIC_*` number.
+fn haptic_number(kind: Haptic) -> i64 {
+    match kind {
+        Haptic::Tap => HAPTIC_TAP,
+        Haptic::LongPress => HAPTIC_LONG_PRESS,
+        Haptic::Selection => HAPTIC_SELECTION,
+        Haptic::ToggleOn => HAPTIC_TOGGLE_ON,
+        Haptic::ToggleOff => HAPTIC_TOGGLE_OFF,
+        Haptic::Confirm => HAPTIC_CONFIRM,
+        Haptic::Reject => HAPTIC_REJECT,
+        Haptic::Threshold => HAPTIC_THRESHOLD,
+    }
 }

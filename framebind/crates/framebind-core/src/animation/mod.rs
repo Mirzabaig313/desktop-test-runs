@@ -169,6 +169,9 @@ pub enum Easing {
     Standard,
     /// Material's standard accelerate curve, cubic-bezier(0.3, 0, 1, 1): slow, then speeding up.
     StandardAccelerate,
+    /// Compose's default curve for a `tween` (`FastOutSlowInEasing`), cubic-bezier(0.4, 0, 0.2,
+    /// 1): slow at the start, fast in the middle, slow at the end.
+    FastOutSlowIn,
 }
 
 impl Easing {
@@ -191,6 +194,7 @@ impl Easing {
             }
             Easing::Standard => cubic_bezier(0.2, 0.0, 0.0, 1.0, t),
             Easing::StandardAccelerate => cubic_bezier(0.3, 0.0, 1.0, 1.0, t),
+            Easing::FastOutSlowIn => cubic_bezier(0.4, 0.0, 0.2, 1.0, t),
         };
         eased.clamp(0.0, 1.0) as f32
     }
@@ -1019,8 +1023,13 @@ impl Clock {
         let anim = s.anims.get_mut(key)?;
         let was_active = anim.active;
         let r = f(anim);
-        if !was_active && anim.active && s.last_step_ns.is_none() {
-            s.last_step_ns = s.dispatch_ns;
+        if !was_active && anim.active {
+            // With no other one moving, a base is left over from motion that was ended between
+            // frames (a snap, a disposed scope) and is as old as that motion.
+            let alone = s.anims.iter().filter(|a| a.active).nth(1).is_none();
+            if alone || s.last_step_ns.is_none() {
+                s.last_step_ns = s.dispatch_ns;
+            }
         }
         Some(r)
     }

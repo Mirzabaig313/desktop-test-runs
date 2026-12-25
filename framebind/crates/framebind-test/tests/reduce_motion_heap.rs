@@ -1,6 +1,7 @@
 //! The heap operations of the app's reduce-motion choice (rule 11): a write of the override
-//! that changes the effective value reruns the effect that keeps it and what reads it, and
-//! pays the runtime's cost for those two reruns; the host's call with the value it has pays
+//! that changes the effective value runs the effect that keeps it, which writes the value and
+//! so runs again (it reads the value too), and reruns what reads it: the runtime's cost for
+//! those three runs; the host's call with the value it has pays
 //! nothing. The counting allocator is this binary's global allocator, so it is its own test
 //! binary.
 
@@ -11,10 +12,13 @@ use framebind_test::heap::{self, CountingAllocator, count};
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// The heap operations of an override write that flips the effective value: the keeping effect
-/// reruns and writes it, and one effect that reads it reruns (the runtime's own cost,
-/// `docs/architecture.md` §8; measured 2026-12-10 and pinned so a change shows).
-const OVERRIDE_CHANGE_OPS: u64 = 24;
+/// The heap operations of an override write that flips the effective value: none. The two
+/// `Signal::set`s (the override's and the effective value's, which the keeping effect writes)
+/// reuse their boxes, and the three effect runs (the keeping effect, the keeping effect again
+/// after its own write, since it reads the value tracked, and one effect that reads it) touch
+/// no heap (`docs/architecture.md` §8; 24 before 2026-12-17, then 4 before 2026-12-18; pinned
+/// so a change shows).
+const OVERRIDE_CHANGE_OPS: u64 = 0;
 
 /// A window with one effect that reads the effective value, drawn and at rest.
 fn window() -> (TestApp, Env) {

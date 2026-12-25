@@ -2,25 +2,23 @@
 //! channel for a reply, a deadline, a cancel, a closed bridge, a refused request and a missing
 //! half, two calls in flight at once, and what `Debug` shows of each value on the way.
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use framebind_core::plugin::{CancelToken, NativeSide, Outgoing, PluginError, TestNative};
+use framebind_core::plugin::{CancelToken, Outgoing, PluginError, TestNative};
 use framebind_test::TestApp;
 use framebind_test::free_spy::watch;
 use zeroize::Zeroizing;
 
-use super::{allowing, app, encoded, make_in, reply_with, request_to};
+use super::{
+    HANG_GUARD, allowing, announcing_client, client_with, encoded, make_in, reply_with, request_to,
+};
 use crate::request::dropped_on_this_thread;
 use crate::{
     CHANNEL, Https, HttpsConfig, HttpsError, Method, Request, RequestFault, Response, wire,
 };
-
-/// How long a test waits for another thread before it fails instead of hanging; no call below
-/// takes it.
-const HANG_GUARD: Duration = Duration::from_secs(10);
 
 /// The status of every reply `reply_with` writes.
 const STATUS: u16 = 200;
@@ -41,17 +39,6 @@ const MARKER: &str = "framebind-https-request-secret";
 /// The configuration of every client here: `api.example.com` allowed, the default limits.
 fn api() -> HttpsConfig {
     allowing(&["api.example.com"])
-}
-
-/// An app with `TestNative` installed by `set_answers`, and its client made from `config`.
-fn client_with(
-    config: HttpsConfig,
-    set_answers: impl FnOnce(&TestNative),
-) -> (TestApp, Arc<TestNative>, Https) {
-    let mut app = app();
-    let native = app.install_native(set_answers);
-    let https = make_in(&mut app, config).expect("accepted");
-    (app, native, https)
 }
 
 /// A platform half that answers every call with `reply_with(&[Some(SECRET_KEPT)], SECRET_REPLY)`.
@@ -133,38 +120,6 @@ fn call_and_cancels(sent: &[Outgoing]) -> (u64, &[u8], Vec<u64>) {
     (id, payload, cancels)
 }
 
-/// A native side that tells the test of each message, then hands it to `TestNative`, which
-/// records it: so a test knows a `Call` was handed over without polling.
-struct Announcing {
-    native: Arc<TestNative>,
-    sent: Mutex<Sender<()>>,
-}
-
-impl NativeSide for Announcing {
-    fn send(&self, message: Outgoing) {
-        self.native.send(message);
-        let sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
-        // The test may be gone: nothing is left to tell.
-        let _ = sent.send(());
-    }
-}
-
-/// An app with a client and a `TestNative` that answers nothing, behind `Announcing`: the
-/// receiver gets one message per message the native side gets.
-fn silent_client() -> (TestApp, Arc<TestNative>, Https, Receiver<()>) {
-    let (app, native, https) = client_with(api(), |_| {});
-    let (tx, rx) = mpsc::channel();
-    let announcing = Announcing {
-        native: Arc::clone(&native),
-        sent: Mutex::new(tx),
-    };
-    // Replaces the bare `TestNative` before any call: no call is pending to end.
-    app.app()
-        .plugin_bridge()
-        .set_native(Arc::new(announcing) as Arc<dyn NativeSide>);
-    (app, native, https, rx)
-}
-
 #[test]
 fn a_reply_comes_back_as_a_response() {
     let (_app, native, https) = client_with(api(), answering);
@@ -243,7 +198,7 @@ fn body_of(result: &Receiver<Result<Response, HttpsError>>) -> Vec<u8> {
 
 #[test]
 fn two_workers_each_get_their_own_reply() {
-    let (app, native, https, announced) = silent_client();
+    let (app, native, https, announced) = announcing_client(api());
     let token = CancelToken::new();
     let first = send_on_worker(&https, get("/v1/first"), &token);
     let second = send_on_worker(&https, get("/v1/second"), &token);
@@ -266,7 +221,7 @@ fn two_workers_each_get_their_own_reply() {
 
 #[test]
 fn one_calls_deadline_ends_only_that_call() {
-    let (app, native, https, announced) = silent_client();
+    let (app, native, https, announced) = announcing_client(api());
     let token = CancelToken::new();
     let waiting = send_on_worker(&https, get("/v1/waiting"), &token);
     announced
@@ -287,7 +242,7 @@ fn one_calls_deadline_ends_only_that_call() {
 
 #[test]
 fn cancelling_the_token_ends_a_waiting_call() {
-    let (_app, native, https, announced) = silent_client();
+    let (_app, native, https, announced) = announcing_client(api());
     let token = CancelToken::new();
     let result = send_on_worker(&https, plain_request(), &token);
     announced
@@ -323,7 +278,7 @@ fn a_closed_bridge_is_closed() {
 
 #[test]
 fn closing_the_bridge_ends_a_waiting_call() {
-    let (app, native, https, announced) = silent_client();
+    let (app, native, https, announced) = announcing_client(api());
     let result = send_on_worker(&https, plain_request(), &CancelToken::new());
     announced
         .recv_timeout(HANG_GUARD)
@@ -353,7 +308,7 @@ fn a_refused_request_sends_nothing() {
 
 #[test]
 fn no_platform_half_is_unavailable() {
-    let mut app = app();
+    let mut app = TestApp::bare();
     let https = make_in(&mut app, api()).expect("accepted");
     let result = status_of(send_and_wait(&https, plain_request(), &CancelToken::new()));
     assert_eq!(result, Err(HttpsError::Unavailable));

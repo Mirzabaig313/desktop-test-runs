@@ -1,9 +1,9 @@
-//! The renderer's scene set: nine app shapes and seven calibration scenes, each a view built
+//! The renderer's scene set: thirteen app shapes and nine calibration scenes, each a view built
 //! from the public API of `framebind-core` and `framebind-widgets` only, with the frames that
 //! measure it.
 //!
-//! The List page alone does not stand for an app, so each renderer stage is judged on all
-//! nine shapes:
+//! The List page alone does not stand for an app, so each renderer stage is judged on all the
+//! shapes without glass, S1 to S9, and the glass pass on S10 to S13:
 //! - **S1 List** ([`SceneId::List`]): the gallery's List page, as the GPU meter opens it:
 //!   opaque rows at fractional offsets and their text. Frames: top, scrolled to the meter's
 //!   offset, and 1 px further. The page keeps its scroll offset in its own scope; the tests
@@ -41,10 +41,26 @@
 //!   the card (0.38 measured). Frames:
 //!   "part way" and "settled", which draws what S3's settled dialog does. The scene keeps its
 //!   name, "half way", from the design.
+//! - **S10 Glass bars** ([`SceneId::GlassBars`]): S6's feed with its spinner, to the window's edges,
+//!   under a top bar, a floating tab bar and a floating button of glass. Frames: scrolled, 1 px
+//!   further, top, and one spinner step (the spinner lies outside every bar's reach, so no blur is
+//!   made again).
+//! - **S11 Glass sheet** ([`SceneId::GlassSheet`]): the cards under a full-width sheet of the widest
+//!   blur. Frames: half way up, and settled.
+//! - **S12 Glass materials** ([`SceneId::GlassMaterials`]): three bars over a picture, a paragraph
+//!   and stripes, a frame for each material: regular, clear, blur, and what Reduce Transparency
+//!   asks for.
+//! - **S13 Glass fallback** ([`SceneId::GlassFallback`]): where glass is drawn as its solid fallback.
+//!   Frames: five glass layers, the fifth past what the renderer plans; and a password field under
+//!   the top bar.
+//!
+//! The glass scenes need core's `glass` feature: without it the paint walk draws each surface as a
+//! quad of its fallback.
 //!
 //! The calibration scenes ([`Calibration`]) each fill the surface with one class of pixels,
 //! to weigh each class's cost on a GPU: a plain quad, a rounded quad, a shadow, a grid of
-//! glyphs, a grid of diagonal lines, many small layers (the cost of a draw), and nothing.
+//! glyphs, a grid of diagonal lines, many small layers (the cost of a draw), a glass surface over a
+//! checker, a glass capsule over stripes and text, and nothing.
 //!
 //! Every text is fixed fixture text. A scene is built once; its frames are reached by
 //! [`Step`]s, some the scene's own ([`Controls::apply`]) and some the host's (font scale,
@@ -55,6 +71,7 @@ mod dialog_scaled;
 pub(crate) mod feed;
 pub(crate) mod form;
 mod frames;
+pub(crate) mod glass;
 mod sheets;
 pub(crate) mod text_page;
 mod transition;
@@ -68,6 +85,7 @@ use framebind_widgets::{Children, ColorRole, Flex, Navigator, column};
 
 pub(crate) use calibration::Calibration;
 pub(crate) use frames::{Frame, Step, Timer};
+use glass::material::Material;
 
 // The display configurations, the system bars and the host's steps are the tests': on the
 // phone the lab page runs on the phone's own display and receives the host's steps itself.
@@ -124,12 +142,16 @@ pub(crate) enum SceneId {
     Transition,
     DialogScaled,
     IslandDialog,
+    GlassBars,
+    GlassSheet,
+    GlassMaterials,
+    GlassFallback,
     Calibration(Calibration),
 }
 
 impl SceneId {
-    /// Every scene, the nine shapes first; the one list the tests and the lab run.
-    pub(crate) const ALL: [SceneId; 16] = [
+    /// Every scene, the shapes first; the one list the tests and the lab run.
+    pub(crate) const ALL: [SceneId; 22] = [
         SceneId::List,
         SceneId::CardFeed,
         SceneId::StackedSheets,
@@ -139,6 +161,10 @@ impl SceneId {
         SceneId::Transition,
         SceneId::DialogScaled,
         SceneId::IslandDialog,
+        SceneId::GlassBars,
+        SceneId::GlassSheet,
+        SceneId::GlassMaterials,
+        SceneId::GlassFallback,
         SceneId::Calibration(Calibration::PlainQuad),
         SceneId::Calibration(Calibration::RoundedQuad),
         SceneId::Calibration(Calibration::Shadow),
@@ -146,6 +172,8 @@ impl SceneId {
         SceneId::Calibration(Calibration::Lines),
         SceneId::Calibration(Calibration::Batches),
         SceneId::Calibration(Calibration::Empty),
+        SceneId::Calibration(Calibration::Glass),
+        SceneId::Calibration(Calibration::GlassLens),
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -159,6 +187,10 @@ impl SceneId {
             SceneId::Transition => "S7 Transition",
             SceneId::DialogScaled => "S8 Dialog at 0.95",
             SceneId::IslandDialog => "S9 Island dialog half way",
+            SceneId::GlassBars => "S10 Glass bars",
+            SceneId::GlassSheet => "S11 Glass sheet",
+            SceneId::GlassMaterials => "S12 Glass materials",
+            SceneId::GlassFallback => "S13 Glass fallback",
             SceneId::Calibration(c) => c.name(),
         }
     }
@@ -194,6 +226,15 @@ pub(crate) struct Controls {
     /// (`navigator_with_blended_dim`) and not as a darkened page: only the start
     /// `open=s7,dim=blend` gives sets it, for a lab run that compares the two.
     pub(crate) blended_dim: bool,
+    /// How far S11's sheet has risen, as a share of its height.
+    pub(crate) rise: Signal<f32>,
+    /// What S12's bars are made of.
+    pub(crate) material: Signal<Material>,
+    /// Whether S13 shows its password field under the top bar, and not its five stacked bars.
+    pub(crate) secret: Signal<bool>,
+    /// Whether the glass scenes draw each surface as a plain box of its fallback's colours: only a
+    /// test sets it, to compare the fallback with that box.
+    pub(crate) solid_glass: bool,
 }
 
 impl Controls {
@@ -208,6 +249,10 @@ impl Controls {
             island: false,
             settled: false,
             blended_dim: false,
+            rise: signal(0.0),
+            material: signal(Material::Regular),
+            secret: signal(false),
+            solid_glass: false,
         }
     }
 
@@ -219,6 +264,9 @@ impl Controls {
             Step::ScrollByPx(px) => self.offset.update(|o| *o += px / scale),
             Step::ShowSheet => self.sheet.set(true),
             Step::OpenDialog => self.dialog.set(true),
+            Step::RaiseSheet(share) => self.rise.set(share),
+            Step::UseMaterial(material) => self.material.set(material),
+            Step::ShowSecret => self.secret.set(true),
             Step::Focus => self.focus.focus(),
             Step::Push => {
                 if let Some(nav) = self.nav.get_untracked() {
@@ -255,6 +303,10 @@ pub(crate) fn view(id: SceneId, c: Controls) -> Box<dyn View> {
         SceneId::Transition => Box::new(transition::page(c)),
         SceneId::DialogScaled => Box::new(dialog_scaled::page(c)),
         SceneId::IslandDialog => Box::new(sheets::page(Controls { island: true, ..c })),
+        SceneId::GlassBars => Box::new(glass::bars(c)),
+        SceneId::GlassSheet => Box::new(glass::sheet(c)),
+        SceneId::GlassMaterials => Box::new(glass::materials(c)),
+        SceneId::GlassFallback => Box::new(glass::layers(c)),
         SceneId::Calibration(k) => Box::new(calibration::surface(k)),
     }
 }

@@ -12,21 +12,27 @@ use crate::scene_set::{Controls, SceneId, view};
 /// One frame at 120 Hz. `TestApp::frame` steps 60 Hz, so the clock here is the test's own.
 const FRAME_NS: i64 = 8_333_333;
 
-/// The heap operations of one frame of the motion: the write of the pose, in place, and the re-run
-/// of the two bindings that read it, the overlay's opacity and the card's transform. The ticker
-/// that steps the motion makes none. (A navigator transition's frame makes 46.)
-const MOTION_FRAME_OPS: u64 = 12;
+/// The heap operations of one frame of the motion: none. The pose is written in place, the two
+/// bindings that read it (the overlay's opacity and the card's transform) rerun off the heap,
+/// and the ticker that steps the motion makes none (a navigator transition's frame makes 8,
+/// `PUSH_FRAME_OPS` in `dim.rs`). A count of none does not show that a frame moved anything:
+/// `framebind-widgets`' `dialog_motion.rs` tests check what each frame draws
+/// (`enter_follows_the_standard_curve`, `exit_follows_the_standard_accelerate_curve`). The counts
+/// here were recorded again on
+/// 2026-12-17, when effect reruns came to keep their lists' room (12, 27, 30, 74 and 181
+/// before).
+const MOTION_FRAME_OPS: u64 = 0;
 /// The first frame of the enter, which also puts the dialog's elements on screen.
-const ENTER_FIRST_FRAME_OPS: u64 = 27;
+const ENTER_FIRST_FRAME_OPS: u64 = 15;
 /// The last frame of the exit, which also takes the dialog's elements off the screen.
-const EXIT_LAST_FRAME_OPS: u64 = 30;
+const EXIT_LAST_FRAME_OPS: u64 = 12;
 /// A frame of the enter as a host with an accessibility service makes it: the frame, then the
 /// change taken and the tree built, as the Android host does. The card's offset moves every frame,
-/// so the tree is rebuilt, which is the 62 operations beyond the 12.
-const SERVICE_FRAME_OPS: u64 = 74;
+/// so the tree is rebuilt: all 62 operations are the rebuild's.
+const SERVICE_FRAME_OPS: u64 = 62;
 /// A frame of the exit under the same service: the tree is rebuilt on each frame there too. The
 /// count is measured.
-const SERVICE_EXIT_FRAME_OPS: u64 = 181;
+const SERVICE_EXIT_FRAME_OPS: u64 = 169;
 
 /// S3's page on the Poco, with the controls its dialog opens by.
 struct Sheets {
@@ -102,7 +108,7 @@ fn middle(frames: &[u64]) -> &[u64] {
 }
 
 #[test]
-fn each_motion_frame_makes_twelve_heap_operations() {
+fn each_motion_frame_makes_its_pinned_heap_operations() {
     let mut s = Sheets::new();
     // The first round builds the dialog's text and warms the scene pool.
     s.play(true);

@@ -18,6 +18,7 @@ use std::ffi::{CStr, c_char, c_int, c_uchar, c_void};
 use std::ptr::{self, NonNull};
 
 use super::{MAX_FONT_PATH_BYTES, SortedFont, SortedFonts, tags_of};
+use crate::owned_object::Owned;
 
 unsafe extern "C" {
     /// `void *dlopen(const char *filename, int flags)`.
@@ -170,35 +171,6 @@ unsafe fn function<F: Copy>(address: *mut c_void) -> Option<F> {
     // SAFETY: `address` is not null and is a function of type `F` (the caller's duty); the two
     // have one size, checked above.
     Some(unsafe { std::mem::transmute_copy::<*mut c_void, F>(&address) })
-}
-
-/// A fontconfig object this process owns, destroyed once, on drop.
-struct Owned<T> {
-    object: NonNull<T>,
-    destroy: unsafe extern "C" fn(*mut T),
-}
-
-impl<T> Owned<T> {
-    /// `object`, unless it is null.
-    ///
-    /// # Safety
-    /// `object` is null, or a live fontconfig object that the caller owns and hands over, and
-    /// `destroy` is the function that releases it.
-    unsafe fn new(object: *mut T, destroy: unsafe extern "C" fn(*mut T)) -> Option<Owned<T>> {
-        NonNull::new(object).map(|object| Owned { object, destroy })
-    }
-
-    fn as_ptr(&self) -> *mut T {
-        self.object.as_ptr()
-    }
-}
-
-impl<T> Drop for Owned<T> {
-    fn drop(&mut self) {
-        // SAFETY: `object` is live and ours alone, and `destroy` releases it (`new`'s duty); it
-        // is not used after this, its one drop.
-        unsafe { (self.destroy)(self.object.as_ptr()) };
-    }
 }
 
 /// The answer of `FcFontSort`.

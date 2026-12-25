@@ -274,9 +274,6 @@ internal class FakeHttpsConnection(url: URL, val script: Script) :
 /** A bound on each wait for another thread, only so a broken test cannot hang. */
 internal const val HANG_GUARD_S = 10L
 
-/** Whether every byte of [bytes] is zero: the check of every wipe. */
-internal fun isZero(bytes: ByteArray) = bytes.all { it == 0.toByte() }
-
 /**
  * One plugin with the real [HttpsConnector] over [FakeHttpsConnection]s, attached to a sensitive
  * [TestPluginHost]: records every connection it opens and every array the reply buffer
