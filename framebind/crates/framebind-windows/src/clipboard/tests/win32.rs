@@ -210,7 +210,13 @@ fn run_until_cleared(rig: &Rig, guard: Duration) -> Duration {
     });
     let start = Instant::now();
     while other_app().has(CF_UNICODETEXT) {
-        assert!(run_turn(&rig.window, &rig.waits, &latch), "not cleared");
+        let ran = run_turn(&rig.window, &rig.waits, &latch);
+        if !ran {
+            // The clear's steps: the timer, the open, the owner and number, the empty.
+            let trace = super::super::CLEAR_TRACE.with(|trace| trace.take());
+            eprintln!("clear_trace={trace:?}");
+        }
+        assert!(ran, "not cleared");
     }
     let waited = start.elapsed();
     drop(ended);

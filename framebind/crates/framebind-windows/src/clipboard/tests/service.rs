@@ -59,6 +59,8 @@ struct FakePort {
     reports: Cell<Option<(isize, u32)>>,
     /// What `InSendMessageEx` answers: [`ISMEX_SEND`] while another app's call sends.
     in_send: Cell<u32>,
+    /// How far `CloseClipboard` moves the sequence number, as Windows does after a change.
+    close_moves: Cell<u32>,
     /// How many of the next opens fail, before `can_open` answers again.
     busy_opens: Cell<u32>,
     window: RefCell<Weak<ClipboardService>>,
@@ -139,6 +141,7 @@ impl ClipboardPort for FakePort {
 
     fn close(&self) {
         self.ask(Asked::Close);
+        self.board.borrow_mut().sequence += self.close_moves.get();
     }
 
     fn report(&self) -> (isize, u32) {
@@ -205,6 +208,7 @@ fn window() -> (Rc<ClipboardService>, FakePort) {
         refused: Cell::new(None),
         reports: Cell::new(None),
         in_send: Cell::new(0),
+        close_moves: Cell::new(0),
         busy_opens: Cell::new(0),
         window: RefCell::new(Rc::downgrade(&service)),
     };
@@ -661,4 +665,42 @@ fn the_clear_comes_before_the_copy() {
             Asked::Close,
         ]
     );
+}
+
+#[test]
+fn a_clip_never_rendered_is_cleared_at_its_deadline() {
+    let (window, port) = window();
+    // Windows moves the sequence number when the clipboard closes, not at `SetClipboardData`.
+    port.close_moves.set(1);
+    window.serve(copy("secret", true, 1), &port);
+    port.take();
+    port.now_ns.set(T0 + SIXTY_S);
+    window.expired(&port);
+    assert_eq!(
+        port.take(),
+        [Asked::Open, Asked::Empty, Asked::Timer(None), Asked::Close],
+        "ours under the number it has after the close"
+    );
+    assert!(port.formats().is_empty(), "cleared");
+}
+
+#[test]
+fn the_clear_names_its_steps() {
+    let (window, port) = window();
+    port.close_moves.set(1);
+    CLEAR_TRACE.with(|trace| trace.borrow_mut().clear());
+    window.serve(copy("secret", true, 1), &port);
+    port.now_ns.set(T0 + SIXTY_S);
+    window.expired(&port);
+    let trace = CLEAR_TRACE.with(|trace| trace.take());
+    let starts: Vec<&str> = trace
+        .iter()
+        .map(|line| line.split(':').next().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        starts,
+        ["copy", "copy", "timer", "decide", "empty"],
+        "{trace:?}"
+    );
+    assert!(!trace.iter().any(|line| line.contains("secret")), "no text");
 }

@@ -46,6 +46,21 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The clear's steps on this thread, in order: numbers and names only, never clipboard text.
+    pub(crate) static CLEAR_TRACE: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Adds a line to [`CLEAR_TRACE`], in tests only; `line` is never called otherwise.
+pub(crate) fn trace_clear(line: impl FnOnce() -> String) {
+    #[cfg(test)]
+    CLEAR_TRACE.with(|trace| trace.borrow_mut().push(line()));
+    #[cfg(not(test))]
+    let _ = line;
+}
+
 /// Records, in tests only, that `step` failed with the last error `code`. Nothing otherwise.
 pub(crate) fn note_failed_step(step: &'static str, code: u32) {
     #[cfg(test)]
@@ -350,6 +365,21 @@ impl Clipboard {
             Copied::Refused
         } else {
             Copied::Kept
+        }
+    }
+
+    /// Our sensitive copy's clipboard was closed, and Windows then reported `report`. The clip is
+    /// recorded under the number it has from then on, while the owner is still our window: the
+    /// number read inside the copy's own open did not match at the deadline on Windows, which
+    /// points to the number moving at `CloseClipboard` (the runs there: the timer's empty and
+    /// close moved it by 1, a render inside `WM_RENDERFORMAT` by 0). The owner changes only at another `EmptyClipboard`, so another owner means
+    /// another copy came after ours: nothing of ours waits any more. An unreadable report changes
+    /// nothing.
+    pub(crate) fn closed(&mut self, report: Option<ClipOwnership>) {
+        match report {
+            Some(report) if report.owner == self.window => self.policy.rendered(report),
+            Some(_) => self.policy.replaced(),
+            None => {}
         }
     }
 

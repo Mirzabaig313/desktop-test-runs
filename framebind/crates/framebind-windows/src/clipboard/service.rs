@@ -28,6 +28,7 @@ use super::requests::{ClipAnswers, ClipRequests, CopyRequest, Pasted};
 use super::{
     CLOSE_TRIES, CLOSE_TRY_PAUSE_MS, Clipboard, ClipboardPort, ClipboardStep, Copied, Format,
     WM_DESTROYCLIPBOARD, destroy_is_real, formats, next_retry_ms, ownership, timer_delay_ms,
+    trace_clear,
 };
 #[cfg(doc)]
 use super::{FIRST_RETRY_MS, LAST_RETRY_MS};
@@ -109,6 +110,15 @@ impl ClipboardService {
     /// The clear's timer fired, or the machine woke: a sensitive clip still ours is cleared once
     /// its deadline passed, on the clipboard's clock, and a due clear is tried again.
     pub(crate) fn expired(&self, port: &dyn ClipboardPort) {
+        trace_clear(|| {
+            let deadline_ns = self.decisions.borrow().policy.deadline_ns();
+            format!(
+                "timer: fired now_ms={} deadline_ms={:?} timer={:?}",
+                port.now_ns() / 1_000_000,
+                deadline_ns.map(|deadline_ns| deadline_ns / 1_000_000),
+                self.timer.get()
+            )
+        });
         if let Timer::Retry(last_ms) = self.timer.get() {
             self.decide(port, ClipPolicy::returned);
             if self.is_due() {
@@ -177,6 +187,7 @@ impl ClipboardService {
         drop(text);
         let kept = placed && {
             let (owner, sequence) = port.report();
+            trace_clear(|| format!("copy: in its open owner={owner:#x} sequence={sequence}"));
             let now_ns = port.now_ns();
             let report = ownership(true, owner, sequence);
             let copied = self
@@ -195,6 +206,14 @@ impl ClipboardService {
             self.held.replace(None);
         }
         port.close();
+        if kept && sensitive {
+            // The sequence number the clip keeps is the one after the close (`Clipboard::closed`).
+            let (owner, sequence) = port.report();
+            trace_clear(|| format!("copy: closed owner={owner:#x} sequence={sequence}"));
+            self.decisions
+                .borrow_mut()
+                .closed(ownership(true, owner, sequence));
+        }
         kept.then_some(serial)
     }
 
@@ -272,9 +291,13 @@ impl ClipboardService {
         let (owner, sequence) = if opened { port.report() } else { (0, 0) };
         let report = ownership(opened, owner, sequence);
         let decision = ask(&mut self.decisions.borrow_mut().policy, report);
+        trace_clear(|| {
+            format!("decide: opened={opened} owner={owner:#x} sequence={sequence} {decision:?}")
+        });
         if opened {
             if decision == ClipDecision::Clear {
-                self.empty(port);
+                let emptied = self.empty(port);
+                trace_clear(|| format!("empty: {emptied}"));
             }
             port.close();
         }

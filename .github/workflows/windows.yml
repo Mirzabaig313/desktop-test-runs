@@ -146,7 +146,7 @@ jobs:
         run: |
           status=0
           cargo test --locked -p framebind-windows --lib clipboard::tests::win32:: -- --nocapture --test-threads=1 --include-ignored > "$RUNNER_TEMP/clip.log" 2>&1 || status=$?
-          echo "::notice title=Clipboard machine tests (exit $status)::$(grep -E 'render_sequence|timer_clear_sequence|copy_failed_step|^test .*(ok|FAILED|ignored)$|panicked' "$RUNNER_TEMP/clip.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::notice title=Clipboard machine tests (exit $status)::$(grep -E 'render_sequence|timer_clear_sequence|copy_failed_step|clear_trace|^test .*(ok|FAILED|ignored)$|panicked' "$RUNNER_TEMP/clip.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit "$status"
       - name: Clippy
         # Also after a failed test step, so one run reports both.

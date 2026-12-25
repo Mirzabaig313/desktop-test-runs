@@ -288,3 +288,34 @@ fn keeping_a_request_allocates_nothing() {
     // The copy's text is freed with the requests, not here.
     assert_eq!(ops, 0);
 }
+
+#[test]
+fn a_closed_copy_keeps_the_number_after_its_close() {
+    let mut clipboard = with_a_secret();
+    clipboard.closed(ownership(true, OURS, 8));
+    assert_eq!(
+        clipboard
+            .policy
+            .expired(EXPIRY_NS, ownership(true, OURS, 8)),
+        ClipDecision::Clear
+    );
+}
+
+#[test]
+fn a_closed_copy_under_another_owner_waits_no_more() {
+    let mut clipboard = with_a_secret();
+    clipboard.closed(ownership(true, OTHER, 8));
+    assert!(!clipboard.policy.is_pending());
+}
+
+#[test]
+fn an_unreadable_close_changes_nothing() {
+    let mut clipboard = with_a_secret();
+    clipboard.closed(None);
+    assert_eq!(
+        clipboard
+            .policy
+            .expired(EXPIRY_NS, ownership(true, OURS, 7)),
+        ClipDecision::Clear
+    );
+}
