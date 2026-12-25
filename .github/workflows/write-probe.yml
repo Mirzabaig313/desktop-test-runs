@@ -1,0 +1,65 @@
+name: write-probe
+
+# What WinHTTP reports of a write: the test `a_write_goes_out_once_on_a_new_connection`, run many
+# times with each report printed (tools/write-probe.patch, applied here only).
+on:
+  push:
+    paths:
+      - ".github/workflows/write-probe.yml"
+      - "tools/write-probe.patch"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      FRAMEBIND_LOOPBACK_ROOTS: machine
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          npm install --global --no-fund --no-audit bun@1.5.0
+          cygpath --windows "$(npm root --global)/bun/bin" >>"$GITHUB_PATH"
+      - name: Probe
+        run: |
+          git -C .. apply tools/write-probe.patch
+          run() {
+            cargo test -q -p framebind-plugin-https-desktop --features lab-anchor --test loopback -- \
+              --ignored --exact windows::a_write_goes_out_once_on_a_new_connection --nocapture
+          }
+          run >"$RUNNER_TEMP/first.log" 2>&1 || true
+          failed=0
+          for i in $(seq 1 40); do
+            if ! run >"$RUNNER_TEMP/$i.log" 2>&1; then
+              failed=$((failed + 1))
+              [ "$failed" -gt 4 ] || cp "$RUNNER_TEMP/$i.log" "$RUNNER_TEMP/failed-$failed.log"
+            else
+              cp "$RUNNER_TEMP/$i.log" "$RUNNER_TEMP/passed.log"
+            fi
+          done
+          note() { # title, file
+            [ -f "$2" ] || return 0
+            text="$(tail -n 60 "$2" | tr -d '\r')"
+            text="${text//'%'/%25}"
+            echo "::notice title=$1::${text//$'\n'/%0A}"
+          }
+          echo "::notice title=Count::$failed of 40 runs failed"
+          for n in 1 2 3 4; do note "Failed run $n" "$RUNNER_TEMP/failed-$n.log"; done
+          note "A run that passed" "$RUNNER_TEMP/passed.log"
