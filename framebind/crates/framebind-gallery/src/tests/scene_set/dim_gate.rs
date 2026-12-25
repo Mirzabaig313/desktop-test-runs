@@ -29,7 +29,7 @@ use framebind_render::geometry::Size;
 use framebind_render::testing::reference::{
     Image, OpaqueOrdering, ReferenceAtlases, compare_rgba, render_clamped, render_ordered,
 };
-use framebind_widgets::{ColorRole, column, theme};
+use framebind_widgets::{ColorRole, column, default_theme};
 
 use super::{Shown, THEMES, painter, theme_name};
 use crate::scene_set::feed;
@@ -125,7 +125,7 @@ fn screen(cx: &mut BuildCx, content: impl View, x: f32, dim: f32, form: Form) ->
     }
     let dark = cx.env().dark;
     cx.bind_visual(page, move || {
-        let page = Visual::default().background(theme(dark.get()).colors.background);
+        let page = Visual::default().background(default_theme(dark.get()).colors.background);
         match form {
             Form::Shield => page,
             Form::Darken => page.darken(dim),
@@ -168,7 +168,7 @@ fn screens(pose: Pose, form: Form) -> impl View {
         let dark = cx.env().dark;
         cx.bind_visual(container, move || {
             Visual::default()
-                .background(theme(dark.get()).colors.background)
+                .background(default_theme(dark.get()).colors.background)
                 .clip(true)
         });
         let below = screen(cx, feed::page(signal(0.0), false), below_x, dim, form);

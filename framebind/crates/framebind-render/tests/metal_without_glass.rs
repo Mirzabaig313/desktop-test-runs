@@ -5,7 +5,7 @@
 
 use framebind_render::color::Rgba;
 use framebind_render::geometry::{Rect, Size};
-use framebind_render::scene::{Glass, GlassBand, GlassLift, GlassStop, Quad, Scene};
+use framebind_render::scene::{Glass, GlassLens, GlassRim, Quad, Scene};
 use framebind_render::testing::metal::Renderer;
 use framebind_render::testing::reference::{ReferenceAtlases, compare_rgba, render};
 
@@ -36,31 +36,29 @@ fn page() -> Scene {
             border: Rgba(0, 0, 0, 0),
         });
     }
-    let no_light = GlassBand {
-        width_px: 0.0,
-        alpha: 0.0,
-    };
     scene.push_glass(Glass {
         bounds: BOUNDS,
         radii: [0.0; 4],
-        tint: Rgba(255, 255, 255, 40),
         fallback: FALLBACK,
         border_width: 0.0,
         border: Rgba(0, 0, 0, 0),
         blur_px: 12.0,
-        lens_px: 0.0,
-        saturation: 1.0,
-        lift: GlassLift {
-            contrast: 1.0,
-            brightness: 1.0,
+        sharp_px: 0.0,
+        tone: [0.0, 1.0, 0.0, 1.0],
+        mix: [0.0; 2],
+        lens: GlassLens {
+            band_px: 0.0,
+            curve_px: 0.0,
+            blur_share: 0.0,
         },
-        highlight: [GlassStop {
-            position: 0.0,
-            alpha: 0.0,
-        }; 5],
-        highlight_width_px: 0.0,
-        specular: no_light,
-        glow: no_light,
+        rim: GlassRim {
+            line: [0.0; 2],
+            glow: [0.0; 2],
+            line_px: 0.0,
+            glow_px: 0.0,
+            side_power: 0.0,
+            floor: 0.0,
+        },
         fallback_only: false,
         opacity: 1.0,
     });

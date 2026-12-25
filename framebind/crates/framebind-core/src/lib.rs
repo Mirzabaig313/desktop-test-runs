@@ -107,7 +107,8 @@ pub use scroll_input::{AxisScroll, ScrollInput, ScrollInputPhase};
 pub use semantics::RangeValue;
 pub use semantics::{AccessibilityChange, Adjust, LiveRegion, Role, ScrollStep, Semantics};
 pub use style::{
-    FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, GlassStyle, MAX_FOCUS_RING_DP, MAX_TRANSFORM_SCALE,
+    FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, GLASS_LARGE_DP, GLASS_SMALL_DP, GlassModel,
+    GlassOutline, GlassRim, GlassShadow, GlassStyle, MAX_FOCUS_RING_DP, MAX_TRANSFORM_SCALE,
     MIN_TRANSFORM_SCALE, ShadowStyle, Transform, Visual,
 };
 pub use system_accent::SystemAccent;
@@ -130,8 +131,8 @@ pub use window_size::{
     WidthClass, WindowSize,
 };
 
-/// The layout box of a node (`framebind_layout::Frame`), renamed so it reads as a layout box.
-pub use framebind_layout::Frame as LayoutFrame;
+/// The layout box of a node.
+pub use framebind_layout::LayoutFrame;
 /// What a widget crate needs to fill a [`LayoutStyle`].
 pub use framebind_layout::{
     Align, Dimension, Direction, Edges, FlexWrap, Justify, LayoutStyle, MAX_DP, Offsets, Position,
@@ -141,10 +142,8 @@ pub use framebind_render::cost::{ClassCost, FrameCost};
 pub use framebind_render::renderer_config::{RendererConfig, RendererStage, StageChoice};
 pub use framebind_render::report::FrameReport;
 pub use framebind_render::scene::Scene;
-/// What a [`GlassStyle`]'s rim highlight and lift are made of.
-pub use framebind_render::scene::{GlassLift, GlassStop};
 /// The editing model an [`Editable`] shows, for widget crates that only depend on this one.
-pub use framebind_text::{DEFAULT_MAX_LEN_BYTES, EditBuffer, Motion};
+pub use framebind_text::{CaretMotion, DEFAULT_MAX_LEN_BYTES, EditBuffer};
 pub use framebind_text::{IconData, IconProblem, TextPainter, TextStyle};
 /// Whether secret buffers are kept in RAM, for apps that show it (`framebind-text` holds the
 /// port a host installs).

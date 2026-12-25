@@ -54,7 +54,6 @@ containers.rs: Flex::wrap
 containers.rs: fn card
 containers.rs: fn column
 containers.rs: fn divider
-containers.rs: fn raised_shadow_style
 containers.rs: fn row
 containers.rs: fn spacer
 containers.rs: struct Flex
@@ -399,7 +398,6 @@ lib.rs: use containers::Flex
 lib.rs: use containers::card
 lib.rs: use containers::column
 lib.rs: use containers::divider
-lib.rs: use containers::raised_shadow_style
 lib.rs: use containers::row
 lib.rs: use containers::spacer
 lib.rs: use control_styles::CheckboxStyle
@@ -534,7 +532,7 @@ lib.rs: use theme::Theme
 lib.rs: use theme::TypeRole
 lib.rs: use theme::TypeScale
 lib.rs: use theme::TypeStyle
-lib.rs: use theme::theme
+lib.rs: use theme::default_theme
 lib.rs: use theme_override::theme_override
 lib.rs: use top_bar::TopBar
 lib.rs: use top_bar::top_bar
@@ -576,13 +574,10 @@ look.rs: struct Accent
 look.rs: struct Look
 look.rs: struct LookInput
 look.rs: struct ThemeSource
-material.rs: GlassTokens.clear
-material.rs: GlassTokens.standard
-material.rs: GlassTokens.tinted
+material.rs: GlassTokens.anchors
 material.rs: GlassTokens::at
+material.rs: GlassTokens::from_anchors
 material.rs: GlassTokens::new
-material.rs: GlassTokens::with_clear
-material.rs: GlassTokens::with_tinted
 material.rs: Material::Glass
 material.rs: Material::Solid
 material.rs: Material::fill
@@ -930,7 +925,7 @@ theme.rs: const RADIUS
 theme.rs: const SPACE
 theme.rs: enum ColorRole
 theme.rs: enum TypeRole
-theme.rs: fn theme
+theme.rs: fn default_theme
 theme.rs: struct Colors
 theme.rs: struct Radius
 theme.rs: struct Space

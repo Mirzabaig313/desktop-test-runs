@@ -2,8 +2,7 @@
 
 use super::*;
 use crate::atlas::wiped_by;
-use crate::fallback::FontCollection;
-use crate::test_support::emoji_xml;
+use crate::test_support::chain_of;
 
 /// A frame whose budget is spent before `layout` is drawn.
 fn spent_frame(p: &mut TextPainter, layout: &TextLayout) -> Scene {
@@ -407,12 +406,12 @@ fn a_new_color_atlas_packs_first() {
 /// The page of 300 kanji whose font retires after its first frame and which is laid out in the
 /// next font, as a host does: the frames it then takes, and where the last one puts which pixels.
 fn after_a_retirement(text: &str, draws: FirstDraws) -> (usize, Shown) {
-    let xml = emoji_xml(&["a.ttf", "b.ttf"]);
-    let fonts = FontCollection::from_fonts_xml(&xml, None, |file| match file {
+    let emoji: &[&str] = &["und-Zsye"];
+    let fonts = chain_of(&[("a.ttf", emoji), ("b.ttf", emoji)], |file| match file {
         "p.ttf" => Some(latin_bytes()),
         _ => Some(full_bytes()),
     });
-    let mut p = TextPainter::with_collection(fonts.expect("a collection"));
+    let mut p = TextPainter::with_collection(fonts);
     let layout = page(&mut p, text, 51.0);
     let used = layout.lines[0].glyphs[0].font;
     frame(&mut p, &layout, draws);

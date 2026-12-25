@@ -1,10 +1,16 @@
-//! Carrying out the glass plan's steps: for each layer that is not reused, one render pass that clears
-//! its target and draws every surface's backdrop into its place, then one render pass for each blur
-//! pass, over the places of the surfaces whose plan has its level.
+//! Carrying out the glass plan's steps: for each layer that is not reused, two render passes for each
+//! row of strips of a surface's page (one row, but for a page higher than the target and as wide), one that
+//! draws the strips on the page and one that shrinks them into the surface's place; then one render pass
+//! for each pass of the blur, over the places of the surfaces that need what it writes.
 //!
-//! A blur pass reads one level and writes its neighbour in place. A level's old pixels are wanted
-//! only where a surface's blur turns round on it (the deepest level of that surface): then the pass
-//! loads them, and otherwise it clears the level, which a tile-based GPU does for nothing and which
+//! A pass over the page is constrained to the pixels its strips take (`renderTargetWidth` and
+//! `renderTargetHeight`), so a small surface on a page made for a larger one clears and stores its own
+//! pixels alone. What lies past them holds an earlier pass's pixels, which no shrink reads: each is held to
+//! its surface's reach inside its strip.
+//!
+//! A blur pass reads one level and writes another texture: the next smaller level going down; going up,
+//! rung 1's texture or the next larger level, whose old pixels no later pass reads (the rungs go up in
+//! order). So every blur pass clears what it writes, which a tile-based GPU does for nothing and which
 //! leaves no earlier frame's pixels outside the places.
 
 use std::ffi::c_void;
@@ -17,33 +23,34 @@ use objc2::runtime::ProtocolObject;
 use objc2_metal::{
     MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLLoadAction, MTLPrimitiveType,
     MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLSamplerState, MTLScissorRect,
-    MTLStoreAction, MTLTexture,
+    MTLStoreAction, MTLTexture, MTLViewport,
 };
 
 use super::super::METAL_ALLOCATION_FAILED;
 use super::super::atlas;
 use super::super::encode::{EncodeFrame, PushBlock, set_atlas, set_instances};
 use super::super::pipelines::slots::{ATLAS_TEXTURE, LINEAR_SAMPLER, PUSH_BUFFER};
+use super::targets::PageTarget;
 use super::{GlassPipelines, LayerTarget};
 use crate::backend::{Atlas, RenderError};
 use crate::clip::PixelRect;
 use crate::color::{Rgba, to_linear_premul};
-use crate::draw_plan::glass::{GlassPlan, GlassStep, GlassSurface, MAX_GLASS_LAYERS};
+use crate::draw_plan::glass::{GlassPlan, GlassStep, GlassSurface, MAX_GLASS_LAYERS, PageStrip};
 use crate::geometry::Size;
-use crate::glass::{Pass, level_region, level_size};
+use crate::glass::{Pass, level_region, level_size, rung_level};
 use crate::scene::{Kind, kind_index};
 
-/// The refusal of a step whose layer, surface or order the plan never gives.
-const BAD_STEP: RenderError = RenderError::Unsupported("metal glass step");
+/// The refusal of a step whose layer, surface, strip or order the plan never gives, and of steps with no
+/// page to draw them on.
+pub(super) const BAD_STEP: RenderError = RenderError::Unsupported("metal glass step");
 
-/// The parameters of `blur_common.wgsl`, as naga's MSL declares them: the source level's size,
-/// the tap offset and a reserved word, then the region the taps stay in.
+/// The parameters of `blur_common.wgsl`, as naga's MSL declares them: the source level's size, the
+/// page's origin and the region the taps stay in.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct BlurParams {
     source_size: [f32; 2],
-    offset: f32,
-    reserved: f32,
+    page_origin: [f32; 2],
     region: [f32; 4],
 }
 
@@ -54,9 +61,14 @@ pub(super) struct Inputs<'a> {
     pub(super) plan: &'a GlassPlan,
     pub(super) pipelines: &'a GlassPipelines,
     pub(super) targets: &'a [Option<LayerTarget>; MAX_GLASS_LAYERS],
+    /// What each surface's backdrop is drawn on.
+    pub(super) page: &'a PageTarget,
     pub(super) frame: &'a EncodeFrame<'a>,
-    /// What each target is cleared to: the frame's clear colour.
+    /// What each pass over the page is cleared to: the frame's clear colour.
     pub(super) clear: Rgba,
+    /// Tests: each pass over the page covers the whole texture, to time it.
+    #[cfg(test)]
+    pub(super) over_whole_page: bool,
 }
 
 /// A render pass on one texture. It ends when it is dropped, on an error too: an encoder must end
@@ -64,33 +76,67 @@ pub(super) struct Inputs<'a> {
 pub(crate) struct RenderPass(Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>);
 
 impl RenderPass {
-    /// A pass on `texture`, its old pixels kept or replaced by a colour.
+    /// A pass on `texture`, its old pixels replaced by `color`, or kept with none.
     fn begin(
         command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
         texture: &ProtocolObject<dyn MTLTexture>,
-        start: Start,
+        color: Option<Rgba>,
     ) -> Result<RenderPass, RenderError> {
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        RenderPass::on(command_buffer, &pass, texture, color)
+    }
+
+    /// A pass on the first `extent` pixels of `texture`, from its corner, set to `color`. The others lie
+    /// outside the pass's render target, and no later pass reads them before one draws on them. Neither
+    /// side of `extent` is 0, which Metal takes for the whole texture, or past the texture's.
+    fn begin_within(
+        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+        texture: &ProtocolObject<dyn MTLTexture>,
+        color: Rgba,
+        extent: Size,
+    ) -> Result<RenderPass, RenderError> {
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        pass.setRenderTargetWidth(extent.w as usize);
+        pass.setRenderTargetHeight(extent.h as usize);
+        let begun = RenderPass::on(command_buffer, &pass, texture, Some(color))?;
+        // Set, not left to Metal's own, so the draws' maps rest on no rule about what that is under a
+        // constrained target.
+        begun.0.setViewport(MTLViewport {
+            originX: 0.0,
+            originY: 0.0,
+            width: f64::from(extent.w),
+            height: f64::from(extent.h),
+            znear: 0.0,
+            zfar: 1.0,
+        });
+        Ok(begun)
+    }
+
+    /// The pass `pass` describes, with `texture` as its one attachment.
+    fn on(
+        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+        pass: &MTLRenderPassDescriptor,
+        texture: &ProtocolObject<dyn MTLTexture>,
+        color: Option<Rgba>,
+    ) -> Result<RenderPass, RenderError> {
         // SAFETY: attachment 0 is below Metal's 8 colour attachments, and the array belongs to the
-        // descriptor just made.
+        // descriptor, which the caller just made.
         let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
         attachment.setTexture(Some(texture));
-        match start {
-            Start::Load => attachment.setLoadAction(MTLLoadAction::Load),
-            Start::Clear(color) => {
-                attachment.setLoadAction(MTLLoadAction::Clear);
-                let [red, green, blue, alpha] = to_linear_premul(color).map(f64::from);
-                attachment.setClearColor(MTLClearColor {
-                    red,
-                    green,
-                    blue,
-                    alpha,
-                });
-            }
-        }
+        attachment.setLoadAction(match color {
+            Some(_) => MTLLoadAction::Clear,
+            None => MTLLoadAction::Load,
+        });
+        let [red, green, blue, alpha] = to_linear_premul(color.unwrap_or(NOTHING)).map(f64::from);
+        attachment.setClearColor(MTLClearColor {
+            red,
+            green,
+            blue,
+            alpha,
+        });
         attachment.setStoreAction(MTLStoreAction::Store);
         command_buffer
-            .renderCommandEncoderWithDescriptor(&pass)
+            .renderCommandEncoderWithDescriptor(pass)
             .map(RenderPass)
             .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
     }
@@ -110,13 +156,6 @@ impl Drop for RenderPass {
     fn drop(&mut self) {
         self.0.endEncoding();
     }
-}
-
-/// What a render pass finds in its texture.
-#[derive(Clone, Copy)]
-enum Start {
-    Load,
-    Clear(Rgba),
 }
 
 /// No colour.
@@ -144,7 +183,9 @@ pub(super) fn encode(
 
 /// The pass that is open.
 enum Open {
-    Backdrop(RenderPass),
+    /// Over the first pixels of the page, as many as the size says.
+    Page(RenderPass, Size),
+    Shrink(RenderPass),
     Blur(BlurPass),
 }
 
@@ -152,40 +193,39 @@ struct Walk<'a> {
     command_buffer: &'a ProtocolObject<dyn MTLCommandBuffer>,
     inputs: &'a Inputs<'a>,
     open: Option<Open>,
-    /// The surface and kind whose pipeline, place and instances the backdrop pass has bound.
-    bound: Option<(u16, Kind)>,
+    /// The surface, strip and kind whose pipeline, place and instances the backdrop pass has bound.
+    bound: Option<(u16, u16, Kind)>,
 }
 
 impl Walk<'_> {
     fn carry_out(&mut self, step: GlassStep) -> Result<(), RenderError> {
         match step {
-            GlassStep::BackdropBegin { layer, .. } => {
+            GlassStep::BackdropBegin { .. } | GlassStep::BackdropEnd { .. } => {
                 self.close();
-                let target = self.target(layer)?;
-                let start = Start::Clear(self.inputs.clear);
-                let pass = RenderPass::begin(self.command_buffer, target.level(0), start)?;
-                self.open = Some(Open::Backdrop(pass));
                 Ok(())
             }
+            GlassStep::PageBegin { extent, .. } => self.begin_page(extent),
+            GlassStep::ShrinkBegin { surface, keep } => self.begin_shrink(surface, keep),
+            GlassStep::ShrinkStrip { surface, strip } => self.shrink(surface, strip),
             GlassStep::BackdropDraw {
                 surface,
+                strip,
                 kind,
                 first,
                 count,
-            } => self.draw_backdrop(surface, kind, (first, count)),
+            } => self.draw_backdrop((surface, strip, kind), (first, count)),
             GlassStep::Blur {
                 layer,
                 pass,
                 source,
             } => {
                 self.close();
-                let keep = pass == Pass::Up && self.turns_round(layer, source);
                 let target = self.target(layer)?;
                 let blur = BlurPass::begin(
                     self.command_buffer,
                     (self.inputs.pipelines, self.inputs.frame.pipelines.linear()),
                     target,
-                    (pass, source, keep),
+                    (pass, source),
                 )?;
                 self.open = Some(Open::Blur(blur));
                 Ok(())
@@ -195,14 +235,72 @@ impl Walk<'_> {
                 let Some(Open::Blur(blur)) = &self.open else {
                     return Err(BAD_STEP);
                 };
-                blur.draw(surface.region, surface.plan.offset_texels());
-                Ok(())
-            }
-            GlassStep::BackdropEnd { .. } => {
-                self.close();
+                blur.draw(surface.region);
                 Ok(())
             }
         }
+    }
+
+    /// Begins a pass over the first `extent` pixels of the page, cleared to the frame's colour.
+    fn begin_page(&mut self, extent: Size) -> Result<(), RenderError> {
+        self.close();
+        let page = self.inputs.page;
+        if extent.w == 0 || extent.h == 0 || !page.holds(extent) {
+            return Err(BAD_STEP);
+        }
+        #[cfg(test)]
+        let extent = match self.inputs.over_whole_page {
+            true => page.size(),
+            false => extent,
+        };
+        let clear = self.inputs.clear;
+        let pass = RenderPass::begin_within(self.command_buffer, page.drawn(), clear, extent)?;
+        self.open = Some(Open::Page(pass, extent));
+        Ok(())
+    }
+
+    /// Begins the pass that shrinks strips of `surface`'s page into level 0 of its layer's target, whose
+    /// texels stay when `keep` says so.
+    fn begin_shrink(&mut self, surface: u16, keep: bool) -> Result<(), RenderError> {
+        self.close();
+        let level = self.target(self.surface(surface)?.layer)?.level(0);
+        let start = (!keep).then_some(NOTHING);
+        let pass = RenderPass::begin(self.command_buffer, level, start)?;
+        pass.0
+            .setRenderPipelineState(self.inputs.pipelines.shrink());
+        // SAFETY: the texture and the sampler outlive the command buffer, which retains what it uses
+        // until it completes; the indices are the slot table's, far below Metal's 31 textures and 16
+        // samplers. The pass reads the page and writes level 0.
+        unsafe {
+            pass.0.setFragmentTexture_atIndex(
+                Some(self.inputs.page.texture()),
+                usize::from(ATLAS_TEXTURE),
+            );
+            pass.0.setFragmentSamplerState_atIndex(
+                Some(self.inputs.frame.pipelines.linear()),
+                usize::from(LINEAR_SAMPLER),
+            );
+        }
+        self.open = Some(Open::Shrink(pass));
+        Ok(())
+    }
+
+    /// Shrinks strip `strip` of `surface`'s page into its part of the surface's place, in the pass begun
+    /// last.
+    fn shrink(&self, surface: u16, strip: u16) -> Result<(), RenderError> {
+        let strip = self.strip(surface, strip)?;
+        let Some(Open::Shrink(pass)) = &self.open else {
+            return Err(BAD_STEP);
+        };
+        let size = self.inputs.page.size();
+        let params = BlurParams {
+            source_size: [size.w as f32, size.h as f32],
+            page_origin: strip.shrink_origin(),
+            region: strip.held_on_target().map(|edge| edge as f32),
+        };
+        pass.scissor(strip.region);
+        draw_full_triangle(pass, &params);
+        Ok(())
     }
 
     fn close(&mut self) {
@@ -220,21 +318,15 @@ impl Walk<'_> {
         surfaces.get(usize::from(surface)).ok_or(BAD_STEP)
     }
 
-    /// Whether the deepest level of a surface of `layer` is the one the pass up from `source` writes:
-    /// that surface's blur reads it in the next pass, as the passes down left it.
-    fn turns_round(&self, layer: u8, source: u8) -> bool {
-        let surfaces = self.inputs.plan.surfaces().iter();
-        surfaces
-            .filter(|s| s.layer == layer)
-            .any(|s| s.plan.levels() == source)
+    fn strip(&self, surface: u16, strip: u16) -> Result<PageStrip, RenderError> {
+        self.inputs.plan.strip(surface, strip).ok_or(BAD_STEP)
     }
 
-    /// Draws `count` instances of `kind` from `first` into `surface`'s place: the ones the ring kept,
-    /// and no glyph while its atlas has no texture.
+    /// Draws `count` instances of `kind` from `first` on strip `strip` of `surface`'s page: the ones the
+    /// ring kept, and no glyph while its atlas has no texture.
     fn draw_backdrop(
         &mut self,
-        surface: u16,
-        kind: Kind,
+        (surface, strip, kind): (u16, u16, Kind),
         (first, count): (u32, u32),
     ) -> Result<(), RenderError> {
         let frame = self.inputs.frame;
@@ -249,11 +341,11 @@ impl Walk<'_> {
         if end <= first || no_atlas {
             return Ok(());
         }
-        if self.bound != Some((surface, kind)) {
-            self.bind_backdrop(surface, kind, sampled)?;
-            self.bound = Some((surface, kind));
+        if self.bound != Some((surface, strip, kind)) {
+            self.bind_backdrop(&self.strip(surface, strip)?, kind, sampled)?;
+            self.bound = Some((surface, strip, kind));
         }
-        let Some(Open::Backdrop(pass)) = &self.open else {
+        let Some(Open::Page(pass, _)) = &self.open else {
             return Err(BAD_STEP);
         };
         // SAFETY: the pipeline, the instance array and the push block of `kind` are bound (above),
@@ -272,30 +364,27 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Binds what `kind`'s draws into `surface`'s place read, and scissors them to the place: an
-    /// instance under two surfaces is drawn for each, and neither draw may write the other's place.
+    /// Binds what `kind`'s draws on `strip` read, and scissors them to it: the strips beside it are other
+    /// parts of the page.
     fn bind_backdrop(
         &self,
-        surface: u16,
+        strip: &PageStrip,
         kind: Kind,
         sampled: Option<Atlas>,
     ) -> Result<(), RenderError> {
-        let surface = self.surface(surface)?;
-        let Some(Open::Backdrop(pass)) = &self.open else {
+        let Some(Open::Page(pass, extent)) = &self.open else {
             return Err(BAD_STEP);
         };
         let frame = self.inputs.frame;
         let side = sampled
             .and_then(|which| frame.atlases[atlas::index(which)].as_ref())
             .map_or(1.0, |view| view.side as f32);
-        let map = surface.surface_map();
         let push = PushBlock {
-            surface_origin: map.origin,
-            surface_scale: map.scale,
-            ..PushBlock::new(self.target(surface.layer)?.size(), [side; 2])
+            surface_origin: strip.target_corner(),
+            ..PushBlock::new(*extent, [side; 2])
         };
         let pipeline = self.inputs.pipelines.backdrop(kind).ok_or(BAD_STEP)?;
-        pass.scissor(surface.region);
+        pass.scissor(strip.place);
         pass.0.setRenderPipelineState(pipeline);
         set_instances(&pass.0, frame, kind_index(kind), &push);
         // SAFETY: the push block is 48 bytes, far below the 4 KiB `setFragmentBytes` takes, copied by
@@ -315,39 +404,36 @@ impl Walk<'_> {
     }
 }
 
-/// One pass of the blur over a layer's target: from level `source` to the one below or above it.
+/// One pass of the blur over a layer's target: from level `source` to the one below it, or up to the
+/// rung of its number.
 pub(crate) struct BlurPass {
     pass: RenderPass,
     source: u8,
+    /// The level whose size the pass writes at.
     to: u8,
     /// The size of the source level.
     source_size: Size,
 }
 
 impl BlurPass {
-    /// Begins the pass `pass` from `source` on `target`, read through `sampler` (linear, clamped to the
-    /// edge: the renderer's `Pipelines::linear`), with the old pixels of the level it writes
-    /// kept when `keep` says so.
+    /// Begins the pass `pass` from level `source` on `target`, read through `sampler` (linear, clamped to
+    /// the edge: the renderer's `Pipelines::linear`). A pass up to rung 1 of a target with no texture for
+    /// it is refused.
     pub(crate) fn begin(
         command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
         (pipelines, sampler): (&GlassPipelines, &ProtocolObject<dyn MTLSamplerState>),
         target: &LayerTarget,
-        (pass, source, keep): (Pass, u8, bool),
+        (pass, source): (Pass, u8),
     ) -> Result<BlurPass, RenderError> {
-        let to = match pass {
-            Pass::Down => source + 1,
-            Pass::Up => source - 1,
+        let (texture, to) = match pass {
+            Pass::Down => (target.level(source + 1), source + 1),
+            Pass::Up => (target.rung(source).ok_or(BAD_STEP)?, rung_level(source)),
         };
-        let start = if keep {
-            Start::Load
-        } else {
-            Start::Clear(NOTHING)
-        };
-        let render = RenderPass::begin(command_buffer, target.level(to), start)?;
+        let render = RenderPass::begin(command_buffer, texture, Some(NOTHING))?;
         render.0.setRenderPipelineState(pipelines.blur(pass));
         // SAFETY: the texture and the sampler outlive the command buffer, which retains what it uses
         // until it completes; the indices are the slot table's, far below Metal's 31 textures and 16
-        // samplers. The pass reads level `source` and writes level `to`, which are two textures.
+        // samplers. The pass reads level `source` and writes another texture.
         unsafe {
             render
                 .0
@@ -364,29 +450,32 @@ impl BlurPass {
         })
     }
 
-    /// Blurs `region` (of level 0), with taps `offset` texels apart that stay inside it.
-    pub(crate) fn draw(&self, region: PixelRect, offset: f32) {
+    /// Blurs `region` (of level 0), with taps that stay inside it.
+    pub(crate) fn draw(&self, region: PixelRect) {
         let from = level_region(region, self.source);
         let edges = [from.x, from.y, from.x + from.w, from.y + from.h];
         let params = BlurParams {
             source_size: [self.source_size.w as f32, self.source_size.h as f32],
-            offset,
-            reserved: 0.0,
+            page_origin: [0.0; 2],
             region: edges.map(|edge| edge as f32),
         };
         self.pass.scissor(level_region(region, self.to));
-        // SAFETY: the parameters are 32 bytes, far below the 4 KiB `setFragmentBytes` takes, copied by
-        // Metal before it returns, at `PUSH_BUFFER`, below 31. The draw's 3 vertices are the count
-        // `vs_main` reads by `[[vertex_id]]`, with no buffer.
-        unsafe {
-            self.pass.0.setFragmentBytes_length_atIndex(
-                NonNull::from(bytes_of(&params)).cast::<c_void>(),
-                size_of::<BlurParams>(),
-                usize::from(PUSH_BUFFER),
-            );
-            self.pass
-                .0
-                .drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-        }
+        draw_full_triangle(&self.pass, &params);
+    }
+}
+
+/// Draws the blur shaders' one triangle over `pass`'s scissor, with `params`.
+fn draw_full_triangle(pass: &RenderPass, params: &BlurParams) {
+    // SAFETY: the parameters are 32 bytes, far below the 4 KiB `setFragmentBytes` takes, copied by
+    // Metal before it returns, at `PUSH_BUFFER`, below 31. The draw's 3 vertices are the count
+    // `vs_main` reads by `[[vertex_id]]`, with no buffer.
+    unsafe {
+        pass.0.setFragmentBytes_length_atIndex(
+            NonNull::from(bytes_of(params)).cast::<c_void>(),
+            size_of::<BlurParams>(),
+            usize::from(PUSH_BUFFER),
+        );
+        pass.0
+            .drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
     }
 }

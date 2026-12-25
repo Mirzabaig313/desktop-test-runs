@@ -21,7 +21,7 @@ fn idle_after_the_first_frame() {
     let (mut host, probe, _) = attached();
     let (wanted, drawn) = draw(&mut host, &probe, 0);
     assert!(!wanted, "nothing animates");
-    assert_eq!(drawn.clear, theme(false).colors.background);
+    assert_eq!(drawn.clear, default_theme(false).colors.background);
     assert!(drawn.glyphs > 0);
     assert!(!host.frame(FRAME_NS), "no change, no frame");
 }
@@ -37,8 +37,8 @@ fn config_change_relayouts() {
     let (_, d) = draw(&mut host, &probe, 1);
     assert_eq!(first_card(&d, false)[0], 32.0);
     // The page's background fills the surface as the clear colour, with no quad.
-    assert_eq!(d.clear, theme(false).colors.background);
-    assert!(filled(&d, theme(false).colors.background).is_empty());
+    assert_eq!(d.clear, default_theme(false).colors.background);
+    assert!(filled(&d, default_theme(false).colors.background).is_empty());
     assert!(
         !d.quads
             .iter()
@@ -47,7 +47,7 @@ fn config_change_relayouts() {
 
     assert!(host.config(2.0, 1.0, 0, true), "the system went dark");
     let (_, d) = draw(&mut host, &probe, 2);
-    assert_eq!(d.clear, theme(true).colors.background);
+    assert_eq!(d.clear, default_theme(true).colors.background);
 
     assert!(!host.config(2.0, 1.0, 0, true), "the same config again");
     assert!(!host.frame(3 * FRAME_NS));
@@ -334,8 +334,8 @@ fn insets_keep_content_off_the_system_bars() {
         "{before:?} {after:?}"
     );
     // The background under the bars is the clear colour, which fills the surface: no quad.
-    assert_eq!(d.clear, theme(false).colors.background);
-    assert!(filled(&d, theme(false).colors.background).is_empty());
+    assert_eq!(d.clear, default_theme(false).colors.background);
+    assert!(filled(&d, default_theme(false).colors.background).is_empty());
     assert!(
         !d.quads
             .iter()

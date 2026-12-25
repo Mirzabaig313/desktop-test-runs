@@ -1,4 +1,5 @@
-//! Reads the part of Android's `fonts.xml` that the fallback chain needs.
+//! Reads the part of Android's `fonts.xml` that the fallback chain needs; [`super::chain`] makes
+//! the chain of it.
 
 /// One `<font>` of a family.
 #[derive(Clone, Debug, PartialEq, Eq)]

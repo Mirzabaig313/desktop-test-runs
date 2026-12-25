@@ -300,16 +300,7 @@ fn idle_menu(cx: &mut BuildCx) -> framebind_core::ElementId {
     let colors = move || EditColors::new(ink, ink, ink);
     let editable = cx.editable(field, buffer, || false, || true, colors);
     let config = || InputConfig::new(InputKind::Text, EnterAction::Done, false, Capitalize::None);
-    cx.text_input(
-        field,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(config),
-            on_action: None,
-            on_menu: None,
-        },
-    );
+    cx.text_input(field, TextInputConfig::new(editable, buffer, config));
     cx.on_menu_key(field, memo(|| true), |_| false);
     cx.set_children(root, &[field]);
     cx.env().focus.set(Some(field));

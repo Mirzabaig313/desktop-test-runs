@@ -302,9 +302,9 @@ fn classes(scene: &Scene) -> Classes {
         found.non_finite += bad(any_part_non_finite(&parts));
     }
     for g in &data.glass {
-        let colours: [&[f32]; 3] = [&g.tint, &g.fallback, &g.border];
-        let light: [&[f32]; 4] = [&g.highlight_at, &g.highlight_alpha, &g.bands, &g.filter];
-        let own = [g.highlight_width_px, g.border_width, g.opacity];
+        let colours: [&[f32]; 3] = [&g.tone, &g.fallback, &g.border];
+        let light: [&[f32]; 3] = [&g.lens_rim, &g.rim_c, &g.rim_mix];
+        let own = [g.border_width, g.opacity];
         let bad_part = any_part_non_finite(&colours)
             || any_part_non_finite(&light)
             || any_part_non_finite(&[&g.bounds, &g.radii, &g.clip, &own]);

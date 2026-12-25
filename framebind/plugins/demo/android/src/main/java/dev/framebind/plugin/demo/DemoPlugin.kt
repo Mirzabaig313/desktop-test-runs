@@ -212,7 +212,7 @@ class DemoPlugin internal constructor(
         /** The Rust `Channel::max_message`: the default, 1 MiB. */
         const val MAX_MESSAGE_BYTES = 1 shl 20
 
-        /** The Rust `Channel::sensitive`: the channel is not sensitive. */
+        /** The Rust half makes the channel with `Channel::plain`: it carries no secret. */
         const val SENSITIVE = false
 
         private const val METHOD_DEVICE_INFO = 1

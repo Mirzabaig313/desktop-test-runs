@@ -506,8 +506,8 @@ lib.rs: use framebind_layout::Dimension
 lib.rs: use framebind_layout::Direction
 lib.rs: use framebind_layout::Edges
 lib.rs: use framebind_layout::FlexWrap
-lib.rs: use framebind_layout::Frame as LayoutFrame
 lib.rs: use framebind_layout::Justify
+lib.rs: use framebind_layout::LayoutFrame
 lib.rs: use framebind_layout::LayoutStyle
 lib.rs: use framebind_layout::MAX_DP
 lib.rs: use framebind_layout::Offsets
@@ -519,15 +519,13 @@ lib.rs: use framebind_render::renderer_config::RendererConfig
 lib.rs: use framebind_render::renderer_config::RendererStage
 lib.rs: use framebind_render::renderer_config::StageChoice
 lib.rs: use framebind_render::report::FrameReport
-lib.rs: use framebind_render::scene::GlassLift
-lib.rs: use framebind_render::scene::GlassStop
 lib.rs: use framebind_render::scene::Scene
+lib.rs: use framebind_text::CaretMotion
 lib.rs: use framebind_text::DEFAULT_MAX_LEN_BYTES
 lib.rs: use framebind_text::EditBuffer
 lib.rs: use framebind_text::IconData
 lib.rs: use framebind_text::IconProblem
 lib.rs: use framebind_text::LockedMemory
-lib.rs: use framebind_text::Motion
 lib.rs: use framebind_text::TextPainter
 lib.rs: use framebind_text::TextStyle
 lib.rs: use framebind_text::locked_memory
@@ -597,6 +595,12 @@ lib.rs: use semantics::ScrollStep
 lib.rs: use semantics::Semantics
 lib.rs: use style::FOCUS_RING_OFFSET_DP
 lib.rs: use style::FOCUS_RING_WIDTH_DP
+lib.rs: use style::GLASS_LARGE_DP
+lib.rs: use style::GLASS_SMALL_DP
+lib.rs: use style::GlassModel
+lib.rs: use style::GlassOutline
+lib.rs: use style::GlassRim
+lib.rs: use style::GlassShadow
 lib.rs: use style::GlassStyle
 lib.rs: use style::MAX_FOCUS_RING_DP
 lib.rs: use style::MAX_TRANSFORM_SCALE
@@ -713,10 +717,12 @@ plugin/channel.rs: Channel::listen
 plugin/channel.rs: Channel::max_message
 plugin/channel.rs: Channel::message_limit
 plugin/channel.rs: Channel::name
-plugin/channel.rs: Channel::new
-plugin/channel.rs: Channel::sensitive
+plugin/channel.rs: Channel::plain
+plugin/channel.rs: Channel::secret
+plugin/channel.rs: ListenHandle::stop
 plugin/channel.rs: struct CallHandle
 plugin/channel.rs: struct Channel
+plugin/channel.rs: struct ListenHandle
 plugin/codec/mod.rs: DecodeError::BadBool
 plugin/codec/mod.rs: DecodeError::BadTag
 plugin/codec/mod.rs: DecodeError::BadUtf8
@@ -795,6 +801,7 @@ plugin/mod.rs: use bridge::PluginBridge
 plugin/mod.rs: use bridge::PluginError
 plugin/mod.rs: use channel::CallHandle
 plugin/mod.rs: use channel::Channel
+plugin/mod.rs: use channel::ListenHandle
 plugin/mod.rs: use codec::DecodeError
 plugin/mod.rs: use codec::Reader
 plugin/mod.rs: use codec::Writer
@@ -809,6 +816,7 @@ plugin/mod.rs: use half::PlatformHalf
 plugin/mod.rs: use payload::Payload
 plugin/mod.rs: use permission::PermissionState
 plugin/mod.rs: use testing::TestNative
+plugin/mod.rs: use zeroize::Zeroizing
 plugin/payload.rs: Payload::into_vec
 plugin/payload.rs: Payload::is_sensitive
 plugin/payload.rs: struct Payload
@@ -958,27 +966,55 @@ semantics/range.rs: RangeValue.value
 semantics/range.rs: RangeValue::new
 semantics/range.rs: RangeValue::with_step
 semantics/range.rs: struct RangeValue
-style/glass.rs: GlassStyle.blur_dp
+style/glass.rs: GlassModel.blur_bend
+style/glass.rs: GlassModel.blur_dp
+style/glass.rs: GlassModel.lens
+style/glass.rs: GlassModel.mix
+style/glass.rs: GlassModel.rim
+style/glass.rs: GlassModel.sharp_dp
+style/glass.rs: GlassModel.tone
+style/glass.rs: GlassModel::IDENTITY
+style/glass.rs: GlassModel::mix
+style/glass.rs: GlassModel::new
+style/glass.rs: GlassModel::with_blur_bend
+style/glass.rs: GlassModel::with_blur_dp
+style/glass.rs: GlassModel::with_lens
+style/glass.rs: GlassModel::with_rim
+style/glass.rs: GlassOutline.alpha
+style/glass.rs: GlassOutline.ends_dp
+style/glass.rs: GlassOutline.sides_dp
+style/glass.rs: GlassOutline::new
+style/glass.rs: GlassRim.floor
+style/glass.rs: GlassRim.glow
+style/glass.rs: GlassRim.glow_dp
+style/glass.rs: GlassRim.line
+style/glass.rs: GlassRim.line_dp
+style/glass.rs: GlassRim.side_power
+style/glass.rs: GlassRim::NONE
+style/glass.rs: GlassRim::new
+style/glass.rs: GlassShadow.alpha
+style/glass.rs: GlassShadow.dy_dp
+style/glass.rs: GlassShadow.sigma_dp
+style/glass.rs: GlassShadow::new
 style/glass.rs: GlassStyle.border
 style/glass.rs: GlassStyle.fallback
-style/glass.rs: GlassStyle.glow
-style/glass.rs: GlassStyle.highlight
-style/glass.rs: GlassStyle.highlight_dp
-style/glass.rs: GlassStyle.lens_dp
-style/glass.rs: GlassStyle.lift
-style/glass.rs: GlassStyle.saturation
-style/glass.rs: GlassStyle.specular
+style/glass.rs: GlassStyle.large
+style/glass.rs: GlassStyle.outline
+style/glass.rs: GlassStyle.shadow
+style/glass.rs: GlassStyle.small
 style/glass.rs: GlassStyle.tint
 style/glass.rs: GlassStyle::mix
 style/glass.rs: GlassStyle::new
-style/glass.rs: GlassStyle::with_blur_dp
 style/glass.rs: GlassStyle::with_border
-style/glass.rs: GlassStyle::with_glow
-style/glass.rs: GlassStyle::with_highlight
-style/glass.rs: GlassStyle::with_lens_dp
-style/glass.rs: GlassStyle::with_lift
-style/glass.rs: GlassStyle::with_saturation
-style/glass.rs: GlassStyle::with_specular
+style/glass.rs: GlassStyle::with_model
+style/glass.rs: GlassStyle::with_outline
+style/glass.rs: GlassStyle::with_shadow
+style/glass.rs: const GLASS_LARGE_DP
+style/glass.rs: const GLASS_SMALL_DP
+style/glass.rs: struct GlassModel
+style/glass.rs: struct GlassOutline
+style/glass.rs: struct GlassRim
+style/glass.rs: struct GlassShadow
 style/glass.rs: struct GlassStyle
 style/mod.rs: ShadowStyle.blur
 style/mod.rs: ShadowStyle.color
@@ -1025,6 +1061,12 @@ style/mod.rs: const MIN_TRANSFORM_SCALE
 style/mod.rs: struct ShadowStyle
 style/mod.rs: struct Transform
 style/mod.rs: struct Visual
+style/mod.rs: use glass::GLASS_LARGE_DP
+style/mod.rs: use glass::GLASS_SMALL_DP
+style/mod.rs: use glass::GlassModel
+style/mod.rs: use glass::GlassOutline
+style/mod.rs: use glass::GlassRim
+style/mod.rs: use glass::GlassShadow
 style/mod.rs: use glass::GlassStyle
 system_accent.rs: SystemAccent.dark
 system_accent.rs: SystemAccent.light
@@ -1298,6 +1340,9 @@ text_input/mod.rs: TextInputConfig.editable
 text_input/mod.rs: TextInputConfig.input_config
 text_input/mod.rs: TextInputConfig.on_action
 text_input/mod.rs: TextInputConfig.on_menu
+text_input/mod.rs: TextInputConfig::new
+text_input/mod.rs: TextInputConfig::with_on_action
+text_input/mod.rs: TextInputConfig::with_on_menu
 text_input/mod.rs: const SENSITIVE_CLIP_MS
 text_input/mod.rs: enum Capitalize
 text_input/mod.rs: enum EnterAction

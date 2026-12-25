@@ -1531,12 +1531,11 @@ mod jni_exports {
     unsafe fn wait_for_message(raw: *mut sys::JNIEnv, native: &QueueNative) -> sys::jbyteArray {
         let next = guarded("nativePluginWait", None, || {
             Some(loop {
+                // Wiped when it drops, a panic included: a sensitive call's bytes hold its
+                // payload.
                 let Some(bytes) = native.wait() else {
                     break ptr::null_mut();
                 };
-                // Wiped when it drops, a panic included: a sensitive call's bytes hold its
-                // payload.
-                let bytes = Zeroizing::new(bytes);
                 // SAFETY: `raw` is this call's env (this function's contract); no exception is
                 // pending (`java_bytes` clears its own).
                 let array = unsafe { java_bytes(raw, &bytes) };

@@ -26,3 +26,15 @@ pub const NEAREST_BINDING: u32 = 1;
 
 /// The `@group(0)` binding of the linear sampler in the glyph shaders.
 pub const LINEAR_BINDING: u32 = 2;
+
+/// The texture slot of the glass surface's light blur, in the fragment stage.
+pub const LIGHT_BLUR_TEXTURE: u8 = 1;
+
+/// The texture slot of the glass surface's wide blurs, in the fragment stage.
+pub const WIDE_BLURS_TEXTURE: u8 = 2;
+
+/// The `@group(0)` binding of the light blur in `glass.wgsl`.
+pub const LIGHT_BLUR_BINDING: u32 = 3;
+
+/// The `@group(0)` binding of the wide blurs in `glass.wgsl`.
+pub const WIDE_BLURS_BINDING: u32 = 4;

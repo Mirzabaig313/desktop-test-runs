@@ -69,7 +69,7 @@ fn next_message(native: &Arc<QueueNative>) -> Option<Vec<u8>> {
     let (tx, rx) = mpsc::channel();
     let pump = Arc::clone(native);
     let waiting = thread::spawn(move || {
-        let _ = tx.send(pump.wait());
+        let _ = tx.send(pump.wait().map(|b| b.to_vec()));
     });
     let got = rx.recv_timeout(WAIT);
     if got.is_err() {

@@ -7,7 +7,9 @@ use framebind_render::color::Rgba;
 mod glass;
 mod plain_visual;
 
-pub use glass::GlassStyle;
+pub use glass::{
+    GLASS_LARGE_DP, GLASS_SMALL_DP, GlassModel, GlassOutline, GlassRim, GlassShadow, GlassStyle,
+};
 pub(crate) use plain_visual::PlainVisual;
 
 /// How an element paints itself. Changing it repaints without a relayout.

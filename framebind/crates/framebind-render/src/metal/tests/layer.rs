@@ -23,6 +23,7 @@ use crate::backend::{
 };
 use crate::frame::RING_BYTES;
 use crate::geometry::Size;
+use crate::purge::PurgeOps;
 use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
 use crate::warnings::WARN_STAGE_NEEDS;
 
@@ -283,6 +284,8 @@ fn purge_wipes_glass_targets() {
         .expect("the frame draws");
     // Asked to keep the scene and to present: the purge draws it again, over a new target.
     for presents in [1, 0] {
+        // The reader has a command queue of its own, which does not wait for this one's frame.
+        backend.wait_idle().expect("the frame ends");
         let targets = backend.glass_textures();
         assert!(holds_pixels(&targets[0]), "a blurred backdrop");
         let purge = Purge {

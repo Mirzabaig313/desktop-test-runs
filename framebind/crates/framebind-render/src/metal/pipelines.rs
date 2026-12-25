@@ -169,8 +169,8 @@ impl Pipelines {
             let descriptor = vertex_descriptor(layout_of(kind))?;
             states.push(make_pipeline(device, &library, &descriptor, format)?);
         }
-        let nearest = make_sampler(device, MTLSamplerMinMagFilter::Nearest)?;
-        let linear = make_sampler(device, MTLSamplerMinMagFilter::Linear)?;
+        let nearest = make_sampler(device, MTLSamplerMinMagFilter::Nearest, 0)?;
+        let linear = make_sampler(device, MTLSamplerMinMagFilter::Linear, 0)?;
         Ok(Pipelines {
             format,
             states,
@@ -204,22 +204,28 @@ impl Pipelines {
     }
 }
 
-/// A sampler with `filter` for both magnifying and minifying, no mipmaps, clamped to the edge
-/// on all three axes, with normalised coordinates and a level of detail of 0 to 0.
-fn make_sampler(
+/// A sampler with `filter` for both magnifying and minifying, clamped to the edge on all three axes,
+/// with normalised coordinates, that reads mip levels 0 to `last_mip`, mixing two of them linearly; 0
+/// reads no mipmap.
+pub(super) fn make_sampler(
     device: &Device,
     filter: MTLSamplerMinMagFilter,
+    last_mip: u8,
 ) -> Result<Retained<ProtocolObject<dyn MTLSamplerState>>, RenderError> {
     let descriptor = MTLSamplerDescriptor::new();
     descriptor.setMinFilter(filter);
     descriptor.setMagFilter(filter);
-    descriptor.setMipFilter(MTLSamplerMipFilter::NotMipmapped);
+    descriptor.setMipFilter(if last_mip > 0 {
+        MTLSamplerMipFilter::Linear
+    } else {
+        MTLSamplerMipFilter::NotMipmapped
+    });
     descriptor.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
     descriptor.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
     descriptor.setRAddressMode(MTLSamplerAddressMode::ClampToEdge);
     descriptor.setNormalizedCoordinates(true);
     descriptor.setLodMinClamp(0.0);
-    descriptor.setLodMaxClamp(0.0);
+    descriptor.setLodMaxClamp(f32::from(last_mip));
     device
         .newSamplerStateWithDescriptor(&descriptor)
         .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))

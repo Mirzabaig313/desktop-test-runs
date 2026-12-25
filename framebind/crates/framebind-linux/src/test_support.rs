@@ -6,7 +6,7 @@ use framebind_text::{Font, FontCollection};
 use crate::shell_input::{FIELD_KEYS, LinuxInput};
 use framebind_host::driver::testing;
 
-const FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 /// The fixture font as the one font of a collection.
 pub(crate) fn fonts() -> FontCollection {

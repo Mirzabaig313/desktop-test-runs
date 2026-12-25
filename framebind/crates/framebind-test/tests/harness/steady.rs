@@ -125,7 +125,7 @@ fn assert_at_rest_fails_while_a_timer_waits() {
     let mut app = bound_box(|cx, e| {
         cx.bind_layout(e, || placed(0.0, 0.0, 10.0, 10.0));
         cx.bind_visual(e, filled);
-        let _timer = after(60_000.0, || {});
+        let _timer = after(60_000, || {});
     });
     app.assert_at_rest();
 }

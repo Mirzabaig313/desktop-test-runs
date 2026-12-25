@@ -7,7 +7,7 @@ use framebind_core::testing;
 use framebind_core::{BackEvent, PointerPhase, Rgba};
 use framebind_render::color::to_linear_premul;
 use framebind_test::heap;
-use framebind_widgets::{list_row_height, theme};
+use framebind_widgets::{default_theme, list_row_height};
 
 use super::accessibility::{act, tree};
 use super::glass_pages::{phone_in, set_layout};
@@ -109,7 +109,7 @@ fn glass_offset() -> framebind_core::Signal<f32> {
 
 /// The row and header height at the default look's `Touch` and font scale `scale`.
 fn height(scale: f32) -> f32 {
-    list_row_height(&theme(false), scale, 2)
+    list_row_height(&default_theme(false), scale, 2)
 }
 
 /// Scrolls the Glass list so entry `index` is at the top.
@@ -272,7 +272,7 @@ fn a_selected_row_keeps_a_plain_avatar() {
     long_press(&mut p, "Row 2");
     assert_eq!(is_selected(&mut p, "Row 2"), Some(true));
     // The end check says the row is selected: the avatar keeps its rest disc.
-    let accent = to_linear_premul(theme(false).colors.primary_fill);
+    let accent = to_linear_premul(default_theme(false).colors.primary_fill);
     assert!(
         !fills_in(&mut p, "Row 2").contains(&accent),
         "no accent avatar in a selected Glass row"
@@ -285,7 +285,7 @@ fn group_radii(p: &mut Phone, title: &str) -> [f32; 4] {
     let b = row_box(p, title);
     let (cx, cy) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
     // The card material is a solid `Surface` in both looks.
-    let card = to_linear_premul(theme(false).colors.surface);
+    let card = to_linear_premul(default_theme(false).colors.surface);
     let scene = p.settle();
     let pieces: Vec<[f32; 4]> = testing::instances(&scene)
         .quads
@@ -304,7 +304,7 @@ fn group_radii(p: &mut Phone, title: &str) -> [f32; 4] {
 #[test]
 fn only_group_ends_take_the_group_radius() {
     let mut p = glass_list();
-    let r = theme(false).levels.card.radius * SCALE;
+    let r = default_theme(false).levels.card.radius * SCALE;
     assert_eq!(
         group_radii(&mut p, "Row 1"),
         [r, r, 0.0, 0.0],

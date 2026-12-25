@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
+use zeroize::Zeroizing;
+
 use super::bridge::{PluginError, wipe};
 use super::channel::Channel;
 
@@ -149,11 +151,12 @@ impl HalfCall {
         &self.payload.bytes
     }
 
-    /// The bytes, out of the call. An explicit opt-out, as
-    /// [`Payload::into_vec`](crate::plugin::Payload::into_vec): for a sensitive call the half
-    /// now owns their wiping (`zeroize`).
-    pub fn take_payload(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.payload.bytes)
+    /// The bytes, out of the call, in the same buffer, as
+    /// [`Payload::into_vec`](crate::plugin::Payload::into_vec): they are wiped when the returned
+    /// value drops, on every channel, and a copy made from them is the half's to wipe. The call
+    /// has an empty payload from then on.
+    pub fn take_payload(&mut self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(std::mem::take(&mut self.payload.bytes))
     }
 
     /// Whether the call was cancelled: its reply is no longer wanted.

@@ -657,10 +657,12 @@ fn a_settled_island_draws_the_platform_rest_frame() {
         format!("{:?}", island.shadows),
         format!("{:?}", platform.shadows)
     );
-    assert_eq!(
-        format!("{:?}", island.glyphs),
-        format!("{:?}", platform.glyphs)
-    );
+    // By field: a glyph's `Debug` leaves its place and size out.
+    let glyphs = |i: &InstanceData| -> Vec<_> {
+        let drawn = i.glyphs.iter();
+        drawn.map(|g| (g.bounds, g.uv, g.color, g.clip)).collect()
+    };
+    assert_eq!(glyphs(&island), glyphs(&platform));
     assert_eq!(island.lines.len() + island.color_glyphs.len(), 0);
     assert_eq!(platform.lines.len() + platform.color_glyphs.len(), 0);
 }

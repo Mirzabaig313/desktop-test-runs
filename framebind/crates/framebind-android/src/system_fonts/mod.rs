@@ -1,9 +1,9 @@
 //! The system fonts: Android's `/system/etc/fonts.xml` and the font files it names, which
 //! live in `/system/fonts` (spec §4.3: the APK carries no font files).
 //!
-//! `fonts.xml` is read here and passed to `framebind-text` as data, with a loader that only opens
-//! plain file names inside the fonts directory: a name from the file can never reach another
-//! directory.
+//! `fonts.xml` is parsed here ([`fonts_xml`]) and made into a list of fonts ([`chain`]), which goes
+//! to `framebind-text` with a loader that only opens plain file names inside the fonts directory:
+//! a name from the file can never reach another directory.
 //!
 //! Font files on the read-only system partitions are mapped, not read: their bytes stay pages
 //! of the file (see [`framebind_host::mapped_file`]). Any other file, and one that cannot be mapped, is
@@ -15,6 +15,9 @@ use framebind_core::Locale;
 use framebind_text::{Font, FontCollection, FontData, TextError};
 
 use framebind_host::mapped_file::{MAX_FONT_BYTES, map_font};
+
+pub(crate) mod chain;
+pub(crate) mod fonts_xml;
 
 pub const FONTS_XML: &str = "/system/etc/fonts.xml";
 pub const FONTS_DIR: &str = "/system/fonts";
@@ -49,7 +52,7 @@ pub enum FontSource {
 pub enum FontsXmlProblem {
     /// Missing, unreadable, too large or not UTF-8.
     Unreadable,
-    /// Read, but `framebind-text` refused it (malformed, or its default font would not load).
+    /// Read, but refused (malformed, or its default font would not load).
     Refused,
 }
 
@@ -66,7 +69,7 @@ impl FontSource {
 
 /// The font chain from `xml_path`, with font files from `dir`, else `single()` alone.
 /// `prefer_lang` is the system locale's language, when known (see
-/// [`FontCollection::from_fonts_xml`]). Fallback files are read on the UI thread when text
+/// [`chain::collection`]). Fallback files are read on the UI thread when text
 /// first needs them; [`load_in_background`] reads them on a worker instead.
 ///
 /// # Errors
@@ -111,9 +114,7 @@ fn load_with(
     {
         Some(xml) => {
             let dir = dir.to_path_buf();
-            match FontCollection::from_fonts_xml(&xml, prefer_lang, move |name| {
-                read_font(&dir, name)
-            }) {
+            match chain::collection(&xml, prefer_lang, move |name| read_font(&dir, name)) {
                 Ok(mut fonts) => {
                     let source = match notify.map(|n| fonts.read_in_background(n)) {
                         Some(Err(_)) => FontSource::NoWorker,

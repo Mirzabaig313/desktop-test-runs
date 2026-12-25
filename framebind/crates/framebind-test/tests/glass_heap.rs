@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Dimension, ElementId, GlassStyle, LayoutStyle, MAX_GLASS_SECRETS, Offsets, PaintRect,
-    Position, Rgba, ShadowStyle, Signal, TextStyle, Visual, signal,
+    BuildCx, Dimension, ElementId, GlassModel, GlassStyle, LayoutStyle, MAX_GLASS_SECRETS, Offsets,
+    PaintRect, Position, Rgba, ShadowStyle, Signal, TextStyle, Visual, signal,
 };
 use framebind_test::heap::{self, CountingAllocator, count};
 use framebind_test::{FRAME_NS, TestApp, TestAppConfig};
@@ -17,9 +17,12 @@ use framebind_test::{FRAME_NS, TestApp, TestAppConfig};
 static HEAP: CountingAllocator = CountingAllocator;
 
 const INK: Rgba = Rgba(20, 30, 40, 255);
-const GLASS: GlassStyle = GlassStyle::new(Rgba(255, 255, 255, 60), Rgba(240, 240, 242, 255))
+const MODEL: GlassModel = GlassModel::IDENTITY
     .with_blur_dp(12.0)
-    .with_lens_dp(12.0)
+    .with_lens((0.5, 24.0), (0.25, 12.0));
+const GLASS: GlassStyle = GlassStyle::new(Rgba(255, 255, 255, 60), Rgba(240, 240, 242, 255))
+    .with_model(MODEL, MODEL)
+    .with_shadow(8.0, 16.0, 0.17)
     .with_border(0.5, INK);
 
 fn placed(x: f32, y: f32, w: f32, h: f32) -> LayoutStyle {
@@ -142,7 +145,10 @@ fn motion_ops(visual: impl Fn(f32) -> Visual + 'static) -> Vec<u64> {
 #[test]
 fn moving_glass_style_allocates_nothing_more() {
     // The runtime's cost of the write and the binding's rerun, which a moving colour pays too.
-    let glass = motion_ops(|v| Visual::default().glass(GLASS.with_blur_dp(v)));
+    let glass = motion_ops(|v| {
+        let model = MODEL.with_blur_dp(v);
+        Visual::default().glass(GLASS.with_model(model, model))
+    });
     let plain = motion_ops(|v| Visual::default().background(INK).opacity(1.0 - v / 100.0));
     assert_eq!(glass, plain, "the glass adds no heap operation");
 }

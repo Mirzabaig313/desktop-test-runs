@@ -5,7 +5,7 @@
 use accesskit::{Action, Role, TreeUpdate};
 use framebind_core::testing::{self, AppCounts};
 use framebind_core::{BackEvent, ClassCost, FrameReport, Key, KeyEvent, Modifiers, Scene};
-use framebind_widgets::theme;
+use framebind_widgets::default_theme;
 
 use super::accessibility::{act, holding, one, tree};
 use super::scene_set::Shown;
@@ -745,17 +745,17 @@ fn lab_page_follows_dark_scale_and_bold() {
             .sum()
     };
     assert!(
-        !quads(&light, theme(false).colors.surface).is_empty(),
+        !quads(&light, default_theme(false).colors.surface).is_empty(),
         "cards"
     );
     p.app.set_system_dark(true);
     let dark = p.settle();
     assert!(
-        !quads(&dark, theme(true).colors.surface).is_empty(),
+        !quads(&dark, default_theme(true).colors.surface).is_empty(),
         "dark cards"
     );
     assert!(
-        quads(&dark, theme(false).colors.surface).is_empty(),
+        quads(&dark, default_theme(false).colors.surface).is_empty(),
         "no light card left"
     );
     p.app.set_system_dark(false);

@@ -117,7 +117,7 @@ class ConnectivityPlugin internal constructor(
         /** The Rust `Channel::max_message`: [ConnectivityModel.MAX_MESSAGE_BYTES]. */
         const val MAX_MESSAGE_BYTES = ConnectivityModel.MAX_MESSAGE_BYTES
 
-        /** The Rust `Channel::sensitive`: the network's summary is not sensitive. */
+        /** The Rust `Channel::plain`: the network's summary holds no secret. */
         const val SENSITIVE = false
 
         /**

@@ -19,7 +19,6 @@ use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroize;
 
 use crate::font::{Font, FontData, TextError, find_postscript};
-use crate::fonts_xml::{self, FontEntry};
 use crate::unwind::drop_panic_payload;
 
 mod chain;
@@ -32,9 +31,8 @@ pub(crate) use script::{Carry, TextRun, script_settled_from};
 
 pub use chain::{ChainFont, FaceName};
 
-/// Reads a font file named in `fonts.xml` or by a [`ChainFont`], by its file name as written
-/// there; `None` when the file is missing or unreadable. The caller decides where files live and which names it
-/// accepts.
+/// Reads a font file named by a [`ChainFont`], by its file name as written there; `None` when the
+/// file is missing or unreadable. The caller decides where files live and which names it accepts.
 type FontLoader = Box<dyn FnMut(&str) -> Option<FontData> + Send>;
 
 /// Sorted, disjoint, inclusive ranges of the code points a font maps to a real glyph.
@@ -623,67 +621,6 @@ pub struct FontCollection {
 }
 
 impl FontCollection {
-    /// The fallback chain from an Android `fonts.xml` (the 12 to 15 format):
-    /// - the primary font is the regular (400, upright) font of the family named `sans-serif`
-    ///   (or of the first family when none has that name);
-    /// - then each unnamed family in file order, by its regular font, skipping
-    ///   `variant="elegant"` families (the compact ones suit UI line heights) and the
-    ///   serif-only `fallbackFor` fonts;
-    /// - with `prefer_lang` (a BCP 47 tag such as `"ja-JP"` or `"zh-Hant-HK"`, or just a
-    ///   language), families whose `lang` has the same language move to the front of the
-    ///   fallbacks, keeping their order. For Chinese, Traditional (`zh-Hant`) families come first
-    ///   for a Hant script or a TW, HK or MO region, and Simplified (`zh-Hans`) ones otherwise.
-    ///   That puts the right CJK face first on a Japanese, Korean or Chinese phone.
-    ///
-    /// `load` reads a font file by the name `fonts.xml` gives, as owned bytes (`Vec<u8>`) or
-    /// as [`FontData`] held by something else (a platform's mapping of the file). Only the
-    /// primary font is read now; fallbacks are read when text first needs them, on the
-    /// calling thread unless [`FontCollection::read_in_background`] moves that to a worker.
-    ///
-    /// # Errors
-    /// [`TextError::BadFontList`] when the file is malformed or its default font cannot be
-    /// read, [`TextError::BadFont`] when that font does not parse. The caller then falls back to
-    /// [`FontCollection::single`].
-    pub fn from_fonts_xml<D: Into<FontData>>(
-        xml: &str,
-        prefer_lang: Option<&str>,
-        mut load: impl FnMut(&str) -> Option<D> + Send + 'static,
-    ) -> Result<Self, TextError> {
-        let families = fonts_xml::parse(xml).map_err(|_| TextError::BadFontList)?;
-        let default = families
-            .iter()
-            .find(|f| f.name.as_deref() == Some("sans-serif"))
-            .or_else(|| families.first())
-            .ok_or(TextError::BadFontList)?;
-        let main = regular(&default.fonts).ok_or(TextError::BadFontList)?;
-        let mut fallbacks: Vec<ChainFont> = families
-            .iter()
-            .filter(|f| f.name.is_none() && f.variant.as_deref() != Some("elegant"))
-            .filter_map(|f| {
-                let e = regular(&f.fonts)?;
-                Some(ChainFont::new(
-                    e.file.clone(),
-                    FaceName::Index(e.index),
-                    f.langs.clone(),
-                ))
-            })
-            .collect();
-        if let Some(pref) = prefer_lang.and_then(LocalePref::parse) {
-            chain::sort_by_locale(&mut fallbacks, &pref);
-        }
-        let fallbacks = chain::dedupe(fallbacks, chain::Duplicates::Drop);
-        let primary = ChainFont::new(
-            main.file.clone(),
-            FaceName::Index(main.index),
-            default.langs.clone(),
-        );
-        Self::assemble(
-            primary,
-            fallbacks,
-            Box::new(move |file| load(file).map(Into::into)),
-        )
-    }
-
     /// One font and no fallback: characters it lacks are its `.notdef`.
     pub fn single(font: Font) -> Self {
         let coverage = Coverage::of(&font);
@@ -1282,16 +1219,6 @@ impl FontCollection {
             None => State::Missing,
         };
     }
-}
-
-/// The regular face of a family: upright and closest to weight 400 (the first such), else the
-/// first font. Serif-only `fallbackFor` fonts are never picked.
-fn regular(fonts: &[FontEntry]) -> Option<&FontEntry> {
-    let usable = || fonts.iter().filter(|f| !f.fallback_for);
-    usable()
-        .filter(|f| !f.italic)
-        .min_by_key(|f| (i32::from(f.weight) - 400).abs())
-        .or_else(|| usable().next())
 }
 
 /// The language subtag of a locale tag ("ja" from "ja-JP" or "ja_JP"); none for "und" or "".

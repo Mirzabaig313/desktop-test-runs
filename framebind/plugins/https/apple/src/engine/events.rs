@@ -70,6 +70,9 @@ pub(crate) struct CallEvents {
     cap: u32,
     state: Mutex<CallState>,
     ended: Condvar,
+    /// Wakes a test that waits for the handle ([`CallEvents::wait_handle`]).
+    #[cfg(test)]
+    known: Condvar,
 }
 
 struct CallState {
@@ -114,6 +117,8 @@ impl CallEvents {
                 handle: None,
             }),
             ended: Condvar::new(),
+            #[cfg(test)]
+            known: Condvar::new(),
         }
     }
 
@@ -275,7 +280,22 @@ impl CallEvents {
     pub(super) fn started(&self, handle: TaskHandle) -> bool {
         let mut state = lock(&self.state);
         state.handle = Some(handle);
+        #[cfg(test)]
+        self.known.notify_all();
         state.reason.is_some() && !matches!(state.phase, Phase::Done(..))
+    }
+
+    /// Waits until the pool thread stored the task's handle, for at most `limit`; false when it
+    /// did not. A reason recorded before that is cancelled by the pool thread
+    /// ([`started`](Self::started)), one recorded after it by the thread that records it.
+    #[cfg(test)]
+    pub(crate) fn wait_handle(&self, limit: std::time::Duration) -> bool {
+        let state = lock(&self.state);
+        let (state, _) = self
+            .known
+            .wait_timeout_while(state, limit, |state| state.handle.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        state.handle.is_some()
     }
 
     /// Records `reason` unless one is recorded; the task's handle to cancel, when the task is

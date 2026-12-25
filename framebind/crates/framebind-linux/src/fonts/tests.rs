@@ -22,7 +22,7 @@ use super::{
 };
 
 const LATIN: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
-const CJK: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const CJK: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const SANS: &str = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf";
 const CJK_FILE: &str = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
@@ -296,13 +296,7 @@ fn input_app(fonts: FontCollection, kind: InputKind) -> App {
             let colors = move || EditColors::new(ink, ink, ink);
             let editable = cx.editable(text, buffer, || false, || true, colors);
             let config = InputConfig::new(kind, EnterAction::Done, false, Capitalize::None);
-            let input = TextInputConfig {
-                editable,
-                buffer,
-                input_config: Box::new(move || config),
-                on_action: None,
-                on_menu: None,
-            };
+            let input = TextInputConfig::new(editable, buffer, move || config);
             cx.text_input(text, input);
             text
         }

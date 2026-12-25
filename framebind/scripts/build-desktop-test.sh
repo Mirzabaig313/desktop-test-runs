@@ -14,7 +14,7 @@ work="$(cd "$work" && pwd)"
 trap 'rm -rf "$work"' EXIT
 
 fb="$work/framebind"
-mkdir -p "$fb/scripts/desktop" "$work/bin" "$work/website/public/pdf-fonts"
+mkdir -p "$fb/scripts/desktop" "$work/bin"
 cp "$here/build-desktop.sh" "$fb/scripts/build-desktop.sh"
 cp "$here/desktop/run-container.sh" "$fb/scripts/desktop/run-container.sh"
 : >"$fb/scripts/desktop/Containerfile"
@@ -443,8 +443,7 @@ for want in build "RUST_TOOLCHAIN=$channel" "RUST_COMPONENTS=clippy rustfmt" \
   "$fb/scripts/desktop/Containerfile" "framebind-desktop:$channel"; do
   if ! grep -qxF -- "$want" <<<"$build_args"; then fail "run-container builds with '$want': $build_args"; fi
 done
-fonts="website/public/pdf-fonts"
-for want in run --rm "$fb:/work:ro" "$fb/target:/work/target:rw" "$work/$fonts:/$fonts:ro" \
+for want in run --rm "$fb:/work:ro" "$fb/target:/work/target:rw" \
   "CARGO_TARGET_DIR=/work/target/container" "TMPDIR=/work/target/container/tmp" "framebind-desktop:$channel" \
   scripts/build-desktop.sh linux --check; do
   if ! grep -qxF -- "$want" <<<"$run_args"; then fail "run-container runs with '$want': $run_args"; fi

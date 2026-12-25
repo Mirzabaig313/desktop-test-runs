@@ -190,7 +190,7 @@ make_tree() {
   local top
   top="$(git -C "$forge_framebind_dir" rev-parse --show-toplevel)"
   mkdir "$1"
-  git -C "$top" archive HEAD framebind website/public/pdf-fonts website/src/shared/lib/crypto/__tests__ |
+  git -C "$top" archive HEAD framebind website/src/shared/lib/crypto/__tests__ |
     tar -x -C "$1"
   if [ -f "$forge_framebind_dir/android/local.properties" ]; then
     cp "$forge_framebind_dir/android/local.properties" "$1/framebind/android/local.properties"

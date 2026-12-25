@@ -8,6 +8,7 @@ use framebind_widgets::secret_field;
 
 use super::super::form::SECRET;
 use super::super::{Controls, feed};
+use super::material::Material;
 use super::{bars, capsule, label, whole_window};
 
 /// The stacked bars: each reads the label of the one above it, so each is a glass layer of its own.
@@ -85,8 +86,8 @@ fn over_a_secret(cx: &mut BuildCx, solid: bool) -> Vec<ElementId> {
     });
     vec![
         place,
-        bars::top_bar(solid).build(cx),
-        bars::button(solid).build(cx),
-        bars::tab_bar(solid).build(cx),
+        bars::top_bar(solid, signal(Material::Regular)).build(cx),
+        bars::button(solid, signal(Material::Regular)).build(cx),
+        bars::tab_bar(solid, signal(Material::Regular)).build(cx),
     ]
 }

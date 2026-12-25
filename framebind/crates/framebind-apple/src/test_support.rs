@@ -30,7 +30,7 @@ static COUNTING: Counting<std::alloc::System> = Counting::new(std::alloc::System
 /// One frame at 60 Hz, in ns: the step the tests that run an `App` advance its clock by.
 pub const FRAME_NS: i64 = 16_666_667;
 
-const FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 thread_local! {
     /// The lines the calling thread's log callback got, as `(level, text)`.

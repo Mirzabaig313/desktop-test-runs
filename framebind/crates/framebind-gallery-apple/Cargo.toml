@@ -14,11 +14,11 @@ name = "framebind_gallery_apple"
 crate-type = ["staticlib"]
 
 [dependencies]
-framebind-apple = { path = "../framebind-apple", version = "0.1.0" }
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-gallery = { path = "../framebind-gallery", version = "0.1.0" }
-framebind-look-glass = { path = "../framebind-look-glass", version = "0.1.0" }
-framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
+framebind-apple = { path = "../framebind-apple", version = "=0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-gallery = { path = "../framebind-gallery", version = "=0.1.0" }
+framebind-look-glass = { path = "../framebind-look-glass", version = "=0.1.0" }
+framebind-widgets = { path = "../framebind-widgets", version = "=0.1.0" }
 
 [lints]
 workspace = true

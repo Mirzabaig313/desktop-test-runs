@@ -53,9 +53,10 @@ fn a_sensitive_half_call_is_wiped_on_drop() {
 fn take_payload_hands_the_wiping_over() {
     let (_seen, answer) = answers();
     let (mut call, _) = half_call(true, b"secret", answer);
-    let bytes = call.take_payload();
-    assert_eq!(bytes, b"secret");
-    assert_eq!(wiped_by(|| drop(call)), 0, "the half owns the bytes now");
+    let bytes: Zeroizing<Vec<u8>> = call.take_payload();
+    assert_eq!(*bytes, b"secret");
+    assert!(call.payload().is_empty());
+    assert_eq!(wiped_by(|| drop(call)), 0, "the wrapper owns the bytes now");
 }
 
 #[test]
@@ -174,9 +175,9 @@ fn half_events_go_to_the_hosts_end() {
 }
 
 #[test]
-fn message_limit_and_is_sensitive_read_the_builder() {
-    const PLAIN: Channel = Channel::new("test.plain");
-    const SET: Channel = Channel::new("test.set").sensitive().max_message(64);
+fn message_limit_and_is_sensitive_read_the_channel() {
+    const PLAIN: Channel = Channel::plain("test.plain");
+    const SET: Channel = Channel::secret("test.set").max_message(64);
     assert!(!PLAIN.is_sensitive());
     assert_eq!(PLAIN.message_limit(), 1 << 20, "the 1 MiB default");
     assert!(SET.is_sensitive());

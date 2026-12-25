@@ -24,7 +24,7 @@ sensitive = false
 max-message = 64
 
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 
 # `framebind-test` is the harness the tests build an app and a fake platform half with.
 [dev-dependencies]

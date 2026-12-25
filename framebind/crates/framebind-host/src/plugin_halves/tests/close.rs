@@ -86,7 +86,7 @@ fn a_reply_after_close_is_dropped_and_asks_no_wake() {
 
 #[test]
 fn every_thread_ends_after_close() {
-    const SECOND: Channel = Channel::new("test.second");
+    const SECOND: Channel = Channel::plain("test.second");
     let (second, second_fake) = fake(SECOND, 1);
     let (half, fake) = fake(HALF, 2);
     let mut host = host(with_half(half).platform_half(second), ShellPlugins::None);

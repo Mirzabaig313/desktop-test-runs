@@ -67,21 +67,19 @@ fn input(
     let (l_action, l_menu) = (log.clone(), log.clone());
     cx.text_input(
         text,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(move || config(kind).with_read_only(read_only.get())),
-            on_action: Some(Box::new(move |a| {
-                l_action.borrow_mut().push(format!("{a:?}"));
-            })),
-            on_menu: Some(Box::new(move |m| {
-                l_menu.borrow_mut().push(format!("{m:?}"));
-                // What the widget does for Cut, which it refuses in a read-only field.
-                if m == MenuAction::Cut {
-                    clipboard_cut(buffer);
-                }
-            })),
-        },
+        TextInputConfig::new(editable, buffer, move || {
+            config(kind).with_read_only(read_only.get())
+        })
+        .with_on_action(move |a| {
+            l_action.borrow_mut().push(format!("{a:?}"));
+        })
+        .with_on_menu(move |m| {
+            l_menu.borrow_mut().push(format!("{m:?}"));
+            // What the widget does for Cut, which it refuses in a read-only field.
+            if m == MenuAction::Cut {
+                clipboard_cut(buffer);
+            }
+        }),
     );
     text
 }

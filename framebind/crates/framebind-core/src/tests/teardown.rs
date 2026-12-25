@@ -25,7 +25,7 @@ impl Drop for ReadsTheRuntimeOnDrop {
     }
 }
 
-const TEARDOWN: Channel = Channel::new("test.teardown");
+const TEARDOWN: Channel = Channel::plain("test.teardown");
 
 #[test]
 fn the_clock_the_plugin_side_and_the_inbox_drop_their_closures_while_the_runtime_is_current() {
@@ -42,7 +42,7 @@ fn the_clock_the_plugin_side_and_the_inbox_drop_their_closures_while_the_runtime
             };
             let in_timer = guard(&ran.0);
             // Never due: the timer waits in the clock until the app drops.
-            after(f32::INFINITY, move || drop(in_timer));
+            after(u32::MAX, move || drop(in_timer));
             let in_listener = guard(&ran.1);
             TEARDOWN.listen(move |_, _| {
                 let _ = &in_listener;

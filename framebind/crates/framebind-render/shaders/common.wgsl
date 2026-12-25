@@ -7,9 +7,9 @@
 // the pipeline samples (grey or color), and for the glass surface the size of
 // its backdrop target. `sequence_base` is the paint-order number of a glyph
 // batch, which has no per-instance number; of this file's shaders only its
-// depth variant reads it. `surface_origin` and `surface_scale` map a backdrop
-// target's pixels to the surface's: only the backdrop variants read them
-// (backdrop.rs). The other words are reserved.
+// depth variant reads it. `surface_origin` is where a backdrop target's corner
+// lies on the surface: only the backdrop variants read it (backdrop.rs). The
+// other words are reserved.
 struct PushConstants {
     viewport: vec2<f32>,
     atlas_size: vec2<f32>,
@@ -18,8 +18,8 @@ struct PushConstants {
     reserved_1: u32,
     reserved_2: u32,
     surface_origin: vec2<f32>,
-    surface_scale: f32,
-    reserved_3: u32,
+    reserved_3: f32,
+    reserved_4: u32,
 }
 
 // naga 30 spells WGSL push constants `var<immediate>`; the SPIR-V backend
@@ -43,7 +43,7 @@ fn to_clip(pixel: vec2<f32>) -> vec4<f32> {
 // read it through this function only. In the main pass the target is the
 // surface, so it is the position itself, bit for bit, and reads no push
 // constant. The backdrop variants replace it, as they replace `to_clip`
-// (backdrop.rs): their target holds a part of the surface at half size.
+// (backdrop.rs): their target holds a part of the surface.
 fn surface_px(position: vec2<f32>) -> vec2<f32> {
     return position;
 }

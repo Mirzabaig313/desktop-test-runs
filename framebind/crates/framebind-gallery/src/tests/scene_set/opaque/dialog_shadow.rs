@@ -8,7 +8,7 @@ use framebind_render::geometry::{Rect, Size};
 use framebind_render::instances::{QuadInstance, ShadowInstance};
 use framebind_render::scene::{Quad, Shadow, shadow_spread};
 use framebind_render::testing::reference::{OpaqueOrdering, render_ordered};
-use framebind_widgets::{Material, theme};
+use framebind_widgets::{Material, default_theme};
 
 use super::super::Shown;
 use super::OPAQUE;
@@ -41,7 +41,7 @@ struct DialogLook {
 }
 
 fn dialog_look(dark: bool) -> DialogLook {
-    let t = theme(dark);
+    let t = default_theme(dark);
     let fill = match t.materials.sheet {
         Material::Solid(role) => t.colors.get(role),
         _ => t.colors.surface,

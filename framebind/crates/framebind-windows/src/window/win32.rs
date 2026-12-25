@@ -42,6 +42,8 @@ use super::sizing::default_client_px;
 use super::state::{WindowCalls, WindowState};
 use super::table::WindowTable;
 use super::{CHECK_TIMER_ID, ShowAs, WM_VSYNC, WindowClient, WindowEvent, colorref, show_command};
+use crate::clipboard::ClipboardPort;
+use crate::clipboard::win32::Win32Clipboard;
 use crate::event_loop::TimerSetting;
 use crate::event_loop::waits::{Waits, now_ns};
 use crate::input::win32 as input;
@@ -161,6 +163,7 @@ impl Window {
             at: Cell::new(Some(at)),
             waits: Rc::clone(waits),
             vsync: RefCell::new(None),
+            clipboard: Win32Clipboard::new(at.key()),
         };
         let nudge = move || post(at, WM_VSYNC);
         let vsync = VsyncSource::start(SystemClock::find(errors), errors.clone(), nudge)
@@ -236,6 +239,7 @@ struct Win32Calls {
     waits: Rc<Waits>,
     /// Until the close. Borrowed for one call of its own only, which runs nothing of a window's.
     vsync: RefCell<Option<VsyncSource>>,
+    clipboard: Win32Clipboard,
 }
 
 impl WindowCalls for Win32Calls {
@@ -350,6 +354,10 @@ impl WindowCalls for Win32Calls {
 
     fn set_cursor(&self, system_cursor: u16) {
         input::show_cursor(system_cursor);
+    }
+
+    fn clipboard(&self) -> &dyn ClipboardPort {
+        &self.clipboard
     }
 }
 
@@ -577,8 +585,17 @@ fn post(at: WindowRef, msg: u32) -> bool {
 
 /// Asks the window to close, as its close button does, from any thread.
 #[cfg(test)]
-pub(super) fn post_close(at: WindowRef) {
+pub(crate) fn post_close(at: WindowRef) {
     post(at, super::WM_CLOSE);
+}
+
+/// Posts the window a `WM_TIMER` of the timer `id`, as Windows does when the timer fires.
+#[cfg(test)]
+pub(crate) fn post_timer(at: WindowRef, id: usize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::WM_TIMER;
+
+    // SAFETY: the message carries no address, and a window that is gone is refused.
+    unsafe { PostMessageW(Some(at.hwnd()), WM_TIMER, WPARAM(id), LPARAM(0)) }.is_ok()
 }
 
 /// Sends the window a message, as another process could, and waits for its answer.

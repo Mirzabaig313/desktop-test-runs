@@ -11,7 +11,7 @@ use crate::{
     effect, memo, signal,
 };
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const MS: i64 = 1_000_000;
 
@@ -90,7 +90,7 @@ fn what_timer_callbacks_create_does_not_pile_up() {
     let m = made.clone();
     let mut app = tap_app(move || {
         let m = m.clone();
-        after(1.0, move || {
+        after(1, move || {
             let s = signal(0);
             effect(move || {
                 s.get();
@@ -123,7 +123,7 @@ fn what_timer_callbacks_create_does_not_pile_up() {
 fn a_timer_that_sets_itself_again_keeps_going_and_stays_flat() {
     // A blink: each run makes a signal and sets the next timer.
     fn blink(runs: Rc<Cell<u32>>) {
-        after(10.0, move || {
+        after(10, move || {
             signal(runs.get());
             runs.set(runs.get() + 1);
             blink(runs);

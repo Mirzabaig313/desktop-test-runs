@@ -3,11 +3,12 @@
 //! surface that is drawn as its fallback quad as that quad.
 
 use super::{FrameCost, View, area};
-use crate::scene::{glass_plan, glass_reach, glass_visible};
+use crate::glass::{deepest_level, rung_level};
+use crate::scene::{glass_reach, glass_reads, glass_visible};
 
-/// What a frame's glass surfaces cost as the glass pass draws them: the backdrop redrawn at half
-/// size under each surface's reach, the blur's passes over it, and the composite over the
-/// surface. Areas are continuous, in square physical pixels, as the rest of the
+/// What a frame's glass surfaces cost as the glass pass draws them: the backdrop drawn again under each
+/// surface's reach, at the surface's own size, and shrunk to half of it, the blur's passes over that, and
+/// the composite over the surface. Areas are continuous, in square physical pixels, as the rest of the
 /// [model](crate::cost) counts them; the half-size ones are in half-size pixels.
 ///
 /// New fields may be added, so outside this crate a value is made with [`GlassCost::new`] and
@@ -21,13 +22,16 @@ pub struct GlassCost {
     pub surfaces: usize,
     /// The instances drawn before each surface's layer that meet its reach: what its backdrop
     /// draws again, summed over the surfaces. An earlier glass surface counts, as the fallback
-    /// it draws there; a picture does not, as no backend draws one.
+    /// it draws there; a picture does not, as no backend draws one. An instance counts once for a surface,
+    /// though one that lies across two strips of its page is drawn in both.
     pub backdrop_instances: usize,
     /// The area of each surface's reach on the surface (its visible part grown by the blur's
-    /// reach and the lens), at half size: a quarter of it, summed over the surfaces.
+    /// reach and the lens), at half size: a quarter of it, summed over the surfaces. The pass that shrinks
+    /// the backdrop writes it; the backdrop itself is drawn over four times as much.
     pub backdrop_area_px: f64,
     /// The area every pass of each surface's blur writes, at its level's size (each level a
-    /// quarter of the one above it), summed over the passes and the surfaces.
+    /// quarter of the one above it), summed over the passes and the surfaces: the passes down to
+    /// the deepest level it needs, and one up to each blur it reads.
     pub blur_area_px: f64,
     /// The area each surface composites: its bounds inside its clip and the surface.
     pub composite_area_px: f64,
@@ -51,13 +55,15 @@ impl GlassCost {
     }
 }
 
-/// The area a blur of `levels` levels writes over a half-size backdrop of area `half`: its
-/// passes down write levels 1 to `levels - 1` and its passes up levels `levels - 2` to 0, level
-/// `n` a quarter of level `n - 1`. 0 for one level, a copy with no pass.
-fn blur_area(half: f64, levels: u8) -> f64 {
+/// The area the blur of a surface that reads `rungs` writes over a half-size backdrop of area `half`:
+/// its passes down write levels 1 to the deepest it needs and its passes up a rung each, level `n` a
+/// quarter of level `n - 1`. 0 for a surface that reads its half-size backdrop as it is.
+fn blur_area(half: f64, rungs: u8) -> f64 {
     let level = |n: u8| half / 4f64.powi(i32::from(n));
-    let down: f64 = (1..levels).map(level).sum();
-    let up: f64 = (0..levels.saturating_sub(1)).map(level).sum();
+    let deepest = deepest_level(rungs);
+    let down: f64 = (1..=deepest).map(level).sum();
+    let read = (1..=deepest).filter(|rung| rungs & (1 << rung) != 0);
+    let up: f64 = read.map(|rung| level(rung_level(rung))).sum();
     down + up
 }
 
@@ -75,7 +81,7 @@ impl FrameCost {
         glass.surfaces += 1;
         glass.backdrop_instances += scene.glass_backdrop_instances(i, reach);
         glass.backdrop_area_px += half;
-        glass.blur_area_px += blur_area(half, glass_plan(&c.item).levels());
+        glass.blur_area_px += blur_area(half, glass_reads(&c.item).rungs());
         glass.composite_area_px += area(glass_visible(c).intersect(view.screen));
     }
 }

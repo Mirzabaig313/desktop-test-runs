@@ -322,6 +322,42 @@ fn a_scale_change_keeps_the_portals_values() {
 }
 
 #[test]
+fn a_fractional_scale_keeps_the_portals_values() {
+    use crate::wayland::outputs::Outputs;
+    use crate::wayland::scale::WindowScale;
+    let (mut fixture, seen) = settings_app();
+    let (client, slot, _, _) = client();
+    client.value(
+        GNOME_INTERFACE,
+        "text-scaling-factor",
+        &PortalValue::F64(1.25),
+    );
+    client.value(APPEARANCE, "color-scheme", &color_scheme(1));
+    assert!(slot.apply(&mut fixture.driver));
+    let mut scale = WindowScale::new(true);
+    let outputs = Outputs::default();
+    for (step, scale_120ths) in [150_u32, 180, 150].into_iter().enumerate() {
+        assert!(scale.fractional_scale(scale_120ths));
+        let asked = scale.rescale(&outputs).unwrap_or_else(|| {
+            scale.configure(framebind_host::driver::Configure::default(), &outputs)
+        });
+        let at = framebind_host::driver::testing::FRAME_NS * (300 + 10 * step as i64);
+        fixture.configure(asked.configure, at);
+        assert_eq!(
+            fixture.driver.core.density(),
+            scale_120ths as f32 / 120.0,
+            "the window's scale reached the app"
+        );
+        assert_eq!(
+            read(&mut fixture, seen.font_scale),
+            1.25,
+            "the portal's text scale stays at {scale_120ths}/120"
+        );
+        assert!(read(&mut fixture, seen.system_dark), "and its dark setting");
+    }
+}
+
+#[test]
 fn a_value_the_settings_hold_makes_no_wake() {
     let (client, slot, wakes, _) = client();
     client.value(APPEARANCE, "color-scheme", &color_scheme(0));

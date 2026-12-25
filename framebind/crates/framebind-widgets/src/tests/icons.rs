@@ -12,7 +12,7 @@ use super::{
     NONE, Slot, app_at, bounds, counted, fills_at, glyph_colors_at, label, middle, painter, premul,
     probe, tap,
 };
-use crate::{ButtonVariant, ColorRole, column, icon, icon_button, icons, theme};
+use crate::{ButtonVariant, ColorRole, column, default_theme, icon, icon_button, icons};
 
 #[test]
 fn an_icon_without_a_label_is_hidden_from_accessibility() {
@@ -53,7 +53,7 @@ fn an_icon_follows_the_theme_and_keeps_its_size() {
     app.frame(0).expect("frame");
     for dark in [false, true] {
         app.set_system_dark(dark);
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         assert_eq!(
             glyph_colors_at(&mut app, 0),
             [premul(c.on_surface), premul(c.danger)],
@@ -133,7 +133,7 @@ fn an_icon_button_takes_its_colours_from_the_theme() {
     app.frame(0).expect("frame");
     for dark in [false, true] {
         app.set_system_dark(dark);
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         assert_eq!(
             fills_at(&mut app, 0),
             [premul(c.primary_fill)],
@@ -146,7 +146,7 @@ fn an_icon_button_takes_its_colours_from_the_theme() {
     app.set_font_weight_adjustment(300);
     assert_eq!(
         fills_at(&mut app, 0),
-        [premul(theme(true).colors.primary_fill)]
+        [premul(default_theme(true).colors.primary_fill)]
     );
     assert_eq!(builds.get(), 1, "no rebuild");
 }

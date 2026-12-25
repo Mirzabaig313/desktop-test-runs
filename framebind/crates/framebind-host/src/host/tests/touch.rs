@@ -25,7 +25,7 @@ fn touch_routes_pointer_ids() {
     touch(&mut host, ACTION_MOVE, 3, x + 1.0, y);
     assert!(touch(&mut host, ACTION_UP, 3, x + 1.0, y), "taps Dark");
     let (_, d) = draw(&mut host, &probe, 8);
-    assert_eq!(d.clear, theme(true).colors.background);
+    assert_eq!(d.clear, default_theme(true).colors.background);
 
     for (action, id, x, y) in [
         (ACTION_DOWN, -1, x, y),
@@ -44,7 +44,7 @@ fn touch_routes_pointer_ids() {
 fn a_new_gesture_is_never_blocked_by_a_lost_one() {
     let (mut host, probe, _) = attached();
     let (_, d) = draw(&mut host, &probe, 0);
-    let (px, py) = center(filled(&d, theme(false).colors.primary_fill)[0]);
+    let (px, py) = center(filled(&d, default_theme(false).colors.primary_fill)[0]);
     let (x, y) = dark_segment(&d);
     // A gesture whose first finger had id 3 lost its Up and its Cancel.
     // Each press waits for its timer inside the scroll view, which asks for no frame.
@@ -63,9 +63,9 @@ fn a_new_gesture_is_never_blocked_by_a_lost_one() {
         wanted = draw(&mut host, &probe, n).0;
     }
     assert!(!wanted, "no press is left open");
-    assert_eq!(d.clear, theme(true).colors.background);
+    assert_eq!(d.clear, default_theme(true).colors.background);
     assert_eq!(
-        filled(&d, theme(true).colors.primary_fill).len(),
+        filled(&d, default_theme(true).colors.primary_fill).len(),
         1,
         "Add one shows its resting color again"
     );
@@ -130,14 +130,14 @@ fn tool_types_map_to_pointer_kinds() {
 fn cancel_ends_a_press() {
     let (mut host, probe, _) = attached();
     let (_, d) = draw(&mut host, &probe, 0);
-    let (x, y) = center(filled(&d, theme(false).colors.primary_fill)[0]);
+    let (x, y) = center(filled(&d, default_theme(false).colors.primary_fill)[0]);
     // A resting finger wants no frames of its own: inside the home screen's scroll view
     // the highlight waits for a 100 ms timer, and the frame at its deadline shows it.
     assert!(!touch(&mut host, ACTION_DOWN, 0, x, y));
     assert!(host.next_deadline_ns().is_some(), "the press's timer");
     let (_, d) = draw(&mut host, &probe, 8);
     assert_eq!(
-        filled(&d, theme(false).colors.primary_pressed).len(),
+        filled(&d, default_theme(false).colors.primary_pressed).len(),
         1,
         "Add one shows pressed"
     );
@@ -145,7 +145,7 @@ fn cancel_ends_a_press() {
     let (wanted, d) = draw(&mut host, &probe, 9);
     assert!(!wanted);
     assert_eq!(
-        filled(&d, theme(false).colors.primary).len(),
+        filled(&d, default_theme(false).colors.primary).len(),
         1,
         "Add one shows its resting color again"
     );
@@ -171,14 +171,14 @@ fn reset_beside(d: &Drawn, add_one: [f32; 4]) -> [f32; 4] {
 fn cancel_ends_every_fingers_gesture() {
     let (mut host, probe, _) = attached();
     let (_, d) = draw(&mut host, &probe, 0);
-    let add_one = filled(&d, theme(false).colors.primary)[0];
+    let add_one = filled(&d, default_theme(false).colors.primary)[0];
     let (x, y) = center(add_one);
     touch(&mut host, ACTION_DOWN, 1, x, y);
     let (x0, y0) = center(reset_beside(&d, add_one));
     touch(&mut host, ACTION_POINTER_DOWN, 0, x0, y0);
     let (_, d) = draw(&mut host, &probe, 8);
     assert_eq!(
-        filled(&d, theme(false).colors.primary_pressed),
+        filled(&d, default_theme(false).colors.primary_pressed),
         [add_one],
         "Add one shows pressed under finger 1"
     );
@@ -186,7 +186,7 @@ fn cancel_ends_every_fingers_gesture() {
     let (wanted, d) = draw(&mut host, &probe, 9);
     assert!(!wanted);
     assert_eq!(
-        filled(&d, theme(false).colors.primary).len(),
+        filled(&d, default_theme(false).colors.primary).len(),
         1,
         "Add one shows its resting color again"
     );
@@ -278,7 +278,7 @@ fn phases(host: &TestHost) -> Vec<PointerPhase> {
 
 /// Whether the page is dark after a frame.
 fn page_is_dark(host: &mut TestHost, probe: &Probe, frame: i64) -> bool {
-    draw(host, probe, frame).1.clear == theme(true).colors.background
+    draw(host, probe, frame).1.clear == default_theme(true).colors.background
 }
 
 #[test]
@@ -598,15 +598,18 @@ fn a_reused_pointer_id_is_judged_afresh() {
 fn an_obscured_down_ends_a_stale_gesture() {
     let (mut host, probe, _) = attached();
     let (_, d) = draw(&mut host, &probe, 0);
-    let (x, y) = center(filled(&d, theme(false).colors.primary_fill)[0]);
+    let (x, y) = center(filled(&d, default_theme(false).colors.primary_fill)[0]);
     touch(&mut host, ACTION_DOWN, 0, x, y);
     let (_, d) = draw(&mut host, &probe, 8);
-    assert_eq!(filled(&d, theme(false).colors.primary_pressed).len(), 1);
+    assert_eq!(
+        filled(&d, default_theme(false).colors.primary_pressed).len(),
+        1
+    );
     // The Up of that gesture is lost, and an overlay covers the next Down: the stale press
     // ends, and the dropped Down itself starts nothing.
     assert!(flagged(&mut host, ACTION_DOWN, 3, OBSCURED, (x, y)));
     let (_, d) = draw(&mut host, &probe, 9);
-    assert_eq!(filled(&d, theme(false).colors.primary).len(), 1);
+    assert_eq!(filled(&d, default_theme(false).colors.primary).len(), 1);
     assert_eq!(
         delivered(&host),
         [

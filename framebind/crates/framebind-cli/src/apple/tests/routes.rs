@@ -82,6 +82,7 @@ fn cargo_and_swiftc_get_the_deployment_variables() {
             "IPHONEOS_DEPLOYMENT_TARGET",
             "16.0",
             true,
+            "CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS",
         ),
         (
             Platform::Mac,
@@ -89,9 +90,10 @@ fn cargo_and_swiftc_get_the_deployment_variables() {
             "MACOSX_DEPLOYMENT_TARGET",
             "14.0",
             false,
+            "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS",
         ),
     ];
-    for (platform, steps, variable, version, sdkroot) in cases {
+    for (platform, steps, variable, version, sdkroot, target_flags) in cases {
         let mut mac = Mac::new();
         mac.install(&steps);
         assert_eq!(mac.build(&options(platform), false).0, Ok(()));
@@ -107,6 +109,16 @@ fn cargo_and_swiftc_get_the_deployment_variables() {
             .map(|(name, value)| (name.as_str(), value.to_string_lossy().into_owned()))
             .collect();
         assert!(set.contains(&(variable, version.to_owned())), "{set:?}");
+        assert_eq!(
+            cargo.variables_removed(),
+            [
+                "RUSTFLAGS",
+                "CARGO_ENCODED_RUSTFLAGS",
+                "CARGO_BUILD_RUSTFLAGS",
+                target_flags
+            ],
+            "flags in the developer's shell do not reach the build"
+        );
         assert_eq!(cargo.folder(), std::path::Path::new(APP));
         let swiftc = mac
             .fake

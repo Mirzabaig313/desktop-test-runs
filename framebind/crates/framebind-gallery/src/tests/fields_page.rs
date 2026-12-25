@@ -12,7 +12,7 @@ use framebind_core::{
     Modifiers, PlatformRequest, PointerPhase, Rgba, Scene,
 };
 use framebind_render::color::to_linear_premul;
-use framebind_widgets::theme;
+use framebind_widgets::default_theme;
 
 use super::lab_page::click;
 use super::{H, MS, Phone, SAFE, SCALE, W, accessibility, field_boxes, phone, visible};
@@ -353,7 +353,7 @@ fn echo_line_shows_while_typing_in_the_note() {
     p.settle();
 
     // Each line typed, the echo line shows whole, between the status bar and the keyboard.
-    let line_height = theme(false).type_scale.caption.line_height;
+    let line_height = default_theme(false).type_scale.caption.line_height;
     let keyboard_top = H as f32 / SCALE - KEYBOARD;
     for (typed, count) in [("one", 3), ("\ntwo", 7), ("\nthree", 13)] {
         p.commit(typed);
@@ -400,7 +400,7 @@ fn menu_buttons(u: &TreeUpdate) -> Vec<&str> {
 
 /// The glyphs drawn in `Danger` that show, `[x, y, w, h]` px.
 fn danger_glyphs(scene: &Scene) -> Vec<[f32; 4]> {
-    let danger = to_linear_premul(theme(false).colors.danger);
+    let danger = to_linear_premul(default_theme(false).colors.danger);
     testing::instances(scene)
         .glyphs
         .iter()

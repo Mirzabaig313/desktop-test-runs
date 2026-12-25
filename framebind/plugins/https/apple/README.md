@@ -82,10 +82,11 @@ A sandboxed Mac app needs the entitlement `com.apple.security.network.client`. T
 
 ### The test-only trust
 
-The feature `lab-anchor`, off by default, adds `HttpsHalf::with_lab_anchor(host_port, der)`:
+A build with `RUSTFLAGS="--cfg framebind_lab"` has `HttpsHalf::with_lab_anchor(host_port, der)`:
 the half trusts one DER certificate as the only root for one host and port, host-name check
 kept, and the system's trust for every other server. It is for a measure build and the loopback
-tests only; a store build never turns it on.
+tests only; a store build never sets the flag. It is a compiler flag and not a Cargo feature,
+because any crate in an app's tree can turn a feature on, and none can set the flag.
 
 ## Tests
 
@@ -94,7 +95,7 @@ every host, and on a Mac the session's tests that need no network. The tests aga
 server on this Mac's loopback are ignored by default; they need `bun` and `openssl`:
 
 ```sh
-cargo test -p framebind-plugin-https-apple --features lab-anchor --test loopback -- --ignored
+RUSTFLAGS="--cfg framebind_lab" cargo test -p framebind-plugin-https-apple --test loopback -- --ignored
 ```
 
 Each test makes a throwaway certificate and starts the server in a temporary folder of its own,

@@ -199,7 +199,7 @@ impl Delegate {
 
     /// The answer to a server-trust challenge in `space`.
     #[cfg_attr(
-        not(feature = "lab-anchor"),
+        not(framebind_lab),
         expect(unused_variables, reason = "only the test-only trust reads the space")
     )]
     fn trust_answer(&self, space: &NSURLProtectionSpace) -> ChallengeAnswer {
@@ -208,7 +208,7 @@ impl Delegate {
                 NSURLSessionAuthChallengeDisposition::PerformDefaultHandling,
                 None,
             ),
-            #[cfg(feature = "lab-anchor")]
+            #[cfg(framebind_lab)]
             Trust::Anchor(anchor) => anchor.answer(space),
         }
     }

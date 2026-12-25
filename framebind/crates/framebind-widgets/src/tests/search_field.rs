@@ -14,8 +14,8 @@ use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 use super::premul;
 use crate::soft::soft_theme;
 use crate::{
-    ColorRole, Look, LookInput, SearchStyle, Theme, column, search_field, set_look, text_field,
-    theme,
+    ColorRole, Look, LookInput, SearchStyle, Theme, column, default_theme, search_field, set_look,
+    text_field,
 };
 
 type Texts = Rc<RefCell<Vec<String>>>;
@@ -237,7 +237,7 @@ fn escape_is_not_taken_without_the_focus() {
 #[test]
 fn soft_draws_a_surface_field_with_the_field_border() {
     let mut f = fixture();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let field = f.app.node(&field()).bounds_dp;
     assert_eq!(field.y1 - field.y0, 44.0, "the text field's height");
     let quad = testing::instances(f.app.scene())
@@ -271,7 +271,7 @@ fn glass_touch_field_is_a_capsule_on_fill() {
     let mut f = fixture();
     f.app.update(|| set_look(Look::new(capsule_on_fill)));
     f.app.settle();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let quad = testing::instances(f.app.scene())
         .quads
         .into_iter()
@@ -303,7 +303,7 @@ fn a_plain_text_field_has_no_search_slots() {
         0,
         "no clear button"
     );
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let quad = testing::instances(app.scene())
         .quads
         .into_iter()

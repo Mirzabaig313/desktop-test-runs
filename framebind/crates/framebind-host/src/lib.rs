@@ -10,6 +10,12 @@
 //! from a platform's key codes to physical keys ([`key_codes`]) and the driver between a desktop
 //! window and the app ([`driver`]).
 //!
+//! **What is promised.** An app uses this crate through its platform's crate, which re-exports what
+//! an app needs: [`AppConfig`], [`LabScreen`], [`ZeroOnFree`], [`ZeroOnFreeChoice`] and
+//! [`app_config::WindowIdentity`]. Those follow the framework's version promise. Everything else here
+//! is for Framebind's own platform crates and may change in any release: a host written by
+//! others is not supported in 0.1.0.
+//!
 //! A platform host crate builds on this one. `framebind-android` adds the JNI entry points, the
 //! keyboard's codes and dead keys, the accessibility adapter, the system font list, the logcat
 //! sink, the panic hook's logcat sink, the page lock's kernel calls, and its `app!` macro. What

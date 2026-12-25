@@ -1,8 +1,8 @@
 use super::*;
 use crate::TextPainter;
 use crate::test_support::{
-    ARABIC_FILE, Bomb, CJK_FILE, EMOJI_FILE, ETHIOPIC_FILE, FONTS_XML, HEBREW_FILE, PRIMARY_FILE,
-    SYMBOLS_FILE, THAI_FILE, fixture_collection, latin_font, with_cmap12,
+    ARABIC_FILE, Bomb, CJK_FILE, EMOJI_FILE, ETHIOPIC_FILE, HEBREW_FILE, PRIMARY_FILE,
+    SYMBOLS_FILE, THAI_FILE, chain_of, fixture_collection, fixture_fonts, latin_font, with_cmap12,
 };
 use crate::wrap::TextStyle;
 use std::ops::Range;
@@ -202,45 +202,14 @@ fn lazy_loading_reads_fallback_only_when_needed() {
     assert_eq!(kept, 2, "the primary and the CJK font");
 }
 
+/// What a host uses when its font list cannot be used: no fallback, so Japanese is `.notdef`.
 #[test]
-fn malformed_xml_uses_primary_only() {
-    let bad = [
-        "",
-        "not xml",
-        "<familyset>",
-        &FONTS_XML[..FONTS_XML.len() / 2],
-        "<familyset></familyset>",
-        // Well-formed, but the default family's file cannot be read.
-        "<familyset><family name=\"sans-serif\"><font>Missing.ttf</font></family></familyset>",
-    ];
-    for xml in bad {
-        assert!(
-            FontCollection::from_fonts_xml(xml, None, |_| None::<Vec<u8>>).is_err(),
-            "{xml:?}"
-        );
-    }
-    // The caller then uses its one font: no fallback, Japanese is .notdef.
+fn a_single_font_has_no_fallback() {
     let mut p = TextPainter::with_collection(FontCollection::single(latin_font()));
     let glyphs = glyph_fonts(&mut p, "a日");
     assert_eq!(glyphs.len(), 2);
     assert_eq!(glyphs[0].0, 0);
     assert_eq!(glyphs[1], (0, 0));
-}
-
-#[test]
-fn a_malformed_font_list_says_so() {
-    let cut = &FONTS_XML[..FONTS_XML.len() / 2];
-    // The first does not parse; the second parses and names no default font.
-    for xml in [cut, "<familyset></familyset>"] {
-        let Err(e) = FontCollection::from_fonts_xml(xml, None, |_| None::<Vec<u8>>) else {
-            panic!("{xml:?} gave a collection");
-        };
-        assert!(matches!(e, TextError::BadFontList), "{xml:?}: {e:?}");
-        assert_eq!(
-            e.to_string(),
-            "the font list is malformed or has no usable default font"
-        );
-    }
 }
 
 #[test]
@@ -503,7 +472,7 @@ fn two_fallbacks(first: Vec<u8>, second: Vec<u8>) -> FontCollection {
         ETHIOPIC_FILE => Some(second.clone()),
         _ => None,
     };
-    FontCollection::from_fonts_xml(FONTS_XML, None, load).expect("fixture collection")
+    fixture_fonts(None, load)
 }
 
 #[test]
@@ -966,16 +935,13 @@ fn previous_file_is_released_before_the_next_read() {
     let weak = Arc::downgrade(&previous);
     let alive = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = Arc::clone(&alive);
-    let xml = "<familyset><family name=\"sans-serif\"><font>p.ttf</font></family>\
-               <family><font>b.ttf</font></family></familyset>";
-    let mut c = FontCollection::from_fonts_xml(xml, None, move |file| match file {
+    let mut c = chain_of(&[("b.ttf", &[])], move |file| match file {
         "p.ttf" => Some(crate::test_support::latin_bytes()),
         _ => {
             seen.lock().expect("log").push(weak.upgrade().is_some());
             None
         }
-    })
-    .expect("collection");
+    });
     /// The previous file's bytes, held as a platform's mapping would hold them.
     struct Held(Arc<Vec<u8>>);
     impl AsRef<[u8]> for Held {
@@ -1014,7 +980,7 @@ fn background_painter(
         }
         fixture(file)
     };
-    let mut c = FontCollection::from_fonts_xml(FONTS_XML, None, load).expect("collection");
+    let mut c = fixture_fonts(None, load);
     let (ready, notified) = mpsc::channel();
     // The worker keeps the file it read last until the test ends: tests that count reads
     // do not depend on the next scan coming within RECENT_HOLD.
@@ -1215,8 +1181,7 @@ fn background_reads_give_the_fonts_inline_reads_give() {
 fn neutrals_next_to_emoji_take_the_text_font() {
     // The emoji font has a space too, but spaces and punctuation around an emoji stay with
     // the text on either side.
-    let mut c =
-        crate::test_support::emoji_collection(&crate::test_support::emoji_xml(&["color.ttf"]));
+    let mut c = crate::test_support::emoji_collection(&["color.ttf"]);
     let text = "Hi \u{1F600} there!";
     let runs = c.itemise(text);
     let emoji = "Hi ".len().."Hi \u{1F600}".len();
@@ -1240,8 +1205,7 @@ fn neutrals_next_to_emoji_take_the_text_font() {
 fn emoji_font_covers_sequences_and_flags() {
     // An emoji font that has the glyphs (not the Latin stand-in): every emoji cluster,
     // including a ZWJ family, a flag and a skin tone, goes to it whole.
-    let mut c =
-        crate::test_support::emoji_collection(&crate::test_support::emoji_xml(&["color.ttf"]));
+    let mut c = crate::test_support::emoji_collection(&["color.ttf"]);
     let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
     let flag = "\u{1F1E9}\u{1F1EA}";
     let thumbs = "\u{1F44D}\u{1F3FB}";
@@ -1267,8 +1231,8 @@ fn emoji_font_covers_sequences_and_flags() {
 fn emoji_prefers_a_color_font_over_an_unpaintable_one() {
     // A COLR font whose table cannot be painted is passed over for a later color (CBDT or
     // sbix) family, and its file is let go.
-    let xml = crate::test_support::emoji_xml(&["colrv1.ttf", "color.ttf"]);
-    let mut c = crate::test_support::emoji_collection(&xml);
+    let files = &["colrv1.ttf", "color.ttf"];
+    let mut c = crate::test_support::emoji_collection(files);
     assert_eq!(c.itemise("\u{1F600}"), vec![(0..4, 2)]);
     assert!(
         !c.slots[1].is_loaded(),
@@ -1277,8 +1241,7 @@ fn emoji_prefers_a_color_font_over_an_unpaintable_one() {
     assert!(c.slots[2].is_loaded());
     assert_eq!(c.itemise("x\u{1F44D}"), vec![(0..1, 0), (1..5, 2)]);
     // With only that font it is used: its outlines draw in one color.
-    let mut c =
-        crate::test_support::emoji_collection(&crate::test_support::emoji_xml(&["colrv1.ttf"]));
+    let mut c = crate::test_support::emoji_collection(&["colrv1.ttf"]);
     assert_eq!(c.itemise("\u{1F600}"), vec![(0..4, 1)]);
 }
 
@@ -1287,8 +1250,8 @@ fn emoji_use_a_colrv1_font_listed_first() {
     // Android 13 and later list the COLRv1 Noto Color Emoji before the CBDT one. It is
     // painted in color now, so it wins and the CBDT file is never read.
     let noto = crate::test_support::NOTO_COLRV1;
-    let xml = crate::test_support::emoji_xml(&[noto, "color.ttf"]);
-    let mut c = crate::test_support::emoji_collection(&xml);
+    let files = &[noto, "color.ttf"];
+    let mut c = crate::test_support::emoji_collection(files);
     assert_eq!(c.itemise("\u{1F600}"), vec![(0..4, 1)]);
     assert_eq!(c.itemise("x\u{1F44D}\u{1F3FD}"), vec![(0..1, 0), (1..9, 1)]);
     assert!(c.slots[1].is_loaded() && !c.slots[2].is_loaded());
@@ -1323,7 +1286,7 @@ fn a_loader_panic_whose_payload_panics_on_drop_ends_the_worker_without_an_abort(
         ENDED.with(|slot| *slot.borrow_mut() = Some(ended));
         std::panic::panic_any(Bomb::new())
     };
-    let mut c = FontCollection::from_fonts_xml(FONTS_XML, None, load).expect("collection");
+    let mut c = fixture_fonts(None, load);
     c.read_in_background(|| {}).expect("the worker starts");
     let mut p = TextPainter::with_collection(c);
     glyph_fonts(&mut p, "a日");
@@ -1339,13 +1302,10 @@ fn a_loader_panic_whose_payload_panics_on_drop_ends_the_worker_without_an_abort(
 #[test]
 fn a_released_retired_font_is_not_read_again() {
     use crate::test_support::{full_bytes, latin_bytes};
-    let xml = "<familyset><family name=\"sans-serif\"><font>p.ttf</font></family>\
-               <family><font>a.ttf</font></family></familyset>";
-    let mut c = FontCollection::from_fonts_xml(xml, None, |file| match file {
+    let mut c = chain_of(&[("a.ttf", &[])], |file| match file {
         "p.ttf" => Some(latin_bytes()),
         _ => Some(full_bytes()),
-    })
-    .expect("collection");
+    });
     assert_eq!(c.itemise("\u{65E5}"), vec![(0..3, 1)]);
     c.font(1).expect("a.ttf is loaded").retire_by_panic();
     let parses = crate::font::parses();

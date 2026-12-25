@@ -25,7 +25,7 @@ sensitive = true
 max-message = 33619968
 
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 # Wipes the picked file's bytes, name and type, on drop and on every refusal; already used by
 # framebind-core.
 zeroize.workspace = true

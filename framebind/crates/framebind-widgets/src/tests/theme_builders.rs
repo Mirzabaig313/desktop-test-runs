@@ -4,7 +4,8 @@
 use framebind_core::Rgba;
 
 use crate::{
-    ColorRole, Colors, RADIUS, Radius, SPACE, Space, Theme, TypeRole, TypeScale, TypeStyle, theme,
+    ColorRole, Colors, RADIUS, Radius, SPACE, Space, Theme, TypeRole, TypeScale, TypeStyle,
+    default_theme,
 };
 
 const STYLE: TypeStyle = TypeStyle::new(20.0, 1.5);
@@ -32,7 +33,7 @@ fn each_constructor_sets_every_field() {
 
 #[test]
 fn a_color_set_changes_one_role_and_keeps_the_others() {
-    let light = theme(false).colors;
+    let light = default_theme(false).colors;
     let changed: Colors = light.with_role(ColorRole::Danger, RED);
     assert_eq!(changed.get(ColorRole::Danger), RED);
     assert_eq!(changed.with_role(ColorRole::Danger, light.danger), light);
@@ -45,7 +46,7 @@ fn a_color_set_changes_one_role_and_keeps_the_others() {
 
 #[test]
 fn a_theme_is_built_from_its_parts() {
-    let t = theme(true);
+    let t = default_theme(true);
     let built = Theme::new(t.colors, t.type_scale, t.space, t.radius);
     // The constructor knows no theme, so its levels are the light ones.
     assert_eq!(built.levels, crate::Levels::standard(false));

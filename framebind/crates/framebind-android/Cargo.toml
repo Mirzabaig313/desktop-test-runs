@@ -28,11 +28,11 @@ accesskit.workspace = true
 # `accesskit_android`. Brings jni 0.21.1 (re-exported as `accesskit_android::jni`) beside our
 # 0.22.4; both sit on jni-sys 0.3.1/0.4, so a `jobject` is the same type in both.
 # (MIT OR Apache-2.0) AND BSD-3-Clause.
-framebind-accesskit-android = { path = "../../vendor/accesskit_android", version = "0.1.0" }
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-host = { path = "../framebind-host", version = "0.1.0" }
-framebind-render = { path = "../framebind-render", version = "0.1.0" }
-framebind-text = { path = "../framebind-text", version = "0.1.0" }
+framebind-accesskit-android = { path = "../../vendor/accesskit_android", version = "=0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-host = { path = "../framebind-host", version = "=0.1.0" }
+framebind-render = { path = "../framebind-render", version = "=0.1.0" }
+framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # Dead keys: an accent and a letter compose under NFC, as `KeyCharacterMap.getDeadChar` does.
 unicode-normalization.workspace = true
 # Wipes keyboard text and copies (a password among them) once they have crossed JNI.

@@ -1,13 +1,14 @@
 //! The glass plan: glass layers, their sub-rectangles, their backdrops, the backdrop key and its
 //! cache, the backdrop steps and the damage growth.
 
+use super::page::MAX_PAGE_HEIGHT_PX;
 use super::*;
 use crate::alloc_count::heap_ops;
 use crate::color::Rgba;
 use crate::damage::{Damage, FrameFacts, Region};
 use crate::draw_plan::GlassForm;
 use crate::geometry::{Rect, Size};
-use crate::glass::{LevelPlan, MAX_BLUR_LEVELS, Pass, level_plan, level_size};
+use crate::glass::{DEEPEST_LEVEL, Pass, level_size};
 use crate::pack::opaque::FrameOrdering;
 use crate::pack::{Ring, SplitFrame, pack_split};
 use crate::scene::{Glass, Glyph, INSTANCE_KINDS, Kind, Quad, Scene, Shadow};
@@ -17,7 +18,7 @@ use crate::warnings::WarningLog;
 const SURFACE: Size = Size { w: 400, h: 800 };
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
 const CARD: Rgba = Rgba(200, 40, 20, 255);
-/// The top bar: [`glass_at`] reaches 101 px past its bounds (the reach of the plan (4, 2)).
+/// The top bar: [`glass_at`] reaches 60 px past its bounds (its blur's `REACH_SIGMAS`).
 const TOP_BAR: Rect = rect(0.0, 0.0, 400.0, 60.0);
 const TAB_BAR: Rect = rect(40.0, 720.0, 320.0, 60.0);
 /// Under the top bar's reach, not under its bounds.
@@ -217,12 +218,12 @@ fn backdrop_filters_by_extent_not_bounds() {
     let mut s = Scene::default();
     s.push_quad(quad_at(CARD_MIDDLE, CARD));
     s.push_shadow(Shadow {
-        bounds: rect(20.0, 180.0, 100.0, 40.0),
+        bounds: rect(20.0, 160.0, 100.0, 40.0),
         radius: 4.0,
         blur: 20.0,
         color: Rgba(0, 0, 0, 255),
     });
-    s.push_quad(quad_at(rect(20.0, 180.0, 100.0, 40.0), CARD));
+    s.push_quad(quad_at(rect(20.0, 160.0, 100.0, 40.0), CARD));
     s.push_glass(glass_at(TOP_BAR));
     let plan = planned(&s);
     assert_eq!(runs_of(&plan, 0), [(Kind::Shadow, 0, 1)]);
@@ -230,20 +231,20 @@ fn backdrop_filters_by_extent_not_bounds() {
 
 #[test]
 fn glass_in_backdrop_is_fallback() {
-    let base = planned(&five_split_bars());
+    let with_bar0 = split_bars;
+    let bar0 = glass_at(rect(0.0, 0.0, 400.0, 50.0));
     // Bar 0 is in bar 1's backdrop as a glass run.
+    let base = planned(&with_bar0(bar0));
     assert!(runs_of(&base, 1).contains(&(Kind::Glass, 0, 1)));
     let key = |s: &Scene| planned(s).layers()[1].key();
-    let with_bar0 = split_bars;
-    let bar0 = glass_at(rect(0.0, 0.0, 400.0, 30.0));
     let same = key(&with_bar0(bar0));
-    // Its tint and blur are not drawn there: its fallback quad is.
+    // Its tone and blur are not drawn there: its fallback quad is.
     let tinted = Glass {
-        tint: Rgba(0, 0, 255, 200),
+        tone: [0.6, 0.2, 0.0, 0.5],
         blur_px: 40.0,
         ..bar0
     };
-    assert_eq!(key(&with_bar0(tinted)), same, "tint and blur");
+    assert_eq!(key(&with_bar0(tinted)), same, "tone and blur");
     let refilled = Glass {
         fallback: Rgba(10, 10, 10, 255),
         ..bar0
@@ -405,12 +406,12 @@ fn key_ignores_change_outside_reach() {
         top_key(facts(), far(WHITE), bar),
         "a quad recoloured far away"
     );
-    // A change to the tint of the glass itself is not its backdrop's.
+    // A change to the tone of the glass itself is not its backdrop's.
     let tinted = Glass {
-        tint: Rgba(0, 0, 0, 10),
+        tone: [0.1, 0.8, 0.0, 1.0],
         ..bar
     };
-    assert_eq!(top_key(facts(), card, tinted), base, "its own tint");
+    assert_eq!(top_key(facts(), card, tinted), base, "its own tone");
 }
 
 /// Plans `scene` twice with one cache, the second time with `second` facts after `between` ran
@@ -500,6 +501,8 @@ fn reused_layer_emits_no_backdrop_step() {
     assert!(!steps_of(&plan).is_empty());
     draw(&mut plan, &bars(CARD), facts(), &mut keys);
     assert_eq!(steps_of(&plan), []);
+    let page = plan.page_target();
+    assert_eq!((page.w, page.h, plan.strip(0, 0)), (0, 0, None));
 }
 
 #[test]
@@ -521,49 +524,59 @@ fn steps_draw_then_blur_each_level() {
         GlassStep::BlurRegion { surface: 1 },
     ];
     let mut expected = vec![GlassStep::BackdropBegin { layer: 0, target }];
-    // The top bar's backdrop: the background and the card; the tab bar's: the background.
-    for (surface, first, count) in [(0, 0, 2), (1, 0, 1)] {
-        expected.push(GlassStep::BackdropDraw {
-            surface,
-            kind: Kind::Quad,
-            first,
-            count,
-        });
+    // Each bar's page, then its shrink. The top bar's backdrop: the background and the card; the tab
+    // bar's: the background. The second shrink keeps the first one's place.
+    for (surface, first, count, keep) in [(0, 0, 2, false), (1, 0, 1, true)] {
+        let page = plan.surfaces()[usize::from(surface)].page();
+        let extent = Size {
+            w: page.w,
+            h: page.h,
+        };
+        expected.extend([
+            GlassStep::PageBegin { surface, extent },
+            GlassStep::BackdropDraw {
+                surface,
+                strip: 0,
+                kind: Kind::Quad,
+                first,
+                count,
+            },
+            GlassStep::ShrinkBegin { surface, keep },
+            GlassStep::ShrinkStrip { surface, strip: 0 },
+        ]);
     }
-    assert_eq!(glass_plan_levels(&plan), [4, 4]);
-    for source in 0..3 {
+    // The sharp read lies between rungs 0 and 1, the blurred one between 3 and 4: no pass up to rung 2.
+    assert_eq!(rungs_of(&plan), [0b11011; 2]);
+    for source in 0..4 {
         expected.push(down(source));
         expected.extend(both);
     }
-    for source in (1..4).rev() {
-        expected.push(up(source));
+    for rung in [1, 3, 4] {
+        expected.push(up(rung));
         expected.extend(both);
     }
     expected.push(GlassStep::BackdropEnd { layer: 0 });
     assert_eq!(steps_of(&plan), expected);
 }
 
-fn glass_plan_levels(plan: &GlassPlan) -> Vec<u8> {
-    plan.surfaces().iter().map(|s| s.plan.levels()).collect()
+fn rungs_of(plan: &GlassPlan) -> Vec<u8> {
+    plan.surfaces().iter().map(|s| s.rungs).collect()
 }
 
 #[test]
-fn blur_steps_skip_surfaces_with_fewer_levels() {
+fn blur_steps_skip_surfaces_with_fewer_rungs() {
     let mut s = Scene::default();
     feed(&mut s, CARD);
-    // No blur: one level, a copy with no pass.
-    s.push_glass(Glass {
-        blur_px: 0.0,
-        ..glass_at(TOP_BAR)
-    });
+    // No blur: rung 0 alone, the half-size backdrop with no pass.
+    s.push_glass(plain_glass(TOP_BAR));
     s.push_glass(glass_at(TAB_BAR));
     let plan = planned(&s);
-    assert_eq!(glass_plan_levels(&plan), [1, 4]);
+    assert_eq!(rungs_of(&plan), [0b1, 0b11011]);
     let regions: Vec<GlassStep> = steps_of(&plan)
         .into_iter()
         .filter(|step| matches!(step, GlassStep::BlurRegion { .. }))
         .collect();
-    assert_eq!(regions, [GlassStep::BlurRegion { surface: 1 }; 6]);
+    assert_eq!(regions, [GlassStep::BlurRegion { surface: 1 }; 7]);
 }
 
 #[test]
@@ -672,15 +685,44 @@ fn backdrop_of_names_the_region() {
 fn region_covers_reach_at_half_size() {
     let plan = planned(&bars(CARD));
     let top = plan.surfaces()[0];
-    // The top bar's reach on the surface: 0..400 by 0..161, at half size 200 by 81 (rounded out).
-    assert_eq!((top.reach.w, top.reach.h), (400, 161));
-    assert_eq!((top.region.w, top.region.h), (200, 81));
+    // The top bar's reach on the surface: 0..400 by 0..120, at half size 200 by 60.
+    assert_eq!((top.reach.w, top.reach.h), (400, 120));
+    assert_eq!((top.region.w, top.region.h), (200, 60));
     assert_eq!(top.origin_half, [0, 0]);
-    // The tab bar's: 0..400 by 619..800 (cut to the surface); 619 is odd, so it starts at 618.
+    let page = |surface| plan.strip(surface, 0).expect("one strip");
+    assert_eq!(page(0).held_on_target(), [0, 0, 400, 120]);
+    // The tab bar's: 0..400 by 660..800 (cut to the surface).
     let tab = plan.surfaces()[1];
-    assert_eq!(tab.reach.y, 619);
-    assert_eq!(tab.origin_half, [0, 309]);
-    assert_eq!(tab.region.h, 91);
+    assert_eq!((tab.reach.y, tab.reach.h), (660, 140));
+    assert_eq!((tab.origin_half, tab.region.h), ([0, 330], 70));
+    assert_eq!(page(1).target_corner(), [0.0, 660.0]);
+    assert_eq!(page(1).held_on_target(), [0, 0, 400, 140]);
+    assert_eq!(plan.strip(0, 1), None, "the top bar's page is in one piece");
+    assert_eq!(plan.strip(2, 0), None, "there is no third surface");
+}
+
+#[test]
+fn page_holds_an_odd_reach() {
+    // A bar on odd pixels: its reach starts and ends inside a half-size texel, so its page is a pixel
+    // larger on each side, and the shrink reads the reach alone.
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_glass(glass_at(rect(101.0, 301.0, 100.0, 40.0)));
+    let plan = planned(&s);
+    let surface = plan.surfaces()[0];
+    let PixelRect { x, y, w, h } = surface.reach;
+    assert_eq!((x, y, w, h), (41, 241, 220, 160));
+    let page = surface.page();
+    assert_eq!((page.x, page.y, page.w, page.h), (40, 240, 222, 162));
+    assert_eq!((surface.region.w, surface.region.h), (111, 81));
+    let strip = plan.strip(0, 0).expect("the page in one piece");
+    assert_eq!(strip.region, surface.region);
+    assert_eq!(strip.held_on_target(), [1, 1, 221, 161]);
+    // Level 0's texel at the region's corner covers the page's first two pixels on each axis.
+    let r = surface.region;
+    let origin = strip.shrink_origin();
+    assert_eq!(2.0 * r.x as f32 + origin[0], 0.0);
+    assert_eq!(2.0 * r.y as f32 + origin[1], 0.0);
 }
 
 /// A surface large enough to hold [`mixed_surfaces`] apart.
@@ -691,8 +733,7 @@ fn large() -> FrameFacts {
     }
 }
 
-/// Ten surfaces of mixed blurs in one layer, apart from each other: the widest reaches about
-/// 330 px.
+/// Ten surfaces of mixed blurs in one layer, apart from each other: the widest reaches 225 px.
 fn mixed_surfaces() -> Scene {
     let mut s = Scene::default();
     s.push_quad(quad_at(rect(0.0, 0.0, 4000.0, 1600.0), WHITE));
@@ -744,7 +785,7 @@ fn subrects_never_overlap() {
     let layer = plan.layers()[0];
     let surfaces = plan.surfaces();
     assert_eq!(surfaces.len(), 10);
-    for level in 0..MAX_BLUR_LEVELS {
+    for level in 0..=DEEPEST_LEVEL {
         let target = level_size(layer.target(), level);
         let whole = PixelRect {
             x: 0,
@@ -767,7 +808,7 @@ fn subrects_never_overlap() {
             }
         }
     }
-    let align = 1 << (MAX_BLUR_LEVELS - 1);
+    let align = 1 << DEEPEST_LEVEL;
     for s in surfaces {
         assert_eq!(
             [s.alloc.x, s.alloc.y, s.alloc.w, s.alloc.h].map(|v| v % align),
@@ -798,6 +839,271 @@ fn wide_glass_past_target_side_falls_back() {
     assert_eq!(warnings_of(&plan), [(WARN_GLASS_TARGET, 1)]);
 }
 
+/// A window `w` px wide under one glass surface whose two reads lie at `blur_px`.
+fn narrow_window(w: u32, blur_px: f32) -> GlassPlan {
+    let mut s = Scene::default();
+    let whole = rect(0.0, 0.0, w as f32, 200.0);
+    s.push_quad(quad_at(whole, WHITE));
+    s.push_glass(Glass {
+        blur_px,
+        sharp_px: blur_px,
+        ..glass_at(whole)
+    });
+    let facts = FrameFacts {
+        surface: Size { w, h: 200 },
+        ..facts()
+    };
+    planned_with(&s, facts)
+}
+
+#[test]
+fn a_place_too_small_falls_back() {
+    // The last width whose place is half a texel of the smallest level read, or less: 1, 2, 4, 8 and 16
+    // texels of half size on levels 1 to 5.
+    for (blur_px, last) in [(8.0, 2), (16.0, 4), (30.0, 8), (60.0, 16), (120.0, 32)] {
+        let small = narrow_window(last, blur_px);
+        assert!(small.draws_fallback(0), "{blur_px} px on {last}");
+        assert!(small.layers().is_empty() && steps_of(&small).is_empty());
+        assert_eq!(warnings_of(&small), [], "a window this small has no glass");
+        let wide = narrow_window(last + 1, blur_px);
+        assert!(!wide.draws_fallback(0), "{blur_px} px on {}", last + 1);
+    }
+    // A read of the half-size backdrop and of the light blur has a texel on any window.
+    assert!(!narrow_window(1, 2.0).draws_fallback(0));
+    assert!(!narrow_window(1, 5.0).draws_fallback(0));
+}
+
+/// The page of `scene` on a surface of `w` by `h` px.
+fn page_of(scene: &Scene, w: u32, h: u32) -> Size {
+    let facts = FrameFacts {
+        surface: Size { w, h },
+        ..facts()
+    };
+    planned_with(scene, facts).page_target()
+}
+
+/// A toolbar over the whole width and a sidebar under it, blurred by 32 px, as a Mac window has them.
+fn toolbar_and_sidebar(w: f32, h: f32) -> Scene {
+    let mut s = Scene::default();
+    s.push_quad(quad_at(rect(0.0, 0.0, w, h), WHITE));
+    for bounds in [
+        rect(0.0, 0.0, w, 104.0),
+        rect(16.0, 300.0, 480.0, h - 316.0),
+    ] {
+        s.push_glass(Glass {
+            blur_px: 32.0,
+            ..glass_at(bounds)
+        });
+    }
+    s
+}
+
+/// The passes over the page that `plan` gives: each one's extent and the strips it draws and shrinks, as
+/// (surface, strip).
+fn page_passes(plan: &GlassPlan) -> Vec<(Size, Vec<(u16, u16)>)> {
+    let mut passes: Vec<(Size, Vec<(u16, u16)>)> = Vec::new();
+    for step in steps_of(plan) {
+        match step {
+            GlassStep::PageBegin { extent, .. } => passes.push((extent, Vec::new())),
+            GlassStep::ShrinkStrip { surface, strip } => {
+                let (_, strips) = passes.last_mut().expect("a pass before its shrink");
+                strips.push((surface, strip));
+            }
+            _ => {}
+        }
+    }
+    passes
+}
+
+#[test]
+fn a_page_is_no_larger_than_its_strips() {
+    // The sidebar's page, 576 by 1,744 px and 576 by 2,660, is cut to lie beside itself: one pass for each
+    // surface, as with a page as large as the window.
+    for (w, h, rows, strips) in [(3024, 1964, 384, 5), (5120, 2880, 384, 7)] {
+        let scene = toolbar_and_sidebar(w as f32, h as f32);
+        let page = page_of(&scene, w, h);
+        assert_eq!((page.w, page.h), (w, rows));
+        let facts = FrameFacts {
+            surface: Size { w, h },
+            ..facts()
+        };
+        let passes = page_passes(&planned_with(&scene, facts));
+        let drawn: Vec<usize> = passes.iter().map(|(_, strips)| strips.len()).collect();
+        assert_eq!(drawn, [1, strips], "on {w} by {h}");
+    }
+}
+
+/// One glass surface over a window of `w` by `h` px.
+fn sheet(w: u32, h: u32) -> GlassPlan {
+    let whole = rect(0.0, 0.0, w as f32, h as f32);
+    let mut s = Scene::default();
+    s.push_quad(quad_at(whole, WHITE));
+    s.push_glass(glass_at(whole));
+    let facts = FrameFacts {
+        surface: Size { w, h },
+        ..facts()
+    };
+    planned_with(&s, facts)
+}
+
+#[test]
+fn a_narrow_page_has_few_strips() {
+    // A bar as wide as the window and a hairline of glass down it, which would fit beside itself 196
+    // times: the strips keep 256 rows.
+    let mut s = Scene::default();
+    s.push_glass(plain_glass(rect(0.0, 0.0, 5120.0, 20.0)));
+    s.push_glass(plain_glass(rect(40.0, 60.0, 20.0, 2740.0)));
+    let facts = FrameFacts {
+        surface: Size { w: 5120, h: 2880 },
+        ..facts()
+    };
+    let plan = planned_with(&s, facts);
+    assert_eq!(plan.page_target().h, 256);
+    let passes = page_passes(&plan);
+    let strips: Vec<usize> = passes.iter().map(|(_, strips)| strips.len()).collect();
+    assert_eq!(strips, [1, 11]);
+}
+
+#[test]
+fn a_sheet_is_drawn_in_passes() {
+    // As wide as the page, so its strips lie in no row: a pass each, over the same rows of the target.
+    let plan = sheet(1206, 2622);
+    let page = plan.page_target();
+    assert_eq!((page.w, page.h), (1206, 896));
+    let extents: Vec<(u32, u32)> = page_passes(&plan).iter().map(|(e, _)| (e.w, e.h)).collect();
+    assert_eq!(extents, [(1206, 896), (1206, 896), (1206, 830)]);
+    // Only the first shrink clears the level: the later ones keep the texels of those before.
+    let keeps: Vec<bool> = steps_of(&plan)
+        .into_iter()
+        .filter_map(|step| match step {
+            GlassStep::ShrinkBegin { keep, .. } => Some(keep),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(keeps, [false, true, true]);
+    // A page of as many rows as the target may have is drawn in one, and one more row takes two.
+    assert_eq!(page_passes(&sheet(1206, MAX_PAGE_HEIGHT_PX)).len(), 1);
+    assert_eq!(page_passes(&sheet(1206, MAX_PAGE_HEIGHT_PX + 1)).len(), 2);
+}
+
+#[test]
+fn one_bar_and_a_button_take_no_cut() {
+    // A phone's bar and the button over it, at 3 px a dp: each whole, though the button would fit beside
+    // itself, as the target has the button's rows in any case.
+    let mut s = Scene::default();
+    s.push_quad(quad_at(rect(0.0, 0.0, 1206.0, 2622.0), WHITE));
+    let bar = Glass {
+        blur_px: 60.0,
+        ..glass_at(rect(63.0, 2373.0, 1080.0, 186.0))
+    };
+    s.push_glass(bar);
+    let page = page_of(&s, 1206, 2622);
+    assert_eq!((page.w, page.h), (1206, 400));
+    s.push_glass(Glass {
+        bounds: rect(960.0, 1900.0, 186.0, 186.0),
+        ..bar
+    });
+    let facts = FrameFacts {
+        surface: Size { w: 1206, h: 2622 },
+        ..facts()
+    };
+    let plan = planned_with(&s, facts);
+    let page = plan.page_target();
+    assert_eq!((page.w, page.h), (1206, 486));
+    let passes = page_passes(&plan);
+    let strips: Vec<usize> = passes.iter().map(|(_, strips)| strips.len()).collect();
+    assert_eq!(strips, [1, 1]);
+}
+
+#[test]
+fn strips_hold_the_whole_reach_once() {
+    // Every row of the reach is read by one strip, each strip lies apart from the others of its pass and
+    // inside what the pass clears, and their regions make up the surface's.
+    for (w, h) in [(700, 2047), (1206, 2622), (3024, 1964), (5120, 2880)] {
+        let mut s = toolbar_and_sidebar(w as f32, h as f32);
+        s.push_glass(glass_at(rect(w as f32 - 61.0, 501.0, 31.0, 1201.0)));
+        let facts = FrameFacts {
+            surface: Size { w, h },
+            ..facts()
+        };
+        let plan = planned_with(&s, facts);
+        let target = plan.page_target();
+        assert!(target.w <= w && target.h <= MAX_PAGE_HEIGHT_PX);
+        let mut rows = vec![0; plan.surfaces().len()];
+        for (extent, strips) in page_passes(&plan) {
+            assert!(extent.w <= target.w && extent.h <= target.h);
+            let mut places: Vec<PixelRect> = Vec::new();
+            for (surface, strip) in strips {
+                let placed = plan.surfaces()[usize::from(surface)];
+                let on_page = plan.strip(surface, strip).expect("a strip of the plan");
+                let PixelRect { x, y, w, h } = on_page.place;
+                assert!(x + w <= extent.w && y + h <= extent.h);
+                assert_eq!((w % 2, h % 2), (0, 0), "whole half-size texels");
+                assert!(places.iter().all(|p| disjoint(*p, on_page.place)));
+                places.push(on_page.place);
+                let [left, top, right, bottom] = on_page.held_on_target();
+                assert!(x <= left && y <= top && right <= x + w && bottom <= y + h);
+                assert_eq!(right - left, placed.reach.w);
+                assert_eq!(
+                    on_page.region.y,
+                    placed.region.y + rows[usize::from(surface)] / 2
+                );
+                assert_eq!((on_page.region.w, on_page.region.h), (w / 2, h / 2));
+                // The surface row the strip's first held row is.
+                let [_, corner] = on_page.target_corner();
+                let first = corner as u32 + top;
+                let page = placed.page();
+                assert_eq!(
+                    first,
+                    placed.reach.y.max(page.y + rows[usize::from(surface)])
+                );
+                rows[usize::from(surface)] += h;
+            }
+        }
+        for (surface, rows) in plan.surfaces().iter().zip(rows) {
+            assert_eq!(rows, surface.page().h, "every row of {:?}", surface.reach);
+        }
+    }
+}
+
+#[test]
+fn a_strip_draws_only_what_meets_it() {
+    // A card under the top strip of a sidebar, one under its last, and one across the first cut.
+    let mut s = Scene::default();
+    let across = rect(40.0, 590.0, 60.0, 30.0);
+    for bounds in [
+        rect(40.0, 400.0, 60.0, 30.0),
+        rect(40.0, 1900.0, 60.0, 30.0),
+        across,
+    ] {
+        s.push_quad(quad_at(bounds, CARD));
+        // Outside every reach, so each card is a run of its own.
+        s.push_quad(quad_at(rect(2000.0, 1000.0, 10.0, 10.0), CARD));
+    }
+    for bounds in [
+        rect(0.0, 0.0, 3024.0, 104.0),
+        rect(16.0, 300.0, 480.0, 1648.0),
+    ] {
+        s.push_glass(Glass {
+            blur_px: 32.0,
+            ..glass_at(bounds)
+        });
+    }
+    let facts = FrameFacts {
+        surface: Size { w: 3024, h: 1964 },
+        ..facts()
+    };
+    let draws: Vec<(u16, u32)> = steps_of(&planned_with(&s, facts))
+        .into_iter()
+        .filter_map(|step| match step {
+            GlassStep::BackdropDraw { strip, first, .. } => Some((strip, first)),
+            _ => None,
+        })
+        .collect();
+    // The page starts at 220 and each strip has 384 rows: the first cut is at 604.
+    assert_eq!(draws, [(0, 0), (0, 4), (1, 4), (4, 2)]);
+}
+
 #[test]
 fn surfaces_past_bound_fall_back() {
     // Unblurred dots 20 px apart: each reaches 3 px, so none meets another and
@@ -825,7 +1131,7 @@ fn backdrop_past_bound_falls_back() {
     let mut s = Scene::default();
     for i in 0..=MAX_BACKDROP_INSTANCES {
         let x = (i % 40) as f32 * 10.0;
-        let y = 70.0 + (i / 40) as f32;
+        let y = 65.0 + (i / 40) as f32;
         s.push_quad(quad_at(rect(x, y, 5.0, 1.0), CARD));
     }
     s.push_glass(glass_at(TOP_BAR));
@@ -838,7 +1144,7 @@ fn backdrop_past_bound_falls_back() {
     let mut s = Scene::default();
     for i in 0..MAX_BACKDROP_INSTANCES {
         let x = (i % 40) as f32 * 10.0;
-        let y = 70.0 + (i / 40) as f32;
+        let y = 65.0 + (i / 40) as f32;
         s.push_quad(quad_at(rect(x, y, 5.0, 1.0), CARD));
     }
     s.push_glass(glass_at(TOP_BAR));
@@ -889,10 +1195,10 @@ fn damage_meeting_no_reach_leaves_glass_out() {
 #[test]
 fn fallback_glass_grows_no_damage() {
     let plan = planned(&five_split_bars());
-    // Under the fifth bar's reach only (400..430 grown by 101), which draws its fallback.
+    // Under the fifth bar's reach only (400..430 grown by 60), which draws its fallback.
     let change = PixelRect {
         x: 300,
-        y: 500,
+        y: 470,
         w: 10,
         h: 10,
     };
@@ -962,13 +1268,6 @@ fn plans_and_keys_are_made_once() {
     assert_eq!(plan.capacities(), (MAX_GLASS_SURFACES, MAX_BACKDROP_RUNS));
 }
 
-#[test]
-fn plan_follows_level_plan_of_half_sigma() {
-    let plan = planned(&bars(CARD));
-    let expected: LevelPlan = level_plan(12.0);
-    assert!(plan.surfaces().iter().all(|s| s.plan == expected));
-}
-
 /// Four bars 500 px apart on a 400 by 2000 surface, each with a backdrop of exactly
 /// [`MAX_BACKDROP_INSTANCES`] draws, each draw a run of its own: every quad under a reach is
 /// followed by a quad under none, and a label inside each later bar's reach splits the layers.
@@ -1020,7 +1319,7 @@ fn earlier_scene_layer_shadow_splits_join() {
     let mut s = Scene::default();
     feed(&mut s, CARD);
     s.push_shadow(Shadow {
-        bounds: rect(0.0, 0.0, 400.0, 560.0),
+        bounds: rect(0.0, 0.0, 400.0, 620.0),
         radius: 0.0,
         blur: 20.0,
         color: Rgba(0, 0, 0, 255),
@@ -1081,7 +1380,7 @@ fn full_layer_keeps_no_key() {
         let mut s = Scene::default();
         for i in 0..count {
             let x = (i % 40) as f32 * 10.0;
-            let y = 70.0 + (i / 40) as f32;
+            let y = 65.0 + (i / 40) as f32;
             s.push_quad(quad_at(rect(x, y, 5.0, 1.0), CARD));
         }
         s.push_glass(glass_at(TOP_BAR));
@@ -1159,6 +1458,7 @@ fn huge() -> FrameFacts {
 fn plain_glass(bounds: Rect) -> Glass {
     Glass {
         blur_px: 0.0,
+        sharp_px: 0.0,
         ..glass_at(bounds)
     }
 }
@@ -1166,7 +1466,8 @@ fn plain_glass(bounds: Rect) -> Glass {
 #[test]
 fn shelf_wraps_to_a_second_row() {
     let mut s = Scene::default();
-    // Allocations of 1,504, 1,504 and 1,408 texels wide: the third passes 4,096 in the first row.
+    // Allocations of 1,504, 1,504 and 1,408 texels wide or a little more: the third passes 4,096 in the
+    // first row.
     for x in [0.0, 3100.0, 6200.0] {
         s.push_glass(plain_glass(rect(x, 0.0, 3000.0, 40.0)));
     }
@@ -1178,37 +1479,37 @@ fn shelf_wraps_to_a_second_row() {
     assert_eq!((c.x, c.y), (0, a.h), "the third does not fit the first row");
     let target = plan.layers()[0].target();
     assert_eq!((target.w, target.h), (a.w + b.w, a.h + c.h));
-    assert!(warnings_of(&plan).is_empty());
+    assert_eq!(warnings_of(&plan), []);
 }
 
 #[test]
 fn shelf_past_height_falls_back() {
-    // Two allocations of 2,104 a side: the second wraps to a row that passes 4,096.
+    // Two allocations of 2,112 a side: the second wraps to a row that passes 4,096.
     let mut s = Scene::default();
     s.push_glass(plain_glass(rect(0.0, 0.0, 4200.0, 4200.0)));
     s.push_glass(plain_glass(rect(4400.0, 0.0, 4200.0, 4200.0)));
     let plan = planned_with(&s, huge());
-    assert_eq!(plan.surfaces()[0].alloc.h, 2104);
+    assert_eq!(plan.surfaces()[0].alloc.h, 2112);
     assert!(!plan.draws_fallback(0));
     assert!(plan.draws_fallback(1));
     assert_eq!(warnings_of(&plan), [(WARN_GLASS_TARGET, 1)]);
 }
 
 #[test]
-fn blur_steps_follow_two_and_three_levels() {
+fn blur_steps_write_only_rungs_read() {
     let mut s = Scene::default();
     feed(&mut s, CARD);
-    // Sigmas of 3 and 8 at half size: plans of 2 and 3 levels.
-    s.push_glass(Glass {
-        blur_px: 6.0,
-        ..glass_at(TOP_BAR)
-    });
-    s.push_glass(Glass {
-        blur_px: 16.0,
-        ..glass_at(TAB_BAR)
-    });
+    // On rung 1, and on rung 3 with a sharp read on rung 2.
+    let on = |bounds: Rect, sharp_px: f32, blur_px: f32| Glass {
+        sharp_px,
+        blur_px,
+        ..glass_at(bounds)
+    };
+    s.push_glass(on(TOP_BAR, 1.0, 5.228));
+    s.push_glass(on(TAB_BAR, 10.599, 21.268));
     let plan = planned(&s);
-    assert_eq!(glass_plan_levels(&plan), [2, 3]);
+    assert_eq!(rungs_of(&plan), [0b11, 0b1100]);
+    assert!(plan.layers()[0].light_blur);
     let blur: Vec<GlassStep> = steps_of(&plan)
         .into_iter()
         .filter(|step| matches!(step, GlassStep::Blur { .. } | GlassStep::BlurRegion { .. }))
@@ -1227,13 +1528,21 @@ fn blur_steps_follow_two_and_three_levels() {
             region(1),
             pass(Pass::Down, 1),
             region(1),
-            pass(Pass::Up, 2),
+            pass(Pass::Down, 2),
             region(1),
             pass(Pass::Up, 1),
             region(0),
+            pass(Pass::Up, 2),
+            region(1),
+            pass(Pass::Up, 3),
             region(1),
         ]
     );
+    // With the first bar gone no surface reads rung 1: the layer needs no texture for it.
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_glass(on(TAB_BAR, 10.599, 21.268));
+    assert!(!planned(&s).layers()[0].light_blur);
 }
 
 /// The key of the top bar's layer for the feed, then `build`, then the bar, on `facts`.
@@ -1316,28 +1625,63 @@ fn key_changes_for_each_kind_and_order() {
 }
 
 #[test]
-fn key_changes_with_plan_alone() {
-    // Plans (4, 2) and (4, 3) reach 101 and 129 px; a bar 28 px taller under the first makes both
-    // reaches end at 189, so the regions are equal and only the plan differs.
-    let lighter = Glass {
-        blur_px: 24.0,
-        ..glass_at(Rect { h: 88.0, ..TOP_BAR })
-    };
-    let heavier = Glass {
-        blur_px: 36.0,
-        ..glass_at(TOP_BAR)
-    };
-    let plan_of = |g: Glass| {
+fn key_changes_with_the_rungs_alone() {
+    // Two blurs whose reaches both end on the surface's edges, so the regions are equal and only the
+    // rungs they read differ: the last frame's levels do not hold the second one's.
+    let plan_of = |blur_px: f32| {
         let mut s = Scene::default();
         feed(&mut s, CARD);
-        s.push_glass(g);
+        s.push_glass(Glass {
+            blur_px,
+            ..glass_at(rect(0.0, 0.0, 400.0, 790.0))
+        });
         planned(&s)
     };
-    let (a, b) = (plan_of(lighter), plan_of(heavier));
-    assert_ne!(a.surfaces()[0].plan, b.surfaces()[0].plan);
+    let (a, b) = (plan_of(10.0), plan_of(24.0));
+    assert_ne!(rungs_of(&a), rungs_of(&b));
     assert_eq!(a.surfaces()[0].region, b.surfaces()[0].region);
     assert_eq!(a.surfaces()[0].reach, b.surfaces()[0].reach);
     assert_ne!(a.layers()[0].key(), b.layers()[0].key());
+}
+
+#[test]
+fn key_changes_with_the_reach_alone() {
+    // The reach ends a pixel later, inside the same half-size texel: the region, its place and its origin
+    // are the same, and the shrink reads one pixel more.
+    let plan_of = |w: f32| {
+        let mut s = Scene::default();
+        feed(&mut s, CARD);
+        s.push_glass(glass_at(rect(101.0, 301.0, w, 40.0)));
+        planned(&s)
+    };
+    let (a, b) = (plan_of(100.0), plan_of(101.0));
+    let [first, second] = [&a, &b].map(|plan| plan.surfaces()[0]);
+    assert_eq!((first.reach.w, second.reach.w), (220, 221));
+    assert_eq!(first.region, second.region);
+    assert_eq!(first.origin_half, second.origin_half);
+    assert_ne!(a.layers()[0].key(), b.layers()[0].key());
+}
+
+#[test]
+fn a_moved_surface_draws_its_backdrop_again() {
+    // The same instances under it, the same rungs and a region of the same size: only its place on the
+    // surface is another.
+    let bar = |y: f32| {
+        let mut s = Scene::default();
+        feed(&mut s, CARD);
+        s.push_glass(glass_at(rect(40.0, y, 320.0, 60.0)));
+        s
+    };
+    let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
+    draw(&mut plan, &bar(300.0), facts(), &mut keys);
+    let first = plan.surfaces()[0];
+    let runs = runs_of(&plan, 0);
+    draw(&mut plan, &bar(340.0), facts(), &mut keys);
+    let second = plan.surfaces()[0];
+    assert_eq!((first.region, first.rungs), (second.region, second.rungs));
+    assert_eq!(runs_of(&plan, 0), runs);
+    assert_ne!(first.origin_half, second.origin_half);
+    assert!(!plan.layers()[0].reused());
 }
 
 #[test]
@@ -1417,6 +1761,7 @@ impl Pushed {
                 kind,
                 first,
                 count,
+                ..
             } = step
             else {
                 continue;
@@ -1525,5 +1870,52 @@ fn both_orderings_plan_the_same_backdrops() {
         let plan = planned(&p.scene);
         assert_eq!(p.check(&plan, "split"), [1, 1], "{ordering:?}");
         assert_eq!(steps_of(&plan), plain, "{ordering:?}");
+    }
+}
+
+#[test]
+fn a_moved_length_never_reads_stale_rungs() {
+    // The slider moves the sharp read, the blur or the mix. Whenever the glass then reads a rung the
+    // last frame did not write, or reaches farther, its layer is drawn again; where it reads the same
+    // rungs over the same region, the targets hold what it reads and the layer is kept.
+    let bar = |sharp_px: f32, blur_px: f32, mix: [f32; 2]| {
+        let mut s = Scene::default();
+        feed(&mut s, CARD);
+        s.push_glass(Glass {
+            sharp_px,
+            blur_px,
+            mix,
+            ..glass_at(TOP_BAR)
+        });
+        s
+    };
+    let half = [0.5; 2];
+    let moves = [
+        // The sharp read leaves the backdrop as it is for a mix with rung 1, then rung 1 with 2.
+        ((1.0, 24.0, half), (3.0, 24.0, half), false),
+        ((4.0, 24.0, half), (6.0, 24.0, half), false),
+        // The blur goes on to the next rung.
+        ((1.0, 21.0, half), (1.0, 22.0, half), false),
+        // The mix begins to show the blur, or the sharp read.
+        ((1.0, 24.0, [1.0; 2]), (1.0, 24.0, half), false),
+        ((4.0, 24.0, [0.0; 2]), (4.0, 24.0, half), false),
+        // The same rungs, a pixel farther.
+        ((1.0, 24.0, half), (1.0, 24.4, half), false),
+        // The same rungs and region: what is kept is what is read, only the share of each changes.
+        ((3.0, 24.0, half), (4.0, 24.0, half), true),
+        ((1.0, 24.0, half), (2.0, 24.0, half), true),
+        ((1.0, 24.0, half), (1.0, 24.0, [0.4, 0.6]), true),
+    ];
+    for (from, to, kept) in moves {
+        let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
+        draw(&mut plan, &bar(from.0, from.1, from.2), facts(), &mut keys);
+        let first = plan.surfaces()[0];
+        draw(&mut plan, &bar(to.0, to.1, to.2), facts(), &mut keys);
+        let second = plan.surfaces()[0];
+        assert_eq!(plan.layers()[0].reused(), kept, "{from:?} to {to:?}");
+        if kept {
+            assert_eq!(second.rungs & !first.rungs, 0, "{from:?} to {to:?}");
+            assert_eq!(second.region, first.region, "{from:?} to {to:?}");
+        }
     }
 }

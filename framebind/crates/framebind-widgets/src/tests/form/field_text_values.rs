@@ -11,7 +11,7 @@ use framebind_render::color::to_linear_premul;
 
 use super::{FRAME_NS, app_at, tap_eye};
 use crate::tests::accessibility::{all, labelled, name_and_placeholder, only, tree, words};
-use crate::{secret_field, text_field, theme};
+use crate::{default_theme, secret_field, text_field};
 
 /// How many glyphs the next frame draws in colour `c`.
 fn glyphs_in(app: &mut App, c: Rgba) -> usize {
@@ -52,7 +52,7 @@ fn a_closure_placeholder_follows_its_signal() {
     let (mut app, word) = app_over_word(|word| {
         text_field(signal(EditBuffer::new(""))).placeholder(move || word.get().to_owned())
     });
-    let muted = theme(false).colors.on_surface_muted;
+    let muted = default_theme(false).colors.on_surface_muted;
     assert_eq!(glyphs_in(&mut app, muted), 4, "\"Name\" shows");
     let u = tree(&mut app);
     let (id, field) = only(&u, Role::TextInput);
@@ -86,7 +86,10 @@ fn an_empty_placeholder_names_nothing() {
     let mut app = app_at(400, 1.0, || {
         text_field(signal(EditBuffer::new(""))).placeholder("")
     });
-    assert_eq!(glyphs_in(&mut app, theme(false).colors.on_surface_muted), 0);
+    assert_eq!(
+        glyphs_in(&mut app, default_theme(false).colors.on_surface_muted),
+        0
+    );
     let u = tree(&mut app);
     assert_eq!(only(&u, Role::TextInput).1.label(), None);
 }
@@ -98,7 +101,10 @@ fn a_closure_that_goes_empty_drops_the_name() {
     });
     let u = say(&mut app, word, "");
     assert_eq!(only(&u, Role::TextInput).1.label(), None);
-    assert_eq!(glyphs_in(&mut app, theme(false).colors.on_surface_muted), 0);
+    assert_eq!(
+        glyphs_in(&mut app, default_theme(false).colors.on_surface_muted),
+        0
+    );
 }
 
 #[test]
@@ -128,7 +134,7 @@ fn an_owned_reveal_label_names_the_eye() {
 
 /// How many glyphs of the eye's colour (`Primary`) the next frame draws: the eye's words.
 fn eye_glyphs(app: &mut App) -> usize {
-    glyphs_in(app, theme(false).colors.primary)
+    glyphs_in(app, default_theme(false).colors.primary)
 }
 
 #[test]
@@ -158,7 +164,7 @@ fn default_eye_words_are_show_and_hide() {
 fn glyph_ids(app: &mut App) -> Vec<[f32; 4]> {
     app.repaint_all();
     let drawn = app.frame(0).expect("drawn");
-    let ink = to_linear_premul(theme(false).colors.primary);
+    let ink = to_linear_premul(default_theme(false).colors.primary);
     testing::instances(&drawn.scene)
         .glyphs
         .iter()
@@ -276,7 +282,7 @@ fn the_eye_fits_the_wider_word() {
 fn text_area_end(app: &mut App) -> f32 {
     app.repaint_all();
     let drawn = app.frame(0).expect("drawn");
-    let ink = to_linear_premul(theme(false).colors.on_surface);
+    let ink = to_linear_premul(default_theme(false).colors.on_surface);
     let clip = testing::instances(&drawn.scene)
         .glyphs
         .iter()

@@ -5,7 +5,7 @@
 use accesskit::Role;
 use framebind_core::{App, BackEvent, Edges, Key, KeyEvent, Modifiers, Rgba};
 use framebind_test::heap;
-use framebind_widgets::{ColorRole, Look, LookInput, Theme, theme};
+use framebind_widgets::{ColorRole, Look, LookInput, Theme, default_theme};
 
 use super::accessibility::{is_chosen, labelled_value, one, tree};
 use super::{FRAME_NS, Phone, node_box, painter, phone, quads};
@@ -363,7 +363,7 @@ pub(super) fn filled_with(fill: Rgba) -> Look {
         recolour(input, Rgba(30, 90, 220, 255))
     }
     fn recolour(input: LookInput, fill: Rgba) -> Theme {
-        let mut themed = theme(input.dark);
+        let mut themed = default_theme(input.dark);
         themed.colors = themed
             .colors
             .with_role(ColorRole::Primary, fill)

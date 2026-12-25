@@ -247,7 +247,7 @@ fn the_channel_is_declared_as_the_manifest_says() {
     assert!(manifest.contains(&format!("max-message = {DEFAULT_MESSAGE_LIMIT}")));
 }
 
-/// The limit `Channel::new` starts with, which `CHANNEL` keeps: `Channel` has no getter for it.
+/// The limit `Channel::plain` starts with, which `CHANNEL` keeps.
 const DEFAULT_MESSAGE_LIMIT: usize = 1 << 20;
 
 #[test]

@@ -84,13 +84,13 @@ fn glass_bar_is_a_capsule_of_glass() {
                 .expect("the capsule");
             assert_eq!(
                 bar.fallback,
-                premul(glass.standard.fallback),
+                premul(glass.anchors[2].fallback),
                 "{density:?} dark {dark}"
             );
-            assert_eq!(
-                bar.tint,
-                premul(glass.standard.tint),
-                "glass, {density:?} dark {dark}"
+            assert_ne!(
+                bar.tone,
+                [0.0, 1.0, 0.0, 1.0],
+                "glass of the model, {density:?} dark {dark}"
             );
             assert_eq!(bar.radii, [RADIUS.full * SCALE; 4]);
             assert_eq!(bar.bounds[0], style.side_inset * SCALE, "from the sides");

@@ -13,7 +13,7 @@ use framebind_render::color::to_linear_premul;
 use framebind_test::{Finder, TestApp, heap};
 
 use crate::{
-    ColorRole, Look, LookInput, button, column, expander, set_look, show_when, text, theme,
+    ColorRole, Look, LookInput, button, column, default_theme, expander, set_look, show_when, text,
 };
 
 /// The app: an expander "Details" over a body of a text and a button, and a button after it;
@@ -320,7 +320,7 @@ fn a_second_expand_before_a_frame_is_refused() {
 const HOVER: Rgba = Rgba(10, 200, 30, 255);
 
 fn hover_look(input: LookInput) -> crate::Theme {
-    let base = theme(input.dark);
+    let base = default_theme(input.dark);
     let colors = base.colors.with_role(ColorRole::Hover, HOVER);
     crate::Theme::new(colors, base.type_scale, base.space, base.radius)
         .with_controls(base.controls)

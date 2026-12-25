@@ -1,7 +1,7 @@
 //! The layout tree: an arena of nodes with generational ids and per-node caches.
 
 use crate::flex;
-use crate::style::{Frame, LayoutStyle};
+use crate::style::{LayoutFrame, LayoutStyle};
 
 /// A node in a [`LayoutTree`]. Ids are generational: one kept after its node was removed is
 /// stale and no longer matches, even when the slot is reused.
@@ -38,7 +38,7 @@ pub(crate) struct Node {
     pub children: Vec<NodeId>,
     pub parent: Option<NodeId>,
     pub dirty: bool,
-    pub frame: Frame,
+    pub frame: LayoutFrame,
     /// Border-box size of the last completed layout; with `!dirty` it means the subtree frames
     /// are still valid.
     pub laid_out: Option<(u32, u32)>,
@@ -109,7 +109,7 @@ impl LayoutTree {
             children: Vec::new(),
             parent: None,
             dirty: true,
-            frame: Frame::default(),
+            frame: LayoutFrame::default(),
             laid_out: None,
             sizes: Vec::new(),
             cache_depth: 0,
@@ -312,7 +312,7 @@ impl LayoutTree {
     /// The node's box relative to its parent's border box, from the last [`LayoutTree::compute`]
     /// that reached it; zero for stale ids and for nodes no layout has reached. A node detached
     /// from its parent keeps the frame it last had until it is laid out again.
-    pub fn frame(&self, n: NodeId) -> Frame {
+    pub fn frame(&self, n: NodeId) -> LayoutFrame {
         self.node(n).map(|x| x.frame).unwrap_or_default()
     }
 

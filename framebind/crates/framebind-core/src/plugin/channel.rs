@@ -12,7 +12,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use super::blocking::BlockingChannel;
-use super::bridge::{DEFAULT_MAX_MESSAGE, PluginBridge, PluginError, wipe};
+use super::bridge::{DEFAULT_MAX_MESSAGE, Event, PluginBridge, PluginError, wipe};
 use super::payload::Payload;
 use crate::reactive::{
     CallScopes, Scope, Signal, extension, lasting_owner, on_cleanup, owner_disposed, scope_below,
@@ -22,6 +22,16 @@ use crate::unwind::{PanicPayload, keep_first_panic};
 use crate::warnings::{PLUGIN_EVENTS_DROPPED, warn};
 
 /// A plugin's channel. `Copy`; declare it as a `const` in the plugin crate.
+///
+/// Its author says whether it carries secrets: [`Channel::secret`] or [`Channel::plain`]. There is
+/// no third way to make one, so the choice cannot be forgotten:
+///
+/// ```compile_fail,E0599
+/// use framebind_core::plugin::Channel;
+/// const VAULT: Channel = Channel::new("com.example.vault");
+/// ```
+///
+/// The native half says the same (`Plugin.sensitive` in Kotlin, which has no default).
 #[derive(Clone, Copy, Debug)]
 pub struct Channel {
     name: &'static str,
@@ -30,27 +40,30 @@ pub struct Channel {
 }
 
 impl Channel {
-    /// A channel named `name` (reverse-DNS style, `framebind.biometrics`): not sensitive, with a
-    /// 1 MiB message limit.
-    pub const fn new(name: &'static str) -> Channel {
-        Channel {
-            name,
-            sensitive: false,
-            max_message: DEFAULT_MAX_MESSAGE,
-        }
+    /// A channel named `name` (reverse-DNS style, `com.example.battery`) that carries no secret,
+    /// with a 1 MiB message limit. Its payloads are **not wiped** after their use. For a password, a key, a token, or a user's own text or files, use
+    /// [`Channel::secret`].
+    pub const fn plain(name: &'static str) -> Channel {
+        Channel::with_flag(name, false)
     }
 
-    /// Marks the channel sensitive: every Rust buffer that held one of its payloads is wiped
-    /// once delivered or dropped. A reply comes as a [`Payload`], which wipes itself when it
+    /// A channel named `name` (reverse-DNS style, `com.example.vault`) that carries secrets, with
+    /// a 1 MiB message limit. It is sensitive: every Rust buffer that held one of its payloads is
+    /// wiped once delivered or dropped. A reply comes as a [`Payload`], which wipes itself when it
     /// drops.
     ///
     /// A channel name has one declaration (one `const`): calls use the flag and limit of the
     /// `Channel` value they are made with, and listeners on one name share the bridge's queue,
     /// which is sensitive if any of them is.
-    pub const fn sensitive(self) -> Channel {
+    pub const fn secret(name: &'static str) -> Channel {
+        Channel::with_flag(name, true)
+    }
+
+    const fn with_flag(name: &'static str, sensitive: bool) -> Channel {
         Channel {
-            sensitive: true,
-            ..self
+            name,
+            sensitive,
+            max_message: DEFAULT_MAX_MESSAGE,
         }
     }
 
@@ -69,7 +82,7 @@ impl Channel {
         self.name
     }
 
-    /// Whether the channel is sensitive ([`Channel::sensitive`]). A host checks a message
+    /// Whether the channel is sensitive ([`Channel::secret`]). A host checks a message
     /// against it, and a plugin's test ties its platform half's channel to its Rust half's.
     pub const fn is_sensitive(&self) -> bool {
         self.sensitive
@@ -101,7 +114,7 @@ impl Channel {
     /// what should go sooner in a scope of its own.
     ///
     /// On a sensitive channel the reply's [`Payload`] wipes itself when it drops (after the
-    /// callback, or if the callback panics); [`Payload::into_vec`] opts out.
+    /// callback, or if the callback panics).
     ///
     /// # Panics
     ///
@@ -187,13 +200,14 @@ impl Channel {
         result
     }
 
-    /// UI thread. `on_event` runs for each event while the calling scope lives. The first
-    /// listener on a channel sends `Outgoing::Listen`; the last one leaving sends `Unlisten`.
+    /// UI thread. `on_event` runs for each event while the calling scope lives, or until
+    /// [`ListenHandle::stop`]; dropping the handle changes nothing. The first listener on a
+    /// channel sends `Outgoing::Listen`; the last one leaving sends `Unlisten`.
     ///
     /// Made by a handler, the listener belongs to the scope the handler was made in, so a
     /// handler that listens on every tap adds one more listener per tap, each living until that
     /// scope (the element) goes. Each run of `on_event` gets a fresh scope, as a handler call
-    /// does. On a sensitive channel the payload is wiped once every listener has seen it.
+    /// does. The payload is wiped once every listener has seen it, on a plain channel too.
     ///
     /// A listener hears only events that arrived after it started listening (one made during a
     /// delivery does not hear the rest of that delivery's events), and only those within its
@@ -202,20 +216,20 @@ impl Channel {
     /// # Panics
     ///
     /// Outside [`Runtime::enter`](crate::Runtime::enter).
-    pub fn listen(&self, on_event: impl FnMut(u32, &[u8]) + 'static) {
+    pub fn listen(&self, on_event: impl FnMut(u32, &[u8]) + 'static) -> ListenHandle {
         if owner_disposed() {
-            return;
+            return ListenHandle { scope: None };
         }
         let ui = plugin_ui();
-        let scope = scope_below(lasting_owner());
+        let owner = lasting_owner();
+        let scope = scope_below(owner);
         let key = ui.next_listener.get();
         ui.next_listener.set(key + 1);
-        let run: Listener = Rc::new(RefCell::new((
-            scope.run(CallScopes::new),
-            Box::new(on_event),
-        )));
-        // For every listener (a sensitive one makes the channel sensitive); only the first
-        // tells the native side.
+        // The runs belong to `owner`, not to `scope`: a listener that stops itself frees `scope`,
+        // and what that run makes after the stop (a call, another listener) still lives.
+        let run: Listener = Rc::new(RefCell::new((CallScopes::under(owner), Box::new(on_event))));
+        // For every listener (the largest limit is the channel's); only the first tells the
+        // native side.
         let from = ui.bridge.listen(self);
         ui.listeners
             .borrow_mut()
@@ -229,6 +243,7 @@ impl Channel {
             });
         let name = self.name;
         scope.run(|| on_cleanup(move || stop_listening(name, key)));
+        ListenHandle { scope: Some(scope) }
     }
 
     /// UI thread, inside the runtime: a handle other threads may use.
@@ -258,6 +273,34 @@ impl CallHandle {
     pub fn cancel(self) {
         if let Some(id) = self.id {
             cancel(id, true);
+        }
+    }
+}
+
+/// A listener made with [`Channel::listen`], to stop it before its scope ends. Dropping the
+/// handle does not stop it.
+#[derive(Debug)]
+pub struct ListenHandle {
+    /// The listener's own scope, whose cleanup stops it. `None` for a listener never made (its
+    /// scope was already disposed).
+    scope: Option<Scope>,
+}
+
+impl ListenHandle {
+    /// Stops the listener as the end of its scope would: it hears no more events, not even those
+    /// already waiting for the next delivery, and the last one leaving sends the native side
+    /// `Outgoing::Unlisten`. Nothing happens once its scope ended.
+    ///
+    /// It may be called from inside the listener: that run finishes, and what it made with
+    /// [`Channel::call`] or [`Channel::listen`] lives on.
+    ///
+    /// # Panics
+    ///
+    /// Outside [`Runtime::enter`](crate::Runtime::enter), or inside another runtime than the one
+    /// the listener was made in.
+    pub fn stop(self) {
+        if let Some(scope) = self.scope {
+            scope.dispose();
         }
     }
 }
@@ -366,29 +409,45 @@ impl PluginUi {
                 .cloned()
                 .unwrap_or_default();
             for entry in listeners {
-                if event.stamp < entry.from || event.payload.len() > entry.limit {
-                    continue;
-                }
-                // One an earlier listener removed (by ending its scope) hears no more.
-                if !self.is_listening(event.channel, entry.key) {
-                    continue;
-                }
-                // Busy only if a listener runs a delivery itself: it is not called again.
-                let Ok(mut listener) = entry.run.try_borrow_mut() else {
-                    continue;
-                };
-                let (scopes, on_event) = &mut *listener;
-                done.ran = true;
-                let ran = catch_unwind(AssertUnwindSafe(|| {
-                    scopes.run(|| on_event(event.event, &event.payload));
-                }));
-                if let Err(panic) = ran {
+                self.hear(&entry, &event, &mut done);
+                // The last owner of a listener stopped meanwhile: dropping it runs the cleanups of
+                // its last run, user code whose panic must not end the delivery.
+                if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(entry))) {
                     done.keep_panic(panic);
                 }
             }
-            // `event` drops here, after every listener: wiped if sensitive.
+            // `event` drops here, after every listener, and is wiped.
         }
         done
+    }
+
+    /// Runs `entry`'s listener for `event`, unless the event is not for it.
+    fn hear(&self, entry: &ListenerEntry, event: &Event, done: &mut Delivered) {
+        if event.stamp < entry.from || event.payload.len() > entry.limit {
+            return;
+        }
+        // One an earlier listener removed (by its handle or by ending its scope) hears no more.
+        if !self.is_listening(event.channel, entry.key) {
+            return;
+        }
+        // Busy only if a listener runs a delivery itself: it is not called again.
+        let Ok(mut listener) = entry.run.try_borrow_mut() else {
+            return;
+        };
+        let (scopes, on_event) = &mut *listener;
+        done.ran = true;
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            scopes.run(|| on_event(event.event, &event.payload));
+        }));
+        if let Err(panic) = ran {
+            done.keep_panic(panic);
+        }
+    }
+
+    /// The listeners kept, on every channel.
+    #[cfg(test)]
+    pub(crate) fn listener_count(&self) -> usize {
+        self.listeners.borrow().values().map(Vec::len).sum()
     }
 
     fn is_listening(&self, channel: &str, key: u64) -> bool {

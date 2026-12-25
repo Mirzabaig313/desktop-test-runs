@@ -8,7 +8,7 @@ license.workspace = true
 
 # What the app's build checks against its manifest and the plugin's native half (§4.3): the
 # channel, whether its messages are sensitive, and the largest message. The values are the Rust
-# half's: `Channel::new("framebind.demo")` with the default limit (1 << 20), not sensitive; the
+# half's: `Channel::plain("framebind.demo")` with the default limit (1 << 20); the
 # Kotlin `DemoPlugin` declares the same three as its companion constants `CHANNEL`,
 # `MAX_MESSAGE_BYTES` and `SENSITIVE`.
 [package.metadata.framebind]
@@ -20,7 +20,7 @@ max-message = 1048576
 # The demo plugin's Rust half: a typed API over the `framebind.demo` channel. Its native half is
 # `plugins/demo/android` (Kotlin `dev.framebind.plugin.demo.DemoPlugin`).
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 
 [dev-dependencies]
 # Tests build an `App`, whose text painter needs a font.

@@ -87,7 +87,7 @@ impl CrossFade {
 
 impl View for CrossFade {
     fn build(self, cx: &mut BuildCx) -> ElementId {
-        let motion = Tween::new(self.duration_ms as f32, Easing::FastOutSlowIn);
+        let motion = Tween::new(self.duration_ms, Easing::FastOutSlowIn);
         (self.build)(cx, Motion::Tween(motion))
     }
 }

@@ -437,13 +437,7 @@ fn nested(text: &str, n: Nested) -> (App, ElementId, FocusSignal) {
             cx.set_children(outer, &[inner]);
             cx.text_input(
                 outer,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || config(kind)),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, move || config(kind)),
             );
             out.set(Some((outer, cx.env().focus)));
             cx.set_children(root, &[outer]);

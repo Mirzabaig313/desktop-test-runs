@@ -149,16 +149,7 @@ fn field(cx: &mut BuildCx) -> Field {
         || true,
         || EditColors::new(INK, INK, INK),
     );
-    cx.text_input(
-        id,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(move || config),
-            on_action: None,
-            on_menu: None,
-        },
-    );
+    cx.text_input(id, TextInputConfig::new(editable, buffer, move || config));
     Field {
         id,
         buffer,

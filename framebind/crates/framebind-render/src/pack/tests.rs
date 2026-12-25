@@ -738,7 +738,7 @@ fn a_frame_with_glass_packs_both_forms() {
     for i in 0..3 {
         let quad = number(&quads, i, 96, at);
         assert!(quad > 0);
-        assert_eq!(number(&glasses, i, 224, PLACED_GLASS_SEQUENCE), quad, "{i}");
+        assert_eq!(number(&glasses, i, 208, PLACED_GLASS_SEQUENCE), quad, "{i}");
     }
     // Without the pass the array is empty, and every other array is where it was.
     let fallback = (&scene, GlassForm::Fallback);

@@ -1,5 +1,6 @@
 use super::*;
-use crate::test_support::FONTS_XML;
+
+const FONTS_XML: &str = include_str!("../../../tests/fixtures/fonts.xml");
 
 fn font(file: &str, weight: u16, italic: bool, index: u32, fallback_for: bool) -> FontEntry {
     FontEntry {

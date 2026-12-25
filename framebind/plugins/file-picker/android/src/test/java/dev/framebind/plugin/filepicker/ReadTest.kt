@@ -153,10 +153,10 @@ class ReadTest {
     fun aSecondAttachReadsAgain() {
         val source = FakeSource(FakeDocument(read = FakeRead("ok".toByteArray())))
         val plugin = FilePickerPlugin({ source }, ::newReader, ::ByteArray, cap)
-        plugin.onAttach(TestPluginHost(sensitive = true))
+        plugin.onAttach(TestPluginHost())
         plugin.onDetach()
         // A later activity lists the same plugin object: its read thread is a new one.
-        val host = TestPluginHost(sensitive = true)
+        val host = TestPluginHost()
         plugin.onAttach(host)
         val answers = LinkedBlockingQueue<PluginAnswer>()
         val payload = requestOf(emptyList())

@@ -81,7 +81,7 @@ mod engine;
     expect(dead_code, reason = "off Apple systems only the tests make a half")
 )]
 mod half;
-#[cfg(all(target_vendor = "apple", feature = "lab-anchor"))]
+#[cfg(all(target_vendor = "apple", framebind_lab))]
 #[expect(
     unsafe_code,
     reason = "the test-only trust calls the Security framework and sends `serverTrust` and `credentialForTrust:`; with the session, the crate's only unsafe code"

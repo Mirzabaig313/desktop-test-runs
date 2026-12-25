@@ -1,112 +1,189 @@
-//! The glass primitive: a rounded rectangle that shows what was drawn before it, blurred,
-//! saturated, lifted and tinted, with a lens band and a rim at its edge; and the rule that
-//! places it in a layer by its reach.
+//! The glass primitive: a rounded rectangle that shows what was drawn before it, blurred, mixed
+//! with a sharper read and toned, with a lens band and a rim of light at its edge; and the rule
+//! that places it in a layer by its reach.
 //!
 //! The scene stores the surface. A backend that runs the glass pass (Metal, with the crate's `glass`
 //! feature) draws it as glass; every other one draws its fallback quad
 //! ([`glass_fallback_of`](crate::instances::glass_fallback_of)) in its place.
 
-use super::{Bounds, Clipped, INSTANCE_KINDS, Kind, Scene, kind_index, line_half_width};
+use super::{Bounds, Clipped, INSTANCE_KINDS, Kind, Scene, Shadow, kind_index, line_half_width};
 use super::{LINE_FEATHER_PAD, shadow_extent};
 use crate::color::Rgba;
 use crate::geometry::Rect;
-use crate::glass::{LENS_BEND, LevelPlan, level_plan, reach_px};
+use crate::glass::{ladder_place, read_reach_px, rungs_read};
 
-/// The most a glass surface saturates the colours behind it: a [`Glass::saturation`] above it
-/// is this, one below 0 is 0.
-pub const MAX_GLASS_SATURATION: f32 = 4.0;
-
-/// The most a glass surface's contrast or brightness lift is ([`GlassLift`]): a value above it
-/// is this, one below 0 is 0.
-pub const MAX_GLASS_LIFT: f32 = 2.0;
-
-/// The widest band at a glass surface's edge, in px: the lens ([`Glass::lens_px`]), the border
-/// ([`Glass::border_width`]), the rim highlight ([`Glass::highlight_width_px`]), the specular line
-/// and the glow ([`GlassBand::width_px`]). A wider one is this, a negative one 0.
+/// The widest band at a glass surface's edge, in px: the lens's band and curve ([`GlassLens`]),
+/// the border ([`Glass::border_width`]), the rim's line and glow ([`GlassRim`]). A wider one is
+/// this, a negative one 0. The lens's band is held to
+/// half the shorter side as well.
 pub const MAX_GLASS_BAND_PX: f32 = 256.0;
 
-/// The largest blur a glass surface asks for, in px ([`Glass::blur_px`]): a larger one is this,
-/// a negative one 0. It lies past the deepest level plan's sigma, so every blur at or above that
-/// sigma draws the deepest plan.
+/// The largest magnitude of a glass surface's tone numbers ([`Glass::tone`]): q0, q1 and q2 lie
+/// within `-MAX_GLASS_TONE..=MAX_GLASS_TONE`, s within `0..=MAX_GLASS_TONE`.
+pub const MAX_GLASS_TONE: f32 = 4.0;
+
+/// The highest level of a rim term ([`GlassRim::line`], [`GlassRim::glow`]), in steps of 1/255.
+const MAX_RIM_LEVEL: f32 = 255.0;
+
+/// The highest power of the rim's fall-off toward the sides ([`GlassRim::side_power`]).
+const MAX_SIDE_POWER: f32 = 16.0;
+
+/// A glass surface's lens: the sample is read `band_px * (1 - d / curve_px)^2` px further in along
+/// the inward normal, `d` px in from the edge, so the rim shows a mirrored copy of what lies
+/// further in. Never past the middle: the shader holds the bend to half the shorter side less `d`.
+/// It moves the sharp read, and the blurred read by a share of that.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassLens {
+    /// B: how far in the sample moves at the edge, px. At most half the shorter side.
+    pub band_px: f32,
+    /// L: how far in from the edge the lens bends, px. 0 draws no lens, and its band is then 0.
+    pub curve_px: f32,
+    /// What part of the bend the blurred read takes, 0.0 to 1.0: 0 reads a wide blur straight.
+    pub blur_share: f32,
+}
+
+/// A glass surface's rim: a thin line and a wider glow inside the edge, brighter at the top and
+/// the bottom than at the sides, and brighter over a dark backdrop. Its levels are in steps of
+/// 1/255 added to the toned colour; its widths in px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassRim {
+    /// The line's level, then what a dark backdrop adds to it: c_line, c_line_dark.
+    pub line: [f32; 2],
+    /// The glow's level, then what a dark backdrop adds to it: c_glow, c_glow_dark.
+    pub glow: [f32; 2],
+    /// How far in the line falls to 1/e, px. 0 draws no line.
+    pub line_px: f32,
+    /// How far in the glow falls to 1/e, px. 0 draws no glow.
+    pub glow_px: f32,
+    /// How fast the rim fades toward the sides: the power of the normal's vertical part.
+    pub side_power: f32,
+    /// What part of the rim the sides keep, 0.0 to 1.0.
+    pub floor: f32,
+}
+
+/// The largest sigma a glass surface asks for, in px, of its blurred read ([`Glass::blur_px`]) and of
+/// its sharp one ([`Glass::sharp_px`]): a larger one is this, a negative one 0. It lies past the widest
+/// blur the pass makes, so every sigma at or above that one draws the widest.
 pub const MAX_GLASS_BLUR_PX: f32 = 256.0;
 
-/// The contrast and brightness a glass surface applies to its blurred backdrop: 1.0 and 1.0
-/// leave it as it is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GlassLift {
-    /// The contrast around mid-grey: below 1 pulls the backdrop toward grey.
-    pub contrast: f32,
-    /// The brightness factor: above 1 lightens the backdrop.
-    pub brightness: f32,
-}
-
-/// One stop of a glass surface's rim highlight, along the axis from the top left to the bottom
-/// right corner.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GlassStop {
-    /// Where the stop sits along the axis, 0.0 at the top left to 1.0 at the bottom right.
-    pub position: f32,
-    /// The white's alpha at the stop, 0.0 to 1.0.
-    pub alpha: f32,
-}
-
-/// A band of white inside a glass surface's edge: the specular line or the glow.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GlassBand {
-    /// How far the band reaches in from the edge, in px.
-    pub width_px: f32,
-    /// The white's alpha at the edge, 0.0 to 1.0.
-    pub alpha: f32,
-}
-
-/// A glass surface: what was drawn before it under `bounds`, blurred by `blur_px`, saturated,
-/// lifted and mixed with `tint`, bent in a band `lens_px` wide at the edge, with the rim
-/// highlight, the specular line, the glow and the border on top. Everything is in physical
-/// pixels; colours are straight sRGB, as [`Rgba`] always is.
+/// A glass surface, the model fitted to Apple's glass: what was drawn before it under `bounds`,
+/// read through its `lens`, blurred by `blur_px`, mixed with the sharp read by `mix`, toned by the
+/// curve `tone` on its luma, with the `rim` of light and the border on top. The model works on
+/// sRGB-encoded values. Everything is in physical pixels; colours are straight sRGB, as [`Rgba`]
+/// always is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glass {
     /// The rectangle.
     pub bounds: Rect,
     /// Corner radii: top-left, top-right, bottom-right, bottom-left.
     pub radii: [f32; 4],
-    /// The tint mixed over the processed backdrop.
-    pub tint: Rgba,
     /// The opaque fill drawn in place of the glass where the pass does not run.
     pub fallback: Rgba,
     /// How far the border reaches in from the edge; 0 draws none.
     pub border_width: f32,
     /// The border's colour.
     pub border: Rgba,
-    /// The sigma of the Gaussian the blur stands for, in px. The blur runs at half size, from
-    /// the level plan of half this sigma.
+    /// The sigma of the blurred read, px: a mix of the two blurs of the pass's ladder around it.
     pub blur_px: f32,
-    /// How far in from the edge the lens bends the backdrop, in px: the rim shows what lies further
-    /// in, mirrored. At most a quarter of the shorter side bends.
-    pub lens_px: f32,
-    /// The saturation of the blurred backdrop: 1.0 leaves it, 0.0 is grey.
-    pub saturation: f32,
-    /// The contrast and brightness of the blurred backdrop.
-    pub lift: GlassLift,
-    /// The rim highlight's five stops, in order of their positions.
-    pub highlight: [GlassStop; 5],
-    /// How far the rim highlight reaches in from the edge, in px; 0 draws none.
-    pub highlight_width_px: f32,
-    /// The bright line inside the top and left edges.
-    pub specular: GlassBand,
-    /// The brighter band near the edge.
-    pub glow: GlassBand,
+    /// The sigma of the sharp read, px, read from the same ladder. Up to 2 px it is the half-size
+    /// backdrop itself.
+    pub sharp_px: f32,
+    /// The tone curve on the mixed backdrop's luma Y: q0, q1, q2 and s, so that the colour is
+    /// `q0 + q1 Y + q2 Y^2 + s (C - Y)`.
+    pub tone: [f32; 4],
+    /// How much of the sharp read darker than the blur shows, then of the sharp read lighter
+    /// than it: a_dark, a_light, 0.0 to 1.0.
+    pub mix: [f32; 2],
+    /// The lens: its band, its curve and the blurred read's share of the bend.
+    pub lens: GlassLens,
+    /// The rim of light inside the edge.
+    pub rim: GlassRim,
     /// Draw the fallback fill only, with no backdrop: for a surface over something that must
     /// not show through it.
     pub fallback_only: bool,
     /// How much of the finished glass is drawn over what lies under it: 1.0 the whole, 0.0 nothing.
-    /// The blur, the tint and the light fade as one, and the sharp content shows through by the
+    /// The blur, the tone and the light fade as one, and the sharp content shows through by the
     /// rest. The fallback fades by it too.
     pub opacity: f32,
+}
+
+impl Glass {
+    /// Whether [`Scene::push_glass`] keeps it where the clip shows it: its bounds and radii are finite,
+    /// none of its numbers is NaN and its opacity is above 0. What is drawn for the surface alone, such as
+    /// a dark shape under it, is left out when this is false.
+    pub fn is_drawable(&self) -> bool {
+        checked(*self).is_some()
+    }
 }
 
 /// `v` within `0.0..=max`; infinities go to the nearer end. The caller has dropped NaN.
 fn within(v: f32, max: f32) -> f32 {
     v.clamp(0.0, max)
+}
+
+/// The lens of `g` within its bounds: B and L within `0..=`[`MAX_GLASS_BAND_PX`], then B within
+/// half the shorter side, and no band where there is no curve. The caller has dropped NaN.
+fn checked_lens(g: &Glass) -> GlassLens {
+    let curve_px = within(g.lens.curve_px, MAX_GLASS_BAND_PX);
+    let half = g.bounds.w.abs().min(g.bounds.h.abs()) / 2.0;
+    let band_px = if curve_px > 0.0 {
+        within(g.lens.band_px, MAX_GLASS_BAND_PX).min(half)
+    } else {
+        0.0
+    };
+    GlassLens {
+        band_px,
+        curve_px,
+        blur_share: within(g.lens.blur_share, 1.0),
+    }
+}
+
+/// The rim of `g` within its bounds. A term of no width has levels of 0, so the shader's fall-off
+/// never divides by 0. The caller has dropped NaN.
+fn checked_rim(r: GlassRim) -> GlassRim {
+    let term = |levels: [f32; 2], width: f32| {
+        let width = within(width, MAX_GLASS_BAND_PX);
+        let levels = if width > 0.0 {
+            levels.map(|c| within(c, MAX_RIM_LEVEL))
+        } else {
+            [0.0; 2]
+        };
+        (levels, width)
+    };
+    let (line, line_px) = term(r.line, r.line_px);
+    let (glow, glow_px) = term(r.glow, r.glow_px);
+    GlassRim {
+        line,
+        glow,
+        line_px,
+        glow_px,
+        side_power: within(r.side_power, MAX_SIDE_POWER),
+        floor: within(r.floor, 1.0),
+    }
+}
+
+/// The model's numbers in `g`: none may be NaN.
+fn model_numbers(g: &Glass) -> [f32; 17] {
+    let (l, r) = (g.lens, g.rim);
+    [
+        g.sharp_px,
+        g.tone[0],
+        g.tone[1],
+        g.tone[2],
+        g.tone[3],
+        g.mix[0],
+        g.mix[1],
+        l.band_px,
+        l.curve_px,
+        l.blur_share,
+        r.line[0],
+        r.line[1],
+        r.glow[0],
+        r.glow[1],
+        r.line_px,
+        r.glow_px,
+        r.side_power,
+    ]
 }
 
 /// `g` with every number brought within its bound, or `None` when it draws nothing: a NaN
@@ -116,61 +193,73 @@ fn checked(g: Glass) -> Option<Glass> {
     if !shape.iter().chain(&g.radii).all(|v| v.is_finite()) {
         return None;
     }
-    let stops = g.highlight.iter().flat_map(|s| [s.position, s.alpha]);
-    let rest = [
-        g.border_width,
-        g.highlight_width_px,
-        g.blur_px,
-        g.lens_px,
-        g.saturation,
-        g.lift.contrast,
-        g.lift.brightness,
-        g.specular.width_px,
-        g.specular.alpha,
-        g.glow.width_px,
-        g.glow.alpha,
-        g.opacity,
-    ];
-    if rest.into_iter().chain(stops).any(f32::is_nan) || g.opacity <= 0.0 {
+    let rest = [g.border_width, g.blur_px, g.opacity, g.rim.floor];
+    if rest.into_iter().chain(model_numbers(&g)).any(f32::is_nan) || g.opacity <= 0.0 {
         return None;
     }
-    let band = |b: GlassBand| GlassBand {
-        width_px: within(b.width_px, MAX_GLASS_BAND_PX),
-        alpha: within(b.alpha, 1.0),
-    };
+    let [q0, q1, q2, s] = g.tone;
+    let signed = |q: f32| q.clamp(-MAX_GLASS_TONE, MAX_GLASS_TONE);
     Some(Glass {
         border_width: within(g.border_width, MAX_GLASS_BAND_PX),
-        highlight_width_px: within(g.highlight_width_px, MAX_GLASS_BAND_PX),
         blur_px: within(g.blur_px, MAX_GLASS_BLUR_PX),
-        lens_px: within(g.lens_px, MAX_GLASS_BAND_PX),
-        saturation: within(g.saturation, MAX_GLASS_SATURATION),
-        lift: GlassLift {
-            contrast: within(g.lift.contrast, MAX_GLASS_LIFT),
-            brightness: within(g.lift.brightness, MAX_GLASS_LIFT),
-        },
-        highlight: g.highlight.map(|s| GlassStop {
-            position: within(s.position, 1.0),
-            alpha: within(s.alpha, 1.0),
-        }),
-        specular: band(g.specular),
-        glow: band(g.glow),
+        sharp_px: within(g.sharp_px, MAX_GLASS_BLUR_PX),
+        tone: [
+            signed(q0),
+            signed(q1),
+            signed(q2),
+            within(s, MAX_GLASS_TONE),
+        ],
+        mix: g.mix.map(|a| within(a, 1.0)),
+        lens: checked_lens(&g),
+        rim: checked_rim(g.rim),
         opacity: within(g.opacity, 1.0),
         ..g
     })
 }
 
-/// The level plan of `g`'s blur: the plan of half its sigma, as the blur runs at half size.
-pub(crate) fn glass_plan(g: &Glass) -> LevelPlan {
-    level_plan(g.blur_px / 2.0)
+/// What a glass surface reads of its backdrop: the sigma of its sharp read and of its blurred one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GlassReads {
+    pub(crate) sharp_px: f32,
+    pub(crate) blur_px: f32,
 }
 
-/// How far in from the edge the lens of `g` bends the backdrop, in px: [`Glass::lens_px`], held to
-/// a quarter of the shorter side. The sample moves inward by at most [`LENS_BEND`] times this, so
-/// it never passes the middle of the surface, where the bends of two opposite edges would meet in a
-/// seam. The instance carries this number and the reach reads it.
-pub(crate) fn glass_lens_px(g: &Glass) -> f32 {
-    let shorter = g.bounds.w.abs().min(g.bounds.h.abs());
-    g.lens_px.min(shorter / 2.0 / LENS_BEND)
+impl GlassReads {
+    /// Where the two lie on the blur ladder ([`ladder_place`]).
+    pub(crate) fn places(self) -> [f32; 2] {
+        [self.sharp_px, self.blur_px].map(ladder_place)
+    }
+
+    /// The rungs of the ladder the two mix, as bits.
+    pub(crate) fn rungs(self) -> u8 {
+        let [sharp, blur] = self.places();
+        rungs_read(sharp) | rungs_read(blur)
+    }
+}
+
+/// The reads of `g`. One that no part of the mix shows is the other's, so no blur is made for it: a
+/// mix of 0 shows the blurred read alone, and one of 1 the sharp read alone.
+pub(crate) fn glass_reads(g: &Glass) -> GlassReads {
+    let all = |share: f32| g.mix.iter().all(|&a| a == share);
+    GlassReads {
+        sharp_px: if all(0.0) { g.blur_px } else { g.sharp_px },
+        blur_px: if all(1.0) { g.sharp_px } else { g.blur_px },
+    }
+}
+
+/// How far, in px, anything drawn can reach a pixel of `g` from a place it reads: the farther of its
+/// two reads' reaches.
+pub(crate) fn glass_read_px(g: &Glass) -> f32 {
+    let reads = glass_reads(g);
+    read_reach_px(reads.sharp_px).max(read_reach_px(reads.blur_px))
+}
+
+/// How far in from the edge the lens of `g` can move a read, in px: its band B after the CPU's
+/// clamps (at most [`MAX_GLASS_BAND_PX`] and half the shorter side, 0 with no curve). The shader
+/// bends by at most this and never past the middle of the surface, where the bends of two opposite
+/// edges would meet in a seam. The instance carries it and the reach reads it.
+pub(crate) fn glass_lens_band_px(g: &Glass) -> f32 {
+    checked_lens(g).band_px
 }
 
 /// `b` grown by `by` on every side.
@@ -188,10 +277,11 @@ pub(crate) fn glass_visible(c: &Clipped<Glass>) -> Bounds {
     Bounds::covered(c.item.bounds).intersect(Bounds::of(c.clip))
 }
 
-/// Where anything drawn can reach a pixel `c` draws. A pixel reads the blurred backdrop up to the
-/// lens's bend away, inward, so inside the bounds: the visible part grown by the bend and cut to
-/// the bounds holds every place read. That part grown by the level plan's reach (the half-size
-/// read, the blur and the composite's read) holds what those places show. Where a clip cuts the
+/// Where anything drawn can reach a pixel `c` draws. A pixel reads the backdrop up to the lens's
+/// band B away, inward, so inside the bounds: the visible part grown by B and cut to the bounds holds
+/// every place read, the blurred read's too, whose bend is at most that. That part grown by
+/// [`glass_read_px`] (the half-size read, the blur's taps and the composite's read) holds what
+/// those places show. Where a clip cuts the
 /// surface near its rim, the rim still reads under the part the clip hides, so content there
 /// counts. A glass that draws its fallback only reads no backdrop: its visible part.
 pub(crate) fn glass_reach(c: &Clipped<Glass>) -> Bounds {
@@ -199,9 +289,9 @@ pub(crate) fn glass_reach(c: &Clipped<Glass>) -> Bounds {
     if c.item.fallback_only {
         return visible;
     }
-    let read = grown(visible, LENS_BEND * glass_lens_px(&c.item));
+    let read = grown(visible, glass_lens_band_px(&c.item));
     let read = read.intersect(Bounds::covered(c.item.bounds));
-    grown(read, reach_px(glass_plan(&c.item)))
+    grown(read, glass_read_px(&c.item))
 }
 
 /// Where a primitive drawn before a glass surface draws, as the backdrop sees it.
@@ -216,19 +306,23 @@ impl Scene {
     ///
     /// It starts a new layer unless the current layer holds only shadows and glass, so it draws
     /// after everything pushed before it but those shadows; they are not in its backdrop. When it
-    /// starts one and nothing of a later kind in the current layer meets the layer's last shadow
-    /// (its own shadow, pushed just before it, as a rule), the new layer starts at that shadow,
-    /// which then draws under it and out of its backdrop too: the shadow overlaps nothing it moves
-    /// past, so no pixel changes. It is placed with its reach: the part of it that its visible
+    /// starts one, the new layer takes the shadows pushed right before it (its own, as a rule: an
+    /// outline and a shadow), and the current layer's last shadow whatever was pushed after it, as
+    /// long as nothing of a later kind in the layer meets them. When one of those shadows started that
+    /// layer (an outline that meets what the shadow before it does not), the layer took the ones before
+    /// it in the same way. They then draw under it and out of its
+    /// backdrop too: a shadow overlaps nothing it moves past, so no pixel changes. It is placed with its reach: the part of it that its visible
     /// pixels read through the lens, grown by the blur's reach. A shadow pushed later that meets
     /// the reach starts a new layer, as one that meets a later kind's extent does.
     ///
     /// It is dropped, drawing nothing and starting no layer, when a value of its bounds or radii
     /// is not finite, when any of its numbers is NaN, when its opacity is 0 or less, or when it lies
-    /// wholly outside the clip or has no area. A negative blur, lens or band width is 0. The blur is
-    /// at most [`MAX_GLASS_BLUR_PX`], each band width at most [`MAX_GLASS_BAND_PX`], the saturation
-    /// within `0..=`[`MAX_GLASS_SATURATION`], each lift within `0..=`[`MAX_GLASS_LIFT`], and every
-    /// alpha, stop position and opacity within `0..=1`.
+    /// wholly outside the clip or has no area. A negative blur, sharp read, lens or band width is 0.
+    /// The blur and the sharp read are at most [`MAX_GLASS_BLUR_PX`],
+    /// each band width at most [`MAX_GLASS_BAND_PX`], the lens's band at most half the shorter side
+    /// (0 where its curve is 0), the tone's q0, q1 and q2 within `-4..=4` and its s within `0..=4`
+    /// ([`MAX_GLASS_TONE`]), each rim level within `0..=255` (0 where its width is 0), the rim's side
+    /// power within `0..=16`, and every mix, floor, bend share and opacity within `0..=1`.
     ///
     /// Metal draws it as glass in a build with the crate's `glass` feature. Vulkan, Metal without the
     /// feature, and Metal for a surface past one of the pass's bounds draw it as a quad of its
@@ -277,33 +371,42 @@ impl Scene {
     fn place_glass(&mut self, c: &Clipped<Glass>) {
         let k = kind_index(Kind::Glass);
         if self.drawn[k + 1..].iter().any(|later| !later.is_empty()) {
-            let own_shadow = self.last_shadow_uncovered();
-            self.new_layer();
-            if own_shadow && let Some(starts) = self.layers.last_mut() {
-                // The new layer starts at it: it draws under the glass, out of its backdrop.
-                starts[kind_index(Kind::Shadow)] -= 1;
-            }
+            // They draw under the glass, out of its backdrop.
+            self.new_layer_from(self.own_shadows(self.shadow_run.max(1)));
         }
+        self.shadow_run = 0;
         self.drawn[k] = self.drawn[k].union(glass_reach(c));
         self.painted = self.painted.union(glass_visible(c));
     }
 
-    /// Whether the current layer's last shadow has nothing of a later kind of the layer over
-    /// it: then it may draw after the rest of the layer with no pixel changed. A surface's own
-    /// shadow, pushed just before it, always has nothing over it.
-    fn last_shadow_uncovered(&self) -> bool {
+    /// Starts a new layer that takes the current layer's last `shadows` shadows with it.
+    pub(super) fn new_layer_from(&mut self, shadows: u32) {
+        self.new_layer();
+        if let Some(starts) = self.layers.last_mut() {
+            starts[kind_index(Kind::Shadow)] -= shadows;
+        }
+    }
+
+    /// How many of the current layer's last shadows, of `most`, a layer started now can take with it:
+    /// up to the first that something of a later kind of the layer covers. Uncovered, they may draw
+    /// after the rest of the layer with no pixel changed. A surface's own shadows, pushed just before
+    /// it, always have nothing over them.
+    pub(super) fn own_shadows(&self, most: usize) -> u32 {
         let s = kind_index(Kind::Shadow);
         let start = self.layers.last().map_or(0, |starts| starts[s]) as usize;
-        let Some(last) = self.shadows.last() else {
-            return false;
+        let uncovered = |c: &&Clipped<Shadow>| {
+            let extent = drawn_extent(c, shadow_extent(&c.item));
+            !self.drawn[s + 1..]
+                .iter()
+                .any(|later| later.overlaps(extent))
         };
-        if self.shadows.len() <= start {
-            return false;
-        }
-        let extent = drawn_extent(last, shadow_extent(&last.item));
-        !self.drawn[s + 1..]
+        let own = self.shadows[start..]
             .iter()
-            .any(|later| later.overlaps(extent))
+            .rev()
+            .take(most)
+            .take_while(uncovered);
+        // At most the layer's shadows, whose count is a `u32`.
+        own.count() as u32
     }
 
     /// Where each kind's list starts in the layer that holds glass `i`: what is drawn before

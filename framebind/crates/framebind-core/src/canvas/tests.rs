@@ -12,7 +12,7 @@ use framebind_text::{Font, TextPainter, TextStyle};
 use super::{MAX_POLYLINE_POINTS, PaintRect, Painter, stats};
 use crate::{App, BuildCx, ShadowStyle, Signal, Transform, Visual, signal};
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const ROOT_BG: Rgba = Rgba(10, 20, 30, 255);
 const INK: Rgba = Rgba(255, 255, 255, 255);

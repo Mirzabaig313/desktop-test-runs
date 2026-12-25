@@ -364,7 +364,7 @@ impl AppConfig {
     ///
     /// impl PlatformHalf for Echo {
     ///     fn channel(&self) -> Channel {
-    ///         Channel::new("example.echo")
+    ///         Channel::plain("example.echo")
     ///     }
     ///
     ///     fn call(&self, call: HalfCall) {

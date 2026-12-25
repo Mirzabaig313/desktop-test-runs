@@ -18,8 +18,8 @@ use super::{MS, NONE, app_at, button_node, premul};
 use crate::controls::TOUCH_CONTROLS;
 use crate::{
     ButtonVariant, ColorRole, Level, Levels, Look, LookInput, Material, Materials, Radius, SOFT,
-    SPACE, SwipeEdge, Theme, button, card, column, divider, set_look, show_snackbar, swipe_row,
-    text, text_field, theme,
+    SPACE, SwipeEdge, Theme, button, card, column, default_theme, divider, set_look, show_snackbar,
+    swipe_row, text, text_field,
 };
 
 const HOVER: Rgba = Rgba(10, 20, 30, 255);
@@ -40,7 +40,7 @@ pub(super) const OVERLAY_SHADOW: ShadowStyle = ShadowStyle::new(6.0, 11.0, Rgba(
 
 /// A look in which no two new tokens are equal and none equals the default look's.
 fn probe_theme(input: LookInput) -> Theme {
-    let base = theme(input.dark);
+    let base = default_theme(input.dark);
     let colors = base
         .colors
         .with_role(ColorRole::Hover, HOVER)
@@ -189,7 +189,7 @@ fn the_snackbar_draws_its_level_and_keeps_its_inverse_fill() {
     let q = quad_with_radius(&i, 9.0, "snackbar");
     assert_edge(
         &q,
-        theme(false).colors.on_surface,
+        default_theme(false).colors.on_surface,
         (1.5, DANGER),
         "snackbar",
     );
@@ -237,7 +237,7 @@ fn a_tonal_button_draws_the_tonal_fill_and_the_control_border() {
     let filled = i
         .quads
         .iter()
-        .filter(|q| q.fill == premul(theme(false).colors.primary_fill))
+        .filter(|q| q.fill == premul(default_theme(false).colors.primary_fill))
         .count();
     assert_eq!(filled, 1, "the filled button keeps its container");
     assert!(
@@ -289,7 +289,7 @@ fn a_divider_draws_the_separator_role_at_the_separator_width() {
 #[test]
 fn the_default_look_draws_the_levels_of_soft() {
     for dark in [false, true] {
-        let t = theme(dark);
+        let t = default_theme(dark);
         assert_eq!(t.levels, Levels::standard(dark), "dark = {dark}");
         let (line, menu, dialog) = if dark {
             (
@@ -332,8 +332,8 @@ fn the_default_look_draws_the_levels_of_soft() {
 #[test]
 fn a_theme_from_new_has_the_light_levels() {
     let t = Theme::new(
-        theme(true).colors,
-        theme(true).type_scale,
+        default_theme(true).colors,
+        default_theme(true).type_scale,
         SPACE,
         Radius::new(8.0, 12.0, 16.0, 999.0),
     );

@@ -418,7 +418,7 @@ fn an_after_set_in_done_fires() {
         spawn(
             || (),
             move |()| {
-                after(10.0, move || f.set(true));
+                after(10, move || f.set(true));
             },
         )
     });
@@ -484,7 +484,7 @@ fn what_done_makes_to_last_belongs_to_the_scope_that_called_spawn() {
             || (),
             move |()| {
                 *m.borrow_mut() = Some(ui_channel(|_: u8| {}));
-                after(10.0, move || f.set(true));
+                after(10, move || f.set(true));
             },
         )
     });

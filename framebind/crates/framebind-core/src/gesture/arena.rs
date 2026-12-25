@@ -41,7 +41,7 @@ pub(crate) enum Action {
     StartTimer {
         kind: TimerKind,
         gesture: u64,
-        delay_ms: f32,
+        delay_ms: u32,
     },
     /// Cancels every timer started so far.
     CancelTimers,
@@ -368,7 +368,7 @@ impl Arena {
         }
         if p.long_press.is_some() {
             // 500 is exact in `f32`; the timer's delay is an `f32` of ms.
-            out.push(timer(TimerKind::LongPress, LONG_PRESS_MS as f32));
+            out.push(timer(TimerKind::LongPress, LONG_PRESS_MS));
         }
         if let Some(t) = p.press.filter(|_| !delayed) {
             out.push(Action::Press(t, true));

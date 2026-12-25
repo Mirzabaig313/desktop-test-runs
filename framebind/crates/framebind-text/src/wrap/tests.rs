@@ -9,7 +9,7 @@ const PX: f32 = 20.0;
 
 fn style(max_lines: Option<u32>) -> TextStyle {
     TextStyle {
-        px: PX,
+        size: PX,
         max_lines,
         ..TextStyle::default()
     }
@@ -236,7 +236,7 @@ fn degenerate_input_is_finite_and_does_not_panic() {
             for (px, line_height) in styles {
                 for max_lines in [None, Some(0), Some(1)] {
                     let s = TextStyle {
-                        px,
+                        size: px,
                         line_height,
                         max_lines,
                         editable: false,
@@ -545,7 +545,7 @@ fn builders_set_one_field_each() {
     assert_eq!(
         s,
         TextStyle {
-            px: 20.0,
+            size: 20.0,
             line_height: 1.5,
             max_lines: Some(2),
             editable: true,
@@ -554,7 +554,7 @@ fn builders_set_one_field_each() {
         }
     );
     assert_eq!(TextStyle::new(16.0), TextStyle::default());
-    assert_eq!(s.with_px(8.0).px, 8.0);
+    assert_eq!(s.with_size(8.0).size, 8.0);
 }
 
 #[test]
@@ -733,13 +733,14 @@ fn chunked_shaping_matches_shaping_whole() {
 /// a color emoji font.
 fn mixed_collection() -> FontCollection {
     use crate::test_support::{
-        emoji_font_bytes, full_bytes, latin_bytes, latin_glyph, with_cmap12,
+        chain_of, emoji_font_bytes, full_bytes, latin_bytes, latin_glyph, with_cmap12,
     };
-    let xml = "<familyset><family name=\"sans-serif\"><font>p.ttf</font></family>\
-               <family><font>star.ttf</font></family>\
-               <family lang=\"ja\"><font>cjk.ttf</font></family>\
-               <family lang=\"und-Zsye\"><font>color.ttf</font></family></familyset>";
-    FontCollection::from_fonts_xml(xml, None, |file| match file {
+    let fallbacks: [(&str, &[&str]); 3] = [
+        ("star.ttf", &[]),
+        ("cjk.ttf", &["ja"]),
+        ("color.ttf", &["und-Zsye"]),
+    ];
+    chain_of(&fallbacks, |file| match file {
         "p.ttf" => Some(latin_bytes()),
         "star.ttf" => {
             let o = u32::from(latin_glyph('O'));
@@ -749,7 +750,6 @@ fn mixed_collection() -> FontCollection {
         "color.ttf" => Some(emoji_font_bytes(true)),
         _ => None,
     })
-    .expect("mixed collection")
 }
 
 /// The break opportunities of one paragraph, as [`Ctx::para`] finds them.
@@ -1466,7 +1466,7 @@ fn cached_paragraphs_lay_out_as_fresh_ones() {
     // The same paragraph at another size is shaped again.
     let shaped = cached.fonts().paragraphs_shaped;
     let big = TextStyle {
-        px: PX * 2.0,
+        size: PX * 2.0,
         ..style(None)
     };
     cached.layout("no break at all", &big, None);
@@ -1627,7 +1627,7 @@ fn a_sensitive_layout_evicts_the_plain_entries_of_its_text() {
     let text = format!("hunter2 battery\n{long}");
     // Laid out plain at two sizes, beside another text.
     p.layout(&text, &style(None), Some(200.0));
-    p.layout(&text, &style(None).with_px(PX * 2.0), Some(200.0));
+    p.layout(&text, &style(None).with_size(PX * 2.0), Some(200.0));
     p.layout("a plain note", &style(None), None);
     assert!(p.cached_paragraphs() > 3);
     let before = wipes();

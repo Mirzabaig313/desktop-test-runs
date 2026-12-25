@@ -15,6 +15,7 @@ use super::super::input::{InputAnswer, InputMessage, InputReads, PointerReading,
 use super::super::state::*;
 use super::super::*;
 use crate::background::AppMove;
+use crate::clipboard::CLIP_TIMER_ID;
 use crate::event_loop::TimerSetting;
 use crate::messages::window::{
     WM_ACTIVATE, WM_CANCELMODE, WM_DPICHANGED, WM_KILLFOCUS, WM_SIZE, WindowRect,
@@ -649,7 +650,9 @@ fn losing_the_focus_tells_the_client_and_windows() {
 fn only_the_check_timer_reaches_the_client() {
     let (window, record, _) = window();
     assert_eq!(window.message(WM_TIMER, CHECK_TIMER_ID, 0), Some(0));
-    assert_eq!(window.message(WM_TIMER, CHECK_TIMER_ID + 1, 0), None);
+    // The clipboard's timer is the window's own, and no other timer is the window's.
+    assert_eq!(window.message(WM_TIMER, CLIP_TIMER_ID, 0), Some(0));
+    assert_eq!(window.message(WM_TIMER, CLIP_TIMER_ID + 1, 0), None);
     assert_eq!(record.take(), [Step::Event(WindowEvent::Check)]);
 }
 

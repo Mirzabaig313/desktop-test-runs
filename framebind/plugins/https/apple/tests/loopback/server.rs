@@ -140,7 +140,7 @@ impl Server {
 
     /// The certificate as the `'static` bytes `with_lab_anchor` takes: leaked, a test's few
     /// hundred bytes.
-    #[cfg(feature = "lab-anchor")]
+    #[cfg(framebind_lab)]
     pub fn anchor(&self) -> &'static [u8] {
         Vec::leak(self.der.clone())
     }

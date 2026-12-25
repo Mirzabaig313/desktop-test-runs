@@ -17,9 +17,9 @@ use crate::vertex_format::VertexFormat;
 /// - the batch's sequence base as `u32`, 4 bytes, pushed once for each grey glyph batch of a depth
 ///   frame's pass B, the only shader that reads it;
 /// - 12 reserved bytes;
-/// - the backdrop map, `surface_origin.xy` and `surface_scale` as `f32`, 12 bytes, which only the
+/// - the backdrop map, `surface_origin.xy` as `f32`, 8 bytes, which only the
 ///   glass pass's backdrop variants read;
-/// - 4 reserved bytes.
+/// - 8 reserved bytes.
 ///
 /// The vertex stage alone reads it, but for the backdrop variants, whose fragment stages read the
 /// map too.
@@ -124,28 +124,29 @@ pub(crate) const PICTURE_LAYOUT: InstanceLayout = InstanceLayout {
     ],
 };
 
-/// The glass surface: twelve vectors, the darken factor, the place's origin and the opacity, 15 of
-/// the 16 attributes every Vulkan device takes. The highlight's stops, its width and the border's
-/// are 48 consecutive bytes, read as three vectors. The paint-order number, at byte 200, and the
-/// flags, at byte 204, are no attribute.
+/// The glass surface: nine vectors, the border's width, the darken factor, the place's origin, the
+/// opacity, and the two reads' places on the blur ladder with the blurred one's share of the bend: 16
+/// attributes, as many as every Vulkan device takes. The fallback, the paint-order number and the
+/// flags, from byte 172, are no attribute.
 pub(crate) const GLASS_LAYOUT: InstanceLayout = InstanceLayout {
     stride: size_of::<GlassInstance>(),
     attrs: &[
         (F4, offset_of!(GlassInstance, bounds)),
         (F4, offset_of!(GlassInstance, radii)),
-        (F4, offset_of!(GlassInstance, tint)),
-        (F4, offset_of!(GlassInstance, fallback)),
         (F4, offset_of!(GlassInstance, border)),
         (F4, offset_of!(GlassInstance, clip)),
-        (F4, offset_of!(GlassInstance, highlight_at)),
-        (F4, offset_of!(GlassInstance, highlight_at) + 16),
-        (F4, offset_of!(GlassInstance, highlight_at) + 32),
+        (F4, offset_of!(GlassInstance, tone)),
+        (F4, offset_of!(GlassInstance, lens_rim)),
+        (F4, offset_of!(GlassInstance, rim_c)),
+        (F4, offset_of!(GlassInstance, rim_mix)),
         (F4, offset_of!(GlassInstance, backdrop)),
-        (F4, offset_of!(GlassInstance, bands)),
-        (F4, offset_of!(GlassInstance, filter)),
+        (F1, offset_of!(GlassInstance, border_width)),
         (F1, offset_of!(GlassInstance, color_factor)),
         (U1, offset_of!(GlassInstance, backdrop_origin)),
         (F1, offset_of!(GlassInstance, opacity)),
+        (F1, offset_of!(GlassInstance, sharp_read)),
+        (F1, offset_of!(GlassInstance, blurred_read)),
+        (F1, offset_of!(GlassInstance, blurred_bend)),
     ],
 };
 

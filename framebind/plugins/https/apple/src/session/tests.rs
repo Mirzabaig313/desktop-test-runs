@@ -140,7 +140,7 @@ fn marked_post() -> TaskSpec {
     w.list_len(0).u32(10_000).u32(30_000).u32(1_024);
     w.some().bytes(MARKER.as_bytes());
     let hosts = AllowedHosts::new(&["api.example.com"]).expect("a listed host");
-    accept(w.finish(), Some(&hosts))
+    accept(zeroize::Zeroizing::new(w.finish()), Some(&hosts))
         .expect("a checked request")
         .task
 }
@@ -194,7 +194,7 @@ fn the_url_read_back_leaves_no_unwiped_copy() {
     assert_eq!(freed, 0, "every Rust copy of the URL is wiped");
 }
 
-#[cfg(feature = "lab-anchor")]
+#[cfg(framebind_lab)]
 #[test]
 fn the_anchor_names_one_host_and_port() {
     let anchor = crate::lab_anchor::LabAnchor::new("localhost:8443", b"");

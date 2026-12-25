@@ -5,7 +5,7 @@ use framebind_core::testing;
 use framebind_core::{Edges, Scene};
 use framebind_render::color::to_linear_premul;
 use framebind_render::instances::QuadInstance;
-use framebind_widgets::theme;
+use framebind_widgets::default_theme;
 
 use super::super::visible_glyphs;
 use super::{at_every_config_and_theme, fingerprint, frames, named};
@@ -20,7 +20,7 @@ const PILL_GAP_DP: f32 = 8.0;
 /// The last quad in the dialog's colour, the sheet material's (`Surface` in the light theme,
 /// `Fill` in the dark one): the dialog's shape or card, drawn above the page.
 fn dialog_surface(scene: &Scene, dark: bool) -> QuadInstance {
-    let t = theme(dark);
+    let t = default_theme(dark);
     let role = match t.materials.sheet {
         framebind_widgets::Material::Solid(role) => role,
         _ => framebind_widgets::ColorRole::Surface,

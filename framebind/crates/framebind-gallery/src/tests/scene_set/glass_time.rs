@@ -6,11 +6,12 @@
 //! drawn in many short rounds, in turn with the others, and its smallest time is printed beside the
 //! median: the smallest is the one that compares.
 
-use framebind_core::Scene;
+use framebind_core::{Scene, signal};
 use framebind_render::backend::RenderError;
 use framebind_render::testing::metal::Renderer;
 
 use super::Shown;
+use crate::scene_set::glass::material::Material;
 use crate::scene_set::{Config, Controls, SceneId};
 
 /// How many rounds, how many frames of a case in each, and how many of those are drawn before a time is
@@ -51,10 +52,11 @@ impl Case {
     fn new(
         name: &'static str,
         id: SceneId,
-        (solid, forget): (bool, bool),
+        (solid, forget, material): (bool, bool, Material),
     ) -> Result<Option<Case>, RenderError> {
         let controls = move || Controls {
             solid_glass: solid,
+            material: signal(material),
             ..Controls::new()
         };
         let mut shown = Shown::with_controls(id, Config::POCO, false, controls);
@@ -108,11 +110,23 @@ impl Case {
 fn glass_gpu_time() -> Result<(), RenderError> {
     for id in [SceneId::GlassBars, SceneId::GlassSheet] {
         let mut cases = Vec::new();
-        for (name, how) in [
-            ("solid boxes", (true, false)),
-            ("glass, backdrop drawn again", (false, true)),
-            ("glass, backdrop kept", (false, false)),
-        ] {
+        let mut ways = vec![
+            ("solid boxes", (true, false, Material::Regular)),
+            (
+                "glass, backdrop drawn again",
+                (false, true, Material::Regular),
+            ),
+            ("glass, backdrop kept", (false, false, Material::Regular)),
+        ];
+        // Clear reads the light blur, which has a texture of its own; only the bars take a material.
+        if id == SceneId::GlassBars {
+            ways.push((
+                "clear, backdrop drawn again",
+                (false, true, Material::Clear),
+            ));
+            ways.push(("clear, backdrop kept", (false, false, Material::Clear)));
+        }
+        for (name, how) in ways {
             let Some(case) = Case::new(name, id, how)? else {
                 return Ok(());
             };

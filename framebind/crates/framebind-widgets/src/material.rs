@@ -1,8 +1,9 @@
 //! Materials: what a bar, a floating button, a sheet, a card, a sidebar or a snackbar is made of,
 //! per look.
 
-use framebind_core::{GlassLevel, GlassStyle, Rgba, Visual};
+use framebind_core::{GlassLevel, GlassModel, GlassStyle, Rgba, Visual};
 
+use crate::hover::{blended, over, to_light, to_srgb};
 use crate::theme::{ColorRole, Colors};
 
 /// The kind of surface a widget asks for, so a look decides what it is made of. A widget asks
@@ -25,66 +26,59 @@ pub enum MaterialRole {
     Snackbar,
 }
 
-/// The tokens of a see-through surface: one whole [`GlassStyle`] at each end of the app's glass
-/// level ([`Env::glass_level`](framebind_core::Env::glass_level)) and one at its default. At a
-/// level between two of them a widget draws their mix, every number of it, so a look may move the
-/// blur or the lens with the level as well as the tint.
+/// The tokens of a see-through surface: one whole [`GlassStyle`] at each of five anchors of the
+/// app's glass level ([`Env::glass_level`](framebind_core::Env::glass_level)), at the fractions 0
+/// (clear), 0.25, 0.5, 0.75 and 1 (tinted). At a level between two of them a widget draws their
+/// mix, every number of it ([`GlassStyle::mix`]), worked out when the level, the material or the
+/// theme changes, never in a frame.
 ///
-/// A surface whose three tints are opaque lets nothing through: a widget paints it as a plain
+/// A surface whose five tints are opaque lets nothing through: a widget paints it as a plain
 /// fill of [`GlassStyle::fallback`] with its border, and no blur is drawn for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct GlassTokens {
-    /// The glass at [`GlassLevel::CLEAR`].
-    pub clear: GlassStyle,
-    /// The glass at [`GlassLevel::DEFAULT`].
-    pub standard: GlassStyle,
-    /// The glass at [`GlassLevel::TINTED`].
-    pub tinted: GlassStyle,
+    /// The glass at the fractions 0, 0.25, 0.5, 0.75 and 1 of the level.
+    pub anchors: [GlassStyle; 5],
 }
 
+/// The fractions of the level at which [`GlassTokens::anchors`] lie.
+const ANCHOR_FRACTIONS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+
 impl GlassTokens {
-    /// Glass that is `style` at every level. [`GlassTokens::with_clear`] and
-    /// [`GlassTokens::with_tinted`] set the two ends.
+    /// Glass that is `style` at every level.
     pub const fn new(style: GlassStyle) -> Self {
         Self {
-            clear: style,
-            standard: style,
-            tinted: style,
+            anchors: [style; 5],
         }
     }
 
-    /// These tokens with [`GlassTokens::clear`] set.
-    #[must_use]
-    pub const fn with_clear(mut self, style: GlassStyle) -> Self {
-        self.clear = style;
-        self
+    /// Glass of five anchors, at the fractions 0, 0.25, 0.5, 0.75 and 1 of the level.
+    pub const fn from_anchors(anchors: [GlassStyle; 5]) -> Self {
+        Self { anchors }
     }
 
-    /// These tokens with [`GlassTokens::tinted`] set.
-    #[must_use]
-    pub const fn with_tinted(mut self, style: GlassStyle) -> Self {
-        self.tinted = style;
-        self
-    }
-
-    /// The glass at `level`: one of the three where the level is theirs, and the mix of its two
-    /// neighbours ([`GlassStyle::mix`]) between them.
+    /// The glass at `level`: an anchor where the level is one, and the mix of its two neighbours
+    /// ([`GlassStyle::mix`]) between them.
     pub fn at(&self, level: GlassLevel) -> GlassStyle {
-        let (at, middle) = (level.fraction(), GlassLevel::DEFAULT.fraction());
-        if at < middle {
-            self.clear.mix(self.standard, at / middle)
-        } else {
-            let share = (at - middle) / (1.0 - middle);
-            self.standard.mix(self.tinted, share)
-        }
+        let at = level.fraction();
+        let low = ANCHOR_FRACTIONS[..4]
+            .iter()
+            .rposition(|&f| f <= at)
+            .unwrap_or(0);
+        let share =
+            (at - ANCHOR_FRACTIONS[low]) / (ANCHOR_FRACTIONS[low + 1] - ANCHOR_FRACTIONS[low]);
+        self.anchors[low].mix(self.anchors[low + 1], share)
+    }
+
+    /// The glass in the middle of the level, which a surface with nothing see-through reads its
+    /// fallback and border from.
+    fn middle(&self) -> &GlassStyle {
+        &self.anchors[2]
     }
 
     /// Whether nothing shows through at any level.
     fn is_opaque(&self) -> bool {
-        [self.clear, self.standard, self.tinted]
-            .iter()
-            .all(|style| style.tint.3 == u8::MAX)
+        self.anchors.iter().all(|style| style.tint.3 == u8::MAX)
     }
 }
 
@@ -115,7 +109,7 @@ impl Material {
     pub(crate) fn solid(self, colors: &Colors) -> (Rgba, Option<(f32, Rgba)>) {
         match self {
             Material::Solid(role) => (colors.get(role), None),
-            Material::Glass(glass) => (glass.standard.fallback, edge_of(&glass.standard)),
+            Material::Glass(glass) => (glass.middle().fallback, edge_of(glass.middle())),
         }
     }
 
@@ -171,18 +165,82 @@ impl Surface {
         }
     }
 
-    /// This with `change` made to what it is filled with: to a glass's tint, and to its fallback,
-    /// so a press shows where no glass is drawn too.
-    pub(crate) fn recoloured(self, change: impl Fn(Rgba) -> Rgba) -> Surface {
+    /// This with the colour `top` laid over it at `strength` (0 to 1): over a fill, and over a
+    /// glass and its fallback, so a press shows whichever is drawn. At 0 it is unchanged.
+    pub(crate) fn overlaid(self, top: Rgba, strength: f32) -> Surface {
+        if strength.is_nan() || strength <= 0.0 {
+            return self;
+        }
+        let laid =
+            |rest: Rgba| blended(Some(rest), over(top, Some(rest)), strength).unwrap_or(rest);
         match self {
-            Surface::Plain(fill, border) => Surface::Plain(fill.map(change), border),
+            Surface::Plain(fill, border) => Surface::Plain(fill.map(laid), border),
             Surface::Glass(mut style) => {
-                style.tint = change(style.tint);
-                style.fallback = change(style.fallback);
+                let layer = ToneLayer::over(style.fallback, top, strength);
+                style.small = layer.on(style.small);
+                style.large = layer.on(style.large);
+                style.fallback = laid(style.fallback);
                 Surface::Glass(style)
             }
         }
     }
+}
+
+/// A colour laid over glass, as its tone curve can hold it: a grey, at an alpha that works on
+/// sRGB-encoded values.
+///
+/// The curve gives a luma and what is left of the backdrop's chroma, so a grey laid over the glass is
+/// exact before the rim, and a colour loses its own chroma: each channel is off by at most the alpha
+/// times the channel's distance from the colour's luma (1.5 levels for the look's grey-blue fills at
+/// 0.2, up to 28 for a pure blue at 0.2). The renderer blends an overlay in linear light, and the
+/// curve on encoded values: the alpha is the one that gives the linear blend's result over the glass's
+/// `fallback`, the colour that stands for the glass, so a press is the same step on both. The rim of
+/// light lies over it.
+///
+/// A curve may give white more than 1, which is drawn as 1. The overlay lies over what is drawn: with it
+/// the curve ends at 1 for white, or the part past 1 would take away from the step seen there.
+#[derive(Clone, Copy, Debug)]
+struct ToneLayer {
+    grey: f32,
+    alpha: f32,
+    /// How much of the overlay is there, 0 to 1: the part past white goes as it comes.
+    strength: f32,
+}
+
+impl ToneLayer {
+    /// `top` at `strength`, over glass whose fallback is `under`.
+    fn over(under: Rgba, top: Rgba, strength: f32) -> ToneLayer {
+        let strength = strength.min(1.0);
+        let share = f32::from(top.3) / 255.0 * strength;
+        let (from, to) = (luma(under), luma(top));
+        let blend = to_light(from) * (1.0 - share) + to_light(to) * share;
+        // The two too near each other to tell a step: the alpha as it is.
+        let alpha = if (to - from).abs() < 1.0 / 255.0 {
+            share
+        } else {
+            ((to_srgb(blend) - from) / (to - from)).clamp(0.0, 1.0)
+        };
+        ToneLayer {
+            grey: to,
+            alpha,
+            strength,
+        }
+    }
+
+    /// `model` with this laid over its toned colour: `(1 - alpha) tone + alpha grey`, the tone brought
+    /// down to 1 for white by its square term, which leaves dark backdrops as they are.
+    fn on(self, mut model: GlassModel) -> GlassModel {
+        let [q0, q1, q2, _] = model.tone;
+        model.tone[2] -= self.strength * (q0 + q1 + q2 - 1.0).max(0.0);
+        let [q0, q1, q2, s] = model.tone.map(|q| q * (1.0 - self.alpha));
+        model.tone = [q0 + self.alpha * self.grey, q1, q2, s];
+        model
+    }
+}
+
+/// The Rec. 709 luma of `c`'s sRGB-encoded channels, 0 to 1: what the glass's tone reads.
+fn luma(c: Rgba) -> f32 {
+    (0.2126 * f32::from(c.0) + 0.7152 * f32::from(c.1) + 0.0722 * f32::from(c.2)) / 255.0
 }
 
 /// One [`Material`] per [`MaterialRole`]. Read it from

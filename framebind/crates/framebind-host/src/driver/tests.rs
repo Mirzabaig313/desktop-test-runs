@@ -349,7 +349,7 @@ fn a_wake_delivers_and_asks_for_a_tick() {
 }
 
 /// The channel of [`KeepingHalf`].
-const HALF: Channel = Channel::new("test.half");
+const HALF: Channel = Channel::plain("test.half");
 
 /// A platform half that hands each call's reply to the test, which answers when it wants.
 struct KeepingHalf {

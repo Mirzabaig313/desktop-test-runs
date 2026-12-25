@@ -140,14 +140,14 @@ fn set_darken_takes_steps_of_one_255th() {
     assert_eq!(darkened(0.3).quads[0].darken, 77);
 }
 
-/// The first red, green and blue of `kind`'s first instance summed (a glass surface's tint),
-/// or for a colour glyph and a picture its factor: what a darken lowers.
+/// The first red, green and blue of `kind`'s first instance summed, or for a glass surface, a
+/// colour glyph and a picture its factor: what a darken lowers.
 fn weight(s: &Scene, kind: Kind) -> f32 {
     let d = testing::instances(s);
     let rgb = |c: [f32; 4]| c[0] + c[1] + c[2];
     match kind {
         Kind::Shadow => rgb(d.shadows[0].color),
-        Kind::Glass => rgb(d.glass[0].tint),
+        Kind::Glass => d.glass[0].color_factor,
         Kind::Quad => rgb(d.quads[0].fill),
         Kind::Picture => d.pictures[0].color_factor,
         Kind::Line => rgb(d.lines[0].color),

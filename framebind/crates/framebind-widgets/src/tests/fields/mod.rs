@@ -13,7 +13,7 @@ use framebind_render::instances::{GlyphInstance, QuadInstance};
 use framebind_render::scene::Batch;
 
 use super::{Slot, frame_of, painter, probe};
-use crate::{TextField, column, scroll_view, secret_field, text_field, theme};
+use crate::{TextField, column, default_theme, scroll_view, secret_field, text_field};
 
 const SCALE: f32 = 2.0;
 const MS: i64 = 1_000_000;
@@ -151,7 +151,7 @@ impl Harness {
 
 /// The caret quads (2 dp wide, in the primary colour), in dp: x, y, w, h.
 fn carets(quads: &[QuadInstance]) -> Vec<[f32; 4]> {
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let primary = to_linear_premul(default_theme(false).colors.primary);
     quads
         .iter()
         .filter(|q| q.fill == primary && (q.bounds[2] - 2.0 * SCALE).abs() < 0.01)
@@ -276,7 +276,7 @@ fn pushed_caret(h: &mut Harness, dt_ms: i64) -> (Vec<Batch>, Vec<(usize, [f32; 4
     // Forced, so an unfocused field at rest still draws.
     h.app.repaint_all();
     let frame = h.app.frame(h.now * MS).expect("a frame");
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let primary = to_linear_premul(default_theme(false).colors.primary);
     let found = testing::instances(&frame.scene)
         .quads
         .iter()
@@ -293,7 +293,7 @@ fn a_blinking_caret_keeps_its_draw_position() {
     // The caret at the start, in the middle (over a glyph) and at the end of "hello".
     for at in [0, 2, 5] {
         let mut h = harness(400.0, EditBuffer::new("hello"), text_field);
-        let primary = to_linear_premul(theme(false).colors.primary);
+        let primary = to_linear_premul(default_theme(false).colors.primary);
         assert_eq!(pushed_caret(&mut h, 16).1, [], "no caret before focus");
         h.tap(40.0, 24.0, 100);
         let b = h.buffer;
@@ -336,7 +336,7 @@ fn placeholder_shows_only_when_empty() {
     let mut h = harness(400.0, EditBuffer::new(""), |b| {
         text_field(b).placeholder("Name")
     });
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let glyphs = |h: &mut Harness, role: Rgba| {
         h.now += 16;
         let frame = h.app.frame(h.now * MS).expect("frame");
@@ -434,7 +434,7 @@ fn multiline_grows_then_scrolls() {
 #[test]
 fn secret_field_masks_and_reveal_switches_config() {
     let mut h = harness(400.0, EditBuffer::new_secret(), secret_field);
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     h.tap(100.0, 24.0, 100);
     assert_eq!(
         started(&h.app.take_requests()),
@@ -562,7 +562,7 @@ fn a_revealed_secret_field_over_a_plain_buffer_is_never_cached() {
 fn composing_underline_shows_only_while_focused() {
     let mut h = harness(400.0, EditBuffer::new("hello"), text_field);
     let underlines = |h: &mut Harness| {
-        let ink = to_linear_premul(theme(false).colors.on_surface);
+        let ink = to_linear_premul(default_theme(false).colors.on_surface);
         testing::instances(&h.scene().scene)
             .quads
             .iter()
@@ -789,7 +789,7 @@ fn multiline_heights_match_the_painted_lines_at_large_font_scale() {
 #[test]
 fn eye_shows_its_press() {
     let mut h = harness(400.0, EditBuffer::new_secret(), secret_field);
-    let pressed = to_linear_premul(theme(false).colors.surface_pressed);
+    let pressed = to_linear_premul(default_theme(false).colors.surface_pressed);
     let shown = |h: &mut Harness| {
         testing::instances(&h.scene().scene)
             .quads
@@ -809,7 +809,7 @@ fn eye_shows_its_press() {
 #[test]
 fn selection_shows_only_while_focused() {
     let mut h = harness(400.0, EditBuffer::new("hello"), text_field);
-    let p = theme(false).colors.primary;
+    let p = default_theme(false).colors.primary;
     let selection = to_linear_premul(Rgba(p.0, p.1, p.2, 0x55));
     let shown = |h: &mut Harness| {
         testing::instances(&h.scene().scene)
@@ -849,7 +849,7 @@ fn focus_border_follows_focus() {
     });
     app.set_viewport((400.0 * SCALE) as u32, (800.0 * SCALE) as u32, SCALE);
     let (_, focus) = built.borrow().expect("built");
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     // (border width in dp, colour) of the two boxes, top first.
     let borders = |app: &mut App, t: i64| {
         app.repaint_all();
@@ -1109,7 +1109,7 @@ impl Harness {
 
     /// The teardrops showing (22 dp primary quads), in dp: x, y, w, h.
     fn handles(&mut self) -> Vec<[f32; 4]> {
-        let primary = to_linear_premul(theme(false).colors.primary);
+        let primary = to_linear_premul(default_theme(false).colors.primary);
         let side = HANDLE * SCALE;
         testing::instances(&self.scene().scene)
             .quads
@@ -1127,8 +1127,8 @@ impl Harness {
     /// labels inside the menu's box (a `Surface` quad without a border; a secret's eye
     /// label is primary too), one run of glyphs per button.
     fn menu(&mut self) -> Vec<(&'static str, (f32, f32))> {
-        let surface = to_linear_premul(theme(false).colors.surface);
-        let line = to_linear_premul(theme(false).colors.separator);
+        let surface = to_linear_premul(default_theme(false).colors.surface);
+        let line = to_linear_premul(default_theme(false).colors.separator);
         let frame = self.scene();
         let i = testing::instances(&frame.scene);
         let boxes: Vec<[f32; 4]> = i
@@ -1137,7 +1137,7 @@ impl Harness {
             .filter(|q| q.fill == surface && q.border == line)
             .map(|q| q.bounds.map(|v| v / SCALE))
             .collect();
-        let mut glyphs: Vec<[f32; 4]> = glyphs_in(&i.glyphs, theme(false).colors.primary)
+        let mut glyphs: Vec<[f32; 4]> = glyphs_in(&i.glyphs, default_theme(false).colors.primary)
             .iter()
             .map(|g| g.bounds.map(|v| v / SCALE))
             .filter(|b| {
@@ -1175,8 +1175,8 @@ impl Harness {
     /// The menu's box in dp, the one `Surface` quad with the raised level's `Separator` line:
     /// x, y, w, h.
     fn menu_box(&mut self) -> [f32; 4] {
-        let surface = to_linear_premul(theme(false).colors.surface);
-        let line = to_linear_premul(theme(false).colors.separator);
+        let surface = to_linear_premul(default_theme(false).colors.surface);
+        let line = to_linear_premul(default_theme(false).colors.separator);
         let frame = self.scene();
         let quads: Vec<[f32; 4]> = testing::instances(&frame.scene)
             .quads
@@ -1789,7 +1789,7 @@ fn caret_handle_hides_after_4s() {
 
 #[test]
 fn handles_paint_above_a_later_sibling() {
-    let danger = theme(false).colors.danger;
+    let danger = default_theme(false).colors.danger;
     let mut h = harness(400.0, EditBuffer::new("hello"), move |b| {
         let below = move |cx: &mut BuildCx| {
             let e = cx.element();
@@ -1808,7 +1808,7 @@ fn handles_paint_above_a_later_sibling() {
     h.frames(1);
     let frame = h.scene();
     let quads = &testing::instances(&frame.scene).quads;
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let primary = to_linear_premul(default_theme(false).colors.primary);
     let side = HANDLE * SCALE;
     let handle = quads
         .iter()
@@ -2451,7 +2451,7 @@ fn handle_across_a_scroll_edge_is_cut() {
         "across the edge: {end:?}"
     );
     // Painted cut at the scroll view's box (physical px).
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let primary = to_linear_premul(default_theme(false).colors.primary);
     let frame = h.scene();
     let clips: Vec<[f32; 4]> = testing::instances(&frame.scene)
         .quads

@@ -129,7 +129,7 @@ pub(crate) fn note_dialog_opened() {
 /// the same handler closes (a dialog's action that shows a snackbar) does not count, and
 /// one it opens does. The timer runs in the same app, so it reads the same app's dialogs.
 pub(crate) fn note_snackbar_shown() {
-    after(0.0, || {
+    after(0, || {
         if any_dialog(|s| s.shown.get()) {
             warn("SnackbarUnderDialog", 1);
         }

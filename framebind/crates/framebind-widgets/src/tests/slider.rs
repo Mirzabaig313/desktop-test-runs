@@ -18,7 +18,8 @@ use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 use super::{close_to, premul, quads};
 use crate::slider::{BAD_RANGE, BAD_STEP};
 use crate::{
-    DEFAULT_LOOK, LookInput, SliderStyle, Theme, column, scroll_view, set_look, slider, text, theme,
+    DEFAULT_LOOK, LookInput, SliderStyle, Theme, column, default_theme, scroll_view, set_look,
+    slider, text,
 };
 
 const SCALE: f32 = 2.0;
@@ -549,7 +550,7 @@ fn a_cancelled_drag_ends_once() {
     assert_eq!(changes(&f), moved, "a cancel moves nothing");
     assert_eq!(ends(&f), [last_change(&f)], "and ends once");
     let style = style_at(Density::Touch);
-    let accent = premul(theme(false).colors.control_accent);
+    let accent = premul(default_theme(false).colors.control_accent);
     assert!(
         thumb(&f.app, style.thumb_height, accent).is_some(),
         "let go"
@@ -787,7 +788,7 @@ fn the_thumb_grows_while_pressed_or_dragged() {
     let mut f = fixture(Kind::Continuous, 0.4);
     let (s, accent) = (
         style_at(Density::Touch),
-        premul(theme(false).colors.control_accent),
+        premul(default_theme(false).colors.control_accent),
     );
     let (x, y) = (x_at(&mut f, Density::Touch, 0.4), mid_y(&mut f));
     press(&mut f, PointerPhase::Down, x, y);
@@ -828,7 +829,7 @@ fn a_slider_without_on_change_shows_no_press() {
     ));
     app.settle();
     // Disabled, the thumb is the accent at 0.45 opacity.
-    let mut accent = premul(theme(false).colors.control_accent);
+    let mut accent = premul(default_theme(false).colors.control_accent);
     accent.iter_mut().for_each(|c| *c *= 0.45);
     let found = |side: f32| {
         testing::instances(app.scene()).quads.iter().any(|q| {
@@ -889,7 +890,7 @@ fn nothing_the_slider_draws_is_cut() {
             press(&mut f, PointerPhase::Down, x, y);
             f.app.settle();
             let side = style_at(density).thumb_pressed_height;
-            let accent = premul(theme(false).colors.control_accent);
+            let accent = premul(default_theme(false).colors.control_accent);
             assert_centred(thumb(&f.app, side, accent).expect("the thumb"), x, y);
             assert_nothing_is_cut(&f.app, &format!("{what}, pressed"));
         }
@@ -910,7 +911,7 @@ fn a_thumb_that_doubles_is_not_cut() {
     let (x, y) = (x_at(&mut f, Density::Touch, 0.0), mid_y(&mut f));
     press(&mut f, PointerPhase::Down, x, y);
     f.app.settle();
-    let accent = premul(theme(false).colors.control_accent);
+    let accent = premul(default_theme(false).colors.control_accent);
     assert_centred(thumb(&f.app, 40.0, accent).expect("the thumb"), x, y);
     assert_nothing_is_cut(&f.app, "doubled");
 }
@@ -922,7 +923,7 @@ fn hover(f: &mut Fixture, x: f32, y: f32) {
 
 /// The hover halos: the quads in the halo's colour, at any opacity, wider than a pressed thumb.
 fn halos(f: &Fixture) -> usize {
-    let tint = premul(theme(false).colors.accent_tint);
+    let tint = premul(default_theme(false).colors.accent_tint);
     let pressed = style_at(Density::Touch).thumb_pressed_height * SCALE;
     let same_hue = |q: &QuadInstance| {
         q.fill[3] > 0.0 && (0..3).all(|i| close_to(q.fill[i] / q.fill[3], tint[i] / tint[3], 1e-3))
@@ -953,7 +954,7 @@ fn hovered_slider_draws_the_halo() {
 #[test]
 fn focused_slider_draws_the_look_ring() {
     let mut f = fixture(Kind::Continuous, 0.4);
-    let (c, k) = (theme(false).colors, theme(false).controls);
+    let (c, k) = (default_theme(false).colors, default_theme(false).controls);
     let ring = |f: &Fixture| -> Vec<QuadInstance> {
         quads(&f.app)
             .into_iter()
@@ -1078,17 +1079,17 @@ fn dark_mode_repaints_without_rebuild() {
     let s = style_at(Density::Touch);
     let elements = f.app.counts().live_elements;
     let rest = |f: &Fixture| quads_of_height(&f.app, s.track_height)[0].fill;
-    assert_eq!(rest(&f), premul(theme(false).colors.fill_pressed));
+    assert_eq!(rest(&f), premul(default_theme(false).colors.fill_pressed));
     f.app.app_mut().set_system_dark(true);
     f.app.settle();
-    assert_eq!(rest(&f), premul(theme(true).colors.fill_pressed));
+    assert_eq!(rest(&f), premul(default_theme(true).colors.fill_pressed));
     // The canvas's tracker takes one node at its first repaint after a change; every change
     // after it takes none.
     let nodes = f.app.counts().live_reactive_nodes;
     set_density(&mut f, Density::Compact);
     f.app.app_mut().set_system_dark(false);
     set_density(&mut f, Density::Touch);
-    assert_eq!(rest(&f), premul(theme(false).colors.fill_pressed));
+    assert_eq!(rest(&f), premul(default_theme(false).colors.fill_pressed));
     let after = f.app.counts();
     assert_eq!(after.live_reactive_nodes, nodes, "no node made");
     assert_eq!(after.live_elements, elements, "no element made");

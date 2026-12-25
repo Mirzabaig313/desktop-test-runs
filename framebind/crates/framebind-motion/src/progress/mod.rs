@@ -54,7 +54,7 @@ impl Timing {
         }
         let duration = self.duration_ms.unwrap_or(DEFAULT_MOTION_MS);
         let easing = self.easing.unwrap_or(Easing::FastOutSlowIn);
-        Motion::Tween(Tween::new(duration as f32, easing))
+        Motion::Tween(Tween::new(duration, easing))
     }
 }
 

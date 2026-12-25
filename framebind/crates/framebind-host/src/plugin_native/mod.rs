@@ -17,7 +17,7 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use framebind_core::plugin::{NativeSide, Outgoing, PluginBridge, PluginError, Writer};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Reply status codes shared with Kotlin (`nativePluginReply`'s `status`).
 pub const REPLY_OK: i32 = 0;
@@ -122,9 +122,9 @@ impl QueueNative {
     /// `encode(message)`, oldest first, then the one-byte wake `[4]` once nothing else is
     /// queued (taking a message leaves the wake owed).
     ///
-    /// The bytes are the caller's: for a sensitive call they hold the payload, so the caller
-    /// wipes them once handed on. The message itself (and its payload) is wiped here.
-    pub fn wait(&self) -> Option<Vec<u8>> {
+    /// For a sensitive call the bytes hold the payload: they are wiped when the returned value
+    /// drops. The message itself (and its payload) is wiped here.
+    pub fn wait(&self) -> Option<Zeroizing<Vec<u8>>> {
         loop {
             // `None`: the wake, taken under the lock; its one byte is made after letting go.
             let message = {
@@ -144,7 +144,7 @@ impl QueueNative {
                 }
             };
             let Some(message) = message else {
-                return Some(vec![KIND_WAKE]);
+                return Some(Zeroizing::new(vec![KIND_WAKE]));
             };
             let bytes = encode(&message);
             // A sensitive call's payload is wiped as the message drops.
@@ -288,10 +288,10 @@ impl fmt::Debug for QueueNative {
 /// UI thread, never this function.
 ///
 /// A sensitive call is built in a sensitive [`Writer`], so no copy left behind as the buffer
-/// grows holds its payload; the bytes returned are the caller's to wipe. A kind this host does
+/// grows holds its payload; the bytes returned are wiped when they drop. A kind this host does
 /// not know (`Outgoing` may grow) encodes as nothing.
-pub fn encode(message: &Outgoing) -> Vec<u8> {
-    match message {
+pub fn encode(message: &Outgoing) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(match message {
         Outgoing::Call {
             id,
             channel,
@@ -328,7 +328,7 @@ pub fn encode(message: &Outgoing) -> Vec<u8> {
             w.finish()
         }
         _ => Vec::new(),
-    }
+    })
 }
 
 /// The call id of an encoded `Call`, or `None` for any other message.

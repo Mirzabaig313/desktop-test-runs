@@ -10,8 +10,8 @@
 //! close (`control.rs`). The router's own work in [`NativeSide::send`], on whichever thread made
 //! the call, is host code only: a check, a push, or an answer to the bridge.
 //!
-//! Every message is checked against the half's own channel before the half sees it: a payload
-//! over its limit is refused `TooLarge`, a flag that differs from its own `BadMessage`, a full
+//! Every message is checked against the half's own channel before the half sees it: a flag that
+//! differs from its own is refused `BadMessage`, a payload over its limit `TooLarge`, a full
 //! queue `Busy`, each payload wiped. A reply over the half's limit becomes `TooLarge`, a plugin
 //! error message is cut to `MAX_ERROR_MESSAGE_CHARS`, and an event over the limit is dropped.
 //!
@@ -202,10 +202,12 @@ impl Halves {
     /// A call on a channel with a half: checked against the half's channel, then queued on
     /// its pool. A refusal wipes the payload, whatever the flags say.
     fn call(&self, entry: &Entry, id: u64, method: u32, sensitive: bool, payload: &mut Vec<u8>) {
-        let refusal = if payload.len() > entry.channel.message_limit() {
-            Some(PluginError::TooLarge)
-        } else if sensitive != entry.channel.is_sensitive() {
+        // The flag first, as in the Kotlin bridge: no other answer says anything about a call
+        // whose two halves disagree.
+        let refusal = if sensitive != entry.channel.is_sensitive() {
             Some(PluginError::BadMessage)
+        } else if payload.len() > entry.channel.message_limit() {
+            Some(PluginError::TooLarge)
         } else {
             None
         };

@@ -18,9 +18,9 @@ exclude = ["tests/public_api.rs", "tests/surface/"]
 [dependencies]
 # The accessibility tree (`App::accessibility_tree`).
 accesskit.workspace = true
-framebind-layout = { path = "../framebind-layout", version = "0.1.0" }
-framebind-render = { path = "../framebind-render", version = "0.1.0" }
-framebind-text = { path = "../framebind-text", version = "0.1.0" }
+framebind-layout = { path = "../framebind-layout", version = "=0.1.0" }
+framebind-render = { path = "../framebind-render", version = "=0.1.0" }
+framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # Counts what a person sees as one character for an edit filter's limit (`EditFilter`).
 unicode-segmentation.workspace = true
 # Wipes the copy of a revealed secret an editable element lays out.

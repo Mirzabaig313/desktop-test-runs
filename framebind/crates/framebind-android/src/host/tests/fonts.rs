@@ -4,8 +4,8 @@
 use super::*;
 
 const LATIN: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
-const CJK: &[u8] = include_bytes!("../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
-const FONTS_XML: &str = include_str!("../../../../framebind-text/tests/fixtures/fonts.xml");
+const CJK: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
+const FONTS_XML: &str = include_str!("../../../tests/fixtures/fonts.xml");
 
 /// The fixture chain: a Latin-only primary font and a Japanese fallback, read on a worker
 /// that waits for `gate` (when given) before it can read the Japanese file, and signals
@@ -40,7 +40,7 @@ fn fixture_fonts_with(
         }
         _ => None,
     };
-    let mut fonts = FontCollection::from_fonts_xml(FONTS_XML, None, load).expect("fixture");
+    let mut fonts = crate::system_fonts::chain::collection(FONTS_XML, None, load).expect("fixture");
     if let Some(tx) = notified {
         fonts
             .read_in_background(move || {

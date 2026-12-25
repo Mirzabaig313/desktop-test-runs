@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLCommandBuffer, MTLPixelFormat, MTLTexture};
+use objc2_metal::{MTLCommandBuffer, MTLPixelFormat, MTLSamplerState, MTLTexture};
 
 use super::device::Device;
 use super::encode::EncodeFrame;
@@ -23,6 +23,9 @@ pub(crate) struct SurfaceDraw<'a> {
     pub(crate) pipeline: &'a PipelineState,
     pub(crate) backdrop: &'a ProtocolObject<dyn MTLTexture>,
     pub(crate) size: Size,
+    pub(crate) light_blur: &'a ProtocolObject<dyn MTLTexture>,
+    pub(crate) wide_blurs: &'a ProtocolObject<dyn MTLTexture>,
+    pub(crate) sampler: &'a ProtocolObject<dyn MTLSamplerState>,
 }
 
 /// No glass pass.

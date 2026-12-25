@@ -57,20 +57,9 @@ fn field(filter: Option<fn() -> EditFilter>) -> (App, Signal<EditBuffer>) {
             );
             cx.text_input(
                 text,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(|| {
-                        InputConfig::new(
-                            InputKind::Text,
-                            EnterAction::Done,
-                            false,
-                            Capitalize::None,
-                        )
-                    }),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, || {
+                    InputConfig::new(InputKind::Text, EnterAction::Done, false, Capitalize::None)
+                }),
             );
             if let Some(filter) = filter {
                 cx.set_edit_filter(text, filter());

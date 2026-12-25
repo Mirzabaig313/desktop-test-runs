@@ -35,7 +35,7 @@ const HANDLE: f32 = 22.0;
 /// The touch box around a teardrop reaches this far past it on the left, right and bottom.
 const HANDLE_SLACK: f32 = HANDLE / 2.0;
 /// The caret handle hides this long after the last touch or edit (Android's 4 s).
-const CARET_HANDLE_MS: f32 = 4_000.0;
+const CARET_HANDLE_MS: u32 = 4_000;
 /// The menu's distance from the selection, in dp.
 const MENU_GAP: f32 = 8.0;
 

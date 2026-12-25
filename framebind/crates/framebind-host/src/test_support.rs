@@ -2,7 +2,7 @@
 
 use framebind_text::{Font, FontCollection};
 
-const FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 pub fn font() -> Font {
     Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses")

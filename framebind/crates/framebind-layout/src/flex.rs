@@ -14,7 +14,8 @@
 //! to it, is measured and laid out exactly as without wrap (see [`measure_wrapping`]).
 
 use crate::style::{
-    Align, Dimension, Direction, Edges, FlexWrap, Frame, Justify, LayoutStyle, Offsets, Position,
+    Align, Dimension, Direction, Edges, FlexWrap, Justify, LayoutFrame, LayoutStyle, Offsets,
+    Position,
 };
 use crate::tree::{LayoutTree, Measure, NodeId, SizeKey};
 
@@ -795,7 +796,7 @@ pub(crate) fn layout_root(
         cx,
         0,
     );
-    let frame = Frame {
+    let frame = LayoutFrame {
         x: s.margin.start,
         y: s.margin.top,
         w,
@@ -822,7 +823,7 @@ fn zero_cut_off(t: &mut LayoutTree, id: NodeId) {
     let mut stack: Vec<NodeId> = t.node(id).map(|n| n.children.clone()).unwrap_or_default();
     while let Some(id) = stack.pop() {
         let Some(node) = t.node_mut(id) else { continue };
-        node.frame = Frame::default();
+        node.frame = LayoutFrame::default();
         node.laid_out = None;
         stack.extend_from_slice(&node.children);
     }
@@ -830,7 +831,13 @@ fn zero_cut_off(t: &mut LayoutTree, id: NodeId) {
 
 /// Sets the node's frame and lays out its children for the frame's border-box size. Skipped
 /// when the node is clean and was already laid out at this size. `depth` is the node's depth.
-fn layout_node(t: &mut LayoutTree, id: NodeId, frame: Frame, cx: &mut Pass<'_>, depth: usize) {
+fn layout_node(
+    t: &mut LayoutTree,
+    id: NodeId,
+    frame: LayoutFrame,
+    cx: &mut Pass<'_>,
+    depth: usize,
+) {
     let (w, h) = (frame.w, frame.h);
     let key = (w.to_bits(), h.to_bits());
     fit_caches(t, id, depth);
@@ -1022,7 +1029,7 @@ fn place_line(
         let main_pos = cursor + ms_main;
         let (x, y) = swap(row, main_pos, cross_pos);
         let (cw_, ch_) = swap(row, it.target, cross);
-        let frame = Frame {
+        let frame = LayoutFrame {
             x,
             y,
             w: cw_,
@@ -1144,7 +1151,7 @@ fn place_lines(
             };
             let (x, y) = swap(row, cursor + ms_main, line_pos + ms_cross + off);
             let (w, h) = swap(row, it.target, size);
-            layout_node(t, it.id, Frame { x, y, w, h }, cx, depth + 1);
+            layout_node(t, it.id, LayoutFrame { x, y, w, h }, cx, depth + 1);
             cursor += it.margin + it.target + s.gap + between;
         }
         line_pos += line_cross + s.gap;
@@ -1183,7 +1190,7 @@ fn layout_absolute(
         (None, Some(b)) => h - b - cs.margin.bottom - ah,
         (None, None) => cs.margin.top,
     };
-    let frame = Frame { x, y, w: aw, h: ah };
+    let frame = LayoutFrame { x, y, w: aw, h: ah };
     layout_node(t, kid, frame, cx, depth);
 }
 

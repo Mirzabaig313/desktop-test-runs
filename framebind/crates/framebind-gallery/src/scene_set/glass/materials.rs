@@ -4,7 +4,7 @@
 use framebind_core::{
     BuildCx, ElementId, LayoutStyle, Offsets, PaintRect, Painter, Position, Rgba, View,
 };
-use framebind_widgets::{Theme, TypeRole, text, theme};
+use framebind_widgets::{Theme, TypeRole, default_theme, text};
 
 use super::super::Controls;
 use super::material::{Material, Tier};
@@ -99,7 +99,7 @@ fn background() -> impl View {
             ..LayoutStyle::default()
         };
         cx.canvas(whole, move |p| {
-            let t = theme(dark.get());
+            let t = default_theme(dark.get());
             let width = p.size().0 - 2.0 * MARGIN_DP;
             p.with_clip(
                 PaintRect::new(MARGIN_DP, PICTURE_TOP_DP, width, PICTURE_DP),

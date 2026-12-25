@@ -23,6 +23,7 @@ use super::input::{InputAnswer, InputMessage};
 use super::{Answer, ShowAs, WindowAsk, WindowClient, WindowEvent};
 use crate::backend_choice::{Refusal, StartOrder};
 use crate::background::AppMove;
+use crate::clipboard::requests::{ClipAnswers, ClipRequests, tell_app};
 
 use crate::held_backend::{Release, hold};
 use crate::input::WindowsInput;
@@ -229,6 +230,17 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
 
     fn cursor(&self) -> Cursor {
         self.driver.core.cursor()
+    }
+
+    fn take_clipboard(&mut self) -> ClipRequests {
+        std::mem::take(&mut self.driver.shell_input.clipboard)
+    }
+
+    /// Tells the app (`tell_app`), then does what follows a call into it.
+    fn clipboard_answers(&mut self, answers: ClipAnswers, now_ns: i64) -> Answer {
+        let wanted = tell_app(&mut self.driver.core, answers);
+        let next = self.driver.input(wanted, now_ns);
+        self.answer(next, WindowAsk::Nothing)
     }
 
     /// The app's page colour until a frame was presented: a window shown before its first

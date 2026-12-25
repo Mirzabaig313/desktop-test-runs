@@ -50,7 +50,7 @@ const WITH_CLAMP: [&str; 4] = [
 /// The glass pass's blur shaders. They take `blur_common.wgsl` as their prelude in place of
 /// `common.wgsl` (they draw no instance and need no `to_clip`), in the SPIR-V build and, on Apple
 /// targets, in the MSL; the Metal blur passes (`src/metal/glass.rs`) embed the MSL.
-const BLUR_SHADERS: [&str; 2] = ["blur_down", "blur_up"];
+const BLUR_SHADERS: [&str; 3] = ["blur_shrink", "blur_down", "blur_up"];
 
 // Pass B's six depth-writing variants and how their source is composed (stage 2); the layout
 // test includes the same file.
@@ -177,6 +177,20 @@ fn msl_options() -> naga::back::msl::Options {
                 slots::NEAREST_BINDING,
                 BindTarget {
                     sampler: Some(BindSamplerTarget::Resource(slots::NEAREST_SAMPLER)),
+                    ..Default::default()
+                },
+            ),
+            bind(
+                slots::LIGHT_BLUR_BINDING,
+                BindTarget {
+                    texture: Some(slots::LIGHT_BLUR_TEXTURE),
+                    ..Default::default()
+                },
+            ),
+            bind(
+                slots::WIDE_BLURS_BINDING,
+                BindTarget {
+                    texture: Some(slots::WIDE_BLURS_TEXTURE),
                     ..Default::default()
                 },
             ),

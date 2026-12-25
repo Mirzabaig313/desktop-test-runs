@@ -11,7 +11,9 @@
 //! Two threads of the crates under `zbus` serve the connection: `async-io`'s reactor thread
 //! (`async-io`, one per process, made on first use and never ended; at rest it blocks in the
 //! reactor) and a thread of the `blocking` crate's pool (`blocking-<n>`), which makes the
-//! socket's `connect` and ends after 500 ms idle.
+//! socket's `connect` and ends after 500 ms idle. That end holds in `blocking` 1.6.2, the version
+//! the workspace pins: in 1.7.0 the pool's one thread never ends and wakes every 500 ms
+//! (`tests/blocking_pool.rs`).
 //!
 //! The signal streams are `zbus` proxies' streams, which take a signal only from the portal's
 //! current owner, so another peer on the bus cannot send a setting. A proxy's stream has no

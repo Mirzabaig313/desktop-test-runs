@@ -513,7 +513,7 @@ mod platform_halves {
 
     impl PlatformHalf for Quiet {
         fn channel(&self) -> Channel {
-            Channel::new("test.quiet")
+            Channel::plain("test.quiet")
         }
 
         fn call(&self, call: HalfCall) {

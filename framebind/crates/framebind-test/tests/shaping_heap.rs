@@ -20,7 +20,7 @@ static HEAP: CountingAllocator = CountingAllocator;
 
 /// M+ 1p Regular in full: Latin, Cyrillic and Japanese, so every paragraph shapes to real
 /// glyphs (the bundled fixture font is Latin only).
-const FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const INK: Rgba = Rgba(20, 30, 40, 255);
 

@@ -18,14 +18,15 @@
 //! detail), the field's own radius (about 7; the field reads the medium radius, 12) and its
 //! fill (white, and 23, 23, 24 in dark; the field fills with `Surface`).
 //!
-//! Bars, floating controls, sheets, the snackbar and the sidebar carry glass tokens: three styles, the
-//! clearest, the standard and the most tinted, which the widgets mix at the app's
+//! Bars, floating controls, sheets, the snackbar and the sidebar carry glass tokens: the model fitted
+//! to Apple's glass on macOS 27.3 at the slider's five anchors and two size classes
+//! ([`glass_model`]), which the widgets mix at the app's
 //! [`Env::glass_level`](framebind_core::Env::glass_level), of the material the app picks
 //! ([`Env::glass_material`](framebind_core::Env::glass_material): Regular, Clear or Blur). The
 //! widgets ask the renderer for glass on those surfaces; a backend without the glass pass draws
-//! each as its fallback fill. Every glass value is an estimate until it is measured against
-//! Apple's glass. With Reduce Transparency the glass is frosted (a heavy tint and a wide blur, no
-//! lens, no light) at every level; with Increase Contrast or power saving the tokens are opaque
+//! each as its fallback fill. The `Blur` material is Regular's model with no lens and no rim
+//! light. With Reduce Transparency the glass is Regular's most tinted anchor with a wide blur and no
+//! sharp read, at every level; with Increase Contrast or power saving the tokens are opaque
 //! and the surface is a plain fill, and Increase Contrast also gives it a 1 dp border.
 //!
 //! An app's accent goes through [`Look::with_accent`](framebind_widgets::Look::with_accent): it
@@ -40,7 +41,10 @@
 use framebind_widgets::Look;
 
 mod blend;
+mod model;
 mod tokens;
+
+pub use model::glass_model;
 
 #[cfg(test)]
 mod tests;

@@ -1,5 +1,4 @@
-//! The generic font chain: [`FontCollection::from_chain`], the entries it takes, and the steps
-//! `from_fonts_xml` shares with it (the locale order and the duplicate rule).
+//! The font chain: [`FontCollection::from_chain`] and the entries it takes.
 
 use std::fmt;
 
@@ -70,17 +69,9 @@ impl ChainFont {
     }
 }
 
-/// What to do with a later entry for a file and face already in the list.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Duplicates {
-    /// Drop it.
-    Drop,
-    /// Drop it, and add its language tags to the first one.
-    MergeTags,
-}
-
-/// `fonts` with each file and face once, in the place of its first entry.
-pub(super) fn dedupe(fonts: Vec<ChainFont>, how: Duplicates) -> Vec<ChainFont> {
+/// `fonts` with each file and face once, in the place of its first entry, which takes the
+/// language tags of the later ones.
+fn merge_duplicates(fonts: Vec<ChainFont>) -> Vec<ChainFont> {
     let mut kept: Vec<ChainFont> = Vec::with_capacity(fonts.len());
     for font in fonts {
         let Some(first) = kept
@@ -90,11 +81,9 @@ pub(super) fn dedupe(fonts: Vec<ChainFont>, how: Duplicates) -> Vec<ChainFont> {
             kept.push(font);
             continue;
         };
-        if how == Duplicates::MergeTags {
-            for tag in font.langs {
-                if !first.langs.contains(&tag) {
-                    first.langs.push(tag);
-                }
+        for tag in font.langs {
+            if !first.langs.contains(&tag) {
+                first.langs.push(tag);
             }
         }
     }
@@ -104,7 +93,7 @@ pub(super) fn dedupe(fonts: Vec<ChainFont>, how: Duplicates) -> Vec<ChainFont> {
 /// Orders `fonts` by how well their language tags match `pref`: the language (and, for
 /// Chinese, the script) first, then the language in another script, then the rest, each group
 /// in its old order.
-pub(super) fn sort_by_locale(fonts: &mut [ChainFont], pref: &LocalePref<'_>) {
+fn sort_by_locale(fonts: &mut [ChainFont], pref: &LocalePref<'_>) {
     fonts.sort_by_cached_key(|font| pref.rank(&font.langs));
 }
 
@@ -121,9 +110,8 @@ impl FontCollection {
     ///   Chinese, Traditional (`zh-Hant`) entries come first for a Hant script or a TW, HK or
     ///   MO region, and Simplified (`zh-Hans`) ones otherwise; then come the entries of the
     ///   same language in another script, then the rest. Only this one tag steers the order.
-    /// - Fallbacks are read when text first needs them, as [`FontCollection::from_fonts_xml`]
-    ///   reads its own: on the calling thread unless [`FontCollection::read_in_background`]
-    ///   moves that to a worker.
+    /// - Fallbacks are read when text first needs them, on the calling thread unless
+    ///   [`FontCollection::read_in_background`] moves that to a worker.
     ///
     /// `load` reads a font file by the name of [`ChainFont::file`], as owned bytes (`Vec<u8>`)
     /// or as [`FontData`] held by something else (a platform's mapping of the file). It returns
@@ -139,7 +127,7 @@ impl FontCollection {
         prefer_lang: Option<&str>,
         mut load: impl FnMut(&str) -> Option<D> + Send + 'static,
     ) -> Result<Self, TextError> {
-        let mut fallbacks = dedupe(fallbacks, Duplicates::MergeTags);
+        let mut fallbacks = merge_duplicates(fallbacks);
         if let Some(pref) = prefer_lang.and_then(LocalePref::parse) {
             sort_by_locale(&mut fallbacks, &pref);
         }
@@ -153,7 +141,7 @@ impl FontCollection {
     /// The collection of `primary`, read now, and `fallbacks`, already in order and without
     /// duplicates among themselves, one unread slot each. Drops the fallbacks that mean the
     /// primary's face.
-    pub(super) fn assemble(
+    fn assemble(
         primary: ChainFont,
         fallbacks: Vec<ChainFont>,
         mut load: FontLoader,

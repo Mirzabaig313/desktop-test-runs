@@ -121,15 +121,10 @@ mod session {
             };
             cx.text_input(
                 text,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || {
-                        InputConfig::new(kind, EnterAction::Done, !secret, Capitalize::None)
-                    }),
-                    on_action: None,
-                    on_menu: Some(Box::new(move |action| menu(buffer, secret, action))),
-                },
+                TextInputConfig::new(editable, buffer, move || {
+                    InputConfig::new(kind, EnterAction::Done, !secret, Capitalize::None)
+                })
+                .with_on_menu(move |action| menu(buffer, secret, action)),
             );
             text
         }

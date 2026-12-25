@@ -273,7 +273,7 @@ fn word_motions_and_select_word() {
     b.set_caret(0);
     let mut stops = Vec::new();
     for _ in 0..5 {
-        b.move_caret(Motion::WordRight, false);
+        b.move_caret(CaretMotion::WordRight, false);
         stops.push(b.focus());
     }
     // Punctuation is skipped like whitespace, as Android's `WordIterator` does on Ctrl+arrow.
@@ -281,47 +281,47 @@ fn word_motions_and_select_word() {
 
     let mut stops = Vec::new();
     for _ in 0..5 {
-        b.move_caret(Motion::WordLeft, false);
+        b.move_caret(CaretMotion::WordLeft, false);
         stops.push(b.focus());
     }
     assert_eq!(stops, [12, 8, 0, 0, 0]);
 
     // From inside a word, a word motion goes to that word's edge.
     b.set_caret(9);
-    b.move_caret(Motion::WordLeft, false);
+    b.move_caret(CaretMotion::WordLeft, false);
     assert_eq!(b.focus(), 8);
     b.set_caret(9);
-    b.move_caret(Motion::WordRight, true);
+    b.move_caret(CaretMotion::WordRight, true);
     assert_eq!((b.anchor(), b.focus()), (9, 11));
     assert_eq!(b.selected_text(), "ig");
 
     // Left and Right collapse a selection, and step one grapheme otherwise.
-    b.move_caret(Motion::Left, false);
+    b.move_caret(CaretMotion::Left, false);
     assert_eq!(b.selection(), 9..9);
     b.select(9, 11);
-    b.move_caret(Motion::Right, false);
+    b.move_caret(CaretMotion::Right, false);
     assert_eq!(b.selection(), 11..11);
-    b.move_caret(Motion::Right, true);
+    b.move_caret(CaretMotion::Right, true);
     assert_eq!((b.anchor(), b.focus()), (11, 12));
-    b.move_caret(Motion::Start, true);
+    b.move_caret(CaretMotion::Start, true);
     assert_eq!(b.selection(), 0..11);
-    b.move_caret(Motion::End, false);
+    b.move_caret(CaretMotion::End, false);
     assert_eq!(b.selection(), 17..17);
 
     // With no word to go to, a word motion runs to the edge of the text.
     let mut b = EditBuffer::new("a -- !!");
     b.set_caret(1);
-    b.move_caret(Motion::WordRight, false);
+    b.move_caret(CaretMotion::WordRight, false);
     assert_eq!(b.focus(), 7);
     b.set_caret(3);
-    b.move_caret(Motion::WordLeft, false);
+    b.move_caret(CaretMotion::WordLeft, false);
     assert_eq!(b.focus(), 0);
 
     let mut b = EditBuffer::new(&format!("x{FAMILY}y"));
     b.set_caret(1);
-    b.move_caret(Motion::Right, false);
+    b.move_caret(CaretMotion::Right, false);
     assert_eq!(b.focus(), 1 + FAMILY.len());
-    b.move_caret(Motion::Left, false);
+    b.move_caret(CaretMotion::Left, false);
     assert_eq!(b.focus(), 1);
 
     let mut b = EditBuffer::new(text);
@@ -368,9 +368,9 @@ fn select_all_then_insert_replaces() {
 
     let mut b = EditBuffer::new("abc");
     b.select(0, 2);
-    assert_eq!(b.cut(), "ab");
+    assert_eq!(*b.cut(), "ab");
     assert_eq!(state(&b), ("c", (0, 0), None));
-    assert_eq!(b.cut(), "");
+    assert_eq!(*b.cut(), "");
 
     // An editing command ends the composition first.
     let mut b = EditBuffer::new("ab");
@@ -392,7 +392,7 @@ fn revision_bumps_only_on_text_change() {
     b.set_selection_utf16(1, 2);
     b.set_composing_region(0, 5);
     b.finish_composing();
-    b.move_caret(Motion::WordRight, true);
+    b.move_caret(CaretMotion::WordRight, true);
     b.select_word_at(0);
     b.set_caret(0);
     b.backspace();
@@ -591,7 +591,7 @@ fn graphemes_and_word_starts_follow_the_motions() {
     assert_eq!(starts, [0, 8, 12]);
     let mut stops = Vec::new();
     loop {
-        b.move_caret(Motion::WordLeft, false);
+        b.move_caret(CaretMotion::WordLeft, false);
         stops.push(b.focus());
         if b.focus() == 0 {
             break;
@@ -629,7 +629,7 @@ fn grapheme_steps_at_the_end_of_a_long_text() {
         b.clone().set_caret(end - 3)
     });
     time("Left at the end", &mut || {
-        b.clone().move_caret(Motion::Left, false)
+        b.clone().move_caret(CaretMotion::Left, false)
     });
     time("backspace at the end", &mut || b.clone().backspace());
     time("insert at the end", &mut || b.clone().insert("x"));
@@ -653,11 +653,13 @@ fn grapheme_steps_at_the_end_of_a_long_text_read_little_of_it() {
     };
     let steps: [(&str, &mut dyn FnMut()); 6] = [
         ("set_caret", &mut || b.clone().set_caret(end - 3)),
-        ("Left", &mut || b.clone().move_caret(Motion::Left, false)),
+        ("Left", &mut || {
+            b.clone().move_caret(CaretMotion::Left, false)
+        }),
         ("Right", &mut || {
             let mut c = b.clone();
             c.set_caret(end - 30);
-            c.move_caret(Motion::Right, false);
+            c.move_caret(CaretMotion::Right, false);
         }),
         ("backspace", &mut || b.clone().backspace()),
         ("insert", &mut || b.clone().insert("x")),
@@ -671,7 +673,7 @@ fn grapheme_steps_at_the_end_of_a_long_text_read_little_of_it() {
         assert!(bytes <= 2048, "{label}: {bytes} bytes");
     }
     // The steps do run through the cursor (the count is not of nothing).
-    assert!(walked(&mut || b.clone().move_caret(Motion::Left, false)) > 0);
+    assert!(walked(&mut || b.clone().move_caret(CaretMotion::Left, false)) > 0);
 }
 
 /// The grapheme helpers find the same boundaries as a scan from the start of the text, at

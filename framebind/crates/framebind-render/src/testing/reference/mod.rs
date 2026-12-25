@@ -264,8 +264,7 @@ fn draw_quad_at(target: &mut Target, quad: &QuadInstance, coordinates: Coordinat
 
 fn draw_quad(target: &mut Target, quad: &QuadInstance) {
     let (size, pass) = (target.size(), target.pass());
-    let quad = pass.quad(quad);
-    let varying = quad_vs_main(&quad);
+    let varying = quad_vs_main(quad);
     for_each_fragment(rect_of(quad.bounds), size, pass, |x, y, position| {
         if let Some(color) = quad_fs_main(&varying, position) {
             target.write(x, y, color, true);
@@ -285,12 +284,11 @@ fn draw_line_shaded(
     shade: impl Fn(&LineInstance, [f32; 2]) -> Option<[f32; 4]>,
 ) {
     let (size, pass) = (target.size(), target.pass());
-    let line = pass.line(line);
-    for_each_fragment(line_quad_bounds(&line), size, pass, |x, y, position| {
-        if !line_quad_contains(&line, position) {
+    for_each_fragment(line_quad_bounds(line), size, pass, |x, y, position| {
+        if !line_quad_contains(line, position) {
             return;
         }
-        if let Some(color) = shade(&line, position) {
+        if let Some(color) = shade(line, position) {
             target.write(x, y, color, false);
         }
     });
@@ -302,17 +300,12 @@ fn draw_glyph(target: &mut Target, glyph: &GlyphInstance, atlas: &ReferenceAtlas
         return;
     };
     let (size, pass) = (target.size(), target.pass());
-    let varying = glyph_position_vs_main(glyph, side as f32).in_pass(pass);
-    for_each_fragment(
-        pass.glyph_rect(glyph.bounds),
-        size,
-        pass,
-        |x, y, position| {
-            if let Some(color) = glyph_position_fs_main(&varying, position, atlas) {
-                target.write(x, y, color, false);
-            }
-        },
-    );
+    let varying = glyph_position_vs_main(glyph, side as f32);
+    for_each_fragment(rect_of(glyph.bounds), size, pass, |x, y, position| {
+        if let Some(color) = glyph_position_fs_main(&varying, position, atlas) {
+            target.write(x, y, color, false);
+        }
+    });
 }
 
 /// Draws nothing while the colour atlas has no texture, as the backend skips colour glyph
@@ -322,17 +315,12 @@ fn draw_color_glyph(target: &mut Target, glyph: &ColorGlyphInstance, atlas: &Ref
         return;
     };
     let (size, pass) = (target.size(), target.pass());
-    let varying = color_glyph_position_vs_main(glyph, side as f32).in_pass(pass);
-    for_each_fragment(
-        pass.glyph_rect(glyph.bounds),
-        size,
-        pass,
-        |x, y, position| {
-            if let Some(color) = color_glyph_position_fs_main(&varying, position, atlas) {
-                target.write(x, y, color, false);
-            }
-        },
-    );
+    let varying = color_glyph_position_vs_main(glyph, side as f32);
+    for_each_fragment(rect_of(glyph.bounds), size, pass, |x, y, position| {
+        if let Some(color) = color_glyph_position_fs_main(&varying, position, atlas) {
+            target.write(x, y, color, false);
+        }
+    });
 }
 
 #[cfg(test)]

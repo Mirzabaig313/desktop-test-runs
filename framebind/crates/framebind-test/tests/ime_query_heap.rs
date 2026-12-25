@@ -53,15 +53,9 @@ fn focused_field(kind: InputKind, text: &str) -> TestApp {
             );
             cx.text_input(
                 field,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || {
-                        InputConfig::new(kind, EnterAction::Done, false, Capitalize::None)
-                    }),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, move || {
+                    InputConfig::new(kind, EnterAction::Done, false, Capitalize::None)
+                }),
             );
             out.set(Some((cx.env().focus, field)));
             let root = cx.element();

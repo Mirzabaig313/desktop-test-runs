@@ -26,7 +26,9 @@
 //! | `CreateWindowExW` | `WM_NCCREATE`, `WM_CREATE`, `WM_SIZE` and others | before the window has a state, so its procedure hands them to Windows |
 //! | `SetWindowPos` | `WM_WINDOWPOSCHANGED`, and from it `WM_SIZE` and `WM_DPICHANGED` | at the start, before the state; then for a suggested rectangle, with nothing borrowed |
 //! | `ShowWindow` | `WM_SHOWWINDOW`, `WM_SIZE`, the activation and focus messages | after the client's answer |
-//! | `DestroyWindow` | `WM_DESTROY`, `WM_NCDESTROY`, the focus messages | after [`WindowClient::close`] returned and the client is gone |
+//! | `DestroyWindow` | `WM_DESTROY`, `WM_NCDESTROY`, the focus messages, `WM_RENDERALLFORMATS` | after [`WindowClient::close`] returned and the client is gone |
+//! | `EmptyClipboard` | `WM_DESTROYCLIPBOARD`, when the clip was ours | after the client returned, with nothing borrowed |
+//! | `GetClipboardData` | `WM_RENDERFORMAT`, when the clip is ours and not rendered | after the client returned, with nothing borrowed |
 //! | `DispatchMessageW`, `PeekMessageW` | whatever waits, a message another thread sent too | from the loop, with nothing borrowed, and in the close's wait for the render thread, with the client taken out |
 //! | `DefWindowProcW` | depends on the message; for a drag of the frame it runs a loop of its own | last in the procedure, with nothing borrowed |
 //! | `MessageBoxW` | runs a loop of its own | after the window is gone |
@@ -42,6 +44,12 @@
 //! destroyed. [`WindowClient::close`] takes the client itself, so nothing of it outlives the call.
 //! A close that comes while the client runs (the vsync thread ended, or something destroyed the
 //! window) is held, and carried out as soon as the client returns.
+//!
+//! **The clipboard** is the window's ([`state`] holds `crate::clipboard::service`): the client
+//! keeps the app's clipboard requests until the window takes them ([`WindowClient::take_clipboard`])
+//! after the client returned, carries them out, and tells the client what came of them
+//! ([`WindowClient::clipboard_answers`]). Its messages (`WM_RENDERFORMAT`,
+//! `WM_RENDERALLFORMATS`, `WM_DESTROYCLIPBOARD`) and its timer never reach the client.
 //!
 //! **The background** before the first frame is the app's page colour ([`WindowClient::background`]),
 //! painted in `WM_ERASEBKGND`; once a frame was presented the window paints nothing of its own.
@@ -62,6 +70,7 @@ use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
 
 use crate::background::AppMove;
+use crate::clipboard::requests::{ClipAnswers, ClipRequests};
 
 pub(crate) mod adapter;
 mod cursor;
@@ -232,6 +241,19 @@ pub(crate) trait WindowClient {
     /// message, so it is never read while the client runs.
     fn cursor(&self) -> Cursor {
         Cursor::Default
+    }
+
+    /// The clipboard's requests the app made since the last take, taken. The window carries them
+    /// out once the client returned (module docs). None by default.
+    fn take_clipboard(&mut self) -> ClipRequests {
+        ClipRequests::default()
+    }
+
+    /// What came of the clipboard's requests, at `now_ns`: the copy the clipboard took, the text
+    /// read for a paste. It makes no call that can send the window a message.
+    fn clipboard_answers(&mut self, answers: ClipAnswers, now_ns: i64) -> Answer {
+        drop((answers, now_ns));
+        Answer::new(NextWake::Unchanged, WindowAsk::Nothing)
     }
 
     /// The window goes: stops the render thread, drops every backend that draws into the window,

@@ -124,10 +124,10 @@ fn a_secondary_click_timer_counts_from_it() {
         let (mut app, _) = window(|cx, _| {
             let a = boxed(cx, (100.0, 100.0, 100.0, 50.0));
             cx.on_tap(a, || {
-                after(200.0, || {});
+                after(200, || {});
             });
             cx.on_secondary_click_at(a, |_, _| {
-                after(200.0, || {});
+                after(200, || {});
             });
             vec![a]
         });

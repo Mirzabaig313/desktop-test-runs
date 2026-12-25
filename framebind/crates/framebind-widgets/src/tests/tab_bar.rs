@@ -15,8 +15,8 @@ use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 use super::premul;
 use crate::soft::soft_theme;
 use crate::{
-    ColorRole, Look, LookInput, MAX_TABS, TabBarStyle, Theme, button, column, icon, icons,
-    set_look, spacer, tab_bar, theme,
+    ColorRole, Look, LookInput, MAX_TABS, TabBarStyle, Theme, button, column, default_theme, icon,
+    icons, set_look, spacer, tab_bar,
 };
 
 const NAMES: [&str; 4] = ["Home", "Pages", "Fields", "Lab"];
@@ -285,7 +285,7 @@ fn soft_bar_is_attached_with_a_top_line() {
     let mut f = fixture();
     f.app.app_mut().set_system_dark(true);
     f.app.settle();
-    let c = theme(true).colors;
+    let c = default_theme(true).colors;
     let (x0, y0, x1, y1) = bounds(&mut f.app, &Finder::label("Tabs"));
     assert_eq!((x0, x1, y1 - y0), (0.0, 400.0, 80.0));
     let quads = testing::instances(f.app.scene()).quads;
@@ -413,7 +413,7 @@ fn tabs_meet_the_touch_target_at_both_densities() {
         let mut f = fixture();
         f.app.app_mut().set_density(density);
         f.app.settle();
-        let min = f64::from(theme(false).controls.min_target);
+        let min = f64::from(default_theme(false).controls.min_target);
         for name in NAMES {
             let (x0, y0, x1, y1) = bounds(&mut f.app, &tab(name));
             assert!(
@@ -450,7 +450,7 @@ fn selected_tab_draws_the_pill_and_accent() {
         let mut f = fixture();
         f.app.app_mut().set_system_dark(dark);
         f.app.settle();
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         let (x0, y0, x1, y1) = bounds(&mut f.app, &tab("Home"));
         let quads = testing::instances(f.app.scene()).quads;
         let pill = quads
@@ -493,7 +493,7 @@ fn pressed_tab_draws_the_strong_tint() {
         .app_mut()
         .pointer(PointerEvent::touch(PointerPhase::Down, 0, x, y, now));
     f.app.frame();
-    let want = premul(theme(false).colors.accent_tint_strong);
+    let want = premul(default_theme(false).colors.accent_tint_strong);
     let quads = testing::instances(f.app.scene()).quads;
     assert!(
         quads

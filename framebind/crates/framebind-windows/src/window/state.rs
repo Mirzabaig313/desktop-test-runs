@@ -24,6 +24,10 @@ use super::{
     WM_ERASEBKGND, WM_TIMER, WM_VSYNC, WindowAsk, WindowClient, WindowEvent,
 };
 use crate::background::{AppMove, Background};
+use crate::clipboard::service::ClipboardService;
+use crate::clipboard::{
+    CLIP_TIMER_ID, ClipboardPort, NoClipboard, PBT_APMRESUMEAUTOMATIC, WM_POWERBROADCAST,
+};
 use crate::event_loop::TimerSetting;
 use crate::messages::cursor::{over_client, system_cursor};
 use crate::messages::pointer::{PointerStep, is_pointer_message};
@@ -66,6 +70,11 @@ pub(crate) trait WindowCalls: InputReads {
     /// Shows the system cursor of that number (`messages::cursor::system_cursor`). It sends
     /// nothing.
     fn set_cursor(&self, system_cursor: u16);
+
+    /// The window's clipboard; with none, nothing is copied, cleared or read.
+    fn clipboard(&self) -> &dyn ClipboardPort {
+        &NoClipboard
+    }
 }
 
 /// Events that came while the client ran: the newest of each kind, so their number is bounded.
@@ -149,6 +158,7 @@ pub(crate) struct WindowState<C> {
     exit: Cell<Option<i32>>,
     /// The mouse's place and the cursor set last (`super::cursor`).
     cursor: Cell<CursorPlace>,
+    clipboard: ClipboardService,
     pub(super) calls: C,
     errors: Log,
 }
@@ -169,6 +179,7 @@ impl<C: WindowCalls> WindowState<C> {
             page: Cell::new(None),
             exit: Cell::new(None),
             cursor: Cell::new(CursorPlace::new()),
+            clipboard: ClipboardService::new(calls.clipboard().window()),
             calls,
             errors,
         }
@@ -183,6 +194,9 @@ impl<C: WindowCalls> WindowState<C> {
         if input_lost(msg, wparam) {
             self.deliver(WindowEvent::InputLost);
             return None;
+        }
+        if let Some(answer) = self.clipboard_message(msg, wparam) {
+            return answer;
         }
         if let Some(inside) = over_client(msg, lparam) {
             return self.cursor_message(inside);
@@ -268,6 +282,8 @@ impl<C: WindowCalls> WindowState<C> {
             answer
         };
         self.carry_out(answer.answer);
+        // A shortcut (Ctrl+C, Ctrl+V) is served in the same message turn.
+        self.serve_clipboard();
         self.run_held();
         answer.taken.then_some(0)
     }
@@ -285,6 +301,7 @@ impl<C: WindowCalls> WindowState<C> {
                 return;
             };
             self.carry_out(answer);
+            self.serve_clipboard();
         }
     }
 
@@ -420,6 +437,9 @@ impl<C: WindowCalls> WindowState<C> {
             .message(WM_SIZE, wparam, lparam);
         if let Some(moved) = moved {
             self.deliver(WindowEvent::Moved(moved));
+            if moved == AppMove::ToFront {
+                self.clipboard.returned(self.calls.clipboard());
+            }
         }
         // A minimised window keeps its size.
         if let SizeChange::Sized {
@@ -459,6 +479,56 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
+    /// The clipboard's messages, its timer and the wake from sleep: the procedure's answer, or
+    /// `None` for a message that is not the clipboard's. The client is not told.
+    fn clipboard_message(&self, msg: u32, wparam: usize) -> Option<Option<isize>> {
+        let port = self.calls.clipboard();
+        match msg {
+            WM_TIMER if wparam == CLIP_TIMER_ID => self.clipboard.expired(port),
+            // Windows' timers may not count the sleep: the deadline is read again on the wake.
+            WM_POWERBROADCAST => {
+                if wparam == PBT_APMRESUMEAUTOMATIC {
+                    self.clipboard.expired(port);
+                }
+                return Some(None);
+            }
+            _ if self.clipboard.message(msg, wparam, port) => {}
+            _ => return None,
+        }
+        Some(Some(0))
+    }
+
+    /// Carries out the clipboard's requests the client made, with the client free, and tells it
+    /// what came of them. Nothing with no request.
+    fn serve_clipboard(&self) {
+        let requests = match self.client.try_borrow_mut() {
+            Ok(mut client) => match client.as_mut() {
+                Some(client) => client.take_clipboard(),
+                None => return,
+            },
+            Err(_) => return,
+        };
+        if requests.is_empty() {
+            return;
+        }
+        let answers = self.clipboard.serve(requests, self.calls.clipboard());
+        if answers.copied.is_none() && answers.pasted.is_none() {
+            return;
+        }
+        let answer = {
+            let Ok(mut client) = self.client.try_borrow_mut() else {
+                return;
+            };
+            let Some(client) = client.as_mut() else {
+                return;
+            };
+            let answer = client.clipboard_answers(answers, self.calls.now_ns());
+            self.after_client(&**client);
+            answer
+        };
+        self.carry_out(answer);
+    }
+
     fn vsync_message(&self) {
         match self.calls.vsync_news() {
             VsyncNews::Nothing => {}
@@ -476,8 +546,11 @@ impl<C: WindowCalls> WindowState<C> {
     /// The close path, with `code` in place of the client's, and the window destroyed after when
     /// `destroy` says so.
     fn close_path(&self, code: Option<i32>, destroy: bool) {
-        if self.close_client(HeldClose { code, destroy }) && destroy {
-            self.calls.destroy();
+        if self.close_client(HeldClose { code, destroy }) {
+            self.clipboard.exiting(self.calls.clipboard());
+            if destroy {
+                self.calls.destroy();
+            }
         }
     }
 

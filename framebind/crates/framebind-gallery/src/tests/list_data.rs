@@ -324,7 +324,8 @@ fn row_height_follows_font_scale_with_one_rebuild() {
     p.settle();
     assert_eq!(list::builds(), before.0, "the page is not built again");
     assert_eq!(list::list_builds(), before.1 + 1, "the list is built once");
-    let height = framebind_widgets::list_row_height(&framebind_widgets::theme(false), 1.5, 2);
+    let height =
+        framebind_widgets::list_row_height(&framebind_widgets::default_theme(false), 1.5, 2);
     let offset = p.app.update(|| state.offset.get_untracked());
     assert!(
         (offset - first * height).abs() < 0.01,

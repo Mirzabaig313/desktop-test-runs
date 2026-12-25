@@ -12,7 +12,7 @@ use framebind_core::{
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
 use super::{FRAME, Slot, app_at, frame_of, probe};
-use crate::{Flex, button, column, row, show_when, text, theme, width_layout};
+use crate::{Flex, button, column, default_theme, row, show_when, text, width_layout};
 
 /// What a test sees of the children `width_layout` builds.
 #[derive(Default)]
@@ -317,7 +317,7 @@ fn dark_mode_reaches_the_child_without_rebuild() {
         })
     });
     let start = builds.get();
-    let token = |dark: bool| super::premul(theme(dark).colors.on_surface);
+    let token = |dark: bool| super::premul(default_theme(dark).colors.on_surface);
     let light = glyph_colors(&mut app);
     assert!(!light.is_empty());
     assert!(light.iter().all(|c| *c == token(false)), "the light role");
@@ -434,7 +434,7 @@ fn timed_child(build: u32, life: Rc<Life>) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let l = Rc::clone(&life);
         on_cleanup(move || l.cleanups.set(l.cleanups.get() + 1));
-        after(1_000.0, move || life.fired.borrow_mut().push(build));
+        after(1_000, move || life.fired.borrow_mut().push(build));
         text("Timed").build(cx)
     }
 }

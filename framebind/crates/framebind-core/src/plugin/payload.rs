@@ -3,6 +3,8 @@
 use std::fmt;
 use std::ops::Deref;
 
+use zeroize::Zeroizing;
+
 use super::bridge::wipe;
 
 /// The bytes of a plugin reply. On a sensitive channel they are wiped when the `Payload` drops,
@@ -21,10 +23,17 @@ impl Payload {
         Payload { bytes, sensitive }
     }
 
-    /// The bytes, out of the `Payload`. An explicit opt-out: for a sensitive payload the
-    /// caller now owns the wiping (`zeroize`) of what it gets.
-    pub fn into_vec(mut self) -> Vec<u8> {
-        std::mem::take(&mut self.bytes)
+    /// The bytes, out of the `Payload`, in the same buffer. They are wiped when the returned
+    /// value drops, on every channel; a copy made from them is the caller's to wipe.
+    ///
+    /// ```compile_fail,E0308
+    /// # use framebind_core::plugin::Payload;
+    /// fn keep(reply: Payload) -> Vec<u8> {
+    ///     reply.into_vec() // a `Vec<u8>` would be freed with the bytes still in it
+    /// }
+    /// ```
+    pub fn into_vec(mut self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(std::mem::take(&mut self.bytes))
     }
 
     /// Whether it came on a sensitive channel (and is wiped when it drops).

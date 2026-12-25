@@ -17,7 +17,7 @@ use super::{
     NONE, SHIFT, Slot, app_at, bounds, fills_at, label, middle, painter, premul, probe, run_frames,
     tap,
 };
-use crate::{button, column, dialog, navigator, show_snackbar, snackbar_host, text, theme};
+use crate::{button, column, default_theme, dialog, navigator, show_snackbar, snackbar_host, text};
 
 /// The labels of every button in the tree, in order.
 pub(super) fn buttons(u: &TreeUpdate) -> Vec<String> {
@@ -247,7 +247,7 @@ fn a_gone_dialog_leaves_no_overlay() {
     let (env, open, _, _) = out.borrow_mut().take().expect("pushed");
     app.update(|| open.set(true));
     run_frames(&mut app, &mut ns, 2);
-    let scrim = premul(theme(false).colors.scrim);
+    let scrim = premul(default_theme(false).colors.scrim);
     assert!(fills_at(&mut app, ns).contains(&scrim), "open");
     let u = tree(&mut app);
     assert_eq!(all(&u, Role::Dialog).len(), 1);
@@ -372,7 +372,7 @@ fn themed_and_following_text_settings(app: &mut App, height: f64) {
     // The theme's colours, in both themes, with no rebuild.
     for dark in [false, true] {
         app.set_system_dark(dark);
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         let fills = fills_at(app, 0);
         let scrim = fills.iter().position(|f| *f == premul(c.scrim));
         // The card is the sheet material: `Surface` in light, `Fill` in the dark theme.
@@ -640,7 +640,7 @@ fn a_snackbar_shown_during_a_dialog_paints_above_it_but_is_out_of_reach() {
     app.update(|| open.set(true));
     app.frame(0);
     app.update(|| show_snackbar("Saved"));
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let fills = fills_at(&mut app, 0);
     let scrim = fills.iter().position(|f| *f == premul(c.scrim));
     let bar = fills.iter().rposition(|f| *f == premul(c.on_surface));
@@ -674,7 +674,7 @@ fn the_scrim_covers_the_dialogs_own_box() {
     app.update(|| shown.set(true));
     app.repaint_all();
     let frame = app.frame(1).expect("drawn");
-    let scrim = premul(theme(false).colors.scrim);
+    let scrim = premul(default_theme(false).colors.scrim);
     let instances = testing::instances(&frame.scene);
     let covers: Vec<_> = instances
         .quads

@@ -83,9 +83,8 @@ use framebind_core::plugin::{BlockingChannel, CancelToken, Channel};
 
 /// The plugin's channel: `framebind.file_picker`, sensitive, with [`MAX_MESSAGE_BYTES`] as its
 /// limit; every platform half declares the same three (on Android `FilePickerPlugin`).
-pub const CHANNEL: Channel = Channel::new("framebind.file_picker")
-    .sensitive()
-    .max_message(MAX_MESSAGE_BYTES);
+pub const CHANNEL: Channel =
+    Channel::secret("framebind.file_picker").max_message(MAX_MESSAGE_BYTES);
 
 /// The wait of a pick: longer than any `Instant` can add, which the blocking call reads as no
 /// deadline, so only a reply, the token or the host's close ends it.

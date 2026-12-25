@@ -2,7 +2,7 @@
 //! areas of the backdrop, the blur and the composite.
 
 use super::*;
-use crate::glass::{level_plan, reach_px};
+use crate::glass::read_reach_px;
 use crate::scene::{Glass, Kind};
 use crate::test_support::{glass_at, push_glass_or_quad};
 
@@ -13,10 +13,10 @@ const BAR: Rect = Rect {
     h: 80.0,
 };
 
-/// [`glass_at`]'s reach past its bounds: blur 24 px is sigma 12 at half size. Its lens reads
-/// inside the bounds.
+/// [`glass_at`]'s reach past its bounds: its blur of 24 px reaches farther than its sharp read. Its lens
+/// reads inside the bounds.
 fn reach() -> f32 {
-    reach_px(level_plan(12.0))
+    read_reach_px(24.0)
 }
 
 /// The area of `BAR` grown by `reach` on every side.
@@ -43,9 +43,47 @@ fn cost_counts_backdrop_under_reach() {
     assert_eq!(c.composite_area_px, f64::from(BAR.w * BAR.h));
     let half = reach_area() / 4.0;
     assert!((c.backdrop_area_px - half).abs() < 1e-6, "{c:?}");
-    // Four levels: three passes down and three up, each a quarter of the one above it.
-    let passes = 1.0 / 4.0 + 1.0 / 16.0 + 1.0 / 64.0 + 1.0 / 16.0 + 1.0 / 4.0 + 1.0;
+    // Its sharp read lies between rungs 0 and 1 and its blurred one between 3 and 4: four passes down,
+    // each a quarter of the one before, and three up, to rung 1 at half size and 3 and 4 smaller.
+    let down = 1.0 / 4.0 + 1.0 / 16.0 + 1.0 / 64.0 + 1.0 / 256.0;
+    let passes = down + 1.0 + 1.0 / 16.0 + 1.0 / 64.0;
     assert!((c.blur_area_px - half * passes).abs() < 1e-6, "{c:?}");
+}
+
+/// The cost of one glass bar at [`BAR`] with the given sharp read, blur and mix, over one quad.
+fn cost_reading(sharp_px: f32, blur_px: f32, mix: [f32; 2]) -> GlassCost {
+    let mut s = Scene::default();
+    s.push_quad(plain(BAR, 255));
+    s.push_glass(Glass {
+        sharp_px,
+        blur_px,
+        mix,
+        ..glass_at(BAR)
+    });
+    s.cost(SURFACE).glass
+}
+
+#[test]
+fn cost_counts_only_the_rungs_read() {
+    // The blur's passes as a share of the half-size backdrop's area.
+    let passes = |sharp_px: f32, blur_px: f32, mix: [f32; 2]| {
+        let c = cost_reading(sharp_px, blur_px, mix);
+        assert_eq!((c.surfaces, c.backdrop_instances), (1, 1));
+        c.blur_area_px / c.backdrop_area_px
+    };
+    let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-9, "{got} for {want}");
+    // The backdrop as it is alone: no pass.
+    near(passes(1.0, 24.0, [1.0; 2]), 0.0);
+    // A blur on rung 1: down once and up at half size. Clear's.
+    near(passes(1.0, 5.228, [0.5; 2]), 0.25 + 1.0);
+    // A blur on rung 3, and none of the rungs under it: down to level 3 and up once, to level 2.
+    let down = 1.0 / 4.0 + 1.0 / 16.0 + 1.0 / 64.0;
+    near(passes(1.0, 21.268, [0.5; 2]), down + 1.0 / 16.0);
+    // A sharp read on rung 2 beside it costs its own pass up.
+    near(
+        passes(10.599, 21.268, [0.5; 2]),
+        down + 1.0 / 16.0 + 1.0 / 4.0,
+    );
 }
 
 #[test]
@@ -215,7 +253,7 @@ fn glass_that_runs_costs_no_quad() {
     let (first, again) = (cost(), cost());
     // The square, the glass and the fallback quad: one batch of glass, two draws.
     assert_eq!((first.instances, first.batches, first.draws), (3, 2, 3));
-    assert_eq!(first.instance_bytes, 96 + 224 + 96);
+    assert_eq!(first.instance_bytes, 96 + 208 + 96);
     assert_eq!(first.rounded.instances, 1, "the fallback alone");
     let as_fallbacks = s.cost(SURFACE);
     assert_eq!(as_fallbacks.rounded.instances, 2);

@@ -15,8 +15,8 @@ use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
 use super::{premul, quads};
 use crate::{
-    ColorRole, DEFAULT_LOOK, Look, LookInput, SwitchStyle, Theme, ToggleShape, column, set_look,
-    switch, switch_row, theme,
+    ColorRole, DEFAULT_LOOK, Look, LookInput, SwitchStyle, Theme, ToggleShape, column,
+    default_theme, set_look, switch, switch_row,
 };
 
 const SCALE: f32 = 2.0;
@@ -128,7 +128,7 @@ fn key(app: &mut TestApp, key: Key) -> bool {
 
 /// The track's quad: the one in `fill`.
 fn quad_of(app: &TestApp, fill: ColorRole, dark: bool) -> Option<QuadInstance> {
-    let want = premul(theme(dark).colors.get(fill));
+    let want = premul(default_theme(dark).colors.get(fill));
     quads(app).into_iter().find(|q| q.fill == want)
 }
 
@@ -328,7 +328,10 @@ fn soft_draws_the_track_the_knob_and_the_shadow() {
         let mut f = fixture(Kind::Switch);
         f.app.app_mut().set_system_dark(dark);
         f.app.settle();
-        let (c, s) = (theme(dark).colors, theme(dark).controls.switch);
+        let (c, s) = (
+            default_theme(dark).colors,
+            default_theme(dark).controls.switch,
+        );
         let off = quad_of(&f.app, ColorRole::SwitchOff, dark).expect("off track");
         assert_eq!(
             off.bounds[2..],
@@ -377,7 +380,7 @@ fn the_accent_drives_the_on_track() {
 #[test]
 fn focused_switch_draws_the_look_ring() {
     let mut f = fixture(Kind::Switch);
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let ring = |f: &Fixture| -> Vec<QuadInstance> {
         quads(&f.app)
             .into_iter()
@@ -390,7 +393,7 @@ fn focused_switch_draws_the_look_ring() {
     let rings = ring(&f);
     assert_eq!(rings.len(), 1, "a Tab shows it");
     let track = quad_of(&f.app, ColorRole::SwitchOff, false).expect("track");
-    let width = theme(false).controls.focus_ring_width * SCALE;
+    let width = default_theme(false).controls.focus_ring_width * SCALE;
     assert_eq!(rings[0].border_width, width);
     assert!(
         rings[0].bounds[2] > track.bounds[2],
@@ -487,7 +490,7 @@ fn checkbox_look(_: LookInput, base: Theme) -> Theme {
 #[test]
 fn a_checkbox_look_draws_a_box_and_a_check() {
     let mut f = fixture_in(Kind::Switch, DEFAULT_LOOK.with_adjust(checkbox_look));
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let glyphs = |f: &Fixture| testing::instances(f.app.scene()).glyphs.len();
     let off = quads(&f.app)
         .into_iter()
@@ -615,7 +618,7 @@ fn the_row_is_as_tall_as_the_list_row_tokens() {
         let b = f.app.node(&Kind::Row.find()).bounds_dp;
         (b.y1 - b.y0) as f32
     };
-    let list = theme(false).controls.list;
+    let list = default_theme(false).controls.list;
     assert_eq!(height(&mut f), list.two_line_height, "Touch, two lines");
     let mut plain = TestApp::from_config(config(), || {
         column((switch_row("Plain").toggled(|| false).on_change(|_| {}),))
@@ -665,7 +668,7 @@ fn ends(app: &TestApp, track: ColorRole) -> ((f32, f32), (f32, f32)) {
 fn toggle_spring_settles_then_wants_no_frame() {
     for kind in [Kind::Switch, Kind::Row] {
         let mut f = fixture(kind);
-        let inset = theme(false).controls.switch.knob_inset;
+        let inset = default_theme(false).controls.switch.knob_inset;
         f.app.tap(&kind.find());
         let (xs, _) = play(&mut f.app);
         assert!(xs.len() > 5, "{kind:?}: {xs:?}");
@@ -813,7 +816,7 @@ fn switch_row_follows_bold_text_without_rebuild() {
 #[test]
 fn the_title_is_medium_and_the_subtitle_is_muted() {
     let f = fixture(Kind::Row);
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let colors: Vec<[f32; 4]> = testing::instances(f.app.scene())
         .glyphs
         .iter()
@@ -826,7 +829,7 @@ fn the_title_is_medium_and_the_subtitle_is_muted() {
 #[test]
 fn a_pressed_row_takes_the_pressed_fill() {
     let mut f = fixture(Kind::Row);
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let fill = premul(c.fill_pressed);
     assert!(
         !quads(&f.app).iter().any(|q| q.fill == fill),

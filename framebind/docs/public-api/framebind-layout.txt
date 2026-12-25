@@ -10,8 +10,8 @@ lib.rs: use style::Dimension
 lib.rs: use style::Direction
 lib.rs: use style::Edges
 lib.rs: use style::FlexWrap
-lib.rs: use style::Frame
 lib.rs: use style::Justify
+lib.rs: use style::LayoutFrame
 lib.rs: use style::LayoutStyle
 lib.rs: use style::Offsets
 lib.rs: use style::Position
@@ -35,16 +35,16 @@ style.rs: Edges::ZERO
 style.rs: Edges::all
 style.rs: FlexWrap::NoWrap
 style.rs: FlexWrap::Wrap
-style.rs: Frame.h
-style.rs: Frame.w
-style.rs: Frame.x
-style.rs: Frame.y
 style.rs: Justify::Center
 style.rs: Justify::End
 style.rs: Justify::SpaceAround
 style.rs: Justify::SpaceBetween
 style.rs: Justify::SpaceEvenly
 style.rs: Justify::Start
+style.rs: LayoutFrame.h
+style.rs: LayoutFrame.w
+style.rs: LayoutFrame.x
+style.rs: LayoutFrame.y
 style.rs: LayoutStyle.align_items
 style.rs: LayoutStyle.align_self
 style.rs: LayoutStyle.aspect_ratio
@@ -78,7 +78,7 @@ style.rs: enum FlexWrap
 style.rs: enum Justify
 style.rs: enum Position
 style.rs: struct Edges
-style.rs: struct Frame
+style.rs: struct LayoutFrame
 style.rs: struct LayoutStyle
 style.rs: struct Offsets
 tree.rs: LayoutTree::compute

@@ -95,7 +95,7 @@ class BatteryPlugin : Plugin {
         /** The Rust `Channel::max_message`. */
         const val MAX_MESSAGE_BYTES = 64
 
-        /** The Rust `Channel::sensitive`. */
+        /** The Rust half makes the channel with `Channel::plain`: it carries no secret. */
         const val SENSITIVE = false
 
         private const val METHOD_LEVEL = 1

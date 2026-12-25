@@ -20,7 +20,11 @@ pub(crate) mod decorations;
 pub(crate) mod frames;
 pub(crate) mod input;
 pub(crate) mod keyboard;
+pub(crate) mod outputs;
 pub(crate) mod pointer;
+pub(crate) mod scale;
+#[cfg(target_os = "linux")]
+mod scale_client;
 pub(crate) mod seat;
 #[cfg(target_os = "linux")]
 mod seat_client;

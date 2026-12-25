@@ -9,8 +9,8 @@ use framebind_core::{
     TextPainter, View,
 };
 use framebind_render::color::to_linear_premul;
-use framebind_text::{Font, FontCollection};
-use framebind_widgets::{Navigator, theme};
+use framebind_text::{ChainFont, FaceName, Font, FontCollection};
+use framebind_widgets::{Navigator, default_theme};
 
 use crate::drawing;
 use crate::{Gallery, Page, color_line, gallery, probe};
@@ -20,14 +20,12 @@ use crate::{Gallery, Page, color_line, gallery, probe};
 #[global_allocator]
 static HEAP: framebind_test::heap::CountingAllocator = framebind_test::heap::CountingAllocator;
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
-/// framebind-text's test fixtures: a Latin-only subset of the font above and a shortened system
-/// `fonts.xml`.
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
+/// framebind-text's test fixture: a Latin-only subset of the font above.
 const LATIN: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
 /// A subset of Noto Color Emoji (COLRv1) with the emoji the Text page shows.
 const COLRV1: &[u8] =
     include_bytes!("../../../framebind-text/tests/fixtures/NotoColorEmoji-COLRv1-subset.ttf");
-const FONTS_XML: &str = include_str!("../../../framebind-text/tests/fixtures/fonts.xml");
 
 /// A 1080×2400 px phone at density 2.75 (about 393×873 dp).
 const W: u32 = 1080;
@@ -58,7 +56,31 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// The fixture `fonts.xml` with the Latin subset as Roboto and the full font as Noto Sans CJK
+/// The chain a phone's system fonts give, shortened (the fixture chain of framebind-text's
+/// tests), with the files `load` has.
+fn system_like_fonts(load: impl FnMut(&str) -> Option<Vec<u8>> + Send + 'static) -> FontCollection {
+    let font = |file: &str, index, langs: &[&str]| {
+        let langs = langs.iter().map(|&l| l.to_owned()).collect();
+        ChainFont::new(file.to_owned(), FaceName::Index(index), langs)
+    };
+    let cjk = "NotoSansCJK-Regular.ttc";
+    let fallbacks = vec![
+        font("NotoNaskhArabicUI-Regular.ttf", 0, &["und-Arab"]),
+        font("NotoSansEthiopic-VF.ttf", 0, &["und-Ethi"]),
+        font("NotoSansHebrew-Regular.ttf", 0, &["und-Hebr"]),
+        font("NotoSansThaiUI-Regular.ttf", 0, &["und-Thai"]),
+        font(cjk, 2, &["zh-Hans"]),
+        font(cjk, 3, &["zh-Hant", "zh-Bopo"]),
+        font(cjk, 0, &["ja"]),
+        font(cjk, 1, &["ko"]),
+        font("NotoColorEmoji.ttf", 0, &["und-Zsye"]),
+        font("NotoSansSymbols-Regular-Subsetted2.ttf", 0, &["und-Zsym"]),
+    ];
+    let primary = font("Roboto-Regular.ttf", 0, &[]);
+    FontCollection::from_chain(primary, fallbacks, None, load).expect("fixture fonts")
+}
+
+/// [`system_like_fonts`] with the Latin subset as Roboto and the full font as Noto Sans CJK
 /// (and as the emoji font); every other file is missing. The log lists every file read.
 fn fallback_painter() -> (TextPainter, Arc<Mutex<Vec<String>>>) {
     let reads = Arc::new(Mutex::new(Vec::new()));
@@ -71,7 +93,7 @@ fn fallback_painter() -> (TextPainter, Arc<Mutex<Vec<String>>>) {
             _ => None,
         }
     };
-    let fonts = FontCollection::from_fonts_xml(FONTS_XML, None, load).expect("fixture fonts");
+    let fonts = system_like_fonts(load);
     (TextPainter::with_collection(fonts), reads)
 }
 
@@ -83,7 +105,7 @@ fn colrv1_painter() -> TextPainter {
         "NotoColorEmoji.ttf" => Some(COLRV1.to_vec()),
         _ => None,
     };
-    let fonts = FontCollection::from_fonts_xml(FONTS_XML, None, load).expect("fixture fonts");
+    let fonts = system_like_fonts(load);
     TextPainter::with_collection(fonts)
 }
 
@@ -342,7 +364,7 @@ fn theme_segment(p: &mut Phone, name: &str) -> [f32; 4] {
 /// Bounds of the cards painted: the quads on `Surface` with a `Separator` line (a Tonal button
 /// has an `Outline` line, a list row none).
 fn card_quads(scene: &Scene) -> Vec<[f32; 4]> {
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let (fill, line) = (to_linear_premul(c.surface), to_linear_premul(c.separator));
     testing::instances(scene)
         .quads
@@ -355,7 +377,7 @@ fn card_quads(scene: &Scene) -> Vec<[f32; 4]> {
 /// The Tonal buttons painted, in paint order: the quads on the look's tonal fill with the
 /// `Outline` hairline. A card has the same fill in the light theme and a `Separator` line.
 fn tonal(scene: &Scene, dark: bool) -> Vec<[f32; 4]> {
-    let t = theme(dark);
+    let t = default_theme(dark);
     let (fill, line) = (t.colors.get(t.controls.tonal_fill), t.colors.outline);
     let (fill, line) = (to_linear_premul(fill), to_linear_premul(line));
     testing::instances(scene)
@@ -431,7 +453,7 @@ fn gallery_builds_and_paints_at_phone_size() {
     let mut p = phone();
     let frame = p.app.frame(0).expect("first frame");
     assert!(!frame.scene.is_empty());
-    let light = theme(false).colors;
+    let light = default_theme(false).colors;
     assert_eq!(frame.clear, light.background);
     let inst = testing::instances(&frame.scene);
     let (w, h) = (W as f32, H as f32);
@@ -477,7 +499,7 @@ fn gallery_builds_before_the_host_sent_anything() {
 fn counter_increments_on_tap() {
     let mut p = phone();
     let frame = p.settle();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let plus = quads(&frame, c.primary)[0];
     // The only Tonal button on Home.
     let reset = tonal(&frame, false)[0];
@@ -515,7 +537,7 @@ fn counter_increments_on_tap() {
 fn home_controls_stay_where_the_scripts_tap() {
     let mut p = phone();
     let home = p.settle();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let got = [
         quads(&home, c.primary)[0],
         tonal(&home, false)[0],
@@ -546,7 +568,7 @@ fn home_controls_stay_where_the_scripts_tap() {
 #[test]
 fn theme_override_wins_over_system() {
     let mut p = phone();
-    let (light, dark) = (theme(false).colors, theme(true).colors);
+    let (light, dark) = (default_theme(false).colors, default_theme(true).colors);
     p.app.set_system_dark(true);
     let frame = p.app.frame(0).expect("first frame");
     assert_eq!(frame.clear, dark.background, "follows the system at first");
@@ -655,7 +677,7 @@ fn home_scrolls_in_landscape() {
     };
     assert!(!named(&mut p, "List"), "the Pages rows are below the fold");
     assert!(
-        quads(&first, theme(false).colors.primary).len() == 1,
+        quads(&first, default_theme(false).colors.primary).len() == 1,
         "Add one shows"
     );
 
@@ -777,7 +799,7 @@ fn color_emoji_line_follows_the_host() {
 fn gestures_page_card_springs_back() {
     let mut p = phone();
     let scene = p.open(Page::Gestures.index());
-    let surface = theme(false).colors.surface;
+    let surface = default_theme(false).colors.surface;
     // The drag card is the last card on the page.
     let card = *page_quads(&scene, surface).last().expect("the drag card");
     let (cx, cy) = (card[0] + card[2] / 2.0, card[1] + card[3] / 2.0);
@@ -808,7 +830,7 @@ fn gestures_page_card_springs_back() {
 fn motion_page_toggles_without_panicking() {
     let mut p = phone();
     let scene = p.open(Page::Motion.index());
-    let primary = theme(false).colors.primary;
+    let primary = default_theme(false).colors.primary;
     let boxes = quads(&scene, primary);
     // Three spring boxes, four tween dots, and the two Filled buttons.
     assert_eq!(boxes.len(), 9, "{boxes:?}");
@@ -837,7 +859,7 @@ const DRAWING: usize = 7;
 
 /// The chart's line: its segments' end points, in px, in order.
 fn chart_line(scene: &Scene) -> Vec<[f32; 4]> {
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let primary = to_linear_premul(default_theme(false).colors.primary);
     testing::instances(scene)
         .lines
         .iter()
@@ -886,7 +908,7 @@ fn drawing_page_draws_every_chart_dot_whole() {
     let mut p = phone();
     let scene = p.open(DRAWING);
     let new_data = tonal(&scene, false)[1];
-    let primary = to_linear_premul(theme(false).colors.primary);
+    let primary = to_linear_premul(default_theme(false).colors.primary);
     for seed in 1..=6 {
         let scene = if seed == 1 {
             p.settle()
@@ -1047,7 +1069,7 @@ fn the_drag_cards_release_is_capped_at_the_hosts_fling_speed() {
         p.app
             .set_fling_config(FlingConfig::new(FlingCurve::Spline, 20.0, max_speed));
         let scene = p.open(Page::Gestures.index());
-        let surface = theme(false).colors.surface;
+        let surface = default_theme(false).colors.surface;
         let card = *page_quads(&scene, surface).last().expect("the drag card");
         let (cx, cy) = (card[0] + card[2] / 2.0, card[1] + card[3] / 2.0);
         // Up and left at 5,000 dp/s: 40 dp every 8 ms.
@@ -1082,7 +1104,7 @@ fn back_button_lines_up_with_the_cards() {
     let mut p = phone();
     let page = p.open(Page::Gestures.index()); // Gestures: cards below the top bar
     let back = tonal(&page, false)[0];
-    let card_left = page_quads(&page, theme(false).colors.surface)
+    let card_left = page_quads(&page, default_theme(false).colors.surface)
         .iter()
         .map(|b| b[0])
         .fold(f32::MAX, f32::min);
@@ -1101,7 +1123,7 @@ fn back_button_lines_up_with_the_cards() {
 /// button an `Outline` hairline.
 fn is_field_box(q: &framebind_render::instances::QuadInstance) -> bool {
     [false, true].into_iter().any(|dark| {
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         [c.field_border, c.primary, c.danger]
             .into_iter()
             .any(|role| q.border == to_linear_premul(role))
@@ -1147,7 +1169,7 @@ mod accessibility {
     use accesskit::{Action, ActionRequest, Live, NodeId, Role, Toggled, TreeId, TreeUpdate};
     use framebind_core::testing;
     use framebind_core::{App, InputKind, Key, KeyEvent, Modifiers};
-    use framebind_widgets::theme;
+    use framebind_widgets::default_theme;
 
     use framebind_core::plugin::{Outgoing, PluginError, TestNative, Writer};
     use framebind_test::{Finder, TestApp};
@@ -1563,7 +1585,7 @@ mod accessibility {
         // Drawn as tinted masks, each size in its role's colour, with nothing refused.
         p.app.repaint_all();
         let scene = p.settle();
-        let colors = theme(false).colors;
+        let colors = default_theme(false).colors;
         for (size, role) in crate::drawing::ICON_SIZES {
             let px = (size * SCALE).round();
             let px = px + px % 2.0;
@@ -1677,7 +1699,7 @@ mod accessibility {
 
         // The drag card is one stop that moves to the centre and springs back, as if dragged
         // there and let go: from a service's click, and from Tab then Enter on a keyboard.
-        let surface = theme(false).colors.surface;
+        let surface = default_theme(false).colors.surface;
         let card = *page_quads(&scene, surface).last().expect("the drag card");
         let centres = |p: &mut Phone| {
             let moved = *page_quads(&p.frame().expect("the card moves"), surface)

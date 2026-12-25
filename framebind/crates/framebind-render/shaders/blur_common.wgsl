@@ -1,18 +1,19 @@
-// Shared by the glass pass's two blur shaders: build.rs prepends this file
-// textually to blur_down.wgsl and blur_up.wgsl, and to nothing else (they do
-// not take common.wgsl). Each pass draws one triangle over its target and
+// Shared by the glass pass's blur shaders: build.rs prepends this file
+// textually to blur_shrink.wgsl, blur_down.wgsl and blur_up.wgsl, and to nothing
+// else (they do not take common.wgsl). Each pass draws one triangle over its target and
 // reads its source level through bilinear taps; the taps and their weights
-// are the level plan's (src/glass/levels.rs, DOWN_TAPS and UP_TAPS).
+// are the blur ladder's (src/glass/levels.rs, DOWN_TAPS and UP_TAPS), whole
+// source texels from the output pixel's centre, so every bilinear weight is a
+// multiple of 1/4.
 
 // The pass's parameters, 32 bytes.
 struct BlurParams {
     // The source level's size in texels: a tap's position is divided by it
     // for the sampler's normalised coordinates.
     source_size: vec2<f32>,
-    // The tap offset in source texels, a whole number of half texels (the
-    // level plan's), so every bilinear weight is a multiple of 1/4.
-    offset: f32,
-    reserved: f32,
+    // Where the page's corner lies from twice the target's, in page pixels; only
+    // blur_shrink.wgsl reads it.
+    page_origin: vec2<f32>,
     // The region of the source the taps stay in, in texels: left, top, right,
     // bottom. A tap is clamped half a texel inside it, so the filter reads only
     // the region's texels, as a clamp-to-edge sampler reads a whole texture.

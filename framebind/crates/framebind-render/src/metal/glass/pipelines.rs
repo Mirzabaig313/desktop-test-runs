@@ -1,29 +1,35 @@
 //! The glass pass's MSL and the pipelines made from it: the glass surface, each kind's backdrop
-//! variant, and the blur's two passes.
+//! variant, the shrink and the blur's two passes.
 
 use objc2::rc::Retained;
-use objc2_metal::{MTLDevice, MTLPixelFormat, MTLRenderPipelineDescriptor};
+use objc2::runtime::ProtocolObject;
+use objc2_metal::{
+    MTLDevice, MTLPixelFormat, MTLRenderPipelineDescriptor, MTLSamplerMinMagFilter, MTLSamplerState,
+};
 
 use super::super::device::Device;
 use super::super::device_error;
 use super::super::layout::vertex_descriptor;
 use super::super::pipelines::{
-    PipelineState, compile_library, entry_point, layout_of, make_pipeline,
+    PipelineState, compile_library, entry_point, layout_of, make_pipeline, make_sampler,
 };
-use super::targets::LEVEL_FORMAT;
+use super::targets::{DRAWN_FORMAT, LEVEL_FORMAT};
 use crate::backend::RenderError;
-use crate::glass::Pass;
+use crate::glass::{DEEPEST_LEVEL, Pass};
 use crate::scene::Kind;
 
-/// The MSL of the blur's down pass, which `build.rs` writes on an Apple target.
+/// The MSL of the pass that shrinks a page to half size, which `build.rs` writes on an Apple target.
+const BLUR_SHRINK_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/blur_shrink.metal"));
+
+/// The MSL of the blur's down pass.
 const BLUR_DOWN_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/blur_down.metal"));
 
 /// The MSL of the up pass.
 const BLUR_UP_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/blur_up.metal"));
 
 /// The MSL of the glass surface (`glass.wgsl`), drawn in the main pass from `GLASS_LAYOUT`'s
-/// instances: texture slot `ATLAS_TEXTURE` is its backdrop target, sampler slot `LINEAR_SAMPLER` the
-/// linear sampler.
+/// instances: texture slot `ATLAS_TEXTURE` is its backdrop target, `LIGHT_BLUR_TEXTURE` and
+/// `WIDE_BLURS_TEXTURE` its blurs, sampler slot `LINEAR_SAMPLER` the pass's own sampler.
 pub(crate) const GLASS_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/glass.metal"));
 
 /// The MSL of each kind's backdrop variant (`shaders/backdrop.rs`), in the ring's kind order. Each
@@ -57,7 +63,9 @@ pub(crate) struct GlassPipelines {
     surface: Retained<PipelineState>,
     /// In [`BACKDROP_MSL`]'s order.
     backdrop: Vec<Retained<PipelineState>>,
+    shrink: Retained<PipelineState>,
     down: Retained<PipelineState>,
+    sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
     up: Retained<PipelineState>,
 }
 
@@ -91,7 +99,7 @@ fn instance_pipeline(
 }
 
 impl GlassPipelines {
-    /// Compiles the eight libraries and makes a pipeline of each, the surface's for a main pass of
+    /// Compiles the nine libraries and makes a pipeline of each, the surface's for a main pass of
     /// `format`. A compile error is `Device` with its code.
     pub(crate) fn new(
         device: &Device,
@@ -99,19 +107,26 @@ impl GlassPipelines {
     ) -> Result<GlassPipelines, RenderError> {
         let backdrop = BACKDROP_MSL
             .iter()
-            .map(|&variant| instance_pipeline(device, variant, LEVEL_FORMAT))
+            .map(|&variant| instance_pipeline(device, variant, DRAWN_FORMAT))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(GlassPipelines {
             surface: instance_pipeline(device, (Kind::Glass, GLASS_MSL), format)?,
             backdrop,
+            shrink: blur_pipeline(device, BLUR_SHRINK_MSL)?,
             down: blur_pipeline(device, BLUR_DOWN_MSL)?,
             up: blur_pipeline(device, BLUR_UP_MSL)?,
+            sampler: make_sampler(device, MTLSamplerMinMagFilter::Linear, DEEPEST_LEVEL - 1)?,
         })
     }
 
     /// The pipeline of a glass surface in the main pass.
     pub(super) fn surface(&self) -> &PipelineState {
         &self.surface
+    }
+
+    /// The sampler a glass surface reads its rungs with: linear within a mip level and between two.
+    pub(super) fn sampler(&self) -> &ProtocolObject<dyn MTLSamplerState> {
+        &self.sampler
     }
 
     /// The pipeline that draws `kind` into a backdrop: glass as its fallback quad. `None` for a
@@ -123,6 +138,11 @@ impl GlassPipelines {
         };
         let at = BACKDROP_MSL.iter().position(|&(k, _)| k == kind)?;
         self.backdrop.get(at).map(|state| &**state)
+    }
+
+    /// The pipeline of the pass that shrinks a page.
+    pub(super) fn shrink(&self) -> &PipelineState {
+        &self.shrink
     }
 
     /// The pipeline of a blur pass.

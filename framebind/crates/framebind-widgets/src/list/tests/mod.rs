@@ -22,8 +22,7 @@ mod inset;
 mod kept_row;
 mod measured;
 
-const FONT: &[u8] =
-    include_bytes!("../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const MS: i64 = 1_000_000;
 const ROW: f32 = 100.0;

@@ -128,19 +128,17 @@ instances/mod.rs: ColorGlyphInstance.bounds
 instances/mod.rs: ColorGlyphInstance.clip
 instances/mod.rs: ColorGlyphInstance.opacity
 instances/mod.rs: ColorGlyphInstance.uv
-instances/mod.rs: GlassInstance.bands
 instances/mod.rs: GlassInstance.border
 instances/mod.rs: GlassInstance.border_width
 instances/mod.rs: GlassInstance.bounds
 instances/mod.rs: GlassInstance.clip
 instances/mod.rs: GlassInstance.fallback
-instances/mod.rs: GlassInstance.filter
-instances/mod.rs: GlassInstance.highlight_alpha
-instances/mod.rs: GlassInstance.highlight_at
-instances/mod.rs: GlassInstance.highlight_width_px
+instances/mod.rs: GlassInstance.lens_rim
 instances/mod.rs: GlassInstance.opacity
 instances/mod.rs: GlassInstance.radii
-instances/mod.rs: GlassInstance.tint
+instances/mod.rs: GlassInstance.rim_c
+instances/mod.rs: GlassInstance.rim_mix
+instances/mod.rs: GlassInstance.tone
 instances/mod.rs: GlyphInstance.bounds
 instances/mod.rs: GlyphInstance.clip
 instances/mod.rs: GlyphInstance.color
@@ -252,32 +250,31 @@ scene/glass.rs: Glass.border_width
 scene/glass.rs: Glass.bounds
 scene/glass.rs: Glass.fallback
 scene/glass.rs: Glass.fallback_only
-scene/glass.rs: Glass.glow
-scene/glass.rs: Glass.highlight
-scene/glass.rs: Glass.highlight_width_px
-scene/glass.rs: Glass.lens_px
-scene/glass.rs: Glass.lift
+scene/glass.rs: Glass.lens
+scene/glass.rs: Glass.mix
 scene/glass.rs: Glass.opacity
 scene/glass.rs: Glass.radii
-scene/glass.rs: Glass.saturation
-scene/glass.rs: Glass.specular
-scene/glass.rs: Glass.tint
-scene/glass.rs: GlassBand.alpha
-scene/glass.rs: GlassBand.width_px
-scene/glass.rs: GlassLift.brightness
-scene/glass.rs: GlassLift.contrast
-scene/glass.rs: GlassStop.alpha
-scene/glass.rs: GlassStop.position
+scene/glass.rs: Glass.rim
+scene/glass.rs: Glass.sharp_px
+scene/glass.rs: Glass.tone
+scene/glass.rs: Glass::is_drawable
+scene/glass.rs: GlassLens.band_px
+scene/glass.rs: GlassLens.blur_share
+scene/glass.rs: GlassLens.curve_px
+scene/glass.rs: GlassRim.floor
+scene/glass.rs: GlassRim.glow
+scene/glass.rs: GlassRim.glow_px
+scene/glass.rs: GlassRim.line
+scene/glass.rs: GlassRim.line_px
+scene/glass.rs: GlassRim.side_power
 scene/glass.rs: Scene::glass_reach
 scene/glass.rs: Scene::push_glass
 scene/glass.rs: const MAX_GLASS_BAND_PX
 scene/glass.rs: const MAX_GLASS_BLUR_PX
-scene/glass.rs: const MAX_GLASS_LIFT
-scene/glass.rs: const MAX_GLASS_SATURATION
+scene/glass.rs: const MAX_GLASS_TONE
 scene/glass.rs: struct Glass
-scene/glass.rs: struct GlassBand
-scene/glass.rs: struct GlassLift
-scene/glass.rs: struct GlassStop
+scene/glass.rs: struct GlassLens
+scene/glass.rs: struct GlassRim
 scene/mod.rs: Batch.kind
 scene/mod.rs: Batch.range
 scene/mod.rs: ColorGlyph.bounds
@@ -339,13 +336,11 @@ scene/mod.rs: struct Scene
 scene/mod.rs: struct SceneMark
 scene/mod.rs: struct Shadow
 scene/mod.rs: use glass::Glass
-scene/mod.rs: use glass::GlassBand
-scene/mod.rs: use glass::GlassLift
-scene/mod.rs: use glass::GlassStop
+scene/mod.rs: use glass::GlassLens
+scene/mod.rs: use glass::GlassRim
 scene/mod.rs: use glass::MAX_GLASS_BAND_PX
 scene/mod.rs: use glass::MAX_GLASS_BLUR_PX
-scene/mod.rs: use glass::MAX_GLASS_LIFT
-scene/mod.rs: use glass::MAX_GLASS_SATURATION
+scene/mod.rs: use glass::MAX_GLASS_TONE
 scene/mod.rs: use picture::Picture
 scene/picture.rs: Picture.bounds
 scene/picture.rs: Picture.generation

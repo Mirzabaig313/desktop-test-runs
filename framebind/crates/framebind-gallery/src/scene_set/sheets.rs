@@ -5,7 +5,7 @@ use framebind_core::{
     BuildCx, Dimension, ElementId, LayoutStyle, Offsets, Position, Signal, View, Visual,
 };
 use framebind_widgets::{
-    ColorRole, DialogMotion, SPACE, TypeRole, button, column, dialog, text, theme,
+    ColorRole, DialogMotion, SPACE, TypeRole, button, column, default_theme, dialog, text,
 };
 
 use super::{Controls, feed, root};
@@ -72,7 +72,7 @@ fn sheet(shown: Signal<bool>, opens: Option<Signal<bool>>) -> impl View {
             Visual::default().background(
                 shown
                     .get()
-                    .then(|| theme(dark.get()).colors.get(ColorRole::Surface)),
+                    .then(|| default_theme(dark.get()).colors.get(ColorRole::Surface)),
             )
         });
         cx.bind_children(e, move |cx| {

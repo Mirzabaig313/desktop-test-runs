@@ -13,7 +13,8 @@ use super::atlas;
 use super::glass::GlassPass;
 use super::pipelines::Pipelines;
 use super::pipelines::slots::{
-    ATLAS_TEXTURE, INSTANCE_BUFFER, LINEAR_SAMPLER, NEAREST_SAMPLER, PUSH_BUFFER,
+    ATLAS_TEXTURE, INSTANCE_BUFFER, LIGHT_BLUR_TEXTURE, LINEAR_SAMPLER, NEAREST_SAMPLER,
+    PUSH_BUFFER, WIDE_BLURS_TEXTURE,
 };
 use crate::backend::{Atlas, RenderError};
 use crate::draw_plan::{DrawPlan, FrameLayout, PipelineRef, Step, plan_draws};
@@ -25,8 +26,8 @@ use crate::pipelines::{PUSH_CONSTANT_BYTES, PipelineSet};
 use crate::scene::Batch;
 
 /// The push block of `common.wgsl`, as naga's MSL declares it: the viewport and the atlas size
-/// as `f32` pairs, the batch's sequence base, 12 reserved bytes, then the backdrop map (the surface
-/// position of the target's corner and the surface px to a target pixel) and 4 reserved bytes.
+/// as `f32` pairs, the batch's sequence base, 12 reserved bytes, then the surface position of a
+/// backdrop target's corner and 8 reserved bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct PushBlock {
@@ -35,8 +36,7 @@ pub(crate) struct PushBlock {
     pub(super) sequence_base: u32,
     pub(super) reserved: [u32; 3],
     pub(super) surface_origin: [f32; 2],
-    pub(super) surface_scale: f32,
-    pub(super) reserved_end: u32,
+    pub(super) reserved_end: [u32; 2],
 }
 
 const _: () = assert!(size_of::<PushBlock>() == PUSH_CONSTANT_BYTES as usize);
@@ -52,8 +52,7 @@ impl PushBlock {
             sequence_base: 0,
             reserved: [0; 3],
             surface_origin: [0.0; 2],
-            surface_scale: 0.0,
-            reserved_end: 0,
+            reserved_end: [0; 2],
         }
     }
 }
@@ -181,7 +180,7 @@ fn bind(
 }
 
 /// Binds the glass pipeline, the ring array of the placed surfaces and the push block with the size of
-/// layer `layer`'s target, and that target with the linear sampler.
+/// layer `layer`'s target, and that target's rungs with the pass's sampler.
 fn bind_glass(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
@@ -194,15 +193,14 @@ fn bind_glass(
     let push = PushBlock::new(frame.viewport, [draw.size.w as f32, draw.size.h as f32]);
     encoder.setRenderPipelineState(draw.pipeline);
     set_instances(encoder, frame, array, &push);
-    // SAFETY: the target and the sampler outlive the command buffer, which retains what it uses
+    // SAFETY: the textures and the sampler outlive the command buffer, which retains what it uses
     // until it completes; the indices are the slot table's, far below Metal's 31 textures and 16
     // samplers.
     unsafe {
         encoder.setFragmentTexture_atIndex(Some(draw.backdrop), usize::from(ATLAS_TEXTURE));
-        encoder.setFragmentSamplerState_atIndex(
-            Some(frame.pipelines.linear()),
-            usize::from(LINEAR_SAMPLER),
-        );
+        encoder.setFragmentTexture_atIndex(Some(draw.light_blur), usize::from(LIGHT_BLUR_TEXTURE));
+        encoder.setFragmentTexture_atIndex(Some(draw.wide_blurs), usize::from(WIDE_BLURS_TEXTURE));
+        encoder.setFragmentSamplerState_atIndex(Some(draw.sampler), usize::from(LINEAR_SAMPLER));
     }
     Ok(())
 }

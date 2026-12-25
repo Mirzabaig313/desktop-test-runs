@@ -15,16 +15,23 @@ fn region_bytes_are_wiped_when_dropped() {
 }
 
 #[test]
-fn an_uploads_debug_shows_its_place_and_size_and_never_its_pixels() {
-    let grey = TextureUpload::region(Atlas::Grey, 1, 2, 3, 2, vec![201, 202, 203, 204, 205, 206]);
-    let color = TextureUpload::region(Atlas::Color, 4, 5, 1, 1, vec![211, 212, 213, 214]);
+fn upload_debug_hides_place_and_pixels() {
+    let grey = TextureUpload::region(
+        Atlas::Grey,
+        71,
+        72,
+        3,
+        2,
+        vec![201, 202, 203, 204, 205, 206],
+    );
+    let color = TextureUpload::region(Atlas::Color, 74, 75, 1, 1, vec![211, 212, 213, 214]);
     assert_eq!(
         format!("{grey:?}"),
-        "Region { x: 1, y: 2, w: 3, h: 2, data_len: 6 }"
+        "Region { w: 3, h: 2, data_len: 6, .. }"
     );
     assert_eq!(
         format!("{color:?}"),
-        "ColorRegion { x: 4, y: 5, w: 1, h: 1, data_len: 4 }"
+        "ColorRegion { w: 1, h: 1, data_len: 4, .. }"
     );
     let steps = vec![
         TextureUpload::resize(Atlas::Grey, 64),
@@ -35,6 +42,9 @@ fn an_uploads_debug_shows_its_place_and_size_and_never_its_pixels() {
     let shown = format!("{steps:?} {steps:#?}");
     for byte in (201..=206).chain(211..=214) {
         assert!(!shown.contains(&byte.to_string()), "{byte} is a pixel");
+    }
+    for place in [71, 72, 74, 75] {
+        assert!(!shown.contains(&place.to_string()), "{place} is a place");
     }
     assert!(shown.starts_with("[Resize(64), Region {"), "{shown}");
     assert!(shown.contains("ColorClear"));

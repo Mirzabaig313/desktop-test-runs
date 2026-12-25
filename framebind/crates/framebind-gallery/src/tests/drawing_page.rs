@@ -5,7 +5,7 @@
 use framebind_core::WidthClass;
 use framebind_render::color::to_linear_premul;
 use framebind_test::TestApp;
-use framebind_widgets::theme;
+use framebind_widgets::default_theme;
 
 use super::motion_page::{button, lines, page};
 use super::{SCALE, W};
@@ -82,7 +82,7 @@ fn the_theme_override_card_themes_one_button() {
     for dark in [false, true] {
         app.app_mut().set_system_dark(dark);
         app.settle();
-        let colors = theme(dark).colors;
+        let colors = default_theme(dark).colors;
         assert_eq!(
             button_fill(&mut app, plain),
             to_linear_premul(colors.primary_fill),

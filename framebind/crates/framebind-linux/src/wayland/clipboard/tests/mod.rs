@@ -501,16 +501,7 @@ fn field(cx: &mut BuildCx, buffer: Signal<EditBuffer>) -> ElementId {
         || EditColors::new(INK, INK, INK),
     );
     let config = || InputConfig::new(InputKind::Text, EnterAction::Done, false, Capitalize::None);
-    cx.text_input(
-        id,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(config),
-            on_action: None,
-            on_menu: None,
-        },
-    );
+    cx.text_input(id, TextInputConfig::new(editable, buffer, config));
     id
 }
 

@@ -18,7 +18,7 @@ use framebind_core::plugin::{
 };
 
 /// The demo plugin's channel.
-pub const CHANNEL: Channel = Channel::new("framebind.demo");
+pub const CHANNEL: Channel = Channel::plain("framebind.demo");
 
 const DEVICE_INFO: u32 = 1;
 const FAIL: u32 = 2;

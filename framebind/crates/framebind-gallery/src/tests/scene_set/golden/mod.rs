@@ -297,6 +297,11 @@ fn themes_change_the_image_not_the_geometry() {
         for cost in [&mut same, &mut other] {
             cost.shadow.area_px = 0.0;
             cost.outside_clip.area_px = 0.0;
+            // The fitted glass blurs by another sigma in each theme, so its reach differs, and with
+            // it what the backdrop holds and how much is blurred. The surfaces and their areas stay.
+            cost.glass.backdrop_instances = 0;
+            cost.glass.backdrop_area_px = 0.0;
+            cost.glass.blur_area_px = 0.0;
         }
         assert_eq!(same, other, "{key}: the same geometry in both themes");
         assert_eq!(light.size, dark.size, "{key}");

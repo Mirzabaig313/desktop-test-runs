@@ -18,7 +18,7 @@ use framebind_core::{
 };
 use framebind_render::backend::TextureUpload;
 use framebind_render::color::to_linear_premul;
-use framebind_widgets::theme;
+use framebind_widgets::default_theme;
 use std::cell::Cell;
 use std::sync::Mutex;
 
@@ -281,7 +281,7 @@ fn filled(d: &Drawn, c: framebind_core::Rgba) -> Vec<[f32; 4]> {
 /// same role but are small squares, whatever their number and order. The three segments are
 /// equal, so the last one's middle is five sixths of the way along the track.
 fn dark_segment(d: &Drawn) -> (f32, f32) {
-    let track = filled(d, theme(false).colors.segment_track)
+    let track = filled(d, default_theme(false).colors.segment_track)
         .into_iter()
         .max_by(|a, b| a[2].total_cmp(&b[2]))
         .expect("the home screen has a theme control");

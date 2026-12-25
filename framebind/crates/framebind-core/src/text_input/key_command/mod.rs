@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use framebind_text::Motion;
+use framebind_text::CaretMotion;
 
 // Named only by the doc links.
 #[cfg(doc)]
@@ -15,7 +15,7 @@ use super::{FieldKeyRules, Key, MenuAction, Modifiers};
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum KeyCommand {
     /// An [`EditBuffer::move_caret`], extending when the flag is set.
-    Move(Motion, bool),
+    Move(CaretMotion, bool),
     /// Lines down (up when negative), extending when the flag is set.
     Line(i32, bool),
     /// To the line's start (`false`) or end (`true`), extending when the second flag is set.
@@ -66,14 +66,14 @@ pub(crate) fn key_command(
     let shift = mods.shift;
     let word = mods.ctrl;
     Some(match key {
-        Key::Left if word => KeyCommand::Move(Motion::WordLeft, shift),
-        Key::Right if word => KeyCommand::Move(Motion::WordRight, shift),
-        Key::Left => KeyCommand::Move(Motion::Left, shift),
-        Key::Right => KeyCommand::Move(Motion::Right, shift),
+        Key::Left if word => KeyCommand::Move(CaretMotion::WordLeft, shift),
+        Key::Right if word => KeyCommand::Move(CaretMotion::WordRight, shift),
+        Key::Left => KeyCommand::Move(CaretMotion::Left, shift),
+        Key::Right => KeyCommand::Move(CaretMotion::Right, shift),
         Key::Up => KeyCommand::Line(-1, shift),
         Key::Down => KeyCommand::Line(1, shift),
-        Key::Home if word => KeyCommand::Move(Motion::Start, shift),
-        Key::End if word => KeyCommand::Move(Motion::End, shift),
+        Key::Home if word => KeyCommand::Move(CaretMotion::Start, shift),
+        Key::End if word => KeyCommand::Move(CaretMotion::End, shift),
         Key::Home => KeyCommand::Edge(false, shift),
         Key::End => KeyCommand::Edge(true, shift),
         Key::Backspace => KeyCommand::Backspace,

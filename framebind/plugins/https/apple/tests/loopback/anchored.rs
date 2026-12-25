@@ -1,5 +1,5 @@
 //! The cases that reach the server through the test-only trust (`with_lab_anchor`): built only
-//! with the feature `lab-anchor`.
+//! under `cfg(framebind_lab)`.
 
 use std::sync::Arc;
 

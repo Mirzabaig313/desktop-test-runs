@@ -12,7 +12,8 @@ use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 use super::{contrast, premul};
 use crate::soft::soft_theme;
 use crate::{
-    ColorRole, Look, MAX_SEGMENTS, SOFT, button, column, icons, segment, segmented, set_look, theme,
+    ColorRole, Look, MAX_SEGMENTS, SOFT, button, column, default_theme, icons, segment, segmented,
+    set_look,
 };
 
 const SCALE: f32 = 2.0;
@@ -83,7 +84,7 @@ fn key(app: &mut TestApp, key: Key) -> bool {
 
 /// The thumb's left edge in dp, from the quad drawn in the thumb's colour; `None` while none is.
 fn thumb_x(app: &TestApp, dark: bool) -> Option<f32> {
-    let want = premul(theme(dark).colors.segment_thumb);
+    let want = premul(default_theme(dark).colors.segment_thumb);
     testing::instances(app.scene())
         .quads
         .iter()
@@ -313,7 +314,7 @@ fn soft_draws_a_sunken_track_and_a_lifted_thumb() {
         let mut f = fixture();
         f.app.app_mut().set_system_dark(dark);
         f.app.settle();
-        let t = theme(dark);
+        let t = default_theme(dark);
         let (c, controls) = (t.colors, t.controls.segmented);
         let scene = testing::instances(f.app.scene());
         let track = scene
@@ -358,7 +359,7 @@ fn soft_draws_a_sunken_track_and_a_lifted_thumb() {
 #[test]
 fn labels_follow_the_choice_in_colour() {
     let f = fixture();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let colors = |f: &TestApp| -> Vec<[f32; 4]> {
         testing::instances(f.scene())
             .glyphs
@@ -375,7 +376,7 @@ fn labels_follow_the_choice_in_colour() {
 #[test]
 fn the_roles_read_in_both_themes() {
     for dark in [false, true] {
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         assert!(
             contrast(c.on_segment_track, c.segment_track) >= 4.5,
             "dark {dark}"

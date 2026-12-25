@@ -17,7 +17,7 @@ use crate::theme::Theme;
 const SLIDE: SpringConfig = SpringConfig::new(2000.0, 0.85);
 
 /// The slide while the user asked for less motion: 120 ms, no overshoot.
-const REDUCED_SLIDE: Tween = Tween::new(120.0, Easing::EaseOut);
+const REDUCED_SLIDE: Tween = Tween::new(120, Easing::EaseOut);
 
 /// The track's and the thumb's corner radius in dp: the look's button radius limited to half
 /// the height, and the thumb's the track's less the inset, so the two stay concentric.

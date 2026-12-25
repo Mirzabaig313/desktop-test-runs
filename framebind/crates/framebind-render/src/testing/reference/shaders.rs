@@ -48,10 +48,10 @@ use crate::scene::LINE_FEATHER_PAD;
 pub(crate) enum SurfacePx {
     /// `surface_px` of common.wgsl: the target is the surface.
     MainPass,
-    /// `surface_px` of the backdrop variants, with the numbers of the push block: the target holds
-    /// a part of the surface at half size.
+    /// `surface_px` of the backdrop variants: the target is a page, whose corner lies at this position on
+    /// the surface (the push block's `surface_origin`).
     #[cfg(any(test, feature = "glass"))]
-    Backdrop(crate::draw_plan::glass::SurfaceMap),
+    Page([f32; 2]),
 }
 
 impl SurfacePx {
@@ -61,69 +61,17 @@ impl SurfacePx {
         match self {
             SurfacePx::MainPass => position,
             #[cfg(any(test, feature = "glass"))]
-            SurfacePx::Backdrop(map) => {
-                [0, 1].map(|axis| position[axis] * map.scale + map.origin[axis])
-            }
+            SurfacePx::Page(origin) => [0, 1].map(|axis| position[axis] + origin[axis]),
         }
     }
 
-    /// The surface position of the target's corner, and how many surface pixels one target pixel is:
-    /// where the rasteriser finds a surface rectangle on the target, as `to_clip` places it.
-    pub(super) fn map(self) -> ([f64; 2], f64) {
+    /// The surface position of the target's corner, from which the rasteriser finds a surface rectangle
+    /// on the target, as `to_clip` places it.
+    pub(super) fn origin(self) -> [f64; 2] {
         match self {
-            SurfacePx::MainPass => ([0.0; 2], 1.0),
+            SurfacePx::MainPass => [0.0; 2],
             #[cfg(any(test, feature = "glass"))]
-            SurfacePx::Backdrop(map) => (map.origin.map(f64::from), f64::from(map.scale)),
-        }
-    }
-
-    /// Whether the pass keeps what is thinner than a target pixel, as the backdrop variants do: the
-    /// text `shaders/backdrop.rs` puts in the main pass's shaders, which the functions below copy.
-    fn is_backdrop(self) -> bool {
-        self != SurfacePx::MainPass
-    }
-
-    /// `quad` as the vertex stage of the pass reads it (`KEEP_THIN_QUAD` in the backdrop).
-    pub(super) fn quad(self, quad: &QuadInstance) -> QuadInstance {
-        let mut kept = *quad;
-        if !self.is_backdrop() {
-            return kept;
-        }
-        let mut share = 1.0;
-        for axis in 0..2 {
-            let (at, side) = (quad.bounds[axis], quad.bounds[axis + 2]);
-            if side < 2.0 {
-                kept.bounds[axis] = at + side * 0.5 - 1.5;
-                kept.bounds[axis + 2] = 2.0;
-            }
-            share *= (side * 0.5).clamp(0.0, 1.0);
-        }
-        kept.fill = quad.fill.map(|c| c * share);
-        kept.border = quad.border.map(|c| c * share);
-        kept
-    }
-
-    /// `line` as the vertex stage of the pass reads it (`KEEP_THIN_LINE` in the backdrop).
-    pub(super) fn line(self, line: &LineInstance) -> LineInstance {
-        let mut kept = *line;
-        if self.is_backdrop() {
-            kept.points = line.points.map(|v| v - 0.5);
-            kept.half_width = line.half_width.max(1.0);
-            kept.color = line.color.map(|c| c * line.half_width.min(1.0));
-        }
-        kept
-    }
-
-    /// The rectangle the vertex stage of the glyph shaders draws for a glyph of `bounds`: one pixel
-    /// more on the left and at the top in the backdrop variants.
-    pub(super) fn glyph_rect(self, bounds: [f32; 4]) -> Rect {
-        let [x, y, w, h] = bounds;
-        let more = if self.is_backdrop() { 1.0 } else { 0.0 };
-        Rect {
-            x: x - more,
-            y: y - more,
-            w: w + more,
-            h: h + more,
+            SurfacePx::Page(origin) => origin.map(f64::from),
         }
     }
 }
@@ -376,7 +324,6 @@ pub(crate) struct GlyphPositionVarying {
     color: [f32; 4],
     clip: [f32; 4],
     scaled: bool,
-    mean: bool,
 }
 
 /// `vs_main` of glyph_position.wgsl, for the flat outputs; `atlas_size` is the push constant,
@@ -392,7 +339,6 @@ pub(crate) fn glyph_position_vs_main(
         color: glyph.color,
         clip: glyph.clip,
         scaled: is_scaled(glyph.bounds, glyph.uv),
-        mean: false,
     }
 }
 
@@ -402,24 +348,7 @@ fn position_uv(bounds: [f32; 4], uv_rect: [f32; 4], position: [f32; 2]) -> [f32;
     [0, 1].map(|i| uv_rect[i] + (position[i] - bounds[i]) / bounds[i + 2] * uv_rect[i + 2])
 }
 
-/// `uv` as the `fs_main` of the glyphs' backdrop variants computes it: at the corner between the
-/// four surface pixels under the target pixel, held to the source rectangle.
-fn mean_uv(bounds: [f32; 4], uv_rect: [f32; 4], position: [f32; 2]) -> [f32; 2] {
-    [0, 1].map(|i| {
-        let share = ((position[i] + 0.5 - bounds[i]) / bounds[i + 2]).clamp(0.0, 1.0);
-        uv_rect[i] + share * uv_rect[i + 2]
-    })
-}
-
 impl GlyphPositionVarying {
-    /// The varying as the shaders of `pass` read it: the backdrop variants' `scaled` is always 1,
-    /// and they read the mean of the pixels under each target pixel.
-    pub(crate) fn in_pass(mut self, pass: SurfacePx) -> Self {
-        self.mean = pass.is_backdrop();
-        self.scaled |= self.mean;
-        self
-    }
-
     /// Whether the fragment stage samples with the linear sampler: the flat `scaled` output of
     /// `vs_main`.
     #[cfg(test)]
@@ -429,9 +358,6 @@ impl GlyphPositionVarying {
 
     /// The normalised atlas coordinates of the pixel centre `position`.
     pub(crate) fn uv_at(&self, position: [f32; 2]) -> [f32; 2] {
-        if self.mean {
-            return mean_uv(self.bounds, self.uv_rect, position);
-        }
         position_uv(self.bounds, self.uv_rect, position)
     }
 }
@@ -543,7 +469,6 @@ pub(crate) struct ColorGlyphPositionVarying {
     clip: [f32; 4],
     opacity: f32,
     scaled: bool,
-    mean: bool,
     color_factor: f32,
 }
 
@@ -560,19 +485,11 @@ pub(crate) fn color_glyph_position_vs_main(
         clip: glyph.clip,
         opacity: glyph.opacity,
         scaled: is_scaled(glyph.bounds, glyph.uv),
-        mean: false,
         color_factor: glyph.color_factor,
     }
 }
 
 impl ColorGlyphPositionVarying {
-    /// The varying as the shaders of `pass` write it, as [`GlyphPositionVarying::in_pass`].
-    pub(crate) fn in_pass(mut self, pass: SurfacePx) -> Self {
-        self.mean = pass.is_backdrop();
-        self.scaled |= self.mean;
-        self
-    }
-
     /// Whether the fragment stage samples with the linear sampler: the flat `scaled` output of
     /// `vs_main`.
     #[cfg(test)]
@@ -582,9 +499,6 @@ impl ColorGlyphPositionVarying {
 
     /// The normalised atlas coordinates of the pixel centre `position`.
     pub(crate) fn uv_at(&self, position: [f32; 2]) -> [f32; 2] {
-        if self.mean {
-            return mean_uv(self.bounds, self.uv_rect, position);
-        }
         position_uv(self.bounds, self.uv_rect, position)
     }
 }

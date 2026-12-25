@@ -182,7 +182,7 @@ fn due_timer_starts_a_fresh_count() {
     }
     let other = f.other;
     f.app.update(|| {
-        after(0.0, move || other.set(20.0));
+        after(0, move || other.set(20.0));
     });
     assert_eq!(f.frames_to_rest(), 1 + CONTINUED);
 }

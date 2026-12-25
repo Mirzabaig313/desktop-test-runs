@@ -17,8 +17,7 @@ use crate::{
 mod enabled_and_keyboard;
 mod modal;
 
-const FONT: &[u8] =
-    include_bytes!("../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const INK: Rgba = Rgba(20, 20, 20, 255);
 const SECOND_NS: i64 = 1_000_000_000;
@@ -76,16 +75,7 @@ fn field(cx: &mut BuildCx, buffer: Signal<EditBuffer>) -> ElementId {
             composing: INK,
         },
     );
-    cx.text_input(
-        text,
-        crate::TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(config),
-            on_action: None,
-            on_menu: None,
-        },
-    );
+    cx.text_input(text, crate::TextInputConfig::new(editable, buffer, config));
     text
 }
 

@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
-use framebind_layout::{Edges, Frame as LayoutFrame, LayoutStyle};
+use framebind_layout::{Edges, LayoutFrame, LayoutStyle};
 use framebind_render::color::Rgba;
 use framebind_render::report::FrameReport;
 use framebind_text::{IconData, TextStyle};

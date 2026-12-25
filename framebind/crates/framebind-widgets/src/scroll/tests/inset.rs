@@ -11,7 +11,9 @@ use framebind_test::{Finder, TestApp, heap};
 use super::super::bar::Thumb;
 use super::Scroll;
 use super::phase::flick;
-use crate::{ContentInset, ScrollBar, ScrollHandle, bars_inset, column, theme, virtual_list};
+use crate::{
+    ContentInset, ScrollBar, ScrollHandle, bars_inset, column, default_theme, virtual_list,
+};
 
 /// The test app's viewport height, in dp (1080 x 2400 px at 2.75).
 const VIEWPORT_DP: f32 = 2400.0 / 2.75;
@@ -150,7 +152,7 @@ fn bad_insets_are_zero() {
 /// start and ends above the bottom inset at the end.
 #[test]
 fn the_scroll_bar_ends_at_the_bars() {
-    let style = theme(false).controls.scroll_bar;
+    let style = default_theme(false).controls.scroll_bar;
     let (viewport, content) = (800.0, 4_000.0);
     let at = |offset| Thumb::place(offset, (viewport, content), (100.0, 80.0), &style);
     let first = at(0.0).expect("a thumb");
@@ -174,7 +176,7 @@ fn the_scroll_bar_ends_at_the_bars() {
 
 #[test]
 fn insets_that_fill_the_viewport_are_ignored() {
-    let style = theme(false).controls.scroll_bar;
+    let style = default_theme(false).controls.scroll_bar;
     let thumb = Thumb::place(0.0, (100.0, 4_000.0), (60.0, 60.0), &style).expect("a thumb");
     assert!(
         close(thumb.start, style.inset),

@@ -551,7 +551,7 @@ pub(crate) fn surface(lab: LabState, c: Choice) -> impl View {
             let keep = move |report| lab.last_run.set(Some(LastRun { choice: c, report }));
             SurfaceRun::Frames(new_run(report, keep))
         };
-        after(0.0, move || {
+        after(0, move || {
             apply_steps(c, controls, scale);
             surface_run.start();
         });

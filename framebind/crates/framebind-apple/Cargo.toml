@@ -26,10 +26,10 @@ name = "framebind_apple"
 crate-type = ["rlib"]
 
 [dependencies]
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-host = { path = "../framebind-host", version = "0.1.0" }
-framebind-render = { path = "../framebind-render", version = "0.1.0" }
-framebind-text = { path = "../framebind-text", version = "0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-host = { path = "../framebind-host", version = "=0.1.0" }
+framebind-render = { path = "../framebind-render", version = "=0.1.0" }
+framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # Wipes a copy request's text and the keyboard text the host holds, as `framebind-android` does.
 zeroize.workspace = true
 

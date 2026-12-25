@@ -307,38 +307,36 @@ fn line_attributes_match_rust_struct() {
     assert_eq!(size_of::<LineInstance>(), 64);
 }
 
-/// The glass surface's vertex inputs are `GlassInstance`'s bytes in order up to the paint-order
-/// number: the highlight's ten floats and the two widths are three vectors here, and the last two
-/// inputs, the darken factor and the place's origin, are crate-private.
+/// The glass surface's vertex inputs are `GlassInstance`'s bytes in order up to the opacity, with no
+/// gap; the fallback, the paint-order number and the flags behind it are read by no shader. The
+/// place and its origin are crate-private.
 #[test]
 fn glass_attributes_match_rust_struct() {
-    let stops = offset_of!(GlassInstance, highlight_at);
-    assert_eq!(offset_of!(GlassInstance, highlight_alpha), stops + 20);
-    assert_eq!(offset_of!(GlassInstance, highlight_width_px), stops + 40);
-    assert_eq!(offset_of!(GlassInstance, border_width), stops + 44);
-    let filter = offset_of!(GlassInstance, filter);
+    let border_width = offset_of!(GlassInstance, border_width);
+    let fallback = offset_of!(GlassInstance, fallback);
     let fields = [
         ("bounds", offset_of!(GlassInstance, bounds), 16),
         ("radii", offset_of!(GlassInstance, radii), 16),
-        ("tint", offset_of!(GlassInstance, tint), 16),
-        ("fallback", offset_of!(GlassInstance, fallback), 16),
         ("border", offset_of!(GlassInstance, border), 16),
         ("clip", offset_of!(GlassInstance, clip), 16),
-        ("stops_a", stops, 16),
-        ("stops_b", stops + 16, 16),
-        ("stops_c", stops + 32, 16),
-        // The place, the crate-private field before the bands.
-        ("backdrop", offset_of!(GlassInstance, bands) - 16, 16),
-        ("bands", offset_of!(GlassInstance, bands), 16),
-        ("filters", filter, 16),
-        ("color_factor", filter + 16, 4),
-        ("backdrop_origin", filter + 20, 4),
+        ("tone", offset_of!(GlassInstance, tone), 16),
+        ("lens_rim", offset_of!(GlassInstance, lens_rim), 16),
+        ("rim_c", offset_of!(GlassInstance, rim_c), 16),
+        ("rim_mix", offset_of!(GlassInstance, rim_mix), 16),
+        ("backdrop", offset_of!(GlassInstance, rim_mix) + 16, 16),
+        ("border_width", border_width, 4),
+        ("color_factor", border_width + 4, 4),
+        ("backdrop_origin", border_width + 8, 4),
         ("opacity", offset_of!(GlassInstance, opacity), 4),
+        ("sharp_read", border_width + 16, 4),
+        ("blurred_read", border_width + 20, 4),
+        ("blurred_bend", border_width + 24, 4),
     ];
-    // The paint-order number and the flags lie between the last two, read by no shader.
+    assert_eq!(offset_of!(GlassInstance, opacity), border_width + 12);
+    assert_eq!(fallback, border_width + 28);
     let attributes = vertex_attributes(&parse("glass"));
-    assert_matches_with_gap("glass", &attributes, &fields, 204, Some((200, 8)));
-    assert_eq!(size_of::<GlassInstance>(), 224);
+    assert_matches("glass", &attributes, &fields, 172);
+    assert_eq!(size_of::<GlassInstance>(), 208);
 }
 
 #[test]
@@ -349,7 +347,9 @@ fn glass_shader_is_flat_and_binds_its_target() {
         resource_bindings("glass", shader_source("glass")),
         [
             (0, 0, "backdrop_target".to_owned()),
-            (0, 2, "linear_sampler".to_owned())
+            (0, 2, "linear_sampler".to_owned()),
+            (0, 3, "light_blur".to_owned()),
+            (0, 4, "wide_blurs".to_owned())
         ]
     );
 }

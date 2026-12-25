@@ -113,6 +113,16 @@ impl Fake {
         state.sent[count - 1].handle
     }
 
+    /// [`wait_started`](Self::wait_started), and then until the half knows that task's handle.
+    /// From then on only the thread that records a reason cancels the task, so a test can say
+    /// which cancels came.
+    pub(super) fn wait_known(&self, count: usize) -> TaskHandle {
+        let task = self.wait_started(count);
+        let events = self.events(task).expect("a live task");
+        assert!(events.wait_handle(LONG), "the half knows task {count}");
+        task
+    }
+
     pub(super) fn with_sent<R>(&self, read: impl FnOnce(&[Sent]) -> R) -> R {
         read(&lock(&self.state).sent)
     }

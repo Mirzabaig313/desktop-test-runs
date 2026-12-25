@@ -14,14 +14,14 @@ use framebind_core::{
     after, signal, spring,
 };
 use framebind_widgets::{
-    ButtonVariant, ColorRole, RADIUS, SPACE, TypeRole, button, card, column, row, scroll_view,
-    spacer, text, theme,
+    ButtonVariant, ColorRole, RADIUS, SPACE, TypeRole, button, card, column, default_theme, row,
+    scroll_view, spacer, text,
 };
 
 use crate::{Gallery, card_header, count_line, top_bar};
 
 /// How long "long-pressed" shows, in ms.
-const HELD_MS: f32 = 1_000.0;
+const HELD_MS: u32 = 1_000;
 
 /// A release velocity (dp/s) for the spring: a coordinate that is not finite is 0, and a speed
 /// above `fling`'s `max_speed` (the host's fling speed, as a scroll view's release is capped
@@ -107,7 +107,7 @@ fn long_press_target() -> impl View {
             ..LayoutStyle::default()
         });
         cx.bind_visual(e, move || {
-            let c = theme(dark.get()).colors;
+            let c = default_theme(dark.get()).colors;
             Visual::default()
                 .background(if held.get() {
                     c.outline

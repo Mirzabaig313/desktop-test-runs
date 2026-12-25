@@ -51,13 +51,7 @@ fn form(text: &str) -> Form {
             );
             cx.text_input(
                 field,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(|| config(InputKind::Text)),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, || config(InputKind::Text)),
             );
             cx.bind_semantics(field, move || Semantics {
                 disabled: disabled.get(),

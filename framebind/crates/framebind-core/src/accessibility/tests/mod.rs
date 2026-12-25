@@ -17,8 +17,7 @@ use crate::{
     Visual, signal,
 };
 
-const FONT: &[u8] =
-    include_bytes!("../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 const INK: Rgba = Rgba(255, 255, 255, 255);
 const SECOND_NS: i64 = 1_000_000_000;
 
@@ -625,13 +624,9 @@ fn text_input_has_focus_action_and_no_text() {
             cx.on_tap(field, move || focus.set(Some(field)));
             cx.text_input(
                 field,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(|| config(InputKind::Secret { revealed: false })),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, || {
+                    config(InputKind::Secret { revealed: false })
+                }),
             );
             cx.set_children(root, &[field]);
             o.set(Some((field, focus)));
@@ -712,13 +707,7 @@ fn field(text: EditBuffer, kind: InputKind, mask: bool, layout: LayoutStyle) -> 
             let editable = cx.editable(e, buffer, masked, || false, colors);
             cx.text_input(
                 e,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || config(kind.get())),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, move || config(kind.get())),
             );
             cx.set_children(root, &[e]);
             o.set(Some((e, buffer, kind)));
@@ -1388,13 +1377,9 @@ fn text_change_behind_same_bullets_marks_the_tree() {
             let editable = cx.editable(e, buffer, || true, || false, colors);
             cx.text_input(
                 e,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(|| config(InputKind::Secret { revealed: true })),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, || {
+                    config(InputKind::Secret { revealed: true })
+                }),
             );
             cx.set_children(root, &[e]);
             o.set(Some((e, buffer)));
@@ -1490,13 +1475,9 @@ fn dead_buffer_of_revealed_secret_leaves_no_text() {
             let editable = cx.editable(e, buffer, || false, || false, colors);
             cx.text_input(
                 e,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(|| config(InputKind::Secret { revealed: true })),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, || {
+                    config(InputKind::Secret { revealed: true })
+                }),
             );
             cx.set_children(root, &[e]);
             o.set(Some((e, owner)));
@@ -1539,13 +1520,8 @@ fn text_input_watches_from_its_elements_scope() {
             let buffer = signal(EditBuffer::new("abc"));
             let kind = signal(InputKind::Text);
             let editable = cx.editable(e, buffer, || false, || false, colors);
-            let config = |editable| TextInputConfig {
-                editable,
-                buffer,
-                input_config: Box::new(move || config(kind.get())),
-                on_action: None,
-                on_menu: None,
-            };
+            let config =
+                |editable| TextInputConfig::new(editable, buffer, move || config(kind.get()));
             // Registered from a scope that goes before the element does.
             let brief = crate::create_scope(None);
             brief.run(|| cx.text_input(e, config(editable)));
@@ -1571,13 +1547,7 @@ fn text_input_watches_from_its_elements_scope() {
     app.with_cx(|cx| {
         cx.text_input(
             dead,
-            TextInputConfig {
-                editable,
-                buffer,
-                input_config: Box::new(|| config(InputKind::Text)),
-                on_action: None,
-                on_menu: None,
-            },
+            TextInputConfig::new(editable, buffer, || config(InputKind::Text)),
         );
     });
     assert_eq!(
@@ -1634,13 +1604,7 @@ fn scrolled_field(text: &str, multiline: bool, scroll: f32) -> (App, [ElementId;
             };
             cx.text_input(
                 field,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || config(kind)),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, move || config(kind)),
             );
             cx.set_children(viewport, &[editor]);
             cx.set_children(field, &[viewport]);
@@ -1986,13 +1950,7 @@ fn text_field(cx: &mut BuildCx, text: EditBuffer) -> (ElementId, Signal<EditBuff
     let editable = cx.editable(e, buffer, || false, || false, colors);
     cx.text_input(
         e,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(|| config(InputKind::Text)),
-            on_action: None,
-            on_menu: None,
-        },
+        TextInputConfig::new(editable, buffer, || config(InputKind::Text)),
     );
     (e, buffer)
 }
@@ -2710,13 +2668,7 @@ fn field_with_a_dead_buffer_refuses_focus() {
             let editable = cx.editable(e, buffer, || false, || false, colors);
             cx.text_input(
                 e,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(|| config(InputKind::Text)),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, || config(InputKind::Text)),
             );
             cx.set_children(root, &[e]);
             o.set(Some((e, owner, cx.env().focus)));

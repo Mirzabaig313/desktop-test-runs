@@ -7,7 +7,7 @@ use framebind_render::color::to_linear_premul;
 use framebind_render::geometry::Size;
 use framebind_render::scene::Kind;
 use framebind_render::testing::reference::{self, Image, ReferenceAtlases};
-use framebind_widgets::theme;
+use framebind_widgets::default_theme;
 
 use super::super::visible_parts;
 use super::{Shown, centre_span};
@@ -62,13 +62,16 @@ fn the_reference_renders_a_gallery_scene() {
         .flat_map(|y| (0..config.width_px).step_by(7).map(move |x| (x, y)))
         .find(|&(x, y)| !covered(x, y));
     let (x, y) = free.expect("the List leaves a pixel uncovered");
-    assert_eq!(image.pixel(x, y), bytes(theme(false).colors.background));
+    assert_eq!(
+        image.pixel(x, y),
+        bytes(default_theme(false).colors.background)
+    );
 }
 
 #[test]
 fn a_glyph_pixel_differs_from_the_background() {
     let (_, scene, fed) = list_top();
-    let colors = theme(false).colors;
+    let colors = default_theme(false).colors;
     let data = testing::instances(&scene);
     let fill = to_linear_premul(colors.surface);
     let row = data

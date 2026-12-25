@@ -122,7 +122,7 @@ fn a_blocking_call_times_out_and_cancels() {
 fn blocking_calls_without_a_native_side_or_over_the_limit_fail_at_once() {
     let mut app = app();
     let blocking = app.update(|| ECHO.blocking());
-    let small = app.update(|| Channel::new("t").max_message(1).blocking());
+    let small = app.update(|| Channel::plain("t").max_message(1).blocking());
     let caller = thread::spawn(move || {
         (
             blocking.call(1, vec![], Duration::from_secs(30)),

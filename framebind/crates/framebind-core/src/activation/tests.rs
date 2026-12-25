@@ -14,7 +14,7 @@ use crate::{
     PointerPhase, Scope, Signal, Visual, create_scope, effect, memo, signal,
 };
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const MS: i64 = 1_000_000;
 

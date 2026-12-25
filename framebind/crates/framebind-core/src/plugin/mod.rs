@@ -29,7 +29,7 @@ pub use bridge::{
     MAX_HELD_CALLS, MAX_PENDING_CALLS, MAX_PENDING_EVENTS, NativeSide, Outgoing, PluginBridge,
     PluginError,
 };
-pub use channel::{CallHandle, Channel};
+pub use channel::{CallHandle, Channel, ListenHandle};
 pub(crate) use channel::{Delivered, PluginUi, plugin_ui};
 pub use codec::{DecodeError, Reader, Writer};
 pub use half::{
@@ -39,6 +39,9 @@ pub use half::{
 pub use payload::Payload;
 pub use permission::PermissionState;
 pub use testing::TestNative;
+/// The wrapper that wipes the bytes [`Payload::into_vec`] and [`HalfCall::take_payload`] return,
+/// named here so a plugin crate needs no dependency on `zeroize`.
+pub use zeroize::Zeroizing;
 
 #[cfg(test)]
 mod tests;

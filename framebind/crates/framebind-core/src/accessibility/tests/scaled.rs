@@ -125,13 +125,7 @@ fn editor_in_holder(cx: &mut BuildCx, text: &str) -> ElementId {
     let editable = cx.editable(e, buffer, || false, || false, colors);
     cx.text_input(
         e,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(|| config(InputKind::Text)),
-            on_action: None,
-            on_menu: None,
-        },
+        TextInputConfig::new(editable, buffer, || config(InputKind::Text)),
     );
     e
 }

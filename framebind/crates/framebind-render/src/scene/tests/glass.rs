@@ -3,14 +3,15 @@
 
 use super::*;
 use crate::alloc_count::heap_ops;
-use crate::glass::{level_plan, reach_px};
+use crate::glass::read_reach_px;
 use crate::instances::{GlassInstance, glass_fallback_of, glass_fallback_quad, quad_instance_of};
-use crate::test_support::glass_at;
+use crate::scene::{GlassLens, GlassRim, MAX_GLASS_TONE};
+use crate::test_support::{glass_at, lens_of};
 
-/// How far [`glass_at`]'s glass reaches past its bounds: the level plan's reach. Its lens reads
+/// How far [`glass_at`]'s glass reaches past its bounds: its blurred read's reach. Its lens reads
 /// inside the bounds.
 fn reach() -> f32 {
-    reach_px(level_plan(12.0))
+    read_reach_px(24.0)
 }
 
 const BAR: Rect = rect(0.0, 0.0, 100.0, 40.0);
@@ -129,6 +130,7 @@ fn lens_reads_under_the_clip() {
     let clip = rect(0.0, 0.0, 5.0, 40.0);
     let g = Glass {
         blur_px: 0.0,
+        sharp_px: 0.0,
         ..glass_at(BAR)
     };
     let reach_of = |g: &Glass| {
@@ -145,9 +147,12 @@ fn lens_reads_under_the_clip() {
     assert_eq!(
         reach_of(&narrow)[2],
         5.0 + 6.0 + 3.0,
-        "its lens is held to 3"
+        "its band is held to half the 12 px side"
     );
-    let lens_off = Glass { lens_px: 0.0, ..g };
+    let lens_off = Glass {
+        lens: lens_of(0.0),
+        ..g
+    };
     assert_eq!(reach_of(&lens_off)[2], 5.0 + 3.0);
     // Unclipped, the lens adds nothing: it reads inside the bounds.
     let whole = Scene::default().glass_reach(&g).expect("it shows");
@@ -155,20 +160,25 @@ fn lens_reads_under_the_clip() {
 }
 
 #[test]
-fn instance_holds_the_lens_to_a_quarter() {
-    // The bar is 40 px tall: a lens of 36 is 10 in the instance, one of 6 is as asked.
-    let lens_of = |lens_px: f32, bounds: Rect| {
+fn instance_holds_the_band_to_half() {
+    // The bar is 40 px tall: a band of 72 is 20 in the instance, one of 12 is as asked; the curve
+    // stays.
+    let lens_in = |lens_px: f32, bounds: Rect| {
         let mut s = Scene::default();
         s.push_glass(Glass {
-            lens_px,
+            lens: lens_of(lens_px),
             ..glass_at(bounds)
         });
-        testing::instances(&s).glass[0].filter[3]
+        let i = testing::instances(&s).glass[0];
+        [i.lens_rim[0], i.lens_rim[1]]
     };
-    assert_eq!(lens_of(36.0, BAR), 10.0);
-    assert_eq!(lens_of(6.0, BAR), 6.0);
-    assert_eq!(lens_of(36.0, rect(0.0, 0.0, 24.0, 300.0)), 6.0);
-    assert_eq!(lens_of(f32::INFINITY, rect(0.0, 0.0, 4e3, 4e3)), 256.0);
+    assert_eq!(lens_in(36.0, BAR), [20.0, 36.0]);
+    assert_eq!(lens_in(6.0, BAR), [12.0, 6.0]);
+    assert_eq!(lens_in(36.0, rect(0.0, 0.0, 24.0, 300.0)), [12.0, 36.0]);
+    assert_eq!(
+        lens_in(f32::INFINITY, rect(0.0, 0.0, 4e3, 4e3)),
+        [256.0, 256.0]
+    );
 }
 
 /// The edges of `r`: left, top, right, bottom.
@@ -181,7 +191,7 @@ fn glass_reach_is_what_the_push_records() {
     // Under a clip, with values the push clamps, and a fallback-only surface: the rectangle is
     // the extent the scene places the surface by, so a caller's answer cannot drift from it.
     let hostile = Glass {
-        lens_px: f32::INFINITY,
+        lens: lens_of(f32::INFINITY),
         blur_px: -4.0,
         ..glass_at(BAR)
     };
@@ -264,24 +274,15 @@ fn glass_outside_clip_or_empty_is_dropped() {
 
 #[test]
 fn nan_glass_is_dropped() {
-    let broken: [fn(&mut Glass); 19] = [
+    let broken: [fn(&mut Glass); 10] = [
         |g| g.bounds.x = f32::NAN,
         |g| g.bounds.h = f32::NAN,
         |g| g.radii[2] = f32::NAN,
         |g| g.border_width = f32::NAN,
         |g| g.blur_px = f32::NAN,
-        |g| g.lens_px = f32::NAN,
-        |g| g.saturation = f32::NAN,
-        |g| g.lift.contrast = f32::NAN,
-        |g| g.lift.brightness = f32::NAN,
-        |g| g.highlight[1].position = f32::NAN,
-        |g| g.highlight[3].alpha = f32::NAN,
-        |g| g.highlight[4].alpha = f32::NAN,
-        |g| g.highlight_width_px = f32::NAN,
-        |g| g.specular.width_px = f32::NAN,
-        |g| g.specular.alpha = f32::NAN,
-        |g| g.glow.width_px = f32::NAN,
-        |g| g.glow.alpha = f32::NAN,
+        |g| g.lens.band_px = f32::NAN,
+        |g| g.tone[1] = f32::NAN,
+        |g| g.rim.floor = f32::NAN,
         |g| g.opacity = f32::NAN,
         |g| g.bounds.w = f32::INFINITY,
     ];
@@ -307,19 +308,41 @@ fn nan_glass_is_dropped() {
 }
 
 #[test]
+fn only_glass_with_a_nan_is_not_drawable() {
+    // What [`Glass::is_drawable`] tells apart: numbers that drop the surface anywhere, and a clip that
+    // drops it here.
+    let nan = Glass {
+        tone: [0.0, f32::NAN, 0.0, 1.0],
+        ..glass_at(BAR)
+    };
+    let endless = glass_at(rect(0.0, f32::INFINITY, 10.0, 10.0));
+    let faded = Glass {
+        opacity: 0.0,
+        ..glass_at(BAR)
+    };
+    assert!([nan, endless, faded].iter().all(|g| !g.is_drawable()));
+    let mut s = Scene::default();
+    s.push_clip(rect(500.0, 500.0, 10.0, 10.0));
+    assert!(glass_at(BAR).is_drawable());
+    assert_eq!(s.glass_reach(&glass_at(BAR)), None);
+}
+
+#[test]
 fn negative_blur_is_none() {
     let mut s = Scene::default();
     s.push_glass(Glass {
         blur_px: -5.0,
-        lens_px: -3.0,
-        highlight_width_px: -2.0,
+        sharp_px: -1.0,
+        lens: lens_of(-3.0),
         ..glass_at(BAR)
     });
     let g = &s.glass[0].item;
-    assert_eq!((g.blur_px, g.lens_px), (0.0, 0.0));
-    assert_eq!(g.highlight_width_px, 0.0);
-    // The reach is the plan of no blur's: a shadow just past it joins.
-    let none = reach_px(level_plan(0.0));
+    assert_eq!(
+        (g.blur_px, g.lens.band_px, g.lens.curve_px),
+        (0.0, 0.0, 0.0)
+    );
+    // The reach is that of no blur: a shadow just past it joins.
+    let none = read_reach_px(0.0);
     s.push_shadow(shadow_at(rect(BAR.w + none + 1.0, 0.0, 1.0, 1.0), 0.0));
     assert!(s.layers.is_empty());
     s.push_shadow(shadow_at(rect(BAR.w + none - 1.0, 0.0, 1.0, 1.0), 0.0));
@@ -331,46 +354,24 @@ fn hostile_glass_values_are_clamped() {
     let mut s = Scene::default();
     let mut g = glass_at(BAR);
     g.blur_px = f32::INFINITY;
-    g.lens_px = f32::INFINITY;
-    g.saturation = 1e9;
-    g.lift = GlassLift {
-        contrast: f32::INFINITY,
-        brightness: -4.0,
-    };
+    g.lens = lens_of(f32::INFINITY);
     g.border_width = f32::INFINITY;
-    g.highlight_width_px = f32::INFINITY;
-    g.highlight[0] = GlassStop {
-        position: -2.0,
-        alpha: 7.0,
-    };
-    g.highlight[1] = GlassStop {
-        position: f32::INFINITY,
-        alpha: f32::NEG_INFINITY,
-    };
     g.opacity = f32::INFINITY;
-    g.specular = GlassBand {
-        width_px: -1.0,
-        alpha: 2.0,
-    };
-    g.glow = GlassBand {
-        width_px: 1e30,
-        alpha: -0.5,
-    };
     s.push_glass(g);
     let g = &s.glass[0].item;
     assert_eq!(g.blur_px, MAX_GLASS_BLUR_PX);
-    assert_eq!(g.lens_px, MAX_GLASS_BAND_PX);
-    assert_eq!(g.saturation, MAX_GLASS_SATURATION);
-    assert_eq!((g.lift.contrast, g.lift.brightness), (MAX_GLASS_LIFT, 0.0));
+    assert_eq!(
+        g.lens,
+        GlassLens {
+            band_px: 20.0,
+            curve_px: MAX_GLASS_BAND_PX,
+            blur_share: 1.0,
+        }
+    );
     assert_eq!(g.border_width, MAX_GLASS_BAND_PX);
-    assert_eq!(g.highlight_width_px, MAX_GLASS_BAND_PX);
-    assert_eq!((g.highlight[0].position, g.highlight[0].alpha), (0.0, 1.0));
-    assert_eq!((g.highlight[1].position, g.highlight[1].alpha), (1.0, 0.0));
-    assert_eq!((g.specular.width_px, g.specular.alpha), (0.0, 1.0));
     assert_eq!(g.opacity, 1.0);
-    assert_eq!((g.glow.width_px, g.glow.alpha), (MAX_GLASS_BAND_PX, 0.0));
     // The heaviest blur bounds the reach; the widest lens adds nothing to it.
-    let most = reach_px(level_plan(MAX_GLASS_BLUR_PX / 2.0));
+    let most = read_reach_px(MAX_GLASS_BLUR_PX);
     assert!(most.is_finite() && most < 1000.0, "{most}");
     s.push_shadow(shadow_at(rect(BAR.w + most + 1.0, 0.0, 1.0, 1.0), 0.0));
     assert!(s.layers.is_empty());
@@ -388,39 +389,27 @@ fn glass_bounds_hold_past_and_at() {
     };
     let past = pushed(Glass {
         blur_px: 300.0,
-        lens_px: 300.0,
+        lens: lens_of(300.0),
         border_width: 300.0,
-        saturation: 4.5,
-        lift: GlassLift {
-            contrast: 2.5,
-            brightness: 2.5,
-        },
         ..glass_at(BAR)
     });
     assert_eq!(
-        (past.blur_px, past.lens_px),
+        (past.blur_px, past.lens.curve_px),
         (MAX_GLASS_BLUR_PX, MAX_GLASS_BAND_PX)
     );
     assert_eq!(past.border_width, MAX_GLASS_BAND_PX);
-    assert_eq!(past.saturation, MAX_GLASS_SATURATION);
-    assert_eq!(
-        (past.lift.contrast, past.lift.brightness),
-        (MAX_GLASS_LIFT, MAX_GLASS_LIFT)
-    );
     let at = pushed(Glass {
         blur_px: 256.0,
-        lens_px: 256.0,
-        saturation: MAX_GLASS_SATURATION,
+        lens: lens_of(256.0),
         ..glass_at(BAR)
     });
-    assert_eq!((at.blur_px, at.lens_px), (256.0, 256.0));
+    assert_eq!((at.blur_px, at.lens.curve_px), (256.0, 256.0));
     // The bounds themselves, so a past value is held at 256, not at whatever the constants say.
     assert_eq!((MAX_GLASS_BLUR_PX, MAX_GLASS_BAND_PX), (256.0, 256.0));
     assert_eq!(
-        (past.blur_px, past.lens_px, past.border_width),
+        (past.blur_px, past.lens.curve_px, past.border_width),
         (256.0, 256.0, 256.0)
     );
-    assert_eq!(at.saturation, MAX_GLASS_SATURATION);
 }
 
 #[test]
@@ -460,6 +449,97 @@ fn own_shadow_after_apart_quad_joins_glass() {
         0,
         "the shadow is in the glass's layer"
     );
+}
+
+#[test]
+fn both_own_shadows_join_the_glass() {
+    // Two shadows of the bar, then the bar, with a quad apart from them earlier in the layer: both
+    // move to the glass's layer, so neither is in its backdrop. A card's own shadow, which the card
+    // covers, stays where it is.
+    let card = rect(0.0, 200.0, 100.0, 40.0);
+    let mut s = Scene::default();
+    s.push_shadow(shadow_at(card, 2.0));
+    s.push_quad(quad_at(card));
+    s.push_shadow(shadow_at(BAR, 6.0));
+    s.push_shadow(shadow_at(BAR, 0.5));
+    s.push_glass(glass_at(BAR));
+    assert_eq!(s.layers.len(), 1);
+    assert_eq!(
+        s.layers[0][Kind::Shadow.index()],
+        1,
+        "both are in the glass's layer"
+    );
+}
+
+#[test]
+fn an_outline_that_starts_a_layer_takes_the_shadow_along() {
+    // A header ends where the bar starts. The bar's shadow lies lower and meets no quad; its outline
+    // reaches up into the header and starts a layer. Both are the glass's own, a card's shadow before
+    // the header is not.
+    let bar = rect(0.0, 100.0, 300.0, 80.0);
+    let mut s = Scene::default();
+    s.push_shadow(shadow_at(rect(0.0, 0.0, 300.0, 100.0), 2.0));
+    s.push_quad(quad_at(rect(0.0, 0.0, 300.0, 100.0)));
+    s.push_shadow(shadow_at(rect(0.0, 110.0, 300.0, 80.0), 2.0));
+    let mark = s.mark();
+    s.push_shadow(shadow_at(rect(-0.5, 99.5, 301.0, 81.0), 0.35));
+    s.push_glass(glass_at(bar));
+    assert_eq!(s.layers.len(), 1);
+    assert_eq!(s.layers[0][Kind::Shadow.index()], 1, "both of the glass's");
+    let reach = s.glass_reach(&glass_at(bar)).expect("it shows");
+    let seen = s.glass_backdrop_instances(0, Bounds::of(reach));
+    assert_eq!(seen, 2, "the header and its shadow");
+    // The shadows keep their order, and each draws once.
+    let shadows: Vec<_> = s
+        .batches()
+        .into_iter()
+        .filter(|b| b.kind == Kind::Shadow)
+        .collect();
+    assert_eq!(shadows, [b(Kind::Shadow, 0, 1), b(Kind::Shadow, 1, 3)]);
+    // Taken back, the scene is as it was at the mark: the shadow joins the glass on its own.
+    s.rewind(mark);
+    assert!(s.layers.is_empty());
+    s.push_glass(glass_at(bar));
+    assert_eq!(s.layers[0][Kind::Shadow.index()], 1);
+}
+
+#[test]
+fn a_shadow_that_starts_a_layer_leaves_one_with_a_quad_after_it() {
+    // Only the shadows pushed right before it come along: one apart from everything, with a quad pushed
+    // after it, stays in its layer.
+    let header = rect(0.0, 0.0, 300.0, 100.0);
+    let mut s = Scene::default();
+    s.push_shadow(shadow_at(rect(500.0, 500.0, 10.0, 10.0), 2.0));
+    s.push_quad(quad_at(header));
+    s.push_shadow(shadow_at(header, 2.0));
+    assert_eq!(s.layers.len(), 1);
+    assert_eq!(s.layers[0][Kind::Shadow.index()], 1);
+}
+
+#[test]
+fn a_rewind_keeps_the_own_shadows() {
+    // What was pushed after the mark and taken back does not part the glass from its first shadow.
+    let mut s = Scene::default();
+    s.push_quad(quad_at(rect(300.0, 300.0, 10.0, 10.0)));
+    s.push_shadow(shadow_at(BAR, 6.0));
+    let mark = s.mark();
+    s.push_quad(quad_at(rect(320.0, 300.0, 10.0, 10.0)));
+    s.rewind(mark);
+    s.push_shadow(shadow_at(BAR, 0.5));
+    s.push_glass(glass_at(BAR));
+    assert_eq!(s.layers[0][Kind::Shadow.index()], 0);
+}
+
+#[test]
+fn shadow_before_other_content_stays_out() {
+    // Only the shadows pushed right before the glass are its own: one with a quad pushed after it
+    // stays in its layer, though the quad is apart from it.
+    let mut s = Scene::default();
+    s.push_shadow(shadow_at(BAR, 6.0));
+    s.push_quad(quad_at(rect(300.0, 300.0, 10.0, 10.0)));
+    s.push_shadow(shadow_at(BAR, 0.5));
+    s.push_glass(glass_at(BAR));
+    assert_eq!(s.layers[0][Kind::Shadow.index()], 1);
 }
 
 #[test]
@@ -524,17 +604,35 @@ fn glass_becomes_its_instance() {
     };
     assert_eq!(i.bounds, [0.0, 0.0, 100.0, 40.0]);
     assert_eq!(i.radii, [8.0; 4]);
-    assert_eq!(i.tint, dark(Rgba(255, 255, 255, 60)));
+    // The tone is not a colour: the darken reaches its lift through the factor.
+    assert_eq!(i.tone, [0.120, 0.923, -0.560, 0.95]);
     assert_eq!(i.fallback, dark(Rgba(240, 240, 240, 255)));
     assert_eq!(i.border, dark(Rgba(255, 255, 255, 90)));
     assert_eq!(i.clip, [0.0, 0.0, 300.0, 300.0]);
-    assert_eq!(i.highlight_at, [0.0, 0.22, 0.45, 0.78, 1.0]);
-    assert_eq!(i.highlight_alpha, [0.95, 0.3, 0.0, 0.0, 0.3]);
-    assert_eq!(i.highlight_width_px, 2.0);
-    assert_eq!(i.bands, [1.5, 0.9, 14.0, 0.45]);
-    assert_eq!(i.filter, [1.6, 1.0, 1.06, 6.0]);
+    assert_eq!(
+        i.lens_rim,
+        [12.0, 6.0, 1.0, 6.0],
+        "B, L, the line's and the glow's widths"
+    );
+    assert_eq!(
+        i.rim_c,
+        [55.1, 0.0, 20.4, 12.5],
+        "c_line, c_glow, then dark"
+    );
+    assert_eq!(
+        i.rim_mix,
+        [8.0, 0.1, 0.25, 0.4],
+        "side power, floor, a_dark, a_light"
+    );
     assert_eq!(i.border_width, 1.0);
-    assert_eq!(i.color_factor, k, "what the white bands are darkened by");
+    // Between rungs 0 and 1, and between 3 and 4 (a sigma of 24 px at 21.268 and 42.572).
+    assert!((i.sharp_read - 0.5144).abs() < 1e-3, "{}", i.sharp_read);
+    assert!((i.blurred_read - 3.0909).abs() < 1e-3, "{}", i.blurred_read);
+    assert_eq!(i.blurred_bend, 1.0);
+    assert_eq!(
+        i.color_factor, k,
+        "what the lift and the rim are darkened by"
+    );
     assert_eq!((i.backdrop, i.backdrop_origin), ([0.0; 4], 0));
     assert_eq!((i.sequence, i.flags, i.opacity), (0, 0, 1.0));
     // The fallback flag is in the instance's bytes.
@@ -644,5 +742,267 @@ fn the_fallback_fades_by_the_opacity() {
     assert_eq!(quad.border, Rgba(255, 255, 255, 45));
     let i = testing::instances(&s).glass[0];
     assert_eq!(i.opacity, 0.5);
-    assert_eq!(i.tint, to_linear_premul(Rgba(255, 255, 255, 60)));
+    assert_eq!(i.border, to_linear_premul(Rgba(255, 255, 255, 90)));
+}
+
+/// `g` as [`Scene::push_glass`] keeps it, or `None` when it drops it.
+fn kept(g: Glass) -> Option<Glass> {
+    let mut s = Scene::default();
+    s.push_glass(g);
+    s.glass.first().map(|c| c.item)
+}
+
+/// A rim that draws a line 1 px and a glow 6 px in, with levels for light and dark backdrops.
+const RIM: GlassRim = GlassRim {
+    line: [40.0, 10.0],
+    glow: [12.0, 3.0],
+    line_px: 1.0,
+    glow_px: 6.0,
+    side_power: 4.0,
+    floor: 0.1,
+};
+
+/// [`glass_at`] with every number of the model its own: a tone, a mix, a sharp read, a lens and a rim.
+fn modelled(bounds: Rect) -> Glass {
+    Glass {
+        tone: [0.02, 0.9, 0.1, 1.2],
+        mix: [0.6, 0.3],
+        sharp_px: 1.0,
+        lens: GlassLens {
+            band_px: 10.0,
+            curve_px: 8.0,
+            blur_share: 0.4,
+        },
+        rim: RIM,
+        ..glass_at(bounds)
+    }
+}
+
+#[test]
+fn hostile_glass_numbers_clamped() {
+    // A NaN in any of the model's numbers drops the surface, as one in the rest does.
+    let broken: [fn(&mut Glass); 17] = [
+        |g| g.tone[0] = f32::NAN,
+        |g| g.tone[2] = f32::NAN,
+        |g| g.tone[3] = f32::NAN,
+        |g| g.mix[0] = f32::NAN,
+        |g| g.mix[1] = f32::NAN,
+        |g| g.sharp_px = f32::NAN,
+        |g| g.lens.band_px = f32::NAN,
+        |g| g.lens.curve_px = f32::NAN,
+        |g| g.lens.blur_share = f32::NAN,
+        |g| g.rim.line[0] = f32::NAN,
+        |g| g.rim.line[1] = f32::NAN,
+        |g| g.rim.glow[0] = f32::NAN,
+        |g| g.rim.glow[1] = f32::NAN,
+        |g| g.rim.line_px = f32::NAN,
+        |g| g.rim.glow_px = f32::NAN,
+        |g| g.rim.side_power = f32::NAN,
+        |g| g.rim.floor = f32::NAN,
+    ];
+    for (i, broken) in broken.iter().enumerate() {
+        let mut g = modelled(BAR);
+        broken(&mut g);
+        assert_eq!(kept(g), None, "field {i} kept");
+    }
+    // Infinite and too large: each at its bound. B is held to half the 40 px side as well.
+    let high = kept(Glass {
+        tone: [f32::INFINITY, 1e9, f32::INFINITY, f32::INFINITY],
+        mix: [f32::INFINITY, 2.0],
+        sharp_px: f32::INFINITY,
+        blur_px: f32::INFINITY,
+        lens: GlassLens {
+            band_px: f32::INFINITY,
+            curve_px: f32::INFINITY,
+            blur_share: f32::INFINITY,
+        },
+        rim: GlassRim {
+            line: [f32::INFINITY, 300.0],
+            glow: [256.0, 1e30],
+            line_px: f32::INFINITY,
+            glow_px: 1e30,
+            side_power: f32::INFINITY,
+            floor: 2.0,
+        },
+        ..modelled(BAR)
+    })
+    .expect("kept");
+    let max = MAX_GLASS_TONE;
+    assert_eq!(high.tone, [max, max, max, max]);
+    assert_eq!(high.mix, [1.0, 1.0]);
+    assert_eq!(high.sharp_px, MAX_GLASS_BLUR_PX);
+    assert_eq!(high.blur_px, MAX_GLASS_BLUR_PX);
+    assert_eq!(
+        high.lens,
+        GlassLens {
+            band_px: 20.0,
+            curve_px: MAX_GLASS_BAND_PX,
+            blur_share: 1.0,
+        }
+    );
+    assert_eq!(high.rim.line, [255.0, 255.0]);
+    assert_eq!(high.rim.glow, [255.0, 255.0]);
+    assert_eq!(
+        (high.rim.line_px, high.rim.glow_px),
+        (MAX_GLASS_BAND_PX, MAX_GLASS_BAND_PX)
+    );
+    assert_eq!((high.rim.side_power, high.rim.floor), (16.0, 1.0));
+    // Negative and negative infinite: 0, but the tone's q0, q1 and q2, which may be negative,
+    // held to -4.
+    let low = kept(Glass {
+        tone: [f32::NEG_INFINITY, -9.0, -1.5, -1.0],
+        mix: [-1.0, f32::NEG_INFINITY],
+        sharp_px: -2.0,
+        blur_px: f32::NEG_INFINITY,
+        lens: GlassLens {
+            band_px: -3.0,
+            curve_px: 8.0,
+            blur_share: -1.0,
+        },
+        rim: GlassRim {
+            line: [-1.0, f32::NEG_INFINITY],
+            glow: [-5.0, -0.5],
+            line_px: 1.0,
+            glow_px: 6.0,
+            side_power: -2.0,
+            floor: f32::NEG_INFINITY,
+        },
+        ..modelled(BAR)
+    })
+    .expect("kept");
+    assert_eq!(low.tone, [-max, -max, -1.5, 0.0]);
+    assert_eq!((low.mix, low.sharp_px, low.blur_px), ([0.0, 0.0], 0.0, 0.0));
+    assert_eq!(
+        low.lens,
+        GlassLens {
+            band_px: 0.0,
+            curve_px: 8.0,
+            blur_share: 0.0,
+        }
+    );
+    assert_eq!((low.rim.line, low.rim.glow), ([0.0, 0.0], [0.0, 0.0]));
+    assert_eq!((low.rim.side_power, low.rim.floor), (0.0, 0.0));
+    // A lens of no curve draws no lens: its band is 0 too. A negative curve is no curve.
+    for curve_px in [0.0, -4.0, f32::NEG_INFINITY] {
+        let flat = kept(Glass {
+            lens: GlassLens {
+                band_px: 10.0,
+                curve_px,
+                blur_share: 0.4,
+            },
+            ..modelled(BAR)
+        })
+        .expect("kept");
+        assert_eq!(
+            flat.lens,
+            GlassLens {
+                band_px: 0.0,
+                curve_px: 0.0,
+                blur_share: 0.4,
+            },
+            "{curve_px}"
+        );
+    }
+    // A rim term of no width draws nothing: its two levels are 0, so the shader divides by no 0.
+    for width in [0.0, -1.0] {
+        let rim = kept(Glass {
+            rim: GlassRim {
+                line_px: width,
+                glow_px: width,
+                ..RIM
+            },
+            ..modelled(BAR)
+        })
+        .expect("kept")
+        .rim;
+        assert_eq!((rim.line, rim.glow), ([0.0, 0.0], [0.0, 0.0]), "{width}");
+        assert_eq!((rim.line_px, rim.glow_px), (0.0, 0.0));
+    }
+    // In range, each stays as it is.
+    assert_eq!(kept(modelled(BAR)), Some(modelled(BAR)));
+}
+
+#[test]
+fn reach_grows_by_bend_not_lens_bend() {
+    // The reach: the visible part grown by the band B, cut to the bounds, grown by how far the two
+    // reads reach. A clip keeps the bar's last 6 px, so the band reads under the part it
+    // hides. B, not two curves L: Clear's B is less than 2 L, Regular's more.
+    let bar = rect(0.0, 0.0, 300.0, 88.0);
+    let clip = rect(294.0, -50.0, 100.0, 200.0);
+    let at = |blur_px: f32, band_px: f32, curve_px: f32| Glass {
+        blur_px,
+        lens: GlassLens {
+            band_px,
+            curve_px,
+            blur_share: 0.0,
+        },
+        ..modelled(bar)
+    };
+    let regular = at(24.0, 24.64, 8.6);
+    let clear = at(2.0, 40.48, 28.16);
+    let no_blur = at(0.0, 30.0, 10.0);
+    let past_half = at(6.0, 100.0, 30.0);
+    for (name, g, band) in [
+        ("regular", regular, 24.64),
+        ("clear", clear, 40.48),
+        ("no blur", no_blur, 30.0),
+        ("held to half of 88", past_half, 44.0),
+    ] {
+        let mut s = Scene::default();
+        s.push_clip(clip);
+        let got = edges(s.glass_reach(&g).expect("it shows"));
+        let r = read_reach(&g);
+        let read_x0 = (294.0_f32 - band).max(0.0);
+        let want = [read_x0 - r, -r, 300.0 + r, 88.0 + r];
+        // The left and top edges are the reach's own numbers; the right and bottom ones come back
+        // through the rectangle's width and height, a rounding step away.
+        assert_eq!(got[..2], want[..2], "{name}");
+        for i in 2..4 {
+            assert!(
+                (got[i] - want[i]).abs() < 1e-3,
+                "{name}: {got:?} against {want:?}"
+            );
+        }
+    }
+}
+
+/// How far `g`'s read places are grown: as far as the wider of its two reads reaches, of those its mix
+/// shows.
+fn read_reach(g: &Glass) -> f32 {
+    let sharp = if g.mix == [0.0; 2] { 0.0 } else { g.sharp_px };
+    let blur = if g.mix == [1.0; 2] { 0.0 } else { g.blur_px };
+    read_reach_px(sharp).max(read_reach_px(blur))
+}
+
+#[test]
+fn reach_follows_both_reads() {
+    // The numbers themselves, so a change of the reach is seen: a read of no blur reaches 3 px (a
+    // texel's own footprint and the composite's filter), one of 5.228 px (rung 1) 14 px where its taps
+    // would reach 17, one of 24 px 60 and one of 60 px 150 (two and a half sigmas), and none more than
+    // the widest blur's taps.
+    let bar = rect(700.0, 700.0, 100.0, 40.0);
+    let at = |blur_px: f32, sharp_px: f32, mix: [f32; 2]| Glass {
+        blur_px,
+        sharp_px,
+        mix,
+        lens: lens_of(0.0),
+        ..glass_at(bar)
+    };
+    for (g, want) in [
+        (at(0.0, 2.0, [0.5, 0.5]), 3.0),
+        (at(5.228, 1.0, [0.5, 0.5]), 14.0),
+        (at(24.0, 1.0, [0.5, 0.5]), 60.0),
+        (at(60.0, 1.0, [0.5, 0.5]), 150.0),
+        // The sharp read is the wider one.
+        (at(4.0, 24.0, [0.5, 0.0]), 60.0),
+        // A read its mix shows nowhere reaches nothing.
+        (at(4.0, 24.0, [0.0, 0.0]), 10.0),
+        (at(60.0, 1.0, [1.0, 1.0]), 3.0),
+        (at(256.0, 1.0, [0.5, 0.5]), 606.0),
+    ] {
+        let got = Scene::default().glass_reach(&g).expect("it shows");
+        let what = format!("blur {}, sharp {}, {:?}", g.blur_px, g.sharp_px, g.mix);
+        assert_eq!([got.x, got.y], [700.0 - want, 700.0 - want], "{what}");
+        assert_eq!(want, read_reach(&g), "{what}");
+    }
 }

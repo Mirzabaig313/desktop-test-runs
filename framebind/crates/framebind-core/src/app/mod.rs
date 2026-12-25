@@ -32,11 +32,11 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
-use framebind_layout::{Frame as LayoutFrame, Measure, NodeId};
+use framebind_layout::{LayoutFrame, Measure, NodeId};
 use framebind_render::color::Rgba;
 use framebind_render::scene::{INSTANCE_KINDS, Scene};
 use framebind_text::hash::{FxBuildHasher, FxHashMap};
-use framebind_text::{EditBuffer, FirstDraws, Motion, TextPainter};
+use framebind_text::{CaretMotion, EditBuffer, FirstDraws, TextPainter};
 
 use crate::accessibility::{self, A11yIds, BuiltText, CachedText, FieldText, FocusOrder, Part};
 use crate::activation::{self, gated_target};
@@ -132,6 +132,7 @@ fn default_clear(dark: bool) -> Rgba {
 }
 
 /// One frame to draw.
+#[non_exhaustive]
 pub struct FrameOutput {
     /// What to draw, in physical pixels.
     pub scene: Scene,
@@ -2796,7 +2797,11 @@ impl App {
                     Some(to) => self.keyboard_edit(input, |b| select_to(b, anchor, to, extend)),
                     // Not painted yet: the text's own edge.
                     None => {
-                        let m = if end { Motion::End } else { Motion::Start };
+                        let m = if end {
+                            CaretMotion::End
+                        } else {
+                            CaretMotion::Start
+                        };
                         self.keyboard_edit(input, |b| b.move_caret(m, extend));
                     }
                 }
@@ -2835,9 +2840,9 @@ impl App {
         let Some((to, x)) = self.rt.enter(|| editable.line_motion(focus, lines, goal)) else {
             // Not painted yet: Up and Down at the first and last line go to the text's edges.
             let m = if lines < 0 {
-                Motion::Start
+                CaretMotion::Start
             } else {
-                Motion::End
+                CaretMotion::End
             };
             self.keyboard_edit(input, |b| b.move_caret(m, extend));
             return;

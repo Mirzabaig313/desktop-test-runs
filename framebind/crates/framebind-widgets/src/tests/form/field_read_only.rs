@@ -15,7 +15,7 @@ use framebind_core::{
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
 use crate::tests::premul;
-use crate::{column, secret_field, text_field, theme};
+use crate::{column, default_theme, secret_field, text_field};
 
 /// Long enough that the middle of the field is on the text.
 const TEXT: &str = "The quick brown fox jumps over the lazy dog and runs far away";
@@ -387,7 +387,7 @@ fn a_read_only_node_says_so_and_keeps_its_selection_action() {
 
 #[test]
 fn a_read_only_field_draws_as_an_editable_one_at_rest() {
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let (mut ro, plain) = (read_only(), fixture(Options::default()));
     let (a, b) = (ro.box_quad(), plain.box_quad());
     assert_eq!(a.fill, b.fill);

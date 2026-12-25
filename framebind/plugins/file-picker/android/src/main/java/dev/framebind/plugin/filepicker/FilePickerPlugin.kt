@@ -201,7 +201,7 @@ class FilePickerPlugin internal constructor(
          */
         const val MAX_MESSAGE_BYTES = 33_619_968
 
-        /** The Rust `Channel::sensitive`: a reply holds the file's bytes and name. */
+        /** The Rust `Channel::secret`: a reply holds the file's bytes and name. */
         const val SENSITIVE = true
 
         /** The largest picked file, 32 MiB. Rust twin `MAX_PICKED_FILE_BYTES`. */

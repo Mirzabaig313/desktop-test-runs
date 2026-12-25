@@ -5,7 +5,7 @@ use framebind_core::testing;
 use framebind_render::color::to_linear_premul;
 use framebind_render::instances::{GlyphInstance, QuadInstance};
 use framebind_render::scene::Kind;
-use framebind_widgets::{RADIUS, theme};
+use framebind_widgets::{RADIUS, default_theme};
 
 use super::super::accessibility::{holding, one, tree};
 use super::{
@@ -17,7 +17,7 @@ use crate::scene_set::{Config, SAFE_AREA, SceneId, form};
 
 /// The cards of a feed frame: `Surface` quads with the card's radius, in paint order.
 pub(super) fn cards(scene: &Scene, config: Config, dark: bool) -> Vec<(usize, QuadInstance)> {
-    let surface = to_linear_premul(theme(dark).colors.surface);
+    let surface = to_linear_premul(default_theme(dark).colors.surface);
     let radius = RADIUS.l * config.scale;
     let quads = testing::instances(scene).quads;
     quads
@@ -35,7 +35,7 @@ fn card_feed_draws_a_hairline_card_and_no_shadow() {
         let drawn = cards(scrolled, config, dark);
         assert!(drawn.len() >= 2, "cards are drawn");
         // Edges come from a 1 dp `Separator` line, and a resting card casts no shadow.
-        let line = to_linear_premul(theme(dark).colors.separator);
+        let line = to_linear_premul(default_theme(dark).colors.separator);
         for (_, card) in &drawn {
             assert_eq!(card.border, line, "{card:?}");
             assert_eq!(card.border_width, config.scale, "{card:?}");
@@ -58,7 +58,7 @@ fn a_dialog_draws_one_shadow_under_its_card() {
     at_every_config_and_theme(|config, dark| {
         let f = frames(SceneId::StackedSheets, config, dark);
         let dialog = named(&f, "dialog");
-        let t = theme(dark);
+        let t = default_theme(dark);
         let level = t.levels.overlay;
         let style = level.shadow.expect("a dialog casts a shadow");
         let fill = match t.materials.sheet {
@@ -97,7 +97,7 @@ fn a_dialog_draws_one_shadow_under_its_card() {
 /// The sheet: the `Surface` quad over the lower 60% of the surface, with its index.
 fn sheet(scene: &Scene, config: Config, dark: bool) -> Option<(usize, QuadInstance)> {
     let (w, h) = (config.width_px as f32, config.height_px as f32);
-    let surface = to_linear_premul(theme(dark).colors.surface);
+    let surface = to_linear_premul(default_theme(dark).colors.surface);
     let quads = testing::instances(scene).quads;
     quads.into_iter().enumerate().find(|(_, q)| {
         q.fill == surface
@@ -159,7 +159,7 @@ fn check_dialog_frame(scene: &Scene, config: Config, dark: bool) {
         paint_order(scene, Kind::Quad, s) < scrim_at,
         "the scrim is over the sheet"
     );
-    let t = theme(dark);
+    let t = default_theme(dark);
     let sheet = match t.materials.sheet {
         framebind_widgets::Material::Solid(role) => t.colors.get(role),
         _ => t.colors.surface,
@@ -226,7 +226,7 @@ fn the_panel_draws_at_point_nine_five() {
             );
         }
         // The panel's radius is the dialog's multiplied by the scale; no unscaled card has it.
-        let surface = to_linear_premul(theme(dark).colors.surface);
+        let surface = to_linear_premul(default_theme(dark).colors.surface);
         let radius = RADIUS.l * DIALOG_SCALE * config.scale;
         let panels: Vec<_> = instances
             .quads
@@ -295,6 +295,12 @@ fn bordered(scene: &Scene) -> Vec<(usize, QuadInstance)> {
         .collect()
 }
 
+/// Every field of each glyph, to compare: a glyph's `Debug` leaves its place and size out.
+fn glyph_fields(glyphs: &[GlyphInstance]) -> Vec<[[f32; 4]; 4]> {
+    let fields = |g: &GlyphInstance| [g.bounds, g.uv, g.color, g.clip];
+    glyphs.iter().map(fields).collect()
+}
+
 /// The quads of `b` whose index or content differs from `a`'s, after checking that the two
 /// have as many.
 fn differing_quads(a: &Scene, b: &Scene) -> Vec<usize> {
@@ -316,7 +322,7 @@ fn field_text(glyphs: &[GlyphInstance], field: [f32; 4]) -> Vec<GlyphInstance> {
 }
 
 fn check_form_frames(f: &super::Frames, config: Config, dark: bool) {
-    let colors = theme(dark).colors;
+    let colors = default_theme(dark).colors;
     let calm = named(f, "no focus");
     let fields = bordered(calm);
     assert_eq!(fields.len(), 3, "the three fields' borders");
@@ -351,7 +357,7 @@ fn check_form_frames(f: &super::Frames, config: Config, dark: bool) {
     // The caret frames differ by the caret quad's colour alone: it is in both, in one place in
     // the draw order, shown in Primary and hidden transparent.
     let on = testing::instances(named(f, "caret on"));
-    assert_eq!(format!("{:?}", on.glyphs), format!("{:?}", off.glyphs));
+    assert_eq!(glyph_fields(&on.glyphs), glyph_fields(&off.glyphs));
     assert_eq!(on.quads.len(), off.quads.len(), "the caret is in both");
     let differing: Vec<usize> = (0..on.quads.len())
         .filter(|&i| format!("{:?}", on.quads[i]) != format!("{:?}", off.quads[i]))
@@ -409,7 +415,7 @@ fn the_form_draws_borders_caret_and_masked_secret() {
 fn changed_quads(a: &Scene, b: &Scene) -> Vec<[f32; 4]> {
     let (ai, bi) = (testing::instances(a), testing::instances(b));
     assert_eq!(format!("{:?}", ai.shadows), format!("{:?}", bi.shadows));
-    assert_eq!(format!("{:?}", ai.glyphs), format!("{:?}", bi.glyphs));
+    assert_eq!(glyph_fields(&ai.glyphs), glyph_fields(&bi.glyphs));
     assert_eq!(format!("{:?}", ai.lines), format!("{:?}", bi.lines));
     let quads = bi.quads;
     differing_quads(a, b)

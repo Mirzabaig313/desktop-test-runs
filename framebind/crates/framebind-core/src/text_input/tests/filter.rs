@@ -391,13 +391,9 @@ fn a_read_only_field_refuses_before_filtering() {
     f.app.with_cx(move |cx| {
         cx.text_input(
             id,
-            TextInputConfig {
-                editable,
-                buffer,
-                input_config: Box::new(|| config(InputKind::Text).with_read_only(true)),
-                on_action: None,
-                on_menu: None,
-            },
+            TextInputConfig::new(editable, buffer, || {
+                config(InputKind::Text).with_read_only(true)
+            }),
         );
     });
     f.app.take_requests();

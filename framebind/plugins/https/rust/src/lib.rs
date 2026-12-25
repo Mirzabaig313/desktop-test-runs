@@ -108,9 +108,7 @@ use config::CheckedConfig;
 
 /// The plugin's channel: `framebind.https`, sensitive, with `MAX_MESSAGE_BYTES` as its limit;
 /// every platform half declares the same three (on Android `HttpsPlugin`).
-pub const CHANNEL: Channel = Channel::new("framebind.https")
-    .sensitive()
-    .max_message(MAX_MESSAGE_BYTES);
+pub const CHANNEL: Channel = Channel::secret("framebind.https").max_message(MAX_MESSAGE_BYTES);
 
 /// The client: a blocking channel to the plugin and the checked configuration.
 ///

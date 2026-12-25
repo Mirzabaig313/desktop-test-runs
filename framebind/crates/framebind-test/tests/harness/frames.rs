@@ -95,7 +95,7 @@ fn advance_ms_moves_the_clock_and_fires_timers() {
     let seen = fired.clone();
     let mut app = TestApp::new(move || {
         let width = signal(0_u32);
-        let _timer = after(300.0, move || width.set(20));
+        let _timer = after(300, move || width.set(20));
         seen.set(true);
         move |cx: &mut BuildCx| width_box(cx, width)
     });

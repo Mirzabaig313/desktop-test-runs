@@ -17,10 +17,10 @@ exclude = ["tests/public_api.rs"]
 # under it on Apple targets. It reuses the plugin crate's `platform` module for the wire and the
 # checks, and registers as a `PlatformHalf` on the plugin's channel.
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
-framebind-plugin-https = { path = "../rust", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-https = { path = "../rust", version = "=0.1.0" }
 # `unwind::drop_panic_payload`, for the delegate's entry points that catch a panic (guideline 53).
-framebind-text = { path = "../../../crates/framebind-text", version = "0.1.0" }
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 # Wipes the request's copies, the body lent to the session and the reply the half builds; already
 # used by framebind-core.
 zeroize.workspace = true
@@ -57,11 +57,6 @@ objc2-foundation = { workspace = true, features = [
     "NSURLSession",
     "NSValue",
 ] }
-
-[features]
-# The test-only trust of a measure build and the loopback tests: `HttpsHalf::with_lab_anchor`
-# trusts one certificate for one host and port. Off by default; never in a store build.
-lab-anchor = []
 
 # `framebind-test` gives the tests `free_spy`, which sees a buffer freed before it was wiped.
 [dev-dependencies]

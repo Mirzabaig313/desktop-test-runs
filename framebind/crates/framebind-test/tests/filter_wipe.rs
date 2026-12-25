@@ -58,15 +58,9 @@ fn field(kind: InputKind, filter: impl FnOnce() -> EditFilter + 'static) -> Fiel
             );
             cx.text_input(
                 text,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || {
-                        InputConfig::new(kind, EnterAction::Done, false, Capitalize::None)
-                    }),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, move || {
+                    InputConfig::new(kind, EnterAction::Done, false, Capitalize::None)
+                }),
             );
             cx.set_edit_filter(text, filter());
             given.set(Some((buffer, cx.env().focus, text)));

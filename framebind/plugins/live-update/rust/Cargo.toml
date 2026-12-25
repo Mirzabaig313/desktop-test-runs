@@ -20,7 +20,7 @@ max-message = 1024
 # validation, the handle that starts, updates and ends a live update, the wire to the Kotlin half
 # and the pacing of the shows.
 [dependencies]
-framebind-core = { path = "../../../crates/framebind-core", version = "0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 # Wipes the texts of a live update that the plugin holds or drops; already used by framebind-core.
 zeroize.workspace = true
 

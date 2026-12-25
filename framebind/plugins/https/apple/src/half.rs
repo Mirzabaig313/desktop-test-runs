@@ -96,12 +96,13 @@ impl HttpsHalf {
     /// This half, trusting `der` (one DER certificate) as the only root for the server at
     /// `host_port` (`host` or `host:port`, port 443 when none is named), with the host-name
     /// check kept; every other server gets the system's trust. For a measure build and the
-    /// loopback tests only, behind the feature `lab-anchor`, which a store build never turns on.
+    /// loopback tests only: it exists only in a build made with `RUSTFLAGS="--cfg framebind_lab"`,
+    /// which no crate can turn on and no store build sets.
     /// The system's trust store is never changed.
     ///
     /// A certificate the system cannot read, or a `host_port` that names no host and port, is
     /// never used: that server gets the system's trust too.
-    #[cfg(feature = "lab-anchor")]
+    #[cfg(framebind_lab)]
     pub fn with_lab_anchor(self, host_port: &str, der: &'static [u8]) -> HttpsHalf {
         let anchor = crate::lab_anchor::LabAnchor::new(host_port, der);
         HttpsHalf::with_parts(

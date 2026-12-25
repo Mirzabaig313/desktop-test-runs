@@ -16,8 +16,6 @@
 # /work/target/container (a Linux build never shares target/debug with a macOS build) and
 # CARGO_INCREMENTAL=0; the crates Cargo downloads stay in the Podman volume framebind-desktop-cargo.
 # TMPDIR, the tests' scratch, is /work/target/container/tmp, emptied before and after the command.
-# The tests' fixture font is outside framebind/: its folder is mounted read-only where their
-# relative paths lead (/website/public/pdf-fonts), when it exists.
 # FRAMEBIND_RENDERER, when set, is passed in. PODMAN names another podman.
 # Exit codes: the command's own; 2 a pin this script cannot read, Podman missing, framebind/target
 # cannot be made, the image build failed, or weston did not start;
@@ -121,10 +119,6 @@ env_args=(--env CARGO_TARGET_DIR=/work/target/container --env CARGO_INCREMENTAL=
   --env TMPDIR=/work/target/container/tmp)
 if [ -n "${FRAMEBIND_RENDERER:-}" ]; then env_args+=(--env "FRAMEBIND_RENDERER=$FRAMEBIND_RENDERER"); fi
 volumes=(--volume "$framebind_dir:/work:ro" --volume "$framebind_dir/target:/work/target:rw")
-font_folder=website/public/pdf-fonts
-if [ -d "$framebind_dir/../$font_folder" ]; then
-  volumes+=(--volume "$(cd "$framebind_dir/../$font_folder" && pwd):/$font_folder:ro")
-fi
 "$podman" run --rm --security-opt label=disable "${volumes[@]}" \
   --volume framebind-desktop-cargo:/usr/local/cargo/registry \
   --workdir /work "${env_args[@]}" \

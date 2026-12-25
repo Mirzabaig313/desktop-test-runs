@@ -166,9 +166,8 @@ use framebind_core::plugin::Channel;
 /// The plugin's channel: `framebind.live_update`, sensitive, with `MAX_MESSAGE_BYTES` as its
 /// message limit. The Kotlin half's `Plugin` must declare the same name, `sensitive` flag and
 /// `maxMessage`.
-pub const CHANNEL: Channel = Channel::new("framebind.live_update")
-    .sensitive()
-    .max_message(MAX_MESSAGE_BYTES);
+pub const CHANNEL: Channel =
+    Channel::secret("framebind.live_update").max_message(MAX_MESSAGE_BYTES);
 
 #[cfg(test)]
 mod tests;

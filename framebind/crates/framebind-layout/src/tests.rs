@@ -54,8 +54,8 @@ fn run(t: &mut LayoutTree, root: NodeId, avail: (f32, f32)) {
     t.compute(root, avail, &mut FakeText::default());
 }
 
-fn fr(x: f32, y: f32, w: f32, h: f32) -> Frame {
-    Frame { x, y, w, h }
+fn fr(x: f32, y: f32, w: f32, h: f32) -> LayoutFrame {
+    LayoutFrame { x, y, w, h }
 }
 
 fn tree_with(root: LayoutStyle, kids: &[LayoutStyle]) -> (LayoutTree, NodeId, Vec<NodeId>) {
@@ -489,7 +489,7 @@ fn remove_frees_subtree() {
     t.remove(a);
     assert_eq!(t.node_count(), 2);
     assert!(!t.contains(a) && !t.contains(b));
-    assert_eq!(t.frame(b), Frame::default());
+    assert_eq!(t.frame(b), LayoutFrame::default());
 
     run(&mut t, r, (100.0, 100.0));
     assert_eq!(
@@ -862,9 +862,9 @@ fn deep_tree_is_cut_at_max_depth_without_overflowing_the_stack() {
             assert_eq!(t.frame(id), fr(1.0, 1.0, w, h), "depth {d}");
         }
         for (d, &id) in ids.iter().enumerate().skip(cap + 1) {
-            assert_eq!(t.frame(id), Frame::default(), "depth {d}");
+            assert_eq!(t.frame(id), LayoutFrame::default(), "depth {d}");
         }
-        assert_eq!(t.frame(leaf), Frame::default());
+        assert_eq!(t.frame(leaf), LayoutFrame::default());
         assert_eq!(text.calls, 0, "a leaf past the cap is never measured");
         assert_eq!(t.depth_cuts, 1);
 
@@ -876,7 +876,7 @@ fn deep_tree_is_cut_at_max_depth_without_overflowing_the_stack() {
             t.frame(ids[cap]),
             fr(1.0, 1.0, 1000.0 - 2.0 * cap as f32, 2.0)
         );
-        assert_eq!(t.frame(ids[cap + 1]), Frame::default());
+        assert_eq!(t.frame(ids[cap + 1]), LayoutFrame::default());
     });
 }
 
@@ -1059,7 +1059,7 @@ fn clean_chain_moved_deeper_is_cut() {
     for (i, &id) in inner.iter().enumerate() {
         let depth = 100 + i;
         if depth > cap {
-            assert_eq!(t.frame(id), Frame::default(), "depth {depth}");
+            assert_eq!(t.frame(id), LayoutFrame::default(), "depth {depth}");
         } else {
             assert!(t.frame(id).w > 0.0 && t.frame(id).h > 0.0, "depth {depth}");
         }
@@ -1110,7 +1110,10 @@ fn a_cut_keeps_the_caches_it_did_not_touch() {
     );
     // Stretched across the column, under the deep branch.
     assert_eq!(t.frame(text), fr(0.0, t.frame(deep[0]).h, 1000.0, 20.0));
-    assert_eq!(t.frame(deep[crate::flex::MAX_DEPTH + 1]), Frame::default());
+    assert_eq!(
+        t.frame(deep[crate::flex::MAX_DEPTH + 1]),
+        LayoutFrame::default()
+    );
     assert_eq!(t.depth_cuts, 1);
 }
 
@@ -1186,7 +1189,7 @@ struct Unwrapped {
     /// `Some(align)`: the container sits, sized to its content, in a 500 dp column that
     /// aligns it so; `None`: the container is the root.
     parent: Option<Align>,
-    expect: Option<Vec<Frame>>,
+    expect: Option<Vec<LayoutFrame>>,
 }
 
 #[test]
@@ -1996,7 +1999,7 @@ fn fit_content_frames(
     align: Align,
     wrap: FlexWrap,
     kids: &[(LayoutStyle, Option<usize>)],
-) -> Vec<Frame> {
+) -> Vec<LayoutFrame> {
     let mut t = LayoutTree::new();
     let root = t.new_node(
         LayoutStyle {

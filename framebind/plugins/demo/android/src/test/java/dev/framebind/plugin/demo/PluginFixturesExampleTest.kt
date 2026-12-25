@@ -61,7 +61,7 @@ class PluginFixturesExampleTest {
 
     @Test
     fun aCallIsAnsweredAndItsSensitivePayloadWiped() {
-        val plugin = DoublerPlugin().apply { onAttach(TestPluginHost(sensitive = true)) }
+        val plugin = DoublerPlugin().apply { onAttach(TestPluginHost()) }
         val payload = MessageWriter().u32(21).finish()
         val call = PluginTesting.forTest(plugin, 1, 1, payload) { answers += it }
         PluginTesting.runOnCall(plugin, call)
@@ -72,7 +72,7 @@ class PluginFixturesExampleTest {
 
     @Test
     fun theDeadlineAnswersOnlyWhenTheTestRunsIt() {
-        val host = TestPluginHost(sensitive = true)
+        val host = TestPluginHost()
         val plugin = DoublerPlugin().apply { onAttach(host) }
         val call = PluginTesting.forTest(plugin, 2, 2, ByteArray(0)) { answers += it }
         PluginTesting.runOnCall(plugin, call)
@@ -84,7 +84,7 @@ class PluginFixturesExampleTest {
 
     @Test
     fun aCancelDropsTheDeadline() {
-        val host = TestPluginHost(sensitive = true)
+        val host = TestPluginHost()
         val plugin = DoublerPlugin().apply { onAttach(host) }
         val call = PluginTesting.forTest(plugin, 3, 2, ByteArray(0)) { answers += it }
         PluginTesting.runOnCall(plugin, call)

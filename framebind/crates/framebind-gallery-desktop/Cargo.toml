@@ -15,15 +15,15 @@ name = "framebind-gallery-desktop"
 path = "src/main.rs"
 
 [dependencies]
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-desktop = { path = "../framebind-desktop", version = "0.1.0" }
-framebind-gallery = { path = "../framebind-gallery", version = "0.1.0" }
-framebind-look-glass = { path = "../framebind-look-glass", version = "0.1.0" }
-framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-desktop = { path = "../framebind-desktop", version = "=0.1.0" }
+framebind-gallery = { path = "../framebind-gallery", version = "=0.1.0" }
+framebind-look-glass = { path = "../framebind-look-glass", version = "=0.1.0" }
+framebind-widgets = { path = "../framebind-widgets", version = "=0.1.0" }
 
 # Builds the lab root's screens in the unit tests (`src/tests.rs`).
 [dev-dependencies]
-framebind-test = { path = "../framebind-test", version = "0.1.0" }
+framebind-test = { path = "../framebind-test", version = "=0.1.0" }
 
 [lints]
 workspace = true

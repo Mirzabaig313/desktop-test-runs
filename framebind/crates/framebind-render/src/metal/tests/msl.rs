@@ -132,3 +132,26 @@ fn msl_slots_match_the_slot_table() {
         }
     }
 }
+
+#[test]
+fn glass_msl_binds_its_three_targets() {
+    // The half-size backdrop, the light blur and the wide blurs, each at its slot, from the WGSL
+    // bindings the slot table names.
+    for slot in [
+        slots::ATLAS_TEXTURE,
+        slots::LIGHT_BLUR_TEXTURE,
+        slots::WIDE_BLURS_TEXTURE,
+    ] {
+        assert!(
+            GLASS_MSL.contains(&slot_text("texture", slot)),
+            "texture {slot}"
+        );
+    }
+    let wgsl = include_str!("../../../shaders/glass.wgsl");
+    for (binding, name) in [
+        (slots::LIGHT_BLUR_BINDING, "light_blur"),
+        (slots::WIDE_BLURS_BINDING, "wide_blurs"),
+    ] {
+        assert!(wgsl.contains(&format!("@group(0) @binding({binding}) var {name}")));
+    }
+}

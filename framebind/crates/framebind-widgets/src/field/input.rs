@@ -142,41 +142,36 @@ pub(super) fn connect_text_input(
         ),
         None => (EnterAction::Default, None),
     };
-    cx.text_input(
-        field,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(move || {
-                InputConfig::new(
-                    if secret {
-                        InputKind::Secret {
-                            revealed: revealed.get(),
-                        }
-                    } else if multiline {
-                        InputKind::Multiline
-                    } else {
-                        kind
-                    },
-                    enter,
-                    !secret,
-                    match (capitalize, kind) {
-                        _ if secret => Capitalize::None,
-                        (Some(c), _) => c,
-                        (None, InputKind::Text) => Capitalize::Sentences,
-                        (None, _) => Capitalize::None,
-                    },
-                )
-                .with_read_only(is_read_only(read_only))
-                .with_copy_allowed(copy_allowed)
-            }),
-            on_action,
-            on_menu: Some(Box::new(move |m| {
-                let read_only = untrack(|| is_read_only(read_only));
-                menu(m, buffer, secret, revealed, copy_allowed, read_only);
-            })),
-        },
-    );
+    let mut config = TextInputConfig::new(editable, buffer, move || {
+        InputConfig::new(
+            if secret {
+                InputKind::Secret {
+                    revealed: revealed.get(),
+                }
+            } else if multiline {
+                InputKind::Multiline
+            } else {
+                kind
+            },
+            enter,
+            !secret,
+            match (capitalize, kind) {
+                _ if secret => Capitalize::None,
+                (Some(c), _) => c,
+                (None, InputKind::Text) => Capitalize::Sentences,
+                (None, _) => Capitalize::None,
+            },
+        )
+        .with_read_only(is_read_only(read_only))
+        .with_copy_allowed(copy_allowed)
+    })
+    .with_on_menu(move |m| {
+        let read_only = untrack(|| is_read_only(read_only));
+        menu(m, buffer, secret, revealed, copy_allowed, read_only);
+    });
+    // Already boxed, and there is none without an action.
+    config.on_action = on_action;
+    cx.text_input(field, config);
 }
 
 /// A menu action on the field: every one goes through here, from its own menu, the software

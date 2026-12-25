@@ -46,15 +46,9 @@ fn field_config(secret: bool, made: Rc<Cell<Option<Signal<EditBuffer>>>>) -> App
             };
             cx.text_input(
                 text,
-                TextInputConfig {
-                    editable,
-                    buffer,
-                    input_config: Box::new(move || {
-                        InputConfig::new(kind, EnterAction::Done, false, Capitalize::None)
-                    }),
-                    on_action: None,
-                    on_menu: None,
-                },
+                TextInputConfig::new(editable, buffer, move || {
+                    InputConfig::new(kind, EnterAction::Done, false, Capitalize::None)
+                }),
             );
             text
         }

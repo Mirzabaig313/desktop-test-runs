@@ -19,8 +19,9 @@ use super::{close_to, premul, quads};
 use crate::hover::{blended, half_way, over};
 use crate::{
     ButtonVariant, ColorRole, Look, LookInput, Material, Materials, SPACE, Theme, button, chip,
-    column, icon_button, icons, list_row, notice, search_field, secret_field, segment, segmented,
-    set_look, show_when, snackbar, snackbar_host, switch, switch_row, tab_bar, text_field, theme,
+    column, default_theme, icon_button, icons, list_row, notice, search_field, secret_field,
+    segment, segmented, set_look, show_when, snackbar, snackbar_host, switch, switch_row, tab_bar,
+    text_field,
 };
 
 const SCALE: f32 = 2.0;
@@ -39,7 +40,7 @@ const RING_OFFSET: f32 = 4.0;
 /// The default look with the colours above, and a ring of another width and offset with a gap. Its
 /// `Surface` is the gap's colour.
 fn marked_theme(input: LookInput) -> Theme {
-    let base = theme(input.dark);
+    let base = default_theme(input.dark);
     let colors = base
         .colors
         .with_role(ColorRole::Hover, HOVER)
@@ -165,7 +166,7 @@ fn a_tonal_button_on_fill_shows_its_hover() {
     app.update(|| set_look(crate::SOFT));
     app.app_mut().set_system_dark(true);
     app.settle();
-    let c = theme(true).colors;
+    let c = default_theme(true).colors;
     assert_eq!(filled(&app, c.fill), 1, "at rest");
     hover(&mut app, &go());
     let want = half_way(Some(c.fill), c.outline);
@@ -247,7 +248,7 @@ fn visible_fills(app: &TestApp) -> usize {
 
 #[test]
 fn every_tappable_widget_shows_its_hover() {
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     assert_hover("chip", || chip("Go").on_tap(|| {}), HOVER);
     assert_hover("list row", || list_row("Go").on_tap(|| {}), HOVER);
     assert_hover(
@@ -298,7 +299,7 @@ fn a_chosen_chip_and_segment_keep_their_fill() {
     let mut on = app(|| chip("Go").selected(|| true).on_tap(|| {}));
     hover(&mut on, &go());
     assert_eq!(filled(&on, HOVER), 0, "chip");
-    assert_eq!(filled(&on, theme(false).colors.chip_on), 1, "chip");
+    assert_eq!(filled(&on, default_theme(false).colors.chip_on), 1, "chip");
     let mut on = app(|| {
         segmented([segment("Go"), segment("Rest")])
             .selected(|| 0)
@@ -316,7 +317,7 @@ fn a_hovered_segment_reads_in_the_text_colour() {
             .on_change(|_| {})
     });
     let in_text = |app: &TestApp| {
-        let want = premul(theme(false).colors.on_surface);
+        let want = premul(default_theme(false).colors.on_surface);
         testing::instances(app.scene())
             .glyphs
             .iter()
@@ -333,7 +334,7 @@ fn a_hovered_snackbar_action_shows_a_fill() {
     let mut app = app(|| snackbar_host(crate::text("Page")));
     app.update(|| snackbar("Deleted").button("Go", || {}).show());
     app.settle();
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let want = half_way(None, c.on_surface_muted);
     assert_eq!(filled(&app, want), 0);
     hover(&mut app, &go());
@@ -572,7 +573,7 @@ fn focus_ring_uses_the_look_tokens() {
         }
     });
     assert!(ring_and_gap(&app, GAP).0.is_empty(), "before a key");
-    let fill = theme(false).colors.fill;
+    let fill = default_theme(false).colors.fill;
     for (name, gap) in [
         ("Go", GAP),
         ("Add", GAP),
@@ -597,14 +598,14 @@ fn a_focused_scroll_view_draws_the_look_ring() {
         "scroll view",
         &mut app,
         &find,
-        theme(false).colors.background,
+        default_theme(false).colors.background,
     );
 }
 
 /// The gap of a focus ring is the colour the control sits on.
 #[test]
 fn a_ring_gap_takes_the_containers_colour() {
-    let c = theme(false).colors;
+    let c = default_theme(false).colors;
     let mut noticed = app(|| notice("Text").button("Go", || {}));
     focus(&mut noticed, &go());
     assert_ring("notice", &mut noticed, &go(), c.fill);
@@ -631,7 +632,7 @@ fn the_snackbar_ring_takes_the_bars_colours() {
             .count()
     };
     assert_eq!(edge(GAP, RING_WIDTH), 1, "the ring in `Surface`");
-    let bar = theme(false).colors.on_surface;
+    let bar = default_theme(false).colors.on_surface;
     assert_eq!(edge(bar, RING_OFFSET), 1, "the gap in the bar's colour");
     assert!(ring_and_gap(&app, bar).0.is_empty(), "none in `Focus`");
 }
@@ -943,7 +944,7 @@ fn a_scroll_moves_the_hover_under_a_still_pointer() {
     app.settle();
     let before = place(&app);
     assert_eq!(before.len(), 1);
-    let height = theme(false).controls.control_height;
+    let height = default_theme(false).controls.control_height;
     app.wheel((x, y), (0.0, -height * 1.5));
     app.settle();
     let after = place(&app);

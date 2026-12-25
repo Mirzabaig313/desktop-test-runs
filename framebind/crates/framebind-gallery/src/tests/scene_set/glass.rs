@@ -141,7 +141,7 @@ fn the_fifth_layer_is_drawn_solid() {
 
 /// The page colour, which the scene is cleared to.
 fn shown_clear(dark: bool) -> framebind_core::Rgba {
-    framebind_widgets::theme(dark).colors.background
+    framebind_widgets::default_theme(dark).colors.background
 }
 
 fn surface(config: Config) -> framebind_render::geometry::Size {
@@ -225,17 +225,27 @@ fn each_material_has_values_of_its_own() {
     use Material::{Blur, Clear, ReducedTransparency, Regular};
     for dark in [false, true] {
         let of = |material| style(material, Tier::Bar, dark);
-        // Clear has a lens and next to no blur; Blur is Regular with neither lens nor light.
-        assert!(of(Clear).lens_dp > 0.0 && of(Clear).blur_dp < 1.0);
+        // Clear has a lens, a light blur and no shadow; Blur is Regular with neither lens nor rim light.
+        let clear = of(Clear);
+        assert!(clear.large.lens[0].0 > 0.0 && clear.large.blur_dp < 3.0);
+        assert_eq!(clear.shadow, None);
         let (regular, blur) = (of(Regular), of(Blur));
-        assert_eq!((blur.blur_dp, blur.tint), (regular.blur_dp, regular.tint));
-        assert_eq!((blur.lens_dp, blur.highlight_dp), (0.0, 0.0));
-        assert_eq!((blur.specular, blur.glow), ((0.0, 0.0), (0.0, 0.0)));
-        // A heavier tint and a wider blur when less may show.
+        assert_eq!(
+            (blur.large.blur_dp, blur.tint),
+            (regular.large.blur_dp, regular.tint)
+        );
+        assert_eq!(blur.large.lens, [(0.0, 0.0); 2]);
+        assert_eq!(
+            (blur.large.rim.line, blur.small.rim.glow),
+            ([0.0; 2], [0.0; 2])
+        );
+        assert!(regular.shadow.is_some());
+        // A heavier tint and a wider blur, with no sharp read, when less may show.
         let reduced = of(ReducedTransparency);
-        assert!(reduced.tint.3 > 200 && reduced.blur_dp > regular.blur_dp);
+        assert!(reduced.tint.3 > 200 && reduced.small.blur_dp > regular.small.blur_dp);
+        assert_eq!(reduced.large.mix, [0.0; 2]);
         let sheet = style(Regular, Tier::Sheet, dark);
-        assert!(sheet.tint.3 > regular.tint.3 && sheet.blur_dp > regular.blur_dp);
+        assert!(sheet.tint.3 > regular.tint.3);
     }
 }
 

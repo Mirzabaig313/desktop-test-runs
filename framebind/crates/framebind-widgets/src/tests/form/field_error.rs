@@ -17,7 +17,7 @@ use framebind_render::instances::GlyphInstance;
 use super::{assert_steady, tap};
 use crate::tests::accessibility::{act, all, labelled, only, shown, summary, tree};
 use crate::tests::{Slot, painter, probe};
-use crate::{SPACE, button, column, secret_field, text_field, theme};
+use crate::{SPACE, button, column, default_theme, secret_field, text_field};
 
 const SCALE: f32 = 2.0;
 const MESSAGE: &str = "Enter an email address";
@@ -134,7 +134,7 @@ impl Form {
 fn line_glyphs(app: &mut App, dark: bool) -> Vec<GlyphInstance> {
     app.repaint_all();
     let drawn = app.frame(0).expect("drawn");
-    let ink = to_linear_premul(theme(dark).colors.danger);
+    let ink = to_linear_premul(default_theme(dark).colors.danger);
     let glyphs = testing::instances(&drawn.scene).glyphs;
     glyphs.iter().filter(|g| g.color == ink).copied().collect()
 }

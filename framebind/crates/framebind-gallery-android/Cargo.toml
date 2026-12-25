@@ -14,17 +14,17 @@ name = "framebind_gallery_android"
 crate-type = ["cdylib"]
 
 [dependencies]
-framebind-android = { path = "../framebind-android", version = "0.1.0" }
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-gallery = { path = "../framebind-gallery", version = "0.1.0" }
-framebind-look-glass = { path = "../framebind-look-glass", version = "0.1.0" }
-framebind-widgets = { path = "../framebind-widgets", version = "0.1.0" }
+framebind-android = { path = "../framebind-android", version = "=0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-gallery = { path = "../framebind-gallery", version = "=0.1.0" }
+framebind-look-glass = { path = "../framebind-look-glass", version = "=0.1.0" }
+framebind-widgets = { path = "../framebind-widgets", version = "=0.1.0" }
 
 # Builds the lab root's screens in the unit tests (`src/tests.rs`), which run on the host only:
 # the NDK clippy line (`--all-targets`) would otherwise compile framebind-test for Android,
 # where clippy misreads its `thread_local!` (AGENTS.md, "Common traps").
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
-framebind-test = { path = "../framebind-test", version = "0.1.0" }
+framebind-test = { path = "../framebind-test", version = "=0.1.0" }
 
 [lints]
 workspace = true

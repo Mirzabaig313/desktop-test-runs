@@ -22,12 +22,12 @@ crate-type = ["rlib"]
 
 [dependencies]
 # The keys, edits and scroll inputs the decoders give.
-framebind-core = { path = "../framebind-core", version = "0.1.0" }
-framebind-host = { path = "../framebind-host", version = "0.1.0" }
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-host = { path = "../framebind-host", version = "=0.1.0" }
 # The Vulkan backend's `PlatformSurface` port, which the Win32 surface implements, and its `ash`.
-framebind-render = { path = "../framebind-render", version = "0.1.0" }
+framebind-render = { path = "../framebind-render", version = "=0.1.0" }
 # `FontCollection` and its chain, which the system's fonts are built into.
-framebind-text = { path = "../framebind-text", version = "0.1.0" }
+framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 
 # The Win32 and DirectWrite calls: Windows only (D-SCOPE-11). Each feature is a module of bindings,
 # with the calls that need it.
@@ -41,8 +41,10 @@ windows = { workspace = true, features = [
     "Win32_Security",                  # the attributes CreateEventW and CreateWaitableTimerExW take
     "Win32_Storage_FileSystem",        # GetDriveTypeW, whether a font is on a disk of this machine
     "Win32_System_Com",                # CoInitializeEx, the UI thread's apartment
+    "Win32_System_DataExchange",       # the clipboard: its open, formats, data, owner and number
     "Win32_System_Diagnostics_Debug",  # ReadProcessMemory, for an address in a message; OutputDebugStringW
     "Win32_System_LibraryLoader",      # GetModuleHandleW, LoadLibraryExW, GetProcAddress
+    "Win32_System_Memory",             # GlobalAlloc, GlobalLock, GlobalSize: the clipboard's blocks
     "Win32_System_Performance",        # QueryPerformanceCounter
     "Win32_System_RemoteDesktop",      # WTSRegisterSessionNotification, the session lock's messages
     "Win32_System_SystemInformation",  # GetSystemWindowsDirectoryW
@@ -56,6 +58,8 @@ windows = { workspace = true, features = [
 [dev-dependencies]
 # The tests give `run` the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
+# `free_spy`, under the tests' counting allocator: the clipboard's text is wiped.
+framebind-test = { path = "../framebind-test" }
 
 [lints]
 workspace = true

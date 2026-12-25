@@ -1,13 +1,10 @@
 //! The backdrop variants' source (`shaders/backdrop.rs`) and the map they hold: one function reads a
-//! fragment's position, the main pass's is the identity, and the backdrop's is the plan's.
+//! fragment's position, the main pass's is the identity, and the backdrop's is the plan's page.
 
 use crate::clip::PixelRect;
-use crate::draw_plan::glass::SurfaceMap;
 use crate::geometry::Size;
-use crate::instances::QuadInstance;
 use crate::test_support::{COMMON_WGSL, LINE_WGSL, normalise, wgsl_function};
 use crate::testing::reference::shaders::SurfacePx;
-use bytemuck::Zeroable;
 
 #[path = "../../../../../shaders/backdrop.rs"]
 mod backdrop;
@@ -55,108 +52,87 @@ fn surface_px_is_identity_in_main_pass() {
     }
 }
 
-/// `to_clip` of a backdrop variant, back on the target's pixels.
-fn target_px(map: SurfaceMap, surface_px: [f32; 2]) -> [f32; 2] {
-    [0, 1].map(|axis| (surface_px[axis] - map.origin[axis]) / map.scale)
-}
-
 #[test]
-fn backdrop_prelude_maps_subrect() {
+fn backdrop_prelude_maps_the_page() {
     for (_, base) in backdrop::BACKDROP_VARIANTS {
         let source = backdrop::backdrop_source(COMMON_WGSL, main_pass_shader(base));
         assert_eq!(
             wgsl_function(&source, "surface_px"),
             normalise(
                 "fn surface_px(position: vec2<f32>) -> vec2<f32> {
-                    return position * pc.surface_scale + pc.surface_origin;
+                    return position + pc.surface_origin;
                 }"
             ),
-            "{base}: SurfacePx::Backdrop copies it"
+            "{base}: SurfacePx::Page copies it"
         );
         assert_eq!(
             wgsl_function(&source, "to_clip"),
             normalise(
                 "fn to_clip(pixel: vec2<f32>) -> vec4<f32> {
-                    return vec4<f32>((pixel - pc.surface_origin) / pc.surface_scale / pc.viewport
+                    return vec4<f32>((pixel - pc.surface_origin) / pc.viewport
                         * 2.0 - 1.0, 0.0, 1.0);
                 }"
             ),
-            "{base}: the inverse, over the target's size"
+            "{base}: the inverse, over the page's size"
         );
-        // Only a glyph's fragment stage changes, to read the mean; every vertex stage does but the
-        // shadow's, whose blur is wider than a target pixel.
-        let (fragment, vertex) = ("fs_main", "vs_main");
-        let same = |name: &str| {
-            wgsl_function(&source, name) == wgsl_function(main_pass_shader(base), name)
-        };
-        assert_eq!(same(fragment), !base.contains("glyph"), "{base}");
-        assert_eq!(same(vertex), base == "shadow_position", "{base}");
+        // The rest is the main pass's, so a page holds the pixels the surface would.
+        for name in ["vs_main", "fs_main"] {
+            assert_eq!(
+                wgsl_function(&source, name),
+                wgsl_function(main_pass_shader(base), name),
+                "{base}: {name}"
+            );
+        }
     }
-    // A place at (40, 8) of the target that holds the surface from half-size texel (100, 3) on.
-    let map = SurfaceMap {
-        origin: [119.5, -10.5],
-        scale: 2.0,
-    };
-    let pass = SurfacePx::Backdrop(map);
-    assert_eq!(
-        pass.of([40.5, 8.5]),
-        [200.5, 6.5],
-        "the centre of the first of surface pixels 200 and 201, 6 and 7"
-    );
-    assert_eq!(
-        pass.of([41.5, 9.5]),
-        [202.5, 8.5],
-        "one texel on is two surface px on"
-    );
-    assert_eq!(
-        target_px(map, pass.of([41.5, 9.5])),
-        [41.5, 9.5],
-        "to_clip is the inverse"
-    );
+    let page = SurfacePx::Page([120.0, 6.0]);
+    assert_eq!(page.of([0.5, 0.5]), [120.5, 6.5], "a pixel's centre");
+    assert_eq!(page.of([41.5, 9.5]), [161.5, 15.5], "one pixel is one px");
 }
 
-/// The texts of `backdrop.rs` that the replicas in `shaders.rs` copy, as they were when those were
-/// last brought in line with them: `SurfacePx::{quad, line, glyph_rect}` and `mean_uv`.
+/// The blur passes' shaders, which `run_pass` and `shrink` copy.
+const BLUR_WGSL: [(&str, &str); 3] = [
+    (
+        "shrink",
+        include_str!("../../../../../shaders/blur_shrink.wgsl"),
+    ),
+    (
+        "down",
+        include_str!("../../../../../shaders/blur_down.wgsl"),
+    ),
+    ("up", include_str!("../../../../../shaders/blur_up.wgsl")),
+];
+
 #[test]
-fn thin_shapes_match_their_replicas() {
-    let vertex = |base: &str| {
-        let source = backdrop::backdrop_source(COMMON_WGSL, main_pass_shader(base));
-        (
-            wgsl_function(&source, "vs_main"),
-            wgsl_function(&source, "fs_main"),
+fn blur_shaders_hold_every_read() {
+    // The replicas read inside the surface's place, and `nothing_past_the_reach_shows` tests them: the
+    // shaders have to hold their reads the same way. Every read of a blur shader goes through `tap`.
+    let common = include_str!("../../../../../shaders/blur_common.wgsl");
+    assert_eq!(
+        wgsl_function(common, "tap"),
+        normalise(
+            "fn tap(at: vec2<f32>) -> vec4<f32> {
+                let clamped = clamp(at, params.region.xy + 0.5, params.region.zw - 0.5);
+                return textureSampleLevel(source_level, linear_sampler,
+                    clamped / params.source_size, 0.0);
+            }"
         )
-    };
-    let quad = normalise(
-        "let thin = raw.bounds.zw < vec2<f32>(2.0);
-        let share = clamp(raw.bounds.zw * 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
-        let middle = raw.bounds.xy + raw.bounds.zw * 0.5;
-        var quad = raw;
-        quad.bounds = vec4<f32>(
-            select(raw.bounds.xy, middle - 1.5, thin),
-            select(raw.bounds.zw, vec2<f32>(2.0), thin),
-        );
-        quad.fill = raw.fill * (share.x * share.y);
-        quad.border = raw.border * (share.x * share.y);",
     );
-    assert!(vertex("quad_position").0.contains(&quad));
-    let line = normalise(
-        "var line = raw;
-        line.points = raw.points - 0.5;
-        line.half_width = max(raw.half_width, 1.0);
-        line.color = raw.color * min(raw.half_width, 1.0);",
-    );
-    assert!(vertex("line").0.contains(&line));
-    for base in ["glyph_position", "color_glyph_position"] {
-        let (vertex, fragment) = vertex(base);
-        let rect = "to_clip(glyph.bounds.xy - 1.0 + corner * (glyph.bounds.zw + 1.0));";
-        assert!(
-            vertex.contains(rect) && vertex.contains("out.scaled = 1u;"),
-            "{base}"
-        );
-        let uv = "let uv = in.uv_rect.xy + clamp((position + 0.5 - in.bounds.xy) / in.bounds.zw, \
-                  vec2<f32>(0.0), vec2<f32>(1.0)) * in.uv_rect.zw;";
-        assert!(fragment.contains(uv), "{base}");
+    assert_eq!(common.matches("textureSample").count(), 1);
+    for (name, source) in BLUR_WGSL {
+        assert_eq!(source.matches("texture").count(), 0, "{name}");
+        assert_eq!(source.matches("source_level").count(), 0, "{name}");
+        assert!(source.contains("tap("), "{name}");
     }
+    let [(_, shrink), _, _] = BLUR_WGSL;
+    assert_eq!(
+        wgsl_function(shrink, "fs_main"),
+        normalise(
+            "@fragment
+            fn fs_main(in: BlurOut) -> @location(0) vec4<f32> {
+                return tap(in.position.xy * 2.0 + params.page_origin);
+            }"
+        )
+    );
 }
 
 #[test]
@@ -167,14 +143,14 @@ fn an_edited_surface_px_fails_the_backdrop() {
 }
 
 #[test]
-fn the_plans_map_places_the_region() {
+fn the_plan_places_page_and_region() {
     use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
     use crate::scene::Scene;
     use crate::test_support::{glass_at, rect};
     let surface = Size { w: 400, h: 800 };
     let mut scene = Scene::default();
     scene.push_glass(glass_at(rect(0.0, 0.0, 400.0, 60.0)));
-    scene.push_glass(glass_at(rect(40.0, 720.0, 320.0, 60.0)));
+    scene.push_glass(glass_at(rect(41.0, 723.0, 320.0, 60.0)));
     let facts = crate::damage::FrameFacts {
         surface,
         clear: crate::color::Rgba(0, 0, 0, 255),
@@ -183,40 +159,24 @@ fn the_plans_map_places_the_region() {
     let mut plan = GlassPlan::new();
     plan.make(&scene, facts, &mut BackdropKeys::new());
     assert_eq!(plan.surfaces().len(), 2);
-    for placed in plan.surfaces() {
-        let pass = SurfacePx::Backdrop(placed.surface_map());
+    for (i, placed) in plan.surfaces().iter().enumerate() {
+        let strip = plan.strip(i as u16, 0).expect("the page in one piece");
+        let pass = SurfacePx::Page(strip.target_corner());
+        // The centre of a texel of the region, as the shrink maps it on the page, then on the surface.
+        let on_surface = |x: u32, y: u32| {
+            let [ox, oy] = strip.shrink_origin();
+            pass.of([(x as f32 + 0.5) * 2.0 + ox, (y as f32 + 0.5) * 2.0 + oy])
+        };
         let PixelRect { x, y, w, h } = placed.region;
-        let first = pass.of([x as f32 + 0.5, y as f32 + 0.5]);
-        let [ox, oy] = placed.origin_half.map(|v| 2.0 * v as f32 + 0.5);
-        assert_eq!(
-            first,
-            [ox, oy],
-            "the place's first texel is the region's first surface pixel"
-        );
-        // The place covers the reach: the last texel's two pixels hold the reach's last.
-        let last = pass.of([(x + w) as f32 - 0.5, (y + h) as f32 - 0.5]);
-        assert!(last[0] + 1.5 >= (placed.reach.x + placed.reach.w) as f32);
-        assert!(last[1] + 1.5 >= (placed.reach.y + placed.reach.h) as f32);
+        let [ox, oy] = placed.origin_half.map(|v| 2.0 * v as f32 + 1.0);
+        assert_eq!(on_surface(x, y), [ox, oy], "between its first two pixels");
+        let last = on_surface(x + w - 1, y + h - 1);
+        assert!(last[0] + 1.0 >= (placed.reach.x + placed.reach.w) as f32);
+        assert!(last[1] + 1.0 >= (placed.reach.y + placed.reach.h) as f32);
     }
     assert_ne!(
-        plan.surfaces()[1].surface_map().origin,
-        [0.0; 2],
-        "not at the target's corner"
+        plan.strip(1, 0).map(|strip| strip.shrink_origin()),
+        Some([0.0; 2]),
+        "its region is not at the target's corner"
     );
-}
-
-#[test]
-fn a_quad_of_no_size_stays_invisible() {
-    // `Scene` drops one; the backdrop's widening to two pixels gives it no colour either.
-    let map = SurfaceMap {
-        origin: [0.0; 2],
-        scale: 2.0,
-    };
-    for side in [0.0, -4.0] {
-        let mut quad = QuadInstance::zeroed();
-        quad.bounds = [10.0, 10.0, side, 8.0];
-        (quad.fill, quad.border) = ([1.0; 4], [1.0; 4]);
-        let kept = SurfacePx::Backdrop(map).quad(&quad);
-        assert_eq!((kept.fill, kept.border), ([0.0; 4], [0.0; 4]), "{side}");
-    }
 }

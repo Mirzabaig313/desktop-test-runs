@@ -37,7 +37,7 @@ impl Fade {
             level.set(next);
             match own.get() {
                 Some(t) if next > 0 => {
-                    t.sleep(FADE_STEP_MS as f32);
+                    t.sleep(FADE_STEP_MS);
                     true
                 }
                 _ => false,
@@ -72,7 +72,7 @@ impl Fade {
             self.ticker.stop();
         } else {
             self.ticker.start();
-            self.ticker.sleep(FADE_HOLD_MS as f32);
+            self.ticker.sleep(FADE_HOLD_MS);
         }
     }
 

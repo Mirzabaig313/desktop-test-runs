@@ -138,6 +138,16 @@ jobs:
           cargo test --locked -p framebind-windows --lib window::tests::win32:: -- --nocapture --test-threads=1 > "$RUNNER_TEMP/input.log" 2>&1 || status=$?
           echo "::notice title=Input machine tests (exit $status)::$(grep -E 'wheel_message=|set_cursor_over_client=|sent_alt_f4_closes=|keys_told=|foreground|focus|^test .*(ok|FAILED)$|panicked' "$RUNNER_TEMP/input.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit "$status"
+      - name: Clipboard machine tests
+        # The clipboard's real-clipboard tests alone, one at a time, the 60 s clear included, with
+        # their printed lines: the sequence numbers around a delayed render and the timer's clear.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          status=0
+          cargo test --locked -p framebind-windows --lib clipboard::tests::win32:: -- --nocapture --test-threads=1 --include-ignored > "$RUNNER_TEMP/clip.log" 2>&1 || status=$?
+          echo "::notice title=Clipboard machine tests (exit $status)::$(grep -E 'render_sequence|timer_clear_sequence|^test .*(ok|FAILED|ignored)$|panicked' "$RUNNER_TEMP/clip.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit "$status"
       - name: Clippy
         # Also after a failed test step, so one run reports both.
         if: ${{ !cancelled() }}

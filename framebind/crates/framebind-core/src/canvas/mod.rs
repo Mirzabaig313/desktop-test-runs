@@ -23,7 +23,7 @@
 //! effect run does): later changes ask for nothing until the canvas is painted again, and
 //! that paint collects its reads afresh.
 
-use framebind_layout::Frame as LayoutFrame;
+use framebind_layout::LayoutFrame;
 use framebind_render::color::Rgba;
 use framebind_render::geometry::Rect;
 use framebind_render::scene::{Line, Quad, Scene, Shadow};
@@ -262,7 +262,7 @@ impl Painter<'_> {
     }
 
     /// Draws `text` on one line with the top-left corner of its line box at `at`. There is no
-    /// wrapping, and a line break cuts the text there with an ellipsis. `style.px` is in dp
+    /// wrapping, and a line break cuts the text there with an ellipsis. `style.size` is in dp
     /// and the text follows the user's text settings as text elements do: it is laid out at
     /// dp × the scale × [`Env::font_scale`](crate::Env::font_scale), at its weight plus the
     /// bold-text adjustment. A [`TextStyle::sensitive`] text is never cached by the text
@@ -584,7 +584,7 @@ impl Texts {
         adjust: TextAdjust,
     ) -> Option<&TextLayout> {
         let text = capped(text);
-        if text.is_empty() || !style.px.is_finite() || style.px <= 0.0 {
+        if text.is_empty() || !style.size.is_finite() || style.size <= 0.0 {
             return None;
         }
         let own = |s: &(Slot, TextTurn)| match &s.0 {

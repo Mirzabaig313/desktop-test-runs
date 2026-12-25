@@ -77,7 +77,7 @@ pub use avatar::{Avatar, avatar};
 pub use button::{Button, ButtonVariant, MIN_TOUCH_DP, button};
 pub use checkbox::{Checkbox, checkbox};
 pub use chip::{Chip, ChipRow, MAX_CHIPS, chip, chip_row};
-pub use containers::{Children, Flex, card, column, divider, raised_shadow_style, row, spacer};
+pub use containers::{Children, Flex, card, column, divider, row, spacer};
 pub use control_styles::{
     CheckboxStyle, ChipStyle, DEFAULT_SCROLL_BAR_STYLE, DEFAULT_SIDEBAR_STYLE, ListStyle,
     RadioStyle, ScrollBarStyle, SearchStyle, SidebarStyle, SliderStyle, SwitchStyle, TabBarStyle,
@@ -129,7 +129,8 @@ pub use tab_bar::{MAX_TABS, TabBar, TabItem, tab_bar};
 pub use text::{Text, caption, text};
 pub use text_value::TextValue;
 pub use theme::{
-    ColorRole, Colors, RADIUS, Radius, SPACE, Space, Theme, TypeRole, TypeScale, TypeStyle, theme,
+    ColorRole, Colors, RADIUS, Radius, SPACE, Space, Theme, TypeRole, TypeScale, TypeStyle,
+    default_theme,
 };
 pub use theme_override::theme_override;
 pub use top_bar::{TopBar, top_bar};

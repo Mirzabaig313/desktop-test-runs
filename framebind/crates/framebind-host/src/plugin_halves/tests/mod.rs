@@ -28,11 +28,11 @@ mod routing;
 mod wake;
 
 /// The fake half's channel: a 64-byte limit, not sensitive.
-const HALF: Channel = Channel::new("test.half").max_message(64);
+const HALF: Channel = Channel::plain("test.half").max_message(64);
 /// A sensitive channel with a half.
-const SECRET: Channel = Channel::new("test.secret").sensitive().max_message(64);
+const SECRET: Channel = Channel::secret("test.secret").max_message(64);
 /// A channel no half answers.
-const OTHER: Channel = Channel::new("test.other");
+const OTHER: Channel = Channel::plain("test.other");
 
 /// The fake half's methods.
 const ECHO: u32 = 0;

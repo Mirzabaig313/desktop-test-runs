@@ -19,7 +19,7 @@ use super::{Slot, frame_of, premul, probe};
 use crate::look::{app_theme_memo, theme_memo};
 use crate::{
     Accent, ColorRole, DEFAULT_LOOK, Look, LookInput, Navigator, SPACE, Theme, ThemeSource, button,
-    column, dialog, navigator, set_look, show_when, snackbar, snackbar_host, text, theme,
+    column, default_theme, dialog, navigator, set_look, show_when, snackbar, snackbar_host, text,
     theme_override, theme_source, virtual_list,
 };
 
@@ -546,7 +546,7 @@ fn snackbar_message_colors(host_outside: bool) -> (Theme, Vec<[f32; 4]>) {
 /// A snackbar shown from a themed button draws in the theme where its host was built.
 #[test]
 fn a_snackbar_takes_its_hosts_theme() {
-    let app_surface = premul(theme(false).colors.surface);
+    let app_surface = premul(default_theme(false).colors.surface);
     let (themed, outside) = snackbar_message_colors(true);
     let themed_surface = premul(themed.colors.surface);
     assert_ne!(
@@ -721,7 +721,14 @@ fn a_flex_shadow_follows_the_look_and_override() {
     let mut app = TestApp::new(move || {
         column((shadowed(), theme_override(red_raised_shadow, shadowed()))).padding(SPACE.l)
     });
-    let soft = premul(theme(false).levels.raised.shadow.expect("Soft's").color);
+    let soft = premul(
+        default_theme(false)
+            .levels
+            .raised
+            .shadow
+            .expect("Soft's")
+            .color,
+    );
     assert_eq!(
         shadow_colors(&app),
         [soft, red],

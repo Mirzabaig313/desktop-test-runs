@@ -22,7 +22,7 @@ use super::{assert_steady, eye_middle};
 use crate::button::DISABLED_OPACITY;
 use crate::tests::accessibility::{act, all, labelled, only, summary, tree};
 use crate::tests::painter;
-use crate::{button, column, secret_field, text_field, theme};
+use crate::{button, column, default_theme, secret_field, text_field};
 
 const SCALE: f32 = 2.0;
 const MS: i64 = 1_000_000;
@@ -787,7 +787,7 @@ fn a_disabled_field_is_dimmed_in_both_themes_and_follows_font_scale_and_bold() {
     for dark in [false, true] {
         f.app.set_system_dark(dark);
         plain.app.set_system_dark(dark);
-        let c = theme(dark).colors;
+        let c = default_theme(dark).colors;
         let g = glyphs(&mut plain.app);
         assert_eq!(
             in_colour(&g, dimmed(c.on_surface)),
@@ -822,7 +822,7 @@ fn a_disabled_field_is_dimmed_in_both_themes_and_follows_font_scale_and_bold() {
     let regular = uvs(&mut plain.app);
     plain.app.set_font_weight_adjustment(300);
     assert_ne!(uvs(&mut plain.app), regular, "bold glyphs");
-    let c = theme(true).colors;
+    let c = default_theme(true).colors;
     assert_eq!(
         in_colour(&glyphs(&mut plain.app), c.on_surface),
         0,

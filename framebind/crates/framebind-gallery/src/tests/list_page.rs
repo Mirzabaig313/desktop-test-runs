@@ -8,7 +8,7 @@ use accesskit::{Action, NodeId, Role, TreeUpdate};
 use framebind_core::testing::{self, AppCounts};
 use framebind_core::{BackEvent, Key, KeyEvent, Modifiers, PointerPhase};
 use framebind_render::color::to_linear_premul;
-use framebind_widgets::{list_row_height, theme};
+use framebind_widgets::{default_theme, list_row_height};
 
 use super::accessibility::{act, tree};
 use super::home_page::ops_until_rest;
@@ -467,7 +467,7 @@ fn back_clears_the_selection_first() {
 fn time_gap_dp(p: &mut Phone, title: &str) -> f32 {
     let b = row_box(p, title);
     let scene = p.settle();
-    let muted = to_linear_premul(theme(false).colors.on_surface_muted);
+    let muted = to_linear_premul(default_theme(false).colors.on_surface_muted);
     let end = testing::instances(&scene)
         .glyphs
         .iter()
@@ -547,7 +547,7 @@ fn each_row_offers_delete_to_accessibility() {
 #[test]
 fn swipe_red_shows_only_where_uncovered() {
     let mut p = list_phone();
-    let danger = theme(false).colors.danger;
+    let danger = default_theme(false).colors.danger;
     let slot = row_box(&mut p, "Row 1");
     let y = slot[1] + slot[3] / 2.0;
     let rest = p.settle();
@@ -645,7 +645,7 @@ fn row_height_follows_font_scale() {
         let (a, b) = (row_box(p, "Row 1"), row_box(p, "Row 2"));
         (b[1] - a[1]) / SCALE
     };
-    let at = |scale: f32| list_row_height(&theme(false), scale, 2);
+    let at = |scale: f32| list_row_height(&default_theme(false), scale, 2);
     assert!((pitch(&mut p) - at(1.0)).abs() < 0.01, "{}", pitch(&mut p));
     assert_eq!(at(1.0), list::ROW_HEIGHT, "68 dp at Soft Touch");
     p.app.set_font_scale(2.0);

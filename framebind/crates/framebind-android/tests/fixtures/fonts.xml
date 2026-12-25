@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Test fixture for framebind-text's fonts.xml reader, modelled on the layout of Android 14's
+    Test fixture for framebind-android's fonts.xml reader, modelled on the layout of Android 14's
     /system/etc/fonts.xml (written for these tests, shortened). The tests' loader maps
     Roboto-Regular.ttf to a Latin-only font and NotoSansCJK-Regular.ttc to a Japanese font;
-    every other file name is "not on this device".
+    every other file name is "not on this device". The test support of framebind-text and
+    framebind-gallery holds the same chain as a list.
 
     Things it exercises: comments, the XML declaration, attributes in ' and ", unknown
     attributes, weighted fonts with <axis> children after the file name, aliases, named families

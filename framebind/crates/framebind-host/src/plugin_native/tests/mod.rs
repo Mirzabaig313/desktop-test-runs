@@ -13,8 +13,8 @@ use std::thread;
 
 mod queue_bounds;
 
-const SECRET: Channel = Channel::new("a.b").sensitive();
-const PLAIN: Channel = Channel::new("a.b");
+const SECRET: Channel = Channel::secret("a.b");
+const PLAIN: Channel = Channel::plain("a.b");
 
 fn app() -> App {
     let text = TextPainter::with_collection(FontCollection::single(font()));
@@ -38,7 +38,7 @@ fn encode_matches_the_wire_layout() {
     });
     assert_eq!(call.len(), 1);
     assert_eq!(
-        encode(&call[0]),
+        *encode(&call[0]),
         [
             0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, b'a', b'.', b'b', 7, 0, 0, 0, 1, 1, 0, 0, 0, 9
         ]
@@ -49,7 +49,7 @@ fn encode_matches_the_wire_layout() {
     });
     assert_eq!(cancel.len(), 2, "the call, then its cancel");
     assert_eq!(
-        encode(&cancel[1]),
+        *encode(&cancel[1]),
         [1, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, b'a', b'.', b'b']
     );
 
@@ -62,8 +62,8 @@ fn encode_matches_the_wire_layout() {
         app.update(|| scope.dispose());
     });
     assert_eq!(listen.len(), 2, "listen, then unlisten");
-    assert_eq!(encode(&listen[0]), [2, 3, 0, 0, 0, b'a', b'.', b'b']);
-    assert_eq!(encode(&listen[1]), [3, 3, 0, 0, 0, b'a', b'.', b'b']);
+    assert_eq!(*encode(&listen[0]), [2, 3, 0, 0, 0, b'a', b'.', b'b']);
+    assert_eq!(*encode(&listen[1]), [3, 3, 0, 0, 0, b'a', b'.', b'b']);
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn wait_returns_messages_in_order_then_none_after_close() {
         let native = Arc::clone(&native);
         thread::spawn(move || {
             while let Some(bytes) = native.wait() {
-                tx.send(bytes).expect("test listens");
+                tx.send(bytes.to_vec()).expect("test listens");
             }
             "closed"
         })
@@ -129,7 +129,10 @@ fn wait_returns_messages_in_order_then_none_after_close() {
 fn blocked_pump(native: &Arc<QueueNative>) -> mpsc::Receiver<Option<Vec<u8>>> {
     let (tx, rx) = mpsc::channel();
     let pump = Arc::clone(native);
-    thread::spawn(move || tx.send(pump.wait()).expect("test listens"));
+    thread::spawn(move || {
+        tx.send(pump.wait().map(|b| b.to_vec()))
+            .expect("test listens")
+    });
     let deadline = std::time::Instant::now() + WAIT;
     while native.waiting_pumps() == 0 {
         assert!(
@@ -232,7 +235,11 @@ fn a_full_queue_answers_new_calls_busy() {
     }
     assert_eq!(
         native.wait(),
-        Some([1, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, b'a', b'.', b'b'].to_vec()),
+        Some(
+            [1, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, b'a', b'.', b'b']
+                .to_vec()
+                .into()
+        ),
         "then the cancel"
     );
 }
@@ -281,7 +288,11 @@ fn cancelling_a_token_makes_no_heap_operation_on_the_ui_thread() {
     );
     let mut cancel = Writer::new();
     cancel.u8(1).u64(id).str("a.b");
-    assert_eq!(native.wait(), Some(cancel.finish()), "the worker's cancel");
+    assert_eq!(
+        native.wait(),
+        Some(cancel.finish().into()),
+        "the worker's cancel"
+    );
 }
 
 /// The wake message: kind 4, one byte, no body.
@@ -293,7 +304,7 @@ fn pump(native: &Arc<QueueNative>) -> (thread::JoinHandle<()>, mpsc::Receiver<Ve
     let native = Arc::clone(native);
     let handle = thread::spawn(move || {
         while let Some(bytes) = native.wait() {
-            tx.send(bytes).expect("test listens");
+            tx.send(bytes.to_vec()).expect("test listens");
         }
     });
     (handle, rx)
@@ -367,7 +378,7 @@ fn a_wake_comes_even_with_a_full_queue() {
         let bytes = native.wait().expect("queued");
         assert_eq!(call_id(&bytes), Some(id), "in order");
     }
-    assert_eq!(native.wait(), Some(WAKE.to_vec()), "then the wake");
+    assert_eq!(native.wait(), Some(WAKE.to_vec().into()), "then the wake");
 }
 
 #[test]
@@ -385,19 +396,19 @@ fn a_wake_makes_no_heap_operation_on_the_calling_thread() {
     // and box their pthread object on first use: one heap operation each, once per queue. On
     // Android and Linux they are futex-based and box nothing.
     native.wake();
-    assert_eq!(native.wait(), Some(WAKE.to_vec()));
+    assert_eq!(native.wait(), Some(WAKE.to_vec().into()));
 
     // `ops_here` counts the calling thread only: the pump's one-byte `Vec` is not counted.
     assert_eq!(heap::ops_here(|| native.wake()), 0, "a wake");
     assert_eq!(heap::ops_here(|| native.wake()), 0, "a wake already owed");
-    assert_eq!(native.wait(), Some(WAKE.to_vec()));
+    assert_eq!(native.wait(), Some(WAKE.to_vec().into()));
 
     let (started, waiting) = mpsc::channel();
     let pump = {
         let native = Arc::clone(&native);
         thread::spawn(move || {
             started.send(()).expect("test listens");
-            native.wait()
+            native.wait().map(|b| b.to_vec())
         })
     };
     waiting.recv_timeout(WAIT).expect("pump started");

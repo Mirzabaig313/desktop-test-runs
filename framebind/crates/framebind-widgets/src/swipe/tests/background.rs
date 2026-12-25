@@ -13,7 +13,7 @@ use framebind_render::color::to_linear_premul;
 use framebind_render::instances::QuadInstance;
 
 use super::{MS, ROW_FILL, painter};
-use crate::{ColorRole, SwipeEdge, swipe_row, theme};
+use crate::{ColorRole, SwipeEdge, default_theme, swipe_row};
 
 /// The row's width in dp, the screen's.
 const W: f32 = 400.0;
@@ -97,7 +97,7 @@ fn shown(app: &mut App, ms: i64) -> Shown {
     app.repaint_all();
     let frame = app.frame(ms * MS).expect("invalidated");
     let quads = testing::instances(&frame.scene).quads;
-    let colors = theme(false).colors;
+    let colors = default_theme(false).colors;
     let content = filled(&quads, ROW_FILL);
     assert!(content.len() <= 1, "{content:?}");
     Shown {
@@ -276,7 +276,7 @@ fn removed_backed_row_leaves_no_strip_or_frame() {
         let gone = app.frame(400 * MS).expect("the removal repaints");
         assert!(!gone.wants_next, "nothing moves once the row is gone");
         let quads = testing::instances(&gone.scene).quads;
-        let colors = theme(false).colors;
+        let colors = default_theme(false).colors;
         assert!(filled(&quads, colors.danger).is_empty(), "no stale strip");
         assert!(filled(&quads, ROW_FILL).is_empty(), "the row is gone");
         assert!(app.frame(416 * MS).is_none(), "no frame after");

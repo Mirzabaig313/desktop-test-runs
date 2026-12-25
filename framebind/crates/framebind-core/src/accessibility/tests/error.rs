@@ -67,13 +67,7 @@ fn text_input(cx: &mut BuildCx, text: EditBuffer, kind: InputKind) -> ElementId 
     let editable = cx.editable(e, buffer, masked, || false, colors);
     cx.text_input(
         e,
-        TextInputConfig {
-            editable,
-            buffer,
-            input_config: Box::new(move || config(kind)),
-            on_action: None,
-            on_menu: None,
-        },
+        TextInputConfig::new(editable, buffer, move || config(kind)),
     );
     e
 }

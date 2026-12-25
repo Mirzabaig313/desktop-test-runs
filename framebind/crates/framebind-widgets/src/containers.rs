@@ -51,15 +51,6 @@ tuple_children!(A, B, C, D, E, F, G, H, I, J);
 tuple_children!(A, B, C, D, E, F, G, H, I, J, K);
 tuple_children!(A, B, C, D, E, F, G, H, I, J, K, L);
 
-/// The default look's shadow for a raised surface that has no level of its own, the one
-/// [`Flex::shadow`] draws under the default look (its raised level's): the menu's (E2), 6 dp down
-/// with a Gaussian sigma of 10 dp, zinc 950 at 0.10 in the light theme and black at 0.50 in the
-/// dark one. A card has a line and no shadow; a menu, a snackbar and a dialog take their shadow
-/// from [`Theme::levels`]. Call it inside a binding that reads `Env.dark`.
-pub fn raised_shadow_style(dark: bool) -> ShadowStyle {
-    crate::soft::menu_shadow(dark)
-}
-
 /// The look of a raised sheet that floats over a screen (a row's context sheet, a field's
 /// selection menu): the look's sheet material and its raised level. Call it inside a binding
 /// that reads the theme source.
@@ -211,8 +202,8 @@ impl Flex {
 
     /// A drop shadow: the raised level's of the theme around the box
     /// ([`Levels::raised`](crate::Levels::raised)), so it follows the look and a
-    /// [`theme_override`](crate::theme_override). Under the default look it is
-    /// [`raised_shadow_style`]; a look whose raised level has no shadow draws none.
+    /// [`theme_override`](crate::theme_override). Under the default look it is the menu's
+    /// (E2) shadow; a look whose raised level has no shadow draws none.
     pub fn shadow(mut self) -> Self {
         self.shadow = true;
         self

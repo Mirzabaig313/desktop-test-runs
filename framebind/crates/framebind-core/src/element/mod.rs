@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use framebind_layout::{Dimension, Edges, Frame as LayoutFrame, LayoutStyle, LayoutTree, NodeId};
+use framebind_layout::{Dimension, Edges, LayoutFrame, LayoutStyle, LayoutTree, NodeId};
 use framebind_render::color::Rgba;
 use framebind_text::hash::{FxHashMap, FxHashSet};
 use framebind_text::{EditBuffer, TextStyle};

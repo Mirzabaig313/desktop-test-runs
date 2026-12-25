@@ -105,10 +105,9 @@ pub(crate) struct Accepted {
 /// code that refuses it. The payload is wiped on every path, but for the body it lends the
 /// task.
 pub(crate) fn accept(
-    payload: Vec<u8>,
+    mut payload: Zeroizing<Vec<u8>>,
     hosts: Option<&AllowedHosts>,
 ) -> Result<Accepted, ErrorCode> {
-    let mut payload = Zeroizing::new(payload);
     let hosts = hosts.ok_or(ErrorCode::Refused)?;
     let request = decode_request(&payload).map_err(|refusal| refusal.error_code())?;
     request

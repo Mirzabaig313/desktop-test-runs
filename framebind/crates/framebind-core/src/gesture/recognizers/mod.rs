@@ -4,7 +4,7 @@ use crate::element::{ElementId, Tree};
 use crate::gesture::Axis;
 
 /// A press inside a [`scrollable`](crate::BuildCx::set_scrollable) shows after this long.
-pub(crate) const PRESS_DELAY_MS: f32 = 100.0;
+pub(crate) const PRESS_DELAY_MS: u32 = 100;
 /// How long a press is held, in ms, within the slop, to be a long press: the long press fires
 /// at the first frame this long after the `Down`.
 pub const LONG_PRESS_MS: u32 = 500;

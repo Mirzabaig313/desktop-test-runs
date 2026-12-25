@@ -16,9 +16,9 @@ use framebind_test::heap;
 use framebind_text::Font;
 
 use super::{DIM, Look, Stack, UNDER_SHIFT};
-use crate::{Navigator, navigator, navigator_with_blended_dim, theme};
+use crate::{Navigator, default_theme, navigator, navigator_with_blended_dim};
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const W: f32 = 400.0;
 const H: f32 = 800.0;
@@ -1529,7 +1529,7 @@ fn the_page_below_is_darkened_by_whole_bytes() {
 fn the_darkened_page_is_opaque_with_square_corners() {
     let mut f = fixture();
     f.push("B", GREEN, None);
-    let background = theme(false).colors.background;
+    let background = default_theme(false).colors.background;
     let mut seen = 0;
     for d in f.settle() {
         for q in &d.quads {
@@ -1555,7 +1555,7 @@ fn at_rest_no_page_is_darkened_or_drawn() {
     f.settle();
     assert!(f.pop());
     f.settle();
-    let background = theme(false).colors.background;
+    let background = default_theme(false).colors.background;
     for d in [f.draw(), f.settle().pop().expect("a frame")] {
         assert!(d.dims().is_empty(), "{:?}", d.dims());
         assert!(

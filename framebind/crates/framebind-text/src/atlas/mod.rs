@@ -10,7 +10,7 @@ use crate::hash::FxHashMap;
 /// Its `Debug` prints the size and weight only: the glyph id maps back to the character, and
 /// the font and sub-pixel bucket to the text around it.
 #[derive(Hash, Eq, PartialEq, Clone, Copy)]
-pub struct GlyphKey {
+pub(crate) struct GlyphKey {
     /// Which font of the painter's [`FontCollection`](crate::FontCollection) (0 is the primary).
     pub font_id: u32,
     /// The glyph id in that font.
@@ -28,7 +28,7 @@ pub struct GlyphKey {
 /// outlines (its view box, stroke and path data; see `crate::icon`), `px` the square mask's
 /// side in pixels.
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
-pub struct IconKey {
+pub(crate) struct IconKey {
     /// The painter's id for the icon's outlines.
     pub icon: u32,
     /// The square mask's side, in pixels.
@@ -41,8 +41,7 @@ pub struct IconKey {
 /// The atlas keeps glyphs and icons in two maps (see [`GlyphAtlas`]): a glyph lookup hashes and
 /// compares a [`GlyphKey`] alone, as it did before icons came.
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
-#[non_exhaustive]
-pub enum AtlasKey {
+pub(crate) enum AtlasKey {
     /// A glyph.
     Glyph(GlyphKey),
     /// An icon.
@@ -67,7 +66,7 @@ impl From<IconKey> for AtlasKey {
 /// right of it, `top` pixels above the baseline. `data` holds `w * h` pixels
 /// of the atlas's format: one coverage byte each for the grey atlas, four
 /// bytes of straight sRGB RGBA for the color atlas.
-pub struct Bitmap {
+pub(crate) struct Bitmap {
     /// Width in pixels.
     pub w: u32,
     /// Height in pixels.
@@ -84,7 +83,7 @@ pub struct Bitmap {
 ///
 /// Its `Debug` prints the size only, never its place in the atlas or its offsets from the pen.
 #[derive(Clone, Copy)]
-pub struct AtlasEntry {
+pub(crate) struct AtlasEntry {
     /// Source rectangle in atlas pixels (zero-sized for blank glyphs).
     pub uv: Rect,
     /// Pixels from the pen to the bitmap's left edge, as in [`Bitmap::left`].
@@ -441,7 +440,7 @@ impl GlyphAtlas {
         std::mem::take(&mut self.work)
     }
 
-    /// Bytes per pixel of [`Bitmap`] data and region uploads: 1 or 4.
+    /// Bytes per pixel of bitmap data and region uploads: 1 or 4.
     pub fn bytes_per_pixel(&self) -> u32 {
         self.bpp
     }

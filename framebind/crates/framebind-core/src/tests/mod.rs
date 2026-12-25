@@ -14,7 +14,7 @@ use crate::{
     Scope, ShadowStyle, Signal, Transform, View, Visual, create_scope, signal,
 };
 
-const FONT: &[u8] = include_bytes!("../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const ROOT_BG: Rgba = Rgba(10, 20, 30, 255);
 /// A page's background, unlike the clear colour, so it is drawn.
@@ -2210,7 +2210,7 @@ fn timer_set_in_handler_dies_with_the_element_scope() {
     let f = fired.clone();
     let (mut app, child) = button_in_scope(move |state| {
         let f = f.clone();
-        crate::after(100.0, move || {
+        crate::after(100, move || {
             state.set(1);
             f.set(true);
         });

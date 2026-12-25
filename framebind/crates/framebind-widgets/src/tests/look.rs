@@ -4,16 +4,16 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Density, Dimension, ElementId, GlassStyle, LayoutStyle, Rgba, Signal, SystemAccent,
-    View, signal, testing,
+    BuildCx, Density, Dimension, ElementId, GlassModel, GlassStyle, LayoutStyle, Rgba, Signal,
+    SystemAccent, View, signal, testing,
 };
 use framebind_test::{Finder, TestApp, heap};
 
 use super::{Slot, boxes, frame_of, premul, probe};
 use crate::{
     Accent, ButtonVariant, ColorRole, Controls, DEFAULT_LOOK, GlassTokens, Look, LookInput,
-    Material, MaterialRole, Materials, Theme, ThemeSource, button, caption, card, column, divider,
-    icon, icon_button, icons, set_look, show_when, text, theme, theme_source,
+    Material, MaterialRole, Materials, Theme, ThemeSource, button, caption, card, column,
+    default_theme, divider, icon, icon_button, icons, set_look, show_when, text, theme_source,
 };
 
 const TEST_PRIMARY: Rgba = Rgba(200, 40, 40, 255);
@@ -24,12 +24,16 @@ const ACCENT_DARK: Rgba = Rgba(120, 240, 180, 255);
 const CONTRAST_OUTLINE: Rgba = Rgba(250, 0, 250, 255);
 const SAVING_SURFACE: Rgba = Rgba(0, 250, 250, 255);
 
+/// A blur of 20 dp and a lens of 8 dp.
+const MODEL: GlassModel = GlassModel::IDENTITY
+    .with_blur_dp(20.0)
+    .with_lens((0.5, 16.0), (0.25, 8.0));
+
 /// Glass of white at `alpha`, with this module's border and fallback.
 fn glass(alpha: u8) -> GlassTokens {
     let style = GlassStyle::new(Rgba(255, 255, 255, alpha), GLASS_FALLBACK)
         .with_border(GLASS_BORDER.0, GLASS_BORDER.1)
-        .with_blur_dp(20.0)
-        .with_lens_dp(8.0);
+        .with_model(MODEL, MODEL);
     GlassTokens::new(style)
 }
 
@@ -37,7 +41,7 @@ fn glass(alpha: u8) -> GlassTokens {
 /// glass until the user asks for less transparency, whose outline changes with stronger contrast
 /// and whose surface changes with power saving.
 fn test_theme(input: LookInput) -> Theme {
-    let base = theme(input.dark);
+    let base = default_theme(input.dark);
     let compact = input.density == Density::Compact;
     let (min_target, control_height) = if compact { (24.0, 30.0) } else { (48.0, 44.0) };
     let bar = if input.reduce_transparency {
@@ -137,8 +141,8 @@ fn default_look_draws_what_theme_drew() {
         plain.settle();
         set.settle();
         assert_eq!(dump(&plain), dump(&set), "dark {dark}");
-        // The page is Soft's: the colours are `theme(dark)`'s, not only equal to each other.
-        let t = theme(dark);
+        // The page is Soft's: the colours are `default_theme(dark)`'s, not only equal to each other.
+        let t = default_theme(dark);
         let c = t.colors;
         let fills = scene_quad_fills(&set);
         for (name, color) in [
@@ -155,12 +159,12 @@ fn default_look_draws_what_theme_drew() {
 #[test]
 fn look_switch_repaints_without_rebuild() {
     let (mut app, builds) = switching_app();
-    assert!(scene_quad_fills(&app).contains(&premul(theme(false).colors.primary)));
+    assert!(scene_quad_fills(&app).contains(&premul(default_theme(false).colors.primary)));
     app.tap(&Finder::label("Go"));
     app.settle();
     let fills = scene_quad_fills(&app);
     assert!(fills.contains(&premul(TEST_PRIMARY)), "the new look's fill");
-    assert!(!fills.contains(&premul(theme(false).colors.primary)));
+    assert!(!fills.contains(&premul(default_theme(false).colors.primary)));
     assert_eq!(builds.get(), 1, "no rebuild");
 }
 
@@ -208,7 +212,7 @@ fn with_accent_reaches_every_accent_role() {
     let look = DEFAULT_LOOK.with_accent(accent);
     for (dark, color) in [(false, ACCENT_LIGHT), (true, ACCENT_DARK)] {
         let themed = look.theme(input(dark)).colors;
-        let base = theme(dark).colors;
+        let base = default_theme(dark).colors;
         assert_eq!(themed.primary, color, "primary, dark {dark}");
         assert_eq!(themed.primary_fill, color, "primary_fill, dark {dark}");
         assert_eq!(themed.focus, color, "focus, dark {dark}");
@@ -239,7 +243,7 @@ fn surface_from_primary(_: LookInput, base: Theme) -> Theme {
 #[test]
 fn adjust_receives_the_base_theme() {
     let look = DEFAULT_LOOK.with_adjust(surface_from_primary);
-    let base = theme(false);
+    let base = default_theme(false);
     let themed = look.theme(input(false));
     assert_eq!(themed.colors.surface, base.colors.primary);
     assert_eq!(themed.colors.primary, base.colors.primary);
@@ -265,7 +269,7 @@ fn two_apps_keep_their_own_looks() {
     other.settle();
     plain.app_mut().repaint_all();
     plain.settle();
-    let plain_primary = premul(theme(false).colors.primary);
+    let plain_primary = premul(default_theme(false).colors.primary);
     assert!(
         scene_quad_fills(&plain).contains(&plain_primary),
         "the first app"
@@ -327,7 +331,7 @@ fn reduce_transparency_reaches_the_look() {
     assert_eq!(filled(&app), [premul(GLASS_FALLBACK)], "glass");
     app.app_mut().set_reduce_transparency(true);
     app.settle();
-    let surface = premul(theme(false).colors.surface);
+    let surface = premul(default_theme(false).colors.surface);
     assert_eq!(filled(&app), [surface], "solid with reduced transparency");
     assert_eq!(builds.get(), 1, "no rebuild");
 }
@@ -347,7 +351,7 @@ fn glass_material_fills_one_box() {
 
 #[test]
 fn a_material_gives_the_fill_it_paints() {
-    let colors = theme(false).colors;
+    let colors = default_theme(false).colors;
     assert_eq!(
         Material::Solid(ColorRole::Surface).fill(&colors),
         colors.surface,
@@ -487,7 +491,7 @@ fn first_look_read_in_a_hidden_subtree_still_follows() {
     app.settle();
     app.update(|| second.set(true));
     app.settle();
-    let primary = premul(theme(false).colors.primary);
+    let primary = premul(default_theme(false).colors.primary);
     assert!(scene_quad_fills(&app).contains(&primary));
     app.update(|| set_look(TEST_LOOK));
     app.settle();

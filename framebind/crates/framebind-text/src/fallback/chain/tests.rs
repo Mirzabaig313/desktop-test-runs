@@ -562,56 +562,6 @@ fn lang_tags_steer_cjk_and_emoji() {
 }
 
 #[test]
-fn fonts_xml_chains_are_unchanged() {
-    const XML: &str = r#"<familyset version="23">
-        <family name="sans-serif"><font weight="400" style="normal">p</font></family>
-        <family lang="ja"><font weight="400" style="normal" index="0">cjk</font></family>
-        <family lang="zh-Hans"><font weight="400" style="normal" index="2">cjk</font></family>
-        <family><font weight="400" style="normal">plain</font></family>
-        <family lang="und-Zsye"><font weight="400" style="normal">emoji</font></family>
-        <family lang="zh-Hant ko"><font weight="400" style="normal" index="1">cjk</font></family>
-    </familyset>"#;
-    let at = |file: &str, index: u32, langs: &[&str]| {
-        let mut font = entry(file, langs);
-        font.face = FaceName::Index(index);
-        font
-    };
-    let fallbacks = || {
-        vec![
-            at("cjk", 0, &["ja"]),
-            at("cjk", 2, &["zh-Hans"]),
-            at("plain", 0, &[]),
-            at("emoji", 0, &["und-Zsye"]),
-            at("cjk", 1, &["zh-Hant", "ko"]),
-        ]
-    };
-    let shape = |c: &FontCollection| -> Vec<(String, u32, u16)> {
-        c.slots
-            .iter()
-            .map(|s| (s.file.clone(), s.index, s.hints.0))
-            .collect()
-    };
-    for lang in [None, Some("ja"), Some("zh-HK"), Some("ko-KR"), Some("en")] {
-        let from_xml = FontCollection::from_fonts_xml(XML, lang, |_: &str| Some(latin_bytes()))
-            .expect("xml chain");
-        let from_chain = latin_chain(at("p", 0, &[]), fallbacks(), lang);
-        assert_eq!(shape(&from_xml), shape(&from_chain), "{lang:?}");
-    }
-}
-
-#[test]
-fn fonts_xml_drops_duplicates_without_merging_tags() {
-    const XML: &str = r#"<familyset version="23">
-        <family name="sans-serif"><font weight="400" style="normal">p</font></family>
-        <family><font weight="400" style="normal">a</font></family>
-        <family lang="ja"><font weight="400" style="normal">a</font></family>
-    </familyset>"#;
-    let c = FontCollection::from_fonts_xml(XML, None, |_: &str| Some(latin_bytes())).expect("xml");
-    assert_eq!(files(&c), ["p", "a"]);
-    assert!(!c.slots[1].fits(Hint::CJK));
-}
-
-#[test]
 fn face_name_debug_hides_the_name() {
     assert_eq!(format!("{:?}", FaceName::Index(3)), "Index(3)");
     let name = FaceName::PostScript("Secret-Face-Name".to_owned());

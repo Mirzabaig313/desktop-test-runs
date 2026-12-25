@@ -15,8 +15,7 @@ use crate::{
     clipboard_copy, clipboard_cut, clipboard_paste, create_scope, effect, signal,
 };
 
-const FONT: &[u8] =
-    include_bytes!("../../../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const INK: Rgba = Rgba(20, 20, 20, 255);
 const SCALE: f32 = 2.0;
@@ -145,14 +144,9 @@ fn field(
         let (n1, n2) = (name.to_owned(), name.to_owned());
         cx.text_input(
             text,
-            TextInputConfig {
-                editable,
-                buffer,
-                input_config: Box::new(move || config(kind.get())),
-                on_action: Some(Box::new(move |a| {
-                    l1.borrow_mut().push(format!("{n1} {a:?}"))
-                })),
-                on_menu: Some(Box::new(move |m| {
+            TextInputConfig::new(editable, buffer, move || config(kind.get()))
+                .with_on_action(move |a| l1.borrow_mut().push(format!("{n1} {a:?}")))
+                .with_on_menu(move |m| {
                     l2.borrow_mut().push(format!("{n2} {m:?}"));
                     match m {
                         MenuAction::Copy => buffer.with(|b| {
@@ -161,8 +155,7 @@ fn field(
                         MenuAction::Paste => clipboard_paste(),
                         _ => {}
                     }
-                })),
-            },
+                }),
         );
         (text, editable)
     });
@@ -558,7 +551,7 @@ fn focused_field_removed_hides_keyboard() {
     f.app.take_requests();
     let b = f.b.scope;
     f.app.update(|| {
-        crate::after(0.0, move || b.dispose());
+        crate::after(0, move || b.dispose());
     });
     f.app.frame(SECOND_NS);
     assert_eq!(f.app.take_requests(), [PlatformRequest::HideKeyboard]);
@@ -1533,20 +1526,15 @@ fn panicking_menu(
     app.with_cx(move |cx| {
         cx.text_input(
             f.id,
-            TextInputConfig {
-                editable: f.editable,
-                buffer,
-                input_config: Box::new(move || {
-                    let _held = &token;
-                    config(kind)
-                }),
-                on_action: None,
-                on_menu: Some(Box::new(move |_| {
-                    calls.set(calls.get() + 1);
-                    buffer.update(|b| b.select(0, 3));
-                    panic!("menu");
-                })),
-            },
+            TextInputConfig::new(f.editable, buffer, move || {
+                let _held = &token;
+                config(kind)
+            })
+            .with_on_menu(move |_| {
+                calls.set(calls.get() + 1);
+                buffer.update(|b| b.select(0, 3));
+                panic!("menu");
+            }),
         );
     });
 }
@@ -1601,16 +1589,12 @@ fn menu_panic_wins_over_effect_flush_panic() {
     f.app.with_cx(move |cx| {
         cx.text_input(
             field.id,
-            TextInputConfig {
-                editable: field.editable,
-                buffer,
-                input_config: Box::new(|| config(InputKind::Text)),
-                on_action: None,
-                on_menu: Some(Box::new(move |_| {
+            TextInputConfig::new(field.editable, buffer, || config(InputKind::Text)).with_on_menu(
+                move |_| {
                     written.set(written.get_untracked() + 1);
                     std::panic::panic_any(Bomb::new())
-                })),
-            },
+                },
+            ),
         );
     });
     let menu_calls: [fn(&mut App) -> bool; 2] = [

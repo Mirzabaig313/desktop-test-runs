@@ -28,7 +28,7 @@ const CHEVRON_STROKE_DP: f32 = 1.75;
 const CHEVRON_REACH: f32 = 0.15;
 
 /// The chevron's quarter turn between closed (pointing right) and open (pointing down).
-const TURN: Tween = Tween::new(150.0, Easing::EaseOut);
+const TURN: Tween = Tween::new(150, Easing::EaseOut);
 
 /// The weight of the title.
 const TITLE_WEIGHT: u16 = 500;

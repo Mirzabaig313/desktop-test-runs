@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use framebind_core::BuildCx;
-use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
+use framebind_core::plugin::{Channel, HalfCall, Payload, PlatformHalf};
 use framebind_host::AppConfig;
 use framebind_host::host::HostCore;
 use framebind_host::plugin_halves::ShellPlugins;
@@ -22,26 +22,27 @@ use framebind_text::{Font, FontCollection};
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-const FONT: &[u8] = include_bytes!("../../../../website/public/pdf-fonts/MPLUS1p-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 /// The text the payloads and the reply carry: a `'static` literal, so the test keeps no heap
 /// copy of it.
 const MARKER: &str = "framebind-half-secret-marker";
 
 /// The half's channel.
-const SECRET: Channel = Channel::new("test.secret").sensitive().max_message(64);
+const SECRET: Channel = Channel::secret("test.secret").max_message(64);
 /// Its name with a larger limit: a call over the half's limit.
-const SECRET_WIDE: Channel = Channel::new("test.secret").sensitive().max_message(1024);
+const SECRET_WIDE: Channel = Channel::secret("test.secret").max_message(1024);
 /// Its name, not sensitive: a flag mismatch.
-const SECRET_PLAIN: Channel = Channel::new("test.secret").max_message(64);
+const SECRET_PLAIN: Channel = Channel::plain("test.secret").max_message(64);
 /// A sensitive channel no half answers.
-const NO_HALF: Channel = Channel::new("test.none").sensitive();
+const NO_HALF: Channel = Channel::secret("test.none");
 
 /// A hang guard only.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// Method 0 echoes the payload, watching this pool thread's frees while it handles the call;
-/// method 1 says it started, then waits for the test's word before it echoes.
+/// method 1 says it started, then waits for the test's word before it echoes; method 2 takes the
+/// payload out and only drops it.
 struct SpyHalf {
     freed: Mutex<mpsc::Sender<u32>>,
     started: Mutex<mpsc::Sender<()>>,
@@ -57,6 +58,16 @@ impl PlatformHalf for SpyHalf {
         if call.method() == 1 {
             let _ = self.started.lock().expect("sender lock").send(());
             let _ = self.go.lock().expect("receiver lock").recv_timeout(WAIT);
+            return;
+        }
+        if call.method() == 2 {
+            let ((), freed) = watch(MARKER, move || {
+                let mut call = call;
+                let taken = call.take_payload();
+                call.reply(Ok(Vec::new()));
+                drop(taken);
+            });
+            let _ = self.freed.lock().expect("sender lock").send(freed);
             return;
         }
         let ((), freed) = watch(MARKER, move || {
@@ -147,6 +158,34 @@ fn a_sensitive_call_leaves_no_marker_in_freed_memory() {
         "the reply's `Payload`, dropped after the callback"
     );
     assert_eq!(*seen.lock().expect("seen lock"), [Ok(MARKER.len())]);
+}
+
+#[test]
+fn bytes_taken_out_leave_no_marker() {
+    let Spy {
+        mut core,
+        freed,
+        woke,
+        ..
+    } = main_host();
+    let send = |core: &mut HostCore, method| {
+        let payload = marked(MARKER.len());
+        core.app_mut().update(move || {
+            SECRET.call(method, payload, |r| drop(r.map(Payload::into_vec)));
+        });
+    };
+    send(&mut core, 2);
+    let on_pool = freed.recv_timeout(WAIT).expect("the half ran the call");
+    assert_eq!(on_pool, 0, "what `HalfCall::take_payload` returned");
+    woke.recv_timeout(WAIT).expect("the reply asks a wake");
+    assert!(core.deliver_plugin());
+    // The echo of method 0 brings the marker back in the reply.
+    send(&mut core, 0);
+    freed.recv_timeout(WAIT).expect("the half ran the call");
+    woke.recv_timeout(WAIT).expect("the reply asks a wake");
+    let (ran, delivered) = watch(MARKER, || core.deliver_plugin());
+    assert!(ran);
+    assert_eq!(delivered, 0, "what `Payload::into_vec` returned");
 }
 
 #[test]

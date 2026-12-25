@@ -189,7 +189,7 @@ fn a_background_frame_draws_nothing_off_the_heap() {
     host.foreground(false);
     host.core.app.update(|| {
         handles.locked.set(true);
-        framebind_core::after(10.0, || {});
+        framebind_core::after(10, || {});
     });
     let submitted = host.submitted_frames();
     let mut wanted = true;

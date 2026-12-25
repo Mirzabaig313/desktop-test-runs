@@ -40,7 +40,7 @@ const ROOT: u64 = 0;
 /// on whatever pushed it would otherwise land on the new screen sliding in under the finger.
 const ENTER_BLOCK_MS: f32 = 150.0;
 /// A predictive back with no event for this long (ms) is dropped: the host never ended it.
-const GESTURE_TIMEOUT_MS: f32 = 5_000.0;
+const GESTURE_TIMEOUT_MS: u32 = 5_000;
 /// How long a push or pop takes, and the settle of a predictive back, while reduce motion is on
 /// (ms of frames): the screen fades in or out where it is, with no slide and no dim.
 const REDUCED_MS: f32 = 150.0;

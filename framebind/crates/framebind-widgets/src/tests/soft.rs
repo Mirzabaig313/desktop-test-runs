@@ -14,12 +14,13 @@ use framebind_test::{TestApp, heap};
 
 use super::{MS, Slot, app_at, contrast, premul, probe};
 use crate::hover::{half_way, over};
+use crate::soft::menu_shadow;
 use crate::theme::faded;
 use crate::{
     Accent, ButtonShape, ButtonVariant, ColorRole, Colors, Controls, DEFAULT_LOOK, Levels, Look,
     LookInput, Material, MaterialRole, RADIUS, SOFT, SPACE, SegmentedStyle, TOUCH_CONTROLS, Theme,
-    ToggleShape, TypeRole, button, card, column, icon_button, icons, raised_shadow_style, set_look,
-    text, text_field, theme, theme_source,
+    ToggleShape, TypeRole, button, card, column, default_theme, icon_button, icons, set_look, text,
+    text_field, theme_source,
 };
 
 fn input(dark: bool, density: Density) -> LookInput {
@@ -500,14 +501,18 @@ fn soft_is_the_default_look() {
 #[test]
 fn the_public_tokens_are_soft_at_touch() {
     for dark in [false, true] {
-        assert_eq!(theme(dark), soft(dark, Density::Touch), "dark {dark}");
+        assert_eq!(
+            default_theme(dark),
+            soft(dark, Density::Touch),
+            "dark {dark}"
+        );
         assert_eq!(
             Levels::standard(dark),
             soft(dark, Density::Touch).levels,
             "dark {dark}"
         );
         assert_eq!(
-            raised_shadow_style(dark),
+            menu_shadow(dark),
             soft(dark, Density::Touch)
                 .levels
                 .raised

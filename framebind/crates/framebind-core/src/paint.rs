@@ -346,15 +346,23 @@ fn start_walk(
     }));
 }
 
-/// Whether an element whose box is `own` (dp as drawn), drawn at `zoom`, with the visual `v`,
+/// Whether an element whose box is `own` (dp as drawn), drawn at `zoom`, with the visual `v` and
+/// the glass `glass`,
 /// shows nothing inside `clip`: culled with its subtree.
-fn culled(v: &PlainVisual, own: Box4, zoom: f32, clip: Option<Box4>) -> bool {
+fn culled(
+    v: &PlainVisual,
+    glass: Option<&GlassStyle>,
+    own: Box4,
+    zoom: f32,
+    clip: Option<Box4>,
+) -> bool {
     let (x, y, w, h) = own;
-    // The shadow reaches past the box (as far as the scene draws it): cull by what the element
+    // The shadows reach past the box (as far as the scene draws them): cull by what the element
     // can draw.
     let reach = v.shadow.map_or(0.0, |sh| {
         shadow_spread(length(sh.blur) * zoom) + offset(sh.dy).abs() * zoom
     });
+    let reach = reach.max(glass.map_or(0.0, |g| g.dark_reach_dp() * zoom));
     let drawn = (x - reach, y - reach, w + 2.0 * reach, h + 2.0 * reach);
     clip.is_some_and(|c| outside(drawn, c))
 }
@@ -442,7 +450,7 @@ impl Painting<'_> {
         let own = drawn.own;
         let (_, _, w, h) = own;
         let v = element.visual;
-        if culled(&v, own, drawn.zoom, clip) {
+        if culled(&v, element.glass.as_deref(), own, drawn.zoom, clip) {
             return;
         }
         let op = inherited * opacity(v.opacity);
@@ -638,6 +646,20 @@ impl Painting<'_> {
         (px_per_dp, op): (f32, f32),
     ) {
         let mut glass = style.in_px(bounds, radii, px_per_dp, op);
+        // The scene drops a surface with a NaN, and the black shapes under it would be seen whole. Not
+        // asked by the reach: a surface just outside its clip shows its shadow inside it.
+        if cfg!(feature = "glass") && !glass.is_drawable() {
+            return;
+        }
+        // The shadow and the outline lie under the surface whether the glass or its fallback is
+        // drawn; they read nothing under them, so the secret rule does not ask about them. The
+        // surface follows at once, so the scene takes both as its own and keeps them out of its
+        // backdrop.
+        let shadow = style.shadow_in_px(bounds, radii[0], px_per_dp, op);
+        let outline = style.outline_in_px(bounds, radii, px_per_dp, op);
+        for dark in [shadow, outline].into_iter().flatten() {
+            self.scene.push_shadow(dark);
+        }
         if !cfg!(feature = "glass") {
             push_visible_quad(
                 self.scene,

@@ -12,8 +12,8 @@ use framebind_render::color::to_linear_premul;
 
 use super::painter;
 use crate::{
-    Navigator, SwipeEdge, TypeRole, button, column, divider, navigator, scroll_view, spacer,
-    swipe_row, text, theme, virtual_list,
+    Navigator, SwipeEdge, TypeRole, button, column, default_theme, divider, navigator, scroll_view,
+    spacer, swipe_row, text, virtual_list,
 };
 
 const MS: i64 = 1_000_000;
@@ -176,7 +176,7 @@ fn wrapping_button_row_keeps_every_button_reachable() {
         assert!(b[3] >= 44.0, "a full control height: {b:?}");
     }
     // Filled buttons: drawn where their boxes are.
-    let primary = to_linear_premul(theme(false).colors.primary_fill);
+    let primary = to_linear_premul(default_theme(false).colors.primary_fill);
     let drawn: Vec<[f32; 4]> = testing::instances(&frame.scene)
         .quads
         .iter()

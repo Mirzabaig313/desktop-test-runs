@@ -1,4 +1,4 @@
-//! The test-only trust (design 4.6), behind the feature `lab-anchor`: for one host and port the
+//! The test-only trust (design 4.6), behind `cfg(framebind_lab)`: for one host and port the
 //! server's trust is evaluated with one given certificate as its only root, the host-name check
 //! kept; every other server gets the system's evaluation. The system's trust store is never
 //! changed.
