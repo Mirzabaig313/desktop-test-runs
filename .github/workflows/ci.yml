@@ -46,7 +46,7 @@ env:
 defaults:
   run:
     # With -e and pipefail, also on Windows.
-    shell: bash
+    shell: bash .github/note-failures.sh {0}
 
 jobs:
   quick:
@@ -681,6 +681,7 @@ jobs:
 
       - name: Kotlin unit tests
         working-directory: android
+        shell: bash ../.github/note-failures.sh {0}
         run: >-
           ./gradlew --console=plain --continue
           :host:testDebugUnitTest :plugin-demo:testDebugUnitTest :plugin-live-update:testDebugUnitTest
@@ -690,6 +691,7 @@ jobs:
       - name: Tests of the Gradle plugin
         if: ${{ !cancelled() }}
         working-directory: android
+        shell: bash ../.github/note-failures.sh {0}
         run: ./gradlew --console=plain :build-logic:compileJava :build-logic:test
 
       - name: Keep the downloads
@@ -747,6 +749,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Every job passed
+        shell: bash
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
