@@ -77,3 +77,6 @@ framebind/android/host/src/main/java/dev/framebind/host/HostValues.kt
 # images/hostile.rs) and whose SOURCES.txt its test every_photo_has_a_source_line reads: 36 files
 # from Wikimedia Commons, each under CC0 1.0, as SOURCES.txt records.
 framebind/android/gallery/src/main/assets/images/
+# The gallery's Info.plist, which framebind-cli's create tests embed with include_str!
+# (src/create/tests/apple.rs) to compare a new app's plist with.
+framebind/apple/Gallery/Info.plist
