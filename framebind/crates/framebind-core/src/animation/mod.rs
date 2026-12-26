@@ -1,4 +1,4 @@
-//! Animation (spec §5): the frame clock, springs, tweens and one-shot timers.
+//! Animation: the frame clock, springs, tweens and one-shot timers.
 //!
 //! An animated value is a signal. [`spring`] and [`tween`] return an [`Animated`] handle that
 //! reads like one; the value moves only when [`App::frame`](crate::App::frame) steps it, and
@@ -587,6 +587,13 @@ pub fn ticker(f: impl FnMut(f32) -> bool + 'static) -> Ticker {
     let f: Rc<RefCell<dyn FnMut(f32) -> bool>> = Rc::new(RefCell::new(move |dt: f32| {
         calls.run(|| f(dt)).unwrap_or(false)
     }));
+    add_ticker(f)
+}
+
+/// Makes the ticker's slot, freed with the current scope. Apart from [`ticker`], which is compiled
+/// for every closure, so that an app holds it once.
+#[inline(never)]
+fn add_ticker(f: Rc<RefCell<dyn FnMut(f32) -> bool>>) -> Ticker {
     let key = clock().state.borrow_mut().tickers.insert(TickerSlot {
         f,
         running: false,

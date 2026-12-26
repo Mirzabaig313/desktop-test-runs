@@ -7,7 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+# With the lab: the Lab page shows its numbers of the frame report.
+framebind-core = { path = "../framebind-core", version = "=0.1.0", features = ["lab"] }
 framebind-widgets = { path = "../framebind-widgets", version = "=0.1.0" }
 # The Motion page shows the motion helpers.
 framebind-motion = { path = "../framebind-motion", version = "=0.1.0" }

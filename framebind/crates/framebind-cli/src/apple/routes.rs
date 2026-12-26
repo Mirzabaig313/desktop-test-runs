@@ -7,17 +7,19 @@
 //! after the executable (`CFBundleExecutable`), a name the build checks, so no name from the
 //! Apple settings reaches a path.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::AppleApp;
-use super::archive;
 use super::bundle::{
     self, IPHONE_ICON_KEY, MAC_ICON_KEY, add_icon, add_privacy_manifest, write_iphone_keys,
 };
 use super::checks;
+use super::frameworks;
 use super::signing::{Signing, check_profile, sign_and_check};
 use super::steps::Build;
 use crate::arguments::Platform;
+use crate::cargo_report;
 use crate::exit::Failure;
 use crate::system::ErrorTo;
 use crate::tools::{is_absolute_entry, rust_probe};
@@ -47,10 +49,26 @@ const MAC: Slice = Slice {
 const IOS_MINIMUM: &str = "16.0";
 const MAC_MINIMUM: &str = "14.0";
 
-/// The frameworks the iPhone family links, and the Mac's (AppKit, with CoreText for the font
-/// discovery).
-const IOS_FRAMEWORKS: [&str; 4] = ["Metal", "QuartzCore", "UIKit", "Foundation"];
-const MAC_FRAMEWORKS: [&str; 5] = ["Metal", "QuartzCore", "AppKit", "Foundation", "CoreText"];
+/// The frameworks every app of the iPhone family links, and of the Mac (AppKit, with CoreText for
+/// the font discovery). The host's image decoder calls ImageIO and CoreGraphics. What the app's
+/// crates name comes after them ([`frameworks`]).
+const IOS_FRAMEWORKS: [&str; 6] = [
+    "Metal",
+    "QuartzCore",
+    "UIKit",
+    "Foundation",
+    "ImageIO",
+    "CoreGraphics",
+];
+const MAC_FRAMEWORKS: [&str; 7] = [
+    "Metal",
+    "QuartzCore",
+    "AppKit",
+    "Foundation",
+    "CoreText",
+    "ImageIO",
+    "CoreGraphics",
+];
 
 /// `otool`'s platform numbers.
 const PLATFORM_MAC: u32 = 1;
@@ -97,7 +115,7 @@ pub(super) fn build_ios(
     let executable = bundle.join(&app.executable);
     check_profile(build, signing, &app.settings.id, &app.settings.team)?;
     let sdk = show_sdk(build, "iphoneos")?;
-    let archive = cargo_archive(build, app, &IPHONE)?;
+    let Compiled { archive, named } = cargo_archive(build, app, &IPHONE)?;
     build.ok("cargo")?;
     let declared = declared_functions(build, app)?;
     checks::check_defined(build, &archive, "", &declared)?;
@@ -109,6 +127,7 @@ pub(super) fn build_ios(
         sdk: &sdk,
         archive: &archive,
         files: &files,
+        named: &named,
     };
     compile(build, "swiftc", app, &IPHONE, &inputs, &executable)?;
     build.ok("swiftc")?;
@@ -144,7 +163,7 @@ pub(super) fn build_simulator(
     let bundle = build.out.join(format!("{}.app", app.executable));
     let executable = bundle.join(&app.executable);
     let sdk = show_sdk(build, "iphonesimulator")?;
-    let archive = cargo_archive(build, app, &SIMULATOR)?;
+    let Compiled { archive, named } = cargo_archive(build, app, &SIMULATOR)?;
     build.ok("cargo")?;
     let declared = declared_functions(build, app)?;
     checks::check_defined(build, &archive, "", &declared)?;
@@ -156,6 +175,7 @@ pub(super) fn build_simulator(
         sdk: &sdk,
         archive: &archive,
         files: &files,
+        named: &named,
     };
     compile(build, "swiftc", app, &SIMULATOR, &inputs, &executable)?;
     build.ok("swiftc")?;
@@ -190,7 +210,7 @@ pub(super) fn build_mac(
     let bundle = build.out.join(format!("{}.app", app.executable));
     let executable = bundle.join("Contents/MacOS").join(&app.executable);
     let sdk = show_sdk(build, "macosx")?;
-    let archive = cargo_archive(build, app, &MAC)?;
+    let Compiled { archive, named } = cargo_archive(build, app, &MAC)?;
     build.ok("cargo")?;
     let declared = declared_functions(build, app)?;
     checks::check_defined(build, &archive, "", &declared)?;
@@ -202,6 +222,7 @@ pub(super) fn build_mac(
         sdk: &sdk,
         archive: &archive,
         files: &files,
+        named: &named,
     };
     compile(build, "swiftc", app, &MAC, &inputs, &executable)?;
     build.ok("swiftc")?;
@@ -244,11 +265,20 @@ fn show_sdk(build: &Build<'_>, name: &str) -> Result<PathBuf, Failure> {
     Ok(PathBuf::from(path))
 }
 
+/// What `cargo build` of the Apple crate gives a route.
+struct Compiled {
+    /// The static library cargo reported.
+    archive: PathBuf,
+    /// The frameworks the crates of the build name, each once. Cargo reports every crate it
+    /// built, so a procedural macro's names and a build script's dependencies' are among them.
+    named: BTreeSet<String>,
+}
+
 /// `cargo build` of the Apple crate for one target, with the deployment target the minimum
-/// version names, and the path of the static library it reports. Compiler flags left in the
-/// developer's shell do not reach it, as in the Android and desktop builds: one of them could turn
-/// on code that is for tests only.
-fn cargo_archive(build: &Build<'_>, app: &AppleApp, slice: &Slice) -> Result<PathBuf, Failure> {
+/// version names: the static library it reports and the frameworks its crates name. Compiler flags
+/// left in the developer's shell do not reach it, as in the Android and desktop builds: one of them
+/// could turn on code that is for tests only.
+fn cargo_archive(build: &Build<'_>, app: &AppleApp, slice: &Slice) -> Result<Compiled, Failure> {
     let deployment = if slice.rust_target == MAC.rust_target {
         ("MACOSX_DEPLOYMENT_TARGET", MAC_MINIMUM)
     } else {
@@ -274,12 +304,14 @@ fn cargo_archive(build: &Build<'_>, app: &AppleApp, slice: &Slice) -> Result<Pat
     invocation = invocation.arg("--message-format=json-render-diagnostics");
     build.announce(&invocation);
     let mut archive = None;
+    let mut manifests = BTreeSet::new();
     let status = build
         .system
         .run_lines(&invocation, ErrorTo::Terminal, &mut |line| {
-            if let Some(found) = archive::staticlib_in(line, &app.settings.crate_name) {
+            if let Some(found) = cargo_report::staticlib_in(line, &app.settings.crate_name) {
                 archive = Some(found);
             }
+            manifests.extend(cargo_report::manifest_in(line));
         })
         .map_err(|_| Failure::step_failed("cargo cannot be run"))?
         .status;
@@ -299,14 +331,17 @@ fn cargo_archive(build: &Build<'_>, app: &AppleApp, slice: &Slice) -> Result<Pat
              whose library has the crate type staticlib and is named like it with _ for -",
             )
         })?;
-    Ok(archive)
+    let named = frameworks::named_in(build, &manifests)?;
+    Ok(Compiled { archive, named })
 }
 
-/// What `swiftc` reads: the SDK, the Rust archive and the Swift files.
+/// What `swiftc` reads: the SDK, the Rust archive, the Swift files and the frameworks the app's
+/// crates name.
 struct Inputs<'a> {
     sdk: &'a Path,
     archive: &'a Path,
     files: &'a [PathBuf],
+    named: &'a BTreeSet<String>,
 }
 
 /// `swiftc` over the shell and the app's files and the Rust archive into `output`.
@@ -322,9 +357,10 @@ fn compile(
         sdk,
         archive,
         files,
+        named,
     } = *inputs;
     let mac = slice.rust_target == MAC.rust_target;
-    let frameworks: &[&str] = if mac {
+    let every_app: &[&str] = if mac {
         &MAC_FRAMEWORKS
     } else {
         &IOS_FRAMEWORKS
@@ -346,7 +382,9 @@ fn compile(
         invocation = invocation.arg("-O");
     }
     invocation = invocation.args(files).arg(archive);
-    for framework in frameworks {
+    let named = named.iter().map(String::as_str);
+    let further = named.filter(|name| !every_app.contains(name));
+    for framework in every_app.iter().copied().chain(further) {
         invocation = invocation.args(["-framework", framework]);
     }
     invocation = invocation.arg("-lobjc").arg("-o").arg(output);

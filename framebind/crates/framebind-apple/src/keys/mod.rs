@@ -2,7 +2,7 @@
 //! the key's character, the modifier bits and two flags; [`key_action`] checks them and says
 //! whether the app gets a key event, the press is a Back, or the shell passes it on to UIKit.
 //!
-//! The table is design 5.10 and the route is design 5.15. While a field composes, the input
+//! While a field composes, the input
 //! method owns every hardware key. While a field has the focus, a character goes to the text
 //! system (`insertText`) and Escape stays with the field; every other key goes to the app first, so
 //! a key the app takes stops there and UIKit does not act on it a second time.
@@ -168,7 +168,7 @@ pub(crate) fn key_action(
     })
 }
 
-/// Where a checked key goes: the table of design 5.10.
+/// Where a checked key goes.
 enum Route {
     App(Key, Modifiers),
     Back,

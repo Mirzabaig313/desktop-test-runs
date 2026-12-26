@@ -148,7 +148,8 @@ impl GpuTimer {
 
     /// Starts frame slot `slot` in `cmd`: takes the slot's last result, then records the reset
     /// of its two queries and the start timestamp. Called right after `cmd` begins, so the
-    /// span covers the frame's uploads too.
+    /// span covers the frame's uploads too, unless the frame draws a glass backdrop: its uploads then run in
+    /// the command buffer before `cmd`.
     ///
     /// # Safety
     /// `device` is the pool's device; `cmd` is in the recording state, outside a render pass,

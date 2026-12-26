@@ -5,8 +5,8 @@
 //! slot, so the driver's tests run on any machine with the fake backend.
 //!
 //! What it owns:
-//! - the app, in [`HostCore`], with the control density set to [`Density::Compact`] (desktop
-//!   spec §13.3) and the field keys the shell names ([`FieldKeyRules`]);
+//! - the app, in [`HostCore`], with the control density set to [`Density::Compact`],
+//!   and the field keys the shell names ([`FieldKeyRules`]);
 //! - the arming of the frame source ([`VsyncArm`]): a tick draws only when a frame was wanted
 //!   (`docs/host-contract.md` §3);
 //! - the size step (`WindowSize`), the scale the app lays out at, and the surface slot, whose
@@ -27,7 +27,7 @@
 //!
 //! Every handler the shell runs for the OS goes through a guard ([`guard_dispatch`], or the
 //! shell's own), so a panic in it is logged, closes the window once, and never unwinds into the
-//! OS's C code (desktop spec §14.9).
+//! OS's C code.
 
 use crate::AppConfig;
 use crate::boundary::guard_callback;
@@ -49,6 +49,7 @@ pub use window_size::{Configure, DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
 use window_size::{Configured, WindowSize};
 
 pub mod check;
+#[cfg(any(test, feature = "lab"))]
 pub mod lab_channel;
 pub mod testing;
 mod window_size;
@@ -59,6 +60,18 @@ pub const DISPATCH_PANIC_EXIT_CODE: i32 = 101;
 
 /// The entry name a panic in a handler of the event loop logs: `panic=dispatch`.
 const DISPATCH_ENTRY: &str = "dispatch";
+
+/// A renderer a desktop host starts with, for the Windows host's backend order. A
+/// lab run names one with the key `backend`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendChoice {
+    /// Direct3D 11 on the GPU (`backend=d3d11`).
+    Direct3D11,
+    /// Vulkan (`backend=vulkan`).
+    Vulkan,
+    /// Direct3D 11 on WARP, the software renderer of Windows (`backend=warp`).
+    Warp,
+}
 
 /// The scale of a window whose surface pixel is a physical pixel: Wayland's on a compositor
 /// without `wp_viewporter`, which gives the host no way to map a larger buffer back.

@@ -2,8 +2,12 @@
 //! × draw weight`. The weights are the phone's medians from the calibration scenes under replay
 //! (`benchmarks/results/android/2026-11-28-poco-weights.md`) and belong to that GPU alone, so
 //! they live in these tests and in no framework crate.
+//!
+//! The classes hold a glass surface as its fallback quad; [`GlassWeights`] is what the glass pass costs on
+//! top of that. It waits for a run on the phone: `scripts/glass-weight.sh` prints the two numbers, which go
+//! into [`POCO_WEIGHTS`]' field `glass`. Then the golden lines are written again.
 
-use framebind_render::cost::{ClassCost, FrameCost};
+use framebind_render::cost::{ClassCost, FrameCost, GlassCost};
 use framebind_render::renderer_config::{RendererConfig, RendererStage, StageChoice};
 
 use crate::scene_set::{Config, SceneId};
@@ -89,6 +93,30 @@ pub(super) struct Weights {
     pub(super) hidden: f64,
     /// The cost of one draw call, in ns.
     pub(super) draw_ns: f64,
+    /// `None` until the glass pass is measured on the GPU: a frame's time then holds none of it, which the
+    /// golden file marks `glass=unweighted`.
+    pub(super) glass: Option<GlassWeights>,
+}
+
+/// What the glass pass costs on one GPU, on top of the fallback quads of its surfaces, in ns per px².
+#[derive(Clone, Copy)]
+pub(super) struct GlassWeights {
+    /// A pixel the pass writes before the frame: of the page, of the half-size backdrop, or of a blur. It
+    /// holds what the calibration scene's checker costs on the page: a page of more layers costs more.
+    pub(super) pass: f64,
+    /// A pixel of a surface composited from its blur, past what its solid fallback costs.
+    pub(super) composite: f64,
+}
+
+/// The pixels of the page for one of the half-size backdrop shrunk from it.
+const PAGE_PER_BACKDROP: f64 = 4.0;
+
+impl GlassWeights {
+    /// The modelled GPU time of a frame's glass surfaces past their fallbacks, in ns.
+    fn modelled_ns(self, glass: &GlassCost) -> f64 {
+        let written = (PAGE_PER_BACKDROP + 1.0) * glass.backdrop_area_px + glass.blur_area_px;
+        written * self.pass + glass.composite_area_px * self.composite
+    }
 }
 
 /// The Poco X8 Pro (Mali-G720) as measured on 2026-11-28.
@@ -111,6 +139,8 @@ pub(super) const POCO_WEIGHTS: Weights = Weights {
     // A lower bound: the depth test rejects a hidden fragment before it is shaded.
     hidden: 0.0,
     draw_ns: 375.5,
+    // `scripts/glass-weight.sh` prints the line that goes here.
+    glass: None,
 };
 
 impl Weights {
@@ -132,7 +162,17 @@ impl Weights {
             .iter()
             .map(|(class, weight)| class.area_px * weight)
             .sum();
-        area_ns + cost.draws as f64 * self.draw_ns
+        let glass_ns = self.glass.map_or(0.0, |w| w.modelled_ns(&cost.glass));
+        area_ns + cost.draws as f64 * self.draw_ns + glass_ns
+    }
+
+    /// The ns that one px² more in each of the glass pass's three areas costs; 0 with no glass weight.
+    pub(super) fn glass_weight_sum(&self) -> f64 {
+        let mut glass = GlassCost::new();
+        glass.backdrop_area_px = 1.0;
+        glass.blur_area_px = 1.0;
+        glass.composite_area_px = 1.0;
+        self.glass.map_or(0.0, |w| w.modelled_ns(&glass))
     }
 
     /// The weights of the ten classes, summed: the ns that one px² in every class costs.
@@ -153,6 +193,32 @@ impl Weights {
 /// [`Weights::modelled_ns`] with the Poco's weights.
 pub(super) fn modelled_ns(cost: &FrameCost) -> f64 {
     POCO_WEIGHTS.modelled_ns(cost)
+}
+
+#[test]
+fn a_glass_weight_adds_to_the_fallbacks() {
+    let mut cost = FrameCost::new();
+    cost.rounded = ClassCost::new(1, 100.0);
+    cost.glass.backdrop_area_px = 10.0;
+    cost.glass.blur_area_px = 6.0;
+    cost.glass.composite_area_px = 100.0;
+    let none = Weights {
+        glass: None,
+        ..POCO_WEIGHTS
+    };
+    let solid = none.modelled_ns(&cost);
+    assert!((solid - 7.153).abs() < 1e-9);
+    let weighted = Weights {
+        glass: Some(GlassWeights {
+            pass: 0.5,
+            composite: 0.25,
+        }),
+        ..POCO_WEIGHTS
+    };
+    // Forty pixels of the page, ten of the backdrop and six of the blur, then the surface.
+    assert!((weighted.modelled_ns(&cost) - solid - 28.0 - 25.0).abs() < 1e-9);
+    assert!((weighted.glass_weight_sum() - 3.25).abs() < 1e-9);
+    assert_eq!(none.glass_weight_sum(), 0.0);
 }
 
 #[test]

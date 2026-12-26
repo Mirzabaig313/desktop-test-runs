@@ -22,7 +22,14 @@ pub struct Picture {
     pub generation: u32,
     /// The slot's picture has no alpha: every texel is opaque.
     pub opaque: bool,
+    /// The picture is a secret: a glass surface that would show it is drawn as its fallback, on every
+    /// backend, also where [`Glass::fallback_only`](super::Glass::fallback_only) does not say so. It
+    /// changes no pixel of the picture itself.
+    pub secret: bool,
 }
+
+// The flags lie in one word with `opacity`: a scene holds one of these for each picture.
+const _: () = assert!(size_of::<Picture>() == 60);
 
 /// Whether every value is finite.
 fn finite(values: &[f32]) -> bool {

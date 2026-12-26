@@ -5,7 +5,7 @@
 //! Nothing here runs before a hinted field gets the focus: an app without hints pays one
 //! comparison when a field starts the keyboard and one when the requests run out.
 //!
-//! What a fill brings is another program's (spec §7.2): `HostCore::autofill` and the core check the
+//! What a fill brings is another program's: `HostCore::autofill` and the core check the
 //! id and the text, and a refusal logs nothing.
 
 use framebind_core::{App, AutofillField, AutofillHint, AutofillId, InputConfig, InputKind};

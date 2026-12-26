@@ -1,4 +1,4 @@
-//! The system's fonts on Windows, as a font chain (desktop spec §11.2).
+//! The system's fonts on Windows, as a font chain.
 //!
 //! DirectWrite has no list of fallback fonts: it answers for one piece of text at a time. So the
 //! chain is built from its answers to [`PROBES`], one character of each script, which are the

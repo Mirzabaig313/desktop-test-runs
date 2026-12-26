@@ -92,12 +92,22 @@ fn create_offline_writes_the_app_and_exits_0() {
         printed.contains("com.example"),
         "the store warning: {printed}"
     );
-    assert!(printed.ends_with("  framebind run\n"), "{printed}");
+    let own_program = if cfg!(target_os = "macos") {
+        "  framebind doctor\n  framebind run mac  ("
+    } else if cfg!(windows) {
+        "  framebind doctor\n  framebind run windows  ("
+    } else {
+        "  framebind doctor\n  framebind run linux  ("
+    };
+    assert!(printed.contains(own_program), "{printed}");
+    assert!(
+        printed.ends_with("  framebind run  (the app, on an Android phone or emulator)\n"),
+        "{printed}"
+    );
 }
 
 /// The wrapper script runs after `create` on macOS and Linux, and no other file does. Windows
-/// has no mode bits, so this test is Unix only (lane K's Windows job runs the generated
-/// `gradlew.bat` instead).
+/// has no mode bits, so this test is Unix only.
 #[cfg(unix)]
 #[test]
 fn create_makes_only_gradlew_executable() {
@@ -244,7 +254,7 @@ fn help_names_every_command_and_exits_0() {
     for form in [
         "doctor [--fix] [--offline]",
         "create <folder> [--id <application id>] [--name <label>] [--platforms <list>] [--offline]",
-        "--platforms takes android, ios and mac joined by commas",
+        "--platforms takes android, ios, mac, linux and windows joined by commas (all five",
         "build [debug|release] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots]",
         "run [debug|release] [--device <serial>]",
         "add <crate> [cargo add options]",

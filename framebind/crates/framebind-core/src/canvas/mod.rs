@@ -157,6 +157,8 @@ pub struct Painter<'a> {
     scale: f32,
     /// Multiplied into every colour's alpha, in 0..=1.
     opacity: f32,
+    /// The canvas, or a box it lies in, is marked as a secret, and so is each picture drawn on it.
+    secret: bool,
 }
 
 /// Shows the box and the scale only: never what is drawn.
@@ -358,6 +360,9 @@ impl Painter<'_> {
     /// its paint callback, so its pictures are not asked for, nor decoded, until it fades in
     /// (an image element asks even while it is faded out).
     ///
+    /// Glass over it shows it, blurred; mark the canvas of a secret one with
+    /// [`mark_secret`](crate::BuildCx::mark_secret).
+    ///
     /// At most [`MAX_PAINTER_IMAGES`] `image` calls of one paint draw; a later call draws
     /// nothing (and the canvas warns once). The call reads no signal and sets none: a canvas
     /// whose pictures are all shown asks for no frame.
@@ -392,6 +397,7 @@ impl Painter<'_> {
             texture: picture.slot,
             generation: picture.generation,
             opaque: picture.opaque,
+            secret: self.secret,
         });
     }
 
@@ -503,6 +509,8 @@ pub(crate) struct Place {
     pub scale: f32,
     pub opacity: f32,
     pub adjust: TextAdjust,
+    /// See `Painter::secret`.
+    pub secret: bool,
 }
 
 impl Canvas {
@@ -548,6 +556,7 @@ impl Canvas {
             size: place.size,
             scale: place.scale,
             opacity: place.opacity,
+            secret: place.secret,
         };
         let paint = &self.paint;
         let mut run = || read_only(PAINT_CALLBACK, || paint(&mut painter));

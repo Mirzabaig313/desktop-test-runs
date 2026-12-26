@@ -19,8 +19,7 @@ import FramebindHostFFI
 /// drain refuses a paste asked for from a timer, a frame or a delivery.
 ///
 /// The `[UInt16]` buffers of text to and from Rust are zeroed with `memset_s` (`HostSession`'s
-/// `withCopyText` and `paste`); the `String`s AppKit takes and gives cannot be wiped (iOS design
-/// R17).
+/// `withCopyText` and `paste`); the `String`s AppKit takes and gives cannot be wiped.
 @MainActor
 final class Clipboard {
     /// Carries out a COPY request just taken: fetches its text from Rust, puts it on the pasteboard

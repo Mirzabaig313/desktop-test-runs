@@ -10,7 +10,9 @@ fn values(list: &str) -> Values {
 }
 
 const TEXT: &str = "a\n{{#android}}\nA {{crate}}\n{{/android}}\n{{#ios}}\nI\n{{/ios}}\n\
-                    {{#mac}}\nM\n{{/mac}}\n{{#apple}}\nP\n{{/apple}}\nz\n";
+                    {{#mac}}\nM\n{{/mac}}\n{{#apple}}\nP\n{{/apple}}\n\
+                    {{#linux}}\nL\n{{/linux}}\n{{#windows}}\nW\n{{/windows}}\n\
+                    {{#desktop}}\nD\n{{/desktop}}\nz\n";
 
 #[test]
 fn a_block_is_kept_for_its_platform_only() {
@@ -20,6 +22,9 @@ fn a_block_is_kept_for_its_platform_only() {
     assert_eq!(kept("mac"), "a\nM\nP\nz\n");
     assert_eq!(kept("ios,mac"), "a\nI\nM\nP\nz\n");
     assert_eq!(kept("android,ios,mac"), "a\nA hello\nI\nM\nP\nz\n");
+    assert_eq!(kept("linux"), "a\nL\nD\nz\n");
+    assert_eq!(kept("windows"), "a\nW\nD\nz\n");
+    assert_eq!(kept("mac,linux,windows"), "a\nM\nP\nL\nW\nD\nz\n");
 }
 
 #[test]
@@ -38,7 +43,7 @@ fn a_broken_block_fails_the_render() {
         "{{#android}}\n{{#ios}}\n{{/ios}}\n{{/android}}\n",
         "{{#android}}\n{{#android}}\n{{/android}}\n",
         "{{#android}}\n{{/ios}}\n",
-        "{{#windows}}\n{{/windows}}\n",
+        "{{#web}}\n{{/web}}\n",
         "{{#}}\n{{/}}\n",
         "{{#android}} text\n{{/android}}\n",
     ];

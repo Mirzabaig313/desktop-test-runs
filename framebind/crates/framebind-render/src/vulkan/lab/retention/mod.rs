@@ -1,6 +1,6 @@
 //! The lab's retention check: does a swapchain image keep its content from its present to its next
 //! acquire on this device? Stage 3 (partial redraw) draws into an image that holds an earlier
-//! frame, so it needs the answer first (design 4.5). The check is for the lab only: the app
+//! frame, so it needs the answer first. The check is for the lab only: the app
 //! allowed the lab override and the lab property set `retain=` (`BackendChoices`). With it off
 //! there is no `Retention` and no object, the swapchain has the usage it always had, a frame
 //! records the commands it did before, and the heap does not change. The cost that remains is a
@@ -45,7 +45,7 @@
 //! returned from `draw` or `redraw` in place of the app frame's `Ok`, so the host sees it: a
 //! poisoned frame loop, an acquire that is still out of date after a new swapchain
 //! (`RenderError::OutOfDate`), or a swapchain that could not be made again. Numbers only, never a
-//! pixel (design 10.4, rule 7).
+//! pixel (rule 7).
 
 mod sequence;
 #[cfg(test)]

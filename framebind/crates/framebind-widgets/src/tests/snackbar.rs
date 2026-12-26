@@ -230,7 +230,7 @@ fn freed_host_app(outer: bool) -> (App, Signal<bool>) {
     (app, out.get().expect("built"))
 }
 
-/// Fix wave (M6): a snackbar shown while its host's scope is being freed (its signal already
+/// A snackbar shown while its host's scope is being freed (its signal already
 /// gone, the host itself not yet), with no other host, shows nowhere and says so, instead of
 /// panicking. The skip count proves the freed host was there and passed over.
 #[test]
@@ -252,7 +252,7 @@ fn a_snackbar_shown_while_its_host_is_freed_shows_nowhere() {
     assert!(!shows(&mut app, "Bye"));
 }
 
-/// Re-review (Minor 1): a host being freed does not hide an older live one: the snackbar
+/// A host being freed does not hide an older live one: the snackbar
 /// shown as the inner screen goes falls back to the outer host, with no warning.
 #[test]
 fn a_snackbar_shown_while_an_inner_host_is_freed_goes_to_the_outer_one() {

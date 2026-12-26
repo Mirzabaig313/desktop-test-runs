@@ -1,5 +1,5 @@
 //! The content inset: room at the start and the end of a scroll view's content for bars that
-//! float over it (design 10.2; glass pass task 5a), so the content draws under the bars to the
+//! float over it, so the content draws under the bars to the
 //! window's edge and its first and last rows come to rest clear of them.
 
 use framebind_core::{Signal, View, inherited, provide};

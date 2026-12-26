@@ -280,7 +280,7 @@ impl fmt::Debug for QueueNative {
     }
 }
 
-/// Wire form of an `Outgoing`, with the Task 3 codec:
+/// Wire form of an `Outgoing`, with core's plugin codec:
 /// u8 kind (0 call, 1 cancel, 2 listen, 3 unlisten), then
 /// call: u64 id, str channel, u32 method, bool sensitive, bytes payload;
 /// cancel: u64 id, str channel;  listen / unlisten: str channel.

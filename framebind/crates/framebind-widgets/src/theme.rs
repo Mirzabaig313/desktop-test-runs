@@ -48,7 +48,8 @@ pub enum ColorRole {
     /// A control while the pointer is over it: a control with no fill of its own, and an empty box
     /// or a quiet button over its fill. It may be see-through.
     Hover,
-    /// The focus ring.
+    /// The focus ring. A look sets it wholly see-through for no ring, as Glass does in a window
+    /// that is not the active one.
     Focus,
     /// The container of a filled button, which a look may make darker than [`ColorRole::Primary`]
     /// so that its label reads.

@@ -1,7 +1,7 @@
 //! What a backend knows of its picture slots besides their textures, the same for each backend:
 //! which slots hold one, which a release emptied, and which failed.
 
-use super::PicturePlan;
+use super::{PicturePlan, PictureStamps, StampBook};
 use crate::backend::{PictureUpload, SlotSet, TextureSlot, TextureUpload};
 use crate::draw_plan::PlannedFrame;
 
@@ -19,6 +19,7 @@ pub(crate) struct PictureRecord {
     released: SlotSet,
     /// The slots marked failed since the last [`PictureRecord::take_failed`].
     failed: SlotSet,
+    stamps: StampBook,
 }
 
 impl PictureRecord {
@@ -62,12 +63,19 @@ impl PictureRecord {
     pub(crate) fn filled(&mut self, slot: TextureSlot) {
         self.live.insert(slot);
         self.released.remove(slot);
+        self.stamps.filled(slot);
     }
 
     /// A release took `slot`'s texture.
     pub(crate) fn emptied(&mut self, slot: TextureSlot) {
         self.live.remove(slot);
         self.released.insert(slot);
+        self.stamps.emptied(slot);
+    }
+
+    /// The number of the picture in each slot once `steps`, the frame's queue, are carried out.
+    pub(crate) fn stamps_after(&self, steps: &[TextureUpload]) -> PictureStamps {
+        self.stamps.after(steps)
     }
 
     /// Marks `slot`, which holds no texture, failed and takes it out of the plan.
@@ -75,6 +83,7 @@ impl PictureRecord {
         self.failed.insert(slot);
         self.released.remove(slot);
         self.plan.forget(slot);
+        self.stamps.refused(slot);
     }
 
     /// What the app frame's draw plan found: the slots it drew nothing for that were never

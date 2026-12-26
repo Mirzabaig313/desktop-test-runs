@@ -33,6 +33,9 @@ impl WindowId {
 }
 
 /// The process's one window: its state `W` under its id.
+///
+/// Before a second window: two Vulkan backends alive at once can crash in the Vulkan loader before
+/// 1.4.345, so `framebind-render` needs a lock around the loader first.
 pub(crate) struct OnlyWindow<W> {
     id: WindowId,
     state: W,

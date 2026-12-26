@@ -2,9 +2,7 @@
 //! the position-coordinate shader set on a Metal device and presents them to a `CAMetalLayer`.
 //! The shaders are the Vulkan backend's WGSL: `build.rs` translates it to MSL with naga, and the
 //! library is compiled from that text when a device opens. An off-screen renderer that reads its
-//! frames back serves tests and the public test handle `testing::metal`. Designs:
-//! `docs/specs/2026-12-05-metal-backend-slice-1-design.md` and
-//! `docs/specs/2026-12-06-metal-window-design.md`.
+//! frames back serves tests and the public test handle `testing::metal`.
 #![cfg_attr(
     not(test),
     expect(

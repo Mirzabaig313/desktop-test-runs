@@ -151,7 +151,7 @@ fn embolden_strength(px: f32) -> f32 {
 ///   panicking a debug build. With the rule off (2026-12-12), harfrust and read-fonts shape at
 ///   100 to 900 on every broken map with no panic. Shaping, outlines and these reads all run
 ///   inside the font model's panic boundary now; the rule stays until a test shows read-fonts'
-///   outlines at such a map (spec §6.2).
+///   outlines at such a map.
 fn wght_axis(font: &model::Font) -> Option<(f32, f32)> {
     const ONE: i16 = 16384;
     let axes = font.axes();

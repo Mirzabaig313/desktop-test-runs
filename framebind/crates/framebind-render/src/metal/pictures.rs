@@ -27,7 +27,7 @@ use crate::backend::{
     MAX_PICTURE_TEXTURES, PictureUpload, RenderError, SlotSet, TextureSlot, TextureUpload,
 };
 use crate::picture_plan::{
-    PictureCopies, PictureRecord, WARN_PICTURE_CREATE_FAILED, drop_releases,
+    PictureCopies, PictureRecord, PictureStamps, WARN_PICTURE_CREATE_FAILED, drop_releases,
 };
 use crate::upload_plan::CopyRegion;
 use crate::warnings::WarningLog;
@@ -63,6 +63,11 @@ impl Pictures {
     /// What the slots hold and which failed.
     pub(super) fn record(&mut self) -> &mut PictureRecord {
         &mut self.record
+    }
+
+    /// The number of the picture in each slot once `steps`, the frame's queue, are encoded.
+    pub(super) fn stamps_after(&self, steps: &[TextureUpload]) -> PictureStamps {
+        self.record.stamps_after(steps)
     }
 
     /// The slots a draw can bind.

@@ -25,8 +25,8 @@
 //! by pixel count after that intersection is the interior; a tie is the full-width band. An
 //! interior under [`MIN_INTERIOR_PIXELS`] is dropped and the quad draws whole.
 //!
-//! **Why the interior equals the quad shader's output.** In the quad shader (design
-//! section 4.1) a pixel with `d + max(bw, 0) <= -0.5` has `outer = inner = 1`, so the output
+//! **Why the interior equals the quad shader's output.** In the quad shader
+//! a pixel with `d + max(bw, 0) <= -0.5` has `outer = inner = 1`, so the output
 //! is `fill * 1 + border * 0 = fill`, and with alpha 1 the blend gives `src`.
 //!
 //! In a band, `d` is the box distance. A pixel's square lies at least `bw + m` inside the
@@ -306,7 +306,7 @@ pub(crate) const MAX_OPAQUE_COORD_PX: f32 = 16_384.0;
 pub(crate) const INTERIOR_MARGIN_PX: f32 = 1.0 / 64.0;
 
 /// The fewest pixels an interior may hold. A smaller one is dropped and the quad draws whole
-/// (Arm's rule of thumb for small opaque regions, design section 3).
+/// (Arm's rule of thumb for small opaque regions).
 pub(crate) const MIN_INTERIOR_PIXELS: u32 = 256;
 
 /// Half a pixel: the pixel's centre is its corner plus this.

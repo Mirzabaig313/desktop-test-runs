@@ -39,7 +39,7 @@ extension HostView {
             clipboard.clear(serial: request.serial)
         case Int32(FRAMEBIND_REQUEST_PASTE):
             // A paste from Command-V or the Edit menu comes through `KeyInputView.paste(_:)`, so
-            // the pasteboard is read within the system's paste action (to-verify 10 not read).
+            // the pasteboard is read within the system's paste action (to verify on a device).
             keyInputView.afterCall?(clipboard.paste(session: session))
         default:
             // A link, a share, a haptic or the settings page (`PlatformActions.swift`); Rust

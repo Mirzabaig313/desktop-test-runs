@@ -36,15 +36,17 @@ use crate::codes::{
     BACK_INVOKED, CURSOR_DEFAULT, CURSOR_NOT_ALLOWED, CURSOR_POINTER, CURSOR_RESIZE_HORIZONTAL,
     CURSOR_RESIZE_VERTICAL, CURSOR_TEXT, DENSITY_COMPACT, DENSITY_TOUCH, DEVICE_IPHONE,
     DEVICE_OTHER, DISPLAY_INCREASE_CONTRAST, DISPLAY_POWER_SAVING, DISPLAY_REDUCE_TRANSPARENCY,
-    EDGE_NONE, KEY_FRAME, KEY_HANDLED, LAB_FRAME, LAB_OFF, LAB_REST, SCROLL_BEGIN, SCROLL_CANCEL,
-    SCROLL_END, SCROLL_UPDATE,
+    EDGE_NONE, KEY_FRAME, KEY_HANDLED, SCROLL_CANCEL,
 };
+#[cfg(any(test, feature = "lab"))]
+use crate::codes::{LAB_FRAME, LAB_OFF, LAB_REST, SCROLL_BEGIN, SCROLL_END, SCROLL_UPDATE};
 use crate::content_type::content_type;
 use crate::ffi::{AccessibilityHookFn, WakeFn};
 use crate::fonts::Collected;
 use crate::image_decoder::AppleDecoder;
 use crate::ime::{self, Traits, WireEditorInfo, WireRect, WireRequest};
 use crate::keys::{FieldState, KeyAction, key_action, state_for_menu};
+#[cfg(any(test, feature = "lab"))]
 use crate::lab::{FLING_DP_PER_S, LabRun, Usage};
 use crate::menu;
 use crate::scroll::ScrollArgs;
@@ -133,6 +135,7 @@ pub(crate) struct AppleHost {
     /// `None` until it says, which counts as not an iPhone. Said once.
     device_iphone: Option<bool>,
     /// The counts of a lab run, on a host started with a lab value.
+    #[cfg(any(test, feature = "lab"))]
     lab: Option<LabRun>,
     /// A test's answer to "an iPhone?", in place of the target and the shell's word.
     #[cfg(test)]
@@ -265,6 +268,7 @@ pub(crate) fn create_with(
         traits: None,
         held_copy: None,
         device_iphone: None,
+        #[cfg(any(test, feature = "lab"))]
         lab: None,
         #[cfg(test)]
         iphone_override: None,
@@ -311,6 +315,7 @@ impl AppleHost {
             // Metal did not start and the old layer, if any, was let go first.
             self.end_swipe();
             self.width_px = 0;
+            #[cfg(any(test, feature = "lab"))]
             self.rest_lab();
         }
         made.is_ok()
@@ -334,10 +339,12 @@ impl AppleHost {
         self.end_swipe();
         self.surface.release(&mut self.core);
         self.width_px = 0;
+        #[cfg(any(test, feature = "lab"))]
         self.rest_lab();
     }
 
     /// No frames come for a while: a lab run does not count that time as a gap.
+    #[cfg(any(test, feature = "lab"))]
     fn rest_lab(&mut self) {
         if let Some(lab) = &mut self.lab {
             lab.rest();
@@ -363,6 +370,7 @@ impl AppleHost {
             return false;
         }
         let wanted = self.core.frame(now_ns, &mut self.accessibility);
+        #[cfg(any(test, feature = "lab"))]
         if let Some(lab) = &mut self.lab {
             lab.frame(now_ns, wanted);
         }
@@ -370,6 +378,7 @@ impl AppleHost {
     }
 
     /// Makes this the host of a lab run, or leaves it an ordinary one for `None`.
+    #[cfg(any(test, feature = "lab"))]
     pub(crate) fn set_lab(&mut self, lab: Option<LabRun>) {
         self.lab = lab;
     }
@@ -377,6 +386,7 @@ impl AppleHost {
     /// One tick of the shell's lab timer at `time_ns` on the frame clock: logs the lab line, then
     /// makes the next fling of a run that has one, while frames come. A `LAB_*` code; `LAB_OFF`
     /// on a host without a lab run, and nothing for a negative time.
+    #[cfg(any(test, feature = "lab"))]
     pub(crate) fn lab_tick(&mut self, time_ns: i64) -> i32 {
         let Some(lab) = &mut self.lab else {
             return LAB_OFF;
@@ -397,6 +407,7 @@ impl AppleHost {
     /// move of -1 dp each, then an end with the speed, all through [`AppleHost::scroll`]. The
     /// point is in the middle of the height and at three quarters of the width, which is over the
     /// page beside a sidebar too. True when the app wants a frame.
+    #[cfg(any(test, feature = "lab"))]
     fn fling_page(&mut self, time_ns: i64) -> bool {
         let size = self.core.size();
         let dp = self.core.density();
@@ -465,6 +476,7 @@ impl AppleHost {
         {
             (self.info)(BACKGROUND_PURGE_LATE_LINE);
         }
+        #[cfg(any(test, feature = "lab"))]
         self.rest_lab();
     }
 

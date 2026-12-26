@@ -1,4 +1,4 @@
-//! The clipboard on Windows (desktop spec §9.1, `docs/host-contract.md` §8): what
+//! The clipboard on Windows (`docs/host-contract.md` §8): what
 //! `GetClipboardOwner` and `GetClipboardSequenceNumber` report as the owner the shared
 //! [`ClipPolicy`] compares, which copies it can watch over, what the clipboard's messages ask of
 //! the host, and which formats a copy places. The window carries the steps out through

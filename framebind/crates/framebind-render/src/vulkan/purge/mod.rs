@@ -144,9 +144,7 @@ impl PurgeOps for VulkanBackend {
     }
 
     fn forget_damage(&mut self) {
-        if let Some(partial) = self.partial.as_mut() {
-            partial.purge();
-        }
+        self.forget_partial();
     }
 }
 

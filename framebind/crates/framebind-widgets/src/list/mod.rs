@@ -1,5 +1,5 @@
-//! The virtual list: a scroll view over `len` rows that builds only the rows near the viewport
-//! (spec §5: lists of 10 000 items scroll smoothly). The rows have one fixed height, or, in a
+//! The virtual list: a scroll view over `len` rows that builds only the rows near the viewport,
+//! so a list of 10 000 items scrolls smoothly. The rows have one fixed height, or, in a
 //! measured list, the height of their content.
 //!
 //! In a list of fixed rows the content is one box `len × row_height` tall, and each built row

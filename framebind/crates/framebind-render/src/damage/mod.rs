@@ -358,6 +358,7 @@ impl DamageTracker {
     /// Ends a skip run: the next frame is hashed. The backend calls it when a frame follows a
     /// rest, because a run counts frames and the screen was still while it was not counting. It
     /// changes no history, and the frame after an unhashed frame is full damage as always.
+    #[cfg(any(test, feature = "lab"))]
     #[cfg_attr(
         all(not(test), target_os = "ios"),
         expect(
@@ -384,6 +385,7 @@ impl DamageTracker {
     /// the last frame presented (a frame that was not presented makes this one full damage). It
     /// is not the union [`Self::region_for_image`] gives an image. `None` when no frame is
     /// pending.
+    #[cfg(any(test, feature = "lab"))]
     #[cfg_attr(
         all(not(test), target_os = "ios"),
         expect(
@@ -400,6 +402,7 @@ impl DamageTracker {
     /// instances say where a surface shows what lies under it. The frames that follow then redraw them on
     /// the images this one is not drawn into, and [`Self::region_for_image`] holds the union to
     /// [`MAX_DAMAGE_PERCENT`] with them in it. Nothing when no frame is pending.
+    #[cfg(any(test, feature = "lab"))]
     #[cfg_attr(
         all(not(test), target_os = "ios"),
         expect(
@@ -416,6 +419,7 @@ impl DamageTracker {
 
     /// The pending frame was not presented. The history and the frame count stay as they were
     /// and the next frame is full damage.
+    #[cfg(any(test, feature = "lab"))]
     #[cfg_attr(
         all(not(test), target_os = "ios"),
         expect(
@@ -441,6 +445,7 @@ impl DamageTracker {
 
     /// The screen's content must not stay in memory: wipes the hashes and extents. The next
     /// frame is full damage.
+    #[cfg(any(test, feature = "lab"))]
     #[cfg_attr(
         all(not(test), target_os = "ios"),
         expect(
@@ -772,7 +777,7 @@ pub(crate) fn walk_scene(walk: &mut impl InstanceSink, scene: &Scene, glass: Gla
                         continue;
                     };
                     // The slots rise with the surfaces; one between is a surface that turned to its
-                    // fallback when its backdrop was placed.
+                    // fallback after the plan gave it a layer.
                     if let Some(instance) = placed.nth((slot - next_slot) as usize) {
                         let surface = PlacedGlass {
                             slot,

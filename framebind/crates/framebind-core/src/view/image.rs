@@ -264,6 +264,8 @@ impl BuildCx<'_> {
     /// it. Until then, and when it fails, the element draws nothing of the picture: a
     /// placeholder is its parent's or a widget's.
     ///
+    /// Glass over it shows it, blurred; mark a secret one with [`mark_secret`](Self::mark_secret).
+    ///
     /// It has no accessibility node of its own: give it [`bind_semantics`](Self::bind_semantics)
     /// with [`Role::Image`](crate::Role::Image) and a label when it means something, or hide
     /// it when a text beside it says the same.

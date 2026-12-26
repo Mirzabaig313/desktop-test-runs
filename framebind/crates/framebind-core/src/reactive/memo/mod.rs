@@ -46,17 +46,23 @@ impl<T> std::fmt::Debug for Memo<T> {
 /// Outside [`Runtime::enter`](super::Runtime::enter).
 pub fn memo<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Memo<T> {
     let compute: Rc<dyn Fn() -> Value> = Rc::new(move || Rc::new(f()) as Value);
+    Memo {
+        id: add_memo(compute, eq_any::<T>),
+        _marker: PhantomData,
+    }
+}
+
+/// Makes the memo's node. Apart from [`memo`], which is compiled for every closure, so that an app
+/// holds it once.
+#[inline(never)]
+fn add_memo(compute: Rc<dyn Fn() -> Value>, eq: fn(&dyn Any, &dyn Any) -> bool) -> NodeId {
     let kind = Kind::Memo {
         value: None,
         compute,
-        eq: eq_any::<T>,
+        eq,
         computing: false,
     };
-    let id = with_runtime(|rt| rt.create(kind, rt.current_owner()));
-    Memo {
-        id,
-        _marker: PhantomData,
-    }
+    with_runtime(|rt| rt.create(kind, rt.current_owner()))
 }
 
 /// Type-erased `PartialEq` for the stored values, so the runtime can compare without knowing `T`.

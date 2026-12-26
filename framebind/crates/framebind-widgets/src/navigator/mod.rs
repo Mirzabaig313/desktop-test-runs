@@ -1,5 +1,5 @@
 //! The navigator: a stack of screens with animated pushes and pops, and Android-style
-//! predictive back (spec §5: navigation).
+//! predictive back.
 //!
 //! Each screen is a keyed child of the navigator ([`BuildCx::bind_keyed_children`], keyed by a
 //! screen id that only grows), so it lives in its own scope and keeps its state while screens
@@ -880,9 +880,8 @@ impl Navigator {
 ///   - On the root screen every event is not handled (false): the platform's turn. The rest
 ///     of a gesture interrupted by a pop down to the root is still swallowed.
 ///
-/// The plan's 90% scale-down during a predictive back is not drawn yet: the framework has no
-/// scale transform (text would need glyphs drawn at another size), so the top screen only
-/// shifts, and the area it uncovers shows the screen below or the background.
+/// During a predictive back the top screen is not scaled down: it only shifts, and the area it
+/// uncovers shows the screen below or the background.
 pub fn navigator<V: View + 'static>(
     root: impl FnOnce(Navigator) -> V + 'static,
 ) -> (Navigator, impl View) {

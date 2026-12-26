@@ -350,7 +350,7 @@ const ZINC_800: Rgba = Rgba(39, 39, 42, 255);
 const ZINC_900: Rgba = Rgba(24, 24, 27, 255);
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
 
-/// What Soft draws for a menu, a snackbar and a dialog in one theme (design 9.6.4): the sheet
+/// What Soft draws for a menu, a snackbar and a dialog in one theme: the sheet
 /// fill, the line colour and the two shadows.
 struct SoftTheme {
     dark: bool,

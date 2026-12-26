@@ -3,6 +3,7 @@ use crate::clip::PixelRect;
 use crate::color::Rgba;
 use crate::damage::{Damage, DamageTracker, FrameFacts, hash_calls};
 use crate::geometry::{Rect, Size};
+use crate::picture_plan::PictureStamps;
 use crate::scene::{ColorGlyph, Glyph, Line, Quad, Shadow};
 use crate::testing;
 use crate::testing::reference::fnv1a_64;
@@ -684,7 +685,11 @@ fn glass_packs_its_fallback_quad() {
 fn glass_plan_of(scene: &Scene) -> crate::draw_plan::GlassPlan {
     use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
     let mut plan = GlassPlan::new();
-    plan.make(scene, facts(), &mut BackdropKeys::new());
+    plan.make(
+        (scene, &PictureStamps::ALL),
+        facts(),
+        &mut BackdropKeys::new(),
+    );
     plan
 }
 

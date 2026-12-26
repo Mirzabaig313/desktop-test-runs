@@ -1,5 +1,6 @@
 use super::*;
 use crate::alloc_count::heap_ops;
+use crate::picture_plan::PictureStamps;
 use crate::scene::{ColorGlyph, Glyph, Line, NO_CLIP, Quad, Shadow};
 use crate::test_support::{lens_of, rect};
 use crate::testing::reference::{Image, ReferenceAtlases, render};
@@ -747,7 +748,11 @@ fn the_switch_to_fallbacks_damages_every_surface() {
         scene.push_glass(crate::test_support::glass_at(rect(100.0, y, 80.0, 40.0)));
     }
     let mut plan = GlassPlan::new();
-    plan.make(&scene, facts(), &mut BackdropKeys::new());
+    plan.make(
+        (&scene, &PictureStamps::ALL),
+        facts(),
+        &mut BackdropKeys::new(),
+    );
     let mut tracker = DamageTracker::new();
     let mut damage_as = |form: GlassForm| {
         let total = scene.instance_counts().iter().sum();
@@ -776,7 +781,11 @@ fn a_change_of_placed_glass_is_damage() {
     };
     let damage_of = |tracker: &mut DamageTracker, scene: &Scene| {
         let mut plan = GlassPlan::new();
-        plan.make(scene, facts(), &mut BackdropKeys::new());
+        plan.make(
+            (scene, &PictureStamps::ALL),
+            facts(),
+            &mut BackdropKeys::new(),
+        );
         let total = scene.instance_counts().iter().sum();
         let mut walk = tracker.begin(facts(), total);
         walk_scene(&mut walk, scene, GlassForm::Pass(&plan));

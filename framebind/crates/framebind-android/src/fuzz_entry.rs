@@ -136,8 +136,8 @@ pub fn image_plan(
 }
 
 /// Each side of `sampled` plus the shortfall the target allows reaches the target's side: at
-/// most one px less than `IMAGE_SIZE_STEP_PX`, and at most an eighth of the side (the plan's
-/// private divisor, 8). Worked out by addition, apart from `Plan::is_close`'s subtraction.
+/// most one px less than `IMAGE_SIZE_STEP_PX`, and at most an eighth of the side (the
+/// divisor of `Plan`, 8). Worked out by addition, apart from `Plan::is_close`'s subtraction.
 fn within_shortfall(sampled: Sides, target: Sides) -> bool {
     let reaches = |side: u32, target: u32| {
         let allowed = (IMAGE_SIZE_STEP_PX - 1).min(target / 8);

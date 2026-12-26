@@ -65,6 +65,26 @@ run_doc "$fixtures/agree.md"
 check agree-status "$status" 0
 check agree-summary "$out" "check-doc-facts: 12 rows, 15 constants agree"
 
+# --- The count of public items: the default run compares it, --doc reads the limits table alone --
+# Runs the script with no --doc on a copy of the tree whose reference page is fixture $1.
+run_count() {
+  rm -rf "$work/count" && cp -R "$tree" "$work/count" && mkdir -p "$work/count/docs/reference" "$work/count/docs/public-api"
+  cp "$fixtures/agree.md" "$work/count/docs/architecture.md"
+  cp "$fixtures/public-items.txt" "$work/count/docs/public-api/framebind-core.txt"
+  if [ -n "$1" ]; then cp "$fixtures/$1" "$work/count/docs/reference/framebind-core.md"; fi
+  status=0
+  out="$(bash "$script" --root "$work/count" 2>&1)" || status=$?
+}
+run_count items-agree.md
+check count-agrees "$status" 0
+check count-agrees-summary "$out" "check-doc-facts: 12 rows, 15 constants agree, and 1003 public items"
+run_count items-differ.md
+check count-differs-status "$status" 1
+check count-differs-says "$(if [[ $out == *'row `Total`'*'is 1,002 in the doc and 1003 in docs/public-api/framebind-core.txt'* ]]; then echo yes; else echo "no: $out"; fi)" yes
+run_count ''
+check count-no-page-status "$status" 1
+check count-no-page-says "$(if [[ $out == *'row `Total`'*'no single row'* ]]; then echo yes; else echo "no: $out"; fi)" yes
+
 # --- A value that differs: the row and the file are named -------------------------------------
 run_doc "$fixtures/differs.md"
 check differs-status "$status" 1
@@ -316,6 +336,8 @@ check eval-shl "$(eval_expr '16L shl 20' x.kt 0)" "OK 16777216"
 check eval-divide "$(eval_expr '4096 / 8' x.rs 0)" "OK 512"
 check eval-not-evaluable "$(eval_expr 'foo()' x.rs 0 2>&1)" 'ERR foo: not defined in a source file'
 check eval-division-by-zero "$(eval_expr '1 / 0' x.rs 0)" 'ERR cannot evaluate `1 / 0`'
+check eval-float-division-by-zero "$(eval_expr '1.0 / 0' x.rs 0)" 'ERR cannot evaluate `1.0 / 0`'
+check eval-zero-by-zero "$(eval_expr '0 / 0' x.rs 0)" 'ERR cannot evaluate `0 / 0`'
 check eval-injection "$(calc "\$(touch $work/pwned)")" "ERR cannot evaluate \`\$(touch $work/pwned)\`"
 check eval-injection-ran-nothing "$(if [ -e "$work/pwned" ]; then echo ran; else echo no; fi)" no
 check eval-reference-same-file "$(eval_expr 'SAMPLE_FLOATS * MAX_HOST_FLINGS' crates/framebind-core/src/app.rs 0)" "OK 32"

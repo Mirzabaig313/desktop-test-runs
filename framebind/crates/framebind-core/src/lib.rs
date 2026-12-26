@@ -23,6 +23,8 @@
 //!   [`AutofillHint`]. They are exhaustive, as Framebind's hosts must handle each variant. A new one may
 //!   come in any release and is not counted as a break: an app makes these values and has no need to
 //!   match on them all. One that matches on some leaves a `_` arm for the rest.
+//! - **What is behind the Cargo feature `lab`** of any crate: Framebind's own galleries measure with
+//!   it, and an app leaves it off.
 //! - **Hidden names,** which start with `__` or are left out of these docs.
 
 #![forbid(unsafe_code)]

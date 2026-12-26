@@ -4,8 +4,8 @@
 //! changed field.
 
 use super::super::pe::{
-    LOAD_LIBRARY_SEARCH_SYSTEM32, MAX_IMPORTED_DLLS, MAX_RESOURCE_TYPES, MAX_SECTIONS, PeImage,
-    PeMachine, SUBSYSTEM_CONSOLE, SUBSYSTEM_WINDOWS, read,
+    LOAD_LIBRARY_SEARCH_SYSTEM32, MAX_DEBUG_ENTRIES, MAX_IMPORTED_DLLS, MAX_RESOURCE_TYPES,
+    MAX_SECTIONS, PeImage, PeMachine, SUBSYSTEM_CONSOLE, SUBSYSTEM_WINDOWS, read,
 };
 use super::super::{BinaryError, MAX_PIECE_BYTES};
 use super::{Recording, field_of, overwrite_every_run, put_u16, put_u32};
@@ -19,19 +19,24 @@ const SECTION_AT: usize = OPTIONAL_AT + 240;
 /// Where the one section's data starts in the file, and its memory address.
 const DATA_AT: usize = 0x200;
 const DATA_ADDRESS: u32 = 0x1000;
-const LOAD_CONFIG_BYTES: u32 = 0x140;
+pub(crate) const LOAD_CONFIG_BYTES: u32 = 0x140;
+/// The two entries of a built debug directory, and the header of its CodeView record.
+const DEBUG_BYTES: usize = 2 * 28;
+const RECORD_HEADER_BYTES: usize = 24;
 
 /// What a built exe holds.
-struct Options<'a> {
-    machine: u16,
-    subsystem: u16,
-    dlls: &'a [&'a str],
+pub(crate) struct Options<'a> {
+    pub(crate) machine: u16,
+    pub(crate) subsystem: u16,
+    pub(crate) dlls: &'a [&'a str],
     /// The delay-imported DLLs; none means no delay import directory.
-    delay_dlls: &'a [&'a str],
+    pub(crate) delay_dlls: &'a [&'a str],
     /// The load configuration's own size and its `DependentLoadFlags`; none for no directory.
-    load_config: Option<(u32, u16)>,
+    pub(crate) load_config: Option<(u32, u16)>,
     /// The ids of the resource root's entries; none for no directory.
-    resources: Option<&'a [u32]>,
+    pub(crate) resources: Option<&'a [u32]>,
+    /// The PDB path of a CodeView record; none for no debug directory.
+    pub(crate) pdb: Option<&'a [u8]>,
 }
 
 impl Default for Options<'_> {
@@ -43,6 +48,7 @@ impl Default for Options<'_> {
             delay_dlls: &[],
             load_config: Some((LOAD_CONFIG_BYTES, LOAD_LIBRARY_SEARCH_SYSTEM32)),
             resources: Some(&[3, 16, 24]),
+            pdb: None,
         }
     }
 }
@@ -54,6 +60,7 @@ struct Fixture {
     delay_at: usize,
     load_config_at: usize,
     resources_at: usize,
+    debug_at: usize,
 }
 
 impl Fixture {
@@ -61,6 +68,11 @@ impl Fixture {
     fn address(at: usize) -> u32 {
         DATA_ADDRESS + (at - DATA_AT) as u32
     }
+}
+
+/// The bytes of an exe with what `options` names, for the checks of a build.
+pub(crate) fn exe(options: &Options<'_>) -> Vec<u8> {
+    build(options).bytes
 }
 
 fn build(options: &Options<'_>) -> Fixture {
@@ -87,6 +99,8 @@ fn build(options: &Options<'_>) -> Fixture {
     let ids = options.resources.unwrap_or(&[]);
     // The root, then one empty directory every type entry points at.
     data.resize(data.len() + 16 + ids.len() * 8 + 16, 0);
+    let debug_at = DATA_AT + data.len();
+    debug_records(&mut data, debug_at, options.pdb);
     let mut bytes = vec![0_u8; DATA_AT];
     bytes.extend_from_slice(&data);
     headers(&mut bytes, options, data.len() as u32);
@@ -103,6 +117,9 @@ fn build(options: &Options<'_>) -> Fixture {
     }
     if options.resources.is_some() {
         directory(2, resources_at, 16 + ids.len() * 8 + 16);
+    }
+    if options.pdb.is_some() {
+        directory(6, debug_at, DEBUG_BYTES);
     }
     if let Some((size, flags)) = options.load_config {
         put_u32(&mut bytes, load_config_at, size);
@@ -124,7 +141,33 @@ fn build(options: &Options<'_>) -> Fixture {
         delay_at,
         load_config_at,
         resources_at,
+        debug_at,
     }
+}
+
+/// Appends to `data` a debug directory at file offset `at`, as a linker writes it: an entry of
+/// another kind, then the CodeView record that names `pdb`. Appends nothing for no PDB.
+fn debug_records(data: &mut Vec<u8>, at: usize, pdb: Option<&[u8]>) {
+    let Some(pdb) = pdb else {
+        return;
+    };
+    let start = data.len();
+    data.resize(start + DEBUG_BYTES, 0);
+    let record_at = at + DEBUG_BYTES;
+    let length = (RECORD_HEADER_BYTES + pdb.len() + 1) as u32;
+    // The first entry is IMAGE_DEBUG_TYPE_REPRO, with no data.
+    put_u32(data, start + 12, 16);
+    put_u32(data, start + 28 + 12, 2);
+    put_u32(data, start + 28 + 16, length);
+    put_u32(data, start + 28 + 20, Fixture::address(record_at));
+    put_u32(data, start + 28 + 24, record_at as u32);
+    data.extend_from_slice(b"RSDS");
+    // The file's id holds both separators: they are no path.
+    data.extend_from_slice(br"\/\/\/\/\/\/\/\/");
+    data.extend_from_slice(&1_u32.to_le_bytes());
+    data.extend_from_slice(pdb);
+    data.push(0);
+    data.resize(data.len().next_multiple_of(8), 0);
 }
 
 /// Appends to `data` the delay import descriptors of `dlls` at file offset `at`, the all-zero
@@ -284,6 +327,92 @@ fn a_version_resource_is_found() {
             .expect("read")
             .has_version_resource
     );
+}
+
+fn with_pdb(pdb: &[u8]) -> Fixture {
+    build(&Options {
+        pdb: Some(pdb),
+        ..Options::default()
+    })
+}
+
+#[test]
+fn a_folder_before_the_pdb_name_is_seen() {
+    let names_folder = |bytes: &[u8]| read_amd64(bytes).expect("read").names_pdb_folder;
+    assert!(!names_folder(&usual().bytes), "no debug directory");
+    for (pdb, wanted) in [
+        (&b"hello.pdb"[..], false),
+        (b"", false),
+        (br"C:\Users\dev\hello.pdb", true),
+        (b"/home/dev/hello.pdb", true),
+        (br"..\hello.pdb", true),
+        ("C:\\Users\\J\u{f8}rgen\\hello.pdb".as_bytes(), true),
+    ] {
+        assert_eq!(names_folder(&with_pdb(pdb).bytes), wanted, "{pdb:?}");
+    }
+}
+
+#[test]
+fn a_malformed_debug_record_is_refused() {
+    let fixture = with_pdb(b"hello.pdb");
+    let entry = fixture.debug_at + 28;
+    let record = fixture.debug_at + DEBUG_BYTES;
+    type Change = fn(&mut [u8], usize, usize);
+    let changes: [(Change, &str); 4] = [
+        (|bytes, _, record| bytes[record] = b'N', "debug record"),
+        (
+            |bytes, entry, _| put_u32(bytes, entry + 16, 23),
+            "debug record",
+        ),
+        (
+            |bytes, entry, _| put_u32(bytes, entry + 16, 0x2_0000),
+            "debug record",
+        ),
+        (
+            |bytes, entry, _| put_u32(bytes, entry + 24, u32::MAX),
+            "debug record",
+        ),
+    ];
+    for (change, field) in changes {
+        let mut bytes = fixture.bytes.clone();
+        change(&mut bytes, entry, record);
+        assert_eq!(refused_field(&bytes), field);
+    }
+}
+
+#[test]
+fn too_many_debug_entries_are_refused() {
+    let mut bytes = with_pdb(b"hello.pdb").bytes;
+    let size = (MAX_DEBUG_ENTRIES + 1) * 28;
+    put_u32(&mut bytes, DIRECTORIES_AT + 6 * 8 + 4, size as u32);
+    assert_eq!(
+        read_amd64(&bytes),
+        Err(BinaryError::TooMany {
+            field: "debug directory",
+            limit: MAX_DEBUG_ENTRIES
+        })
+    );
+    // A length that is no whole number of entries.
+    put_u32(&mut bytes, DIRECTORIES_AT + 6 * 8 + 4, 57);
+    assert_eq!(refused_field(&bytes), "debug directory");
+}
+
+#[test]
+fn a_manifest_is_found_beside_a_version() {
+    for (ids, wanted) in [
+        (&[3, 16, 24][..], (true, true)),
+        (&[24], (false, true)),
+        (&[16, 14], (true, false)),
+        (&[], (false, false)),
+    ] {
+        let fixture = build(&Options {
+            resources: Some(ids),
+            ..Options::default()
+        });
+        let image = read_amd64(&fixture.bytes).expect("read");
+        let found = (image.has_version_resource, image.has_manifest);
+        assert_eq!(found, wanted, "{ids:?}");
+    }
 }
 
 #[test]
@@ -641,6 +770,7 @@ fn every_overwrite_returns_cleanly() {
         ..Options::default()
     });
     overwrite_every_run(&delayed.bytes, read_amd64);
+    overwrite_every_run(&with_pdb(b"hello.pdb").bytes, read_amd64);
     let arm = build(&Options {
         machine: ARM64,
         load_config: Some((0x50, 0)),

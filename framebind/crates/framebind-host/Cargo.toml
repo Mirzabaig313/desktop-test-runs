@@ -37,9 +37,17 @@ windows = { workspace = true, features = [
     "Win32_System_Threading",         # GetCurrentProcess, Get/SetProcessWorkingSetSize
 ] }
 
+[features]
+# Framebind's own lab: the lab property and its channels, the lab screens, and the renderer's checks behind them. An app
+# leaves it off, and then the host reads no such property, variable or argument and has none of this code. With it an
+# app still has to allow the lab override in its config (`RendererConfig::with_lab_override`).
+lab = ["framebind-render/lab"]
+
 [dev-dependencies]
 # Host tests run the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
+# The unit tests cover the lab, which calls the renderer's.
+framebind-render = { path = "../framebind-render", features = ["lab"] }
 # The plugin queue's tests build a button.
 framebind-widgets = { path = "../framebind-widgets" }
 

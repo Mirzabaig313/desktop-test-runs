@@ -1,6 +1,5 @@
 //! The real binary end to end on shell stubs of the tools, on a `PATH` the test controls, as
-//! `scripts/build-android-test.sh` does. Unix only: on Windows a stub must be a `.exe`, so lane
-//! K's Windows job runs the tool on real tools instead.
+//! `scripts/build-android-test.sh` does. Unix only: on Windows a stub must be a `.exe`.
 #![cfg(unix)]
 
 use std::fs;
@@ -77,13 +76,20 @@ fn stub_machine(root: &Path) -> (PathBuf, PathBuf) {
         &bin.join("rustup"),
         &r#"case "$1" in
 --version) echo "rustup 1.29.3 (stub)" ;;
-toolchain) echo "1.100.1-aarch64-apple-darwin (default)" ;;
+toolchain) echo "1.101.0-aarch64-apple-darwin (default)" ;;
 target) echo "aarch64-linux-android"; echo "x86_64-linux-android"; APPLE_ECHOES ;;
 *) exit 1 ;;
 esac"#
             .replace("APPLE_ECHOES", APPLE_TARGET_ECHOES),
     );
     apple_stubs(root, &bin);
+    // What the Linux rows ask: the C compiler, the toolchain's host and the fonts.
+    stub(&bin.join("cc"), "exit 1");
+    stub(
+        &bin.join("rustc"),
+        r#"echo "rustc 1.101.0 (stub)"; echo "host: x86_64-unknown-linux-gnu""#,
+    );
+    stub(&bin.join("fc-list"), r#"echo "/f/a.ttf: A""#);
     stub(
         &bin.join("cargo"),
         r#"if [ "$1" = ndk ] && [ "$2" = --version ]; then echo "cargo-ndk 4.1.2"; exit 0; fi
@@ -122,7 +128,15 @@ fn doctor(root: &Path, bin: &Path, sdk: &Path) -> Output {
 
 /// Runs `framebind doctor --offline` and `extra` in `folder`, with `HOME` at `root`.
 fn doctor_in(root: &Path, folder: &Path, bin: &Path, sdk: &Path, extra: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_framebind"))
+    doctor_command(root, folder, bin, sdk, extra)
+        .output()
+        .expect("the framebind binary runs")
+}
+
+/// The run of [`doctor_in`], not started.
+fn doctor_command(root: &Path, folder: &Path, bin: &Path, sdk: &Path, extra: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_framebind"));
+    command
         .args(["doctor", "--offline"])
         .args(extra)
         .current_dir(folder)
@@ -131,9 +145,8 @@ fn doctor_in(root: &Path, folder: &Path, bin: &Path, sdk: &Path, extra: &[&str])
         .env("ANDROID_HOME", sdk)
         .env_remove("JAVA_HOME")
         .env_remove("DEVELOPER_DIR")
-        .env_remove("ANDROID_SERIAL")
-        .output()
-        .expect("the framebind binary runs")
+        .env_remove("ANDROID_SERIAL");
+    command
 }
 
 #[test]
@@ -203,6 +216,78 @@ fn doctor_prints_the_apple_rows_end_to_end() {
         !report.contains(&*folder.path.to_string_lossy()),
         "{report}"
     );
+}
+
+/// The libraries and the drivers are the machine's own, so their rows are checked by name alone.
+#[test]
+fn doctor_prints_the_linux_rows_end_to_end() {
+    let folder = TempFolder::new("doctor-linux");
+    let (bin, sdk) = stub_machine(&folder.path);
+    let output = doctor_command(&folder.path, &folder.path, &bin, &sdk, &[])
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("LD_LIBRARY_PATH")
+        .env("DISPLAY", ":0")
+        .env("XDG_CURRENT_DESKTOP", "secret-desktop")
+        .env("VK_LAYER_PATH", "/secret/layers")
+        .output()
+        .expect("the framebind binary runs");
+    let report = String::from_utf8(output.stdout).expect("the report is UTF-8");
+    let rows = [
+        "C library",
+        "C linker",
+        "Wayland session",
+        "compositor",
+        "runtime libraries",
+        "Vulkan driver",
+        "fonts",
+        "loader variables",
+    ];
+    for row in rows {
+        let elsewhere = format!("n/a  {row}: not applicable on this OS\n");
+        assert!(report.contains(&format!(" {row}: ")), "{row} in {report}");
+        assert_eq!(
+            report.contains(&elsewhere),
+            !cfg!(target_os = "linux"),
+            "{row} in {report}"
+        );
+    }
+    if cfg!(target_os = "linux") {
+        for line in [
+            "ok   C library: glibc, x86_64\n",
+            "ok   C linker: cc found\n",
+            "warn Wayland session: this is an X11 session,",
+            "ok   compositor: other\n",
+            "ok   fonts: 1 font\n",
+            "warn loader variables: VK_LAYER_PATH is set:",
+        ] {
+            assert!(report.contains(line), "{line}in {report}");
+        }
+    }
+    assert!(!report.contains("secret"), "{report}");
+}
+
+/// The stubs are Unix programs, so the Windows rows are never the machine's own here.
+#[test]
+fn doctor_prints_the_windows_rows_end_to_end() {
+    let folder = TempFolder::new("doctor-windows");
+    let (bin, sdk) = stub_machine(&folder.path);
+    let output = doctor(&folder.path, &bin, &sdk);
+    let report = String::from_utf8(output.stdout).expect("the report is UTF-8");
+    for row in [
+        "Windows version",
+        "MSVC target",
+        "C++ build tools",
+        "Windows SDK",
+        "Direct3D 11",
+        "Vulkan runtime",
+        "Vulkan drivers",
+        "Vulkan variables",
+        "long paths",
+        "archive tool",
+    ] {
+        let line = format!("n/a  {row}: not applicable on this OS\n");
+        assert!(report.contains(&line), "{line}in {report}");
+    }
 }
 
 #[test]

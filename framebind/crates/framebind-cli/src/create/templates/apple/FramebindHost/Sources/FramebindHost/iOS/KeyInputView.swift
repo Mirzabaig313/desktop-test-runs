@@ -15,7 +15,7 @@ import UIKit
 ///
 /// The `String` and `NSString` UIKit hands in (`insertText`, `setMarkedText`, `replace`), and the
 /// keyboard's and the input method's own copies of what is typed, are out of reach: this view
-/// cannot wipe them (iOS design R17).
+/// cannot wipe them.
 ///
 /// The text queries and the geometry (`text(in:)`, `firstRect`, `caretRect`, the point lookups)
 /// read Rust too (`framebind_host_ime_text`, `framebind_host_ime_rect`,

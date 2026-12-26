@@ -65,7 +65,7 @@ members = [
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 version = "0.1.0"
 publish = false
 # Every crate of the framework opts in with `license.workspace = true`: the framebind-* crates
@@ -253,3 +253,62 @@ lto = true
 codegen-units = 1
 strip = true
 opt-level = 3
+# No path of the machine that built it, and so no user name, in a finished app.
+trim-paths = "object"
+
+# Built for size: mostly code that runs when a screen is made or when the system calls. Core, layout,
+# text and render, which carry a frame, stay at 3. Kept because a phone measured no loss of speed:
+# benchmarks/results/android/2026-12-26-app-size.md.
+[profile.release.package.accesskit]
+opt-level = "s"
+
+[profile.release.package.accesskit_consumer]
+opt-level = "s"
+
+[profile.release.package.combine]
+opt-level = "s"
+
+[profile.release.package.framebind-accesskit-android]
+opt-level = "s"
+
+[profile.release.package.framebind-android]
+opt-level = "s"
+
+[profile.release.package.framebind-gallery]
+opt-level = "s"
+
+[profile.release.package.framebind-gallery-android]
+opt-level = "s"
+
+[profile.release.package.framebind-host]
+opt-level = "s"
+
+[profile.release.package.framebind-look-glass]
+opt-level = "s"
+
+[profile.release.package.framebind-motion]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-connectivity]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-demo]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-file-picker]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-https]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-live-update]
+opt-level = "s"
+
+[profile.release.package.framebind-widget-pack-example]
+opt-level = "s"
+
+[profile.release.package.framebind-widgets]
+opt-level = "s"
+
+[profile.release.package.jni]
+opt-level = "s"

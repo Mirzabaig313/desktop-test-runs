@@ -203,7 +203,7 @@ fn a_failed_backend_attaches_nothing_releases_window() {
     assert_eq!(f.host.presented_frames(), u64::MAX, "nothing draws");
 }
 
-/// O-156: a null `Surface` reference never reaches `ANativeWindow_fromSurface`: no window, and
+/// A null `Surface` reference never reaches `ANativeWindow_fromSurface`: no window, and
 /// the lookup is not made.
 #[test]
 fn a_null_surface_gets_no_window_and_no_lookup() {

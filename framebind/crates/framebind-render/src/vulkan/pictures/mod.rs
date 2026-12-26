@@ -5,13 +5,15 @@
 //!   texture is an image of the picture's size (`R8G8B8A8_UNORM` in form U, `R8G8B8A8_SRGB` under
 //!   `RendererStage::PictureSrgbTexture`), its memory, its view and a descriptor set of its own
 //!   that names the view and the two samplers of the glyph atlases' set layout.
-//! - **A create** takes a free set, makes the image and records, in the frame's command buffer
-//!   before its render pass, the copy of its pixels from the frame's staging buffer, where they
+//! - **The command buffer** of a frame's steps is the frame's own, before its render pass, or the glass
+//!   pass's when the frame draws a glass backdrop, before the backdrops, which sample the slots too. The two
+//!   go to the queue in one submission, that one first, so its barriers and the frame's fence hold for both.
+//! - **A create** takes a free set, makes the image and records, in that command buffer, the copy of its pixels from the frame's staging buffer, where they
 //!   follow the glyph atlases' bytes. The staging slot counts them as written, so D-SEC-08's wipe
 //!   at the slot's next use covers them ([`stage_frame`]). A create the GPU refuses counts one
 //!   `PictureCreateFailed`, marks its slot failed and takes it out of the plan: the image cache
 //!   takes a failed slot back with no release.
-//! - **A release** records a clear of the image to zero in the frame's command buffer, ordered
+//! - **A release** records a clear of the image to zero in that command buffer, ordered
 //!   after every earlier read of it, and moves the texture with its set to the deferred list. The
 //!   entry is destroyed, and its set freed, once the fence of the frame that recorded the clear has
 //!   signalled ([`PictureSlots::settle`]), so no pending command buffer still binds the set.
@@ -42,7 +44,7 @@ use crate::backend::{
 use crate::draw_plan::PlannedFrame;
 pub(crate) use crate::picture_plan::WARN_PICTURE_CREATE_FAILED;
 pub(super) use crate::picture_plan::{PictureCopies, picture_copies};
-use crate::picture_plan::{PictureRecord, drop_releases};
+use crate::picture_plan::{PictureRecord, PictureStamps, drop_releases};
 use crate::shaders::PictureForm;
 use crate::staging::Staging;
 use crate::upload_plan::UploadPlan;
@@ -79,14 +81,15 @@ pub(super) trait PictureGpu {
         format: vk::Format,
         set: vk::DescriptorSet,
     ) -> Result<Self::Texture, vk::Result>;
-    /// Records, in the frame's command buffer outside its render pass, the copy of `size` texels
-    /// from `offset` of the frame's staging buffer into `texture`, which ends ready to sample.
+    /// Records the copy of `size` texels from `offset` of the frame's staging buffer into `texture`, which
+    /// ends ready to sample. It goes outside a render pass into the buffer of the frame that runs first: its
+    /// own, or the one its glass backdrops are drawn in.
     ///
     /// # Safety
     /// `texture` was just made and the staging buffer holds its pixels at `offset`.
     unsafe fn record_copy(&mut self, texture: &Self::Texture, size: [u32; 2], offset: u64);
-    /// Records, in the frame's command buffer outside its render pass, a clear of `texture` to
-    /// zero, after every earlier read of it.
+    /// Records, where [`PictureGpu::record_copy`] does, a clear of `texture` to zero, after every earlier
+    /// read of it.
     ///
     /// # Safety
     /// `texture` is the backend's and is destroyed only after the frame's fence.
@@ -186,6 +189,13 @@ impl<T> PictureSlots<T> {
         self.free_sets.extend_from_slice(sets);
     }
 
+    /// Tests: the free sets change places with `sets`. With none left every create is refused, as one is that
+    /// the device has no memory for.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn swap_free_sets(&mut self, sets: &mut Vec<vk::DescriptorSet>) {
+        std::mem::swap(&mut self.free_sets, sets);
+    }
+
     /// The pool, null once taken or before it was made.
     pub(super) fn take_pool(&mut self) -> vk::DescriptorPool {
         std::mem::take(&mut self.pool)
@@ -200,6 +210,7 @@ impl<T> PictureSlots<T> {
     pub(super) fn format(&self) -> vk::Format {
         match self.form {
             PictureForm::Unorm => vk::Format::R8G8B8A8_UNORM,
+            #[cfg(any(test, feature = "lab"))]
             PictureForm::Srgb => vk::Format::R8G8B8A8_SRGB,
         }
     }
@@ -224,6 +235,11 @@ impl<T> PictureSlots<T> {
         warn: &mut impl FnMut(&'static str),
     ) {
         self.record.queue_with_atlases(pending, new, max_side, warn);
+    }
+
+    /// [`PictureRecord::stamps_after`].
+    pub(super) fn stamps_after(&self, steps: &[TextureUpload]) -> PictureStamps {
+        self.record.stamps_after(steps)
     }
 
     /// The slots that hold a texture a draw can bind.
@@ -253,8 +269,8 @@ impl<T> PictureSlots<T> {
     /// for its oldest frame fails: the frame fails, and the backend's drop clears every texture.
     ///
     /// # Safety
-    /// The gpu's command buffer is frame `frame`'s, recording outside its render pass; the
-    /// frame's fence was waited on and [`Self::settle`] ran for it; the frame's staging buffer
+    /// The gpu's command buffer is frame `frame`'s or goes to the queue before it in the same submission,
+    /// recording outside a render pass; the frame's fence was waited on and [`Self::settle`] ran for it; the frame's staging buffer
     /// holds `copies`, made from `steps`.
     pub(super) unsafe fn apply<G: PictureGpu<Texture = T>>(
         &mut self,

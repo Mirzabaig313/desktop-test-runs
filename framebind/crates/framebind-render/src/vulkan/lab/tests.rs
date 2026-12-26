@@ -145,6 +145,39 @@ fn a_due_line_is_given_once() {
 }
 
 #[test]
+fn a_line_holds_the_glass_times_of_its_own_frames() {
+    let mut state = ReplayState::new(32).with_glass_times(true);
+    let mut line = |glass_ns: &[u64]| {
+        for &ns in glass_ns {
+            state.note_glass(ns);
+        }
+        for _ in 0..REPLAY_WINDOW_FRAMES {
+            state.note(1_000, 100);
+        }
+        let line = state.take_line().expect("a line for each window");
+        let glass = line.find(" glass_").map(|at| line[at..].to_owned());
+        glass.expect("it says something of the glass")
+    };
+    let none = " glass_median_ns=-- glass_p10_ns=-- glass_p90_ns=--";
+    // The first times come two draws late, so the first line has none.
+    assert_eq!(line(&[7; 18]), none);
+    let times: Vec<u64> = (1..=20).map(|n| n * 100).collect();
+    assert_eq!(
+        line(&times),
+        " glass_median_ns=1050 glass_p10_ns=200 glass_p90_ns=1800"
+    );
+    // The glass ended: a later line does not repeat the old times.
+    assert_eq!(line(&[]), none);
+    // Without the switch the line is the one it was.
+    let mut plain = ReplayState::new(32);
+    plain.note_glass(5);
+    for _ in 0..REPLAY_WINDOW_FRAMES {
+        plain.note(1_000, 100);
+    }
+    assert!(!plain.take_line().expect("a line").contains("glass"));
+}
+
+#[test]
 fn the_line_is_numbers_and_fixed_keys_only() {
     let stats = WindowStats {
         median_ns: 1_050,

@@ -1,4 +1,5 @@
-//! Which files make an app: the Android manifest, the Apple settings, or both.
+//! Which files make an app: the Android manifest, the Apple settings, or both
+//! (`desktop` has the desktop settings).
 
 use std::path::{Path, PathBuf};
 

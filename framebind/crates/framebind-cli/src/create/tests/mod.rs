@@ -2,6 +2,7 @@
 
 mod apple;
 mod blocks;
+mod desktop;
 mod icon;
 mod names;
 mod platforms;
@@ -228,7 +229,7 @@ fn offline_leaves_the_lock_out() {
     assert!(fake.invocations().is_empty(), "no tool ran");
     assert!(fake.is_file(&app_root(Os::MacOs).join("Cargo.toml")));
     assert!(!fake.exists(&app_root(Os::MacOs).join("Cargo.lock")));
-    assert!(printed.contains("Cargo.lock is left for the first framebind build"));
+    assert!(printed.contains("Cargo.lock is not made (--offline); the first build makes it.\n"));
 }
 
 #[test]
@@ -240,7 +241,7 @@ fn a_failed_lock_keeps_the_files() {
         stopped.message(),
         Some(
             "cargo generate-lockfile failed in the new app; its error is above. The app's files \
-             are written, and framebind build makes Cargo.lock"
+             are written, and the first build makes Cargo.lock"
         )
     );
     assert!(fake.is_file(&app_root(Os::MacOs).join("Cargo.toml")));
@@ -257,7 +258,7 @@ fn no_cargo_is_setup_and_keeps_the_files() {
         stopped.message(),
         Some(
             "cargo is not in PATH or ~/.cargo/bin, so Cargo.lock is not made. The app's files are \
-             written, and framebind build makes Cargo.lock once Rust is installed"
+             written, and the first build makes Cargo.lock once Rust is installed"
         )
     );
     assert!(fake.is_file(&app_root(Os::MacOs).join("Cargo.toml")));

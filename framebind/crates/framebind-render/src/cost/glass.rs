@@ -18,12 +18,12 @@ use crate::scene::{glass_reach, glass_reads, glass_visible};
 pub struct GlassCost {
     /// The surfaces that run the pass: every glass surface but those drawn as their fallback
     /// only. In the report of a backend that runs the pass, those it drew as glass: a surface past one
-    /// of the pass's bounds, or over a picture, is not among them.
+    /// of the pass's bounds is not among them.
     pub surfaces: usize,
     /// The instances drawn before each surface's layer that meet its reach: what its backdrop
     /// draws again, summed over the surfaces. An earlier glass surface counts, as the fallback
-    /// it draws there; a picture does not, as the glass plan leaves it out of every backdrop. An instance counts once for a surface,
-    /// though one that lies across two strips of its page is drawn in both.
+    /// it draws there, and so does a picture whose texture is not there and which draws nothing. An instance
+    /// counts once for a surface, though one that lies across two strips of its page is drawn in both.
     pub backdrop_instances: usize,
     /// The area of each surface's reach on the surface (its visible part grown by the blur's
     /// reach and the lens), at half size: a quarter of it, summed over the surfaces. The pass that shrinks

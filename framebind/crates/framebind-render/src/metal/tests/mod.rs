@@ -45,6 +45,7 @@ use crate::frame::RING_BYTES;
 use crate::geometry::{Rect, Size};
 pub(super) use crate::glass_scenes::{atlas_uploads, every_kind_scene};
 use crate::instances::{QuadInstance, ShadowInstance};
+use crate::picture_plan::PictureStamps;
 use crate::pipelines::PUSH_CONSTANT_BYTES;
 use crate::scene::{Quad, Scene};
 use crate::testing::instances;
@@ -159,7 +160,7 @@ pub(super) fn draw_image(
 
 /// The largest channel difference, in levels, that Metal may show against the CPU reference on
 /// any pixel; any number of pixels may differ by 1 to this. The maintainer set it on 2026-12-06
-/// after measuring 10,000 seeds per darkening (the amendment of the Metal slice 1 plan). It is
+/// after measuring 10,000 seeds per darkening. It is
 /// not the device bound of `identity/mod.rs` (`MAX_DEVICE_CHANNEL_DELTA` and the pixel count of
 /// `meets_coordinates_bound`), which compares one GPU against itself and stays as it is. Its
 /// twin is `MAX_METAL_CHANNEL_DELTA` in `framebind-gallery`'s `src/tests/scene_set/metal.rs`;
@@ -349,7 +350,11 @@ pub(super) fn cost_with_glass(scene: &Scene, size: Size) -> FrameCost {
         atlas_uploaded: false,
     };
     let mut plan = GlassPlan::new();
-    plan.make(scene, facts, &mut BackdropKeys::new());
+    plan.make(
+        (scene, &PictureStamps::ALL),
+        facts,
+        &mut BackdropKeys::new(),
+    );
     scene.cost_routed(size, ClipRouting::FragmentTest, GlassForm::Pass(&plan))
 }
 

@@ -241,7 +241,7 @@ pub fn gallery_with_looks(start: Look, glass: Look, layout: Layout) -> impl View
 /// app does not map gets its plain gallery. [`LabStart::root`] builds the start with the default
 /// look, and [`LabStart::root_with_looks`] with the looks [`gallery_with_looks`] takes.
 ///
-/// The first six start the gallery on a frame of the Lab page, shown on the whole surface as that
+/// The first seven start the gallery on a frame of the Lab page, shown on the whole surface as that
 /// page shows it; Back from the frame opens the Lab page, as from any frame the page shows. The
 /// last three start it on one of its pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +270,10 @@ pub enum LabStart {
     /// translucent black layer over the page below, not as a darkened page: the way it drew the
     /// dim before it darkened the page, for a lab run that compares the two in one build.
     TransitionBlendedDim,
+    /// `open=glass_weight`: the frame "Calibration: glass: full surface", drawn for 600 frames and not 20,
+    /// then at rest: with the lab's `replay` and `glass` keys, the figures the glass weight of the cost
+    /// model is worked out from (`scripts/glass-weight.sh`).
+    GlassWeight,
     /// `open=https`: [`https_lab`] with the start look, sending to [`MEASURE_HOST`], the measure
     /// server the lab build trusts.
     Https,
@@ -313,6 +317,7 @@ impl LabStart {
             LabStart::IslandDialog => StartOn::Frame(lab::Choice::s9_sheet()),
             LabStart::Transition => StartOn::Frame(lab::Choice::s7_feed()),
             LabStart::TransitionBlendedDim => StartOn::Frame(lab::Choice::s7_feed_blended_dim()),
+            LabStart::GlassWeight => StartOn::Frame(lab::Choice::glass_weight()),
             LabStart::List => StartOn::Page(Page::List),
             LabStart::Text => StartOn::Page(Page::Text),
             LabStart::Fields => StartOn::Page(Page::Fields),

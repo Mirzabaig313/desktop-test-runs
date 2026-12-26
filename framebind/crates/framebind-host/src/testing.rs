@@ -109,12 +109,15 @@ pub struct FakeBackend {
     /// its count to `render_ns`, so the reports of two draws differ.
     pub report: Option<FrameReport>,
     /// The replay lines the backend gives, one for each call of `take_replay_line`, in order.
+    #[cfg(any(test, feature = "lab"))]
     pub replay_lines: Vec<String>,
     /// The readback check's lines the backend gives, one for each call of `take_identity_line`,
     /// in order.
+    #[cfg(any(test, feature = "lab"))]
     pub identity_lines: Vec<String>,
     /// The retention check's lines the backend gives, one for each call of
     /// `take_retention_line`, in order.
+    #[cfg(any(test, feature = "lab"))]
     pub retention_lines: Vec<String>,
     /// How many times `stale` answers true after a draw (each `redraw` uses one).
     pub stale_frames: u32,
@@ -167,8 +170,11 @@ impl FakeBackend {
             resize_results: Vec::new(),
             warnings: Vec::new(),
             report: None,
+            #[cfg(any(test, feature = "lab"))]
             replay_lines: Vec::new(),
+            #[cfg(any(test, feature = "lab"))]
             identity_lines: Vec::new(),
+            #[cfg(any(test, feature = "lab"))]
             retention_lines: Vec::new(),
             stale_frames: 0,
             unpresented: 0,
@@ -428,14 +434,17 @@ impl RenderBackend for FakeBackend {
         })
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_replay_line(&mut self) -> Option<String> {
         (!self.replay_lines.is_empty()).then(|| self.replay_lines.remove(0))
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_identity_line(&mut self) -> Option<String> {
         (!self.identity_lines.is_empty()).then(|| self.identity_lines.remove(0))
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_retention_line(&mut self) -> Option<String> {
         (!self.retention_lines.is_empty()).then(|| self.retention_lines.remove(0))
     }

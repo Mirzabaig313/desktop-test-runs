@@ -1,8 +1,9 @@
 //! The lab property `debug.framebind.renderer`: one system property that switches renderer
 //! measures and stages for a lab run, on the same release APK, without a rebuild.
 //!
-//! It is hostile input (guideline 38): any process that can run `adb shell setprop` can set it,
-//! and only an app that passed `RendererConfig::with_lab_override(true)` reads it at all. The
+//! It is hostile input (guideline 38): any process that can run `adb shell setprop` can set it.
+//! It is read only in a build with the crate's `lab` feature, which no app that ships has, and there
+//! only by an app that passed `RendererConfig::with_lab_override(true)`. The
 //! iPhone and the Mac take the launch argument `--lab` through the same parser; on a Mac any
 //! unsandboxed process of the user can pass it. A lab root replaces the app's normal root, so an
 //! unlock screen there is skipped unless the lab root builds it too, and an app that ships to
@@ -32,13 +33,16 @@
 //! with depth the opaque path is on by default and every app frame is a depth frame, which
 //! `coordinates`, `self`, `clamp` and `partial` do not draw, so they count one
 //! `IdentityUnavailable` and compare nothing unless the run also sets `opaque=0` or `depth=0`),
+//! `glass=again` (every glass backdrop is drawn and blurred again in every frame, and the replay passes run
+//! after the frame and draw its glass; `RendererConfig::with_glass_drawn_again`),
 //! `retain=1|look` (the retention check: `1` copies the returned swapchain image, `look`
 //! captures nothing), `fling=spline` (the app runs flings on the in-tree spline in place of the
 //! phone's own scroller, whatever the app chose with `AppConfig::with_fling_curve`; it changes no
 //! renderer setting; `host` and any other value are ignored and counted) and
-//! `open=s2|s3|s6|s7|s9|https|images|list|list_flings|text|fields` (the screen the app starts
+//! `open=s2|s3|s6|s7|s9|glass_weight|https|images|list|list_flings|text|fields` (the screen the app starts
 //! on: S2, the card feed at its top; S3, the stacked sheets with the sheet shown; S6 at rest; S7, the transition at its feed;
-//! S9, the stacked sheets whose dialog is the island; the HTTPS lab screen; the Images page
+//! S9, the stacked sheets whose dialog is the island; the calibration scene of the glass weight, drawn for
+//! 600 frames; the HTTPS lab screen; the Images page
 //! as a screen of its own; or the list page, the same page for the Apple host's own flings, the
 //! text page and the page of fields; for an app that gave a
 //! lab root with `AppConfig::with_lab_root`; it changes no renderer setting). Any other `open`
@@ -48,7 +52,7 @@
 //! no renderer setting. Any other `dim` value, and `dim=blend` beside another screen or none, is
 //! ignored and counted, and the screen `open` named still opens.
 //!
-//! Two keys are for the desktop hosts (desktop spec §4.4): `backend=d3d11|vulkan|warp`
+//! Two keys are for the desktop hosts: `backend=d3d11|vulkan|warp`
 //! (the renderer a desktop host starts with, [`BackendChoice`]) and `display=wayland|x11` (the
 //! display server a Linux host connects to, [`DisplayChoice`]). The parser takes them on every
 //! host, as it does every key, and [`merge`] hands them back; no Android or Apple code reads
@@ -62,13 +66,11 @@ use framebind_render::renderer_config::{
 };
 
 use crate::app_config::LabScreen;
+use crate::driver::BackendChoice;
+use crate::statistics::MAX_PROP_VALUE_BYTES;
 
 /// The system property the Android host reads once, when the host is created.
 pub const LAB_PROPERTY: &CStr = c"debug.framebind.renderer";
-
-/// The longest system property value with its NUL (`PROP_VALUE_MAX` of bionic): a value has at
-/// most `MAX_PROP_VALUE_BYTES - 1` bytes, and a read buffer of this size holds any value.
-pub const MAX_PROP_VALUE_BYTES: usize = 92;
 
 /// The most replay passes the lab property may ask for in one frame, which is the backend's
 /// own limit. A value outside `1..=MAX_REPLAY_PASSES` is ignored and counted.
@@ -82,19 +84,7 @@ pub enum DimDraw {
     Blend,
 }
 
-/// The renderer a desktop host starts with, as `backend` names it: for the Windows host's
-/// backend order (desktop spec §6.4). No Android or Apple code reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackendChoice {
-    /// `backend=d3d11`: Direct3D 11 on the GPU.
-    Direct3D11,
-    /// `backend=vulkan`: Vulkan.
-    Vulkan,
-    /// `backend=warp`: Direct3D 11 on WARP, the software renderer of Windows.
-    Warp,
-}
-
-/// The display server a Linux host connects to, as `display` names it (desktop spec §5.3). No
+/// The display server a Linux host connects to, as `display` names it. No
 /// Android or Apple code reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayChoice {
@@ -142,6 +132,9 @@ pub struct LabProperty {
     /// `retain`: the retention check to run. [`LabProperty::apply`] sets it on the config with
     /// `RendererConfig::with_retention_check`.
     pub retain: Option<RetentionCheck>,
+    /// `glass`: every glass backdrop drawn again in every frame; only `again` is accepted.
+    /// [`LabProperty::apply`] sets it on the config with `RendererConfig::with_glass_drawn_again`.
+    pub glass_again: Option<bool>,
     /// `open`: the screen the app starts on. [`LabProperty::apply`] leaves it alone: it is not
     /// a renderer setting, and [`merge`] hands it back for the host to give to the app.
     pub open: Option<LabScreen>,
@@ -215,6 +208,7 @@ impl LabProperty {
             b"replay" => set_once(&mut self.replay, replay_passes(value)),
             b"identity" => set_once(&mut self.identity, identity(value)),
             b"retain" => set_once(&mut self.retain, retention(value)),
+            b"glass" => set_once(&mut self.glass_again, (value == b"again").then_some(true)),
             b"open" => set_once(&mut self.open, screen(value)),
             b"fling" => set_once(&mut self.fling, fling_curve(value)),
             b"dim" => set_once(&mut self.dim, dim_draw(value)),
@@ -225,8 +219,8 @@ impl LabProperty {
     }
 
     /// `config` with the stage choices, the opaque path's depth choice, incremental present, the
-    /// frame report, the replay passes, the readback check and the retention check this value
-    /// gave; the keys that were not given leave it as it was.
+    /// frame report, the replay passes, the readback check, the retention check and the glass drawn
+    /// again this value gave; the keys that were not given leave it as it was.
     pub fn apply(&self, config: RendererConfig) -> RendererConfig {
         let mut config = config;
         if let Some(on) = self.coordinates {
@@ -264,6 +258,9 @@ impl LabProperty {
         }
         if let Some(check) = self.retain {
             config = config.with_retention_check(check);
+        }
+        if let Some(on) = self.glass_again {
+            config = config.with_glass_drawn_again(on);
         }
         config
     }
@@ -327,6 +324,7 @@ fn screen(value: &[u8]) -> Option<LabScreen> {
         b"s6" => Some(LabScreen::SmallChangeAtRest),
         b"s7" => Some(LabScreen::Transition),
         b"s9" => Some(LabScreen::IslandDialog),
+        b"glass_weight" => Some(LabScreen::GlassWeight),
         b"https" => Some(LabScreen::Https),
         b"images" => Some(LabScreen::Images),
         b"list" => Some(LabScreen::List),

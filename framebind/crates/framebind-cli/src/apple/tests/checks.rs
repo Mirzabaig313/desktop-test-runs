@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 
 use super::steps::{Step, find, ios_steps, with_answer};
 use super::{Mac, options};
-use crate::apple::archive::staticlib_in;
 use crate::apple::checks::{LAUNCH_SYMBOLS, declared_functions};
 use crate::apple::fstat::{CallerReader, FstatVerdict, SectionReader};
 use crate::apple::privacy::{REASON_CODES, REQUIRED_APIS, Where};
 use crate::arguments::Platform;
+use crate::cargo_report::staticlib_in;
 use crate::exit::Outcome;
 use crate::system::System;
 

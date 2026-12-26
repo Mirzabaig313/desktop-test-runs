@@ -17,6 +17,8 @@ use framebind_test::plugin::half::HalfDriver;
 
 const TIMEOUT: i32 = 2;
 const TLS: i32 = 3;
+/// `ERROR_WINHTTP_OPERATION_CANCELLED`, of a request that is closed.
+const CANCELLED: u32 = 12_017;
 
 /// What a fake server and its WinHTTP do.
 #[derive(Clone)]
@@ -30,6 +32,8 @@ struct Script {
     origin: Result<Origin, u32>,
     /// The first try finds a connection that an earlier request kept, and `faults` are that try's.
     has_kept: bool,
+    /// The half looks whether a write has a new connection.
+    has_look: bool,
 }
 
 /// An answer that came from the server over TLS.
@@ -61,6 +65,7 @@ fn answering(head: &str, body: &[&[u8]]) -> Script {
         faults: Vec::new(),
         origin: Ok(FROM_THE_SERVER),
         has_kept: false,
+        has_look: false,
     }
 }
 
@@ -88,7 +93,9 @@ impl FakeCalls {
     fn step(&self, name: &str, operation: Operation, count: usize) -> Result<(), u32> {
         let fault = self.script.faults.iter().find(|(step, _)| *step == name);
         let count = u32::try_from(count).expect("a test's few bytes");
-        let report = |report| self.progress.take(report);
+        let report = |report| {
+            assert!(!self.progress.take(report), "closed at its sending alone");
+        };
         self.progress.start(operation, || {
             match fault.map(|(_, fault)| *fault) {
                 None => report(Report::Done(operation, Some(count))),
@@ -96,7 +103,11 @@ impl FakeCalls {
                 Some(Fault::Failed(error)) => report(Report::Failed(error)),
                 Some(Fault::Silent) => {}
                 Some(Fault::SentAgain) => {
-                    report(Report::Sending);
+                    if self.progress.take(Report::Sending) {
+                        self.note("closed".to_owned());
+                        self.progress.give_up();
+                        return Err(CANCELLED);
+                    }
                     report(Report::Done(operation, Some(count)));
                 }
                 Some(Fault::Short) => report(Report::Done(operation, Some(count - 1))),
@@ -116,8 +127,14 @@ impl RequestCalls for FakeCalls {
         self.note(format!("send {body_len}"));
         if !self.script.has_kept {
             self.progress.take(Report::Connecting);
+            self.progress.take(Report::Connected);
         }
-        self.progress.take(Report::Sending);
+        if self.progress.take(Report::Sending) {
+            // As the callback does: the request is closed, and nothing of it goes out.
+            self.note("closed".to_owned());
+            self.progress.give_up();
+            return Err(CANCELLED);
+        }
         self.step("send", Operation::Send, 0)
     }
 
@@ -164,6 +181,9 @@ impl Transfer for FakeWinHttp {
     fn perform(&self, task: &TaskSpec, exchange: &mut Exchange<'_>) -> Result<(), ErrorCode> {
         run_task(task, exchange, |is_again| {
             let progress = Arc::new(Progress::default());
+            if self.script.has_look && task.method != c"GET" {
+                progress.needs_a_new_connection();
+            }
             let mut script = self.script.clone();
             if is_again {
                 lock(&self.log).push("again".to_owned());
@@ -272,7 +292,9 @@ fn a_call_to_resend_is_an_error() {
 fn a_write_winhttp_repeats_is_no_answer() {
     let again = || answering(OK, &[]).with("receive", Fault::SentAgain);
     for wire in [Wire::new(DELETE), with_body(POST, 1)] {
-        assert_eq!(failed(again(), &wire).0, IO);
+        let (code, calls) = failed(again(), &wire);
+        assert_eq!(code, IO);
+        assert_eq!(calls.last().map(String::as_str), Some("closed"));
     }
     let (driver, _) = driver(again());
     let get = driver.call(SEND, Wire::new(GET).encode());
@@ -300,7 +322,8 @@ fn a_servers_challenge_and_redirect_are_the_answer() {
 
 #[test]
 fn a_failed_step_ends_the_request() {
-    for (error, code) in [(12_029, 1), (12_002, TIMEOUT), (12_175, TLS), (12_030, IO)] {
+    // The first is a failed connection, which a write that began to go out never says.
+    for (error, code) in [(12_029, IO), (12_002, TIMEOUT), (12_175, TLS), (12_030, IO)] {
         for step in ["send", "write", "receive", "read"] {
             for fault in [Fault::Refused(error), Fault::Failed(error)] {
                 let mut script = answering(OK, &[b"a"]).with(step, fault);
@@ -436,9 +459,9 @@ fn a_cut_body_is_an_error() {
     assert_eq!(failed(answering(&head, &[b"abc"]), &named).0, IO);
 }
 
-/// `ERROR_WINHTTP_CONNECTION_ERROR` and `ERROR_WINHTTP_INVALID_SERVER_RESPONSE`: a kept connection
-/// that the server closed with no answer.
-const DEAD: [u32; 2] = [12_030, 12_152];
+/// `ERROR_WINHTTP_CONNECTION_ERROR`, `ERROR_WINHTTP_INVALID_SERVER_RESPONSE` and
+/// `ERROR_WINHTTP_OPERATION_CANCELLED`: a kept connection that the server closed with no answer.
+const DEAD: [u32; 3] = [12_030, 12_152, CANCELLED];
 
 #[test]
 fn a_get_on_a_dead_connection_goes_out_again() {
@@ -495,4 +518,37 @@ fn no_other_request_goes_out_again() {
             &Wire::new(GET),
         );
     }
+}
+
+#[test]
+fn a_write_given_a_kept_connection_is_not_sent_and_not_tried_again() {
+    for method in [POST, PUT, PATCH, DELETE] {
+        for (wire, send) in [
+            (Wire::new(method), "send 0"),
+            (with_body(method, 3), "send 3"),
+        ] {
+            let mut script = answering(OK, &[b"ab"]).on_a_kept_connection();
+            script.has_look = true;
+            let (code, calls) = failed(script, &wire);
+            assert_eq!(code, IO, "{method}");
+            assert_eq!(calls, [send, "closed"], "no byte of a body, no second try");
+        }
+    }
+}
+
+#[test]
+fn the_look_lets_a_write_on_a_new_connection_through() {
+    let mut script = answering(OK, &[b"ab"]);
+    script.has_look = true;
+    let (driver, log) = driver(script.clone());
+    let sent = driver.call(SEND, with_body(POST, 3).encode());
+    assert_eq!(body_of(&sent.answer().expect("a reply")), b"ab");
+    assert_eq!(lock(&log)[..3], ["send 3", "write 3", "receive"]);
+    // A `GET` keeps its second try.
+    let dead = script
+        .on_a_kept_connection()
+        .with("receive", Fault::Failed(DEAD[0]));
+    let (driver, _) = self::driver(dead);
+    let got = driver.call(SEND, Wire::new(GET).encode());
+    assert!(got.answer().is_ok());
 }

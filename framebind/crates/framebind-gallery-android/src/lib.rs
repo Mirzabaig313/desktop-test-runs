@@ -27,6 +27,7 @@ fn lab_root(screen: LabScreen) -> Box<dyn View> {
         LabScreen::Transition => LabStart::Transition,
         LabScreen::IslandDialog => LabStart::IslandDialog,
         LabScreen::TransitionBlendedDim => LabStart::TransitionBlendedDim,
+        LabScreen::GlassWeight => LabStart::GlassWeight,
         LabScreen::Https => LabStart::Https,
         LabScreen::Images => LabStart::Images,
         LabScreen::List | LabScreen::ListFlings => LabStart::List,
@@ -45,7 +46,8 @@ framebind_android::app!(|| {
     // `open=s6`, `open=s7` or `open=s9`, on the HTTPS lab screen with `open=https`, on the
     // Images page with `open=images`, or on the List, Text or Fields page with `open=list`,
     // `open=text` or `open=fields`
-    // (`open=s7,dim=blend` for S7 with the navigator's dim drawn
+    // (`open=glass_weight` for the calibration scene of the glass weight,
+    // `open=s7,dim=blend` for S7 with the navigator's dim drawn
     // as a blended black layer).
     AppConfig::new(plain_gallery)
         .with_renderer(

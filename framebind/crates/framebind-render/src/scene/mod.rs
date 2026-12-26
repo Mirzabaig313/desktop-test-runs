@@ -1140,6 +1140,7 @@ const ZERO_PICTURE: Clipped<Picture> = Clipped {
         texture: TextureSlot::new(0),
         generation: 0,
         opaque: false,
+        secret: false,
     },
     clip: ZERO_RECT,
     darken: 0,

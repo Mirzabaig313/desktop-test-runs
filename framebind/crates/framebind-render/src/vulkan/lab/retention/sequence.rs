@@ -361,8 +361,8 @@ pub(super) fn reading_of_bytes(bytes: &[u8], rgb: [u8; 3]) -> Reading {
     }
 }
 
-/// The log line of a finished check: fixed keys and numbers only, never a pixel (rule 7, design
-/// 10.4). `images` is the swapchain's image count and `usage` the surface's
+/// The log line of a finished check: fixed keys and numbers only, never a pixel (rule 7).
+/// `images` is the swapchain's image count and `usage` the surface's
 /// `supportedUsageFlags` as a number. `differing` is 0 when nothing was compared. The look check
 /// has its own forms: `retention look images=<n> usage=<flags> frames=<n>`, and, when it did not
 /// finish, `retention look images=<n> usage=<flags> frames=unknown reason=<word>`.

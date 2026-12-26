@@ -1,5 +1,5 @@
 //! The system's fonts on Linux: fontconfig's sorted list for `sans-serif` and the user's
-//! language, as a font chain (desktop spec §11.3).
+//! language, as a font chain.
 //!
 //! The list is the one GTK and Qt apps get, so the app's text falls back as theirs does, and its
 //! order is kept: fontconfig has ranked the user's language already. What fontconfig returns

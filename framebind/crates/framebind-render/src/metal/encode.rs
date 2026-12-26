@@ -214,11 +214,24 @@ fn bind_glass(
 ///
 /// # Panics
 /// When the ring has no such array.
-pub(super) fn set_instances(
+fn set_instances(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
     array: usize,
     push: &PushBlock,
+) {
+    set_array(encoder, frame, array);
+    set_push(encoder, push);
+}
+
+/// Binds ring array `array` as the instance buffer.
+///
+/// # Panics
+/// When the ring has no such array.
+pub(super) fn set_array(
+    encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    frame: &EncodeFrame<'_>,
+    array: usize,
 ) {
     let (offset, _) = frame.arrays[array];
     // SAFETY: `offset` lies inside the ring and starts the array the packer wrote there (from
@@ -230,11 +243,10 @@ pub(super) fn set_instances(
             usize::from(INSTANCE_BUFFER),
         );
     }
-    set_push(encoder, push);
 }
 
 /// Sets `push` as the vertex stage's push block for the draws that follow.
-fn set_push(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, push: &PushBlock) {
+pub(super) fn set_push(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, push: &PushBlock) {
     // SAFETY: the push block is 48 bytes, far below the 4 KiB `setVertexBytes` takes, copied by
     // Metal before this returns, at `PUSH_BUFFER`, below Metal's 31 buffer slots.
     unsafe {
@@ -247,7 +259,7 @@ fn set_push(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, push: &PushBl
 }
 
 /// Binds atlas `sampled` and both samplers for the fragment stage.
-pub(super) fn set_atlas(
+fn set_atlas(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
     sampled: Atlas,
@@ -261,7 +273,7 @@ pub(super) fn set_atlas(
 }
 
 /// Binds `texture`, an atlas or a picture, for the fragment stage.
-fn set_texture(
+pub(super) fn set_texture(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     texture: &ProtocolObject<dyn MTLTexture>,
 ) {
@@ -272,7 +284,10 @@ fn set_texture(
 }
 
 /// Binds both samplers for the fragment stage.
-fn set_samplers(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, pipelines: &Pipelines) {
+pub(super) fn set_samplers(
+    encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    pipelines: &Pipelines,
+) {
     let samplers = [
         (pipelines.nearest(), NEAREST_SAMPLER),
         (pipelines.linear(), LINEAR_SAMPLER),

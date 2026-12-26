@@ -1,5 +1,5 @@
-//! The window's security duties on Windows that depend on the build of Windows (desktop spec
-//! §14.1, §13.1, §14.11): what a window is kept out of captures with, whether its title bar can
+//! The window's security duties on Windows that depend on the build of Windows:
+//! what a window is kept out of captures with, whether its title bar can
 //! follow a dark theme, and the fixed `limit=` lines a build below an API's minimum writes at
 //! start. All of it is a function of the build number, so it is tested on any machine; the calls
 //! themselves are `win32`'s.
@@ -29,9 +29,16 @@ pub(crate) const WDA_NONE: u32 = 0x00;
 pub(crate) const WDA_MONITOR: u32 = 0x01;
 pub(crate) const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11;
 
-/// Whether this build is one with the `allow-screenshots` feature: a local test build that
-/// leaves the window in captures.
-pub(crate) const ALLOW_SCREENSHOTS: bool = cfg!(feature = "allow-screenshots");
+/// Whether this build leaves the window in captures: a local test build, with the
+/// `allow-screenshots` feature and debug assertions.
+pub(crate) const ALLOW_SCREENSHOTS: bool =
+    allows_screenshots(cfg!(feature = "allow-screenshots"), cfg!(debug_assertions));
+
+/// The feature alone is not enough: any crate of a build can turn it on, and a release must not ship
+/// with it.
+pub(crate) const fn allows_screenshots(has_feature: bool, has_debug_assertions: bool) -> bool {
+    has_feature && has_debug_assertions
+}
 
 /// The line such a build writes at start, so a log shows it.
 pub(crate) const SCREENSHOTS_ALLOWED_LINE: &str = "screenshots=allowed";

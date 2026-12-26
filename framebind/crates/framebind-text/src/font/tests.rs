@@ -561,7 +561,7 @@ fn variation_stores_past_the_spec_are_refused() {
 #[test]
 fn aliased_variation_data_is_checked_in_linear_time() {
     use crate::test_support::{fvar_table, hvar_table, latin_bytes, with_table};
-    // The re-review's store: 65,535 data offsets over 65,000 regions (783 KB), naming
+    // A hostile store: 65,535 data offsets over 65,000 regions (783 KB), naming
     // subtables of 65,535 region indexes. Read once per offset, that is 4.3 billion index
     // reads (14.5 s in a debug build).
     let (offsets, regions, indexes) = (65_535u32, 65_000u32, 65_535u32);

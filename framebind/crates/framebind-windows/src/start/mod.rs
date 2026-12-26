@@ -8,7 +8,8 @@
 //!    a refusal writes `warning=ComApartment` and the start goes on. It comes after the
 //!    awareness, since such an apartment makes a hidden window of its own;
 //! 3. the system's fonts (`start_error=NoFonts` and exit 2 without one);
-//! 4. the lab channel `FRAMEBIND_RENDERER`, read only when the app allows the lab override;
+//! 4. the lab channel `FRAMEBIND_RENDERER`, in a build with the crate's `lab` feature only, and
+//!    read there only when the app allows the lab override;
 //! 5. the loop's wake event and deadline timer, and the close's release event
 //!    (`start_error=EventLoop` and exit 4 when Windows refuses one);
 //! 6. the app's core (`render_error=AppInit` and exit 2 when its root panics), the driver with
@@ -21,10 +22,11 @@
 
 use std::path::Path;
 
+#[cfg(any(test, feature = "lab"))]
 use framebind_host::AppConfig;
 use framebind_host::app_config::WindowIdentity;
-use framebind_host::driver::lab_channel;
-use framebind_host::lab_property::BackendChoice;
+#[cfg(any(test, feature = "lab"))]
+use framebind_host::driver::{BackendChoice, lab_channel};
 
 #[cfg(target_os = "windows")]
 #[expect(
@@ -57,6 +59,7 @@ pub(crate) fn window_title(identity: Option<WindowIdentity>, program: Option<&Pa
 
 /// `config` with the lab value `read` gives applied, and the one backend it names
 /// (`lab_channel::lab_config`).
+#[cfg(any(test, feature = "lab"))]
 pub(crate) fn lab_config(
     config: AppConfig,
     read: impl FnOnce() -> Option<Vec<u8>>,

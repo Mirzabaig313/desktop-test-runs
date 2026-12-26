@@ -1,4 +1,4 @@
-//! P2 Task 6: modal elements ([`Semantics::modal`]) and the progress role, which the first
+//! Modal elements ([`Semantics::modal`]) and the progress role, which the first
 //! widget group (a dialog, a spinner and a progress bar) needs.
 
 use std::cell::Cell;
@@ -199,7 +199,7 @@ fn the_progress_role_reaches_the_platform() {
     assert_eq!(found, [(Some("Loading"), Some("40%"))]);
 }
 
-/// Fix round 1 (Important 1): the focus left on a row of a pageable scroller behind a modal
+/// The focus left on a row of a pageable scroller behind a modal
 /// that has just shown. Tab (and an arrow) go into the modal; the scroller behind it does not
 /// page.
 #[test]
@@ -294,7 +294,7 @@ fn modals(names: [(&'static str, &'static str); 2], nested: bool) -> (App, Env, 
     (app, env, boxes)
 }
 
-/// Fix round 1 (Minor 5): of two modals shown at once, the one painted last counts; inside a
+/// Of two modals shown at once, the one painted last counts; inside a
 /// modal, a nested one narrows it to itself.
 #[test]
 fn the_last_painted_of_two_modals_counts_and_a_nested_one_narrows_it() {
@@ -321,7 +321,7 @@ fn the_last_painted_of_two_modals_counts_and_a_nested_one_narrows_it() {
     }
 }
 
-/// Fix round 1 (Minor 5): a modal removed, or taken out of the tree, after the paint and
+/// A modal removed, or taken out of the tree, after the paint and
 /// before the next build holds nothing back in that build.
 #[test]
 fn modal_gone_since_paint_holds_nothing_back() {

@@ -325,10 +325,9 @@ impl Scene {
     /// power within `0..=16`, and every mix, floor, bend share and opacity within `0..=1`.
     ///
     /// A backend draws it as glass in a build with the crate's `glass` feature. A build without it, a device
-    /// that cannot run the glass pass or is too slow for it, a surface past one of the pass's bounds, and one
-    /// whose reach meets a picture drawn before it (no backdrop holds a picture so far, and without it the
-    /// surface would show what the picture hides) draw a quad of its [`Glass::fallback`] fill and its border, both faded by [`Glass::opacity`], in the surface's
-    /// place in the draw order.
+    /// that cannot run the glass pass or is too slow for it, and a surface past one of the pass's bounds (among
+    /// them how many pictures lie under it) draw a quad of its [`Glass::fallback`] fill and its border, both
+    /// faded by [`Glass::opacity`], in the surface's place in the draw order.
     pub fn push_glass(&mut self, g: Glass) {
         if let Some(c) = self.clipped_glass(g) {
             self.place_glass(&c);
@@ -424,8 +423,8 @@ impl Scene {
     }
 
     /// How many instances drawn before the layer of glass `i` meet `reach`: what its backdrop
-    /// draws. Earlier glass counts, drawn as its fallback; pictures, which no backdrop holds, do
-    /// not. It allocates nothing.
+    /// draws. Earlier glass counts, drawn as its fallback, and every picture, whether or not its slot holds
+    /// a texture. It allocates nothing.
     pub(crate) fn glass_backdrop_instances(&self, i: usize, reach: Bounds) -> usize {
         let ends = self.layer_starts_of_glass(i);
         let end = |kind: Kind| ends[kind_index(kind)] as usize;
@@ -437,6 +436,9 @@ impl Scene {
             .iter()
             .filter(|c| meets(drawn_extent(c, c.item.bounds)));
         let quads = self.quads[..end(Kind::Quad)]
+            .iter()
+            .filter(|c| meets(drawn_extent(c, c.item.bounds)));
+        let pictures = self.pictures[..end(Kind::Picture)]
             .iter()
             .filter(|c| meets(drawn_extent(c, c.item.bounds)));
         let lines = self.lines[..end(Kind::Line)]
@@ -451,6 +453,7 @@ impl Scene {
         shadows.count()
             + glass.count()
             + quads.count()
+            + pictures.count()
             + lines.count()
             + glyphs.count()
             + color_glyphs.count()

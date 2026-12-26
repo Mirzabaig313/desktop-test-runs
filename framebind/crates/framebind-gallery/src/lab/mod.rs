@@ -49,7 +49,7 @@ use framebind_core::{
 };
 use framebind_widgets::{ColorRole, Look, SPACE, TypeRole, text};
 
-use crate::scene_set::{Controls, SceneId, Step, Timer, view};
+use crate::scene_set::{Calibration, Controls, SceneId, Step, Timer, view};
 use crate::tab_form::{Navigation, Tab};
 use crate::{Gallery, Page, list};
 
@@ -65,6 +65,9 @@ use sequence::{SEQUENCE_STEPS, SEQUENCE_TURNS, SequenceResult, log_result, new_s
 
 /// How many frames a run steps: the lab's replay window.
 pub(crate) const RUN_FRAMES: u32 = 20;
+/// How many frames the start `open=glass_weight` runs: at 120 a second for five seconds or more, so the
+/// host's report, one a second, and the replay mode's line, one for 20 frames, come many times.
+pub(crate) const GLASS_WEIGHT_FRAMES: u32 = 600;
 /// How long a run waits, after its last frame, for a report written after that frame, in ms.
 /// The host writes a report at most once a second, so a bit more than that.
 pub(crate) const REPORT_WAIT_MS: u32 = 1_500;
@@ -90,6 +93,8 @@ pub(crate) struct Choice {
     /// True when S7's navigator draws its dim as a black layer over the page below: the start
     /// `open=s7,dim=blend` gives. The Lab page's own S7 frames leave it false.
     blended_dim: bool,
+    /// How many frames the scene's run steps.
+    run_frames: u32,
 }
 
 impl Choice {
@@ -103,6 +108,16 @@ impl Choice {
             interactive: false,
             island: false,
             blended_dim: false,
+            run_frames: RUN_FRAMES,
+        }
+    }
+
+    /// The start `open=glass_weight` gives: the calibration scene of the glass class, drawn for
+    /// [`GLASS_WEIGHT_FRAMES`] frames.
+    pub(crate) fn glass_weight() -> Choice {
+        Choice {
+            run_frames: GLASS_WEIGHT_FRAMES,
+            ..Choice::of(SceneId::Calibration(Calibration::Glass), 0)
         }
     }
 
@@ -240,12 +255,13 @@ struct Run {
 }
 
 /// A run that calls `on_done` once it ends, with the report that arrived after the run's last
-/// frames, or `None` when none did in time. It steps [`RUN_FRAMES`] frames, one per call, then
+/// frames, or `None` when none did in time. It steps `frames` frames, one per call, then
 /// goes on until `report` holds a value other than the one [`REPORT_LAG_FRAMES`] calls after
 /// the last frame, or [`REPORT_WAIT_MS`] have passed. The report that ends it covers a window
 /// of frames drawn up to its write, so it can hold the last frames of the scene, not exactly
-/// the run's first 20.
+/// the run's first `frames`.
 fn new_run(
+    frames: u32,
     report: Signal<Option<FrameReport>>,
     on_done: impl Fn(Option<FrameReport>) + 'static,
 ) -> Run {
@@ -255,9 +271,9 @@ fn new_run(
     let mut baseline: Option<Option<FrameReport>> = None;
     let ticker = ticker(move |dt_ms| {
         let n = done.get_untracked();
-        if n < RUN_FRAMES {
+        if n < frames {
             done.set(n + 1);
-            if n + 1 == RUN_FRAMES {
+            if n + 1 == frames {
                 (waited_ms, calls_after_last, baseline) = (0.0, 0, None);
             }
             return true;
@@ -265,7 +281,7 @@ fn new_run(
         waited_ms += dt_ms;
         calls_after_last += 1;
         let now = report.get_untracked();
-        // The frames drawn after the 20th are not in a report written before they draw.
+        // The frames drawn after the last of them are not in a report written before they draw.
         if calls_after_last == REPORT_LAG_FRAMES {
             baseline = Some(now);
         }
@@ -293,7 +309,7 @@ fn start(run: Run) {
 /// The run a scene on the surface starts once its steps are applied.
 #[derive(Clone, Copy)]
 enum SurfaceRun {
-    /// A run of [`RUN_FRAMES`] frames.
+    /// A run of the choice's frames.
     Frames(Run),
     /// The S6 sequence's counter.
     Sequence(Ticker),
@@ -547,7 +563,7 @@ pub(crate) fn surface(lab: LabState, c: Choice) -> impl View {
         } else {
             // A run that timed out has no report of its own: the one on the signal is older.
             let keep = move |report| lab.last_run.set(Some(LastRun { choice: c, report }));
-            SurfaceRun::Frames(new_run(report, keep))
+            SurfaceRun::Frames(new_run(c.run_frames, report, keep))
         };
         after(0, move || {
             apply_steps(c, controls, scale);

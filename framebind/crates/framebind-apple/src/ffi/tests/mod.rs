@@ -11,6 +11,7 @@ use framebind_core::{
     EditBuffer, EditColors, EnterAction, FlingConfig, FlingCurve, InputConfig, InputKind, Key,
     LayoutStyle, Modifiers, Offsets, Position, Signal, TextInputConfig, Visual, memo, signal,
 };
+use framebind_host::LabScreen;
 use framebind_host::handles;
 use framebind_host::host::{ACTION_MOVE, NoAccent, PointerSample, TOOL_TYPE_MOUSE, touch_time};
 use framebind_host::render_thread::MAX_STALE_REDRAWS;
@@ -170,9 +171,7 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
                     .with_lab_override(true),
             )
             .with_lab_root(|screen| match screen {
-                crate::LabScreen::List | crate::LabScreen::ListFlings => {
-                    framebind_gallery::LabStart::List.root()
-                }
+                LabScreen::List | LabScreen::ListFlings => framebind_gallery::LabStart::List.root(),
                 _ => Box::new(framebind_gallery::gallery()),
             })
             .__declared_by_app(ZeroOnFreeChoice::On),

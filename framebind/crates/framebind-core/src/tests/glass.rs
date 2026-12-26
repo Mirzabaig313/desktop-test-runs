@@ -185,13 +185,17 @@ fn changed_glass_style_repaints() {
 mod pass {
     use super::super::{body, lin, slot, take};
     use super::*;
-    use crate::glass_secrets::SecretRects;
+    use std::sync::{Arc, mpsc};
+
+    use crate::glass_secrets::{BLIND, SecretRects};
+    use crate::image::cache::tests::WAIT;
     use crate::{
-        Capitalize, EditBuffer, EditColors, EnterAction, GlassRim, InputConfig, InputKind,
-        MAX_GLASS_SECRETS, Scene, Signal, TextInputConfig, TextStyle, Transform, signal,
+        Capitalize, EditBuffer, EditColors, EnterAction, GlassRim, Image, ImageFit, InputConfig,
+        InputKind, MAX_GLASS_SECRETS, Scene, Signal, TextInputConfig, TextStyle, Transform, signal,
     };
-    use framebind_render::geometry::Rect;
+    use framebind_render::geometry::{Rect, Size};
     use framebind_render::scene::Kind;
+    use framebind_render::testing::reference::GlassFrames;
 
     const SECRET: InputKind = InputKind::Secret { revealed: false };
 
@@ -897,6 +901,101 @@ mod pass {
             cx.mark_secret(holder);
             holder
         }));
+    }
+
+    fn photo_cell(cx: &mut BuildCx, at: Place) -> ElementId {
+        let e = cx.image(photo(), ImageFit::Fill);
+        cx.bind_layout(e, move || placed(at.0, at.1, at.2, at.3));
+        e
+    }
+
+    fn drawn_photo_cell(cx: &mut BuildCx, at: Place) -> ElementId {
+        let photo = photo();
+        cx.canvas(placed(at.0, at.1, at.2, at.3), move |p| {
+            let whole = crate::PaintRect::new(0.0, 0.0, at.2, at.3);
+            p.image(&photo, whole, [0.0; 4], ImageFit::Fill);
+        })
+    }
+
+    fn photo() -> Image {
+        Image::from_rgba_opaque(1, 1, vec![9, 9, 9, 255]).expect("one texel")
+    }
+
+    /// The glass shows a picture under it, but not one that is marked, itself or in a marked box, inside its
+    /// edges or past them. This is the paint walk's mark alone.
+    #[test]
+    fn a_picture_turns_glass_solid_only_as_a_secret() {
+        let at = left_of_bar(-20.0);
+        for cell in [photo_cell as Cell, drawn_photo_cell] {
+            let marked = move |mark: bool| {
+                move |cx: &mut BuildCx| {
+                    let e = cell(cx, at);
+                    if mark {
+                        cx.mark_secret(e);
+                    }
+                    e
+                }
+            };
+            assert!(!falls_back(marked(false)));
+            assert!(falls_back(marked(true)));
+            assert!(falls_back(move |cx| {
+                let holder = boxed(cx, (0.0, at.1, 10.0, 10.0), Visual::default());
+                let inside = cell(cx, (at.0, 0.0, at.2, at.3));
+                cx.set_children(holder, &[inside]);
+                cx.mark_secret(holder);
+                holder
+            }));
+        }
+    }
+
+    /// How many surfaces of a frame with [`BAR`] over what `before` builds the renderer's plan draws solid.
+    fn planned_solid(before: impl Fn(&mut BuildCx) -> ElementId + 'static) -> usize {
+        let mut app = app_at(1.0, move |cx| {
+            let e = before(cx);
+            vec![e, boxed(cx, BAR, glass())]
+        });
+        let (tx, woke) = mpsc::sync_channel(8);
+        app.set_wake(Arc::new(move || {
+            let _ = tx.try_send(());
+        }));
+        // The picture is made off the UI thread, and its arrival wakes the host.
+        assert!(drawn(&mut app).pictures.is_empty(), "not there so far");
+        woke.recv_timeout(WAIT).expect("the picture arrives");
+        app.deliver_plugin();
+        app.repaint_all();
+        let frame = app.frame(0).expect("a repainted frame");
+        let shown = testing::instances(&frame.scene).pictures.len();
+        assert_eq!(shown, 1, "the picture is drawn");
+        let surface = Size { w: 400, h: 800 };
+        let plan = GlassFrames::new().plan(&frame.scene, frame.clear, surface, false);
+        assert_eq!(plan.glass_surfaces + plan.fallback_surfaces, 1);
+        plan.fallback_surfaces
+    }
+
+    /// The walk's mark is taken away: the picture's own turns the glass solid in the renderer's plan.
+    #[test]
+    fn a_secret_picture_stays_hidden_when_the_walk_misses_it() {
+        BLIND.set(true);
+        let at = left_of_bar(-20.0);
+        for cell in [photo_cell as Cell, drawn_photo_cell] {
+            assert_eq!(planned_solid(move |cx| cell(cx, at)), 0, "no secret");
+            let marked = move |cx: &mut BuildCx| {
+                let e = cell(cx, at);
+                cx.mark_secret(e);
+                e
+            };
+            assert!(!falls_back(marked), "the walk marks nothing");
+            assert_eq!(planned_solid(marked), 1, "marked itself");
+            let held = move |cx: &mut BuildCx| {
+                let holder = boxed(cx, (0.0, at.1, 10.0, 10.0), Visual::default());
+                let inside = cell(cx, (at.0, 0.0, at.2, at.3));
+                cx.set_children(holder, &[inside]);
+                cx.mark_secret(holder);
+                holder
+            };
+            assert_eq!(planned_solid(held), 1, "in a marked box");
+        }
+        BLIND.set(false);
     }
 
     #[test]

@@ -32,10 +32,10 @@ const BLUR_UP_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/blur_up.metal"
 /// `WIDE_BLURS_TEXTURE` its blurs, sampler slot `LINEAR_SAMPLER` the pass's own sampler.
 pub(crate) const GLASS_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/glass.metal"));
 
-/// The MSL of each kind's backdrop variant (`shaders/backdrop.rs`), in the ring's kind order. Each
-/// takes its main-pass shader's instances and slots, and its fragment stage reads the push block too,
-/// at `PUSH_BUFFER`.
-pub(crate) const BACKDROP_MSL: [(Kind, &str); 5] = [
+/// The MSL of each kind's backdrop variant (`shaders/backdrop.rs`), in the ring's kind order, the picture's
+/// in form U. Each takes its main-pass shader's instances and slots, and its fragment stage reads the push
+/// block too, at `PUSH_BUFFER`.
+pub(crate) const BACKDROP_MSL: [(Kind, &str); 6] = [
     (
         Kind::Shadow,
         include_str!(concat!(env!("OUT_DIR"), "/shadow_backdrop.metal")),
@@ -43,6 +43,10 @@ pub(crate) const BACKDROP_MSL: [(Kind, &str); 5] = [
     (
         Kind::Quad,
         include_str!(concat!(env!("OUT_DIR"), "/quad_backdrop.metal")),
+    ),
+    (
+        Kind::Picture,
+        include_str!(concat!(env!("OUT_DIR"), "/picture_backdrop.metal")),
     ),
     (
         Kind::Line,
@@ -99,7 +103,7 @@ fn instance_pipeline(
 }
 
 impl GlassPipelines {
-    /// Compiles the nine libraries and makes a pipeline of each, the surface's for a main pass of
+    /// Compiles the ten libraries and makes a pipeline of each, the surface's for a main pass of
     /// `format`. A compile error is `Device` with its code.
     pub(crate) fn new(
         device: &Device,
@@ -129,8 +133,7 @@ impl GlassPipelines {
         &self.sampler
     }
 
-    /// The pipeline that draws `kind` into a backdrop: glass as its fallback quad. `None` for a
-    /// picture, which the glass plan leaves out of every backdrop.
+    /// The pipeline that draws `kind` into a backdrop: glass as its fallback quad. Every kind has one.
     pub(super) fn backdrop(&self, kind: Kind) -> Option<&PipelineState> {
         let kind = match kind {
             Kind::Glass => Kind::Quad,

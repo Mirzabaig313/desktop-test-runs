@@ -3,7 +3,9 @@
 # constants, their values and the files that define them, and the script finds every constant
 # in its file and compares the value. Needs no device and no build. A row it cannot read, a
 # missing or ambiguous file, a missing constant and a different value each print one line and
-# make the exit status 1; nothing is skipped.
+# make the exit status 1; nothing is skipped. Without --doc it also compares the "Total" of
+# docs/reference/framebind-core.md, "Completeness", with the items of docs/public-api/framebind-core.txt
+# (its lines that are neither empty nor a "#" line).
 #
 # Usage: scripts/check-doc-facts.sh [--doc <architecture.md>] [--root <framebind folder>]
 #
@@ -290,12 +292,14 @@ normalise_numbers() {
 }
 
 # "overflow" when integer expression $1 reaches 2^63 in floating point, else nothing. A shift
-# of plain numbers counts as a power of two; an expression with hex is not checked.
+# of plain numbers counts as a power of two; an expression with hex is not checked. A division
+# by zero prints nothing, for the caller's own refusal: macOS's awk stops at one, and mawk
+# (Debian's and Ubuntu's awk) gives infinity, the one value equal to its double here.
 integer_overflow() {
   local probe
   if [[ $1 == *[xX]* ]]; then return 0; fi
   probe="$(printf '%s' "$1" | sed -E 's/([0-9]+)[[:space:]]*<<[[:space:]]*([0-9]+)/(\1*2^\2)/g')"
-  awk "BEGIN { v = $probe; if (v < 0) v = -v; if (v >= 9223372036854775808) print \"overflow\" }" 2>/dev/null || true
+  awk "BEGIN { v = $probe; if (v < 0) v = -v; if (v >= 9223372036854775808 && v != v + v) print \"overflow\" }" 2>/dev/null || true
 }
 
 # "out of range" when expression $1 holds a hex literal of more than 16 digits or with the top
@@ -319,7 +323,9 @@ calc() {
   local e="$1" float="${2:-0}" v
   if [[ $e == *.* || $float == 1 ]]; then
     if [[ ! $e =~ ^[0-9.+*/\(\)[:space:]-]+$ ]]; then echo "ERR cannot evaluate \`$e\`"; return 0; fi
-    v="$(awk "BEGIN { printf \"%.15g\", $e }" 2>/dev/null)" || { echo "ERR cannot evaluate \`$e\`"; return 0; }
+    v="$(awk "BEGIN { printf \"%.15g\", $e }" 2>/dev/null)" || v=""
+    # mawk prints "inf" or "nan" for a division by zero, where macOS's awk fails.
+    if [[ ! $v =~ [0-9] ]]; then echo "ERR cannot evaluate \`$e\`"; return 0; fi
   else
     if [[ ! $e =~ ^[0-9a-fA-FxX+*/\(\)\<[:space:]-]+$ ]]; then echo "ERR cannot evaluate \`$e\`"; return 0; fi
     if [ -n "$(hex_out_of_range "$e")" ]; then echo "ERR hex literal out of range (above 63 bits): \`$e\`"; return 0; fi
@@ -636,6 +642,21 @@ check_row() {
   done <<<"$names"
 }
 
+# Sets PUBLIC_ITEMS to the number of items in the recorded public API of framebind-core, and
+# reports a "Total" row of its reference that says another number.
+check_item_count() {
+  local page="docs/reference/framebind-core.md" list="docs/public-api/framebind-core.txt" total
+  local label="\`Total\` of $page"
+  PUBLIC_ITEMS="$(grep -cv -e '^#' -e '^$' "$ROOT/$list" 2>/dev/null || true)"
+  total="$(sed -nE 's/^\| \*\*Total\*\* \| \*\*([0-9,]+)\*\* \|$/\1/p' "$ROOT/$page" 2>/dev/null || true)"
+  if [ -z "$total" ] || [ "$total" != "${total%%$'\n'*}" ]; then
+    problem "$label" "no single row \`| **Total** | **<number>** |\`"
+  elif [ "${total//,/}" != "$PUBLIC_ITEMS" ]; then
+    problem "$label" "is $total in the doc and ${PUBLIC_ITEMS:-no file} in $list"
+  fi
+}
+
+PUBLIC_ITEMS=""
 PREV_TOKENS=""
 ROW_FILES=""
 DEFINING_FILES=""
@@ -659,7 +680,10 @@ main() {
       *) usage ;;
     esac
   done
-  if [ -z "$doc" ]; then doc="$ROOT/docs/architecture.md"; fi
+  if [ -z "$doc" ]; then
+    doc="$ROOT/docs/architecture.md"
+    check_item_count
+  fi
   if [ ! -f "$doc" ]; then echo "check-doc-facts: no doc at $doc" >&2; exit 1; fi
   WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/check-doc-facts.XXXXXX")"
   trap 'rm -rf "$WORK_DIR"' EXIT
@@ -677,7 +701,7 @@ main() {
     echo "check-doc-facts: $problems problems in $row_count rows" >&2
     exit 1
   fi
-  echo "check-doc-facts: $row_count rows, $checked constants agree"
+  echo "check-doc-facts: $row_count rows, $checked constants agree${PUBLIC_ITEMS:+, and $PUBLIC_ITEMS public items}"
 }
 
 # A false positive on `exit 0`: it runs when the script is not sourced and `return` fails.

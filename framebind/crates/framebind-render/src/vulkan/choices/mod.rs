@@ -2,12 +2,13 @@
 //! reads, so the mapping is tested without a device.
 
 use super::depth::DepthRequest;
+#[cfg(any(test, feature = "lab"))]
 use super::lab::{allowed_identity_check, allowed_replay_passes, allowed_retention_check};
 use crate::cost::ClipRouting;
 use crate::pipelines::PipelineSet;
-use crate::renderer_config::{
-    IdentityCheck, OpaquePathPlan, RendererConfig, RendererStage, RetentionCheck, StageChoice,
-};
+#[cfg(any(test, feature = "lab"))]
+use crate::renderer_config::{IdentityCheck, RetentionCheck};
+use crate::renderer_config::{OpaquePathPlan, RendererConfig, RendererStage, StageChoice};
 use crate::shaders::PictureForm;
 
 /// What the backend makes of the app's choice for `RendererStage::ClampedClip`.
@@ -36,13 +37,20 @@ pub(super) struct BackendChoices {
     pub(super) frame_report: bool,
     /// Replay passes the lab draws for each frame, 1 to `MAX_REPLAY_PASSES`; 0 is off. Set only
     /// when the config allows the lab override.
+    #[cfg(any(test, feature = "lab"))]
     pub(super) replay_passes: u8,
     /// The readback check the lab runs on each frame drawn. Set only when the config allows the
     /// lab override.
+    #[cfg(any(test, feature = "lab"))]
     pub(super) identity: Option<IdentityCheck>,
     /// The retention check the backend runs on each swapchain. Set only when the config allows
     /// the lab override.
+    #[cfg(any(test, feature = "lab"))]
     pub(super) retain: Option<RetentionCheck>,
+    /// Draw every glass backdrop again in every frame, and replay after the frame. Set only when the
+    /// config allows the lab override.
+    #[cfg(any(test, feature = "lab"))]
+    pub(super) glass_again: bool,
     /// Give a present the wanted time of its frame ([`RendererStage::PresentTiming`]): asks for
     /// `VK_GOOGLE_display_timing`, which a device that does not list it leaves off.
     pub(super) present_timing: bool,
@@ -62,15 +70,29 @@ impl BackendChoices {
             position_pipelines,
             clamped_clip: clamped_clip_choice(config, position_pipelines),
             frame_report: config.wants_frame_report(),
+            #[cfg(any(test, feature = "lab"))]
             replay_passes: allowed_replay_passes(
                 config.allows_lab_override(),
                 config.replay_passes(),
             ),
+            #[cfg(any(test, feature = "lab"))]
             identity: allowed_identity_check(config.allows_lab_override(), config.identity_check()),
+            #[cfg(any(test, feature = "lab"))]
             retain: allowed_retention_check(config.allows_lab_override(), config.retention_check()),
+            #[cfg(any(test, feature = "lab"))]
+            glass_again: config.allows_lab_override() && config.glass_drawn_again(),
             present_timing: config.is_stage_on(RendererStage::PresentTiming),
             picture_form: picture_form(config),
         }
+    }
+
+    /// Whether the lab's readback check compares the clamped pipeline set, which is then made even
+    /// when nothing draws with it.
+    pub(super) fn compares_clamp(&self) -> bool {
+        #[cfg(any(test, feature = "lab"))]
+        return self.identity == Some(IdentityCheck::Clamp);
+        #[cfg(not(any(test, feature = "lab")))]
+        false
     }
 }
 
@@ -78,11 +100,13 @@ impl BackendChoices {
 /// [`RendererStage::PictureSrgbTexture`] on: a lab stage, which an app alone cannot turn on.
 /// Form U otherwise.
 fn picture_form(config: &RendererConfig) -> PictureForm {
+    #[cfg(any(test, feature = "lab"))]
     if config.allows_lab_override() && config.is_stage_on(RendererStage::PictureSrgbTexture) {
-        PictureForm::Srgb
-    } else {
-        PictureForm::Unorm
+        return PictureForm::Srgb;
     }
+    #[cfg(not(any(test, feature = "lab")))]
+    let _ = config;
+    PictureForm::Unorm
 }
 
 /// What the backend does about the clamped pipeline set at start, before it tries to make it.
@@ -95,17 +119,18 @@ pub(super) struct ClampedPlan {
     pub(super) draw: bool,
 }
 
-/// The plan for `choice` and `identity`. `position_in_use` is whether stage 0b's pipelines are
+/// The plan for `choice`, and `compares_clamp`: the readback check asks for the set
+/// ([`BackendChoices::compares_clamp`]). `position_in_use` is whether stage 0b's pipelines are
 /// the ones in use: stage 1 is compared against stage 0b and derives its coordinates the same
 /// way, so it draws only then.
 pub(super) fn clamped_plan(
     choice: ClampedClipChoice,
-    identity: Option<IdentityCheck>,
+    compares_clamp: bool,
     position_in_use: bool,
 ) -> ClampedPlan {
     let draw = choice == ClampedClipChoice::On && position_in_use;
     ClampedPlan {
-        make: draw || identity == Some(IdentityCheck::Clamp),
+        make: draw || compares_clamp,
         draw,
     }
 }
@@ -137,14 +162,20 @@ pub(super) fn opaque_path_started(chosen: bool, clamped_in_use: bool) -> bool {
 /// override (the lab property is, and a choice an app set without it is not honoured). Without
 /// a choice the device decides.
 pub(super) fn depth_request(config: &RendererConfig) -> DepthRequest {
-    let choice = config
+    #[cfg(any(test, feature = "lab"))]
+    if let Some(depth) = config
         .depth_choice()
-        .filter(|_| config.allows_lab_override());
-    match choice {
-        Some(false) => DepthRequest::ForceRuns,
-        Some(true) => DepthRequest::Depth,
-        None => DepthRequest::Device,
+        .filter(|_| config.allows_lab_override())
+    {
+        return if depth {
+            DepthRequest::Depth
+        } else {
+            DepthRequest::ForceRuns
+        };
     }
+    #[cfg(not(any(test, feature = "lab")))]
+    let _ = config;
+    DepthRequest::Device
 }
 
 /// How the frame report prices the kept scene while `set` draws: the clamped routing only for

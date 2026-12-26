@@ -255,7 +255,7 @@ fn historical_samples_routed_in_order() {
     );
 }
 
-// ---- obscured touches (spec 10.2) ----
+// ---- obscured touches ----
 
 /// A finger event at time 1 ns with the `MotionEvent` flags `flags`.
 fn flagged(host: &mut TestHost, action: i32, id: i32, flags: i32, at: (f32, f32)) -> bool {

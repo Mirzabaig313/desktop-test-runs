@@ -35,14 +35,17 @@ impl RenderBackend for VulkanBackend {
         VulkanBackend::frame_report(self)
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_replay_line(&mut self) -> Option<String> {
         VulkanBackend::take_replay_line(self)
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_identity_line(&mut self) -> Option<String> {
         VulkanBackend::take_identity_line(self)
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_retention_line(&mut self) -> Option<String> {
         VulkanBackend::take_retention_line(self)
     }

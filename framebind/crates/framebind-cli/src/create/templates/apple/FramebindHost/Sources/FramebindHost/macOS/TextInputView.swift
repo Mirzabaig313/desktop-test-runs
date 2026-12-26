@@ -12,7 +12,7 @@ import FramebindHostFFI
 /// `framebind_host_ime_offset_at`) and every edit goes to Rust (`framebind_host_ime_edit`). Offsets
 /// are UTF-16 units, as `NSRange`'s are. The `[UInt16]` this file makes for an edit is zeroed with
 /// `memset_s` right after the call; the `String`, `NSString` and `NSAttributedString` AppKit hands in,
-/// and the input method's own copy of what is typed, are out of reach (iOS design R17). A secret
+/// and the input method's own copy of what is typed, are out of reach. A secret
 /// field's text is never here: its queries answer bullets, its row with no x and no width, and its
 /// selection's end (D-SEC-20).
 ///

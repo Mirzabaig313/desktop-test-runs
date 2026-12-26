@@ -86,6 +86,7 @@ impl Ring {
     /// frames there: no submission reads the region's tail, because a frame draws only the arrays
     /// it packed, and one under that check draws no glass backdrop, which could read quads past them
     /// ([`Packed::whole_quads`]).
+    #[cfg(any(test, feature = "lab"))]
     #[cfg_attr(
         all(not(test), target_os = "ios"),
         expect(
@@ -106,6 +107,7 @@ impl Ring {
 
 /// The byte offset where the arrays of `arrays` end: the highest end of an array. 0 for a frame
 /// that packed nothing (every array `(0, 0)`).
+#[cfg(any(test, feature = "lab"))]
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(

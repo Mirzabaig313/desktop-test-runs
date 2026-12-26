@@ -1,3 +1,8 @@
+// Framebind's own lab, in a build with the compilation condition FRAMEBIND_LAB only, which
+// `scripts/build-apple.sh` sets for the gallery beside the Rust crate's `lab` feature. An app has
+// neither: no file of the shell reads the argument. With the condition and without the feature the app
+// does not link, since Rust then exports no lab function.
+#if FRAMEBIND_LAB
 import Foundation
 
 /// The launch argument `--lab <value>`, which starts an app that allows it on a chosen page with
@@ -18,3 +23,4 @@ enum LabArgument {
         return Array(arguments[index + 1].utf8)
     }
 }
+#endif

@@ -13,7 +13,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, Node, TreeUpdate};
-use accesskit_android::jni::JNIEnv;
+use accesskit_android::jni::Env;
+use accesskit_android::jni::errors::Result as JniResult;
 use accesskit_android::jni::objects::JObject;
 use accesskit_android::{Adapter, PlatformAction, QueuedEvents};
 use framebind_core::App;
@@ -294,12 +295,12 @@ impl A11y {
         &mut self,
         app: &mut App,
         px_per_dp: f32,
-        env: &mut JNIEnv<'l>,
+        env: &mut Env<'l>,
         view: &JObject<'_>,
         virtual_id: i32,
-    ) -> JObject<'l> {
+    ) -> JniResult<JObject<'l>> {
         let Some(id) = self::virtual_id(virtual_id) else {
-            return JObject::null();
+            return Ok(JObject::null());
         };
         self.query(app, px_per_dp, |adapter, activation| {
             adapter.create_accessibility_node_info(activation, env, view, id)
@@ -312,12 +313,12 @@ impl A11y {
         &mut self,
         app: &mut App,
         px_per_dp: f32,
-        env: &mut JNIEnv<'l>,
+        env: &mut Env<'l>,
         view: &JObject<'_>,
         focus_type: i32,
-    ) -> JObject<'l> {
+    ) -> JniResult<JObject<'l>> {
         let Some(focus_type) = self::focus_type(focus_type) else {
-            return JObject::null();
+            return Ok(JObject::null());
         };
         self.query(app, px_per_dp, |adapter, activation| {
             adapter.find_focus(activation, env, view, focus_type)

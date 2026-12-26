@@ -682,7 +682,7 @@ fn the_scene_before_the_last_comes_back_emptied() {
     rt.stop();
 }
 
-/// M20: on the lock path the spares go, and so does every scene drawn before it once the
+/// On the lock path the spares go, and so does every scene drawn before it once the
 /// renderer is done with it, the one on screen and one still waiting to be drawn too: their
 /// memory holds the glyph instances of what was shown. Scenes drawn after come back again.
 #[test]
@@ -721,7 +721,7 @@ fn scenes_drawn_before_the_spares_were_dropped_never_come_back() {
     rt.stop();
 }
 
-/// O-M16: a host that builds each frame in the scene the renderer gave back touches the
+/// A host that builds each frame in the scene the renderer gave back touches the
 /// heap on neither thread once warm, and one that builds a new scene every frame (the host
 /// today) frees the old ones on the UI thread, never on the render thread.
 #[test]
@@ -793,7 +793,7 @@ fn steady_reported_frames_leave_render_thread_off_heap() {
     rt.stop();
 }
 
-/// O-M18: a warning that keeps happening is reported now and then with its count.
+/// A warning that keeps happening is reported now and then with its count.
 #[test]
 fn counted_warnings_are_logged_with_their_count() {
     let finished = Finished::default();
@@ -813,7 +813,7 @@ fn counted_warnings_are_logged_with_their_count() {
     );
 }
 
-/// Fix round 1: the UI thread is busy while the render thread finishes one draw and then
+/// The UI thread is busy while the render thread finishes one draw and then
 /// draws the packet that was waiting, so two spares come back with no submit in between.
 /// Neither may be freed on the render thread.
 #[test]
@@ -850,7 +850,7 @@ fn overlapping_draws_never_free_a_scene_on_the_render_thread() {
     rt.stop();
 }
 
-/// Fix round 1: redraws of a stale frame can take up to 6 × 16 ms; the scene drawn before
+/// Redraws of a stale frame can take up to 6 × 16 ms; the scene drawn before
 /// it is the UI thread's from the moment the draw returns.
 #[test]
 fn the_spare_is_handed_over_before_the_redraws() {
@@ -874,7 +874,7 @@ fn the_spare_is_handed_over_before_the_redraws() {
     rt.stop();
 }
 
-/// Fix round 1: a frame that stayed out of date after a fresh swapchain reached nothing;
+/// A frame that stayed out of date after a fresh swapchain reached nothing;
 /// it is redrawn like any stale frame.
 #[test]
 fn an_out_of_date_frame_is_redrawn() {
@@ -890,7 +890,7 @@ fn an_out_of_date_frame_is_redrawn() {
     assert!(lines(&log_lines).is_empty());
 }
 
-/// Fix round 1: counts not yet due when the backend goes are logged, not lost.
+/// Counts not yet due when the backend goes are logged, not lost.
 #[test]
 fn final_warning_counts_are_logged_on_stop() {
     let finished = Finished::default();

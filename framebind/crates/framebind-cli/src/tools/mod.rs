@@ -19,6 +19,8 @@
     )
 )]
 
+pub(crate) mod windows;
+
 #[cfg(test)]
 mod tests;
 
@@ -27,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use crate::exit::Failure;
 use crate::pins::{BUILD_TOOLS_VERSION, NDK_VERSION};
-use crate::system::{Invocation, Os, System, is_batch_safe};
+use crate::system::{Captured, Invocation, Os, System, is_batch_safe};
 
 /// The list the refusal sentences name, in the order of
 /// [`crate::system::BATCH_SPECIAL_CHARACTERS`].
@@ -122,6 +124,14 @@ pub(crate) fn rustup(system: &dyn System, cargo: Option<&Path>) -> Option<PathBu
         .or_else(|| on_path(system, "rustup"))
 }
 
+/// `rustc` in the folder of `cargo` (where rustup installs both), then from the absolute `PATH`
+/// entries. The plugin runs no `rustc`.
+pub(crate) fn rustc(system: &dyn System, cargo: Option<&Path>) -> Option<PathBuf> {
+    cargo
+        .and_then(|cargo| beside(system, cargo, "rustc"))
+        .or_else(|| on_path(system, "rustc"))
+}
+
 /// `java` in `JAVA_HOME/bin`, then from the absolute `PATH` entries. The plugin runs in Gradle's
 /// own JVM and looks for no `java`.
 pub(crate) fn java(system: &dyn System) -> Option<PathBuf> {
@@ -134,6 +144,42 @@ pub(crate) fn java(system: &dyn System) -> Option<PathBuf> {
 /// `curl` from the absolute `PATH` entries.
 pub(crate) fn curl(system: &dyn System) -> Option<PathBuf> {
     on_path(system, "curl")
+}
+
+/// `cc`, the C compiler rustc links a Linux program with, from the absolute `PATH` entries.
+pub(crate) fn c_compiler(system: &dyn System) -> Option<PathBuf> {
+    on_path(system, "cc")
+}
+
+/// `fc-list`, fontconfig's list of fonts, from the absolute `PATH` entries.
+pub(crate) fn font_list(system: &dyn System) -> Option<PathBuf> {
+    on_path(system, "fc-list")
+}
+
+/// `tar`, which packs a Linux release, from the absolute `PATH` entries.
+pub(crate) fn tar(system: &dyn System) -> Option<PathBuf> {
+    on_path(system, "tar")
+}
+
+/// The triple a toolchain is itself built for: the `host:` line of `rustc -vV`, whose run
+/// `captured` is; none when it failed or printed no such line.
+pub(crate) fn host_triple(captured: &Captured) -> Option<String> {
+    if !captured.status.succeeded() {
+        return None;
+    }
+    captured
+        .output_lines()
+        .iter()
+        .find_map(|line| line.strip_prefix("host: "))
+        .map(|host| host.trim().to_owned())
+}
+
+/// `ldconfig`, which sits in one of the system's own folders and is often on no `PATH` but the
+/// administrator's: from those two folders only.
+pub(crate) fn ldconfig(system: &dyn System) -> Option<PathBuf> {
+    ["/sbin/ldconfig", "/usr/sbin/ldconfig"]
+        .into_iter()
+        .find_map(|path| runnable(system, PathBuf::from(path)))
 }
 
 /// `xcode-select`, `xcodebuild`, `xcrun` and `security`, the Mac's own tools, from the absolute
@@ -275,7 +321,7 @@ pub(crate) fn check_batch_argument(argument: &OsStr) -> Result<(), BatchRefusal>
 
 /// The value of variable `name` as a path, when it is set, not empty and absolute on the
 /// system's OS.
-fn absolute_variable(system: &dyn System, name: &str) -> Option<PathBuf> {
+pub(crate) fn absolute_variable(system: &dyn System, name: &str) -> Option<PathBuf> {
     let value = system.var(name)?;
     let text = value.to_str()?;
     is_absolute_entry(system.os(), text).then(|| PathBuf::from(value))

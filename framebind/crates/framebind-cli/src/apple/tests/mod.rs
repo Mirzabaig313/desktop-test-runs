@@ -4,6 +4,7 @@
 //! sequence with what the build ran.
 
 mod checks;
+mod frameworks;
 mod launch;
 mod profile;
 mod refusals;
@@ -14,9 +15,10 @@ mod steps;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use super::{Console, build};
+use super::build;
 use crate::arguments::{BuildOptions, Platform, Profile, RunOptions};
 use crate::exit::Failure;
+use crate::output::Console;
 use crate::pins::FRAMEWORK_VERSION;
 use crate::system::fake::{FakeSystem, in_unix_form};
 use crate::system::{Captured, Invocation, Os};

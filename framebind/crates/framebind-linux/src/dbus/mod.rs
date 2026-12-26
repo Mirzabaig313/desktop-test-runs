@@ -1,4 +1,4 @@
-//! The Linux host's D-Bus client (desktop spec §10.1, §13.4): the settings portal's values reach
+//! The Linux host's D-Bus client: the settings portal's values reach
 //! `Env` from one thread, `framebind-dbus`, which the host starts before its window and ends
 //! with its close.
 //!

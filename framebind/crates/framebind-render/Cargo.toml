@@ -66,6 +66,11 @@ objc2-quartz-core = { workspace = true, features = [
 # and `Scene::push_glass` exist in every build. Without the feature each glass surface is drawn as its fallback quad.
 # `framebind-core`'s `glass` feature turns it on.
 glass = []
+# Framebind's own lab: replay passes, the readback and retention checks, partial redraw, the second colour form of the
+# pictures, and what a config asks them with. Our galleries and tests turn it on; an app leaves it off and has none of
+# this code. With it a config still has to allow the lab override (`RendererConfig::with_lab_override`), so a crate that
+# turns the feature on changes nothing in an app that does not.
+lab = []
 
 [build-dependencies]
 naga = { workspace = true, features = ["wgsl-in", "spv-out", "msl-out"] }

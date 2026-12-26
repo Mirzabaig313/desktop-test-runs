@@ -10,14 +10,21 @@
 //! from the push block's `surface_origin`, which no main-pass shader reads, so a backdrop variant's
 //! fragment stage reads the push block too.
 
-/// The backdrop variants, each `(name, main-pass shader)`: the position shader of each kind that a
-/// backend draws. A kind that gains a main-pass shader needs one here.
+/// The backdrop variants, each `(name, main-pass shader)`: the position shader of each kind but the picture
+/// ([`BACKDROP_PICTURES`]). A kind that gains a main-pass shader needs one here.
 pub const BACKDROP_VARIANTS: [(&str, &str); 5] = [
     ("shadow_backdrop", "shadow_position"),
     ("quad_backdrop", "quad_position"),
     ("line_backdrop", "line"),
     ("glyph_backdrop", "glyph_position"),
     ("color_glyph_backdrop", "color_glyph_position"),
+];
+
+/// The picture's backdrop variants, each `(name, picture shader)`: the position shader in form U and in form
+/// S, composed by `compose.rs`'s `picture_source` on [`backdrop_prelude`] of `common.wgsl`.
+pub const BACKDROP_PICTURES: [(&str, &str); 2] = [
+    ("picture_backdrop", "picture_position"),
+    ("picture_backdrop_srgb", "picture_position_srgb"),
 ];
 
 /// `surface_px` as `common.wgsl` writes it, for the main pass: the position as it is.
@@ -50,16 +57,20 @@ fn replace_once(text: &str, old: &str, new: &str, what: &str) -> String {
     text.replacen(old, new, 1)
 }
 
-/// The source of a backdrop variant: `prelude`, the main pass's (`common.wgsl`, or its MSL form
-/// with the y flip, and what else the shader includes), with the two maps replaced, then `body`,
-/// the main-pass shader as it is.
-pub fn backdrop_source(prelude: &str, body: &str) -> String {
+/// `prelude`, the main pass's (`common.wgsl`, or its MSL form with the y flip, and what else a shader
+/// includes), with the two maps replaced.
+pub fn backdrop_prelude(prelude: &str) -> String {
     let prelude = replace_once(prelude, MAIN_SURFACE_PX, BACKDROP_SURFACE_PX, "common.wgsl");
-    let prelude = replace_once(
+    replace_once(
         &prelude,
         MAIN_VIEWPORT_SHARE,
         BACKDROP_VIEWPORT_SHARE,
         "to_clip",
-    );
-    format!("{prelude}\n{body}")
+    )
+}
+
+/// The source of a backdrop variant: [`backdrop_prelude`] of `prelude`, then `body`, the main-pass shader as
+/// it is.
+pub fn backdrop_source(prelude: &str, body: &str) -> String {
+    format!("{}\n{body}", backdrop_prelude(prelude))
 }

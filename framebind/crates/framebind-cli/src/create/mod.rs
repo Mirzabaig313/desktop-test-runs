@@ -1,16 +1,18 @@
 //! `framebind create <folder> [--id <id>] [--name <label>] [--platforms <list>] [--offline]`:
 //! writes a new app from the template into a folder that does not exist or is empty, then makes
 //! its `Cargo.lock` with `cargo generate-lockfile` (the Gradle plugin runs cargo with
-//! `--locked --offline`), unless `--offline` leaves the lock for the first `framebind build`.
+//! `--locked --offline`), unless `--offline` leaves the lock for the first build.
 //!
-//! `--platforms` takes `android`, `ios` and `mac` joined by commas (all three by default), and
-//! the app gets the files of those platforms only: the Android half (`android/`, the
-//! `-android` crate and `framebind-app.properties`, the Android manifest the Gradle build reads)
-//! and the Apple half (the `-apple` crate, `apple/FramebindHost`, the shell's copy, `apple/App`
+//! `--platforms` takes `android`, `ios`, `mac`, `linux` and `windows` joined by commas (all five by
+//! default), and the app gets the files of those platforms only: the Android half (`android/`, the
+//! `-android` crate and `framebind-app.properties`, the Android manifest the Gradle build reads),
+//! the Apple half (the `-apple` crate, `apple/FramebindHost`, the shell's copy, `apple/App`
 //! with an `iOS` folder for `ios` and a `macOS` folder for `mac`, and `framebind-apple.properties`,
-//! the Apple settings only this tool reads). The platforms are not stored: they follow from the
+//! the Apple settings only this tool reads) and the desktop half for Linux and Windows (the
+//! `-desktop` crate, a program, and `framebind-desktop.properties`; for `windows` also the crate's
+//! build script, its icon and `.cargo/config.toml`, for `linux` its icon). The platforms are not stored: they follow from the
 //! files. The one id given (or made) is the application id, and its bundle identifier is the same
-//! with `-` for each `_`; the id passes the same checks whichever platforms the app has. The
+//! with `-` for each `_`; the desktop app id is the id unchanged; the id passes the same checks whichever platforms the app has. The
 //! files are text and bytes, so every host system writes the Apple half too; building it needs a
 //! Mac.
 //!
@@ -29,8 +31,9 @@
 //! take a subfolder elsewhere, though never over an existing file.
 
 mod files;
-mod icon;
+pub(crate) mod icon;
 mod names;
+mod next_steps;
 mod render;
 
 #[cfg(test)]
@@ -51,6 +54,7 @@ use crate::tools::{cargo, rust_probe};
 use names::{
     apple_id, check_bundle_id, check_id, check_label, crate_name, default_id, is_example_id,
 };
+use next_steps::{LOCK_FAILED, LOCK_LEFT, NO_CARGO, next_steps};
 pub(crate) use render::Values;
 use render::{Rendered, render};
 
@@ -63,26 +67,8 @@ const STORE_WARNING: &str = "The application id is under com.example, which app 
 /// Printed once the app's files are written.
 const WRITTEN: &str = "Wrote the new app's files.\n";
 
-/// Printed with `--offline`, in place of making the lock.
-const LOCK_LEFT: &str = "Cargo.lock is left for the first framebind build (--offline).\n";
-
 /// Printed once `cargo generate-lockfile` has made the lock.
 const LOCK_MADE: &str = "Wrote Cargo.lock.\n";
-
-/// The first of the last lines: what to check before the first run.
-const NEXT_STEPS: &str = "Next, go to the new app's folder and run:\n  framebind doctor\n";
-
-/// The line that runs the app: Android's `run` with no platform for an app that builds for
-/// Android, else the Mac for an app with a Mac part, else the iOS Simulator.
-fn run_step(platforms: Platforms) -> &'static str {
-    if platforms.android {
-        "  framebind run\n"
-    } else if platforms.mac {
-        "  framebind run mac\n"
-    } else {
-        "  framebind run ios-sim\n"
-    }
-}
 
 /// Runs `create`, printing its lines on standard output as each step ends.
 pub(crate) fn run(
@@ -131,7 +117,7 @@ fn create(
         make_lock(system, verbose, &root)?;
         print(LOCK_MADE)?;
     }
-    print(&format!("{NEXT_STEPS}{}", run_step(platforms)))
+    print(&next_steps(system.os(), platforms))
 }
 
 /// `--platforms` as the platforms it names; every platform when it is not given. A list that is
@@ -142,7 +128,8 @@ fn check_platforms(given: Option<&str>) -> Result<Platforms, Failure> {
     };
     Platforms::parse(list).ok_or_else(|| {
         Failure::bad_arguments(
-            "--platforms takes android, ios and mac joined by commas, each at most once",
+            "--platforms takes android, ios, mac, linux and windows joined by commas, each at \
+             most once",
         )
     })
 }
@@ -207,10 +194,7 @@ fn write_files(system: &dyn System, root: &Path, files: &[Rendered]) -> Result<(
 /// rustup shim installs no toolchain on its own.
 fn make_lock(system: &dyn System, verbose: bool, root: &Path) -> Result<(), Failure> {
     let Some(cargo) = cargo(system) else {
-        return Err(Failure::setup(
-            "cargo is not in PATH or ~/.cargo/bin, so Cargo.lock is not made. The app's files \
-             are written, and framebind build makes Cargo.lock once Rust is installed",
-        ));
+        return Err(Failure::setup(NO_CARGO));
     };
     let invocation = rust_probe(system, &cargo, root).arg("generate-lockfile");
     announce(&invocation, verbose);
@@ -220,8 +204,5 @@ fn make_lock(system: &dyn System, verbose: bool, root: &Path) -> Result<(), Fail
     if made {
         return Ok(());
     }
-    Err(Failure::step_failed(
-        "cargo generate-lockfile failed in the new app; its error is above. The app's files are \
-         written, and framebind build makes Cargo.lock",
-    ))
+    Err(Failure::step_failed(LOCK_FAILED))
 }

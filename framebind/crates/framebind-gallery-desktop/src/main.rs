@@ -42,6 +42,7 @@ fn lab_root(screen: LabScreen) -> Box<dyn View> {
         LabScreen::Transition => LabStart::Transition,
         LabScreen::IslandDialog => LabStart::IslandDialog,
         LabScreen::TransitionBlendedDim => LabStart::TransitionBlendedDim,
+        LabScreen::GlassWeight => LabStart::GlassWeight,
         LabScreen::Https => LabStart::Https,
         LabScreen::Images => LabStart::Images,
         _ => return Box::new(plain_gallery()),

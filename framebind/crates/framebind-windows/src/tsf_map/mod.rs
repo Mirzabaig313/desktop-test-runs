@@ -1,5 +1,5 @@
 //! The pure parts of the text store, the COM object the Text Services Framework reads and edits
-//! the focused field through (desktop spec §8.1): [`lock`] is its lock bookkeeping, and
+//! the focused field through: [`lock`] is its lock bookkeeping, and
 //! [`composition`] turns its calls into [`ImeEdit`](framebind_core::ImeEdit)s. Offsets are
 //! UTF-16 units on both sides.
 //!

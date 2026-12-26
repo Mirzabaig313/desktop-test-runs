@@ -70,7 +70,7 @@ step() {
 }
 
 forge_test() {
-  "$forge_bin" +1.100.1 test "$@"
+  "$forge_bin" +1.101.0 test "$@"
 }
 
 step pin scripts/forge-pin.sh check

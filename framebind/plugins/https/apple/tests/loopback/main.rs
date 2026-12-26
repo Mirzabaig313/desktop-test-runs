@@ -1,5 +1,5 @@
-//! The half over the real `NSURLSession` against a TLS server on this Mac's loopback (design
-//! 7.2). Ignored by default; run with
+//! The half over the real `NSURLSession` against a TLS server on this Mac's loopback.
+//! Ignored by default; run with
 //! `RUSTFLAGS="--cfg framebind_lab" cargo test -p framebind-plugin-https-apple --test loopback -- --ignored`
 //! (needs `bun` and `openssl`). Without the flag only the case that needs no test-only trust
 //! runs, which shows that a default build trusts no extra certificate.

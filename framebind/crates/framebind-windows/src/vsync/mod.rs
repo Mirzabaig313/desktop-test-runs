@@ -1,4 +1,4 @@
-//! The frame source of a window (desktop spec §6.6): a thread, `framebind-vsync`, that waits for
+//! The frame source of a window: a thread, `framebind-vsync`, that waits for
 //! the compositor's next tick when the window asks for one, and then tells the window.
 //!
 //! One ask is one tick ([`VsyncArm`](framebind_host::vsync_arm::VsyncArm) asks for the next one

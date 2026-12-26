@@ -37,7 +37,6 @@ use ash::vk;
 use super::FRAMES_IN_FLIGHT;
 use crate::draw_plan::{FrameLayout, PipelineRef, Step};
 use crate::geometry::Size;
-use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
 use crate::scene::Scene;
 
 /// Reported when the occlusion query pool could not be made: the backend draws without it and the
@@ -150,20 +149,14 @@ pub(super) fn hidden_pixels_of(drawn_px: f64, passed: u64, precision: Precision)
 
 /// The area pass B rasterises for `scene` on `surface`: every class the shaders run on except the
 /// interiors (`opaque_flat`, which pass A draws), priced before the depth test removes anything.
-/// It is the model of [`Scene::cost_for`] with the opaque path on and its runs ordering, which
-/// hides nothing and so needs none of the search for what later interiors cover.
+/// It is the model of the opaque path in runs ([`Scene::cost_in_runs`]), which hides nothing and so
+/// needs none of the search for what later interiors cover.
 ///
 /// It is an estimate: the model counts the continuous area of each primitive, and prices every
 /// instance of the scene, so an instance the ring dropped or a glyph batch whose atlas is missing
 /// is counted although it is not drawn.
 pub(super) fn pass_b_drawn_px(scene: &Scene, surface: Size) -> f64 {
-    let config = RendererConfig::new()
-        .with_stage(RendererStage::PositionCoordinates, StageChoice::On)
-        .with_stage(RendererStage::ClampedClip, StageChoice::On)
-        .with_stage(RendererStage::OpaquePath, StageChoice::On)
-        .with_lab_override(true)
-        .with_depth(false);
-    let cost = scene.cost_for(surface, &config);
+    let cost = scene.cost_in_runs(surface);
     [
         cost.blended_plain,
         cost.rounded,

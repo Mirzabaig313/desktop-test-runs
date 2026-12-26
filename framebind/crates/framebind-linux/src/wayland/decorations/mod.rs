@@ -1,6 +1,6 @@
 //! The window's own frame where the compositor draws none: GNOME's Mutter offers no
 //! `zxdg_decoration_manager_v1`, so a window there has no title bar, no buttons and no border
-//! unless the client draws them (desktop spec §13.2). What this module decides, from plain
+//! unless the client draws them. What this module decides, from plain
 //! numbers, so it is tested on any machine:
 //!
 //! - who draws the frame ([`Decorations::draws_own_frame`]): the compositor when it answered the

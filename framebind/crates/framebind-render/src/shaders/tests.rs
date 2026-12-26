@@ -34,6 +34,14 @@ fn spirv_is_embedded() {
         ("line_backdrop", glass::BACKDROP[2]),
         ("glyph_backdrop", glass::BACKDROP[3]),
         ("color_glyph_backdrop", glass::BACKDROP[4]),
+        (
+            "picture_backdrop",
+            glass::picture_backdrop(PictureForm::Unorm),
+        ),
+        (
+            "picture_backdrop_srgb",
+            glass::picture_backdrop(PictureForm::Srgb),
+        ),
     ] {
         for words in [module.vertex, module.fragment] {
             assert!(words.len() > 5, "{name}: SPIR-V too short");
@@ -189,10 +197,17 @@ fn a_backdrop_variant_is_not_its_base() {
         GLYPH_POSITION,
         COLOR_GLYPH_POSITION,
     ];
-    for (i, (variant, base)) in glass::BACKDROP.iter().zip(bases).enumerate() {
+    let pictures = [
+        (PictureForm::Unorm, pictures::UNORM),
+        (PictureForm::Srgb, pictures::SRGB),
+    ];
+    let pictures = pictures.map(|(form, of)| (glass::picture_backdrop(form), of.position));
+    let others = glass::BACKDROP.into_iter().zip(bases);
+    for (i, (variant, base)) in others.chain(pictures).enumerate() {
         assert_ne!(variant.vertex, base.vertex, "{i}: vertex stage");
         assert_ne!(variant.fragment, base.fragment, "{i}: fragment stage");
     }
+    assert_ne!(pictures[0].0.fragment, pictures[1].0.fragment, "the decode");
 }
 
 #[test]

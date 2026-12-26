@@ -546,7 +546,7 @@ fn a_missing_rust_target_is_refused_with_the_fix_before_cargo() {
         assert_eq!(
             failure.to_string(),
             format!(
-                "the Rust target {target} is not installed for 1.100.1; run framebind doctor --fix to install it"
+                "the Rust target {target} is not installed for 1.101.0; run framebind doctor --fix to install it"
             )
         );
         assert_eq!(console.out(), "");

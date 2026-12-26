@@ -14,17 +14,22 @@ use std::ptr::NonNull;
 
 use framebind_host::app_config::check_zero_on_free;
 use framebind_host::handles;
+#[cfg(any(test, feature = "lab"))]
 use framebind_host::host::Log;
 use framebind_host::host::init::init_guarded;
-use framebind_host::lab_property::MAX_PROP_VALUE_BYTES;
+#[cfg(any(test, feature = "lab"))]
+use framebind_host::statistics::MAX_PROP_VALUE_BYTES;
 use framebind_host::utf16::MAX_TEXT_UNITS;
 use framebind_text::unwind::drop_panic_payload;
 
 use crate::back::SwipeArgs;
-use crate::codes::{CONTENT_NONE, CURSOR_DEFAULT, LAB_OFF, MAX_IME_QUERY_UNITS};
+#[cfg(any(test, feature = "lab"))]
+use crate::codes::LAB_OFF;
+use crate::codes::{CONTENT_NONE, CURSOR_DEFAULT, MAX_IME_QUERY_UNITS};
 use crate::fonts::{self, FontEntry};
 use crate::host::{AppleHost, create_with};
 use crate::ime::{WireEditorInfo, WireRect, WireRequest};
+#[cfg(any(test, feature = "lab"))]
 use crate::lab::LabRun;
 use crate::log::{self, LogFn, error_log, info_log};
 use crate::scroll::ScrollArgs;
@@ -156,6 +161,7 @@ fn host_of(handle: i64) -> Option<HostRef> {
 }
 
 /// A lab value as the shell passed it, unread.
+#[cfg(any(test, feature = "lab"))]
 #[derive(Clone, Copy)]
 struct LabValue {
     utf8: *const u8,
@@ -163,6 +169,7 @@ struct LabValue {
 }
 
 /// The line for a lab value that is refused. It holds nothing of the value.
+#[cfg(any(test, feature = "lab"))]
 const BAD_LAB_VALUE_LINE: &str = "lab_error=BadValue";
 
 /// `config` with the lab value applied, and the lab run it starts. An app that does not allow the
@@ -172,6 +179,7 @@ const BAD_LAB_VALUE_LINE: &str = "lab_error=BadValue";
 ///
 /// # Safety
 /// `lab`'s pointer is null or points to `len` bytes readable for the call.
+#[cfg(any(test, feature = "lab"))]
 unsafe fn start_lab(
     config: AppConfig,
     lab: Option<LabValue>,
@@ -205,7 +213,7 @@ unsafe fn create(
     n: usize,
     locale: *const u8,
     locale_len: usize,
-    lab: Option<LabValue>,
+    #[cfg(any(test, feature = "lab"))] lab: Option<LabValue>,
     sink: Option<LogFn>,
 ) -> i64 {
     let info = info_log(sink);
@@ -241,9 +249,15 @@ unsafe fn create(
         }
     };
     // SAFETY: the caller's duty for `lab`.
+    #[cfg(any(test, feature = "lab"))]
     let (config, run) = unsafe { start_lab(config, lab, &errors) };
-    create_with(config, collected, info, errors).map_or(0, |mut host| {
-        host.set_lab(run);
+    create_with(config, collected, info, errors).map_or(0, |host| {
+        #[cfg(any(test, feature = "lab"))]
+        let host = {
+            let mut host = host;
+            host.set_lab(run);
+            host
+        };
         hand_out(host)
     })
 }
@@ -292,7 +306,17 @@ pub unsafe extern "C" fn framebind_host_create(
         #[cfg(not(test))]
         install_process_wide(log);
         // SAFETY: the caller's duty.
-        unsafe { create(fonts, n, locale, locale_len, None, log) }
+        unsafe {
+            create(
+                fonts,
+                n,
+                locale,
+                locale_len,
+                #[cfg(any(test, feature = "lab"))]
+                None,
+                log,
+            )
+        }
     })
 }
 
@@ -300,11 +324,14 @@ pub unsafe extern "C" fn framebind_host_create(
 /// which chooses the page the app starts on and turns the frame report on or off (`open=list`,
 /// `report=0`, joined by commas), and nothing else. The app starts whatever the value is; one that
 /// is refused writes the fixed line `lab_error=BadValue`, and an app that did not ask for lab
-/// starts does not read it. A host started on a value answers `framebind_host_lab_tick`.
+/// starts does not read it. A host started on a value answers `framebind_host_lab_tick`. Only a build
+/// with the crate's `lab` feature exports the two; a shell that calls one in another build does not
+/// link.
 ///
 /// # Safety
 /// As [`framebind_host_create`], and `lab` is null or points to `lab_len` bytes readable for the
 /// call.
+#[cfg(any(test, feature = "lab"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn framebind_host_create_lab(
     fonts: *const FontEntry,
@@ -331,6 +358,7 @@ pub unsafe extern "C" fn framebind_host_create_lab(
 /// CPU time and memory of the process, the frames and the gaps between them, as numbers) and, on a
 /// run that flings its page, makes the next fling. A `LAB_*` code: `LAB_OFF` for a host that was
 /// not started on a lab value and for a handle that names no host.
+#[cfg(any(test, feature = "lab"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_lab_tick(host: i64, time_ns: i64) -> i32 {
     guarded("framebind_host_lab_tick", LAB_OFF, || {

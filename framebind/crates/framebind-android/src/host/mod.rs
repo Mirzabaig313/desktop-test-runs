@@ -2,10 +2,11 @@
 //! TalkBack's adapter, a hardware keyboard's dead keys and the platform's flings.
 //!
 //! Everything from Kotlin arrives here as plain numbers and is checked before it reaches the
-//! app (spec §7.2: the Kotlin side is untrusted input).
+//! app: the Kotlin side is untrusted input.
 
 use accesskit_android::PlatformAction;
-use accesskit_android::jni::JNIEnv;
+use accesskit_android::jni::Env;
+use accesskit_android::jni::errors::Result as JniResult;
 use accesskit_android::jni::objects::JObject;
 use framebind_core::{App, FlingCurve, ImeEdit, ImeText, InputKind, KeyEvent, PlatformRequest};
 #[cfg(test)]
@@ -29,6 +30,8 @@ use framebind_host::plugin_native::QueueNative;
 use framebind_render::backend::RenderBackend;
 
 pub(crate) mod autofill;
+#[cfg(feature = "lab")]
+mod back_log;
 pub(crate) mod fling;
 pub(crate) mod values;
 
@@ -51,6 +54,9 @@ pub struct Host {
     /// Whether the activity is started ([`Host::foreground`]; true until it says otherwise) and
     /// resumed ([`Host::active`]; false until it says so).
     shown: autofill::Shown,
+    /// The lab's log of system Back.
+    #[cfg(feature = "lab")]
+    back_log: back_log::BackLog,
 }
 
 /// A hardware keyboard's held dead key, and where the accent it stands for shows.
@@ -98,6 +104,8 @@ impl Host {
     pub fn new(fonts: FontCollection, log: Log, config: AppConfig) -> Host {
         let fling_choice = config.fling_curve();
         Host {
+            #[cfg(feature = "lab")]
+            back_log: back_log::BackLog::new(Arc::clone(&log)),
             core: HostCore::new(fonts, log, config),
             fling_px: None,
             fling_choice,
@@ -207,12 +215,18 @@ impl Host {
 
     /// [`HostCore::back`], with the held dead key.
     pub fn back(&mut self, kind: i32, fraction: f32, edge: i32) -> bool {
-        self.core.back(kind, fraction, edge, &mut self.accents)
+        let handled = self.core.back(kind, fraction, edge, &mut self.accents);
+        #[cfg(feature = "lab")]
+        self.back_log.event(kind, handled);
+        handled
     }
 
     /// See [`HostCore::can_go_back`].
     pub fn can_go_back(&self) -> bool {
-        self.core.can_go_back()
+        let wanted = self.core.can_go_back();
+        #[cfg(feature = "lab")]
+        self.back_log.wanted(wanted);
+        wanted
     }
 
     /// One keyboard call (`nativeImeEdit`): `op` is an `ime::OP_*` code, `text` the UTF-16 of
@@ -440,26 +454,28 @@ impl Host {
 
     /// `AccessibilityNodeProvider.createAccessibilityNodeInfo` for the host view `view`: the
     /// node with `virtual_id`, or null for an id that is bad or unknown. The first call starts
-    /// the adapter, which then gets every change of the tree.
+    /// the adapter, which then gets every change of the tree. An error when a JNI call failed,
+    /// with a Java exception possibly still pending.
     pub fn a11y_node_info<'l>(
         &mut self,
-        env: &mut JNIEnv<'l>,
+        env: &mut Env<'l>,
         view: &JObject<'_>,
         virtual_id: i32,
-    ) -> JObject<'l> {
+    ) -> JniResult<JObject<'l>> {
         let density = self.core.density();
         self.a11y
             .node_info(self.core.app_mut(), density, env, view, virtual_id)
     }
 
     /// `AccessibilityNodeProvider.findFocus`: the node with the input focus or TalkBack's
-    /// cursor, or null for none or an unknown `focus_type`.
+    /// cursor, or null for none or an unknown `focus_type`. An error as for
+    /// [`Host::a11y_node_info`].
     pub fn a11y_find_focus<'l>(
         &mut self,
-        env: &mut JNIEnv<'l>,
+        env: &mut Env<'l>,
         view: &JObject<'_>,
         focus_type: i32,
-    ) -> JObject<'l> {
+    ) -> JniResult<JObject<'l>> {
         let density = self.core.density();
         self.a11y
             .find_focus(self.core.app_mut(), density, env, view, focus_type)

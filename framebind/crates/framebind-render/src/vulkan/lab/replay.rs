@@ -161,6 +161,46 @@ pub(super) fn frame_median_ns(
     median_of_sorted(times)
 }
 
+/// The times of the glass pass since the last line, when the lab draws every backdrop again in every frame
+/// ([`RendererConfig::with_glass_drawn_again`](crate::renderer_config::RendererConfig::with_glass_drawn_again)).
+#[derive(Debug, Default)]
+struct GlassTimes {
+    times: [u64; REPLAY_WINDOW_FRAMES],
+    count: usize,
+}
+
+impl GlassTimes {
+    /// Adds a frame's time; one past a line's worth is dropped.
+    fn push(&mut self, gpu_ns: u64) {
+        if let Some(slot) = self.times.get_mut(self.count) {
+            *slot = gpu_ns;
+            self.count += 1;
+        }
+    }
+
+    /// The statistics of the times since the last call, which start again. `None` when a frame of them gave
+    /// no time (the first frames, whose times come two draws late, and a session whose glass ended), so a
+    /// line never holds old times.
+    fn take(&mut self) -> Option<WindowStats> {
+        let count = std::mem::take(&mut self.count);
+        (count == REPLAY_WINDOW_FRAMES)
+            .then(|| WindowStats::of(&self.times))
+            .flatten()
+    }
+}
+
+/// What a replay line says of the glass pass: ` glass_median_ns=<n> glass_p10_ns=<n> glass_p90_ns=<n>`, `--`
+/// for a number there is not.
+fn glass_part(stats: Option<WindowStats>) -> String {
+    match stats {
+        Some(s) => format!(
+            " glass_median_ns={} glass_p10_ns={} glass_p90_ns={}",
+            s.median_ns, s.p10_ns, s.p90_ns
+        ),
+        None => " glass_median_ns=-- glass_p10_ns=-- glass_p90_ns=--".to_owned(),
+    }
+}
+
 /// The line replay logs: fixed keys and numbers only (rule 7).
 pub(super) fn replay_line(passes: u8, stats: WindowStats, surface_px: u64) -> String {
     format!(
@@ -170,8 +210,8 @@ pub(super) fn replay_line(passes: u8, stats: WindowStats, surface_px: u64) -> St
     )
 }
 
-/// What replay mode knows: how many passes it draws, the window of frame medians, and the line
-/// that is due. No Vulkan object: [`super::Lab`] holds those.
+/// What replay mode knows: how many passes it draws, the window of frame medians, the glass pass's times
+/// when the lab asks for them, and the line that is due. No Vulkan object: [`super::Lab`] holds those.
 #[derive(Debug)]
 pub(super) struct ReplayState {
     passes: u8,
@@ -179,6 +219,10 @@ pub(super) struct ReplayState {
     /// The numbers of the line that is due and not yet taken, with the surface it was
     /// measured on.
     line_due: Option<(WindowStats, u64)>,
+    /// `Some` when the lab draws every glass backdrop again in every frame.
+    glass: Option<GlassTimes>,
+    /// What the due line says of the glass pass.
+    glass_due: Option<WindowStats>,
 }
 
 impl ReplayState {
@@ -187,6 +231,21 @@ impl ReplayState {
             passes,
             window: ReplayWindow::new(),
             line_due: None,
+            glass: None,
+            glass_due: None,
+        }
+    }
+
+    /// With the glass pass's times in each line, or not.
+    pub(super) fn with_glass_times(mut self, on: bool) -> Self {
+        self.glass = on.then(GlassTimes::default);
+        self
+    }
+
+    /// Takes the GPU time of a frame's glass pass; nothing without [`ReplayState::with_glass_times`].
+    pub(super) fn note_glass(&mut self, gpu_ns: u64) {
+        if let Some(glass) = &mut self.glass {
+            glass.push(gpu_ns);
         }
     }
 
@@ -201,6 +260,7 @@ impl ReplayState {
             && let Some(stats) = self.window.stats()
         {
             self.line_due = Some((stats, surface_px));
+            self.glass_due = self.glass.as_mut().and_then(GlassTimes::take);
         }
     }
 
@@ -212,6 +272,10 @@ impl ReplayState {
     /// The line that is due, once; `None` when none is. The text is the only allocation.
     pub(super) fn take_line(&mut self) -> Option<String> {
         let (stats, surface_px) = self.line_due.take()?;
-        Some(replay_line(self.passes, stats, surface_px))
+        let mut line = replay_line(self.passes, stats, surface_px);
+        if self.glass.is_some() {
+            line.push_str(&glass_part(self.glass_due.take()));
+        }
+        Some(line)
     }
 }

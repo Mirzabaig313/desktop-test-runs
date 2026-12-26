@@ -1085,6 +1085,7 @@ fn picture_colour(texture: &PictureTexture, uv: [f32; 2], v: &PictureVarying) ->
             let bytes = |x, y| texture.texel(x, y).map(|b| f32::from(b) / 255.0);
             unpremultiplied_decode(sample_texture(uv, v.size, v.scaled, bytes))
         }
+        #[cfg(any(test, feature = "lab"))]
         PictureForm::Srgb => {
             let tables = srgb();
             let decoded = |x, y| {

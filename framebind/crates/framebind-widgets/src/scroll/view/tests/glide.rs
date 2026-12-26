@@ -54,7 +54,7 @@ fn finished_behind_what_shows_ends_where_it_shows() {
     r.assert_at_rest();
 }
 
-/// The platform starts its fling a few ms after the `Up` (probe P2), so a first report that
+/// The platform starts its fling a few ms after the `Up`, so a first report that
 /// crosses the edge covers less time than the frame: the time left for the spring is what the
 /// report's distance and speeds say, not the frame's.
 #[test]

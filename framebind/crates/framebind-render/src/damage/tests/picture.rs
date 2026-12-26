@@ -20,6 +20,7 @@ fn picture(x: f32, slot: u32, generation: u32) -> Picture {
         texture: TextureSlot::new(slot),
         generation,
         opaque: true,
+        secret: false,
     }
 }
 

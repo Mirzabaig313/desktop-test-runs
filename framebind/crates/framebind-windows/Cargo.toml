@@ -67,10 +67,17 @@ windows = { workspace = true, features = [
 
 [features]
 # A local test build that leaves the window in screen captures and logs `screenshots=allowed` at
-# start (desktop spec §14.1). Never on in a release.
+# start. It works with debug assertions only, so a release never allows it, whichever
+# crate turned the feature on.
 allow-screenshots = []
+# Framebind's own lab (`framebind-host`'s feature of that name): the variable `FRAMEBIND_RENDERER`. An app leaves it off, and
+# then the host reads no lab value and has none of this code.
+lab = ["framebind-host/lab"]
 
 [dev-dependencies]
+# The unit tests cover the lab channel, which needs the host's and the renderer's lab.
+framebind-host = { path = "../framebind-host", features = ["lab"] }
+framebind-render = { path = "../framebind-render", features = ["lab"] }
 # The tests give `run` the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
 # `free_spy`, under the tests' counting allocator: the clipboard's text and a typed password are

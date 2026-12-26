@@ -201,7 +201,7 @@ fn mask_when_unused(
     env: Env,
 ) {
     let focus = env.focus;
-    // A shown secret masks itself again once it is not in use (backlog F-M11): when
+    // A shown secret masks itself again once it is not in use: when
     // the focus moves off the field (its eye is part of it), when the user presses
     // anything outside the field (its eye, handles and menu are in it, so Copy keeps
     // it shown; a press on a button takes no focus), and in the background.

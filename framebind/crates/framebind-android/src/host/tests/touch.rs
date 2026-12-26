@@ -255,7 +255,7 @@ fn a_memo_gated_tap_costs_no_more_heap_than_an_ungated_one() {
     );
 }
 
-/// O-39: a memo gate that is closed costs a tap no more than no gate (it runs less).
+/// A memo gate that is closed costs a tap no more than no gate (it runs less).
 #[test]
 fn a_closed_memo_gate_costs_a_tap_no_more_heap_than_no_gate() {
     let _serial = heap::exclusive();
@@ -270,7 +270,7 @@ fn a_closed_memo_gate_costs_a_tap_no_more_heap_than_no_gate() {
     }
 }
 
-/// O-39: an activation by Enter or by an accessibility click through an open gate costs the
+/// An activation by Enter or by an accessibility click through an open gate costs the
 /// UI thread exactly what it costs with no gate, and through a closed gate no more.
 #[test]
 fn a_gated_key_or_accessibility_click_costs_no_more_heap_than_an_ungated_one() {

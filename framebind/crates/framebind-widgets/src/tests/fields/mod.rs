@@ -136,6 +136,17 @@ impl Harness {
         ))
     }
 
+    /// Draws until no frame wants another.
+    fn settle(&mut self) {
+        while self.caret_frame(1).is_some_and(|(_, next)| next) {}
+    }
+
+    /// How many frames are drawn over the next `ms`, asked for every 16 ms.
+    fn drawn_over(&mut self, ms: i64) -> usize {
+        let steps = 0..ms / 16;
+        steps.filter(|_| self.caret_frame(16).is_some()).count()
+    }
+
     /// Draws frames until the caret shows (it may be in its off half), at most 2 s.
     fn shown_caret(&mut self) -> [f32; 4] {
         for _ in 0..125 {
@@ -267,6 +278,90 @@ fn caret_blinks_on_a_timer_without_continuous_frames() {
     h.app.update(move || focus.set(None));
     assert_eq!(h.caret_frame(20).expect("frame").0.len(), 0);
     assert_eq!(h.app.next_deadline_ns(), None);
+}
+
+#[test]
+fn an_inactive_window_hides_the_caret_and_rests() {
+    let mut h = harness(400.0, EditBuffer::new("hi"), text_field);
+    h.tap(40.0, 24.0, 100);
+    h.settle();
+    // Left in each half of the blink.
+    for wait in [0, 500] {
+        assert!(h.drawn_over(5_000) >= 8, "it blinks while active");
+        h.shown_caret();
+        h.caret_frame(wait);
+        h.app.set_window_active(false);
+        h.settle();
+        assert_eq!(h.drawn_over(5_000), 0, "no frame at rest, left at {wait}");
+        assert_eq!(h.app.next_deadline_ns(), None, "and no timer");
+        assert_eq!(pushed_caret(&mut h, 1).1[0].1, [0.0; 4], "hidden");
+        // An edit from the app's side shows no caret either.
+        h.commit("!");
+        h.settle();
+        assert_eq!(h.drawn_over(5_000), 0, "nor after an edit");
+        assert_eq!(pushed_caret(&mut h, 1).1[0].1, [0.0; 4], "still hidden");
+
+        h.app.set_window_active(true);
+        let shown = h.caret_frame(1).expect("drawn").0;
+        assert_eq!(shown.len(), 1, "back at once");
+    }
+    assert!(h.drawn_over(5_000) >= 8, "and it blinks on");
+}
+
+#[test]
+fn a_selection_stops_the_blink_and_its_end_shows_the_caret() {
+    let mut h = harness(400.0, EditBuffer::new("hello"), text_field);
+    // Not by a tap, whose caret handle goes after 4 s with a frame of its own.
+    let (focus, field, buffer) = (h.focus, h.field.get(), h.buffer);
+    let select = move |a, b| buffer.update(|buffer| buffer.select(a, b));
+    h.app.update(move || focus.set(field));
+    h.settle();
+    // Selected in each half of the blink.
+    for wait in [0, 500] {
+        assert!(h.drawn_over(5_000) >= 8, "a caret blinks");
+        h.shown_caret();
+        h.caret_frame(wait);
+        h.app.update(move || select(1, 4));
+        h.settle();
+        assert_eq!(h.drawn_over(5_000), 0, "no frame at rest, left at {wait}");
+        assert_eq!(h.app.next_deadline_ns(), None, "and no timer");
+
+        h.app.update(move || select(4, 4));
+        let shown = h.caret_frame(1).expect("drawn").0;
+        assert_eq!(shown.len(), 1, "a caret at once");
+    }
+    assert!(h.drawn_over(5_000) >= 8, "and it blinks on");
+
+    // A selection that ends in an inactive window leaves no caret there.
+    h.app.update(move || select(1, 4));
+    h.app.set_window_active(false);
+    h.app.update(move || select(4, 4));
+    h.settle();
+    assert_eq!(pushed_caret(&mut h, 1).1[0].1, [0.0; 4], "hidden");
+    assert_eq!(h.app.next_deadline_ns(), None, "no timer");
+}
+
+#[test]
+fn an_inactive_window_keeps_the_selection() {
+    let mut h = harness(400.0, EditBuffer::new("hello"), text_field);
+    // Not by a tap, whose caret handle goes after 4 s with a frame of its own.
+    let (focus, field, buffer) = (h.focus, h.field.get(), h.buffer);
+    h.app.update(move || focus.set(field));
+    h.app.update(move || buffer.update(|b| b.select(1, 4)));
+    h.settle();
+    let Rgba(r, g, b, _) = default_theme(false).colors.primary;
+    let fill = to_linear_premul(Rgba(r, g, b, 0x55));
+    for active in [true, false] {
+        h.app.set_window_active(active);
+        h.app.repaint_all();
+        h.now += 16;
+        let frame = h.app.frame(h.now * MS).expect("forced");
+        let quads = testing::instances(&frame.scene).quads;
+        let selected = quads.iter().filter(|q| q.fill == fill).count();
+        assert_eq!(selected, 1, "active {active}");
+    }
+    h.settle();
+    assert_eq!(h.drawn_over(5_000), 0, "no frame at rest");
 }
 
 /// The index among the quads and the fill of the one 2 dp wide quad a focused field pushes for

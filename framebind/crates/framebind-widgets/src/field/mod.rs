@@ -126,7 +126,10 @@ pub struct TextField {
 ///   and it hides while a handle is dragged.
 /// - **Caret:** 2 dp in `Primary`, shown only while focused with no selection; the selection
 ///   shows only while focused too. It blinks 500 ms
-///   on and 500 ms off on a timer (no frames in between), and goes solid on every change.
+///   on and 500 ms off on a timer (no frames in between), and goes solid on every change. With
+///   no caret no timer runs. In a window that is not the active one
+///   ([`Env::window_active`](framebind_core::Env::window_active)) the caret is hidden and the
+///   selection stays.
 /// - **One line:** the text never wraps. It scrolls sideways under the clip to keep the caret
 ///   8 dp inside the text area, and a line break that arrives (a paste, a keyboard commit)
 ///   becomes a space: one for each `\r\n`, `\r` or `\n`, with the selection and the
@@ -284,7 +287,7 @@ struct Parts {
     font_scale: Signal<f32>,
     /// A secret shows (the eye was tapped).
     revealed: Signal<bool>,
-    /// The caret's blink is in its "on" half.
+    /// The caret's blink is in its "on" half; false while an inactive window hides it.
     blink_on: Signal<bool>,
     /// The text's scroll inside the viewport, in dp: sideways in one line, down in several.
     scroll: Signal<f32>,

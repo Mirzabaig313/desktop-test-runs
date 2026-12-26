@@ -27,6 +27,7 @@ fn lab_start(screen: LabScreen) -> Option<LabStart> {
         LabScreen::Transition => LabStart::Transition,
         LabScreen::IslandDialog => LabStart::IslandDialog,
         LabScreen::TransitionBlendedDim => LabStart::TransitionBlendedDim,
+        LabScreen::GlassWeight => LabStart::GlassWeight,
         LabScreen::Https => LabStart::Https,
         LabScreen::Images => LabStart::Images,
         LabScreen::List | LabScreen::ListFlings => LabStart::List,

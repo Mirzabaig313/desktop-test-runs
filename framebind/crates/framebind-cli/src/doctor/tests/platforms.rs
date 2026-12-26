@@ -89,7 +89,7 @@ fn apple_only_app(platforms: &str) -> Machine {
         )
         .file(
             &app.join("rust-toolchain.toml"),
-            b"[toolchain]\nchannel = \"1.100.1\"\ntargets = []\n",
+            b"[toolchain]\nchannel = \"1.101.0\"\ntargets = []\n",
         );
     machine
 }

@@ -20,8 +20,8 @@ pub(super) struct VulkanPictureOps<'a> {
     pub(super) gpu: &'a Gpu,
     pub(super) pipelines: &'a Pipelines,
     pub(super) frames: &'a [Frame],
-    /// The command buffer being recorded: the frame's, outside its render pass, while a frame
-    /// applies its steps; frame 0's, idle, for a one-off clear.
+    /// The command buffer being recorded: the frame's, or its glass pass's that goes before it, outside a
+    /// render pass, while a frame applies its steps; frame 0's, idle, for a one-off clear.
     pub(super) cmd: vk::CommandBuffer,
     /// The frame's staging buffer; null outside a frame.
     pub(super) staging: vk::Buffer,
@@ -161,15 +161,32 @@ impl PictureGpu for VulkanPictureOps<'_> {
     }
 }
 
-/// Records a clear of `texture` to zero. The barrier's first scope is the fragment shader stage
-/// of every earlier command, an earlier frame still in flight included, so the clear waits for
-/// every sampling of the texture; `UNDEFINED` lets the driver drop the contents the clear
+/// What the clear of a released texture waits for, and the clear: the stages and the accesses of its
+/// barrier. The first scope is the fragment shader stage of every earlier command, an earlier frame still
+/// in flight included: there the texture is sampled, on the screen and under glass. It has no access, as a
+/// read leaves nothing to make visible.
+pub(super) const fn clear_scopes() -> [(vk::PipelineStageFlags, vk::AccessFlags); 2] {
+    [
+        (
+            vk::PipelineStageFlags::FRAGMENT_SHADER,
+            vk::AccessFlags::empty(),
+        ),
+        (
+            vk::PipelineStageFlags::TRANSFER,
+            vk::AccessFlags::TRANSFER_WRITE,
+        ),
+    ]
+}
+
+/// Records a clear of `texture` to zero, which waits for every sampling of it ([`clear_scopes`]);
+/// `UNDEFINED` lets the driver drop the contents the clear
 /// replaces. The texture is left in `TRANSFER_DST_OPTIMAL`, to be destroyed.
 ///
 /// # Safety
 /// `cmd` is recording outside a render pass.
 unsafe fn record_texture_clear(d: &ash::Device, cmd: vk::CommandBuffer, texture: &SlotTexture) {
     let image = texture.0.image;
+    let [reads, clear] = clear_scopes();
     // SAFETY: `cmd` records outside a render pass (caller); `UNDEFINED` as the old layout is valid
     // whatever layout the image is in.
     unsafe {
@@ -181,14 +198,8 @@ unsafe fn record_texture_clear(d: &ash::Device, cmd: vk::CommandBuffer, texture:
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
             ),
-            (
-                vk::PipelineStageFlags::FRAGMENT_SHADER,
-                vk::AccessFlags::empty(),
-            ),
-            (
-                vk::PipelineStageFlags::TRANSFER,
-                vk::AccessFlags::TRANSFER_WRITE,
-            ),
+            reads,
+            clear,
         );
         clear_image(d, cmd, image);
     }

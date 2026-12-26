@@ -187,14 +187,17 @@ impl RenderBackend for HeldBackend {
         self.0.lock().as_ref()?.frame_report()
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_replay_line(&mut self) -> Option<String> {
         self.0.lock().as_mut()?.take_replay_line()
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_identity_line(&mut self) -> Option<String> {
         self.0.lock().as_mut()?.take_identity_line()
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_retention_line(&mut self) -> Option<String> {
         self.0.lock().as_mut()?.take_retention_line()
     }

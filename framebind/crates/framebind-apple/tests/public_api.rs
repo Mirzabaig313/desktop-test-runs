@@ -12,9 +12,11 @@ mod surface;
     reason = "a compile-time check that each public path still exists"
 )]
 mod paths {
+    #[cfg(feature = "lab")]
+    use framebind_apple::LabScreen;
     use framebind_apple::{
-        ABI_VERSION, AppConfig, BackendPreference, LabScreen, RendererConfig, RendererStage,
-        StageChoice, ZeroOnFree, ZeroOnFreeChoice, app, codes,
+        ABI_VERSION, AppConfig, BackendPreference, RendererConfig, RendererStage, StageChoice,
+        ZeroOnFree, ZeroOnFreeChoice, app, codes,
     };
 }
 

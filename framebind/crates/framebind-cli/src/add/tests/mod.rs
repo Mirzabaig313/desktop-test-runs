@@ -2,6 +2,7 @@
 //! check-then-write order, and each refusal leaving every file as it was.
 
 mod descriptor;
+mod halves;
 mod markers;
 
 use std::collections::BTreeMap;

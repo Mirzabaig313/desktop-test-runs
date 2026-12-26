@@ -1,4 +1,4 @@
-//! AutoFill on the iPhone (`docs/specs/2026-12-25-autofill-design.md`, section 5), read from the
+//! AutoFill on the iPhone, read from the
 //! Swift shell as text, so it runs on any host: the hint of the focused field becomes its content
 //! type, a field with no hint says nothing, and a window that only becomes inactive keeps its
 //! page, since Face ID makes it inactive in the middle of a fill.

@@ -761,7 +761,7 @@ fn the_start_counts_from_the_event() {
 
 /// A frame that carries reports makes nothing new: `report_fling` and `sample` write fixed
 /// slots and copy values. `framebind-core` cannot count heap operations (it forbids `unsafe`),
-/// so the steps that could touch the heap are pinned, as in the testing guide §5.
+/// so the steps that could touch the heap are pinned, as `docs/guides/testing.md` §5 says.
 #[test]
 fn a_frame_with_reports_makes_nothing_new() {
     let mut rig = Rig::new(2);

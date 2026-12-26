@@ -279,14 +279,16 @@ fn check(density: Density, dark: bool, setup: fn(&mut TestApp)) {
 }
 
 fn check_look(look: Look, density: Density, dark: bool, setup: fn(&mut TestApp)) {
-    let colors = look
-        .theme(LookInput::new(dark, density, false, false, false))
-        .colors;
-    let inks = [colors.primary, colors.on_surface];
     let mut bars = [true, false].map(|inked| Bar::new(look, dark, density, inked));
     for bar in &mut bars {
         setup(&mut bar.app);
     }
+    // An inactive window has labels of its own.
+    let window_active = bars[0].env.window_active;
+    let window_active = bars[0].app.update(move || window_active.get_untracked());
+    let input = LookInput::new(dark, density, false, false, false);
+    let colors = look.theme(input.with_window_active(window_active)).colors;
+    let inks = [colors.primary, colors.on_surface];
     let (mut table, mut worst) = (String::new(), f32::INFINITY);
     for material in [
         GlassMaterial::Regular,

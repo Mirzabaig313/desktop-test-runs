@@ -1,4 +1,4 @@
-//! Host-run flings on the Rust side of the Android host (D-ANIM-06; plan task 5): the two
+//! Host-run flings on the Rust side of the Android host (D-ANIM-06): the two
 //! requests in px, the platform's limits in dp, the per-frame reports, their checks and their
 //! cost on the heap.
 
@@ -580,7 +580,7 @@ fn a_spline_choice_sends_no_fling_start_on_a_release() {
 }
 
 /// A frame of a host-run fling costs the UI thread no more heap operations than a frame of
-/// the spline's (spec §8.1): the reports go into fixed slots. Both move the list and write its
+/// the spline's: the reports go into fixed slots. Both move the list and write its
 /// offset, which allocates, and a row coming into view builds; so the fewest operations of a
 /// mid-fling frame are compared, the frame that only moves the list.
 #[test]
@@ -622,7 +622,7 @@ fn mixed_list_fling_frame_costs_a_fixed_ones() {
 }
 
 /// A fling start taken right after a finger's `Up` carries that `Up`'s event time as its fourth
-/// number, so Kotlin starts the platform's fling from it (spec §4.3); a start taken after a
+/// number, so Kotlin starts the platform's fling from it; a start taken after a
 /// frame (the bounce's throw-back) carries 0, and so does one before any frame.
 #[test]
 fn a_fling_start_after_an_up_carries_the_up_time() {

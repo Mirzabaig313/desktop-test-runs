@@ -755,12 +755,13 @@ fn open_images_parses() {
 
 #[test]
 fn every_screen_name_has_its_screen() {
-    let names: [(&[u8], LabScreen); 12] = [
+    let names: [(&[u8], LabScreen); 13] = [
         (b"open=s2", LabScreen::CardFeed),
         (b"open=s3", LabScreen::StackedSheets),
         (b"open=s6", LabScreen::SmallChangeAtRest),
         (b"open=s7", LabScreen::Transition),
         (b"open=s9", LabScreen::IslandDialog),
+        (b"open=glass_weight", LabScreen::GlassWeight),
         (b"open=https", LabScreen::Https),
         (b"open=images", LabScreen::Images),
         (b"open=list", LabScreen::List),
@@ -1222,6 +1223,31 @@ fn picture_srgb_parses_and_bad_values_are_ignored() {
     let config = RendererConfig::new();
     assert_eq!(merge(config, b"picture_srgb=1"), (config, 0));
     assert!(!merge(config, b"picture_srgb=1").0.is_stage_on(SRGB));
+}
+
+#[test]
+fn glass_again_parses_and_bad_values_are_ignored() {
+    // The value the glass weight is measured with fits a property and is taken whole.
+    let value = b"clamp=0,opaque=0,replay=32,glass=again,open=glass_weight";
+    let (config, screen, ignored) = merge_screen(lab(), value);
+    assert_eq!((screen, ignored), (Some(LabScreen::GlassWeight), 0));
+    assert_eq!(
+        config,
+        lab()
+            .with_stage(CLAMPED, StageChoice::Off)
+            .with_stage(OPAQUE, StageChoice::Off)
+            .with_replay_passes(32)
+            .with_glass_drawn_again(true)
+    );
+    for bad in [&b"glass=1"[..], b"glass=0", b"glass=", b"glass=Again"] {
+        let parsed = parse(bad);
+        assert_eq!(parsed.glass_again, None, "{}", bad.escape_ascii());
+        assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
+    }
+    assert_eq!(parse(b"glass=again,glass=again").ignored, 1);
+    // Without the lab override the property changes nothing.
+    let config = RendererConfig::new();
+    assert_eq!(merge(config, b"glass=again"), (config, 0));
 }
 
 #[test]

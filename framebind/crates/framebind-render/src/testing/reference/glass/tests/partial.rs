@@ -15,8 +15,9 @@ use crate::damage::{Damage, DamageTracker, FrameFacts, walk_scene};
 use crate::draw_plan::GlassForm;
 use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
 use crate::geometry::{Rect, Size};
-use crate::scene::{Glass, GlassLens, Quad, Scene, Shadow};
-use crate::test_support::{glass_at, lens_of, picture_at, rect};
+use crate::picture_plan::PictureStamps;
+use crate::scene::{Glass, GlassLens, Picture, Quad, Scene, Shadow};
+use crate::test_support::{flat_picture, glass_at, lens_of, picture_at, rect, release_picture};
 use crate::testing::reference::fuzz::SplitMix64;
 use crate::testing::reference::{Image, ReferenceAtlases};
 
@@ -34,6 +35,7 @@ struct Swapchain {
     tracker: DamageTracker,
     plan: GlassPlan,
     keys: BackdropKeys,
+    atlases: ReferenceAtlases,
     images: Vec<(Image, Option<u64>)>,
     next: usize,
 }
@@ -55,6 +57,7 @@ impl Swapchain {
             tracker,
             plan: GlassPlan::new(),
             keys: BackdropKeys::new(),
+            atlases: ReferenceAtlases::new(),
             images: vec![(Image::filled(SIZE, UNDRAWN), None); IMAGES],
             next: 0,
         }
@@ -66,7 +69,8 @@ impl Swapchain {
             clear: CLEAR,
             atlas_uploaded: false,
         };
-        self.plan.make(scene, facts, &mut self.keys);
+        let pictures = self.atlases.pictures.stamps();
+        self.plan.make((scene, pictures), facts, &mut self.keys);
         let form = GlassForm::Pass(&self.plan);
         let instances = scene.instance_counts().iter().sum();
         let mut walk = self.tracker.begin(facts, instances);
@@ -74,7 +78,7 @@ impl Swapchain {
         walk.finish();
         self.tracker.grow_pending(|damage| form.grow_damage(damage));
         let (image, last_drawn) = &mut self.images[self.next];
-        let full = render_glass(scene, CLEAR, SIZE, &ReferenceAtlases::new());
+        let full = render_glass(scene, CLEAR, SIZE, &self.atlases);
         let region = match self.tracker.region_for_image(*last_drawn) {
             Damage::Full => {
                 image.clone_from(&full);
@@ -293,35 +297,51 @@ fn a_change_of_the_model_is_damage() {
 
 #[test]
 fn a_picture_under_glass_is_damage_of_the_glass() {
-    // Under the reach and not under the glass itself: what turns the surface to its fallback is no pixel of it.
+    // Under the reach and not under the glass itself: what changes there is no pixel of the glass.
     let bounds = rect(40.0, 30.0, 60.0, 40.0);
     let glass = small_glass(bounds);
     let near = rect(bounds.x + bounds.w + 2.0, 40.0, 8.0, 8.0);
+    let nearer = rect(near.x - 1.0, near.y, near.w, near.h);
     let far = rect(60.0, 92.0, 8.0, 8.0);
-    let scene = |photo: Option<Rect>| {
+    let scene = |photo: Option<(Rect, u32)>| {
         let mut scene = Scene::default();
         scene.push_quad(plain(rect(30.0, 20.0, 40.0, 40.0), Rgba(210, 40, 30, 255)));
-        photo
-            .into_iter()
-            .for_each(|at| scene.push_picture(picture_at(at)));
+        if let Some((at, generation)) = photo {
+            scene.push_picture(Picture {
+                generation,
+                ..picture_at(at)
+            });
+        }
         scene.push_glass(glass);
         scene
     };
+    let (red, green) = (Rgba(210, 40, 30, 255), Rgba(0, 200, 0, 255));
     let mut swapchain = Swapchain::new();
-    for (what, photo, turns) in [
-        ("none", None, false),
-        ("far", Some(far), false),
-        ("near", Some(near), true),
-        ("far again", Some(far), true),
-        ("near again", Some(near), true),
+    for (what, photo, uploads, blurs) in [
+        ("none", None, vec![], true),
         // Another count of instances is full damage.
-        ("gone", None, false),
+        ("not decoded", Some((near, 0)), vec![], false),
+        ("decoded", Some((near, 1)), vec![flat_picture(0, red)], true),
+        ("it moves", Some((nearer, 1)), vec![], true),
+        ("away", Some((far, 1)), vec![], true),
+        ("back", Some((near, 1)), vec![], true),
+        (
+            "another in its slot",
+            Some((near, 2)),
+            vec![release_picture(0), flat_picture(0, green)],
+            true,
+        ),
+        ("gone", None, vec![release_picture(0)], true),
     ] {
+        swapchain.atlases.apply(&uploads);
         for frame in 0..2 * IMAGES {
             let drawn = swapchain.draw(&scene(photo));
             assert_eq!(drawn.wrong, 0, "{what}, frame {frame}");
-            if turns && frame == 0 {
-                let region = drawn.region.expect("a part of the frame");
+            assert_eq!(drawn.blurred, blurs && frame == 0, "{what}, frame {frame}");
+            if frame == 0
+                && blurs
+                && let Some(region) = drawn.region
+            {
                 assert!(covers(&region, bounds), "{what}: {region:?}");
             }
         }
@@ -355,7 +375,7 @@ fn a_reach_that_grows_alone_is_damage() {
             bounds: rect(600.0, 600.0, 40.0, 20.0),
             ..glass
         });
-        plan.make(&scene, facts, &mut keys);
+        plan.make((&scene, &PictureStamps::ALL), facts, &mut keys);
         keys.commit();
         instances.extend(plan.placed_instances(&scene).map(|i| bytes_of(&i).to_vec()));
         let mut walk = tracker.begin(facts, 1);

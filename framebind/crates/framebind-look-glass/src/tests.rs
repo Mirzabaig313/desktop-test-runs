@@ -11,7 +11,7 @@ use framebind_test::accesskit::Role;
 use framebind_test::{Finder, TestApp, TestAppConfig};
 use framebind_widgets::{
     Accent, ButtonShape, ButtonVariant, CheckboxStyle, ChipStyle, ColorRole, Colors, Controls,
-    GlassTokens, ListStyle, LookInput, Material, MaterialRole, RadioStyle, SearchStyle,
+    GlassTokens, ListStyle, Look, LookInput, Material, MaterialRole, RadioStyle, SearchStyle,
     SegmentedStyle, SliderStyle, SwitchStyle, TabBarStyle, Theme, ToggleShape, TopBarStyle,
     TypeRole, button, card, column, dialog, refresh, set_look, text, text_field, virtual_list,
 };
@@ -537,13 +537,13 @@ fn contrast(text: Rgba, background: Rgba) -> f64 {
 /// that falls under its recorded ratio fails, and so does a pair that is not here and falls
 /// under 4.5:1. The ratios are the measured ones rounded down.
 ///
-/// The maintainer accepted these pairs on 2026-12-09 (design decision L31, "match Apple, record
+/// The maintainer accepted these pairs on 2026-12-09 ("match Apple, record
 /// the rest"): Apple's blue and red stay as they are, and a Tonal button's label reads on the
 /// lighter `Fill` grey, as Apple's bordered button does. The "accent/fill" pairs are measured on
 /// the colour the theme's `Controls::tonal_fill` names, which is what the button draws, so a
 /// look that moves the button's fill moves the pair with it.
 /// The white label on a pressed filled button is a transient state and is listed too. The white
-/// label on the danger fill is L27 a: Apple's `systemRed` as measured, 3.57:1 in light and
+/// label on the danger fill is accepted too: Apple's `systemRed` as measured, 3.57:1 in light and
 /// 3.43:1 in dark; its hover and pressed fills are the red at alpha 217 and 179 over `Surface`.
 const EXCEPTIONS: [(Density, bool, &str, f64); 41] = [
     (Density::Touch, false, "on_primary/pressed", 2.91),
@@ -784,7 +784,7 @@ fn hover_stays_short_of_the_press_everywhere() {
 
 #[test]
 fn danger_roles_are_apples_system_red() {
-    // L27 a: the fill is `systemRed` as measured, and white on it is a recorded exception (the
+    // The fill is `systemRed` as measured, and white on it is a recorded exception (the
     // ratios are in `EXCEPTIONS`). Pressed and hover dim the fill with alpha, as the filled
     // button's pressed state does.
     for (dark, red) in [(false, rgb(255, 56, 60)), (true, rgb(255, 66, 69))] {
@@ -873,7 +873,7 @@ fn is_opaque(theme: &Theme) -> bool {
 
 #[test]
 fn reduce_transparency_makes_glass_frosted() {
-    // The maintainer's G3 b: frostier glass, as Apple describes its own, that the level does not
+    // Frostier glass, as Apple describes its own, that the level does not
     // move.
     for dark in [false, true] {
         for density in [Density::Touch, Density::Compact] {
@@ -994,8 +994,178 @@ fn display_settings_beat_an_inactive_window() {
     ] {
         let input = LookInput::new(true, Density::Compact, flags[0], flags[1], flags[2]);
         let inactive = GLASS.theme(input.with_window_active(false));
-        assert_eq!(inactive, GLASS.theme(input), "{flags:?}");
+        let active = GLASS.theme(input);
+        assert_eq!(inactive.materials, active.materials, "{flags:?}");
+        // The accents go grey whatever the settings are.
+        assert_ne!(inactive.colors.primary, active.colors.primary, "{flags:?}");
     }
+}
+
+// ---- the accents of an inactive window ----
+
+/// Every role a table of these tests names.
+fn known_roles(density: Density, dark: bool) -> Vec<ColorRole> {
+    let new = new_roles(density, dark).map(|(role, _)| role);
+    let rest = [
+        ColorRole::DangerContainer,
+        ColorRole::OnDangerContainer,
+        ColorRole::Chrome,
+        ColorRole::OnChrome,
+        ColorRole::OnChromeMuted,
+        ColorRole::SidebarSelected,
+        ColorRole::OnSidebarSelected,
+        ColorRole::SidebarIcon,
+    ];
+    OLD_ROLES.into_iter().chain(new).chain(rest).collect()
+}
+
+/// `look`'s theme in a window that is not the active one.
+fn inactive(look: Look, dark: bool, density: Density) -> Theme {
+    look.theme(input(dark, density).with_window_active(false))
+}
+
+#[test]
+fn inactive_window_keeps_no_accent() {
+    // An app's green: a role that follows the accent differs from the look's blue.
+    let accented = GLASS.with_accent(Accent::new(rgb(0, 120, 60), rgb(120, 240, 180)));
+    for density in [Density::Touch, Density::Compact] {
+        for dark in [false, true] {
+            let active = [GLASS, accented].map(|l| l.theme(input(dark, density)).colors);
+            let calm = [GLASS, accented].map(|l| inactive(l, dark, density).colors);
+            for role in known_roles(density, dark) {
+                let what = format!("{density:?} dark={dark} {role:?}");
+                let grey = calm[0].get(role);
+                assert_eq!(calm[1].get(role), grey, "{what}: one grey for every accent");
+                if active[0].get(role) != active[1].get(role) {
+                    assert!(grey.0 == grey.1 && grey.1 == grey.2, "{what}: {grey:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The roles an inactive window changes; every other one keeps its colour.
+const CALMED: [ColorRole; 19] = [
+    ColorRole::Primary,
+    ColorRole::OnPrimary,
+    ColorRole::PrimaryPressed,
+    ColorRole::Focus,
+    ColorRole::PrimaryFill,
+    ColorRole::DangerFill,
+    ColorRole::DangerHover,
+    ColorRole::DangerPressed,
+    ColorRole::OnDanger,
+    ColorRole::ControlAccent,
+    ColorRole::SwitchOn,
+    ColorRole::AccentTint,
+    ColorRole::AccentTintStrong,
+    ColorRole::ChipOn,
+    ColorRole::OnChipOn,
+    ColorRole::OnChrome,
+    ColorRole::SidebarSelected,
+    ColorRole::OnSidebarSelected,
+    ColorRole::SidebarIcon,
+];
+
+/// The labels among them, in the colour of text on the grey.
+const LABELS: [ColorRole; 3] = [
+    ColorRole::OnPrimary,
+    ColorRole::OnChipOn,
+    ColorRole::OnSidebarSelected,
+];
+
+#[test]
+fn inactive_window_changes_the_calmed_roles_only() {
+    for density in [Density::Touch, Density::Compact] {
+        for dark in [false, true] {
+            let (active, calm) = (glass(dark, density), inactive(GLASS, dark, density));
+            for role in known_roles(density, dark) {
+                let moved = active.colors.get(role) != calm.colors.get(role);
+                // The iPhone's dark theme has a white label on the blue and on the grey.
+                let same_white = density == Density::Touch && dark && LABELS.contains(&role);
+                let wanted = CALMED.contains(&role) && !same_white;
+                assert_eq!(moved, wanted, "{density:?} dark={dark}: {role:?}");
+            }
+            // `unemphasizedSelectedContentBackgroundColor`.
+            let grey = if dark {
+                rgb(70, 70, 70)
+            } else {
+                rgb(220, 220, 220)
+            };
+            let t = calm.colors;
+            assert_eq!([t.sidebar_selected, t.accent_tint], [grey; 2]);
+            assert_eq!([t.primary_fill, t.chip_on, t.danger_fill], [grey; 3]);
+            assert_eq!(t.focus.3, 0, "no focus ring");
+            assert_eq!(calm.type_scale, active.type_scale);
+            assert_eq!(calm.levels, active.levels);
+            assert_eq!(calm.controls, active.controls, "nothing moves");
+        }
+    }
+}
+
+/// The pairs under `least`, one line each.
+fn too_low(what: &str, pairs: &[(&str, Rgba, Rgba)], least: f64) -> Vec<String> {
+    pairs
+        .iter()
+        .map(|(name, a, b)| (name, contrast(*a, *b)))
+        .filter(|(_, ratio)| *ratio < least)
+        .map(|(name, ratio)| format!("{what} {name}: {ratio:.2} < {least}"))
+        .collect()
+}
+
+#[test]
+fn inactive_window_stays_readable() {
+    let mut failures = Vec::new();
+    for density in [Density::Touch, Density::Compact] {
+        // In both themes, with and without Increase Contrast.
+        for (dark, strong) in [(false, false), (true, false), (false, true), (true, true)] {
+            let what = format!("{density:?} dark={dark} strong={strong}");
+            let input = LookInput::new(dark, density, false, strong, false);
+            let theme = GLASS.theme(input.with_window_active(false));
+            let t = theme.colors;
+            let tonal = t.get(theme.controls.tonal_fill);
+            let sheet = theme.materials.get(MaterialRole::Sheet).fill(&t);
+            let text = [
+                ("on_primary/fill", t.on_primary, t.primary_fill),
+                ("on_primary/pressed", t.on_primary, t.primary_pressed),
+                ("on_danger/fill", t.on_danger, t.danger_fill),
+                ("on_danger/hover", t.on_danger, t.danger_hover),
+                ("on_danger/pressed", t.on_danger, t.danger_pressed),
+                ("on_chip_on/chip_on", t.on_chip_on, t.chip_on),
+                (
+                    "on_selected/selected",
+                    t.on_sidebar_selected,
+                    t.sidebar_selected,
+                ),
+                ("on/pane", t.on_chrome, t.chrome),
+                ("icon/pane", t.sidebar_icon, t.chrome),
+                ("accent/surface", t.primary, t.surface),
+                ("accent/background", t.primary, t.background),
+                ("accent/fill", t.primary, over(tonal, t.surface)),
+                (
+                    "accent/fill on background",
+                    t.primary,
+                    over(tonal, t.background),
+                ),
+                ("accent/sheet", t.primary, sheet),
+                ("accent/selected row", t.primary, t.accent_tint),
+                ("on/selected row", t.on_surface, t.accent_tint),
+                ("on/pressed row", t.on_surface, t.accent_tint_strong),
+            ];
+            failures.extend(too_low(&what, &text, 4.5));
+            let edges = [
+                ("control/surface", t.control_accent, t.surface),
+                ("control/background", t.control_accent, t.background),
+                ("switch_on/surface", t.switch_on, t.surface),
+                ("switch_on/background", t.switch_on, t.background),
+                ("knob/switch_on", t.switch_knob, t.switch_on),
+                ("mark/control", t.on_primary, t.control_accent),
+                ("mark/pressed", t.on_primary, t.primary_pressed),
+            ];
+            failures.extend(too_low(&what, &edges, 3.0));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
@@ -1820,8 +1990,8 @@ fn new_roles(density: Density, dark: bool) -> [(ColorRole, Rgba); 19] {
     };
     // The secondary label (the icon colour) and the pressed fill are the palette's own.
     let apple = apple_colors(dark, density, None);
-    // `systemFill`: 120, 120, 128 at 0.20 in light and 0.36 in dark on the iPhone (design 4.4);
-    // the Mac's mini switch is the accent on black or white at alpha 25 (measured, L33).
+    // `systemFill`: 120, 120, 128 at 0.20 in light and 0.36 in dark on the iPhone;
+    // the Mac's mini switch is the accent on black or white at alpha 25 (measured).
     let (on, off) = match (density, dark) {
         (Density::Compact, false) => (blue, c(0, 0, 0, 25)),
         (Density::Compact, true) => (blue, c(255, 255, 255, 25)),
@@ -1866,10 +2036,10 @@ fn glass_control_tokens_match_the_tables() {
             }
         }
     }
-    // Soft's knob shadow is design 9.6.5's; Glass's is the mock-up's `0 2px 6px` at 0.18.
+    // Glass's knob shadow, unlike Soft's, is the mock-up's `0 2px 6px` at 0.18.
     let knob = ShadowStyle::new(2.0, 3.0, c(0, 0, 0, 46));
     let touch = glass(false, Density::Touch).controls;
-    // Switch: the measured 61 x 28 track (design 4.5, the iPad idiom); the 38 x 24 pill knob at
+    // Switch: the measured 61 x 28 track (the iPad idiom); the 38 x 24 pill knob at
     // inset 2 is the mock-up's, to verify on a device; no widening on press (to verify).
     assert_eq!(
         touch.switch,
@@ -1877,7 +2047,7 @@ fn glass_control_tokens_match_the_tables() {
     );
     // List: 52 is the mock-up's row (51.5 measured on the iPad idiom); 62 is two lines of 22 and
     // 20 with 10 either side (derived); 16, 30, 40, a 20 separator inset measured, a gap of 12,
-    // 20 above a section: to verify against the twin (16c).
+    // 20 above a section: to verify against the twin.
     assert_eq!(
         touch.list,
         ListStyle::new(52.0, 62.0, 16.0, 30.0, 40.0, 20.0, 20.0)
@@ -1905,7 +2075,7 @@ fn glass_control_tokens_match_the_tables() {
     assert_eq!(touch.search, SearchStyle::new(true, ColorRole::Fill, None));
 
     let compact = glass(false, Density::Compact).controls;
-    // A grouped form's mini switch on macOS 27.3: a 36 x 16 track, a 21 x 13 knob at 1.5 (L33).
+    // A grouped form's mini switch on macOS 27.3: a 36 x 16 track, a 21 x 13 knob at 1.5.
     assert_eq!(
         compact.switch,
         SwitchStyle::new(
@@ -1924,7 +2094,7 @@ fn glass_control_tokens_match_the_tables() {
             .with_leading_gap(10.0)
             .with_tile(6.0, None)
     );
-    // A narrow window shows the tab bar (M4 a): `Touch`'s values.
+    // A narrow window shows the tab bar: `Touch`'s values.
     assert_eq!(compact.tab_bar, touch.tab_bar);
     assert_eq!(
         compact.chip,
@@ -1962,13 +2132,13 @@ fn glass_display_and_number_follow_apples_styles() {
 }
 
 /// The pairs of the new roles that fall under their threshold, and the least ratio each may
-/// have: Apple's own system colours, as L17, L26 a and L28 a record the others. A symbol or a
+/// have: Apple's own system colours, accepted as those of `EXCEPTIONS` are. A symbol or a
 /// control edge needs 3:1, text 4.5:1. The ratios are the measured ones rounded down, after
 /// alpha blending over the density's surface or page.
 ///
 /// The white label on a tile is a symbol; the green and orange tiles are Apple's own and read
-/// under 3:1 in both themes. The accent text on `AccentTint` is Apple's blue as text (L28 a). The
-/// green on track, the Mac's blue on track on its light page (L33), the pale off track and the
+/// under 3:1 in both themes. The accent text on `AccentTint` is Apple's blue as text. The
+/// green on track, the Mac's blue on track on its light page, the pale off track and the
 /// field's hairline are Apple's own: the hairline and the off track draw an edge that Apple does
 /// not hold to 3:1.
 const NEW_EXCEPTIONS: &[(Density, bool, &str, f64)] = &[
@@ -2036,10 +2206,10 @@ fn new_text_pairs_meet_aa_contrast() {
     for density in [Density::Touch, Density::Compact] {
         for dark in [false, true] {
             let t = glass(dark, density).colors;
-            // M22: white on the accent fill, 4.70:1.
+            // White on the accent fill, 4.70:1.
             let ratio = contrast(t.on_chip_on, t.chip_on);
             check_new(density, dark, "on_chip_on/chip_on", ratio, 4.5);
-            // Apple's blue as text on its own tint over the surface (L28 a).
+            // Apple's blue as text on its own tint over the surface.
             let ratio = contrast(t.primary, over(t.accent_tint, t.surface));
             check_new(density, dark, "accent/tint", ratio, 4.5);
             let ratio = contrast(t.on_surface, over(t.accent_tint, t.surface));
@@ -2163,7 +2333,7 @@ fn glass_choice_tokens_match_the_tables() {
                 .with_border_role(muted)
                 .with_mark_role(mark)
         );
-        // `UISlider` on the iPad idiom is 34 dp tall (design 4.5, measured). The 28 dp white thumb
+        // `UISlider` on the iPad idiom is 34 dp tall (measured). The 28 dp white thumb
         // with the switch knob's shadow, its 4 dp track and no growth while pressed are to verify
         // on a device; the track past the thumb is `systemFill`, which `SwitchOff` holds.
         assert_eq!(
@@ -2177,7 +2347,7 @@ fn glass_choice_tokens_match_the_tables() {
         );
 
         let compact = glass(dark, Density::Compact).controls;
-        // A 16 dp box (design 4.5, measured; `NSButton` checkbox 16 x 16 on macOS 27.3). Radius
+        // A 16 dp box (measured; `NSButton` checkbox 16 x 16 on macOS 27.3). Radius
         // 4, a 1 dp line and a 2 dp mark inset are to verify.
         assert_eq!(
             compact.checkbox,
@@ -2193,7 +2363,7 @@ fn glass_choice_tokens_match_the_tables() {
                 .with_border_role(muted)
                 .with_mark_role(mark)
         );
-        // `UISlider` on the Mac idiom is 16 dp tall (design 4.5). Measured on macOS 27.3: the knob
+        // `UISlider` on the Mac idiom is 16 dp tall. Measured on macOS 27.3: the knob
         // is a 20 x 16 capsule and the bar rect 6 dp tall (`NSSliderCell` `knobRect` and
         // `barRect`). The drawn track's thickness, no growth while pressed and the bordered
         // button's lift as its shadow are to verify.
@@ -2337,7 +2507,7 @@ fn old_style_values(density: Density) -> OldStyles {
         .with_label(10.0, 600);
     match density {
         Density::Compact => (
-            // The Mac's mini switch since L33 (a 16 dp checkbox before).
+            // The Mac's mini switch.
             SwitchStyle::new(
                 36.0,
                 16.0,
@@ -2423,7 +2593,7 @@ fn existing_tokens_do_not_move() {
             [24.0, 24.0, 28.0, 0.5, 0.5, 3.0, 0.0],
             false,
             ButtonShape::Rounded(6.0),
-            // The Mac's mini switch since L33 (a checkbox before).
+            // The Mac's mini switch.
             ToggleShape::Track,
             ColorRole::Fill,
             SegmentedStyle::new(24.0, 2.0, 0.0, 10.0).with_selected_weight(600)
@@ -2651,7 +2821,7 @@ fn compact_switch_is_the_mac_mini_switch() {
     for dark in [false, true] {
         let k = glass(dark, Density::Compact).controls;
         // A grouped form's toggle on macOS 27.3 is a mini `NSSwitch`: a 36 x 16 track, a 21 x 13
-        // knob 1.5 dp inside it (measured, L33). The knob's shadow is the Mac's lift.
+        // knob 1.5 dp inside it (measured). The knob's shadow is the Mac's lift.
         assert_eq!(k.toggle_shape, ToggleShape::Track, "dark {dark}");
         assert_eq!(
             k.switch,
@@ -2692,7 +2862,7 @@ fn compact_switch_tracks_take_the_mac_colours() {
     let accent = Accent::new(rgb(0, 120, 60), rgb(120, 240, 180));
     for dark in [false, true] {
         // macOS 27.3's mini switch: the accent when on, `systemFill` when off (black at alpha 25
-        // in light, white at alpha 25 in dark; measured, L33).
+        // in light, white at alpha 25 in dark; measured).
         let t = glass(dark, Density::Compact).colors;
         assert_eq!(t.switch_on, t.control_accent, "dark {dark}");
         let off = if dark {

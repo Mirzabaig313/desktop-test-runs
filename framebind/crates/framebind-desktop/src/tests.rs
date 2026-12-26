@@ -323,7 +323,7 @@ fn a_bad_variable_is_refused_without_its_value() {
 
 #[test]
 fn the_variable_names_are_the_build_tools() {
-    // The names `framebind build` sets (the SDK plan's C2 and SD3): a misspelt name here reads
+    // The names `framebind build` sets: a misspelt name here reads
     // no variable, and every app then builds with no identity.
     assert_eq!(crate::__title_variable!(), "FRAMEBIND_DESKTOP_TITLE");
     assert_eq!(crate::__app_id_variable!(), "FRAMEBIND_DESKTOP_APP_ID");

@@ -1200,7 +1200,7 @@ impl App {
         let mut tree = self.tree.borrow_mut();
         // Known before the paint: the scene drops backgrounds in it with nothing under them.
         let clear = paint::clear_color(&tree, default_clear(dark));
-        // As the M0 host does: a repack during the paint moves glyphs the scene already holds,
+        // A repack during the paint moves glyphs the scene already holds,
         // so paint once more (every glyph the frame's budget had room for is in the atlas by then).
         let text_is_new = std::mem::take(&mut tree.text_renewed);
         self.text

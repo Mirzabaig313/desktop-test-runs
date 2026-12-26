@@ -12,8 +12,10 @@ mod surface;
     reason = "a compile-time check that each public path still exists"
 )]
 mod paths {
+    #[cfg(feature = "lab")]
+    use framebind_desktop::LabScreen;
     use framebind_desktop::{
-        AppConfig, BackendPreference, CLOSED_EXIT_CODE, LabScreen, MAX_ZERO_ON_FREE_REASON_CHARS,
+        AppConfig, BackendPreference, CLOSED_EXIT_CODE, MAX_ZERO_ON_FREE_REASON_CHARS,
         RendererConfig, RendererStage, START_REFUSED_EXIT_CODE, StageChoice,
         UNSUPPORTED_PLATFORM_EXIT_CODE, WindowIdentity, ZeroOnFree, ZeroOnFreeChoice, app,
         require_zero_on_free_reason, run,

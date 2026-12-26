@@ -77,6 +77,7 @@ heap: pub mod heap
 heap::CountingAllocator: impl std::fmt::Debug for CountingAllocator
 heap::CountingAllocator: pub struct CountingAllocator
 heap::CountingAllocator: unsafe impl GlobalAlloc for CountingAllocator
+heap::MUTEX_BOX_OPS: pub const MUTEX_BOX_OPS: u64
 heap::count: pub fn count<R>(f: impl FnOnce() -> R) -> (R, u64)
 heap::is_installed: pub fn is_installed() -> bool
 images: pub mod images

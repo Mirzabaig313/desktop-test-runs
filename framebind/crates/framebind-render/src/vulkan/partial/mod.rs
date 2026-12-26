@@ -1,7 +1,10 @@
-//! Partial redraw in the Vulkan backend (design 4.5 part 3): a frame redraws only the region
+//! Partial redraw in the Vulkan backend: a frame redraws only the region
 //! that changed since its swapchain image was last drawn, with a render pass that loads the
 //! image instead of clearing it. The choice, the pass plan and the history are pure and tested
 //! without a device; the Vulkan calls that carry the plan out are in [`begin_pass`].
+//!
+//! **The lab's.** All of it is part of a build with the crate's `lab` feature only, but the pass that
+//! clears and the types a frame's pass is recorded with, which every build uses.
 //!
 //! **Off means off.** The path exists only when [`partial_redraw_choice`] says so: the stage on
 //! with the lab override allowed, and no other config. Otherwise the backend has no
@@ -51,29 +54,43 @@
 //! no pixels: the pass then loads one pixel, with the barrier before it, and clears and draws
 //! nothing, so the image stays as it is.
 
+#[cfg(any(test, feature = "lab"))]
+mod backend;
+
+#[cfg(any(test, feature = "lab"))]
 use std::time::Instant;
 
 use ash::vk;
 
 use super::frame::full_viewport;
+#[cfg(any(test, feature = "lab"))]
 use super::lab::{BEFORE_LOAD_PASS, ImageUse, record_image_barrier};
+#[cfg(any(test, feature = "lab"))]
 use super::pipelines::{AttachmentPlan, create_pass};
+#[cfg(any(test, feature = "lab"))]
 use crate::backend::RenderError;
 use crate::clip::PixelRect;
 use crate::color::{Rgba, to_linear_premul};
+#[cfg(any(test, feature = "lab"))]
 use crate::damage::{Damage, DamageTracker, FrameFacts};
+#[cfg(any(test, feature = "lab"))]
 use crate::draw_plan::GlassForm;
 use crate::frame::PassPlan;
+#[cfg(any(test, feature = "lab"))]
 use crate::geometry::Size;
+#[cfg(any(test, feature = "lab"))]
 use crate::pack::Tracking;
+#[cfg(any(test, feature = "lab"))]
 use crate::renderer_config::{RendererConfig, RendererStage};
 
 /// Reported once when the render pass that loads could not be made: the backend draws every
 /// frame in full, as with the path off.
+#[cfg(any(test, feature = "lab"))]
 pub(super) const WARN_PARTIAL_UNAVAILABLE: &str = "PartialRedrawUnavailable";
 
 /// Noted once for a swapchain of more images than the damage history reaches back
 /// (`MAX_DAMAGE_FRAMES`): every frame of it is drawn in full.
+#[cfg(any(test, feature = "lab"))]
 pub(super) const WARN_DAMAGE_HISTORY_SHORT: &str = "DamageHistoryShort";
 
 /// The time between two frame starts, in ns, from which the second frame follows a rest: the
@@ -82,14 +99,17 @@ pub(super) const WARN_DAMAGE_HISTORY_SHORT: &str = "DamageHistoryShort";
 /// shorter than the step of any animation that matters (a caret blinks at 500 ms). A frame
 /// that is late by this much ends a skip run it need not have: the cost is one probe (at least
 /// two hashed frames).
+#[cfg(any(test, feature = "lab"))]
 pub(super) const MIN_IDLE_GAP_NS: i64 = 50_000_000;
 
 /// The start of the last frame, to tell when a frame follows a rest.
+#[cfg(any(test, feature = "lab"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct IdleGap {
     last: Option<Instant>,
 }
 
+#[cfg(any(test, feature = "lab"))]
 impl IdleGap {
     /// Notes a frame starting at `now`; true when it starts [`MIN_IDLE_GAP_NS`] or more after
     /// the frame before it. The first frame follows no rest.
@@ -104,6 +124,7 @@ impl IdleGap {
 }
 
 /// The area of a pass whose region holds no pixel.
+#[cfg(any(test, feature = "lab"))]
 const ONE_PIXEL: PixelRect = PixelRect {
     x: 0,
     y: 0,
@@ -116,6 +137,7 @@ const ONE_PIXEL: PixelRect = PixelRect {
 /// retention check asks device by device whether it does (D-RENDER-20), so while the stage is in
 /// its Lab state only the lab turns it on: the config's own `On` without the override is
 /// ignored.
+#[cfg(any(test, feature = "lab"))]
 pub(super) fn partial_redraw_choice(config: &RendererConfig) -> bool {
     config.allows_lab_override() && config.is_stage_on(RendererStage::PartialRedraw)
 }
@@ -128,12 +150,14 @@ pub(super) fn partial_redraw_choice(config: &RendererConfig) -> bool {
 /// own coordinates, whether the compositor reads them in that space after a rotation is not
 /// confirmed on a device, and a wrong region leaves stale pixels. So the stage alone, and the key
 /// without the override, turn nothing on.
+#[cfg(any(test, feature = "lab"))]
 pub(super) fn incremental_present_choice(config: &RendererConfig) -> bool {
     config.incremental_present_asked() && partial_redraw_choice(config)
 }
 
 /// Whether the backend counts one `RendererStageNeeds` warning for incremental present: the lab
 /// asked for it and may ask, but partial redraw is not on, which the present's rectangles need.
+#[cfg(any(test, feature = "lab"))]
 pub(super) fn incremental_present_needs_partial_redraw(config: &RendererConfig) -> bool {
     config.incremental_present_asked()
         && config.allows_lab_override()
@@ -142,12 +166,14 @@ pub(super) fn incremental_present_needs_partial_redraw(config: &RendererConfig) 
 
 /// The `damage_pixels` of a frame report: the pixels the last app frame redrew, or `None` with
 /// partial redraw off.
+#[cfg(any(test, feature = "lab"))]
 pub(super) fn damage_pixels_of(partial: Option<&PartialRedraw>) -> Option<u64> {
     partial.map(PartialRedraw::redrawn_pixels)
 }
 
 /// The attachment of the pass that loads: the production pass's, keeping what the image holds.
 /// Its dependency is the production pass's ([`AttachmentPlan::dependency`]).
+#[cfg(any(test, feature = "lab"))]
 pub(super) fn load_attachment(format: vk::Format) -> AttachmentPlan {
     AttachmentPlan::colour_loaded(format)
 }
@@ -155,11 +181,13 @@ pub(super) fn load_attachment(format: vk::Format) -> AttachmentPlan {
 /// The frame number each swapchain image was last drawn with, from the damage tracker's
 /// [`DamageTracker::commit`]. Made for a swapchain's image count, so a new swapchain starts with
 /// every image unknown. The default holds no image, and every image reads as unknown.
+#[cfg(any(test, feature = "lab"))]
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ImageHistory {
     drawn: Vec<Option<u64>>,
 }
 
+#[cfg(any(test, feature = "lab"))]
 impl ImageHistory {
     /// A history for a swapchain of `images` images, none drawn.
     pub(super) fn new(images: usize) -> Self {
@@ -188,8 +216,10 @@ impl ImageHistory {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PassCommands {
     /// Whether the pass loads; false for the production pass, which clears by its load operation.
+    #[cfg(any(test, feature = "lab"))]
     pub load: bool,
     /// The image barrier recorded before the pass, as the uses it moves the image between.
+    #[cfg(any(test, feature = "lab"))]
     pub barrier: Option<(ImageUse, ImageUse)>,
     /// The render area.
     pub area: PixelRect,
@@ -197,6 +227,7 @@ pub(super) struct PassCommands {
     pub scissor: PixelRect,
     /// The rectangle `cmd_clear_attachments` clears with the frame's clear colour, right after
     /// the pass begins.
+    #[cfg(any(test, feature = "lab"))]
     pub clear: Option<PixelRect>,
     /// Whether the frame's batches are recorded. False for a pass that only keeps what the image
     /// holds: the look check's held frame, and a region with no pixel.
@@ -208,6 +239,7 @@ impl PassCommands {
     /// surface is a clear: the render area would reach past the framebuffer. A region with no
     /// pixel (nothing changed since the image was drawn) cannot be a render area of no pixels:
     /// the pass loads one pixel, clears nothing and draws no batch, so the image stays as it is.
+    #[cfg(any(test, feature = "lab"))]
     pub(super) fn of(plan: PassPlan, surface: (u32, u32)) -> Self {
         let PassPlan::Load(region) = plan else {
             return Self::clearing(surface);
@@ -235,6 +267,7 @@ impl PassCommands {
 
     /// The pixels this pass shades: its render area when it records the batches, 0 when it only
     /// keeps what the image holds (the held frame, a region with no pixel).
+    #[cfg(any(test, feature = "lab"))]
     pub(super) fn redrawn_pixels(&self) -> u64 {
         if self.draws {
             u64::from(self.area.w) * u64::from(self.area.h)
@@ -244,7 +277,7 @@ impl PassCommands {
     }
 
     /// The production pass over a surface of `surface` pixels.
-    fn clearing(surface: (u32, u32)) -> Self {
+    pub(super) fn clearing(surface: (u32, u32)) -> Self {
         let whole = PixelRect {
             x: 0,
             y: 0,
@@ -252,10 +285,13 @@ impl PassCommands {
             h: surface.1,
         };
         Self {
+            #[cfg(any(test, feature = "lab"))]
             load: false,
+            #[cfg(any(test, feature = "lab"))]
             barrier: None,
             area: whole,
             scissor: whole,
+            #[cfg(any(test, feature = "lab"))]
             clear: None,
             draws: true,
         }
@@ -263,6 +299,7 @@ impl PassCommands {
 
     /// The look check's held frame: the pass that loads with one pixel as its area, no clear, no
     /// batch and no barrier (the retention check records its own before the pass).
+    #[cfg(any(test, feature = "lab"))]
     pub(super) fn held() -> Self {
         Self {
             load: true,
@@ -276,12 +313,27 @@ impl PassCommands {
 }
 
 /// The render pass and the commands of a frame whose plan is `plan` on a surface of `surface`
-/// pixels. `hold` is the look check's pass for its held frame, `production` the pass that clears,
-/// and `load` the pass that loads, which exists only with partial redraw on. Every plan that
-/// cannot be carried out is a clear with the production pass: a load plan without a loading pass,
-/// and a box that does not fit. The pass and the commands always agree: the loading pass goes only
-/// with commands that load.
+/// pixels: the production pass, which clears, unless the lab has another ([`lab_pass`]).
 pub(super) fn choose_pass(
+    plan: PassPlan,
+    surface: (u32, u32),
+    passes: PassHandles,
+) -> (vk::RenderPass, PassCommands) {
+    match plan {
+        #[cfg(any(test, feature = "lab"))]
+        plan => lab_pass(plan, surface, passes),
+        #[cfg(not(any(test, feature = "lab")))]
+        PassPlan::Clear => (passes.production, PassCommands::clearing(surface)),
+    }
+}
+
+/// [`choose_pass`] with the lab's passes: `hold` is the look check's pass for its held frame,
+/// `production` the pass that clears, and `load` the pass that loads, which exists only with
+/// partial redraw on. Every plan that cannot be carried out is a clear with the production pass: a
+/// load plan without a loading pass, and a box that does not fit. The pass and the commands always
+/// agree: the loading pass goes only with commands that load.
+#[cfg(any(test, feature = "lab"))]
+fn lab_pass(
     plan: PassPlan,
     surface: (u32, u32),
     passes: PassHandles,
@@ -291,7 +343,7 @@ pub(super) fn choose_pass(
     }
     let commands = match passes.load {
         Some(_) => PassCommands::of(plan, surface),
-        None => PassCommands::of(PassPlan::Clear, surface),
+        None => PassCommands::clearing(surface),
     };
     let pass = match passes.load {
         Some(load) if commands.load => load,
@@ -304,14 +356,17 @@ pub(super) fn choose_pass(
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PassHandles {
     /// The look check's pass, for its held frame.
+    #[cfg(any(test, feature = "lab"))]
     pub hold: Option<vk::RenderPass>,
     /// The production pass, which clears.
     pub production: vk::RenderPass,
     /// The pass that loads, with partial redraw on.
+    #[cfg(any(test, feature = "lab"))]
     pub load: Option<vk::RenderPass>,
 }
 
 /// Whether `rect` lies inside a surface of `surface` pixels.
+#[cfg(any(test, feature = "lab"))]
 fn fits(rect: &PixelRect, surface: (u32, u32)) -> bool {
     rect.x.saturating_add(rect.w) <= surface.0 && rect.y.saturating_add(rect.h) <= surface.1
 }
@@ -324,6 +379,7 @@ pub(super) struct PassRequest {
 }
 
 /// The backend's partial redraw state: the one damage tracker and the render pass that loads.
+#[cfg(any(test, feature = "lab"))]
 pub(super) struct PartialRedraw {
     tracker: DamageTracker,
     /// The pass of [`load_attachment`]; null where no device made one (the tests').
@@ -335,6 +391,7 @@ pub(super) struct PartialRedraw {
     idle: IdleGap,
 }
 
+#[cfg(any(test, feature = "lab"))]
 impl PartialRedraw {
     /// The state for a backend whose swapchain format is `format`.
     ///
@@ -488,6 +545,7 @@ pub(super) struct PassTarget {
     pub render_pass: vk::RenderPass,
     pub framebuffer: vk::Framebuffer,
     /// The acquired swapchain image `framebuffer` was made for.
+    #[cfg(any(test, feature = "lab"))]
     pub image: vk::Image,
 }
 
@@ -549,10 +607,12 @@ pub(super) unsafe fn begin_pass(
     // same stage. The clear rectangle is the render area, which `cmd_clear_attachments` accepts
     // inside a pass, and attachment 0 is the pass's one colour attachment.
     unsafe {
+        #[cfg(any(test, feature = "lab"))]
         if let Some((from, to)) = commands.barrier {
             record_image_barrier(d, cmd, target.image, from, to);
         }
         d.cmd_begin_render_pass(cmd, &begin, vk::SubpassContents::INLINE);
+        #[cfg(any(test, feature = "lab"))]
         if let Some(rect) = &commands.clear {
             let attachment = vk::ClearAttachment {
                 aspect_mask: vk::ImageAspectFlags::COLOR,

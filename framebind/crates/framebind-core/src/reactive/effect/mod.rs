@@ -18,9 +18,16 @@ use super::runtime::{Kind, NodeId, with_runtime, with_runtime_of};
 ///
 /// Outside [`Runtime::enter`](super::Runtime::enter).
 pub fn effect(f: impl FnMut() + 'static) {
+    add_effect(Box::new(f));
+}
+
+/// Makes the effect and runs it. Apart from [`effect`], which is compiled for every closure, so
+/// that an app holds it once.
+#[inline(never)]
+fn add_effect(f: Box<dyn FnMut()>) {
     with_runtime(|rt| {
         let kind = Kind::Effect {
-            f: Some(Box::new(f)),
+            f: Some(f),
             seq: rt.next_seq(),
             queued: false,
         };

@@ -24,10 +24,11 @@ pub(super) use simulator::booted_simulators;
 
 use std::path::PathBuf;
 
-use super::steps::{Console, Terminal, Tools};
+use super::steps::Tools;
 use super::{Built, NEEDS_A_MAC, build_app};
 use crate::arguments::{Platform, RunOptions};
 use crate::exit::Failure;
+use crate::output::{Console, Terminal};
 use crate::system::{Invocation, Os, Status, System};
 
 /// The log subsystem the shell's `Logger` writes under (`HostLog.swift`).
@@ -59,6 +60,9 @@ pub(super) fn launch(
         Platform::IosSim => simulator::run(&run),
         Platform::Ios => device::run(&run),
         Platform::Android => unreachable!("an Android run goes to the run module"),
+        Platform::Linux | Platform::Windows => {
+            unreachable!("a desktop run goes to the desktop module")
+        }
     }
 }
 

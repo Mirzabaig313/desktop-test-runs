@@ -3,7 +3,7 @@
 //! `zxdg_decoration_manager_v1` offers them, the app's own frame elsewhere: `decoration_client`),
 //! and the event loop that runs them with the driver.
 //!
-//! Every `Dispatch::event` body runs inside [`guard_dispatch`] (desktop spec §14.9): a panic in
+//! Every `Dispatch::event` body runs inside [`guard_dispatch`]: a panic in
 //! one is logged and closes the window, since the app's state is not trusted after it.
 //! `libwayland-client`'s C dispatcher only queues the events; `EventQueue::dispatch_pending`
 //! runs the bodies from Rust. Each decodes its event into plain numbers and hands them to the

@@ -6,7 +6,7 @@ use std::ptr::NonNull;
 
 use super::AssetCalls;
 
-// `AASSET_MODE_STREAMING`, as the images spec (§12.2) asks: `BUFFER` mode may inflate a compressed
+// `AASSET_MODE_STREAMING`, not `BUFFER`: `BUFFER` mode may inflate a compressed
 // asset whole into an unwiped platform buffer before the length check (unchecked in the platform
 // source).
 const _: () = assert!(ndk_sys::AASSET_MODE_STREAMING == 2);

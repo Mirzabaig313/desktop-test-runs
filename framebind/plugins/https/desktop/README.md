@@ -47,6 +47,11 @@ A Linux app's package names libcurl as a dependency (`libcurl4` on Debian and Ub
 - The connect bound covers the name lookup, TCP and the TLS handshake; the deadline covers the
   whole request. On Windows, through a proxy, the connect bound can end when the proxy is reached.
 - The body cap counts the bytes after a compressed body is decoded, while they are read.
+- A body no longer than the length its response names is built in one buffer. One with no named
+  length (HTTP/2 without `Content-Length`, or chunked), or longer once decoded, goes on in pieces of
+  64 KiB that are moved into one buffer at the end, and each piece is given back once it is copied.
+  How soon the system gets that memory is the allocator's choice: on Linux with glibc a process can
+  hold up to twice such a body until the app drops the response.
 - The response's header lines are capped at 300 KiB.
 - A call blocks one of the host's pool threads until its request ended, so at most the half's
   concurrency (2 by default, 1 to 8) requests run at once.
@@ -123,18 +128,41 @@ A Linux app's package names libcurl as a dependency (`libcurl4` on Debian and Ub
   is not kept. The half adds `Content-Length: 0` to a request with no body that is not a `GET`.
   There is no `User-Agent`. A kept `Content-Length` or `Content-Encoding` can be missing after a
   body WinHTTP decoded.
-- **A request with a body is sent once.** The half hands WinHTTP the body piece by piece, 64 KiB at a
-  time, so WinHTTP never has a body to send again. Every method but `GET` goes out on a new
-  connection that is closed after, since a request can go out again when a kept connection is dead.
-  WinHTTP's own retries are turned off where Windows takes that setting. A request that goes out again all
-  the same, once all of it was out, is answered `HttpsError::Io`.
+- **A request with a body is sent once.** The half hands WinHTTP the body piece by piece, 64 KiB at
+  a time, so WinHTTP never has a body to send again. Every method but `GET` goes through a WinHTTP
+  session that no `GET` uses and asks for a connection that is closed after, since a request can go
+  out again when a kept connection is dead. WinHTTP's own retries are turned off where Windows takes
+  that setting. When WinHTTP reports that it sends such a request again all the same, once all of it
+  was out, the half closes it in that report and answers `HttpsError::Io`.
 - **A `GET` can go out twice.** When the server closed a kept connection and answers nothing, WinHTTP
-  sends the `GET` again on Windows Server 2022, and reports an error on 2025. There the half sends it
-  once more, on a new connection and within the same deadline.
-- **Kept connections.** WinHTTP shares connections between all its users in one process, so the half
-  keeps a `GET`'s connection only on a Windows that can keep a write off it: with a pool of its own
-  for each session, or with a request that asks for a connection by a mark. On an older one every
-  request makes a connection.
+  can send the `GET` again by itself, or report an error. The half then sends it once more, within
+  the same deadline and asking for a new connection.
+- **Kept connections.** The half keeps a `GET`'s connection for the next `GET` only where a write is
+  kept off it. Windows 11 and Windows Server 2025 have options for that, which Microsoft documents:
+  a request that asks for a connection by a mark, or a pool of connections for each session. Windows
+  10 from 2004 on and Windows Server 2022 have neither; there the separate sessions keep reads and
+  writes apart, which is measured (on Windows 10 2004 and 20H2 and on Server 2022) and not
+  documented. Microsoft says that Windows 10 2004 to 22H2 have
+  [the same system files](https://support.microsoft.com/help/5015684). On Windows 10 1809 to 1909
+  and Windows Server 2019 sessions share their connections, so the half keeps none: each request
+  first pays one round trip to the server for TCP and one or two for TLS 1.2.
+- **A write that would go out on a kept connection.** On every Windows 10 and on Windows Server 2019
+  and 2022 the half reads WinHTTP's reports of each write. When WinHTTP is about to send
+  one on a connection it did not make for it, the half closes the write in that report, answers
+  `HttpsError::Io` and does not send it again. As with every `HttpsError::Io`, the server may have
+  got it: a close asks WinHTTP to stop, and Microsoft says that the send can complete all the same.
+  Through a proxy, the request for the tunnel has left by then; it names the server's host and
+  port. The half itself leaves a write no such connection.
+- **A write that ends while its connection is being made**, by a timeout or a cancel. WinHTTP can
+  finish that connection and hand it to a later request. So a session for writes has one call at a
+  time and is closed when that call got no whole response; the next write goes through another. That
+  one pays for a new session, and can pay for a whole TLS handshake where the one before could have
+  resumed.
+- **Windows 10 1809 to 1909 and Windows Server 2019: a write can fail for a connection it did not
+  make.** Sessions share connections there. A library of the app that uses WinHTTP too, with the
+  same server, can leave one that a write of the half is given, and so can a request of the half
+  that ended while its connection was being made. The write then fails as above, with `HttpsError::Io`,
+  and the app decides whether to send it again.
 - **An address that does not answer.** WinHTTP tries a server's addresses one after the other. Each
   gets half of the connect bound, and a first IPv6 address 300 ms where Windows knows that setting.
 - **A body cut short** of its `Content-Length` is `HttpsError::Io`. Three kinds of body have no length
@@ -189,7 +217,9 @@ RUSTFLAGS="--cfg framebind_lab" cargo test -p framebind-plugin-https-desktop --t
 ```
 
 Run them on two versions, Windows Server 2022 and 2025: the settings they know can differ, and with
-them the paths a run takes. Neither stands for a Windows 10, on which no run is recorded.
+them the paths a run takes. For Windows 10 the containers of Windows Server 2019 (1809), 1909, 2004
+and 20H2 run the `winhttp`, `once`, `given_up` and `other_user` tests; on the first two without
+`ten_reads_use_one_connection_and_ten_writes_ten`, since the half keeps no connection there.
 
 Each loopback test puts its server's certificate among the current user's trusted roots with
 `certutil` and takes it away when it ends; Windows can ask at the screen to confirm each, and
@@ -204,8 +234,9 @@ was killed leaves its certificate with no such line; the next run takes it away 
 
 ## Repository-only tests
 
-The package leaves out `tests/public_api.rs` and `tests/loopback/`, which read files from the rest
-of the Framebind repository. They run there.
+The package leaves out `tests/public_api.rs`, `tests/loopback/` and `tests/direct/`, which read files
+from the rest of the Framebind repository. They run there. `tests/direct/` is a measurement: the half
+beside a direct call of libcurl or WinHTTP, in turns, against the loopback server.
 
 ## Licence
 

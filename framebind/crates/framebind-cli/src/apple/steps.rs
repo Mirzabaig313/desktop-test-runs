@@ -10,31 +10,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::exit::Failure;
-use crate::output;
+use crate::output::Console;
 use crate::system::{Captured, ErrorTo, Invocation, System};
 use crate::tools;
-
-/// Where the build's own lines go: standard output for the progress lines and the result,
-/// standard error for `-v`'s command lines. Tests give it two strings.
-pub(crate) trait Console {
-    /// Writes `text` to standard output.
-    fn out(&self, text: &str) -> Result<(), Failure>;
-    /// Writes `text` to standard error.
-    fn err(&self, text: &str);
-}
-
-/// The terminal: the tool's own standard output and error.
-pub(crate) struct Terminal;
-
-impl Console for Terminal {
-    fn out(&self, text: &str) -> Result<(), Failure> {
-        output::write_out(text)
-    }
-
-    fn err(&self, text: &str) {
-        output::write_error(text);
-    }
-}
 
 /// The Mac's own tools a route runs, each found on the absolute `PATH` entries (`PlistBuddy` also
 /// in `/usr/libexec`).

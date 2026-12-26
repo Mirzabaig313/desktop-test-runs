@@ -4,6 +4,8 @@
 //! the lookups use, so the expected path and the fake's file are one key on the Mac and on
 //! Windows alike.
 
+mod windows;
+
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 

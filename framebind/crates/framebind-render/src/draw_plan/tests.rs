@@ -1,9 +1,11 @@
 use std::cell::Cell;
 
+use super::lab::{LabUser, LabUsers, lab_passes_run, skipped_for_layout};
 use super::*;
 use crate::color::Rgba;
 use crate::damage::{DamageTracker, FrameFacts, Region};
 use crate::geometry::{Rect, Size};
+use crate::picture_plan::PictureStamps;
 use crate::renderer_config::RendererConfig;
 use crate::scene::{ColorGlyph, Glyph, Line, Quad, Scene, Shadow};
 use crate::test_support::rect;
@@ -421,6 +423,7 @@ fn a_picture_batch_takes_its_own_number() {
         texture: crate::backend::TextureSlot::new(0),
         generation: 0,
         opaque: true,
+        secret: false,
     });
     glyph(&mut scene, 50.0, 0.0);
     let frame = Frame::split(scene, FrameOrdering::Depth);
@@ -1112,7 +1115,11 @@ fn a_glass_batch_splits_by_layer_and_form() {
         atlas_uploaded: false,
     };
     let mut glass = GlassPlan::new();
-    glass.make(&scene, facts, &mut BackdropKeys::new());
+    glass.make(
+        (&scene, &PictureStamps::ALL),
+        facts,
+        &mut BackdropKeys::new(),
+    );
     let form = GlassForm::Pass(&glass);
     let steps = |counts: [u32; ARRAYS], layout: FrameLayout| {
         let routes = LineRoutes::new();
@@ -1203,7 +1210,11 @@ fn a_depth_frame_pushes_the_stamped_numbers() {
         atlas_uploaded: false,
     };
     let mut glass = GlassPlan::new();
-    glass.make(&scene, facts, &mut BackdropKeys::new());
+    glass.make(
+        (&scene, &PictureStamps::ALL),
+        facts,
+        &mut BackdropKeys::new(),
+    );
     let form = GlassForm::Pass(&glass);
     let mut bytes = vec![0; 1 << 20];
     let mut runs = Vec::new();
@@ -1267,6 +1278,7 @@ fn picture(scene: &mut Scene, x: f32, y: f32, slot: u32) {
         texture: TextureSlot::new(slot),
         generation: 1,
         opaque: false,
+        secret: false,
     });
 }
 
@@ -1439,6 +1451,7 @@ fn a_slot_past_the_bound_still_warns() {
                 texture: slot,
                 generation: p.generation,
                 opaque: p.opaque,
+                secret: p.secret,
             };
             Clipped {
                 item,

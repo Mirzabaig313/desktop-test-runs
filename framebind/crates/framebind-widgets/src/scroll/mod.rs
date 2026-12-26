@@ -1,5 +1,5 @@
 //! The scroll view: a clipping viewport over one content box that drags, flings and bounces
-//! at its edges (spec §5: platform-like fling and overscroll).
+//! at its edges, with the platform's fling and overscroll.
 //!
 //! The offset is a paint translation of the content ([`BuildCx::bind_transform`]), so
 //! scrolling repaints but never lays out again. Time comes only from the pointer events, the

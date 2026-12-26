@@ -986,7 +986,7 @@ fn spring_step_matches_the_animated_spring() {
     assert_eq!(soft.angular_frequency(), 5.0, "stiffness clamped to 25");
 }
 
-// ---- the first frame after idle (O-M23) ----
+// ---- the first frame after idle ----
 
 #[test]
 fn event_started_spring_moves_on_its_first_frame() {
@@ -1269,7 +1269,7 @@ fn a_timer_from_a_call_reaches_that_calls_handles_with_try_set() {
     );
 }
 
-/// Fix round 3 (Task 6): a ticker that sleeps between calls (a stepped animation) is called
+/// A ticker that sleeps between calls (a stepped animation) is called
 /// at its interval, not every frame: the frame of each call is drawn (with nothing else
 /// changed); between calls it asks for no frame, and the app reports its wake time as the
 /// next deadline. `start` does not wake it early; returning false stops it, and `stop` drops
@@ -1363,7 +1363,7 @@ fn a_sleeping_ticker_runs_at_its_interval_not_every_frame() {
     assert_eq!(calls.borrow().len(), n + 1);
 }
 
-/// Fix round 4 (Task 6): a frame whose ticker panicked, while another ticker ran and went on
+/// A frame whose ticker panicked, while another ticker ran and went on
 /// to sleep, leaves nothing behind that would draw the next frame with nothing changed.
 #[test]
 fn a_panicking_ticker_leaves_no_frame_to_draw_after_it() {
@@ -1448,7 +1448,7 @@ fn sleepers() -> (App, [Sleeper; 2]) {
     (app, made)
 }
 
-/// Fix round 4: the sleeping ticker's edges.
+/// The sleeping ticker's edges.
 #[test]
 fn sleeping_tickers_wake_at_the_earliest_deadline_and_replace_sleeps() {
     let (mut app, [a, b]) = sleepers();
@@ -1604,7 +1604,7 @@ fn waking_at(wake: Rc<Cell<i64>>, calls: Rc<Cell<u32>>) -> Ticker {
     t
 }
 
-/// O-24: `sleep_until` wakes at the exact nanosecond given, where a delay in f32 ms would
+/// `sleep_until` wakes at the exact nanosecond given, where a delay in f32 ms would
 /// round by a few ns at a large frame time.
 #[test]
 fn sleep_until_wakes_at_the_exact_time() {
@@ -1631,7 +1631,7 @@ fn sleep_until_wakes_at_the_exact_time() {
     assert_eq!(app.next_deadline_ns(), Some(1_666_666_666));
 }
 
-/// O-24: outside a frame the wake time is already absolute: it does not count from the next
+/// Outside a frame the wake time is already absolute: it does not count from the next
 /// frame as `sleep` does. A time already past wakes it at the next frame. Stopped, it does
 /// nothing.
 #[test]

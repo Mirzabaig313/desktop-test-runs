@@ -1,4 +1,4 @@
-//! The Windows host's log sink (desktop spec §14.10): each line goes to standard error when the
+//! The Windows host's log sink: each line goes to standard error when the
 //! process has one, so a console, `framebind run` and the check run read it, and to the debugger's
 //! output (`OutputDebugStringW`) always, which a debugger or DebugView shows, also for a release
 //! build linked for the `windows` subsystem, which has no standard error. No file is written.

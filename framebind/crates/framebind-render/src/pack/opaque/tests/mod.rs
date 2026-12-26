@@ -770,6 +770,7 @@ fn each_picture_takes_its_own_number() {
         texture: crate::backend::TextureSlot::new(0),
         generation: 0,
         opaque: false,
+        secret: false,
     };
     let ink = |x: f32| Glyph {
         bounds: rect(x, 0.0, 8.0, 8.0),

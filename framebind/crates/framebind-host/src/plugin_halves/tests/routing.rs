@@ -116,7 +116,10 @@ fn held_calls_go_through_the_router() {
         "sent by the router"
     );
     host.set_counting_wake();
-    assert!(host.deliver_after_wake());
+    // The first wake can be for the other channel's answer alone.
+    while replies.borrow().is_empty() {
+        host.deliver_after_wake();
+    }
     assert_eq!(bytes(&replies), [Ok(vec![6])]);
 }
 

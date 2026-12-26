@@ -339,6 +339,49 @@ fn publishing_reads_the_workspace_version() {
     }
 }
 
+/// The limits of a window title and an app id, which `framebind-desktop.properties` is read with,
+/// against the ones the desktop hosts check at start and `app!` checks at compile time.
+#[test]
+fn identity_limits_match_the_desktop_hosts() {
+    let host = "crates/framebind-host/src/app_config/identity/mod.rs";
+    let tool = "crates/framebind-cli/src/pins/mod.rs";
+    for name in ["MAX_WINDOW_TITLE_BYTES", "MAX_APP_ID_BYTES"] {
+        let line = format!("const {name}: usize = ");
+        let pinned = between(tool, &source(tool), &line, ";").unwrap_or_else(|why| panic!("{why}"));
+        expect_equal(
+            host,
+            name,
+            between(host, &source(host), &line, ";"),
+            &pinned,
+        );
+    }
+}
+
+/// The libraries a Linux program may need: the tool's list and the one of the script that builds the
+/// gallery.
+#[test]
+fn linux_libraries_match_the_desktop_script() {
+    let script = "scripts/build-desktop.sh";
+    let tool = "crates/framebind-cli/src/pins/mod.rs";
+    let listed = between(script, &source(script), "allowed_libraries=(", ")")
+        .unwrap_or_else(|why| panic!("{why}"));
+    let text = source(tool);
+    let (_, after) = text
+        .split_once("const LINUX_LIBRARIES: [&str; 5] = [")
+        .unwrap_or_else(|| panic!("{tool}: no LINUX_LIBRARIES"));
+    let (pinned, _) = after.split_once(']').expect("the list ends");
+    let sorted = |text: &str, ends: &[char]| {
+        let mut names: Vec<String> = text
+            .split(ends)
+            .filter(|name| !name.trim().is_empty())
+            .map(|name| name.trim().trim_matches('"').to_owned())
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(sorted(&listed, &[' ']), sorted(pinned, &[',']));
+}
+
 /// Whether one line of `text`, without its indent, is exactly `wanted`.
 fn has_line(text: &str, wanted: &str) -> bool {
     text.lines().any(|line| line.trim() == wanted)
@@ -377,6 +420,81 @@ fn template_profiles_match_the_workspace() {
             (Err(message), _) | (_, Err(message)) => panic!("{message}"),
         }
     }
+}
+
+/// The crates the workspace builds for size that no new app holds: the gallery and its example, the
+/// Glass look, the motion helpers and the plugins. An app that takes one adds its line by hand.
+const SIZED_CRATES_NOT_IN_A_NEW_APP: [&str; 10] = [
+    "framebind-gallery",
+    "framebind-gallery-android",
+    "framebind-look-glass",
+    "framebind-motion",
+    "framebind-plugin-connectivity",
+    "framebind-plugin-demo",
+    "framebind-plugin-file-picker",
+    "framebind-plugin-https",
+    "framebind-plugin-live-update",
+    "framebind-widget-pack-example",
+];
+
+/// The crates with a release profile of their own in manifest `text`, sorted.
+fn sized_crates(text: &str) -> Vec<&str> {
+    let mut names: Vec<&str> = text
+        .lines()
+        .filter_map(|line| {
+            line.trim()
+                .strip_prefix("[profile.release.package.")?
+                .strip_suffix(']')
+        })
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// The crates built for size: every one of the workspace is in the template with the same lines, or
+/// is named above as one no new app holds. `tests/template.rs` proves that a new app holds each
+/// crate the template names.
+#[test]
+fn template_sizes_the_crates_the_workspace_does() {
+    let template = "crates/framebind-cli/src/create/templates/Cargo.toml.in";
+    let template_text = source(template);
+    let workspace_text = source("Cargo.toml");
+    let sized = sized_crates(&template_text);
+    assert!(!sized.is_empty(), "{template} sizes no crate");
+    let mut wanted = [&sized[..], &SIZED_CRATES_NOT_IN_A_NEW_APP].concat();
+    wanted.sort_unstable();
+    assert_eq!(
+        sized_crates(&workspace_text),
+        wanted,
+        "Cargo.toml sizes these crates; {template} and SIZED_CRATES_NOT_IN_A_NEW_APP name the \
+         second list"
+    );
+    for name in sized {
+        let header = format!("[profile.release.package.{name}]");
+        assert_eq!(
+            section(template, &template_text, &header),
+            section("Cargo.toml", &workspace_text, &header),
+            "{template}: {header} differs from Cargo.toml's"
+        );
+    }
+}
+
+/// `doctor`'s Windows sentences say that apps draw with Vulkan alone, as the Windows host's
+/// `make_backend` does.
+#[test]
+fn doctor_names_the_windows_renderers() {
+    let host = source("crates/framebind-windows/src/backend_choice/mod.rs");
+    let direct3d_is_refused = has_line(
+        &host,
+        "BackendChoice::Direct3D11 | BackendChoice::Warp => Err(Refusal::NotBuilt),",
+    );
+    let doctor = "crates/framebind-cli/src/doctor/windows.rs";
+    let says_vulkan_only = source(doctor).contains("draw with Vulkan only");
+    assert_eq!(
+        says_vulkan_only, direct3d_is_refused,
+        "{doctor}: DIRECT3D_FOUND, DIRECT3D_MISSING, VULKAN_MISSING and DRIVERS_MISSING do \
+         not say what the Windows host's make_backend draws with"
+    );
 }
 
 /// The app `framebind create app --offline` writes into a new temporary folder, so a test reads

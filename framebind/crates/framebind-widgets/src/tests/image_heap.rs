@@ -182,7 +182,7 @@ fn an_image_element_steady_frame_allocates_nothing() {
 
 #[test]
 fn pictures_drawn_by_elements_allocate_nothing() {
-    // Thirty pictures on screen, the review's count for rule 11.
+    // Thirty pictures on screen.
     let mut screen = screen(30, 30);
     screen.settle(30);
     let app = &mut screen.app;

@@ -2,6 +2,8 @@
 //! reference; and, with no device, what its passes, pipelines and device checks are made of.
 
 #[cfg(target_os = "linux")]
+mod again;
+#[cfg(target_os = "linux")]
 mod damage;
 #[cfg(target_os = "linux")]
 mod depth;
@@ -9,6 +11,8 @@ mod depth;
 mod frames;
 #[cfg(target_os = "linux")]
 mod life;
+#[cfg(target_os = "linux")]
+mod photos;
 mod plans;
 #[cfg(target_os = "linux")]
 mod random;

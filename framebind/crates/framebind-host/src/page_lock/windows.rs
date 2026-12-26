@@ -1,5 +1,5 @@
-//! The page lock's kernel calls on Windows: `VirtualLock` and `VirtualUnlock` (desktop spec
-//! §14.3). A page is locked once however often it is asked, and `VirtualUnlock` of a page that is
+//! The page lock's kernel calls on Windows: `VirtualLock` and `VirtualUnlock`.
+//! A page is locked once however often it is asked, and `VirtualUnlock` of a page that is
 //! not locked fails, so the book's count (`PageBook`) holds as it does for `mlock`: a page is
 //! unlocked only when its count reaches zero.
 //!

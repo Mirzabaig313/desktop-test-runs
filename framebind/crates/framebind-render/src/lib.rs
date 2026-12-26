@@ -81,6 +81,8 @@ mod warnings;
 #[cfg(test)]
 mod alloc_count;
 #[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
+mod glass_photos;
+#[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
 mod glass_scenes;
 mod identity;
 #[cfg(test)]

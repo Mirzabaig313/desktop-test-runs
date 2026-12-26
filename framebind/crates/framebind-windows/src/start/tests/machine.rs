@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use framebind_core::FlingCurve;
 use framebind_host::AppConfig;
+use framebind_host::driver::BackendChoice;
 use framebind_host::driver::{Driver, start_core};
 use framebind_host::host::Log;
-use framebind_host::lab_property::BackendChoice;
 use framebind_host::testing::{FakeBackend, WAIT, lines, recording_log};
 use framebind_render::backend::{
     Backend, FramePacket, FrameStats, Purge, RenderBackend, RenderError, Warning,

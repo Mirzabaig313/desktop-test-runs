@@ -17,7 +17,9 @@ use super::{ReferenceAtlases, rect_of};
 use crate::backend::{MAX_PICTURE_TEXTURES, PictureUpload, TextureSlot, TextureUpload, wipe_vec};
 use crate::clip::snap_clip;
 use crate::instances::PictureInstance;
-use crate::picture_plan::PicturePlan;
+#[cfg(any(test, feature = "glass"))]
+use crate::picture_plan::PictureStamps;
+use crate::picture_plan::{PicturePlan, StampBook};
 use crate::scene::Scene;
 
 /// The two colour forms, shared with the backends: the reference draws form U unless a test asks
@@ -66,6 +68,7 @@ pub(crate) struct ReferencePictures {
     plan: PicturePlan,
     /// One entry for each slot, made once.
     textures: Vec<Option<PictureTexture>>,
+    stamps: StampBook,
     form: PictureForm,
 }
 
@@ -74,6 +77,7 @@ impl Default for ReferencePictures {
         Self {
             plan: PicturePlan::default(),
             textures: (0..MAX_PICTURE_TEXTURES).map(|_| None).collect(),
+            stamps: StampBook::default(),
             form: PictureForm::default(),
         }
     }
@@ -114,14 +118,24 @@ impl ReferencePictures {
                     height: *height,
                     texels: mem::take(pixels),
                 });
+                self.stamps.filled(*slot);
             }
-            PictureUpload::Release { slot } => self.textures[slot.index() as usize] = None,
+            PictureUpload::Release { slot } => {
+                self.textures[slot.index() as usize] = None;
+                self.stamps.emptied(*slot);
+            }
         }
     }
 
     /// The texture of `slot`, or `None` while it has none.
     pub(crate) fn texture(&self, slot: TextureSlot) -> Option<&PictureTexture> {
         self.textures.get(slot.index() as usize)?.as_ref()
+    }
+
+    /// The number of the picture in each slot.
+    #[cfg(any(test, feature = "glass"))]
+    pub(crate) fn stamps(&self) -> &PictureStamps {
+        self.stamps.now()
     }
 
     /// How many slots hold a texture.
@@ -182,9 +196,9 @@ fn shading<'a>(
 
 /// Picture `i` of `scene` (`at` is the index and its instance) drawn with the clip tested per
 /// pixel and its coordinates as `coordinates` says. The position routing draws through the
-/// target's pass, as every kind's position variant does; no picture shader has a backdrop
-/// variant, so in a glass backdrop it is the main pass's maths at the surface position each
-/// target pixel maps to.
+/// target's pass, as every kind's position variant does: in a glass backdrop it is the main pass's
+/// maths at the surface position each target pixel maps to, which is what the picture shader's
+/// backdrop variant computes.
 pub(super) fn draw(
     target: &mut Target,
     scene: &Scene,

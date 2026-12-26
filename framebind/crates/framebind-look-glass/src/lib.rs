@@ -31,6 +31,13 @@
 //! and the surface is a plain fill, and Increase Contrast also gives it a 1 dp border. In a window that
 //! is not the active one ([`Env::window_active`](framebind_core::Env::window_active)) the glass is
 //! macOS's own there: one blur under a tone, with no lens, no rim light and no shadow of its own.
+//! Its accents, an app's too, are grey there, as AppKit's are: filled buttons, selected rows, chips,
+//! switches, boxes, sliders, the accent as text; a danger button reads as disabled, a sidebar's rows
+//! are dimmer and no focus ring is drawn; a focused field's border stays, in grey. They change in
+//! one frame, with no animation. A control of the app's own that takes its colours from the theme
+//! follows with no code; one that sets no [`Visual::focus_ring`](framebind_core::Visual::focus_ring)
+//! keeps the core's black or white ring. Only the native Mac's host reports such a window, and
+//! not one that is still the main window behind a sheet or a panel.
 //!
 //! An app's accent goes through [`Look::with_accent`](framebind_widgets::Look::with_accent): it
 //! replaces `Primary` and `PrimaryFill`, and the focus ring, the pressed fill and a sidebar's

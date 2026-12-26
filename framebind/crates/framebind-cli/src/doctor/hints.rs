@@ -3,8 +3,11 @@
 //! or a value it read. An `sdkmanager` line takes no `--sdk_root`: the `sdkmanager` in the
 //! SDK's `cmdline-tools/latest/bin` installs into its own SDK.
 
-use crate::pins::{CARGO_NDK_VERSION, FRAMEWORK_VERSION, RUST_VERSION};
+use crate::pins::{
+    CARGO_NDK_VERSION, FRAMEWORK_VERSION, LINUX_TARGETS, RUST_VERSION, WINDOWS_TARGETS,
+};
 use crate::system::Os;
+use crate::tools::windows::Processor;
 
 /// Rust's installer is missing.
 pub(super) fn rustup(os: Os) -> String {
@@ -187,6 +190,88 @@ pub(super) fn manifest() -> String {
 /// The Apple settings cannot be read; the row names the line or the key.
 pub(super) fn apple_settings() -> String {
     "Edit framebind-apple.properties as the line above says".to_owned()
+}
+
+/// The desktop settings cannot be read; the row names the line or the key.
+pub(super) fn desktop_settings() -> &'static str {
+    "Edit framebind-desktop.properties as the line above says"
+}
+
+/// The Rust toolchain's own triple is none a Linux app is built for.
+pub(super) fn linux_target() -> String {
+    format!(
+        "Use a rustup toolchain whose host is {}",
+        LINUX_TARGETS.join(" or ")
+    )
+}
+
+/// No `cc` on `PATH` (the Fedora and Arch names are not checked).
+pub(super) fn c_compiler() -> &'static str {
+    "Install a C compiler: sudo apt install gcc, or sudo dnf install gcc, or sudo pacman -S gcc"
+}
+
+/// No Wayland session.
+pub(super) fn wayland_session() -> &'static str {
+    "Log in to a Wayland session (GNOME and KDE offer one at the login screen)"
+}
+
+/// Libraries of the system are missing: `packages` that hold them, by their Debian names.
+pub(super) fn linux_packages(packages: &[&str]) -> String {
+    format!(
+        "sudo apt install {} (the names of Debian and Ubuntu)",
+        packages.join(" ")
+    )
+}
+
+/// No Vulkan driver for a graphics card.
+pub(super) fn vulkan_driver() -> &'static str {
+    "Install your GPU's Vulkan driver (Mesa: mesa-vulkan-drivers)"
+}
+
+/// No font on a Linux machine.
+pub(super) fn linux_fonts() -> &'static str {
+    "Install fonts: sudo apt install fonts-noto-core"
+}
+
+/// This Windows is older than the oldest an app runs on.
+pub(super) fn windows_version() -> String {
+    format!("{FRAMEWORK_VERSION} apps need Windows 10 version 1809 or newer")
+}
+
+/// The Rust toolchain is for a processor no Windows app is built for.
+pub(super) fn windows_target() -> String {
+    format!(
+        "Use a rustup toolchain whose host is {}",
+        WINDOWS_TARGETS.join(" or ")
+    )
+}
+
+/// The C++ build tools for `processor` are missing. The workload brings those for x64; the ones
+/// for ARM64 are a component to select beside it.
+pub(super) fn cpp_build_tools(processor: Processor) -> &'static str {
+    match processor {
+        Processor::X64 => {
+            "Install Visual Studio Build Tools with Desktop development with C++ \
+             (https://visualstudio.microsoft.com/downloads/), then open a new terminal"
+        }
+        Processor::Arm64 => {
+            "Install Visual Studio Build Tools with Desktop development with C++ and the MSVC \
+             Build Tools for ARM64/ARM64EC (https://visualstudio.microsoft.com/downloads/), then \
+             open a new terminal"
+        }
+    }
+}
+
+/// No Windows SDK an app can be linked with.
+pub(super) fn windows_sdk() -> &'static str {
+    "Install Visual Studio Build Tools with Desktop development with C++ and the Windows SDK \
+     selected (https://visualstudio.microsoft.com/downloads/), then open a new terminal"
+}
+
+/// The Windows SDK Rust links with lacks the libraries for this processor.
+pub(super) fn windows_sdk_libraries() -> &'static str {
+    "Add the libraries for this processor to the newest Windows SDK with its installer, or remove \
+     that version"
 }
 
 /// `gradlew` is there without the executable bit (macOS and Linux).

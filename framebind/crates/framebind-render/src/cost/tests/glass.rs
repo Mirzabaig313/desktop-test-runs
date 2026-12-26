@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::glass::read_reach_px;
+use crate::picture_plan::PictureStamps;
 use crate::scene::{Glass, Kind};
-use crate::test_support::{glass_at, push_glass_or_quad};
+use crate::test_support::{glass_at, picture_at, push_glass_or_quad};
 
 const BAR: Rect = Rect {
     x: 200.0,
@@ -134,6 +135,15 @@ fn earlier_layers_and_kinds_fill_the_backdrop() {
 }
 
 #[test]
+fn a_picture_fills_the_backdrop() {
+    let mut s = Scene::default();
+    s.push_picture(picture_at(BAR));
+    s.push_picture(picture_at(Rect { y: 2000.0, ..BAR }));
+    s.push_glass(glass_at(BAR));
+    assert_eq!(s.cost(SURFACE).glass.backdrop_instances, 1);
+}
+
+#[test]
 fn own_shadow_stays_out_of_backdrop() {
     // The glass's own shadow draws in its layer, under it: not in its backdrop.
     let mut s = Scene::default();
@@ -246,7 +256,7 @@ fn glass_that_runs_costs_no_quad() {
     };
     let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
     let mut cost = || {
-        plan.make(&s, facts, &mut keys);
+        plan.make((&s, &PictureStamps::ALL), facts, &mut keys);
         keys.commit();
         s.cost_routed(SURFACE, ClipRouting::FragmentTest, GlassForm::Pass(&plan))
     };

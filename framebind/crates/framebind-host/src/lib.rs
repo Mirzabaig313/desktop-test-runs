@@ -21,6 +21,14 @@
 //! [version promise](framebind_core#what-is-promised). Everything else here, and the methods whose doc
 //! says so, is for Framebind's own crates and may change in any release.
 //!
+//! # The lab
+//!
+//! The Cargo feature `lab` holds what Framebind's own galleries measure with: the lab property and
+//! its channels, the lab screens, and the renderer's checks (`framebind-render`'s feature of that
+//! name). It is off by default, and an app leaves it off: then no such property, variable or
+//! argument is read, whatever the app's config says. On, a config still has to allow the lab
+//! override (`RendererConfig::with_lab_override`) before anything of it is read.
+//!
 //! # How it is built on
 //!
 //! A platform host crate builds on this one. `framebind-android` adds the JNI entry points, the
@@ -32,9 +40,9 @@
 //! Outside tests, `unsafe` in this crate is in `mapped_file/mmap/mod.rs` (`mmap`),
 //! `page_lock/windows.rs` (`VirtualLock`, `VirtualUnlock`, the working set's calls),
 //! `thread_name/mod.rs` (`prctl`, on Android only), `zero_on_free/mod.rs` (the allocator's
-//! `GlobalAlloc` impl) and `testing.rs` (the counting allocator's `GlobalAlloc` impl, which only a
-//! test binary installs). `handles/mod.rs` holds `register`, an `unsafe fn` whose duty is stated
-//! there.
+//! `GlobalAlloc` impl), `zero_on_free/huge_pages.rs` (`madvise`, on Linux only) and `testing.rs`
+//! (the counting allocator's `GlobalAlloc` impl, which only a test binary installs).
+//! `handles/mod.rs` holds `register`, an `unsafe fn` whose duty is stated there.
 
 // Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
 // `const { .. }`: the macro expands to the OS-key implementation there and the lint misreads
@@ -57,6 +65,7 @@ pub mod files;
 pub mod handles;
 pub mod host;
 pub mod key_codes;
+#[cfg(any(test, feature = "lab"))]
 pub mod lab_property;
 pub mod mapped_file;
 pub mod page_lock;
@@ -78,7 +87,9 @@ pub mod utf16;
 pub mod vsync_arm;
 mod zero_on_free;
 
-pub use app_config::{AppConfig, LabScreen, ZeroOnFreeChoice};
+#[cfg(any(test, feature = "lab"))]
+pub use app_config::LabScreen;
+pub use app_config::{AppConfig, ZeroOnFreeChoice};
 pub use zero_on_free::ZeroOnFree;
 
 #[cfg(test)]

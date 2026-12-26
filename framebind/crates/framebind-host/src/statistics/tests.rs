@@ -42,7 +42,7 @@ fn clear_empties_the_window() {
     assert_eq!(s.summary(), None);
 }
 
-/// O-157: the `frames=` line is logged in a build with debug assertions, and in a release
+/// The `frames=` line is logged in a build with debug assertions, and in a release
 /// build only when the system property reads exactly `1`.
 #[test]
 fn frame_stats_are_logged_in_a_debug_build_or_when_asked() {

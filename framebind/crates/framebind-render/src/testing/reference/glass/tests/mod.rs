@@ -8,6 +8,8 @@ mod frames;
 mod kept;
 mod partial;
 mod pass;
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+mod pictures;
 mod reads;
 mod strips;
 

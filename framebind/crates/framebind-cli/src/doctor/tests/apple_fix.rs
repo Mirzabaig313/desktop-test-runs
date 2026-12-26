@@ -103,7 +103,7 @@ fn fix_adds_the_missing_apple_targets_and_nothing_else() {
     );
     assert!(
         run.printed.contains(
-            "runs these commands, in order:\n  rustup target add --toolchain 1.100.1 \
+            "runs these commands, in order:\n  rustup target add --toolchain 1.101.0 \
              aarch64-apple-ios aarch64-apple-ios-sim\nRun these commands? [y/N] "
         ),
         "{}",
@@ -203,7 +203,7 @@ fn a_missing_toolchain_installs_the_apple_targets_with_it_on_a_mac() {
     machine.fake.answer(
         &program,
         &["toolchain", "list"],
-        Captured::exited(0, "1.100.1-aarch64-apple-darwin\n", ""),
+        Captured::exited(0, "1.101.0-aarch64-apple-darwin\n", ""),
     );
     machine.fake.input("y");
     let run = fix_on(&machine.fake);

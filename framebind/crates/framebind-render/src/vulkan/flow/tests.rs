@@ -563,7 +563,7 @@ fn present_errors_fail_the_frame() {
     assert!(matches!(flow.draw(&mut ops), Err(RenderError::SurfaceLost)));
 }
 
-/// O-M15: Android 10+ reports SUBOPTIMAL on every acquire and present while the
+/// Android 10+ reports SUBOPTIMAL on every acquire and present while the
 /// pre-transform differs from the window's transform hint (in landscape). The surface is
 /// asked once per swapchain whether its size changed, not twice per frame.
 #[test]
@@ -661,7 +661,7 @@ fn a_skipped_frame_without_a_surface_is_not_stale() {
     assert!(!stale(&flow, &ops));
 }
 
-/// O-M15: the memo lasts one swapchain; a present that finds the swapchain out of date
+/// The memo lasts one swapchain; a present that finds the swapchain out of date
 /// replaces it, and the new one is checked again.
 #[test]
 fn suboptimal_is_checked_again_after_present_out_of_date() {
@@ -742,7 +742,7 @@ fn a_failed_submit_abandons_its_image() {
     assert_eq!(ops.abandoned.len(), 1);
 }
 
-/// O-M17: a stale frame is redrawn every 16 ms for a while; while the surface still
+/// A stale frame is redrawn every 16 ms for a while; while the surface still
 /// reports the swapchain's size, rebuilding the swapchain gains nothing.
 #[test]
 fn redraw_recreates_only_when_the_size_differs_or_a_recreate_is_pending() {
@@ -817,7 +817,7 @@ fn cards_in(ink: Rgba) -> Scene {
     s
 }
 
-/// O-M16: once the reused buffers have grown, a frame of an unchanged scene touches the
+/// Once the reused buffers have grown, a frame of an unchanged scene touches the
 /// heap neither for its instances nor for its batches.
 #[test]
 fn steady_frames_allocate_nothing() {

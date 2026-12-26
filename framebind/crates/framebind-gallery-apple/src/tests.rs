@@ -77,6 +77,7 @@ fn each_lab_screen_has_its_start() {
             LabScreen::TransitionBlendedDim,
             LabStart::TransitionBlendedDim,
         ),
+        (LabScreen::GlassWeight, LabStart::GlassWeight),
         (LabScreen::Https, LabStart::Https),
         (LabScreen::Images, LabStart::Images),
         (LabScreen::List, LabStart::List),

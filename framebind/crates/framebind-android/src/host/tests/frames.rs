@@ -63,7 +63,7 @@ fn stats_are_logged_once_per_second() {
     );
 }
 
-/// O-157: a host not asked for the statistics line (a release build without the switch)
+/// A host not asked for the statistics line (a release build without the switch)
 /// logs none, however many frames it draws.
 #[test]
 fn no_stats_line_is_logged_when_the_host_is_not_asked_for_it() {
@@ -258,9 +258,9 @@ fn the_longest_stats_line_is_61_bytes() {
     assert!(line.len() <= STATS_LINE_BYTES);
 }
 
-// ---- Milestone 2d-3 follow-ups ----
+// ---- recycled scenes ----
 
-/// G's scene recycling, end to end: steady frames build in the scene the renderer gave
+/// Scene recycling, end to end: steady frames build in the scene the renderer gave
 /// back. The fake renderer grows each scene it is given by `PROBE` primitives: a scene
 /// that comes back to it has the room, so a steady frame's scene never had to grow, which
 /// a fresh scene would. Also measured on the UI thread against a renderer that keeps no
@@ -428,9 +428,9 @@ fn steady_ui_heap(canvas: bool, drive: Drive) -> (u64, u32, Vec<Drawn>) {
     (ui, paints.get() - warm, drawn)
 }
 
-/// P2 Task 2: a steady frame touches the heap on neither thread, a plain element's and a
+/// A steady frame touches the heap on neither thread, a plain element's and a
 /// canvas's (a rect, a line, a polyline, a text and an icon, in a colour read from a signal,
-/// and an icon element: P2 Task 3) alike.
+/// and an icon element) alike.
 /// This counts the UI thread's heap operations over whole frames, the paint walk and the
 /// canvas's paint (its tracker's unlink and resubscribe) included; the render thread draws
 /// recycled scenes off the heap (`render_thread`'s
@@ -562,9 +562,9 @@ fn assert_a_spinner_step_a_frame(leads: &[usize], times: &[i64]) {
     }
 }
 
-/// P2 Task 6, fix round 4: an indeterminate progress bar sweeps 32 times a second (its
+/// An indeterminate progress bar sweeps 32 times a second (its
 /// ticker sleeps between steps) off the heap on the UI thread, over three seconds of
-/// frames drawn at the deadlines the host reports. Fix round 6: and 16 times a second
+/// frames drawn at the deadlines the host reports; and 16 times a second
 /// while the host says to save power, off the heap too.
 #[test]
 fn a_sweeping_progress_bar_does_no_ui_heap_operations() {
@@ -664,7 +664,7 @@ fn assert_the_sweep_moves(ends: &[Option<f32>], steps: usize) {
     }
 }
 
-/// Part K task 1: a root built from `Flex::safe_area` and `Flex::background` costs the UI
+/// A root built from `Flex::safe_area` and `Flex::background` costs the UI
 /// thread no more heap than the hand-built root it replaces (`building-an-app.md` §4, "The
 /// safe area") when the system bars change: the same count for one change of the insets and
 /// the frame that lays it out, and none in [`STEADY_FRAMES`] steady frames after it.
@@ -747,7 +747,7 @@ fn safe_area_heap(config: AppConfig) -> (u64, u64) {
     (change, steady)
 }
 
-/// Part K task 2: a text given as a fixed `&'static str` reads no signal, so its binding runs
+/// A text given as a fixed `&'static str` reads no signal, so its binding runs
 /// at the build and never again: [`STEADY_FRAMES`] invalidated frames over it make no UI-thread
 /// heap operation. A text binding that ran again every frame would make a `String` each
 /// time, which `framebind-widgets`' own tests (no `unsafe`, so no counting allocator) cannot

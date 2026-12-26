@@ -1,7 +1,7 @@
-//! The placeholder icon: a PNG the tool writes, checked by reading its chunks back and
+//! The placeholder icon: a PNG the tool writes (and an ICO that holds such PNGs), checked by reading its chunks back and
 //! inflating its fixed-Huffman stream with a decoder of the test's own.
 
-use crate::create::icon::{adler32, crc32, placeholder_png, zeros_block};
+use crate::create::icon::{adler32, crc32, placeholder_ico, placeholder_png, zeros_block};
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -233,4 +233,67 @@ fn a_long_run_uses_the_longest_copies() {
     // A literal, five copies of 258 and two literals: 3 header bits, 8 + 5 * 13 + 2 * 8 bits
     // and the 7-bit end of the block make 99 bits, which is 13 bytes.
     assert_eq!(zeros_block(1 + 258 * 5 + 2).len(), 13);
+}
+
+/// A little-endian number of `bytes`, at most four of them.
+fn little(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .rev()
+        .fold(0, |value, byte| (value << 8) | usize::from(*byte))
+}
+
+/// The pictures of an ICO file: the width and height its directory gives, and the picture's
+/// bytes. The directory's fixed fields are checked, and that the pictures follow it with no gap.
+fn pictures(ico: &[u8]) -> Vec<(usize, usize, &[u8])> {
+    assert_eq!(ico[..4], [0, 0, 1, 0], "an icon file");
+    let count = little(&ico[4..6]);
+    let mut next = 6 + 16 * count;
+    let found = (0..count)
+        .map(|at| {
+            let entry = &ico[6 + 16 * at..22 + 16 * at];
+            // 0 stands for 256.
+            let side = |byte: u8| if byte == 0 { 256 } else { usize::from(byte) };
+            assert_eq!(entry[2..8], [0, 0, 1, 0, 32, 0], "one plane, 32 bits");
+            let (length, offset) = (little(&entry[8..12]), little(&entry[12..16]));
+            assert_eq!(offset, next, "picture {at} follows the one before it");
+            next += length;
+            (side(entry[0]), side(entry[1]), &ico[offset..next])
+        })
+        .collect();
+    assert_eq!(next, ico.len(), "no byte after the last picture");
+    found
+}
+
+#[test]
+fn the_ico_holds_each_size_once() {
+    let ico = placeholder_ico();
+    let sizes: Vec<usize> = pictures(&ico).iter().map(|(width, ..)| *width).collect();
+    assert_eq!(sizes, [16, 24, 32, 48, 64, 128, 256]);
+}
+
+/// Windows documents a PNG inside an icon as 32 bits a pixel with an alpha channel.
+#[test]
+fn each_ico_picture_is_opaque_and_coloured() {
+    let ico = placeholder_ico();
+    for (width, height, png) in pictures(&ico) {
+        assert_eq!(width, height);
+        let side = u32::try_from(width).expect("fits");
+        let parts = chunks(png);
+        let header = &parts[0].1;
+        assert_eq!(header[..4], side.to_be_bytes(), "{width}: width");
+        assert_eq!(header[4..8], side.to_be_bytes(), "{width}: height");
+        assert_eq!(header[8..], [8, 6, 0, 0, 0], "{width}: 8 bits, RGBA");
+        let raw = inflate(&parts[1].1);
+        let row = 1 + 4 * width;
+        assert_eq!(raw.len(), row * width, "{width}: rows");
+        // Sub of one pixel then zeros repeats it along the row; Up of zeros repeats the row.
+        let [red, green, blue] = COLOUR;
+        assert_eq!(raw[..5], [1, red, green, blue, 255], "{width}: first pixel");
+        assert!(raw[5..row].iter().all(|byte| *byte == 0), "{width}: row 0");
+        for line in raw.chunks(row).skip(1) {
+            assert_eq!(line[0], 2, "{width}: filter");
+            assert!(line[1..].iter().all(|byte| *byte == 0), "{width}: a row");
+        }
+    }
 }

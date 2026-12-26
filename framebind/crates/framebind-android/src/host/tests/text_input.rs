@@ -65,7 +65,7 @@ fn secret_round_trip_never_hands_its_text_back() {
     assert_eq!(text_of(&mut host, buffer), "p👍");
 }
 
-/// Kotlin gives haptic feedback when a paste returns false (F-M7), so with a field focused
+/// Kotlin gives haptic feedback when a paste returns false, so with a field focused
 /// false must mean the clip was refused: over the JNI limit, or not valid UTF-16. A
 /// refused clip pastes nothing, not even the part that would fit. An empty clip, or one
 /// exactly at the limit, is taken.

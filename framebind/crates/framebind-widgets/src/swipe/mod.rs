@@ -1,5 +1,5 @@
 //! Swipe rows: content that a horizontal drag slides sideways, and that commits an action
-//! when swiped far or fast enough (spec §5: swipe gestures on list rows).
+//! when swiped far or fast enough.
 //!
 //! The slide is a paint translation of the content ([`BuildCx::bind_transform`]), so a swipe
 //! repaints but never lays out. The release runs a [`SpringConfig::SNAPPY`] spring in a

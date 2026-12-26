@@ -89,8 +89,8 @@ pub(crate) fn unwatch_session(hwnd: HWND) {
     let _ = unsafe { WTSUnRegisterSessionNotification(hwnd) };
 }
 
-/// Asks Windows Error Reporting to leave the heap out of this process's crash dumps (desktop
-/// spec §14.4), so a dump holds no secret of the heap; false when it refuses. A full dump the
+/// Asks Windows Error Reporting to leave the heap out of this process's crash dumps,
+/// so a dump holds no secret of the heap; false when it refuses. A full dump the
 /// user set up (`LocalDumps`) is not changed by it.
 pub(crate) fn leave_heap_out_of_crash_dumps() -> bool {
     // SAFETY: the call takes a flag of `werapi.h`'s and touches nothing of this process.

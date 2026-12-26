@@ -438,7 +438,7 @@ fn bar_app() -> (App, Signal<f32>, Signal<Option<f32>>) {
     (app, offset, value)
 }
 
-/// Fix round 4 (item 9): the indeterminate bar's sweep draws 32 times a second, not at the
+/// The indeterminate bar's sweep draws 32 times a second, not at the
 /// display's rate: offered frames at 120 Hz it draws 32 a second, between steps it wants no
 /// frame and waits for the next step, and the segment moves the same distance each step. A
 /// measured value, leaving the screen and the background stop it.
@@ -506,7 +506,7 @@ fn sweeping_bar_draws_at_32_hz_when_painted() {
     assert_eq!(app.next_deadline_ns(), None);
 }
 
-/// Fix round 5: every spinner step (125 ms) falls on a sweep step (31.25 ms), so a bar and a
+/// Every spinner step (125 ms) falls on a sweep step (31.25 ms), so a bar and a
 /// spinner showing together draw at most 33 frames a second, not 36 or 37.
 #[test]
 fn a_bar_and_a_spinner_together_share_their_frames() {
@@ -537,7 +537,7 @@ fn sweep_edges(app: &mut App, ns: &mut i64, n: usize) -> Vec<(i64, Option<f32>)>
         .collect()
 }
 
-/// Fix round 6: while the host asks to save power the sweep draws 16 times a second, in even
+/// While the host asks to save power the sweep draws 16 times a second, in even
 /// steps of 21 dp on a 360 dp bar (504 / 24); the spinner keeps its 8; a measured bar asks
 /// for nothing.
 #[test]
@@ -576,7 +576,7 @@ fn a_bar_sweeps_at_half_rate_while_power_saving() {
     assert_eq!(app.next_deadline_ns(), None);
 }
 
-/// Fix round 6: flipping power saving while the bar sweeps changes the rate at the next step,
+/// Flipping power saving while the bar sweeps changes the rate at the next step,
 /// with no rebuild and no jump back: the segment simply goes on in larger steps.
 #[test]
 fn power_saving_changes_the_sweep_at_the_next_step() {
@@ -619,7 +619,7 @@ fn power_saving_changes_the_sweep_at_the_next_step() {
     }
 }
 
-/// Fix round 6: while power saving, a spinner still draws 8 times a second, and a bar and a
+/// While power saving, a spinner still draws 8 times a second, and a bar and a
 /// spinner together at most 17 (the spinner's steps fall on the bar's 62.5 ms steps).
 #[test]
 fn power_saving_keeps_the_spinner_and_shares_frames() {

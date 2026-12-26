@@ -2,7 +2,8 @@ use std::cell::RefCell;
 use std::num::NonZero;
 use std::rc::Rc;
 
-use framebind_host::lab_property::{BackendChoice, merge};
+use framebind_host::driver::BackendChoice;
+use framebind_host::lab_property::merge;
 use framebind_host::testing::{lines, recording_log};
 use framebind_render::backend::RenderError;
 use framebind_render::geometry::Size;

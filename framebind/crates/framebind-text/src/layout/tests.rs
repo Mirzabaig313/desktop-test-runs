@@ -143,7 +143,7 @@ fn rgba_atlas_created_lazily() {
     );
     p.draw(&mut scene, "ok \u{1F44D}", (0.0, 80.0), EMOJI_PX, WHITE);
     let atlas = p.color_atlas().expect("made by the first emoji");
-    // Spec §4.3: 1 MiB to start (512 px of RGBA), growing to at most 4 MiB.
+    // 1 MiB to start (512 px of RGBA), growing to at most 4 MiB.
     assert_eq!(atlas.size(), 512);
     assert_eq!(atlas.max_size(), 1024);
     // A new GPU texture gets both atlases again, each from a resize.
@@ -1620,8 +1620,10 @@ fn assert_hashes(got: &[(String, u64)], pinned: Option<&[(String, u64)]>) {
 }
 
 /// One hash per class, by the target triple they were recorded on (macOS 27.3 for the Apple
-/// row). A pin is re-recorded only by a change that moves the class's pixels. A target with no
-/// row fails with the message to record one.
+/// row, Debian 13 for the Linux row and Windows Server 2025 for the Windows row, 2026-12-26). A
+/// pin is re-recorded only by a change that moves the class's pixels, in every row. A target with
+/// no row fails with the message to record one. The three rows are equal, so every byte of the
+/// corpus is, the classes that call libm included.
 ///
 /// The pixels were swash's, and each class was accepted against swash's live output by a test
 /// that left the tree with swash:
@@ -1633,17 +1635,41 @@ fn assert_hashes(got: &[(String, u64)], pinned: Option<&[(String, u64)]>) {
 ///   within 2 scaled (the largest difference found was 0), size and place equal; the hash is
 ///   swash's.
 /// - ColrV1: the crate's own painter (the paint graph's pixels never were swash's).
-const RASTER_CORPUS_PINS: [(&str, [(RasterClass, u64); 6]); 1] = [(
-    "aarch64-apple-darwin",
-    [
-        (RasterClass::Outline, 0xa515_655b_e6c5_e2ca),
-        (RasterClass::Bold, 0x100c_d8ae_b3e6_fa52),
-        (RasterClass::Variable, 0xe4f9_3cf8_0412_2c96),
-        (RasterClass::ColrV1, 0xe23c_ad6f_fd2f_d9df),
-        (RasterClass::ColrV0, 0xaf81_f5de_65ff_50c9),
-        (RasterClass::Strike, 0x6af8_308a_3a8a_4d06),
-    ],
-)];
+const RASTER_CORPUS_PINS: [(&str, [(RasterClass, u64); 6]); 3] = [
+    (
+        "aarch64-apple-darwin",
+        [
+            (RasterClass::Outline, 0xa515_655b_e6c5_e2ca),
+            (RasterClass::Bold, 0x100c_d8ae_b3e6_fa52),
+            (RasterClass::Variable, 0xe4f9_3cf8_0412_2c96),
+            (RasterClass::ColrV1, 0xe23c_ad6f_fd2f_d9df),
+            (RasterClass::ColrV0, 0xaf81_f5de_65ff_50c9),
+            (RasterClass::Strike, 0x6af8_308a_3a8a_4d06),
+        ],
+    ),
+    (
+        "x86_64-pc-windows-msvc",
+        [
+            (RasterClass::Outline, 0xa515_655b_e6c5_e2ca),
+            (RasterClass::Bold, 0x100c_d8ae_b3e6_fa52),
+            (RasterClass::Variable, 0xe4f9_3cf8_0412_2c96),
+            (RasterClass::ColrV1, 0xe23c_ad6f_fd2f_d9df),
+            (RasterClass::ColrV0, 0xaf81_f5de_65ff_50c9),
+            (RasterClass::Strike, 0x6af8_308a_3a8a_4d06),
+        ],
+    ),
+    (
+        "x86_64-unknown-linux-gnu",
+        [
+            (RasterClass::Outline, 0xa515_655b_e6c5_e2ca),
+            (RasterClass::Bold, 0x100c_d8ae_b3e6_fa52),
+            (RasterClass::Variable, 0xe4f9_3cf8_0412_2c96),
+            (RasterClass::ColrV1, 0xe23c_ad6f_fd2f_d9df),
+            (RasterClass::ColrV0, 0xaf81_f5de_65ff_50c9),
+            (RasterClass::Strike, 0x6af8_308a_3a8a_4d06),
+        ],
+    ),
+];
 
 #[test]
 fn raster_corpus_hashes_are_pinned() {

@@ -3,17 +3,17 @@
 use super::{
     AFFINITY_REFUSED_LINE, ALLOW_SCREENSHOTS, DARK_TITLE_BAR_BUILD, EXCLUDE_FROM_CAPTURE_BUILD,
     Limit, SCREENSHOTS_ALLOWED_LINE, SESSION_UNWATCHED_LINE, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR,
-    WDA_NONE, display_affinity, sets_title_bar, start_lines,
+    WDA_NONE, allows_screenshots, display_affinity, sets_title_bar, start_lines,
 };
 
-/// Windows 10 version 1809, the oldest build the host supports (question 44).
+/// Windows 10 version 1809, the oldest build the host supports.
 const OLDEST_BUILD: u32 = 17763;
 /// Windows 11 24H2.
 const CURRENT_BUILD: u32 = 26100;
 
 #[test]
 fn each_limit_is_logged_below_its_build() {
-    // The minimums are Microsoft's documented ones (desktop spec §14.11).
+    // The minimums are Microsoft's documented ones.
     assert_eq!(Limit::CaptureMonitor.minimum_build(), 19041, "2004");
     assert_eq!(Limit::LightTitleBar.minimum_build(), 22000, "Windows 11");
     for limit in Limit::ALL {
@@ -72,8 +72,16 @@ fn the_title_bar_follows_the_theme_from_windows_11() {
 }
 
 #[test]
+fn a_release_never_allows_screenshots() {
+    assert!(allows_screenshots(true, true));
+    assert!(!allows_screenshots(true, false), "the feature in a release");
+    assert!(!allows_screenshots(false, true));
+    let is_test_build = cfg!(all(feature = "allow-screenshots", debug_assertions));
+    assert_eq!(ALLOW_SCREENSHOTS, is_test_build);
+}
+
+#[test]
 fn the_lines_are_fixed_words() {
-    assert_eq!(ALLOW_SCREENSHOTS, cfg!(feature = "allow-screenshots"));
     assert_eq!(AFFINITY_REFUSED_LINE, "warning=DisplayAffinity");
     assert_eq!(SESSION_UNWATCHED_LINE, "warning=SessionNotification");
     assert_eq!(super::CRASH_HEAP_LINE, "warning=WerFlags");

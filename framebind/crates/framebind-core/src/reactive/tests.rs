@@ -81,7 +81,7 @@ fn a_handler_that_creates_per_call_leaves_live_count_flat() {
     );
 }
 
-// ---- M5: what a timer callback creates ----
+// ---- what a timer callback creates ----
 
 #[test]
 fn what_timer_callbacks_create_does_not_pile_up() {
@@ -234,7 +234,7 @@ fn an_unowned_handlers_last_call_goes_with_the_handler() {
     );
 }
 
-// ---- O-M24: children live with their parent ----
+// ---- children live with their parent ----
 
 #[test]
 fn bound_children_update_after_the_caller_scope_goes() {
@@ -383,7 +383,7 @@ fn a_second_keyed_binding_replaces_the_first() {
     assert_eq!(app.live_elements(), 4);
 }
 
-// ---- O-M22: a runtime inside another ----
+// ---- a runtime inside another ----
 
 #[test]
 fn a_second_app_runs_inside_a_handler_of_the_first() {

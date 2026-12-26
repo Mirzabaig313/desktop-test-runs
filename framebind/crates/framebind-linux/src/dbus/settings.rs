@@ -1,4 +1,4 @@
-//! The settings portal's values (desktop spec §13.4): which keys the host reads, how each value
+//! The settings portal's values: which keys the host reads, how each value
 //! is decoded, and the settings they make, written into the app through the driver and
 //! `HostCore`'s setters.
 //!

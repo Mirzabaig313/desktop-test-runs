@@ -4,12 +4,13 @@
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::fake::{FakeSystem, RunMode, TempFolder, non_utf8_argument, with_slashes};
 use super::{
-    Captured, ErrorTo, FirstEnd, Invocation, MAX_CAPTURE_BYTES, MAX_INPUT_LINE_BYTES,
-    MAX_LINE_BYTES, MAX_READ_BYTES, Os, RealSystem, Status, System, read_answer, read_capped,
-    read_lines,
+    Captured, ErrorTo, FirstEnd, Invocation, MAX_CAPTURE_BYTES, MAX_CHECK_RUN_MS,
+    MAX_INPUT_LINE_BYTES, MAX_LINE_BYTES, MAX_READ_BYTES, Os, RealSystem, Status, System,
+    read_answer, read_capped, read_lines,
 };
 
 #[test]
@@ -222,14 +223,14 @@ fn queued_answers_come_in_order_then_repeat() {
     .answer(
         "/bin/rustup",
         &["toolchain", "list"],
-        Captured::exited(0, "1.100.1\n", ""),
+        Captured::exited(0, "1.101.0\n", ""),
     );
     let invocation = Invocation::new("/bin/rustup", "/").args(["toolchain", "list"]);
     let first = fake.run(&invocation).expect("answered");
     assert!(first.output.is_empty());
     for _ in 0..2 {
         let later = fake.run(&invocation).expect("answered");
-        assert_eq!(later.output_lines(), ["1.100.1"]);
+        assert_eq!(later.output_lines(), ["1.101.0"]);
     }
 }
 
@@ -437,9 +438,26 @@ fn the_real_port_writes_new_files_only() {
     assert_eq!(on_folder.kind(), ErrorKind::AlreadyExists);
 }
 
+/// Windows' `PermissionDenied` for a folder in the file's place becomes the port's answer, on
+/// every system the test runs on; a refusal with nothing there keeps its kind, and so does any
+/// other error.
+#[test]
+fn a_refusal_names_what_is_there() {
+    let folder = TempFolder::new("refused");
+    let kind = |path: &Path, kind: ErrorKind| {
+        super::real::refused_as_taken(path, std::io::Error::from(kind)).kind()
+    };
+    let missing = folder.path().join("missing");
+    let denied = ErrorKind::PermissionDenied;
+    assert_eq!(kind(folder.path(), denied), ErrorKind::AlreadyExists);
+    assert_eq!(kind(&missing, denied), denied);
+    let full = ErrorKind::StorageFull;
+    assert_eq!(kind(folder.path(), full), full);
+}
+
 /// A link is never followed, even one that points nowhere: the file it names is not made.
 /// Unix only, as making a link needs `std::os::unix::fs::symlink`; the rule on Windows is
-/// `CREATE_NEW`'s, run by lane K's Windows job.
+/// `CREATE_NEW`'s, which no test checks.
 #[cfg(unix)]
 #[test]
 fn the_real_port_never_writes_through_a_link() {
@@ -514,7 +532,7 @@ fn the_fake_replaces_unless_told_to_refuse() {
 }
 
 /// A link is followed to its target, as `std::fs::canonicalize` does. Unix only, as making a
-/// link needs `std::os::unix::fs::symlink`; lane K's Windows job runs the real port there.
+/// link needs `std::os::unix::fs::symlink`.
 #[cfg(unix)]
 #[test]
 fn the_real_port_resolves_a_link() {
@@ -553,7 +571,7 @@ fn the_fake_resolves_its_links() {
     assert_eq!(missing.kind(), ErrorKind::NotFound);
 }
 
-/// Unix only, as a file's mode bits are Unix's; lane K's Windows job runs the real port there.
+/// Unix only, as a file's mode bits are Unix's.
 #[cfg(unix)]
 #[test]
 fn a_replaced_file_keeps_its_mode() {
@@ -586,8 +604,7 @@ fn a_read_only_file_is_not_replaced() {
     assert_eq!(names, [OsString::from("settings.gradle.kts")]);
 }
 
-/// Unix only, as making a link needs `std::os::unix::fs::symlink`; lane K's Windows job runs
-/// the real port there.
+/// Unix only, as making a link needs `std::os::unix::fs::symlink`.
 #[cfg(unix)]
 #[test]
 fn a_linked_file_is_not_replaced() {
@@ -809,4 +826,472 @@ fn the_fake_refuses_an_unsafe_batch_follow() {
     let error = fake.follow(&app, &batch).expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert!(fake.recorded().is_empty());
+}
+
+#[test]
+fn a_range_of_a_file_is_read() {
+    let folder = TempFolder::new("read-at");
+    let path = folder.path().join("app");
+    let limit = usize::try_from(MAX_READ_BYTES).expect("the limit fits in memory");
+    let mut bytes = vec![b'a'; limit + 2];
+    bytes.extend(b"end");
+    std::fs::write(&path, &bytes).expect("write");
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.file(&path, &bytes);
+    let systems: [&dyn System; 2] = [&RealSystem, &fake];
+    for system in systems {
+        assert_eq!(system.file_size(&path).expect("size"), MAX_READ_BYTES + 5);
+        let end = system.read_at(&path, MAX_READ_BYTES + 2, 3).expect("read");
+        assert_eq!(end, b"end");
+        let whole = system.read_at(&path, 0, limit).expect("at the limit");
+        assert_eq!(whole, bytes[..limit]);
+        assert!(system.read_at(&path, 9, 0).expect("nothing").is_empty());
+    }
+}
+
+#[test]
+fn read_at_refuses_past_the_bound() {
+    let folder = TempFolder::new("read-at-bound");
+    let path = folder.path().join("app");
+    let limit = usize::try_from(MAX_READ_BYTES).expect("the limit fits in memory");
+    let bytes = vec![b'a'; limit + 1];
+    std::fs::write(&path, &bytes).expect("write");
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.folder(folder.path()).file(&path, &bytes);
+    let systems: [&dyn System; 2] = [&RealSystem, &fake];
+    let missing = folder.path().join("none");
+    for system in systems {
+        let kind = |path: &Path, offset: u64, length: usize| {
+            system
+                .read_at(path, offset, length)
+                .expect_err("refused")
+                .kind()
+        };
+        assert_eq!(kind(&path, 0, limit + 1), ErrorKind::InvalidInput);
+        assert_eq!(kind(&path, 0, usize::MAX), ErrorKind::InvalidInput);
+        assert_eq!(kind(&path, MAX_READ_BYTES, 2), ErrorKind::UnexpectedEof);
+        assert_eq!(kind(&path, MAX_READ_BYTES + 9, 1), ErrorKind::UnexpectedEof);
+        assert_eq!(kind(&missing, 0, 1), ErrorKind::NotFound);
+        assert_eq!(kind(folder.path(), 0, 1), ErrorKind::InvalidInput);
+        let size = system.file_size(folder.path()).expect_err("a folder");
+        assert_eq!(size.kind(), ErrorKind::InvalidInput);
+    }
+}
+
+#[test]
+fn a_copy_makes_a_new_file_only() {
+    let folder = TempFolder::new("copy");
+    let from = folder.path().join("app");
+    let taken = folder.path().join("taken");
+    std::fs::write(&from, b"new").expect("write");
+    std::fs::write(&taken, b"old").expect("write");
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.folder(folder.path())
+        .file(&from, b"new")
+        .file(&taken, b"old");
+    let systems: [&dyn System; 2] = [&RealSystem, &fake];
+    for system in systems {
+        let to = folder.path().join("copy");
+        system.copy_file(&from, &to).expect("copied");
+        assert_eq!(system.read(&to).expect("read"), b"new");
+        let kind = |from: &Path, to: &Path| {
+            let refused = system.copy_file(from, to).expect_err("refused");
+            refused.kind()
+        };
+        assert_eq!(kind(&from, &taken), ErrorKind::AlreadyExists);
+        assert_eq!(system.read(&taken).expect("read"), b"old");
+        assert_eq!(kind(&from, folder.path()), ErrorKind::AlreadyExists);
+        let other = folder.path().join("other");
+        assert_eq!(
+            kind(&folder.path().join("none"), &other),
+            ErrorKind::NotFound
+        );
+        assert_eq!(kind(folder.path(), &other), ErrorKind::InvalidInput);
+        assert!(!system.exists(&other), "nothing is left of a refused copy");
+        let no_folder = folder.path().join("no-folder").join("app");
+        assert_eq!(kind(&from, &no_folder), ErrorKind::NotFound);
+    }
+}
+
+/// Unix only, as making a link needs `std::os::unix::fs::symlink`; `CREATE_NEW` holds the rule on
+/// Windows.
+#[cfg(unix)]
+#[test]
+fn copy_refuses_a_link_target() {
+    let folder = TempFolder::new("copy-link");
+    let from = folder.path().join("app");
+    std::fs::write(&from, b"new").expect("write");
+    let outside = folder.path().join("outside");
+    let link = folder.path().join("link");
+    std::os::unix::fs::symlink(&outside, &link).expect("a link");
+    for target_exists in [false, true] {
+        if target_exists {
+            std::fs::write(&outside, b"old").expect("write");
+        }
+        let refused = RealSystem.copy_file(&from, &link).expect_err("refused");
+        assert_eq!(refused.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(outside.exists(), target_exists);
+    }
+    assert_eq!(std::fs::read(&outside).expect("read"), b"old");
+}
+
+#[test]
+fn the_fake_copies_past_no_link() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.executable(Path::new("/a/app"))
+        .link(Path::new("/a/link"), Path::new("/b"))
+        .dangling(Path::new("/a/gone"));
+    for taken in ["/a/link", "/a/gone"] {
+        let refused = fake
+            .copy_file(Path::new("/a/app"), Path::new(taken))
+            .expect_err(taken);
+        assert_eq!(refused.kind(), ErrorKind::AlreadyExists, "{taken}");
+    }
+    fake.copy_file(Path::new("/a/app"), Path::new("/a/copy"))
+        .expect("copied");
+    assert!(fake.has_executable_bit(Path::new("/a/copy")));
+}
+
+/// Unix only, as a file's mode bits are Unix's.
+#[cfg(unix)]
+#[test]
+fn a_copy_keeps_its_run_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = TempFolder::new("copy-mode");
+    let from = folder.path().join("app");
+    let to = folder.path().join("copy");
+    std::fs::write(&from, b"#!/bin/sh\n").expect("write");
+    std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o4755)).expect("mode");
+    RealSystem.copy_file(&from, &to).expect("copied");
+    let mode = to.metadata().expect("copied").permissions().mode();
+    assert_eq!(mode & 0o7777, 0o755, "the set-user bit is not copied");
+}
+
+#[test]
+fn each_work_folder_is_new() {
+    let folder = TempFolder::new("work-folder");
+    let release = folder.path().join("release");
+    let first = RealSystem.make_work_folder(&release).expect("made");
+    std::fs::write(first.join("mine"), b"x").expect("write");
+    let second = RealSystem.make_work_folder(&release).expect("made");
+    assert_ne!(first, second);
+    assert_eq!(second.parent(), Some(folder.path()));
+    assert_eq!(std::fs::read_dir(&second).expect("a folder").count(), 0);
+    assert!(first.join("mine").is_file(), "the first is left alone");
+}
+
+#[test]
+fn a_folder_with_files_is_not_renamed_over() {
+    let folder = TempFolder::new("rename");
+    let new = folder.path().join("new");
+    let old = folder.path().join("old");
+    let mut fake = FakeSystem::new(Os::Linux);
+    for path in [&new, &old] {
+        std::fs::create_dir(path).expect("a folder");
+        std::fs::write(path.join("file"), b"x").expect("write");
+        fake.file(&path.join("file"), b"x");
+    }
+    let systems: [&dyn System; 2] = [&RealSystem, &fake];
+    for system in systems {
+        assert!(system.rename(&new, &old).is_err());
+        assert!(system.is_file(&new.join("file")) && system.is_file(&old.join("file")));
+        let other = folder.path().join("other");
+        system.rename(&old, &other).expect("moved");
+        system.rename(&new, &old).expect("in place");
+        assert!(system.is_file(&old.join("file")) && !system.exists(&new));
+    }
+}
+
+/// Unix only: Windows has no mode bits.
+#[cfg(unix)]
+#[test]
+fn a_shared_mode_is_exact_and_follows_no_link() {
+    use super::SharedMode;
+    use std::os::unix::fs::PermissionsExt;
+    let folder = TempFolder::new("shared-mode");
+    let file = folder.path().join("app");
+    let inner = folder.path().join("inner");
+    std::fs::write(&file, b"x").expect("write");
+    std::fs::create_dir(&inner).expect("a folder");
+    let mode = |path: &Path| path.metadata().expect("there").permissions().mode() & 0o7777;
+    for (path, asked, bits) in [
+        (&file, SharedMode::Runs, 0o755),
+        (&file, SharedMode::Reads, 0o644),
+        (&inner, SharedMode::Runs, 0o755),
+    ] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        RealSystem.set_mode(path, asked).expect("set");
+        assert_eq!(mode(path), bits);
+    }
+    let link = folder.path().join("link");
+    std::os::unix::fs::symlink(&file, &link).expect("a link");
+    assert!(RealSystem.set_mode(&link, SharedMode::Runs).is_err());
+    assert_eq!(mode(&file), 0o644, "the link's target is left alone");
+}
+
+/// Unix only: a named pipe is made with `mkfifo`, and opening one waits for a writer.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_not_read() {
+    let folder = TempFolder::new("pipe");
+    let pipe = folder.path().join("pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let refused = RealSystem.file_size(&pipe).expect_err("refused");
+    assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+    let to = folder.path().join("copy");
+    let refused = RealSystem.copy_file(&pipe, &to).expect_err("refused");
+    assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+}
+
+/// Names the part this test binary plays when a timed test starts it as the tool.
+const TIMED_PART: &str = "FRAMEBIND_CLI_TEST_PART";
+
+/// How long an endless part runs when nothing stops it, and the most a stopped run may take.
+const ENDLESS: Duration = Duration::from_secs(40);
+const STOPPED_WITHIN: Duration = Duration::from_secs(20);
+
+/// Checks nothing in a usual run: it is the tool the timed tests start, a program every system has.
+#[test]
+fn the_timed_tool_plays_its_part() {
+    let started = Instant::now();
+    match std::env::var(TIMED_PART).as_deref() {
+        Ok("ends") => {
+            println!("to output");
+            eprintln!("to error");
+            std::process::exit(7);
+        }
+        Ok("waits") => {
+            println!("started");
+            std::thread::sleep(ENDLESS);
+        }
+        Ok("talks") => {
+            while started.elapsed() < ENDLESS {
+                println!("again");
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Runs this test binary as the tool that plays `part`: the result, and every line it printed.
+fn run_part(part: &str, limit_ms: u32) -> (std::io::Result<Status>, Vec<String>) {
+    let folder = TempFolder::new("timed");
+    let invocation = Invocation::new(this_test_binary(), folder.path())
+        .args([
+            "--exact",
+            "system::tests::the_timed_tool_plays_its_part",
+            "--nocapture",
+        ])
+        .set(TIMED_PART, part);
+    let mut lines = Vec::new();
+    let result = RealSystem.run_lines_within(&invocation, Some(limit_ms), &mut |line| {
+        lines.push(line.to_owned());
+    });
+    (result, lines)
+}
+
+#[test]
+fn a_timed_run_hands_over_both_outputs() {
+    let (result, lines) = run_part("ends", MAX_CHECK_RUN_MS);
+    assert_eq!(result.expect("ended").code, Some(7));
+    // The test harness prints on the same line before the part does.
+    assert!(lines.iter().any(|line| line.ends_with("to output")));
+    assert!(lines.iter().any(|line| line.ends_with("to error")));
+}
+
+#[test]
+fn a_run_past_its_deadline_is_stopped() {
+    for part in ["waits", "talks"] {
+        let started = Instant::now();
+        let (result, lines) = run_part(part, 2_000);
+        assert_eq!(
+            result.expect_err(part).kind(),
+            ErrorKind::TimedOut,
+            "{part}"
+        );
+        assert!(started.elapsed() < STOPPED_WITHIN, "{part} was not stopped");
+        assert!(!lines.is_empty(), "{part}: its lines came before the end");
+    }
+}
+
+/// Unix only: a run with no limit ends with its process, and its lines come as they are printed.
+#[cfg(unix)]
+#[test]
+fn a_run_without_a_limit_ends_by_itself() {
+    let started = Instant::now();
+    let script = "echo first; sleep 2; echo last >&2; exit 5";
+    let invocation = Invocation::new("/bin/sh", "/").args(["-c", script]);
+    let mut lines = Vec::new();
+    let result = RealSystem.run_lines_within(&invocation, None, &mut |line| {
+        lines.push((line.to_owned(), started.elapsed()));
+    });
+    assert_eq!(result.expect("ended").code, Some(5));
+    let texts: Vec<&str> = lines.iter().map(|(line, _)| line.as_str()).collect();
+    assert_eq!(texts, ["first", "last"]);
+    assert!(lines[0].1 < lines[1].1, "the first line waited for the end");
+    assert!(
+        lines[0].1 < Duration::from_millis(1_900),
+        "{:?}",
+        lines[0].1
+    );
+}
+
+/// Unix only: the shell closes both outputs and runs on.
+#[cfg(unix)]
+#[test]
+fn a_silent_run_is_stopped_too() {
+    let started = Instant::now();
+    let invocation =
+        Invocation::new("/bin/sh", "/").args(["-c", "exec sleep 40 >/dev/null 2>/dev/null"]);
+    let result = RealSystem.run_lines_within(&invocation, Some(200), &mut |_| {});
+    assert_eq!(result.expect_err("stopped").kind(), ErrorKind::TimedOut);
+    assert!(started.elapsed() < STOPPED_WITHIN);
+}
+
+#[test]
+fn the_fake_stops_an_endless_run() {
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.answer(
+        "/a/app",
+        &["--check"],
+        Captured::exited(0, "one\n", "two\n"),
+    );
+    let invocation = Invocation::new("/a/app", "/a").arg("--check");
+    let run = |fake: &FakeSystem| {
+        let mut lines = Vec::new();
+        let result = fake.run_lines_within(&invocation, Some(MAX_CHECK_RUN_MS), &mut |line| {
+            lines.push(line.to_owned());
+        });
+        assert_eq!(lines, ["one", "two"]);
+        result
+    };
+    assert!(run(&fake).expect("ended").succeeded());
+    fake.endless("/a/app", &["--check"]);
+    assert_eq!(run(&fake).expect_err("stopped").kind(), ErrorKind::TimedOut);
+    assert_eq!(fake.recorded()[0].0, RunMode::LinesWithin(Some(20_000)));
+}
+
+#[test]
+fn a_timed_unsafe_batch_run_never_starts() {
+    let batch = Invocation::new(r"C:\t\tool.bat", r"C:\").arg("a&b");
+    let fake = FakeSystem::new(Os::Windows);
+    let systems: [&dyn System; 2] = [&RealSystem, &fake];
+    for system in systems {
+        let refused = system.run_lines_within(&batch, Some(1), &mut |_| {});
+        assert_eq!(
+            refused.expect_err("refused").kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+}
+
+/// Unix only: the shell leaves a child behind that holds its output open.
+#[cfg(unix)]
+#[test]
+fn a_run_ends_with_its_own_process() {
+    let run = |script: &str| {
+        let started = Instant::now();
+        let mut lines = Vec::new();
+        let status = RealSystem
+            .run_lines_within(
+                &Invocation::new("/bin/sh", "/").args(["-c", script]),
+                Some(5_000),
+                &mut |line| lines.push(line.to_owned()),
+            )
+            .expect("the shell ended");
+        assert!(started.elapsed() < Duration::from_secs(4));
+        (status.code, lines)
+    };
+    let (code, lines) = run("sleep 10 & echo presented=1; echo late >&2; exit 7");
+    assert_eq!(code, Some(7));
+    assert!(lines.contains(&"presented=1".to_owned()), "{lines:?}");
+    assert!(lines.contains(&"late".to_owned()), "{lines:?}");
+    // The child left behind prints without end: its lines end the run no later.
+    let (code, lines) = run("echo first; { yes | head -n 9000000; } & exit 3");
+    assert_eq!(code, Some(3));
+    assert_eq!(lines[0], "first");
+    assert!(lines.len() < 9_000_000);
+}
+
+/// Unix only: the tool writes its process id to a pipe, which holds it until the test has read it.
+#[cfg(unix)]
+#[test]
+fn a_thread_that_cannot_start_stops_the_tool() {
+    let folder = TempFolder::new("no-thread");
+    let pipe = folder.path().join("id");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let mut tool = std::process::Command::new("/bin/sh");
+    tool.args(["-c", "echo $$ > \"$0\"; exec sleep 40"])
+        .arg(&pipe);
+    let id = std::cell::RefCell::new(String::new());
+    let started = Instant::now();
+    let limit = Some(Duration::from_secs(30));
+    let refused = super::deadline::run_lines_with(tool, limit, &mut |_| {}, &|_work| {
+        *id.borrow_mut() = std::fs::read_to_string(&pipe).expect("the process id");
+        Err(ErrorKind::WouldBlock.into())
+    });
+    assert_eq!(
+        refused.expect_err("no thread").kind(),
+        ErrorKind::WouldBlock
+    );
+    assert!(started.elapsed() < STOPPED_WITHIN);
+    let id = super::follow::process_id::ProcessId::parse(&id.borrow()).expect("a process id");
+    let asked = std::process::Command::new("/bin/kill")
+        .args(["-0", &id.process()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("kill runs");
+    assert!(!asked.success(), "the tool was left running");
+}
+
+/// Unix only, as making a link needs `std::os::unix::fs::symlink`.
+#[cfg(unix)]
+#[test]
+fn a_linked_source_is_not_read() {
+    let folder = TempFolder::new("source-link");
+    let target = folder.path().join("target");
+    let link = folder.path().join("link");
+    std::fs::write(&target, b"x").expect("write");
+    std::os::unix::fs::symlink(&target, &link).expect("a link");
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.folder(folder.path()).link(&link, &target);
+    let to = folder.path().join("copy");
+    let systems: [&dyn System; 2] = [&RealSystem, &fake];
+    for system in systems {
+        for refused in [
+            system.file_size(&link).map(drop),
+            system.read_at(&link, 0, 1).map(drop),
+            system.copy_file(&link, &to),
+        ] {
+            assert_eq!(
+                refused.expect_err("refused").kind(),
+                ErrorKind::InvalidInput
+            );
+        }
+        assert!(!system.exists(&to));
+    }
+}
+
+#[test]
+fn a_source_that_changes_is_refused() {
+    let copied = |mut source: &[u8], length: u64| {
+        let mut copy = Vec::new();
+        let result = super::real::copy_length(&mut source, &mut copy, length);
+        (result.map_err(|error| error.kind()), copy)
+    };
+    assert_eq!(copied(b"1234", 4), (Ok(()), b"1234".to_vec()));
+    assert_eq!(copied(b"", 0), (Ok(()), Vec::new()));
+    let (shorter, _) = copied(b"123", 4);
+    assert_eq!(shorter, Err(ErrorKind::InvalidData));
+    let (longer, copy) = copied(b"123456", 4);
+    assert_eq!(longer, Err(ErrorKind::InvalidData));
+    assert_eq!(copy, b"1234", "never more than its first length");
 }

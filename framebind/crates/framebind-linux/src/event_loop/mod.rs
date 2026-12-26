@@ -1,4 +1,4 @@
-//! The Linux event loop's descriptors (desktop spec §5.4, D-DESKTOP-06): one `poll` on
+//! The Linux event loop's descriptors (D-DESKTOP-06): one `poll` on
 //! `rustix` over the display's descriptor, the wake `eventfd`, one deadline `timerfd`, one for
 //! the repeat of a held key and one for the clear of a sensitive clip, on `CLOCK_BOOTTIME`. No
 //! periodic timer: at rest the loop sleeps in `poll` until the compositor, the wake hook or a

@@ -35,7 +35,7 @@ const WHITE: Rgba = Rgba(255, 255, 255, 255);
 
 // ---- the design's tables ----
 
-/// 9.6.5 as a `Colors`, light.
+/// The design's colours as a `Colors`, light.
 const LIGHT: Colors = Colors {
     background: Rgba(250, 250, 250, 255),       // Page: zinc 50
     surface: WHITE,                             // Surface
@@ -90,7 +90,7 @@ const LIGHT: Colors = Colors {
     sidebar_icon: Rgba(82, 82, 91, 255), // As the label
 };
 
-/// 9.6.5 as a `Colors`, dark.
+/// The design's colours as a `Colors`, dark.
 const DARK: Colors = Colors {
     background: Rgba(9, 9, 11, 255),            // Page: zinc 950
     surface: Rgba(24, 24, 27, 255),             // Surface: zinc 900
@@ -145,7 +145,7 @@ const DARK: Colors = Colors {
     sidebar_icon: Rgba(161, 161, 170, 255),  // As the label
 };
 
-/// Size, line height in dp and weight of each role, `Touch` then `Compact`, as 9.6.1 gives them.
+/// Size, line height in dp and weight of each role, `Touch` then `Compact`.
 const TYPE_TOUCH: [(TypeRole, f32, f32, u16); 5] = [
     (TypeRole::Title, 20.0, 26.0, 600),
     (TypeRole::Headline, 16.0, 22.0, 600),
@@ -211,7 +211,7 @@ fn assert_type(theme: &crate::Theme, table: &[(TypeRole, f32, f32, u16)], name: 
 #[test]
 fn soft_matches_the_design_tables() {
     for density in [Density::Touch, Density::Compact] {
-        // The tables give `Hover` the value of `Fill` (9.6.5), and so does `Touch`. At `Compact`,
+        // The tables give `Hover` the value of `Fill`, and so does `Touch`. At `Compact`,
         // where a pointer hovers, it is `SurfacePressed` at 0.6: see
         // `the_compact_hover_is_weaker_than_a_press`.
         let table = |table: Colors| match density {
@@ -226,18 +226,18 @@ fn soft_matches_the_design_tables() {
     assert_type(&soft(false, Density::Touch), &TYPE_TOUCH, "touch");
     assert_type(&soft(true, Density::Touch), &TYPE_TOUCH, "touch dark");
     assert_type(&soft(false, Density::Compact), &TYPE_COMPACT, "compact");
-    // 9.6.2: the steps the five `Space` fields name are the 4 dp base's 4, 8, 12, 16 and 24.
+    // The steps the five `Space` fields name are the 4 dp base's 4, 8, 12, 16 and 24.
     let t = soft(false, Density::Touch);
     assert_eq!(
         (t.space.xs, t.space.s, t.space.m, t.space.l, t.space.xl),
         (4.0, 8.0, 12.0, 16.0, 24.0)
     );
-    // 9.6.3: menu items, button and field, card.
+    // Menu items, button and field, card.
     assert_eq!((t.radius.s, t.radius.m, t.radius.l), (8.0, 12.0, 16.0));
     assert_eq!(t.radius.full, 999.0);
     let c = soft(false, Density::Compact);
     assert_eq!((c.radius.s, c.radius.m, c.radius.l), (6.0, 8.0, 12.0));
-    // 9.6.10: every material is solid; a menu, a sheet and a dialog are one step lighter than the
+    // Every material is solid; a menu, a sheet and a dialog are one step lighter than the
     // card in the dark theme (zinc 800, `Fill`).
     for dark in [false, true] {
         let t = soft(dark, Density::Touch);
@@ -290,7 +290,7 @@ fn soft_controls_match_touch_and_compact() {
         .with_focus_ring_gap(true)
         .with_button_shape(ButtonShape::Rounded(12.0))
         .with_toggle_shape(ToggleShape::Track)
-        // 9.6.9: a 42 dp track, a 3 dp thumb inset, 2 dp between segments, 14 dp beside a label.
+        // A 42 dp track, a 3 dp thumb inset, 2 dp between segments, 14 dp beside a label.
         .with_segmented(
             SegmentedStyle::new(42.0, 3.0, 2.0, 14.0).with_track_line(1.0, ColorRole::Separator),
         );
@@ -298,7 +298,7 @@ fn soft_controls_match_touch_and_compact() {
         .with_focus_ring_gap(true)
         .with_button_shape(ButtonShape::Rounded(8.0))
         .with_toggle_shape(ToggleShape::Track)
-        // 9.6.9: a 30 dp track with a 24 dp thumb (inset 2 and a 1 dp line).
+        // A 30 dp track with a 24 dp thumb (inset 2 and a 1 dp line).
         .with_segmented(
             SegmentedStyle::new(30.0, 2.0, 2.0, 10.0).with_track_line(1.0, ColorRole::Separator),
         )
@@ -330,7 +330,7 @@ fn soft_controls_match_touch_and_compact() {
                 .with_thumb_role(ColorRole::Outline),
         );
     for dark in [false, true] {
-        // 9.6.6: the secondary button is white in the light theme and `Fill` in the dark one.
+        // The secondary button is white in the light theme and `Fill` in the dark one.
         let tonal = if dark {
             ColorRole::Fill
         } else {
@@ -351,7 +351,7 @@ fn soft_controls_match_touch_and_compact() {
 
 // ---- contrast ----
 
-/// The text pairs of the design's contrast table (9.6.5) and the label of a pressed tonal
+/// The text pairs of the design's contrast table and the label of a pressed tonal
 /// button, each with its smallest ratio. Secondary text on the 100 fill is not a pair of this
 /// look's roles: the design sets it in a darker step there (600), because 500 on 100 is
 /// 4.40:1. The pressed tonal label is `Primary` on `Outline`, which a transient state holds to
@@ -421,7 +421,7 @@ fn danger_containers_meet_aa_contrast() {
 
 #[test]
 fn control_edges_meet_three_to_one() {
-    // S6 b: the field border (also the checkbox and radio border and the off track) is a role,
+    // The field border (also the checkbox and radio border and the off track) is a role,
     // and the focus ring reads at 3:1 on the card.
     for (dark, name) in [(false, "light"), (true, "dark")] {
         let c = soft(dark, Density::Touch).colors;

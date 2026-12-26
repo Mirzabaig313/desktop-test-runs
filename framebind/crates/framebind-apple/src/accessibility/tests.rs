@@ -930,8 +930,10 @@ fn warm_arena() {
 /// eleventh page (2026-12-19: the Desktop row's nodes). 416 since the test warms the reactive arena
 /// first (2026-12-23): the count read 412 or 416 by which tests ran before it in the process (the
 /// arena's amortized growth fell in the measured sync or not), and reads 416 alone and in the whole
-/// crate's run with the arena warmed.
-const CHANGED_SYNC_OPS: u64 = 416;
+/// crate's run with the arena warmed. 427 since Home lists a twelfth page (2026-12-25, corrected
+/// 2026-12-26: the Images row's nodes, 11 as for each page before; 416 still held at the last commit
+/// before that page).
+const CHANGED_SYNC_OPS: u64 = 427;
 
 #[test]
 fn a_flushed_action_counts_its_heap() {

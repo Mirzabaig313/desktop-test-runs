@@ -680,7 +680,7 @@ fn hideable() -> Hideable {
     }
 }
 
-/// Re-review (Minor 5): only detaching drops the focus; an attached element that is hidden
+/// Only detaching drops the focus; an attached element that is hidden
 /// or moved off screen keeps it.
 #[test]
 fn a_focused_button_hidden_or_moved_off_screen_keeps_the_focus() {
@@ -1469,7 +1469,7 @@ fn paste_inserts_at_selection_respecting_max_len() {
     assert_eq!(f.text(f.a), "hXYZWQlo");
 }
 
-// ---- 2d-3 ---------------------------------------------------------------------------------
+// ---- the goal column -----------------------------------------------------------------------
 
 #[test]
 fn goal_x_goes_with_any_other_key_or_selection_change() {
@@ -1757,7 +1757,7 @@ fn ime_revision_changes_with_the_text_only() {
 
 #[test]
 fn a_value_kept_for_accessibility_is_wiped_when_replaced_or_forgotten() {
-    // M1: not only on the lock path.
+    // Not only on the lock path.
     let mut f = fields(EditBuffer::new("a private note"), InputKind::Text);
     f.app.accessibility_tree();
     assert!(!f.app.a11y_cache_is_empty());

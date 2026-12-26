@@ -404,6 +404,32 @@ fn a_backdrop_variant_draws_its_bases_instances() {
 }
 
 #[test]
+fn a_picture_backdrop_draws_the_pictures_instances() {
+    for (name, shader) in backdrop::BACKDROP_PICTURES {
+        let (variant, base) = picture_modules()
+            .into_iter()
+            .find(|(variant, _)| variant.name == shader)
+            .expect("a picture shader");
+        let files = compose::PictureFiles {
+            common: &backdrop::backdrop_prelude(COMMON),
+            ..picture_files(variant)
+        };
+        let source = compose::picture_source(variant, &files);
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
+        assert_eq!(
+            vertex_attributes(&module),
+            vertex_attributes(&base),
+            "{name}"
+        );
+        assert_eq!(bindings_of(&module), bindings_of(&base), "{name}");
+        assert_flat_module(name, &module);
+        assert!(fragment_reads_push_block(&module), "{name}");
+        assert!(!fragment_reads_push_block(&base), "{shader}");
+    }
+}
+
+#[test]
 fn the_variants_take_the_same_instance_inputs() {
     for base in ["shadow", "quad", "glyph", "color_glyph"] {
         let variant = format!("{base}_position");

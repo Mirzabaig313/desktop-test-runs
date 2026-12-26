@@ -1,4 +1,4 @@
-//! The window's scale on Wayland (desktop spec §12): which scale applies, the buffer's size in
+//! The window's scale on Wayland: which scale applies, the buffer's size in
 //! physical pixels for the window's logical size, and the `wp_viewport` destination that maps
 //! the buffer back to that size.
 //!

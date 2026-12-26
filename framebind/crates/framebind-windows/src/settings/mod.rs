@@ -1,4 +1,4 @@
-//! The system's settings into the app's `Env` on Windows (desktop spec §13.4): which values are
+//! The system's settings into the app's `Env` on Windows: which values are
 //! read, how each is checked, and the settings they make, written through the driver and
 //! `HostCore`'s setters.
 //!

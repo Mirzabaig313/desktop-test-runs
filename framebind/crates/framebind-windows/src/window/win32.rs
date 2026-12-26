@@ -609,7 +609,7 @@ pub(super) fn set_outer_size(at: WindowRef, width_px: i32, height_px: i32) {
     let _ = unsafe { SetWindowPos(at.hwnd(), None, 0, 0, width_px, height_px, keep) };
 }
 
-/// What a window gets before it is ever shown (desktop spec §14.1, §14.6): it is kept out of
+/// What a window gets before it is ever shown: it is kept out of
 /// captures, and the session's lock messages come to it. A refusal writes its line on `errors`.
 fn guard_window(at: WindowRef, errors: &Log) {
     let affinity = display_affinity(os_build(), ALLOW_SCREENSHOTS);

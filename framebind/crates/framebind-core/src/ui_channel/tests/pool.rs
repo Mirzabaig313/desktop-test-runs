@@ -512,7 +512,7 @@ fn close_drops_every_waiting_job_when_their_drops_panic_and_re_raises_the_first(
     assert_eq!(pool.live(), 0);
 }
 
-/// O-8: the OS refuses to start a thread while none lives. The job is handed back, and
+/// The OS refuses to start a thread while none lives. The job is handed back, and
 /// nothing is left counted or queued.
 #[test]
 fn a_thread_the_os_refuses_hands_the_job_back_when_none_lives() {
@@ -533,7 +533,7 @@ fn a_thread_the_os_refuses_hands_the_job_back_when_none_lives() {
     close_and_join(&pool);
 }
 
-/// O-8: the OS refuses a second thread while one lives. The job waits for the live thread.
+/// The OS refuses a second thread while one lives. The job waits for the live thread.
 #[test]
 fn a_thread_the_os_refuses_leaves_the_job_to_the_live_thread() {
     let pool = SpawnPool::with_limits(SPAWN_THREADS, SPAWN_KEEP_ALIVE);

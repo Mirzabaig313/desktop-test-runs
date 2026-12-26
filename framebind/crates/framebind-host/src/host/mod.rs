@@ -3,7 +3,7 @@
 //! platform has (Android's: the accessibility adapter, the dead keys and the platform flings).
 //!
 //! Everything from the platform arrives here as plain numbers and is checked before it reaches
-//! the app (spec §7.2: the platform shell is untrusted input).
+//! the app: the platform shell is untrusted input.
 
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
@@ -251,8 +251,7 @@ pub struct HostCore {
     /// The time of the last frame asked for, in ns on the frame clock.
     pub last_frame_ns: i64,
     /// The time of the finger `Up` handled since the last frame, 0 without one: the first fling
-    /// start taken before the next frame counts from it and clears it ([`fling_release_time`],
-    /// spec §4.3).
+    /// start taken before the next frame counts from it and clears it ([`fling_release_time`]).
     release_ns: i64,
     /// Whether emoji draw in color, as last told to the app (unknown until one is drawn).
     pub color_emoji: Option<bool>,

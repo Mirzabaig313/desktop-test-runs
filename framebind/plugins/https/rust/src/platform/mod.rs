@@ -16,6 +16,7 @@
 use std::fmt;
 
 mod check;
+mod pieces;
 mod reader;
 mod reply;
 mod running;

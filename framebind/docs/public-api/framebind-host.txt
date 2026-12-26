@@ -40,20 +40,21 @@ app_config::WindowIdentity::new: pub const fn new(title: &'static str, app_id: &
 app_config::WindowIdentity::title: pub const fn title(&self) -> &'static str
 
 # For Framebind's own crates, outside the version promise.
-AppConfig::with_lab_root: pub fn with_lab_root<V: View + 'static>(self, root: impl FnOnce(LabScreen) -> V + 'static) -> AppConfig
-LabScreen: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum LabScreen
-LabScreen::CardFeed: CardFeed
-LabScreen::Fields: Fields
-LabScreen::Https: Https
-LabScreen::Images: Images
-LabScreen::IslandDialog: IslandDialog
-LabScreen::List: List
-LabScreen::ListFlings: ListFlings
-LabScreen::SmallChangeAtRest: SmallChangeAtRest
-LabScreen::StackedSheets: StackedSheets
-LabScreen::Text: Text
-LabScreen::Transition: Transition
-LabScreen::TransitionBlendedDim: TransitionBlendedDim
+AppConfig::with_lab_root: #[cfg(any(test, feature = "lab"))] pub fn with_lab_root<V: View + 'static>(self, root: impl FnOnce(LabScreen) -> V + 'static) -> AppConfig
+LabScreen: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum LabScreen
+LabScreen::CardFeed: #[cfg(any(test, feature = "lab"))] CardFeed
+LabScreen::Fields: #[cfg(any(test, feature = "lab"))] Fields
+LabScreen::GlassWeight: #[cfg(any(test, feature = "lab"))] GlassWeight
+LabScreen::Https: #[cfg(any(test, feature = "lab"))] Https
+LabScreen::Images: #[cfg(any(test, feature = "lab"))] Images
+LabScreen::IslandDialog: #[cfg(any(test, feature = "lab"))] IslandDialog
+LabScreen::List: #[cfg(any(test, feature = "lab"))] List
+LabScreen::ListFlings: #[cfg(any(test, feature = "lab"))] ListFlings
+LabScreen::SmallChangeAtRest: #[cfg(any(test, feature = "lab"))] SmallChangeAtRest
+LabScreen::StackedSheets: #[cfg(any(test, feature = "lab"))] StackedSheets
+LabScreen::Text: #[cfg(any(test, feature = "lab"))] Text
+LabScreen::Transition: #[cfg(any(test, feature = "lab"))] Transition
+LabScreen::TransitionBlendedDim: #[cfg(any(test, feature = "lab"))] TransitionBlendedDim
 accessibility_pacing: pub mod accessibility_pacing
 accessibility_pacing::DEFAULT_INTERVAL_MS: pub const DEFAULT_INTERVAL_MS: i64 = 100
 accessibility_pacing::MAX_INTERVAL_MS: pub const MAX_INTERVAL_MS: i64 = 1_000
@@ -77,7 +78,7 @@ accessibility_pacing::PendingEvents::push: [impl<E> PendingEvents<E>] pub fn pus
 accessibility_pacing::PendingEvents::take: [impl<E> PendingEvents<E>] pub fn take(&mut self) -> Vec<E>
 app_config: pub mod app_config
 app_config::AppConfig: pub use crate::AppConfig
-app_config::LabScreen: pub use crate::LabScreen
+app_config::LabScreen: #[cfg(any(test, feature = "lab"))] pub use crate::LabScreen
 app_config::MAX_APP_ID_BYTES: pub const MAX_APP_ID_BYTES: usize = 247
 app_config::MAX_PLATFORM_HALVES: pub const MAX_PLATFORM_HALVES: usize = 32
 app_config::MAX_WINDOW_TITLE_BYTES: pub const MAX_WINDOW_TITLE_BYTES: usize = 50
@@ -113,6 +114,10 @@ clip_policy::ClipPolicy::rendered: pub fn rendered(&mut self, ownership: ClipOwn
 clip_policy::ClipPolicy::replaced: pub fn replaced(&mut self)
 clip_policy::ClipPolicy::returned: pub fn returned(&mut self, now: Option<ClipOwnership>) -> ClipDecision
 driver: pub mod driver
+driver::BackendChoice: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum BackendChoice
+driver::BackendChoice::Direct3D11: Direct3D11
+driver::BackendChoice::Vulkan: Vulkan
+driver::BackendChoice::Warp: Warp
 driver::Configure.height: pub height: i32
 driver::Configure.scale: pub scale: f32
 driver::Configure.suspended: pub suspended: bool
@@ -175,12 +180,12 @@ driver::check::check_requested: pub fn check_requested(args: impl IntoIterator<I
 driver::drop_request: pub fn drop_request(request: PlatformRequest)
 driver::drop_requests: pub fn drop_requests(core: &mut HostCore)
 driver::guard_dispatch: pub fn guard_dispatch<S: Guarded>(state: &mut S, body: impl FnOnce(&mut S))
-driver::lab_channel: pub mod lab_channel
-driver::lab_channel::LAB_VARIABLE: pub const LAB_VARIABLE: &str = "FRAMEBIND_RENDERER"
-driver::lab_channel::LabChoices.backend: pub backend: Option<BackendChoice>
-driver::lab_channel::LabChoices.display: pub display: Option<DisplayChoice>
-driver::lab_channel::LabChoices: #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)] #[non_exhaustive] pub struct LabChoices
-driver::lab_channel::lab_config: pub fn lab_config(config: AppConfig, read: impl FnOnce() -> Option<Vec<u8>>, info: &dyn Fn(&str)) -> (AppConfig, LabChoices)
+driver::lab_channel: #[cfg(any(test, feature = "lab"))] pub mod lab_channel
+driver::lab_channel::LAB_VARIABLE: #[cfg(any(test, feature = "lab"))] pub const LAB_VARIABLE: &str = "FRAMEBIND_RENDERER"
+driver::lab_channel::LabChoices.backend: #[cfg(any(test, feature = "lab"))] pub backend: Option<BackendChoice>
+driver::lab_channel::LabChoices.display: #[cfg(any(test, feature = "lab"))] pub display: Option<DisplayChoice>
+driver::lab_channel::LabChoices: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)] #[non_exhaustive] pub struct LabChoices
+driver::lab_channel::lab_config: #[cfg(any(test, feature = "lab"))] pub fn lab_config(config: AppConfig, read: impl FnOnce() -> Option<Vec<u8>>, info: &dyn Fn(&str)) -> (AppConfig, LabChoices)
 driver::start_core: pub fn start_core(fonts: FontCollection, errors: &Log, config: AppConfig) -> Option<HostCore>
 driver::testing: pub mod testing
 driver::testing::FIELD_KEYS: pub const FIELD_KEYS: FieldKeyRules
@@ -367,49 +372,45 @@ key_codes::MAX_FUNCTION_KEY: pub const MAX_FUNCTION_KEY: u8 = 24
 key_codes::evdev_key_code: pub fn evdev_key_code(code: u32) -> KeyCode
 key_codes::function_key: pub fn function_key(number: u32) -> Option<Key>
 key_codes::windows_key_code: pub fn windows_key_code(scan_code: u8, extended: bool) -> KeyCode
-lab_property: pub mod lab_property
-lab_property::BackendChoice: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum BackendChoice
-lab_property::BackendChoice::Direct3D11: Direct3D11
-lab_property::BackendChoice::Vulkan: Vulkan
-lab_property::BackendChoice::Warp: Warp
-lab_property::DimDraw: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum DimDraw
-lab_property::DimDraw::Blend: Blend
-lab_property::DisplayChoice: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum DisplayChoice
-lab_property::DisplayChoice::Wayland: Wayland
-lab_property::DisplayChoice::X11: X11
-lab_property::LAB_PROPERTY: pub const LAB_PROPERTY: &CStr = c"debug.framebind.renderer"
-lab_property::LabProperty.backend: pub backend: Option<BackendChoice>
-lab_property::LabProperty.clamp: pub clamp: Option<bool>
-lab_property::LabProperty.coordinates: pub coordinates: Option<bool>
-lab_property::LabProperty.depth: pub depth: Option<bool>
-lab_property::LabProperty.dim: pub dim: Option<DimDraw>
-lab_property::LabProperty.display: pub display: Option<DisplayChoice>
-lab_property::LabProperty.fling: pub fling: Option<FlingCurve>
-lab_property::LabProperty.identity: pub identity: Option<IdentityCheck>
-lab_property::LabProperty.ignored: pub ignored: u32
-lab_property::LabProperty.opaque: pub opaque: Option<bool>
-lab_property::LabProperty.open: pub open: Option<LabScreen>
-lab_property::LabProperty.partial: pub partial: Option<bool>
-lab_property::LabProperty.picture_srgb: pub picture_srgb: Option<bool>
-lab_property::LabProperty.present: pub present: Option<bool>
-lab_property::LabProperty.replay: pub replay: Option<u8>
-lab_property::LabProperty.report: pub report: Option<bool>
-lab_property::LabProperty.retain: pub retain: Option<RetentionCheck>
-lab_property::LabProperty.timing: pub timing: Option<bool>
-lab_property::LabProperty: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct LabProperty
-lab_property::LabProperty::apply: pub fn apply(&self, config: RendererConfig) -> RendererConfig
-lab_property::MAX_PROP_VALUE_BYTES: pub const MAX_PROP_VALUE_BYTES: usize = 92
-lab_property::MAX_REPLAY_PASSES: pub use framebind_render::renderer_config::MAX_REPLAY_PASSES
-lab_property::Merged.backend: pub backend: Option<BackendChoice>
-lab_property::Merged.display: pub display: Option<DisplayChoice>
-lab_property::Merged.fling: pub fling: Option<FlingCurve>
-lab_property::Merged.ignored: pub ignored: u32
-lab_property::Merged.renderer: pub renderer: RendererConfig
-lab_property::Merged.screen: pub screen: Option<LabScreen>
-lab_property::Merged: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Merged
-lab_property::merge: pub fn merge(config: RendererConfig, value: &[u8]) -> Merged
-lab_property::parse: pub fn parse(value: &[u8]) -> LabProperty
-lab_property::warning_line: pub fn warning_line(count: u32) -> String
+lab_property: #[cfg(any(test, feature = "lab"))] pub mod lab_property
+lab_property::DimDraw: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum DimDraw
+lab_property::DimDraw::Blend: #[cfg(any(test, feature = "lab"))] Blend
+lab_property::DisplayChoice: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum DisplayChoice
+lab_property::DisplayChoice::Wayland: #[cfg(any(test, feature = "lab"))] Wayland
+lab_property::DisplayChoice::X11: #[cfg(any(test, feature = "lab"))] X11
+lab_property::LAB_PROPERTY: #[cfg(any(test, feature = "lab"))] pub const LAB_PROPERTY: &CStr = c"debug.framebind.renderer"
+lab_property::LabProperty.backend: #[cfg(any(test, feature = "lab"))] pub backend: Option<BackendChoice>
+lab_property::LabProperty.clamp: #[cfg(any(test, feature = "lab"))] pub clamp: Option<bool>
+lab_property::LabProperty.coordinates: #[cfg(any(test, feature = "lab"))] pub coordinates: Option<bool>
+lab_property::LabProperty.depth: #[cfg(any(test, feature = "lab"))] pub depth: Option<bool>
+lab_property::LabProperty.dim: #[cfg(any(test, feature = "lab"))] pub dim: Option<DimDraw>
+lab_property::LabProperty.display: #[cfg(any(test, feature = "lab"))] pub display: Option<DisplayChoice>
+lab_property::LabProperty.fling: #[cfg(any(test, feature = "lab"))] pub fling: Option<FlingCurve>
+lab_property::LabProperty.glass_again: #[cfg(any(test, feature = "lab"))] pub glass_again: Option<bool>
+lab_property::LabProperty.identity: #[cfg(any(test, feature = "lab"))] pub identity: Option<IdentityCheck>
+lab_property::LabProperty.ignored: #[cfg(any(test, feature = "lab"))] pub ignored: u32
+lab_property::LabProperty.opaque: #[cfg(any(test, feature = "lab"))] pub opaque: Option<bool>
+lab_property::LabProperty.open: #[cfg(any(test, feature = "lab"))] pub open: Option<LabScreen>
+lab_property::LabProperty.partial: #[cfg(any(test, feature = "lab"))] pub partial: Option<bool>
+lab_property::LabProperty.picture_srgb: #[cfg(any(test, feature = "lab"))] pub picture_srgb: Option<bool>
+lab_property::LabProperty.present: #[cfg(any(test, feature = "lab"))] pub present: Option<bool>
+lab_property::LabProperty.replay: #[cfg(any(test, feature = "lab"))] pub replay: Option<u8>
+lab_property::LabProperty.report: #[cfg(any(test, feature = "lab"))] pub report: Option<bool>
+lab_property::LabProperty.retain: #[cfg(any(test, feature = "lab"))] pub retain: Option<RetentionCheck>
+lab_property::LabProperty.timing: #[cfg(any(test, feature = "lab"))] pub timing: Option<bool>
+lab_property::LabProperty: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct LabProperty
+lab_property::LabProperty::apply: #[cfg(any(test, feature = "lab"))] pub fn apply(&self, config: RendererConfig) -> RendererConfig
+lab_property::MAX_REPLAY_PASSES: #[cfg(any(test, feature = "lab"))] pub use framebind_render::renderer_config::MAX_REPLAY_PASSES
+lab_property::Merged.backend: #[cfg(any(test, feature = "lab"))] pub backend: Option<BackendChoice>
+lab_property::Merged.display: #[cfg(any(test, feature = "lab"))] pub display: Option<DisplayChoice>
+lab_property::Merged.fling: #[cfg(any(test, feature = "lab"))] pub fling: Option<FlingCurve>
+lab_property::Merged.ignored: #[cfg(any(test, feature = "lab"))] pub ignored: u32
+lab_property::Merged.renderer: #[cfg(any(test, feature = "lab"))] pub renderer: RendererConfig
+lab_property::Merged.screen: #[cfg(any(test, feature = "lab"))] pub screen: Option<LabScreen>
+lab_property::Merged: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, PartialEq)] pub struct Merged
+lab_property::merge: #[cfg(any(test, feature = "lab"))] pub fn merge(config: RendererConfig, value: &[u8]) -> Merged
+lab_property::parse: #[cfg(any(test, feature = "lab"))] pub fn parse(value: &[u8]) -> LabProperty
+lab_property::warning_line: #[cfg(any(test, feature = "lab"))] pub fn warning_line(count: u32) -> String
 mapped_file: pub mod mapped_file
 mapped_file::FolderProbe: pub trait FolderProbe
 mapped_file::FolderProbe::is_on_read_only_mount: fn is_on_read_only_mount(&self, folder: &str) -> bool
@@ -531,6 +532,7 @@ render_thread::SurfaceCall: pub type SurfaceCall = Arc<dyn Fn() + Send + Sync>
 render_thread::Wake: pub type Wake = Arc<dyn Fn() + Send + Sync>
 render_thread::error_kind: pub fn error_kind(error: &RenderError) -> &'static str
 statistics: pub mod statistics
+statistics::MAX_PROP_VALUE_BYTES: pub const MAX_PROP_VALUE_BYTES: usize = 92
 statistics::StatsWindow: #[derive(Default)] pub struct StatsWindow { .. }
 statistics::StatsWindow::clear: pub fn clear(&mut self)
 statistics::StatsWindow::record: pub fn record(&mut self, ui_us: u32, render_us: u32)
@@ -578,13 +580,13 @@ testing::Drawn.quads: pub quads: Vec<([f32; 4], [f32; 4])>
 testing::Drawn.uploads: pub uploads: Vec<TextureUpload>
 testing::Drawn: pub struct Drawn
 testing::FakeBackend.fail_pictures: pub fail_pictures: SlotSet
-testing::FakeBackend.identity_lines: pub identity_lines: Vec<String>
+testing::FakeBackend.identity_lines: #[cfg(any(test, feature = "lab"))] pub identity_lines: Vec<String>
 testing::FakeBackend.recycles: pub recycles: bool
-testing::FakeBackend.replay_lines: pub replay_lines: Vec<String>
+testing::FakeBackend.replay_lines: #[cfg(any(test, feature = "lab"))] pub replay_lines: Vec<String>
 testing::FakeBackend.report: pub report: Option<FrameReport>
 testing::FakeBackend.resize_results: pub resize_results: Vec<Result<(), RenderError>>
 testing::FakeBackend.results: pub results: Vec<Result<(), RenderError>>
-testing::FakeBackend.retention_lines: pub retention_lines: Vec<String>
+testing::FakeBackend.retention_lines: #[cfg(any(test, feature = "lab"))] pub retention_lines: Vec<String>
 testing::FakeBackend.stale_frames: pub stale_frames: u32
 testing::FakeBackend.unpresented: pub unpresented: u32
 testing::FakeBackend.warnings: pub warnings: Vec<Warning>
@@ -642,9 +644,9 @@ vsync_arm::VsyncArm::take_tick: pub fn take_tick(&mut self) -> bool
 # Hidden, outside the version promise: `#[doc(hidden)]` or a name that starts with `__`.
 AppConfig::__declared_by_app: pub fn __declared_by_app(self, zero_on_free: ZeroOnFreeChoice) -> AppConfig
 AppConfig::__with_declared_identity: pub fn __with_declared_identity(self, declared: Option<WindowIdentity>) -> AppConfig
-AppConfig::apply_lab_property: pub fn apply_lab_property(self, value: &[u8], info: &dyn Fn(&str)) -> AppConfig
-AppConfig::apply_lab_start: pub fn apply_lab_start(self, value: &[u8]) -> (AppConfig, Option<LabStarted>)
+AppConfig::apply_lab_property: #[cfg(any(test, feature = "lab"))] pub fn apply_lab_property(self, value: &[u8], info: &dyn Fn(&str)) -> AppConfig
+AppConfig::apply_lab_start: #[cfg(any(test, feature = "lab"))] pub fn apply_lab_start(self, value: &[u8]) -> (AppConfig, Option<LabStarted>)
 AppConfig::fling_curve: pub fn fling_curve(&self) -> FlingCurve
 AppConfig::renderer: pub fn renderer(&self) -> RendererConfig
-app_config::LabStarted.screen: pub screen: Option<LabScreen>
-app_config::LabStarted: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub struct LabStarted
+app_config::LabStarted.screen: #[cfg(any(test, feature = "lab"))] pub screen: Option<LabScreen>
+app_config::LabStarted: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub struct LabStarted

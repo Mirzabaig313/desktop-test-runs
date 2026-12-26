@@ -9,15 +9,25 @@ cargo install framebind-cli --version <version> --locked
 framebind --help
 ```
 
+`cargo install` links a program, so it needs a linker: Xcode's command line tools on a Mac, a C
+compiler such as gcc on Linux, and Microsoft's C++ build tools on Windows (Visual Studio Build
+Tools with "Desktop development with C++"). Install that first.
+
 ## Commands
 
 - `framebind doctor [--fix] [--offline]`: checks the machine and, inside an app's folder, the
   app. `--fix` installs the Rust toolchain and targets and the Android pieces it can, after one
-  confirmation. It never accepts a licence and never installs a JDK.
-- `framebind create <folder>`: writes a new app from the tool's own templates.
-- `framebind build` and `framebind run`: build and run the app for Android, and for iOS, the iOS
-  Simulator and the Mac on a Mac.
-- `framebind add`: adds a plugin to the app.
+  confirmation. It never accepts a licence and never installs a JDK, a system package, a driver or
+  Microsoft's build tools.
+- `framebind create <folder>`: writes a new app from the tool's own templates, for Android, iOS, the
+  Mac, Linux and Windows, or for those `--platforms` names.
+- `framebind build` and `framebind run`: build and run the app for Android, for iOS, the iOS
+  Simulator and the Mac on a Mac, for Linux on Linux and for Windows on Windows. A release for
+  Linux or Windows is a folder and an archive of it, with no signature and no installer.
+- `framebind add`: adds a Rust package or a plugin to the app.
+
+The Windows commands are tested on made-up answers of Windows' tools and have not run on Windows.
+Linux apps need Wayland: X11 is not supported.
 
 The tool depends on no other `framebind-*` crate and none depends on it, and it has no
 third-party dependency. A generated app carries the Gradle wrapper (the JAR, `gradlew` and

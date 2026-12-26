@@ -36,6 +36,15 @@ framebind-linux = { path = "../framebind-linux", version = "=0.1.0" }
 [target.'cfg(target_os = "windows")'.dependencies]
 framebind-windows = { path = "../framebind-windows", version = "=0.1.0" }
 
+[features]
+# A local test build that leaves the window in screen captures (`framebind build windows
+# --allow-screenshots`). It works with debug assertions only, so a release never allows it. Linux has no
+# screen-capture block, so the feature does nothing there.
+allow-screenshots = ["framebind-windows/allow-screenshots"]
+# Framebind's own lab, in the host crate of the target being built: `LabScreen` and the variable `FRAMEBIND_RENDERER`. An
+# app leaves it off, and then the host reads no lab value and has none of this code.
+lab = ["framebind-host/lab", "framebind-linux/lab", "framebind-windows/lab"]
+
 [dev-dependencies]
 # The tests give `run` the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }

@@ -1,4 +1,4 @@
-//! The `NSMutableURLRequest` of a checked task (design 4.2): the URL read back from the
+//! The `NSMutableURLRequest` of a checked task: the URL read back from the
 //! platform's parse, the method, the headers, the idle bound and the body lent with no copy.
 
 use std::ffi::c_void;

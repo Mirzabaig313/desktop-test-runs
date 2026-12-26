@@ -13,4 +13,4 @@ app!: macro_rules! app { ($config:expr $(,)?) => ..; ($config:expr, allocator: $
 boot_time: #[cfg(target_os = "android")] pub fn boot_time() -> Duration
 
 # For Framebind's own crates, outside the version promise.
-LabScreen: pub use framebind_host::LabScreen
+LabScreen: #[cfg(feature = "lab")] pub use framebind_host::LabScreen

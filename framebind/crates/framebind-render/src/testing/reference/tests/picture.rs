@@ -56,6 +56,7 @@ fn picture(bounds: Rect, uv: Rect, slot: u32) -> Picture {
         texture: TextureSlot::new(slot),
         generation: 1,
         opaque: false,
+        secret: false,
     }
 }
 

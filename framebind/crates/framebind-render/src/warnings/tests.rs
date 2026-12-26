@@ -21,8 +21,8 @@ fn a_first_warning_is_reported_at_once() {
     assert!(log.take().is_empty(), "taken");
 }
 
-/// The backlog's O-M18: warnings were reported once per backend, so a ring overflow
-/// minutes later went silent.
+/// A warning reported once per backend would leave a ring overflow minutes later
+/// silent.
 #[test]
 fn a_warning_long_after_the_last_report_is_reported_again() {
     let mut log = WarningLog::default();

@@ -4,6 +4,7 @@ use crate::color::Rgba;
 use crate::geometry::Rect;
 use crate::lines::LineRoute;
 use crate::pipelines::RenderPassUse;
+use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
 use crate::scene::{ColorGlyph, Glyph, Kind, Quad, Shadow};
 use crate::test_support::{line, rect};
 

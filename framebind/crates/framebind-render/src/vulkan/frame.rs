@@ -10,17 +10,14 @@ use super::atlas_texture::{AtlasTexture, ensure_staging};
 use super::depth::begin_depth_pass;
 use super::flow::FrameOps;
 use super::glass::{BackdropSource, MainPass};
-use super::lab::{
-    CheckFrame, Retention, WARN_IDENTITY_UNAVAILABLE, WARN_REPLAY_UNAVAILABLE,
-    record_retention_commands,
-};
+use super::lab::CheckFrame;
 use super::occlusion::{Closing, PassBMarks, PassBQuery, eligible_for_sample, pass_b_drawn_px};
 use super::partial::{
-    PartialRedraw, PassCommands, PassHandles, PassRequest, PassTarget, begin_pass_with_state,
-    choose_pass,
+    PassCommands, PassHandles, PassRequest, PassTarget, begin_pass_with_state, choose_pass,
 };
 use super::pictures::{PictureCopies, picture_copies, stage_frame, texture_push};
-use super::present_region::{PresentRegion, PresentTarget, select_present_region};
+#[cfg(any(test, feature = "lab"))]
+use super::present_region::PresentRegion;
 use super::present_time::chain_present_time;
 use super::purge::clear_now;
 use super::{VulkanBackend, WAIT_TIMEOUT_NS, vk_err};
@@ -30,10 +27,10 @@ use crate::damage::{FrameFacts, atlas_uploaded};
 use crate::draw_plan::PictureTextures;
 use crate::draw_plan::{
     BindLayout, DrawPlan, FrameLayout, PackRequest, PackedFrame, PackingAsk, PipelineRef,
-    PlannedFrame, SEQUENCE_BASE_OFFSET, SkippedFrame, Step, choose_packing, lab_users_run,
-    opaque_path_ready, pack_frame, plan_draws, replay_skip_counts_warning, skip_counts_warning,
+    PlannedFrame, SEQUENCE_BASE_OFFSET, Step, choose_packing, opaque_path_ready, pack_frame,
+    plan_draws,
 };
-use crate::frame::{AtlasUse, PassPlan};
+use crate::frame::AtlasUse;
 use crate::geometry::Size;
 use crate::pack::ARRAYS;
 use crate::pack::opaque::{
@@ -56,6 +53,7 @@ impl AtlasUse {
 
     /// The atlases that hold pixels from uploads already recorded in an earlier submission. A
     /// pass that runs before the frame's own commands may sample only these.
+    #[cfg(any(test, feature = "lab"))]
     pub(super) fn holding_pixels(backend: &VulkanBackend) -> Self {
         let holds =
             |atlas: &Option<AtlasTexture>| atlas.as_ref().is_some_and(AtlasTexture::holds_pixels);
@@ -153,7 +151,8 @@ impl FrameOps for Draw<'_> {
         // the slot's timestamps, is running.
         unsafe {
             let b = &mut *self.backend;
-            b.glass.settle(&b.gpu.device, frame, &mut b.warnings);
+            let gpu_ns = b.glass.settle(&b.gpu.device, frame, &mut b.warnings);
+            b.lab_note_glass(gpu_ns);
         }
         Ok(())
     }
@@ -175,6 +174,7 @@ impl FrameOps for Draw<'_> {
         };
         // A `SUBOPTIMAL` acquire is a sign of a rotated window: this frame's present passes no
         // region.
+        #[cfg(any(test, feature = "lab"))]
         if let (Ok((_, suboptimal)), Some(sc)) = (&acquired, b.swapchain.as_mut()) {
             sc.present_signal.after_acquire(*suboptimal);
         }
@@ -189,9 +189,7 @@ impl FrameOps for Draw<'_> {
     ) -> Result<FrameStats, RenderError> {
         let start = Instant::now();
         let b = &mut *self.backend;
-        if let Some(partial) = b.partial.as_mut() {
-            partial.note_frame_start(start);
-        }
+        b.partial_frame_starts(start);
         // The lab's retention check may make this frame its marker or a filler: an empty scene
         // cleared to the marker's or the filler's colour, in place of the app's. Without the
         // check this is the app's.
@@ -205,8 +203,8 @@ impl FrameOps for Draw<'_> {
         // SAFETY (whole block): handles are valid; the fence wait (caller) guarantees the
         // frame's previous command buffer, ring slice and staging buffer are no longer in
         // use, and the frame's acquire semaphore has been waited on by that submission.
-        unsafe {
-            b.record(frame, image, scene, clear, uploads)?;
+        let offsets = unsafe {
+            let offsets = b.record(frame, image, scene, clear, uploads)?;
             let f = &b.frames[frame];
             // A frame acquired from a swapchain finds it here; none is an out-of-date surface.
             let sc = b.swapchain.as_ref().ok_or(RenderError::OutOfDate)?;
@@ -243,7 +241,8 @@ impl FrameOps for Draw<'_> {
             if let Some(occlusion) = b.occlusion.as_mut() {
                 occlusion.mark_submitted(frame);
             }
-        }
+            offsets
+        };
         let elapsed = start.elapsed();
         b.last_render_ns = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         // After the timing: the check waits for the frame's fence, which the numbers must not
@@ -251,6 +250,11 @@ impl FrameOps for Draw<'_> {
         // SAFETY: `queue_submit` above succeeded with frame `frame`'s `in_flight` fence, and the
         // backend is used from one thread.
         unsafe { b.finish_check_frame(frame) };
+        if kind.runs_lab_passes() {
+            // SAFETY: the frame was submitted above with its instances at `offsets`, and nothing was recorded
+            // for another frame since.
+            unsafe { b.replay_drawn_frame(scene, clear, offsets) };
+        }
         Ok(FrameStats {
             record_and_submit_us: u32::try_from(elapsed.as_micros()).unwrap_or(u32::MAX),
             ..FrameStats::default()
@@ -271,11 +275,14 @@ impl FrameOps for Draw<'_> {
         let fence = self.backend.take_present_fence();
         let fences = [fence.unwrap_or_default()];
         let mut fence_info = vk::SwapchainPresentFenceInfoEXT::default().fences(&fences);
-        // With the extension on and a frame that changed a region, the present also says which
-        // part of the image changed; otherwise no region and the present is as without it.
+        // The lab's: with the extension on and a frame that changed a region, the present also says
+        // which part of the image changed; otherwise no region and the present is as without it.
+        #[cfg(any(test, feature = "lab"))]
         let region = self.backend.present_region();
-        let rects = region.as_ref().map_or(&[][..], PresentRegion::rects);
-        let regions = [vk::PresentRegionKHR::default().rectangles(rects)];
+        #[cfg(any(test, feature = "lab"))]
+        let regions = [vk::PresentRegionKHR::default()
+            .rectangles(region.as_ref().map_or(&[][..], PresentRegion::rects))];
+        #[cfg(any(test, feature = "lab"))]
         let mut regions_info = vk::PresentRegionsKHR::default().regions(&regions);
         // With the extension on and a frame that has a wanted time, the present also says when
         // the frame is meant to be shown. A present without one, after one that had one, says
@@ -292,6 +299,7 @@ impl FrameOps for Draw<'_> {
         if fence.is_some() {
             present = present.push_next(&mut fence_info);
         }
+        #[cfg(any(test, feature = "lab"))]
         if region.is_some() {
             present = present.push_next(&mut regions_info);
         }
@@ -318,6 +326,7 @@ impl FrameOps for Draw<'_> {
         // retirement waits for it with a timeout (`present_left_fence_unused`).
         self.backend.note_presented_fence(fence, presented);
         // A `SUBOPTIMAL` present is a sign of a rotated window: the next present passes no region.
+        #[cfg(any(test, feature = "lab"))]
         if let Some(sc) = self.backend.swapchain.as_mut() {
             sc.present_signal.after_present(presented);
         }
@@ -330,16 +339,12 @@ impl FrameOps for Draw<'_> {
     fn commit_frame(&mut self, image: u32) {
         let b = &mut *self.backend;
         b.glass.frame_drawn();
-        if let (Some(partial), Some(sc)) = (b.partial.as_mut(), b.swapchain.as_mut()) {
-            partial.commit(&mut sc.history, image);
-        }
+        b.partial_frame_drawn(image);
     }
 
     fn fail_frame(&mut self) {
         self.backend.glass.frame_failed();
-        if let Some(partial) = self.backend.partial.as_mut() {
-            partial.fail();
-        }
+        self.backend.partial_frame_failed();
     }
 
     unsafe fn abandon(&mut self, frame: usize, image: u32) {
@@ -355,7 +360,7 @@ impl FrameOps for Draw<'_> {
 
 impl VulkanBackend {
     /// Uploads atlas changes and writes instances for frame `fi`, then
-    /// records its command buffer. Returns nothing to submit on error.
+    /// records its command buffer. Returns where in the ring the instances are; nothing to submit on error.
     ///
     /// # Safety
     /// Frame `fi`'s fence has been waited on, and `image` was acquired.
@@ -366,7 +371,7 @@ impl VulkanBackend {
         scene: &Scene,
         clear: Rgba,
         uploads: &[TextureUpload],
-    ) -> Result<(), RenderError> {
+    ) -> Result<[(u64, u32); ARRAYS], RenderError> {
         let max_side = self.gpu.limits.max_image_dimension2_d;
         let side = |t: &Option<AtlasTexture>| t.as_ref().map(|a| a.side);
         // Both atlases share the frame's staging buffer: color bytes follow the grey ones.
@@ -406,9 +411,7 @@ impl VulkanBackend {
             // SAFETY: frame `fi`'s fence was waited on (this function's contract), which is
             // `write_instances`' duty.
             let (offsets, hashed) = self.write_instances(fi, scene, facts);
-            if let Some(partial) = self.partial.as_mut() {
-                partial.grow(self.glass.form());
-            }
+            self.grow_partial();
             self.route_lines(scene, offsets[kind_index(Kind::Line)].1);
             let query = self.plan_occlusion(scene);
             // SAFETY: frame `fi`'s fence was waited on and `write_instances` wrote the frame's
@@ -456,67 +459,8 @@ impl VulkanBackend {
             // recorded before the pass, `offsets` are in its ring slice, and its fence was waited
             // on.
             self.record_check_commands(cmd, &check);
-            self.gpu.device.end_command_buffer(cmd).map_err(vk_err)
-        }
-    }
-
-    /// Draws the lab's replay and readback passes for the frame being recorded. Only the app's
-    /// own frames run them (its numbers never describe the retention check's marker, held or copy
-    /// frames), and each user only for a layout it can draw ([`lab_users_run`]): replay draws a
-    /// depth frame with the lab's depth pass, and the readback checks, which compare two
-    /// colour-only pipeline sets, never do. The first frame a live readback check skips for its
-    /// layout counts one `IdentityUnavailable` ([`skip_counts_warning`]). A frame skipped for a
-    /// lab with no depth pass, which the lab's start order rules out, is counted defensively
-    /// ([`replay_skip_counts_warning`] for replay). The opaque check packs its own frames, so it
-    /// runs on every app frame, and packs them in the tail of slot `fi`'s ring slice.
-    ///
-    /// # Safety
-    /// Frame `fi`'s fence was waited on and `write_instances` wrote the frame's instances at
-    /// `offsets`, the atlases are not being recreated and no command buffer of the frame is
-    /// recording.
-    unsafe fn run_lab_passes(
-        &mut self,
-        fi: usize,
-        scene: &Scene,
-        clear: Rgba,
-        offsets: [(u64, u32); ARRAYS],
-    ) {
-        let app_frame = self.retention_frame_kind().runs_lab_passes();
-        let layout = self.frame_layout;
-        let lab = self.lab_features();
-        self.count_skipped_frame(SkippedFrame {
-            app_frame,
-            layout,
-            lab,
-            noted: self.depth_skip_noted,
-            replay_noted: self.replay_skip_noted,
-        });
-        let users = lab_users_run(app_frame, layout, lab.depth);
-        // SAFETY: this function's contract; a lab frame waits for its own submission. Each call
-        // runs only for a layout the lab can draw (`lab_users_run`), so a depth frame reaches
-        // replay only when the lab has its depth pass, and never reaches the readback.
-        unsafe {
-            if users.replay {
-                self.replay_frame(scene, clear, offsets);
-            }
-            if users.readback {
-                self.identity_frame(scene, clear, offsets);
-            }
-            if users.opaque {
-                self.opaque_check_frame(fi, scene, clear, offsets);
-            }
-        }
-    }
-
-    /// Counts the warnings of a frame the lab's passes skip, each once.
-    fn count_skipped_frame(&mut self, skipped: SkippedFrame) {
-        if skip_counts_warning(skipped) {
-            self.depth_skip_noted = true;
-            self.warn(WARN_IDENTITY_UNAVAILABLE);
-        }
-        if replay_skip_counts_warning(skipped) {
-            self.replay_skip_noted = true;
-            self.warn(WARN_REPLAY_UNAVAILABLE);
+            self.gpu.device.end_command_buffer(cmd).map_err(vk_err)?;
+            Ok(offsets)
         }
     }
 
@@ -609,7 +553,8 @@ impl VulkanBackend {
                 // SAFETY: `cmd` was just begun, outside a render pass, on the draw queue
                 // family the timer's clock was made for, and frame `fi`'s fence was waited on
                 // (this function's contract). It comes before the uploads, so the span covers
-                // them.
+                // them, but not in a frame that draws a glass backdrop: those run in the buffer
+                // before this one.
                 timer.start_frame(d, cmd, fi);
             }
             if let Some(occlusion) = self.occlusion.as_mut() {
@@ -619,7 +564,8 @@ impl VulkanBackend {
                 occlusion.start_frame(d, cmd, fi);
             }
             // SAFETY: frame `fi`'s fence was waited on (this function's contract). A frame that draws a
-            // glass backdrop uploads to the atlases in the buffer that draws it, which runs first.
+            // glass backdrop uploads to the atlases and the picture slots in the buffer that draws it, which
+            // runs first.
             let ahead = self.glass.begin_commands(d, fi)?.unwrap_or(cmd);
             if let Some(atlas) = self.atlas.as_mut() {
                 atlas.record_uploads(d, ahead, staging_buffer, grey);
@@ -627,27 +573,18 @@ impl VulkanBackend {
             if let Some(atlas) = self.color_atlas.as_mut() {
                 atlas.record_uploads(d, ahead, staging_buffer, color);
             }
-            // SAFETY: `ahead` is recording outside a render pass and has the atlases' uploads, which leave
-            // them ready to sample; the ring holds the frame's instances (`write_instances`).
+            // SAFETY: `ahead` is recording outside a render pass and goes to the queue with frame `fi`, whose
+            // fence was waited on and whose pictures are settled (`wait_fence`); `staging_buffer` holds
+            // `pictures`, made from `steps` (`record`). The backdrops sample the slots, so it comes first.
+            self.apply_pictures((fi, ahead), staging_buffer, steps, pictures)?;
+            // SAFETY: `ahead` is recording outside a render pass and has the atlases' uploads and the picture
+            // steps, which leave them ready to sample; the ring holds the frame's instances
+            // (`write_instances`).
             self.record_glass(fi, ahead, request.clear)?;
-            // SAFETY: `cmd` is frame `fi`'s, recording outside a render pass; the frame's fence was
-            // waited on and its pictures settled (`wait_fence`); `staging_buffer` holds `pictures`,
-            // made from `steps` (`record`).
-            self.apply_pictures((fi, cmd), staging_buffer, steps, pictures)?;
-            let sc = self.swapchain.as_ref().ok_or(RenderError::OutOfDate)?;
-            if let Some(retention) = self
-                .retention
-                .as_mut()
-                .filter(|r| r.frame_kind().records_before_pass())
-            {
-                // SAFETY: `cmd` is frame `fi`'s and is recording outside a render pass, the
-                // frame's fence was waited on, and `image` was acquired with the semaphore the
-                // frame's submit waits for (this function's contract). The image was presented
-                // before, so it holds `PRESENT_SRC_KHR`; a copy frame exists only when the byte
-                // check is armed on a swapchain that has `TRANSFER_SRC`, and a held frame only
-                // after a frame of the check drew into this image.
-                record_retention_commands(&self.gpu, sc, retention, cmd, fi, image);
-            }
+            // SAFETY: `cmd` is frame `fi`'s and is recording outside a render pass, the frame's
+            // fence was waited on, and `image` was acquired with the semaphore the frame's submit
+            // waits for (this function's contract).
+            self.record_retention_frame(cmd, fi, image);
             // SAFETY: `cmd` was just begun and recorded the frame's uploads, outside a render
             // pass, and `image` was acquired (this function's contract).
             let (viewport, draws) = self.begin_frame_pass(fi, cmd, image, request)?;
@@ -683,10 +620,7 @@ impl VulkanBackend {
             // colour ends in `COLOR_ATTACHMENT_OPTIMAL`, so the check's copy follows in order),
             // compatible with the framebuffer made for the production depth pass.
             let pass = self.check_depth_pass(fi, self.pipelines.depth_pass());
-            let clearing = PassCommands::of(PassPlan::Clear, (sc.extent.width, sc.extent.height));
-            if let Some(partial) = self.partial.as_mut() {
-                partial.note_redrawn(&clearing);
-            }
+            let clearing = PassCommands::clearing((sc.extent.width, sc.extent.height));
             // SAFETY: the caller's duties; `pass` is the depth pass or the lab's (compatible: they
             // differ in the colour attachment's final layout only) and `framebuffer` was made for
             // the depth pass over `image`'s colour view, of the swapchain's extent
@@ -695,32 +629,29 @@ impl VulkanBackend {
             let viewport = unsafe {
                 begin_depth_pass(d, cmd, (pass, framebuffer), (sc.extent, request.clear))
             };
+            self.note_redrawn(&clearing);
             return Ok((viewport, clearing.draws));
         }
-        let hold = self.retention.as_ref().and_then(Retention::hold_pass);
         // With the partial check armed for this frame the passes end in
         // `COLOR_ATTACHMENT_OPTIMAL`, so the check's copy follows the pass in order.
         let passes = self.check_pass_handles(
             fi,
             PassHandles {
-                hold,
+                #[cfg(any(test, feature = "lab"))]
+                hold: self.retention_hold_pass(),
                 production: self.pipelines.render_pass,
-                load: self.partial.as_ref().map(PartialRedraw::load_pass),
+                #[cfg(any(test, feature = "lab"))]
+                load: self.partial_load_pass(),
             },
         );
         let (render_pass, commands) =
             choose_pass(request.plan, (sc.extent.width, sc.extent.height), passes);
-        // The frame report's `damage_pixels` describes the app's own frames only.
-        if self.retention_frame_kind().runs_lab_passes()
-            && let Some(partial) = self.partial.as_mut()
-        {
-            partial.note_redrawn(&commands);
-        }
         let target = PassTarget {
             render_pass,
             framebuffer: sc.framebuffers[image as usize],
             // Only a barrier uses the handle, and a plan that loads exists only for an image
             // the swapchain listed (`pass_plan`).
+            #[cfg(any(test, feature = "lab"))]
             image: sc.image_handle(image).unwrap_or_default(),
         };
         // SAFETY: the caller's duties. A loading pass comes with its barrier from
@@ -732,6 +663,10 @@ impl VulkanBackend {
         let viewport = unsafe {
             begin_pass_with_state(d, cmd, &target, &commands, (request.clear, sc.extent))
         };
+        // The frame report's `damage_pixels` describes the app's own frames only.
+        if self.retention_frame_kind().runs_lab_passes() {
+            self.note_redrawn(&commands);
+        }
         Ok((viewport, commands.draws))
     }
 
@@ -746,7 +681,8 @@ impl VulkanBackend {
         let Some((w, h)) = self.swapchain_extent() else {
             return;
         };
-        let held = self.lab_draws_ahead() || self.retention.is_some();
+        self.lab_before_glass();
+        let held = self.lab_holds_glass();
         let facts = FrameFacts {
             surface: Size { w, h },
             clear,
@@ -756,13 +692,15 @@ impl VulkanBackend {
             colour_only: self.pipelines.render_pass,
             depth: self.pipelines.depth_pass(),
             atlas_set_layout: self.pipelines.texture_set_layout(),
+            pictures: self.pictures.form(),
         };
+        let pictures = || self.pictures.stamps_after(uploads);
         // SAFETY: `init` made the device, the passes, the set layout and the command pool, whose buffers may
         // be reset one by one (`RESET_COMMAND_BUFFER`).
         unsafe {
             self.glass.begin(
                 (&self.gpu, self.command_pool, main),
-                (scene, facts),
+                (scene, facts, pictures),
                 (Instant::now(), held),
                 &mut self.warnings,
             );
@@ -775,8 +713,8 @@ impl VulkanBackend {
     ///
     /// # Safety
     /// `cmd` is the buffer `GlassPass::begin_commands` gave for frame `fi`, or the frame's own when it gave
-    /// none; it is recording outside a render pass, after the frame's atlas uploads. Frame `fi`'s fence was
-    /// waited on, and its ring slice holds what `write_instances` wrote.
+    /// none; it is recording outside a render pass, after the frame's atlas uploads and picture steps. Frame
+    /// `fi`'s fence was waited on, and its ring slice holds what `write_instances` wrote.
     unsafe fn record_glass(
         &mut self,
         fi: usize,
@@ -790,57 +728,11 @@ impl VulkanBackend {
                 side(&self.atlas).map(|side| (self.pipelines.set_for(Atlas::Grey), side)),
                 side(&self.color_atlas).map(|side| (self.pipelines.set_for(Atlas::Color), side)),
             ],
+            pictures: &self.pictures,
             clear,
         };
         // SAFETY: this function's contract.
         unsafe { self.glass.record(&self.gpu, fi, cmd, &source) }
-    }
-
-    /// The region the present of the frame just recorded passes ([`select_present_region`] over
-    /// the device, the frame's own damage, the swapchain and the surface's origin).
-    fn present_region(&self) -> Option<PresentRegion> {
-        let damage = self.partial.as_ref().and_then(PartialRedraw::frame_damage);
-        let target = self.swapchain.as_ref().map(|sc| PresentTarget {
-            extent: (sc.extent.width, sc.extent.height),
-            pre_transform: sc.pre_transform,
-            signal: sc.present_signal,
-        });
-        select_present_region(
-            self.gpu.incremental_present,
-            damage,
-            target.as_ref(),
-            self.region_origin,
-        )
-    }
-
-    /// What partial redraw needs to know about the frame about to be packed: `Some` only with
-    /// the path on, a swapchain, and the app's own frame ([`PartialRedraw::frame_facts`]). An
-    /// atlas upload in the frame is a change the instances do not show; a picture upload is not
-    /// one ([`atlas_uploaded`]).
-    fn partial_facts(&mut self, clear: Rgba, uploads: &[TextureUpload]) -> Option<FrameFacts> {
-        // `Ordinary` is the app's own frame, and the only kind the lab's passes run for; every
-        // other kind is a frame of the retention check.
-        let app_frame = self.retention_frame_kind().runs_lab_passes();
-        let partial = self.partial.as_mut()?;
-        let sc = self.swapchain.as_ref()?;
-        let surface = Size {
-            w: sc.extent.width,
-            h: sc.extent.height,
-        };
-        partial.frame_facts(app_frame, surface, clear, atlas_uploaded(uploads))
-    }
-
-    /// What the frame just hashed into `image` redraws: a region only when the frame was hashed
-    /// and the swapchain lists the image, else the whole surface. A depth frame always takes the
-    /// whole surface ([`FrameLayout::pass_plan`]).
-    fn pass_plan(&self, image: u32, hashed: bool) -> PassPlan {
-        let plan = match (&self.partial, &self.swapchain) {
-            (Some(partial), Some(sc)) if hashed && sc.image_handle(image).is_some() => {
-                partial.plan(&sc.history, image)
-            }
-            _ => PassPlan::Clear,
-        };
-        self.frame_layout.pass_plan(plan)
     }
 
     /// Plans the occlusion query of the frame about to be recorded: one for a depth frame of the
@@ -909,6 +801,7 @@ impl VulkanBackend {
     /// # Safety
     /// As [`VulkanBackend::draw_batches`], with the frame's ring slice holding `offsets` and
     /// `frame_layout` and `runs` describing it.
+    #[cfg(any(test, feature = "lab"))]
     pub(super) unsafe fn draw_own_batches(
         &mut self,
         cmd: vk::CommandBuffer,
@@ -977,6 +870,7 @@ impl VulkanBackend {
     /// clamped line too), the flat pipeline of the pass for a split frame
     /// (`Pipelines::create_opaque_runs`, and for a depth frame `create_depth_groups`). It records
     /// no occlusion query: the lab's draws call this.
+    #[cfg(any(test, feature = "lab"))]
     pub(super) unsafe fn draw_batches(
         &mut self,
         cmd: vk::CommandBuffer,
@@ -1093,6 +987,8 @@ impl VulkanBackend {
                     debug_assert!(false, "the plan names a glass layer with no target");
                     return;
                 };
+                #[cfg(all(test, target_os = "linux"))]
+                super::headless::note_glass_bind();
                 let [w, h, ..] = pushes.grey;
                 let push = [w, h, draw.size.w as f32, draw.size.h as f32];
                 // SAFETY: `cmd` is recording inside the render pass (caller), which the pipeline was made
@@ -1105,7 +1001,9 @@ impl VulkanBackend {
                 }
             }
             Step::GlassBase(base) => {
-                let Some(draw) = self.glass.surface_draw(0, true) else {
+                // Not from a layer's target: any layer, the first one too, may have none.
+                let Some(layout) = self.glass.surface_layout() else {
+                    debug_assert!(false, "the plan names glass and the pass made no pipeline");
                     return;
                 };
                 // SAFETY: `cmd` is recording inside the render pass with pass B's glass pipeline bound
@@ -1114,7 +1012,7 @@ impl VulkanBackend {
                 unsafe {
                     d.cmd_push_constants(
                         cmd,
-                        draw.layout,
+                        layout,
                         vk::ShaderStageFlags::VERTEX,
                         SEQUENCE_BASE_OFFSET,
                         bytemuck::bytes_of(&base),
@@ -1295,9 +1193,13 @@ impl VulkanBackend {
             // submission may still read, is not written.
             unsafe { ring_buffer.write(offset, bytes) }
         };
+        #[cfg(any(test, feature = "lab"))]
         let tracking = facts
             .zip(self.partial.as_mut())
             .map(|(facts, partial)| partial.tracking(facts));
+        // Without partial redraw, the lab's, no frame has `facts` and nothing is hashed.
+        #[cfg(not(any(test, feature = "lab")))]
+        let tracking = facts.and(None);
         let request = PackRequest {
             ring: &self.ring,
             frame: fi as u32,

@@ -49,6 +49,15 @@ fn glass_shaders_use_the_slot_table() {
         }
         // Metal's clip space is y-up: the backdrop's `to_clip` keeps the flip.
         assert!(source.contains(", -(clip"), "{kind:?}: the clip y");
+        let sampled = matches!(kind, Kind::Picture | Kind::Glyph | Kind::ColorGlyph);
+        let fragment = parameters(source, "fs_main");
+        for slot in [
+            &target,
+            &linear,
+            &slot_text("sampler", slots::NEAREST_SAMPLER),
+        ] {
+            assert_eq!(fragment.contains(slot), sampled, "{kind:?}: {slot}");
+        }
     }
 }
 

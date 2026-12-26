@@ -4,7 +4,7 @@ use std::path::Path;
 
 use framebind_host::AppConfig;
 use framebind_host::app_config::WindowIdentity;
-use framebind_host::lab_property::BackendChoice;
+use framebind_host::driver::BackendChoice;
 use framebind_host::testing::{lines, recording_log};
 use framebind_render::renderer_config::RendererConfig;
 

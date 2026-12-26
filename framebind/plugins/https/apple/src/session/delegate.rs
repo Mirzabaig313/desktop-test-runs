@@ -1,4 +1,4 @@
-//! The session's delegate (design 4.3): one object of the class `FramebindHttpsDelegate`, whose
+//! The session's delegate: one object of the class `FramebindHttpsDelegate`, whose
 //! methods run on the half's serial queue and hand each task's events to its call's state.
 //!
 //! Every method runs its own code inside [`guarded`], so a panic never unwinds into the

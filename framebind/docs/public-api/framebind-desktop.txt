@@ -19,7 +19,7 @@ run: #[cfg(target_os = "linux")] pub use framebind_linux::run
 run: #[cfg(target_os = "windows")] pub use framebind_windows::run
 
 # For Framebind's own crates, outside the version promise.
-LabScreen: pub use framebind_host::LabScreen
+LabScreen: #[cfg(feature = "lab")] pub use framebind_host::LabScreen
 MAX_ZERO_ON_FREE_REASON_CHARS: pub const MAX_ZERO_ON_FREE_REASON_CHARS: usize = 512
 require_zero_on_free_reason: pub const fn require_zero_on_free_reason(text: &str)
 

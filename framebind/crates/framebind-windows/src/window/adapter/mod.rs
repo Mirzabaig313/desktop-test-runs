@@ -8,11 +8,11 @@
 use std::sync::Arc;
 
 use framebind_host::app_config::CLOSED_EXIT_CODE;
+use framebind_host::driver::BackendChoice;
 use framebind_host::driver::check::{CheckRun, CheckStep};
 use framebind_host::driver::{Configure, Driver, Guarded};
 use framebind_host::host::HostCore;
 use framebind_host::host::viewport::Viewport;
-use framebind_host::lab_property::BackendChoice;
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::backend::RenderBackend;
@@ -39,7 +39,7 @@ use framebind_core::Cursor;
 mod tests;
 
 /// The exit code when no backend draws into the window: every one of the start order was refused
-/// (desktop spec §6.5, as the Linux host's).
+/// (the Linux host's is the same).
 pub(crate) const NO_DEVICE_EXIT_CODE: i32 = 3;
 
 /// What the client asks of Windows, apart from the window's own calls.
@@ -323,7 +323,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
     /// run (`crate::held_backend`), then the driver's finish, which closes the plugins (with a
     /// bounded wait for their platform halves) and stops the render thread, now empty.
     fn close(mut self: Box<Self>) -> i32 {
-        // The background sequence first (desktop spec §14.7): masked, wiped and purged, unless
+        // The background sequence first: masked, wiped and purged, unless
         // the app is there already.
         if !self.driver.is_suspended() {
             self.driver.foreground(false);

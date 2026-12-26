@@ -3,7 +3,7 @@
 //! queries, and the platform requests as `nativeTakeRequest` hands them to Kotlin.
 //! `RustInputConnection` and `HostActivity` mirror the op codes, queries and request kinds.
 //!
-//! Everything from Kotlin is untrusted (spec §7.2): each function here checks its values and
+//! Everything from Kotlin is untrusted: each function here checks its values and
 //! gives `None` for anything it does not know, so the call changes nothing.
 
 mod request;

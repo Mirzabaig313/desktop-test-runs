@@ -663,7 +663,7 @@ fn an_app_dropped_while_a_panic_unwinds_lets_that_panic_go_on() {
     );
 }
 
-/// O-8: with no pool thread live and the OS refusing a new one, `spawn` returns false and
+/// With no pool thread live and the OS refusing a new one, `spawn` returns false and
 /// drops `work` and `done` on the UI thread before it returns, leaving nothing registered.
 #[test]
 fn spawn_returns_false_when_the_os_refuses_a_thread() {

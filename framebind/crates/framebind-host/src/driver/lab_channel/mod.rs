@@ -1,4 +1,4 @@
-//! The lab channel of the desktops (desktop spec §4.4): the environment variable
+//! The lab channel of the desktops: the environment variable
 //! [`LAB_VARIABLE`], read once at the start, before the driver is made, and only for an app that
 //! allows the lab override. Its value follows the lab property's rules: at most 91 bytes of
 //! printable ASCII, known keys only, and a refused pair is counted on the
@@ -6,7 +6,8 @@
 //! and gets the keys only a desktop has ([`LabChoices`]).
 
 use crate::AppConfig;
-use crate::lab_property::{BackendChoice, DisplayChoice, merge};
+use crate::driver::BackendChoice;
+use crate::lab_property::{DisplayChoice, merge};
 
 #[cfg(test)]
 mod tests;

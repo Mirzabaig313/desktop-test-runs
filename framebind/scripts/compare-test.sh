@@ -1268,6 +1268,92 @@ for p in $lists_pages; do
 done
 FAKE_DUMP_SEQ=""
 
+# page:glass and page:glass-gpu (2026-12-26): the List page under a glass capsule bar. The gallery
+# starts in the Soft look, so it is brought there as a user does it: the Lab tab, the Look control's
+# "Glass", the Home tab, the List row. The Compose twin starts on its page through `--es open glass`;
+# the platform-views and Flutter twins have none. "Earlier today" is a header of the Glass list alone,
+# so the check also shows that the look was changed.
+check glass-attrs "$(page_attrs glass)" "Glass 40 input_list 10 0 1"
+check glass-report-values "$(gallery_report_value page:glass) $(gallery_report_value page:glass-gpu) [$(page_lab_key glass)]" "report=0 report=1 []"
+check glass-scenarios "$(scenario_list page:glass) $(default_runs page:glass) $(scenario_list page:glass-gpu) $(scenario_list all | tr ' ' '\n' | grep -c '^page:glass' || true)" "page:glass 5 page:glass-gpu 0"
+for sc in page:glass page:glass-gpu; do
+  check "$sc-apps" "$(APPS="gallery compose" status check_heavy_page_apps "$sc") $(APPS="gallery compose" status check_third_app "$sc")" "yes yes"
+  check "$sc-views-twin-refused" "$(APPS="gallery twin" status check_heavy_page_apps "$sc" 2>"$work/refused") $(grep -c "platform-views twin has no glass page; $sc runs against Compose" "$work/refused")" "no 1"
+  check "$sc-flutter-refused" "$(APPS="gallery flutter" status check_third_app "$sc" 2>"$work/refused") $(grep -c "Flutter twin has no glass page; $sc runs against Compose" "$work/refused")" "no 1"
+done
+glass_log="$fx/handmade-host-log-report-glass-gallery.txt"
+# A frame's GPU time is the frame's own pass and the glass pass together, so a line counts only when
+# it holds both: 7 of the 12 lines. A log with no glass time (every other scenario) gives nothing.
+check glass-gpu-parse "$(parse_report_glass_gpu <"$glass_log")" "samples=7 gpu_p50=1.6 gpu_p90=2.9 gpu_p99=2.9 glass_gpu_p50=0.4 glass_gpu_p90=0.9 glass_gpu_p99=0.9"
+check glass-gpu-parse-none "$(parse_report_glass_gpu <"$fx/handmade-host-log-report-gallery.txt")" "samples=0"
+check glass-gpu-leaves-list-gpu "$(parse_report_gpu <"$glass_log")" "$(parse_report_gpu <"$fx/handmade-host-log-report-gallery.txt")"
+check glass-live "$(status glass_is_live <"$glass_log") $(status glass_is_live <"$fx/handmade-host-log-glass-off-gallery.txt")" "yes no"
+d_glass="$fx/handmade-ui-dump-glass-gallery.xml"
+glass_way="$fx/handmade-ui-dump-home-glass-gallery.xml $fx/handmade-ui-dump-lab-glass-gallery.xml $fx/handmade-ui-dump-lab-glass-gallery.xml $fx/handmade-ui-dump-home-glass-gallery.xml"
+glass_gallery() { # the scenario and the page's dump
+  : >"$RAW"
+  reset_fake
+  setn clock4 8000
+  : >"$work/renderer"
+  FAKE_WINDOW="$wg"
+  FAKE_DUMP_SEQ="$glass_way $2"
+  CLOCK_OFFSET=289983602
+  use_app gallery
+  run_scenario "$1" gallery 1
+}
+RAW="$work/glass.tsv"
+FAKE_LOGCAT="$fx/host-log-gallery.txt"
+glass_gallery page:glass "$d_glass"
+check glass-gallery-taps "$(grep -oE 'input tap [0-9]+ [0-9]+' "$work/log" | tr '\n' ',')" "input tap 1060 2571,input tap 351 540,input tap 209 2571,input tap 634 1500,"
+check glass-gallery-moves "$(grep -oE 'input swipe [0-9 ]+[0-9]' "$work/log" | tr '\n' ',') $(unchecked_inputs)" "$list_flings 0"
+check glass-gallery-property "$(grep -c '^shell setprop debug.framebind.renderer report=0$' "$work/log") $RENDERER_PROP_SET|$(command cat "$work/renderer")" "1 0|"
+check glass-gallery-rows "$(awk -F '\t' '$6 == "frames" { print $7 }' "$RAW") $(awk -F '\t' '$5 != "page:glass"' "$RAW" | wc -l | tr -d ' ') $(grep -c "$(printf '\tpss_kb\t')" "$RAW" || true) $(grep -c "$(printf '\tgpu_bytes\t')" "$RAW" || true)" "2023 0 1 1"
+# The look did not change, or the page did not open: no swipe, and the property cleared.
+# (Not through `status`: the fake clock stands still in a second subshell, so a run that reached its
+# window would never end.)
+glass_ran=no
+if glass_gallery page:glass "$fx/ui-dump-list-redesign-gallery.xml" 2>"$work/refused"; then glass_ran=yes; fi
+check glass-missing-stops "$glass_ran $(grep -c 'glass page is not shown' "$work/refused") $(grep -c 'input swipe' "$work/log" || true)|$(command cat "$work/renderer")" "no 1 0|"
+# Glass that the renderer turned solid is not glass: the run records no row.
+FAKE_LOGCAT="$fx/handmade-host-log-glass-off-gallery.txt"
+glass_ran=no
+if glass_gallery page:glass "$d_glass" 2>"$work/refused"; then glass_ran=yes; fi
+check glass-solid-stops "$glass_ran $(grep -c 'drew its glass solid' "$work/refused") $(wc -l <"$RAW" | tr -d ' ')" "no 1 0"
+FAKE_LOGCAT="$glass_log"
+glass_gallery page:glass-gpu "$d_glass"
+check glass-gpu-gallery-rows "$(awk -F '\t' '{ printf "%s=%s ", $6, $7 }' "$RAW")" "frames=2023 gpu_samples=7 gpu_p50_ms=1.6 gpu_p90_ms=2.9 gpu_p99_ms=2.9 glass_gpu_p50_ms=0.4 glass_gpu_p90_ms=0.9 glass_gpu_p99_ms=0.9 "
+check glass-gpu-gallery-property "$(grep -c '^shell setprop debug.framebind.renderer report=1$' "$work/log")" 1
+# The Compose twin: the extra, no tap, the same flings; gfxinfo's GPU percentiles in the GPU scenario.
+glass_compose() {
+  : >"$RAW"
+  reset_fake
+  setn clock4 8000
+  FAKE_WINDOW="$wt"
+  FAKE_DUMP_SEQ="$d_glass"
+  CLOCK_OFFSET="$(parse_clock_offset < <(section clock-before "$wt"))"
+  LAYER_OVERRIDE_COMPOSE="compose layer#1"
+  use_app compose
+  run_scenario "$1" compose 1
+}
+glass_compose page:glass
+check glass-compose-launch "$(grep -c "^shell am start -W -n $(app_pkg compose)/.MainActivity --es open glass\$" "$work/log") $(grep -c 'setprop\|getprop debug.framebind\|input tap' "$work/log" || true)" "1 0"
+check glass-compose-moves "$(grep -oE 'input swipe [0-9 ]+[0-9]' "$work/log" | tr '\n' ',')" "$list_flings"
+check glass-compose-memory "$(grep -c "$(printf '\tpss_kb\t')" "$RAW" || true)" 1
+glass_gfxinfo_before="$FAKE_GFXINFO"
+FAKE_GFXINFO="$fx/handmade-gfxinfo-gpu-twin.txt"
+glass_compose page:glass-gpu
+check glass-gpu-compose-rows "$(awk -F '\t' '{ printf "%s=%s ", $6, $7 }' "$RAW")" "frames=3234 gpu_p50_ms=2 gpu_p90_ms=3 gpu_p99_ms=6 "
+check glass-gpu-compose-launch "$(grep -c -- '--es open glass$' "$work/log")" 1
+FAKE_GFXINFO="$glass_gfxinfo_before"
+FAKE_LOGCAT="$fx/host-log-gallery.txt"
+FAKE_DUMP_SEQ=""
+# The summary: no verdict for GPU time, and the note names the glass pass.
+s_glass_gpu="$(summarise <<<"$(printf '%s\n' "$hdr"
+  rows compose page:glass-gpu gpu_p50_ms 4 4 4
+  rows gallery page:glass-gpu gpu_p50_ms 1.5 1.5 1.5
+  rows gallery page:glass-gpu glass_gpu_p50_ms 0.8 0.8 0.8)")"
+check glass-gpu-summary "$(srow gpu_p50_ms "$s_glass_gpu" | awk -F' [|] ' '{ print $8 }') $(srow glass_gpu_p50_ms "$s_glass_gpu" | awk -F' [|] ' '{ print $5 "/" $8 }') $(grep -c -F 'measured differently on the two sides, so it gets no verdict' <<<"$s_glass_gpu") $(grep -c -F 'the glass pass included' <<<"$s_glass_gpu")" "design differs: measured differently | 0.8/— | 1 1"
+
 # An A/B stage arm (2026-12-19), as battery-ab.sh's: `gallery:<key>=<value>` in --apps is the
 # gallery with that renderer switch added to its value in every scenario; the app column stays
 # `gallery`, each gallery run adds a renderer_stage row, and the raw file name ends in the switch.

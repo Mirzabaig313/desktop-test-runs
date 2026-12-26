@@ -24,12 +24,13 @@ use bytemuck::bytes_of;
 use super::super::device::Gpu;
 use super::super::frame::full_viewport;
 use super::super::partial::rect2d;
+use super::super::pictures::{PictureSlots, SlotTexture};
 use super::super::pipelines::AttachmentPlan;
 use super::super::vk_err;
 use super::image::{DRAWN_FORMAT, GlassImage, LEVEL_FORMAT, REST_LAYOUT};
 use super::pipelines::GlassPipelines;
 use super::targets::{LayerTarget, PageTarget};
-use crate::backend::{Atlas, RenderError};
+use crate::backend::{Atlas, RenderError, TextureSlot};
 use crate::clip::PixelRect;
 use crate::color::{Rgba, to_linear_premul};
 use crate::draw_plan::glass::{
@@ -284,11 +285,14 @@ pub(super) unsafe fn record_zeroes(
 /// No colour.
 const NOTHING: Rgba = Rgba(0, 0, 0, 0);
 
-/// What the backdrops are drawn from: the ring that holds the frame's instances, and the atlases.
-pub(in crate::vulkan) struct BackdropSource {
+/// What the backdrops are drawn from: the ring that holds the frame's instances, the atlases and the picture
+/// slots.
+pub(in crate::vulkan) struct BackdropSource<'a> {
     pub(in crate::vulkan) ring: vk::Buffer,
     /// The set and the side of the grey atlas and of the colour one; `None` for one with no texture.
     pub(in crate::vulkan) atlases: [Option<(vk::DescriptorSet, u32)>; 2],
+    /// The slots, with the frame's picture steps carried out.
+    pub(in crate::vulkan) pictures: &'a PictureSlots<SlotTexture>,
     /// What each pass over the page is cleared to: the frame's clear colour.
     pub(in crate::vulkan) clear: Rgba,
 }
@@ -303,7 +307,7 @@ pub(super) struct Inputs<'a> {
     pub(super) page: &'a PageTarget,
     /// Where each array of instances lies in the ring and how many it kept.
     pub(super) packed: &'a Packed,
-    pub(super) source: &'a BackdropSource,
+    pub(super) source: &'a BackdropSource<'a>,
 }
 
 impl Inputs<'_> {
@@ -326,8 +330,8 @@ impl Inputs<'_> {
 ///
 /// # Safety
 /// `cmd` is recording outside a render pass. Every image of `inputs` is in [`REST_LAYOUT`] when `cmd` gets
-/// there, the ring holds the arrays `inputs` names, and each atlas it names is in
-/// `SHADER_READ_ONLY_OPTIMAL`, all until the submission has completed.
+/// there, the ring holds the arrays `inputs` names, and each atlas and each picture slot's texture it names is
+/// in `SHADER_READ_ONLY_OPTIMAL`, all until the submission has completed.
 pub(super) unsafe fn record(
     gpu: &Gpu,
     cmd: vk::CommandBuffer,
@@ -361,13 +365,30 @@ enum Open {
     Blur(u8, Pass, u8),
 }
 
+/// What a draw into a backdrop draws, and where.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DrawOf {
+    surface: u16,
+    strip: u16,
+    kind: Kind,
+    /// The slot of a run of pictures.
+    texture: Option<TextureSlot>,
+}
+
+/// What a kind's draws sample: the set that names it and its width and height in texels, or none and 1 by 1.
+#[derive(Clone, Copy)]
+struct Sampled {
+    set: Option<vk::DescriptorSet>,
+    size: [f32; 2],
+}
+
 struct Walk<'a> {
     d: &'a ash::Device,
     cmd: vk::CommandBuffer,
     inputs: &'a Inputs<'a>,
     open: Option<Open>,
-    /// The surface, strip and kind whose pipeline, place and instances the pass over the page has bound.
-    bound: Option<(u16, u16, Kind)>,
+    /// The draw whose pipeline, place, instances and texture the pass over the page has bound.
+    bound: Option<DrawOf>,
 }
 
 impl Walk<'_> {
@@ -386,9 +407,18 @@ impl Walk<'_> {
                     surface,
                     strip,
                     kind,
+                    texture,
                     first,
                     count,
-                } => self.draw_backdrop((surface, strip, kind), (first, count)),
+                } => {
+                    let of = DrawOf {
+                        surface,
+                        strip,
+                        kind,
+                        texture,
+                    };
+                    self.draw_backdrop(of, (first, count))
+                }
                 GlassStep::ShrinkBegin { surface, keep } => self.begin_shrink(surface, keep),
                 GlassStep::ShrinkStrip { surface, strip } => self.shrink(surface, strip),
                 GlassStep::Blur {
@@ -572,73 +602,116 @@ impl Walk<'_> {
         }
     }
 
-    /// Draws `count` instances of `kind` from `first` on strip `strip` of `surface`'s page: the ones the
-    /// ring kept, and no glyph while its atlas has no texture.
+    /// Draws `count` instances from `first` as `of` says: the ones the ring kept, no glyph while its atlas
+    /// has no texture, and no picture while its slot has none, which the main pass does not draw either.
     ///
     /// # Safety
     /// As [`Walk::carry_out`].
     unsafe fn draw_backdrop(
         &mut self,
-        (surface, strip, kind): (u16, u16, Kind),
+        of: DrawOf,
         (first, count): (u32, u32),
     ) -> Result<(), RenderError> {
-        let source = self.inputs.source;
         // Where they lie in the array: a packer that writes a part of the scene's writes what the plan draws.
-        let kept = self.inputs.instances(kind);
+        let kept = self.inputs.instances(of.kind);
         let Some(first) = first.checked_sub(kept.first) else {
             return Err(BAD_STEP);
         };
         let end = (first + count).min(kept.count);
-        let atlas = match kind {
-            Kind::Glyph => Some(source.atlases[Atlas::Grey as usize]),
-            Kind::ColorGlyph => Some(source.atlases[Atlas::Color as usize]),
-            _ => None,
-        };
-        if end <= first || atlas == Some(None) {
+        let Some(sampled) = self.sampled(of).filter(|_| end > first) else {
             return Ok(());
-        }
-        if self.bound != Some((surface, strip, kind)) {
-            let strip_of = self.strip(surface, strip)?;
-            // SAFETY: this function's contract.
-            unsafe { self.bind_backdrop(&strip_of, kind, atlas.flatten()) }?;
-            self.bound = Some((surface, strip, kind));
+        };
+        if self.bound != Some(of) {
+            let strip = self.strip(of.surface, of.strip)?;
+            // From one slot to the next only the texture is another.
+            let texture = of.texture;
+            // SAFETY: this function's contract; the second call finds the pipeline of `of`'s kind bound.
+            unsafe {
+                if self.bound.map(|bound| DrawOf { texture, ..bound }) != Some(of) {
+                    self.bind_backdrop(&strip, of.kind)?;
+                }
+                self.bind_sampled(&strip, of.kind, sampled)?;
+            }
+            self.bound = Some(of);
         }
         // SAFETY: the pass over the page is open with the pipeline, the set, the push block and the array of
-        // `kind` bound (above), and `first..end` lies inside the instances the ring kept of it.
+        // `of` bound (above), and `first..end` lies inside the instances the ring kept of its kind.
         unsafe { self.d.cmd_draw(self.cmd, 4, end - first, 0, first) };
         Ok(())
     }
 
-    /// Binds what `kind`'s draws on `strip` read, and scissors them to it: the strips beside it are other
-    /// parts of the page.
+    /// What `of`'s draws sample; `None` when that has no texture.
+    fn sampled(&self, of: DrawOf) -> Option<Sampled> {
+        let source = self.inputs.source;
+        let atlas = |which: Atlas| {
+            let (set, side) = source.atlases[which as usize]?;
+            Some(Sampled {
+                set: Some(set),
+                size: [side as f32; 2],
+            })
+        };
+        match of.kind {
+            Kind::Glyph => atlas(Atlas::Grey),
+            Kind::ColorGlyph => atlas(Atlas::Color),
+            Kind::Picture => {
+                let (set, size) = source.pictures.texture(of.texture?)?;
+                Some(Sampled {
+                    set: Some(set),
+                    size: size.map(|side| side as f32),
+                })
+            }
+            Kind::Shadow | Kind::Glass | Kind::Quad | Kind::Line => Some(Sampled {
+                set: None,
+                size: [1.0; 2],
+            }),
+        }
+    }
+
+    /// Binds the pipeline and the instances of `kind`'s draws on `strip`, and scissors them to it: the strips
+    /// beside it are other parts of the page.
     ///
     /// # Safety
     /// As [`Walk::carry_out`].
-    unsafe fn bind_backdrop(
+    unsafe fn bind_backdrop(&self, strip: &PageStrip, kind: Kind) -> Result<(), RenderError> {
+        if !matches!(self.open, Some(Open::Page(_))) {
+            return Err(BAD_STEP);
+        }
+        let (pipeline, _) = self.inputs.pipelines.backdrop(kind).ok_or(BAD_STEP)?;
+        let offset = self.inputs.instances(kind).start;
+        let (d, cmd) = (self.d, self.cmd);
+        // SAFETY: the pass over the page is open, which the pipeline was made for; the ring outlives the frame
+        // and `offset` is where the packer put the array of `kind`.
+        unsafe {
+            d.cmd_set_scissor(cmd, 0, &[rect2d(&strip.place)]);
+            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+            d.cmd_bind_vertex_buffers(cmd, 0, &[self.inputs.source.ring], &[offset]);
+        }
+        Ok(())
+    }
+
+    /// Binds what the draws of `kind` that follow on `strip` sample, and pushes its size with the strip's map.
+    ///
+    /// # Safety
+    /// As [`Walk::carry_out`], with the pipeline of `kind` bound.
+    unsafe fn bind_sampled(
         &self,
         strip: &PageStrip,
         kind: Kind,
-        atlas: Option<(vk::DescriptorSet, u32)>,
+        sampled: Sampled,
     ) -> Result<(), RenderError> {
         let Some(Open::Page(size)) = self.open else {
             return Err(BAD_STEP);
         };
-        let side = atlas.map_or(1.0, |(_, side)| side as f32);
         let push = PushBlock {
             surface_origin: strip.target_corner(),
-            ..PushBlock::new(size, [side; 2])
+            ..PushBlock::new(size, sampled.size)
         };
-        let (pipeline, layout) = self.inputs.pipelines.backdrop(kind).ok_or(BAD_STEP)?;
-        let source = self.inputs.source;
-        let offset = self.inputs.instances(kind).start;
+        let (_, layout) = self.inputs.pipelines.backdrop(kind).ok_or(BAD_STEP)?;
         let (d, cmd) = (self.d, self.cmd);
-        // SAFETY: the pass over the page is open, which the pipeline was made for; the push block is the 48
-        // bytes of the layout's one range, for the stages it names; the set, for the kinds whose layout has
-        // one, is an atlas's, of the layout's own set layout; the ring outlives the frame and `offset` is
-        // where the packer put the array of `kind`.
+        // SAFETY: the push block is the 48 bytes of the layout's one range, for the stages it names. The set,
+        // for the kinds whose layout has one, is an atlas's or a picture slot's, both of the layout's own set
+        // layout; a slot's texture lives until the fence of a later frame, which releases it.
         unsafe {
-            d.cmd_set_scissor(cmd, 0, &[rect2d(&strip.place)]);
-            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
             d.cmd_push_constants(
                 cmd,
                 layout,
@@ -646,11 +719,10 @@ impl Walk<'_> {
                 0,
                 bytes_of(&push),
             );
-            if let Some((set, _)) = atlas {
+            if let Some(set) = sampled.set {
                 let point = vk::PipelineBindPoint::GRAPHICS;
                 d.cmd_bind_descriptor_sets(cmd, point, layout, 0, &[set], &[]);
             }
-            d.cmd_bind_vertex_buffers(cmd, 0, &[source.ring], &[offset]);
         }
         Ok(())
     }

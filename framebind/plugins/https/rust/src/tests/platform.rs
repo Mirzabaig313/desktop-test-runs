@@ -844,7 +844,7 @@ fn more_kept_values_than_the_cap_panic() {
 }
 
 #[test]
-fn the_writer_wipes_on_growth_and_drop() {
+fn a_kept_value_is_wiped_when_the_writer_drops() {
     let chunk = [b'x'; 1_000];
     let ((), freed) = watch(MARKER, || {
         let mut writer = ReplyWriter::new(200, &[Some(MARKER)], 0, 1 << 20).expect("valid");
@@ -853,13 +853,158 @@ fn the_writer_wipes_on_growth_and_drop() {
         }
         drop(writer);
     });
-    assert_eq!(freed, 0, "growth and drop wipe every buffer");
+    assert_eq!(freed, 0, "a writer dropped with a body in pieces is wiped");
     let ((), freed) = watch(MARKER, || {
         let mut writer = ReplyWriter::new(200, &[Some(MARKER)], 0, 1_000).expect("valid");
         assert_eq!(writer.push_body(&[0; 1_001]), Err(ReplyFault::TooLarge));
         drop(writer);
     });
     assert_eq!(freed, 0, "a writer dropped after a refusal is wiped");
+}
+
+/// The room of one of the writer's pieces, `PIECE_BYTES` of `platform/pieces.rs`.
+const PIECE: usize = 64 * 1024;
+
+/// A reply with `kept` and `body` as the wire's layout has it, written without the writer.
+fn laid_out(kept: &[Option<&str>], body: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![1];
+    let len = |len: usize| u32::try_from(len).expect("a test's length").to_le_bytes();
+    bytes.extend_from_slice(&200_u32.to_le_bytes());
+    bytes.extend_from_slice(&len(kept.len()));
+    for value in kept {
+        bytes.push(u8::from(value.is_some()));
+        if let Some(value) = value {
+            bytes.extend_from_slice(&len(value.len()));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+    }
+    bytes.extend_from_slice(&len(body.len()));
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+#[test]
+fn a_reply_is_the_same_however_its_body_comes() {
+    let kept = [Some("tag"), None];
+    // 251 is prime, so no two pieces hold the same bytes.
+    let whole: Vec<u8> = (0..=250).cycle().take(3 * PIECE).collect();
+    let lens = [
+        0,
+        1,
+        PIECE - 1,
+        PIECE,
+        PIECE + 1,
+        2 * PIECE,
+        2 * PIECE + 1,
+        3 * PIECE,
+    ];
+    for len in lens {
+        let expected = laid_out(&kept, &whole[..len]);
+        // No length named, one too small, the right one, one too large, and one over the cap.
+        for hint in [0, len / 2, len.saturating_sub(1), len, len + 1, usize::MAX] {
+            for chunk in [1_000, PIECE - 1, PIECE, PIECE + 1, usize::MAX] {
+                // The last length is the cap.
+                let cap = u32::try_from(3 * PIECE).expect("a cap of the wire");
+                let mut writer = ReplyWriter::new(200, &kept, hint, cap).expect("valid");
+                for part in whole[..len].chunks(chunk) {
+                    writer.push_body(part).expect("within the cap");
+                }
+                // An empty chunk adds nothing.
+                writer.push_body(&[]).expect("within the cap");
+                assert!(
+                    writer.finish() == expected,
+                    "{len} bytes, named {hint}, in chunks of {chunk}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cap_holds_across_pieces() {
+    let cap = 2 * PIECE + 10;
+    let body = vec![b'b'; cap + 1];
+    let wire_cap = u32::try_from(cap).expect("a cap of the wire");
+    for hint in [0, 1, PIECE, cap, cap + 1, usize::MAX] {
+        for chunk in [999, PIECE, cap] {
+            let mut writer = ReplyWriter::new(200, &[], hint, wire_cap).expect("valid");
+            for part in body[..cap].chunks(chunk) {
+                writer.push_body(part).expect("a body of the cap");
+            }
+            assert_eq!(writer.push_body(b"b"), Err(ReplyFault::TooLarge), "{hint}");
+            assert!(writer.finish() == laid_out(&[], &body[..cap]), "{hint}");
+        }
+        let mut writer = ReplyWriter::new(200, &[], hint, wire_cap).expect("valid");
+        assert_eq!(writer.push_body(&body), Err(ReplyFault::TooLarge));
+        assert!(writer.finish() == laid_out(&[], b""), "a refused chunk");
+    }
+}
+
+/// How a writer ends in the wipe test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    Finished,
+    /// A chunk past the cap is refused, then the writer drops.
+    Refused,
+    /// A cancel: the writer drops with the body in part.
+    Dropped,
+    /// It drops while its thread unwinds.
+    Panicked,
+}
+
+#[test]
+fn every_buffer_of_a_body_is_wiped_before_it_is_freed() {
+    let line = MARKER.as_bytes();
+    // Lines up to, across and past the borders of three pieces.
+    let lens = [line.len(), PIECE - 5, PIECE, PIECE + 40, 3 * PIECE - 1];
+    // Wiped as it drops: a block another test makes there must not hold the marker.
+    let body: Vec<u8> = line.iter().copied().cycle().take(3 * PIECE).collect();
+    let body = zeroize::Zeroizing::new(body);
+    for len in lens {
+        for hint in [0, 100, PIECE + 1, len, usize::MAX] {
+            for end in [End::Finished, End::Refused, End::Dropped, End::Panicked] {
+                let cap = u32::try_from(len).expect("a cap of the wire");
+                let ((), freed) = watch(MARKER, || {
+                    let run = std::panic::AssertUnwindSafe(|| {
+                        let mut writer =
+                            ReplyWriter::new(200, &[Some(MARKER)], hint, cap).expect("valid");
+                        for part in body[..len].chunks(7_000) {
+                            writer.push_body(part).expect("within the cap");
+                        }
+                        match end {
+                            End::Finished => {
+                                let mut reply = writer.finish();
+                                assert!(reply.ends_with(&body[..len]));
+                                zeroize::Zeroize::zeroize(&mut reply);
+                            }
+                            End::Refused => {
+                                assert_eq!(writer.push_body(line), Err(ReplyFault::TooLarge));
+                            }
+                            End::Dropped => drop(writer),
+                            // Without the panic hook, whose message is not this test's.
+                            End::Panicked => std::panic::resume_unwind(Box::new(())),
+                        }
+                    });
+                    let ended = std::panic::catch_unwind(run);
+                    assert_eq!(ended.is_err(), end == End::Panicked);
+                });
+                assert_eq!(freed, 0, "{len} bytes, named {hint}, {end:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn debug_of_a_writer_shows_lengths_only() {
+    let mut writer = ReplyWriter::new(200, &[], 10, 1 << 20).expect("valid");
+    let body = "a".repeat(PIECE + 1);
+    writer.push_body(body.as_bytes()).expect("within the cap");
+    let expected = format!(
+        "ReplyWriter {{ len: {}, body_len: {} }}",
+        13 + body.len(),
+        body.len()
+    );
+    assert_eq!(format!("{writer:?}"), expected);
 }
 
 #[test]

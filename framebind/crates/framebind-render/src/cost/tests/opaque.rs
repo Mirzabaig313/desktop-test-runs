@@ -186,6 +186,13 @@ fn forcing_runs_needs_the_lab_override() {
 }
 
 #[test]
+fn the_cost_in_runs_needs_no_lab() {
+    // What the report's hidden pixels are counted from, in a build with no lab override to ask for.
+    let s = stacked_scene();
+    assert_eq!(s.cost_in_runs(SMALL), s.cost_for(SMALL, &RUNS));
+}
+
+#[test]
 fn a_frame_with_too_many_numbers_prices_as_runs() {
     // Past MAX_DEPTH_SEQUENCE numbers depth cannot order the frame: it draws in runs.
     let mut s = Scene::default();

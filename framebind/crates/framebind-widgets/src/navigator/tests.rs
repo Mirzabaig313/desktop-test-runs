@@ -1047,7 +1047,7 @@ fn push_or_pop_mid_gesture_frees_its_timer() {
     assert_eq!(AppCounts::of(&f.app).live_reactive_nodes, with_b, "pop");
 }
 
-/// Part K task 4: a navigator whose red root screen pushes a blue screen `B` with the handle
+/// A navigator whose red root screen pushes a blue screen `B` with the handle
 /// the navigator hands it, on a tap. Also the handle the root received, kept by the test.
 fn handle_fixture() -> (Fixture, Rc<Cell<Option<Navigator>>>) {
     let log: Log = Rc::default();

@@ -47,7 +47,15 @@ wayland-protocols = { workspace = true }
 xkbcommon-dl = { workspace = true }
 zbus = { workspace = true }
 
+[features]
+# Framebind's own lab (`framebind-host`'s feature of that name): the variable `FRAMEBIND_RENDERER`. An app leaves it off, and
+# then the host reads no lab value and has none of this code.
+lab = ["framebind-host/lab"]
+
 [dev-dependencies]
+# The unit tests cover the lab channel, which needs the host's and the renderer's lab.
+framebind-host = { path = "../framebind-host", features = ["lab"] }
+framebind-render = { path = "../framebind-render", features = ["lab"] }
 # The tests give `run` the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
 # `free_spy`, under the tests' counting allocator: the input method's text is wiped.

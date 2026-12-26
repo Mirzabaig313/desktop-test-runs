@@ -1,5 +1,5 @@
 //! The system fonts: Android's `/system/etc/fonts.xml` and the font files it names, which
-//! live in `/system/fonts` (spec §4.3: the APK carries no font files).
+//! live in `/system/fonts` (the APK carries no font files).
 //!
 //! `fonts.xml` is parsed here ([`fonts_xml`]) and made into a list of fonts ([`chain`]), which goes
 //! to `framebind-text` with a loader that only opens plain file names inside the fonts directory:

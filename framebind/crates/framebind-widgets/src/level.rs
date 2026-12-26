@@ -111,7 +111,7 @@ impl Levels {
     /// The default look's levels at `Density::Touch` for the light or the `dark` theme: a card
     /// of radius 16 with a 1 dp line and no shadow, a menu of radius 12 with a line and one
     /// shadow, a snackbar of radius 12 with the menu's shadow and no line, and a dialog of
-    /// radius 20 with a line and a deeper shadow (the design's E1 to E3).
+    /// radius 20 with a line and a deeper shadow.
     pub const fn standard(dark: bool) -> Self {
         crate::soft::levels(dark, false)
     }

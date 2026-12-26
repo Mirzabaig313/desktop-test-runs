@@ -1,4 +1,4 @@
-//! The check run of a desktop shell (`--check`, desktop spec §17.3): the build script starts the
+//! The check run of a desktop shell (`--check`): the build script starts the
 //! app with the argument and reads two lines from the log, in this form (`read_check_verdict` in
 //! `scripts/build-desktop.sh`):
 //!

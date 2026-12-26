@@ -1,12 +1,13 @@
 //! The PE reader: a Windows executable's processor, subsystem, imported and delay-imported DLLs,
-//! the load flags of its load configuration and whether it carries a version resource, every
-//! address read through the section table.
+//! the load flags of its load configuration, whether it carries a version resource and whether its
+//! debug record names a folder, every address read through the section table.
 //!
 //! Only PE32+ files (64-bit, optional header magic `0x20B`) are read. The layout constants are
 //! the PE format's (Microsoft's "PE Format" page and `winnt.h`); they are written from memory of
 //! those documents and checked against `llvm-readobj` of real PE32+ files on a Mac, not against
 //! the documents. The place of `DependentLoadFlags` in the load configuration agrees with
-//! `llvm-readobj`'s on a built file; no real exe with the flag set has been read. The alignment
+//! `llvm-readobj`'s on a built file. The debug directory's entry and the `RSDS` record it points at
+//! are from memory too. The alignment
 //! rules (`SectionAlignment` at least 4 KiB, `PointerToRawData` a multiple of 512, which the
 //! loader would otherwise round down) are from memory of the same documents.
 
@@ -25,10 +26,14 @@ pub(crate) const MAX_SECTIONS: u16 = 96;
 /// The most entries read from the root of the resource directory (one per resource type).
 pub(crate) const MAX_RESOURCE_TYPES: usize = 1_024;
 
+/// The most entries read from the debug directory; a linker writes about five.
+pub(crate) const MAX_DEBUG_ENTRIES: usize = 64;
+
 /// The subsystem of an exe that opens no console (`IMAGE_SUBSYSTEM_WINDOWS_GUI`).
 pub(crate) const SUBSYSTEM_WINDOWS: u16 = 2;
 
 /// The subsystem of an exe that runs in a console (`IMAGE_SUBSYSTEM_WINDOWS_CUI`).
+#[cfg(test)]
 pub(crate) const SUBSYSTEM_CONSOLE: u16 = 3;
 
 /// `LOAD_LIBRARY_SEARCH_SYSTEM32`: the exe's imports load from System32 only.
@@ -68,6 +73,7 @@ const DIRECTORY_COUNT_AT: usize = 108;
 
 const IMPORT_DIRECTORY: u32 = 1;
 const RESOURCE_DIRECTORY: u32 = 2;
+const DEBUG_DIRECTORY: u32 = 6;
 const LOAD_CONFIG_DIRECTORY: u32 = 10;
 const DELAY_IMPORT_DIRECTORY: u32 = 13;
 
@@ -98,13 +104,26 @@ const DELAY_IMPORTS: ImportKind = ImportKind {
     name_field: "delay-imported DLL name",
 };
 
-/// The resource type of a version resource (`RT_VERSION`).
+/// The resource types of a version resource and of a manifest (`RT_VERSION`, `RT_MANIFEST`).
+const MANIFEST_RESOURCE: u32 = 24;
 const VERSION_RESOURCE: u32 = 16;
 
 /// Where the 64-bit load configuration keeps `DependentLoadFlags`, a `u16`.
 const LOAD_FLAGS_AT: usize = 0x4E;
 /// The load configuration bytes read: up to the end of `DependentLoadFlags`.
 const LOAD_CONFIG_READ_BYTES: usize = 0x50;
+
+/// An entry of the debug directory, and where it keeps its kind, its data's length and the data's
+/// place in the file.
+const DEBUG_ENTRY_BYTES: usize = 28;
+const DEBUG_KIND_AT: usize = 12;
+const DEBUG_LENGTH_AT: usize = 16;
+const DEBUG_OFFSET_AT: usize = 24;
+/// `IMAGE_DEBUG_TYPE_CODEVIEW`: the record that names the PDB file.
+const CODEVIEW: u32 = 2;
+/// How such a record starts, and its bytes before the PDB's path: the start, an id and an age.
+const PDB_RECORD_START: [u8; 4] = *b"RSDS";
+const PDB_RECORD_HEADER_BYTES: usize = 24;
 
 /// The processors a Windows build targets, by their COFF machine value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +146,7 @@ impl PeMachine {
 /// What the build checks read from a Windows exe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PeImage {
-    /// The optional header's subsystem: [`SUBSYSTEM_WINDOWS`], [`SUBSYSTEM_CONSOLE`] or another.
+    /// The optional header's subsystem: [`SUBSYSTEM_WINDOWS`], 3 for a console, or another.
     pub(crate) subsystem: u16,
     /// The import directory's DLL names, lower-cased, in its order.
     pub(crate) imports: Vec<String>,
@@ -138,6 +157,11 @@ pub(crate) struct PeImage {
     pub(crate) dependent_load_flags: Option<u16>,
     /// Whether the resource directory holds a version resource.
     pub(crate) has_version_resource: bool,
+    /// Whether it holds a manifest.
+    pub(crate) has_manifest: bool,
+    /// Whether the debug record names its PDB file with a folder, which is one of the machine that
+    /// built the exe, and not by its name alone.
+    pub(crate) names_pdb_folder: bool,
 }
 
 /// One section's place in memory and in the file.
@@ -162,6 +186,14 @@ impl Layout {
     fn directory(&self, index: u32) -> Option<u32> {
         let (address, _) = *self.directories.get(usize::try_from(index).ok()?)?;
         (address != 0).then_some(address)
+    }
+
+    /// The length in bytes that the header gives data directory `index`.
+    fn directory_bytes(&self, index: u32) -> u32 {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.directories.get(index))
+            .map_or(0, |(_, bytes)| *bytes)
     }
 
     /// The file offset of memory address `address`, and the bytes from it to the end of its
@@ -221,8 +253,12 @@ pub(crate) fn read<S: ByteSource + ?Sized>(
         Some(address) => read_load_flags(source, &layout, address)?,
         None => None,
     };
-    let has_version_resource = match layout.directory(RESOURCE_DIRECTORY) {
-        Some(address) => has_version(source, &layout, address)?,
+    let (has_version_resource, has_manifest) = match layout.directory(RESOURCE_DIRECTORY) {
+        Some(address) => resource_types(source, &layout, address)?,
+        None => (false, false),
+    };
+    let names_pdb_folder = match layout.directory(DEBUG_DIRECTORY) {
+        Some(address) => names_pdb_folder(source, &layout, address)?,
         None => false,
     };
     Ok(PeImage {
@@ -231,6 +267,8 @@ pub(crate) fn read<S: ByteSource + ?Sized>(
         delay_imports,
         dependent_load_flags,
         has_version_resource,
+        has_manifest,
+        names_pdb_folder,
     })
 }
 
@@ -424,13 +462,13 @@ fn read_load_flags<S: ByteSource + ?Sized>(
 }
 
 /// Whether the root of the resource directory at `address` holds an entry with the id
-/// `RT_VERSION`. Named entries come first and are skipped; the root holds at most
+/// `RT_VERSION`, and one with `RT_MANIFEST`. Named entries come first and are skipped; the root holds at most
 /// [`MAX_RESOURCE_TYPES`] entries.
-fn has_version<S: ByteSource + ?Sized>(
+fn resource_types<S: ByteSource + ?Sized>(
     source: &S,
     layout: &Layout,
     address: u32,
-) -> Result<bool, BinaryError> {
+) -> Result<(bool, bool), BinaryError> {
     const FIELD: &str = "resource directory";
     let root = layout.read(source, u64::from(address), RESOURCE_HEADER_BYTES, FIELD)?;
     let named = usize::from(u16_at(&root, 12, FIELD)?);
@@ -453,6 +491,7 @@ fn has_version<S: ByteSource + ?Sized>(
         .checked_mul(RESOURCE_ENTRY_BYTES)
         .ok_or(BinaryError::Overflow { field: FIELD })?;
     let entries = layout.read(source, entries_at, length, FIELD)?;
+    let mut found = (false, false);
     for entry in entries
         .as_chunks::<RESOURCE_ENTRY_BYTES>()
         .0
@@ -460,7 +499,50 @@ fn has_version<S: ByteSource + ?Sized>(
         .skip(named)
     {
         // An id entry's name is the id itself; a named entry's has its top bit set.
-        if u32_at(entry, 0, FIELD)? == VERSION_RESOURCE {
+        match u32_at(entry, 0, FIELD)? {
+            VERSION_RESOURCE => found.0 = true,
+            MANIFEST_RESOURCE => found.1 = true,
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+/// Whether a debug record of the directory at `address` names a PDB file with a folder: a `\` or a
+/// `/` in its path.
+fn names_pdb_folder<S: ByteSource + ?Sized>(
+    source: &S,
+    layout: &Layout,
+    address: u32,
+) -> Result<bool, BinaryError> {
+    const FIELD: &str = "debug directory";
+    const RECORD: &str = "debug record";
+    let length = to_usize(u64::from(layout.directory_bytes(DEBUG_DIRECTORY)), FIELD)?;
+    if length.checked_rem(DEBUG_ENTRY_BYTES) != Some(0) {
+        return Err(BinaryError::Malformed { field: FIELD });
+    }
+    let most = MAX_DEBUG_ENTRIES
+        .checked_mul(DEBUG_ENTRY_BYTES)
+        .ok_or(BinaryError::Overflow { field: FIELD })?;
+    if length > most {
+        return Err(BinaryError::TooMany {
+            field: FIELD,
+            limit: MAX_DEBUG_ENTRIES,
+        });
+    }
+    let entries = layout.read(source, u64::from(address), length, FIELD)?;
+    for entry in entries.as_chunks::<DEBUG_ENTRY_BYTES>().0 {
+        if u32_at(entry, DEBUG_KIND_AT, FIELD)? != CODEVIEW {
+            continue;
+        }
+        let record_bytes = to_usize(u64::from(u32_at(entry, DEBUG_LENGTH_AT, FIELD)?), RECORD)?;
+        let offset = u64::from(u32_at(entry, DEBUG_OFFSET_AT, FIELD)?);
+        let record = piece(source, offset, record_bytes, RECORD)?;
+        let path = record
+            .get(PDB_RECORD_HEADER_BYTES..)
+            .filter(|_| record.starts_with(&PDB_RECORD_START))
+            .ok_or(BinaryError::Malformed { field: RECORD })?;
+        if path.iter().any(|byte| matches!(byte, b'\\' | b'/')) {
             return Ok(true);
         }
     }

@@ -606,7 +606,7 @@ fn a_closing_dialog_never_writes_the_focus_to_an_element_that_is_gone() {
     );
 }
 
-/// Fix wave: when the chained dialog is built after the one that opens it, the first one's
+/// When the chained dialog is built after the one that opens it, the first one's
 /// close runs first and gives the focus back to its opener, which the second one then hands
 /// back when it closes.
 #[test]

@@ -5,7 +5,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::color::{Rgba, to_linear_premul};
 use crate::scene::{
-    Clipped, Glass, INSTANCE_KINDS, Kind, Quad, Scene, darken_factor, glass_lens_band_px,
+    Clipped, Glass, INSTANCE_KINDS, Kind, Picture, Quad, Scene, darken_factor, glass_lens_band_px,
     glass_reads, line_alpha_scale, line_half_width,
 };
 
@@ -134,7 +134,7 @@ impl fmt::Debug for ColorGlyphInstance {
     }
 }
 
-/// A [`Picture`](crate::scene::Picture) as the GPU reads it: 80 bytes. Its texels come from its
+/// A [`Picture`] as the GPU reads it: 80 bytes. Its texels come from its
 /// slot, scaled by `opacity`, and their red, green and blue by `color_factor`, the darken factor
 /// the scene gives it. No shader reads `generation`: partial redraw hashes it with the rest of
 /// the instance, so a new upload of the slot changes the picture's hash.
@@ -360,6 +360,20 @@ pub(crate) fn quad_instance_of(c: &Clipped<Quad>) -> QuadInstance {
     }
 }
 
+/// A picture as the GPU instance it is drawn from, with no paint-order number.
+pub(crate) fn picture_instance_of(c: &Clipped<Picture>) -> PictureInstance {
+    PictureInstance {
+        bounds: c.item.bounds.to_array(),
+        uv: c.item.uv.to_array(),
+        radii: c.item.radii,
+        clip: c.clip.to_array(),
+        opacity: f32::from(c.item.opacity) / 255.0,
+        sequence: 0,
+        color_factor: darken_factor(c.darken),
+        generation: c.item.generation,
+    }
+}
+
 impl Scene {
     /// How many instances of each array the scene holds, in ring order: shadows, glass, quads,
     /// pictures, lines, glyphs, color glyphs. Index it with [`Kind::index`].
@@ -418,16 +432,7 @@ impl Scene {
 
     /// The scene's pictures as GPU instances, in push order.
     pub fn picture_instances(&self) -> impl ExactSizeIterator<Item = PictureInstance> + '_ {
-        self.pictures.iter().map(|c| PictureInstance {
-            bounds: c.item.bounds.to_array(),
-            uv: c.item.uv.to_array(),
-            radii: c.item.radii,
-            clip: c.clip.to_array(),
-            opacity: f32::from(c.item.opacity) / 255.0,
-            sequence: 0,
-            color_factor: darken_factor(c.darken),
-            generation: c.item.generation,
-        })
+        self.pictures.iter().map(picture_instance_of)
     }
 
     /// The scene's lines as GPU instances, in push order; colours linear premultiplied. A

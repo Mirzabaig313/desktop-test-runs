@@ -39,7 +39,7 @@ pub(crate) fn pushed(g: Gallery) -> impl View {
 
 /// Runs in the screen's own scope, so the run outlives a layout switch.
 fn page(g: Gallery, pushed: bool) -> impl View {
-    let run = new_run(g.env.frame_report, |_| {});
+    let run = new_run(RUN_FRAMES, g.env.frame_report, |_| {});
     show_stats_while_open(g);
     by_layout(
         g,

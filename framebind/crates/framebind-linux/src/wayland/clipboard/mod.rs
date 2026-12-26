@@ -1,4 +1,4 @@
-//! The Wayland clipboard (desktop spec §9.2, `docs/host-contract.md` §8): the copy, the clear of
+//! The Wayland clipboard (`docs/host-contract.md` §8): the copy, the clear of
 //! a sensitive clip, the cut's confirmation and the paste, as decisions over plain numbers. The
 //! shell carries them out with the Wayland objects (`client`, Linux only) through
 //! [`ClipboardPort`].

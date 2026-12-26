@@ -4,14 +4,15 @@
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use super::{
-    Captured, ErrorTo, Followed, Invocation, MAX_CAPTURE_BYTES, MAX_READ_BYTES, Os, Status, System,
-    follow, read_answer, read_capped, read_lines, refuse_unsafe_batch, too_large,
+    Captured, ErrorTo, Followed, Invocation, MAX_CAPTURE_BYTES, MAX_READ_BYTES, Os, SharedMode,
+    Status, System, check_read_length, deadline, follow, read_answer, read_capped, read_lines,
+    refuse_unsafe_batch, too_large,
 };
 
 /// The machine the tool runs on.
@@ -92,6 +93,49 @@ impl System for RealSystem {
         lines(invocation, error, each)
     }
 
+    fn run_lines_within(
+        &self,
+        invocation: &Invocation,
+        limit_ms: Option<u32>,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Status> {
+        refuse_unsafe_batch(invocation)?;
+        let limit = limit_ms.map(|limit_ms| Duration::from_millis(limit_ms.into()));
+        deadline::run_lines(command(invocation), limit, each)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        Ok(open_file(path)?.metadata()?.len())
+    }
+
+    fn read_at(&self, path: &Path, offset: u64, length: usize) -> io::Result<Vec<u8>> {
+        check_read_length(length)?;
+        let mut file = open_file(path)?;
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = vec![0; length];
+        file.read_exact(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// `create_new` as in [`Self::write_new`], so the copy never follows a link at `to`, also
+    /// one put there a moment before; `std::fs::copy` would.
+    fn copy_file(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let mut source = open_file(from)?;
+        let length = source.metadata()?.len();
+        let mut copy = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(to)
+            .map_err(|error| refused_as_taken(to, error))?;
+        let copied =
+            copy_length(&mut source, &mut copy, length).and_then(|()| copy_mode(&source, &copy));
+        drop(copy);
+        if copied.is_err() {
+            drop(std::fs::remove_file(to));
+        }
+        copied
+    }
+
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         refuse_unsafe_batch(invocation)?;
         let mut command = command(invocation);
@@ -119,7 +163,11 @@ impl System for RealSystem {
     /// `create_new` opens with `O_CREAT | O_EXCL` on Unix and `CREATE_NEW` on Windows, which
     /// fail on any entry at the path, a link included, so the write never follows one.
     fn write_new(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|error| refused_as_taken(path, error))?;
         file.write_all(bytes)?;
         file.flush()
     }
@@ -164,9 +212,29 @@ impl System for RealSystem {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         private_mode(&mut options);
-        let mut file = options.open(path)?;
+        let mut file = options
+            .open(path)
+            .map_err(|error| refused_as_taken(path, error))?;
         file.write_all(bytes)?;
         file.flush()
+    }
+
+    /// `create_dir` fails on anything at the path, so the folder is this run's alone, also when a
+    /// run in another container has the same process id.
+    fn make_work_folder(&self, path: &Path) -> io::Result<PathBuf> {
+        for number in 0..MAX_WORK_FOLDER_TRIES {
+            let folder = work_folder_name(path, std::process::id(), number)?;
+            match std::fs::create_dir(&folder) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+                Ok(()) => return Ok(folder),
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::rename(from, to)
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
@@ -185,6 +253,10 @@ impl System for RealSystem {
 
     fn set_executable(&self, path: &Path) -> io::Result<()> {
         mark_executable(path)
+    }
+
+    fn set_mode(&self, path: &Path, mode: SharedMode) -> io::Result<()> {
+        set_mode(path, mode)
     }
 
     fn read_line(&self) -> io::Result<Option<String>> {
@@ -310,6 +382,122 @@ fn read_pipe(pipe: Option<impl Read>) -> io::Result<Vec<u8>> {
     }
 }
 
+/// Opens the file at `path` to read, once: the kind is read from the opened file, so nothing put
+/// at the path in between is taken for it. A link is refused and a named pipe is not waited for
+/// ([`OPEN_FLAGS`]); anything but a file is `InvalidInput`.
+fn open_file(path: &Path) -> io::Result<File> {
+    let opened = open_as_is(path);
+    let is_file = match &opened {
+        Ok(file) => file.metadata()?.is_file(),
+        // A link, and on Windows a folder, fail to open, each with an error of its own.
+        Err(_) => std::fs::symlink_metadata(path).map_or(true, |found| found.is_file()),
+    };
+    if is_file {
+        return opened;
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "the path names no file",
+    ))
+}
+
+/// `O_NOFOLLOW | O_NONBLOCK`: opening a link fails, and opening a named pipe returns at once. The
+/// numbers are the system's, which the standard library does not name; the tests that open a link
+/// and a pipe hold them. The second flag stays set, as clearing it needs `fcntl`, which the
+/// standard library does not offer and this crate, which forbids `unsafe`, cannot call; it changes
+/// nothing for the reads of a file, and anything else is closed unread.
+#[cfg(target_os = "macos")]
+const OPEN_FLAGS: i32 = 0x0100 | 0x0004;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const OPEN_FLAGS: i32 = 0o400_000 | 0o4_000;
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const OPEN_FLAGS: i32 = 0o100_000 | 0o4_000;
+
+#[cfg(any(
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+fn open_as_is(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(OPEN_FLAGS)
+        .open(path)
+}
+
+/// `FILE_FLAG_OPEN_REPARSE_POINT`: a link is opened itself, and its kind is no file.
+#[cfg(windows)]
+fn open_as_is(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(0x0020_0000)
+        .open(path)
+}
+
+/// On a system whose flags are not known here the path is looked at first, so something put there
+/// between the look and the open is followed or waited for.
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+)))]
+fn open_as_is(path: &Path) -> io::Result<File> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    File::open(path)
+}
+
+/// `error`, the refusal of a new file at `path`, as the port reports it: `AlreadyExists` when
+/// something is there. Windows answers `PermissionDenied` for a folder in the file's place, and
+/// Unix answers `AlreadyExists` by itself. It only names the refusal, which has already happened.
+pub(super) fn refused_as_taken(path: &Path, error: io::Error) -> io::Error {
+    let denied = error.kind() == io::ErrorKind::PermissionDenied;
+    if denied && std::fs::symlink_metadata(path).is_ok() {
+        return io::ErrorKind::AlreadyExists.into();
+    }
+    error
+}
+
+/// Copies `source`, which held `length` bytes when it was opened, to `copy`: never more than
+/// that, and a source that ends sooner or goes on after it is `InvalidData`.
+pub(super) fn copy_length(
+    source: &mut impl Read,
+    copy: &mut impl Write,
+    length: u64,
+) -> io::Result<()> {
+    let copied = io::copy(&mut source.by_ref().take(length), copy)?;
+    let further = io::copy(&mut source.by_ref().take(1), &mut io::sink())?;
+    if copied == length && further == 0 {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "the file changed while it was copied",
+    ))
+}
+
+/// The most names tried for a run's own folder: each one taken is what a stopped run left.
+const MAX_WORK_FOLDER_TRIES: u32 = 100;
+
+/// `.<name>.<process id>-<number>.framebind-tmp` beside `path`.
+pub(super) fn work_folder_name(path: &Path, process: u32, number: u32) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut hidden = OsString::from(".");
+    hidden.push(name);
+    hidden.push(format!(".{process}-{number}.framebind-tmp"));
+    Ok(path.with_file_name(hidden))
+}
+
 /// `.<name>.<process id>.framebind-tmp` beside `path`: hidden, in the same folder (a rename
 /// stays on one file system), and the process id keeps two runs apart.
 fn temporary_beside(path: &Path) -> io::Result<PathBuf> {
@@ -334,6 +522,20 @@ fn has_executable_bit(_metadata: &std::fs::Metadata) -> bool {
     true
 }
 
+/// Gives `copy` the read, write and execute bits of `source`, and no set-user or set-group bit.
+#[cfg(unix)]
+fn copy_mode(source: &File, copy: &File) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = source.metadata()?.permissions().mode() & 0o777;
+    copy.set_permissions(std::fs::Permissions::from_mode(mode))
+}
+
+/// Windows has no mode, and a read-only source must not make a copy the next build cannot clear.
+#[cfg(not(unix))]
+fn copy_mode(_source: &File, _copy: &File) -> io::Result<()> {
+    Ok(())
+}
+
 #[cfg(unix)]
 fn mark_executable(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -344,6 +546,23 @@ fn mark_executable(path: &Path) -> io::Result<()> {
 
 #[cfg(not(unix))]
 fn mark_executable(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// The mode is set on what was opened, and [`open_as_is`] opens no link, so nothing put at the path
+/// in between gets it.
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: SharedMode) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let bits = match mode {
+        SharedMode::Runs => 0o755,
+        SharedMode::Reads => 0o644,
+    };
+    open_as_is(path)?.set_permissions(std::fs::Permissions::from_mode(bits))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: SharedMode) -> io::Result<()> {
     Ok(())
 }
 

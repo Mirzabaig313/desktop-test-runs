@@ -2,7 +2,7 @@
 //! the platform (`docs/host-contract.md` §14, duty 7). A panic that unwinds to the end of an
 //! `extern "C"` or `extern "system"` function aborts the process, so the window procedure, each
 //! COM method, each dispatch closure of the event loop and each D-Bus handler runs its body
-//! through [`guard_callback`] (desktop spec §14.9). Android's `guarded`
+//! through [`guard_callback`]. Android's `guarded`
 //! (`framebind-android/src/lib.rs`) and the Apple exports' (`framebind-apple/src/ffi/mod.rs`)
 //! do the same for JNI and for the C functions.
 

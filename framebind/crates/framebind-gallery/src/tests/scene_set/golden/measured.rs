@@ -6,7 +6,7 @@ use framebind_render::cost::FrameCost;
 use framebind_render::geometry::Size;
 use framebind_render::testing::reference::{Image, fnv1a_64};
 
-use super::super::weights::{MODELLED_STAGES, modelled_ns};
+use super::super::weights::{MODELLED_STAGES, POCO_WEIGHTS, modelled_ns};
 use super::super::{Shown, THEMES, each_scene_job, has_glass, theme_name};
 use super::lines::{Kind, Line};
 use crate::scene_set::{Config, Frame, SceneId};
@@ -56,6 +56,12 @@ impl Measured {
         [scene, frame, config, self.theme()]
     }
 
+    /// What the frame's `modelled` lines say of its glass: [`UNWEIGHTED`] for a frame with glass while the
+    /// Poco has no glass weight.
+    pub(super) fn glass_mark(&self) -> Option<&'static str> {
+        (self.glass_hash.is_some() && POCO_WEIGHTS.glass.is_none()).then_some(UNWEIGHTED)
+    }
+
     pub(super) fn image_line(&self, triple: &str) -> Line {
         let mut fields = vec![
             (
@@ -93,8 +99,8 @@ impl Measured {
         let line = |((stage, _), cost): (&(&str, _), &FrameCost)| {
             let ns = format!("{:.1}", modelled_ns(cost));
             let mut fields = vec![("ns".to_owned(), ns)];
-            if self.glass_hash.is_some() {
-                fields.push(("glass".to_owned(), UNWEIGHTED.to_owned()));
+            if let Some(mark) = self.glass_mark() {
+                fields.push(("glass".to_owned(), mark.to_owned()));
             }
             Line::new(Kind::Modelled, triple, &self.modelled_key(stage), fields)
         };
@@ -104,7 +110,7 @@ impl Measured {
 
 /// What the field `glass` of a `modelled` line says: no weight of the glass pass was measured, so
 /// the line's time holds each surface as its fallback quad.
-pub(super) const UNWEIGHTED: &str = "unweighted";
+const UNWEIGHTED: &str = "unweighted";
 
 /// The tolerance of an area in the golden file, in px²: the areas are f32 rectangles summed
 /// in f64, and the file keeps one decimal.

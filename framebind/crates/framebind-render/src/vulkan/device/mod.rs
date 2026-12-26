@@ -7,9 +7,9 @@ use std::ptr::NonNull;
 
 use ash::{ext, google, khr, vk};
 
-use super::select::{
-    check_api_version, choose_device, find_memory_type, pick_readback_memory, requested_api_version,
-};
+#[cfg(any(test, feature = "lab"))]
+use super::select::pick_readback_memory;
+use super::select::{check_api_version, choose_device, find_memory_type, requested_api_version};
 use super::vk_err;
 use crate::backend::RenderError;
 
@@ -213,6 +213,7 @@ pub(crate) struct Gpu {
     /// Whether the device was made with `VK_KHR_incremental_present` enabled
     /// ([`incremental_present_available`]): the backend asked for it and the device lists it. A
     /// present may chain a `VkPresentRegionsKHR` only when this is true.
+    #[cfg(any(test, feature = "lab"))]
     pub incremental_present: bool,
     /// Whether the device was made with `VK_GOOGLE_display_timing` enabled
     /// ([`display_timing_available`]): the backend asked for it and the device lists it. A
@@ -308,6 +309,7 @@ impl Gpu {
                     version: device_version,
                     timestamp_valid_bits,
                     present_fences,
+                    #[cfg(any(test, feature = "lab"))]
                     incremental_present,
                     display_timing,
                     occlusion_precise,
@@ -338,6 +340,7 @@ impl Gpu {
                     queue,
                     swapchain_fn,
                     swapchain_maintenance,
+                    #[cfg(any(test, feature = "lab"))]
                     incremental_present,
                     display_timing,
                     api_version: requested_api_version(version.min(device_version)),
@@ -549,6 +552,7 @@ struct OpenedDevice {
     /// The device was made with `VK_EXT_swapchain_maintenance1` and its feature enabled.
     present_fences: bool,
     /// The device was made with `VK_KHR_incremental_present`.
+    #[cfg(any(test, feature = "lab"))]
     incremental_present: bool,
     /// The device was made with `VK_GOOGLE_display_timing`.
     display_timing: bool,
@@ -762,6 +766,7 @@ unsafe fn create_device(
         version: candidate.version,
         timestamp_valid_bits: candidate.timestamp_valid_bits,
         present_fences: candidate.present_fences,
+        #[cfg(any(test, feature = "lab"))]
         incremental_present: candidate.incremental_present,
         display_timing: candidate.display_timing,
         occlusion_precise: candidate.occlusion_precise,
@@ -809,6 +814,7 @@ impl HostBuffer {
     /// A buffer the host reads after the GPU wrote it: `HOST_VISIBLE | HOST_CACHED` memory
     /// where the device has it, else coherent memory (`pick_readback_memory`). When the type is
     /// not coherent, the caller invalidates before a read ([`HostBuffer::invalidate`]).
+    #[cfg(any(test, feature = "lab"))]
     pub fn new_for_readback(
         gpu: &Gpu,
         size: u64,
@@ -960,6 +966,7 @@ impl HostBuffer {
     /// # Safety
     /// `d` is the buffer's device, and the fence of the last submission that wrote the buffer
     /// was waited on.
+    #[cfg(any(test, feature = "lab"))]
     pub(super) unsafe fn invalidate(&self, d: &ash::Device) -> Result<(), vk::Result> {
         if self.coherent || self.size == 0 {
             return Ok(());
@@ -983,6 +990,7 @@ impl HostBuffer {
     /// host (the submission ended with a `HOST_READ` barrier, and the buffer is host-coherent or
     /// [`HostBuffer::invalidate`] ran after the wait). A host read that races a device write
     /// breaks the Vulkan memory model.
+    #[cfg(any(test, feature = "lab"))]
     pub(super) unsafe fn read(&self) -> &[u8] {
         // SAFETY: the mapping covers `size` bytes and nothing on the host writes it while we
         // hold `&self` (writes take `&mut self`); the device does not write it (this

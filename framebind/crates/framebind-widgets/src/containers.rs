@@ -203,7 +203,7 @@ impl Flex {
     /// A drop shadow: the raised level's of the theme around the box
     /// ([`Levels::raised`](crate::Levels::raised)), so it follows the look and a
     /// [`theme_override`](crate::theme_override). Under the default look it is the menu's
-    /// (E2) shadow; a look whose raised level has no shadow draws none.
+    /// shadow; a look whose raised level has no shadow draws none.
     pub fn shadow(mut self) -> Self {
         self.shadow = true;
         self

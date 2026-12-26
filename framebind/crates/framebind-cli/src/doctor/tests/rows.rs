@@ -36,7 +36,7 @@ fn a_missing_toolchain_fails_with_its_install_line() {
     let report = machine.report(true);
     assert_fails_with(
         report.row(Check::Toolchain),
-        "rustup toolchain install 1.100.1",
+        "rustup toolchain install 1.101.0",
     );
     assert_eq!(report.row(Check::Targets).level, Level::Warn);
     assert_eq!(report.row(Check::CargoNdk).level, Level::Warn);
@@ -65,14 +65,14 @@ fn a_missing_android_target_fails_with_target_add() {
     let rustup = machine.rustup();
     machine.answer(
         &rustup,
-        &["target", "list", "--installed", "--toolchain", "1.100.1"],
+        &["target", "list", "--installed", "--toolchain", "1.101.0"],
         0,
         "aarch64-linux-android\n",
         "",
     );
     assert_fails_with(
         machine.report(true).row(Check::Targets),
-        "rustup target add --toolchain 1.100.1 x86_64-linux-android",
+        "rustup target add --toolchain 1.101.0 x86_64-linux-android",
     );
 }
 
@@ -88,7 +88,7 @@ fn the_app_channel_names_the_toolchain() {
     let row = report.row(Check::Toolchain);
     assert_fails_with(
         row,
-        "Install the toolchain the app's rust-toolchain.toml names, or set channel = \"1.100.1\" \
+        "Install the toolchain the app's rust-toolchain.toml names, or set channel = \"1.101.0\" \
          in it",
     );
     assert_eq!(
@@ -115,7 +115,7 @@ fn an_unreadable_app_channel_fails() {
         let report = machine.report(true);
         assert_fails_with(
             report.row(Check::Toolchain),
-            "Set channel = \"1.100.1\" in the app's rust-toolchain.toml",
+            "Set channel = \"1.101.0\" in the app's rust-toolchain.toml",
         );
         assert!(!report.render().contains("secret"), "{}", report.render());
     }
@@ -140,7 +140,7 @@ fn a_path_or_option_channel_is_not_read() {
         );
         assert_fails_with(
             report.row(Check::Toolchain),
-            "Set channel = \"1.100.1\" in the app's rust-toolchain.toml",
+            "Set channel = \"1.101.0\" in the app's rust-toolchain.toml",
         );
         // No rustup run carries the value.
         let carried = machine.fake.invocations().iter().any(|invocation| {
@@ -911,6 +911,24 @@ fn every_row_prints_in_the_spec_order() {
             Check::AppleTargets,
             Check::SigningIdentities,
             Check::SimulatorRuntimes,
+            Check::CLibrary,
+            Check::CLinker,
+            Check::WaylandSession,
+            Check::Compositor,
+            Check::RuntimeLibraries,
+            Check::VulkanDriver,
+            Check::Fonts,
+            Check::LoaderVariables,
+            Check::WindowsVersion,
+            Check::MsvcTarget,
+            Check::CppBuildTools,
+            Check::WindowsSdk,
+            Check::Direct3D11,
+            Check::VulkanRuntime,
+            Check::VulkanDrivers,
+            Check::VulkanVariables,
+            Check::LongPaths,
+            Check::ArchiveTool,
             Check::CratesIo,
             Check::MavenCentral,
             Check::PluginPortal,
@@ -998,7 +1016,7 @@ fn a_custom_channel_is_used_but_not_printed() {
 
 #[test]
 fn a_single_quoted_channel_is_read() {
-    let machine = app_channel("channel = '1.100.1'", "1.100.1-aarch64-apple-darwin\n");
+    let machine = app_channel("channel = '1.101.0'", "1.101.0-aarch64-apple-darwin\n");
     let report = machine.report(true);
     assert_eq!(
         report.row(Check::Toolchain).level,
@@ -1035,7 +1053,7 @@ fn cargo_ndk_runs_on_the_checked_toolchain() {
         probe
             .variables_set()
             .iter()
-            .any(|(name, value)| name == "RUSTUP_TOOLCHAIN" && value == "1.100.1"),
+            .any(|(name, value)| name == "RUSTUP_TOOLCHAIN" && value == "1.101.0"),
         "{probe:?}"
     );
 }
@@ -1110,7 +1128,7 @@ fn a_failing_probe_is_its_own_row() {
         ),
         (
             machine.rustup(),
-            &["target", "list", "--installed", "--toolchain", "1.100.1"],
+            &["target", "list", "--installed", "--toolchain", "1.101.0"],
             Check::Targets,
             Level::Warn,
         ),

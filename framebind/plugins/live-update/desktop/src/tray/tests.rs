@@ -2,7 +2,7 @@
 //! Explorer, and show an icon for a moment. The one named `by_hand` needs a person.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -28,11 +28,18 @@ const NOTICE: Notice<'static> = Notice {
     balloon: Balloon::Keep,
 };
 
-/// A visible window of this program, on the thread that made it.
-struct TestWindow(HWND);
+/// Held while a test shows a window: an app has one, and the lookup finds the first of the process.
+static ONE_WINDOW: Mutex<()> = Mutex::new(());
+
+/// A visible window of this program, on the thread that made it, and its only one.
+struct TestWindow(
+    HWND,
+    #[expect(dead_code, reason = "held until the window is gone")] MutexGuard<'static, ()>,
+);
 
 impl TestWindow {
     fn show() -> TestWindow {
+        let only = ONE_WINDOW.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: the class is Windows' own and the texts are literals with a NUL; no pointer is
         // handed over.
         let window = unsafe {
@@ -51,7 +58,7 @@ impl TestWindow {
                 None,
             )
         };
-        TestWindow(window.expect("a window"))
+        TestWindow(window.expect("a window"), only)
     }
 
     fn window(&self) -> Window {

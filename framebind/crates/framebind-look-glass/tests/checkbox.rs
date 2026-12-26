@@ -79,7 +79,7 @@ fn assert_box(density: Density, side: f32) {
 
 #[test]
 fn glass_compact_box_is_16_dp() {
-    // `NSButton`'s checkbox is 16 x 16 on macOS 27.3 (design 4.5; an onscreen capture of the
+    // `NSButton`'s checkbox is 16 x 16 on macOS 27.3 (an onscreen capture of the
     // window shows the drawn box fills that frame).
     assert_box(Density::Compact, 16.0);
 }

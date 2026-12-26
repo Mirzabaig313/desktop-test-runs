@@ -230,8 +230,8 @@ impl Scene {
     ///   the part of the quad inside the strip, so the quad's area is the same in total;
     /// - with depth, the area of every other instance under the interior of a later quad is
     ///   [`FrameCost::hidden`], out of its class. Depth orders the frame unless the config
-    ///   forces runs (`RendererConfig::with_depth(false)`, honoured only when the config allows
-    ///   the lab override) or the frame needs more paint-order numbers than depth holds; a
+    ///   forces runs (the lab's `RendererConfig::with_depth(false)`, honoured only when the config
+    ///   allows the lab override) or the frame needs more paint-order numbers than depth holds; a
     ///   config that leaves it open is priced with depth, as a device that has it draws;
     /// - [`FrameCost::instances`] and [`FrameCost::instance_bytes`] are the cut frame's, and
     ///   [`FrameCost::draws`] counts the runs the packer closes, found by the packer's own run
@@ -249,6 +249,23 @@ impl Scene {
         let routing = ClipRouting::of(config, u32::MAX);
         let fallback = GlassForm::Fallback;
         self.cost_walk(surface, routing, fallback, opaque_ordering(self, config))
+    }
+
+    /// [`Scene::cost_for`] with stages 0b, 1 and 2 on and the frame drawn in runs, whatever depth the
+    /// device has: a frame in runs hides nothing, so every class has its whole area.
+    #[cfg_attr(
+        all(not(test), target_os = "ios"),
+        expect(
+            dead_code,
+            reason = "on iOS the Vulkan backend, its only caller, is not built"
+        )
+    )]
+    pub(crate) fn cost_in_runs(&self, surface: Size) -> FrameCost {
+        let routing = ClipRouting::Clamped {
+            kept_lines: u32::MAX,
+        };
+        let runs = Some(FrameOrdering::Runs);
+        self.cost_walk(surface, routing, GlassForm::Fallback, runs)
     }
 
     /// [`Scene::cost_for`] with the routing itself, which also says how many lines the ring
@@ -367,12 +384,11 @@ fn opaque_ordering(scene: &Scene, config: &RendererConfig) -> Option<FrameOrderi
     if config.opaque_path_plan() != OpaquePathPlan::On {
         return None;
     }
-    let forced_runs = config.allows_lab_override() && config.depth_choice() == Some(false);
-    Some(if forced_runs {
-        FrameOrdering::Runs
-    } else {
-        frame_ordering(scene)
-    })
+    #[cfg(any(test, feature = "lab"))]
+    if config.allows_lab_override() && config.depth_choice() == Some(false) {
+        return Some(FrameOrdering::Runs);
+    }
+    Some(frame_ordering(scene))
 }
 
 /// How the clip reaches the pixels in a cost: in each fragment shader, or in the clamped

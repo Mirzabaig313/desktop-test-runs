@@ -1,4 +1,4 @@
-//! Milestone 2.5 part K: the built-in components a screen of an app is made of, each against
+//! The built-in components a screen of an app is made of, each against
 //! the component contract (`docs/component-contract.md`).
 
 use framebind_core::testing::{AppCounts, instances};

@@ -4,9 +4,10 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLPixelFormat, MTLTexture};
+use objc2_metal::{MTLHazardTrackingMode, MTLPixelFormat, MTLResource, MTLTexture};
 use objc2_quartz_core::CAMetalLayer;
 
+use super::super::atlas::sampled_texture;
 use super::super::backend::MetalBackend;
 use super::super::flow::{BufferState, NOT_PERMITTED};
 use super::super::owed;
@@ -15,7 +16,7 @@ use super::super::{METAL_WAIT_TIMED_OUT, Renderer};
 use super::layer::backend_over;
 use super::{
     CLEAR, assert_within_metal_bound, atlas_uploads, draw_image, every_kind_scene, metal_or_skip,
-    quad, surface, with_short_waits, with_told_state,
+    quad, surface, with_gpu, with_short_waits, with_told_state,
 };
 use crate::alloc_count::heap_ops;
 use crate::backend::{
@@ -33,6 +34,17 @@ use crate::test_support::{glass_at, rect};
 use crate::warnings::WARN_STAGE_NEEDS;
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+
+/// A frame still in flight samples a released photo, on the screen or under glass, while the next one clears
+/// it: Metal alone orders the two, by tracking the texture. No other test is sure to fail without that.
+#[test]
+fn metal_tracks_a_sampled_textures_hazards() {
+    with_gpu(|gpu| {
+        let texture = sampled_texture(&gpu.device, MTLPixelFormat::RGBA8Unorm, [4, 4]);
+        let mode = texture.expect("a texture").hazardTrackingMode();
+        assert_ne!(mode, MTLHazardTrackingMode::Untracked);
+    });
+}
 
 /// Premultiplied texels of a smooth, photo-like picture, `alpha(x)` opaque.
 fn texels(width: u32, height: u32, alpha: impl Fn(u32) -> u8) -> Vec<u8> {
@@ -82,6 +94,7 @@ fn picture(bounds: Rect, uv: Rect, slot: u32) -> Picture {
         texture: TextureSlot::new(slot),
         generation: 1,
         opaque: false,
+        secret: false,
     }
 }
 
@@ -450,6 +463,7 @@ fn a_purge_clear_still_open_frees_nothing() {
         return;
     };
     assert!(matches!(error, RenderError::Device(METAL_WAIT_TIMED_OUT)));
+    assert_eq!(backend.core().unended.len(), 1, "its buffer is kept");
     // The next purge finds the release where it was.
     backend.purge(purge_of(&[], false)).expect("purged");
     assert_eq!(indices(backend.core().pictures.held()), [1]);

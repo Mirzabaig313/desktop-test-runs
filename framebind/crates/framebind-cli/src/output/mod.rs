@@ -33,5 +33,27 @@ pub(crate) fn write_error(text: &str) {
     drop(written);
 }
 
+/// Where a build's own lines go: standard output for the progress lines and the result, standard
+/// error for command lines and warnings. Tests give it two strings.
+pub(crate) trait Console {
+    /// Writes `text` to standard output.
+    fn out(&self, text: &str) -> Result<(), Failure>;
+    /// Writes `text` to standard error.
+    fn err(&self, text: &str);
+}
+
+/// The terminal: the tool's own standard output and error.
+pub(crate) struct Terminal;
+
+impl Console for Terminal {
+    fn out(&self, text: &str) -> Result<(), Failure> {
+        write_out(text)
+    }
+
+    fn err(&self, text: &str) {
+        write_error(text);
+    }
+}
+
 #[cfg(test)]
 mod tests;

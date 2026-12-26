@@ -181,7 +181,7 @@ impl FontRefusal {
     }
 }
 
-/// The language tag of a probe kind (design: the closed set 2 to 9), and `None` for the primary
+/// The language tag of a probe kind (the closed set 2 to 9), and `None` for the primary
 /// and the cascade's entries and for any number that is no kind. The tags are what
 /// `framebind-text` reads to steer a script to its font and to order Han by the user's language;
 /// a bare `th` or `hi` would steer nothing.

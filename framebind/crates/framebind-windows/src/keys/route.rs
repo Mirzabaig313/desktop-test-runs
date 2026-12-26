@@ -1,4 +1,4 @@
-//! Who gets a key (desktop spec §8.1, item 5): the text service first, then the app, then
+//! Who gets a key: the text service first, then the app, then
 //! Windows. The characters Windows makes of a key the app took are dropped, so Backspace and
 //! Enter never act twice.
 

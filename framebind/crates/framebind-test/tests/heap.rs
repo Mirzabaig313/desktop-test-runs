@@ -4,9 +4,10 @@
 
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use framebind_core::{BuildCx, Dimension, LayoutStyle, PaintRect, Rgba};
-use framebind_test::heap::{CountingAllocator, count, is_installed};
+use framebind_test::heap::{CountingAllocator, MUTEX_BOX_OPS, count, is_installed};
 use framebind_test::{FRAME_NS, TestApp};
 
 #[global_allocator]
@@ -54,6 +55,27 @@ fn allocating_app() -> TestApp {
             root
         }
     })
+}
+
+/// The constant the exact counts of other tests are built with, measured on the system the test
+/// runs on: a `Mutex` costs it at its first lock, nothing at the next, and again at its drop.
+#[test]
+fn a_mutex_costs_its_box() {
+    let (mutex, made) = count(|| Mutex::new(0_u32));
+    let lock = || {
+        drop(black_box(
+            mutex.lock().unwrap_or_else(PoisonError::into_inner),
+        ))
+    };
+    let ((), first) = count(lock);
+    let ((), second) = count(lock);
+    let ((), dropped) = count(move || {
+        let _ends_here = mutex;
+    });
+    assert_eq!(
+        [made, first, second, dropped],
+        [0, MUTEX_BOX_OPS, 0, MUTEX_BOX_OPS]
+    );
 }
 
 #[test]

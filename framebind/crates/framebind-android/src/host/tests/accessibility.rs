@@ -74,7 +74,7 @@ fn refused_actions_return_false_and_raise_nothing() {
     assert!(host.a11y_events().is_empty(), "nothing to raise");
     assert!(!host.core.frame_due);
     assert_eq!(host.a11y.trees_built(), built, "a refusal builds no tree");
-    // Since the Pages card's third line (P2 Task 6) the cards no longer fit in portrait:
+    // Since the Pages card's third line the cards no longer fit in portrait:
     // one page reaches the end, and a scroll on past it is refused the same way.
     assert!(
         act(&mut host, Action::ScrollDown, home),

@@ -608,7 +608,7 @@ fn nan_and_zero_viewport_safe() {
 #[test]
 fn atlas_repack_repaints() {
     // A 256 px atlas that cannot grow: stale filler glyphs plus the app's text do not fit, so
-    // the paint evicts the filler and repacks mid-scene (as in the M0 host test).
+    // the paint evicts the filler and repacks mid-scene.
     let mut painter = TextPainter::with_atlas(font(), 256, 256);
     painter.atlas_mut().begin_frame();
     let filler = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -1240,7 +1240,7 @@ fn panicking_handler_is_kept_and_the_app_stays_usable() {
     assert!(app.frame(0).is_none());
 }
 
-// ---- fix round 1 ---------------------------------------------------------------------------
+// ---- the clear colour, empty text, a disposed view ----
 
 #[test]
 fn dark_toggle_updates_the_default_clear_color() {
@@ -1664,7 +1664,7 @@ fn repaint_all_repaints_everything() {
     assert!(app.frame(0).is_none());
 }
 
-// ---- fix round 1 (task 2) ------------------------------------------------------------------
+// ---- builds that panic ----
 
 #[test]
 fn panicking_keyed_build_leaves_nothing_behind() {
@@ -2599,7 +2599,7 @@ fn within_follows_the_subtree() {
     });
 }
 
-// ---- 2d-3: input and gestures --------------------------------------------------------------
+// ---- input and gestures --------------------------------------------------------------
 
 fn fills(app: &mut App) -> Vec<[f32; 4]> {
     let frame = app.frame(0).expect("a repaint");
@@ -3145,7 +3145,7 @@ fn caret_handle_reaches_the_env_once() {
     assert!(app.frame(0).is_none(), "nothing shown reads it");
 }
 
-/// P2 Task 6, fix round 6: the host's power-saving state reaches `Env::power_saving`, false at
+/// The host's power-saving state reaches `Env::power_saving`, false at
 /// start; only a change writes it (what reads it runs once per change).
 #[test]
 fn power_saving_reaches_the_env_and_only_a_change_writes_it() {

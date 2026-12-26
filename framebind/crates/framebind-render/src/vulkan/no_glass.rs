@@ -7,13 +7,16 @@ use std::time::Instant;
 use ash::vk;
 
 use super::device::Gpu;
+use super::pictures::{PictureSlots, SlotTexture};
 use crate::backend::RenderError;
 use crate::color::Rgba;
 use crate::damage::FrameFacts;
 use crate::draw_plan::GlassForm;
 use crate::geometry::Size;
 use crate::pack::Packed;
+use crate::picture_plan::PictureStamps;
 use crate::scene::Scene;
+use crate::shaders::PictureForm;
 use crate::warnings::WarningLog;
 
 /// What the main pass draws one layer's surfaces with: nothing makes one in this build.
@@ -30,13 +33,15 @@ pub(super) struct MainPass {
     pub(super) colour_only: vk::RenderPass,
     pub(super) depth: vk::RenderPass,
     pub(super) atlas_set_layout: vk::DescriptorSetLayout,
+    pub(super) pictures: PictureForm,
 }
 
 /// What a backdrop would be drawn from.
 #[expect(dead_code, reason = "the pass that reads it is not in this build")]
-pub(super) struct BackdropSource {
+pub(super) struct BackdropSource<'a> {
     pub(super) ring: vk::Buffer,
     pub(super) atlases: [Option<(vk::DescriptorSet, u32)>; 2],
+    pub(super) pictures: &'a PictureSlots<SlotTexture>,
     pub(super) clear: Rgba,
 }
 
@@ -53,7 +58,7 @@ impl GlassPass {
     pub(super) unsafe fn begin(
         &mut self,
         _device: (&Gpu, vk::CommandPool, MainPass),
-        _frame: (&Scene, FrameFacts),
+        _frame: (&Scene, FrameFacts, impl FnOnce() -> PictureStamps),
         _at: (Instant, bool),
         _warnings: &mut WarningLog,
     ) {
@@ -82,7 +87,7 @@ impl GlassPass {
         _gpu: &Gpu,
         _slot: usize,
         _cmd: vk::CommandBuffer,
-        _source: &BackdropSource,
+        _source: &BackdropSource<'_>,
     ) -> Result<(), RenderError> {
         Ok(())
     }
@@ -100,7 +105,8 @@ impl GlassPass {
         _d: &ash::Device,
         _slot: usize,
         _warnings: &mut WarningLog,
-    ) {
+    ) -> Option<u64> {
+        None
     }
 
     pub(super) fn last_gpu_ns(&self) -> Option<u64> {
@@ -108,6 +114,10 @@ impl GlassPass {
     }
 
     pub(super) fn surface_draw(&self, _layer: usize, _pass_b: bool) -> Option<SurfaceDraw> {
+        None
+    }
+
+    pub(super) fn surface_layout(&self) -> Option<vk::PipelineLayout> {
         None
     }
 

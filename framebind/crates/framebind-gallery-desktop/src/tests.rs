@@ -54,6 +54,13 @@ fn the_card_feed_case_starts_the_feed() {
 }
 
 #[test]
+fn the_glass_weight_case_keeps_drawing_its_scene() {
+    let mut app = TestApp::new(|| lab_root(LabScreen::GlassWeight));
+    let drawn = (0..100).filter(|_| app.frame()).count();
+    assert_eq!(drawn, 100);
+}
+
+#[test]
 fn the_https_case_starts_the_https_lab() {
     let mut app = started_on(LabScreen::Https);
     assert!(app.shows(&Finder::label("Send request")), "the HTTPS card");

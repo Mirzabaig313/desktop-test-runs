@@ -7,15 +7,17 @@ use framebind_host::ZeroOnFreeChoice;
 #[cfg(target_os = "linux")]
 use framebind_host::app_config::WindowIdentity;
 use framebind_host::app_config::{start_declared_app, write_stderr_line};
+#[cfg(any(test, all(target_os = "linux", feature = "lab")))]
 use framebind_host::driver::lab_channel;
 use framebind_host::host::Log;
+#[cfg(any(test, all(target_os = "linux", feature = "lab")))]
 use framebind_host::lab_property::DisplayChoice;
 
 #[cfg(test)]
 mod tests;
 
 /// The exit code of a Linux app with no Vulkan device that presents to its window: the backend
-/// did not start (`render_error=<kind>`; desktop spec §6.5).
+/// did not start (`render_error=<kind>`).
 #[cfg(target_os = "linux")]
 pub(crate) const NO_DEVICE_EXIT_CODE: i32 = 3;
 
@@ -32,13 +34,7 @@ pub(crate) const NO_DEVICE_EXIT_CODE: i32 = 3;
 pub(crate) const NO_DISPLAY_EXIT_CODE: i32 = 4;
 
 /// The error line of `display=x11`.
-#[cfg_attr(
-    not(any(target_os = "linux", test)),
-    expect(
-        dead_code,
-        reason = "reached only by the Linux event loop and the tests"
-    )
-)]
+#[cfg(any(test, all(target_os = "linux", feature = "lab")))]
 pub(crate) const X11_UNAVAILABLE_LINE: &str = "start_error=X11Unavailable";
 
 /// Runs the app an `app!` line declared and returns the process's exit code: installs the panic
@@ -78,17 +74,21 @@ fn name_app(identity: Option<WindowIdentity>) {
     }
 }
 
-/// The event loop: the lab channel's display choice, then the Wayland window.
+/// The event loop: the Wayland window, after the lab channel's display choice in a build with the
+/// crate's `lab` feature. Without the feature no lab variable is read.
 #[cfg(target_os = "linux")]
 fn event_loop(config: AppConfig, errors: &Log) -> i32 {
     name_app(config.window_identity());
-    open_display(
+    #[cfg(any(test, feature = "lab"))]
+    return open_display(
         config,
         read_lab_variable,
         &write_stderr_line,
         errors,
         crate::wayland::run,
-    )
+    );
+    #[cfg(not(any(test, feature = "lab")))]
+    crate::wayland::run(config, errors)
 }
 
 /// A target with no Linux event loop: the crate builds there for its tests only.
@@ -104,7 +104,7 @@ fn event_loop(config: AppConfig, errors: &Log) -> i32 {
 /// The lab variable's bytes, `None` when it is unset. A value that is not valid in the
 /// platform's encoding is read as its raw bytes, which the parser refuses outside printable
 /// ASCII.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", any(test, feature = "lab")))]
 fn read_lab_variable() -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStringExt;
 
@@ -113,13 +113,7 @@ fn read_lab_variable() -> Option<Vec<u8>> {
 
 /// Starts the display the lab channel names: Wayland through `wayland`, unless the value asks
 /// for X11, which exits with [`NO_DISPLAY_EXIT_CODE`] after [`X11_UNAVAILABLE_LINE`].
-#[cfg_attr(
-    not(any(target_os = "linux", test)),
-    expect(
-        dead_code,
-        reason = "reached only by the Linux event loop and the tests"
-    )
-)]
+#[cfg(any(test, all(target_os = "linux", feature = "lab")))]
 fn open_display(
     config: AppConfig,
     read: impl FnOnce() -> Option<Vec<u8>>,
@@ -139,13 +133,7 @@ fn open_display(
 }
 
 /// `config` with the lab value applied, and the display it names (`lab_channel::lab_config`).
-#[cfg_attr(
-    not(any(target_os = "linux", test)),
-    expect(
-        dead_code,
-        reason = "reached only by the Linux event loop and the tests"
-    )
-)]
+#[cfg(any(test, all(target_os = "linux", feature = "lab")))]
 fn lab_config(
     config: AppConfig,
     read: impl FnOnce() -> Option<Vec<u8>>,

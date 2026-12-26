@@ -9,14 +9,15 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Barrier, Mutex, PoisonError};
 
 use framebind_core::plugin::{PermissionState, PluginError, TestNative, Writer};
 use framebind_core::{
     AppFolders, AppVersion, BuildCx, DeviceInfo, ElementId, Haptic, HostValues, Locale,
-    PlatformRequest, Rgba, SystemAccent, View, signal,
+    PlatformRequest, Rgba, SPAWN_THREADS, SystemAccent, View, signal, spawn,
 };
-use framebind_test::{Finder, TestApp, heap};
+use framebind_test::heap::{self, MUTEX_BOX_OPS};
+use framebind_test::{Finder, TestApp};
 use framebind_widgets::{SOFT, SPACE, column, theme_source};
 
 use super::https_card::{wait_until_changed, wake_channel};
@@ -50,8 +51,10 @@ const SWITCH_TAP_HEAP_OPS: u64 = 16;
 const CHECK_TAP_HEAP_OPS: u64 = 14;
 /// The heap operations of delivering one connectivity event to the card's signal.
 const EVENT_HEAP_OPS: u64 = 18;
-/// The heap operations of one tap on "Pick", the pick handed to a pool thread.
-const PICK_TAP_HEAP_OPS: u64 = 19;
+/// The heap operations of one tap on "Pick", the pick handed to a pool thread. It makes a new
+/// `CancelToken`, whose lock it takes, and drops the card's old one, so two locks' boxes are in
+/// the count: 19 on Apple systems, 17 on the others.
+const PICK_TAP_HEAP_OPS: u64 = 17 + 2 * MUTEX_BOX_OPS;
 
 const LIGHT: Rgba = Rgba(0x12, 0x34, 0x56, 255);
 const DARK: Rgba = Rgba(0xAB, 0xCD, 0xEF, 255);
@@ -595,12 +598,44 @@ fn a_connectivity_event_costs_its_pinned_count() {
     );
 }
 
+/// Starts every thread the pool of `spawn` may have, and counts in `ended` the jobs that did it:
+/// each waits for the others, so no thread takes two.
+fn fill_pool(ended: &Rc<Cell<usize>>) {
+    let all_run = Arc::new(Barrier::new(SPAWN_THREADS));
+    for _ in 0..SPAWN_THREADS {
+        let (all_run, ended) = (Arc::clone(&all_run), Rc::clone(ended));
+        let started = spawn(
+            move || {
+                all_run.wait();
+            },
+            move |()| ended.set(ended.get() + 1),
+        );
+        assert!(started, "the pool takes the job");
+    }
+}
+
+/// The pool is full before the count. A pick's thread wakes the test before it is idle again, so
+/// with room in the pool the next tap starts a second thread now and then, and counts its start.
 #[test]
 fn a_pick_tap_costs_its_pinned_count() {
     let reply = picked("fixture.bin", "application/octet-stream", &SUM_FIXTURE);
-    let (mut app, _native) = TestApp::with_native(alone(file_card), move |native| {
+    let ended = Rc::new(Cell::new(0));
+    let filled = Rc::clone(&ended);
+    let root = move || {
+        fill_pool(&filled);
+        alone(file_card)()
+    };
+    let (mut app, _native) = TestApp::with_native(root, move |native| {
         native.answer(FILE_PICKER, move |_, _| Ok(reply.clone()));
     });
+    let woken = wake_channel(&mut app);
+    app.settle();
+    while ended.get() < SPAWN_THREADS {
+        woken
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the pool's jobs end within the hang guard");
+        app.settle();
+    }
     assert_eq!(pick_and_wait(&mut app), "Name: fixture.bin");
     let pick = button_finder("Pick");
     let (x, y) = app.node(&pick).middle_dp();

@@ -23,9 +23,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::{
-    Captured, ErrorTo, FirstEnd, Followed, Invocation, MAX_READ_BYTES, Os, Status, System,
-    read_answer, refuse_unsafe_batch, too_large,
+    Captured, ErrorTo, FirstEnd, Followed, Invocation, MAX_READ_BYTES, Os, SharedMode, Status,
+    System, check_read_length, read_answer, refuse_unsafe_batch, too_large,
 };
+
+use super::real::work_folder_name;
 
 /// The most links [`System::resolve`] follows in the fake before it gives up.
 const MAX_FAKE_LINK_STEPS: usize = 40;
@@ -41,6 +43,9 @@ pub(crate) enum RunMode {
     Streamed,
     /// [`System::run_lines`]: standard output read line by line.
     Lines,
+    /// [`System::run_lines_within`]: both outputs read line by line, for at most this many
+    /// milliseconds, or with no limit.
+    LinesWithin(Option<u32>),
     /// [`System::follow`]: run beside another tool until one of the two ends.
     Followed,
     /// [`System::supervise`]: one tool on the terminal under the guard.
@@ -97,6 +102,21 @@ pub(crate) struct FakeSystem {
     /// Files whose bytes and privacy are noted as each invocation starts.
     watched: Vec<PathBuf>,
     snapshots: RefCell<Vec<Vec<Noted>>>,
+    /// Runs that never end by themselves, which [`System::run_lines_within`] stops.
+    endless: BTreeSet<AnswerKey>,
+    /// Files of other runs, each with the folder whose moving away makes it appear.
+    rivals: RefCell<VecDeque<(PathBuf, PathBuf)>>,
+    /// The modes given with [`System::set_mode`].
+    modes: RefCell<BTreeMap<PathBuf, SharedMode>>,
+    /// Files and folders in use, each with how often a rename of it is still refused, and Windows'
+    /// number of the refusal; none for `PermissionDenied`.
+    busy: RefCell<BTreeMap<PathBuf, (u32, Option<i32>)>>,
+    /// Folders that stay when they are removed, as one with a program that runs.
+    undeletable: BTreeSet<PathBuf>,
+    /// Whether a rename to a folder that is there is `PermissionDenied`, as on Windows.
+    denies_taken_places: bool,
+    /// Every rename that was done, in order.
+    renames: RefCell<Vec<(PathBuf, PathBuf)>>,
 }
 
 impl FakeSystem {
@@ -124,6 +144,13 @@ impl FakeSystem {
             reads: RefCell::default(),
             watched: Vec::new(),
             snapshots: RefCell::default(),
+            endless: BTreeSet::new(),
+            rivals: RefCell::default(),
+            modes: RefCell::default(),
+            busy: RefCell::default(),
+            undeletable: BTreeSet::new(),
+            denies_taken_places: false,
+            renames: RefCell::default(),
         }
     }
 
@@ -203,6 +230,14 @@ impl FakeSystem {
         self
     }
 
+    /// Makes every run of `program` with exactly `arguments` run on after its answer's lines, so
+    /// [`System::run_lines_within`] stops it at its limit; no time passes.
+    pub(crate) fn endless(&mut self, program: &str, arguments: &[&str]) -> &mut Self {
+        let key = self.answer_key(program, arguments);
+        self.endless.insert(key);
+        self
+    }
+
     /// Drops every answer queued for `program` with exactly `arguments`, then queues
     /// `captured`, so a test changes one answer of a shared fixture.
     pub(crate) fn replace_answer(
@@ -243,9 +278,50 @@ impl FakeSystem {
 
     /// Puts a link at `path` to `target`, which [`System::resolve`] follows. The other methods do
     /// not follow it: a test puts the files it reads at the paths the code reads.
+    /// [`System::copy_file`] refuses one at either end, and the ranged reads refuse one too.
     pub(crate) fn link(&mut self, path: &Path, target: &Path) -> &mut Self {
         self.links.insert(path.to_path_buf(), target.to_path_buf());
         self
+    }
+
+    /// Makes `file` appear the next time `folder` is renamed away, as another run's folder put in the
+    /// same place in between. Several come one after the other.
+    pub(crate) fn rival(&mut self, folder: &Path, file: &Path) -> &mut Self {
+        let rival = (folder.to_path_buf(), file.to_path_buf());
+        self.rivals.get_mut().push_back(rival);
+        self
+    }
+
+    /// Refuses the next `times` renames of `folder`, as Windows does while a program in it runs.
+    pub(crate) fn busy(&mut self, folder: &Path, times: u32) -> &mut Self {
+        let refusal = (times, None);
+        self.busy.get_mut().insert(folder.to_path_buf(), refusal);
+        self
+    }
+
+    /// Refuses the next `times` renames of `path` with Windows' error `number`, which the standard
+    /// library may have no kind for.
+    pub(crate) fn locked(&mut self, path: &Path, times: u32, number: i32) -> &mut Self {
+        let refusal = (times, Some(number));
+        self.busy.get_mut().insert(path.to_path_buf(), refusal);
+        self
+    }
+
+    /// Makes [`System::remove_dir_all`] of `folder` fail and leave it as it is.
+    pub(crate) fn undeletable(&mut self, folder: &Path) -> &mut Self {
+        self.undeletable.insert(folder.to_path_buf());
+        self
+    }
+
+    /// Makes a rename to a folder that is there `PermissionDenied`, as on Windows.
+    pub(crate) fn denies_taken_places(&mut self) -> &mut Self {
+        self.denies_taken_places = true;
+        self
+    }
+
+    /// Every rename done so far, in order.
+    pub(crate) fn renames(&self) -> Vec<(PathBuf, PathBuf)> {
+        self.renames.borrow().clone()
     }
 
     /// Takes away the link at `path`.
@@ -298,6 +374,11 @@ impl FakeSystem {
         self.private.borrow().contains(path)
     }
 
+    /// The mode [`System::set_mode`] gave `path`, if it did.
+    pub(crate) fn mode(&self, path: &Path) -> Option<SharedMode> {
+        self.modes.borrow().get(path).copied()
+    }
+
     /// Notes the bytes of `path` and whether it is private as each invocation starts, so a test
     /// sees a file a tool is given before the command that made it goes away.
     pub(crate) fn watch(&mut self, path: &Path) -> &mut Self {
@@ -345,6 +426,17 @@ impl FakeSystem {
             }
         }
         run
+    }
+
+    /// The file at `path`; a folder or a link there is `InvalidInput`, and nothing is `NotFound`.
+    fn file_at(&self, path: &Path) -> io::Result<FakeFile> {
+        let is_link = self.links.contains_key(path) || self.dangling.contains(path);
+        if is_link || self.folders.borrow().contains(path) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let files = self.files.borrow();
+        let file = files.get(path).ok_or(io::ErrorKind::NotFound)?;
+        Ok(file.clone())
     }
 
     fn put(&self, path: &Path, bytes: Vec<u8>, executable: bool) {
@@ -541,6 +633,56 @@ impl System for FakeSystem {
         Ok(captured)
     }
 
+    /// The answer's standard output goes line by line to `each`, then its standard error.
+    fn run_lines_within(
+        &self,
+        invocation: &Invocation,
+        limit_ms: Option<u32>,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Status> {
+        let captured = self.answer_for(invocation, RunMode::LinesWithin(limit_ms))?;
+        for line in captured
+            .output_lines()
+            .iter()
+            .chain(&captured.error_lines())
+        {
+            each(line);
+        }
+        let run = self.on_this_machine(invocation);
+        if self.endless.contains(&(run.program, run.arguments)) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(captured.status)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        let file = self.file_at(path)?;
+        Ok(u64::try_from(file.bytes.len()).expect("a test's file fits"))
+    }
+
+    fn read_at(&self, path: &Path, offset: u64, length: usize) -> io::Result<Vec<u8>> {
+        check_read_length(length)?;
+        let file = self.file_at(path)?;
+        usize::try_from(offset)
+            .ok()
+            .and_then(|start| file.bytes.get(start..start.checked_add(length)?))
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| io::ErrorKind::UnexpectedEof.into())
+    }
+
+    /// The folder of `to` must exist, as on a real machine.
+    fn copy_file(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let file = self.file_at(from)?;
+        if self.exists(to) || self.dangling.contains(to) || self.links.contains_key(to) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        if !to.parent().is_some_and(|folder| self.exists(folder)) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.put(to, file.bytes, file.executable);
+        Ok(())
+    }
+
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         Ok(self.answer_for(invocation, RunMode::Streamed)?.status)
     }
@@ -596,6 +738,64 @@ impl System for FakeSystem {
         Ok(())
     }
 
+    /// The first run's folder of process 1.
+    fn make_work_folder(&self, path: &Path) -> io::Result<PathBuf> {
+        let folder = work_folder_name(path, 1, 0)?;
+        if self.exists(&folder) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        if !path.parent().is_some_and(|parent| self.exists(parent)) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.add_folders(&folder);
+        Ok(folder)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if !self.exists(from) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        if let Some((left @ 1.., number)) = self.busy.borrow_mut().get_mut(from) {
+            *left -= 1;
+            return Err(number.map_or_else(
+                || io::ErrorKind::PermissionDenied.into(),
+                io::Error::from_raw_os_error,
+            ));
+        }
+        if self.folders.borrow().contains(to) {
+            let taken = if self.denies_taken_places {
+                io::ErrorKind::PermissionDenied
+            } else {
+                io::ErrorKind::DirectoryNotEmpty
+            };
+            return Err(taken.into());
+        }
+        self.files.borrow_mut().remove(to);
+        let done = (from.to_path_buf(), to.to_path_buf());
+        self.renames.borrow_mut().push(done);
+        let moved = |path: &Path| {
+            let rest = path.strip_prefix(from).ok()?;
+            // `join` of an empty rest leaves a trailing separator; the components drop it.
+            Some(to.join(rest).components().collect::<PathBuf>())
+        };
+        let take = |path: PathBuf| moved(&path).unwrap_or(path);
+        let files = std::mem::take(&mut *self.files.borrow_mut());
+        let files = files.into_iter().map(|(path, file)| (take(path), file));
+        *self.files.borrow_mut() = files.collect();
+        let folders = std::mem::take(&mut *self.folders.borrow_mut());
+        *self.folders.borrow_mut() = folders.into_iter().map(take).collect();
+        let modes = std::mem::take(&mut *self.modes.borrow_mut());
+        let modes = modes.into_iter().map(|(path, mode)| (take(path), mode));
+        *self.modes.borrow_mut() = modes.collect();
+        let mut rivals = self.rivals.borrow_mut();
+        if rivals.front().is_some_and(|(folder, _)| folder == from)
+            && let Some((_, file)) = rivals.pop_front()
+        {
+            self.put(&file, b"theirs".to_vec(), false);
+        }
+        Ok(())
+    }
+
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         self.files.borrow_mut().remove(path);
         self.private.borrow_mut().remove(path);
@@ -614,6 +814,9 @@ impl System for FakeSystem {
     }
 
     fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+        if self.undeletable.contains(path) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         self.files
             .borrow_mut()
             .retain(|file, _| !file.starts_with(path));
@@ -632,6 +835,17 @@ impl System for FakeSystem {
             .get_mut(path)
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         file.executable = true;
+        Ok(())
+    }
+
+    fn set_mode(&self, path: &Path, mode: SharedMode) -> io::Result<()> {
+        if self.links.contains_key(path) || !self.exists(path) {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        self.modes.borrow_mut().insert(path.to_path_buf(), mode);
+        if let Some(file) = self.files.borrow_mut().get_mut(path) {
+            file.executable = mode == SharedMode::Runs;
+        }
         Ok(())
     }
 

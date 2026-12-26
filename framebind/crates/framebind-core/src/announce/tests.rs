@@ -523,7 +523,7 @@ fn lock_and_background_drop_every_announcement() {
 
 #[test]
 fn announcement_text_is_wiped_after_the_update_and_when_dropped() {
-    // Behaviour changed in the Task 4 review: a handed-over text is wiped when its node
+    // A handed-over text is wiped when its node
     // leaves the tree (see the expiry test), not right after its first build.
     let mut app = app();
     app.update(|| {
