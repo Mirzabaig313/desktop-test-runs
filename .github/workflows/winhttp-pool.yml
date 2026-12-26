@@ -23,7 +23,7 @@ jobs:
       matrix:
         image: [windows-2022, windows-2025]
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: never
@@ -86,10 +86,10 @@ jobs:
       - name: Probe
         run: |
           result=0
-          for test in which_request_gets_a_kept_connection what_goes_out_again_when_a_connection_dies \
-            when_the_reports_come what_a_new_connection_costs; do
+          # The other three have answered on both machines (run 9431ede).
+          for test in what_goes_out_again_when_a_connection_dies; do
             log="$RUNNER_TEMP/$test.log"
-            timeout 300 "$RUNNER_TEMP/probe/pool.exe" --ignored --nocapture --test-threads=1 --exact "$test" \
+            timeout 1500 "$RUNNER_TEMP/probe/pool.exe" --ignored --nocapture --test-threads=1 --exact "$test" \
               2>&1 | tee "$log" || result=1
             said=$(grep -v '^$' "$log" | tr -d '\r' | head -c 14000)
             said="${said//'%'/%25}"
@@ -101,9 +101,9 @@ jobs:
       # container needs Hyper-V on this machine, which nobody promises: a failure here says so and
       # fails nothing.
       - name: Probe in a container of Windows Server 2019
-        if: matrix.image == 'windows-2022'
+        if: ${{ !cancelled() && matrix.image == 'windows-2022' }}
         continue-on-error: true
-        timeout-minutes: 14
+        timeout-minutes: 30
         shell: pwsh
         run: |
           $image = "mcr.microsoft.com/windows/servercore:ltsc2019"
@@ -113,7 +113,7 @@ jobs:
           $runs = $LASTEXITCODE -eq 0
           if ($runs) {
             $bun = Join-Path (npm root --global) "bun\bin"
-            $program = "C:\probe\pool.exe --ignored --nocapture --test-threads=1"
+            $program = "C:\probe\pool.exe --ignored --nocapture --test-threads=1 --exact which_request_gets_a_kept_connection"
             docker run --rm --isolation=hyperv -v "$env:RUNNER_TEMP\probe:C:\probe" -v "${bun}:C:\bun" `
               -v "C:\Program Files\Git:C:\git" $image `
               cmd /c "set PATH=C:\bun;C:\git\usr\bin;C:\git\mingw64\bin;C:\Windows\System32&& $program" 2>&1 |
