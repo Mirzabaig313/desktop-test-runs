@@ -350,7 +350,7 @@ pub(crate) trait System {
     /// input and what it prints thrown away. On Windows it is handed nothing the tool holds open:
     /// a program there passes on what it was handed, so the server would keep the tool's own
     /// output open, and whoever reads that output to its end would wait for as long as the server
-    /// runs.
+    /// runs. It then has no output at all there, which `adb` takes and `cmd.exe` does not.
     fn start_server(&self, invocation: &Invocation) -> io::Result<Status>;
 
     /// Runs `invocation` on the tool's own terminal: its output reaches the developer unchanged,

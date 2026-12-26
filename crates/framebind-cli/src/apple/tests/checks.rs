@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::steps::{Step, find, ios_steps, with_answer};
 use super::{Mac, options};
-use crate::apple::checks::{LAUNCH_SYMBOLS, declared_functions};
+use crate::apple::checks::{LAB_FUNCTIONS, LAUNCH_SYMBOLS, declared_functions, needed_functions};
 use crate::apple::fstat::{CallerReader, FstatVerdict, SectionReader};
 use crate::apple::privacy::{REASON_CODES, REQUIRED_APIS, Where};
 use crate::arguments::Platform;
@@ -64,6 +64,38 @@ fn the_template_header_is_read() {
     assert!(names.contains(&"framebind_host_abi_version".to_owned()));
     // A declaration whose type is a framebind_host_ name too (`framebind_host_t`).
     assert!(names.contains(&"framebind_host_create".to_owned()));
+}
+
+/// The host exports a function for the lab under its feature alone. One that is not in
+/// [`LAB_FUNCTIONS`] would refuse every app's build.
+#[test]
+fn the_labs_functions_are_those_behind_the_feature() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let exports = std::fs::read_to_string(crates.join("../framebind-apple/src/ffi/mod.rs"))
+        .expect("the exports");
+    let mut behind = Vec::new();
+    let mut gated = false;
+    for line in exports.lines() {
+        if line.starts_with("#[cfg(") {
+            gated = line.contains("feature = \"lab\"");
+        } else if !line.starts_with("#[") {
+            let name = line
+                .split_once("extern \"C\" fn ")
+                .and_then(|(_, rest)| rest.split_once('('));
+            if let (true, Some((name, _))) = (gated, name) {
+                behind.push(name);
+            }
+            gated = false;
+        }
+    }
+    assert_eq!(behind, LAB_FUNCTIONS);
+
+    let header = crates.join(
+        "src/create/templates/apple/FramebindHost/Sources/FramebindHostFFI/include/framebind_host.h",
+    );
+    let header = std::fs::read_to_string(header).expect("the header");
+    let (declared, needed) = (declared_functions(&header), needed_functions(&header));
+    assert_eq!(declared.len(), needed.len() + LAB_FUNCTIONS.len());
 }
 
 #[test]

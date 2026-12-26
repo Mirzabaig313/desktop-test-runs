@@ -80,12 +80,12 @@ const PLATFORM_SIMULATOR: u32 = 7;
 const DEAD_STRIP: [&str; 2] = ["-Xlinker", "-dead_strip"];
 
 /// The shell's function names the Rust archive must define, read from the header.
-fn declared_functions(build: &Build<'_>, app: &AppleApp) -> Result<Vec<String>, Failure> {
+fn needed_functions(build: &Build<'_>, app: &AppleApp) -> Result<Vec<String>, Failure> {
     let bytes = build
         .system
         .read(&app.header())
         .map_err(|_| Failure::setup("apple/FramebindHost's framebind_host.h cannot be read"))?;
-    let names = checks::declared_functions(&String::from_utf8_lossy(&bytes));
+    let names = checks::needed_functions(&String::from_utf8_lossy(&bytes));
     if names.is_empty() {
         return Err(Failure::step_failed(
             "the header declares no framebind_host_ function",
@@ -117,8 +117,8 @@ pub(super) fn build_ios(
     let sdk = show_sdk(build, "iphoneos")?;
     let Compiled { archive, named } = cargo_archive(build, app, &IPHONE)?;
     build.ok("cargo")?;
-    let declared = declared_functions(build, app)?;
-    checks::check_defined(build, &archive, "", &declared)?;
+    let needed = needed_functions(build, app)?;
+    checks::check_defined(build, &archive, "", &needed)?;
     checks::check_launch_symbols(build, &archive, "")?;
     build.ok("nm")?;
     let files = app.swift_files(build.system, "iOS")?;
@@ -165,8 +165,8 @@ pub(super) fn build_simulator(
     let sdk = show_sdk(build, "iphonesimulator")?;
     let Compiled { archive, named } = cargo_archive(build, app, &SIMULATOR)?;
     build.ok("cargo")?;
-    let declared = declared_functions(build, app)?;
-    checks::check_defined(build, &archive, "", &declared)?;
+    let needed = needed_functions(build, app)?;
+    checks::check_defined(build, &archive, "", &needed)?;
     checks::check_launch_symbols(build, &archive, "")?;
     build.ok("nm")?;
     let files = app.swift_files(build.system, "iOS")?;
@@ -212,8 +212,8 @@ pub(super) fn build_mac(
     let sdk = show_sdk(build, "macosx")?;
     let Compiled { archive, named } = cargo_archive(build, app, &MAC)?;
     build.ok("cargo")?;
-    let declared = declared_functions(build, app)?;
-    checks::check_defined(build, &archive, "", &declared)?;
+    let needed = needed_functions(build, app)?;
+    checks::check_defined(build, &archive, "", &needed)?;
     build.ok("nm")?;
     let files = app.swift_files(build.system, "macOS")?;
     make_folder(build, &bundle.join("Contents/MacOS"))?;

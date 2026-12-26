@@ -608,7 +608,7 @@ jobs:
           root="$PWD"
           mkdir -p "$RUNNER_TEMP/app/.cargo"
           cd "$RUNNER_TEMP/app"
-          "$root/target/debug/framebind" create hello --offline --platforms mac
+          "$root/target/debug/framebind" create hello --offline --platforms ios,mac
           sed -n 's/^\(framebind-[a-z-]*\) = .*/\1/p' hello/Cargo.toml | sort -u | while read -r crate; do
             echo "patch.crates-io.$crate.path = \"$root/crates/$crate\""
           done >.cargo/config.toml
@@ -616,6 +616,9 @@ jobs:
           cd hello
           "$root/target/debug/framebind" build mac
           "$root/target/debug/framebind" build mac release
+          "$root/target/debug/framebind" build ios-sim
+          # Signed ad hoc: it shows that the app links for a real iPhone, not that one takes it.
+          "$root/target/debug/framebind" build ios release
 
       - name: An app from `framebind create` tests itself on a Mac
         # Its desktop program has no host on a Mac and says so with its exit code.
