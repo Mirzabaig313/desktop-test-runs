@@ -1,5 +1,5 @@
-# The licences of an app's crates: what the exit test lets `cargo deny check licenses` accept.
-# The names are those of the framework's own deny.toml, with no licence more.
+# What `cargo deny check` holds an app to: the file docs/guides/app-agent-brief.md gives an app.
+# The licences are those of the framework's own deny.toml, with no licence more.
 [graph]
 targets = [
   "aarch64-linux-android",
@@ -8,6 +8,10 @@ targets = [
   "x86_64-unknown-linux-gnu",
   "x86_64-pc-windows-msvc",
 ]
+
+[advisories]
+# On Linux: merged into zbus 6, which accesskit_unix does not use yet. No known hole.
+ignore = ["RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372"]
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "ISC", "Zlib", "Unicode-3.0"]

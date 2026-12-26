@@ -238,6 +238,43 @@ ANDROID_NDK_HOME="$HOME/Library/Android/sdk/ndk/30.0.16248370" \
 scripts/build-android.sh debug
 ```
 
+`cargo deny check` needs a `deny.toml` in the app's folder, or it refuses every licence. This one accepts what the framework brings:
+
+```toml
+[graph]
+targets = [
+  "aarch64-linux-android",
+  "aarch64-apple-darwin",
+  "aarch64-apple-ios",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+# On Linux: merged into zbus 6, which accesskit_unix does not use yet. No known hole.
+ignore = ["RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372"]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "ISC", "Zlib", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+# The app's own crates carry no licence and are not published.
+[licenses.private]
+ignore = true
+
+[[licenses.exceptions]]
+crate = "framebind-test"
+allow = ["OFL-1.1"]
+
+[[licenses.exceptions]]
+crate = "framebind-apple"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+crate = "framebind-accesskit-android"
+allow = ["BSD-3-Clause"]
+```
+
 With no device: every behaviour is tested through `TestApp` from `framebind-test` (frames, input, the accessibility tree, `TestNative` for plugins), a dev-dependency line in the crate's `Cargo.toml` (`framebind-test = { path = "..." }` under `[dev-dependencies]`), and a plugin's Kotlin half in JVM unit tests with `:host`'s test fixtures, `PluginTesting` and `TestPluginHost` ([writing-a-plugin.md §8](writing-a-plugin.md#8-testing-the-rust-half-with-testnative)). Say plainly what was not checked on a device (the Kotlin half's work on the main looper and the platform, the look, frame times). Never use `adb` unless the developer says the phone is free. Delete temporary files; `git status` shows only intended changes.
 
 ## 6. What does not exist: do not invent it

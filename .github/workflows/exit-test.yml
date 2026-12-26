@@ -265,7 +265,7 @@ jobs:
         if: ${{ !cancelled() && steps.plugins.outcome == 'success' }}
         run: .github/exit-test/app.sh linux
 
-      - name: The licences of the app's crates
+      - name: The licences, sources and advisories of the app's crates
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         env:
           CARGO_DENY_VERSION: 0.20.2
@@ -278,7 +278,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/tools/cargo-deny.tar.gz" -C "$RUNNER_TEMP/tools" --strip-components 1
           rules="$PWD/.github/exit-test/deny.toml"
           cd "$HOME/outside/notes"
-          "$RUNNER_TEMP/tools/cargo-deny" --locked check --config "$rules" licenses
+          "$RUNNER_TEMP/tools/cargo-deny" --locked --config "$rules" check
 
       - *finish
 
@@ -401,8 +401,10 @@ jobs:
         if: ${{ !cancelled() }}
         env: *small-builds
         run: |
-          # A home without the settings that put the stand-in in place of crates.io.
+          # A home without the settings that put the stand-in in place of crates.io. The checkout is
+          # inside the user's folder here, where cargo would find them all the same: out of the way.
           export CARGO_HOME="$RUNNER_TEMP/cargo-home"
+          mv "$HOME/.cargo/config.toml" "$RUNNER_TEMP/stand-in-config.toml"
           cd source
           rustup toolchain install
           ../.github/exit-test/package.sh verify -apple
