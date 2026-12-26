@@ -6,12 +6,13 @@ use std::ptr::NonNull;
 use std::sync::Mutex;
 
 use block2::RcBlock;
+use framebind_plugin_https::platform::{RequestBody, TaskSpec};
 use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2_foundation::{NSData, NSMutableURLRequest, NSString, NSURL, NSURLComponents};
 
 use super::{lock, text_is};
-use crate::engine::{RequestBody, StartError, TaskSpec};
+use crate::engine::StartError;
 
 /// The scheme of every URL the half sends.
 const SCHEME: &str = "https";
@@ -31,21 +32,27 @@ const HTTPS_PORT: u16 = 443;
 ///
 /// [`StartError::UrlMismatch`] when the platform does not parse the URL or reads it back as
 /// another scheme, host, port, path or query, or with a user, a password or a fragment; and
-/// [`StartError::Failed`] for a header value that is not text, which the check before already
-/// refuses. `task` is dropped then, which wipes its copies and its body.
+/// [`StartError::Failed`] for a method or a header value that is not text, which the check before
+/// already refuses. `task` is dropped then, which wipes its copies and its body.
 pub(super) fn build(task: TaskSpec) -> Result<Retained<NSMutableURLRequest>, StartError> {
     let TaskSpec {
         method,
         url,
         headers,
-        timeout_ms,
+        deadline_ms,
         body,
+        // Left out: `host` and `port`, which the URL names, and `connect_timeout_ms`, since no
+        // event of the platform marks the end of the connect step, so the deadline bounds that
+        // step too. The type may grow, so the compiler does not ask for a field added later: map
+        // it here or name it in this list.
+        ..
     } = task;
     let parsed = NSURL::URLWithString(&NSString::from_str(&url)).ok_or(StartError::UrlMismatch)?;
     if !reads_back(&parsed, &url) {
         return Err(StartError::UrlMismatch);
     }
     let request = NSMutableURLRequest::requestWithURL(&parsed);
+    let method = method.to_str().map_err(|_| StartError::Failed)?;
     request.setHTTPMethod(&NSString::from_str(method));
     for (name, value) in &headers {
         let value = std::str::from_utf8(value).map_err(|_| StartError::Failed)?;
@@ -55,7 +62,7 @@ pub(super) fn build(task: TaskSpec) -> Result<Retained<NSMutableURLRequest>, Sta
         );
     }
     // An idle bound, reset whenever data arrives; it bounds the connect step too.
-    request.setTimeoutInterval(f64::from(timeout_ms) / 1_000.0);
+    request.setTimeoutInterval(f64::from(deadline_ms) / 1_000.0);
     if let Some(body) = body {
         request.setHTTPBody(Some(&lent(body)));
     }

@@ -273,6 +273,77 @@ mod lab_root {
         assert_eq!(*events.borrow(), ["lab SmallChangeAtRest"]);
     }
 
+    /// What [`AppConfig::apply_lab_start`] made of `value`: the config and the screen it opens,
+    /// or `None` for a refused value.
+    fn started(config: AppConfig, value: &[u8]) -> (AppConfig, Option<Option<LabScreen>>) {
+        let (config, started) = config.apply_lab_start(value);
+        (config, started.map(|started| started.screen))
+    }
+
+    #[test]
+    fn lab_start_opens_page_with_report_off() {
+        let (config, events) = config(true);
+        let config = {
+            let renderer = config.renderer().with_frame_report(true);
+            config.with_renderer(renderer)
+        };
+        let (config, screen) = started(config, b"report=0,open=list");
+        assert_eq!(screen, Some(Some(LabScreen::List)));
+        assert!(!config.renderer().wants_frame_report());
+        start(config);
+        assert_eq!(*events.borrow(), ["lab List"]);
+    }
+
+    #[test]
+    fn lab_start_takes_page_and_report_only() {
+        // Every other key of the property, a pair the parser counts, no value and one too long.
+        let long = [b'x'; crate::lab_property::MAX_PROP_VALUE_BYTES];
+        for value in [
+            &b"report=0,partial=1"[..],
+            b"identity=self",
+            b"retain=1",
+            b"replay=2",
+            b"fling=spline",
+            b"backend=warp",
+            b"report=0,unknown=1",
+            b"report=2",
+            b"open=s6,open=s2",
+            b"open=s6,dim=blend",
+            b"dim=blend",
+            b"report=0,",
+            b"",
+            &long,
+            b"report=0,open=\xff",
+        ] {
+            let (config, events) = config(true);
+            let before = config.renderer();
+            let (config, screen) = started(config, value);
+            assert_eq!(screen, None, "{}", value.escape_ascii());
+            assert_eq!(config.renderer(), before, "{}", value.escape_ascii());
+            start(config);
+            assert_eq!(*events.borrow(), ["normal"], "{}", value.escape_ascii());
+        }
+    }
+
+    #[test]
+    fn lab_start_needs_override_and_root() {
+        let (closed, events) = config(true);
+        let closed = closed.with_renderer(RendererConfig::new().with_frame_report(true));
+        let (closed, screen) = started(closed, b"report=0,open=s6");
+        assert_eq!(screen, None);
+        assert!(closed.renderer().wants_frame_report(), "nothing changed");
+        start(closed);
+        assert_eq!(*events.borrow(), ["normal"]);
+
+        let (rootless, _) = config(false);
+        let before = rootless.renderer();
+        let (rootless, screen) = started(rootless, b"report=0,open=s6");
+        assert_eq!(screen, None, "no lab root opens it");
+        assert_eq!(rootless.renderer(), before);
+        let (_, screen) = started(rootless, b"report=0");
+        assert_eq!(screen, Some(None), "the report needs none");
+    }
+
     #[test]
     fn the_property_opens_the_card_feed() {
         let (config, events) = config(true);
@@ -614,4 +685,11 @@ mod host_values {
         );
         assert_eq!(*seen.borrow(), [("normal", Some(other))]);
     }
+}
+
+#[test]
+fn focus_loss_masks_only_when_asked() {
+    assert!(!AppConfig::new(framebind_gallery::gallery).masks_on_focus_loss());
+    let asked = AppConfig::new(framebind_gallery::gallery).mask_on_focus_loss();
+    assert!(asked.masks_on_focus_loss());
 }

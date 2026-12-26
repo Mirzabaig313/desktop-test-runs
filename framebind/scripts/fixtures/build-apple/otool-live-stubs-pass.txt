@@ -1,0 +1,8 @@
+FramebindLiveUpdate:
+Indirect symbols for (__TEXT,__stubs) 2 entries
+address            index name
+0x0000000100004010    41 _NSExtensionMain
+0x000000010000401c    57 _swift_release
+Indirect symbols for (__DATA_CONST,__got) 1 entries
+address            index name
+0x0000000100008000    41 _NSExtensionMain

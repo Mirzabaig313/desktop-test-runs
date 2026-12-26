@@ -371,6 +371,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        SavedAutofill.remove(outState)
         if (graphicsFailed) outState.putBoolean(STATE_GRAPHICS_FAILED, true)
     }
 
@@ -489,6 +490,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
 
     override fun onDestroy() {
         stopFrames()
+        // Before super, which would save the session of an activity that finishes.
+        view?.hostAutofill?.end()
         flings.stopAll()
         finishDrawnReports()
         // configChanges keeps the Activity across rotation, theme and text-size changes; any
@@ -944,7 +947,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
 
     /**
      * Carries out the requests the UI queued (the keyboard, the clipboard, flings to start or
-     * stop, the host actions of [PlatformActions]), oldest first. Called after every native
+     * stop, the host actions of [PlatformActions]), oldest first, then those Rust makes for
+     * Android's autofill ([HostAutofill]). Called after every native
      * call, from [scheduleFrame].
      */
     private fun drainRequests() {
@@ -982,6 +986,15 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             REQUEST_SHARE_TEXT -> { PlatformActions.shareText(this, view, text); return }
             REQUEST_HAPTIC -> { PlatformActions.haptic(view, request[SLOT_HAPTIC_KIND]); return }
             REQUEST_OPEN_APP_SETTINGS -> { PlatformActions.openAppSettings(this, view); return }
+            REQUEST_AUTOFILL_ENTER -> {
+                view.hostAutofill.enter(request[SLOT_AUTOFILL_ID].toInt())
+                return
+            }
+            REQUEST_AUTOFILL_EXIT -> {
+                view.hostAutofill.exit(request[SLOT_AUTOFILL_ID].toInt())
+                return
+            }
+            REQUEST_AUTOFILL_CANCEL -> { view.hostAutofill.end(); return }
         }
         val imm = getSystemService(InputMethodManager::class.java) ?: return
         when (kind) {
@@ -1140,6 +1153,14 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         internal const val REQUEST_OPEN_APP_SETTINGS = 13
 
         /**
+         * For Android's autofill ([HostAutofill]): the user is in a hinted field, left it or began
+         * to type in it ([SLOT_AUTOFILL_ID]), and the form has gone.
+         */
+        internal const val REQUEST_AUTOFILL_ENTER = 14
+        internal const val REQUEST_AUTOFILL_EXIT = 15
+        internal const val REQUEST_AUTOFILL_CANCEL = 16
+
+        /**
          * Slots of the request array, by kind. Start input, restart input and selection
          * changed: the selection and the composing range in UTF-16 units (-1 and -1 without
          * one).
@@ -1167,6 +1188,9 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
 
         /** Haptic: the kind's number, one of the `HAPTIC_*` below. */
         internal const val SLOT_HAPTIC_KIND = 1
+
+        /** Autofill enter and exit: the field's autofill id. */
+        internal const val SLOT_AUTOFILL_ID = 1
 
         /** A haptic's kind numbers, one per Rust `Haptic` in its order. */
         internal const val HAPTIC_TAP = 0

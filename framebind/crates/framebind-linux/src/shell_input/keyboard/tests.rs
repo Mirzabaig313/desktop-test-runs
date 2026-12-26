@@ -22,6 +22,9 @@ use crate::wayland::pointer::PointerSignal;
 use crate::wayland::seat::Devices;
 use framebind_host::driver::testing::{FRAME_NS, suspended};
 
+#[path = "sent_text.rs"]
+mod sent_text;
+
 const INK: Rgba = Rgba(20, 20, 20, 255);
 const RELEASED: u32 = 0;
 const PRESSED: u32 = 1;

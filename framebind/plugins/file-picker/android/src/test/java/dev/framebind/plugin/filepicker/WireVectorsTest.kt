@@ -3,7 +3,7 @@ package dev.framebind.plugin.filepicker
 import android.content.Intent
 import dev.framebind.host.plugin.PluginAnswer
 import dev.framebind.host.plugin.WireVectors
-import java.io.ByteArrayOutputStream
+import dev.framebind.host.plugin.WireVectors.hexField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,28 +19,9 @@ import org.junit.Test
  * half never reads a reply, so the invalid `pick-reply` lines are counted and skipped.
  */
 class WireVectorsTest {
-    private class Line(val method: String, val middle: String, val last: String)
-
-    private fun sections(): Pair<List<Line>, List<Line>> {
-        val valid = ArrayList<Line>()
-        val invalid = ArrayList<Line>()
-        var inInvalid = false
-        for (line in WireVectors.text().lines()) {
-            if (line == "# invalid") {
-                inInvalid = true
-                continue
-            }
-            if (line.isEmpty() || line.startsWith("#")) continue
-            val parts = line.split(" => ")
-            require(parts.size == 3) { "bad vector line" }
-            (if (inInvalid) invalid else valid) += Line(parts[0], parts[1], parts[2])
-        }
-        return valid to invalid
-    }
-
     @Test
     fun theVectorsMatch() {
-        val (valid, invalid) = sections()
+        val (valid, invalid) = WireVectors.sections().let { it.valid to it.invalid }
 
         val requests = valid.filter { it.method == "pick" }
         assertTrue(requests.size >= 6)
@@ -56,7 +37,7 @@ class WireVectorsTest {
         for (v in refused) {
             assertEquals("BadType", v.last)
             val h = Harness(FakeSource())
-            assertEquals(v.middle, 3, codeOf(h.call(hexBytes(v.middle)).answer()))
+            assertEquals(v.middle, 3, codeOf(h.call(hexField(v.middle)).answer()))
             assertFalse(h.pickerStarted())
         }
         val skipped = invalid.count { it.method == "pick-reply" }
@@ -64,11 +45,11 @@ class WireVectorsTest {
         assertEquals(invalid.size, refused.size + skipped)
     }
 
-    private fun checkRequest(v: Line) {
+    private fun checkRequest(v: WireVectors.Line) {
         val field = v.middle.removePrefix("types=")
         require(field != v.middle) { "bad fields" }
         val types = if (field == "-") emptyList() else text(field).split(",")
-        val bytes = hexBytes(v.last)
+        val bytes = hexField(v.last)
         assertTrue(v.middle, requestOf(types).contentEquals(bytes))
         val h = Harness(FakeSource())
         h.call(bytes)
@@ -76,8 +57,8 @@ class WireVectorsTest {
         assertEquals(v.middle, types, h.source.requests.single().types)
     }
 
-    private fun checkReply(v: Line) {
-        val expected = hexBytes(v.last)
+    private fun checkReply(v: WireVectors.Line) {
+        val expected = hexField(v.last)
         if (v.middle == "result=closed") {
             val h = Harness(FakeSource())
             val pending = h.pick()
@@ -88,7 +69,7 @@ class WireVectorsTest {
         val pairs = v.middle.split(" | ").map { it.split("=", limit = 2) }
         require(pairs.map { it[0] } == listOf("result", "name", "type", "data")) { "bad fields" }
         require(pairs[0][1] == "picked") { "bad result" }
-        val data = hexBytes(pairs[3][1])
+        val data = hexField(pairs[3][1])
         val read = FakeRead(data, name = text(pairs[1][1]), type = text(pairs[2][1]))
         val h = Harness(FakeSource(FakeDocument(read = read)))
         val answer = h.pickAndRead() as? PluginAnswer.Reply ?: error("not a reply")
@@ -111,24 +92,5 @@ class WireVectorsTest {
             }
         }
         return out.toString()
-    }
-
-    /** Hex: `-` is empty, and a byte followed by `{n}` is n of it. */
-    private fun hexBytes(hex: String): ByteArray {
-        if (hex == "-") return ByteArray(0)
-        val out = ByteArrayOutputStream()
-        var i = 0
-        while (i < hex.length) {
-            val byte = hex.substring(i, i + 2).toInt(16).toByte()
-            i += 2
-            var count = 1
-            if (i < hex.length && hex[i] == '{') {
-                val end = hex.indexOf('}', i)
-                count = hex.substring(i + 1, end).toInt()
-                i = end + 1
-            }
-            out.write(ByteArray(count) { byte })
-        }
-        return out.toByteArray()
     }
 }

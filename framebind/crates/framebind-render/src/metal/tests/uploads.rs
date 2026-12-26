@@ -5,6 +5,7 @@ use objc2::rc::Retained;
 use objc2_metal::MTLCommandQueue;
 
 use super::super::atlas::Atlases;
+use super::super::released::Released;
 use super::super::{MAX_TEXTURE_SIDE_PX, Renderer};
 use super::{draw_image, metal_or_skip, surface, with_gpu};
 use crate::backend::{Atlas, TextureUpload, Warning, wiped_by};
@@ -271,7 +272,7 @@ fn an_uncommitted_resize_keeps_the_old_texture() {
         encode(&mut atlases, 4);
         assert!(atlases.texture(Atlas::Grey).is_none(), "not current yet");
         assert_eq!(atlases.views()[0].as_ref().map(|view| view.side), Some(4));
-        atlases.commit_staged();
+        atlases.commit_staged(0, &mut Released::new(Vec::new()));
         let old = atlases
             .texture(Atlas::Grey)
             .expect("current after the commit");

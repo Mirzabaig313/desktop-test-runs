@@ -29,11 +29,16 @@ kotlin {
 
 // BatteryPluginGuideTest checks that the plugin guide quotes BatteryPlugin.kt word for word;
 // declared as an input, a guide-only change runs the unit tests again instead of leaving them up to
-// date (approved by the maintainer, 2026-12-06).
+// date (approved by the maintainer, 2026-12-06). NoLoggingSourceTest reads the module's main
+// sources: declared as an input, an edit of those files runs the unit tests again instead of
+// leaving them up to date (approved by the maintainer, 2026-12-20).
 tasks.withType<Test>().configureEach {
     inputs.file(layout.projectDirectory.file("../../../docs/guides/writing-a-plugin.md"))
         .withPropertyName("pluginGuide")
         .withPathSensitivity(PathSensitivity.NAME_ONLY)
+    inputs.dir(layout.projectDirectory.dir("src/main"))
+        .withPropertyName("mainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 dependencies {

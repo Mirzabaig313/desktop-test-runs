@@ -1,7 +1,7 @@
 //! The MSL text: the prelude that swaps `to_clip`, and the slots naga writes for the bindings.
 
 use super::super::glass::{BACKDROP_MSL, GLASS_MSL};
-use super::super::pipelines::{MSL_SOURCES, layout_of, slots};
+use super::super::pipelines::{self, MSL_SOURCES, layout_of, slots};
 use crate::scene::{Kind, kind_index};
 use crate::test_support::{COMMON_WGSL as COMMON, wgsl_function};
 
@@ -156,13 +156,10 @@ fn glass_msl_binds_its_three_targets() {
     }
 }
 
-/// The MSL of the picture shaders, `(name, text)`, as `build.rs` writes it: no pipeline of the
-/// backend draws them, so only the tests embed them.
+/// The MSL of the picture shaders, `(name, text)`, as `build.rs` writes it: form U's, which the
+/// backend draws with, and form S's, which only the tests embed.
 pub(super) const PICTURE_MSL: [(&str, &str); 2] = [
-    (
-        "picture_position",
-        include_str!(concat!(env!("OUT_DIR"), "/picture_position.metal")),
-    ),
+    ("picture_position", pipelines::PICTURE_MSL),
     (
         "picture_position_srgb",
         include_str!(concat!(env!("OUT_DIR"), "/picture_position_srgb.metal")),

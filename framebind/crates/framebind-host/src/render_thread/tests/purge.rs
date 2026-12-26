@@ -212,3 +212,50 @@ fn a_replaced_packet_from_before_the_drop_is_wiped() {
     let calls = release_and_stop(rt, &probe, 2);
     assert_eq!(calls, [drew(1, 1), drew(4, 3)]);
 }
+
+#[test]
+fn a_wait_for_purges_ends_with_the_purge() {
+    let (rt, probe) = held();
+    assert!(rt.wait_for_purges(Duration::ZERO), "none was handed over");
+    rt.purge(purge_of(9, 0, false));
+    rt.purge(purge_of(10, 0, false));
+    // Draw 1 holds the thread, so the purges wait: the time limit ends the wait.
+    assert!(!rt.wait_for_purges(Duration::ZERO));
+    let calls = std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| {
+            let ran = rt.wait_for_purges(WAIT);
+            (ran, probe_purges(&probe.calls))
+        });
+        probe.go.send(()).expect("release draw 1");
+        waiter.join().expect("the waiter")
+    });
+    assert_eq!(
+        calls,
+        (true, 1),
+        "both, merged into one, before the wait ended"
+    );
+    rt.stop();
+}
+
+/// How many purges the fake has carried out.
+fn probe_purges(calls: &Mutex<Vec<Call>>) -> usize {
+    let calls = calls.lock().expect("calls lock");
+    let purges = calls.iter().filter(|c| matches!(c, Call::Purge { .. }));
+    purges.count()
+}
+
+#[test]
+fn a_wait_for_purges_ends_with_the_thread() {
+    let (mut fake, probe) = FakeBackend::new();
+    fake.results = vec![Err(RenderError::SurfaceLost)];
+    let (_, log) = recording_log();
+    let rt = RenderThread::spawn(Box::new(fake.gated()), Box::new(log));
+    rt.submit(packet(1));
+    probe.entered.recv_timeout(WAIT).expect("draw 1 started");
+    rt.purge(purge_of(9, 0, false));
+    probe.go.send(()).expect("release draw 1");
+    // The draw fails and the purge never runs: the backend's drop takes its place.
+    assert!(rt.wait_for_purges(WAIT));
+    assert!(probe.was_dropped.load(Ordering::SeqCst), "dropped first");
+    assert_eq!(probe_purges(&probe.calls), 0);
+}

@@ -3,6 +3,7 @@ package dev.framebind.plugin.filepicker
 import android.content.Intent
 import dev.framebind.host.plugin.PluginAnswer
 import dev.framebind.host.plugin.PluginTesting
+import dev.framebind.host.plugin.PluginTesting.isZeroFilled
 import dev.framebind.host.plugin.TestPluginHost
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -42,7 +43,7 @@ class ReadTest {
             val read = FakeRead(reported, FilledStream(cap + 1L))
             val h = Harness(FakeSource(FakeDocument(read = read)))
             assertEquals("$reported", 1, codeOf(h.pickAndRead()))
-            assertTrue(h.allocated.all(::isZero))
+            assertTrue(h.allocated.all(::isZeroFilled))
         }
     }
 
@@ -90,7 +91,7 @@ class ReadTest {
         assertEquals(1, read.cancels.get())
         h.awaitReadEnd()
         assertTrue("a cancelled call gets no answer", pending.answers.isEmpty())
-        assertTrue(h.allocated.all(::isZero))
+        assertTrue(h.allocated.all(::isZeroFilled))
 
         // The slot is free once the read ended.
         h.pick(id = 2)

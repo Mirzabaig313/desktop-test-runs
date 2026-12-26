@@ -3194,6 +3194,7 @@ fn reduce_motion_reaches_env_and_writes_on_change() {
 }
 
 mod adjust;
+mod arrow_keys;
 mod back_targets;
 mod bindings;
 mod caches;

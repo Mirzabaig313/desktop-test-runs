@@ -25,7 +25,7 @@ impl WireRequest<'_> {
     /// [`Refusal::Body`], and last [`Refusal::Header`] for a body with no `Content-Type`; each
     /// variant's doc gives its rule.
     pub fn check(&self, hosts: &AllowedHosts) -> Result<(), Refusal> {
-        if hosts.find(&self.host, self.port).is_none() {
+        if !hosts.allows(&self.host, self.port) {
             return Err(Refusal::Host);
         }
         if !is_path(self.path) {

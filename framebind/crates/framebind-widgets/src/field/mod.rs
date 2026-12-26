@@ -6,6 +6,7 @@
 //! box anywhere, padding included, go to the text through the viewport's frame and scroll.
 //! The handles and the selection menu are on-top children of the box (see `menu`).
 
+mod autofill;
 mod caret;
 mod enabled;
 mod error;
@@ -22,14 +23,15 @@ mod touch;
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Capitalize, EditBuffer, Editable, ElementId, EnabledValue, EnterAction, Env,
-    FocusHandle, InputKind, LayoutFrame, Memo, Semantics, Signal, View, memo, signal,
+    AutofillHint, BuildCx, Capitalize, EditBuffer, Editable, ElementId, EnabledValue, EnterAction,
+    Env, FocusHandle, InputKind, LayoutFrame, Memo, Semantics, Signal, View, memo, signal,
 };
 
 use crate::look::{ThemeSource, theme_source};
 use crate::text_value::TextValue;
 use crate::theme::TypeRole;
 
+use autofill::filled_mark;
 use caret::{attach_editable, keep_blinking};
 use enabled::give_up_focus_while_disabled;
 pub(crate) use enabled::is_enabled;
@@ -92,6 +94,8 @@ pub struct TextField {
     accept: Option<AcceptChar>,
     /// What [`TextField::max_chars`] set; `None`: no limit.
     max_chars: Option<usize>,
+    /// What [`TextField::autofill`] set; `None`: autofill is told nothing.
+    autofill: Option<AutofillHint>,
 }
 
 /// A one-line field over `buffer`: a box with a 1 dp `Outline` border (2 dp `Primary` while it
@@ -159,6 +163,7 @@ pub fn text_field(buffer: Signal<EditBuffer>) -> TextField {
         slots: None,
         accept: None,
         max_chars: None,
+        autofill: None,
     }
 }
 
@@ -296,6 +301,8 @@ struct Parts {
     read_only: Option<Memo<bool>>,
     /// The field copies and cuts ([`TextField::allow_copy`]).
     copy_allowed: bool,
+    /// What a hinted field holds came from autofill ([`TextField::autofill`]).
+    filled: Option<Memo<bool>>,
     /// The field is a search field: the look's search shape and room for its slots.
     search: bool,
 }
@@ -345,6 +352,7 @@ fn create_parts(
         enabled: None,
         read_only: None,
         copy_allowed: true,
+        filled: None,
         search: false,
     }
 }
@@ -442,6 +450,7 @@ impl View for TextField {
             slots,
             accept,
             max_chars,
+            autofill,
         } = self;
         let multiline = lines.is_some();
         let mut p = create_parts(cx, buffer, secret, multiline);
@@ -449,6 +458,7 @@ impl View for TextField {
         p.read_only = read_only.map(memo);
         p.copy_allowed = copy_allowed;
         p.search = slots.is_some();
+        p.filled = filled_mark(cx, p, autofill);
         if let Some(handle) = focus_handle {
             cx.bind_focus_handle(p.field, &handle);
         }
@@ -491,7 +501,7 @@ impl View for TextField {
         let controls = attach_controls(cx, p, editable, viewport_frame, text_frame, children);
         hide_controls(cx, p, controls.touch);
         handle_touches(cx, p.field, p.focus, controls);
-        connect_text_input(cx, p, editable, kind, capitalize, action);
+        connect_text_input(cx, p, editable, (kind, autofill), capitalize, action);
         set_filter(cx, p.field, accept, max_chars, multiline);
         p.field
     }

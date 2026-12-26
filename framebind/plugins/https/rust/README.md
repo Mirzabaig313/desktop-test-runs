@@ -15,6 +15,9 @@ platform half and the strict decoder of the platform half's reply.
 - Paths: a path with a `.` or `..` segment, written plainly or with `%2e` (`/a/../b`,
   `/%2e%2e/b`), is refused before any I/O, since the platform's URL parser can resolve it and
   send another path than the one checked. A dot inside a segment (`/.well-known/`) is accepted.
+- Headers: a request that names `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` or
+  `Expect` is refused before any I/O. Only the platform writes the first four; a server's 417 to
+  an `Expect` makes libcurl, the Linux half's stack, send the request again with its body.
 - No redirects, no response cache and no cookie store: the platform half refuses a call while
   the platform stores cookies or responses.
 - A connect bound (DNS, TCP and the TLS handshake), a whole-request deadline and a body cap, each

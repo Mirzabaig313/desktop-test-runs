@@ -11,7 +11,7 @@ keywords = ["framebind", "https", "nsurlsession", "plugin"]
 categories = ["network-programming", "web-programming::http-client"]
 # Left out of the package: tests that read files outside this crate. They run in the
 # repository.
-exclude = ["tests/public_api.rs"]
+exclude = ["tests/public_api.rs", "tests/loopback/"]
 
 # The HTTPS plugin's platform half on Apple: an engine behind a session seam, and NSURLSession
 # under it on Apple targets. It reuses the plugin crate's `platform` module for the wire and the
@@ -26,8 +26,8 @@ framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 zeroize.workspace = true
 
 # The `NSURLSession` session, its delegate class and the bundle's read. Apple targets only, so no
-# Android, Windows or Linux build holds them (`scripts/check-target-deps.sh`); off Apple the crate
-# exports nothing.
+# Android, Windows or Linux build holds them (`scripts/check-target-deps.sh`); off Apple the
+# crate's half has no session and answers every call as with no half.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # The completion handlers, the body's deallocator and the walk over a received chunk's ranges.
 block2 = { workspace = true, features = ["alloc"] }
@@ -58,7 +58,8 @@ objc2-foundation = { workspace = true, features = [
     "NSValue",
 ] }
 
-# `framebind-test` gives the tests `free_spy`, which sees a buffer freed before it was wiped.
+# `framebind-test` gives the tests `free_spy`, which sees a buffer freed before it was wiped,
+# `wire_vectors::hex_bytes`, which reads the vectors' hex, and `plugin::assert_no_logging`.
 [dev-dependencies]
 framebind-test = { path = "../../../crates/framebind-test" }
 

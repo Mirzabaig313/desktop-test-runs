@@ -6,15 +6,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use framebind_core::plugin::{MAX_HALF_THREADS, PlatformHalf};
+use framebind_core::plugin::{MAX_HALF_THREADS, PlatformHalf, PluginError};
+use framebind_plugin_https::platform::SEND;
 use framebind_plugin_https::{CHANNEL, ConfigError};
+use framebind_test::plugin::half::HalfDriver;
 
 use super::fake::Fake;
-use super::{Running, vector};
+use super::{Running, vector, vector_half};
 use crate::engine::TaskEnd;
-use crate::half::{
-    ALLOWED_HOSTS_INFO_KEY, DEFAULT_CONCURRENCY, HostSource, HttpsHalf, MAX_CONCURRENCY,
-};
+use crate::half::{ALLOWED_HOSTS_INFO_KEY, HostSource, HttpsHalf};
+use crate::{DEFAULT_CONCURRENCY, MAX_CONCURRENCY};
 
 /// The code of a refused request.
 const REFUSED: i32 = 6;
@@ -81,6 +82,29 @@ fn the_channel_is_the_rust_halfs() {
     assert_eq!(channel.is_sensitive(), CHANNEL.is_sensitive());
     assert_eq!(channel.message_limit(), CHANNEL.message_limit());
     assert_eq!(half.concurrency(), DEFAULT_CONCURRENCY);
+}
+
+#[test]
+fn the_half_runs_under_the_driver() {
+    let (fake, half) = vector_half();
+    let driver = HalfDriver::new(half);
+    let answered = driver.call(SEND, vector("request-get-no-body"));
+    let task = fake.wait_started(1);
+    fake.respond(task, 200, &[], 0);
+    fake.end(task, TaskEnd::Finished);
+    assert!(answered.answer().is_ok(), "the reply arrives");
+
+    let cancelled = driver.call(SEND, vector("request-get-no-body"));
+    let task = fake.wait_started(2);
+    driver.cancel(&cancelled);
+    driver.wait_for_hooks();
+    driver.wait_for_calls();
+    assert_eq!(fake.cancels(), vec![task], "the half's cancel ran");
+    assert_eq!(cancelled.try_answer(), None);
+
+    driver.close();
+    driver.wait_for_hooks();
+    assert_eq!(fake.closes(), 1, "the half's close ran");
 }
 
 /// The value of `const val <name> = <value>` in the Kotlin half's `HttpsPlugin.kt`.
@@ -156,6 +180,37 @@ fn an_allowed_list_half_reaches_its_hosts_only() {
     assert_eq!(fake.opens(), vec![1], "the session gets the concurrency");
 }
 
+/// Checks that every call to `half` is answered `Missing`, whatever it asks.
+fn assert_unavailable(half: HttpsHalf) {
+    let driver = HalfDriver::new(Arc::new(half));
+    for (method, payload) in [
+        (SEND, vector("request-get-no-body")),
+        (SEND, vec![0]),
+        (SEND + 1, vec![]),
+    ] {
+        let answer = driver.call(method, payload).answer();
+        assert_eq!(answer, Err(PluginError::Missing), "method {method}");
+    }
+    driver.close();
+    driver.wait_for_hooks();
+}
+
+#[test]
+fn a_half_with_no_session_answers_missing() {
+    let half = HttpsHalf::with_hosts(&["api.example.com"], 1, None);
+    assert_unavailable(half.expect("a listed host and a concurrency of 1"));
+}
+
+#[cfg(not(target_vendor = "apple"))]
+#[test]
+fn off_apple_every_call_is_missing() {
+    let half = HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY);
+    assert_unavailable(half.expect("a listed host"));
+    assert_unavailable(HttpsHalf::from_info_plist(DEFAULT_CONCURRENCY));
+    let refused = HttpsHalf::new(&[], DEFAULT_CONCURRENCY);
+    assert_eq!(refused.err(), Some(ConfigError::NoHost), "the same checks");
+}
+
 #[test]
 fn no_crate_can_turn_the_test_only_trust_on() {
     // A Cargo feature adds up across a build, so any crate in the app could turn one on. The
@@ -163,7 +218,8 @@ fn no_crate_can_turn_the_test_only_trust_on() {
     let manifest = include_str!("../../Cargo.toml");
     assert!(!manifest.contains("[features]"), "the crate has no feature");
     let source = include_str!("../half.rs");
-    let gated = "#[cfg(framebind_lab)]\n    pub fn with_lab_anchor(";
+    let gated =
+        "#[cfg(all(target_vendor = \"apple\", framebind_lab))]\n    pub fn with_lab_anchor(";
     assert!(source.contains(gated), "the flag gates the constructor");
     assert_eq!(source.matches("fn with_lab_anchor").count(), 1);
 }

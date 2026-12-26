@@ -14,6 +14,8 @@ use crate::keys::route::KeyStep;
 use crate::messages::key::{KeyMessage, key_place};
 
 #[cfg(test)]
+mod sent_text;
+#[cfg(test)]
 mod tests;
 
 /// What the window does with a key or character message, and what wakes the app next.

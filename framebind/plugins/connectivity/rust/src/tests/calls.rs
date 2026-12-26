@@ -4,9 +4,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use framebind_core::BuildCx;
 use framebind_core::plugin::PluginError;
 use framebind_test::TestApp;
+use framebind_test::plugin::{assert_channel_contract, assert_channel_limit};
 
 use crate::{CHANNEL, Connectivity, MAX_MESSAGE_BYTES, NetworkKind, connectivity};
 
@@ -69,7 +69,7 @@ fn a_platform_error_reaches_the_callback() {
 #[test]
 fn no_half_answers_missing() {
     // No platform half is registered, as on a platform with no half of this plugin.
-    let mut app = TestApp::new(|| |cx: &mut BuildCx| cx.element());
+    let mut app = TestApp::bare();
     let seen = Rc::new(RefCell::new(None));
     let keep = Rc::clone(&seen);
     app.update(|| connectivity(move |reply| *keep.borrow_mut() = Some(reply)));
@@ -77,33 +77,9 @@ fn no_half_answers_missing() {
     assert_eq!(seen.take(), Some(Err(PluginError::Missing)));
 }
 
-/// The `[package.metadata.framebind]` table of the crate's manifest, up to the next table.
-fn metadata_table() -> &'static str {
-    let manifest = include_str!("../../Cargo.toml");
-    let (_, table) = manifest
-        .split_once("[package.metadata.framebind]\n")
-        .expect("the manifest has the table");
-    table.split("\n[").next().expect("split yields a piece")
-}
-
-/// The value of `key` in the manifest's `[package.metadata.framebind]` table.
-fn metadata(key: &str) -> &'static str {
-    let found: Vec<&str> = metadata_table()
-        .lines()
-        .filter_map(|line| line.split_once(" = "))
-        .filter(|(name, _)| *name == key)
-        .map(|(_, value)| value)
-        .collect();
-    assert_eq!(found.len(), 1, "one `{key}` key");
-    found[0]
-}
-
 #[test]
 fn the_channel_matches_the_metadata() {
-    assert_eq!(metadata("kind"), "\"plugin\"");
-    assert_eq!(metadata("channel"), format!("\"{}\"", CHANNEL.name()));
-    assert_eq!(metadata("sensitive"), CHANNEL.is_sensitive().to_string());
-    assert_eq!(metadata("max-message"), CHANNEL.message_limit().to_string());
+    assert_channel_contract(CHANNEL, include_str!("../../Cargo.toml"));
     assert_eq!(CHANNEL.name(), "framebind.connectivity");
     assert_eq!(CHANNEL.message_limit(), MAX_MESSAGE_BYTES);
     assert_eq!(MAX_MESSAGE_BYTES, 64);
@@ -111,19 +87,6 @@ fn the_channel_matches_the_metadata() {
 
 #[test]
 fn the_channel_is_plain_and_limited() {
-    let mut phone = Phone::silent();
-    let refused = Rc::new(RefCell::new(None));
-    let keep = Rc::clone(&refused);
-    phone.update(|| {
-        CHANNEL.call(STATE, vec![0; MAX_MESSAGE_BYTES], |_| {});
-        CHANNEL.call(STATE, vec![0; MAX_MESSAGE_BYTES + 1], move |reply| {
-            *keep.borrow_mut() = Some(reply.map(drop));
-        });
-    });
-    phone.deliver();
-    let calls = phone.calls();
-    assert_eq!(calls.len(), 1, "only the message at the limit is sent");
-    assert_eq!(calls[0].payload.len(), MAX_MESSAGE_BYTES);
-    assert!(!calls[0].sensitive, "the channel is not sensitive");
-    assert_eq!(refused.take(), Some(Err(PluginError::TooLarge)));
+    assert!(!CHANNEL.is_sensitive(), "the channel is not sensitive");
+    assert_channel_limit(&mut TestApp::bare(), CHANNEL, STATE);
 }

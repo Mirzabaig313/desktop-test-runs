@@ -208,6 +208,7 @@ fn tree_changes_mark_dirty() {
                 capitalize: Capitalize::None,
                 read_only: false,
                 copy_allowed: true,
+                autofill: None,
             }),
         );
     });
@@ -565,6 +566,7 @@ fn changes_say_how_soon_services_must_hear() {
                     capitalize: Capitalize::None,
                     read_only: false,
                     copy_allowed: true,
+                    autofill: None,
                 }),
             );
             let tapped = cx.element();

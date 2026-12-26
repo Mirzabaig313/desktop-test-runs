@@ -4,6 +4,8 @@ import dev.framebind.host.plugin.PluginAnswer
 import dev.framebind.host.plugin.PluginTesting
 import dev.framebind.host.plugin.TestPluginHost
 import dev.framebind.host.plugin.WireVectors
+import dev.framebind.host.plugin.WireVectors.hexField
+import dev.framebind.host.plugin.WireVectors.hexText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,34 +18,15 @@ import org.junit.Test
  * an event, so the invalid lines of those two are counted and skipped.
  */
 class WireVectorsTest {
-    private class Line(val method: String, val middle: String, val last: String)
-
-    private fun sections(): Pair<List<Line>, List<Line>> {
-        val valid = ArrayList<Line>()
-        val invalid = ArrayList<Line>()
-        var inInvalid = false
-        for (line in WireVectors.text().lines()) {
-            if (line == "# invalid") {
-                inInvalid = true
-                continue
-            }
-            if (line.isEmpty() || line.startsWith("#")) continue
-            val parts = line.split(" => ")
-            require(parts.size == 3) { "bad vector line" }
-            (if (inInvalid) invalid else valid) += Line(parts[0], parts[1], parts[2])
-        }
-        return valid to invalid
-    }
-
     @Test
     fun theVectorsMatch() {
-        val (valid, invalid) = sections()
+        val (valid, invalid) = WireVectors.sections().let { it.valid to it.invalid }
         assertEquals(1, ConnectivityModel.STATE)
         assertEquals(1, ConnectivityModel.EVENT_CHANGED)
 
         val requests = valid.filter { it.method == "state" }
         assertEquals(1, requests.size)
-        for (v in requests) assertTrue(stateCall(hexBytes(v.last)) is PluginAnswer.Reply)
+        for (v in requests) assertTrue(stateCall(hexField(v.last)) is PluginAnswer.Reply)
 
         val written = valid.filter { it.method == "state-reply" || it.method == "changed" }
         assertEquals(valid.size, requests.size + written.size)
@@ -56,7 +39,7 @@ class WireVectorsTest {
         assertTrue(refused.isNotEmpty())
         for (v in refused) {
             assertEquals("BadMessage", v.last)
-            assertEquals(v.middle, PluginAnswer.BadMessage, stateCall(hexBytes(v.middle)))
+            assertEquals(v.middle, PluginAnswer.BadMessage, stateCall(hexField(v.middle)))
         }
         val skipped = invalid.count { it.method == "state-reply" || it.method == "changed" }
         assertTrue(skipped >= 17)
@@ -85,15 +68,6 @@ class WireVectorsTest {
             kind = KINDS.indexOf(pairs[2][1]).also { require(it >= 0) { "bad kind" } },
         )
     }
-
-    private fun hexBytes(hex: String): ByteArray {
-        if (hex == "-") return ByteArray(0)
-        require(hex.length % 2 == 0) { "odd hex" }
-        return ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-    }
-
-    private fun hexText(bytes: ByteArray): String =
-        if (bytes.isEmpty()) "-" else bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private companion object {
         val KINDS = listOf("none", "wifi", "cellular", "wired", "other")

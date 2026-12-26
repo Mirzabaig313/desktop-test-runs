@@ -2,6 +2,7 @@ package dev.framebind.plugin.liveupdate
 
 import dev.framebind.host.plugin.MessageWriter
 import dev.framebind.host.plugin.PluginAnswer
+import dev.framebind.host.plugin.WireVectors.hexBytes
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

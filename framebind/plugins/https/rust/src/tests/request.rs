@@ -377,7 +377,13 @@ fn a_duplicate_header_name_is_refused() {
 #[test]
 fn the_framing_headers_are_refused() {
     let config = vector_config();
-    for name in ["Host", "content-length", "Transfer-Encoding", "CONNECTION"] {
+    for name in [
+        "Host",
+        "content-length",
+        "Transfer-Encoding",
+        "CONNECTION",
+        "eXpect",
+    ] {
         assert_refused(
             &with_headers(&[(name, "x")]),
             &config,

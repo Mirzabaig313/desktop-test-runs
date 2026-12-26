@@ -33,7 +33,7 @@
 #   code 2 UNREADABLE  the file could not be opened or read            PickError::Unreadable
 #   code 3 BAD_TYPE    the request holds a type outside the grammar    PickError::BadType
 #   code 4 BUSY        a pick of this half is already running          PickError::Busy
-#   code 5 CANCELLED   the call was cancelled while the file was read  PickError::Cancelled
+#   code 5 CANCELLED   the pick was cancelled                          PickError::Cancelled
 # Any other code is PickError::Unreadable.
 #
 # File format (UTF-8, '\n' line ends):

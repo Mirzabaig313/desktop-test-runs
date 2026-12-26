@@ -75,6 +75,29 @@ pub fn fixture_collected() -> Collected {
 /// The turn every test takes before it reads or writes the process-wide log callback.
 static SINK_TURN: Mutex<()> = Mutex::new(());
 
+/// Runs `body` in a process of its own: this test binary again, with `test` alone. For a test
+/// that reads the process's memory footprint, which every test running beside it moves. `test` is
+/// the calling test's path without the crate; a path that runs no test fails.
+pub fn in_own_process(test: &str, body: impl FnOnce()) {
+    const ALONE: &str = "FRAMEBIND_APPLE_TEST_ALONE";
+    if std::env::var(ALONE).is_ok_and(|alone| alone == test) {
+        return body();
+    }
+    let exe = std::env::current_exe().expect("the test binary's path");
+    let output = std::process::Command::new(exe)
+        .args(["--exact", test, "--test-threads=1"])
+        .env(ALONE, test)
+        .output()
+        .expect("the test binary runs again");
+    let out = String::from_utf8_lossy(&output.stdout);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && out.contains("test result: ok. 1 passed"),
+        "{test} alone, {}:\n{out}{err}",
+        output.status
+    );
+}
+
 /// The address of the process-wide log callback, read in its turn, so a test that changes the
 /// callback does not move it under the read.
 pub fn process_sink_address() -> Option<usize> {

@@ -13,8 +13,8 @@ pub const MSL_SHADERS: [&str; 5] = [
 ];
 
 /// The picture shaders translated to MSL: the position variant in form U and in form S (names
-/// from `compose.rs`'s `PICTURE_VARIANTS`). No Metal pipeline draws them: only the tests compile
-/// them, and [`MSL_SHADERS`] makes the pipelines.
+/// from `compose.rs`'s `PICTURE_VARIANTS`). The backend's picture pipeline is form U's; only the
+/// tests compile form S.
 pub const MSL_PICTURE_SHADERS: [&str; 2] = ["picture_position", "picture_position_srgb"];
 
 /// `to_clip` as `common.wgsl` writes it. The MSL prelude replaces this text, so it must match

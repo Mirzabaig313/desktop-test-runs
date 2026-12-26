@@ -4,8 +4,8 @@
 use std::mem::{align_of, offset_of, size_of};
 
 use framebind_core::{
-    Capitalize, EnterAction, FlingAxis, ImeEdit, ImeSelection, InputConfig, InputKind, MenuAction,
-    PlatformRequest,
+    AutofillHint, Capitalize, EnterAction, FlingAxis, ImeEdit, ImeSelection, InputConfig,
+    InputKind, MenuAction, PlatformRequest,
 };
 
 use super::{
@@ -466,6 +466,24 @@ fn changed_traits_set_the_flag() {
 }
 
 #[test]
+fn another_hint_sets_the_flag() {
+    let mut last: Option<Traits> = None;
+    let mut start = |hint: Option<AutofillHint>| {
+        let mut request = start_input(InputKind::Text, false);
+        if let PlatformRequest::StartInput { config, .. } = &mut request {
+            config.autofill = hint;
+        }
+        let request = encode(request, &mut last, None).expect("encoded");
+        request.flags & REQUEST_TRAITS_CHANGED != 0
+    };
+    start(None);
+    assert!(!start(None), "no hint before or after");
+    assert!(start(Some(AutofillHint::Username)));
+    assert!(!start(Some(AutofillHint::Username)), "the same hint");
+    assert!(start(None), "the hint went");
+}
+
+#[test]
 fn unchanged_traits_leave_the_flag_clear() {
     let mut last: Option<Traits> = None;
     let flag = |request: &Request| request.flags & REQUEST_TRAITS_CHANGED != 0;
@@ -782,7 +800,7 @@ fn a_field_without_copy_keeps_its_text_from_the_system() {
         true,
         Capitalize::Sentences,
     );
-    let (keyboard, return_key, capitalize, flags) = editor_traits(&plain);
+    let (keyboard, return_key, capitalize, flags, content) = editor_traits(&plain);
     assert_eq!(flags, 0, "an ordinary field asks for nothing");
     assert_eq!(
         editor_traits(&plain.with_copy_allowed(false)),
@@ -790,7 +808,8 @@ fn a_field_without_copy_keeps_its_text_from_the_system() {
             keyboard,
             return_key,
             capitalize,
-            EDITOR_NO_WRITING_TOOLS | EDITOR_NO_SUGGESTIONS
+            EDITOR_NO_WRITING_TOOLS | EDITOR_NO_SUGGESTIONS,
+            content
         ),
         "no secure entry: it is no secret"
     );

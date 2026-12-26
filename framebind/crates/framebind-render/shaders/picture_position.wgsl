@@ -2,8 +2,8 @@
 // faded and darkened by the instance. Output is premultiplied linear.
 // The position variant: `local` and the texel position are computed in the fragment stage from
 // `@builtin(position)` and the picture's flat rectangle, as quad_position.wgsl computes `local`.
-// It is the variant build.rs also translates to MSL, which only the tests compile. build.rs
-// composes it (compose.rs, `picture_source`): common.wgsl, rounded_rect.wgsl, in form U
+// It is the variant build.rs also translates to MSL, which Metal draws with in form U; the tests alone
+// compile form S's. build.rs composes it (compose.rs, `picture_source`): common.wgsl, rounded_rect.wgsl, in form U
 // picture_decode.wgsl, picture_shade.wgsl, then this file.
 // The CPU replica in `src/testing/reference/shaders.rs` copies vs_main (`picture_vs_main`) and
 // fs_main (`picture_fs_main`, `position_local`, `position_texel`); the snapshot test in

@@ -1,18 +1,18 @@
 //! Where a frame is drawn to and what follows its render pass: the one part of a frame the
 //! off-screen renderer and a window's layer do differently.
 
-use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLCommandBuffer, MTLTexture};
+use objc2_metal::MTLCommandBuffer;
 
 use super::device::Gpu;
+use super::owed::Texture;
 use crate::backend::RenderError;
 use crate::geometry::Size;
 
 /// The texture [`Output::begin`] took for one frame.
 pub(crate) struct Acquired {
     /// The texture the frame's render pass draws into.
-    pub(crate) texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    pub(crate) texture: Texture,
     /// Its size is not the size the host asked for last.
     pub(crate) size_differs: bool,
 }
@@ -35,14 +35,8 @@ pub(crate) trait Output {
     /// The size of the texture a frame is drawn into, in pixels.
     fn size(&self) -> Size;
 
-    /// Encodes a render pass that sets every texel of the textures the output owns to zero.
-    fn encode_release(
-        &self,
-        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    ) -> Result<(), RenderError>;
-
-    /// Keeps the textures the output owns alive for good, for a GPU that may still use them.
-    fn leak_textures(&self);
+    /// Adds the textures the output owns to `into`, for the renderer's drop to zero.
+    fn add_textures(&self, _into: &mut Vec<Texture>) {}
 
     /// Whether the output may be dropped while the GPU still runs a committed frame: true only
     /// for an output that owns nothing a running command buffer reads or writes without its own

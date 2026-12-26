@@ -832,3 +832,40 @@ fn a_bound_view_at_rest_asks_for_nothing() {
     v.app.settle();
     v.app.assert_at_rest();
 }
+
+/// A view bound later goes, as a pinned copy of a list's header does: the handle moves the view
+/// bound before it again.
+#[test]
+fn a_handle_goes_back_to_the_view_before() {
+    let made: Slot<(ScrollHandle, Signal<f32>, Signal<bool>)> = Rc::default();
+    let keep = made.clone();
+    let mut app = TestApp::new(move || {
+        let (handle, offset, second) = (ScrollHandle::new(), signal(0.0), signal(true));
+        keep.set(Some((handle, offset, second)));
+        move |cx: &mut BuildCx| -> ElementId {
+            let rows = || virtual_list(|| 100, 50.0, |_| crate::text("Row")).extent(300.0);
+            let own = rows().offset(offset).handle(handle).build(cx);
+            let holder = cx.element();
+            cx.bind_children(holder, move |cx| {
+                let copy = second.get().then(|| rows().handle(handle).build(cx));
+                copy.into_iter().collect()
+            });
+            let root = cx.element();
+            cx.set_children(root, &[own, holder]);
+            root
+        }
+    });
+    let (handle, offset, second) = made.take().expect("built");
+    app.update(|| handle.jump_to(100.0));
+    app.settle();
+    assert_eq!(
+        app.update(|| offset.get_untracked()),
+        0.0,
+        "the later one moved"
+    );
+    app.update(|| second.set(false));
+    app.settle();
+    app.update(|| handle.jump_to(100.0));
+    app.settle();
+    assert_eq!(app.update(|| offset.get_untracked()), 100.0);
+}

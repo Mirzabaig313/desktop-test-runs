@@ -20,6 +20,22 @@ framebind-desktop = { path = "../framebind-desktop", version = "=0.1.0" }
 framebind-gallery = { path = "../framebind-gallery", version = "=0.1.0" }
 framebind-look-glass = { path = "../framebind-look-glass", version = "=0.1.0" }
 framebind-widgets = { path = "../framebind-widgets", version = "=0.1.0" }
+# The plugins' platform halves. On a target that is no Windows or Linux each builds and answers
+# every call as with no half.
+framebind-plugin-connectivity-desktop = { path = "../../plugins/connectivity/desktop", version = "=0.1.0" }
+framebind-plugin-demo-desktop = { path = "../../plugins/demo/desktop", version = "=0.1.0" }
+framebind-plugin-file-picker-desktop = { path = "../../plugins/file-picker/desktop", version = "=0.1.0" }
+# Only a measure build (`lab-https` below) registers this one.
+framebind-plugin-https-desktop = { path = "../../plugins/https/desktop", version = "=0.1.0", optional = true }
+framebind-plugin-live-update-desktop = { path = "../../plugins/live-update/desktop", version = "=0.1.0" }
+
+[features]
+# A measure build, never one that is given away: the HTTPS half allows the gallery's `MEASURE_HOST`
+# and trusts one certificate for it. The build also needs the compiler flag `--cfg framebind_lab`,
+# which that trust exists under, and FRAMEBIND_LAB_HTTPS_CA, the absolute path of that certificate
+# in DER. It does not compile without both, so the feature alone (from
+# `--all-features`, say) makes no such binary.
+lab-https = ["dep:framebind-plugin-https-desktop"]
 
 # Builds the lab root's screens in the unit tests (`src/tests.rs`).
 [dev-dependencies]

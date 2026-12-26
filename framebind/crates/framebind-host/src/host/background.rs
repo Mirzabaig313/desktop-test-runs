@@ -3,6 +3,8 @@
 //! The sequence of the move is [`HostCore::foreground`]'s; these are its steps, and the purge
 //! after a lock in app code.
 
+use std::time::Duration;
+
 use framebind_render::backend::{MAX_PURGE_PRESENTS, Purge};
 
 use super::{AccessibilitySync, HostCore};
@@ -12,6 +14,15 @@ impl HostCore {
     /// Whether frames come: a render thread draws, and the app is not in the background.
     pub fn frames_come(&self) -> bool {
         !self.in_background && self.render.as_ref().is_some_and(RenderThread::is_drawing)
+    }
+
+    /// Waits until the render thread has run every purge sent to it, at most `timeout`
+    /// ([`RenderThread::wait_for_purges`]): for a platform that refuses GPU work once the shell's call
+    /// for the move to the background has returned. True at once without a render thread.
+    pub fn wait_for_purges(&self, timeout: Duration) -> bool {
+        self.render
+            .as_ref()
+            .is_none_or(|render| render.wait_for_purges(timeout))
     }
 
     /// The steps of the move to the background after the masked frame: the text wipe, the

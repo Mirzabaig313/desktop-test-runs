@@ -37,19 +37,16 @@ fn every_layout_format_has_a_metal_format() {
 #[test]
 fn position_pipelines_build_from_msl() {
     with_gpu(|gpu| {
-        let pipelines = Pipelines::new(&gpu.device, TARGET).expect("the five pipelines build");
+        let pipelines = Pipelines::new(&gpu.device, TARGET).expect("the pipelines build");
         let mut states: Vec<usize> = KINDS
             .iter()
+            .chain([&Kind::Picture])
             .map(|kind| pipelines.state(*kind).expect("each kind has a pipeline"))
             .map(|state| std::ptr::from_ref(state).cast::<()>() as usize)
             .collect();
         states.sort_unstable();
         states.dedup();
-        assert_eq!(states.len(), KINDS.len(), "five distinct pipelines");
-        assert!(
-            pipelines.state(Kind::Picture).is_none(),
-            "no picture pipeline"
-        );
+        assert_eq!(states.len(), KINDS.len() + 1, "six distinct pipelines");
         assert!(pipelines.state(Kind::Glass).is_none(), "no glass pipeline");
         assert!(!std::ptr::eq(pipelines.nearest(), pipelines.linear()));
     });

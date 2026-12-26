@@ -2,6 +2,7 @@
 //! into frames.
 
 mod adjust;
+mod autofill;
 mod claimed_keys;
 mod clipboard;
 mod env_and_root;
@@ -45,7 +46,7 @@ use crate::announce::{Announcer, announcer};
 use crate::editable::{self, EditGeometry};
 use crate::element::{DownCall, Element, ElementId, Elements, TextAdjust, Tree, wipe};
 use crate::fling::{HostFlings, host_flings};
-use crate::focus_handle::{self, Applied};
+use crate::focus_handle::{self, Applied, MAX_FOCUS_TRIES, Synced};
 use crate::gesture::{Action, Arena, Axis, PanEvent, TimerKind, participants};
 use crate::host_values::HostValues;
 use crate::input::{BackEvent, PointerEvent, PointerPhase, SLOP_DP};
@@ -273,6 +274,8 @@ pub struct App {
     active: bool,
     /// A frame draws new glyphs only up to a budget (see [`App::set_first_draws_bounded`]).
     first_draws_bounded: bool,
+    /// The working lists of [`App::autofill_fields`]: element ids only.
+    autofill_lists: autofill::Lists,
 }
 
 /// The [`reveal_focus_again`] request, kept in the runtime so a handler can make it.
@@ -495,6 +498,7 @@ impl App {
             field_key_rules: FieldKeyRules::new(),
             active: true,
             first_draws_bounded: false,
+            autofill_lists: autofill::Lists::default(),
         };
         app.flush();
         app
@@ -546,14 +550,21 @@ impl App {
     }
 
     fn flush_rounds(&self) {
-        for round in 0.. {
+        let (mut round, mut tries) = (0, 0);
+        loop {
             // A capped flush (effects that keep re-scheduling each other) dropped its leftover
             // work; the tree stays consistent with what did run. The next frame reports it.
             if self.rt.flush().capped {
                 self.capped.set(true);
             }
-            if round == FOCUS_ROUNDS || !self.sync_input() {
+            if round == FOCUS_ROUNDS {
                 break;
+            }
+            match self.sync_input() {
+                Synced::Nothing => break,
+                // What a request falls back to may ask again, after the effects it woke.
+                Synced::FellBack if tries < MAX_FOCUS_TRIES => tries += 1,
+                Synced::FellBack | Synced::Wrote => round += 1,
             }
         }
         self.sync_cut();
@@ -1960,7 +1971,11 @@ impl App {
     /// once per move of the focus to it (so a page that scrolled it away is not undone), and
     /// again when its `on_reveal` ancestor changed or got shorter, or `again` was asked for.
     fn reveal_box(&self, e: ElementId, ask: bool, again: bool) {
-        let request = reveal_request(&self.tree.borrow(), &self.hits, e, false, 0.0);
+        // A pinned element shows as it is.
+        let pinned = self.tree.borrow().in_pinned(e);
+        let request = (!pinned)
+            .then(|| reveal_request(&self.tree.borrow(), &self.hits, e, false, 0.0))
+            .flatten();
         let mut state = self.reveal.borrow_mut();
         let Some(r) = request else {
             *state = RevealState {
@@ -2291,7 +2306,8 @@ impl App {
     ///   **Enter** or **Space** clicks the focused element as an accessibility service does
     ///   (its `on_activate`, else its tap handlers at the middle of its painted box), writing
     ///   [`Env::press`] first, as a touch does. A repeat of a held Enter or Space is taken but
-    ///   clicks nothing: one press, one click.
+    ///   clicks nothing: one press, one click. A container whose children lie in rows and columns
+    ///   says itself where an arrow goes ([`BuildCx::on_arrow_key`]).
     /// - **The context-menu key** calls the nearest [`on_context_key`](BuildCx::on_context_key)
     ///   handler from the focused element up (not on a disabled element). Its repeats are taken
     ///   and call nothing. Without such a handler it goes on to the claims below.
@@ -2420,6 +2436,10 @@ impl App {
                 inputs_only: false,
             }))
         };
+        let arrow = matches!(key, Key::Up | Key::Down | Key::Left | Key::Right);
+        if arrow && self.arrow_taken(key) {
+            return Routed::Moved;
+        }
         match key {
             Key::Up => step(false, Axis::Vertical),
             Key::Down => step(true, Axis::Vertical),
@@ -2473,11 +2493,12 @@ impl App {
             && !e.soft
             && e.mods == Modifiers::default()
             && self.leaves_field(input, multiline, lines > 0)
-            && self.move_focus(Move {
-                forward: lines > 0,
-                axis: Some(Axis::Vertical),
-                inputs_only: false,
-            })
+            && (self.arrow_taken(if lines > 0 { Key::Down } else { Key::Up })
+                || self.move_focus(Move {
+                    forward: lines > 0,
+                    axis: Some(Axis::Vertical),
+                    inputs_only: false,
+                }))
         {
             return Routed::Moved;
         }
@@ -2542,12 +2563,18 @@ impl App {
                 .and_then(|g| g.parent),
             None => from,
         };
+        // Going back, a pinned element lies above what shows, past what the scroller has there.
+        let (from_pinned, to_pinned) = {
+            let tree = self.tree.borrow();
+            let back = |e: ElementId| !m.forward && tree.in_pinned(e);
+            (from.is_some_and(back), next.is_some_and(|(e, _)| back(e)))
+        };
         if let Some(scroller) = around
-            .filter(|_| !behind_modal && !in_group)
+            .filter(|_| !behind_modal && !in_group && !from_pinned)
             .and_then(|e| self.scroller_of(e, m.axis))
         {
             let leaves = next.is_none_or(|(next, wrapped)| {
-                wrapped || !self.tree.borrow().within(next, scroller)
+                wrapped || to_pinned || !self.tree.borrow().within(next, scroller)
             });
             if leaves && self.page(scroller, m.forward) {
                 // The user paged away from the focus: a reveal still due for it (no frame
@@ -2601,7 +2628,8 @@ impl App {
         };
         let alive = |e| self.input_of(e).is_some();
         let chosen = accessibility::Member::Chosen;
-        accessibility::out_of_view(&self.tree.borrow(), &alive, group, chosen).unwrap_or(next)
+        accessibility::out_of_view(&self.tree.borrow(), &alive, group, chosen, &|_| false)
+            .unwrap_or(next)
     }
 
     /// Where an arrow key goes inside the focus group `from` is in: to the neighbour that shows,
@@ -2620,7 +2648,7 @@ impl App {
                 accessibility::Member::Before(from)
             };
             let alive = |e| self.input_of(e).is_some();
-            accessibility::out_of_view(&self.tree.borrow(), &alive, group, wanted)
+            accessibility::out_of_view(&self.tree.borrow(), &alive, group, wanted, &|_| false)
         })
     }
 
@@ -2668,7 +2696,7 @@ impl App {
             }
             let alive = |e| self.input_of(e).is_some();
             let order = accessibility::focus_order(&tree, &self.hits, &alive, from, p.inputs_only);
-            let inside = |e: ElementId| tree.within(e, p.scroller);
+            let inside = |e: ElementId| tree.within(e, p.scroller) && !tree.in_pinned(e);
             let next = match from {
                 Some(_) => order.step(p.forward).map(|(e, _)| e).filter(|&e| inside(e)),
                 None if p.forward => order.ids().find(|&e| inside(e)),
@@ -3011,20 +3039,21 @@ impl App {
     /// keyboard was last told, and queues what it needs. With no target (nothing focused, or
     /// an element without a text input) the keyboard hides, once, and the field it left stops
     /// composing. A focus on an element that is gone, or alive but no longer attached to the
-    /// root, becomes `None` first, so a detached field takes that path too. Returns true when
-    /// it wrote the focus signal or a buffer, so their effects need a flush.
+    /// root, becomes `None` first, so a detached field takes that path too. Returns whether
+    /// it wrote the focus signal or a buffer, or ran a request's fallback, so that a flush follows.
     ///
     /// Before all that, a waiting [focus request](crate::FocusHandle::focus) is applied: when
     /// it moved the focus, this returns at once, and the next round runs the write's effects,
     /// then tells the keyboard, as after a tap. When it named the text input the keyboard was
     /// already started for, the keyboard is asked to show again, as a second tap does.
-    fn sync_input(&self) -> bool {
+    fn sync_input(&self) -> Synced {
         let focus_signal = self.env.focus;
         match self
             .rt
-            .enter(|| focus_handle::apply_request(&self.tree, focus_signal))
+            .enter(|| focus_handle::apply_request(&self.tree, &self.hits, focus_signal))
         {
-            Applied::Moved => return true,
+            Applied::Moved => return Synced::Wrote,
+            Applied::FellBack => return Synced::FellBack,
             Applied::AlreadyFocused(e) => {
                 if self.keyboard_wanted(e) {
                     self.outbox.push(PlatformRequest::ShowKeyboard);
@@ -3047,7 +3076,7 @@ impl App {
             }
         }
         if let Some((id, input)) = self.focused_input() {
-            return self.report(id, &input);
+            return Synced::of(self.report(id, &input));
         }
         let (left, keyboard_up) = {
             let ime = self.ime.borrow();
@@ -3061,7 +3090,7 @@ impl App {
             }
             wrote |= self.leave(left);
         }
-        wrote
+        Synced::of(wrote)
     }
 
     /// Focus left `left`: its composition ends, keeping the text, as Android's

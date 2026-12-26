@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use framebind_core::{FlingAxis, Haptic, ImeSelection, PlatformRequest};
+use framebind_core::{AutofillId, FlingAxis, Haptic, ImeSelection, PlatformRequest};
 use zeroize::Zeroize;
 
 /// The length of `nativeTakeRequest`'s array: the kind, then a request's four numbers. A
@@ -32,6 +32,11 @@ pub const REQUEST_OPEN_URL: i32 = 10;
 pub const REQUEST_SHARE_TEXT: i32 = 11;
 pub const REQUEST_HAPTIC: i32 = 12;
 pub const REQUEST_OPEN_APP_SETTINGS: i32 = 13;
+/// What Android's `AutofillManager` is told (`host::autofill`): the user is in a hinted field, or
+/// left it or edited it (`SLOT_AUTOFILL_ID`), and the form has gone (no number).
+pub const REQUEST_AUTOFILL_ENTER: i32 = 14;
+pub const REQUEST_AUTOFILL_EXIT: i32 = 15;
+pub const REQUEST_AUTOFILL_CANCEL: i32 = 16;
 
 /// A fling start's axis number (`REQUEST_FLING_START`'s third number).
 pub const FLING_AXIS_VERTICAL: i64 = 0;
@@ -68,6 +73,8 @@ pub const SLOT_FLING_AXIS: usize = 3;
 pub const SLOT_FLING_UP_NS: usize = 4;
 /// `Haptic`: the kind's number (`HAPTIC_*`).
 pub const SLOT_HAPTIC_KIND: usize = 1;
+/// `AutofillEnter` and `AutofillExit`: the field's autofill id.
+pub const SLOT_AUTOFILL_ID: usize = 1;
 
 /// One platform request as `nativeTakeRequest` hands it over: `kind` (a `REQUEST_*`), four
 /// numbers and, for a copy, a link or a share, its text. Unused numbers are 0.
@@ -210,6 +217,19 @@ pub fn encode(r: PlatformRequest, density: f32) -> Request {
         }
         PlatformRequest::OpenAppSettings => numbers(REQUEST_OPEN_APP_SETTINGS, &[]),
     }
+}
+
+/// A request for Android's autofill (`REQUEST_AUTOFILL_*`), about the field `id` if it names one.
+pub fn autofill_request(kind: i32, id: Option<AutofillId>) -> Request {
+    let mut request = Request {
+        kind,
+        args: [0; 4],
+        text: None,
+    };
+    if let Some(id) = id {
+        request.set_number(SLOT_AUTOFILL_ID, i64::from(id.get()));
+    }
+    request
 }
 
 /// `request` with `text`, which it wipes when it drops.

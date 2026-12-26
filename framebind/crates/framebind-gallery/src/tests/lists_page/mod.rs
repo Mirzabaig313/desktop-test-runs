@@ -10,7 +10,10 @@ use super::{FRAME_NS, Phone, node_box, phone};
 use crate::Page;
 
 mod data;
+mod grid;
 mod mixed;
+mod refresh;
+mod sections;
 
 /// The titles of the list items in the tree, in tree order, with the size of the list that holds
 /// the item named `list`.
@@ -55,8 +58,11 @@ fn lists_page_opens_with_its_bar() {
     one(&u, Role::Heading, "Lists");
     // The grouped list holds the rows of the screens built so far.
     let (titles, rows) = list_items(&mut p, "Screens");
-    assert_eq!(titles, ["Mixed heights"]);
-    assert_eq!(rows, Some(1));
+    assert_eq!(
+        titles,
+        ["Mixed heights", "Pull to refresh", "Grid", "Sections"]
+    );
+    assert_eq!(rows, Some(4));
 
     // A page at rest paints nothing.
     p.now += FRAME_NS;

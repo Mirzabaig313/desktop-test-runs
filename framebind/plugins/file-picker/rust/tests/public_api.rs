@@ -11,6 +11,10 @@ mod surface;
     reason = "a compile-time check that each public path still exists"
 )]
 mod paths {
+    use framebind_plugin_file_picker::platform::{
+        ErrorCode, FilePickerEngine, ItemReader, PICK, PickCancel, PickReply, PickedItem,
+        PickerSource, READ_CHUNK_BYTES, Shown,
+    };
     use framebind_plugin_file_picker::{
         CHANNEL, FilePicker, MAX_FILE_NAME_BYTES, MAX_MESSAGE_BYTES, MAX_PICKED_FILE_BYTES,
         MAX_TYPE_BYTES, MAX_TYPES, PickError, PickOptions, PickedFile,

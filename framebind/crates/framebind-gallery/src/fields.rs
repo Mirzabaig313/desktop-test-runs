@@ -8,7 +8,8 @@
 //! to the email, Next on the email to the password (through focus handles), and Done on the
 //! password closes the keyboard. Continue under the password is disabled until the email and the
 //! password are filled in; it checks the email, showing an error under it and focusing it when it
-//! has no `@`.
+//! has no `@`. The email and the password are a sign-in form to the user's password manager, and the
+//! code takes a one-time code (`TextField::autofill`); no other field of the page has a hint.
 //!
 //! The States card's filters are options of the field (`accept` and `max_chars`), so no
 //! `on_change` fixes the text afterwards: the code takes digits only and six at most, a plain
@@ -31,9 +32,9 @@
 use std::cell::Cell;
 
 use framebind_core::{
-    Adjust, Align, BuildCx, Capitalize, Edges, EditBuffer, ElementId, EnterAction, FocusHandle,
-    InputKind, Key, KeyEvent, LayoutStyle, Memo, RangeValue, Role, Semantics, Signal, View, Visual,
-    memo, signal,
+    Adjust, Align, AutofillHint, BuildCx, Capitalize, Edges, EditBuffer, ElementId, EnterAction,
+    FocusHandle, InputKind, Key, KeyEvent, LayoutStyle, Memo, RangeValue, Role, Semantics, Signal,
+    View, Visual, memo, signal,
 };
 use framebind_widgets::{
     ButtonVariant, ColorRole, MIN_TOUCH_DP, RADIUS, SPACE, TypeRole, button, caption, card, row,
@@ -260,12 +261,14 @@ pub(crate) fn name_field(s: FieldsState) -> impl View {
         .on_change(move |t| echo.update(|e| e.name = graphemes(t)))
 }
 
-/// The email: Next moves to the password, and Continue's error shows under it.
+/// The email the user signs in with, so its autofill hint is the user name's: Next moves to the
+/// password, and Continue's error shows under it.
 pub(crate) fn email_field(s: FieldsState) -> impl View {
     let (echo, password_focus, error) = (s.echo, s.password_focus, s.email_error);
     text_field(s.email)
         .placeholder("Email")
         .kind(InputKind::Email)
+        .autofill(AutofillHint::Username)
         .focus_handle(&s.email_focus)
         .error(move || error.get().map(str::to_owned))
         .on_enter(EnterAction::Next, move || password_focus.focus())
@@ -283,6 +286,7 @@ pub(crate) fn password_field(g: Gallery, s: FieldsState) -> impl View {
     let focus = g.env.focus;
     secret_field(s.password)
         .placeholder("Password")
+        .autofill(AutofillHint::Password)
         .focus_handle(&s.password_focus)
         .on_enter(EnterAction::Done, move || focus.set(None))
 }
@@ -346,6 +350,7 @@ fn states_card(s: FieldsState) -> impl View {
 pub(crate) fn code_field(s: FieldsState) -> impl View {
     secret_field(s.code)
         .placeholder("Code")
+        .autofill(AutofillHint::OneTimeCode)
         .reveal_label("Show code")
         .allow_copy(false)
         .accept(|c| c.is_ascii_digit())

@@ -6,9 +6,9 @@ use framebind_core::plugin::{DecodeError, PluginError, Reader};
 use crate::{Connectivity, NetworkKind};
 
 /// The method that asks for the current state; no payload.
-pub(crate) const STATE: u32 = 1;
+pub const STATE: u32 = 1;
 /// The event the platform half sends when the default network changes.
-pub(crate) const CHANGED: u32 = 1;
+pub const CHANGED: u32 = 1;
 
 /// Reads the reply of [`STATE`] and the payload of [`CHANGED`]: `bool online`, `bool metered`,
 /// `u8 kind`, nothing after. Any other length, a flag byte other than 0 or 1, or a kind past 4 is

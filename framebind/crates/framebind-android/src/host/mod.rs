@@ -7,7 +7,7 @@
 use accesskit_android::PlatformAction;
 use accesskit_android::jni::JNIEnv;
 use accesskit_android::jni::objects::JObject;
-use framebind_core::{App, FlingCurve, ImeEdit, ImeText, InputKind, KeyEvent};
+use framebind_core::{App, FlingCurve, ImeEdit, ImeText, InputKind, KeyEvent, PlatformRequest};
 #[cfg(test)]
 use framebind_render::geometry::Size;
 use framebind_text::FontCollection;
@@ -28,6 +28,7 @@ use framebind_host::plugin_native::QueueNative;
 #[cfg(test)]
 use framebind_render::backend::RenderBackend;
 
+pub(crate) mod autofill;
 pub(crate) mod fling;
 pub(crate) mod values;
 
@@ -45,6 +46,11 @@ pub struct Host {
     /// What the vsync callback keeps for the next frame: its wanted present time
     /// ([`Host::frame`]). Shared with the callback (`jni_exports::choreographer`).
     vsync: Arc<VsyncSlot>,
+    /// What Android's autofill was told about the hinted fields.
+    autofill: autofill::Autofill,
+    /// Whether the activity is started ([`Host::foreground`]; true until it says otherwise) and
+    /// resumed ([`Host::active`]; false until it says so).
+    shown: autofill::Shown,
 }
 
 /// A hardware keyboard's held dead key, and where the accent it stands for shows.
@@ -98,6 +104,11 @@ impl Host {
             a11y: A11y::default(),
             accents: Accents::default(),
             vsync: Arc::default(),
+            autofill: autofill::Autofill::default(),
+            shown: autofill::Shown {
+                started: true,
+                resumed: false,
+            },
         }
     }
 
@@ -371,8 +382,16 @@ impl Host {
     ///
     /// A fling start carries, as its fourth number ([`ime::SLOT_FLING_UP_NS`]), the time
     /// [`HostCore::next_request`] gives it.
+    ///
+    /// After the app's last request come those for Android's autofill, which the host makes
+    /// itself ([`autofill`]): none unless a hinted field has had the focus.
     pub fn take_request(&mut self) -> Option<Request> {
-        let (request, up_ns) = self.core.next_request()?;
+        let Some((request, up_ns)) = self.core.next_request() else {
+            return self.autofill.next(self.core.app_mut(), self.shown);
+        };
+        if let PlatformRequest::StartInput { config, .. } = &request {
+            self.autofill.started(config);
+        }
         let mut encoded = ime::encode(request, self.core.density());
         if encoded.kind == ime::REQUEST_FLING_START {
             encoded.set_number(ime::SLOT_FLING_UP_NS, up_ns);
@@ -383,6 +402,7 @@ impl Host {
     /// [`HostCore::foreground`], with TalkBack's adapter: the masked tree reaches it, and a
     /// move to the background replaces it by a fresh one.
     pub fn foreground(&mut self, foreground: bool) {
+        self.shown.started = foreground;
         self.core.foreground(foreground, &mut self.a11y);
     }
 
@@ -404,6 +424,7 @@ impl Host {
 
     /// See [`HostCore::active`] (`onResume` true, `onPause` false).
     pub fn active(&mut self, active: bool) -> bool {
+        self.shown.resumed = active;
         self.core.active(active)
     }
 
@@ -532,8 +553,11 @@ impl Host {
     /// cleared either way ([`VsyncSlot::take_for`]).
     pub fn frame(&mut self, now_ns: i64) -> bool {
         let desired_present_ns = self.vsync.take_for(now_ns);
-        self.core
-            .frame_at(now_ns, &mut self.a11y, desired_present_ns)
+        let wanted = self
+            .core
+            .frame_at(now_ns, &mut self.a11y, desired_present_ns);
+        self.autofill.moving = wanted;
+        wanted
     }
 
     /// See [`HostCore::trim_memory`].

@@ -11,7 +11,7 @@ use objc2_metal::{MTLCommandQueue, MTLPixelFormat, MTLTexture};
 
 use super::super::Renderer;
 use super::super::glass::{GLASS_TARGET_IDLE_NS, GlassPass, WARN_GLASS_PASS_FAILED};
-use super::super::leak::leaked_by;
+use super::super::owed;
 use super::super::render_core::{GlassWork, Slot};
 use super::{
     MAX_METAL_CHANNEL_DELTA, atlas_uploads, draw_image, every_kind_scene, level_counts,
@@ -861,7 +861,8 @@ fn drop_clears_the_glass_targets() {
     };
     draw_image(&mut renderer, &Page::new().scene(), Vec::new(), PAGE);
     let shown = textures(&renderer);
-    assert_eq!(leaked_by(move || drop(renderer)), 0);
+    drop(renderer);
+    assert_eq!(owed::waiting(), (0, 0));
     let Some(mut reader) = self::renderer() else {
         return;
     };
@@ -869,14 +870,14 @@ fn drop_clears_the_glass_targets() {
 }
 
 #[test]
-fn a_failed_drop_wait_leaks_the_glass_targets() {
+fn a_failed_drop_wait_keeps_the_glass_targets() {
     let Some(mut renderer) = renderer() else {
         return;
     };
     draw_image(&mut renderer, &Page::new().scene(), Vec::new(), PAGE);
-    let leaked = leaked_by(move || renderer.drop_after_failed_wait());
+    renderer.drop_after_failed_wait();
     assert_eq!(
-        leaked,
+        owed::waiting().0,
         1 + LEVELS + 1 + 1,
         "the target texture, one layer's levels and light blur, and the page"
     );

@@ -20,6 +20,8 @@ mod image;
 mod logging;
 mod platform;
 mod request;
+mod running;
+mod task;
 mod vectors;
 
 // Counts the blocks freed while they still hold a marker text, so a test can see that a reply's

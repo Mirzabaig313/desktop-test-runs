@@ -294,6 +294,3 @@ fun pickedOf(answer: PluginAnswer): Picked {
 /** The code of a plugin error answer. */
 fun codeOf(answer: PluginAnswer): Int =
     (answer as? PluginAnswer.Error ?: error("not an error: $answer")).code
-
-/** Whether every byte of [bytes] is zero. */
-fun isZero(bytes: ByteArray): Boolean = bytes.all { it.toInt() == 0 }

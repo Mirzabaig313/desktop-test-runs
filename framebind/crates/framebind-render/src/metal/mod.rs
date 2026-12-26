@@ -25,9 +25,11 @@ mod glass;
 mod glass;
 mod layer;
 mod layout;
-mod leak;
 mod output;
+mod owed;
+mod pictures;
 mod pipelines;
+mod released;
 mod render_core;
 mod report;
 mod staging;
@@ -41,16 +43,17 @@ use std::mem::ManuallyDrop;
 
 use objc2::rc::autoreleasepool;
 use objc2_foundation::NSError;
-use objc2_metal::{MTLCommandQueue, MTLPixelFormat};
+use objc2_metal::MTLPixelFormat;
 
 use self::device::{Gpu, SharedBuffer};
 use self::output::Output;
+use self::owed::{Owed, Texture};
 use self::pipelines::Pipelines;
 #[cfg(test)]
 use self::render_core::Slot;
-use self::render_core::{RenderCore, wait_for_slot};
+use self::render_core::{RenderCore, Until, wait_for_slot};
 use self::target::Offscreen;
-use crate::backend::{FrameStats, RenderError, TextureUpload, Warning};
+use crate::backend::{FrameStats, RenderError, SlotSet, TextureUpload, Warning};
 use crate::color::Rgba;
 use crate::cost::ClipRouting;
 use crate::frame::RING_BYTES;
@@ -127,7 +130,7 @@ pub(crate) struct Renderer<O: Output = Offscreen> {
     core: RenderCore,
     // The output's buffers hold drawn pixels and are wiped when dropped, which is sound only
     // once the GPU is done with them; `release(true, ..)` drops them then, and
-    // `release(false, ..)` leaves them and the textures (leaked, unwiped) otherwise.
+    // `release(false, ..)` leaves them alone otherwise.
     output: ManuallyDrop<O>,
     /// Whether [`Renderer::release`] ran: it runs once.
     released: bool,
@@ -167,7 +170,7 @@ impl Renderer {
             _ => return Err(RenderError::Unsupported(NO_UNREAD_FRAME)),
         };
         autoreleasepool(|_| {
-            if !wait_for_slot(&self.core.gpu, &self.core.slots[slot])? {
+            if !wait_for_slot(&self.core.gpu, &self.core.slots[slot], Until::Signalled)? {
                 return Err(RenderError::Device(METAL_WAIT_TIMED_OUT));
             }
             // SAFETY: `wait_for_slot` saw the last committed frame done, and the queue runs
@@ -216,6 +219,12 @@ impl<O: Output> Renderer<O> {
         self.core.warnings.take()
     }
 
+    /// The picture slots marked failed since the last call, for the statistics of a frame the host
+    /// drew: a purge's present leaves them for the next one.
+    fn take_failed_pictures(&mut self) -> SlotSet {
+        self.core.pictures.record().take_failed()
+    }
+
     /// How many frames were committed.
     pub(crate) fn committed_frames(&self) -> u64 {
         self.core.flow.committed()
@@ -229,7 +238,7 @@ impl<O: Output> Renderer<O> {
     /// three before the latest (a slot's buffer is taken when the slot is used again and read
     /// once its status is `Completed`), `None` before one was read. The numbers are not all of
     /// one frame. `glass_gpu_ns` is the same for the glass pass's command buffer, of the last frame
-    /// that had one and no atlas upload. A surface the last frame drew as glass is priced so. `ui_ns`
+    /// that had one and no upload. A surface the last frame drew as glass is priced so. `ui_ns`
     /// is 0: the host sets it.
     pub(crate) fn frame_report(&self, kept: Option<&Scene>) -> Option<FrameReport> {
         let timing = &self.core.timing;
@@ -246,84 +255,72 @@ impl<O: Output> Renderer<O> {
         Some(report)
     }
 
-    /// Commits one command buffer that zeroes the target texture, both atlas textures and the glass
-    /// pass's targets and waits for it. True at once when no frame was committed: nothing was drawn, and no atlas
-    /// has a texture, since an atlas texture becomes current only with a committed frame. False
-    /// when the buffer could not be made or committed, or the wait ended before the buffer did:
-    /// the textures are then not known to be cleared. A buffer that ended in an error counts as
-    /// ended, as for a frame: nothing more can be done for a failed device.
-    fn clear_textures_and_wait(&mut self) -> bool {
-        if self.core.last.is_none() {
-            return true;
-        }
-        let Some(command_buffer) = self.core.gpu.queue.commandBuffer() else {
-            return false;
-        };
-        if self.core.atlases.encode_release(&command_buffer).is_err()
-            || self.core.glass.encode_release(&command_buffer).is_err()
-            || self.output.encode_release(&command_buffer).is_err()
-        {
-            return false;
-        }
-        self.core.commit_and_wait(command_buffer)
+    /// Every texture of the core and of the output.
+    fn textures(&self) -> Vec<Texture> {
+        let mut textures = self.core.textures();
+        self.output.add_textures(&mut textures);
+        textures
     }
 
-    /// Hands the target texture, the atlas textures and the glass pass's targets to a leak: they stay
-    /// alive for good.
-    fn leak_textures(&self) {
-        self.output.leak_textures();
-        self.core.atlases.leak_textures();
-        self.core.glass.leak_textures();
+    /// Zeroes every texture in one command buffer and waits for it: whether it completed without an
+    /// error, so that they may be freed. A buffer that could not be made, that failed (a system that
+    /// refuses GPU work to an app in the background) or that did not end in time cleared nothing for
+    /// sure.
+    fn clear_textures_and_wait(&mut self) -> bool {
+        let textures = self.textures();
+        self.core.clear_now(&textures).is_ok()
     }
 
     /// The second half of the drop. With `idle` (the GPU is done with every committed frame) it
-    /// drops the staging, ring and target buffers, which wipes them; with `cleared` too (the
-    /// texture clear ran to an end, or no frame was committed) it releases the target, atlas and glass
-    /// textures, else the textures stay alive. Without `idle`, the GPU may still read the ring
-    /// and staging and write the readback buffer: every buffer and texture stays alive and
-    /// unwiped, as Vulkan's drop leaks after a failed idle wait, except an output that
-    /// `drops_while_busy` (the layer's), which is dropped in this case too. Runs once; the drop
-    /// does nothing after it.
+    /// drops the staging, ring and target buffers, which wipes them; without it they go to `owed.rs`,
+    /// which wipes them once the frames have ended, except the output, which stays alive and unwiped
+    /// unless it `drops_while_busy` (the layer's does). Without `cleared` (every texture was seen
+    /// cleared) all textures go to `owed.rs` too, for the next renderer to clear: none is freed
+    /// uncleared. Runs once; the drop does nothing after it.
     ///
     /// # Safety
     /// `idle` is true only after the wait on every slot that keeps a command buffer saw the GPU
-    /// done with it, and `cleared` only when the texture clear's command buffer ran to an end (or
-    /// no frame was committed); and no field this drops (`staging`, `ring`, `output`, and with
-    /// `cleared` `atlases` and `glass`) is used afterwards: only `Drop::drop` and a test seam that drops the
-    /// renderer call it, and both use only other fields after it.
+    /// done with it, and `cleared` only after [`RenderCore::clear_now`] returned `Ok` for every
+    /// texture; and no field this drops (`staging`, `ring`, `output`, `atlases`, `pictures`, `glass`
+    /// and `released`) is used afterwards: only `Drop::drop` and a test seam that drops the renderer
+    /// call it, and both use only other fields after it.
     unsafe fn release(&mut self, idle: bool, cleared: bool) {
         if std::mem::replace(&mut self.released, true) {
             return;
         }
-        if !idle {
-            self.leak_textures();
-            if self.output.drops_while_busy() {
-                // SAFETY: `released` was false, so the output was not dropped before, and it is
-                // not used afterwards (this function's contract); `drops_while_busy` says the
-                // running frames need nothing it owns.
-                unsafe { ManuallyDrop::drop(&mut self.output) };
+        let textures = if cleared { Vec::new() } else { self.textures() };
+        // SAFETY: `released` was false, so no field was taken out before and none is dropped or taken
+        // twice; no field is read once it is dropped (this function's contract). With `idle` the GPU
+        // is done with the buffers dropped here; without it they are moved into `Owed`, which drops
+        // them only once the command buffers beside them have ended, and the output is dropped only
+        // when it says that the running frames need nothing it owns. Dropping the texture tables lets
+        // go of references alone: `textures` holds each texture that was not cleared.
+        let buffers = unsafe {
+            let ring = ManuallyDrop::take(&mut self.core.ring);
+            let staging = ManuallyDrop::take(&mut self.core.staging);
+            let staged = staging.into_iter().filter_map(|slot| slot.buffer);
+            let buffers: Vec<SharedBuffer> = staged.chain([ring]).collect();
+            if idle || self.output.drops_while_busy() {
+                ManuallyDrop::drop(&mut self.output);
             }
-            return;
-        }
-        // SAFETY: `released` was false, so no field was taken out before and none is dropped
-        // twice; no field is read once it is dropped (this function's contract); `idle` says the
-        // GPU is done with the buffers dropped here.
-        unsafe {
-            ManuallyDrop::drop(&mut self.core.staging);
-            ManuallyDrop::drop(&mut self.core.ring);
-            if !cleared {
-                // The clear may still run: the textures outlive the target and the atlases.
-                self.leak_textures();
-            }
-            ManuallyDrop::drop(&mut self.output);
-            if cleared {
-                // SAFETY: as above; `cleared` means the clear's command buffer ran to an end
-                // (completed, or ended in an error, which also ends its GPU use), or no frame
-                // was committed, so the GPU holds no use of the atlas textures or the glass targets.
-                ManuallyDrop::drop(&mut self.core.atlases);
-                ManuallyDrop::drop(&mut self.core.glass);
-            }
-        }
+            ManuallyDrop::drop(&mut self.core.atlases);
+            ManuallyDrop::drop(&mut self.core.pictures);
+            ManuallyDrop::drop(&mut self.core.glass);
+            ManuallyDrop::drop(&mut self.core.released);
+            buffers
+        };
+        let buffers = if idle {
+            drop(buffers);
+            Vec::new()
+        } else {
+            buffers
+        };
+        owed::keep(Owed {
+            device: self.core.gpu.device.clone(),
+            textures,
+            buffers,
+            running: self.core.take_running(),
+        });
     }
 }
 
@@ -335,7 +332,7 @@ impl<O: Output> Drop for Renderer<O> {
                 let idle = self.core.gpu_is_idle();
                 let cleared = idle && self.clear_textures_and_wait();
                 // SAFETY: `idle` comes from the waits on every slot that keeps a command buffer,
-                // `cleared` from the wait on the clear, and this is the renderer's drop: no field
+                // `cleared` from the end of the clear, and this is the renderer's drop: no field
                 // `release` drops is used after it (the code below uses `slots`, `pipelines` and
                 // `gpu`).
                 unsafe { self.release(idle, cleared) };

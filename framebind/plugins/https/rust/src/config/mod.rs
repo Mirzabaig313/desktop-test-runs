@@ -92,6 +92,12 @@ impl AllowedHosts {
             .find(|allowed| allowed.host == host && u32::from(allowed.port) == port)
     }
 
+    /// Whether `host`, in lower case, and `port` are one of the pairs. Kotlin twin
+    /// `AllowedHosts.allows`.
+    pub fn allows(&self, host: &str, port: u32) -> bool {
+        self.find(host, port).is_some()
+    }
+
     /// The pairs, in the order of the entries.
     #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &AllowedHost> {

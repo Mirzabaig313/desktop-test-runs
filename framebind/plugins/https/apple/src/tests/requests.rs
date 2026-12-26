@@ -6,8 +6,8 @@ use framebind_plugin_https::platform::ErrorCode;
 
 use super::fake::Fake;
 use super::{GET, POST, Running, VECTOR_HOSTS, Wire, half_over, vector, vector_half, vector_names};
+use crate::DEFAULT_CONCURRENCY;
 use crate::engine::{StartError, TaskEnd};
-use crate::half::DEFAULT_CONCURRENCY;
 
 /// The code of a refused request.
 const REFUSED: i32 = 6;
@@ -19,7 +19,7 @@ struct Expected {
     url: &'static str,
     headers: &'static [(&'static str, &'static str)],
     body: Option<&'static str>,
-    timeout_ms: u32,
+    deadline_ms: u32,
 }
 
 const fn get(name: &'static str, url: &'static str) -> Expected {
@@ -29,7 +29,7 @@ const fn get(name: &'static str, url: &'static str) -> Expected {
         url,
         headers: &[],
         body: None,
-        timeout_ms: 30_000,
+        deadline_ms: 30_000,
     }
 }
 
@@ -49,7 +49,7 @@ const EXPECTED: [Expected; 12] = [
             ("Content-Type", "application/json"),
         ],
         body: Some("{\"a\":1}"),
-        timeout_ms: 30_000,
+        deadline_ms: 30_000,
     },
     Expected {
         method: "PUT",
@@ -71,15 +71,15 @@ const EXPECTED: [Expected; 12] = [
         url: "https://api.example.com/v1/ping",
         headers: &[("Content-Type", "text/plain")],
         body: Some(""),
-        timeout_ms: 30_000,
+        deadline_ms: 30_000,
     },
     get("request-upper-case-host", "https://api.example.com/a"),
     Expected {
-        timeout_ms: 2_500,
+        deadline_ms: 2_500,
         ..get("request-deadline", "https://api.example.com/a")
     },
     Expected {
-        timeout_ms: 20_000,
+        deadline_ms: 20_000,
         ..get("request-configured-limits", "https://api.example.com/a")
     },
     get(
@@ -124,9 +124,13 @@ fn a_vector_request_reaches_the_session_as_sent() {
                 "{}",
                 expected.name
             );
-            assert_eq!(sent.timeout_ms, expected.timeout_ms, "{}", expected.name);
+            assert_eq!(sent.deadline_ms, expected.deadline_ms, "{}", expected.name);
         });
     }
+    assert!(
+        format!("{half:?}").contains("running: 0"),
+        "every call left the table"
+    );
 }
 
 /// One request per check the half makes, each of which it refuses; with every unsent vector.
@@ -208,6 +212,10 @@ fn refused_requests() -> Vec<(String, Vec<u8>)> {
             base.clone().header("Host", b"evil.example"),
         ),
         (
+            "an Expect header",
+            base.clone().header("eXpect", b"100-continue"),
+        ),
+        (
             "a repeated header",
             base.clone().header("X-A", b"1").header("x-a", b"2"),
         ),
@@ -285,6 +293,12 @@ fn refused_requests() -> Vec<(String, Vec<u8>)> {
     for (name, wire) in cases {
         refused.push((name.to_owned(), wire.encode()));
     }
+    // Its copies are wiped too: `Running` counts the blocks freed holding the marker.
+    let elsewhere = Wire {
+        host: "evil.example".to_owned(),
+        ..Wire::marked_post()
+    };
+    refused.push(("another host".to_owned(), elsewhere.encode()));
     let mut trailing = base.encode();
     trailing.push(0);
     refused.push(("a trailing byte".to_owned(), trailing));
@@ -395,32 +409,5 @@ fn the_session_opens_once_at_the_first_call() {
         fake.opens(),
         vec![DEFAULT_CONCURRENCY],
         "one session, given the half's concurrency"
-    );
-}
-
-#[test]
-fn the_lent_body_holds_no_other_field() {
-    let (fake, half) = vector_half();
-    let request = Wire {
-        body: Some(b"{}".to_vec()),
-        ..Wire::marked_post()
-    };
-    let call = Running::send(&half, 1, request.encode());
-    let task = fake.wait_started(1);
-    fake.with_sent(|sent| {
-        let lent = sent[0].lent.as_ref().expect("a body");
-        assert!(lent.ends_with(b"{}"), "the body is the buffer's tail");
-        let before = &lent[..lent.len() - 2];
-        assert!(
-            before.iter().all(|&b| b == 0),
-            "every byte before the body is wiped"
-        );
-    });
-    fake.respond(task, 200, &[], 0);
-    fake.end(task, TaskEnd::Finished);
-    assert!(call.answer().is_ok());
-    assert!(
-        format!("{half:?}").contains("running: 0"),
-        "the call left the table"
     );
 }

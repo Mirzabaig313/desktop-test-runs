@@ -1,9 +1,11 @@
 //! Checks a plugin crate's tests share: its `Channel` against its manifest and its limit, the
 //! calls its fake native side got, a reply as the call returns it, and a scan of its sources for
 //! logging calls. [`TestApp::install_announcing_native`](crate::TestApp::install_announcing_native)
-//! and [`TestApp::deliver_plugins`](crate::TestApp::deliver_plugins) go with them.
+//! and [`TestApp::deliver_plugins`](crate::TestApp::deliver_plugins) go with them. [`half`] runs a
+//! platform half written in Rust with no host.
 
 mod contract;
+pub mod half;
 mod logging;
 
 use std::fmt;
@@ -17,8 +19,9 @@ use crate::TestApp;
 pub use contract::{assert_blocking_limit, assert_channel_contract, assert_channel_limit};
 pub use logging::assert_no_logging;
 
-/// How long a blocking call of these checks waits for its reply: a hang guard, since
-/// the fake native side answers at once.
+/// How long a blocking call of these checks waits for its reply, and a wait on a
+/// [`HalfDriver`](half::HalfDriver) for its half: a hang guard, since the fake native side answers
+/// at once and a wait on a half ends by the event it waits for.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A `Call` a native side got, borrowed from its [`Outgoing`]: the payload is not copied, so a

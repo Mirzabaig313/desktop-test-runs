@@ -1,4 +1,4 @@
-//! The MSL text of the five pipelines, and the pipelines and samplers built from it.
+//! The MSL text of the pipelines, and the pipelines and samplers built from it.
 
 use objc2::available;
 use objc2::rc::Retained;
@@ -53,6 +53,11 @@ pub(crate) const MSL_SOURCES: [(Kind, &str, &str); 5] = [
         include_str!(concat!(env!("OUT_DIR"), "/color_glyph_position.metal")),
     ),
 ];
+
+/// The MSL of the picture shader: the position variant in colour form U, for a slot's `RGBA8Unorm`
+/// texture. `build.rs` composes it from several files, so it is not one of [`MSL_SOURCES`].
+pub(crate) const PICTURE_MSL: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/picture_position.metal"));
 
 /// A render pipeline.
 pub(crate) type PipelineState = ProtocolObject<dyn MTLRenderPipelineState>;
@@ -149,31 +154,38 @@ pub(super) fn entry_point(
         .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
 }
 
-/// The five pipelines, in the ring's kind order, and the two atlas samplers.
+/// The five pipelines of [`MSL_SOURCES`], in the ring's kind order, the picture pipeline, and the two
+/// samplers.
 pub(crate) struct Pipelines {
     /// The target's pixel format.
     format: MTLPixelFormat,
     states: Vec<Retained<PipelineState>>,
+    picture: Retained<PipelineState>,
     nearest: Retained<ProtocolObject<dyn MTLSamplerState>>,
     linear: Retained<ProtocolObject<dyn MTLSamplerState>>,
 }
 
 impl Pipelines {
-    /// Compiles the five libraries and makes a pipeline of each for a target of pixel format
+    /// Compiles the six libraries and makes a pipeline of each for a target of pixel format
     /// `format` (the off-screen target's `RGBA8Unorm_sRGB`, a layer's `BGRA8Unorm_sRGB`), and the
     /// two samplers.
     pub(crate) fn new(device: &Device, format: MTLPixelFormat) -> Result<Pipelines, RenderError> {
-        let mut states = Vec::with_capacity(MSL_SOURCES.len());
-        for (kind, _, source) in MSL_SOURCES {
+        let build = |kind, source| {
             let library = compile_library(device, source)?;
             let descriptor = vertex_descriptor(layout_of(kind))?;
-            states.push(make_pipeline(device, &library, &descriptor, format)?);
+            make_pipeline(device, &library, &descriptor, format)
+        };
+        let mut states = Vec::with_capacity(MSL_SOURCES.len());
+        for (kind, _, source) in MSL_SOURCES {
+            states.push(build(kind, source)?);
         }
+        let picture = build(Kind::Picture, PICTURE_MSL)?;
         let nearest = make_sampler(device, MTLSamplerMinMagFilter::Nearest, 0)?;
         let linear = make_sampler(device, MTLSamplerMinMagFilter::Linear, 0)?;
         Ok(Pipelines {
             format,
             states,
+            picture,
             nearest,
             linear,
         })
@@ -184,20 +196,23 @@ impl Pipelines {
         self.format
     }
 
-    /// The pipeline of `kind`, or `None` for a kind with none here: a picture, and glass, whose
-    /// pipeline the glass pass makes when a frame needs it.
+    /// The pipeline of `kind`, or `None` for glass, whose pipeline the glass pass makes when a frame
+    /// needs it.
     pub(crate) fn state(&self, kind: Kind) -> Option<&PipelineState> {
+        if kind == Kind::Picture {
+            return Some(&self.picture);
+        }
         let at = MSL_SOURCES.iter().position(|&(k, ..)| k == kind)?;
         self.states.get(at).map(|state| &**state)
     }
 
-    /// The sampler both atlases are read with: the twin of `vulkan/pipelines/mod.rs`'s
+    /// The sampler the atlases and a picture at its own size are read with: the twin of `vulkan/pipelines/mod.rs`'s
     /// `atlas_sampler_info`.
     pub(crate) fn nearest(&self) -> &ProtocolObject<dyn MTLSamplerState> {
         &self.nearest
     }
 
-    /// The sampler of glyphs drawn scaled: the twin of `vulkan/pipelines/mod.rs`'s
+    /// The sampler of glyphs and pictures drawn scaled: the twin of `vulkan/pipelines/mod.rs`'s
     /// `linear_atlas_sampler_info`.
     pub(crate) fn linear(&self) -> &ProtocolObject<dyn MTLSamplerState> {
         &self.linear

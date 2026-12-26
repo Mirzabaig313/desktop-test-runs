@@ -9,9 +9,18 @@
 //! the image cache then released stays in the render thread's inbox with no byte bound. A
 //! backend calls
 //! [`PicturePlan::queue`] with the new steps, then `upload_plan::queue_uploads` with none to
-//! trim the atlases' steps.
+//! trim the atlases' steps, which [`PictureRecord::queue_with_atlases`] does in one call.
+//!
+//! `record.rs` keeps what a backend knows of its slots, and `copies.rs` places the creates'
+//! pixels in the frame's staging buffer.
 
 use std::mem;
+
+mod copies;
+mod record;
+
+pub(crate) use self::copies::{PictureCopies, picture_copies};
+pub(crate) use self::record::{PictureRecord, drop_releases};
 
 use crate::backend::{
     MAX_PENDING_PICTURE_BYTES, MAX_PICTURE_SIDE_PX, PictureUpload, SlotSet, TextureSlot,
@@ -25,6 +34,9 @@ pub(crate) const WARN_PICTURE_UPLOAD_INVALID: &str = "PictureUploadInvalid";
 /// Reported for a create refused because the waiting pixel bytes would pass
 /// `MAX_PENDING_PICTURE_BYTES`.
 pub(crate) const WARN_PICTURE_PENDING_FULL: &str = "PicturePendingFull";
+/// Counted for a picture create whose texture the device could not give: the slot holds no
+/// texture and is marked failed.
+pub(crate) const WARN_PICTURE_CREATE_FAILED: &str = "PictureCreateFailed";
 
 /// What the plan knows of the slots between frames.
 #[derive(Debug, Default)]

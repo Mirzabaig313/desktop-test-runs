@@ -5,6 +5,7 @@ mod frames;
 mod images;
 mod native;
 mod plugin;
+mod plugin_half;
 mod pointer;
 mod scroll;
 mod steady;

@@ -271,9 +271,8 @@ pub enum TextureUpload {
     Clear,
     /// Every texel of the color atlas becomes zero (see [`TextureUpload::Clear`]).
     ColorClear,
-    /// A picture slot's step. The Vulkan backend applies the steps its picture plan keeps, a
-    /// texture of its own for each slot; Metal drops a picture step without applying it, which
-    /// wipes a create's pixels. The CPU reference
+    /// A picture slot's step. The Vulkan and the Metal backend apply the steps their
+    /// picture plan keeps, with a texture of its own for each slot. The CPU reference
     /// ([`ReferenceAtlases::apply`](crate::testing::reference::ReferenceAtlases::apply)) applies
     /// the steps the picture plan keeps.
     Picture(PictureUpload),

@@ -77,6 +77,22 @@ pub(crate) fn button_node(app: &mut App, label: &str) -> NodeId {
     accessibility::labelled(&accessibility::tree(app), accesskit::Role::Button, label).0
 }
 
+/// Nodes a warmed app makes and frees before its first frame: far more than any fixture here
+/// holds, so the reactive arena never grows after it.
+const WARM_NODES: usize = 4_096;
+
+/// Grows the reactive arena by [`WARM_NODES`] and frees them again: their slots stay, so a later
+/// node takes a free one and no frame pays for the arena's growth, wherever it falls.
+pub(crate) fn warm_arena() {
+    let scope = framebind_core::create_root_scope();
+    scope.run(|| {
+        (0..WARM_NODES).for_each(|_| {
+            framebind_core::signal(0_u8);
+        })
+    });
+    scope.dispose();
+}
+
 type Slot = Rc<Cell<Option<ElementId>>>;
 
 /// Builds `view` and records its element id in `slot`.

@@ -2,6 +2,7 @@ package dev.framebind.plugin.filepicker
 
 import android.content.ContentResolver
 import dev.framebind.host.plugin.PluginCall
+import dev.framebind.host.plugin.ReplyArray
 
 /**
  * One pick in flight: its call, and the read to stop when Rust cancels it. Thread-safe: the
@@ -103,9 +104,9 @@ internal class DocumentReader(
         try {
             val end = reply.readData(read.stream()) { pick.isCancelled }
             return when (end) {
-                PickReply.End.DONE -> ReadOutcome.Picked(reply.take()).also { handedOn = true }
-                PickReply.End.TOO_LARGE -> ReadOutcome.Failed(FilePickerErrorCode.TOO_LARGE)
-                PickReply.End.STOPPED -> ReadOutcome.Failed(FilePickerErrorCode.CANCELLED)
+                ReplyArray.End.DONE -> ReadOutcome.Picked(reply.take()).also { handedOn = true }
+                ReplyArray.End.TOO_LARGE -> ReadOutcome.Failed(FilePickerErrorCode.TOO_LARGE)
+                ReplyArray.End.STOPPED -> ReadOutcome.Failed(FilePickerErrorCode.CANCELLED)
             }
         } finally {
             if (!handedOn) reply.wipe()

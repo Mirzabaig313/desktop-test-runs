@@ -246,7 +246,7 @@ fn version_matches_the_workspace() {
 /// The dependencies whose exact version was checked for something a newer one can change
 /// (D-PROC-19): any other exact version would keep an app from building beside a crate that needs a
 /// newer patch.
-const EXACT: [&str; 3] = ["harfrust", "naga", "read-fonts"];
+const EXACT: [&str; 4] = ["blocking", "harfrust", "naga", "read-fonts"];
 
 #[test]
 fn only_dependencies_with_a_reason_are_exact() {

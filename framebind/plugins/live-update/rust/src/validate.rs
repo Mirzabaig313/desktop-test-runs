@@ -1,29 +1,38 @@
 //! The checks on content, in field order: title, text, chip text, progress, countdown, lock
 //! screen, stale-after time. The first refusal is the one returned. `start`, `update` and
-//! `set_channel_name` call these functions before anything is encoded or sent.
+//! `set_channel_name` call these functions before anything is encoded or sent, and a platform half
+//! written in Rust applies them to what it decoded.
 
-use crate::content::{LiveContent, LockScreen, Point, Progress, Segment};
+use crate::content::{LiveContent, Point, Progress, Segment};
 use crate::error::{ContentError, Field};
 use crate::limits::{
     MAX_CHIP_TEXT_BYTES, MAX_COUNTDOWN_MS, MAX_POINTS, MAX_PROGRESS, MAX_SEGMENTS,
     MAX_STALE_AFTER_MS, MAX_TEXT_BYTES, MAX_TITLE_BYTES, MIN_STALE_AFTER_MS,
 };
+use crate::platform::{PostedContent, PostedLockScreen};
 
 impl LiveContent {
     /// Checks every rule of the content.
     pub(crate) fn validate(&self) -> Result<(), ContentError> {
-        check_title(&self.title)?;
-        if let Some(text) = &self.text {
+        self.borrowed().validate()
+    }
+}
+
+impl PostedContent<'_> {
+    /// Checks every rule of the content.
+    pub(crate) fn validate(&self) -> Result<(), ContentError> {
+        check_title(self.title)?;
+        if let Some(text) = self.text {
             check_text(text, Field::Text, MAX_TEXT_BYTES)?;
         }
-        if let Some(chip_text) = &self.chip_text {
+        if let Some(chip_text) = self.chip_text {
             check_text(chip_text, Field::ChipText, MAX_CHIP_TEXT_BYTES)?;
         }
         check_progress(&self.progress)?;
         if let Some(countdown_ms) = self.countdown_ms {
             check_range(countdown_ms, 1, MAX_COUNTDOWN_MS, Field::Countdown)?;
         }
-        if let LockScreen::ShownUnlessUserHidesContent {
+        if let PostedLockScreen::ShownUnlessUserHidesContent {
             public_title: Some(public_title),
         } = self.lock_screen
         {

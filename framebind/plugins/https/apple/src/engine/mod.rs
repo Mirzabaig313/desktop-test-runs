@@ -8,7 +8,7 @@
 //! run on the host's control thread: each records its reason on the call before it cancels the
 //! task, so the task's end, which comes with the cancel code, answers as the reason says.
 //!
-//! Locks: the session slot's lock, the table's lock and each call's lock are never held
+//! Locks: the session slot's lock, the table of calls' lock and each call's lock are never held
 //! together, and no session code runs under any of them, but for the one open of the session
 //! under the slot's lock (see [`Engine::session`]).
 
@@ -18,14 +18,14 @@ mod events;
 /// catch, once, as a delegate method that panics. Production never reads it.
 #[cfg(test)]
 pub(crate) mod fault;
-mod task;
 
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use framebind_core::plugin::{HalfCall, PluginError};
-use framebind_plugin_https::platform::{AllowedHosts, ErrorCode, SEND};
+use framebind_plugin_https::platform::{
+    AllowedHosts, ErrorCode, RunningCalls, SEND, TaskSpec, accept,
+};
 
 pub(crate) use answer::{Verdict, verdict};
 use events::Ended;
@@ -33,11 +33,6 @@ pub(crate) use events::{CallEvents, Reason};
 // The session's and the tests' names: off Apple systems only the tests use them.
 #[cfg(any(test, target_vendor = "apple"))]
 pub(crate) use events::{Disposition, Flow, TaskEnd};
-#[cfg(any(test, target_vendor = "apple"))]
-pub(crate) use task::RequestBody;
-pub(crate) use task::TaskSpec;
-#[cfg(all(test, target_vendor = "apple"))]
-pub(crate) use task::accept;
 
 /// The seam between the engine and the platform's URL system: one session per half, opened at
 /// the first call that passes its checks and closed once, at the host's close.
@@ -62,6 +57,11 @@ pub(crate) trait Session: Send + Sync {
 
     /// Cancels every task and lets go of the session.
     fn close(&self);
+
+    /// A test's seam: the engine kept `task`'s handle on its call, and cancelled the task if a
+    /// reason came first, so a cancel from now on finds the handle. Production does nothing here.
+    #[cfg(test)]
+    fn handle_kept(&self, _task: &TaskHandle) {}
 }
 
 /// Opens the half's session, given the half's concurrency: the most connections per host.
@@ -108,23 +108,22 @@ enum Slot {
 
 /// The half's engine: the session and the calls whose task may run.
 pub(crate) struct Engine {
-    open: SessionOpener,
+    /// `None` where the platform has no session: every call is answered `Missing`.
+    open: Option<SessionOpener>,
     concurrency: usize,
     slot: Mutex<Slot>,
-    /// Each running call's state, by call id: an entry lives while its `call` runs, so the
-    /// host's pool, at most the half's concurrency threads, bounds the table.
-    calls: Mutex<HashMap<u64, Arc<CallEvents>>>,
+    calls: RunningCalls<CallEvents>,
 }
 
 impl Engine {
     /// An engine with no session, which opens one with `open` at the first call that needs
-    /// it, given `concurrency`.
-    pub(crate) fn new(open: SessionOpener, concurrency: usize) -> Engine {
+    /// it, given `concurrency`; with no `open` it answers every call `Missing`.
+    pub(crate) fn new(open: Option<SessionOpener>, concurrency: usize) -> Engine {
         Engine {
             open,
             concurrency,
             slot: Mutex::new(Slot::Unopened),
-            calls: Mutex::new(HashMap::new()),
+            calls: RunningCalls::new(),
         }
     }
 
@@ -133,50 +132,60 @@ impl Engine {
     /// session is opened, and the call's cancel flag is read after its state is registered,
     /// so a cancel that came before reaches it either way.
     pub(crate) fn call(&self, hosts: Option<&AllowedHosts>, mut call: HalfCall) {
+        let Some(open) = &self.open else {
+            return call.reply(Err(PluginError::Missing));
+        };
         if call.method() != SEND {
             return call.reply(Err(PluginError::UnknownMethod));
         }
-        let accepted = match task::accept(call.take_payload(), hosts) {
+        let Some(hosts) = hosts else {
+            return call.reply(Err(ErrorCode::Refused.into()));
+        };
+        let accepted = match accept(call.take_payload(), hosts) {
             Ok(accepted) => accepted,
-            Err(code) => return answer(call, code),
+            Err(code) => return call.reply(Err(code.into())),
         };
         let events = Arc::new(CallEvents::new(accepted.kept, accepted.cap));
-        let _entry = Entry::register(&self.calls, call.id(), &events);
+        let Some(_entry) = self.calls.register(call.id(), &events) else {
+            return call.reply(Err(ErrorCode::Io.into()));
+        };
         // A call cancelled already opens no session; the read after the open stays, for a
         // cancel that comes during it.
         if call.is_cancelled() {
             return;
         }
-        let session = match self.session() {
+        let session = match self.session(open) {
             Ok(session) => session,
-            Err(code) => return answer(call, code),
+            Err(code) => return call.reply(Err(code.into())),
         };
         if call.is_cancelled() {
             return;
         }
         let handle = match session.start(accepted.task, Arc::clone(&events)) {
             Ok(handle) => handle,
-            Err(error) => return answer(call, error.error_code()),
+            Err(error) => return call.reply(Err(error.error_code().into())),
         };
         if events.started(handle) {
             session.cancel(&handle);
         }
+        #[cfg(test)]
+        session.handle_kept(&handle);
         drop(session);
         finish(call, events.wait());
     }
 
-    /// The open session, opened here at the first call that needs it; the code to answer when
-    /// it cannot be opened (the next call tries again), or `Io` once the host closed.
+    /// The open session, opened here with `open` at the first call that needs it; the code to
+    /// answer when it cannot be opened (the next call tries again), or `Io` once the host closed.
     ///
     /// The open runs under the slot's lock, so a half opens one session however many calls
     /// arrive at once. It is this crate's own session code, which calls no code of the app.
-    fn session(&self) -> Result<Arc<dyn Session>, ErrorCode> {
+    fn session(&self, open: &SessionOpener) -> Result<Arc<dyn Session>, ErrorCode> {
         let mut slot = lock(&self.slot);
         match &*slot {
             Slot::Open(session) => Ok(Arc::clone(session)),
             Slot::Closed => Err(ErrorCode::Io),
             Slot::Unopened => {
-                let session = (self.open)(self.concurrency).map_err(StartError::error_code)?;
+                let session = open(self.concurrency).map_err(StartError::error_code)?;
                 *slot = Slot::Open(Arc::clone(&session));
                 Ok(session)
             }
@@ -186,7 +195,7 @@ impl Engine {
     /// Control thread: Rust cancelled call `id`. Its task is cancelled, and the call answers
     /// nothing. A call whose task is not made starts none: the host set its flag before this ran.
     pub(crate) fn cancel(&self, id: u64) {
-        let Some(events) = lock(&self.calls).get(&id).map(Arc::clone) else {
+        let Some(events) = self.calls.get(id) else {
             return;
         };
         let Some(handle) = events.end_with(Reason::CancelledByRust) else {
@@ -206,38 +215,13 @@ impl Engine {
     /// session is closed and let go, and a later call starts nothing.
     pub(crate) fn close(&self) {
         let old = std::mem::replace(&mut *lock(&self.slot), Slot::Closed);
-        let running: Vec<Arc<CallEvents>> = lock(&self.calls).values().map(Arc::clone).collect();
-        for events in running {
+        for events in self.calls.close() {
             // The session's close cancels every task, these among them.
             let _ = events.end_with(Reason::Closed);
         }
         if let Slot::Open(session) = old {
             session.close();
         }
-    }
-}
-
-/// A call's entry in the table, removed when it drops, on unwind too.
-struct Entry<'a> {
-    calls: &'a Mutex<HashMap<u64, Arc<CallEvents>>>,
-    id: u64,
-}
-
-impl<'a> Entry<'a> {
-    fn register(
-        calls: &'a Mutex<HashMap<u64, Arc<CallEvents>>>,
-        id: u64,
-        events: &Arc<CallEvents>,
-    ) -> Entry<'a> {
-        lock(calls).insert(id, Arc::clone(events));
-        Entry { calls, id }
-    }
-}
-
-impl Drop for Entry<'_> {
-    fn drop(&mut self) {
-        let removed = lock(self.calls).remove(&self.id);
-        drop(removed);
     }
 }
 
@@ -256,26 +240,18 @@ fn finish(call: HalfCall, ended: Ended) {
         Verdict::Reply => match writer {
             Some(writer) => call.reply(Ok(writer.finish())),
             // A task that ended well with no response: the platform broke its order.
-            None => answer(call, ErrorCode::Io),
+            None => call.reply(Err(ErrorCode::Io.into())),
         },
         Verdict::Error(code) => {
             drop(writer);
-            answer(call, code);
+            call.reply(Err(code.into()));
         }
         // The host closed but the call's flag is not set: the bridge drops the answer.
         Verdict::Nothing => {
             drop(writer);
-            answer(call, ErrorCode::Io);
+            call.reply(Err(ErrorCode::Io.into()));
         }
     }
-}
-
-/// Answers `call` with `code` and its fixed message.
-fn answer(call: HalfCall, code: ErrorCode) {
-    call.reply(Err(PluginError::Plugin {
-        code: code.code(),
-        message: code.message().to_owned(),
-    }));
 }
 
 /// Locks one of the engine's mutexes. A poisoned lock is recovered: no code of the session or
@@ -290,7 +266,7 @@ impl fmt::Debug for Engine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Engine")
             .field("concurrency", &self.concurrency)
-            .field("running", &lock(&self.calls).len())
+            .field("running", &self.calls)
             .finish_non_exhaustive()
     }
 }

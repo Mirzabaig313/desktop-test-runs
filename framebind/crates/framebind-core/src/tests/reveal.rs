@@ -65,6 +65,7 @@ fn text_input_at(cx: &mut BuildCx, top: Signal<f32>, below: Signal<f32>) -> Elem
             capitalize: Capitalize::Sentences,
             read_only: false,
             copy_allowed: true,
+            autofill: None,
         }),
     );
     cx.bind_reveal_below(text, move || below.get());

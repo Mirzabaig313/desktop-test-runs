@@ -28,12 +28,28 @@ The Android half is the Kotlin class `dev.framebind.plugin.connectivity.Connecti
 published as `dev.framebind:plugin-connectivity`. It reads `ConnectivityManager` and, while the
 Rust half listens, registers a default network callback.
 
-The crate's API names no platform. The Android host answers a call on a channel with no
-registered half with `PluginError::Missing`: there `connectivity` answers `Missing` and `watch`
-stays `None`. The Apple and desktop hosts of 0.1.0 carry no half of this plugin. The Apple and
-Linux hosts queue such a call with nothing to answer it, so the callback of `connectivity` does
-not run there and `watch` stays `None`. The Windows host starts no app: its `run` opens no
-window. An app treats `Missing` and `None` as "not known", never as "offline".
+The crate's API names no platform. On a platform other than Android the half is written in Rust,
+and the app registers it with `AppConfig::platform_half`.
+
+Where no half is registered, the Android host answers a call with `PluginError::Missing`: there
+`connectivity` answers `Missing` and `watch` stays `None`. The Apple, Windows and Linux hosts
+queue the call with nothing to answer it, so the callback of `connectivity` does not run there and
+`watch` stays `None`. An app treats `Missing` and `None` as "not known", never as "offline".
+
+### Writing a platform half in Rust
+
+The module `platform` holds what such a half shares with every other: the method and event
+numbers, the request reader, the writer of the reply and the event, and `ConnectivityEngine`, a
+`PlatformHalf` over a `NetworkSource`. The half implements `NetworkSource` over its platform's
+calls (`read`, `start` with a change callback, `stop`) and hands its calls and hooks to the
+engine. The engine answers the last reported state while the app listens and reads once otherwise,
+starts the source at the first listener and stops it at the last one's end or the host's close,
+and sends an event only when the state changed. A source whose platform does not know the state
+reports `None`: a call then answers `PluginError::Missing`, no event goes out, and the signal of
+`watch` keeps its last value. `start` and `stop` run on the one control thread every half shares,
+so they return promptly and wait for no I/O; a source that needs I/O does it on a thread of its
+own and reports through the callback. The engine holds no lock while `start` or `stop` runs, so
+a platform whose stop waits for a running callback does not deadlock.
 
 ## Registering the plugin in an Android app
 

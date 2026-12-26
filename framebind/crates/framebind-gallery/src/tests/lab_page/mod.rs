@@ -18,6 +18,7 @@ use crate::tab_form::Tab;
 mod dialog_frame;
 mod look;
 mod open;
+mod open_page;
 mod rows;
 mod sequence;
 mod stats_line;

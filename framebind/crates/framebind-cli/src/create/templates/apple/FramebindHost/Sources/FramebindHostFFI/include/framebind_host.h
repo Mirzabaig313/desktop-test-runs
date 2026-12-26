@@ -190,6 +190,23 @@ extern "C" {
 #define FRAMEBIND_EDITOR_MULTILINE 4
 #define FRAMEBIND_EDITOR_NO_WRITING_TOOLS 8
 
+/* framebind_host_content_type's answers: what the focused field's text is, for textContentType. NONE
+ * is a field with no autofill hint: set nil. */
+#define FRAMEBIND_CONTENT_NONE 0
+#define FRAMEBIND_CONTENT_USERNAME 1
+#define FRAMEBIND_CONTENT_PASSWORD 2
+#define FRAMEBIND_CONTENT_NEW_PASSWORD 3
+#define FRAMEBIND_CONTENT_ONE_TIME_CODE 4
+#define FRAMEBIND_CONTENT_EMAIL 5
+#define FRAMEBIND_CONTENT_NAME 6
+#define FRAMEBIND_CONTENT_GIVEN_NAME 7
+#define FRAMEBIND_CONTENT_FAMILY_NAME 8
+#define FRAMEBIND_CONTENT_PHONE 9
+#define FRAMEBIND_CONTENT_STREET_ADDRESS 10
+#define FRAMEBIND_CONTENT_CITY 11
+#define FRAMEBIND_CONTENT_POSTAL_CODE 12
+#define FRAMEBIND_CONTENT_COUNTRY 13
+
 /* framebind_host_ime_edit's op, Android's numbers. COMMIT inserts text in place of the composition
  * or selection (a is the cursor, Android's newCursorPosition: 1 puts the caret after the text);
  * COMPOSE sets the composing text (a is the cursor; empty text cancels the composition);
@@ -230,6 +247,12 @@ extern "C" {
  * call. */
 #define FRAMEBIND_DEVICE_OTHER 0
 #define FRAMEBIND_DEVICE_IPHONE 1
+
+/* framebind_host_lab_tick's answer: the host has no lab run and the caller's timer ends, no frame
+ * is wanted, or a fling started and a frame is wanted. */
+#define FRAMEBIND_LAB_OFF -1
+#define FRAMEBIND_LAB_REST 0
+#define FRAMEBIND_LAB_FRAME 1
 
 /* framebind_host_set_density's code: fingers (the large controls, as on an iPhone), or a window
  * used with a mouse or a trackpad (the small controls, as in a Mac window). Any other number
@@ -401,6 +424,25 @@ uint32_t framebind_host_abi_version(void);
 framebind_host_t framebind_host_create(const FramebindFontEntry *fonts, size_t n,
                                        const uint8_t *locale, size_t locale_len,
                                        framebind_log_fn log);
+
+/* framebind_host_create with a lab value, for a measure of a release build: lab is the text after
+ * the launch argument --lab, at most 91 bytes, borrowed for the call. It is key=value pairs joined
+ * by commas and may choose the page the app starts on (open=list) and turn the frame report on or
+ * off (report=0), nothing else. The app starts whatever the value is. A value that is null, empty,
+ * too long, not printable ASCII, or holds any other key or value is refused whole and logs
+ * "lab_error=BadValue"; an app that did not ask for lab starts does not read it and logs nothing. */
+framebind_host_t framebind_host_create_lab(const FramebindFontEntry *fonts, size_t n,
+                                           const uint8_t *locale, size_t locale_len,
+                                           const uint8_t *lab, size_t lab_len,
+                                           framebind_log_fn log);
+
+/* One tick of the caller's timer on a host started with a lab value, at time_ns on the clock of
+ * framebind_host_frame. Writes one line of numbers to the host's log: "lab at_ms=<n> cpu_us=<n>
+ * footprint_bytes=<n> frames=<n> longest_us=<n> over_12500us=<n> over_25000us=<n> flings=<n>". A
+ * run that flings its page (open=list_flings) makes its next fling after the line while the app is
+ * shown. Returns a FRAMEBIND_LAB_* code; FRAMEBIND_LAB_OFF, with nothing logged, for a host with no
+ * lab run and a handle that names no host. */
+int32_t framebind_host_lab_tick(framebind_host_t host, int64_t time_ns);
 
 /* Stops the host and frees it. Call it before the view that owns the layer is released, and
  * after the last call that uses the handle returns: the render thread's reference to the layer
@@ -599,6 +641,8 @@ int64_t framebind_host_next_deadline_ns(framebind_host_t host);
 /* The app is shown (true) or hidden (false). Hiding with a layer attached draws one frame at the
  * last frame's time with secret text masked, then wipes what the app showed. Hidden, the app
  * draws nothing: a frame is refused (false) and framebind_host_next_deadline_ns gives -1.
+ * On iOS and Mac Catalyst, hiding returns once the render thread has cleared what the app showed
+ * on the GPU, or has ended, or after 1 s. Call it from sceneDidEnterBackground.
  * Showing ends that; the caller then asks for a frame. */
 void framebind_host_foreground(framebind_host_t host, bool foreground);
 
@@ -744,6 +788,12 @@ bool framebind_host_copied(framebind_host_t host, int64_t serial);
  * without a focused field, for a null or misaligned out and for a handle that names no host. A
  * secret field's answers do not depend on its text. Allocates nothing. */
 bool framebind_host_editor_info(framebind_host_t host, FramebindEditorInfo *out);
+
+/* What the focused field's text is, for textContentType: a FRAMEBIND_CONTENT_*. The app gives it as
+ * an autofill hint. FRAMEBIND_CONTENT_NONE for a field with none, without a focused field and for a
+ * handle that names no host. A START_INPUT or RESTART_INPUT has TRAITS_CHANGED when it changed.
+ * Allocates nothing. */
+int32_t framebind_host_content_type(framebind_host_t host);
 
 /* One edit from the text system. op is a FRAMEBIND_EDIT_* code; units points to len UTF-16 units,
  * the text of a COMMIT or COMPOSE (null with len 0 is the empty text: a deletion, or a composition

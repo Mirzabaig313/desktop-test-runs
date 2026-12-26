@@ -22,6 +22,7 @@ use std::rc::Rc;
 use framebind_text::EditBuffer;
 
 use crate::animation::after;
+use crate::autofill::AutofillHint;
 use crate::editable::Editable;
 use crate::element::{ActionHandler, ElementId, MenuHandler, wipe};
 use crate::fling::{FlingAxis, FlingId};
@@ -128,6 +129,10 @@ pub struct InputConfig {
     /// from a key, from the keyboard's menu and from the platform's. True unless
     /// [`InputConfig::with_copy_allowed`] says otherwise. A secret keeps its own rules either way.
     pub copy_allowed: bool,
+    /// What the field holds, for the user's password manager to fill it; `None` unless
+    /// [`InputConfig::with_autofill`] says so, and then the platform's autofill is told nothing
+    /// about the field. A hint that does not [fit](AutofillHint::fits) the field is ignored.
+    pub autofill: Option<AutofillHint>,
 }
 
 impl InputConfig {
@@ -149,6 +154,7 @@ impl InputConfig {
             capitalize,
             read_only: false,
             copy_allowed: true,
+            autofill: None,
         }
     }
 
@@ -195,6 +201,17 @@ impl InputConfig {
         }
     }
 
+    /// With [`InputConfig::autofill`] set. Never hint a master password or a vault entry: the
+    /// autofill service the user chose learns that the field is on the screen, and may write into
+    /// it.
+    #[must_use]
+    pub const fn with_autofill(self, hint: AutofillHint) -> InputConfig {
+        InputConfig {
+            autofill: Some(hint),
+            ..self
+        }
+    }
+
     /// Whether the field refuses the menu action `action`, whoever asks for it: Copy and Cut where
     /// it [allows no copy](InputConfig::copy_allowed).
     pub(crate) fn refuses_menu(&self, action: MenuAction) -> bool {
@@ -205,7 +222,7 @@ impl InputConfig {
     /// ([`EditBuffer::new_secret`]). The field is a secret when either says so: a secret buffer
     /// under any other kind is a masked `Secret`, so the keyboard never gets a plain-text field
     /// it may show, suggest from or learn from (a `Secret` kind keeps its `revealed`). A secret
-    /// never asks for suggestions.
+    /// never asks for suggestions. An autofill hint that does not fit the field is left out.
     pub(crate) fn for_keyboard(self, secret_buffer: bool) -> InputConfig {
         let secret = self.kind.holds_secret(secret_buffer);
         let kind = match self.kind {
@@ -216,6 +233,9 @@ impl InputConfig {
         InputConfig {
             kind,
             suggestions: self.suggestions && !secret,
+            autofill: self
+                .autofill
+                .filter(|hint| hint.fits(self.kind, secret_buffer)),
             ..self
         }
     }
@@ -857,6 +877,10 @@ impl BuildCx<'_> {
                 std::mem::swap(&mut element.on_menu, &mut on_menu);
                 // A text input is a node of its own kind to accessibility.
                 tree.a11y_dirty = true;
+                // Another field from now on: a fill meant for the old one does not reach it.
+                if let Some(autofill) = tree.autofill.get_mut(&e) {
+                    autofill.id = None;
+                }
             }
         }
         // The replaced (or refused) values go with no borrow held: they are user closures.

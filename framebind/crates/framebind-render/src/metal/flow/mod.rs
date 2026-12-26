@@ -68,6 +68,12 @@ pub(crate) fn slot_ready(signalled: bool, state: BufferState) -> Result<bool, Re
     }
 }
 
+/// [`slot_ready`] for a wait whose end frees or trusts memory a command buffer cleared: an open buffer is
+/// not ready whatever the event says, since it can still end in an error.
+pub(crate) fn slot_ended(state: BufferState) -> Result<bool, RenderError> {
+    slot_ready(false, state)
+}
+
 /// Whether the GPU is done with a slot, from `ready`, the result of [`slot_ready`]: ready and
 /// failed slots are both done (a failed buffer has ended), only a slot still running is not.
 pub(crate) fn slot_idle(ready: &Result<bool, RenderError>) -> bool {
@@ -189,10 +195,17 @@ impl MetalLoop {
         self.committed > before
     }
 
-    /// Queues `uploads` after the ones no frame has encoded; whether any waits now.
+    /// Queues `uploads` after the ones no frame has encoded, their picture steps unchecked; whether
+    /// any waits now.
     pub(crate) fn queue(&mut self, uploads: Vec<TextureUpload>) -> bool {
         queue_uploads(&mut self.pending, uploads, MAX_TEXTURE_SIDE_PX);
         !self.pending.is_empty()
+    }
+
+    /// The uploads no frame has encoded, for the renderer to queue through the picture plan
+    /// (`RenderCore::queue_uploads`) and for a purge to take the releases out it carried out.
+    pub(crate) fn pending_mut(&mut self) -> &mut Vec<TextureUpload> {
+        &mut self.pending
     }
 
     fn skip(&mut self, ops: &mut impl MetalOps, warning: &'static str) -> FrameStats {

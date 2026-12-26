@@ -70,6 +70,18 @@ fn a_close_after_a_challenge_answers_nothing() {
 }
 
 #[test]
+fn a_close_reaches_a_challenged_call() {
+    let (fake, half) = vector_half();
+    let call = Running::send(&half, 1, keeping());
+    let task = fake.wait_started(1);
+    fake.challenge(task, 401, &[(KEPT, BASIC)]);
+    // With no flag set, only the reason the close records keeps the challenge's reply back: the
+    // task ends with the same cancel code either way.
+    half.close();
+    assert_eq!(call.code(), ErrorCode::Io.code());
+}
+
+#[test]
 fn a_challenge_with_a_refused_value_answers_io() {
     let (fake, half) = vector_half();
     let call = Running::send(&half, 1, keeping());

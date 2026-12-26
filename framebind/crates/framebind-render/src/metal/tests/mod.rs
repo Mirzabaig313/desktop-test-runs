@@ -8,6 +8,8 @@ mod heap;
 mod kinds;
 mod layer;
 mod msl;
+mod owed;
+mod pictures;
 mod pipelines;
 mod report;
 pub(crate) mod slots;
@@ -26,10 +28,11 @@ use objc2_metal::{
 
 use super::device::{Gpu, SharedBuffer};
 use super::encode::PushBlock;
+use super::flow::BufferState;
 use super::output::Output;
 use super::{
     MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED, METAL_WAIT_TIMED_OUT, Renderer, SKIP_VARIABLE,
-    Slot, skip_missing_device, skips_metal, wait_for_slot,
+    Slot, Until, skip_missing_device, skips_metal, wait_for_slot,
 };
 use crate::backend::{Atlas, RenderError, TextureUpload};
 use crate::color::Rgba;
@@ -86,6 +89,24 @@ pub(crate) fn with_short_waits<T>(f: impl FnOnce() -> T) -> T {
     SHORTENED_WAIT_MS.with(|wait| wait.set(Some(20)));
     let result = f();
     SHORTENED_WAIT_MS.with(|wait| wait.set(None));
+    result
+}
+
+thread_local! {
+    static TOLD_STATE: std::cell::Cell<Option<BufferState>> = const { std::cell::Cell::new(None) };
+}
+
+/// What a test under [`with_told_state`] has every command buffer's status read as.
+pub(super) fn told_state() -> Option<BufferState> {
+    TOLD_STATE.with(std::cell::Cell::get)
+}
+
+/// Runs `f` with the status of every command buffer read as `state` on this thread: a failure, or an
+/// end that does not come, which a healthy GPU does not give. The buffers themselves run.
+pub(super) fn with_told_state<T>(state: BufferState, f: impl FnOnce() -> T) -> T {
+    TOLD_STATE.with(|told| told.set(Some(state)));
+    let result = f();
+    TOLD_STATE.with(|told| told.set(None));
     result
 }
 
@@ -544,14 +565,14 @@ fn quad_off_surface() -> Scene {
 
 impl<O: Output> Renderer<O> {
     /// Drops the renderer as if the wait for the GPU had failed: nothing is wiped, and every
-    /// buffer and texture is leaked. By value, so nothing uses the renderer afterwards.
+    /// buffer and texture goes to `owed.rs`. By value, so nothing uses the renderer afterwards.
     pub(crate) fn drop_after_failed_wait(mut self) {
         // SAFETY: `idle` is false, so release drops nothing, and `self` is not used afterwards.
         unsafe { self.release(false, false) };
     }
 
     /// Drops the renderer as if the texture clear had not run to an end while the GPU is idle:
-    /// the buffers are wiped and dropped, the textures are leaked. By value, so nothing uses the
+    /// the buffers are wiped and dropped, the textures go to `owed.rs`. By value, so nothing uses the
     /// renderer afterwards.
     pub(crate) fn drop_after_failed_clear(mut self) {
         let idle = self.core.gpu_is_idle();
@@ -631,7 +652,7 @@ impl Renderer {
                 glass: None,
             })
         })?;
-        if !wait_for_slot(&self.core.gpu, &copied)? {
+        if !wait_for_slot(&self.core.gpu, &copied, Until::Signalled)? {
             // The copy may still write the buffer: leave it alive and unwiped.
             buffer.leak();
             return Err(RenderError::Device(METAL_WAIT_TIMED_OUT));

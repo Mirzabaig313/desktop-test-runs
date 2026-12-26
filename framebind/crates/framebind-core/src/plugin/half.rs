@@ -78,6 +78,12 @@ pub trait PlatformHalf: Send + Sync + 'static {
 
     /// On `framebind-plugin-control`, once, after the host closed: stop every piece of work of
     /// its own. Calls still pending were answered `HostGone`; later replies are dropped.
+    ///
+    /// A half that shows something outside the app's window takes it away before this returns. On
+    /// Windows, Linux and the Mac the process ends soon after, and the host waits for this call:
+    /// at most 500 ms for all the app's halves together, on their one thread, in the order the app
+    /// registered them, so a slow `close` uses up the time of the ones behind it. Android, the
+    /// iPhone and Mac Catalyst wait for nothing.
     fn close(&self) {}
 }
 

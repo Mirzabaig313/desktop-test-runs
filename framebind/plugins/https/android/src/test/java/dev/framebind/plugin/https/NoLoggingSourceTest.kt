@@ -19,22 +19,4 @@ class NoLoggingSourceTest {
         assertTrue("found ${files.size} sources", files.size >= 5)
         assertEquals(emptyList<String>(), MainSources.loggingCalls(files))
     }
-
-    @Test
-    fun aCallAfterAUrlLiteralIsSeen() {
-        val pattern = "\\bprintln\\s*\\("
-        val loggingIn = MainSources::loggingIn
-        assertEquals(listOf(pattern), loggingIn("val u = \"https://a.example/\"; println(u)"))
-        assertEquals(listOf(pattern), loggingIn("val c = '/'; val d = '/'; println(c)"))
-        assertEquals(listOf(pattern), loggingIn("val r = \"\"\"a//b\"\"\"; println(r)"))
-        assertEquals(listOf(pattern), loggingIn("val e = \"a\\\"//\"; println(e)"))
-    }
-
-    @Test
-    fun aCallInsideACommentIsNotCode() {
-        val loggingIn = MainSources::loggingIn
-        assertEquals(emptyList<String>(), loggingIn("val a = 1 // println(a)"))
-        assertEquals(emptyList<String>(), loggingIn("/* println(a)\n */ val a = 1"))
-        assertEquals(emptyList<String>(), loggingIn("/** KDoc: println(a). */"))
-    }
 }

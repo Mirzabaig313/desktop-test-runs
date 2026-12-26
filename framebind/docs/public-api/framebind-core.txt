@@ -58,6 +58,8 @@ announce/mod.rs: Urgency::Assertive
 announce/mod.rs: Urgency::Polite
 announce/mod.rs: enum Urgency
 announce/mod.rs: fn announce
+app/autofill.rs: App::autofill
+app/autofill.rs: App::autofill_fields
 app/host_settings.rs: App::drop_host_flings
 app/host_settings.rs: App::report_fling
 app/host_settings.rs: App::set_backdrop_blur_available
@@ -152,6 +154,31 @@ app/wipe.rs: App::take_purge_request
 app/wipe.rs: App::wipe_sensitive
 app/wipe.rs: App::wipe_text
 app/wipe.rs: fn wipe_sensitive
+autofill/mod.rs: AutofillField.bounds
+autofill/mod.rs: AutofillField.config
+autofill/mod.rs: AutofillField.focused
+autofill/mod.rs: AutofillField.hint
+autofill/mod.rs: AutofillField.id
+autofill/mod.rs: AutofillHint::City
+autofill/mod.rs: AutofillHint::Country
+autofill/mod.rs: AutofillHint::Email
+autofill/mod.rs: AutofillHint::FamilyName
+autofill/mod.rs: AutofillHint::GivenName
+autofill/mod.rs: AutofillHint::Name
+autofill/mod.rs: AutofillHint::NewPassword
+autofill/mod.rs: AutofillHint::OneTimeCode
+autofill/mod.rs: AutofillHint::Password
+autofill/mod.rs: AutofillHint::Phone
+autofill/mod.rs: AutofillHint::PostalCode
+autofill/mod.rs: AutofillHint::StreetAddress
+autofill/mod.rs: AutofillHint::Username
+autofill/mod.rs: AutofillHint::fits
+autofill/mod.rs: AutofillId::get
+autofill/mod.rs: AutofillId::new
+autofill/mod.rs: BuildCx::autofilled
+autofill/mod.rs: enum AutofillHint
+autofill/mod.rs: struct AutofillField
+autofill/mod.rs: struct AutofillId
 canvas/mod.rs: PaintRect.h
 canvas/mod.rs: PaintRect.w
 canvas/mod.rs: PaintRect.x
@@ -261,6 +288,14 @@ focus_handle/mod.rs: BuildCx::bind_focus_handle
 focus_handle/mod.rs: FocusHandle::focus
 focus_handle/mod.rs: FocusHandle::is_focused
 focus_handle/mod.rs: FocusHandle::new
+focus_handle/mod.rs: FocusTo::After
+focus_handle/mod.rs: FocusTo::Before
+focus_handle/mod.rs: FocusTo::FirstIn
+focus_handle/mod.rs: FocusTo::NextIn
+focus_handle/mod.rs: FocusTo::PreviousIn
+focus_handle/mod.rs: enum FocusTo
+focus_handle/mod.rs: fn move_focus
+focus_handle/mod.rs: fn move_focus_or_else
 focus_handle/mod.rs: struct FocusHandle
 gesture/mod.rs: Axis::Both
 gesture/mod.rs: Axis::Horizontal
@@ -485,6 +520,9 @@ lib.rs: use app::App
 lib.rs: use app::FrameOutput
 lib.rs: use app::reveal_focus_again
 lib.rs: use app::wipe_sensitive
+lib.rs: use autofill::AutofillField
+lib.rs: use autofill::AutofillHint
+lib.rs: use autofill::AutofillId
 lib.rs: use canvas::MAX_PAINTER_IMAGES
 lib.rs: use canvas::MAX_PAINTER_TEXTS
 lib.rs: use canvas::MAX_PAINTER_TEXT_CHARS
@@ -507,6 +545,9 @@ lib.rs: use fling::HostFling
 lib.rs: use fling::MAX_HOST_FLINGS
 lib.rs: use fling::host_fling
 lib.rs: use focus_handle::FocusHandle
+lib.rs: use focus_handle::FocusTo
+lib.rs: use focus_handle::move_focus
+lib.rs: use focus_handle::move_focus_or_else
 lib.rs: use framebind_layout::Align
 lib.rs: use framebind_layout::Dimension
 lib.rs: use framebind_layout::Direction
@@ -1278,6 +1319,7 @@ text_input/mod.rs: ImeText::Before
 text_input/mod.rs: ImeText::Range
 text_input/mod.rs: ImeText::Selected
 text_input/mod.rs: InputConfig.action
+text_input/mod.rs: InputConfig.autofill
 text_input/mod.rs: InputConfig.capitalize
 text_input/mod.rs: InputConfig.copy_allowed
 text_input/mod.rs: InputConfig.kind
@@ -1285,6 +1327,7 @@ text_input/mod.rs: InputConfig.read_only
 text_input/mod.rs: InputConfig.suggestions
 text_input/mod.rs: InputConfig::new
 text_input/mod.rs: InputConfig::with_action
+text_input/mod.rs: InputConfig::with_autofill
 text_input/mod.rs: InputConfig::with_capitalize
 text_input/mod.rs: InputConfig::with_copy_allowed
 text_input/mod.rs: InputConfig::with_kind
@@ -1406,6 +1449,7 @@ view/image.rs: ImageState::Shown
 view/image.rs: enum ImageFit
 view/image.rs: enum ImageState
 view/image.rs: struct Image
+view/keys.rs: BuildCx::on_arrow_key
 view/keys.rs: BuildCx::on_key
 view/keys.rs: BuildCx::on_menu_key
 view/merge.rs: BuildCx::set_merge_semantics
@@ -1452,6 +1496,7 @@ view/mod.rs: BuildCx::set_focus_group
 view/mod.rs: BuildCx::set_hit_outset
 view/mod.rs: BuildCx::set_on_top
 view/mod.rs: BuildCx::set_pass_through
+view/mod.rs: BuildCx::set_pinned
 view/mod.rs: BuildCx::set_scrollable
 view/mod.rs: BuildCx::text
 view/mod.rs: BuildCx::within

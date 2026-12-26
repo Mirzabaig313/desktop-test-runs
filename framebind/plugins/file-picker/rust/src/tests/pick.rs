@@ -3,9 +3,10 @@
 //! code, the request on the wire, and what `Debug` shows.
 
 use framebind_core::plugin::{CancelToken, PluginError};
+use framebind_test::TestApp;
 
 use super::{
-    HANG_GUARD, answering, app, calls, cancels, closed_reply, code, failing, fields, pick_and_wait,
+    HANG_GUARD, answering, calls, cancels, closed_reply, code, failing, fields, pick_and_wait,
     pick_on_worker, picker_with, reply_with, silent_picker,
 };
 use crate::{FilePicker, MAX_MESSAGE_BYTES, PickError, PickOptions};
@@ -77,7 +78,7 @@ fn a_second_pick_is_busy() {
 #[test]
 fn no_half_answers_unavailable() {
     // No platform half is registered, as on a platform with no half of this plugin.
-    let mut app = app();
+    let mut app = TestApp::bare();
     let picker = app.update(FilePicker::new);
     assert!(matches!(
         pick_and_wait(&picker),

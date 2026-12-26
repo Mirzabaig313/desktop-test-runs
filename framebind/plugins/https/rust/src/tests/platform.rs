@@ -8,7 +8,7 @@ use framebind_test::free_spy::watch;
 
 use super::decode::{REPLY_PREFIX, asked_by, expected_by, vector};
 use super::vectors::{
-    REQUEST_PREFIX, UNSENT_PREFIX, from_hex, limits_config, lines, request_named,
+    REQUEST_PREFIX, UNSENT_EXPECT, UNSENT_PREFIX, from_hex, limits_config, lines, request_named,
 };
 use super::{checked, encoded, vector_config};
 use crate::platform::{
@@ -31,22 +31,22 @@ const DEFAULT_CAP: u32 = MAX_BODY_BYTES as u32;
 
 /// The fields of a SEND request, owned, in the order of the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Fields {
-    host: String,
-    port: u32,
-    method: Method,
-    path: String,
-    headers: Vec<(String, Vec<u8>)>,
-    kept: Vec<String>,
-    connect_timeout_ms: u32,
-    deadline_ms: u32,
-    max_body_bytes: u32,
-    body: Option<Vec<u8>>,
+pub(super) struct Fields {
+    pub(super) host: String,
+    pub(super) port: u32,
+    pub(super) method: Method,
+    pub(super) path: String,
+    pub(super) headers: Vec<(String, Vec<u8>)>,
+    pub(super) kept: Vec<String>,
+    pub(super) connect_timeout_ms: u32,
+    pub(super) deadline_ms: u32,
+    pub(super) max_body_bytes: u32,
+    pub(super) body: Option<Vec<u8>>,
 }
 
 /// A `method` request to `api.example.com` on port 443 for `path`, with the default
 /// configuration's limits and nothing else.
-fn to(method: Method, path: &str) -> Fields {
+pub(super) fn to(method: Method, path: &str) -> Fields {
     Fields {
         host: "api.example.com".to_owned(),
         port: 443,
@@ -62,7 +62,7 @@ fn to(method: Method, path: &str) -> Fields {
 }
 
 /// `fields` with the headers `headers`.
-fn with_headers(fields: Fields, headers: &[(&str, &[u8])]) -> Fields {
+pub(super) fn with_headers(fields: Fields, headers: &[(&str, &[u8])]) -> Fields {
     Fields {
         headers: headers
             .iter()
@@ -74,7 +74,7 @@ fn with_headers(fields: Fields, headers: &[(&str, &[u8])]) -> Fields {
 
 /// The request each request line's comment states, field by field, written from the comment and
 /// not from the encoder.
-fn stated(name: &str) -> Option<Fields> {
+pub(super) fn stated(name: &str) -> Option<Fields> {
     let items = "/v1/items/7";
     Some(match name {
         "request-get-no-body" => to(Method::Get, "/v1/items?limit=10"),
@@ -184,7 +184,7 @@ fn write_raw(version: u8, method: u8, fields: &Fields) -> Vec<u8> {
 }
 
 /// `fields` in the request layout, version 1.
-fn write(fields: &Fields) -> Vec<u8> {
+pub(super) fn write(fields: &Fields) -> Vec<u8> {
     write_raw(1, method_byte(fields.method), fields)
 }
 
@@ -205,7 +205,7 @@ fn header_count_at(fields: &Fields) -> usize {
 }
 
 /// The allowed hosts of the file's default configuration.
-fn vector_hosts() -> AllowedHosts {
+pub(super) fn vector_hosts() -> AllowedHosts {
     AllowedHosts::new(&["api.example.com", "api.example.com:8443"]).expect("valid entries")
 }
 
@@ -222,7 +222,7 @@ fn check_of(fields: &Fields) -> Result<(), Refusal> {
 }
 
 /// The `name => hex` lines whose name starts with `prefix`.
-fn lines_starting(prefix: &str) -> Vec<(&'static str, &'static str)> {
+pub(super) fn lines_starting(prefix: &str) -> Vec<(&'static str, &'static str)> {
     let found: Vec<_> = lines()
         .into_iter()
         .filter(|(name, _)| name.starts_with(prefix))
@@ -269,14 +269,19 @@ fn the_encoders_output_decodes_to_the_same_fields() {
 }
 
 #[test]
-fn every_unsent_vector_is_refused_as_a_path() {
+fn every_unsent_vector_is_refused_by_its_fault() {
     let hosts = vector_hosts();
     let unsent = lines_starting(UNSENT_PREFIX);
-    assert_eq!(unsent.len(), 6);
+    assert_eq!(unsent.len(), 7);
     for (name, hex) in unsent {
         let bytes = from_hex(hex);
         let request = decode_request(&bytes).unwrap_or_else(|r| panic!("{name}: {r:?}"));
-        assert_eq!(request.check(&hosts), Err(Refusal::Path), "{name}");
+        let refusal = if name == UNSENT_EXPECT {
+            Refusal::Header
+        } else {
+            Refusal::Path
+        };
+        assert_eq!(request.check(&hosts), Err(refusal), "{name}");
     }
 }
 
@@ -468,7 +473,7 @@ fn each_header_rule_is_checked() {
     let long = vec![b'v'; MAX_HEADER_BYTES - 3];
     assert_eq!(check_of(&get(&[("X-A", &long)])), Ok(()));
     let over = vec![b'v'; MAX_HEADER_BYTES - 2];
-    let cases: [&[(&str, &[u8])]; 15] = [
+    let cases: [&[(&str, &[u8])]; 16] = [
         &[("", b"v")],
         &[("X A", b"v")],
         &[("X:A", b"v")],
@@ -482,6 +487,7 @@ fn each_header_rule_is_checked() {
         &[("content-length", b"1")],
         &[("Transfer-Encoding", b"chunked")],
         &[("CONNECTION", b"close")],
+        &[("eXpect", b"100-continue")],
         &[("X-A", b"1"), ("x-a", b"2")],
         &[("X-A", &over)],
     ];
@@ -601,6 +607,23 @@ fn allowed_hosts_take_the_configurations_grammar() {
             Err(ConfigError::BadHost),
             "{entries:?}"
         );
+    }
+}
+
+#[test]
+fn a_pair_is_allowed_by_its_exact_host_and_port() {
+    let hosts = AllowedHosts::new(&["a.example", "b.example:8443"]).expect("valid entries");
+    assert!(hosts.allows("a.example", 443) && hosts.allows("b.example", 8_443));
+    for (host, port) in [
+        ("a.example", 8_443),
+        ("b.example", 443),
+        ("b.example", 8_443 + 65_536),
+        ("A.example", 443),
+        ("a.example.", 443),
+        ("x.a.example", 443),
+        ("", 443),
+    ] {
+        assert!(!hosts.allows(host, port), "{host} {port}");
     }
 }
 

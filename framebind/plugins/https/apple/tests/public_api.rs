@@ -6,9 +6,8 @@
 #[path = "../../../../crates/framebind-core/tests/surface/mod.rs"]
 mod surface;
 
-/// Every path the crate root exports, on Apple systems (elsewhere it exports nothing). A removed
-/// or renamed item fails to compile here; `surface` records the methods too.
-#[cfg(target_vendor = "apple")]
+/// Every path the crate root exports, the same on every target. A removed or renamed item fails
+/// to compile here; `surface` records the methods too.
 #[expect(
     unused_imports,
     reason = "a compile-time check that each public path still exists"

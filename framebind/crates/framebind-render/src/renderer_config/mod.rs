@@ -324,9 +324,15 @@ impl RendererConfig {
         self
     }
 
-    /// With the lab override allowed or not. Allowed, the host reads the lab property
-    /// (`debug.framebind.renderer` on Android) and lets it change this config; not allowed, the
-    /// property is never read. An app that ships to users leaves it off.
+    /// With the lab override allowed or not. Allowed, the host reads its lab channel and lets it
+    /// change this config: the system property `debug.framebind.renderer` on Android, the launch
+    /// argument `--lab` on the iPhone and the Mac, the variable `FRAMEBIND_RENDERER` on Windows
+    /// and Linux. Not allowed, the channel is never read.
+    ///
+    /// Others can use the channel. On a Mac any unsandboxed process of the user can pass `--lab`.
+    /// A lab root (`AppConfig::with_lab_root` of `framebind-host`) replaces the app's normal
+    /// root, so an unlock screen there is skipped unless the lab root builds it too. An app that
+    /// ships to users leaves the override off.
     #[must_use]
     pub const fn with_lab_override(mut self, allowed: bool) -> RendererConfig {
         self.lab_override = allowed;

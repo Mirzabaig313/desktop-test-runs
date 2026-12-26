@@ -27,16 +27,26 @@ framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # boundary, and the plugin queue's payloads.
 zeroize.workspace = true
 
+# The Windows page lock: `VirtualLock` and `VirtualUnlock`, the page size, and the working set's
+# calls that raise its bound (`page_lock/windows.rs`). Windows only, at the workspace's pin.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",               # HANDLE, which the working set's calls take (types only)
+    "Win32_System_Memory",            # VirtualLock, VirtualUnlock
+    "Win32_System_SystemInformation", # GetSystemInfo, the page size
+    "Win32_System_Threading",         # GetCurrentProcess, Get/SetProcessWorkingSetSize
+] }
+
 [dev-dependencies]
 # Host tests run the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
 # The plugin queue's tests build a button.
 framebind-widgets = { path = "../framebind-widgets" }
 
-# `tests/half_secrets.rs` counts the blocks freed holding a sensitive marker (`free_spy`), in a
-# test binary of its own: the unit tests' binary installs the counting allocator. Not on Android:
-# the test runs on the build machine, and the NDK clippy line would compile `framebind-test`,
-# whose `thread_local!` clippy misreads there.
+# `tests/half_secrets.rs` and `tests/autofill_secrets.rs` count the blocks freed holding a
+# sensitive marker (`free_spy`), each in a test binary of its own: the unit tests' binary installs
+# the counting allocator. Not on Android: the tests run on the build machine, and the NDK clippy
+# line would compile `framebind-test`, whose `thread_local!` clippy misreads there.
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
 framebind-test = { path = "../framebind-test" }
 

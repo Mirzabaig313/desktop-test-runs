@@ -5,10 +5,11 @@
 //! the UI thread or on a blocking caller's thread. Its Kotlin twin is `plugin-control`.
 //!
 //! One `Mutex` guards the jobs, the count of queued cancels, whether the thread lives and
-//! `closed`; one `Condvar` wakes the thread. The look at the queue and the decision to end are
-//! one step under that lock, and a push that finds the thread live counts on that look, so no
-//! job is stranded. No job runs or drops under the lock, and the lock is never held with a
-//! pool's, the bridge's or a token's.
+//! `closed`; one `Condvar` wakes the thread, and another one the host's close, which waits a
+//! bounded time for the thread's end ([`Control::wait_until_ended`]). The look at the queue and
+//! the decision to end are one step under that lock, and a push that finds the thread live counts
+//! on that look, so no job is stranded. No job runs or drops under the lock, and the lock is never
+//! held with a pool's, the bridge's or a token's.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -58,12 +59,26 @@ struct ControlShared {
     state: Mutex<ControlState>,
     /// Wakes the idle thread: a pushed job, and the close.
     work: Condvar,
+    /// Wakes the close's wait: `live` turned false, whichever way the thread ended.
+    ended: Condvar,
     keep_alive: Duration,
     #[cfg(test)]
     handles: Mutex<Vec<thread::JoinHandle<()>>>,
     /// Set by `Control::refuse_thread_starts`: every later thread start is refused.
     #[cfg(test)]
     refuse_starts: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    seams: Mutex<Seams>,
+}
+
+/// The tests' seams, each run at a point production passes too.
+#[cfg(test)]
+#[derive(Default)]
+struct Seams {
+    /// A close found the thread live and is about to wait for its end.
+    in_close_wait: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The thread is marked live and the OS is about to be asked for it.
+    before_start: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Default)]
@@ -77,6 +92,19 @@ struct ControlState {
     /// The thread was started and has not ended.
     live: bool,
     closed: bool,
+    /// The OS refused the thread for the last jobs: the halves' `close` never runs.
+    refused_close: bool,
+}
+
+/// How the wait of a host's close ended ([`Control::wait_until_ended`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CloseEnd {
+    /// Every job ran, each half's `close` among them, or there was none.
+    Ran,
+    /// The bound passed with a hook still running.
+    Late,
+    /// The OS refused the thread, so no half's `close` ran.
+    Refused,
 }
 
 impl Control {
@@ -86,11 +114,14 @@ impl Control {
             shared: Arc::new(ControlShared {
                 state: Mutex::default(),
                 work: Condvar::new(),
+                ended: Condvar::new(),
                 keep_alive,
                 #[cfg(test)]
                 handles: Mutex::default(),
                 #[cfg(test)]
                 refuse_starts: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                seams: Mutex::default(),
             }),
         }
     }
@@ -140,6 +171,25 @@ impl Control {
         self.wake_or_start(state);
     }
 
+    /// After [`close`](Control::close): waits at most `bound` until the thread ran its last job
+    /// and ended. It returns at once when no thread lives: no job was queued, or the OS refused the
+    /// thread. A job that panics ends as one that returns.
+    pub(super) fn wait_until_ended(&self, bound: Duration) -> CloseEnd {
+        #[cfg(test)]
+        self.at_close_wait();
+        let state = self.shared.lock();
+        let (state, _) = self
+            .shared
+            .ended
+            .wait_timeout_while(state, bound, |state| state.live)
+            .unwrap_or_else(PoisonError::into_inner);
+        match (state.live, state.refused_close) {
+            (true, _) => CloseEnd::Late,
+            (false, true) => CloseEnd::Refused,
+            (false, false) => CloseEnd::Ran,
+        }
+    }
+
     /// Wakes the thread when it lives (it looks at the queue under the lock before it waits
     /// or ends), or starts it.
     fn wake_or_start(&self, mut state: MutexGuard<'_, ControlState>) {
@@ -168,6 +218,7 @@ impl Control {
             Ok(handle) => self.keep_handle(handle),
             Err(_) => {
                 let dropped = self.shared.lock().refused_start();
+                self.shared.ended.notify_all();
                 dropped.into_iter().for_each(drop_job);
             }
         }
@@ -179,6 +230,8 @@ impl Control {
         &self,
         body: impl FnOnce() + Send + 'static,
     ) -> std::io::Result<thread::JoinHandle<()>> {
+        #[cfg(test)]
+        self.at_start();
         #[cfg(test)]
         if self
             .shared
@@ -209,6 +262,7 @@ impl ControlState {
         self.live = false;
         let jobs = std::mem::take(&mut self.jobs);
         if self.closed {
+            self.refused_close = true;
             self.cancels = 0;
             return jobs;
         }
@@ -259,12 +313,13 @@ impl ControlShared {
             timed_out = waited.timed_out();
         }
         drop(state);
+        self.ended.notify_all();
         std::mem::forget(live);
     }
 }
 
-/// Marks the thread ended if it unwinds, so the next push starts another. Nothing here
-/// unwinds outside tests: every job runs in `catch_unwind`.
+/// Marks the thread ended if it unwinds, so the next push starts another and no close waits for
+/// it. Nothing here unwinds outside tests: every job runs in `catch_unwind`.
 struct LiveFlag<'a> {
     shared: &'a ControlShared,
 }
@@ -272,6 +327,7 @@ struct LiveFlag<'a> {
 impl Drop for LiveFlag<'_> {
     fn drop(&mut self) {
         self.shared.lock().live = false;
+        self.shared.ended.notify_all();
     }
 }
 
@@ -323,6 +379,30 @@ impl Control {
         self.shared
             .refuse_starts
             .store(refuse, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Runs `seam` each time a close finds the thread live, before it waits for its end.
+    pub(crate) fn seam_in_close_wait(&self, seam: impl Fn() + Send + Sync + 'static) {
+        lock(&self.shared.seams).in_close_wait = Some(Arc::new(seam));
+    }
+
+    /// Runs `seam` each time a thread is marked live, before the OS is asked for it.
+    pub(crate) fn seam_before_start(&self, seam: impl Fn() + Send + Sync + 'static) {
+        lock(&self.shared.seams).before_start = Some(Arc::new(seam));
+    }
+
+    fn at_close_wait(&self) {
+        let seam = lock(&self.shared.seams).in_close_wait.clone();
+        if let Some(seam) = seam.filter(|_| self.shared.lock().live) {
+            seam();
+        }
+    }
+
+    fn at_start(&self) {
+        let seam = lock(&self.shared.seams).before_start.clone();
+        if let Some(seam) = seam {
+            seam();
+        }
     }
 
     /// Jobs queued now.

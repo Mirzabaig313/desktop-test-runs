@@ -9,13 +9,10 @@
 //! framebind_apple::app!(|| {
 //!     use framebind_apple::AppConfig;
 //!     use framebind_plugin_https_apple::{DEFAULT_CONCURRENCY, HttpsHalf};
-//!     let config = AppConfig::new(root);
-//!     // An entry the grammar refuses is the app's own error: no half, and the channel answers
-//!     // `Unavailable`.
-//!     match HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY) {
-//!         Ok(half) => config.platform_half(half),
-//!         Err(_) => config,
-//!     }
+//!     // The hosts are constants, so `expect` stops a misspelt one at the first start.
+//!     let https = HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY)
+//!         .expect("each host is a name, or a name and a port");
+//!     AppConfig::new(root).platform_half(https)
 //! });
 //! ```
 //!
@@ -64,22 +61,20 @@
 //! cannot be wiped; the half wipes its own copies and the reply it builds, and lends the body
 //! to the platform with no copy, wiping it when the platform lets go. Nothing is logged.
 //!
-//! Off Apple systems the crate builds and exports nothing; its engine and its tests, with a
-//! fake session, run on every host.
+//! Off Apple systems the crate builds with the same names, and its half answers every call as
+//! with no half (`PluginError::Missing`); its engine and its tests, with a fake session, run on
+//! every host.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
-// Off Apple systems no half is made outside the tests: the public constructors need the
-// platform's session.
 #[cfg_attr(
     not(any(test, target_vendor = "apple")),
-    expect(dead_code, reason = "off Apple systems only the tests make a half")
+    expect(
+        dead_code,
+        reason = "off Apple systems only the tests have a session, which reports a task's events"
+    )
 )]
 mod engine;
-#[cfg_attr(
-    not(any(test, target_vendor = "apple")),
-    expect(dead_code, reason = "off Apple systems only the tests make a half")
-)]
 mod half;
 #[cfg(all(target_vendor = "apple", framebind_lab))]
 #[expect(
@@ -94,8 +89,8 @@ mod lab_anchor;
 )]
 mod session;
 
-#[cfg(target_vendor = "apple")]
-pub use half::{ALLOWED_HOSTS_INFO_KEY, DEFAULT_CONCURRENCY, HttpsHalf, MAX_CONCURRENCY};
+pub use framebind_plugin_https::platform::{DEFAULT_CONCURRENCY, MAX_CONCURRENCY};
+pub use half::{ALLOWED_HOSTS_INFO_KEY, HttpsHalf};
 
 #[cfg(test)]
 mod tests;

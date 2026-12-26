@@ -11,9 +11,10 @@
 #                          [--raw <file>]
 #       Scenarios: launch, settled, rest, background, page:<list|gestures|motion|text|fields|
 #       plugins|drawing|widgets|widgets-stepped|list-gpu|feed|sheets|sheets-island|transition|
-#       https|images>, return:list, battery, size, all (every one but battery, return:list,
-#       page:list-gpu, page:feed, page:sheets, page:sheets-island, page:transition,
-#       page:https and page:images).
+#       https|images|mixed|refresh|grid|sections>, return:list, battery, size, all (every one but
+#       battery, return:list, page:list-gpu, page:feed, page:sheets, page:sheets-island,
+#       page:transition, page:https, page:images, page:mixed, page:refresh, page:grid and
+#       page:sections).
 #       An arm of an A/B stage, as battery-ab.sh's arms: the gallery in --apps may carry one
 #       renderer switch, `gallery:<key>=<value>` (for example `--apps gallery:picture_atlas=1,compose`),
 #       added to the gallery's renderer value in every scenario of the run; the key is lower-case
@@ -129,6 +130,19 @@
 # has such a line, and the twin's, the same line under the tag ComposeTwin, in this scenario.
 # Both become the information rows images_lines, images_decodes, images_decode_p50_us, images_decode_p95_us,
 # images_bytes_held_max and images_evictions.
+#
+# The Lists page's screens (page:mixed, page:refresh, page:grid and page:sections, 2026-12-26; the
+# lists plan, docs/plans/2026-12-11-essentials-lists.md): a list of rows of mixed heights, pull to
+# refresh, a grid of three columns and a list with sticky headers. The gallery is opened as a user
+# opens them, "Lists" on Home and then the screen's row, both by label; the Compose twin starts on
+# the screen alone with `--es open <name>` (the platform-views and Flutter twins have none and are
+# refused). So the gallery holds Home and the Lists page under the screen, which draw nothing while
+# they are covered. The UI dump must hold "Note 1", "Row 1", "Tile 1" with "Tile 9", or
+# "Today, 09:00" (the Lists page itself shows tiles 1 to 6). Every window is 40 s. Mixed, grid and sections: page:list's ten flings, all forward. Refresh: ten pulls
+# 4 s apart at the list's top, each a drag from 30% to 70% of the height over 400 ms, which starts
+# a refresh of 1.5 s that ends before the next pull. The gallery's spinner steps 8 times a second
+# where Material's indicator draws every frame, so the frame rows of page:refresh get no verdict
+# ("design differs: stepped against every frame"). None is part of `all`.
 #
 # The first frame after a return (return:list, 2026-12-10, part S task 19, G1 and G5): launch, open
 # the List page, send the app Home, wait RETURN_AWAY_S (10 s: past the gallery's wipe and purge on
@@ -1058,7 +1072,7 @@ median_range() {
 # - At rest and in the background the interval rows and cpu_ms_per_frame are information;
 #   frames presented (floor 1) and the CPU rows are judged. On pages frames are information.
 # - "design differs", in this order, on the rows they concern: the widgets pages' frame rows
-#   (dialog layer not polled); the interval rows of self-paced pages (self-paced content); the
+#   (dialog layer not polled) and page:refresh's (a stepped spinner); the interval rows of self-paced pages (self-paced content); the
 #   interval rows when input_clock differs between sides or runs or any run has unexplained gaps
 #   (clock differs); the interval and per-frame rows when render rates differ by more than 10%
 #   (refresh rate); missed and p99 rows when slow_at_burst_start differs (rest length) or when
@@ -1169,6 +1183,7 @@ summarise() {
             else if (!same_cond) v = "— (conditions differ between apps)"
             else if (nos[set] > 1) v = "— (OS builds differ)"
             else if (sc ~ /^page:widgets/ && frame_row(m)) v = "design differs: dialog layer"
+            else if (sc == "page:refresh" && frame_row(m)) v = "design differs: stepped against every frame"
             else if (bm_ ~ /^gpu_p[0-9]+_ms$/) v = "design differs: measured differently"
             else if (selfp[set] && interval) v = "design differs: self-paced content"
             else if (interval && (nclock[set, pre] > 1 || gaps[set, pre] || ((set, pre, "0") in cv))) v = "design differs: clock differs"
@@ -1192,7 +1207,7 @@ summarise() {
               v = verdict_of(medv[kn], sprv[kn], medv[kf], sprv[kf], fl)
               if (bm_ ~ /^(pss_kb|egl_mtrack_kb|gl_mtrack_kb|gpu_bytes)$/) v = v "; hardware acceleration differs"
               if (sc == "page:plugins") v = v "; plugin channel against direct calls"
-              if (sc == "page:widgets" && bm_ ~ /^cpu_/) v = v "; design differs: stepped against every frame"
+              if ((sc == "page:widgets" || sc == "page:refresh") && bm_ ~ /^cpu_/) v = v "; design differs: stepped against every frame"
               if ((sc == "page:gestures" || (sc == "page:list" && pre == "w2_")) && (frame_row(m) || bm_ ~ /^cpu_/)) v = v "; pressed state differs"
             }
           }
@@ -1707,6 +1722,12 @@ check_third_app() {
           return 1
         fi
         ;;
+      page:mixed | page:refresh | page:grid | page:sections)
+        if uses_flutter; then
+          echo "error: the Flutter twin has no Lists screens; $sc runs against Compose (--apps gallery,compose)" >&2
+          return 1
+        fi
+        ;;
       page:list-gpu)
         if uses_flutter; then
           echo "error: Flutter has no gfxinfo (HWUI draws none of its frames), so page:list-gpu has no Flutter side" >&2
@@ -1714,16 +1735,27 @@ check_third_app() {
         fi
         ;;
       *)
-        echo "error: the $name app has no '$sc' scenario; its scenarios are launch, settled, rest, background, page:list, return:list, page:feed, page:sheets, page:sheets-island (Compose only), page:transition, page:https (Compose only), page:images (Compose only), page:list-gpu (Compose and the platform-views twin, not Flutter), battery, size" >&2
+        echo "error: the $name app has no '$sc' scenario; its scenarios are launch, settled, rest, background, page:list, return:list, page:feed, page:sheets, page:sheets-island (Compose only), page:transition, page:https (Compose only), page:images (Compose only), page:mixed, page:refresh, page:grid, page:sections (Compose only), page:list-gpu (Compose and the platform-views twin, not Flutter), battery, size" >&2
         return 1
         ;;
     esac
   done
 }
-# page:feed, page:sheets, page:sheets-island and page:transition have no counterpart in the
-# platform-views twin (it has Home, List and Fields only): refuses a run of the scenarios $1 that
+# page:feed, page:sheets, page:sheets-island, page:transition, page:https, page:images and the Lists
+# page's screens have no counterpart in the platform-views twin (it has Home, List and Fields only): refuses a run of the scenarios $1 that
 # names one of them together with it. Prints why.
 check_heavy_page_apps() {
+  local sc
+  for sc in $1; do
+    if [ -n "$(lists_row_label "${sc#page:}")" ]; then
+      case " $APPS " in
+        *" twin "*)
+          echo "error: the platform-views twin has no Lists screens; $sc runs against Compose (--apps gallery,compose)" >&2
+          return 1
+          ;;
+      esac
+    fi
+  done
   case " $1 " in
     *" page:images "*)
       case " $APPS " in
@@ -2085,6 +2117,18 @@ input_images() {
     if [ $((i % 2)) -eq 0 ]; then fling || return 1; else fling_down || return 1; fi
   done
 }
+# The Pull to refresh screen's pulls, ten 4 s apart, each at the list's top (nothing scrolls it):
+# down from 30% to 70% of the height over 400 ms, more than twice what starts a refresh.
+REFRESH_FROM_PERCENT=30
+REFRESH_TO_PERCENT=70
+REFRESH_PULL_MS=400
+input_refresh() {
+  local i x="$((SCREEN_W / 2))"
+  for ((i = 0; i < 10; i++)); do
+    at_offset $((i * 4))
+    drag "$x" "$((SCREEN_H * REFRESH_FROM_PERCENT / 100))" "$x" "$((SCREEN_H * REFRESH_TO_PERCENT / 100))" "$REFRESH_PULL_MS" || return 1
+  done
+}
 input_list_second() {
   at_offset 0
   tap_label "Row 3" || return 1
@@ -2239,19 +2283,36 @@ page_lab_key() {
     images) echo images ;;
   esac
 }
-# Launches app $1 on page $2: the twins' extra for a heavy page (launch_app stops the app first,
+# The label of the Lists page's row that opens the gallery's screen of page $1 (the `LABEL` of
+# crates/framebind-gallery/src/lists/<name>.rs), empty for any other page. The Compose twin opens
+# the same screen through the intent extra `--es open <page>`.
+lists_row_label() {
+  case "$1" in
+    mixed) echo "Mixed heights" ;;
+    refresh) echo "Pull to refresh" ;;
+    grid) echo "Grid" ;;
+    sections) echo "Sections" ;;
+  esac
+}
+# Launches app $1 on page $2: the twins' extra for a heavy page or a Lists screen (launch_app stops the app first,
 # and the extra is read once at activity start), the platform-views twin's stepped flag, else a
-# plain start (the gallery's heavy pages open through the renderer property).
+# plain start (the gallery's heavy pages open through the renderer property, its Lists screens by
+# their labels: open_lists_screen).
 launch_page() {
   if [ "$2" = widgets-stepped ] && [ "$1" = twin ]; then
     launch_app --ez stepped true
-  elif [ -n "$(page_lab_key "$2")" ] && [ "$1" != gallery ]; then
+  elif [ -n "$(page_lab_key "$2")$(lists_row_label "$2")" ] && [ "$1" != gallery ]; then
     launch_app --es open "$2"
   else
     launch_app
   fi
 }
-# Stops unless the screen shows heavy page $1.
+# Opens the gallery's screen of page $1 from Home: the Lists page, then the screen's row.
+open_lists_screen() {
+  open_page Lists || return 1
+  open_page "$(lists_row_label "$1")"
+}
+# Stops unless the screen shows heavy page or Lists screen $1.
 check_page_shown() {
   case "$1" in
     feed) check_shown feed "Card 1" ;;
@@ -2259,6 +2320,11 @@ check_page_shown() {
     sheets-island) check_shown "island sheets page" Done ;;
     transition) check_shown feed "Card 1" Open ;;
     images) check_shown "Images page" "$IMAGES_HERO" ;;
+    mixed) check_shown "Mixed heights screen" "Note 1" ;;
+    refresh) check_shown "Pull to refresh screen" "Row 1" ;;
+    # Not "Tile 1" alone: the fixed grid on the Lists page holds tiles 1 to 6.
+    grid) check_shown "Grid screen" "Tile 1" "Tile 9" ;;
+    sections) check_shown "Sections screen" "Today, 09:00" ;;
   esac
 }
 # Sheets: resolves "Done", taps it, takes a second dump (the dialog is another window, so its
@@ -2316,12 +2382,16 @@ input_transition() {
 # Per page, one line: the label that opens it, the window in seconds, the input, the bursts it
 # starts (a hold adds one more rest, counted from its record), whether the page draws on its own
 # (self-paced: one tick a second on Plugins, the caret blinking every 500 ms on Fields, the
-# stepped spinner and bar) and whether the window flings (spec 5.2 row 9).
+# stepped spinner and bar, the refresh indicator) and whether the window flings (spec 5.2 row 9).
 page_attrs() {
   case "$1" in
     list) echo "List 40 input_list 10 0 1" ;;
     feed) echo "Feed 40 input_feed 10 0 1" ;;
     images) echo "Images 40 input_images 10 0 1" ;;
+    mixed) echo "Mixed 40 input_list 10 0 1" ;;
+    refresh) echo "Refresh 40 input_refresh 10 1 0" ;;
+    grid) echo "Grid 40 input_list 10 0 1" ;;
+    sections) echo "Sections 40 input_list 10 0 1" ;;
     sheets) echo "Sheets 40 input_sheets 20 0 0" ;;
     sheets-island) echo "Sheets 40 input_sheets 20 0 0" ;;
     transition) echo "Transition 40 input_transition 20 0 0" ;;
@@ -2351,6 +2421,9 @@ scenario_page() {
   if [ "$name" = text ]; then
     resolve_labels Text || return 1
   elif [ -n "$(page_lab_key "$name")" ]; then
+    check_page_shown "$name" || return 1
+  elif [ -n "$(lists_row_label "$name")" ]; then
+    if [ "$app" = gallery ]; then open_lists_screen "$name" || return 1; fi
     check_page_shown "$name" || return 1
   else
     open_page "$label" || return 1

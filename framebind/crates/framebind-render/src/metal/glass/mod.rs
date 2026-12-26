@@ -42,10 +42,8 @@ use objc2_metal::{
     MTLCommandBuffer, MTLDevice, MTLGPUFamily, MTLPixelFormat, MTLSamplerState, MTLTexture,
 };
 
-use super::atlas::encode_clear;
 use super::device::{Device, apple_family};
 use super::encode::EncodeFrame;
-use super::leak;
 use super::pipelines::PipelineState;
 use crate::backend::RenderError;
 use crate::damage::FrameFacts;
@@ -104,8 +102,7 @@ pub(crate) struct GlassPass {
     targets: [Option<LayerTarget>; MAX_GLASS_LAYERS],
     /// The page the backdrops are drawn on.
     page: Option<PageTarget>,
-    /// Textures no later frame uses, to be zeroed by the frame being drawn and dropped once it is
-    /// committed.
+    /// Textures no later frame uses, until the renderer takes them ([`GlassPass::retired`]).
     retired: Vec<Texture>,
     /// The last frame's glass surfaces, those over a secret apart.
     surfaces: MarkedSurfaces,
@@ -394,22 +391,15 @@ impl GlassPass {
         )
     }
 
-    /// Encodes the zeroing of the textures this frame let go into `command_buffer`, the frame's own:
-    /// nothing in the frame reads them.
-    pub(crate) fn encode_retired(
-        &self,
-        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    ) -> Result<(), RenderError> {
-        self.retired
-            .iter()
-            .try_for_each(|texture| encode_clear(command_buffer, texture))
+    /// The textures no later frame uses, for the renderer to zero and then free. They are the caller's
+    /// once taken.
+    pub(crate) fn retired(&mut self) -> &mut Vec<Texture> {
+        &mut self.retired
     }
 
-    /// The frame was committed: its keys hold, and the targets it let go are dropped (the command
-    /// buffer retains them until it has zeroed them).
+    /// The frame was committed: its keys hold.
     pub(crate) fn frame_committed(&mut self) {
         self.keys.commit();
-        self.retired.clear();
     }
 
     /// Forgets every backdrop's key, keeping the targets: the next frame blurs each again.
@@ -480,30 +470,9 @@ impl GlassPass {
         !self.retired.is_empty() || self.held().next().is_some()
     }
 
-    /// Drops the targets that were let go, once the command buffer that zeroes them is committed.
-    pub(crate) fn drop_retired(&mut self) {
-        self.retired.clear();
-    }
-
-    /// Encodes the zeroing of every target, for the renderer's drop.
-    pub(crate) fn encode_release(
-        &self,
-        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    ) -> Result<(), RenderError> {
-        self.held()
-            .chain(&self.retired)
-            .try_for_each(|texture| encode_clear(command_buffer, texture))
-    }
-
-    /// Keeps every texture alive for good, for a GPU that may still use them: one more reference to each
-    /// that is never released.
-    pub(crate) fn leak_textures(&self) {
-        let mut count = 0;
-        for texture in self.held().chain(&self.retired) {
-            std::mem::forget(texture.clone());
-            count += 1;
-        }
-        leak::note(count);
+    /// Every texture the pass has: those in use and those let go.
+    pub(crate) fn all_textures(&self) -> impl Iterator<Item = &Texture> {
+        self.held().chain(&self.retired)
     }
 }
 

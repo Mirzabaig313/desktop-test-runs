@@ -18,6 +18,7 @@ use super::physics::{LastMove, Scroll};
 use super::{BuildSemantics, Inset, RowCall, ScrollBar, ScrollView, Size, finite};
 use crate::focus_ring::focus_ring;
 use crate::look::theme_source;
+use crate::refresh::Pull;
 
 /// The scroll state shared by the view's handlers, effects and ticker, and the offset signals.
 struct Shared {
@@ -46,21 +47,27 @@ struct Shared {
     env_fling: Signal<FlingConfig>,
     /// The phase told to the app's listener, if it set one.
     phase: PhaseReport,
+    /// The pull to refresh, when the view has one ([`ScrollView::refresh`]).
+    pull: Option<Rc<Pull>>,
 }
 
 impl Shared {
     /// The state of a view bound to `offset` (or to an offset signal of its own), at the
     /// offset it holds now, flinging along its axis under `env_fling` (`Env::fling`), telling
-    /// its phase to `on_phase`.
+    /// its phase to `on_phase` and its pulls to `pull`.
     fn new(
         offset: Option<Signal<f32>>,
         horizontal: bool,
         env_fling: Signal<FlingConfig>,
         on_phase: Option<PhaseListener>,
+        pull: Option<Rc<Pull>>,
     ) -> Shared {
         let s = offset.unwrap_or_else(|| signal(0.0));
         let start = s.try_get_untracked().unwrap_or(0.0);
-        let scroll = Scroll::new(start);
+        let mut scroll = Scroll::new(start);
+        if pull.is_some() {
+            scroll.hold_pulls();
+        }
         // The sanitised start: the jump effect's first run writes it back over a start the
         // scroll refused (NaN, negative).
         Shared {
@@ -78,6 +85,7 @@ impl Shared {
             },
             env_fling,
             phase: PhaseReport::new(on_phase),
+            pull,
         }
     }
 
@@ -92,9 +100,24 @@ impl Shared {
     /// Tells the app's listener the scroll's phase when it changed. Every handler, effect and
     /// frame that changes the scroll calls it last, after its fling start or stop and its
     /// `publish`; a correction ([`ScrollHook::correct`]) does not, since it keeps the phase. Call
-    /// with no borrow held.
+    /// with no borrow held. The refresh hears the pull here too, so no path that ends a drag can
+    /// leave its indicator behind.
     fn tell_phase(&self) {
         self.phase.tell(|| self.scroll.borrow().phase());
+        if let Some(pull) = &self.pull {
+            let pulled = self.scroll.borrow().pull();
+            pull.follow(pulled);
+        }
+    }
+
+    /// The finger lifts, or a trackpad scroll ends, with the content where the last move left it:
+    /// a pull that is far enough asks for a refresh. Call before the release, which ends the
+    /// pull; a gesture taken away (a cancel) does not come here.
+    fn let_go_of_pull(&self) {
+        if let Some(pull) = &self.pull {
+            let pulled = self.scroll.borrow().pull();
+            pull.let_go(pulled);
+        }
     }
 
     fn write(&self, value: f32) {
@@ -166,11 +189,15 @@ impl View for ScrollView {
         let content = cx.element();
         // Resolved here, where a `bars_inset` around the view is found.
         let inset = self.inset.resolve();
+        // A refresh is pulled at the top, so a view that scrolls sideways has none.
+        let refresh = self.refresh.filter(|_| !horizontal);
+        let pull = refresh.map(|refresh| Pull::new(cx, refresh));
         let shared = Rc::new(Shared::new(
             self.offset,
             horizontal,
             cx.env().fling,
             self.on_phase,
+            pull.clone(),
         ));
         let kids = crate::overlay_warnings::building_scroll_content(|| {
             (self.content)(cx, viewport, shared.shown)
@@ -199,6 +226,12 @@ impl View for ScrollView {
         );
         // The bar last, so it paints over the content.
         put_in_content(cx, content, kids, self.scroll_bar, bar_view);
+        if let Some(pull) = pull {
+            pull.offer_action(cx, viewport);
+            let indicator = pull.build_indicator(cx, (viewport, content), shared.shown, inset);
+            // After the content, so it paints over it.
+            cx.set_children(viewport, &[content, indicator]);
+        }
         dress_viewport(cx, viewport, self.semantics);
         bind_handle(cx, self.handle, &shared, fling, self.row_call);
         if let Some(hook) = self.scroll_hook {
@@ -210,7 +243,13 @@ impl View for ScrollView {
         scroll_on_input(cx, viewport, &shared, fling, horizontal);
         reveal_on_ask(cx, viewport, &shared, fling);
         page_on_ask(cx, viewport, &shared, fling);
-        follow_sizes(cx, (viewport, content), (&shared, inset), fling, horizontal);
+        follow_sizes(
+            cx,
+            (viewport, content),
+            (&shared, inset, self.cover),
+            fling,
+            horizontal,
+        );
         follow_scale(cx, &shared);
         jump_on_outside_writes(shared, fling);
         viewport
@@ -348,6 +387,11 @@ pub(crate) struct Control {
 }
 
 impl Control {
+    /// Whether the view is still there: its own signals live as long as it does.
+    pub(crate) fn is_alive(&self) -> bool {
+        self.shared.shown.is_alive()
+    }
+
     /// Jumps to `dp`, as a write of the offset signal from outside does.
     pub(crate) fn jump_to(&self, dp: f32) {
         self.jump(dp, false);
@@ -587,6 +631,7 @@ fn apply_pan(sh: &Shared, e: PanEvent, horizontal: bool, focus: Signal<Option<El
         }
         PanPhase::End => {
             sh.change(|scroll| scroll.drag_to(at));
+            sh.let_go_of_pull();
             release(sh, along(horizontal, e.vx, e.vy) / e.zoom, focus)
         }
         // `Cancel`, and a phase added later: a release at rest.
@@ -675,6 +720,7 @@ fn apply_scroll(
             true
         }
         AxisScroll::End { velocity_dp } => {
+            sh.let_go_of_pull();
             if release(sh, velocity_dp, focus) {
                 fling.start();
             } else {
@@ -748,10 +794,11 @@ fn page(sh: &Shared, fling: Ticker, step: ScrollStep) -> bool {
 fn follow_sizes(
     cx: &mut BuildCx,
     (viewport, content): (ElementId, ElementId),
-    (shared, inset): (&Rc<Shared>, Inset),
+    (shared, inset, cover): (&Rc<Shared>, Inset, Option<Signal<f32>>),
     fling: Ticker,
     horizontal: bool,
 ) {
+    let covered = move || cover.map_or(0.0, |cover| cover.get());
     let (viewport_frame, content_frame) = (cx.frame_signal(viewport), cx.frame_signal(content));
     let shown = shared.shown;
     cx.bind_scroll_position(viewport, move || {
@@ -759,18 +806,20 @@ fn follow_sizes(
             - main_size(horizontal, viewport_frame.get());
         (shown.get(), max.max(0.0))
     });
-    if inset.is_set() {
+    if inset.is_set() || cover.is_some() {
         // The keys read it too: a row under a bar is not in view for them.
         cx.bind_content_inset(viewport, move || {
             let room = inset.get();
-            (room.start(), room.end())
+            (room.start() + covered(), room.end())
         });
     }
     let sh = shared.clone();
     effect(move || {
         let (v, c) = (viewport_frame.get(), content_frame.get());
         let room = inset.get();
-        sh.scroll.borrow_mut().set_insets(room.start(), room.end());
+        sh.scroll
+            .borrow_mut()
+            .set_insets(room.start() + covered(), room.end());
         let stopped = sh
             .change(|scroll| scroll.set_sizes(main_size(horizontal, v), main_size(horizontal, c)));
         if stopped {

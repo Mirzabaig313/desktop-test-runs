@@ -5,10 +5,14 @@
 //! and back codes have one shared list instead (`request_codes.rs`).
 
 use crate::host::Host;
+use crate::host::autofill::{
+    FIELD_FOCUSED, FIELD_HEIGHT, FIELD_HINT, FIELD_ID, FIELD_INPUT_TYPE, FIELD_INTS, FIELD_LEFT,
+    FIELD_TOP, FIELD_WIDTH, MAX_AUTOFILL_FIELDS, MAX_FIELD_INTS, hint_number,
+};
 use crate::host::fling::{MAX_SAMPLE_FLOATS, SAMPLE_FLOATS};
 use crate::ime;
-use framebind_core::MAX_HOST_FLINGS;
 use framebind_core::plugin::Outgoing;
+use framebind_core::{AutofillHint, MAX_HOST_FLINGS};
 use framebind_host::plugin_native::{
     MAX_QUEUED, MAX_QUEUED_BYTES, REPLY_BAD_MESSAGE, REPLY_BUSY, REPLY_HOST_GONE, REPLY_MISSING,
     REPLY_OK, REPLY_PLUGIN_ERROR, REPLY_TOO_LARGE, REPLY_UNKNOWN_METHOD, encode,
@@ -32,6 +36,7 @@ const PLATFORM_FLINGS: &str = kotlin_source!("PlatformFlings.kt");
 const CLIPBOARD: &str = kotlin_source!("Clipboard.kt");
 const HOST_VIEW: &str = kotlin_source!("HostView.kt");
 const HOST_ACTIVITY: &str = kotlin_source!("HostActivity.kt");
+const HOST_AUTOFILL: &str = kotlin_source!("HostAutofill.kt");
 const PLUGIN_EXECUTORS: &str = kotlin_source!("plugin/PluginExecutors.kt");
 
 /// Two Rust twins this crate cannot name, being private to their modules: read from their
@@ -448,6 +453,60 @@ fn the_editor_info_slots_equal_their_kotlin_reads() {
             1,
             "HostView.kt does not read {field} from slot {index}"
         );
+    }
+}
+
+/// The slots of `nativeAutofillFields`' array and its bound.
+#[test]
+fn autofill_slots_equal_their_kotlin_twins() {
+    let slot = |n: usize| n as f64;
+    assert_twins(
+        HOST_AUTOFILL,
+        "HostAutofill.kt",
+        &[
+            ("FIELD_ID", slot(FIELD_ID)),
+            ("FIELD_HINT", slot(FIELD_HINT)),
+            ("FIELD_INPUT_TYPE", slot(FIELD_INPUT_TYPE)),
+            ("FIELD_LEFT", slot(FIELD_LEFT)),
+            ("FIELD_TOP", slot(FIELD_TOP)),
+            ("FIELD_WIDTH", slot(FIELD_WIDTH)),
+            ("FIELD_HEIGHT", slot(FIELD_HEIGHT)),
+            ("FIELD_FOCUSED", slot(FIELD_FOCUSED)),
+            ("FIELD_INTS", slot(FIELD_INTS)),
+            ("MAX_FIELDS", slot(MAX_AUTOFILL_FIELDS)),
+            ("MAX_FIELD_INTS", slot(MAX_FIELD_INTS)),
+        ],
+    );
+}
+
+/// Each hint's word in Android's list, by the number Rust sends for it. The words are the values
+/// of AndroidX's `HintConstants`.
+#[test]
+fn autofill_hints_equal_their_kotlin_words() {
+    let words = [
+        (AutofillHint::Username, "username"),
+        (AutofillHint::Password, "password"),
+        (AutofillHint::NewPassword, "newPassword"),
+        (AutofillHint::OneTimeCode, "smsOTPCode"),
+        (AutofillHint::Email, "emailAddress"),
+        (AutofillHint::Name, "personName"),
+        (AutofillHint::GivenName, "personGivenName"),
+        (AutofillHint::FamilyName, "personFamilyName"),
+        (AutofillHint::Phone, "phoneNumber"),
+        (AutofillHint::StreetAddress, "streetAddress"),
+        (AutofillHint::City, "addressLocality"),
+        (AutofillHint::PostalCode, "postalCode"),
+        (AutofillHint::Country, "addressCountry"),
+    ];
+    let (_, list) = HOST_AUTOFILL
+        .split_once("val HINTS = arrayOf(")
+        .expect("HostAutofill.kt has HINTS");
+    let (list, _) = list.split_once(')').expect("the list ends");
+    let kotlin: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    assert_eq!(kotlin.len(), words.len());
+    for (hint, word) in words {
+        let at = usize::try_from(hint_number(hint)).expect("not negative");
+        assert_eq!(kotlin[at], word, "{hint:?}");
     }
 }
 

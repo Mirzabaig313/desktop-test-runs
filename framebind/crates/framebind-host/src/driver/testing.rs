@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::AppConfig;
-use crate::host::{HostCore, Log};
+#[cfg(test)]
+use crate::host::HostCore;
+use crate::host::Log;
 use crate::plugin_native::QueueNative;
 use crate::surface::SurfaceWindow;
 use crate::testing::{FakeBackend, Probe, lines, recording_log};
@@ -19,7 +21,7 @@ use framebind_text::FontCollection;
 
 #[cfg(test)]
 use super::drop_requests;
-use super::{Configure, Driver, ShellInput};
+use super::{Configure, Driver, ShellInput, start_core};
 
 /// One frame of a 60 Hz display, in ns: the step the tests' clock takes from frame to frame.
 pub const FRAME_NS: i64 = 16_666_667;
@@ -125,7 +127,7 @@ pub fn fixture_with<I: ShellInput>(
 ) -> Fixture<I> {
     let (lines, log) = recording_log();
     let log: Log = Arc::new(log);
-    let core = HostCore::new(fonts, Arc::clone(&log), config);
+    let core = start_core(fonts, &log, config).expect("the app builds");
     let (fake, probe) = FakeBackend::new();
     let window = TestWindow {
         id: 1,

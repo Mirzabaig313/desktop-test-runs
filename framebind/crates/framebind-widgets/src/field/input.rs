@@ -2,11 +2,12 @@
 //! and the change handler.
 
 use framebind_core::{
-    BuildCx, Capitalize, EditBuffer, EditFilter, Editable, ElementId, EnterAction, InputConfig,
-    InputKind, MenuAction, Signal, TextInputConfig, clipboard_copy, clipboard_cut, clipboard_paste,
-    effect, untrack,
+    AutofillHint, BuildCx, Capitalize, EditBuffer, EditFilter, Editable, ElementId, EnterAction,
+    InputConfig, InputKind, MenuAction, Signal, TextInputConfig, clipboard_copy, clipboard_cut,
+    clipboard_paste, effect, untrack,
 };
 
+use super::autofill::check_hint;
 use super::caret::strip_newlines;
 use super::{AcceptChar, ChangeHandler, Parts, TextField, edit, is_read_only, read};
 
@@ -116,12 +117,13 @@ pub(super) fn notify_changes(p: Parts, editable: Editable, on_change: Option<Cha
 }
 
 /// The field's box as the text input: the keyboard to ask for, the Enter key's action, the
-/// capitals, and the menu actions.
+/// capitals, the autofill hint, and the menu actions. `takes` is the kind of a plain one-line
+/// field and the hint.
 pub(super) fn connect_text_input(
     cx: &mut BuildCx,
     p: Parts,
     editable: Editable,
-    kind: InputKind,
+    takes: (InputKind, Option<AutofillHint>),
     capitalize: Option<Capitalize>,
     action: Option<(EnterAction, Box<dyn FnMut()>)>,
 ) {
@@ -142,17 +144,20 @@ pub(super) fn connect_text_input(
         ),
         None => (EnterAction::Default, None),
     };
+    let (kind, hint) = takes;
+    let field_kind = move |revealed: bool| {
+        if secret {
+            InputKind::Secret { revealed }
+        } else if multiline {
+            InputKind::Multiline
+        } else {
+            kind
+        }
+    };
+    check_hint(p, field_kind(false), hint);
     let mut config = TextInputConfig::new(editable, buffer, move || {
-        InputConfig::new(
-            if secret {
-                InputKind::Secret {
-                    revealed: revealed.get(),
-                }
-            } else if multiline {
-                InputKind::Multiline
-            } else {
-                kind
-            },
+        let config = InputConfig::new(
+            field_kind(secret && revealed.get()),
             enter,
             !secret,
             match (capitalize, kind) {
@@ -163,7 +168,11 @@ pub(super) fn connect_text_input(
             },
         )
         .with_read_only(is_read_only(read_only))
-        .with_copy_allowed(copy_allowed)
+        .with_copy_allowed(copy_allowed);
+        match hint {
+            Some(hint) => config.with_autofill(hint),
+            None => config,
+        }
     })
     .with_on_menu(move |m| {
         let read_only = untrack(|| is_read_only(read_only));

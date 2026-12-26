@@ -40,7 +40,10 @@
 //!   back, a long press selects it and Back clears the selection first;
 //! - **Lists:** the standard bar and one grouped list of screens for the lists of
 //!   `framebind-widgets`, a row for each screen built so far (`lists`): Mixed heights, a measured
-//!   list of 10,000 notes with two buttons on a `ScrollHandle` (`lists::mixed`); `lists::data`
+//!   list of 10,000 notes with two buttons on a `ScrollHandle` (`lists::mixed`), Pull to refresh,
+//!   a list whose pull at the top starts a refresh (`lists::refresh`), Grid, a lazy grid of
+//!   10,000 square tiles in three columns (`lists::grid`), and Sections, 10,000 rows under hour
+//!   headers that stick (`lists::sections`); under them a fixed grid of six tiles; `lists::data`
 //!   holds the fixtures the screens share with the Compose twin;
 //! - **Gestures:** a card to drag that springs back, a long-press target and a tap counter;
 //! - **Motion:** the spring presets side by side, the tween easings, and the motion helpers: show
@@ -229,7 +232,7 @@ pub fn gallery() -> impl View {
 /// `gallery_with_looks(DEFAULT_LOOK, DEFAULT_LOOK, Layout::Soft)`: it has the default look, and
 /// both buttons install that.
 pub fn gallery_with_looks(start: Look, glass: Look, layout: Layout) -> impl View {
-    gallery_starting(None, start, glass, layout)
+    gallery_starting(StartOn::Home, start, glass, layout)
 }
 
 /// A screen the lab app starts on in place of the plain gallery: the lab root's choice for the
@@ -239,7 +242,8 @@ pub fn gallery_with_looks(start: Look, glass: Look, layout: Layout) -> impl View
 /// look, and [`LabStart::root_with_looks`] with the looks [`gallery_with_looks`] takes.
 ///
 /// The first six start the gallery on a frame of the Lab page, shown on the whole surface as that
-/// page shows it; Back from the frame opens the Lab page, as from any frame the page shows.
+/// page shows it; Back from the frame opens the Lab page, as from any frame the page shows. The
+/// last three start it on one of its pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LabStart {
     /// `open=s6`: the frame "S6 Small change: at rest" (not its "Run S6 × 30" sequence): the
@@ -272,6 +276,24 @@ pub enum LabStart {
     /// `open=images`: [`images_lab`] with the start look and [`MEASURE_HOST`] as its picture
     /// host, for `compare.sh`'s `page:images`.
     Images,
+    /// `open=list` and `open=list_flings`: the gallery on its List page, where a tap on its row
+    /// shows it (pushed over the Pages tab, or its row of the sidebar).
+    List,
+    /// `open=text`: the gallery on its Text page, as [`LabStart::List`] is on the List page.
+    Text,
+    /// `open=fields`: the gallery on its Fields page (the Fields tab, or its row of the
+    /// sidebar), with no field focused.
+    Fields,
+}
+
+/// Where a gallery starts.
+#[derive(Clone, Copy, Debug)]
+enum StartOn {
+    Home,
+    /// A page, in the shell.
+    Page(Page),
+    /// A frame of the Lab page on the whole surface.
+    Frame(lab::Choice),
 }
 
 impl LabStart {
@@ -284,17 +306,20 @@ impl LabStart {
     /// [`gallery_with_looks`] takes them. The HTTPS and Images screens have no Lab page: they take
     /// `start` alone.
     pub fn root_with_looks(self, start: Look, glass: Look, layout: Layout) -> Box<dyn View> {
-        let frame = match self {
-            LabStart::SmallChangeAtRest => lab::Choice::s6_at_rest(),
-            LabStart::CardFeed => lab::Choice::s2_top(),
-            LabStart::StackedSheets => lab::Choice::s3_sheet(),
-            LabStart::IslandDialog => lab::Choice::s9_sheet(),
-            LabStart::Transition => lab::Choice::s7_feed(),
-            LabStart::TransitionBlendedDim => lab::Choice::s7_feed_blended_dim(),
+        let start_on = match self {
+            LabStart::SmallChangeAtRest => StartOn::Frame(lab::Choice::s6_at_rest()),
+            LabStart::CardFeed => StartOn::Frame(lab::Choice::s2_top()),
+            LabStart::StackedSheets => StartOn::Frame(lab::Choice::s3_sheet()),
+            LabStart::IslandDialog => StartOn::Frame(lab::Choice::s9_sheet()),
+            LabStart::Transition => StartOn::Frame(lab::Choice::s7_feed()),
+            LabStart::TransitionBlendedDim => StartOn::Frame(lab::Choice::s7_feed_blended_dim()),
+            LabStart::List => StartOn::Page(Page::List),
+            LabStart::Text => StartOn::Page(Page::Text),
+            LabStart::Fields => StartOn::Page(Page::Fields),
             LabStart::Https => return Box::new(https_lab(MEASURE_HOST, start)),
             LabStart::Images => return Box::new(images_lab(start, Some(MEASURE_HOST))),
         };
-        Box::new(gallery_starting(Some(frame), start, glass, layout))
+        Box::new(gallery_starting(start_on, start, glass, layout))
     }
 }
 
@@ -327,15 +352,10 @@ pub fn images_lab(look: Look, host: Option<&'static str>) -> impl View {
     images::lab(look, host)
 }
 
-/// The gallery, with the lab frame `frame` on the whole surface when there is one, the look
+/// The gallery, starting on `start_on`, with the look
 /// `start` installed, `glass` behind the Lab page's "Glass" button and `layout` as the layout.
 /// Back from a frame shows the Lab tab, also in a gallery started on one.
-fn gallery_starting(
-    frame: Option<lab::Choice>,
-    start: Look,
-    glass: Look,
-    layout: Layout,
-) -> impl View {
+fn gallery_starting(start_on: StartOn, start: Look, glass: Look, layout: Layout) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         // Outside `bind_children`: a shell rebuilt after a Lab frame keeps the look the switch
         // installed.
@@ -345,6 +365,14 @@ fn gallery_starting(
         let (env, count, last_sample, home_offset) =
             (cx.env(), signal(0), signal("none yet"), signal(0.0));
         let navigation = Navigation::new(cx, layout);
+        let frame = match start_on {
+            StartOn::Home => None,
+            StartOn::Page(page) => {
+                navigation.start_on(page);
+                None
+            }
+            StartOn::Frame(frame) => Some(frame),
+        };
         let lab = lab::LabState::starting_at(frame, glass, navigation);
         let state = move |nav| Gallery {
             env,

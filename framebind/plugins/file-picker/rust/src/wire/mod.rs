@@ -2,7 +2,7 @@
 //! `plugins/file-picker/wire-vectors.txt`: the request this crate writes, here, and the reply it
 //! reads, in `decode`, with the error codes a platform half answers in place of a reply.
 
-use framebind_core::plugin::Writer;
+use framebind_core::plugin::{PluginError, Writer};
 
 use crate::options::PickOptions;
 
@@ -14,17 +14,24 @@ pub(crate) use decode::decode_reply;
 
 /// The one method of the channel: show the picker and answer with the reply. A platform half
 /// answers any other method as unknown. Kotlin twin `FilePickerPlugin.PICK`.
-pub(crate) const PICK: u32 = 0;
+pub const PICK: u32 = 0;
 
 /// The version byte that starts every message; a message of another version is refused.
 pub(crate) const VERSION: u8 = 1;
+
+/// The result byte of a closed picker: nothing follows it.
+pub(crate) const CLOSED: u8 = 0;
+
+/// The result byte of a picked file: the name, the type, the size field and the bytes follow.
+pub(crate) const PICKED: u8 = 1;
 
 /// The error codes a platform half answers a `PICK` with in place of a reply, the same for every
 /// half and listed in `plugins/file-picker/wire-vectors.txt`. `PickError` reads each as the
 /// variant its doc names; the bridge's own code, -1, and any other code are
 /// `PickError::Unreadable`. Kotlin twin `FilePickerErrorCode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ErrorCode {
+#[non_exhaustive]
+pub enum ErrorCode {
     /// Code 1: the file is over `MAX_PICKED_FILE_BYTES`. `PickError::TooLarge`.
     TooLarge,
     /// Code 2: the file could not be opened or read. `PickError::Unreadable`.
@@ -34,21 +41,55 @@ pub(crate) enum ErrorCode {
     BadType,
     /// Code 4: a pick of this half is already running. `PickError::Busy`.
     Busy,
-    /// Code 5: the call was cancelled while the file was read. `PickError::Cancelled`.
+    /// Code 5: the pick was cancelled. `PickError::Cancelled`.
     Cancelled,
 }
 
 impl ErrorCode {
+    /// The number on the wire, 1 to 5.
+    pub fn code(self) -> i32 {
+        match self {
+            ErrorCode::TooLarge => 1,
+            ErrorCode::Unreadable => 2,
+            ErrorCode::BadType => 3,
+            ErrorCode::Busy => 4,
+            ErrorCode::Cancelled => 5,
+        }
+    }
+
+    /// The fixed English sentence a half answers with the code; it never holds a name, a type, a
+    /// path or a byte of the file, and the Rust half never reads it.
+    pub fn message(self) -> &'static str {
+        match self {
+            ErrorCode::TooLarge => "the file is over its cap",
+            ErrorCode::Unreadable => "the file could not be read",
+            ErrorCode::BadType => "a file type is refused",
+            ErrorCode::Busy => "a pick is already running",
+            ErrorCode::Cancelled => "the pick was cancelled",
+        }
+    }
+
     /// The code numbered `code`, or `None` for a number outside 1 to 5.
     pub(crate) fn from_code(code: i32) -> Option<ErrorCode> {
-        Some(match code {
-            1 => ErrorCode::TooLarge,
-            2 => ErrorCode::Unreadable,
-            3 => ErrorCode::BadType,
-            4 => ErrorCode::Busy,
-            5 => ErrorCode::Cancelled,
-            _ => return None,
-        })
+        [
+            ErrorCode::TooLarge,
+            ErrorCode::Unreadable,
+            ErrorCode::BadType,
+            ErrorCode::Busy,
+            ErrorCode::Cancelled,
+        ]
+        .into_iter()
+        .find(|known| known.code() == code)
+    }
+}
+
+/// What a platform half answers a call with: the code and its sentence.
+impl From<ErrorCode> for PluginError {
+    fn from(code: ErrorCode) -> PluginError {
+        PluginError::Plugin {
+            code: code.code(),
+            message: code.message().to_owned(),
+        }
     }
 }
 

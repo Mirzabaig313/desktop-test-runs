@@ -23,7 +23,7 @@ use super::{
     Answer, CHECK_TIMER_ID, LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, ShowAs, WM_CLOSE, WM_DESTROY,
     WM_ERASEBKGND, WM_TIMER, WM_VSYNC, WindowAsk, WindowClient, WindowEvent,
 };
-use crate::background::{AppMove, Background};
+use crate::background::{AppMove, Background, WM_WTSSESSION_CHANGE};
 use crate::clipboard::service::ClipboardService;
 use crate::clipboard::{
     CLIP_TIMER_ID, ClipboardPort, NoClipboard, PBT_APMRESUMEAUTOMATIC, WM_POWERBROADCAST,
@@ -35,8 +35,10 @@ use crate::manipulation::{
 use crate::messages::cursor::{over_client, system_cursor};
 use crate::messages::pointer::{PointerStep, is_pointer_message};
 use crate::messages::window::{
-    SizeChange, WM_DPICHANGED, WM_SIZE, WindowRect, dpi_change, input_lost, size,
+    SessionEnd, SizeChange, WM_ACTIVATE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SIZE,
+    WindowRect, dpi_change, input_lost, session_end, size,
 };
+use crate::settings::{PBT_POWERSETTINGCHANGE, WM_SETTINGCHANGE, WM_TEXT_SCALE};
 use crate::vsync::VsyncNews;
 
 /// The entry name of a panic in the client's close: `panic=window_close`.
@@ -83,6 +85,12 @@ pub(crate) trait WindowCalls: InputReads {
     fn manipulation(&self) -> &dyn ManipulationPort {
         &NoManipulation
     }
+
+    /// Makes the title bar dark or light, where this Windows can. It sends the window nothing
+    /// that reaches the client (unchecked). Nothing by default.
+    fn set_title_dark(&self, dark: bool) {
+        let _ = dark;
+    }
 }
 
 /// Events that came while the client ran: the newest of each kind, so their number is bounded.
@@ -97,6 +105,9 @@ pub(crate) struct Held {
     close_asked: bool,
     input_lost: bool,
     check: bool,
+    session_ended: bool,
+    settings_changed: bool,
+    low_memory: bool,
     close: Option<HeldClose>,
 }
 
@@ -121,12 +132,16 @@ impl Held {
             WindowEvent::CloseAsked => self.close_asked = true,
             WindowEvent::InputLost => self.input_lost = true,
             WindowEvent::Check => self.check = true,
+            WindowEvent::SessionEnded => self.session_ended = true,
+            WindowEvent::SettingsChanged => self.settings_changed = true,
+            WindowEvent::LowMemory => self.low_memory = true,
         }
     }
 
     /// The next event, the order being: the move and the size, so what follows sees them, then
-    /// the end of the input, then what can change the app, then the tick that draws it, then the
-    /// check, then the close.
+    /// the end of the input, then what can change the app (the settings first), then the tick
+    /// that draws it, then the check, then the close, then the session's end, whose answer is
+    /// left for the loop.
     pub(crate) fn take(&mut self) -> Option<WindowEvent> {
         let flag = |flag: &mut bool, event| std::mem::take(flag).then_some(event);
         self.moved
@@ -134,11 +149,14 @@ impl Held {
             .map(WindowEvent::Moved)
             .or_else(|| self.sized.take().map(WindowEvent::Sized))
             .or_else(|| flag(&mut self.input_lost, WindowEvent::InputLost))
+            .or_else(|| flag(&mut self.settings_changed, WindowEvent::SettingsChanged))
+            .or_else(|| flag(&mut self.low_memory, WindowEvent::LowMemory))
             .or_else(|| flag(&mut self.wake, WindowEvent::Wake))
             .or_else(|| flag(&mut self.deadline, WindowEvent::Deadline))
             .or_else(|| flag(&mut self.tick, WindowEvent::Tick))
             .or_else(|| flag(&mut self.check, WindowEvent::Check))
             .or_else(|| flag(&mut self.close_asked, WindowEvent::CloseAsked))
+            .or_else(|| flag(&mut self.session_ended, WindowEvent::SessionEnded))
     }
 
     /// Keeps a close: the first code given wins, and the window is destroyed when either asked.
@@ -166,6 +184,8 @@ pub(crate) struct WindowState<C> {
     exit: Cell<Option<i32>>,
     /// The mouse's place and the cursor set last (`super::cursor`).
     cursor: Cell<CursorPlace>,
+    /// The title bar the client asks for, and the one set last.
+    title: Cell<(Option<bool>, Option<bool>)>,
     clipboard: ClipboardService,
     /// The touchpad's manipulation, and whether its pump runs (`crate::manipulation`).
     manipulation: Cell<Manipulation>,
@@ -189,6 +209,7 @@ impl<C: WindowCalls> WindowState<C> {
             page: Cell::new(None),
             exit: Cell::new(None),
             cursor: Cell::new(CursorPlace::new()),
+            title: Cell::new((None, None)),
             clipboard: ClipboardService::new(calls.clipboard().window()),
             manipulation: Cell::new(Manipulation::new()),
             calls,
@@ -202,6 +223,9 @@ impl<C: WindowCalls> WindowState<C> {
     pub(crate) fn message(&self, msg: u32, wparam: usize, lparam: isize) -> Option<isize> {
         #[cfg(test)]
         super::seen::note(msg, lparam);
+        if let Some(answer) = self.system_message(msg, wparam, lparam) {
+            return answer;
+        }
         if input_lost(msg, wparam) {
             self.deliver(WindowEvent::InputLost);
             return None;
@@ -235,6 +259,7 @@ impl<C: WindowCalls> WindowState<C> {
             WM_TIMER => return None,
             // Not passed on: Windows would destroy the window, and the client has its say first.
             WM_CLOSE => self.deliver(WindowEvent::CloseAsked),
+            WM_QUERYENDSESSION | WM_ENDSESSION => return self.session_message(msg, wparam),
             // Somebody else destroys the window, or the close path below does.
             WM_DESTROY => self.close_path(None, false),
             _ => return None,
@@ -245,6 +270,12 @@ impl<C: WindowCalls> WindowState<C> {
     /// The process's exit code, once the window is closed.
     pub(crate) fn exit_code(&self) -> Option<i32> {
         self.exit.get()
+    }
+
+    /// Makes the window's deactivation a move to the background too, for an app that asked
+    /// (`AppConfig::mask_on_focus_loss`). Set before the window is shown.
+    pub(crate) fn mask_on_focus_loss(&self, on: bool) {
+        self.background.borrow_mut().set_focus_rule(on);
     }
 
     /// Starts the check run's timer, `delay_ms` from now; a refusal closes the window as a
@@ -381,6 +412,8 @@ impl<C: WindowCalls> WindowState<C> {
     /// shows at once while the pointer is over the client area.
     fn after_client(&self, client: &dyn WindowClient) {
         self.page.set(client.background());
+        let (_, set) = self.title.get();
+        self.title.set((client.title_dark(), set));
         let cursor = client.cursor();
         if let Some(set) = self.update_cursor(|place| place.asked(cursor)) {
             self.calls.set_cursor(system_cursor(set));
@@ -415,6 +448,7 @@ impl<C: WindowCalls> WindowState<C> {
     }
 
     fn carry_out(&self, answer: Answer) {
+        self.update_title();
         if answer.next == NextWake::Vsync {
             self.calls.ask_tick();
         }
@@ -443,18 +477,79 @@ impl<C: WindowCalls> WindowState<C> {
         Some(1)
     }
 
-    fn size_message(&self, wparam: usize, lparam: isize) -> Option<isize> {
-        let change = size(WM_SIZE, wparam, lparam)?;
-        let moved = self
-            .background
-            .borrow_mut()
-            .message(WM_SIZE, wparam, lparam);
+    /// The session's end. The question is answered yes at once, as Microsoft's page asks, and
+    /// nothing is closed for it, since another app can refuse. When the session does end, the
+    /// client has closed what outlives the process before this answers: Windows can end the process
+    /// right after. A client that is running (a message sent from inside its work) is told as soon
+    /// as it returns, which can be too late.
+    fn session_message(&self, msg: u32, wparam: usize) -> Option<isize> {
+        match session_end(msg, wparam)? {
+            SessionEnd::Asked => Some(1),
+            SessionEnd::Ends => {
+                self.deliver(WindowEvent::SessionEnded);
+                Some(0)
+            }
+            SessionEnd::GoesOn => Some(0),
+        }
+    }
+
+    /// The session's and the system's messages: a lock, the window's activation, a setting
+    /// changed, the text size's own message and the energy saver's broadcast. The procedure's answer, or `None` for another message.
+    /// The activation still goes on to end the input.
+    fn system_message(&self, msg: u32, wparam: usize, lparam: isize) -> Option<Option<isize>> {
+        match msg {
+            WM_WTSSESSION_CHANGE => {
+                self.move_message(msg, wparam, lparam);
+                Some(Some(0))
+            }
+            WM_ACTIVATE => {
+                self.move_message(msg, wparam, lparam);
+                None
+            }
+            WM_SETTINGCHANGE => {
+                self.deliver(WindowEvent::SettingsChanged);
+                Some(None)
+            }
+            WM_TEXT_SCALE => {
+                self.deliver(WindowEvent::SettingsChanged);
+                Some(Some(0))
+            }
+            // The energy saver; the clipboard keeps the other power broadcasts (the resume).
+            WM_POWERBROADCAST if wparam == PBT_POWERSETTINGCHANGE => {
+                self.deliver(WindowEvent::SettingsChanged);
+                Some(Some(1))
+            }
+            _ => None,
+        }
+    }
+
+    /// The title bar the client asked for, set when it is not the one set last. The client is
+    /// free here.
+    fn update_title(&self) {
+        let (asked, set) = self.title.get();
+        if let Some(dark) = asked
+            && asked != set
+        {
+            self.title.set((asked, asked));
+            self.calls.set_title_dark(dark);
+        }
+    }
+
+    /// A message that can move the app to the background or back: the move is told, and the
+    /// return asks the clip policy too.
+    fn move_message(&self, msg: u32, wparam: usize, lparam: isize) {
+        let moved = self.background.borrow_mut().message(msg, wparam, lparam);
         if let Some(moved) = moved {
             self.deliver(WindowEvent::Moved(moved));
             if moved == AppMove::ToFront {
                 self.clipboard.returned(self.calls.clipboard());
             }
         }
+    }
+
+    fn size_message(&self, wparam: usize, lparam: isize) -> Option<isize> {
+        let change = size(WM_SIZE, wparam, lparam)?;
+        self.move_message(WM_SIZE, wparam, lparam);
         // A minimised window keeps its size.
         if let SizeChange::Sized {
             width_px,
@@ -618,10 +713,12 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// The close path up to the window itself: the client closes and is gone, the timer is
-    /// cancelled and the vsync thread ends. False when it was done before, and while the client
-    /// runs: the close is held then, and [`WindowState::deliver`] carries it out once the client
-    /// returned. The client is taken out first, so a message or a panic from here on finds none.
+    /// The close path up to the window itself: the window is hidden, unless Windows destroys it
+    /// already, so none that draws no more stays on the screen while the client closes; the client
+    /// closes and is gone, the timer is cancelled and the vsync thread ends. False when it was done
+    /// before, and while the client runs: the close is held then, and [`WindowState::deliver`]
+    /// carries it out once the client returned. The client is taken out first, so a message or a
+    /// panic from here on finds none.
     fn close_client(&self, close: HeldClose) -> bool {
         // The borrow ends here: the client's close runs with the slot free.
         let taken = match self.client.try_borrow_mut() {
@@ -636,6 +733,9 @@ impl<C: WindowCalls> WindowState<C> {
         let Some(client) = taken else {
             return false;
         };
+        if close.destroy {
+            self.calls.show(ShowAs::Hidden);
+        }
         let closed = guard_callback(&*self.errors, CLOSE_ENTRY, DISPATCH_PANIC_EXIT_CODE, || {
             client.close()
         });

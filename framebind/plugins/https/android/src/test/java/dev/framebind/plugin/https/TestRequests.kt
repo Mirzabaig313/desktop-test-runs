@@ -110,13 +110,3 @@ internal fun assertTaken(case: String, request: TestRequest, hosts: Set<String> 
     assertEquals(case, TAKEN, outcome.answer)
     assertEquals(case, 1, outcome.connector.asked)
 }
-
-/** Hex text to bytes. */
-internal fun hexBytes(hex: String): ByteArray {
-    require(hex.length % 2 == 0) { "odd hex" }
-    return ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-}
-
-/** Bytes to lowercase hex. */
-internal fun hexText(bytes: ByteArray): String =
-    bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }

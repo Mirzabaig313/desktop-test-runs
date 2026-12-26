@@ -125,11 +125,19 @@ fn target(cx: &mut BuildCx, seen: &Seen) -> ElementId {
     e
 }
 
-/// A text field below the target.
-fn field(cx: &mut BuildCx) -> Field {
+/// A text field below the target, a masked secret one when `secret`.
+fn field(cx: &mut BuildCx, secret: bool) -> Field {
     const INK: Rgba = Rgba(20, 20, 20, 255);
-    let buffer = signal(EditBuffer::new(""));
-    let config = InputConfig::new(InputKind::Text, EnterAction::Done, false, Capitalize::None);
+    let (buffer, kind) = if secret {
+        (
+            EditBuffer::new_secret(),
+            InputKind::Secret { revealed: false },
+        )
+    } else {
+        (EditBuffer::new(""), InputKind::Text)
+    };
+    let buffer = signal(buffer);
+    let config = InputConfig::new(kind, EnterAction::Done, false, Capitalize::None);
     let id = cx.text(String::new, || (TextStyle::new(16.0), INK));
     cx.bind_layout(id, || LayoutStyle {
         position: Position::Absolute,
@@ -145,7 +153,7 @@ fn field(cx: &mut BuildCx) -> Field {
     let editable = cx.editable(
         id,
         buffer,
-        || false,
+        move || secret,
         || true,
         || EditColors::new(INK, INK, INK),
     );
@@ -159,6 +167,17 @@ fn field(cx: &mut BuildCx) -> Field {
 
 /// The window, with no focus.
 pub(super) fn window() -> Window {
+    window_with(false)
+}
+
+/// The window with a password field, which has the focus.
+pub(super) fn password_window() -> Window {
+    let mut window = window_with(true);
+    window.focus_field();
+    window
+}
+
+fn window_with(secret: bool) -> Window {
     let seen = Seen::default();
     let made: Rc<Cell<Option<(ElementId, Field)>>> = Rc::default();
     let (log, kept) = (Rc::clone(&seen), Rc::clone(&made));
@@ -172,7 +191,7 @@ pub(super) fn window() -> Window {
                 ..LayoutStyle::default()
             });
             let item = target(cx, &log);
-            let field = field(cx);
+            let field = field(cx, secret);
             cx.set_children(root, &[item, field.id]);
             let shortcut = note(&log);
             cx.on_shortcut(root, Key::Char('a'), ALT, move || {

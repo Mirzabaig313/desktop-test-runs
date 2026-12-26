@@ -182,6 +182,7 @@ mod jni_exports {
     use locale::system_locale;
 
     mod assets;
+    mod autofill;
     mod choreographer;
     mod fling;
     mod host_values;

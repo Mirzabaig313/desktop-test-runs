@@ -14,13 +14,10 @@ and on this crate, and its `app!` line registers one `HttpsHalf`:
 framebind_apple::app!(|| {
     use framebind_apple::AppConfig;
     use framebind_plugin_https_apple::{DEFAULT_CONCURRENCY, HttpsHalf};
-    let config = AppConfig::new(root);
-    // An entry the grammar refuses is the app's own error: no half, and the channel answers
-    // `Unavailable`.
-    match HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY) {
-        Ok(half) => config.platform_half(half),
-        Err(_) => config,
-    }
+    // The hosts are constants, so `expect` stops a misspelt one at the first start.
+    let https = HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY)
+        .expect("each host is a name, or a name and a port");
+    AppConfig::new(root).platform_half(https)
 });
 ```
 
@@ -31,6 +28,9 @@ grammar refuses, every call is refused.
 
 A sandboxed Mac app needs the entitlement `com.apple.security.network.client`. The plugin sends
 `https` only; an app adds no App Transport Security exception for it.
+
+Off Apple systems the crate builds with the same names, so an app crate that registers the half
+compiles there; its half answers every call as with no half (`PluginError::Missing`).
 
 ## What it does and does not do
 
@@ -87,6 +87,8 @@ the half trusts one DER certificate as the only root for one host and port, host
 kept, and the system's trust for every other server. It is for a measure build and the loopback
 tests only; a store build never sets the flag. It is a compiler flag and not a Cargo feature,
 because any crate in an app's tree can turn a feature on, and none can set the flag.
+It calls Security framework, so an app built with it links that framework too
+(`scripts/build-apple.sh` does for a measure build of the gallery).
 
 ## Tests
 
@@ -103,8 +105,8 @@ and deletes both when it ends.
 
 ## Repository-only tests
 
-The package leaves out `tests/public_api.rs`, which reads files from the rest of the Framebind
-repository. It runs there.
+The package leaves out `tests/public_api.rs` and `tests/loopback/`, which read files from the rest
+of the Framebind repository. They run there.
 
 ## Licence
 

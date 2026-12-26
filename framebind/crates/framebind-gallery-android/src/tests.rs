@@ -36,6 +36,23 @@ fn open_images_opens_the_page() {
 }
 
 #[test]
+fn the_page_cases_open_their_pages() {
+    for (screen, mark) in [
+        (LabScreen::List, "Row 1"),
+        (LabScreen::ListFlings, "Row 1"),
+        (
+            LabScreen::Text,
+            "The quick brown fox jumps over the lazy dog.",
+        ),
+        (LabScreen::Fields, "Email"),
+    ] {
+        let mut app = started_on(screen);
+        assert!(shows_text(&mut app, mark), "{screen:?}");
+        app.assert_at_rest();
+    }
+}
+
+#[test]
 fn the_card_feed_case_starts_the_feed() {
     let mut app = started_on(LabScreen::CardFeed);
     assert!(app.shows(&Finder::label("Card 1")), "the feed's first card");

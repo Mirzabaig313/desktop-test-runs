@@ -1,0 +1,44 @@
+[package]
+name = "framebind-plugin-connectivity-apple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The connectivity plugin's platform half for Apple systems, for Framebind apps."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "connectivity", "network", "plugin"]
+categories = ["network-programming", "api-bindings"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
+
+# The system frameworks an Apple app links for this crate: a static library's own link line does not
+# reach the app's `swiftc` link.
+[package.metadata.framebind.apple]
+frameworks = ["Network"]
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-connectivity = { path = "../rust", version = "=0.1.0" }
+# `unwind::drop_panic_payload`, for the callbacks that catch a panic (guideline 53).
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
+
+# Network framework's path monitor. Apple targets only (`scripts/check-target-deps.sh`).
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# The monitor's update handler.
+block2 = { workspace = true, features = ["alloc"] }
+objc2 = { workspace = true, features = ["std"] }
+
+# `framebind-test` gives the tests the driver that runs a half as a host does, the vectors' reader and
+# `plugin::assert_no_logging`.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+# The half over this Mac's real monitor, ignored by default; off Apple systems it compiles to nothing.
+[[test]]
+name = "system_monitor"
+path = "tests/system_monitor.rs"
+
+[lints]
+workspace = true

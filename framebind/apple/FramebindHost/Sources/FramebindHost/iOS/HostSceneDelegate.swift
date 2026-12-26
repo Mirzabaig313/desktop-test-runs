@@ -302,6 +302,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         if layerAttached {
             hostView.takeKeyboardIfFree()
             if HostSession.isCheckRun { session.startCheckTimer() }
+            session.startLabTimer()
             driver.drawNow()
             // VoiceOver running at launch gets the tree with no question and no notification.
             session.accessibilityAppear(running: AssistiveTechnology.isRunning)

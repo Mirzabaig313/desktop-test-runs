@@ -16,6 +16,7 @@ use framebind_text::hash::{FxHashMap, FxHashSet};
 use framebind_text::{EditBuffer, TextStyle};
 
 use crate::activation::EnabledValue;
+use crate::autofill::AutofillSlot;
 use crate::canvas::Canvas;
 use crate::cursor::Cursor;
 use crate::editable::{EditDecor, EditGeometry, EditMarks};
@@ -101,6 +102,8 @@ pub(crate) type ActivateHandler = Box<dyn FnMut()>;
 /// Called with a key for the focused element or one inside it; returns true when it takes the
 /// key (see [`BuildCx::on_key`](crate::BuildCx::on_key)).
 pub(crate) type KeyHandler = Box<dyn FnMut(KeyEvent) -> bool>;
+/// An arrow key about to move the focus, and the child of the element that holds it.
+pub(crate) type ArrowHandler = Box<dyn FnMut((Key, ElementId)) -> bool>;
 /// Called with what a user asks of an adjustable element (see
 /// [`BuildCx::on_adjust`](crate::BuildCx::on_adjust)).
 pub(crate) type AdjustHandler = Box<dyn FnMut(Adjust)>;
@@ -111,6 +114,14 @@ pub(crate) type AdjustHandler = Box<dyn FnMut(Adjust)>;
 pub(crate) struct MenuKeys {
     pub shown: Memo<bool>,
     pub handler: Option<KeyHandler>,
+}
+
+/// The key handlers few elements have, in one box, so that the others pay one word for both.
+#[derive(Default)]
+pub(crate) struct RareKeys {
+    pub menu: Option<MenuKeys>,
+    /// See [`BuildCx::on_arrow_key`](crate::BuildCx::on_arrow_key).
+    pub arrow: Option<ArrowHandler>,
 }
 
 /// One shortcut of an element: the key and the exact modifiers that run its handler. The
@@ -245,8 +256,10 @@ pub(crate) struct Element {
     pub on_context_key: Option<ActivateHandler>,
     /// See [`BuildCx::on_key`](crate::BuildCx::on_key).
     pub on_key: Option<KeyHandler>,
-    /// See [`BuildCx::on_menu_key`](crate::BuildCx::on_menu_key). Boxed: only a text field has it.
-    pub menu_keys: Option<Box<MenuKeys>>,
+    /// See [`BuildCx::on_menu_key`](crate::BuildCx::on_menu_key), a text field's, and
+    /// [`BuildCx::on_arrow_key`](crate::BuildCx::on_arrow_key), a container's. Boxed: few elements
+    /// have either.
+    pub rare_keys: Option<Box<RareKeys>>,
     /// See [`BuildCx::on_adjust`](crate::BuildCx::on_adjust).
     pub on_adjust: Option<AdjustHandler>,
     /// Its members are one Tab stop (see [`BuildCx::set_focus_group`](crate::BuildCx::set_focus_group)).
@@ -444,6 +457,12 @@ pub(crate) struct Tree {
     /// ([`Tree::set_content_inset`]): beside the elements, because few have one and every
     /// element pays for what is inline in it.
     content_insets: FxHashMap<ElementId, (f32, f32)>,
+    /// The live elements marked by [`BuildCx::set_pinned`](crate::BuildCx::set_pinned): beside the
+    /// elements, as the content insets are.
+    pinned: FxHashSet<ElementId>,
+    /// What autofill keeps for the live fields with a hint: beside the elements, as the content
+    /// insets are.
+    pub autofill: FxHashMap<ElementId, AutofillSlot>,
     /// The last stamp handed out by [`Tree::stamps`].
     stamp: u32,
     /// Text measurements since the tree was made (see
@@ -481,6 +500,8 @@ impl Tree {
             back_targets: Vec::new(),
             shortcut_targets: Vec::new(),
             content_insets: FxHashMap::default(),
+            pinned: FxHashSet::default(),
+            autofill: FxHashMap::default(),
             stamp: 0,
             measure_calls: 0,
             layout_passes: 0,
@@ -571,7 +592,7 @@ impl Tree {
             on_secondary_click_at: None,
             on_context_key: None,
             on_key: None,
-            menu_keys: None,
+            rare_keys: None,
             on_adjust: None,
             focus_group: false,
             merge_semantics: false,
@@ -592,6 +613,8 @@ impl Tree {
     pub fn remove(&mut self, id: ElementId) -> Option<Element> {
         let element = self.elements.take(id)?;
         self.content_insets.remove(&id);
+        self.pinned.remove(&id);
+        self.autofill.remove(&id);
         // Searched from the end: a scope removes its elements last-created first, which for a
         // built list is the last child, so disposing a long list stays linear.
         if let Some(parent) = element.parent.and_then(|p| self.elements.get_mut(p))
@@ -634,6 +657,25 @@ impl Tree {
     /// The [content inset](Tree::set_content_inset) of `id`: (0, 0) without one.
     pub fn content_inset(&self, id: ElementId) -> (f32, f32) {
         self.content_insets.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Marks `id` as pinned over its siblings, or not.
+    pub fn set_pinned(&mut self, id: ElementId, on: bool) {
+        if on && self.elements.contains(id) {
+            self.pinned.insert(id);
+        } else {
+            self.pinned.remove(&id);
+        }
+        self.changed(false);
+    }
+
+    pub fn is_pinned(&self, id: ElementId) -> bool {
+        !self.pinned.is_empty() && self.pinned.contains(&id)
+    }
+
+    /// Whether `e` is a pinned element or inside one.
+    pub fn in_pinned(&self, e: ElementId) -> bool {
+        self.pinned.iter().any(|&pinned| self.within(e, pinned))
     }
 
     /// How many elements have a content inset.

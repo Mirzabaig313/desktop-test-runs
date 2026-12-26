@@ -1,6 +1,6 @@
 //! The file picker plugin's Rust half: the user chooses one file in the system's document picker,
-//! and the app gets its bytes, its display name and its type. A platform half (on Android the
-//! Kotlin class `FilePickerPlugin`) answers on the same channel.
+//! and the app gets its bytes, its display name and its type. A platform half answers on the same
+//! channel.
 //!
 //! An app makes one [`FilePicker`] on the UI thread, inside the runtime, and calls
 //! [`FilePicker::pick`] from a worker thread with a [`CancelToken`]. The call parks the worker
@@ -43,13 +43,17 @@
 //!
 //! # Where no half is registered
 //!
-//! The Android host answers a call on a channel with no registered half with
-//! `PluginError::Missing`, and so does a test with no fake platform half: there a pick answers
-//! [`PickError::Unavailable`] at once. The Apple and desktop hosts of 0.1.0 carry no half of this
-//! plugin. The Apple and Linux hosts do not route the channel: they queue the call with nothing to
-//! answer it, so a pick there waits until its token is cancelled or the host goes away. The
-//! Windows host starts no app: its `run` opens no window. An app gives every pick a token it
-//! cancels, for example on sign-out or when the app goes to the background.
+//! On Android the platform half is the Kotlin class `FilePickerPlugin`, which the app's activity
+//! lists. On any other platform it is a half written in Rust over [`platform`], which the app
+//! registers with `AppConfig::platform_half`. With none registered, each host answers this way:
+//!
+//! - The Android host answers a call with `PluginError::Missing`, and so does a test with no fake
+//!   platform half: a pick answers [`PickError::Unavailable`] at once.
+//! - The Apple, Windows and Linux hosts queue the call with nothing to answer it: a pick waits
+//!   until its token is cancelled or the host goes away.
+//!
+//! An app gives every pick a token it cancels, for example on sign-out or when the app goes to
+//! the background.
 //!
 //! # What leaves the app
 //!
@@ -67,6 +71,7 @@ pub mod fuzz_entry;
 mod limits;
 mod options;
 mod picked;
+pub mod platform;
 mod wire;
 
 pub use error::PickError;
@@ -119,16 +124,17 @@ impl FilePicker {
     ///
     /// It waits with no deadline: until the reply, until `cancel` is cancelled (the platform
     /// half is then told to stop; a picker already on screen stays there until the user leaves
-    /// it), or until the host goes away. The platform half runs one pick at a time and answers
-    /// a second [`PickError::Busy`]. On Android a provider that stalls keeps the platform half
-    /// busy until its read ends: cancelling the token closes the file to end a stalled read,
-    /// and asks the provider to stop opening it, which a provider may ignore.
+    /// it, as on Android, unless the half can close it), or until the host goes away. The
+    /// platform half runs one pick at a time and answers a second [`PickError::Busy`]. On
+    /// Android a provider that stalls keeps the platform half busy until its read ends:
+    /// cancelling the token closes the file to end a stalled read, and asks the provider to stop
+    /// opening it, which a provider may ignore.
     ///
-    /// On a host that does not route the channel (today the Apple and Linux hosts, which queue
-    /// the call with nothing to answer it) a pick waits until `cancel` is cancelled, so an app
-    /// gives the pick a token it cancels, for example on sign-out or when the app goes to the
-    /// background. The Android host answers a channel with no half `PluginError::Missing`, which
-    /// is [`PickError::Unavailable`] at once.
+    /// With no half registered the Apple, Windows and Linux hosts queue the call with nothing to
+    /// answer it, so a pick there waits until `cancel` is cancelled: an app gives the pick a
+    /// token it cancels, for example on sign-out or when the app goes to the background. The
+    /// Android host answers such a channel `PluginError::Missing`, which is
+    /// [`PickError::Unavailable`] at once.
     ///
     /// # Errors
     ///

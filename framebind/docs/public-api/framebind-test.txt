@@ -92,6 +92,25 @@ native.rs: TestApp::install_native
 plugin/contract.rs: fn assert_blocking_limit
 plugin/contract.rs: fn assert_channel_contract
 plugin/contract.rs: fn assert_channel_limit
+plugin/half.rs: CallTicket::answer
+plugin/half.rs: CallTicket::id
+plugin/half.rs: CallTicket::try_answer
+plugin/half.rs: EventLog::take
+plugin/half.rs: EventLog::wait_next
+plugin/half.rs: HalfDriver::call
+plugin/half.rs: HalfDriver::cancel
+plugin/half.rs: HalfDriver::close
+plugin/half.rs: HalfDriver::listen
+plugin/half.rs: HalfDriver::new
+plugin/half.rs: HalfDriver::unlisten
+plugin/half.rs: HalfDriver::wait_for_calls
+plugin/half.rs: HalfDriver::wait_for_hooks
+plugin/half.rs: SentEvent.event
+plugin/half.rs: SentEvent.payload
+plugin/half.rs: struct CallTicket
+plugin/half.rs: struct EventLog
+plugin/half.rs: struct HalfDriver
+plugin/half.rs: struct SentEvent
 plugin/logging.rs: fn assert_no_logging
 plugin/mod.rs: SentCall.channel
 plugin/mod.rs: SentCall.id
@@ -100,6 +119,7 @@ plugin/mod.rs: SentCall.payload
 plugin/mod.rs: SentCall.sensitive
 plugin/mod.rs: fn delivered
 plugin/mod.rs: fn sent_calls
+plugin/mod.rs: mod half
 plugin/mod.rs: struct SentCall
 plugin/mod.rs: use contract::assert_blocking_limit
 plugin/mod.rs: use contract::assert_channel_contract

@@ -23,12 +23,13 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use framebind_plugin_https::platform::TaskSpec;
 use framebind_text::unwind::drop_panic_payload;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSBundle, NSString, NSURLSession, NSURLSessionDataTask};
 
-use crate::engine::{CallEvents, Session, SessionOpener, StartError, TaskHandle, TaskSpec};
+use crate::engine::{CallEvents, Session, SessionOpener, StartError, TaskHandle};
 use crate::half::ALLOWED_HOSTS_INFO_KEY;
 use delegate::Delegate;
 

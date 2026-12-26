@@ -4,24 +4,13 @@
 use std::fmt;
 use std::sync::OnceLock;
 
-use framebind_core::plugin::{Channel, HalfCall, MAX_HALF_THREADS, PlatformHalf};
-use framebind_plugin_https::platform::AllowedHosts;
+use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
+use framebind_plugin_https::platform::{AllowedHosts, check_concurrency};
 use framebind_plugin_https::{CHANNEL, ConfigError};
 
 use crate::engine::{Engine, SessionOpener};
-
-/// How many calls the half runs at once when the app names no other number: 2, so one call
-/// that waits on a stalled DNS lookup holds no later call while the other runs. Kotlin twin
-/// `HttpsPlugin.DEFAULT_CONCURRENCY`.
-pub const DEFAULT_CONCURRENCY: usize = 2;
-
-/// The most calls the half runs at once, which is the most the host runs for any half
-/// (`framebind_core::plugin::MAX_HALF_THREADS`). Each running call holds a reply up to its body
-/// cap, so this times the body cap bounds the replies held at once. Kotlin twin
-/// `HttpsPlugin.MAX_CONCURRENCY`.
-pub const MAX_CONCURRENCY: usize = 8;
-
-const _: () = assert!(MAX_CONCURRENCY == MAX_HALF_THREADS);
+#[cfg(target_vendor = "apple")]
+use crate::session::info_plist_hosts;
 
 /// The key of the app bundle's `Info.plist` whose string value lists the allowed hosts, entries
 /// split at each `,` with nothing trimmed (`api.example.com,api.example.com:8443`). Kotlin twin
@@ -53,6 +42,9 @@ pub(crate) enum HostSource {
 /// the first call that passes the checks, so an app that never calls makes none, and the host's
 /// close cancels every task and lets go of the session. `Debug` shows the concurrency and the
 /// count of running calls, never a host.
+///
+/// Off Apple systems the half has no session, and every call is answered as with no half
+/// (`PluginError::Missing`).
 pub struct HttpsHalf {
     source: HostSource,
     /// The bundle's hosts, once read.
@@ -61,7 +53,6 @@ pub struct HttpsHalf {
     engine: Engine,
 }
 
-#[cfg(target_vendor = "apple")]
 impl HttpsHalf {
     /// A half that allows `allowed_hosts` and runs `concurrency` calls at once; the twin of
     /// `HttpsPlugin(allowedHosts, concurrency)`. Each entry is `host` or `host:port` in the
@@ -72,10 +63,10 @@ impl HttpsHalf {
     /// `ConfigError::NoHost` for no entry, `ConfigError::TooManyHosts` for more than
     /// `MAX_ALLOWED_HOSTS`, `ConfigError::BadHost` for an entry outside the grammar or a host and
     /// port named twice, and `ConfigError::Concurrency` for a concurrency outside 1 to
-    /// [`MAX_CONCURRENCY`]; the hosts are checked first. An app registers no half then, and the
-    /// channel answers `Unavailable`.
+    /// [`MAX_CONCURRENCY`](crate::MAX_CONCURRENCY); the hosts are checked first. An app registers
+    /// no half then, and the channel answers `Unavailable`.
     pub fn new(allowed_hosts: &[&str], concurrency: usize) -> Result<HttpsHalf, ConfigError> {
-        HttpsHalf::with_hosts(allowed_hosts, concurrency, crate::session::opener())
+        HttpsHalf::with_hosts(allowed_hosts, concurrency, opener())
     }
 
     /// A half whose allowed hosts are the value of [`ALLOWED_HOSTS_INFO_KEY`] in the main
@@ -84,12 +75,12 @@ impl HttpsHalf {
     /// a value the grammar refuses, every call is answered code 6 (refused).
     ///
     /// The concurrency is not checked here: the host refuses a half whose concurrency is outside
-    /// 1 to [`MAX_CONCURRENCY`] when it starts.
+    /// 1 to [`MAX_CONCURRENCY`](crate::MAX_CONCURRENCY) when it starts.
     pub fn from_info_plist(concurrency: usize) -> HttpsHalf {
         HttpsHalf::with_parts(
-            HostSource::Read(Box::new(crate::session::info_plist_hosts)),
+            HostSource::Read(Box::new(info_plist_hosts)),
             concurrency,
-            crate::session::opener(),
+            opener(),
         )
     }
 
@@ -98,33 +89,49 @@ impl HttpsHalf {
     /// check kept; every other server gets the system's trust. For a measure build and the
     /// loopback tests only: it exists only in a build made with `RUSTFLAGS="--cfg framebind_lab"`,
     /// which no crate can turn on and no store build sets.
-    /// The system's trust store is never changed.
+    /// The system's trust store is never changed. On Apple systems only.
     ///
     /// A certificate the system cannot read, or a `host_port` that names no host and port, is
     /// never used: that server gets the system's trust too.
-    #[cfg(framebind_lab)]
+    #[cfg(all(target_vendor = "apple", framebind_lab))]
     pub fn with_lab_anchor(self, host_port: &str, der: &'static [u8]) -> HttpsHalf {
         let anchor = crate::lab_anchor::LabAnchor::new(host_port, der);
         HttpsHalf::with_parts(
             self.source,
             self.concurrency,
-            crate::session::anchored_opener(anchor),
+            Some(crate::session::anchored_opener(anchor)),
         )
     }
 }
 
+/// The opener of the platform's session, with the system's trust.
+#[cfg(target_vendor = "apple")]
+fn opener() -> Option<SessionOpener> {
+    Some(crate::session::opener())
+}
+
+/// None: this crate has a session for Apple systems only.
+#[cfg(not(target_vendor = "apple"))]
+fn opener() -> Option<SessionOpener> {
+    None
+}
+
+/// No bundle to read. A half with no session answers every call `Missing` whatever its hosts.
+#[cfg(not(target_vendor = "apple"))]
+fn info_plist_hosts() -> Option<String> {
+    None
+}
+
 impl HttpsHalf {
     /// A half that allows `hosts` and runs `concurrency` calls at once over the sessions `open`
-    /// makes: [`new`](Self::new)'s checks, in its order.
+    /// makes (`None`: every call is answered `Missing`): [`new`](Self::new)'s checks, in its order.
     pub(crate) fn with_hosts(
         hosts: &[&str],
         concurrency: usize,
-        open: SessionOpener,
+        open: Option<SessionOpener>,
     ) -> Result<HttpsHalf, ConfigError> {
         let hosts = AllowedHosts::new(hosts)?;
-        if !(1..=MAX_CONCURRENCY).contains(&concurrency) {
-            return Err(ConfigError::Concurrency);
-        }
+        check_concurrency(concurrency)?;
         Ok(HttpsHalf::with_parts(
             HostSource::Given(hosts),
             concurrency,
@@ -138,7 +145,7 @@ impl HttpsHalf {
     pub(crate) fn with_parts(
         source: HostSource,
         concurrency: usize,
-        open: SessionOpener,
+        open: Option<SessionOpener>,
     ) -> HttpsHalf {
         HttpsHalf {
             source,

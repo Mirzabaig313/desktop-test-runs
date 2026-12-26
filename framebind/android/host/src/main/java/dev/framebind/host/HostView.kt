@@ -5,12 +5,14 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.text.TextUtils
+import android.util.SparseArray
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewStructure
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import android.view.autofill.AutofillValue
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 
@@ -25,6 +27,8 @@ import android.view.inputmethod.InputConnection
  * - accessibility: services see the UI's nodes through [getAccessibilityNodeProvider] and
  *   touch exploration's hovers; Rust's AccessKit adapter answers both. The events it queues are
  *   raised by `nativeA11yFlush`, after every call into the host (here and in [HostActivity]);
+ * - autofill: a field with a hint is a virtual child of this view while the form it is in is open
+ *   ([HostAutofill]); a UI without hints shows none;
  * - the window insets, the keyboard's included: [HostActivity] listens for them on this view.
  *
  * `host` gives the current host handle (0 once it is gone); `afterCall` runs after every call
@@ -39,6 +43,9 @@ class HostView(
     private val probe = IntArray(4)
     /** The connection last handed to the keyboard; an older one does nothing once closed. */
     private var connection: RustInputConnection? = null
+
+    /** What Android's autofill is told, and the texts it gives back. */
+    internal val hostAutofill = HostAutofill(AndroidAutofill(this), RustAutofillFields(host))
 
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
 
@@ -83,6 +90,9 @@ class HostView(
         // nodes) to the system's capture service. Excluded with anything below it, nothing
         // goes. API 30, our minSdk.
         importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        // Until a hinted field has the focus (HostAutofill). The guard is the empty structure
+        // below: from Android 14 a view marked so can be in the structure all the same.
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     }
 
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = provider
@@ -115,10 +125,21 @@ class HostView(
     override fun onProvideVirtualStructure(structure: ViewStructure) {}
 
     /**
-     * Autofill reads the same nodes in its compatibility mode (for browsers the system lists);
-     * this app is not listed, but nothing would stop it, so it gets none either.
+     * The hinted fields that can be filled now, without their texts, while a session is open, and
+     * nothing at any other time. `super` is not called: in autofill's compatibility mode (for
+     * browsers the system lists) it copies the accessibility nodes, texts included; this app is
+     * not listed, but nothing would stop it. The same holds for the two functions below.
      */
-    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {}
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) =
+        AndroidAutofill.describe(structure, hostAutofill.fields())
+
+    /** The user picked a suggestion: each text goes to Rust, which checks and wipes it. */
+    override fun autofill(values: SparseArray<AutofillValue>) =
+        afterCall(hostAutofill.fill(values.size()) { AndroidAutofill.valueAt(values, it) })
+
+    /** The platform's own answer is true for any id. */
+    override fun isVisibleToUserForAutofill(virtualId: Int): Boolean =
+        hostAutofill.shows(virtualId)
 
     /**
      * Touch exploration (TalkBack) sends the finger as hovers: Rust says which node is under

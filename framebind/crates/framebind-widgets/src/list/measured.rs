@@ -25,11 +25,12 @@ use std::rc::Rc;
 
 use framebind_core::{
     BuildCx, Dimension, ElementId, LayoutFrame, LayoutStyle, MAX_DP, Memo, Signal, effect, memo,
-    signal,
+    signal, untrack,
 };
 
 use super::anchor::Anchoring;
 use super::heights::{HeightIndex, MAX_MEASURED_ROWS};
+use super::sticky::Headers;
 use super::{BUFFER, MIN_ROW_HEIGHT, slot_layout};
 use crate::scroll::{Inset, RowCall, ScrollHook, finite};
 
@@ -52,22 +53,46 @@ pub(super) fn max_rows(estimate: f32) -> usize {
 
 /// The height index of one measured list, the signal that tells its readers it changed, and what
 /// keeps the rows on screen still when it does.
-pub(super) struct Measured {
+pub(crate) struct Measured {
     index: RefCell<HeightIndex>,
     /// Bumped (in place) after every change of the index.
     revision: Signal<u64>,
     anchoring: Anchoring,
+    /// The room for bars at the ends of the content.
+    inset: Inset,
 }
 
 impl Measured {
-    /// An empty index whose rows not measured are `estimate` dp tall. Makes its signals in the
-    /// current scope.
-    pub(super) fn new(estimate: f32) -> Self {
+    /// An empty index whose rows not measured are `estimate` dp tall, in a view under `inset`.
+    /// Makes its signals in the current scope.
+    pub(super) fn new(estimate: f32, inset: Inset) -> Self {
         Measured {
             index: RefCell::new(HeightIndex::new(estimate)),
             revision: signal(0),
             anchoring: Anchoring::new(),
+            inset,
         }
+    }
+
+    /// Tells the list its sticky headers.
+    pub(super) fn set_headers(&self, headers: Headers) {
+        self.anchoring.set_headers(headers);
+    }
+
+    /// The copy of header `row` was laid out `height` dp tall. The index takes it when the row
+    /// itself is not built, which else tells its own height.
+    pub(super) fn measure_header(&self, row: usize, height: f32) {
+        if !self.anchoring.is_built(row) {
+            self.measure(row, height, true);
+        }
+    }
+
+    /// Moves the view to its anchor ([`Anchoring::correct`]).
+    fn correct(&self) {
+        let room = untrack(|| self.inset.get());
+        self.anchoring.refresh_headers();
+        self.anchoring
+            .correct(&self.index, room.start() + room.end());
     }
 
     /// The hook through which the list keeps its view still: the view binds it.
@@ -81,6 +106,7 @@ impl Measured {
 
     /// Makes the index hold `rows` rows (already cut to [`max_rows`]).
     fn set_len(&self, rows: usize) {
+        self.anchoring.refresh_headers();
         let mut index = self.index.borrow_mut();
         if index.len() == rows {
             return;
@@ -102,6 +128,7 @@ impl Measured {
     /// never builds the whole list.
     fn measure(&self, row: usize, height: f32, first: bool) {
         let height = height.max(MIN_ROW_HEIGHT);
+        self.anchoring.refresh_headers();
         let mut index = self.index.borrow_mut();
         if row >= index.len() {
             return;
@@ -113,7 +140,7 @@ impl Measured {
             return;
         }
         let change = index.set(row, height);
-        let owed = self.anchoring.row_changed(row, change, first);
+        let owed = self.anchoring.row_changed(&index, row, change, first);
         self.anchoring.row_laid_out(&index, row);
         drop(index);
         self.changed();
@@ -129,6 +156,7 @@ impl Measured {
     /// row call runs the running effect again.
     pub(super) fn follow_item(&self, find: impl FnOnce(usize, usize) -> Option<usize>) {
         let called = self.anchoring.take_row_call();
+        self.anchoring.refresh_headers();
         let len = {
             let index = self.index.borrow();
             self.anchoring.note(&index);
@@ -139,14 +167,20 @@ impl Measured {
         };
         if let Some(now) = find(row, len).filter(|&now| now != row) {
             self.anchoring.move_to_row(now);
-            self.anchoring.correct(&self.index);
+            self.correct();
         }
     }
 
     /// Row `row`'s top in dp, tracked: it follows every change of the index.
-    fn top_dp(&self, row: usize) -> f32 {
+    pub(super) fn top_dp(&self, row: usize) -> f32 {
         self.revision.get();
         self.index.borrow().top(row) as f32
+    }
+
+    /// The row at `offset` dp, tracked.
+    pub(super) fn row_at(&self, offset: f32) -> usize {
+        self.revision.get();
+        self.index.borrow().row_at(f64::from(offset))
     }
 
     /// The content's height in dp, tracked: the index's total (layout holds it to [`MAX_DP`]).
@@ -164,6 +198,7 @@ impl Measured {
     /// twice is noting once, so the range stays a function of what it reads.
     fn range(&self, offset: f32, viewport: f32) -> (usize, usize) {
         self.revision.get();
+        self.anchoring.refresh_headers();
         let index = self.index.borrow();
         self.anchoring.note(&index);
         let (first, end) = measured_range(&index, offset, viewport);
@@ -188,9 +223,10 @@ impl Measured {
         Box::new(move |row| {
             // Rows added in the same handler count: the effect on the count runs after it.
             m.set_len(rows());
+            m.anchoring.refresh_headers();
             let index = m.index.borrow();
             let row = row.min(index.len().checked_sub(1)?);
-            let top = index.top(row) as f32;
+            let top = m.anchoring.called_top(&index, row);
             drop(index);
             m.anchoring.call_row(row, top);
             Some(top)
@@ -207,7 +243,7 @@ impl Measured {
         body: ElementId,
         rows: Rc<dyn Fn() -> usize>,
         viewport: ElementId,
-        (shown, inset): (Signal<f32>, Inset),
+        shown: Signal<f32>,
     ) -> Memo<(usize, usize)> {
         // Runs now, before anything reads the index, and again whenever the count changes.
         let m = Rc::clone(self);
@@ -217,7 +253,7 @@ impl Measured {
         let m = Rc::clone(self);
         effect(move || {
             m.anchoring.track_owed();
-            m.anchoring.correct(&m.index);
+            m.correct();
         });
         let m = Rc::clone(self);
         cx.bind_layout(body, move || LayoutStyle {
@@ -236,7 +272,7 @@ impl Measured {
                 laid_out.h
             };
             // From the rows' top: the rows under a top bar are built too.
-            m.range(shown.get() - inset.get().start(), height)
+            m.range(shown.get() - m.inset.get().start(), height)
         })
     }
 

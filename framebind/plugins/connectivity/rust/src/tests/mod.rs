@@ -2,41 +2,19 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use framebind_core::BuildCx;
-use framebind_core::plugin::{Outgoing, PluginError, TestNative, Writer};
+use framebind_core::plugin::{Outgoing, PluginError, TestNative};
 use framebind_test::TestApp;
 
-use crate::{CHANNEL, Connectivity, NetworkKind, connectivity};
+use crate::{CHANNEL, Connectivity, connectivity};
 
 mod calls;
-mod vectors;
+mod logging;
+pub(crate) mod vectors;
 mod watch;
 
 /// The id of the `STATE` method and of the `CHANGED` event, as the vectors give them.
 const STATE: u32 = 1;
 const CHANGED: u32 = 1;
-
-/// Writes `state` as the platform half does: the reply of `STATE` and the payload of `CHANGED`.
-fn encode(state: Connectivity) -> Vec<u8> {
-    let kind = match state.kind {
-        NetworkKind::None => 0,
-        NetworkKind::Wifi => 1,
-        NetworkKind::Cellular => 2,
-        NetworkKind::Wired => 3,
-        NetworkKind::Other => 4,
-    };
-    let mut w = Writer::new();
-    w.bool(state.online).bool(state.metered).u8(kind);
-    w.finish()
-}
-
-/// A call that reached the platform half: its method, sensitive flag and payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Sent {
-    method: u32,
-    sensitive: bool,
-    payload: Vec<u8>,
-}
 
 /// An app with a bare root and a fake platform half.
 struct Phone {
@@ -49,7 +27,7 @@ impl Phone {
     fn answering(
         answer: impl Fn() -> Result<Vec<u8>, PluginError> + Send + Sync + 'static,
     ) -> Phone {
-        let mut app = TestApp::new(|| |cx: &mut BuildCx| cx.element());
+        let mut app = TestApp::bare();
         let native = app.install_native(|native| {
             native.answer(CHANNEL.name(), move |_, _| answer());
         });
@@ -58,7 +36,7 @@ impl Phone {
 
     /// A platform half that answers nothing unless a test replies by hand.
     fn silent() -> Phone {
-        let mut app = TestApp::new(|| |cx: &mut BuildCx| cx.element());
+        let mut app = TestApp::bare();
         let native = app.install_native(|_| {});
         Phone { app, native }
     }
@@ -69,11 +47,7 @@ impl Phone {
 
     /// Delivers what waits for the UI thread until nothing is left.
     fn deliver(&mut self) {
-        for _ in 0..32 {
-            if !self.app.app_mut().deliver_plugin() {
-                break;
-            }
-        }
+        self.app.deliver_plugins();
     }
 
     /// The platform half sends event `event` with `payload`, and it is delivered.
@@ -88,26 +62,6 @@ impl Phone {
     /// Everything the platform half received since the last take.
     fn received(&self) -> Vec<Outgoing> {
         self.native.take()
-    }
-
-    /// The calls the platform half received since the last take, oldest first.
-    fn calls(&self) -> Vec<Sent> {
-        self.received()
-            .into_iter()
-            .filter_map(|message| match message {
-                Outgoing::Call {
-                    method,
-                    sensitive,
-                    ref payload,
-                    ..
-                } => Some(Sent {
-                    method,
-                    sensitive,
-                    payload: payload.clone(),
-                }),
-                _ => None,
-            })
-            .collect()
     }
 }
 

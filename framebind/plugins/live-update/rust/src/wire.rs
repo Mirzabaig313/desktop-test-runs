@@ -1,46 +1,66 @@
-//! The messages between this crate and the Kotlin half: the requests this crate writes and the
+//! The messages between this crate and the platform half: the requests this crate writes and the
 //! replies it reads, in the layouts of `plugins/live-update/wire-vectors.txt`.
 
 use framebind_core::Rgba;
 use framebind_core::plugin::{DecodeError, PluginError, Reader, Writer};
 
+use crate::platform::{PostedContent, PostedLockScreen};
 use crate::status::{Access, Promotion, PromotionAccess};
-use crate::{LiveContent, LockScreen, Progress};
+use crate::{LiveContent, Progress};
 
-pub(crate) const ACCESS: u32 = 1;
-pub(crate) const REQUEST_NOTIFICATIONS: u32 = 2;
-pub(crate) const OPEN_PROMOTION_SETTINGS: u32 = 3;
-pub(crate) const SET_CHANNEL_NAME: u32 = 4;
-pub(crate) const SHOW: u32 = 5;
-pub(crate) const END: u32 = 6;
-pub(crate) const END_ALL: u32 = 7;
+/// The method that asks what the platform allows; no payload.
+pub const ACCESS: u32 = 1;
+/// The method that asks the user for the permission to post notifications; no payload.
+pub const REQUEST_NOTIFICATIONS: u32 = 2;
+/// The method that opens the system's page for live updates; no payload.
+pub const OPEN_PROMOTION_SETTINGS: u32 = 3;
+/// The method that names the notification channel; the payload is the name.
+pub const SET_CHANNEL_NAME: u32 = 4;
+/// The method that starts or updates a live update; the payload is its id and its content.
+pub const SHOW: u32 = 5;
+/// The method that ends one live update; the payload is its id.
+pub const END: u32 = 6;
+/// The method that ends every live update; no payload.
+pub const END_ALL: u32 = 7;
 
-/// What a show's answer says about the notification.
+/// What a show's answer says about the live update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Outcome {
+#[non_exhaustive]
+pub enum Outcome {
+    /// It is on screen.
     Shown,
+    /// The app may not post notifications, or the platform shows none for it.
     NotificationsOff,
+    /// The user turned off the plugin's notification channel, which only Android has.
     ChannelOff,
+    /// What an earlier show posted is gone, by the user or the system, and was not posted again.
     Removed,
 }
 
-/// A decoded answer to a show.
+/// The answer to a show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ShowReply {
-    pub(crate) outcome: Outcome,
-    pub(crate) promotion: Promotion,
+pub struct ShowReply {
+    /// What became of the post.
+    pub outcome: Outcome,
+    /// What the platform says about promotion; see [`Promotion`].
+    pub promotion: Promotion,
 }
 
-/// A show of live update `id`, as the Kotlin half reads it. The writer is sensitive and
+/// A show of live update `id`, as the platform half reads it. The writer is sensitive and
 /// unfinished, so it wipes itself when it drops or grows; the caller finishes it only as the
 /// payload of a call, whose sensitive channel wipes the bytes once delivered.
 ///
 /// `content` has passed `LiveContent::validate`.
 pub(crate) fn show(id: u32, content: &LiveContent) -> Writer {
+    show_borrowed(id, &content.borrowed())
+}
+
+/// [`show`], of content whose texts are borrowed.
+pub(crate) fn show_borrowed(id: u32, content: &PostedContent<'_>) -> Writer {
     let mut w = Writer::sensitive();
-    w.u32(id).str(&content.title);
-    option_text(&mut w, content.text.as_deref());
-    option_text(&mut w, content.chip_text.as_deref());
+    w.u32(id).str(content.title);
+    option_text(&mut w, content.text);
+    option_text(&mut w, content.chip_text);
     progress(&mut w, &content.progress);
     match content.countdown_ms {
         None => w.none(),
@@ -96,16 +116,16 @@ fn color(color: Rgba) -> u32 {
     u32::from_be_bytes([color.0, color.1, color.2, color.3])
 }
 
-fn lock_screen(w: &mut Writer, lock_screen: LockScreen) {
+fn lock_screen(w: &mut Writer, lock_screen: PostedLockScreen<'_>) {
     match lock_screen {
-        LockScreen::Hidden => {
+        PostedLockScreen::Hidden => {
             w.u8(0);
         }
-        LockScreen::ShownUnlessUserHidesContent { public_title } => {
+        PostedLockScreen::ShownUnlessUserHidesContent { public_title } => {
             w.u8(1);
             option_text(w, public_title);
         }
-        LockScreen::Shown => {
+        PostedLockScreen::Shown => {
             w.u8(2);
         }
     }
@@ -118,7 +138,7 @@ pub(crate) fn end(id: u32) -> Vec<u8> {
     w.finish()
 }
 
-/// The channel name to show the user, as the Kotlin half reads it.
+/// The channel name to show the user, as the platform half reads it.
 pub(crate) fn channel_name(name: &str) -> Writer {
     let mut w = Writer::sensitive();
     w.str(name);

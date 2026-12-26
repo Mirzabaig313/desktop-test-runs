@@ -17,4 +17,21 @@ lib.rs: const MAX_MESSAGE_BYTES
 lib.rs: enum NetworkKind
 lib.rs: fn connectivity
 lib.rs: fn watch
+lib.rs: mod platform
 lib.rs: struct Connectivity
+platform/engine.rs: ConnectivityEngine::new
+platform/engine.rs: NetworkSource::read
+platform/engine.rs: NetworkSource::start
+platform/engine.rs: NetworkSource::stop
+platform/engine.rs: struct ConnectivityEngine
+platform/engine.rs: trait NetworkSource
+platform/engine.rs: type OnChange
+platform/mod.rs: fn read_state_request
+platform/mod.rs: fn write_state
+platform/mod.rs: use crate::wire::CHANGED
+platform/mod.rs: use crate::wire::STATE
+platform/mod.rs: use engine::ConnectivityEngine
+platform/mod.rs: use engine::NetworkSource
+platform/mod.rs: use engine::OnChange
+wire.rs: const CHANGED
+wire.rs: const STATE

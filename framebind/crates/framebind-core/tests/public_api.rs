@@ -57,7 +57,7 @@ mod paths {
         Capitalize, CaretMotion, ClassCost, DEFAULT_MAX_LEN_BYTES, DOUBLE_TAP_NS, Dimension,
         Direction, Easing, Edges, EditBuffer, EditColors, EditFilter, EditGeometry, Editable,
         ElementId, EnabledValue, EnterAction, Env, FillRule, FlexWrap, FlingAxis, FlingConfig,
-        FlingCurve, FlingId, FlingSample, FlingState, FocusHandle, FrameCost, FrameOutput,
+        FlingCurve, FlingId, FlingSample, FlingState, FocusHandle, FocusTo, FrameCost, FrameOutput,
         FrameReport, GlassLevel, GlassMaterial, HostFling, IconData, IconProblem, ImeEdit,
         ImeSelection, ImeText, InputConfig, InputKind, Justify, Key, KeyEvent, LONG_PRESS_MS,
         LayoutFrame, LayoutStyle, LiveRegion, LockedMemory, MAX_DP, MAX_HOST_FLINGS,
@@ -69,9 +69,9 @@ mod paths {
         ScrollStep, Semantics, ShadowStyle, SpringConfig, StageChoice, TextInputConfig,
         TextPainter, TextStyle, Ticker, Timer, Transform, Tween, UI_CHANNEL_CAPACITY, UiSendError,
         UiSender, Urgency, View, Visual, Warning, WindowSize, after, announce, clipboard_copy,
-        clipboard_cut, clipboard_paste, frame_time, host_fling, locked_memory, provide,
-        reveal_focus_again, show_keyboard, spawn, spring, ticker, tween, ui_channel, warn,
-        wipe_sensitive,
+        clipboard_cut, clipboard_paste, frame_time, host_fling, locked_memory, move_focus,
+        move_focus_or_else, provide, reveal_focus_again, show_keyboard, spawn, spring, ticker,
+        tween, ui_channel, warn, wipe_sensitive,
     };
     use framebind_core::{
         ActionError, Haptic, MAX_SHARE_TEXT_BYTES, MAX_URL_BYTES, URL_SCHEMES, haptic,
@@ -81,6 +81,7 @@ mod paths {
         AppFolders, AppVersion, DeviceInfo, HostValueError, HostValues, MAX_DEVICE_TEXT_BYTES,
         MAX_FOLDER_PATH_BYTES, app_folders, app_version, device_info,
     };
+    use framebind_core::{AutofillField, AutofillHint, AutofillId};
     use framebind_core::{
         GLASS_LARGE_DP, GLASS_SMALL_DP, GlassModel, GlassOutline, GlassRim, GlassShadow,
         GlassStyle, MAX_GLASS_SECRETS,

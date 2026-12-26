@@ -21,6 +21,8 @@ members = [
     "crates/framebind-look-glass",
     # Motion helpers (animated show and hide, cross-fade, animated size); uses core only.
     "crates/framebind-motion",
+    # The session-bus connection of the plugins' Linux halves.
+    "crates/framebind-portal",
     "crates/framebind-render",
     # Test harness for app, widget and plugin crates; only ever a dev-dependency.
     "crates/framebind-test",
@@ -30,16 +32,30 @@ members = [
     "crates/framebind-windows",
     # Widgets and a plugin wrapper built from the public API only, as an outside crate would.
     "examples/widget-pack",
+    # The connectivity plugin's platform halves on Apple and desktop systems.
+    "plugins/connectivity/apple",
+    "plugins/connectivity/desktop",
     # The connectivity plugin's Rust half; its Kotlin half is the Gradle module :plugin-connectivity.
     "plugins/connectivity/rust",
+    # The demo plugin's platform halves on Apple and desktop systems.
+    "plugins/demo/apple",
+    "plugins/demo/desktop",
     # The demo plugin's Rust half; its Kotlin half is the Gradle module :plugin-demo.
     "plugins/demo/rust",
+    # The file picker plugin's platform halves on Apple and desktop systems.
+    "plugins/file-picker/apple",
+    "plugins/file-picker/desktop",
     # The file picker plugin's Rust half; its Kotlin half is the Gradle module :plugin-file-picker.
     "plugins/file-picker/rust",
     # The HTTPS plugin's platform half on Apple systems, in Rust over NSURLSession.
     "plugins/https/apple",
+    # The HTTPS plugin's platform half on desktop systems, in Rust over libcurl on Linux.
+    "plugins/https/desktop",
     # The HTTPS plugin's Rust half; its Kotlin half is the Gradle module :plugin-https.
     "plugins/https/rust",
+    # The Live Updates plugin's platform halves on Apple and desktop systems.
+    "plugins/live-update/apple",
+    "plugins/live-update/desktop",
     # The Live Updates plugin's Rust half; its Kotlin half is the Gradle module :plugin-live-update.
     "plugins/live-update/rust",
     # `framebind-accesskit-android`, our fork of AccessKit's Android adapter (its PATCHES.md lists

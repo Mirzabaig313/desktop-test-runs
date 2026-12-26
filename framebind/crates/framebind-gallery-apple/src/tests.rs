@@ -1,9 +1,17 @@
-//! The gallery's lab root on Apple: what each case of `LabScreen` starts on, in the Glass look.
+//! The gallery's lab root on Apple: what each case of `LabScreen` starts on, in the Glass look; and
+//! the plugins' halves its `app!` line registers.
+
+use std::sync::Arc;
 
 use framebind_apple::LabScreen;
 use framebind_core::{Density, View};
 use framebind_gallery::LabStart;
-use framebind_test::{Finder, TestApp};
+use framebind_host::host::HostCore;
+use framebind_host::plugin_halves::ShellPlugins;
+use framebind_host::testing::{self, recording_log};
+use framebind_plugin_https_apple::ALLOWED_HOSTS_INFO_KEY;
+use framebind_test::{FIXTURE_FONT, Finder, TestApp};
+use framebind_text::{Font, FontCollection};
 
 use crate::{__framebind_apple_app, lab_root, lab_start, plain_gallery};
 
@@ -93,4 +101,38 @@ fn the_gallery_allows_a_lab_start() {
     let renderer = __framebind_apple_app().renderer();
     assert!(renderer.allows_lab_override());
     assert!(renderer.wants_frame_report(), "on without a lab start");
+}
+
+/// The host refuses a second half for a channel, so five taken halves are five plugins'.
+#[test]
+fn the_app_line_registers_the_plugins_halves() {
+    let (lines, log) = recording_log();
+    let font = Font::from_bytes(FIXTURE_FONT.to_vec(), 0).expect("the fixture font parses");
+    let fonts = FontCollection::single(font);
+    let app = __framebind_apple_app();
+    drop(HostCore::with_shell_plugins(
+        fonts,
+        Arc::new(log),
+        app,
+        ShellPlugins::None,
+    ));
+    let halves: Vec<_> = testing::lines(&lines)
+        .into_iter()
+        .filter(|line| line.starts_with("plugin_hal"))
+        .collect();
+    assert_eq!(halves, ["plugin_halves=5"], "none refused as a duplicate");
+}
+
+/// The HTTPS half of an ordinary build reads its allowed hosts from the bundle, so a host in either
+/// plist would open it. An exception to App Transport Security would weaken every build.
+#[test]
+fn the_galleries_plists_allow_no_host() {
+    for plist in [
+        include_str!("../../../apple/Gallery/Info.plist"),
+        include_str!("../../../apple/Gallery/Info-mac.plist"),
+    ] {
+        assert!(plist.contains("CFBundleIdentifier"), "the app's plist");
+        assert!(!plist.contains(ALLOWED_HOSTS_INFO_KEY));
+        assert!(!plist.contains("NSAppTransportSecurity"));
+    }
 }

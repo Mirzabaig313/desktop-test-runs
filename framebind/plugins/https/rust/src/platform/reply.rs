@@ -21,7 +21,9 @@ const BAD_BOUNDS: &str =
 /// One reply to a SEND, built in one buffer: the version, the status and the kept values are
 /// written by [`new`](Self::new), the body is appended chunk by chunk with
 /// [`push_body`](Self::push_body), and [`finish`](Self::finish) writes the body's length in
-/// place and hands the buffer on. Kotlin twin `ReplyBuffer`.
+/// place and hands the buffer on. Kotlin twin `ReplyBuffer`, which builds its array with
+/// `:host`'s `dev.framebind.host.plugin.ReplyArray` (the array, its growth, the cap and the
+/// wipes).
 ///
 /// The buffer starts with room for the prefix and the size hint, held to the cap, so a
 /// `Content-Length` that lies reserves no more than the cap. A body longer than the room grows

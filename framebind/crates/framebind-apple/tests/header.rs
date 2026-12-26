@@ -272,6 +272,8 @@ fn header_and_exports_have_the_same_parameters() {
         "framebind_host_accessibility_report",
         "framebind_host_secondary_click",
         "framebind_host_menu_enabled",
+        "framebind_host_create_lab",
+        "framebind_host_lab_tick",
     ] {
         assert!(names.contains(name), "{name} is declared");
     }
@@ -439,6 +441,9 @@ fn header_codes_match_the_rust_codes() {
         ("FRAMEBIND_MENU_SELECT_ALL", codes::MENU_SELECT_ALL),
         ("FRAMEBIND_DEVICE_OTHER", codes::DEVICE_OTHER),
         ("FRAMEBIND_DEVICE_IPHONE", codes::DEVICE_IPHONE),
+        ("FRAMEBIND_LAB_OFF", codes::LAB_OFF),
+        ("FRAMEBIND_LAB_REST", codes::LAB_REST),
+        ("FRAMEBIND_LAB_FRAME", codes::LAB_FRAME),
         ("FRAMEBIND_DENSITY_TOUCH", codes::DENSITY_TOUCH),
         ("FRAMEBIND_DENSITY_COMPACT", codes::DENSITY_COMPACT),
         ("FRAMEBIND_CURSOR_DEFAULT", codes::CURSOR_DEFAULT),
@@ -453,6 +458,33 @@ fn header_codes_match_the_rust_codes() {
             codes::CURSOR_RESIZE_VERTICAL,
         ),
         ("FRAMEBIND_CURSOR_NOT_ALLOWED", codes::CURSOR_NOT_ALLOWED),
+    ] {
+        assert_eq!(defined(&header, name), i64::from(value), "{name}");
+    }
+    for (name, value) in [
+        ("FRAMEBIND_CONTENT_NONE", codes::CONTENT_NONE),
+        ("FRAMEBIND_CONTENT_USERNAME", codes::CONTENT_USERNAME),
+        ("FRAMEBIND_CONTENT_PASSWORD", codes::CONTENT_PASSWORD),
+        (
+            "FRAMEBIND_CONTENT_NEW_PASSWORD",
+            codes::CONTENT_NEW_PASSWORD,
+        ),
+        (
+            "FRAMEBIND_CONTENT_ONE_TIME_CODE",
+            codes::CONTENT_ONE_TIME_CODE,
+        ),
+        ("FRAMEBIND_CONTENT_EMAIL", codes::CONTENT_EMAIL),
+        ("FRAMEBIND_CONTENT_NAME", codes::CONTENT_NAME),
+        ("FRAMEBIND_CONTENT_GIVEN_NAME", codes::CONTENT_GIVEN_NAME),
+        ("FRAMEBIND_CONTENT_FAMILY_NAME", codes::CONTENT_FAMILY_NAME),
+        ("FRAMEBIND_CONTENT_PHONE", codes::CONTENT_PHONE),
+        (
+            "FRAMEBIND_CONTENT_STREET_ADDRESS",
+            codes::CONTENT_STREET_ADDRESS,
+        ),
+        ("FRAMEBIND_CONTENT_CITY", codes::CONTENT_CITY),
+        ("FRAMEBIND_CONTENT_POSTAL_CODE", codes::CONTENT_POSTAL_CODE),
+        ("FRAMEBIND_CONTENT_COUNTRY", codes::CONTENT_COUNTRY),
     ] {
         assert_eq!(defined(&header, name), i64::from(value), "{name}");
     }

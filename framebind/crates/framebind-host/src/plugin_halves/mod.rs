@@ -46,6 +46,7 @@ use zeroize::Zeroize;
 use crate::app_config::PlatformHalves;
 use crate::host::Log;
 use crate::plugin_native::{QueueNative, cut};
+pub(crate) use control::CloseEnd;
 use control::{Control, Job};
 pub use pool::HALF_KEEP_ALIVE_MS;
 use pool::{Cancelled, Pool};
@@ -60,6 +61,17 @@ pub enum ShellPlugins {
     /// cancel, listen or unlisten is dropped.
     None,
 }
+
+/// The longest a host's close waits for the platform halves' `close()` to have run, in
+/// milliseconds ([`HostCore::close_plugins`](crate::host::HostCore::close_plugins)). It covers a
+/// half that takes something of its own off the screen, and holds a quit no longer.
+pub const MAX_HALF_CLOSE_WAIT_MS: u32 = 500;
+
+/// The fixed log line of a close that did not see the control thread end in time.
+pub(crate) const CLOSE_LATE_LINE: &str = "plugin_half_close=late";
+
+/// The fixed log line of a close whose control thread the OS refused.
+pub(crate) const CLOSE_REFUSED_LINE: &str = "plugin_half_close=refused";
 
 /// The fixed log lines of a refused half: no channel name, no count.
 const REFUSED_DUPLICATE: &str = "plugin_half_refused=duplicate";
@@ -102,7 +114,8 @@ struct WakeSlot {
 
 impl Halves {
     /// The router for `bridge`'s app: `registered`'s halves after the start checks (each
-    /// refusal logged as a fixed line, then one `plugin_halves=<n>` line), and `queue` for the
+    /// refusal logged as a fixed line, then one `plugin_halves=<n>` line; no line for
+    /// an app that registered none), and `queue` for the
     /// channels with no half when the shell has a plugin queue (`None`: answered `Missing`).
     /// Each pool's and the control thread's idle threads end after `keep_alive`.
     pub(crate) fn new(
@@ -122,6 +135,10 @@ impl Halves {
             #[cfg(test)]
             after_reply: Mutex::new(None),
         });
+        let asked = registered
+            .halves
+            .len()
+            .saturating_add(registered.past_bound);
         let mut entries: Vec<Entry> = Vec::with_capacity(registered.halves.len());
         for half in registered.halves {
             let Some((channel, concurrency)) = declared(half.as_ref()) else {
@@ -143,7 +160,9 @@ impl Halves {
         for _ in 0..registered.past_bound {
             log(REFUSED_TOO_MANY);
         }
-        log(&format!("plugin_halves={}", entries.len()));
+        if asked > 0 {
+            log(&format!("plugin_halves={}", entries.len()));
+        }
         Halves {
             link,
             queue,
@@ -197,6 +216,14 @@ impl Halves {
             .map(|e| Job::Close(Arc::clone(e.pool.half())));
         last.extend(closes);
         self.control.close(last);
+    }
+
+    /// [`Halves::close`], then a wait of at most `bound` until the control thread ran its last
+    /// job, each half's `close()` among them; no wait with no half. After [`CloseEnd::Late`] the
+    /// thread is left to end on its own. A half's running calls are not waited for.
+    pub(crate) fn close_and_wait(&self, bound: Duration) -> CloseEnd {
+        self.close();
+        self.control.wait_until_ended(bound)
     }
 
     /// A call on a channel with a half: checked against the half's channel, then queued on
@@ -420,6 +447,11 @@ impl Halves {
 
     fn control(&self) -> &Control {
         &self.control
+    }
+
+    /// Runs `seam` each time a close finds the control thread live, before it waits for its end.
+    pub(crate) fn seam_in_close_wait(&self, seam: impl Fn() + Send + Sync + 'static) {
+        self.control.seam_in_close_wait(seam);
     }
 
     /// Runs `seam` after a half's reply is queued for the UI thread and before its wake.

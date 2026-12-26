@@ -36,13 +36,6 @@ mod lines;
 #[cfg(target_vendor = "apple")]
 pub mod metal;
 mod pack;
-#[cfg_attr(
-    all(not(test), target_os = "ios"),
-    expect(
-        dead_code,
-        reason = "on iOS the Vulkan backend, the one reader of the failed slots, is not built"
-    )
-)]
 mod picture_plan;
 mod pipelines;
 #[cfg_attr(

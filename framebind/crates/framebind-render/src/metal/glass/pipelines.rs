@@ -130,7 +130,7 @@ impl GlassPipelines {
     }
 
     /// The pipeline that draws `kind` into a backdrop: glass as its fallback quad. `None` for a
-    /// picture, which no backend draws.
+    /// picture, which the glass plan leaves out of every backdrop.
     pub(super) fn backdrop(&self, kind: Kind) -> Option<&PipelineState> {
         let kind = match kind {
             Kind::Glass => Kind::Quad,

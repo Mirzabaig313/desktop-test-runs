@@ -9,6 +9,7 @@ use objc2_metal::{MTLCommandBuffer, MTLPixelFormat, MTLSamplerState, MTLTexture}
 
 use super::device::Device;
 use super::encode::EncodeFrame;
+use super::owed::Texture;
 use super::pipelines::PipelineState;
 use crate::backend::RenderError;
 use crate::color::Rgba;
@@ -29,14 +30,14 @@ pub(crate) struct SurfaceDraw<'a> {
     pub(crate) sampler: &'a ProtocolObject<dyn MTLSamplerState>,
 }
 
-/// No glass pass.
-pub(crate) struct GlassPass;
+/// No glass pass: the list of textures it let go of stays empty.
+pub(crate) struct GlassPass(Vec<Texture>);
 
 type Encoded = Result<(), RenderError>;
 
 impl GlassPass {
     pub(crate) fn new(_format: MTLPixelFormat) -> GlassPass {
-        GlassPass
+        GlassPass(Vec::new())
     }
 
     pub(crate) fn limit_on(&mut self, _device: &Device, _warnings: &mut WarningLog) {}
@@ -80,13 +81,6 @@ impl GlassPass {
         Ok(())
     }
 
-    pub(crate) fn encode_retired(
-        &self,
-        _command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    ) -> Encoded {
-        Ok(())
-    }
-
     pub(crate) fn frame_committed(&mut self) {}
 
     pub(crate) fn forget_backdrops(&mut self) {}
@@ -103,14 +97,12 @@ impl GlassPass {
 
     pub(crate) fn retire_all(&mut self) {}
 
-    pub(crate) fn drop_retired(&mut self) {}
-
-    pub(crate) fn encode_release(
-        &self,
-        _command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    ) -> Encoded {
-        Ok(())
+    /// Nothing to zero.
+    pub(crate) fn retired(&mut self) -> &mut Vec<Texture> {
+        &mut self.0
     }
 
-    pub(crate) fn leak_textures(&self) {}
+    pub(crate) fn all_textures(&self) -> impl Iterator<Item = &Texture> {
+        self.0.iter()
+    }
 }

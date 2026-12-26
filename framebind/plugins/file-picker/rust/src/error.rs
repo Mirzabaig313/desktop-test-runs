@@ -36,15 +36,16 @@ pub enum PickError {
     /// plugin was full (`PluginError::Busy`); nothing was shown.
     Busy,
     /// The caller's token was cancelled (`PluginError::Cancelled`), or the platform half
-    /// answered code 5. A picker already on screen stays there until the user leaves it.
+    /// answered code 5. A picker already on screen stays there until the user leaves it, unless
+    /// the platform half can close it.
     Cancelled,
-    /// No platform half is registered on the channel: the app did not list one, or its platform
-    /// has none (`PluginError::Missing`, which the Android host answers at once).
+    /// No platform half answers: the app registered none, or the registered one found no picker
+    /// on its platform (`PluginError::Missing`, which the Android host answers at once for a
+    /// channel with no half).
     ///
-    /// A host that does not route the channel (today the Apple and Linux hosts, which queue the
-    /// call with nothing to answer it) never answers this: there a pick waits until its token is
-    /// cancelled, so an app gives the pick a token it cancels, for example on sign-out or when
-    /// the app goes to the background.
+    /// The Apple, Windows and Linux hosts queue a call on a channel with no half, and nothing
+    /// answers it: there a pick waits until its token is cancelled, so an app gives the pick a
+    /// token it cancels, for example on sign-out or when the app goes to the background.
     Unavailable,
     /// The host went away with the pick pending or before it was sent (`PluginError::HostGone`).
     Closed,

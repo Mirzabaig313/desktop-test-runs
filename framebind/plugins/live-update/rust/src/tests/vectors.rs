@@ -1,10 +1,16 @@
 //! Checks `plugins/live-update/wire-vectors.txt` against the limits and rules of this crate. The
-//! requests are written by `wire`; the test-only decoder below stands for the Kotlin half, which
-//! reads them, and the replies are read by `wire`.
+//! requests are written by `wire` and read by `platform`, and the replies are written by `platform`
+//! and read by `wire`.
+
+use std::sync::Arc;
 
 use framebind_core::Rgba;
-use framebind_core::plugin::{DecodeError, PluginError, Reader};
+use framebind_core::plugin::{DecodeError, PluginError};
+use framebind_test::plugin::half::HalfDriver;
+use framebind_test::wire_vectors::{self, Vector, hex_field, hex_text, sections};
 
+use crate::platform::tests::FakeScreen;
+use crate::platform::{self, LiveUpdateEngine, PostedContent, PostedLockScreen, decode, reply};
 use crate::status::{Access, Promotion, PromotionAccess};
 use crate::validate::validate_channel_name;
 use crate::wire::{self, Outcome, ShowReply};
@@ -26,18 +32,10 @@ pub(super) enum Request {
     Show(u32, LiveContent),
 }
 
-struct Vector {
-    method: &'static str,
-    line: &'static str,
-    fields: &'static str,
-    hex: &'static str,
-    reason: &'static str,
-}
-
 /// The valid and invalid lines of the requests, in file order.
-fn vectors() -> (Vec<Vector>, Vec<Vector>) {
+fn vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     let (valid, invalid) = every_vector();
-    let is_request = |v: &Vector| !v.method.ends_with("-reply");
+    let is_request = |v: &Vector| !v.name.ends_with("-reply");
     (
         valid.into_iter().filter(is_request).collect(),
         invalid.into_iter().filter(is_request).collect(),
@@ -45,70 +43,23 @@ fn vectors() -> (Vec<Vector>, Vec<Vector>) {
 }
 
 /// The valid and invalid lines of the replies, in file order.
-fn reply_vectors() -> (Vec<Vector>, Vec<Vector>) {
+fn reply_vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     let (valid, invalid) = every_vector();
-    let is_reply = |v: &Vector| v.method.ends_with("-reply");
+    let is_reply = |v: &Vector| v.name.ends_with("-reply");
     (
         valid.into_iter().filter(is_reply).collect(),
         invalid.into_iter().filter(is_reply).collect(),
     )
 }
 
-/// The valid lines (`fields` set) and the invalid lines (`reason` set), in file order.
-fn every_vector() -> (Vec<Vector>, Vec<Vector>) {
-    let (mut valid, mut invalid) = (Vec::new(), Vec::new());
-    let mut in_invalid = false;
-    for line in VECTORS.lines() {
-        if line == "# invalid" {
-            in_invalid = true;
-            continue;
-        }
-        if line.starts_with('#') || line.is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = line.split(" => ").collect();
-        assert_eq!(parts.len(), 3, "{line}");
-        let (method, middle, last) = (parts[0], parts[1], parts[2]);
-        if in_invalid {
-            invalid.push(Vector {
-                method,
-                line,
-                fields: "",
-                hex: middle,
-                reason: last,
-            });
-        } else {
-            valid.push(Vector {
-                method,
-                line,
-                fields: middle,
-                hex: last,
-                reason: "",
-            });
-        }
-    }
-    (valid, invalid)
+/// The valid lines and the invalid lines of the file, in file order.
+fn every_vector() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
+    sections(VECTORS).expect("every vector line has three parts")
 }
 
+/// The bytes a hex field gives; `-` is none.
 fn from_hex(hex: &str) -> Vec<u8> {
-    if hex == "-" {
-        return Vec::new();
-    }
-    assert!(
-        hex.len().is_multiple_of(2) && hex == hex.to_lowercase(),
-        "{hex}"
-    );
-    (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex digit"))
-        .collect()
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    if bytes.is_empty() {
-        return "-".to_owned();
-    }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    hex_field(hex).unwrap_or_else(|e| panic!("{e}: {hex}"))
 }
 
 // ---- the description in the valid section ----
@@ -184,8 +135,7 @@ fn parse_show(fields: &str) -> Request {
     let mut id = None;
     let mut content = LiveContent::default();
     let mut has_title = false;
-    for pair in fields.split(" | ") {
-        let (key, value) = pair.split_once('=').expect("key=value");
+    for (key, value) in pairs(fields) {
         match key {
             "id" => id = Some(value.parse().expect("id")),
             "title" => {
@@ -237,94 +187,46 @@ fn encode(request: &Request) -> Vec<u8> {
     }
 }
 
-// ---- the reference decoder ----
+// ---- the requests, read by the platform module ----
 
-fn decode_progress(r: &mut Reader) -> Result<Progress, DecodeError> {
-    Ok(match r.u8()? {
-        0 => Progress::None,
-        1 => Progress::Indeterminate,
-        2 => Progress::Determinate {
-            value: r.u32()?,
-            max: r.u32()?,
+/// The content with texts of its own. A public title is a `&'static str`, so it is leaked, in
+/// tests only.
+pub(crate) fn owned(content: &PostedContent<'_>) -> LiveContent {
+    LiveContent {
+        title: content.title.to_owned(),
+        text: content.text.map(str::to_owned),
+        chip_text: content.chip_text.map(str::to_owned),
+        progress: content.progress.clone().into_owned(),
+        countdown_ms: content.countdown_ms,
+        lock_screen: match content.lock_screen {
+            PostedLockScreen::Hidden => LockScreen::Hidden,
+            PostedLockScreen::ShownUnlessUserHidesContent { public_title } => {
+                LockScreen::ShownUnlessUserHidesContent {
+                    public_title: public_title.map(leak),
+                }
+            }
+            PostedLockScreen::Shown => LockScreen::Shown,
         },
-        3 => {
-            let value = r.u32()?;
-            let mut segments = Vec::new();
-            for _ in 0..r.list_len(8)? {
-                segments.push(Segment {
-                    length: r.u32()?,
-                    color: uncolor(r.u32()?),
-                });
-            }
-            let mut points = Vec::new();
-            for _ in 0..r.list_len(8)? {
-                points.push(Point {
-                    position: r.u32()?,
-                    color: uncolor(r.u32()?),
-                });
-            }
-            Progress::Journey {
-                value,
-                segments,
-                points,
-            }
-        }
-        _ => return Err(DecodeError::BadTag),
-    })
-}
-
-fn uncolor(v: u32) -> Rgba {
-    let [r, g, b, a] = v.to_be_bytes();
-    Rgba(r, g, b, a)
-}
-
-fn decode_option_text(r: &mut Reader) -> Result<Option<String>, DecodeError> {
-    Ok(if r.option()? {
-        Some(r.str()?.to_owned())
-    } else {
-        None
-    })
-}
-
-fn decode_content(r: &mut Reader) -> Result<LiveContent, DecodeError> {
-    let title = r.str()?.to_owned();
-    let text = decode_option_text(r)?;
-    let chip_text = decode_option_text(r)?;
-    let progress = decode_progress(r)?;
-    let countdown_ms = if r.option()? { Some(r.u32()?) } else { None };
-    let lock_screen = match r.u8()? {
-        0 => LockScreen::Hidden,
-        1 => LockScreen::ShownUnlessUserHidesContent {
-            public_title: decode_option_text(r)?.map(|t| leak(&t)),
-        },
-        2 => LockScreen::Shown,
-        _ => return Err(DecodeError::BadTag),
-    };
-    let stale_after_ms = r.u32()?;
-    Ok(LiveContent {
-        title,
-        text,
-        chip_text,
-        progress,
-        countdown_ms,
-        lock_screen,
-        stale_after_ms,
-    })
+        stale_after_ms: content.stale_after_ms,
+    }
 }
 
 pub(super) fn decode(method: &str, payload: &[u8]) -> Result<Request, DecodeError> {
-    let mut r = Reader::new(payload);
-    let request = match method {
+    Ok(match method {
         "access" | "request-notifications" | "open-promotion-settings" | "end-all" => {
+            decode::decode_empty(payload)?;
             Request::Empty
         }
-        "set-channel-name" => Request::ChannelName(r.str()?.to_owned()),
-        "end" => Request::End(r.u32()?),
-        "show" => Request::Show(r.u32()?, decode_content(&mut r)?),
+        "set-channel-name" => {
+            Request::ChannelName(decode::decode_channel_name(payload)?.to_owned())
+        }
+        "end" => Request::End(decode::decode_end(payload)?),
+        "show" => {
+            let (id, content) = decode::decode_show(payload)?;
+            Request::Show(id, owned(&content))
+        }
         _ => panic!("unknown method {method}"),
-    };
-    r.finish()?;
-    Ok(request)
+    })
 }
 
 /// The rules the plugin applies to a request it decoded.
@@ -350,8 +252,8 @@ fn refusal(method: &str, payload: &[u8]) -> Option<String> {
 fn every_valid_vector_encodes_to_its_hex() {
     let (valid, _) = vectors();
     for v in valid {
-        let request = parse_request(v.method, v.fields);
-        assert_eq!(to_hex(&encode(&request)), v.hex, "{}", v.line);
+        let request = parse_request(v.name, v.fields);
+        assert_eq!(hex_text(&encode(&request)), v.hex, "{}", v.line);
     }
 }
 
@@ -360,8 +262,8 @@ fn every_valid_vector_decodes_and_passes_the_rules() {
     let (valid, _) = vectors();
     for v in valid {
         let decoded =
-            decode(v.method, &from_hex(v.hex)).unwrap_or_else(|e| panic!("{e}: {}", v.line));
-        assert_eq!(decoded, parse_request(v.method, v.fields), "{}", v.line);
+            decode(v.name, &from_hex(v.hex)).unwrap_or_else(|e| panic!("{e}: {}", v.line));
+        assert_eq!(decoded, parse_request(v.name, v.fields), "{}", v.line);
         assert_eq!(check(&decoded), Ok(()), "{}", v.line);
     }
 }
@@ -371,7 +273,7 @@ fn every_invalid_vector_is_refused_for_its_reason() {
     let (_, invalid) = vectors();
     for v in invalid {
         assert_eq!(
-            refusal(v.method, &from_hex(v.hex)).as_deref(),
+            refusal(v.name, &from_hex(v.hex)).as_deref(),
             Some(v.reason),
             "{}",
             v.line
@@ -391,11 +293,8 @@ fn the_vectors_cover_every_method_and_every_refusal() {
         "end",
         "end-all",
     ] {
-        assert!(valid.iter().any(|v| v.method == method), "valid {method}");
-        assert!(
-            invalid.iter().any(|v| v.method == method),
-            "invalid {method}"
-        );
+        assert!(valid.iter().any(|v| v.name == method), "valid {method}");
+        assert!(invalid.iter().any(|v| v.name == method), "invalid {method}");
     }
     let reasons: Vec<&str> = invalid.iter().map(|v| v.reason).collect();
     for reason in [
@@ -471,7 +370,7 @@ fn the_vectors_hold_every_forbidden_character_class() {
     let (_, invalid) = vectors();
     let mut seen = std::collections::BTreeSet::new();
     for v in invalid.iter().filter(|v| v.reason == "BadCharacter(Title)") {
-        if let Ok(Request::Show(_, content)) = decode(v.method, &from_hex(v.hex)) {
+        if let Ok(Request::Show(_, content)) = decode(v.name, &from_hex(v.hex)) {
             seen.extend(content.title.chars().filter(|c| !c.is_ascii_alphanumeric()));
         }
     }
@@ -489,7 +388,7 @@ fn the_vectors_accept_neighbours_of_refused_ranges() {
     let (valid, _) = vectors();
     let mut seen = std::collections::BTreeSet::new();
     for v in &valid {
-        if let Ok(Request::Show(_, content)) = decode(v.method, &from_hex(v.hex)) {
+        if let Ok(Request::Show(_, content)) = decode(v.name, &from_hex(v.hex)) {
             seen.extend(content.title.chars());
         }
     }
@@ -506,7 +405,7 @@ fn the_vectors_hold_equals_and_colon_texts() {
     let (valid, _) = vectors();
     let found = valid.iter().any(|v| {
         matches!(
-            decode(v.method, &from_hex(v.hex)),
+            decode(v.name, &from_hex(v.hex)),
             Ok(Request::Show(_, LiveContent {
                 title,
                 lock_screen: LockScreen::ShownUnlessUserHidesContent { public_title: Some(p) },
@@ -522,7 +421,7 @@ fn the_vectors_hold_an_empty_public_title() {
     let (valid, _) = vectors();
     let found = valid.iter().any(|v| {
         matches!(
-            decode(v.method, &from_hex(v.hex)),
+            decode(v.name, &from_hex(v.hex)),
             Ok(Request::Show(
                 _,
                 LiveContent {
@@ -585,11 +484,9 @@ fn parse_outcome(text: &str) -> Outcome {
     }
 }
 
+/// The `key=value` pairs of a valid line's fields.
 fn pairs(fields: &str) -> Vec<(&str, &str)> {
-    fields
-        .split(" | ")
-        .map(|pair| pair.split_once('=').expect("key=value"))
-        .collect()
+    wire_vectors::pairs(fields).unwrap_or_else(|e| panic!("{e}: {fields}"))
 }
 
 fn parse_reply(method: &str, fields: &str) -> Reply {
@@ -650,12 +547,77 @@ fn every_valid_reply_vector_is_read() {
     assert!(!valid.is_empty());
     for v in valid {
         assert_eq!(
-            read_reply(v.method, &from_hex(v.hex)),
-            Ok(parse_reply(v.method, v.fields)),
+            read_reply(v.name, &from_hex(v.hex)),
+            Ok(parse_reply(v.name, v.fields)),
             "{}",
             v.line
         );
     }
+}
+
+#[test]
+fn every_valid_reply_vector_is_written() {
+    let (valid, _) = reply_vectors();
+    for v in valid {
+        let bytes = match parse_reply(v.name, v.fields) {
+            Reply::Empty => reply::empty_reply(),
+            Reply::Access(access) => reply::access_reply(access),
+            Reply::Opened(opened) => reply::opened_reply(opened),
+            Reply::Show(reply) => reply::show_reply(reply),
+        };
+        assert_eq!(hex_text(&bytes), v.hex, "{}", v.line);
+    }
+}
+
+fn method_number(method: &str) -> u32 {
+    match method {
+        "access" => platform::ACCESS,
+        "request-notifications" => platform::REQUEST_NOTIFICATIONS,
+        "open-promotion-settings" => platform::OPEN_PROMOTION_SETTINGS,
+        "set-channel-name" => platform::SET_CHANNEL_NAME,
+        "show" => platform::SHOW,
+        "end" => platform::END,
+        "end-all" => platform::END_ALL,
+        _ => panic!("unknown method {method}"),
+    }
+}
+
+#[test]
+fn the_engine_answers_every_valid_request() {
+    let (valid, _) = vectors();
+    for v in valid {
+        let screen = FakeScreen::hiding();
+        let engine = Arc::new(LiveUpdateEngine::with_fake_clock(Arc::clone(&screen)));
+        engine.refuse_pace_thread();
+        let driver = HalfDriver::new(engine);
+        let ticket = driver.call(method_number(v.name), from_hex(v.hex));
+        driver.wait_for_calls();
+        screen.answer_the_question();
+        let answer = ticket
+            .answer()
+            .unwrap_or_else(|e| panic!("{e}: {}", v.line));
+        read_reply(&format!("{}-reply", v.name), &answer)
+            .unwrap_or_else(|e| panic!("{e}: {}", v.line));
+        if let Request::Show(_, mut content) = parse_request(v.name, v.fields) {
+            // The surface gets the time that a countdown needs: its end and a minute more.
+            let countdown_end = content.countdown_ms.map_or(0, |ms| ms + 60_000);
+            content.stale_after_ms = content.stale_after_ms.max(countdown_end);
+            assert_eq!(screen.posts(), [(0, content)], "{}", v.line);
+        }
+    }
+}
+
+#[test]
+fn the_engine_refuses_every_invalid_request() {
+    let (_, invalid) = vectors();
+    let screen = FakeScreen::new();
+    let engine = Arc::new(LiveUpdateEngine::with_fake_clock(Arc::clone(&screen)));
+    let driver = HalfDriver::new(engine);
+    for v in invalid {
+        let answer = driver.call(method_number(v.name), from_hex(v.hex)).answer();
+        assert_eq!(answer, Err(PluginError::BadMessage), "{}", v.line);
+    }
+    assert!(screen.is_untouched());
 }
 
 #[test]
@@ -665,13 +627,13 @@ fn every_invalid_reply_vector_is_bad_message() {
     for v in invalid {
         let no_payload = ["set-channel-name-reply", "end-reply", "end-all-reply"];
         assert!(
-            !no_payload.contains(&v.method),
+            !no_payload.contains(&v.name),
             "the plugin reads no such reply: {}",
             v.line
         );
         assert_eq!(v.reason, "BadMessage", "{}", v.line);
         assert_eq!(
-            read_reply(v.method, &from_hex(v.hex)),
+            read_reply(v.name, &from_hex(v.hex)),
             Err(PluginError::BadMessage),
             "{}",
             v.line
@@ -691,7 +653,7 @@ fn the_vectors_hold_the_reply_of_every_method() {
         "end-reply",
         "end-all-reply",
     ] {
-        assert!(valid.iter().any(|v| v.method == method), "valid {method}");
+        assert!(valid.iter().any(|v| v.name == method), "valid {method}");
     }
     for method in [
         "access-reply",
@@ -699,10 +661,7 @@ fn the_vectors_hold_the_reply_of_every_method() {
         "open-promotion-settings-reply",
         "show-reply",
     ] {
-        assert!(
-            invalid.iter().any(|v| v.method == method),
-            "invalid {method}"
-        );
+        assert!(invalid.iter().any(|v| v.name == method), "invalid {method}");
     }
 }
 
@@ -723,8 +682,8 @@ fn the_vectors_hold_every_show_outcome_and_promotion() {
     let (valid, _) = reply_vectors();
     let shows: Vec<ShowReply> = valid
         .iter()
-        .filter(|v| v.method == "show-reply")
-        .filter_map(|v| match parse_reply(v.method, v.fields) {
+        .filter(|v| v.name == "show-reply")
+        .filter_map(|v| match parse_reply(v.name, v.fields) {
             Reply::Show(reply) => Some(reply),
             _ => None,
         })
@@ -784,7 +743,7 @@ fn the_vectors_hold_each_blank_title_class() {
         lines
             .iter()
             .filter(|v| reason.is_none_or(|r| v.reason == r))
-            .filter_map(|v| match decode(v.method, &from_hex(v.hex)) {
+            .filter_map(|v| match decode(v.name, &from_hex(v.hex)) {
                 Ok(Request::Show(_, content)) => Some(content.title),
                 _ => None,
             })

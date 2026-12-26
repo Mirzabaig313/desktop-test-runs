@@ -13,7 +13,10 @@
 //! | [`Tick`](WindowEvent::Tick), [`Deadline`](WindowEvent::Deadline), [`Wake`](WindowEvent::Wake) | `tick`, `deadline_reached`, `wake` |
 //! | [`InputLost`](WindowEvent::InputLost) | the driver's `end_input`: what is open of the input ends |
 //! | [`Check`](WindowEvent::Check) | a step of the check run, with `--check` |
+//! | [`SettingsChanged`](WindowEvent::SettingsChanged) | the system's settings read again and written into the app (`crate::settings`) |
+//! | [`LowMemory`](WindowEvent::LowMemory) | `HostCore::clear_text_caches`: the text caches and the recycled scenes go, with no purge |
 //! | [`CloseAsked`](WindowEvent::CloseAsked) | answers [`Close`](WindowAsk::Close), and nothing else; the answer to any event asks for it too once the app has an exit code |
+//! | [`SessionEnded`](WindowEvent::SessionEnded) | `HostCore::close_plugins`, which waits at most 500 ms for the plugins' platform halves, then a deadline at once: the answer to that, as to every event from then on, asks for the close. Windows shows its page of the apps that hold the shutdown up after five seconds (Microsoft, `WM_QUERYENDSESSION`) |
 //! | [`WindowClient::close`] | the backend dropped on the render thread while this thread lets the messages sent to it run, then the driver's `finish` with the closed code (an earlier code wins), which stops the render thread, then returns its exit code |
 //!
 //! **Windows is called only after the client returned.** Some calls send messages to the window
@@ -25,7 +28,7 @@
 //! | --- | --- | --- |
 //! | `CreateWindowExW` | `WM_NCCREATE`, `WM_CREATE`, `WM_SIZE` and others | before the window has a state, so its procedure hands them to Windows |
 //! | `SetWindowPos` | `WM_WINDOWPOSCHANGED`, and from it `WM_SIZE` and `WM_DPICHANGED` | at the start, before the state; then for a suggested rectangle, with nothing borrowed |
-//! | `ShowWindow` | `WM_SHOWWINDOW`, `WM_SIZE`, the activation and focus messages | after the client's answer |
+//! | `ShowWindow` | `WM_SHOWWINDOW`, `WM_SIZE`, the activation and focus messages | after the client's answer, and first in the close, with the client taken out |
 //! | `DestroyWindow` | `WM_DESTROY`, `WM_NCDESTROY`, the focus messages, `WM_RENDERALLFORMATS` | after [`WindowClient::close`] returned and the client is gone |
 //! | `EmptyClipboard` | `WM_DESTROYCLIPBOARD`, when the clip was ours | after the client returned, with nothing borrowed |
 //! | `GetClipboardData` | `WM_RENDERFORMAT`, when the clip is ours and not rendered | after the client returned, with nothing borrowed |
@@ -39,7 +42,8 @@
 //! A message that comes while the client runs all the same, because a graphics driver or an input
 //! method sent it, is held and told right after ([`state::Held`]).
 //!
-//! **The close path** is one function ([`state::WindowState::close`]): the client closes, which
+//! **The close path** is one function ([`state::WindowState::close`]): the window is hidden; the
+//! client closes, which waits a bounded time for the plugins' platform halves,
 //! drops every backend and stops the render thread; the vsync thread ends; then the window is
 //! destroyed. [`WindowClient::close`] takes the client itself, so nothing of it outlives the call.
 //! A close that comes while the client runs (the vsync thread ended, or something destroyed the
@@ -62,7 +66,11 @@
 //! ([`WindowClient::cursor`]) is set in `WM_SETCURSOR` over the client area, and at once when it
 //! changes while the pointer is there.
 //!
-//! Not here: the window's theme, its icon, and the settings it follows.
+//! **The title bar** follows the app's theme ([`WindowClient::title_dark`]) from Windows 11 on,
+//! set once the client returned. **The background** (`crate::background`) is a minimised window, a locked
+//! session and, for an app that asks, a deactivated window.
+//!
+//! Not here: the window's icon.
 
 use framebind_core::Cursor;
 use framebind_host::host::viewport::Viewport;
@@ -134,6 +142,15 @@ pub(crate) enum WindowEvent {
     InputLost,
     /// The check run's timer fired.
     Check,
+    /// The user's session ends (`messages::window::SessionEnd::Ends`), and the process with it, at
+    /// any time once this is answered. The client closes what outlives the process, and asks for
+    /// its next wake at once, whose answer is the close: the rest of the close path is the loop's,
+    /// for a process that goes on (the Restart Manager's).
+    SessionEnded,
+    /// A system setting changed (`WM_SETTINGCHANGE`): the client reads them again.
+    SettingsChanged,
+    /// The system runs low on memory: the client drops what it can rebuild, with no purge.
+    LowMemory,
 }
 
 /// How a window is shown.
@@ -142,11 +159,7 @@ pub(crate) enum ShowAs {
     /// On the screen, in front, at the size it had: maximised stays maximised, and the way back
     /// from minimised is to what it was before.
     Shown,
-    /// Not on the screen and not in the taskbar.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "nothing asks for a hidden window")
-    )]
+    /// Not on the screen and not in the taskbar: the close's first step.
     Hidden,
     /// In the taskbar only.
     #[cfg_attr(
@@ -235,6 +248,12 @@ pub(crate) trait WindowClient {
             taken: false,
             answer: Answer::new(NextWake::Unchanged, WindowAsk::Nothing),
         }
+    }
+
+    /// Whether the title bar is dark, the app's theme; `None` to leave it as Windows has it. Read
+    /// after each event, and set once the client returned.
+    fn title_dark(&self) -> Option<bool> {
+        None
     }
 
     /// The cursor the app asks for over the client area. Read after each event and input

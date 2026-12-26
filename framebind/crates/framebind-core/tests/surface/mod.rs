@@ -1,8 +1,7 @@
 //! The recorded public surface of a framework crate (shared by the `public_api` tests of
 //! `framebind-core`, `framebind-widgets`, `framebind-layout`, `framebind-text`,
-//! `framebind-render`, `framebind-test`, `framebind-look-glass`, `framebind-motion` and the
-//! plugin crates `framebind-plugin-https`, `framebind-plugin-https-apple`,
-//! `framebind-plugin-connectivity` and `framebind-plugin-file-picker`): every `pub` item a
+//! `framebind-render`, `framebind-test`, `framebind-look-glass`, `framebind-motion` and every
+//! plugin crate whose `public_api` test includes this file): every `pub` item a
 //! crate's sources declare, every
 //! name a `pub use` exports, and the `pub` methods and associated constants, the `pub` fields
 //! and the variants of its public types,
@@ -33,15 +32,17 @@
 //! `#[macro_export]` macros; neither exists in these crates today. Add them here when one is
 //! written.
 //!
-//! To accept a change, regenerate the list and review its diff:
+//! To accept a change, regenerate the list and review its diff, for a framework crate:
 //!
 //! ```sh
 //! for c in framebind-core framebind-widgets framebind-layout framebind-text framebind-render \
-//!     framebind-test framebind-look-glass framebind-motion framebind-plugin-https \
-//!     framebind-plugin-https-apple framebind-plugin-connectivity framebind-plugin-file-picker; do
+//!     framebind-test framebind-look-glass framebind-motion; do
 //!     UPDATE_PUBLIC_API=1 cargo test -p $c --test public_api
 //! done
 //! ```
+//!
+//! and for each plugin crate that includes this file (`grep -l surface/mod.rs
+//! plugins/*/*/tests/public_api.rs` finds them), the same command with its package name.
 
 use std::collections::BTreeSet;
 use std::fs;

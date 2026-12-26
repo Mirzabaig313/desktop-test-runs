@@ -42,6 +42,9 @@ struct Seen {
     wheels: u32,
     /// The key messages it was told.
     keys: u32,
+    /// The virtual keys that went down, and the units of the character messages, in order.
+    pressed: Vec<u16>,
+    units: Vec<usize>,
 }
 
 struct Client {
@@ -82,7 +85,14 @@ impl WindowClient for Client {
             }
             input::InputMessage::Key { message, .. } => {
                 seen.keys += 1;
+                if !message.released {
+                    seen.pressed.push(message.virtual_key);
+                }
                 message.virtual_key == VK_LEFT
+            }
+            input::InputMessage::Character { wparam, .. } => {
+                seen.units.push(wparam);
+                false
             }
             _ => false,
         };
@@ -621,4 +631,129 @@ fn alt_left_taken_starts_no_menu_loop() {
     println!("keys_told={keys}");
     assert!(keys >= 1, "the keys reached the client");
     rig.window.close();
+}
+
+#[test]
+fn text_sent_as_unicode_reaches_the_client() {
+    const VK_PACKET: u16 = 0xE7;
+    let rig = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
+    rig.window.start();
+    in_front_with_the_keys(&rig);
+    // A letter, one past ASCII and one past U+FFFF: four units.
+    let text = "a\u{e4}\u{1f600}";
+    let units: Vec<usize> = text.encode_utf16().map(usize::from).collect();
+    assert!(
+        crate::input::win32::user::unicode(text),
+        "SendInput refused"
+    );
+    pump_until(&rig, 100, |rig| {
+        rig.seen.borrow().units.len() >= units.len()
+    });
+    let seen = rig.seen.borrow();
+    assert_eq!(seen.units, units, "each unit once, in order");
+    assert_eq!(seen.pressed, vec![VK_PACKET; units.len()]);
+    drop(seen);
+    rig.window.close();
+}
+
+/// On the PC: the window is kept out of captures before it is first shown, with the value its
+/// build takes. The Snipping Tool's own view is checked by eye.
+#[test]
+fn display_affinity_hides_the_window_from_capture() {
+    use crate::security::win32::{display_affinity_of, os_build};
+    use crate::security::{ALLOW_SCREENSHOTS, display_affinity};
+
+    let rig = open(None, None);
+    let at = rig.window.window_ref();
+    let build = os_build();
+    let affinity = display_affinity_of(at.hwnd());
+    println!(
+        "build={build} affinity={affinity:x?} lines={:?}",
+        lines(&rig.lines)
+    );
+    assert!(
+        build >= 17763,
+        "a build of Windows 10 1809 or later: {build}"
+    );
+    assert!(!is_shown(at), "set before the window shows");
+    assert_eq!(affinity, Some(display_affinity(build, ALLOW_SCREENSHOTS)));
+    let refused = lines(&rig.lines);
+    assert!(
+        !refused.iter().any(|line| line.starts_with("warning=")),
+        "{refused:?}"
+    );
+}
+
+/// On the PC: every setting is read, on a thread that is a single-threaded apartment as the
+/// window's is (`UISettings` is WinRT). Only whether each was read is printed, never its value.
+/// The theme's registry values exist only once a user chose a theme, so they are printed and not
+/// required.
+#[test]
+fn the_system_settings_are_read() {
+    let (_, log) = recording_log();
+    let log: Log = Arc::new(log);
+    let _apartment = crate::start::win32::Apartment::enter(&log).expect("an apartment");
+    let readings = crate::settings::win32::read();
+    println!(
+        "theme_read={} transparency_read={} high_contrast_read={} client_area_animation_read={} \
+         text_scale_read={} energy_saver_read={}",
+        readings.apps_use_light_theme.is_some(),
+        readings.enable_transparency.is_some(),
+        readings.high_contrast_flags.is_some(),
+        readings.client_area_animation.is_some(),
+        readings.text_scale.is_some(),
+        readings.system_status_flag.is_some(),
+    );
+    assert!(readings.high_contrast_flags.is_some());
+    assert!(readings.client_area_animation.is_some());
+    assert!(readings.text_scale.is_some(), "UISettings");
+    assert!(readings.system_status_flag.is_some());
+}
+
+/// On the PC: the text size's event is registered for a real window, and the handler's post,
+/// made from another thread, reaches the window's client as a settings change on the window's
+/// thread.
+#[test]
+fn the_text_scale_message_reads_the_settings_again() {
+    let rig = open(None, None);
+    let at = rig.window.window_ref();
+    let hwnd = at.hwnd().0.expose_provenance().cast_signed();
+    let watch = crate::settings::win32::TextScaleWatch::new(hwnd);
+    println!("text_scale_watch={}", watch.is_some());
+    assert!(watch.is_some(), "UISettings' event refused");
+    let _ = rig.events();
+    // The handler's post, from another thread as WinRT's pool calls it.
+    std::thread::spawn(move || crate::settings::win32::post_text_scale(hwnd))
+        .join()
+        .unwrap_or_else(|_| panic!("the posting thread"));
+    rig.waits.run_messages();
+    assert_eq!(rig.events(), [WindowEvent::SettingsChanged]);
+}
+
+/// On the PC: the limit lines this machine's build writes at start, printed.
+#[test]
+fn the_start_lines_of_this_build() {
+    use crate::security::win32::os_build;
+    use crate::security::{ALLOW_SCREENSHOTS, start_lines};
+
+    let build = os_build();
+    let lines = start_lines(build, ALLOW_SCREENSHOTS);
+    println!("build={build} start_lines={lines:?}");
+    assert!(build >= 17763, "{build}");
+}
+
+/// On the PC: the energy saver's notification registers for a real window, on its thread.
+#[test]
+fn the_energy_saver_notification_registers() {
+    let rig = open(None, None);
+    let hwnd = rig
+        .window
+        .window_ref()
+        .hwnd()
+        .0
+        .expose_provenance()
+        .cast_signed();
+    let watch = crate::settings::win32::PowerWatch::new(hwnd);
+    println!("energy_saver_watch={}", watch.is_some());
+    assert!(watch.is_some(), "RegisterPowerSettingNotification refused");
 }

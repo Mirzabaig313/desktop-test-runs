@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use framebind_host::AppConfig;
 use framebind_host::ZeroOnFreeChoice;
+#[cfg(target_os = "linux")]
+use framebind_host::app_config::WindowIdentity;
 use framebind_host::app_config::{start_declared_app, write_stderr_line};
 use framebind_host::driver::lab_channel;
 use framebind_host::host::Log;
@@ -64,9 +66,22 @@ fn start(
     start_declared_app(config, choice, info, errors, event_loop)
 }
 
+/// Tells `framebind-portal` the app's id, `identity`'s, for every connection to the portal: the
+/// plugins' halves' and the host's own. Before the first of them, so before the app is built. An app
+/// with no identity has none, and the portal knows it by its own guess.
+#[cfg(target_os = "linux")]
+fn name_app(identity: Option<WindowIdentity>) {
+    if let Some(identity) = identity {
+        // The start checked the id by a rule that is narrower than the portal's
+        // (`WindowIdentity::is_app_id`), and the process starts one app: no error is left.
+        let _ = framebind_portal::set_app_id(identity.app_id());
+    }
+}
+
 /// The event loop: the lab channel's display choice, then the Wayland window.
 #[cfg(target_os = "linux")]
 fn event_loop(config: AppConfig, errors: &Log) -> i32 {
+    name_app(config.window_identity());
     open_display(
         config,
         read_lab_variable,

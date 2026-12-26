@@ -77,6 +77,7 @@ framebind/android/host/src/main/java/dev/framebind/host/HostValues.kt
 # images/hostile.rs) and whose SOURCES.txt its test every_photo_has_a_source_line reads: 36 files
 # from Wikimedia Commons, each under CC0 1.0, as SOURCES.txt records.
 framebind/android/gallery/src/main/assets/images/
-# The gallery's Info.plist, which framebind-cli's create tests embed with include_str!
-# (src/create/tests/apple.rs) to compare a new app's plist with.
-framebind/apple/Gallery/Info.plist
+# The Apple gallery's app folder (its plists, delegates, privacy manifest and icon set): crates'
+# tests embed its files with include_str! (framebind-cli's src/create/tests/apple.rs,
+# framebind-gallery-apple's src/tests.rs). No private names; the icons are the public brand mark.
+framebind/apple/Gallery/

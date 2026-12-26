@@ -18,7 +18,8 @@ use crate::background::AppMove;
 use crate::clipboard::CLIP_TIMER_ID;
 use crate::event_loop::TimerSetting;
 use crate::messages::window::{
-    WM_ACTIVATE, WM_CANCELMODE, WM_DPICHANGED, WM_KILLFOCUS, WM_SIZE, WindowRect,
+    WM_ACTIVATE, WM_CANCELMODE, WM_DPICHANGED, WM_ENDSESSION, WM_KILLFOCUS, WM_QUERYENDSESSION,
+    WM_SIZE, WindowRect,
 };
 use crate::vsync::VsyncNews;
 
@@ -37,6 +38,7 @@ enum Step {
     Erase(usize, Rgba),
     Input,
     Cursor(u16),
+    Title(bool),
 }
 
 /// What happened in a test, shared by the client and the calls.
@@ -60,6 +62,8 @@ struct Record {
     /// The cursor the client asks for, and whether it takes an input message.
     cursor: Cell<framebind_core::Cursor>,
     takes_input: Cell<bool>,
+    /// The title bar the client asks for.
+    title: Cell<Option<bool>>,
 }
 
 impl Record {
@@ -73,7 +77,11 @@ impl Record {
         let window = self.window.borrow().upgrade();
         let free = window.is_none_or(|window| window.is_client_free());
         assert!(free, "Windows was called while the client ran: {step:?}");
-        self.send(&self.sent_back);
+        // Only `DestroyWindow` sends `WM_DESTROY`.
+        let destroys = matches!(self.sent_back.get(), Some((WM_DESTROY, ..)));
+        if !destroys || step == Step::Destroy {
+            self.send(&self.sent_back);
+        }
     }
 
     fn send(&self, message: &Cell<Option<(u32, usize, isize)>>) {
@@ -139,6 +147,10 @@ impl WindowCalls for FakeCalls {
 
     fn set_cursor(&self, system_cursor: u16) {
         self.0.push(Step::Cursor(system_cursor));
+    }
+
+    fn set_title_dark(&self, dark: bool) {
+        self.0.push(Step::Title(dark));
     }
 }
 
@@ -219,6 +231,10 @@ impl WindowClient for FakeClient {
         self.0.cursor.get()
     }
 
+    fn title_dark(&self) -> Option<bool> {
+        self.0.title.get()
+    }
+
     fn close(self: Box<Self>) -> i32 {
         self.0.push(Step::ClientClosed);
         assert!(!self.0.close_panics.get(), "the close panics");
@@ -245,6 +261,7 @@ fn window() -> (Window, Rc<Record>, Arc<Mutex<Vec<String>>>) {
         page: Cell::new(None),
         cursor: Cell::new(framebind_core::Cursor::Default),
         takes_input: Cell::new(true),
+        title: Cell::new(None),
     });
     let (logged, log) = recording_log();
     let log: Log = Arc::new(log);
@@ -270,11 +287,18 @@ const fn sides(width: isize, height: isize) -> isize {
 
 const RESTORED: usize = 0;
 const MINIMIZED: usize = 1;
-const CLOSED: [Step; 4] = [
+/// The close path. [`DESTROYED`] is the part of it for a window that Windows destroys already.
+const CLOSED: [Step; 5] = [
+    Step::Show(ShowAs::Hidden),
     Step::ClientClosed,
     Step::Timer(TimerSetting::Cancel),
     Step::EndVsync,
     Step::Destroy,
+];
+const DESTROYED: [Step; 3] = [
+    Step::ClientClosed,
+    Step::Timer(TimerSetting::Cancel),
+    Step::EndVsync,
 ];
 
 #[test]
@@ -457,7 +481,7 @@ fn rendering_stops_before_the_window_goes() {
 fn a_window_destroyed_from_outside_stops_rendering() {
     let (window, record, _) = window();
     window.message(WM_DESTROY, 0, 0);
-    assert_eq!(record.take(), CLOSED[..3], "Windows destroys it already");
+    assert_eq!(record.take(), DESTROYED, "Windows destroys it already");
     assert_eq!(window.exit_code(), Some(3));
 }
 
@@ -486,11 +510,48 @@ fn a_destroy_while_the_client_runs_is_kept() {
         Step::Timer(TimerSetting::Fire { due_100ns: -50_000 }),
     ];
     // Windows destroys the window already.
-    expected.extend(&CLOSED[..3]);
+    expected.extend(DESTROYED);
     assert_eq!(record.take(), expected);
     assert_eq!(window.exit_code(), Some(3), "the client's code");
     window.deliver(WindowEvent::Wake);
     assert_eq!(record.take(), [], "closed once");
+}
+
+#[test]
+fn the_sessions_question_closes_nothing() {
+    let (window, record, _) = window();
+    assert_eq!(window.message(WM_QUERYENDSESSION, 0, 0), Some(1));
+    // Another app refused.
+    assert_eq!(window.message(WM_ENDSESSION, 0, 0), Some(0));
+    assert_eq!(record.take(), []);
+}
+
+#[test]
+fn the_client_hears_of_the_sessions_end() {
+    let (window, record, _) = window();
+    let soon = Answer::new(NextWake::Deadline { delay_ms: 0 }, WindowAsk::Nothing);
+    record.answers.borrow_mut().push(soon);
+    assert_eq!(window.message(WM_ENDSESSION, 1, 0), Some(0));
+    let told = [
+        Step::Event(WindowEvent::SessionEnded),
+        Step::Timer(TimerSetting::Fire { due_100ns: -1 }),
+    ];
+    assert_eq!(record.take(), told, "told before the answer");
+    assert_eq!(window.exit_code(), None, "the loop closes it");
+}
+
+#[test]
+fn a_sessions_end_while_the_client_runs_comes_last() {
+    let (window, record, _) = window();
+    record.inside.set(Some((WM_ENDSESSION, 1, 0)));
+    window.deliver(WindowEvent::Wake);
+    let told = [WindowEvent::Wake, WindowEvent::SessionEnded].map(Step::Event);
+    assert_eq!(record.take(), told);
+    let mut held = Held::default();
+    held.hold(WindowEvent::SessionEnded);
+    held.hold(WindowEvent::CloseAsked);
+    let order: Vec<WindowEvent> = std::iter::from_fn(|| held.take()).collect();
+    assert_eq!(order, [WindowEvent::CloseAsked, WindowEvent::SessionEnded]);
 }
 
 #[test]
@@ -858,4 +919,105 @@ fn an_input_message_makes_no_heap_operation() {
         window.message(0x0100, 0x09, 1);
     });
     assert_eq!(ops, 0);
+}
+
+const WM_SETTINGCHANGE: u32 = 0x001A;
+const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+
+#[test]
+fn a_session_lock_moves_the_app_and_its_end_brings_it_back() {
+    let (window, record, _) = window();
+    assert_eq!(window.message(WM_WTSSESSION_CHANGE, 7, 0), Some(0));
+    assert_eq!(window.message(WM_WTSSESSION_CHANGE, 8, 0), Some(0));
+    let moved = |to| Step::Event(WindowEvent::Moved(to));
+    assert_eq!(
+        record.take(),
+        [moved(AppMove::ToBackground), moved(AppMove::ToFront)]
+    );
+}
+
+#[test]
+fn a_deactivation_moves_the_app_only_for_an_app_that_asked() {
+    let (window, record, _) = window();
+    assert_eq!(window.message(WM_ACTIVATE, 0, 0), None);
+    assert_eq!(window.message(WM_ACTIVATE, 1, 0), None, "active again");
+    assert_eq!(record.take(), [Step::Event(WindowEvent::InputLost)]);
+    window.mask_on_focus_loss(true);
+    assert_eq!(window.message(WM_ACTIVATE, 0, 0), None, "Windows' too");
+    assert_eq!(window.message(WM_ACTIVATE, 1, 0), None);
+    assert_eq!(
+        record.take(),
+        [
+            Step::Event(WindowEvent::Moved(AppMove::ToBackground)),
+            Step::Event(WindowEvent::InputLost),
+            Step::Event(WindowEvent::Moved(AppMove::ToFront)),
+        ]
+    );
+}
+
+#[test]
+fn the_text_size_message_is_a_setting_change_answered_here() {
+    let (window, record, _) = window();
+    assert_eq!(
+        window.message(crate::settings::WM_TEXT_SCALE, 0, 0),
+        Some(0)
+    );
+    assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
+}
+
+#[test]
+fn the_energy_saver_broadcast_is_a_setting_change_and_the_resume_is_not() {
+    const WM_POWERBROADCAST: u32 = 0x0218;
+    const PBT_POWERSETTINGCHANGE: usize = 0x8013;
+    const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
+    let (window, record, _) = window();
+    assert_eq!(
+        window.message(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, 0x1234),
+        Some(1)
+    );
+    assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
+    assert_eq!(
+        window.message(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0),
+        None
+    );
+    assert_eq!(
+        record.take(),
+        [],
+        "the resume is the clipboard's, not a setting"
+    );
+}
+
+#[test]
+fn a_setting_change_is_told_and_goes_on_to_windows() {
+    let (window, record, _) = window();
+    assert_eq!(window.message(WM_SETTINGCHANGE, 0, 0x1234), None);
+    assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
+}
+
+#[test]
+fn the_title_bar_is_set_once_the_client_returned_and_once_per_change() {
+    let (window, record, _) = window();
+    record.title.set(Some(true));
+    window.deliver(WindowEvent::Wake);
+    window.deliver(WindowEvent::Wake);
+    record.title.set(Some(false));
+    window.deliver(WindowEvent::Wake);
+    let wake = Step::Event(WindowEvent::Wake);
+    assert_eq!(
+        record.take(),
+        [wake, Step::Title(true), wake, wake, Step::Title(false)]
+    );
+}
+
+#[test]
+fn settings_and_low_memory_held_run_before_the_wake() {
+    let mut held = Held::default();
+    held.hold(WindowEvent::Wake);
+    held.hold(WindowEvent::LowMemory);
+    held.hold(WindowEvent::SettingsChanged);
+    held.hold(WindowEvent::SettingsChanged);
+    assert_eq!(held.take(), Some(WindowEvent::SettingsChanged), "once");
+    assert_eq!(held.take(), Some(WindowEvent::LowMemory));
+    assert_eq!(held.take(), Some(WindowEvent::Wake));
+    assert_eq!(held.take(), None);
 }

@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 use crate::limits::{
     MAX_BODY_BYTES, MAX_HEADERS, MAX_KEPT_HEADERS, MAX_KEPT_VALUE_BYTES, MAX_URL_BYTES,
 };
-use crate::platform::{AllowedHosts, decode_request};
+use crate::platform::{AllowedHosts, RequestBody, accept, decode_request};
 use crate::{Method, wire};
 
 /// The kept names a request may carry, as many as `MAX_KEPT_HEADERS`; an input keeps the first
@@ -81,7 +81,8 @@ const ALLOWED: [&str; 2] = ["api.example.com", "api.example.com:8443"];
 /// A request that decodes has at most `MAX_HEADERS` headers and `MAX_KEPT_HEADERS` kept names
 /// and a host with no ASCII upper-case letter; one that also passes the check has an allowed
 /// host and port, a URL of at most `MAX_URL_BYTES`, no body on a `GET`, a body within a cap of
-/// at most `MAX_BODY_BYTES`, and header values of printable ASCII and tab.
+/// at most `MAX_BODY_BYTES`, no `Expect` header, and header values of printable ASCII and tab; and
+/// the task `accept` makes of it has the same body.
 pub fn https_request(bytes: &[u8]) {
     let Ok(request) = decode_request(bytes) else {
         return;
@@ -104,7 +105,8 @@ pub fn https_request(bytes: &[u8]) {
         assert!(request.method() != Method::Get);
         assert!(body.len() <= cap);
     }
-    for (_, value) in request.headers() {
+    for (name, value) in request.headers() {
+        assert!(!name.eq_ignore_ascii_case("expect"));
         // Checked byte by byte here, not with the check's own predicate, so a fault in it
         // shows.
         assert!(
@@ -113,4 +115,7 @@ pub fn https_request(bytes: &[u8]) {
                 .all(|&b| b == b'\t' || (0x20..=0x7e).contains(&b))
         );
     }
+    let accepted = accept(bytes.to_vec().into(), &hosts).expect("the check passed");
+    let body = accepted.task.body.as_ref().map(RequestBody::bytes);
+    assert_eq!(body, request.body());
 }

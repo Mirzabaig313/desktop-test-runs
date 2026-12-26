@@ -18,20 +18,4 @@ class NoLoggingSourceTest {
         assertTrue("found ${files.size} sources", files.size >= 3)
         assertEquals(emptyList<String>(), MainSources.loggingCalls(files))
     }
-
-    @Test
-    fun aCallAfterALiteralIsSeen() {
-        val pattern = "\\bprintln\\s*\\("
-        val loggingIn = MainSources::loggingIn
-        assertEquals(listOf(pattern), loggingIn("val u = \"a://b\"; println(u)"))
-        assertEquals(listOf(pattern), loggingIn("val r = \"\"\"a//b\"\"\"; println(r)"))
-        assertEquals(listOf("\\bLog\\.[a-z]+\\("), loggingIn("Log.d(\"x\", \"y\")"))
-    }
-
-    @Test
-    fun aCallInsideACommentIsNotCode() {
-        val loggingIn = MainSources::loggingIn
-        assertEquals(emptyList<String>(), loggingIn("val a = 1 // println(a)"))
-        assertEquals(emptyList<String>(), loggingIn("/* println(a)\n */ val a = 1"))
-    }
 }

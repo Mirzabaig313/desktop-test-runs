@@ -12,8 +12,9 @@ mod surface;
 )]
 mod paths {
     use framebind_plugin_https::platform::{
-        AllowedHosts, ErrorCode, Refusal, ReplyFault, ReplyWriter, SEND, WireRequest,
-        decode_request,
+        Accepted, AllowedHosts, DEFAULT_CONCURRENCY, ErrorCode, MAX_CONCURRENCY, Refusal,
+        ReplyFault, ReplyWriter, RequestBody, RunningCall, RunningCalls, SEND, TaskSpec,
+        WireRequest, accept, check_concurrency, decode_request,
     };
     use framebind_plugin_https::{
         CHANNEL, ConfigError, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_DEADLINE_MS, Https, HttpsConfig,

@@ -37,6 +37,8 @@ const VK_APPS: u16 = 0x5D;
 const VK_F1: u16 = 0x70;
 const VK_F10: u16 = 0x79;
 const VK_F24: u16 = 0x87;
+/// The key of a character a program sends (`SendInput` with `KEYEVENTF_UNICODE`).
+const VK_PACKET: u16 = 0xE7;
 /// The digits' and the letters' virtual keys are their ASCII codes and have no Win32 name.
 const DIGIT_0: u16 = 0x30;
 const DIGIT_9: u16 = 0x39;

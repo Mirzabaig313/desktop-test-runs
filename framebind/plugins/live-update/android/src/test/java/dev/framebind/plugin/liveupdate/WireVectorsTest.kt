@@ -3,6 +3,8 @@ package dev.framebind.plugin.liveupdate
 import dev.framebind.host.plugin.DecodeException
 import dev.framebind.host.plugin.MessageWriter
 import dev.framebind.host.plugin.WireVectors
+import dev.framebind.host.plugin.WireVectors.hexField
+import dev.framebind.host.plugin.WireVectors.hexText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -26,22 +28,11 @@ class WireVectorsTest {
     private val vectors: Vectors by lazy { parse() }
 
     private fun parse(): Vectors {
-        val text = WireVectors.text()
-        val valid = ArrayList<Valid>()
-        val invalid = ArrayList<Invalid>()
-        var inInvalid = false
-        for (line in text.lines()) {
-            if (line == "# invalid") {
-                inInvalid = true
-                continue
-            }
-            if (line.isEmpty() || line.startsWith("#")) continue
-            val parts = line.split(" => ")
-            require(parts.size == 3) { "bad vector line" }
-            if (inInvalid) invalid += Invalid(parts[0], parts[1], parts[2])
-            else valid += Valid(parts[0], parts[1], parts[2])
-        }
-        return Vectors(valid, invalid)
+        val sections = WireVectors.sections()
+        return Vectors(
+            sections.valid.map { Valid(it.method, it.middle, it.last) },
+            sections.invalid.map { Invalid(it.method, it.middle, it.last) },
+        )
     }
 
     @Test
@@ -58,7 +49,7 @@ class WireVectorsTest {
     fun everyValidRequestIsWrittenAndReadBack() {
         var checked = 0
         for (v in vectors.valid.filter { it.method in REQUESTS }) {
-            val bytes = hexBytes(v.hex)
+            val bytes = hexField(v.hex)
             assertEquals(v.method, v.hex, hexText(encode(v.method, v.fields)))
             readRequest(v.method, bytes)
             checked++
@@ -69,7 +60,7 @@ class WireVectorsTest {
     @Test
     fun aShowReadWritesBackTheSameBytes() {
         for (v in vectors.valid.filter { it.method == "show" }) {
-            val request = LiveContentModel.readShow(hexBytes(v.hex))
+            val request = LiveContentModel.readShow(hexField(v.hex))
             assertEquals(v.fields, v.hex, hexText(ShowEncoder.show(request.id, request.content)))
         }
     }
@@ -77,10 +68,10 @@ class WireVectorsTest {
     @Test
     fun namesAndIdsReadBackAsWritten() {
         for (v in vectors.valid.filter { it.method == "set-channel-name" }) {
-            assertEquals(field(v.fields, "name"), LiveContentModel.readChannelName(hexBytes(v.hex)))
+            assertEquals(field(v.fields, "name"), LiveContentModel.readChannelName(hexField(v.hex)))
         }
         for (v in vectors.valid.filter { it.method == "end" }) {
-            assertEquals(field(v.fields, "id").toLong(), LiveContentModel.readEnd(hexBytes(v.hex)))
+            assertEquals(field(v.fields, "id").toLong(), LiveContentModel.readEnd(hexField(v.hex)))
         }
     }
 
@@ -99,7 +90,7 @@ class WireVectorsTest {
         var checked = 0
         for (v in vectors.invalid.filter { it.method in REQUESTS }) {
             val refusal = try {
-                readRequest(v.method, hexBytes(v.hex))
+                readRequest(v.method, hexField(v.hex))
                 fail("${v.method} ${v.hex} was read")
                 ""
             } catch (e: DecodeException) {

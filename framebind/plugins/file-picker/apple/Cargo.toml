@@ -1,0 +1,92 @@
+[package]
+name = "framebind-plugin-file-picker-apple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The file picker plugin's platform half for Apple systems, for Framebind apps."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "file-picker", "plugin"]
+categories = ["api-bindings"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
+
+# The system frameworks an Apple app links for this crate: a static library's own link line does not
+# reach the app's `swiftc` link.
+[package.metadata.framebind.apple]
+frameworks = ["UniformTypeIdentifiers"]
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-file-picker = { path = "../rust", version = "=0.1.0" }
+# `unwind::drop_panic_payload`, for the callbacks and threads that catch a panic (guideline 53).
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
+# Wipes the names, paths and bytes of a picked file; already used by framebind-core.
+zeroize.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2 = { workspace = true, features = ["alloc"] }
+objc2 = { workspace = true, features = ["std"] }
+objc2-foundation = { workspace = true, features = [
+    "std",
+    "block2",
+    "NSArray",
+    "NSDictionary",
+    "NSError",
+    "NSFileCoordinator",
+    "NSObject",
+    "NSOperation",
+    "NSString",
+    "NSURL",
+    "NSValue",
+] }
+
+# iPhone and Mac Catalyst.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { workspace = true, features = [
+    "std",
+    "UIApplication",
+    "UIDocumentPickerViewController",
+    "UIResponder",
+    "UIScene",
+    "UIView",
+    "UIViewController",
+    "UIWindow",
+    "UIWindowScene",
+] }
+
+# `framebind-test` gives the tests the driver that runs a half as a host does, the vectors' reader and
+# `plugin::assert_no_logging`.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+# The half over this Mac's real main queue, which a harness's test threads do not run; it shows
+# nothing.
+[[test]]
+name = "main_thread"
+path = "tests/main_thread.rs"
+harness = false
+
+# The real panel, for the person at the keyboard: with no `--open` it prints that it skipped.
+[[test]]
+name = "panel"
+path = "tests/panel/main.rs"
+harness = false
+
+# UIKit's document picker as an object, with no window: Catalyst only, on the main thread.
+[[test]]
+name = "document_picker"
+path = "tests/document_picker/main.rs"
+harness = false
+
+# The document picker in a small Catalyst app, which `tests/catalyst/run.sh` puts in a bundle and
+# starts: run without its bundle it prints that it skipped.
+[[test]]
+name = "catalyst"
+path = "tests/catalyst/main.rs"
+harness = false
+
+[lints]
+workspace = true

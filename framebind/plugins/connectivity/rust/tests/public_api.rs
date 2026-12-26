@@ -11,6 +11,10 @@ mod surface;
     reason = "a compile-time check that each public path still exists"
 )]
 mod paths {
+    use framebind_plugin_connectivity::platform::{
+        CHANGED, ConnectivityEngine, NetworkSource, OnChange, STATE, read_state_request,
+        write_state,
+    };
     use framebind_plugin_connectivity::{
         CHANNEL, Connectivity, MAX_MESSAGE_BYTES, NetworkKind, connectivity, watch,
     };

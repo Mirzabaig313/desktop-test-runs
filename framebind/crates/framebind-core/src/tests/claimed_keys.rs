@@ -112,6 +112,7 @@ pub(super) fn field(cx: &mut BuildCx, kind: InputKind) -> ElementId {
             capitalize: Capitalize::Sentences,
             read_only: false,
             copy_allowed: true,
+            autofill: None,
         }),
     );
     text

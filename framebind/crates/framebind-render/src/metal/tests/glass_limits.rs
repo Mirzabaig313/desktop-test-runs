@@ -104,15 +104,6 @@ impl Output for Late {
     fn size(&self) -> Size {
         self.0
     }
-
-    fn encode_release(
-        &self,
-        _command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    ) -> Result<(), RenderError> {
-        Ok(())
-    }
-
-    fn leak_textures(&self) {}
 }
 
 #[test]

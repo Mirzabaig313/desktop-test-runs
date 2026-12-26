@@ -83,8 +83,8 @@ internal class ShowRequest(val id: Long, val content: LiveContent)
 /**
  * The content of a live update, its limits and their checks: plain Kotlin, no Android class, so
  * the JVM tests cover every rule. The constants are the twins of the Rust crate's
- * (`plugins/live-update/rust/src/limits.rs`), each under the same name; `COUNTDOWN_GRACE_MS` has
- * no Rust twin. Every message is hostile input: a refusal is a [ContentRefusal] or a
+ * (`plugins/live-update/rust/src/limits.rs`), each under the same name. Every
+ * message is hostile input: a refusal is a [ContentRefusal] or a
  * [dev.framebind.host.plugin.DecodeException], and both are answered as a bad message.
  */
 internal object LiveContentModel {
@@ -161,7 +161,10 @@ internal object LiveContentModel {
      */
     const val MIN_UPDATE_INTERVAL_MS = 1_000L
 
-    /** How long a countdown's notification outlives its end. It has no Rust twin. */
+    /**
+     * How long a countdown's notification outlives its end. The Rust twin is `COUNTDOWN_GRACE_MS`
+     * in `plugins/live-update/rust/src/limits.rs`.
+     */
     const val COUNTDOWN_GRACE_MS = 60_000L
 
     /**

@@ -32,8 +32,10 @@ framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # The Wayland connection, the event loop's descriptors and the keyboard's layout: Linux only
 # (D-SCOPE-11).
 [target.'cfg(target_os = "linux")'.dependencies]
-async-io = { workspace = true }
 blocking = { workspace = true }
+# The session bus's connection, the app's id told to the portal, and the connection's end: shared
+# with the plugins' halves.
+framebind-portal = { path = "../framebind-portal", version = "=0.1.0" }
 futures-lite = { workspace = true }
 rustix = { workspace = true }
 wayland-backend = { workspace = true }

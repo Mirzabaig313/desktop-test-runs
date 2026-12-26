@@ -1,0 +1,47 @@
+[package]
+name = "framebind-plugin-file-picker-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The file picker plugin's platform half for desktop systems, for Framebind apps."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "file-picker", "plugin"]
+categories = ["api-bindings"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-file-picker = { path = "../rust", version = "=0.1.0" }
+# `unwind::drop_panic_payload`, for the callbacks and threads that catch a panic (guideline 53).
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
+# Wipes the names, paths and bytes of a picked file; already used by framebind-core.
+zeroize.workspace = true
+
+# The desktop portal's FileChooser, over the session bus. Linux only.
+[target.'cfg(target_os = "linux")'.dependencies]
+framebind-portal = { path = "../../../crates/framebind-portal", version = "=0.1.0" }
+futures-lite.workspace = true
+zbus.workspace = true
+
+# The common file dialog. Windows only.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+[lints]
+workspace = true

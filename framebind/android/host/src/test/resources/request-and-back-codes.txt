@@ -28,6 +28,11 @@ REQUEST_OPEN_URL = 10
 REQUEST_SHARE_TEXT = 11
 REQUEST_HAPTIC = 12
 REQUEST_OPEN_APP_SETTINGS = 13
+# What the system's autofill is told: a hinted field was entered, or left or edited, and the form
+# has gone.
+REQUEST_AUTOFILL_ENTER = 14
+REQUEST_AUTOFILL_EXIT = 15
+REQUEST_AUTOFILL_CANCEL = 16
 
 # Slots of a request's numbers, by kind.
 # START_INPUT, RESTART_INPUT and SELECTION_CHANGED, in UTF-16 units (composing -1 without one).
@@ -48,6 +53,8 @@ SLOT_FLING_AXIS = 3
 SLOT_FLING_UP_NS = 4
 # HAPTIC: the kind's number.
 SLOT_HAPTIC_KIND = 1
+# AUTOFILL_ENTER and AUTOFILL_EXIT: the field's autofill id.
+SLOT_AUTOFILL_ID = 1
 
 # A haptic's kind numbers, one per `Haptic` in its order.
 HAPTIC_TAP = 0

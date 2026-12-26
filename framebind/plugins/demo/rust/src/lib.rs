@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 //! The demo plugin: a small example of a plugin on the `framebind.demo` channel, written as an outside
-//! author would write one. This crate is its Rust half, a typed API over the channel; its
-//! native half is the Kotlin class `dev.framebind.plugin.demo.DemoPlugin` in `plugins/demo/android`.
+//! author would write one. This crate is its Rust half, a typed API over the channel. On Android
+//! its platform half is the Kotlin class `dev.framebind.plugin.demo.DemoPlugin` in
+//! `plugins/demo/android`; on any other platform it is a half written in Rust over [`platform`],
+//! which the app registers with `AppConfig::platform_half`.
 //!
 //! Methods (each reply is one message of the plugin codec, `framebind_core::plugin::codec`):
 //! 1. [`device_info`]: no payload; replies `str model, str os_version, str app_version`.
@@ -13,19 +15,16 @@
 //!
 //! Event 1 ([`on_tick`]): `u64` seconds since listening began, once a second while listened to.
 
+pub mod platform;
+
 use framebind_core::plugin::{
     CallHandle, Channel, Payload, PermissionState, PluginError, Reader, Writer,
 };
 
+use platform::{DEVICE_INFO, FAIL, NOTIFICATIONS_ACCESS, SLOW, TICK};
+
 /// The demo plugin's channel.
 pub const CHANNEL: Channel = Channel::plain("framebind.demo");
-
-const DEVICE_INFO: u32 = 1;
-const FAIL: u32 = 2;
-const SLOW: u32 = 3;
-const NOTIFICATIONS_ACCESS: u32 = 4;
-
-const TICK: u32 = 1;
 
 /// The longest string [`device_info`] accepts in its reply, in bytes.
 const MAX_INFO_LEN: usize = 256;
@@ -34,7 +33,7 @@ const MAX_INFO_LEN: usize = 256;
 /// message.
 pub const MAX_SLOW_MILLIS: u32 = 10_000;
 
-/// What [`device_info`] tells about the device.
+/// What [`device_info`] tells about the device; each is empty when the platform does not give it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     /// The device's model name (Android's `Build.MODEL`).
@@ -161,7 +160,7 @@ pub fn on_tick(mut on_tick: impl FnMut(u64) + 'static) {
     });
 }
 
-fn decode_device_info(payload: &Payload) -> Result<DeviceInfo, PluginError> {
+fn decode_device_info(payload: &[u8]) -> Result<DeviceInfo, PluginError> {
     let mut r = Reader::new(payload);
     let mut field = || -> Result<String, PluginError> {
         let s = r.str().map_err(|_| PluginError::BadMessage)?;
@@ -180,7 +179,7 @@ fn decode_device_info(payload: &Payload) -> Result<DeviceInfo, PluginError> {
 }
 
 /// A reply of one byte that names a [`PermissionState`].
-fn decode_state(payload: &Payload) -> Result<PermissionState, PluginError> {
+fn decode_state(payload: &[u8]) -> Result<PermissionState, PluginError> {
     let mut r = Reader::new(payload);
     let byte = r.u8().map_err(|_| PluginError::BadMessage)?;
     r.finish().map_err(|_| PluginError::BadMessage)?;

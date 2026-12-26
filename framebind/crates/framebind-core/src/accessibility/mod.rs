@@ -23,7 +23,7 @@ use crate::semantics::{A11yAction, LiveRegion, RangeValue, Role, Semantics};
 use crate::style::opacity;
 use crate::text_input::InputKind;
 use merge::Merges;
-pub(crate) use modal::{modal_in_tree, modal_root, shown_in_tree};
+pub(crate) use modal::{PaintOrder, modal_in_tree, modal_root, reachable_inputs, shown_in_tree};
 use node_text::set_label_value_error;
 
 mod merge;
@@ -241,6 +241,9 @@ pub(crate) fn build(
             stops.contains(&hit.id),
         );
         nodes[parent].1.push_child(id);
+        if tree.is_pinned(hit.id) {
+            put_first(&mut nodes[parent].1);
+        }
         let index = nodes.len();
         let runs =
             field.map(|f| text_runs(&mut node, ids, hit, f, &semantics, &mut editors, index));
@@ -257,6 +260,13 @@ pub(crate) fn build(
         push_extra_actions(ids, owner, actions, &mut nodes, &mut extras);
     }
     finish(ids, nodes, extras, &met, focus, toolkit)
+}
+
+/// Moves `node`'s last child to the front.
+fn put_first(node: &mut Node) {
+    let mut children = node.children().to_vec();
+    children.rotate_right(1);
+    node.set_children(children);
 }
 
 /// The window root's node: `viewport` (physical px) in dp, scaled by the tree's scale.
@@ -466,6 +476,7 @@ fn text_runs(
 /// A button node of the class [`EXTRA_ACTION_CLASS`] over the owner's box for each of `actions`;
 /// `owner` is the owner's hit, its
 /// bounds and its node's index. Each is recorded in `extras`, to join the owner's children last.
+/// An action whose label is empty now is left out, so no service can ask for it.
 fn push_extra_actions(
     ids: &mut A11yIds,
     owner: (&Hit, Rect, usize),
@@ -475,6 +486,9 @@ fn push_extra_actions(
 ) {
     let (hit, bounds, index) = owner;
     for (n, action) in (0..).zip(actions) {
+        if action.label.is_empty() {
+            continue;
+        }
         let id = ids.id(hit.id, Part::Action(n));
         let mut button = Node::new(accesskit::Role::Button);
         button.set_bounds(bounds);
@@ -774,6 +788,22 @@ impl FocusOrder {
         Some((self.order[self.entry(at, forward)].id, wrapped))
     }
 
+    /// The next stop (the previous one when `!forward`) that `inside` says no to, from where this
+    /// order counts; round an end when there is none before it. When every stop is inside, the
+    /// first (the last) of them all. `None` when there is no stop.
+    pub fn past(&self, forward: bool, inside: impl Fn(ElementId) -> bool) -> Option<ElementId> {
+        let n = self.order.len();
+        if n == 0 {
+            return None;
+        }
+        let (first, _) = self.first_candidate(forward);
+        let at = (0..n)
+            .map(|i| (if forward { first + i } else { first + n - i }) % n)
+            .find(|&at| !inside(self.order[at].id))
+            .unwrap_or(if forward { 0 } else { n - 1 });
+        Some(self.order[self.entry(at, forward)].id)
+    }
+
     /// The elements that moves from outside every group land on, from the first on (from the
     /// last back when `!forward`): each stop in no group, and one member of each group, the one
     /// [`step`](Self::step) enters it at.
@@ -855,7 +885,7 @@ impl FocusOrder {
     }
 }
 
-/// The member of a focus group that [`out_of_view`] looks for.
+/// The member of a focus group, or of another part of the tree, that [`out_of_view`] looks for.
 #[derive(Clone, Copy)]
 pub(crate) enum Member {
     /// The one that says it is chosen.
@@ -864,10 +894,13 @@ pub(crate) enum Member {
     After(ElementId),
     /// The one before the member given.
     Before(ElementId),
+    /// The first one.
+    First,
 }
 
 /// The member `wanted` of the focus group `group`, of those that take the focus and that a scroller
-/// can bring into view ([`can_be_revealed`]), whether or not they were painted; `None` when there is
+/// can bring into view ([`can_be_revealed`]), whether or not they were painted, or that `seen` says
+/// yes to; `None` when there is
 /// none. For a move that no painted stop answers: the walk is of the group alone, once for such a
 /// move.
 pub(crate) fn out_of_view(
@@ -875,6 +908,7 @@ pub(crate) fn out_of_view(
     input_alive: &dyn Fn(ElementId) -> bool,
     group: ElementId,
     wanted: Member,
+    seen: &dyn Fn(ElementId) -> bool,
 ) -> Option<ElementId> {
     let mut stack = vec![group];
     let (mut last, mut passed) = (None, false);
@@ -897,12 +931,12 @@ pub(crate) fn out_of_view(
         let asked = match wanted {
             Member::Chosen => semantics.is_some_and(is_chosen),
             Member::After(from) => passed && from != id,
-            Member::Before(_) => true,
+            Member::Before(_) | Member::First => true,
         };
-        if asked && takes_control_focus(element, alive) && can_be_revealed(tree, id) {
+        if asked && takes_control_focus(element, alive) && (can_be_revealed(tree, id) || seen(id)) {
             match wanted {
                 Member::Before(_) => last = Some(id),
-                Member::Chosen | Member::After(_) => return Some(id),
+                Member::Chosen | Member::After(_) | Member::First => return Some(id),
             }
         }
         stack.extend(element.children.iter().rev());
@@ -957,7 +991,8 @@ struct Visit {
 ///
 /// The order is what the tree offers `Focus` on ([`takes_focus`] and [`shown`]), depth first
 /// through the element tree with each element's on-top children after its others, which is
-/// the tree's own order (it hangs an on-top element last under its parent), so the keyboard
+/// the tree's own order (it hangs an on-top element last under its parent, and a
+/// [pinned](crate::BuildCx::set_pinned) one first), so the keyboard
 /// and a screen reader agree. One exception: an on-top element inside `from`, and what it
 /// holds, is a floating tool of the focused element (a text field's menu), which focus
 /// passes over: it goes when its owner loses the focus.
@@ -1028,7 +1063,7 @@ pub(crate) fn focus_order(
         let inside = inside || Some(id) == from;
         // The outermost group decides: an inner group's flag adds nothing.
         let group = group.or(element.focus_group.then_some(id));
-        // Popped in order: the others, then the on-top ones.
+        // Popped in order: the pinned ones, the others, then the on-top ones.
         let on_top = |c: &ElementId| tree.elements.get(*c).is_some_and(|el| el.on_top);
         let children = &element.children;
         let visit = |&id: &ElementId| Visit {
@@ -1038,7 +1073,11 @@ pub(crate) fn focus_order(
             group,
         };
         stack.extend(children.iter().filter(|c| on_top(c)).rev().map(visit));
-        stack.extend(children.iter().filter(|c| !on_top(c)).rev().map(visit));
+        let pinned = |c: &ElementId| tree.is_pinned(*c);
+        let rest = |c: &&ElementId| !on_top(c) && !pinned(c);
+        stack.extend(children.iter().filter(rest).rev().map(visit));
+        let first = |c: &&ElementId| !on_top(c) && pinned(c);
+        stack.extend(children.iter().filter(first).rev().map(visit));
     }
     FocusOrder {
         order,

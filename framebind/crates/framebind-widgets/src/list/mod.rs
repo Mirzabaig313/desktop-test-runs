@@ -13,6 +13,9 @@
 //! A measured list ([`VirtualList::measured`]) mounts its rows the same way and differs in where
 //! they sit (see `measured` and [`Place`]) and in what moves them: it keeps the rows on screen
 //! still when a row above them takes a new height (see `anchor`).
+//!
+//! A lazy grid ([`virtual_grid`](crate::virtual_grid)) mounts its cells with the same
+//! [`mount_rows`], each cell in the place [`Slots::Cells`] gives it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -24,44 +27,76 @@ use framebind_core::{
     Signal, View, memo, on_cleanup, signal, untrack, warn,
 };
 
+use crate::grid::Cells;
+use crate::refresh::Refresh;
 use crate::scroll::{Inset, InsetSource, RowCall, finite, scroll_view_over};
-use crate::{ContentInset, ScrollBar, ScrollHandle, ScrollPhase};
+use crate::{ContentInset, ScrollBar, ScrollHandle, ScrollPhase, ScrollView};
 
 mod anchor;
 mod heights;
 mod measured;
+mod sticky;
 
 use anchor::find_item;
 use measured::Measured;
+pub(crate) use sticky::Copied;
+use sticky::{Headers, IsHeader, Sticky};
 
 /// Rows built beyond each edge of the viewport, so a small scroll shows rows already built.
 const BUFFER: usize = 4;
 /// Row heights below this (or not finite) are taken as this, in dp: a list of 0-height rows
 /// would build every row at once.
-const MIN_ROW_HEIGHT: f32 = 1.0;
+pub(crate) const MIN_ROW_HEIGHT: f32 = 1.0;
 
-type BuildRow = Rc<dyn Fn(usize, &mut BuildCx) -> ElementId>;
+pub(crate) type BuildRow = Rc<dyn Fn(usize, &mut BuildCx) -> ElementId>;
 
 /// Where the rows sit and how tall they are.
 #[derive(Clone)]
-enum Place {
+pub(crate) enum Place {
     /// Each row this many dp tall, at its index times that.
     Fixed(f32),
     /// Each row as tall as its content, at the index's top.
     Measured(Rc<Measured>),
 }
 
+impl Place {
+    /// Row `row`'s top in dp, tracked.
+    fn top_dp(&self, row: usize) -> f32 {
+        match self {
+            Place::Fixed(height) => row as f32 * height,
+            Place::Measured(m) => m.top_dp(row),
+        }
+    }
+
+    /// The row at `offset` dp, tracked. Past the end it is the last row or a later index.
+    fn row_at(&self, offset: f32) -> usize {
+        match self {
+            Place::Fixed(height) => (offset / height) as usize,
+            Place::Measured(m) => m.row_at(offset),
+        }
+    }
+}
+
+/// Where the built slots sit: a list's rows, or a grid's cells.
+#[derive(Clone)]
+pub(crate) enum Slots {
+    Rows(Place),
+    Cells(Rc<Cells>),
+}
+
 /// What the rows are mounted with: the body they go in, the range to build, how to build one,
 /// and where they sit.
-struct Mount {
-    body: ElementId,
-    range: Memo<(usize, usize)>,
-    row: BuildRow,
-    place: Place,
+pub(crate) struct Mount {
+    pub(crate) body: ElementId,
+    pub(crate) range: Memo<(usize, usize)>,
+    pub(crate) row: BuildRow,
+    pub(crate) slots: Slots,
+    /// A list with sticky rows: what the copy of the pinned one is built with.
+    pub(crate) copied: Option<Copied>,
 }
 
 /// Mounts the rows in the body with keyed children, for the key type chosen.
-type MountRows = Box<dyn FnOnce(&mut BuildCx, Mount)>;
+pub(crate) type MountRows = Box<dyn FnOnce(&mut BuildCx, Mount)>;
 
 /// A virtual list: see [`virtual_list`].
 pub struct VirtualList {
@@ -76,6 +111,8 @@ pub struct VirtualList {
     handle: Option<ScrollHandle>,
     scroll_bar: ScrollBar,
     inset: InsetSource,
+    refresh: Option<Refresh>,
+    sticky: Option<IsHeader>,
 }
 
 /// A vertical list of `len()` rows, each `row_height` dp tall, in a [`scroll_view`](crate::scroll_view)
@@ -131,6 +168,8 @@ pub fn virtual_list<V: View + 'static>(
         handle: None,
         scroll_bar: ScrollBar::Look,
         inset: InsetSource::None,
+        refresh: None,
+        sticky: None,
     }
 }
 
@@ -250,13 +289,56 @@ impl VirtualList {
         self.inset = InsetSource::Bars;
         self
     }
+
+    /// Lets a pull down at the top of the list refresh it, as
+    /// [`ScrollView::refresh`](crate::ScrollView::refresh) does: see [`refresh`](crate::refresh).
+    /// A list with no rows can be pulled too.
+    pub fn refresh(mut self, refresh: Refresh) -> Self {
+        self.refresh = Some(refresh);
+        self
+    }
+
+    /// Makes the rows for which `is_header(index)` is true stick: while the rows after a header
+    /// scroll, up to the next one, the header stays at the top of the list, just under a
+    /// [content inset](VirtualList::content_inset), and the next header pushes it up. In a list
+    /// of fixed rows and a [measured](VirtualList::measured) one alike.
+    ///
+    /// ```
+    /// use framebind_widgets::{text, virtual_list};
+    ///
+    /// // A header before every nine rows.
+    /// let list = virtual_list(|| 1_000, 48.0, |i| text(format!("Row {i}")))
+    ///     .sticky_rows(|i| i % 10 == 0);
+    /// ```
+    ///
+    /// - What stays is a second build of the header's row, made once the row itself has scrolled
+    ///   past the top. So a header's own state (whether its section is folded) belongs outside
+    ///   the row, and a header wants a fill of its own, or the rows show through it.
+    /// - It takes the header's taps. Accessibility services and the keys reach the header once: its
+    ///   own row while part of it shows, else the copy, which they have before the rows.
+    /// - A row that takes the focus, a page and a [handle](VirtualList::handle)'s row call stay
+    ///   clear of the header at the top: a row called for comes to rest right below its section's
+    ///   header, and a header itself at the top.
+    /// - A [`FocusHandle`](framebind_core::FocusHandle) or a [`ScrollHandle`] bound inside a header
+    ///   names the copy while there is one, and the header's own row again after it.
+    /// - `is_header` is tracked. It is asked for every row when what it reads, or the count of
+    ///   rows, changes, so keep it quick; the list keeps 4 bytes for each header.
+    pub fn sticky_rows(mut self, is_header: impl Fn(usize) -> bool + 'static) -> Self {
+        self.sticky = Some(Box::new(is_header));
+        self
+    }
 }
 
 /// The rows to build, `first..end`, for the viewport `viewport` dp tall at `offset` (from the
 /// rows' top: the offset less the content inset's start): the ones it shows (any part of, under
 /// the bars too) and [`BUFFER`] more on each side, within `0..len`. Empty when the offset
 /// lies past the end (the list shrank under it; the clamp comes with the next layout).
-fn visible_range(offset: f32, viewport: f32, row_height: f32, len: usize) -> (usize, usize) {
+pub(crate) fn visible_range(
+    offset: f32,
+    viewport: f32,
+    row_height: f32,
+    len: usize,
+) -> (usize, usize) {
     if len == 0 {
         return (0, 0);
     }
@@ -284,12 +366,14 @@ impl View for VirtualList {
             handle,
             scroll_bar,
             inset,
+            refresh,
+            sticky,
         } = self;
         // Resolved here, where a `bars_inset` around the list is found.
         let inset = inset.resolve();
         let offset = offset.unwrap_or_else(|| signal(0.0));
         let place = if measured {
-            Place::Measured(Rc::new(Measured::new(row_height)))
+            Place::Measured(Rc::new(Measured::new(row_height, inset)))
         } else {
             Place::Fixed(row_height)
         };
@@ -308,9 +392,15 @@ impl View for VirtualList {
             n.min(max_rows)
         });
         let count = Rc::clone(&rows);
+        let sticky = sticky.map(|is_header| Sticky::new(row_height, is_header, rows.clone()));
+        let headers = sticky.map(|sticky| sticky.headers);
+        let cover = sticky.map(Sticky::cover);
+        if let (Place::Measured(m), Some(headers)) = (&place, headers) {
+            m.set_headers(headers);
+        }
         // Made only for a handle: a list without one allocates what it did.
         let row_call = handle.map(|_| match &place {
-            Place::Fixed(rh) => fixed_row_calls(rows.clone(), *rh),
+            Place::Fixed(rh) => fixed_row_calls(rows.clone(), *rh, headers),
             Place::Measured(m) => m.row_calls(rows.clone()),
         });
         let scroll_hook = match &place {
@@ -325,11 +415,17 @@ impl View for VirtualList {
         let view = scroll_view_over(
             move |cx, viewport, shown| {
                 let body = cx.element();
+                let mut content = body;
+                let copied = sticky.map(|sticky| {
+                    let (both, copied) = sticky.wrap(cx, body, place.clone(), (shown, inset));
+                    content = both;
+                    copied
+                });
                 let range = match &place {
                     Place::Fixed(rh) => {
                         bind_fixed_body(cx, body, (rows, *rh), viewport, (shown, inset))
                     }
-                    Place::Measured(m) => m.bind_body(cx, body, rows, viewport, (shown, inset)),
+                    Place::Measured(m) => m.bind_body(cx, body, rows, viewport, shown),
                 };
                 mount(
                     cx,
@@ -337,10 +433,11 @@ impl View for VirtualList {
                         body,
                         range,
                         row,
-                        place,
+                        slots: Slots::Rows(place),
+                        copied,
                     },
                 );
-                vec![body]
+                vec![content]
             },
             semantics,
         );
@@ -348,23 +445,26 @@ impl View for VirtualList {
             .offset(offset)
             .scroll_bar(scroll_bar)
             .inset_source(inset.source());
-        let view = match on_phase {
-            Some(f) => view.on_phase(f),
-            None => view,
-        };
-        let view = match (handle, row_call) {
-            (Some(h), Some(call)) => view.handle(h).row_call(call),
-            _ => view,
-        };
-        let view = match scroll_hook {
-            Some(hook) => view.scroll_hook(hook),
-            None => view,
-        };
-        match extent {
-            Some(dp) => view.extent(dp),
-            None => view,
-        }
-        .build(cx)
+        let view = with(view, on_phase, |view, f| view.on_phase(f));
+        let view = with(view, handle.zip(row_call), |view, (handle, call)| {
+            view.handle(handle).row_call(call)
+        });
+        let view = with(view, scroll_hook, ScrollView::scroll_hook);
+        let view = with(view, refresh, ScrollView::refresh);
+        let view = with(view, cover, ScrollView::cover);
+        with(view, extent, ScrollView::extent).build(cx)
+    }
+}
+
+/// `view` with `option` given to it by `give`, when there is one.
+fn with<T>(
+    view: ScrollView,
+    option: Option<T>,
+    give: impl FnOnce(ScrollView, T) -> ScrollView,
+) -> ScrollView {
+    match option {
+        Some(option) => give(view, option),
+        None => view,
     }
 }
 
@@ -393,11 +493,18 @@ fn bind_fixed_body(
 }
 
 /// What a handle's row calls ask a list of fixed rows: `index × row_height`, the index clamped to
-/// the last of `rows()`; `None` with no rows.
-fn fixed_row_calls(rows: Rc<dyn Fn() -> usize>, row_height: f32) -> RowCall {
+/// the last of `rows()`, less the pinned header's height for a row that one of `headers` covers;
+/// `None` with no rows.
+fn fixed_row_calls(
+    rows: Rc<dyn Fn() -> usize>,
+    row_height: f32,
+    headers: Option<Headers>,
+) -> RowCall {
     Box::new(move |index| {
-        let last = rows().checked_sub(1)?;
-        Some(index.min(last) as f32 * row_height)
+        let row = index.min(rows().checked_sub(1)?);
+        // One row less, for the header over it.
+        let under = headers.and_then(|headers| headers.over(row)).is_some();
+        Some((row - usize::from(under)) as f32 * row_height)
     })
 }
 
@@ -431,7 +538,7 @@ fn slot_layout(top: f32, height: Dimension) -> LayoutStyle {
 /// Builds the rows of `m.range` in `m.body`, keyed by `key(index)`. Each row's index is a
 /// signal in its scope that its slot's position reads: every run of the keys writes the new
 /// index of each kept row, so a kept row whose item moved is placed again, not rebuilt.
-fn mount_rows<K: Eq + Hash + Clone + 'static>(
+pub(crate) fn mount_rows<K: Eq + Hash + Clone + 'static>(
     cx: &mut BuildCx,
     m: Mount,
     key: impl Fn(usize) -> K + 'static,
@@ -440,24 +547,35 @@ fn mount_rows<K: Eq + Hash + Clone + 'static>(
         body,
         range,
         row,
-        place,
+        slots,
+        copied,
     } = m;
+    let (key, copied) = match copied {
+        None => (Key::Own(key), None),
+        Some(copied) => {
+            let key = Rc::new(key);
+            (
+                Key::Shared(Rc::clone(&key)),
+                Some((copied, key, Rc::clone(&row))),
+            )
+        }
+    };
     // The kept rows' index signals, and each key's index in the latest run.
     let placed: Rc<RefCell<HashMap<K, Signal<usize>>>> = Rc::default();
     let latest: Rc<RefCell<HashMap<K, usize>>> = Rc::default();
-    let (p, l, keyed) = (placed.clone(), latest.clone(), place.clone());
+    let (p, l, keyed) = (placed.clone(), latest.clone(), slots.clone());
     cx.bind_keyed_children(
         body,
         move || {
-            if let Place::Measured(m) = &keyed {
+            if let Slots::Rows(Place::Measured(m)) = &keyed {
                 // `key` and `K`'s hash run while the map is borrowed: they cannot reach it.
-                m.follow_item(|row, len| item_row(&p.borrow(), &key, row, len));
+                m.follow_item(|row, len| item_row(&p.borrow(), &|i| key.of(i), row, len));
             }
             let (first, end) = range.get();
-            if let Place::Measured(m) = &keyed {
+            if let Slots::Rows(Place::Measured(m)) = &keyed {
                 m.set_built((first, end));
             }
-            let keys: Vec<K> = (first..end).map(&key).collect();
+            let keys: Vec<K> = (first..end).map(|i| key.of(i)).collect();
             let mut latest = l.borrow_mut();
             latest.clear();
             for (i, k) in (first..end).zip(&keys) {
@@ -482,14 +600,15 @@ fn mount_rows<K: Eq + Hash + Clone + 'static>(
                 placed.borrow_mut().remove(&gone);
             });
             let slot = cx.element();
-            match &place {
-                Place::Fixed(rh) => {
+            match &slots {
+                Slots::Rows(Place::Fixed(rh)) => {
                     let rh = *rh;
                     cx.bind_layout(slot, move || {
                         slot_layout(at.get() as f32 * rh, Dimension::Dp(rh))
                     });
                 }
-                Place::Measured(m) => m.bind_slot(cx, slot, at),
+                Slots::Rows(Place::Measured(m)) => m.bind_slot(cx, slot, at),
+                Slots::Cells(cells) => cells.bind_slot(cx, slot, at),
             }
             cx.bind_semantics(slot, move || Semantics {
                 role: Role::ListItem,
@@ -498,12 +617,33 @@ fn mount_rows<K: Eq + Hash + Clone + 'static>(
             });
             let child = row(i, cx);
             cx.set_children(slot, &[child]);
-            if let Place::Measured(m) = &place {
+            if let Slots::Rows(Place::Measured(m)) = &slots {
                 m.measure_slot(cx, slot, at);
             }
             slot
         },
     );
+    if let Some((copied, key, row)) = copied {
+        copied.mount(cx, row, move |i| key(i));
+    }
+}
+
+/// The rows' key function: the rows' alone, or shared with the copy of a sticky row.
+enum Key<F> {
+    Own(F),
+    Shared(Rc<F>),
+}
+
+impl<F> Key<F> {
+    fn of<K>(&self, index: usize) -> K
+    where
+        F: Fn(usize) -> K,
+    {
+        match self {
+            Key::Own(key) => key(index),
+            Key::Shared(key) => key(index),
+        }
+    }
 }
 
 /// The row that holds now the item that was in row `row`, of `len`, when the rows were `placed`

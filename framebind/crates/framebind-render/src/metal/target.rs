@@ -9,10 +9,9 @@ use objc2_metal::{
 };
 
 use super::METAL_ALLOCATION_FAILED;
-use super::atlas::encode_clear;
 use super::device::{Device, Gpu, SharedBuffer};
-use super::leak;
 use super::output::{Acquired, Output};
+use super::owed::Texture;
 use crate::backend::RenderError;
 use crate::geometry::Size;
 use crate::testing::reference::Image;
@@ -146,18 +145,8 @@ impl Output for Offscreen {
         self.size
     }
 
-    /// The texture holds the last frame, which can show what was drawn, so the renderer's drop
-    /// clears it.
-    fn encode_release(
-        &self,
-        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    ) -> Result<(), RenderError> {
-        encode_clear(command_buffer, &self.texture)
-    }
-
-    /// One more reference that is never released, so dropping the target leaves the texture.
-    fn leak_textures(&self) {
-        std::mem::forget(self.texture.clone());
-        leak::note(1);
+    /// The texture holds the last frame, which can show what was drawn.
+    fn add_textures(&self, into: &mut Vec<Texture>) {
+        into.push(self.texture.clone());
     }
 }

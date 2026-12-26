@@ -1,72 +1,26 @@
 //! Checks `plugins/connectivity/wire-vectors.txt` against this crate. The request is written by
-//! `connectivity`; the replies and events are read by `wire`, and `encode` stands for the platform
-//! half, which writes them.
+//! `connectivity`; the replies and events are read by `wire`, and `platform`'s own tests
+//! write them.
 
 use framebind_core::plugin::PluginError;
+use framebind_test::plugin::sent_calls;
+use framebind_test::wire_vectors::{Vector, hex_field, pairs, sections};
 
 use crate::wire;
 use crate::{Connectivity, NetworkKind};
 
-use super::{Phone, STATE, ask, encode};
+use super::{Phone, STATE, ask};
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// One line of the file: its name, then the fields and hex of a valid line, or the hex and
-/// refusal of an invalid one.
-struct Vector {
-    name: &'static str,
-    line: &'static str,
-    fields: &'static str,
-    hex: &'static str,
-    reason: &'static str,
-}
-
-/// The valid lines (`fields` set) and the invalid lines (`reason` set), in file order.
-fn vectors() -> (Vec<Vector>, Vec<Vector>) {
-    let (mut valid, mut invalid) = (Vec::new(), Vec::new());
-    let mut in_invalid = false;
-    for line in VECTORS.lines() {
-        if line == "# invalid" {
-            in_invalid = true;
-            continue;
-        }
-        if line.starts_with('#') || line.is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = line.split(" => ").collect();
-        assert_eq!(parts.len(), 3, "{line}");
-        let (name, middle, last) = (parts[0], parts[1], parts[2]);
-        if in_invalid {
-            invalid.push(Vector {
-                name,
-                line,
-                fields: "",
-                hex: middle,
-                reason: last,
-            });
-        } else {
-            valid.push(Vector {
-                name,
-                line,
-                fields: middle,
-                hex: last,
-                reason: "",
-            });
-        }
-    }
-    (valid, invalid)
+/// The valid lines and the invalid lines of the file, in file order.
+pub(crate) fn vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
+    sections(VECTORS).expect("every vector line has three parts")
 }
 
 /// The bytes a hex field gives; `-` is none.
-fn bytes(hex: &str) -> Vec<u8> {
-    if hex == "-" {
-        return Vec::new();
-    }
-    assert_eq!(hex.len() % 2, 0, "two digits per byte: {hex}");
-    (0..hex.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("lowercase hex"))
-        .collect()
+pub(crate) fn bytes(hex: &str) -> Vec<u8> {
+    hex_field(hex).unwrap_or_else(|e| panic!("{e}: {hex}"))
 }
 
 fn flag(value: &str) -> bool {
@@ -89,11 +43,8 @@ fn kind(value: &str) -> NetworkKind {
 }
 
 /// The state that a valid line's fields describe.
-fn state(fields: &str) -> Connectivity {
-    let pairs: Vec<(&str, &str)> = fields
-        .split(" | ")
-        .map(|pair| pair.split_once('=').expect("key=value"))
-        .collect();
+pub(crate) fn state(fields: &str) -> Connectivity {
+    let pairs = pairs(fields).unwrap_or_else(|e| panic!("{e}: {fields}"));
     let keys: Vec<&str> = pairs.iter().map(|(key, _)| *key).collect();
     assert_eq!(keys, ["online", "metered", "kind"], "{fields}");
     Connectivity::new(flag(pairs[0].1), flag(pairs[1].1), kind(pairs[2].1))
@@ -105,14 +56,13 @@ fn is_read_here(name: &str) -> bool {
 }
 
 #[test]
-fn vectors_decode_and_encode() {
+fn every_reply_and_event_line_decodes() {
     let (valid, _) = vectors();
     let read: Vec<&Vector> = valid.iter().filter(|v| is_read_here(v.name)).collect();
     assert_eq!(read.len(), 11, "every reply and event line is read");
     for v in read {
         let expected = state(v.fields);
         assert_eq!(wire::read_state(&bytes(v.hex)), Ok(expected), "{}", v.line);
-        assert_eq!(encode(expected), bytes(v.hex), "{}", v.line);
     }
 }
 
@@ -124,7 +74,8 @@ fn the_state_request_matches_its_vector() {
     assert_eq!(requests[0].fields, "-");
     let mut phone = Phone::silent();
     assert_eq!(ask(&mut phone), None, "no answer yet");
-    let calls = phone.calls();
+    let sent = phone.received();
+    let calls = sent_calls(&sent);
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].method, STATE);
     assert_eq!(calls[0].payload, bytes(requests[0].hex));

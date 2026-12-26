@@ -12,9 +12,11 @@ use std::time::Duration;
 use framebind_core::plugin::{HalfAnswer, HalfCall, HalfReply, PlatformHalf, PluginError, Writer};
 use framebind_plugin_https::platform::{AllowedHosts, SEND};
 use framebind_test::free_spy::{FreeSpy, watch};
+use framebind_test::wire_vectors::hex_bytes;
 use zeroize::Zeroizing;
 
-use crate::half::{DEFAULT_CONCURRENCY, HostSource, HttpsHalf};
+use crate::DEFAULT_CONCURRENCY;
+use crate::half::{HostSource, HttpsHalf};
 use fake::Fake;
 
 mod answer;
@@ -70,11 +72,9 @@ fn vector_names(prefix: &str) -> Vec<String> {
         .collect()
 }
 
+/// `hex` as bytes, from lowercase hex with two digits a byte.
 fn from_hex(hex: &str) -> Vec<u8> {
-    (0..hex.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex digits"))
-        .collect()
+    hex_bytes(hex).unwrap_or_else(|e| panic!("{e}: {hex}"))
 }
 
 /// A half allowing `hosts` over `fake`, with the default concurrency.
@@ -222,10 +222,10 @@ impl Wire {
         }
     }
 
-    /// A `POST` to `/upload` with `Authorization: Bearer <marker>`, a `Content-Type` and the
-    /// marker as its body: a request whose copies the wipe tests look for.
+    /// A `POST` to `/upload` with the marker in its query, `Authorization: Bearer <marker>`, a
+    /// `Content-Type` and the marker as its body: a request whose copies the wipe tests look for.
     fn marked_post() -> Wire {
-        let mut wire = Wire::to(POST, "/upload");
+        let mut wire = Wire::to(POST, &format!("/upload?token={MARKER}"));
         wire.headers = vec![
             (
                 "Authorization".to_owned(),

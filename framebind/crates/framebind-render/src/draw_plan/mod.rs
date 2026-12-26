@@ -711,13 +711,6 @@ pub(crate) struct PlannedFrame {
     pub(crate) any_missing: bool,
 }
 
-#[cfg_attr(
-    all(not(test), target_os = "ios"),
-    expect(
-        dead_code,
-        reason = "on iOS the Vulkan backend, the one backend that counts the warning, is not built"
-    )
-)]
 impl PlannedFrame {
     /// The frame's one warning for its missing pictures, however many pictures and slots it
     /// has; `None` when every picture found its texture.

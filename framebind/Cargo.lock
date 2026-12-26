@@ -555,7 +555,15 @@ dependencies = [
  "framebind-apple",
  "framebind-core",
  "framebind-gallery",
+ "framebind-host",
  "framebind-look-glass",
+ "framebind-plugin-connectivity-apple",
+ "framebind-plugin-demo-apple",
+ "framebind-plugin-file-picker-apple",
+ "framebind-plugin-https-apple",
+ "framebind-plugin-live-update-apple",
+ "framebind-test",
+ "framebind-text",
  "framebind-widgets",
 ]
 
@@ -567,6 +575,11 @@ dependencies = [
  "framebind-desktop",
  "framebind-gallery",
  "framebind-look-glass",
+ "framebind-plugin-connectivity-desktop",
+ "framebind-plugin-demo-desktop",
+ "framebind-plugin-file-picker-desktop",
+ "framebind-plugin-https-desktop",
+ "framebind-plugin-live-update-desktop",
  "framebind-test",
  "framebind-widgets",
 ]
@@ -583,6 +596,7 @@ dependencies = [
  "framebind-widgets",
  "objc2",
  "objc2-quartz-core",
+ "windows",
  "zeroize",
 ]
 
@@ -594,11 +608,11 @@ version = "0.1.0"
 name = "framebind-linux"
 version = "0.1.0"
 dependencies = [
- "async-io",
  "blocking",
  "framebind-core",
  "framebind-gallery",
  "framebind-host",
+ "framebind-portal",
  "framebind-render",
  "framebind-test",
  "framebind-text",
@@ -639,11 +653,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "framebind-plugin-connectivity-apple"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "framebind-core",
+ "framebind-plugin-connectivity",
+ "framebind-test",
+ "framebind-text",
+ "objc2",
+]
+
+[[package]]
+name = "framebind-plugin-connectivity-desktop"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-plugin-connectivity",
+ "framebind-portal",
+ "framebind-test",
+ "framebind-text",
+ "futures-lite",
+ "windows",
+ "zbus",
+]
+
+[[package]]
 name = "framebind-plugin-demo"
 version = "0.1.0"
 dependencies = [
  "framebind-core",
+ "framebind-test",
  "framebind-text",
+]
+
+[[package]]
+name = "framebind-plugin-demo-apple"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "framebind-core",
+ "framebind-plugin-demo",
+ "framebind-test",
+ "framebind-text",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "framebind-plugin-demo-desktop"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-plugin-demo",
+ "framebind-test",
+ "windows",
 ]
 
 [[package]]
@@ -652,6 +716,36 @@ version = "0.1.0"
 dependencies = [
  "framebind-core",
  "framebind-test",
+ "zeroize",
+]
+
+[[package]]
+name = "framebind-plugin-file-picker-apple"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "framebind-core",
+ "framebind-plugin-file-picker",
+ "framebind-test",
+ "framebind-text",
+ "objc2",
+ "objc2-foundation",
+ "objc2-ui-kit",
+ "zeroize",
+]
+
+[[package]]
+name = "framebind-plugin-file-picker-desktop"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-plugin-file-picker",
+ "framebind-portal",
+ "framebind-test",
+ "framebind-text",
+ "futures-lite",
+ "windows",
+ "zbus",
  "zeroize",
 ]
 
@@ -679,12 +773,62 @@ dependencies = [
 ]
 
 [[package]]
+name = "framebind-plugin-https-desktop"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-plugin-https",
+ "framebind-test",
+ "framebind-text",
+ "windows",
+ "zeroize",
+]
+
+[[package]]
 name = "framebind-plugin-live-update"
 version = "0.1.0"
 dependencies = [
  "framebind-core",
  "framebind-test",
+ "framebind-text",
  "zeroize",
+]
+
+[[package]]
+name = "framebind-plugin-live-update-apple"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "framebind-core",
+ "framebind-plugin-live-update",
+ "framebind-test",
+ "framebind-text",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "framebind-plugin-live-update-desktop"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-plugin-live-update",
+ "framebind-portal",
+ "framebind-test",
+ "framebind-text",
+ "futures-lite",
+ "windows",
+ "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "framebind-portal"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "futures-lite",
+ "zbus",
 ]
 
 [[package]]

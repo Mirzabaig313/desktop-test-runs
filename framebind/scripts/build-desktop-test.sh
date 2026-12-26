@@ -19,6 +19,12 @@ cp "$here/build-desktop.sh" "$fb/scripts/build-desktop.sh"
 cp "$here/desktop/run-container.sh" "$fb/scripts/desktop/run-container.sh"
 : >"$fb/scripts/desktop/Containerfile"
 cp "$here/../rust-toolchain.toml" "$fb/rust-toolchain.toml"
+# The gallery's own source and icon, so its title and app id are read as they are written there.
+gallery_source="$fb/crates/framebind-gallery-desktop/src/main.rs"
+mkdir -p "${gallery_source%/*}"
+cp "$here/../crates/framebind-gallery-desktop/src/main.rs" "$gallery_source"
+icon="$fb/crates/framebind-gallery-desktop/icon.svg"
+cp "$here/../crates/framebind-gallery-desktop/icon.svg" "$icon"
 # forge-pin.sh's functions are the real ones; run as a command it logs its arguments and exits
 # with FORGE_PIN_EXIT. forge-units.sh is a stub. The pins are the repository's, with codegen=llvm
 # until the forge section below, so the cases above it build as they did before forge.
@@ -163,7 +169,7 @@ for args in "" "mac" "linux --frobnicate" "linux debug release" "linux --target"
   "linux --target x86_64-pc-windows-msvc" "windows --target aarch64-unknown-linux-gnu" \
   "windows --check" "linux --check --check" "linux --allow-screenshots --allow-screenshots" \
   "linux --target aarch64-unknown-linux-gnu --target x86_64-unknown-linux-gnu" "linux fast" \
-  "linux --codegen" "linux --codegen gcc" "linux --codegen llvm --codegen llvm" "windows --codegen llvm"; do
+  "linux --exec" "linux --exec /a --exec /b" "windows --exec /a" "linux --codegen" "linux --codegen gcc" "linux --codegen llvm --codegen llvm" "windows --codegen llvm"; do
   # shellcheck disable=SC2086 # each case is a list of words
   run $args
   expect_status "bad arguments exit 64 ($args)" 64
@@ -242,6 +248,123 @@ expect_err "a failing build is a tool failure" "error: cargo failed (see target/
 NO_BINARY=1 run linux
 expect_status "a build with no binary fails" 1
 expect_err "a build with no binary fails" "cargo made no binary"
+
+# --- the Linux route: the share folder ------------------------------------------------------------
+# The folder as the last run left it: its files, and its entry's lines.
+share="$CARGO_TARGET_DIR/debug/share"
+entry="$share/applications/dev.framebind.gallery.desktop"
+exec_line() { sed -n 's/^Exec=//p' "$1" 2>/dev/null || true; }
+
+mkdir -p "$work/tools"
+cat >"$work/tools/desktop-file-validate" <<'STUB'
+#!/usr/bin/env bash
+printf "%s\n" "$*" >>"$STUB_LOG/validate"
+exit "${VALIDATE_EXIT:-0}"
+STUB
+chmod +x "$work/tools/desktop-file-validate"
+
+old_umask="$(umask)"
+umask 077
+run linux
+umask "$old_umask"
+expect_status "the share folder is written" 0
+expect_out "the share folder is written" "ok share"
+expect_out "the share folder is written" "share: $share"
+want_files="$(printf '%s\n' ./applications/dev.framebind.gallery.desktop ./icons/hicolor/scalable/apps/dev.framebind.gallery.svg)"
+if [ "$(cd "$share" && find . -type f | sort)" != "$want_files" ]; then
+  fail "the share folder holds the entry and the icon: $(cd "$share" && find . -type f)"
+fi
+if [ -n "$(find "$share" -type d ! -perm 755 -o -type f ! -perm 644)" ]; then
+  fail "every user can read the share folder"
+fi
+want_entry="[Desktop Entry]
+Type=Application
+Name=Framebind Gallery
+Exec=$CARGO_TARGET_DIR/debug/framebind-gallery-desktop
+Icon=dev.framebind.gallery
+StartupWMClass=dev.framebind.gallery
+Terminal=false
+Categories=Development;"
+if [ "$(command cat "$entry")" != "$want_entry" ]; then fail "the entry: $(command cat "$entry")"; fi
+if ! cmp -s "$icon" \
+  "$share/icons/hicolor/scalable/apps/dev.framebind.gallery.svg"; then
+  fail "the icon is the gallery's"
+fi
+
+CARGO_TARGET_DIR="$work/target/my apps" run linux
+if [ "$(exec_line "$work/target/my apps/debug/share/applications/dev.framebind.gallery.desktop")" != \
+  "\"$work/target/my apps/debug/framebind-gallery-desktop\"" ]; then
+  fail "a path with a space is quoted"
+fi
+
+# cargo runs in framebind/, so a relative target folder is below it.
+(cd "$work" && CARGO_TARGET_DIR=rel run linux)
+if [ "$(exec_line "$fb/rel/debug/share/applications/dev.framebind.gallery.desktop")" != \
+  "$fb/rel/debug/framebind-gallery-desktop" ]; then
+  fail "a relative target folder gives an absolute path"
+fi
+rm -rf "$fb/rel"
+
+run linux --exec /usr/bin/framebind-gallery
+expect_status "--exec names the installed program" 0
+if [ "$(exec_line "$entry")" != /usr/bin/framebind-gallery ]; then
+  fail "--exec names the installed program: $(exec_line "$entry")"
+fi
+# The quoting rule and then the string rule of the desktop entry specification: \\$ for a dollar
+# sign, four backslashes for one.
+# shellcheck disable=SC2016 # the characters themselves
+run linux --exec '/opt/a$b`c"d\e;f/run'
+# shellcheck disable=SC2016
+if [ "$(exec_line "$entry")" != '"/opt/a\\$b\\`c\\"d\\\\e;f/run"' ]; then
+  fail "--exec escapes what the specification reserves: $(exec_line "$entry")"
+fi
+for bad in bin/run "" / /opt/run/ /opt/a=b /opt/a%b $'/opt/a\nHidden=true' $'/opt/a\tb' $'/opt/a\n' /opt/caf$'\303\251'; do
+  run linux --exec "$bad"
+  expect_status "--exec refuses '$bad'" 64
+  expect_err "--exec refuses '$bad'" "error: the program's path is no absolute path"
+  expect_no_cargo "--exec refuses '$bad'"
+done
+CARGO_TARGET_DIR="$work/target/a=b" run linux
+expect_status "a built path that no entry can hold" 1
+expect_err "a built path that no entry can hold" "check failed: the built program's path has a character that Exec cannot hold (--exec names another)"
+
+PATH="$work/tools:$PATH" run linux
+expect_out "desktop-file-validate reads the entry" "ok desktop-file-validate"
+if [ "$(log_of validate)" != "$entry" ]; then fail "desktop-file-validate reads the entry: '$(log_of validate)'"; fi
+PATH="$work/tools:$PATH" VALIDATE_EXIT=1 run linux
+expect_status "an entry that desktop-file-validate refuses" 1
+expect_err "an entry that desktop-file-validate refuses" "check failed: desktop-file-validate refuses the entry (see target/desktop/linux/desktop-file-validate.log)"
+
+# Runs the linux route on a gallery source with the title $1 and the app id $2.
+run_identity() {
+  printf 'const TITLE: &str = "%s";\nconst APP_ID: &str = "%s";\n' "$1" "$2" >"$gallery_source"
+  run linux
+}
+long_id="a.$(printf '%0245d' 0 | tr 0 b)"
+run_identity "A" "$long_id"
+expect_status "an app id of 247 bytes" 0
+for bad in "" gallery dev. .dev dev..gallery dev.2gallery dev.my-gallery dev/x.gallery ../x.y "${long_id}b" 'dev.a b'; do
+  run_identity "Gallery" "$bad"
+  expect_status "an app id that is none ('$bad')" 1
+  expect_err "an app id that is none ('$bad')" "check failed: APP_ID in crates/framebind-gallery-desktop/src/main.rs"
+  expect_no_cargo "an app id that is none ('$bad')"
+done
+for bad in "" " a" "a " @a "?a" "a&b" 'a\nb' "$(printf '%051d' 0)" $'caf\303\251'; do
+  run_identity "$bad" dev.framebind.gallery
+  expect_status "a title that is none ('$bad')" 1
+  expect_err "a title that is none ('$bad')" "check failed: TITLE in crates/framebind-gallery-desktop/src/main.rs"
+  expect_no_cargo "a title that is none ('$bad')"
+done
+printf 'const TITLE: &str = "A";\nconst APP_ID: &str = "a.b";\nconst APP_ID: &str = "a.c";\n' >"$gallery_source"
+run linux
+expect_status "two app ids" 1
+cp "$here/../crates/framebind-gallery-desktop/src/main.rs" "$gallery_source"
+
+mv "$icon" "$work/icon.aside"
+run linux
+expect_status "no icon is a tool failure" 2
+expect_err "no icon is a tool failure" "error: cannot write"
+mv "$work/icon.aside" "$icon"
 
 # --- the Linux route: the check run ---------------------------------------------------------------
 run linux --check
@@ -404,11 +527,12 @@ write_codegen llvm
 run windows
 expect_status "the windows route checks both targets" 0
 cargo_log="$(log_of cargo)"
+windows_halves="-p framebind-plugin-https-desktop -p framebind-plugin-connectivity-desktop -p framebind-plugin-file-picker-desktop -p framebind-plugin-demo-desktop -p framebind-plugin-live-update-desktop"
 for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
-  if [[ "$cargo_log" != *"|  | clippy --target $t -p framebind-render -p framebind-text -p framebind-core -p framebind-layout -p framebind-widgets -p framebind-host -p framebind-desktop -p framebind-windows -p framebind-gallery-desktop --all-targets -- -D warnings"* ]]; then
+  if [[ "$cargo_log" != *"|  | clippy --target $t -p framebind-render -p framebind-text -p framebind-core -p framebind-layout -p framebind-widgets -p framebind-host -p framebind-desktop -p framebind-windows -p framebind-gallery-desktop $windows_halves --all-targets -- -D warnings"* ]]; then
     fail "the windows route lints $t: cargo was '$cargo_log'"
   fi
-  if [[ "$cargo_log" != *"| lints | clippy --target $t --no-deps -p framebind-render"*"-p framebind-gallery-desktop -- -D clippy::too_many_lines -D clippy::excessive_nesting -D clippy::cognitive_complexity"* ]]; then
+  if [[ "$cargo_log" != *"| lints | clippy --target $t --no-deps -p framebind-render"*"-p framebind-gallery-desktop $windows_halves -- -D clippy::too_many_lines -D clippy::excessive_nesting -D clippy::cognitive_complexity"* ]]; then
     fail "the windows route checks the function limits on $t: cargo was '$cargo_log'"
   fi
 done

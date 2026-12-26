@@ -85,9 +85,12 @@ pub enum RequestFault {
     ///
     /// A name that is not an HTTP token (RFC 9110), a value with a byte outside printable ASCII
     /// and tab, a name given twice (ASCII case-insensitive), `Host`, `Content-Length`,
-    /// `Transfer-Encoding` or `Connection`, more than `MAX_HEADERS` headers or more than
+    /// `Transfer-Encoding`, `Connection` or `Expect`, more than `MAX_HEADERS` headers or more than
     /// `MAX_HEADER_BYTES` bytes of names and values together; or a body, an empty one
     /// included, with no `Content-Type` header.
+    ///
+    /// `Expect` is refused because a server's 417 to it makes libcurl, the platform's stack on
+    /// Linux, send the request again with its body.
     Header,
     /// A kept header name.
     ///

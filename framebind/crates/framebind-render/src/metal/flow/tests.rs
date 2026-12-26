@@ -210,6 +210,18 @@ fn a_failed_slot_counts_as_idle() {
 }
 
 #[test]
+fn an_open_buffer_never_lets_a_texture_go() {
+    // The event has signalled, so the slot may be used; what its buffer cleared may not be freed.
+    assert!(matches!(slot_ready(true, BufferState::Pending), Ok(true)));
+    assert!(matches!(slot_ended(BufferState::Pending), Ok(false)));
+    assert!(matches!(slot_ended(BufferState::Completed), Ok(true)));
+    assert!(matches!(
+        slot_ended(BufferState::Failed(NOT_PERMITTED)),
+        Err(RenderError::SurfaceLost)
+    ));
+}
+
+#[test]
 fn a_failed_buffer_wins_over_a_late_signal() {
     assert!(matches!(
         slot_ready(false, BufferState::Failed(3)),

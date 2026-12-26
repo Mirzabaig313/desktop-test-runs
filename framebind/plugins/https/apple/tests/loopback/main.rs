@@ -5,7 +5,8 @@
 //! runs, which shows that a default build trusts no extra certificate.
 //!
 //! Each test starts its own server with a throwaway certificate in a temporary folder of its
-//! own, and runs each call as the host's pool does. No network beyond 127.0.0.1 is used.
+//! own, and runs each call as the host's pool does. No network beyond 127.0.0.1 is used. The
+//! server, its script and the cases are `plugins/https/loopback/`, which every half's tests share.
 #![cfg(target_vendor = "apple")]
 
 // Without the test-only trust only the untrusted case runs, which needs no reply.
@@ -13,33 +14,27 @@
     not(framebind_lab),
     expect(dead_code, reason = "without the flag no case reads a reply")
 )]
+#[path = "../../../loopback/call.rs"]
 mod call;
 #[cfg_attr(
     not(framebind_lab),
     expect(dead_code, reason = "without the flag no case trusts the certificate")
 )]
+#[path = "../../../loopback/server.rs"]
 mod server;
-#[cfg_attr(
-    not(framebind_lab),
-    expect(
-        dead_code,
-        reason = "without the flag no case sends a body or reads a reply"
-    )
-)]
+#[path = "../../../loopback/untrusted.rs"]
+mod untrusted;
+#[expect(dead_code, reason = "the desktop half's own cases use the rest of it")]
+#[path = "../../../loopback/wire.rs"]
 mod wire;
 
 #[cfg(framebind_lab)]
+#[path = "../../../loopback/anchored.rs"]
 mod anchored;
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use framebind_core::plugin::PlatformHalf;
 use framebind_plugin_https_apple::{DEFAULT_CONCURRENCY, HttpsHalf};
-
-use call::Running;
-use server::Server;
-use wire::Wire;
 
 /// A hang guard only: every wait ends by the event it waits for.
 const LONG: Duration = Duration::from_secs(20);
@@ -47,14 +42,11 @@ const LONG: Duration = Duration::from_secs(20);
 /// The wire's code of a failed secure connection.
 const TLS: i32 = 3;
 
-#[test]
-#[ignore = "needs a TLS server on this Mac's loopback (bun and openssl)"]
-fn a_self_signed_server_without_the_anchor_answers_tls() {
-    let server = Server::start();
-    let half = HttpsHalf::new(&[&server.host_port()], DEFAULT_CONCURRENCY)
-        .expect("the server's entry passes the grammar");
-    let half = Arc::new(half);
-    let call = Running::send(&half, 1, &Wire::get(server.port, "/hello"));
-    assert_eq!(call.code(), TLS);
-    half.close();
-}
+/// The wire's code of a bound that ran out.
+#[cfg(framebind_lab)]
+const TIMEOUT: i32 = 2;
+
+/// The body of a 401 whose challenge the platform handles: the half cancels the challenge, which
+/// takes the body with it.
+#[cfg(framebind_lab)]
+const CHALLENGED_BODY: &[u8] = b"";

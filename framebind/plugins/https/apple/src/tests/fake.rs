@@ -7,12 +7,12 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 
+use framebind_plugin_https::platform::{RequestBody, TaskSpec};
 use zeroize::Zeroizing;
 
 use super::{LONG, lock};
 use crate::engine::{
-    CallEvents, Disposition, Flow, RequestBody, Session, SessionOpener, StartError, TaskEnd,
-    TaskHandle, TaskSpec,
+    CallEvents, Disposition, Flow, Session, SessionOpener, StartError, TaskEnd, TaskHandle,
 };
 
 /// The URL system's code of a cancelled task (`NSURLErrorCancelled`).
@@ -26,9 +26,7 @@ pub(super) struct Sent {
     pub(super) url: Zeroizing<String>,
     pub(super) headers: Vec<(String, Zeroizing<Vec<u8>>)>,
     pub(super) body: Option<Zeroizing<Vec<u8>>>,
-    /// The whole buffer the body was lent in.
-    pub(super) lent: Option<Zeroizing<Vec<u8>>>,
-    pub(super) timeout_ms: u32,
+    pub(super) deadline_ms: u32,
 }
 
 /// What happened, in order.
@@ -49,6 +47,8 @@ struct FakeState {
     next: u64,
     live: HashMap<u64, Live>,
     sent: Vec<Sent>,
+    /// How many starts the engine kept the handle of (`Session::handle_kept`).
+    kept: usize,
     steps: Vec<Step>,
     cancels: Vec<TaskHandle>,
     most_live: usize,
@@ -77,9 +77,9 @@ impl Fake {
 
     /// The half's way to open a session: this fake, recording the concurrency it is given, or
     /// the error a test set.
-    pub(super) fn opener(fake: &Arc<Fake>) -> SessionOpener {
+    pub(super) fn opener(fake: &Arc<Fake>) -> Option<SessionOpener> {
         let fake = Arc::clone(fake);
-        Box::new(move |concurrency| {
+        Some(Box::new(move |concurrency| {
             let mut state = lock(&fake.state);
             state.opens.push(concurrency);
             if let Some(error) = state.open_error {
@@ -87,7 +87,7 @@ impl Fake {
             }
             drop(state);
             Ok(Arc::clone(&fake) as Arc<dyn Session>)
-        })
+        }))
     }
 
     pub(super) fn fail_open(&self, error: StartError) {
@@ -102,12 +102,14 @@ impl Fake {
         lock(&self.state).park = Some((parked, go));
     }
 
-    /// Waits until `count` tasks started; the handle of the last of them.
+    /// Waits until `count` tasks started and the engine kept each one's handle, as a start that
+    /// returned does before the platform's first event; the handle of the last of them. While a
+    /// start is parked, `with_sent` reads the task's handle instead.
     pub(super) fn wait_started(&self, count: usize) -> TaskHandle {
         let state = lock(&self.state);
         let (state, timeout) = self
             .changed
-            .wait_timeout_while(state, LONG, |s| s.sent.len() < count)
+            .wait_timeout_while(state, LONG, |s| s.sent.len() < count || s.kept < count)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(!timeout.timed_out(), "{count} tasks started");
         state.sent[count - 1].handle
@@ -245,21 +247,19 @@ impl Session for Fake {
             method,
             url,
             headers,
-            timeout_ms,
+            deadline_ms,
             body,
+            ..
         } = task;
         state.sent.push(Sent {
             handle,
-            method,
+            method: method.to_str().expect("ASCII"),
             url,
             headers,
             body: body
                 .as_ref()
                 .map(|body| Zeroizing::new(body.bytes().to_vec())),
-            lent: body
-                .as_ref()
-                .map(|body| Zeroizing::new(body.lent().to_vec())),
-            timeout_ms,
+            deadline_ms,
         });
         state.steps.push(Step::Start(handle));
         state.live.insert(handle.0, Live { events, body });
@@ -277,6 +277,11 @@ impl Session for Fake {
     fn cancel(&self, task: &TaskHandle) {
         lock(&self.state).cancels.push(*task);
         self.end(*task, TaskEnd::UrlError(CANCELLED));
+    }
+
+    fn handle_kept(&self, _task: &TaskHandle) {
+        lock(&self.state).kept += 1;
+        self.changed.notify_all();
     }
 
     /// Ends every task with -999, as `invalidateAndCancel` does.

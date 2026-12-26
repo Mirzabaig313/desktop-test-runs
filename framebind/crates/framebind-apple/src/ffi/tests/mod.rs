@@ -38,6 +38,7 @@ use crate::test_support::{
 
 mod accessibility;
 mod back;
+mod background;
 mod clipboard;
 mod display;
 mod fonts;
@@ -45,7 +46,9 @@ mod host_actions;
 mod input;
 mod insets;
 mod keys;
+mod lab;
 mod menu;
+mod platform_halves;
 mod pointer;
 mod queries;
 mod scale;
@@ -65,6 +68,9 @@ enum AppMode {
     KeepsText,
     /// The gallery from `AppConfig::new`, which no `app!` line made.
     NotDeclared,
+    /// [`AppMode::Declared`] that takes a lab start, with the gallery's own starts for the List
+    /// page and the plain gallery for any other screen.
+    Lab,
     /// A root closure that panics.
     Panics,
     /// The gallery on S6's spinner, declared as the macro declares it.
@@ -155,6 +161,19 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
             .keep_text_in_background()
             .__declared_by_app(ZeroOnFreeChoice::On),
         AppMode::NotDeclared => AppConfig::new(framebind_gallery::gallery),
+        AppMode::Lab => AppConfig::new(framebind_gallery::gallery)
+            .with_renderer(
+                crate::RendererConfig::new()
+                    .with_frame_report(true)
+                    .with_lab_override(true),
+            )
+            .with_lab_root(|screen| match screen {
+                crate::LabScreen::List | crate::LabScreen::ListFlings => {
+                    framebind_gallery::LabStart::List.root()
+                }
+                _ => Box::new(framebind_gallery::gallery()),
+            })
+            .__declared_by_app(ZeroOnFreeChoice::On),
         AppMode::Panics => panic!("a root closure that panics"),
         AppMode::Spinner => {
             AppConfig::new(|| framebind_gallery::LabStart::SmallChangeAtRest.root())

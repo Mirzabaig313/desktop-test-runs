@@ -24,10 +24,11 @@
 //! window its event is for ([`OnlyWindow::find`]), and an event for an id the process does not
 //! have is dropped.
 //!
-//! The close path, in this order: the D-Bus thread ends (`dbus::DbusThread::close`); the
-//! clipboard clears a sensitive clip still ours and wipes every clip's text; the driver closes
-//! the plugin queue, stops the render thread and drops the window's objects; then the connection
-//! goes. The Vulkan surface holds the
+//! The close path, in this order: the driver closes the plugins (a bounded wait for their platform
+//! halves), stops the render thread and drops the window's objects (`Driver::finish`, in the
+//! handler that ends the loop); the D-Bus thread ends (`dbus::DbusThread::close`); the clipboard
+//! clears a sensitive clip still ours and wipes every clip's text; then the connection goes. The
+//! Vulkan surface holds the
 //! `wl_display` and `wl_surface` pointers, so neither goes before the render thread has dropped
 //! the backend. The event queue holds no C object and drops when the loop ends, before them.
 
@@ -37,8 +38,7 @@ use std::sync::Arc;
 
 use framebind_host::AppConfig;
 use framebind_host::app_config::{CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, WindowIdentity};
-use framebind_host::host::init::init_guarded;
-use framebind_host::host::{HostCore, Log};
+use framebind_host::host::Log;
 use framebind_host::render_thread::error_kind;
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
@@ -85,7 +85,7 @@ use crate::wayland::seat_client::SeatClient;
 use crate::wayland::surface::{WaylandSurface, vulkan_log_line};
 use crate::wayland::window::{OnlyWindow, WindowId, is_suspended, window_names};
 use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, CheckStep, check_requested};
-use framebind_host::driver::{Configure, Driver, Guarded, UNSCALED, guard_dispatch};
+use framebind_host::driver::{Configure, Driver, Guarded, UNSCALED, guard_dispatch, start_core};
 
 /// No Wayland connection, or one without the window's globals.
 const NO_DISPLAY_LINE: &str = "start_error=NoDisplay";
@@ -337,7 +337,7 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     };
     let fling = config.fling_curve();
     let identity = config.window_identity();
-    let Some(core) = init_guarded(errors, || HostCore::new(fonts, errors.clone(), config)) else {
+    let Some(core) = start_core(fonts, errors, config) else {
         return START_REFUSED_EXIT_CODE;
     };
     let driver = Driver::new(
@@ -369,9 +369,10 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     settings.wait_first_read(FIRST_SETTINGS_WAIT);
     settings.apply(driver);
     let code = run_loop(&conn, queue, &mut state, &latch, &settings);
-    // The close path: the D-Bus thread; a sensitive clip still ours cleared, and every clip's
-    // text wiped; the driver's close (plugin queue, render thread, window objects), the destroy
-    // requests sent, then the state and the connection. The event queue went when `run_loop`
+    // The close path after the driver's own close, which ended the loop: the D-Bus thread; a
+    // sensitive clip still ours cleared, and every clip's text wiped; the driver's close again,
+    // which does what a panic cut short and else nothing; the requests sent, then the state and
+    // the connection. The event queue went when `run_loop`
     // returned: it holds no C object, and the objects keep what they need of it.
     dbus.close();
     guard_dispatch(&mut state, State::clipboard_exit);

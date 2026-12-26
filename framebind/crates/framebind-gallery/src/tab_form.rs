@@ -84,6 +84,9 @@ pub(crate) struct Navigation {
     pub(crate) has_sidebar: Memo<bool>,
     /// The sidebar's pane, with the user's choice to show it, kept while the app runs.
     pub(crate) pane: SidebarPane,
+    /// The page a gallery started on it pushes over the Pages tab's root, until that tab is
+    /// first built.
+    pushed_at_start: Signal<Option<Page>>,
 }
 
 impl Navigation {
@@ -96,6 +99,7 @@ impl Navigation {
             layout: signal(layout),
             has_sidebar: memo(move || density.get() == Density::Compact),
             pane: SidebarPane::new(cx, signal(true)),
+            pushed_at_start: signal(None),
         }
     }
 
@@ -108,6 +112,21 @@ impl Navigation {
     /// Shows `tab`. Its navigator is a new one, so the pages pushed on the tab left are dropped.
     pub(crate) fn show_tab(self, tab: Tab) {
         self.tab.set(tab.index());
+    }
+
+    /// Starts the gallery on `page`, before the shell is built: its row of the sidebar, and in the
+    /// tab form the Fields or the Lab tab, or the page pushed over the Pages tab. The form is not
+    /// known yet: the host sets the density after the first build.
+    pub(crate) fn start_on(self, page: Page) {
+        self.select(page);
+        match page {
+            Page::Fields => self.show_tab(Tab::Fields),
+            Page::Lab => self.show_tab(Tab::Lab),
+            _ => {
+                self.show_tab(Tab::Pages);
+                self.pushed_at_start.set(Some(page));
+            }
+        }
     }
 
     /// Selects the sidebar's row of `page`, which shows it.
@@ -249,6 +268,13 @@ fn build_tab(
 ) -> ElementId {
     let (nav, screens) = navigator(move |nav| root_page(state(nav), tab));
     shown.set(Some((tab, nav)));
+    if tab == Tab::Pages
+        && let Some(page) = navigation.pushed_at_start.get_untracked()
+    {
+        navigation.pushed_at_start.set(None);
+        let g = state(nav);
+        nav.push(move || page.pushed(g));
+    }
     #[cfg(test)]
     PROBE.with(|p| p.set(Some(state(nav))));
     let holder = cx.element();

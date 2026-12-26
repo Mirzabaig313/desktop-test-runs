@@ -210,6 +210,44 @@ fn a_bad_keymap_is_refused() {
     }
 }
 
+/// The keymap of a program that types: its characters on the keys from the evdev code 1 on, as a
+/// compositor writes it out.
+fn typed_keymap(symbols: &[&str]) -> String {
+    let keys = |line: fn(usize, &str) -> String| -> String {
+        let numbered = symbols.iter().enumerate();
+        numbered
+            .map(|(place, symbol)| line(place, symbol))
+            .collect()
+    };
+    let codes = keys(|place, _| format!("<K{place}> = {};\n", place + 9));
+    let symbols = keys(|place, symbol| format!("key <K{place}> {{ [ {symbol} ] }};\n"));
+    format!(
+        "xkb_keymap {{\nxkb_keycodes \"typed\" {{\nminimum = 8;\nmaximum = 255;\n{codes}}};\n\
+         xkb_types \"typed\" {{\ntype \"ONE_LEVEL\" {{ modifiers = none; }};\n}};\n\
+         xkb_compatibility \"typed\" {{\n}};\n\
+         xkb_symbols \"typed\" {{\n{symbols}}};\n}};\n"
+    )
+}
+
+#[test]
+fn a_typing_programs_keymaps_are_read() {
+    let xkb = xkb();
+    let read = |symbols: &[&str]| -> String {
+        let layout = xkb.layout(typed_keymap(symbols).as_bytes());
+        let layout = layout.expect("the keymap parses");
+        (1..)
+            .zip(symbols)
+            .filter_map(|(code, _)| key(&layout, code).character)
+            .collect()
+    };
+    assert_eq!(read(&["p", "U00E4", "U1F600"]), "p\u{e4}\u{1f600}");
+    assert_eq!(
+        read(&["minus", "7", "U20AC"]),
+        "-7\u{20ac}",
+        "the same keys"
+    );
+}
+
 #[test]
 fn a_utf8_locale_composes_a_dead_key() {
     let xkb = xkb();

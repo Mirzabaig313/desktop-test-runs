@@ -253,6 +253,7 @@ empty_state.rs: struct EmptyState
 expander/mod.rs: Expander::expanded
 expander/mod.rs: fn expander
 expander/mod.rs: struct Expander
+field/autofill.rs: TextField::autofill
 field/enabled.rs: TextField::enabled
 field/error.rs: TextField::error
 field/eye.rs: TextField::reveal_label
@@ -271,6 +272,28 @@ field/mod.rs: fn secret_field
 field/mod.rs: fn text_field
 field/mod.rs: struct TextField
 field/read_only.rs: TextField::read_only
+grid/fixed.rs: Grid::gap
+grid/fixed.rs: fn grid
+grid/fixed.rs: struct Grid
+grid/mod.rs: GridColumns::Adaptive
+grid/mod.rs: GridColumns::Fixed
+grid/mod.rs: VirtualGrid::content_inset
+grid/mod.rs: VirtualGrid::extent
+grid/mod.rs: VirtualGrid::gap
+grid/mod.rs: VirtualGrid::handle
+grid/mod.rs: VirtualGrid::key
+grid/mod.rs: VirtualGrid::offset
+grid/mod.rs: VirtualGrid::on_phase
+grid/mod.rs: VirtualGrid::refresh
+grid/mod.rs: VirtualGrid::scroll_bar
+grid/mod.rs: VirtualGrid::square
+grid/mod.rs: VirtualGrid::under_bars
+grid/mod.rs: const MAX_GRID_COLUMNS
+grid/mod.rs: enum GridColumns
+grid/mod.rs: fn virtual_grid
+grid/mod.rs: struct VirtualGrid
+grid/mod.rs: use fixed::Grid
+grid/mod.rs: use fixed::grid
 grouped_list.rs: ListRow::chevron
 grouped_list.rs: ListRow::enabled
 grouped_list.rs: ListRow::end_check
@@ -440,6 +463,12 @@ lib.rs: use expander::expander
 lib.rs: use field::TextField
 lib.rs: use field::secret_field
 lib.rs: use field::text_field
+lib.rs: use grid::Grid
+lib.rs: use grid::GridColumns
+lib.rs: use grid::MAX_GRID_COLUMNS
+lib.rs: use grid::VirtualGrid
+lib.rs: use grid::grid
+lib.rs: use grid::virtual_grid
 lib.rs: use grouped_list::ListRow
 lib.rs: use grouped_list::ListSection
 lib.rs: use grouped_list::list_row
@@ -491,6 +520,8 @@ lib.rs: use radio::Radio
 lib.rs: use radio::RadioGroup
 lib.rs: use radio::radio
 lib.rs: use radio::radio_group
+lib.rs: use refresh::Refresh
+lib.rs: use refresh::refresh
 lib.rs: use scaffold::Scaffold
 lib.rs: use scaffold::scaffold
 lib.rs: use scroll::ContentInset
@@ -560,7 +591,9 @@ list/mod.rs: VirtualList::key
 list/mod.rs: VirtualList::measured
 list/mod.rs: VirtualList::offset
 list/mod.rs: VirtualList::on_phase
+list/mod.rs: VirtualList::refresh
 list/mod.rs: VirtualList::scroll_bar
+list/mod.rs: VirtualList::sticky_rows
 list/mod.rs: VirtualList::under_bars
 list/mod.rs: fn virtual_list
 list/mod.rs: struct VirtualList
@@ -654,6 +687,10 @@ radio.rs: fn radio
 radio.rs: fn radio_group
 radio.rs: struct Radio
 radio.rs: struct RadioGroup
+refresh/mod.rs: Refresh::label
+refresh/mod.rs: Refresh::refreshing
+refresh/mod.rs: fn refresh
+refresh/mod.rs: struct Refresh
 scaffold.rs: Scaffold::offset
 scaffold.rs: Scaffold::overlay
 scaffold.rs: Scaffold::scroll
@@ -684,6 +721,7 @@ scroll/mod.rs: ScrollView::handle
 scroll/mod.rs: ScrollView::horizontal
 scroll/mod.rs: ScrollView::offset
 scroll/mod.rs: ScrollView::on_phase
+scroll/mod.rs: ScrollView::refresh
 scroll/mod.rs: ScrollView::scroll_bar
 scroll/mod.rs: ScrollView::under_bars
 scroll/mod.rs: fn scroll_view

@@ -24,6 +24,7 @@
 //! [`host::AccentHold`].
 //!
 //! Outside tests, `unsafe` in this crate is in `mapped_file/mmap/mod.rs` (`mmap`),
+//! `page_lock/windows.rs` (`VirtualLock`, `VirtualUnlock`, the working set's calls),
 //! `thread_name/mod.rs` (`prctl`, on Android only), `zero_on_free/mod.rs` (the allocator's
 //! `GlobalAlloc` impl) and `testing.rs` (the counting allocator's `GlobalAlloc` impl, which only a
 //! test binary installs). `handles/mod.rs` holds `register`, an `unsafe fn` whose duty is stated

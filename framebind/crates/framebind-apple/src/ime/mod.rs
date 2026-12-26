@@ -35,14 +35,16 @@ use crate::codes::{
     REQUEST_START_INPUT, REQUEST_TRAITS_CHANGED, RETURN_DEFAULT, RETURN_DONE, RETURN_GO,
     RETURN_NEXT, RETURN_SEARCH, RETURN_SEND,
 };
+use crate::content_type::content_type;
 
 #[cfg(test)]
 mod tests;
 
 /// What a field asks of the keyboard, as `FramebindEditorInfo` carries it: the keyboard, the
 /// return key, the capitals (the header's `FRAMEBIND_KEYBOARD_*`, `_RETURN_*` and
-/// `_CAPITALIZE_*` codes) and the `FRAMEBIND_EDITOR_*` flag bits.
-pub(crate) type Traits = (i32, i32, i32, u32);
+/// `_CAPITALIZE_*` codes) and the `FRAMEBIND_EDITOR_*` flag bits; and last the content type,
+/// which `framebind_host_content_type` answers, so another hint reloads the keyboard too.
+pub(crate) type Traits = (i32, i32, i32, u32, i32);
 
 /// `FramebindRequest`, as `framebind_host.h` declares it.
 #[repr(C)]
@@ -133,7 +135,8 @@ pub(crate) fn editor_traits(config: &InputConfig) -> Traits {
     if multiline {
         flags |= EDITOR_MULTILINE;
     }
-    (keyboard, return_key, capitalize, flags)
+    let content = content_type(config.autofill);
+    (keyboard, return_key, capitalize, flags, content)
 }
 
 fn capital_code(capitalize: Capitalize) -> i32 {

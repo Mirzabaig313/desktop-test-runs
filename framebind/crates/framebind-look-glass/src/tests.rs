@@ -12,7 +12,7 @@ use framebind_widgets::{
     Accent, ButtonShape, ButtonVariant, CheckboxStyle, ChipStyle, ColorRole, Colors, Controls,
     GlassTokens, ListStyle, LookInput, Material, MaterialRole, RadioStyle, SearchStyle,
     SegmentedStyle, SliderStyle, SwitchStyle, TabBarStyle, Theme, ToggleShape, TopBarStyle,
-    TypeRole, button, card, column, dialog, set_look, text, text_field,
+    TypeRole, button, card, column, dialog, refresh, set_look, text, text_field, virtual_list,
 };
 
 use crate::blend::matched;
@@ -1658,6 +1658,39 @@ fn glass_dialog_is_sheet_glass_with_todays_shadow() {
             (shadow.blur, shadow.bounds[1] - quad.bounds[1]),
             (16.5, 10.0)
         );
+    }
+}
+
+/// The refresh indicator's circle is the sheet's glass, 40 dp round, at both densities, and its
+/// spinner's dots read on it: 3:1 against the sheet's opaque stand-in.
+#[test]
+fn glass_refresh_circle_is_sheet_glass() {
+    for (dark, density) in [
+        (false, Density::Touch),
+        (true, Density::Touch),
+        (false, Density::Compact),
+        (true, Density::Compact),
+    ] {
+        let app = glass_app(dark, density, || {
+            virtual_list(|| 100, 72.0, |i| text(format!("Row {i}")))
+                .refresh(refresh(|| {}).refreshing(|| true))
+        });
+        let theme = glass(dark, density);
+        let sheet = glass_of(theme.materials.get(MaterialRole::Sheet));
+        let i = testing::instances(app.scene());
+        let circle = i
+            .glass
+            .iter()
+            .find(|g| g.radii == [20.0; 4])
+            .unwrap_or_else(|| panic!("{density:?} dark={dark}: the circle"));
+        assert_eq!(circle.fallback, to_linear_premul(sheet.fallback));
+        assert_eq!(&circle.bounds[1..], [40.0, 40.0, 40.0]);
+        let primary = to_linear_premul(theme.colors.primary);
+        assert!(i.quads.iter().any(|q| q.fill == primary), "the lead dot");
+        for ink in [theme.colors.primary, theme.colors.on_surface_muted] {
+            let ratio = contrast(ink, sheet.fallback);
+            assert!(ratio >= 3.0, "{density:?} dark={dark}: {ratio}");
+        }
     }
 }
 

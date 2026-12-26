@@ -27,8 +27,9 @@ android {
 // which the Rust half's tests read too) from the path this script gives them.
 apply(from = "../../../android/gradle/wire-vectors.gradle.kts")
 
-// NoColorSourceTest reads the Android code the JVM tests cannot run. Declared as an input, an edit
-// of those files runs the unit tests again instead of leaving them up to date.
+// NoColorSourceTest reads the Android code the JVM tests cannot run, and NoLoggingSourceTest
+// scans it for logging calls. Declared as an input, an edit of those files runs the unit tests
+// again instead of leaving them up to date.
 tasks.withType<Test>().configureEach {
     inputs.dir(layout.projectDirectory.dir("src/main"))
         .withPropertyName("mainSources")

@@ -1,0 +1,5 @@
+_NSExtensionMain
+_OBJC_CLASS_$_NSBundle
+_objc_msgSend
+_swift_release
+_$s7SwiftUI4ViewMp

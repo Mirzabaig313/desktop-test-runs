@@ -1,0 +1,42 @@
+FramebindLiveUpdate:
+Load command 0
+      cmd LC_SEGMENT_64
+  cmdsize 72
+  segname __PAGEZERO
+   vmaddr 0x0000000000000000
+   vmsize 0x0000000000004000
+Load command 1
+      cmd LC_SEGMENT_64
+  cmdsize 72
+  segname __TEXT
+   vmaddr 0x0000000100000000
+   vmsize 0x0000000000004000
+Section
+  sectname __text
+   segname __TEXT
+      addr 0x0000000100001000
+Load command 2
+      cmd LC_SEGMENT_64
+  cmdsize 72
+  segname __DATA_CONST
+   vmaddr 0x0000000100008000
+   vmsize 0x0000000000004000
+Load command 3
+       cmd LC_MAIN
+   cmdsize 24
+  entryoff 16400
+ stacksize 0
+Load command 4
+          cmd LC_LOAD_DYLIB
+      cmdsize 88
+         name /System/Library/Frameworks/WidgetKit.framework/WidgetKit (offset 24)
+   time stamp 2 Thu Jan  1 01:00:02 1970
+      current version 1.0.0
+compatibility version 1.0.0
+Load command 5
+          cmd LC_LOAD_DYLIB
+      cmdsize 88
+         name /System/Library/Frameworks/SwiftUI.framework/SwiftUI (offset 24)
+   time stamp 2 Thu Jan  1 01:00:02 1970
+      current version 1.0.0
+compatibility version 1.0.0

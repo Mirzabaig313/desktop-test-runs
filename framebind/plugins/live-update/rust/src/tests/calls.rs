@@ -4,6 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use framebind_core::plugin::PluginError;
+use framebind_test::TestApp;
+use framebind_test::plugin::{assert_channel_contract, assert_channel_limit};
 
 use super::{Phone, screen};
 use crate::wire::{ACCESS, OPEN_PROMOTION_SETTINGS, REQUEST_NOTIFICATIONS, SET_CHANNEL_NAME};
@@ -178,29 +180,13 @@ fn a_channel_name_call_outlives_its_screen() {
 
 #[test]
 fn the_channel_is_declared_as_the_manifest_says() {
-    let manifest = include_str!("../../Cargo.toml");
+    assert_channel_contract(CHANNEL, include_str!("../../Cargo.toml"));
     assert_eq!(CHANNEL.name(), "framebind.live_update");
-    assert!(manifest.contains(&format!("channel = \"{}\"", CHANNEL.name())));
-    assert!(manifest.contains("sensitive = true"));
-    assert!(manifest.contains(&format!("max-message = {MAX_MESSAGE_BYTES}")));
+    assert!(CHANNEL.is_sensitive());
+    assert_eq!(CHANNEL.message_limit(), MAX_MESSAGE_BYTES);
 }
 
 #[test]
 fn the_channel_is_sensitive_and_limited() {
-    let mut phone = Phone::new();
-    let log = seen();
-    let (at_limit, over_limit) = (keep(&log), keep(&log));
-    phone.update(|| {
-        CHANNEL.call(ACCESS, vec![0; MAX_MESSAGE_BYTES], |r| {
-            at_limit(r.map(|_| ()))
-        });
-        CHANNEL.call(ACCESS, vec![0; MAX_MESSAGE_BYTES + 1], |r| {
-            over_limit(r.map(|_| ()))
-        });
-    });
-    phone.deliver();
-    let calls = phone.calls(ACCESS);
-    assert_eq!(calls.len(), 1, "only the message at the limit is sent");
-    assert!(calls[0].sensitive);
-    assert_eq!(log.borrow().as_slice(), [Err(PluginError::TooLarge)]);
+    assert_channel_limit(&mut TestApp::bare(), CHANNEL, ACCESS);
 }

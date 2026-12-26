@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use framebind_plugin_https::platform::AllowedHosts;
+use framebind_plugin_https::platform::{AllowedHosts, TaskSpec, accept};
 use framebind_test::free_spy::watch;
 use objc2::rc::autoreleasepool;
 use objc2_foundation::{
@@ -15,7 +15,7 @@ use objc2_foundation::{
 use super::config::{configuration, holds_stores};
 use super::request::{BODIES_DROPPED, build, reads_back};
 use super::{NsSession, Trust};
-use crate::engine::{CallEvents, Session, StartError, TaskSpec, accept};
+use crate::engine::{CallEvents, Session, StartError};
 use crate::tests::MARKER;
 
 /// A `GET` to `url` with no header and no body.
@@ -23,15 +23,24 @@ fn get(url: &str) -> TaskSpec {
     get_owned(url.to_owned())
 }
 
-/// A `GET` to `url`, which it takes with no copy, with no header and no body.
+/// A `GET` with no header and no body, and `url`, taken with no copy, in place of its checked
+/// URL.
 fn get_owned(url: String) -> TaskSpec {
-    TaskSpec {
-        method: "GET",
-        url: zeroize::Zeroizing::new(url),
-        headers: Vec::new(),
-        timeout_ms: 30_000,
-        body: None,
-    }
+    let mut w = framebind_core::plugin::Writer::new();
+    w.u8(1).str("api.example.com").u32(443).u8(0).str("/");
+    w.list_len(0).list_len(0);
+    w.u32(10_000).u32(30_000).u32(1_024).none();
+    let mut task = accepted(w.finish());
+    task.url = zeroize::Zeroizing::new(url);
+    task
+}
+
+/// The task of the SEND request `payload`, which passes the check.
+fn accepted(payload: Vec<u8>) -> TaskSpec {
+    let hosts = AllowedHosts::new(&["api.example.com"]).expect("a listed host");
+    accept(payload.into(), &hosts)
+        .expect("a checked request")
+        .task
 }
 
 fn events() -> Arc<CallEvents> {
@@ -139,10 +148,7 @@ fn marked_post() -> TaskSpec {
     w.list_len(1).str("Content-Type").bytes(b"text/plain");
     w.list_len(0).u32(10_000).u32(30_000).u32(1_024);
     w.some().bytes(MARKER.as_bytes());
-    let hosts = AllowedHosts::new(&["api.example.com"]).expect("a listed host");
-    accept(zeroize::Zeroizing::new(w.finish()), Some(&hosts))
-        .expect("a checked request")
-        .task
+    accepted(w.finish())
 }
 
 #[test]
@@ -209,4 +215,6 @@ fn the_anchor_names_one_host_and_port() {
         assert!(!anchor.names("localhost", 8443), "{refused:?}");
         assert!(!anchor.names("", 8443), "{refused:?}");
     }
+    let address = crate::lab_anchor::LabAnchor::new("127.0.0.1:8443", b"");
+    assert!(!address.names("127.0.0.1", 8443), "a name, not an address");
 }

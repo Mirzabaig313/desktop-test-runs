@@ -10,7 +10,13 @@ const UNLOCK: usize = 8;
 
 /// What each message of `sequence` does, in order.
 fn moves<const N: usize>(sequence: [(u32, usize); N]) -> [Option<AppMove>; N] {
-    let mut background = Background::new();
+    moves_of(Background::new(), sequence)
+}
+
+fn moves_of<const N: usize>(
+    mut background: Background,
+    sequence: [(u32, usize); N],
+) -> [Option<AppMove>; N] {
     sequence.map(|(msg, wparam)| background.message(msg, wparam, 0x0258_0320))
 }
 
@@ -75,5 +81,67 @@ fn an_unknown_change_moves_nothing() {
             (WM_WTSSESSION_CHANGE, usize::MAX),
         ]),
         [None; 4]
+    );
+}
+
+#[test]
+fn an_app_that_asks_masks_on_focus_loss() {
+    const ACTIVE: usize = 1;
+    const CLICK_ACTIVE: usize = 2;
+    let strict = || Background::with_focus_rule(true);
+    assert_eq!(
+        moves_of(
+            strict(),
+            [
+                (0x0006, 0),
+                (0x0006, CLICK_ACTIVE),
+                (0x0006, 0),
+                (0x0006, ACTIVE)
+            ]
+        ),
+        [
+            Some(AppMove::ToBackground),
+            Some(AppMove::ToFront),
+            Some(AppMove::ToBackground),
+            Some(AppMove::ToFront)
+        ]
+    );
+    assert_eq!(
+        moves_of(
+            strict(),
+            [
+                (0x0006, 0),
+                (WM_SIZE, MINIMIZED),
+                (0x0006, ACTIVE),
+                (WM_SIZE, RESTORED)
+            ]
+        ),
+        [
+            Some(AppMove::ToBackground),
+            None,
+            None,
+            Some(AppMove::ToFront)
+        ],
+        "both reasons must end"
+    );
+    assert_eq!(
+        moves_of(Background::with_focus_rule(false), [(0x0006, 0)]),
+        [None],
+        "not without the rule"
+    );
+}
+
+#[test]
+fn setting_the_focus_rule_keeps_what_was_recorded() {
+    let mut background = Background::new();
+    assert_eq!(
+        background.message(WM_SIZE, MINIMIZED, 0x0258_0320),
+        Some(AppMove::ToBackground)
+    );
+    background.set_focus_rule(true);
+    assert_eq!(
+        background.message(WM_SIZE, RESTORED, 0x0258_0320),
+        Some(AppMove::ToFront),
+        "still minimised until restored"
     );
 }

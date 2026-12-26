@@ -15,6 +15,11 @@ use crate::lab_property;
 /// A screen the lab property `debug.framebind.renderer` can ask an app to start on, with a key
 /// of the form `open=<name>`. It reaches the app only through [`AppConfig::with_lab_root`].
 ///
+/// The iPhone and the Mac take the same keys from the launch argument `--lab`, which any
+/// unsandboxed process of the user can pass on a Mac. The lab root's screen replaces the app's
+/// normal root, so an unlock screen there is skipped unless the lab root builds it too. An app
+/// that ships to users leaves [`RendererConfig::with_lab_override`] off.
+///
 /// The enum is `#[non_exhaustive]`: a lab root matches it with a fallback arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -49,6 +54,25 @@ pub enum LabScreen {
     /// pictures against a native page: a hero, rows of photo thumbnails from the app's assets
     /// and cards of the other picture sources. A fling scrolls the thumbnails.
     Images,
+    /// `open=list`: the app's list page at its top, at rest.
+    List,
+    /// `open=list_flings`: the list page as for `open=list`, for a run with no person. The Apple
+    /// host flings it a fixed number of times; the other hosts send no fling of their own, so
+    /// there it is `open=list`.
+    ListFlings,
+    /// `open=text`: the app's page of mixed text, at rest.
+    Text,
+    /// `open=fields`: the app's page of text fields, with no field focused.
+    Fields,
+}
+
+/// What [`AppConfig::apply_lab_start`] took from a value.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LabStarted {
+    /// The screen the app starts on, when the value names one.
+    pub screen: Option<LabScreen>,
 }
 
 /// Builds an app around the root an app gave for a lab screen, with the host's text painter and
@@ -81,6 +105,9 @@ pub struct AppConfig {
     /// The app accepts touches another app's window covers
     /// ([`AppConfig::accept_obscured_touches`]); false unless it said so.
     accept_obscured_touches: bool,
+    /// The desktop hosts move the app to the background when its window loses the focus
+    /// ([`AppConfig::mask_on_focus_loss`]); false unless it said so.
+    mask_on_focus_loss: bool,
     /// The page colour of each theme, set by [`AppConfig::with_page_colors`].
     page_colors: Option<fn(bool, Density) -> Rgba>,
     /// The plugins' platform halves written in Rust ([`AppConfig::platform_half`]), in the
@@ -125,6 +152,7 @@ impl AppConfig {
             keep_text_in_background: false,
             keep_pictures_in_background: false,
             accept_obscured_touches: false,
+            mask_on_focus_loss: false,
             page_colors: None,
             platform_halves: Vec::new(),
             halves_past_bound: 0,
@@ -188,6 +216,11 @@ impl AppConfig {
     /// host counts the key as an ignored pair and builds the normal root. An app that does not
     /// allow the lab override never has the property read.
     ///
+    /// On the iPhone and the Mac the launch argument `--lab open=<name>` names the screen, and on
+    /// a Mac any unsandboxed process of the user can pass it. `root(screen)` replaces the app's
+    /// normal root, so an unlock screen there is skipped unless the lab root builds it too. An
+    /// app that ships to users leaves the lab override off.
+    ///
     /// ```
     /// use framebind_host::{AppConfig, LabScreen};
     /// use framebind_render::renderer_config::RendererConfig;
@@ -236,6 +269,32 @@ impl AppConfig {
             info(&lab_property::warning_line(ignored));
         }
         config
+    }
+
+    /// This config for a lab start `value` that may choose a page and the frame report and
+    /// nothing else (`open`, `dim=blend` beside `open=s7`, `report`): the launch argument of the
+    /// Apple host, which a release build reads. The value is the lab property's, read by the same
+    /// parser. It is taken whole or refused whole: `None`, with the config unchanged, for a value
+    /// with any pair the parser ignores, any other key, no key at all, a screen no lab root
+    /// opens, and an app that does not allow the lab override. It logs nothing.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn apply_lab_start(self, value: &[u8]) -> (AppConfig, Option<LabStarted>) {
+        let merged = lab_property::merge(self.renderer, value);
+        let taken = self.renderer.allows_lab_override()
+            && lab_property::parse(value).chooses_a_start_only()
+            && merged.ignored == 0
+            && (merged.screen.is_none() || self.lab_root.is_some());
+        if !taken {
+            return (self, None);
+        }
+        let (config, _) = self
+            .with_renderer(merged.renderer)
+            .open_screen(merged.screen);
+        let started = LabStarted {
+            screen: merged.screen,
+        };
+        (config, Some(started))
     }
 
     /// Builds the lab root for `screen`, when there is one to open and the app gave a lab root.
@@ -345,6 +404,29 @@ impl AppConfig {
     /// Whether the app accepts touches another app's window covers.
     pub(crate) fn accepts_obscured_touches(&self) -> bool {
         self.accept_obscured_touches
+    }
+
+    /// Moves the app to the background whenever its window loses the focus, on the desktop
+    /// hosts: masked, its text wiped and the renderer purged, as when the window is minimised or
+    /// the session locked. By default a window that lost the focus stays as it is, since a
+    /// covered window is one click away. Android and Apple have no such state and ignore it.
+    ///
+    /// ```
+    /// use framebind_host::AppConfig;
+    ///
+    /// let config = AppConfig::new(framebind_gallery::gallery).mask_on_focus_loss();
+    /// assert!(config.masks_on_focus_loss());
+    /// ```
+    #[must_use]
+    pub fn mask_on_focus_loss(mut self) -> AppConfig {
+        self.mask_on_focus_loss = true;
+        self
+    }
+
+    /// Whether the app asked for [`AppConfig::mask_on_focus_loss`]; a desktop host reads it
+    /// before the config is handed to the core.
+    pub fn masks_on_focus_loss(&self) -> bool {
+        self.mask_on_focus_loss
     }
 
     /// With the page colour the platform shows before the app has drawn a frame, for each theme

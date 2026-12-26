@@ -11,6 +11,7 @@ use std::ffi::c_void;
 use std::fmt;
 use std::ptr;
 
+use framebind_plugin_https::platform::AllowedHosts;
 use objc2::encode::{Encoding, RefEncode};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -18,9 +19,6 @@ use objc2::{ClassType, msg_send};
 use objc2_foundation::{
     NSArray, NSData, NSURLCredential, NSURLProtectionSpace, NSURLSessionAuthChallengeDisposition,
 };
-
-/// The port of a host the anchor names with no port.
-const HTTPS_PORT: u16 = 443;
 
 /// `errSecSuccess`.
 const SEC_SUCCESS: i32 = 0;
@@ -49,10 +47,11 @@ unsafe extern "C" {
     fn SecTrustEvaluateWithError(trust: *mut SecTrust, error: *mut *mut c_void) -> bool;
 }
 
-/// One server and the certificate the half trusts for it. `Debug` shows the port only.
+/// One server and the certificate the half trusts for it. `Debug` shows neither.
 pub(crate) struct LabAnchor {
-    /// The host and port, or `None` for a `host_port` that names none.
-    server: Option<(String, u16)>,
+    /// The host and port, or `None` for a `host_port` outside the allowed hosts' grammar, since no
+    /// request reaches such a server.
+    server: Option<AllowedHosts>,
     der: &'static [u8],
 }
 
@@ -60,7 +59,7 @@ impl LabAnchor {
     /// The anchor `der` for `host_port`: `host` or `host:port`, port 443 when none is named.
     pub(crate) fn new(host_port: &str, der: &'static [u8]) -> LabAnchor {
         LabAnchor {
-            server: server_of(host_port),
+            server: AllowedHosts::new(&[host_port]).ok(),
             der,
         }
     }
@@ -81,7 +80,7 @@ impl LabAnchor {
             NSURLSessionAuthChallengeDisposition::PerformDefaultHandling,
             None,
         );
-        let names = u16::try_from(space.port())
+        let names = u32::try_from(space.port())
             .is_ok_and(|port| self.names(&space.host().to_string(), port));
         if !names {
             return default;
@@ -96,10 +95,10 @@ impl LabAnchor {
     }
 
     /// Whether the anchor is for the server `host` on `port`: both must match.
-    pub(crate) fn names(&self, host: &str, port: u16) -> bool {
+    pub(crate) fn names(&self, host: &str, port: u32) -> bool {
         self.server
             .as_ref()
-            .is_some_and(|(anchored, anchored_port)| *anchored_port == port && anchored == host)
+            .is_some_and(|server| server.allows(host, port))
     }
 
     /// The credential for the server's trust in `space` when it evaluates with the anchor as
@@ -144,20 +143,10 @@ impl LabAnchor {
     }
 }
 
-/// The host and port `host_port` names: `host`, port 443, or `host:port`; `None` for an empty
-/// host or a port that is not 1 to 65535.
-fn server_of(host_port: &str) -> Option<(String, u16)> {
-    let (host, port) = match host_port.rsplit_once(':') {
-        Some((host, port)) => (host, port.parse().ok().filter(|&port| port != 0)?),
-        None => (host_port, HTTPS_PORT),
-    };
-    (!host.is_empty()).then(|| (host.to_owned(), port))
-}
-
 impl fmt::Debug for LabAnchor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LabAnchor")
-            .field("port", &self.server.as_ref().map(|(_, port)| port))
+            .field("names_a_server", &self.server.is_some())
             .field("der_len", &self.der.len())
             .finish()
     }

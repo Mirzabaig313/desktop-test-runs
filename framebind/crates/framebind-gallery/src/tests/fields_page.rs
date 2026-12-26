@@ -8,8 +8,8 @@ use accesskit::{
 use framebind_core::testing;
 use framebind_core::testing::AppCounts;
 use framebind_core::{
-    Capitalize, Density, EnterAction, ImeEdit, InputConfig, InputKind, Key, KeyEvent, MenuAction,
-    Modifiers, PlatformRequest, Rgba, Scene,
+    AutofillHint, Capitalize, Density, EnterAction, ImeEdit, InputConfig, InputKind, Key, KeyEvent,
+    MenuAction, Modifiers, PlatformRequest, Rgba, Scene,
 };
 use framebind_render::color::to_linear_premul;
 use framebind_widgets::default_theme;
@@ -219,7 +219,8 @@ fn next_moves_focus_done_hides_keyboard() {
             EnterAction::Done,
             false,
             Capitalize::None
-        )]
+        )
+        .with_autofill(AutofillHint::Password)]
     );
     let widths = border_widths(&p.settle());
     assert_eq!(widths[..3], [1.0, 1.0, 2.0], "the password has the focus");
@@ -1066,6 +1067,39 @@ fn tab_to_the_number(p: &mut Phone) -> NodeId {
     id
 }
 
+/// What a password manager does with no autofill service, on Windows and on Linux: it types the
+/// user name, Tab, and the password.
+#[test]
+fn tab_goes_from_the_email_to_the_password() {
+    for density in [Density::Touch, Density::Compact] {
+        let mut p = phone();
+        if density == Density::Compact {
+            // The home screen's compact rows all show at once.
+            p.app.set_density(density);
+            p.settle();
+            p.tap_named(Role::ListItem, "Fields");
+        } else {
+            p.open_fields();
+        }
+        let s = fields::probe().expect("the Fields page is built");
+        p.tap_named(Role::EmailInput, "Email");
+        for c in "ana@example.org".chars() {
+            assert!(p.key(Key::Char(c), false));
+        }
+        // With no frame between, as a program types.
+        assert!(p.key(Key::Tab, false));
+        for c in "pw-7".chars() {
+            assert!(p.key(Key::Char(c), false));
+        }
+        let (email, password) = p.app.update(|| {
+            let text = |b: &framebind_text::EditBuffer| b.text().to_owned();
+            (s.email.with(text), s.password.with(text))
+        });
+        assert_eq!(email, "ana@example.org", "{density:?}");
+        assert_eq!(password, "pw-7", "{density:?}");
+    }
+}
+
 #[test]
 fn the_keys_card_takes_the_arrows() {
     let mut p = phone();
@@ -1223,4 +1257,43 @@ fn the_digits_field_keeps_digits_only() {
         p.app.update(|| s.digits.with(|b| b.text().to_owned())),
         "1234"
     );
+}
+
+/// The hints of the fields the app would give a password manager now.
+fn hints(p: &mut Phone) -> Vec<AutofillHint> {
+    let mut fields = Vec::new();
+    p.app.autofill_fields(&mut fields);
+    fields.iter().map(|field| field.hint).collect()
+}
+
+/// The email, the password and the code, and no other field of the page. This is the test an app
+/// with secrets keeps for its own screens, with an empty list.
+#[test]
+fn only_the_sign_in_fields_can_be_filled() {
+    let mut p = phone();
+    assert_eq!(hints(&mut p), [], "the home screen");
+    let (s, _) = p.open_fields();
+    assert_eq!(
+        hints(&mut p),
+        [
+            AutofillHint::Username,
+            AutofillHint::Password,
+            AutofillHint::OneTimeCode
+        ]
+    );
+    let mut fields = Vec::new();
+    p.app.autofill_fields(&mut fields);
+    for (field, text) in fields
+        .iter()
+        .zip(["ann@example.org", "hunter2", "12 34 567"])
+    {
+        assert!(p.app.autofill(field.id, text), "{:?}", field.hint);
+    }
+    p.settle();
+    let filled = p
+        .app
+        .update(|| [s.email, s.password, s.code].map(|b| b.with(|b| b.text().to_owned())));
+    assert_eq!(filled, ["ann@example.org", "hunter2", "123456"]);
+    // The echo line hears of the email, as after typing, and of nothing else.
+    assert_eq!(p.echo(s), "name 0 · email 15 <ann@example.org> · note 0");
 }

@@ -211,7 +211,7 @@ final class KeyInputView: UIView, UITextInput {
         smartQuotesType = plain ? .default : .no
         smartDashesType = plain ? .default : .no
         smartInsertDeleteType = plain ? .default : .no
-        textContentType = nil
+        textContentType = Self.contentType(session?.contentType() ?? Int32(FRAMEBIND_CONTENT_NONE))
         enablesReturnKeyAutomatically = false
         if #available(iOS 17.0, *) {
             inlinePredictionType = plain ? .default : .no
@@ -247,6 +247,27 @@ final class KeyInputView: UIView, UITextInput {
         case Int32(FRAMEBIND_CAPITALIZE_SENTENCES): return .sentences
         case Int32(FRAMEBIND_CAPITALIZE_WORDS): return .words
         default: return .none
+        }
+    }
+
+    /// What the field's text is, for AutoFill; nil for a field with no hint, which is what UIKit
+    /// takes for a field that says nothing.
+    private static func contentType(_ code: Int32) -> UITextContentType? {
+        switch code {
+        case Int32(FRAMEBIND_CONTENT_USERNAME): return .username
+        case Int32(FRAMEBIND_CONTENT_PASSWORD): return .password
+        case Int32(FRAMEBIND_CONTENT_NEW_PASSWORD): return .newPassword
+        case Int32(FRAMEBIND_CONTENT_ONE_TIME_CODE): return .oneTimeCode
+        case Int32(FRAMEBIND_CONTENT_EMAIL): return .emailAddress
+        case Int32(FRAMEBIND_CONTENT_NAME): return .name
+        case Int32(FRAMEBIND_CONTENT_GIVEN_NAME): return .givenName
+        case Int32(FRAMEBIND_CONTENT_FAMILY_NAME): return .familyName
+        case Int32(FRAMEBIND_CONTENT_PHONE): return .telephoneNumber
+        case Int32(FRAMEBIND_CONTENT_STREET_ADDRESS): return .fullStreetAddress
+        case Int32(FRAMEBIND_CONTENT_CITY): return .addressCity
+        case Int32(FRAMEBIND_CONTENT_POSTAL_CODE): return .postalCode
+        case Int32(FRAMEBIND_CONTENT_COUNTRY): return .countryName
+        default: return nil
         }
     }
 

@@ -22,6 +22,7 @@ mod view;
 use framebind_core::{BuildCx, Dimension, Direction, ElementId, LayoutStyle, Semantics, Signal};
 
 use crate::containers::Children;
+use crate::refresh::Refresh;
 
 pub use bar::ScrollBar;
 pub use handle::ScrollHandle;
@@ -66,6 +67,8 @@ pub struct ScrollView {
     scroll_hook: Option<ScrollHook>,
     scroll_bar: ScrollBar,
     inset: InsetSource,
+    refresh: Option<Refresh>,
+    cover: Option<Signal<f32>>,
 }
 
 /// A vertical scroll view over `content`, stacked top to bottom ([`ScrollView::horizontal`]
@@ -149,6 +152,8 @@ pub fn scroll_view<C: Children + 'static>(content: C) -> ScrollView {
         scroll_hook: None,
         scroll_bar: ScrollBar::Look,
         inset: InsetSource::None,
+        refresh: None,
+        cover: None,
     }
 }
 
@@ -171,6 +176,8 @@ pub(crate) fn scroll_view_over(
         scroll_hook: None,
         scroll_bar: ScrollBar::Look,
         inset: InsetSource::None,
+        refresh: None,
+        cover: None,
     }
 }
 
@@ -284,9 +291,23 @@ impl ScrollView {
         self
     }
 
+    /// Lets a pull down at the top refresh the content: see [`refresh`](crate::refresh). A view
+    /// that scrolls [sideways](ScrollView::horizontal) has no top to pull at and ignores it.
+    pub fn refresh(mut self, refresh: Refresh) -> Self {
+        self.refresh = Some(refresh);
+        self
+    }
+
     /// The inset of a view built for a list, which resolved it already.
     pub(crate) fn inset_source(mut self, inset: InsetSource) -> Self {
         self.inset = inset;
+        self
+    }
+
+    /// Keeps a focused element and a page clear of `cover` dp more at the start than the inset
+    /// does: what a list's sticky row hides. The content is not laid out for it.
+    pub(crate) fn cover(mut self, cover: Signal<f32>) -> Self {
+        self.cover = Some(cover);
         self
     }
 

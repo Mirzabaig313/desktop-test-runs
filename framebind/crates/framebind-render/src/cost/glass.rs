@@ -22,7 +22,7 @@ pub struct GlassCost {
     pub surfaces: usize,
     /// The instances drawn before each surface's layer that meet its reach: what its backdrop
     /// draws again, summed over the surfaces. An earlier glass surface counts, as the fallback
-    /// it draws there; a picture does not, as no backend draws one. An instance counts once for a surface,
+    /// it draws there; a picture does not, as the glass plan leaves it out of every backdrop. An instance counts once for a surface,
     /// though one that lies across two strips of its page is drawn in both.
     pub backdrop_instances: usize,
     /// The area of each surface's reach on the surface (its visible part grown by the blur's

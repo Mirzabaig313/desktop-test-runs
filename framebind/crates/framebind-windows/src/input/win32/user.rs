@@ -7,8 +7,8 @@ use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, MOUSE_EVENT_FLAGS, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput,
-    SetFocus, VIRTUAL_KEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL,
+    MOUSEINPUT, SendInput, SetFocus, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CURSORINFO, GetCursorInfo, GetForegroundWindow, GetWindowThreadProcessId,
@@ -95,24 +95,43 @@ pub(crate) fn nudge() -> bool {
 pub(crate) fn keys(strokes: &[(u16, bool)]) -> bool {
     let inputs: Vec<INPUT> = strokes
         .iter()
-        .map(|&(key, up)| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(key),
-                    wScan: 0,
-                    dwFlags: if up {
-                        KEYEVENTF_KEYUP
-                    } else {
-                        KEYBD_EVENT_FLAGS(0)
-                    },
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
+        .map(|&(key, up)| {
+            let flags = if up {
+                KEYEVENTF_KEYUP
+            } else {
+                KEYBD_EVENT_FLAGS(0)
+            };
+            keyboard(key, 0, flags)
         })
         .collect();
     send(&inputs)
+}
+
+/// `text` as a program types it: each UTF-16 unit pressed and let go, with no key of its own.
+pub(crate) fn unicode(text: &str) -> bool {
+    let inputs: Vec<INPUT> = text
+        .encode_utf16()
+        .flat_map(|unit| {
+            [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP]
+                .map(|flags| keyboard(0, unit, flags))
+        })
+        .collect();
+    send(&inputs)
+}
+
+fn keyboard(key: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(key),
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
 }
 
 /// Whether the cursor on the screen is Windows' own of the number `system_cursor`.

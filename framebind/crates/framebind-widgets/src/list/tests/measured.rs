@@ -10,7 +10,7 @@ use std::rc::Rc;
 use accesskit::Role;
 use framebind_core::{
     App, BuildCx, Dimension, ElementId, LayoutStyle, MAX_DP, PointerPhase, Rgba, Signal, TextStyle,
-    View, Visual, create_root_scope, on_cleanup, signal,
+    View, Visual, on_cleanup, signal,
 };
 use framebind_test::heap;
 
@@ -19,6 +19,7 @@ use super::super::measured::measured_range;
 use super::super::visible_range;
 use super::{BUFFER, Fixture, MS, Probe, ROW, ROW_FILL, Signals, painter};
 use crate::tests::accessibility::tree;
+use crate::tests::warm_arena;
 use crate::{ScrollHandle, virtual_list};
 
 /// Heights from half to three times the 100 dp estimate, in a repeating pattern.
@@ -108,22 +109,6 @@ fn measured_with(len: usize, estimate: f32, height: Heights, keys: Keys) -> Meas
     let first = m.f.app.frame(0).expect("the first frame is drawn");
     assert!(!first.effects_capped, "the first frame settles");
     m
-}
-
-/// Nodes a warmed fixture makes and frees before its first frame: far more than any fixture here
-/// holds, so the reactive arena never grows after it.
-const WARM_NODES: usize = 4_096;
-
-/// Grows the reactive arena by [`WARM_NODES`] and frees them again: their slots stay, so a later
-/// node takes a free one and no frame pays for the arena's growth, wherever it falls.
-fn warm_arena() {
-    let scope = create_root_scope();
-    scope.run(|| {
-        (0..WARM_NODES).for_each(|_| {
-            signal(0u8);
-        })
-    });
-    scope.dispose();
 }
 
 /// [`measured_with`] before its first frame, its reactive arena warmed first when `warm`.

@@ -110,6 +110,12 @@ struct Inbox {
     packet_present_ns: Option<u64>,
     /// The purge handed over that has not run; one at most ([`MAX_PENDING_PURGES`]).
     purge: Option<Purge>,
+    /// How many purges were handed over, merged ones included.
+    purges_asked: u64,
+    /// The newest of them that has run, its backend's waits included.
+    purges_run: u64,
+    /// The thread has dropped its backend and runs nothing more.
+    ended: bool,
     /// `purge` was handed over before `packet`, so it runs first; otherwise after it.
     purge_first: bool,
     /// How many times the spare scenes were dropped ([`RenderThread::drop_spare_scenes`]). A
@@ -131,6 +137,8 @@ struct Inbox {
 struct Shared {
     inbox: Mutex<Inbox>,
     wake: Condvar,
+    /// Notified when a purge has run and when the thread has ended ([`RenderThread::wait_for_purges`]).
+    purged: Condvar,
     /// False once the backend failed and was dropped (or the thread ended).
     drawing: AtomicBool,
     last_render_us: Mutex<Option<u32>>,
@@ -209,6 +217,9 @@ impl RenderThread {
                     run(&worker, &worker_progress, backend, &log)
                 }));
                 worker.drawing.store(false, Ordering::SeqCst);
+                // `run` dropped the backend, on a panic too.
+                lock(&worker.inbox).ended = true;
+                worker.purged.notify_all();
                 if let Err(payload) = caught {
                     drop_panic_payload(payload);
                     log("render_error=Panic");
@@ -217,6 +228,7 @@ impl RenderThread {
             .ok();
         if handle.is_none() {
             shared.drawing.store(false, Ordering::SeqCst);
+            lock(&shared.inbox).ended = true;
         }
         RenderThread {
             shared,
@@ -309,12 +321,38 @@ impl RenderThread {
                 return;
             }
             let emptied = queue_purge(&mut inbox, purge);
+            inbox.purges_asked += 1;
             #[cfg(test)]
             self.shared.purges_taken.fetch_add(1, Ordering::SeqCst);
             self.shared.wake.notify_one();
             emptied
         };
         drop(emptied);
+    }
+
+    /// Waits until every purge handed over so far has run, its waits for the GPU included, or the
+    /// thread has ended and dropped its backend, which clears what the purge would have; at most
+    /// `timeout`. False when that time ran out first: the purge still runs. True at once when none
+    /// waits.
+    ///
+    /// The caller may be the UI thread. The render thread takes no lock the caller can hold but the
+    /// inbox's, which this wait gives up, and it never waits for the UI thread: its log sink and its
+    /// wake hook ([`Self::set_wake`]) must not either. If one did, the time limit ends the wait.
+    pub fn wait_for_purges(&self, timeout: Duration) -> bool {
+        let inbox = lock(&self.shared.inbox);
+        let asked = inbox.purges_asked;
+        let (inbox, _) = self
+            .shared
+            .purged
+            .wait_timeout_while(inbox, timeout, |i| !self.purges_done(i, asked))
+            .unwrap_or_else(PoisonError::into_inner);
+        self.purges_done(&inbox, asked)
+    }
+
+    /// Whether the purges up to `asked` need no more waiting for. A thread that stopped drawing takes
+    /// no purge, and is done only once its backend is gone.
+    fn purges_done(&self, inbox: &Inbox, asked: u64) -> bool {
+        inbox.ended || (self.is_drawing() && inbox.purges_run >= asked)
     }
 
     /// Hands `call` to the render thread, which runs it once, between its frames: after the
@@ -589,6 +627,8 @@ struct Work {
     /// The time `packet`'s frame is wanted on screen.
     present_ns: Option<u64>,
     purge: Option<Purge>,
+    /// [`Inbox::purges_asked`] when the work was taken: `purge` holds every purge up to it.
+    purges_asked: u64,
     /// `purge` runs before `packet`.
     purge_first: bool,
     resize: Option<Size>,
@@ -619,6 +659,7 @@ fn wait_for_work(shared: &Shared) -> Option<Work> {
         seq: inbox.packet_seq,
         present_ns: inbox.packet_present_ns.take(),
         purge: inbox.purge.take(),
+        purges_asked: inbox.purges_asked,
         purge_first: std::mem::take(&mut inbox.purge_first),
         resize: inbox.resize.take(),
         surface_call: inbox.surface_call.take(),
@@ -714,6 +755,7 @@ fn run(
             seq,
             present_ns,
             mut purge,
+            purges_asked,
             purge_first,
             resize,
             surface_call,
@@ -733,6 +775,10 @@ fn run(
             );
         }
         result = purge_after(result, purge, backend.as_mut(), progress, &shown);
+        // After an error the backend goes first: its drop clears what the purge would have.
+        if goes_on(&result) {
+            note_purges_run(shared, purges_asked);
+        }
         if let (true, Some(call)) = (goes_on(&result), surface_call) {
             call();
         }
@@ -805,6 +851,15 @@ fn purge_after(
     let purged = backend.purge(purge);
     progress.note(backend, before, shown.seq);
     purged
+}
+
+/// Every purge up to `purges_asked` has run: whoever waits for them goes on.
+fn note_purges_run(shared: &Shared, purges_asked: u64) {
+    let mut inbox = lock(&shared.inbox);
+    if inbox.purges_run < purges_asked {
+        inbox.purges_run = purges_asked;
+        shared.purged.notify_all();
+    }
 }
 
 /// Logs the lab's replay, readback and retention lines that are due.

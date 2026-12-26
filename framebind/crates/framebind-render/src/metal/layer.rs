@@ -119,17 +119,6 @@ impl Output for LayerOutput {
         self.size
     }
 
-    /// Nothing: the drawables are the layer's memory, and `framebufferOnly` leaves no CPU read
-    /// or wipe of them.
-    fn encode_release(
-        &self,
-        _command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    ) -> Result<(), RenderError> {
-        Ok(())
-    }
-
-    fn leak_textures(&self) {}
-
     /// The layer is a retained object the GPU does not read, and releasing ours drops one
     /// reference only: the caller's reference keeps the layer alive (`MetalBackend::new`'s
     /// `# Safety`), so releasing ours is safe at any time.

@@ -21,6 +21,7 @@ mod heights;
 mod inset;
 mod kept_row;
 mod measured;
+mod sticky;
 
 const FONT: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 

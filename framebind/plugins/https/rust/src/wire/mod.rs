@@ -2,7 +2,7 @@
 //! `plugins/https/wire-vectors.txt`: the request this crate writes, here, and the reply it reads,
 //! in `decode`, with the error codes a platform half answers in place of a reply.
 
-use framebind_core::plugin::Writer;
+use framebind_core::plugin::{PluginError, Writer};
 
 use crate::limits::MAX_BODY_BYTES;
 use crate::request::{Checked, Method};
@@ -90,6 +90,16 @@ impl ErrorCode {
         ]
         .into_iter()
         .find(|known| known.code() == code)
+    }
+}
+
+/// What a half answers a call with in place of a reply: the code and its fixed sentence.
+impl From<ErrorCode> for PluginError {
+    fn from(code: ErrorCode) -> PluginError {
+        PluginError::Plugin {
+            code: code.code(),
+            message: code.message().to_owned(),
+        }
     }
 }
 

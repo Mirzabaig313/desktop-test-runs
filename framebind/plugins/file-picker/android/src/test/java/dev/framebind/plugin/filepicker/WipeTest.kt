@@ -2,6 +2,7 @@ package dev.framebind.plugin.filepicker
 
 import android.content.Intent
 import dev.framebind.host.plugin.PluginTesting
+import dev.framebind.host.plugin.PluginTesting.isZeroFilled
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -30,14 +31,14 @@ class WipeTest {
         val pending = h.pick(listOf("text/plain"))
         h.picker().answer(Harness.RESULT_OK, Intent())
         h.awaitReadEnd()
-        assertTrue("the payload", isZero(pending.call.payload))
+        assertTrue("the payload", isZeroFilled(pending.call.payload))
         return h to pending.answer()
     }
 
     private fun assertWiped(case: String, h: Harness) {
         assertTrue("$case: something was allocated", h.allocated.isNotEmpty())
         for ((i, array) in h.allocated.withIndex()) {
-            assertTrue("$case: array $i of ${h.allocated.size}", isZero(array))
+            assertTrue("$case: array $i of ${h.allocated.size}", isZeroFilled(array))
         }
     }
 

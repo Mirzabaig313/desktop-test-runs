@@ -8,9 +8,10 @@ use framebind_core::{Signal, on_cleanup, signal, untrack};
 
 use super::view::Control;
 
-/// A handle that moves the content of the scroll view or list it is bound to
+/// A handle that moves the content of the scroll view, list or grid it is bound to
 /// ([`ScrollView::handle`](crate::ScrollView::handle),
-/// [`VirtualList::handle`](crate::VirtualList::handle)): a jump, as a write of its offset
+/// [`VirtualList::handle`](crate::VirtualList::handle),
+/// [`VirtualGrid::handle`](crate::VirtualGrid::handle)): a jump, as a write of its offset
 /// signal does, or an animated scroll.
 ///
 /// `Copy`; made in the current scope, like a signal, and it dies with that scope. A call on a
@@ -30,7 +31,8 @@ use super::view::Control;
 ///   an accessibility page, a caret reveal or a jump stops it, as they stop a fling.
 /// - [`ScrollHandle::jump_to_row`] and [`ScrollHandle::animate_to_row`] bring a list's row to
 ///   the top of the viewport (as near as the range allows); on a plain scroll view they do
-///   nothing. A [measured](crate::VirtualList::measured) list keeps the row there while its rows
+///   nothing. On a [grid](crate::virtual_grid) the index is a cell's, and the row that holds it
+///   comes to the top. A [measured](crate::VirtualList::measured) list keeps the row there while its rows
 ///   are measured.
 ///
 /// Its `Debug` output shows no state.
@@ -84,8 +86,9 @@ impl ScrollHandle {
     }
 
     /// On a list, jumps so that row `index` (the last row when `index` is past the end) has its
-    /// top at the top of the viewport, as near as the range allows; on a plain scroll view, and
-    /// on a list with no rows, does nothing.
+    /// top at the top of the viewport, as near as the range allows; on a grid, the row that holds
+    /// cell `index`. On a plain scroll view, and on a list or a grid with nothing in it, does
+    /// nothing.
     ///
     /// # Panics
     ///
@@ -120,17 +123,19 @@ impl ScrollHandle {
 
     /// Binds the handle to the view `control` reaches, replacing an earlier binding. When the
     /// scope current now goes (the view is rebuilt or removed), the handle forgets the view,
-    /// unless another view bound it since.
+    /// unless another view bound it since, and moves the one bound before it again when that one
+    /// is still there (a list's own row, once the pinned copy of it goes).
     pub(crate) fn bind(&self, control: Rc<Control>) {
         let binding = self.binding;
         let bound = Rc::downgrade(&control);
+        let before = untrack(|| binding.try_with(Option::clone)).flatten();
         binding.try_set(Some(control));
         on_cleanup(move || {
             let still = untrack(|| {
                 binding.try_with(|b| b.as_ref().is_some_and(|c| Rc::as_ptr(c) == bound.as_ptr()))
             });
             if still == Some(true) {
-                binding.try_set(None);
+                binding.try_set(before.filter(|control| control.is_alive()));
             }
         });
     }

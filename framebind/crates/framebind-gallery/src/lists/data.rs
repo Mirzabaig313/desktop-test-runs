@@ -6,13 +6,6 @@
 //! - Tiles: a label and a fill taken from four theme roles in turn.
 //! - The flat section index: the 10,000 rows of the List page's clock grouped by the hour their
 //!   time falls in, each hour a header entry before its rows.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "a screen reads each fixture once that screen is added; only the tests read them"
-    )
-)]
 
 use framebind_widgets::ColorRole;
 
@@ -150,7 +143,13 @@ pub(crate) fn section_entry(index: u32) -> Option<SectionEntry> {
     Some(SectionEntry::Row(index - place))
 }
 
+/// Whether entry `index` is an hour's header.
+pub(crate) fn is_section_header(index: u32) -> bool {
+    matches!(section_entry(index), Some(SectionEntry::Header { .. }))
+}
+
 /// The entry index of row `n` (1 to [`ITEMS`]).
+#[cfg(test)]
 pub(crate) fn section_entry_index(n: u32) -> u32 {
     n + hour_place(n)
 }

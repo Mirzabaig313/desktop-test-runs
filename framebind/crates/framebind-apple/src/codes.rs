@@ -230,6 +230,36 @@ pub const EDITOR_MULTILINE: u32 = 4;
 /// `FramebindEditorInfo::flags`, a bit: Writing Tools are off (every secret field).
 pub const EDITOR_NO_WRITING_TOOLS: u32 = 8;
 
+/// What `framebind_host_content_type` answers for a field with no autofill hint: the shell sets
+/// `textContentType` to `nil`.
+pub const CONTENT_NONE: i32 = 0;
+/// `framebind_host_content_type`: the name the user signs in with (`.username`).
+pub const CONTENT_USERNAME: i32 = 1;
+/// `framebind_host_content_type`: the password of an account the user has (`.password`).
+pub const CONTENT_PASSWORD: i32 = 2;
+/// `framebind_host_content_type`: a password the user makes now (`.newPassword`).
+pub const CONTENT_NEW_PASSWORD: i32 = 3;
+/// `framebind_host_content_type`: a code sent for one sign-in (`.oneTimeCode`).
+pub const CONTENT_ONE_TIME_CODE: i32 = 4;
+/// `framebind_host_content_type`: an email address that is not the sign-in name (`.emailAddress`).
+pub const CONTENT_EMAIL: i32 = 5;
+/// `framebind_host_content_type`: the full name (`.name`).
+pub const CONTENT_NAME: i32 = 6;
+/// `framebind_host_content_type`: the given name (`.givenName`).
+pub const CONTENT_GIVEN_NAME: i32 = 7;
+/// `framebind_host_content_type`: the family name (`.familyName`).
+pub const CONTENT_FAMILY_NAME: i32 = 8;
+/// `framebind_host_content_type`: a phone number (`.telephoneNumber`).
+pub const CONTENT_PHONE: i32 = 9;
+/// `framebind_host_content_type`: a street address (`.fullStreetAddress`).
+pub const CONTENT_STREET_ADDRESS: i32 = 10;
+/// `framebind_host_content_type`: a city or town (`.addressCity`).
+pub const CONTENT_CITY: i32 = 11;
+/// `framebind_host_content_type`: a postal code (`.postalCode`).
+pub const CONTENT_POSTAL_CODE: i32 = 12;
+/// `framebind_host_content_type`: a country (`.countryName`).
+pub const CONTENT_COUNTRY: i32 = 13;
+
 /// `framebind_host_ime_edit`'s `op`: insert text in place of the composition or selection;
 /// `a` is the cursor (Android's `newCursorPosition`). The edit ops are Android's numbers.
 pub const EDIT_COMMIT: i32 = 0;
@@ -284,6 +314,13 @@ pub const DEVICE_OTHER: i32 = 0;
 /// `framebind_host_set_device`'s `device`: an iPhone or iPad running its own build, the one place
 /// a sensitive copy may reach the pasteboard. No other number is a device.
 pub const DEVICE_IPHONE: i32 = 1;
+
+/// `framebind_host_lab_tick`'s answer: this host has no lab run, so the shell's timer ends.
+pub const LAB_OFF: i32 = -1;
+/// `framebind_host_lab_tick`'s answer: no frame is wanted.
+pub const LAB_REST: i32 = 0;
+/// `framebind_host_lab_tick`'s answer: a fling started, and a frame is wanted.
+pub const LAB_FRAME: i32 = 1;
 
 /// `framebind_host_set_density`'s `code`: fingers, as on an iPhone. The controls are the large
 /// ones.

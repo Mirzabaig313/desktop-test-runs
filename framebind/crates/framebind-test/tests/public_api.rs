@@ -13,6 +13,7 @@ mod surface;
 mod paths {
     use framebind_test::heap::{CountingAllocator, count, is_installed};
     use framebind_test::images::{FakeAssets, FakeDecoder, Gate};
+    use framebind_test::plugin::half::{CallTicket, EventLog, HalfDriver, SentEvent};
     use framebind_test::plugin::{
         SentCall, assert_blocking_limit, assert_channel_contract, assert_channel_limit,
         assert_no_logging, delivered, sent_calls,

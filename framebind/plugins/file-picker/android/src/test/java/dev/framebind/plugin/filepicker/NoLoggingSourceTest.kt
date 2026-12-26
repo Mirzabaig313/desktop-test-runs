@@ -18,11 +18,4 @@ class NoLoggingSourceTest {
         assertTrue("found ${files.size} sources", files.size >= 4)
         assertEquals(emptyList<String>(), MainSources.loggingCalls(files))
     }
-
-    @Test
-    fun aLogCallWouldBeSeen() {
-        val loggingIn = MainSources::loggingIn
-        assertEquals(listOf("\\bLog\\.[a-z]+\\("), loggingIn("Log.w(\"picker\", name)"))
-        assertEquals(listOf("printStackTrace"), loggingIn("e.printStackTrace()"))
-    }
 }

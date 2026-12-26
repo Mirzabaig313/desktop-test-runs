@@ -155,6 +155,11 @@ pub(super) struct Scroll {
     /// The frame, in ms, that the rest of the step in progress is judged by: not the part of
     /// it a hand-over to the bounce has left (see [`Scroll::advance_by`]).
     rest_ms: f32,
+    /// A drag down at the start is a pull (the view has a refresh): the content stays there.
+    pulls: bool,
+    /// How far the finger pulled past the start in this drag, in dp; read it through
+    /// [`Scroll::pull`], as only a drag has one.
+    pulled: f32,
 }
 
 /// Asks the host to run a fling at a speed (dp/s, above 0) along the view's axis, and says
@@ -204,7 +209,21 @@ impl Scroll {
             scale: 1.0,
             frame: RestFrame::new(),
             rest_ms: 0.0,
+            pulls: false,
+            pulled: 0.0,
         }
+    }
+
+    /// Makes a drag down at the start a pull, which holds the content there, instead of a
+    /// stretch past the edge. A fling into the start bounces as before.
+    pub(super) fn hold_pulls(&mut self) {
+        self.pulls = true;
+    }
+
+    /// How far the finger holds the content pulled past the start, in dp of the finger's own
+    /// move; 0 with no drag.
+    pub(super) fn pull(&self) -> f32 {
+        if self.dragging() { self.pulled } else { 0.0 }
     }
 
     /// The physical pixels per dp the content is drawn at (1 when it is not a positive number).
@@ -275,6 +294,7 @@ impl Scroll {
         let at = finite(at);
         let caught = ((-self.offset).max(0.0), (self.offset - self.max).max(0.0));
         self.last_move = LastMove::Other;
+        self.pulled = 0.0;
         self.motion = Motion::Dragging {
             from: self.offset,
             at,
@@ -300,7 +320,14 @@ impl Scroll {
             ..
         } = self.motion
         {
-            self.offset = self.band(from - (at - start), caught);
+            let mut raw = from - (at - start);
+            if self.pulls {
+                // Past the start by more than it was grabbed at: a pull, given back first when
+                // the finger goes back up.
+                self.pulled = (-raw - caught.0).max(0.0);
+                raw = raw.max(-caught.0);
+            }
+            self.offset = self.band(raw, caught);
             self.motion = Motion::Dragging {
                 from,
                 at: start,
@@ -353,8 +380,12 @@ impl Scroll {
     /// that way, so a view at its edge passes the scroll outwards. A `delta` of 0 has no
     /// direction (the begin had none, or it is the second offer of a begin no view took with its
     /// move): the view takes it when it has content to scroll, so a list stretches at its edge
-    /// when nothing around it can move.
+    /// when nothing around it can move. A view with a refresh takes a move down at its start
+    /// too, however short its content: it is a pull.
     pub(super) fn takes_begin(&self, delta: f32) -> bool {
+        if self.pulls && self.known && delta >= 0.0 && self.offset <= 0.0 {
+            return true;
+        }
         if delta == 0.0 {
             self.scrollable()
         } else {
@@ -396,6 +427,8 @@ impl Scroll {
         self.fling_config = config.checked();
         let max = self.fling_config.max_speed;
         let v = (-finite(finger_v)).clamp(-max, max);
+        // The release of a pull still going down ends there: it is no fling into the start.
+        let v = if self.pulled > 0.0 { v.max(0.0) } else { v };
         if self.in_range(self.offset) {
             self.fling_with(v, start_host)
         } else {
@@ -726,7 +759,10 @@ impl Scroll {
     /// it did past the old one (at most the overscroll cap), and the drag goes on from there as
     /// if just grabbed. Without it, rows removed under the finger leave the offset far past the
     /// new end until the release, and a list shows nothing.
+    ///
+    /// A pull stays as far as it is: a refresh that puts rows in does not take it back.
     fn regrab(&mut self, finger: f32, old_max: f32) {
+        let pulled = self.pulled;
         let cap = self.cap();
         if self.offset > self.max {
             let past_old_end = (self.offset - old_max).max(0.0);
@@ -735,6 +771,13 @@ impl Scroll {
             self.offset = self.offset.max(-cap);
         }
         self.drag_start(finger);
+        if pulled > 0.0
+            && self.offset <= 0.0
+            && let Motion::Dragging { from, .. } = &mut self.motion
+        {
+            *from -= pulled;
+            self.pulled = pulled;
+        }
     }
 
     /// What moved the content last.
@@ -777,8 +820,9 @@ impl Scroll {
             return;
         }
         let max = (content - self.viewport).max(0.0);
-        // Where the old end lies once it moved with the content.
+        // Where the old end lies once it moved with the content, and how far past it the view is.
         let old_end = self.max + by;
+        let past = (self.offset - self.max).max(0.0);
         if self.in_range(self.offset) {
             self.shift((self.offset + by).clamp(0.0, max) - self.offset);
             self.offset = self.offset.clamp(0.0, max);
@@ -794,6 +838,9 @@ impl Scroll {
             }
             Motion::Dragging { finger, .. } if max != old_end => self.regrab(finger, old_end),
             Motion::Settling { side, v, .. } if side > 0.0 => {
+                // A grid's new width can shorten the content by more than the view moves: the bounce
+                // goes on no further out than it was.
+                self.offset = self.offset.min(max + past);
                 self.motion = Motion::Settling { edge: max, side, v };
             }
             Motion::Animating { to, v } => {

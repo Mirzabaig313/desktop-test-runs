@@ -1,4 +1,4 @@
-//! The shared buffers atlas uploads pass through: a frame slot's staging buffer holds glyph
+//! The shared buffers uploads pass through: a frame slot's staging buffer holds glyph and picture
 //! pixels until the slot's next use, which wipes the range the last upload wrote
 //! (`Staging::stage_into`, the code Vulkan's staging runs too).
 

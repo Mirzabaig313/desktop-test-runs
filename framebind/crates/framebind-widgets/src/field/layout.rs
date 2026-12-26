@@ -5,6 +5,7 @@ use framebind_core::{
     LayoutStyle, Offsets, Position, Rgba, Signal, Transform, Visual,
 };
 
+use super::autofill::tinted;
 use super::enabled::{box_opacity, is_enabled};
 use super::error::room_below;
 use super::{Parts, Reader};
@@ -120,6 +121,7 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
         eye_frame,
         enabled,
         search,
+        filled,
         ..
     } = p;
     cx.bind_layout(field, move || {
@@ -187,7 +189,7 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
         };
         // Over everything in the box: the text, the placeholder, the eye, the error line.
         Visual::default()
-            .background(fill)
+            .background(tinted(fill, &c, filled))
             .radii([radius; 4])
             .border(border)
             .opacity(box_opacity(enabled))

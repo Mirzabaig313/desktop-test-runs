@@ -1333,7 +1333,8 @@ impl BuildCx<'_> {
     ///
     /// `label` is a binding: it re-runs when what it reads changes, which marks the
     /// accessibility tree for a rebuild (no relayout or repaint). Each call adds one action,
-    /// after the ones added before; they stay as long as `e`.
+    /// after the ones added before; they stay as long as `e`. While `label` gives an empty text
+    /// the action is not in the tree, for one that is not always there to run.
     ///
     /// Call it where `e` was built (in `e`'s scope): an action stays as long as `e`, so adding
     /// one from a scope that rebuilds adds it again each time. Debug builds assert this.
@@ -1385,6 +1386,18 @@ impl BuildCx<'_> {
         if let Some(element) = self.tree.borrow_mut().elements.get_mut(e) {
             element.scrollable = on;
         }
+    }
+
+    /// Marks `e` as pinned over its siblings, the content of a scroller, or clears the mark: the
+    /// header of a section that stays at the top, say. It paints in its place, after the siblings
+    /// made before it, and is read before them all: the accessibility tree and the focus order have
+    /// it first.
+    ///
+    /// Going back, the keys pass over it while the scroller has more that way, so what lies above
+    /// the content in view is reached first, and from inside it they go on out of the scroller.
+    /// It shows without scrolling, so the focus in it reveals nothing.
+    pub fn set_pinned(&mut self, e: ElementId, on: bool) {
+        self.tree.borrow_mut().set_pinned(e, on);
     }
 
     /// Tells the keys that bars float over `e`, a scroller ([`on_scroll_page`](Self::on_scroll_page)

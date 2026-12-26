@@ -1,9 +1,10 @@
-//! What a platform half written in Rust needs to serve the channel: the request reader
-//! ([`decode_request`]), its check against the half's own allowed hosts
-//! ([`WireRequest::check`] with [`AllowedHosts`]), the URL it sends ([`WireRequest::url`]), the
-//! reply writer ([`ReplyWriter`]), the error codes it answers in place of a reply
-//! ([`ErrorCode`]) and the channel's one method ([`SEND`]). An app does not call these: it sends
-//! with `Https::send`, and these are for the half on the other side of [`CHANNEL`](crate::CHANNEL).
+//! What a platform half written in Rust needs to serve the channel: the step from a call's payload
+//! to the checked request it sends ([`accept`] with [`AllowedHosts`], a [`TaskSpec`]), which is the
+//! request reader ([`decode_request`]) and its check ([`WireRequest::check`]); the table of the
+//! calls it runs ([`RunningCalls`]) and how many at once ([`check_concurrency`]); the reply writer
+//! ([`ReplyWriter`]); the error codes it answers in place of a reply ([`ErrorCode`]) and the
+//! channel's one method ([`SEND`]). An app does not call these: it sends with `Https::send`, and
+//! these are for the half on the other side of [`CHANNEL`](crate::CHANNEL).
 //!
 //! The half reads every request as hostile input, since any crate of an app can write to the
 //! channel: a request that does not decode, or that fails the check, is answered
@@ -17,11 +18,17 @@ use std::fmt;
 mod check;
 mod reader;
 mod reply;
+mod running;
+mod task;
 
 pub use crate::config::AllowedHosts;
 pub use crate::wire::{ErrorCode, SEND};
 pub use reader::{WireRequest, decode_request};
 pub use reply::ReplyWriter;
+pub use running::{
+    DEFAULT_CONCURRENCY, MAX_CONCURRENCY, RunningCall, RunningCalls, check_concurrency,
+};
+pub use task::{Accepted, RequestBody, TaskSpec, accept};
 
 /// Why a platform half refuses a request before any connection; every variant is answered
 /// [`ErrorCode::Refused`]. Kotlin twin `RequestRefusal`.
@@ -51,7 +58,8 @@ pub enum Refusal {
     /// More than `MAX_HEADERS` headers (refused from the count, before a header is read), more
     /// than `MAX_HEADER_BYTES` of names and values together, a name that is not an HTTP token,
     /// a value with a byte outside printable ASCII and tab, a name given twice (ASCII
-    /// case-insensitive), `Host`, `Content-Length`, `Transfer-Encoding` or `Connection`; or a
+    /// case-insensitive), `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` or
+    /// `Expect` (a server's 417 to it makes libcurl send the request again with its body); or a
     /// body, an empty one included, with no `Content-Type` header.
     Header,
     /// More than `MAX_KEPT_HEADERS` kept names (refused from the count), a name that is not an

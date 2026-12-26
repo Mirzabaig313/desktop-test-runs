@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use crate::ime::*;
 use framebind_core::{
-    Capitalize, EnterAction, FlingAxis, FlingId, Haptic, ImeSelection, InputConfig, InputKind,
-    PlatformRequest,
+    AutofillId, Capitalize, EnterAction, FlingAxis, FlingId, Haptic, ImeSelection, InputConfig,
+    InputKind, PlatformRequest,
 };
 use framebind_host::host::{BACK_CANCELLED, BACK_INVOKED, BACK_PROGRESS, BACK_STARTED, EDGE_NONE};
 
@@ -64,6 +64,9 @@ fn rust_codes() -> BTreeMap<&'static str, i64> {
             "REQUEST_OPEN_APP_SETTINGS",
             REQUEST_OPEN_APP_SETTINGS.into(),
         ),
+        ("REQUEST_AUTOFILL_ENTER", REQUEST_AUTOFILL_ENTER.into()),
+        ("REQUEST_AUTOFILL_EXIT", REQUEST_AUTOFILL_EXIT.into()),
+        ("REQUEST_AUTOFILL_CANCEL", REQUEST_AUTOFILL_CANCEL.into()),
         ("SLOT_SELECTION_START", slot(SLOT_SELECTION_START)),
         ("SLOT_SELECTION_END", slot(SLOT_SELECTION_END)),
         ("SLOT_COMPOSING_START", slot(SLOT_COMPOSING_START)),
@@ -79,6 +82,7 @@ fn rust_codes() -> BTreeMap<&'static str, i64> {
         ("SLOT_FLING_AXIS", slot(SLOT_FLING_AXIS)),
         ("SLOT_FLING_UP_NS", slot(SLOT_FLING_UP_NS)),
         ("SLOT_HAPTIC_KIND", slot(SLOT_HAPTIC_KIND)),
+        ("SLOT_AUTOFILL_ID", slot(SLOT_AUTOFILL_ID)),
         ("HAPTIC_TAP", HAPTIC_TAP),
         ("HAPTIC_LONG_PRESS", HAPTIC_LONG_PRESS),
         ("HAPTIC_SELECTION", HAPTIC_SELECTION),
@@ -268,6 +272,21 @@ fn a_link_and_a_share_carry_their_text() {
     assert_eq!(share.text.as_deref(), Some("hi"));
     assert_eq!(encode(PlatformRequest::OpenAppSettings, 1.0).text, None);
     assert_eq!(encode(PlatformRequest::Haptic(Haptic::Tap), 1.0).text, None);
+}
+
+/// The requests for Android's autofill carry the field's id, and the cancel nothing.
+#[test]
+fn autofill_requests_carry_the_id_alone() {
+    let id = AutofillId::new(41).expect("positive");
+    for kind in [REQUEST_AUTOFILL_ENTER, REQUEST_AUTOFILL_EXIT] {
+        let request = autofill_request(kind, Some(id));
+        assert_eq!(request.numbers(), expected(kind, &[(SLOT_AUTOFILL_ID, 41)]));
+        assert_eq!(request.text, None);
+    }
+    assert_eq!(
+        autofill_request(REQUEST_AUTOFILL_CANCEL, None).numbers(),
+        expected(REQUEST_AUTOFILL_CANCEL, &[])
+    );
 }
 
 /// The Rust sources that hold the shared codes, for the completeness check.

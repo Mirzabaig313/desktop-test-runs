@@ -10,14 +10,15 @@ use std::time::Duration;
 
 use std::rc::Rc;
 
+use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
 use framebind_core::{BuildCx, FlingCurve, Modifiers, Signal, View};
 use framebind_host::AppConfig;
 use framebind_host::driver::testing::{FRAME_NS, TestWindow};
-use framebind_host::driver::{DISPATCH_PANIC_EXIT_CODE, Driver};
+use framebind_host::driver::{DISPATCH_PANIC_EXIT_CODE, Driver, start_core};
+use framebind_host::host::Log;
 use framebind_host::host::viewport::Viewport;
-use framebind_host::host::{HostCore, Log};
 use framebind_host::lab_property::BackendChoice;
-use framebind_host::testing::{FakeBackend, Probe, heap, lines, recording_log};
+use framebind_host::testing::{Call, FakeBackend, Probe, heap, lines, recording_log};
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
@@ -25,9 +26,11 @@ use framebind_render::renderer_config::{BackendPreference, RendererConfig};
 
 use super::{ClientCalls, DriverClient, NO_DEVICE_EXIT_CODE};
 use crate::backend_choice::{Refusal, StartOrder};
-use crate::background::AppMove;
+use crate::background::{AppMove, Background, WM_WTSSESSION_CHANGE};
 use crate::held_backend::Release;
 use crate::input::{FIELD_KEYS, WindowsInput};
+use crate::messages::window::WM_SIZE;
+use crate::settings::Readings;
 use crate::test_support::fonts;
 use crate::window::{ShowAs, WindowAsk, WindowClient, WindowEvent};
 use framebind_host::driver::check::{CHECK_POLL_MS, CHECK_REST_WINDOW_MS, CheckRun};
@@ -47,6 +50,8 @@ struct FakeCalls {
     /// Whether the client said no backend started.
     no_backend: Rc<Cell<bool>>,
     cpu_ticks: Cell<u64>,
+    /// What the system's settings read.
+    readings: Rc<Cell<Readings>>,
 }
 
 impl ClientCalls<TestWindow> for FakeCalls {
@@ -91,6 +96,10 @@ impl ClientCalls<TestWindow> for FakeCalls {
     fn cpu_ticks(&self) -> Option<u64> {
         Some(self.cpu_ticks.get())
     }
+
+    fn read_settings(&self) -> Readings {
+        self.readings.get()
+    }
 }
 
 /// A client of the gallery, its log, the fake backend's probe and the close's waits.
@@ -100,6 +109,7 @@ struct Rig {
     probe: Probe,
     waits: Arc<AtomicUsize>,
     no_backend: Rc<Cell<bool>>,
+    readings: Rc<Cell<Readings>>,
 }
 
 fn rig_with(vulkan: bool, check: Option<CheckRun>) -> Rig {
@@ -109,7 +119,7 @@ fn rig_with(vulkan: bool, check: Option<CheckRun>) -> Rig {
 fn rig_of(config: AppConfig, vulkan: bool, check: Option<CheckRun>) -> Rig {
     let (logged, log) = recording_log();
     let log: Log = Arc::new(log);
-    let core = HostCore::new(fonts(), Arc::clone(&log), config);
+    let core = start_core(fonts(), &log, config).expect("the app builds");
     let (fake, probe) = FakeBackend::new();
     let window = TestWindow::new(
         1,
@@ -129,7 +139,9 @@ fn rig_of(config: AppConfig, vulkan: bool, check: Option<CheckRun>) -> Rig {
         waits: Arc::clone(&waits),
         no_backend: Rc::clone(&no_backend),
         cpu_ticks: Cell::new(0),
+        readings: Rc::default(),
     };
+    let readings = Rc::clone(&calls.readings);
     let order = StartOrder::new(BackendPreference::Default, None);
     let client = Box::new(DriverClient::new(driver, window, calls, order, check));
     Rig {
@@ -138,6 +150,7 @@ fn rig_of(config: AppConfig, vulkan: bool, check: Option<CheckRun>) -> Rig {
         probe,
         waits,
         no_backend,
+        readings,
     }
 }
 
@@ -254,6 +267,58 @@ fn an_earlier_code_wins_at_the_close() {
     let _ = rig.client.event(sized(1024, 720, 1.0), 0);
     rig.client.driver.finish(DISPATCH_PANIC_EXIT_CODE);
     assert_eq!(rig.client.close(), DISPATCH_PANIC_EXIT_CODE);
+}
+
+/// A platform half whose `close` waits until the test lets go of its other end.
+struct StuckHalf(Mutex<Receiver<()>>);
+
+impl PlatformHalf for StuckHalf {
+    fn channel(&self) -> Channel {
+        Channel::plain("test.half")
+    }
+
+    fn call(&self, call: HalfCall) {
+        drop(call);
+    }
+
+    fn close(&self) {
+        let _ = self.0.lock().expect("go lock").recv_timeout(WAIT);
+    }
+}
+
+#[test]
+fn the_sessions_end_waits_for_the_halves_once() {
+    let (go, stuck) = mpsc::channel();
+    let config =
+        AppConfig::new(framebind_gallery::gallery).platform_half(StuckHalf(Mutex::new(stuck)));
+    let mut rig = rig_of(config, true, None);
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let late = |logged: &Mutex<Vec<String>>| {
+        let logged = lines(logged);
+        logged
+            .iter()
+            .filter(|line| *line == "plugin_half_close=late")
+            .count()
+    };
+    let answer = rig.client.event(WindowEvent::SessionEnded, AT);
+    assert_eq!(
+        late(&rig.logged),
+        1,
+        "waited to the bound before it answers"
+    );
+    assert_eq!(answer.next, NextWake::Deadline { delay_ms: 0 });
+    assert_eq!(answer.ask, WindowAsk::Nothing);
+    assert!(!rig.client.driver.is_closed(), "the rest is the loop's");
+    assert_eq!(
+        rig.waits.load(Ordering::SeqCst),
+        0,
+        "no wait for the renderer"
+    );
+    let next = rig.client.event(WindowEvent::Deadline, AT);
+    assert_eq!(next.ask, WindowAsk::Close);
+    assert_eq!(rig.client.close(), 0);
+    assert_eq!(late(&rig.logged), 1, "the close waits for nothing twice");
+    drop(go);
 }
 
 /// The gallery, with its `Env::foreground` kept where the test reads it.
@@ -482,4 +547,148 @@ fn input_after_the_app_ended_asks_for_the_close() {
         .client
         .input(key_input(0x0100, 0x09, Modifiers::default()), AT);
     assert_eq!(answer.answer.ask, WindowAsk::Close);
+}
+
+/// The purges the fake backend was sent that keep no last scene: the background's wipe of what
+/// the renderer holds (`HostCore::foreground`; the app's own text and the scenes handed back are
+/// wiped there too, tested in `framebind-host`'s `background_draws_the_masked_frame_then_purges`
+/// and `background_wipes_the_scenes_handed_back`). Read once the render thread stopped.
+fn wiping_purges(probe: &Probe) -> usize {
+    let calls = probe.calls.lock().expect("lock");
+    calls
+        .iter()
+        .filter(|call| {
+            matches!(
+                call,
+                Call::Purge {
+                    keep_last: false,
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+/// The purges the fake backend was sent. Read once the render thread stopped.
+fn purges(probe: &Probe) -> usize {
+    let calls = probe.calls.lock().expect("lock");
+    calls
+        .iter()
+        .filter(|call| matches!(call, Call::Purge { .. }))
+        .count()
+}
+
+/// The app moved to the background by Windows' `msg` with `wparam`, as the window's state hands
+/// it on (`Background`), then closed: masked, and purged once. The wipe is
+/// `HostCore::foreground`'s own, tested in the host.
+fn background_by(msg: u32, wparam: usize) {
+    let kept = Rc::default();
+    let mut rig = rig_of(watched_gallery(&kept), true, None);
+    let foreground = kept.get().expect("the root was built");
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let to = Background::new().message(msg, wparam, 0);
+    assert_eq!(to, Some(AppMove::ToBackground));
+    let away = rig
+        .client
+        .event(WindowEvent::Moved(AppMove::ToBackground), AT);
+    assert_eq!(away.next, NextWake::Nothing, "no tick, no deadline");
+    let app = rig.client.driver.core.app_mut();
+    assert!(!app.update(|| foreground.get_untracked()), "masked");
+    let Rig { client, probe, .. } = rig;
+    let _ = client.close();
+    assert_eq!(purges(&probe), 1, "purged, and the close adds none");
+    assert_eq!(wiping_purges(&probe), 1, "the purge keeps no last scene");
+}
+
+#[test]
+fn minimise_masks_wipes_and_purges() {
+    const SIZE_MINIMIZED: usize = 1;
+    background_by(WM_SIZE, SIZE_MINIMIZED);
+}
+
+#[test]
+fn a_session_lock_masks_wipes_and_purges() {
+    const WTS_SESSION_LOCK: usize = 7;
+    background_by(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+}
+
+#[test]
+fn the_close_runs_the_background_sequence_first() {
+    let mut rig = rig();
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let Rig { client, probe, .. } = rig;
+    let _ = client.close();
+    assert_eq!(purges(&probe), 1);
+}
+
+#[test]
+fn low_memory_clears_caches_without_a_purge() {
+    let kept = Rc::default();
+    let mut rig = rig_of(watched_gallery(&kept), true, None);
+    let foreground = kept.get().expect("the root was built");
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let answer = rig.client.event(WindowEvent::LowMemory, AT);
+    assert_eq!(answer.ask, WindowAsk::Nothing);
+    let app = rig.client.driver.core.app_mut();
+    assert!(app.update(|| foreground.get_untracked()), "not masked");
+    assert!(!rig.client.driver.is_suspended());
+    let Rig { client, probe, .. } = rig;
+    let _ = client.close();
+    assert_eq!(purges(&probe), 1, "the close's own: low memory sent none");
+}
+
+/// The gallery, with its `Env::system_dark` kept where the test reads it.
+fn dark_watched_gallery(kept: &Rc<Cell<Option<Signal<bool>>>>) -> AppConfig {
+    let kept = Rc::clone(kept);
+    AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            kept.set(Some(cx.env().system_dark));
+            framebind_gallery::gallery().build(cx)
+        }
+    })
+}
+
+#[test]
+fn a_setting_change_reaches_the_app() {
+    let kept = Rc::default();
+    let mut rig = rig_of(dark_watched_gallery(&kept), true, None);
+    let dark = kept.get().expect("the root was built");
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let read = |rig: &mut Rig| {
+        rig.client
+            .driver
+            .core
+            .app_mut()
+            .update(|| dark.get_untracked())
+    };
+    assert!(!read(&mut rig), "light at start");
+    rig.readings.set(Readings {
+        apps_use_light_theme: Some(0),
+        ..Readings::default()
+    });
+    let answer = rig.client.event(WindowEvent::SettingsChanged, AT);
+    assert_eq!(answer.ask, WindowAsk::Nothing);
+    assert!(read(&mut rig), "dark once read again");
+    assert_eq!(
+        rig.client.title_dark(),
+        Some(rig.client.driver.core.page_dark())
+    );
+}
+
+#[test]
+fn a_session_end_masks_before_it_is_answered() {
+    let kept = Rc::default();
+    let mut rig = rig_of(watched_gallery(&kept), true, None);
+    let foreground = kept.get().expect("the root was built");
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let _ = rig.client.event(WindowEvent::SessionEnded, AT);
+    let app = rig.client.driver.core.app_mut();
+    assert!(!app.update(|| foreground.get_untracked()), "masked at once");
+    let Rig { client, probe, .. } = rig;
+    let _ = client.close();
+    assert_eq!(
+        purges(&probe),
+        1,
+        "the session's end purged; the close adds none"
+    );
 }

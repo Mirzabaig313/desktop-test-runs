@@ -16,43 +16,85 @@ pub(crate) fn modal_root(tree: &Tree, hits: &[Hit]) -> Option<ElementId> {
     })
 }
 
+/// The lists of a walk through the tree in paint order, kept by a caller that walks often.
+#[derive(Default)]
+pub(crate) struct PaintOrder {
+    /// Each element to visit, and whether it is an on-top one taken up after the rest.
+    stack: Vec<(ElementId, bool)>,
+    /// The on-top elements met, in the order met.
+    put_off: Vec<ElementId>,
+}
+
+impl PaintOrder {
+    /// Calls `visit` with each element [shown in the tree](shown_in_tree), in paint order: depth
+    /// first, each [on-top](crate::BuildCx::set_on_top) element and its subtree put off after the
+    /// rest in the order met, as `paint::paint` walks. What is under a hidden or faded out element
+    /// is not walked.
+    pub fn walk(&mut self, tree: &Tree, mut visit: impl FnMut(ElementId, &Element)) {
+        let PaintOrder { stack, put_off } = self;
+        stack.clear();
+        put_off.clear();
+        stack.extend(tree.root.map(|root| (root, false)));
+        let mut next_put_off = 0;
+        // Each element is met at most twice (put off, then taken up); the bound guards cycles.
+        for _ in 0..=2 * tree.elements.len() {
+            let (id, lifted) = match stack.pop() {
+                Some(step) => step,
+                None => {
+                    let Some(&id) = put_off.get(next_put_off) else {
+                        break;
+                    };
+                    next_put_off += 1;
+                    (id, true)
+                }
+            };
+            let Some(element) = tree.elements.get(id) else {
+                continue;
+            };
+            if element.semantics.as_ref().is_some_and(|s| s.hidden) || faded(element) {
+                continue;
+            }
+            if element.on_top && !lifted {
+                put_off.push(id);
+                continue;
+            }
+            visit(id, element);
+            stack.extend(element.children.iter().rev().map(|&c| (c, false)));
+        }
+    }
+}
+
 /// [`modal_root`] decided from the tree as it stands, with no paint: the last element in paint
-/// order (depth first, each [on-top](crate::BuildCx::set_on_top) element and its subtree put
-/// off after the rest in the order met, as `paint::paint` walks) that is marked modal and
-/// [shown in the tree](shown_in_tree). A dialog built since the last paint counts; so does one
-/// the next paint would cull, which `modal_root` leaves out. It allocates its walk's lists:
-/// for events, not frames.
+/// order ([`PaintOrder::walk`]) that is marked modal and [shown in the tree](shown_in_tree). A
+/// dialog built since the last paint counts; so does one the next paint would cull, which
+/// `modal_root` leaves out. It allocates its walk's lists: for events, not frames.
 pub(crate) fn modal_in_tree(tree: &Tree) -> Option<ElementId> {
     let mut last = None;
-    // Each element to visit, and whether it is an on-top one taken up after the rest.
-    let mut stack: Vec<(ElementId, bool)> = tree.root.iter().map(|&r| (r, false)).collect();
-    let mut put_off = Vec::new();
-    let mut next_put_off = 0;
-    // Each element is met at most twice (put off, then taken up); the bound guards cycles.
-    for _ in 0..=2 * tree.elements.len() {
-        let (id, lifted) = match stack.pop() {
-            Some(step) => step,
-            None => {
-                let Some(&id) = put_off.get(next_put_off) else {
-                    break;
-                };
-                next_put_off += 1;
-                (id, true)
-            }
-        };
-        let Some(element) = tree.elements.get(id) else {
-            continue;
-        };
-        if element.on_top && !lifted {
-            put_off.push(id);
-            continue;
-        }
-        if marked_modal(element) && shown_in_tree(tree, id) {
+    PaintOrder::default().walk(tree, |id, element| {
+        if marked_modal(element) {
             last = Some(id);
         }
-        stack.extend(element.children.iter().rev().map(|&c| (c, false)));
-    }
+    });
     last
+}
+
+/// Writes the text inputs that are [shown in the tree](shown_in_tree) and inside the modal
+/// element that counts, if there is one (as [`modal_in_tree`] finds it), to `out`, in paint order.
+/// One walk, which allocates nothing once `order` and `out` have room.
+pub(crate) fn reachable_inputs(tree: &Tree, order: &mut PaintOrder, out: &mut Vec<ElementId>) {
+    out.clear();
+    let mut modal = None;
+    order.walk(tree, |id, element| {
+        if marked_modal(element) {
+            modal = Some(id);
+        }
+        if element.text_input.is_some() {
+            out.push(id);
+        }
+    });
+    if let Some(modal) = modal {
+        out.retain(|&e| tree.within(e, modal));
+    }
 }
 
 /// Whether `e` is attached to the root with neither it nor an ancestor hidden or faded out:

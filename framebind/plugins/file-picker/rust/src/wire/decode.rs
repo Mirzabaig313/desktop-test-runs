@@ -5,17 +5,11 @@
 use framebind_core::plugin::{DecodeError, Payload, Reader};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::VERSION;
+use super::{CLOSED, PICKED, VERSION};
 use crate::error::PickError;
 use crate::limits::MAX_FILE_NAME_BYTES;
 use crate::options::is_file_type;
 use crate::picked::PickedFile;
-
-/// The result byte of a closed picker: nothing follows it.
-const CLOSED: u8 = 0;
-
-/// The result byte of a picked file: the name, the type, the size field and the bytes follow.
-const PICKED: u8 = 1;
 
 /// What a picked reply holds before its bytes, copied into buffers that are wiped on drop, and
 /// the bytes' length.

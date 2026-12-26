@@ -755,7 +755,7 @@ fn open_images_parses() {
 
 #[test]
 fn every_screen_name_has_its_screen() {
-    let names: [(&[u8], LabScreen); 8] = [
+    let names: [(&[u8], LabScreen); 12] = [
         (b"open=s2", LabScreen::CardFeed),
         (b"open=s3", LabScreen::StackedSheets),
         (b"open=s6", LabScreen::SmallChangeAtRest),
@@ -763,10 +763,34 @@ fn every_screen_name_has_its_screen() {
         (b"open=s9", LabScreen::IslandDialog),
         (b"open=https", LabScreen::Https),
         (b"open=images", LabScreen::Images),
+        (b"open=list", LabScreen::List),
+        (b"open=list_flings", LabScreen::ListFlings),
+        (b"open=text", LabScreen::Text),
+        (b"open=fields", LabScreen::Fields),
         (b"open=s7,open=s3", LabScreen::Transition),
     ];
     for (value, screen) in names {
         assert_eq!(parse(value).open, Some(screen), "{}", value.escape_ascii());
+    }
+}
+
+#[test]
+fn another_page_spelling_is_counted() {
+    for bad in [
+        &b"open=List"[..],
+        b"open=lists",
+        b"open=list-flings",
+        b"open=texts",
+        b"open=field",
+        b"open=home",
+    ] {
+        let parsed = parse(bad);
+        assert_eq!(
+            (parsed.open, parsed.ignored),
+            (None, 1),
+            "{}",
+            bad.escape_ascii()
+        );
     }
 }
 

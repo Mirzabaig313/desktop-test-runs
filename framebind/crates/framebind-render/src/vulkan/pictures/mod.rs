@@ -40,10 +40,12 @@ use crate::backend::{
     MAX_PICTURE_TEXTURES, PictureUpload, RenderError, SlotSet, TextureSlot, TextureUpload,
 };
 use crate::draw_plan::PlannedFrame;
-use crate::picture_plan::PicturePlan;
+pub(crate) use crate::picture_plan::WARN_PICTURE_CREATE_FAILED;
+pub(super) use crate::picture_plan::{PictureCopies, picture_copies};
+use crate::picture_plan::{PictureRecord, drop_releases};
 use crate::shaders::PictureForm;
 use crate::staging::Staging;
-use crate::upload_plan::{CopyRegion, UploadPlan};
+use crate::upload_plan::UploadPlan;
 
 mod backend;
 mod gpu;
@@ -51,10 +53,6 @@ mod pipelines;
 
 pub(super) use self::gpu::SlotTexture;
 pub(super) use self::pipelines::{PicturePipelines, PictureVariant};
-
-/// Counted for a picture create whose image, memory, view or set the device could not give: the
-/// slot holds no texture and is marked failed.
-pub(crate) const WARN_PICTURE_CREATE_FAILED: &str = "PictureCreateFailed";
 
 /// The most released textures that wait for the fence of the frame that recorded their clear.
 /// A release that finds the list full first waits for the oldest entry's frame and destroys its
@@ -124,66 +122,19 @@ struct Waiting<T> {
     frame: usize,
 }
 
-/// The picture slots of one backend: the plan that checks their steps, the table, the deferred
-/// list and the free descriptor sets.
+/// The picture slots of one backend: the record of what each slot holds, with the plan that checks
+/// their steps, the table, the deferred list and the free descriptor sets.
 pub(super) struct PictureSlots<T> {
-    plan: PicturePlan,
+    record: PictureRecord,
     /// One entry for each slot, made once.
     slots: Vec<Option<Held<T>>>,
-    /// The slots that hold a texture.
-    live: SlotSet,
-    /// The slots whose texture a release freed, with no create queued since: a picture drawn of
-    /// one draws nothing and is no failure (the purge's present draws the kept scene after the
-    /// releases).
-    released: SlotSet,
     /// Made once with room for [`MAX_DEFERRED_PICTURES`].
     deferred: Vec<Waiting<T>>,
     /// The sets no texture holds, made once with room for [`PICTURE_DESCRIPTOR_SETS`].
     free_sets: Vec<vk::DescriptorSet>,
-    /// The slots marked failed since the last [`PictureSlots::take_failed`].
-    failed: SlotSet,
     form: PictureForm,
     /// The pool the sets come from; null until the backend makes it.
     pool: vk::DescriptorPool,
-}
-
-/// Where the pixels of a frame's picture creates go in its staging buffer: one region for each
-/// create, in the order of the steps, from the end of the glyph atlases' bytes on.
-pub(super) struct PictureCopies<'a> {
-    regions: Vec<CopyRegion<'a>>,
-    /// The end of the last create's bytes; the atlases' end when there is none.
-    staging_bytes: u64,
-}
-
-/// The staging regions of the picture creates in `steps`, placed from `start` on, each at an
-/// offset that is a multiple of 4 (`vkCmdCopyBufferToImage` asks it of an RGBA texture). It
-/// allocates only for a frame that creates.
-pub(super) fn picture_copies(steps: &[TextureUpload], start: u64) -> PictureCopies<'_> {
-    let mut copies = PictureCopies {
-        regions: Vec::new(),
-        staging_bytes: start,
-    };
-    for step in steps {
-        if let TextureUpload::Picture(PictureUpload::Create {
-            width,
-            height,
-            pixels,
-            ..
-        }) = step
-        {
-            let offset = copies.staging_bytes.next_multiple_of(4);
-            copies.staging_bytes = offset + pixels.len() as u64;
-            copies.regions.push(CopyRegion {
-                x: 0,
-                y: 0,
-                w: *width,
-                h: *height,
-                data: pixels,
-                offset,
-            });
-        }
-    }
-    copies
 }
 
 /// The push of a texture step: the viewport's width and height, then the slot texture's width
@@ -220,13 +171,10 @@ impl<T> PictureSlots<T> {
     /// The slots with no texture, in `form`, with no set until [`Self::give_sets`].
     pub(super) fn new(form: PictureForm) -> Self {
         Self {
-            plan: PicturePlan::default(),
+            record: PictureRecord::default(),
             slots: (0..MAX_PICTURE_TEXTURES).map(|_| None).collect(),
-            live: SlotSet::new(),
-            released: SlotSet::new(),
             deferred: Vec::with_capacity(MAX_DEFERRED_PICTURES),
             free_sets: Vec::with_capacity(PICTURE_DESCRIPTOR_SETS as usize),
-            failed: SlotSet::new(),
             form,
             pool: vk::DescriptorPool::null(),
         }
@@ -256,26 +204,18 @@ impl<T> PictureSlots<T> {
         }
     }
 
-    /// Checks `new`'s picture steps through the plan and appends them to `pending`
-    /// ([`PicturePlan::queue`]). A slot a create names is no longer counted released, whether the
-    /// create is kept or refused: from now on a picture of it with no texture is missing.
+    /// [`PictureRecord::queue`].
+    #[cfg(test)]
     pub(super) fn queue(
         &mut self,
         pending: &mut Vec<TextureUpload>,
         new: Vec<TextureUpload>,
         warn: &mut impl FnMut(&'static str),
     ) {
-        for step in &new {
-            if let TextureUpload::Picture(PictureUpload::Create { slot, .. }) = step {
-                self.released.remove(*slot);
-            }
-        }
-        self.plan.queue(pending, new, warn);
+        self.record.queue(pending, new, warn);
     }
 
-    /// [`Self::queue`], then the atlases' steps trimmed as `upload_plan::queue_uploads` trims
-    /// them (it takes no new step: `new` is queued already): what the backend does with each
-    /// frame's uploads and a purge's. `max_side` is the device's 2D image limit.
+    /// [`PictureRecord::queue_with_atlases`]. `max_side` is the device's 2D image limit.
     pub(super) fn queue_with_atlases(
         &mut self,
         pending: &mut Vec<TextureUpload>,
@@ -283,13 +223,12 @@ impl<T> PictureSlots<T> {
         max_side: u32,
         warn: &mut impl FnMut(&'static str),
     ) {
-        self.queue(pending, new, warn);
-        crate::upload_plan::queue_uploads(pending, Vec::new(), max_side);
+        self.record.queue_with_atlases(pending, new, max_side, warn);
     }
 
     /// The slots that hold a texture a draw can bind.
     pub(super) fn held(&self) -> SlotSet {
-        self.live
+        self.record.held()
     }
 
     /// The descriptor set and the size in texels of `slot`'s texture, while it has one.
@@ -298,40 +237,14 @@ impl<T> PictureSlots<T> {
         Some((held.set, held.size))
     }
 
-    /// What the app frame's draw plan found: the slots it drew nothing for that were never
-    /// created, or whose create failed, are marked failed and taken out of the plan (the image
-    /// cache takes a failed slot back with no release), and the frame's one `PictureMissing` is
-    /// returned. A slot a release freed is not missing: its picture draws nothing, as the wipe
-    /// that released it means. A picture of a slot past the bound has no place in the set and
-    /// warns too.
+    /// [`PictureRecord::note_planned`].
     pub(super) fn note_planned(&mut self, planned: PlannedFrame) -> Option<&'static str> {
-        let mut missing = false;
-        for slot in planned.missing_pictures.iter() {
-            if !self.released.contains(slot) {
-                self.fail(slot);
-                missing = true;
-            }
-        }
-        // With no slot in the set, the plan's warning is for a slot past the bound.
-        let past_the_bound = planned.missing_pictures.is_empty();
-        planned.warning().filter(|_| missing || past_the_bound)
+        self.record.note_planned(planned)
     }
 
-    /// The slots marked failed since the last call: the plan's refused creates, the creates the
-    /// GPU refused and the slots a frame drew nothing for.
+    /// [`PictureRecord::take_failed`].
     pub(super) fn take_failed(&mut self) -> SlotSet {
-        let mut failed = std::mem::take(&mut self.failed);
-        for slot in self.plan.take_failed().iter() {
-            failed.insert(slot);
-        }
-        failed
-    }
-
-    /// Marks `slot` failed and takes it out of the plan.
-    fn fail(&mut self, slot: TextureSlot) {
-        self.failed.insert(slot);
-        self.released.remove(slot);
-        self.plan.forget(slot);
+        self.record.take_failed()
     }
 
     /// Applies the picture steps of `steps`, the frame's queue, in order: a release records its
@@ -398,8 +311,7 @@ impl<T> PictureSlots<T> {
         else {
             return Ok(());
         };
-        self.live.remove(slot);
-        self.released.insert(slot);
+        self.record.emptied(slot);
         // SAFETY: the command buffer records frame `frame` outside its render pass (caller), and
         // the texture is destroyed only once that frame's fence signalled (`settle`).
         unsafe { gpu.record_clear(&held.texture) };
@@ -452,10 +364,9 @@ impl<T> PictureSlots<T> {
         // first all the same, so none is lost.
         // SAFETY: as `apply`.
         unsafe { self.release(gpu, frame, slot) }?;
-        self.released.remove(slot);
         let (Some(offset), Some(set)) = (offset, self.free_sets.pop()) else {
             warn(WARN_PICTURE_CREATE_FAILED);
-            self.fail(slot);
+            self.record.fail(slot);
             return Ok(());
         };
         // SAFETY: `set` was free: a set leaves the deferred list only after the fence of the frame
@@ -466,12 +377,12 @@ impl<T> PictureSlots<T> {
                 // `offset` (caller).
                 unsafe { gpu.record_copy(&texture, size, offset) };
                 self.slots[slot.index() as usize] = Some(Held { texture, set, size });
-                self.live.insert(slot);
+                self.record.filled(slot);
             }
             Err(_) => {
                 self.free_sets.push(set);
                 warn(WARN_PICTURE_CREATE_FAILED);
-                self.fail(slot);
+                self.record.fail(slot);
             }
         }
         Ok(())
@@ -519,14 +430,7 @@ impl<T> PictureSlots<T> {
         gpu: &mut G,
         pending: &mut Vec<TextureUpload>,
     ) -> Result<(), vk::Result> {
-        let mut queued = SlotSet::new();
-        for step in pending.iter() {
-            if let TextureUpload::Picture(PictureUpload::Release { slot }) = step
-                && self.live.contains(*slot)
-            {
-                queued.insert(*slot);
-            }
-        }
+        let queued = self.record.queued_releases(pending);
         if queued.is_empty() && self.deferred.is_empty() {
             return Ok(());
         }
@@ -544,16 +448,12 @@ impl<T> PictureSlots<T> {
         }
         for slot in queued.iter() {
             if let Some(held) = self.slots[slot.index() as usize].take() {
-                self.live.remove(slot);
-                self.released.insert(slot);
+                self.record.emptied(slot);
                 // SAFETY: the device is idle (caller), the clear included.
                 unsafe { self.free(gpu, held) };
             }
         }
-        pending.retain(|step| {
-            !matches!(step, TextureUpload::Picture(PictureUpload::Release { slot })
-                if queued.contains(*slot))
-        });
+        drop_releases(pending, queued);
         Ok(())
     }
 
@@ -566,7 +466,7 @@ impl<T> PictureSlots<T> {
         &self,
         gpu: &mut G,
     ) -> Result<(), vk::Result> {
-        if self.live.is_empty() && self.deferred.is_empty() {
+        if self.record.held().is_empty() && self.deferred.is_empty() {
             return Ok(());
         }
         let mut textures = self
@@ -591,11 +491,11 @@ impl<T> PictureSlots<T> {
         }
         for slot in 0..MAX_PICTURE_TEXTURES {
             if let Some(held) = self.slots[slot as usize].take() {
+                self.record.emptied(TextureSlot::new(slot));
                 // SAFETY: as above.
                 unsafe { self.free(gpu, held) };
             }
         }
-        self.live = SlotSet::new();
     }
 }
 

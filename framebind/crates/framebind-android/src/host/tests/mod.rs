@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 mod accent;
 mod accessibility;
 mod app_local;
+mod autofill;
 mod caret_blink;
 mod fling;
 mod fonts;

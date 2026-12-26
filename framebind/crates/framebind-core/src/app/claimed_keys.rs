@@ -1,5 +1,7 @@
 //! Keys a focused element claims ([`BuildCx::on_key`](crate::BuildCx::on_key)): the step of
-//! [`App::key_event`] after the focused field's own keys and before the focus moves.
+//! [`App::key_event`] after the focused field's own keys and before the focus moves. And the
+//! arrows a container takes at the focus move itself
+//! ([`BuildCx::on_arrow_key`](crate::BuildCx::on_arrow_key)).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -7,7 +9,7 @@ use super::handlers::key_slot;
 use super::{App, Routed};
 use crate::accessibility;
 use crate::element::ElementId;
-use crate::text_input::KeyEvent;
+use crate::text_input::{Key, KeyEvent};
 
 impl App {
     /// Offers `e` to the key handlers from the focus up, the nearest first, until one takes it
@@ -78,5 +80,47 @@ impl App {
         let mut taken = false;
         self.call_at(claimant, &|el| Some(key_slot(el)), |h| taken = h(e));
         taken
+    }
+
+    /// Offers the arrow `key`, about to move the focus, to the container around it that asked for
+    /// arrows; whether it took the key. Flushes only when a handler ran.
+    pub(super) fn arrow_taken(&self, key: Key) -> bool {
+        let Some((container, child)) = self.arrow_container() else {
+            return false;
+        };
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            let mut taken = false;
+            self.call_at(
+                container,
+                &|el| Some(&mut el.rare_keys.as_mut()?.arrow),
+                |h| taken = h((key, child)),
+            );
+            taken
+        }));
+        self.flush_then_finish(ran)
+    }
+
+    /// The nearest element above the focus with an arrow handler, and its child that holds the
+    /// focus. `None` with no such element, from inside a focus group below it, and while it is not
+    /// shown or lies behind a modal element.
+    fn arrow_container(&self) -> Option<(ElementId, ElementId)> {
+        let focus = self.env.focus;
+        let mut child = self.rt.enter(|| focus.get_untracked())?;
+        let tree = self.tree.borrow();
+        // `Tree::set_children` refuses cycles; the bound is a second guard.
+        for _ in 0..=tree.elements.len() {
+            let element = tree.elements.get(child)?;
+            if element.focus_group {
+                return None;
+            }
+            let parent = element.parent?;
+            let keys = tree.elements.get(parent)?.rare_keys.as_ref();
+            if keys.is_some_and(|keys| keys.arrow.is_some()) {
+                return accessibility::shown_or_new(&tree, &self.hits, parent)
+                    .then_some((parent, child));
+            }
+            child = parent;
+        }
+        None
     }
 }

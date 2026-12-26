@@ -1,13 +1,13 @@
 //! The driver with the fake backend: what a frame callback, a configure, a wake, a panic and
 //! the close do to the app and its surface.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use framebind_core::plugin::{Channel, HalfCall, HalfReply, PlatformHalf};
+use framebind_core::plugin::{Channel, HalfCall, HalfReply, PlatformHalf, PluginError};
 use framebind_core::{
     BuildCx, Density, FieldKeyRules, FlingCurve, Key, KeyEvent, Modifiers, Signal, View, signal,
 };
@@ -17,9 +17,9 @@ use framebind_text::EditBuffer;
 
 use super::testing::{self, FIELD_KEYS, FRAME_NS, TestInput, TestWindow, never, sized, suspended};
 use super::window_size::{DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
-use super::{Configure, DISPATCH_PANIC_EXIT_CODE, Driver, guard_dispatch};
+use super::{Configure, DISPATCH_PANIC_EXIT_CODE, Driver, guard_dispatch, start_core};
 use crate::AppConfig;
-use crate::host::{HostCore, Log};
+use crate::host::Log;
 use crate::surface::SurfaceWindow;
 use crate::test_support::fonts;
 use crate::testing::{FakeBackend, heap, lines, recording_log};
@@ -258,7 +258,7 @@ fn panicking_close() -> Driver<PanickingWindow, TestInput> {
     let (_, log) = recording_log();
     let log: Log = Arc::new(log);
     let config = AppConfig::new(framebind_gallery::gallery);
-    let core = HostCore::new(fonts(), Arc::clone(&log), config);
+    let core = start_core(fonts(), &log, config).expect("the app builds");
     let mut driver = Driver::new(core, FlingCurve::Host, FIELD_KEYS, TestInput, log);
     let (fake, _) = FakeBackend::new();
     driver
@@ -297,11 +297,8 @@ fn the_first_exit_code_wins() {
 fn a_backend_that_fails_releases_the_window() {
     let (recorded, log) = recording_log();
     let log: Log = Arc::new(log);
-    let core = HostCore::new(
-        fonts(),
-        Arc::clone(&log),
-        AppConfig::new(framebind_gallery::gallery),
-    );
+    let config = AppConfig::new(framebind_gallery::gallery);
+    let core = start_core(fonts(), &log, config).expect("the app builds");
     let window = TestWindow {
         id: 1,
         backend_dropped: Arc::new(AtomicBool::new(true)),
@@ -415,6 +412,100 @@ fn a_reply_before_the_hook_is_not_lost() {
     assert_eq!(wakes.load(Ordering::SeqCst), 1, "the owed wake comes");
     fixture.driver.wake(FRAME_NS * 300);
     assert_eq!(answers.get(), 1);
+}
+
+/// Both desktop hosts make their core with `start_core`, as the fixture does.
+#[test]
+fn a_call_with_no_half_answers_missing() {
+    const OTHER: Channel = Channel::plain("test.other");
+    let answer = Rc::new(RefCell::new(None));
+    let seen = Rc::clone(&answer);
+    let config = AppConfig::new(move || {
+        let seen = Rc::clone(&seen);
+        OTHER.call(0, Vec::new(), move |reply| {
+            *seen.borrow_mut() = Some(reply.map(|payload| payload.len()));
+        });
+        |cx: &mut BuildCx| cx.element()
+    });
+    let mut fixture = fixture_of(config);
+    fixture.driver.wake(FRAME_NS * 300);
+    assert_eq!(*answer.borrow(), Some(Err(PluginError::Missing)));
+}
+
+/// A platform half whose `close` returns once the test sends, or drops, its go.
+struct ClosingHalf {
+    go: Mutex<mpsc::Receiver<()>>,
+    closed: Arc<AtomicBool>,
+}
+
+impl PlatformHalf for ClosingHalf {
+    fn channel(&self) -> Channel {
+        HALF
+    }
+
+    fn call(&self, call: HalfCall) {
+        drop(call);
+    }
+
+    fn close(&self) {
+        let _ = self.go.lock().expect("go lock").recv_timeout(WAIT);
+        self.closed.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A driver of an app with a [`ClosingHalf`]: its go, and whether its `close` ran to its end.
+fn with_closing_half() -> (Fixture, mpsc::Sender<()>, Arc<AtomicBool>) {
+    let (go, wait) = mpsc::channel();
+    let closed = Arc::new(AtomicBool::new(false));
+    let config = AppConfig::new(|| |cx: &mut BuildCx| cx.element()).platform_half(ClosingHalf {
+        go: Mutex::new(wait),
+        closed: Arc::clone(&closed),
+    });
+    (fixture_of(config), go, closed)
+}
+
+/// The line of the window's drop after a whole close.
+const WINDOW_DROPPED: &str = "window_dropped backend_dropped=true queue_closed=true";
+
+#[test]
+fn a_slow_half_has_closed_before_the_window_goes() {
+    let (mut fixture, go, closed) = with_closing_half();
+    let halves = fixture.driver.core.halves.as_ref().expect("the router");
+    // The half's `close` cannot return before the driver reached its wait.
+    halves.seam_in_close_wait(move || {
+        let _ = go.send(());
+    });
+    fixture.driver.close();
+    assert!(closed.load(Ordering::SeqCst));
+    assert_eq!(
+        fixture.lines(),
+        ["plugin_halves=1", WINDOW_DROPPED],
+        "within the bound"
+    );
+}
+
+#[test]
+fn a_half_that_never_closes_is_left_once() {
+    let (mut fixture, go, closed) = with_closing_half();
+    let halves = fixture.driver.core.halves.as_ref().expect("the router");
+    let waits = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&waits);
+    halves.seam_in_close_wait(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+    fixture.driver.close();
+    assert!(!closed.load(Ordering::SeqCst), "left in its `close`");
+    fixture.driver.close();
+    assert_eq!(
+        waits.load(Ordering::SeqCst),
+        1,
+        "a second close waits for nothing"
+    );
+    assert_eq!(
+        fixture.lines(),
+        ["plugin_halves=1", "plugin_half_close=late", WINDOW_DROPPED]
+    );
+    drop(go);
 }
 
 #[test]

@@ -196,7 +196,8 @@ class RequestRefusalTest {
 
     @Test
     fun theFramingHeadersAreRefused() {
-        for (name in listOf("Host", "content-length", "Transfer-Encoding", "CONNECTION")) {
+        val names = listOf("Host", "content-length", "Transfer-Encoding", "CONNECTION", "eXpect")
+        for (name in names) {
             assertRefused(name, base.copy(headers = listOf(name to "x")))
         }
     }

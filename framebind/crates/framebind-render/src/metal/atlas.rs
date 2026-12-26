@@ -3,11 +3,10 @@
 //! runs before a texture goes.
 //!
 //! Glyph pixels in an atlas can show what text was drawn, so a texture is zeroed by a render
-//! pass before its last reference goes (a replaced texture) and when the renderer is dropped
-//! ([`Atlases::encode_release`]). Metal does not promise a new private texture's contents, so a
+//! pass before its last reference goes: a replaced one in its frame, then kept until that frame is seen
+//! done (`released.rs`), a current one when the renderer is dropped. Metal does not promise a new private texture's contents, so a
 //! new texture is zeroed too: the plan's model is a texture of zeros.
 
-use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
     MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder,
@@ -17,12 +16,11 @@ use objc2_metal::{
 
 use super::device::Device;
 use super::encode::AtlasView;
-use super::leak;
+use super::owed::Texture;
+use super::released::Released;
 use super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED};
 use crate::backend::{Atlas, RenderError, TextureUpload};
 use crate::upload_plan::{CopyRegion, UploadPlan, plan_uploads};
-
-type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
 /// An atlas texture and its side in texels.
 struct AtlasTexture {
@@ -59,23 +57,33 @@ fn pixel_format(atlas: Atlas) -> MTLPixelFormat {
     }
 }
 
-/// A private texture of `side` by `side` texels that shaders sample and a render pass clears.
-fn new_texture(device: &Device, atlas: Atlas, side: u32) -> Result<AtlasTexture, RenderError> {
+/// A private texture of `width` by `height` texels of `format`, which a shader samples and a render
+/// pass clears.
+pub(super) fn sampled_texture(
+    device: &Device,
+    format: MTLPixelFormat,
+    [width, height]: [u32; 2],
+) -> Result<Texture, RenderError> {
     // SAFETY: the descriptor is a plain value object; Metal reads the size when the texture is
     // made and checks it there.
     let descriptor = unsafe {
         MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-            pixel_format(atlas),
-            side as usize,
-            side as usize,
+            format,
+            width as usize,
+            height as usize,
             false,
         )
     };
     descriptor.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
     descriptor.setStorageMode(MTLStorageMode::Private);
-    let texture = device
+    device
         .newTextureWithDescriptor(&descriptor)
-        .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))?;
+        .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
+}
+
+/// A texture of `side` by `side` texels for `atlas`.
+fn new_texture(device: &Device, atlas: Atlas, side: u32) -> Result<AtlasTexture, RenderError> {
+    let texture = sampled_texture(device, pixel_format(atlas), [side, side])?;
     Ok(AtlasTexture { texture, side })
 }
 
@@ -188,7 +196,10 @@ impl Atlases {
                     blit.endEncoding();
                     blit = next_blit()?;
                 }
-                copy_regions(&blit, staging, atlas, regions, &target.texture);
+                for region in regions {
+                    let texel = atlas.bytes_per_texel();
+                    copy_region(&blit, staging, texel, region, &target.texture);
+                }
             }
         }
         blit.endEncoding();
@@ -223,13 +234,14 @@ impl Atlases {
     }
 
     /// Makes the staged textures current, after the command buffer that clears the old ones and
-    /// uses the new ones was committed. The command buffer retains the old textures until it
-    /// completes, so the clear and any earlier frame still sampling them finish with a live
-    /// texture.
-    pub(crate) fn commit_staged(&mut self) {
+    /// uses the new ones was committed as frame slot `slot`'s. The old textures go to `released`,
+    /// which keeps them until that command buffer is seen done.
+    pub(super) fn commit_staged(&mut self, slot: usize, released: &mut Released) {
         for (current, staged) in self.current.iter_mut().zip(&mut self.staged) {
-            if let Some(fresh) = staged.take() {
-                *current = Some(fresh);
+            if let Some(fresh) = staged.take()
+                && let Some(old) = current.replace(fresh)
+            {
+                released.push_cleared(slot, old.texture);
             }
         }
     }
@@ -240,28 +252,9 @@ impl Atlases {
         self.staged = [None, None];
     }
 
-    /// Keeps every atlas texture, current and staged, alive for good: one more reference to each
-    /// that is never released, for a GPU that may still use them.
-    pub(crate) fn leak_textures(&self) {
-        let kept = self.current.iter().chain(&self.staged).flatten();
-        let mut count = 0;
-        for atlas in kept {
-            std::mem::forget(atlas.texture.clone());
-            count += 1;
-        }
-        leak::note(count);
-    }
-
-    /// Encodes a zeroing pass on each atlas that has a current texture: the renderer's drop runs
-    /// it before the textures are released.
-    pub(crate) fn encode_release(
-        &mut self,
-        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-    ) -> Result<(), RenderError> {
-        for texture in self.current.iter().flatten() {
-            encode_clear(command_buffer, &texture.texture)?;
-        }
-        Ok(())
+    /// The current textures. A staged one holds nothing: its frame was not committed.
+    pub(super) fn textures(&self) -> impl Iterator<Item = &Texture> {
+        self.current.iter().flatten().map(|atlas| &atlas.texture)
     }
 
     /// The atlases the frame in encoding samples, grey first.
@@ -283,45 +276,44 @@ impl Atlases {
     }
 }
 
-/// Encodes the copy of each of `regions` from `staging` to `texture`.
-fn copy_regions(
+/// Encodes the copy of `region`, of `texel` bytes a texel, from `staging` to `texture`.
+///
+/// `staging` holds the region's `w * h * texel` bytes at its offset, a multiple of `texel`, and the
+/// region lies inside `texture`, whose format has `texel` bytes a texel.
+pub(super) fn copy_region(
     blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,
     staging: &ProtocolObject<dyn MTLBuffer>,
-    atlas: Atlas,
-    regions: &[CopyRegion<'_>],
+    texel: usize,
+    region: &CopyRegion<'_>,
     texture: &ProtocolObject<dyn MTLTexture>,
 ) {
-    let texel = atlas.bytes_per_texel();
-    for region in regions {
-        let row_bytes = region.w as usize * texel;
-        // SAFETY: the plan placed `region.data` at `region.offset` of the staging buffer, which
-        // was written there before this command buffer was committed (`Staging::stage_into`) and
-        // holds `row_bytes * h` bytes from it, so no byte past the buffer is read; the region
-        // lies inside the texture (`plan_uploads` refuses one that does not, against the side the
-        // atlas has after this frame's resize) and the texture is the frame's own for this atlas:
-        // the staged one when the frame resized it, else the current one. The offset is a
-        // multiple of 4, which is a multiple of the texel size. Both objects outlive the command
-        // buffer, which retains them.
-        unsafe {
-            blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
-                staging,
-                region.offset as usize,
-                row_bytes,
-                row_bytes * region.h as usize,
-                MTLSize {
-                    width: region.w as usize,
-                    height: region.h as usize,
-                    depth: 1,
-                },
-                texture,
-                0,
-                0,
-                MTLOrigin {
-                    x: region.x as usize,
-                    y: region.y as usize,
-                    z: 0,
-                },
-            );
-        }
+    let row_bytes = region.w as usize * texel;
+    // SAFETY: the plan placed `region.data` at `region.offset` of the staging buffer, which was
+    // written there before this command buffer was committed (`Staging::stage_into`) and holds
+    // `row_bytes * h` bytes from it, so no byte past the buffer is read. The region lies inside the
+    // texture: `plan_uploads` refuses an atlas region that does not, against the side the atlas has
+    // after this frame's resize, and the texture is the frame's own for that atlas; a picture's
+    // texture is made at its region's size. The offset is a multiple of 4, which is a multiple of
+    // the texel size. Both objects outlive the command buffer, which retains them.
+    unsafe {
+        blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+            staging,
+            region.offset as usize,
+            row_bytes,
+            row_bytes * region.h as usize,
+            MTLSize {
+                width: region.w as usize,
+                height: region.h as usize,
+                depth: 1,
+            },
+            texture,
+            0,
+            0,
+            MTLOrigin {
+                x: region.x as usize,
+                y: region.y as usize,
+                z: 0,
+            },
+        );
     }
 }

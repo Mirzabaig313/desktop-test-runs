@@ -9,6 +9,7 @@ use std::ffi::c_void;
 use std::ops::RangeInclusive;
 use std::ptr::NonNull;
 use std::sync::Arc;
+use std::time::Duration;
 
 use framebind_core::{
     Cursor, Density, FlingConfig, FlingCurve, ImeText, Key, PlatformRequest, PointerButton,
@@ -21,6 +22,7 @@ use framebind_host::host::{
     ACTION_CANCEL, ACTION_DOWN, ACTION_POINTER_DOWN, ACTION_UP, AccessibilitySync, HostCore, Log,
     NoAccent, PointerSample, TOOL_TYPE_FINGER, TOOL_TYPE_MOUSE, touch_time,
 };
+use framebind_host::plugin_halves::ShellPlugins;
 use framebind_host::surface::{SurfaceSlot, SurfaceWindow};
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
@@ -28,17 +30,22 @@ use framebind_render::metal::MetalBackend;
 use framebind_render::renderer_config::RendererConfig;
 
 use crate::accessibility::{AppleAccessibility, ElementPort, Hook, PlatformPort};
+use crate::assets::AppleAssets;
 use crate::back::{BackSwipe, SwipeArgs, SwipePhase, codes_of, finite_in_dp, is_swipe_begin};
 use crate::codes::{
     BACK_INVOKED, CURSOR_DEFAULT, CURSOR_NOT_ALLOWED, CURSOR_POINTER, CURSOR_RESIZE_HORIZONTAL,
     CURSOR_RESIZE_VERTICAL, CURSOR_TEXT, DENSITY_COMPACT, DENSITY_TOUCH, DEVICE_IPHONE,
     DEVICE_OTHER, DISPLAY_INCREASE_CONTRAST, DISPLAY_POWER_SAVING, DISPLAY_REDUCE_TRANSPARENCY,
-    EDGE_NONE, KEY_FRAME, KEY_HANDLED, SCROLL_CANCEL,
+    EDGE_NONE, KEY_FRAME, KEY_HANDLED, LAB_FRAME, LAB_OFF, LAB_REST, SCROLL_BEGIN, SCROLL_CANCEL,
+    SCROLL_END, SCROLL_UPDATE,
 };
+use crate::content_type::content_type;
 use crate::ffi::{AccessibilityHookFn, WakeFn};
 use crate::fonts::Collected;
+use crate::image_decoder::AppleDecoder;
 use crate::ime::{self, Traits, WireEditorInfo, WireRect, WireRequest};
 use crate::keys::{FieldState, KeyAction, key_action, state_for_menu};
+use crate::lab::{FLING_DP_PER_S, LabRun, Usage};
 use crate::menu;
 use crate::scroll::ScrollArgs;
 use crate::touch::TouchArgs;
@@ -72,6 +79,15 @@ fn density_of(code: i32) -> Option<(Density, &'static str)> {
         _ => None,
     }
 }
+
+/// How long the main thread waits, at the move to the background, for the render thread to run the
+/// purge, in milliseconds. A purge takes some milliseconds; its longest single wait, for a drawable
+/// or a frame, is a second. UIKit ends an app whose delegate does not return within seconds.
+pub(crate) const MAX_BACKGROUND_PURGE_WAIT_MS: u32 = 1_000;
+
+/// The log line of a purge that did not end within [`MAX_BACKGROUND_PURGE_WAIT_MS`]. It goes on; what
+/// the system no longer lets it clear stays held until the app can use the GPU again.
+const BACKGROUND_PURGE_LATE_LINE: &str = "background_purge=late";
 
 /// The address of the `CAMetalLayer` the renderer draws into. It does not retain the layer: the
 /// backend does, for its own life, and the slot drops this only after the backend is gone.
@@ -116,6 +132,8 @@ pub(crate) struct AppleHost {
     /// What the shell said it runs on (`framebind_host_set_device`): `Some(true)` for an iPhone,
     /// `None` until it says, which counts as not an iPhone. Said once.
     device_iphone: Option<bool>,
+    /// The counts of a lab run, on a host started with a lab value.
+    lab: Option<LabRun>,
     /// A test's answer to "an iPhone?", in place of the target and the shell's word.
     #[cfg(test)]
     iphone_override: Option<bool>,
@@ -124,8 +142,14 @@ pub(crate) struct AppleHost {
 }
 
 impl Drop for AppleHost {
-    /// The render thread drops the backend, and so lets go of the layer, before the host goes.
+    /// On the Mac first a bounded wait for the plugins' platform halves
+    /// ([`HostCore::close_plugins`]), since the process ends after a quit: what a half shows
+    /// outside the app's window goes before it. On an iPhone and in Mac Catalyst a host's end is
+    /// not the process's, and nothing waits. Then the render thread drops the backend, and so lets
+    /// go of the layer, before the host goes.
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.core.close_plugins();
         self.surface.release(&mut self.core);
         self.wipe_held_copy();
     }
@@ -203,7 +227,11 @@ pub(crate) fn create_with(
         info("warning=FontWorkerUnavailable");
     }
     let curve = fling_curve(config.fling_curve());
-    let mut core = init_guarded(&errors, || HostCore::new(fonts, info.clone(), config))?;
+    let mut core = init_guarded(&errors, || {
+        // No shell of Apple's drains the plugin queue: a call on a channel with no platform half
+        // is answered `Missing` at once.
+        HostCore::with_shell_plugins(fonts, info.clone(), config, ShellPlugins::None)
+    })?;
     // The host runs no platform fling, so the default `Host` curve is the decay; before the
     // first frame, so the first release already uses it. The limits are the framework's defaults.
     let limits = FlingConfig::default();
@@ -214,6 +242,12 @@ pub(crate) fn create_with(
     // `Image::from_file`'s reader; on an iPhone and Mac Catalyst it reads no `fstat`.
     core.app_mut()
         .set_file_reader(Some(Arc::new(HostFiles::new())));
+    // `Image::from_bytes`, `from_asset` and `from_file`'s decoder: ImageIO (`image_decoder`).
+    core.app_mut()
+        .set_image_decoder(Some(Arc::new(AppleDecoder)));
+    // `Image::from_asset`'s reader: the bundle's `assets/` folder (`assets`).
+    core.app_mut()
+        .set_asset_reader(Some(Arc::new(AppleAssets::from_main_bundle())));
     let mut host = AppleHost {
         core,
         surface: SurfaceSlot::default(),
@@ -227,6 +261,7 @@ pub(crate) fn create_with(
         traits: None,
         held_copy: None,
         device_iphone: None,
+        lab: None,
         #[cfg(test)]
         iphone_override: None,
         info,
@@ -272,6 +307,7 @@ impl AppleHost {
             // Metal did not start and the old layer, if any, was let go first.
             self.end_swipe();
             self.width_px = 0;
+            self.rest_lab();
         }
         made.is_ok()
     }
@@ -294,6 +330,14 @@ impl AppleHost {
         self.end_swipe();
         self.surface.release(&mut self.core);
         self.width_px = 0;
+        self.rest_lab();
+    }
+
+    /// No frames come for a while: a lab run does not count that time as a gap.
+    fn rest_lab(&mut self) {
+        if let Some(lab) = &mut self.lab {
+            lab.rest();
+        }
     }
 
     pub(crate) fn submitted_frames(&self) -> u64 {
@@ -314,7 +358,62 @@ impl AppleHost {
         if now_ns < 0 {
             return false;
         }
-        self.core.frame(now_ns, &mut self.accessibility)
+        let wanted = self.core.frame(now_ns, &mut self.accessibility);
+        if let Some(lab) = &mut self.lab {
+            lab.frame(now_ns, wanted);
+        }
+        wanted
+    }
+
+    /// Makes this the host of a lab run, or leaves it an ordinary one for `None`.
+    pub(crate) fn set_lab(&mut self, lab: Option<LabRun>) {
+        self.lab = lab;
+    }
+
+    /// One tick of the shell's lab timer at `time_ns` on the frame clock: logs the lab line, then
+    /// makes the next fling of a run that has one, while frames come. A `LAB_*` code; `LAB_OFF`
+    /// on a host without a lab run, and nothing for a negative time.
+    pub(crate) fn lab_tick(&mut self, time_ns: i64) -> i32 {
+        let Some(lab) = &mut self.lab else {
+            return LAB_OFF;
+        };
+        if time_ns < 0 {
+            return LAB_REST;
+        }
+        let line = lab.line(time_ns, self.core.submitted_frames(), Usage::now());
+        (self.info)(&line);
+        if self.core.frames_come() && lab.take_fling() && self.fling_page(time_ns) {
+            LAB_FRAME
+        } else {
+            LAB_REST
+        }
+    }
+
+    /// Flings the page up at [`FLING_DP_PER_S`], as a trackpad's two fingers do: a begin and a
+    /// move of -1 dp each, then an end with the speed, all through [`AppleHost::scroll`]. The
+    /// point is in the middle of the height and at three quarters of the width, which is over the
+    /// page beside a sidebar too. True when the app wants a frame.
+    fn fling_page(&mut self, time_ns: i64) -> bool {
+        let size = self.core.size();
+        let dp = self.core.density();
+        let mut wanted = false;
+        for (phase, dy_px, vy) in [
+            (SCROLL_BEGIN, -dp, 0.0),
+            (SCROLL_UPDATE, -dp, 0.0),
+            (SCROLL_END, 0.0, -FLING_DP_PER_S * dp),
+        ] {
+            wanted |= self.scroll(ScrollArgs {
+                phase,
+                x_px: size.w as f32 * 0.75,
+                y_px: size.h as f32 * 0.5,
+                dx_px: 0.0,
+                dy_px,
+                vx: 0.0,
+                vy,
+                time_ns,
+            });
+        }
+        wanted
     }
 
     /// Sets the shell's wake hook for this host, whose handle is `handle`: it is called with
@@ -343,9 +442,26 @@ impl AppleHost {
     }
 
     /// The app is shown (`true`) or hidden (`false`). Hidden, it draws nothing and has no
-    /// deadline; `HostCore::foreground` says what each move does.
+    /// deadline; `HostCore::foreground` says what each move does. On an iPhone and in Mac Catalyst the
+    /// move to the background returns only once the render thread has run its purge, or after
+    /// [`MAX_BACKGROUND_PURGE_WAIT_MS`]: the shell calls this from `sceneDidEnterBackground`, and once
+    /// that returns the system refuses the app's new GPU work, the clears among it.
     pub(crate) fn foreground(&mut self, foreground: bool) {
+        let bound = Duration::from_millis(u64::from(MAX_BACKGROUND_PURGE_WAIT_MS));
+        self.foreground_waiting(foreground, cfg!(target_os = "ios").then_some(bound));
+    }
+
+    /// [`AppleHost::foreground`], which waits for the background's purge at most `bound`, when there is
+    /// one, and logs a purge that is later.
+    pub(crate) fn foreground_waiting(&mut self, foreground: bool, bound: Option<Duration>) {
         self.core.foreground(foreground, &mut self.accessibility);
+        if let Some(bound) = bound
+            && !foreground
+            && !self.core.wait_for_purges(bound)
+        {
+            (self.info)(BACKGROUND_PURGE_LATE_LINE);
+        }
+        self.rest_lab();
     }
 
     /// One touch of a finger, pen or mouse. True when the app wants a frame. A phase or kind the
@@ -735,7 +851,7 @@ impl AppleHost {
         let app = self.core.app();
         let config = app.input_config()?;
         let (selection, len) = app.ime_selection()?;
-        let (keyboard, return_key, capitalize, flags) = ime::editor_traits(&config);
+        let (keyboard, return_key, capitalize, flags, _) = ime::editor_traits(&config);
         let n = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
         let (composing_start, composing_end) = selection
             .composing
@@ -751,6 +867,12 @@ impl AppleHost {
             composing_end,
             len_utf16: n(len),
         })
+    }
+
+    /// The focused field's content type, a `CONTENT_*` code: `CONTENT_NONE` without a focused
+    /// field and for a field with no autofill hint.
+    pub(crate) fn content_type(&self) -> i32 {
+        content_type(self.core.app().input_config().and_then(|c| c.autofill))
     }
 
     /// One edit from the text system (`ime::edit` checks the values). True when a frame is

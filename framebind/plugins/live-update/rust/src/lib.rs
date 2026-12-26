@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 //! The Live Updates plugin: an app starts, updates and ends a live status (an upload, a sync, a
-//! timer, a journey with segments and points) in the phone's own status surfaces, and Android
-//! draws it. This is the Rust half of the plugin; the platform half is a Kotlin class on the same
-//! channel.
+//! timer, a journey with segments and points) in the system's own status surfaces, and the
+//! system draws it. This is the app's half of the plugin; the platform half answers on the same
+//! channel: on Android a Kotlin class, on any other platform a half written in Rust over
+//! [`platform`], which the app registers with `AppConfig::platform_half`.
 //!
 //! ```no_run
 //! use framebind_plugin_live_update::{LiveContent, LiveUpdateError, Progress, start};
@@ -35,10 +36,16 @@
 //!
 //! Each live update has at most one show in flight and one content waiting. Updates made while
 //! a show is in flight replace the waiting content, and the newest is sent when the answer
-//! comes, so the last state always lands. The crate relies on the Kotlin half to answer a show
+//! comes, so the last state always lands. The crate relies on the platform half to answer a show
 //! [`MIN_UPDATE_INTERVAL_MS`] after it posts it, which keeps the app under the system's limit
-//! of 5 updates a second. No Rust timer is involved, so the pacing works while the app has no
-//! surface. A queue that answers busy is retried at most [`MAX_BUSY_RETRIES`] times in a row.
+//! of 5 updates a second. No timer of the app is involved, so the pacing works while the app has no
+//! surface. A queue that answers a show busy is retried at most [`MAX_BUSY_RETRIES`] times in a
+//! row.
+//!
+//! An end is never given up while the app runs: one that a full queue refuses is owed, counts as one
+//! of the [`MAX_LIVE_UPDATES`], and is sent again when the plugin next runs, or after a wait of a
+//! second that doubles up to a minute. A thread of its own waits (`framebind-live-ends`, one per app
+//! at most, only while an end is owed), so it needs no frame, no call of the app and no foreground.
 //!
 //! # Updates while the app is in the background
 //!
@@ -115,15 +122,23 @@
 //! `plugins/live-update/wire-vectors.txt`, which this crate's tests read.
 //!
 //! There is no foreground service: updates go on while the app is open, a countdown is drawn by
-//! the system and keeps running in the background, and a notification the app can no longer
-//! update goes when its timeout passes.
+//! the system and keeps running in the background. A live update that gets no show for its
+//! `stale_after_ms` is removed: by Android's notification timeout, also when the app no longer runs;
+//! elsewhere by the platform half, while the app runs.
 //!
 //! # Text leaves the app
 //!
-//! Every text in a live update is copied into Android's notification service. It is shown outside
+//! Every text in a live update is handed to the system: Android's notification service, or what
+//! another platform shows live statuses with. It is shown outside
 //! the app (the shade, the status chip, the phone maker's island, screenshots of the unlocked
 //! phone) and read by every app the user gave notification access. Never put secret or private
-//! data in it. By default nothing reaches the lock screen ([`LockScreen::Hidden`]).
+//! data in it.
+//!
+//! By default ([`LockScreen::Hidden`]) nothing reaches the lock screen on Android and Windows. A
+//! platform that cannot keep one live update off the lock screen shows its title there, with the
+//! progress where it draws one; the plugin then posts nothing else of it. The iPhone, Mac Catalyst
+//! and the Mac are such platforms, and of what they show only an iPhone's Live Activity draws the
+//! progress. Linux is one too, and draws no progress.
 //!
 //! A text may hold no control character, no line or paragraph separator (U+2028, U+2029), no
 //! character that changes the direction of text (U+200E, U+200F, U+061C, U+202A to U+202E,
@@ -141,8 +156,11 @@
 mod calls;
 mod content;
 mod error;
+#[cfg(fuzzing)]
+pub mod fuzz_entry;
 mod handle;
 mod limits;
+pub mod platform;
 mod registry;
 mod status;
 mod validate;
@@ -164,7 +182,7 @@ pub use status::{Access, LiveState, Promotion, PromotionAccess, Refusal};
 use framebind_core::plugin::Channel;
 
 /// The plugin's channel: `framebind.live_update`, sensitive, with `MAX_MESSAGE_BYTES` as its
-/// message limit. The Kotlin half's `Plugin` must declare the same name, `sensitive` flag and
+/// message limit. The platform half must declare the same name, `sensitive` flag and
 /// `maxMessage`.
 pub const CHANNEL: Channel =
     Channel::secret("framebind.live_update").max_message(MAX_MESSAGE_BYTES);

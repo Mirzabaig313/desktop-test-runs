@@ -9,11 +9,11 @@ use framebind_host::utf16::MAX_TEXT_UNITS;
 
 use super::*;
 use crate::codes::{
-    CAPITALIZE_WORDS, EDIT_ACTION, EDIT_BEGIN_BATCH, EDIT_COMMIT, EDIT_COMPOSE, EDIT_END_BATCH,
-    EDIT_FINISH_COMPOSING, EDIT_MENU, EDIT_RESET, EDIT_SET_SELECTION, EDITOR_MULTILINE,
-    EDITOR_NO_SUGGESTIONS, EDITOR_NO_WRITING_TOOLS, EDITOR_SECURE, KEY_BACKSPACE, KEY_CHARACTER,
-    KEY_ENTER, KEY_ESCAPE, KEY_FRAME, KEY_HANDLED, KEY_LEFT, KEY_TAB, KEYBOARD_ASCII,
-    KEYBOARD_DEFAULT, KEYBOARD_EMAIL, MENU_COPY, MENU_SELECT_ALL, REQUEST_COPY,
+    self, CAPITALIZE_WORDS, EDIT_ACTION, EDIT_BEGIN_BATCH, EDIT_COMMIT, EDIT_COMPOSE,
+    EDIT_END_BATCH, EDIT_FINISH_COMPOSING, EDIT_MENU, EDIT_RESET, EDIT_SET_SELECTION,
+    EDITOR_MULTILINE, EDITOR_NO_SUGGESTIONS, EDITOR_NO_WRITING_TOOLS, EDITOR_SECURE, KEY_BACKSPACE,
+    KEY_CHARACTER, KEY_ENTER, KEY_ESCAPE, KEY_FRAME, KEY_HANDLED, KEY_LEFT, KEY_TAB,
+    KEYBOARD_ASCII, KEYBOARD_DEFAULT, KEYBOARD_EMAIL, MENU_COPY, MENU_SELECT_ALL, REQUEST_COPY,
     REQUEST_HIDE_KEYBOARD, REQUEST_RESTART_INPUT, REQUEST_SELECTION_CHANGED, REQUEST_START_INPUT,
     REQUEST_TRAITS_CHANGED, RETURN_DONE, RETURN_NEXT,
 };
@@ -108,6 +108,7 @@ pub(super) fn password_focused() -> (i64, Clock) {
 pub(super) fn refuses_a_handle_that_names_no_host(host: i64) {
     assert!(take(host).is_none());
     assert!(info(host).is_none());
+    assert_eq!(framebind_host_content_type(host), codes::CONTENT_NONE);
     assert!(!send(host, EDIT_COMMIT, "a", 1, 0));
     assert!(!send(host, EDIT_RESET, "", 0, 0));
     let mut units = [0_u16; 4];
@@ -259,6 +260,18 @@ fn next_into_the_password_reloads_the_traits() {
     let held = info(host).expect("the password has the focus");
     assert_eq!(held.flags, secret);
     assert_eq!(held.return_key, RETURN_DONE);
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn the_content_type_follows_the_focused_field() {
+    let (host, mut clock) = name_focused();
+    assert_eq!(framebind_host_content_type(host), codes::CONTENT_NONE);
+    for wanted in [codes::CONTENT_USERNAME, codes::CONTENT_PASSWORD] {
+        assert!(send(host, EDIT_ACTION, "", i64::from(RETURN_NEXT), 0));
+        settle(host, &mut clock);
+        assert_eq!(framebind_host_content_type(host), wanted);
+    }
     framebind_host_destroy(host);
 }
 

@@ -15,8 +15,8 @@ use zeroize::Zeroizing;
 
 use super::fake::Step;
 use super::{LONG, MARKER, Running, Wire, half_call, lock, vector, vector_half};
-use crate::engine::{Disposition, TaskEnd};
-use crate::half::DEFAULT_CONCURRENCY;
+use crate::DEFAULT_CONCURRENCY;
+use crate::engine::{Disposition, Flow, TaskEnd};
 
 #[test]
 fn a_cancel_ends_the_task_and_answers_nothing() {
@@ -74,6 +74,36 @@ fn a_cancel_during_the_start_cancels_the_task() {
     go.send(()).expect("the start waits");
     call.answers_nothing();
     let task = fake.wait_started(1);
+    assert_eq!(
+        fake.cancels(),
+        vec![task],
+        "the task is cancelled once it is known"
+    );
+}
+
+#[test]
+fn a_cancel_before_the_handle_is_kept_cancels_later() {
+    // The response and a chunk come before the start returned, as the platform's delegate may
+    // deliver them: the cancel finds no handle, and the pool thread cancels once it keeps it.
+    let (fake, half) = vector_half();
+    let (parked_to, parked) = mpsc::channel();
+    let (go, go_from) = mpsc::channel();
+    fake.park_start(parked_to, go_from);
+    let call = Running::send(&half, 7, Wire::marked_post().encode());
+    parked.recv_timeout(LONG).expect("the start is parked");
+    let task = fake.with_sent(|sent| sent[0].handle);
+    let chunk = Zeroizing::new(MARKER.as_bytes().to_vec());
+    assert_eq!(fake.respond(task, 200, &[], -1), Disposition::Allow);
+    assert_eq!(fake.data(task, &chunk), Flow::Continue);
+    call.cancel(&half);
+    assert_eq!(
+        fake.cancels(),
+        Vec::new(),
+        "nothing to cancel before the handle"
+    );
+    go.send(()).expect("the start waits");
+    // The body the session kept and the reply are wiped on the call's thread.
+    call.answers_nothing();
     assert_eq!(
         fake.cancels(),
         vec![task],

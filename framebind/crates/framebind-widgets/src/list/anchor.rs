@@ -28,14 +28,18 @@
 //! One limit: a row built past the buffer whose height changes again in a later round of the
 //! frame that built it counts as a row in view that changes, once the others are laid out.
 //!
-//! A handle's row call names the row to keep ([`RowGoal`]): at the viewport's top once the view
-//! is there, and the target on the way there.
+//! In a list with sticky rows the row kept is the first that shows below the pinned header
+//! ([`Anchoring::edge`]), so what lies under the header can change without moving what shows.
+//!
+//! A handle's row call names the row to keep ([`RowGoal`]): at the viewport's top, or right below
+//! the header pinned there, once the view is there, and the target on the way there.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use framebind_core::{MAX_DP, Signal, signal};
 
 use super::heights::HeightIndex;
+use super::sticky::Headers;
 use crate::scroll::{LastMove, ScrollHook};
 
 /// The furthest an item is looked for from the row it was in, in rows each way, when the items of
@@ -78,7 +82,7 @@ fn rounding(offset: f32) -> f64 {
 struct Anchor {
     row: usize,
     /// How far the viewport's top is into the row, in dp. Negative when the row starts below it:
-    /// past the list's start, and after a scroll up that keeps the row.
+    /// past the list's start, under a pinned header, and after a scroll up that keeps the row.
     into: f64,
     /// The scroll offset the anchor was noted at, in dp.
     offset: f32,
@@ -97,9 +101,10 @@ impl Anchor {
         index.top(self.row) + self.into
     }
 
-    /// Takes the row at `position` dp.
-    fn place(&mut self, index: &HeightIndex, position: f64) {
-        self.row = index.row_at(position);
+    /// Takes the row that shows first with the viewport's top at `position` dp: the one there, or
+    /// under a pinned header the one `edge` dp on.
+    fn place(&mut self, index: &HeightIndex, position: f64, edge: f64) {
+        self.row = index.row_at(position + edge);
         self.into = position - index.top(self.row);
     }
 
@@ -108,8 +113,15 @@ impl Anchor {
     /// than `f32` rounding is held to the rounding at the new offset.
     ///
     /// The row stays the anchor when it starts below the viewport's top now and less than
-    /// `keep_within` dp below it; otherwise the row at the top is.
-    fn scroll_to(&mut self, index: &HeightIndex, offset: f32, keep_within: f64) {
+    /// `keep_within` dp below it; otherwise the row at the top is ([`Anchor::place`], with the
+    /// `edge` of a position).
+    fn scroll_to(
+        &mut self,
+        index: &HeightIndex,
+        offset: f32,
+        keep_within: f64,
+        edge: impl Fn(f64) -> f64,
+    ) {
         if offset.to_bits() == self.offset.to_bits() {
             return;
         }
@@ -121,8 +133,9 @@ impl Anchor {
         self.offset = offset;
         let position = f64::from(offset) + owed;
         self.into = position - index.top(self.row);
-        if self.into >= 0.0 || -self.into >= keep_within {
-            self.place(index, position);
+        let edge = edge(position);
+        if self.into >= -edge || -self.into >= keep_within {
+            self.place(index, position, edge);
         }
     }
 }
@@ -131,7 +144,8 @@ impl Anchor {
 #[derive(Clone, Copy)]
 struct RowGoal {
     row: usize,
-    /// The row's top in dp, as the view was told it last.
+    /// Where the view goes for it in dp, as the view was told it last: the row's top, less the
+    /// header pinned over it.
     top: f32,
 }
 
@@ -151,6 +165,8 @@ pub(super) struct Anchoring {
     waiting: Cell<usize>,
     /// The rows built, `first..end`, as the keys read them last.
     built: Cell<(usize, usize)>,
+    /// The sticky headers of a list that has them.
+    headers: OnceCell<Headers>,
 }
 
 impl Anchoring {
@@ -165,7 +181,60 @@ impl Anchoring {
             calls_seen: Cell::new(0),
             waiting: Cell::new(0),
             built: Cell::new((0, 0)),
+            headers: OnceCell::new(),
         }
+    }
+
+    pub(super) fn set_headers(&self, headers: Headers) {
+        // Told once, when the list is built.
+        let _ = self.headers.set(headers);
+    }
+
+    /// See [`Headers::refresh`]. Call before the index is borrowed.
+    pub(super) fn refresh_headers(&self) {
+        if let Some(headers) = self.headers.get() {
+            headers.refresh();
+        }
+    }
+
+    /// What the header pinned over `row` covers when that row is called to the top, in dp.
+    fn covered(&self, index: &HeightIndex, row: usize) -> f64 {
+        let header = self.headers.get().and_then(|headers| headers.over(row));
+        header.map_or(0.0, |header| f64::from(index.height(header)))
+    }
+
+    /// Where the view goes for a call of `row`.
+    pub(super) fn called_top(&self, index: &HeightIndex, row: usize) -> f32 {
+        (index.top(row) - self.covered(index, row)) as f32
+    }
+
+    /// What a pinned header covers with the viewport's top at `position` dp: its height, or as
+    /// much of it as the next header has not pushed out. 0 with none pinned.
+    fn edge(&self, index: &HeightIndex, position: f64) -> f64 {
+        let around = self.headers.get().filter(|_| position > 0.0);
+        let Some((header, next)) = around.and_then(|h| h.around(index.row_at(position))) else {
+            return 0.0;
+        };
+        if index.top(header) >= position {
+            return 0.0;
+        }
+        let height = f64::from(index.height(header));
+        next.map_or(height, |next| height.min(index.top(next) - position))
+    }
+
+    /// Whether `row` is the header pinned over the anchor.
+    fn pins_anchor(&self, index: &HeightIndex, row: usize) -> bool {
+        let anchor = self.anchor.get();
+        let header = self
+            .headers
+            .get()
+            .and_then(|headers| headers.over(anchor.row));
+        header == Some(row) && index.top(row) < f64::from(anchor.offset)
+    }
+
+    pub(super) fn is_built(&self, row: usize) -> bool {
+        let (first, end) = self.built.get();
+        (first..end).contains(&row)
     }
 
     /// The hook the list's view binds.
@@ -197,9 +266,9 @@ impl Anchoring {
             return;
         }
         let position = anchor.position(index);
-        let (first, end) = self.built.get();
-        if (first..end).contains(&index.row_at(position)) {
-            anchor.place(index, position);
+        let edge = self.edge(index, position);
+        if anchor.into < -edge && self.is_built(index.row_at(position + edge)) {
+            anchor.place(index, position, edge);
             self.anchor.set(anchor);
         }
     }
@@ -220,14 +289,16 @@ impl Anchoring {
             Some(goal) if goal.top.to_bits() == offset.to_bits() => {
                 anchor = Anchor {
                     row: goal.row,
-                    into: 0.0,
+                    into: -self.covered(index, goal.row),
                     offset,
                 };
             }
             _ => {
                 let keeps = offset > 0.0 || last_move == LastMove::Page;
                 let keep_within = if keeps { self.hook.viewport() } else { 0.0 };
-                anchor.scroll_to(index, offset, f64::from(keep_within));
+                anchor.scroll_to(index, offset, f64::from(keep_within), |position| {
+                    self.edge(index, position)
+                });
             }
         }
         self.anchor.set(anchor);
@@ -246,9 +317,24 @@ impl Anchoring {
     /// A row call's row is kept at the top, or as near as the range allows, while the rows built
     /// there are laid out. At rest there, a later height is the app's doing, and the view keeps
     /// its anchor as anywhere else.
-    pub(super) fn row_changed(&self, row: usize, change: f64, first: bool) -> bool {
+    ///
+    /// A pinned header's height moves the rows' tops and the edge they start at alike, so the row
+    /// below it keeps its place against the header, and the view stays.
+    pub(super) fn row_changed(
+        &self,
+        index: &HeightIndex,
+        row: usize,
+        change: f64,
+        first: bool,
+    ) -> bool {
         if !first && !self.hook.moves_by_itself() {
             self.goal.set(None);
+        }
+        if self.pins_anchor(index, row) {
+            let anchor = self.anchor.get();
+            let into = anchor.into - change;
+            self.anchor.set(Anchor { into, ..anchor });
+            return self.goal.get().is_some();
         }
         (row < self.anchor.get().row && change != 0.0) || self.goal.get().is_some()
     }
@@ -258,8 +344,10 @@ impl Anchoring {
     /// row that covers the top is the anchor from here on.
     pub(super) fn row_laid_out(&self, index: &HeightIndex, row: usize) {
         let mut anchor = self.anchor.get();
-        if row == anchor.row && anchor.into >= f64::from(index.height(row)) {
-            anchor.place(index, anchor.position(index));
+        let position = anchor.position(index);
+        let edge = self.edge(index, position);
+        if row == anchor.row && anchor.into + edge >= f64::from(index.height(row)) {
+            anchor.place(index, position, edge);
             self.anchor.set(anchor);
         }
     }
@@ -269,7 +357,7 @@ impl Anchoring {
     pub(super) fn count_changed(&self, index: &HeightIndex, position: f64) {
         let mut anchor = self.anchor.get();
         if anchor.row >= index.len() {
-            anchor.place(index, position);
+            anchor.place(index, position, self.edge(index, position));
             self.anchor.set(anchor);
         }
         let called = self.row_calls.get_untracked() != self.calls_seen.get();
@@ -294,7 +382,7 @@ impl Anchoring {
         self.owed.get();
     }
 
-    /// A row call asks for row `row`, whose top lies at `top` dp: the view goes there next.
+    /// A row call asks for row `row`: the view goes to `top` dp ([`Anchoring::called_top`]) next.
     pub(super) fn call_row(&self, row: usize, top: f32) {
         self.goal.set(Some(RowGoal { row, top }));
         self.row_calls.update(|n| *n = n.wrapping_add(1));
@@ -328,19 +416,20 @@ impl Anchoring {
     }
 
     /// Moves the view so that the anchor has the place on screen it was noted at, and so that a
-    /// row call's row is the target. `index` gives the borrow for each read: none is held while
-    /// the view is moved.
-    pub(super) fn correct(&self, index: &RefCell<HeightIndex>) {
+    /// row call's row is the target. `room` is what the content inset adds to the rows' length, in
+    /// dp: the range ends that much later, so without it a list at its end was thrown back by the
+    /// bars over it. `index` gives the borrow for each read: none is held while the view is moved.
+    pub(super) fn correct(&self, index: &RefCell<HeightIndex>, room: f32) {
         let (by, content, goal) = {
             let index = index.borrow();
             self.note(&index);
             let goal = self.goal.get().map(|g| RowGoal {
-                top: index.top(g.row) as f32,
+                top: self.called_top(&index, g.row),
                 ..g
             });
             let anchor = self.anchor.get();
             let by = anchor.position(&index) as f32 - anchor.offset;
-            (by, (index.total() as f32).min(MAX_DP), goal)
+            (by, (index.total() as f32 + room).min(MAX_DP), goal)
         };
         if by == 0.0 && goal.is_none() {
             return;
@@ -360,7 +449,8 @@ impl Anchoring {
         let mut anchor = self.anchor.get();
         anchor.offset = offset;
         if (anchor.position(index) - f64::from(offset)).abs() > rounding(offset) {
-            anchor.place(index, f64::from(offset));
+            let position = f64::from(offset);
+            anchor.place(index, position, self.edge(index, position));
         }
         self.anchor.set(anchor);
     }

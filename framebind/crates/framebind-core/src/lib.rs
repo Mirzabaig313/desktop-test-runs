@@ -25,6 +25,7 @@ mod activation;
 mod animation;
 mod announce;
 mod app;
+mod autofill;
 mod canvas;
 mod cursor;
 mod density;
@@ -71,6 +72,7 @@ pub use animation::{
 };
 pub use announce::{Urgency, announce};
 pub use app::{App, FrameOutput, reveal_focus_again, wipe_sensitive};
+pub use autofill::{AutofillField, AutofillHint, AutofillId};
 pub use canvas::{
     MAX_PAINTER_IMAGES, MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS, MAX_POLYLINE_POINTS, PaintRect,
     Painter,
@@ -83,7 +85,7 @@ pub use fling::{
     FlingAxis, FlingConfig, FlingCurve, FlingId, FlingSample, FlingState, HostFling,
     MAX_HOST_FLINGS, host_fling,
 };
-pub use focus_handle::FocusHandle;
+pub use focus_handle::{FocusHandle, FocusTo, move_focus, move_focus_or_else};
 pub use gesture::{Axis, DOUBLE_TAP_NS, LONG_PRESS_MS, PanEvent, PanPhase};
 pub use glass_level::GlassLevel;
 pub use glass_material::GlassMaterial;

@@ -4,7 +4,7 @@
 
 use super::super::Renderer;
 use super::super::atlas::Atlases;
-use super::super::leak::leaked_by;
+use super::super::owed;
 use super::{atlas_uploads, draw_image, metal_or_skip, surface};
 use crate::backend::{Atlas, TextureUpload, wiped_by};
 use crate::color::Rgba;
@@ -113,10 +113,10 @@ fn a_failed_drop_wait_wipes_nothing() {
     };
     draw_image(&mut renderer, &Scene::default(), atlas_uploads(), CLEAR);
     // The seam releases once and drops the renderer, whose `Drop` then does nothing more.
-    let mut wiped = 0;
-    let leaked = leaked_by(|| wiped = wiped_by(move || renderer.drop_after_failed_wait()));
+    let wiped = wiped_by(move || renderer.drop_after_failed_wait());
     assert_eq!(wiped, 0);
-    assert_eq!(leaked, 3, "the target and two atlas textures");
+    let kept = "the target and two atlas textures, the ring and one staging buffer";
+    assert_eq!(owed::waiting(), (3, 2), "{kept}");
 }
 
 #[test]
@@ -185,18 +185,17 @@ fn drop_clears_the_target_texture() {
 }
 
 /// When the clear cannot run to an end, the buffers are still wiped (the GPU is idle) and the
-/// textures are left as they are, handed to a leak: the target's and both atlases'.
+/// textures are kept as they are for the next renderer: the target's and both atlases'.
 #[test]
-fn a_failed_clear_wipes_buffers_and_leaks_textures() {
+fn a_failed_clear_wipes_buffers_and_keeps_textures() {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(16))) else {
         return;
     };
     draw_image(&mut renderer, &Scene::default(), atlas_uploads(), DRAWN);
     let target = renderer.target_texture();
-    let mut wiped = 0;
-    let leaked = leaked_by(|| wiped = wiped_by(move || renderer.drop_after_failed_clear()));
+    let wiped = wiped_by(move || renderer.drop_after_failed_clear());
     assert_eq!(wiped as u64, RING_BYTES + KEEP_STAGING_BYTES + 4 * 16 * 16);
-    assert_eq!(leaked, 3, "the target and two atlas textures");
+    assert_eq!(owed::waiting(), (3, 0), "the target and two atlas textures");
     let Some(mut reader) = metal_or_skip(|| Renderer::new(surface(16))) else {
         return;
     };
@@ -207,10 +206,11 @@ fn a_failed_clear_wipes_buffers_and_leaks_textures() {
 }
 
 #[test]
-fn a_clean_drop_leaks_no_texture() {
+fn a_clean_drop_keeps_no_texture() {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(16))) else {
         return;
     };
     draw_image(&mut renderer, &Scene::default(), atlas_uploads(), DRAWN);
-    assert_eq!(leaked_by(move || drop(renderer)), 0);
+    drop(renderer);
+    assert_eq!(owed::waiting(), (0, 0));
 }

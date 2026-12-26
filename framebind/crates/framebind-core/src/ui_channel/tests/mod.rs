@@ -604,6 +604,7 @@ fn config() -> InputConfig {
         capitalize: Capitalize::Sentences,
         read_only: false,
         copy_allowed: true,
+        autofill: None,
     }
 }
 

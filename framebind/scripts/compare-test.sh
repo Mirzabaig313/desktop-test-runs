@@ -775,6 +775,21 @@ check summary-per-frame-beyond "$(srow w2_cpu_ms_per_frame "$s_same" | awk -F' [
 wid="$(printf '%s\n' "$hdr"; rows twin page:widgets present_avg_ms 8 8 8; rows gallery page:widgets present_avg_ms 9 9 9; rows twin rest frames 0 0 0; rows gallery rest frames 5 5 5)"
 s_wid="$(summarise <<<"$wid")"
 check summary-dialog-layer "$(srow present_avg_ms "$s_wid" | awk -F' [|] ' '{ print $8 }')" "design differs: dialog layer |"
+# page:refresh: the gallery's stepped spinner against an indicator that draws every frame.
+ref="$(printf '%s\n' "$hdr"
+  rows compose page:refresh frames 1900 1900 1900; rows gallery page:refresh frames 700 700 700
+  rows compose page:refresh present_avg_ms 8 8 8; rows gallery page:refresh present_avg_ms 30 30 30
+  rows compose page:refresh missed_refreshes 0 0 0; rows gallery page:refresh missed_refreshes 90 90 90
+  rows compose page:refresh cpu_ms_per_frame 3 3 3; rows gallery page:refresh cpu_ms_per_frame 4 4 4
+  rows compose page:refresh cpu_ticks 500 500 500; rows gallery page:refresh cpu_ticks 200 200 200)"
+s_ref="$(summarise <<<"$ref")"
+for m in present_avg_ms missed_refreshes cpu_ms_per_frame; do
+  check "summary-refresh-$m" "$(srow "$m" "$s_ref" | awk -F' [|] ' '{ print $8 }')" "design differs: stepped against every frame |"
+done
+check summary-refresh-cpu "$(srow cpu_ticks "$s_ref" | awk -F' [|] ' '{ print $8 }')" "design differs: frames drawn |"
+ref_same="$(printf '%s\n' "$hdr"; rows compose page:refresh cpu_ticks 500 500 500; rows gallery page:refresh cpu_ticks 200 200 200)"
+check summary-refresh-cpu-same-frames "$(srow cpu_ticks "$(summarise <<<"$ref_same")" | awk -F' [|] ' '{ print $8 }')" "ahead; design differs: stepped against every frame |"
+check summary-mixed-judged "$(srow present_avg_ms "$(summarise <<<"${ref//page:refresh/page:mixed}")" | awk -F' [|] ' '{ print $8 }')" "behind |"
 check summary-rest-frames "$(srow frames "$s_wid" | awk -F' [|] ' '{ print $8 }')" "behind |"
 plug="$(printf '%s\n' "$hdr"; rows twin page:plugins cpu_ticks 10 10 10; rows gallery page:plugins cpu_ticks 50 50 50)"
 check summary-plugins-note "$(srow cpu_ticks "$(summarise <<<"$plug")" | awk -F' [|] ' '{ print $8 }')" "behind; plugin channel against direct calls |"
@@ -1184,6 +1199,67 @@ check images-compose-launch "$(grep -c "^shell am start -W -n $(app_pkg compose)
 check images-compose-log-read "$(grep -c '^logcat -d -T 11-16 16:57:13.000 -s ComposeTwin:I$' "$work/log") $(grep -c 'Framebind:I' "$work/log" || true)" "1 0"
 check images-compose-rows "$(awk -F '\t' '$2 == "compose" && $6 ~ /^images_/ { printf "%s=%s ", $6, $7 }' "$RAW")" \
   "images_lines=3 images_decodes=40 images_evictions=3 images_decode_p50_us=4000 images_decode_p95_us=9500 images_bytes_held_max=6291456 "
+
+# page:mixed, page:refresh, page:grid and page:sections (2026-12-26): the Lists page's screens. The
+# gallery is opened by two labels, "Lists" on Home and the screen's row; the Compose twin through
+# `--es open <name>`; the platform-views and Flutter twins have none. The dump must hold the first
+# note, row, tile or header (for the grid also "Tile 9": the Lists page itself has a "Tile 1").
+# Mixed, grid and sections get page:list's ten flings; refresh ten pulls
+# from 30% to 70% of the height.
+lists_pages="mixed refresh grid sections"
+check lists-attrs "$(for p in $lists_pages; do page_attrs "$p"; done | tr '\n' ',')" \
+  "Mixed 40 input_list 10 0 1,Refresh 40 input_refresh 10 1 0,Grid 40 input_list 10 0 1,Sections 40 input_list 10 0 1,"
+check lists-row-labels "$(for p in $lists_pages list images; do lists_row_label "$p"; done | tr '\n' ',')" "Mixed heights,Pull to refresh,Grid,Sections,"
+check lists-report-value "$(for p in $lists_pages; do gallery_report_value "page:$p"; page_lab_key "$p"; done | tr '\n' ' ')" "report=0 report=0 report=0 report=0 "
+check lists-scenarios "$(for p in $lists_pages; do scenario_list "page:$p"; default_runs "page:$p"; done | tr '\n' ' ')" "page:mixed 5 page:refresh 5 page:grid 5 page:sections 5 "
+check lists-not-in-all "$(scenario_list all | tr ' ' '\n' | grep -cE '^page:(mixed|refresh|grid|sections)$' || true)" 0
+# What the run sends for each page: the drags of the window.
+list_flings="$(for _ in 1 2 3 4 5 6 7 8 9 10; do printf 'input swipe 634 2067 634 689 100,'; done)"
+refresh_pulls="$(for _ in 1 2 3 4 5 6 7 8 9 10; do printf 'input swipe 634 826 634 1929 400,'; done)"
+d_home="$fx/handmade-ui-dump-home-lists-gallery.xml"
+d_lists="$fx/handmade-ui-dump-lists-gallery.xml"
+RAW="$work/lists.tsv"
+for p in $lists_pages; do
+  check "$p-apps" "$(APPS="gallery compose" status check_heavy_page_apps "page:$p") $(APPS="gallery compose" status check_third_app "page:$p")" "yes yes"
+  check "$p-views-twin-refused" "$(APPS="gallery twin" status check_heavy_page_apps "page:$p" 2>"$work/refused") $(grep -c "platform-views twin has no Lists screens; page:$p runs against Compose" "$work/refused")" "no 1"
+  check "$p-flutter-refused" "$(APPS="gallery flutter" status check_third_app "page:$p" 2>"$work/refused") $(grep -c "Flutter twin has no Lists screens; page:$p runs against Compose" "$work/refused")" "no 1"
+  d_page="$fx/handmade-ui-dump-$p-gallery.xml"
+  # The row's middle on the Lists page, and what the ten inputs are.
+  case "$p" in mixed) row_y=534 ;; refresh) row_y=758 ;; grid) row_y=982 ;; sections) row_y=1206 ;; esac
+  if [ "$p" = refresh ]; then want_moves="$refresh_pulls"; else want_moves="$list_flings"; fi
+  # The gallery: no lab key, the two taps, the check, ten inputs, one window.
+  : >"$RAW"
+  reset_fake
+  setn clock4 8000
+  : >"$work/renderer"
+  FAKE_WINDOW="$wg"
+  FAKE_DUMP_SEQ="$d_home $d_lists $d_page"
+  CLOCK_OFFSET=289983602
+  use_app gallery
+  run_scenario "page:$p" gallery 1
+  check "$p-gallery-launch" "$(grep -c '^shell setprop debug.framebind.renderer report=0$' "$work/log") $(grep -c -- '--es open' "$work/log" || true) $RENDERER_PROP_SET|$(command cat "$work/renderer")" "1 0 0|"
+  check "$p-gallery-taps" "$(grep -oE 'input tap [0-9]+ [0-9]+' "$work/log" | tr '\n' ',')" "input tap 633 2028,input tap 633 $row_y,"
+  check "$p-gallery-moves" "$(grep -oE 'input swipe [0-9 ]+[0-9]' "$work/log" | tr '\n' ',') $(unchecked_inputs)" "$want_moves 0"
+  check "$p-gallery-rows" "$(awk -F '\t' '$6 == "frames" { print $7 }' "$RAW") $(awk -F '\t' -v sc="page:$p" '$5 != sc' "$RAW" | wc -l | tr -d ' ') $(grep -c 'w2_' "$RAW" || true)" "2023 0 0"
+  # The tap opened nothing: the run stops before any swipe, with the property cleared.
+  reset_fake
+  setn clock4 8000
+  FAKE_DUMP_SEQ="$d_home $d_lists $d_lists"
+  check "$p-missing-stops" "$(status run_scenario "page:$p" gallery 1 2>"$work/refused") $(grep -c 'screen is not shown' "$work/refused") $(grep -c 'input swipe' "$work/log" || true)|$(command cat "$work/renderer")" "no 1 0|"
+  # The Compose twin: the intent extra, no property and no tap.
+  : >"$RAW"
+  reset_fake
+  setn clock4 8000
+  FAKE_WINDOW="$wt"
+  FAKE_DUMP_SEQ="$d_page"
+  CLOCK_OFFSET="$(parse_clock_offset < <(section clock-before "$wt"))"
+  LAYER_OVERRIDE_COMPOSE="compose layer#1"
+  use_app compose
+  run_scenario "page:$p" compose 1
+  check "$p-compose-launch" "$(grep -c "^shell am start -W -n $(app_pkg compose)/.MainActivity --es open $p\$" "$work/log") $(grep -c 'setprop\|getprop debug.framebind\|input tap' "$work/log" || true)" "1 0"
+  check "$p-compose-moves" "$(grep -oE 'input swipe [0-9 ]+[0-9]' "$work/log" | tr '\n' ',')" "$want_moves"
+done
+FAKE_DUMP_SEQ=""
 
 # An A/B stage arm (2026-12-19), as battery-ab.sh's: `gallery:<key>=<value>` in --apps is the
 # gallery with that renderer switch added to its value in every scenario; the app column stays

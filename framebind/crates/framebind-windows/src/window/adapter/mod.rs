@@ -29,6 +29,7 @@ use crate::held_backend::{Release, hold};
 use crate::input::WindowsInput;
 use crate::input::keyboard::KeyboardEvents;
 use crate::input::pointer::PointerEvents;
+use crate::settings::{Readings, WindowsSettings};
 use framebind_core::Cursor;
 
 #[cfg(test)]
@@ -57,6 +58,10 @@ pub(crate) trait ClientCalls<W> {
     fn wait_released(&self, release: &Release);
     /// The process's CPU time in ticks of 10 ms, `None` when it cannot be read.
     fn cpu_ticks(&self) -> Option<u64>;
+    /// The system's settings as read now (`crate::settings`); nothing read by default.
+    fn read_settings(&self) -> Readings {
+        Readings::default()
+    }
 }
 
 /// The app's client of one window (module docs).
@@ -72,19 +77,22 @@ pub(crate) struct DriverClient<W: SurfaceWindow, C> {
     check: Option<CheckRun>,
     /// Whether the window was asked to show.
     shown: bool,
-    /// The exit code of a start that failed, which the close gives the driver.
-    failed: Option<i32>,
+    /// The exit code the close gives the driver, once the app is to end: a start that failed, or
+    /// the end of the session.
+    ends_with: Option<i32>,
 }
 
 impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
     /// The client of `window`, whose backends `calls` makes in `order`.
+    /// The system's settings are written into the app before its first size.
     pub(crate) fn new(
-        driver: Driver<W, WindowsInput>,
+        mut driver: Driver<W, WindowsInput>,
         window: W,
         calls: C,
         order: StartOrder,
         check: Option<CheckRun>,
     ) -> DriverClient<W, C> {
+        WindowsSettings::of(calls.read_settings()).apply(&mut driver);
         DriverClient {
             driver,
             window: Some(window),
@@ -93,7 +101,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
             release: None,
             check,
             shown: false,
-            failed: None,
+            ends_with: None,
         }
     }
 
@@ -121,7 +129,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
             Err(refusal) => {
                 // A fixed word, never the error's text.
                 errors(&format!("render_error={}", refusal.kind()));
-                self.failed.get_or_insert(NO_DEVICE_EXIT_CODE);
+                self.ends_with.get_or_insert(NO_DEVICE_EXIT_CODE);
                 self.calls.no_backend();
                 (NextWake::Unchanged, WindowAsk::Close)
             }
@@ -148,6 +156,20 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
             self.driver.foreground(false);
         }
         next
+    }
+
+    /// The plugins are closed, with their bounded wait, before Windows ends the process. The rest
+    /// of the close waits for the render thread with no bound, so it is not done here: the deadline
+    /// asked for comes to the loop at once, and its answer asks for the close.
+    fn session_ended(&mut self) -> Answer {
+        // Windows can end the process as soon as `WM_ENDSESSION` is answered: the mask, the wipe
+        // and the purge come now, not at the next wake.
+        if !self.driver.is_suspended() {
+            self.driver.foreground(false);
+        }
+        self.driver.core.close_plugins();
+        self.ends_with.get_or_insert(CLOSED_EXIT_CODE);
+        Answer::new(NextWake::Deadline { delay_ms: 0 }, WindowAsk::Nothing)
     }
 
     /// One step of the check run: its lines, and its timer again or the close.
@@ -178,7 +200,17 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
                 (self.driver.input(wanted, now_ns), WindowAsk::Nothing)
             }
             WindowEvent::Check => (NextWake::Unchanged, self.check_step()),
+            WindowEvent::SettingsChanged => {
+                let settings = WindowsSettings::of(self.calls.read_settings());
+                let changed = settings.apply(&mut self.driver);
+                (self.driver.input(changed, now_ns), WindowAsk::Nothing)
+            }
+            WindowEvent::LowMemory => {
+                let wanted = self.driver.core.clear_text_caches();
+                (self.driver.input(wanted, now_ns), WindowAsk::Nothing)
+            }
             WindowEvent::CloseAsked => (NextWake::Unchanged, WindowAsk::Close),
+            WindowEvent::SessionEnded => return self.session_ended(),
         };
         self.answer(next, ask)
     }
@@ -236,6 +268,10 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         self.driver.core.cursor()
     }
 
+    fn title_dark(&self) -> Option<bool> {
+        Some(self.driver.core.page_dark())
+    }
+
     fn take_clipboard(&mut self) -> ClipRequests {
         std::mem::take(&mut self.driver.shell_input.clipboard)
     }
@@ -260,24 +296,30 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
     }
 
     /// The backend dropped on the render thread while this thread lets the messages sent to it
-    /// run (`crate::held_backend`), then the driver's finish, which closes the plugin queue and stops
-    /// the render thread, now empty.
+    /// run (`crate::held_backend`), then the driver's finish, which closes the plugins (with a
+    /// bounded wait for their platform halves) and stops the render thread, now empty.
     fn close(mut self: Box<Self>) -> i32 {
+        // The background sequence first (desktop spec §14.7): masked, wiped and purged, unless
+        // the app is there already.
+        if !self.driver.is_suspended() {
+            self.driver.foreground(false);
+        }
         if let Some(release) = self.release.take()
             && !release.is_released()
         {
             self.driver.core.surface_call(release.drop_call());
             self.calls.wait_released(&release);
         }
-        self.driver.finish(self.failed.unwrap_or(CLOSED_EXIT_CODE));
+        self.driver
+            .finish(self.ends_with.unwrap_or(CLOSED_EXIT_CODE));
         self.driver.exit_code().unwrap_or(CLOSED_EXIT_CODE)
     }
 }
 
 impl<W: SurfaceWindow, C> DriverClient<W, C> {
-    /// `ask`, or the close once the app has an exit code or its start failed.
+    /// `ask`, or the close once the app is to end.
     fn answer(&self, next: NextWake, ask: WindowAsk) -> Answer {
-        let ending = self.failed.is_some() || self.driver.exit_code().is_some();
+        let ending = self.ends_with.is_some() || self.driver.exit_code().is_some();
         Answer::new(next, if ending { WindowAsk::Close } else { ask })
     }
 }

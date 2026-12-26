@@ -17,6 +17,9 @@ pub(super) const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 /// The prefix of a request line's name.
 pub(super) const REQUEST_PREFIX: &str = "request-";
 
+/// The unsent request line whose fault is a header; every other one's is its path.
+pub(super) const UNSENT_EXPECT: &str = "unsent-expect";
+
 /// The prefix of an unsent request line's name.
 pub(super) const UNSENT_PREFIX: &str = "unsent-";
 
@@ -147,17 +150,26 @@ fn head_of(bytes: &[u8]) -> (u8, String, u16, String) {
 }
 
 #[test]
-fn every_unsent_vector_is_refused_as_a_path() {
+fn every_unsent_vector_is_refused_by_its_fault() {
     let config = vector_config();
     let unsent: Vec<_> = lines()
         .into_iter()
         .filter(|(name, _)| name.starts_with(UNSENT_PREFIX))
         .collect();
-    assert_eq!(unsent.len(), 6);
+    assert_eq!(unsent.len(), 7);
     for (name, hex) in unsent {
         let bytes = from_hex(hex);
         let (method, host, port, path) = head_of(&bytes);
         assert_eq!(method, 0, "{name} is a GET");
+        let expect = [(
+            "Expect".to_owned(),
+            Zeroizing::new("100-continue".to_owned()),
+        )];
+        let (headers, fault) = if name == UNSENT_EXPECT {
+            (&expect[..], RequestFault::Header)
+        } else {
+            (&[][..], RequestFault::Path)
+        };
         // The whole line is that GET under the default configuration and nothing more, written
         // as if no check ran.
         let unchecked = Checked {
@@ -165,7 +177,7 @@ fn every_unsent_vector_is_refused_as_a_path() {
             host: &host,
             port,
             path: &path,
-            headers: &[],
+            headers,
             kept: &[],
             body: None,
             connect_timeout_ms: config.connect_timeout_ms,
@@ -178,12 +190,12 @@ fn every_unsent_vector_is_refused_as_a_path() {
         } else {
             format!("https://{host}:{port}{path}")
         };
-        let request = request_to(Method::Get, &url);
-        assert_eq!(
-            encoded(&request, &config),
-            Err(RequestFault::Path),
-            "{name}"
-        );
+        let request = headers
+            .iter()
+            .fold(request_to(Method::Get, &url), |request, (name, value)| {
+                header(request, name, value)
+            });
+        assert_eq!(encoded(&request, &config), Err(fault), "{name}");
     }
 }
 

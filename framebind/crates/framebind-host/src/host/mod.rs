@@ -35,6 +35,7 @@ pub use key_input::TypingField;
 use touch_input::ObscuredFilter;
 pub use touch_input::PointerSample;
 
+mod autofill;
 mod background;
 mod desktop_input;
 pub mod event_time;
@@ -42,6 +43,7 @@ mod hover_input;
 pub mod init;
 mod key_input;
 mod pictures;
+mod plugins;
 pub mod touch_input;
 pub mod viewport;
 
@@ -274,6 +276,8 @@ pub struct HostCore {
     keep_pictures_in_background: bool,
     /// The app's wake hook ([`HostCore::set_wake`]), which each render thread gets too.
     wake: Option<Wake>,
+    /// [`HostCore::close_plugins`] ran.
+    plugins_closed: bool,
     /// A lock's purge waits for its frame, its request taken by the text-kept move.
     lock_purge_owed: bool,
     /// Drops obscured touches unless the app accepts them ([`AppConfig::accept_obscured_touches`]).
@@ -304,8 +308,8 @@ impl HostCore {
     /// With [`ShellPlugins::Queue`] and no half registered, the [`QueueNative`] queue is the
     /// app's native side and its wake the app's wake hook, as before platform halves existed.
     /// Otherwise a router is: each registered half's channel goes to that half
-    /// ([`AppConfig::platform_half`]; refusals and the count logged as fixed lines), every
-    /// other channel to the queue with `Queue`, or nowhere with [`ShellPlugins::None`] (a call
+    /// ([`AppConfig::platform_half`]; refusals and the count logged as fixed lines, nothing for
+    /// an app that registered none), every other channel to the queue with `Queue`, or nowhere with [`ShellPlugins::None`] (a call
     /// answered `Missing` at once); the wake stays the queue's with `Queue`, and is none with
     /// `None` until the shell sets one ([`HostCore::set_wake`]). Either way the calls the root
     /// view's build held are sent here, in call order.
@@ -401,6 +405,7 @@ impl HostCore {
             keep_text_in_background,
             keep_pictures_in_background,
             wake: app_wake,
+            plugins_closed: false,
             lock_purge_owed: false,
             obscured,
             obscured_buttons,
@@ -418,12 +423,6 @@ impl HostCore {
     /// What the app asked of the renderer, for each backend this host's surface makes.
     pub fn renderer_config(&self) -> RendererConfig {
         self.renderer
-    }
-
-    /// The app's plugin queue, handed to the platform side: the host's pump thread waits on it,
-    /// and replies and events go to its bridge from any thread.
-    pub fn plugin_native(&self) -> Arc<QueueNative> {
-        Arc::clone(&self.plugins)
     }
 
     /// Runs the plugin replies and events, then the `ui_channel` values, waiting for the UI
@@ -459,14 +458,6 @@ impl HostCore {
         }
         self.app.set_wake(Arc::clone(&wake));
         self.wake = Some(wake);
-    }
-
-    /// Before the app takes the bridge's inbox: a platform half's reply after this asks a
-    /// wake again (see `plugin_halves`, "The wake"). An atomic store: no heap.
-    fn clear_owed_wake(&self) {
-        if let Some(halves) = &self.halves {
-            halves.clear_owed();
-        }
     }
 
     /// Starts drawing to a new surface with `backend` (created at `size`).
@@ -976,6 +967,11 @@ impl HostCore {
         self.density
     }
 
+    /// The surface's size in physical px, as last attached or resized; 0 by 0 before any.
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
     /// The time of the last frame asked for, in ns on the frame clock; 0 before any.
     pub fn last_frame_ns(&self) -> i64 {
         self.last_frame_ns
@@ -1378,20 +1374,6 @@ impl HostCore {
             .is_none_or(|d| d.saturating_sub(now_ns) >= STATS_PERIOD_NS);
         if !wants_next && gap_is_rest {
             self.reset_stats();
-        }
-    }
-}
-
-impl Drop for HostCore {
-    /// Closes the plugin queue: the host's pump thread wakes and finds it closed, what is queued
-    /// is dropped, and pending calls end with `HostGone`. The queue and its bridge live on while
-    /// a platform handle holds them, refusing everything. Then closes the platform halves'
-    /// router, which waits for no thread: a half's call still running keeps its thread until it
-    /// returns, and its reply is dropped.
-    fn drop(&mut self) {
-        self.plugins.close();
-        if let Some(halves) = &self.halves {
-            halves.close();
         }
     }
 }

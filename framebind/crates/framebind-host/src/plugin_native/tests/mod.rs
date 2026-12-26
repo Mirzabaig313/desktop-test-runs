@@ -475,3 +475,68 @@ fn reply_result_maps_every_status() {
     assert_eq!(message.chars().count(), 256);
     assert_eq!(message, "é".repeat(256));
 }
+
+/// How many blocking calls the round trip below makes, one after another, as the HTTPS lab's
+/// run does.
+const ROUND_TRIPS: usize = 10;
+
+/// The size of each reply below: the HTTPS lab's small body.
+const MIB: usize = 1 << 20;
+
+/// The Android path of a blocking call without JNI: a worker's calls on a sensitive channel go
+/// through the queue to a pump thread, which hands each call's id to a plugin thread, which
+/// answers 1 MiB through the bridge (as `nativePluginReply` does from `plugin-bg`). This thread,
+/// the UI thread, runs no delivery and no frame until the worker is done: each reply reaches
+/// its caller from the replying thread and leaves nothing for a delivery to run.
+#[test]
+fn blocking_replies_reach_their_caller_from_the_replying_thread_with_no_delivery() {
+    let (mut app, native) = native_app();
+    let bridge = app.plugin_bridge();
+    let blocking = app.update(|| SECRET.blocking());
+    let (to_plugin, calls) = mpsc::channel::<u64>();
+    let pump = {
+        let native = Arc::clone(&native);
+        thread::spawn(move || {
+            while let Some(bytes) = native.wait() {
+                if let Some(id) = call_id(&bytes) {
+                    to_plugin.send(id).expect("the plugin thread listens");
+                }
+            }
+        })
+    };
+    let (answered, ui_waits) = mpsc::channel::<bool>();
+    let plugin = thread::spawn(move || {
+        for id in calls {
+            let waits = bridge.reply(id, Ok(vec![7; MIB]));
+            answered.send(waits).expect("the test listens");
+        }
+    });
+    let worker = thread::spawn(move || {
+        let token = CancelToken::new();
+        (0..ROUND_TRIPS)
+            .map(|_| {
+                blocking
+                    .call_with(0, vec![1], WAIT, &token)
+                    .map(|p| p.len())
+            })
+            .collect::<Vec<_>>()
+    });
+    let lengths = worker.join().expect("the worker returns");
+    assert_eq!(lengths, vec![Ok(MIB); ROUND_TRIPS], "every reply, whole");
+    let waits: Vec<bool> = (0..ROUND_TRIPS)
+        .map(|_| {
+            ui_waits
+                .recv_timeout(WAIT)
+                .expect("the plugin thread answered")
+        })
+        .collect();
+    assert_eq!(
+        waits,
+        vec![false; ROUND_TRIPS],
+        "no reply waits for the UI thread"
+    );
+    assert!(!app.plugin_work_pending(), "nothing left for a delivery");
+    native.close();
+    pump.join().expect("the pump ends");
+    plugin.join().expect("the plugin thread ends");
+}

@@ -3,9 +3,10 @@
 //! maintainer can try one on the phone.
 //!
 //! The text of every live update here is a fixed string of this file (a number only in the chip),
-//! so nothing a user typed leaves the app. The lock screen shows nothing unless the lock picker
-//! says otherwise (`LockScreen::Hidden` is the default). The card makes no plugin call until a
-//! button is tapped, and it asks for no frame at rest.
+//! so nothing a user typed leaves the app. Android's lock screen shows nothing unless the lock
+//! picker says otherwise (`LockScreen::Hidden` is the default); a platform that cannot hide a live
+//! update there shows its title and progress. The card makes no plugin call until a button is
+//! tapped, and it asks for no frame at rest.
 //!
 //! A Start button asks for the notification permission first and starts in the reply, so a phone
 //! that refuses starts nothing. "Advance every second" steps the bar from a thread of its own

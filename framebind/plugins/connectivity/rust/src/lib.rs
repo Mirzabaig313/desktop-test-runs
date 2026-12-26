@@ -21,13 +21,16 @@
 //!
 //! # Where no half is registered
 //!
-//! The Android host answers a call on a channel with no registered half with
-//! [`PluginError::Missing`], and so does a test with no fake platform half: there [`connectivity`]
-//! answers `Missing` and [`watch`] stays `None`. The Apple and desktop hosts of 0.1.0 carry no half
-//! of this plugin. The Apple and Linux hosts queue such a call with nothing to answer it, so the
-//! callback of [`connectivity`] does not run there and [`watch`] stays `None`. The Windows host
-//! starts no app: its `run` opens no window. An app treats `Missing` and `None` as "not known",
-//! never as "offline".
+//! On Android the platform half is the Kotlin class `ConnectivityPlugin`, which the app's activity
+//! lists. On any other platform it is a half written in Rust over [`platform`], which the app
+//! registers with `AppConfig::platform_half`. With none registered, each host answers this way:
+//!
+//! - The Android host answers a call with [`PluginError::Missing`], and so does a test with no fake
+//!   platform half: [`connectivity`] answers `Missing` and [`watch`] stays `None`.
+//! - The Apple, Windows and Linux hosts queue the call with nothing to answer it: the callback of
+//!   [`connectivity`] does not run and [`watch`] stays `None`.
+//!
+//! An app treats `Missing` and `None` as "not known", never as "offline".
 //!
 //! # What leaves the app
 //!
@@ -38,6 +41,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod platform;
 mod wire;
 
 use framebind_core::plugin::{CallHandle, Channel, PluginError};
@@ -119,7 +123,9 @@ pub fn connectivity(
 /// so it is filled without waiting for a change. A change event always wins: the answer to the
 /// first ask fills the signal only while it is still `None`, so an answer that arrives after a
 /// change never puts an older state back. An event or an answer that does not decode leaves the
-/// signal as it is. Where no half is registered the signal stays `None`.
+/// signal as it is. Where no half is registered the signal stays `None`. While the platform does
+/// not know the state, no event comes and the signal keeps its last value, though a call of
+/// [`connectivity`] then answers [`PluginError::Missing`].
 ///
 /// The signal belongs to the current scope; the listener and the ask belong to the scope that
 /// `Channel::listen` and `Channel::call` choose (inside a handler, the scope the handler was made

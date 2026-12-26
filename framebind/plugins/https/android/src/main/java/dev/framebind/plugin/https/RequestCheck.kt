@@ -11,11 +11,14 @@ internal object RequestCheck {
     private const val SCHEME = "https://"
 
     /**
-     * The request headers the platform's HTTP stack writes itself from the URL and the body; a
-     * request that sets one could say something else than what is sent. Lower case.
+     * The request headers only the platform's HTTP stack may write, in lower case. It makes the
+     * first four from the URL and the body, and a request that sets one could say something else
+     * than what is sent. `Expect` is refused on every platform alike: after a server's 417 to it,
+     * the Linux half's libcurl sends the request again, its body included, and no app needs it.
+     * Rust twin `FRAMING_HEADERS`.
      */
     private val FRAMING_HEADERS =
-        listOf("host", "content-length", "transfer-encoding", "connection")
+        listOf("host", "content-length", "transfer-encoding", "connection", "expect")
 
     /** The header a request with a body carries. */
     private const val CONTENT_TYPE = "content-type"

@@ -4,7 +4,7 @@
 
 use framebind_core::{Key, KeyEvent, Modifiers};
 
-use super::{character_event, key_of, system_character_event};
+use super::{VK_PACKET, character_event, key_of, system_character_event};
 use crate::messages::character::{
     CharacterStep, Characters, WM_CHAR, WM_DEADCHAR, WM_SYSCHAR, WM_SYSDEADCHAR,
 };
@@ -28,6 +28,8 @@ pub(crate) enum KeyStep {
 #[derive(Debug)]
 pub(crate) struct KeyRoute {
     drops: bool,
+    /// The last key pressed was `VK_PACKET`: its character is text a program sent.
+    sent: bool,
     characters: Characters,
 }
 
@@ -35,6 +37,7 @@ impl KeyRoute {
     pub(crate) fn new() -> KeyRoute {
         KeyRoute {
             drops: false,
+            sent: false,
             characters: Characters::new(),
         }
     }
@@ -56,10 +59,17 @@ impl KeyRoute {
         eaten: bool,
     ) -> KeyStep {
         self.drops = eaten && !message.released;
+        if !message.released {
+            self.sent = message.virtual_key == VK_PACKET;
+        }
         if eaten {
             return KeyStep::Stop;
         }
         if message.released {
+            return KeyStep::PassOn;
+        }
+        if self.sent {
+            // No key: Windows makes its character next.
             return KeyStep::PassOn;
         }
         match key_of(message.virtual_key, mods, base) {
@@ -83,6 +93,9 @@ impl KeyRoute {
     /// driver's field keys make it a shortcut there and no text (`crate::input::FIELD_KEYS`), so
     /// when no shortcut takes it, `App::key_event` answers false and it goes to Windows, where
     /// Alt+Space opens the window menu.
+    ///
+    /// A character a program sent is text with no modifier. The user may still hold the keys that
+    /// started a password manager, and Ctrl with an `a` or a `v` would select or paste.
     pub(crate) fn character(
         &mut self,
         msg: u32,
@@ -105,6 +118,11 @@ impl KeyRoute {
             } => KeyStep::App(if system {
                 system_character_event(character, mods, repeat)
             } else {
+                let mods = if self.sent {
+                    Modifiers::default()
+                } else {
+                    mods
+                };
                 character_event(character, mods, repeat)
             }),
             CharacterStep::Waiting => KeyStep::Stop,
@@ -122,6 +140,7 @@ impl KeyRoute {
     /// release nor the half's partner is coming.
     pub(crate) fn clear(&mut self) {
         self.drops = false;
+        self.sent = false;
         self.characters.forget();
     }
 }

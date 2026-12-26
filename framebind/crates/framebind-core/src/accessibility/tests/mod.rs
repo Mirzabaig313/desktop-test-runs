@@ -557,6 +557,51 @@ fn extra_actions_are_buttons_after_the_children() {
     assert_eq!(node(&update, row_id).children(), children);
 }
 
+/// An action whose label is empty is not in the tree, so a request for it, or for one a service
+/// read before, runs nothing; the others keep their ids.
+#[test]
+fn unnamed_extra_actions_are_left_out() {
+    let ran = Rc::new(Cell::new(0));
+    let (out, r) = (Rc::new(Cell::new(None)), ran.clone());
+    let o = out.clone();
+    let mut app = App::new(painter(), move || {
+        move |cx: &mut BuildCx| {
+            let root = cx.element();
+            let row = cx.element();
+            cx.bind_layout(row, || sized(200.0, 48.0));
+            let named = signal(true);
+            let name = move || if named.get() { "Refresh" } else { "" }.to_owned();
+            cx.accessibility_action(row, name, move || r.set(r.get() + 1));
+            cx.accessibility_action(row, || "Archive".into(), || {});
+            cx.set_children(root, &[row]);
+            o.set(Some((row, named)));
+            root
+        }
+    });
+    let (row, named) = out.get().expect("built");
+    app.set_viewport(400, 600, 1.0);
+    assert!(app.frame(0).is_some());
+    let update = tree_of(&mut app);
+    let both = node_of(&app, &update, row).1.children().to_vec();
+    assert_eq!(both.len(), 2);
+
+    app.update(|| named.set(false));
+    let update = tree_of(&mut app);
+    assert_eq!(node_of(&app, &update, row).1.children(), &both[1..]);
+    assert!(update.nodes.iter().all(|(id, _)| *id != both[0]));
+    let asked = app.accessibility_action(accesskit::ActionRequest {
+        action: Action::Click,
+        target_tree: accesskit::TreeId::ROOT,
+        target_node: both[0],
+        data: None,
+    });
+    assert_eq!((asked, ran.get()), (false, 0));
+
+    app.update(|| named.set(true));
+    let update = tree_of(&mut app);
+    assert_eq!(node_of(&app, &update, row).1.children(), both, "back");
+}
+
 #[test]
 fn focus_maps_to_the_focused_node() {
     let out = Rc::new(Cell::new(None));
@@ -667,6 +712,7 @@ fn config(kind: InputKind) -> InputConfig {
         capitalize: Capitalize::None,
         read_only: false,
         copy_allowed: true,
+        autofill: None,
     }
 }
 

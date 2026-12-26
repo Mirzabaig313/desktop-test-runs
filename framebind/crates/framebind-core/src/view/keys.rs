@@ -2,9 +2,9 @@
 //! own menu shows ([`BuildCx::on_menu_key`]).
 
 use super::{BuildCx, owned};
-use crate::element::{ElementId, KeyHandler, MenuKeys};
+use crate::element::{ArrowHandler, ElementId, KeyHandler, MenuKeys, RareKeys};
 use crate::reactive::Memo;
-use crate::text_input::KeyEvent;
+use crate::text_input::{Key, KeyEvent};
 
 impl BuildCx<'_> {
     /// Offers `f` the keys that arrive while `e` or an element inside it has the focus, so a
@@ -42,6 +42,38 @@ impl BuildCx<'_> {
         drop(handler);
     }
 
+    /// Offers `f` each arrow key that is about to move the focus from inside a child of `e`, so a
+    /// container whose children lie in rows and columns says where the focus goes. `f` gets the
+    /// key ([`Key::Up`], [`Key::Down`], [`Key::Left`] or [`Key::Right`]) and the child of `e` that
+    /// holds the focus. It returns true when it takes the key, most often after
+    /// [`move_focus`](crate::move_focus); on false the focus moves in its usual order.
+    ///
+    /// It comes later than a claim ([`on_key`](Self::on_key)): a slider in a child keeps its
+    /// arrows, and inside a [focus group](Self::set_focus_group) they move from member to member
+    /// and never come here. From a text input only Up and Down come, when they leave the field.
+    /// The nearest container from the focus up is asked, and no other. It is not asked while `e`
+    /// is not shown or lies behind a shown [modal](crate::Semantics::modal) element.
+    ///
+    /// One handler per element: a later call replaces the earlier one, which is dropped.
+    pub fn on_arrow_key(
+        &mut self,
+        e: ElementId,
+        mut f: impl FnMut(Key, ElementId) -> bool + 'static,
+    ) {
+        let mut handler: Option<ArrowHandler> =
+            Some(Box::new(owned(move |(key, child): (Key, ElementId)| {
+                f(key, child)
+            })));
+        if let Some(element) = self.tree.borrow_mut().elements.get_mut(e) {
+            let keys = element
+                .rare_keys
+                .get_or_insert_with(Box::<RareKeys>::default);
+            std::mem::swap(&mut keys.arrow, &mut handler);
+        }
+        // The replaced (or refused) handler is dropped with no borrow held.
+        drop(handler);
+    }
+
     /// Offers `f` the keys that work a menu while the text input `field` has the focus and `shown`
     /// reads true, before the field and before Tab: so the menu a field opens is used from the
     /// keyboard, and the field keeps the focus and its selection. `f` returns true when it takes
@@ -68,12 +100,15 @@ impl BuildCx<'_> {
         shown: Memo<bool>,
         f: impl FnMut(KeyEvent) -> bool + 'static,
     ) {
-        let mut keys = Some(Box::new(MenuKeys {
+        let mut keys = Some(MenuKeys {
             shown,
             handler: Some(Box::new(owned(f))),
-        }));
+        });
         if let Some(element) = self.tree.borrow_mut().elements.get_mut(field) {
-            std::mem::swap(&mut element.menu_keys, &mut keys);
+            let rare = element
+                .rare_keys
+                .get_or_insert_with(Box::<RareKeys>::default);
+            std::mem::swap(&mut rare.menu, &mut keys);
         }
         // The replaced (or refused) handler is dropped with no borrow held.
         drop(keys);

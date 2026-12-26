@@ -104,6 +104,7 @@ fn field(cx: &mut BuildCx, runs: &Rc<Runs>) -> ElementId {
             capitalize: Capitalize::Sentences,
             read_only: false,
             copy_allowed: true,
+            autofill: None,
         })
         .with_on_menu(move |_| menu()),
     );

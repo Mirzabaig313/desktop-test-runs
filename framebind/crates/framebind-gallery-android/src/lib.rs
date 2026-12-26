@@ -29,6 +29,9 @@ fn lab_root(screen: LabScreen) -> Box<dyn View> {
         LabScreen::TransitionBlendedDim => LabStart::TransitionBlendedDim,
         LabScreen::Https => LabStart::Https,
         LabScreen::Images => LabStart::Images,
+        LabScreen::List | LabScreen::ListFlings => LabStart::List,
+        LabScreen::Text => LabStart::Text,
+        LabScreen::Fields => LabStart::Fields,
         _ => return Box::new(plain_gallery()),
     };
     start.root_with_looks(SOFT, GLASS, Layout::Soft)
@@ -39,8 +42,9 @@ framebind_android::app!(|| {
 
     // The gallery is the lab app: it reports GPU time and lets `debug.framebind.renderer` switch
     // renderer stages on a release build, and open on a lab frame with `open=s2`, `open=s3`,
-    // `open=s6`, `open=s7` or `open=s9`, on the HTTPS lab screen with `open=https`, or on the
-    // Images page with `open=images`
+    // `open=s6`, `open=s7` or `open=s9`, on the HTTPS lab screen with `open=https`, on the
+    // Images page with `open=images`, or on the List, Text or Fields page with `open=list`,
+    // `open=text` or `open=fields`
     // (`open=s7,dim=blend` for S7 with the navigator's dim drawn
     // as a blended black layer).
     AppConfig::new(plain_gallery)

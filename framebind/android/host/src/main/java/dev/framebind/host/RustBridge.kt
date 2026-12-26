@@ -300,6 +300,23 @@ object RustBridge {
     @JvmStatic external fun nativePaste(host: Long, text: String): Boolean
 
     /**
+     * Main thread. Writes the hinted fields that can be filled now to [out],
+     * [HostAutofill.FIELD_INTS] numbers each ([HostAutofill]'s `FIELD_*` slots: an id, a hint, an
+     * input type, a box in px and the focus; never a text or a length), as many as [out] holds and
+     * at most [HostAutofill.MAX_FIELDS]. How many it wrote; 0 for a dead [host].
+     */
+    @JvmStatic external fun nativeAutofillFields(host: Long, out: IntArray): Int
+
+    /**
+     * Main thread. The text the user's autofill service gives for the field [id]. True when the
+     * field took it, so a frame is wanted. Rust refuses it whole, with nothing changed and nothing
+     * logged, for an id no field on the screen has, a field that cannot be filled now, an app in
+     * the background, and a text that is empty, over 512 Ki UTF-16 units or not valid UTF-16. It
+     * wipes its own copies; [text] itself cannot be wiped.
+     */
+    @JvmStatic external fun nativeAutofill(host: Long, id: Int, text: String): Boolean
+
+    /**
      * The clipboard took the copy request with `serial`; a cut's text is deleted only now, so
      * a copy the system refused loses nothing. True when a field changed.
      */

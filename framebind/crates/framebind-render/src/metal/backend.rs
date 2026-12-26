@@ -270,7 +270,7 @@ impl Backend for MetalBackend {
         } = frame;
         let result = self.renderer.draw(&scene, uploads, clear);
         self.kept.keep(scene, clear);
-        result
+        self.with_failed_pictures(result)
     }
 
     fn purge(&mut self, purge: Purge) -> Result<(), RenderError> {
@@ -299,10 +299,12 @@ impl RenderBackend for MetalBackend {
     }
 
     fn redraw(&mut self) -> Result<FrameStats, RenderError> {
-        self.on_last_scene(|renderer, scene, clear| {
-            renderer.core.redraw(&mut *renderer.output, scene, clear)
-        })
-        .unwrap_or_else(|| Ok(FrameStats::default()))
+        let result = self
+            .on_last_scene(|renderer, scene, clear| {
+                renderer.core.redraw(&mut *renderer.output, scene, clear)
+            })
+            .unwrap_or_else(|| Ok(FrameStats::default()));
+        self.with_failed_pictures(result)
     }
 
     fn presented_frames(&self) -> u64 {
@@ -327,6 +329,18 @@ impl RenderBackend for MetalBackend {
 }
 
 impl MetalBackend {
+    /// `result` with the picture slots marked failed since the last frame's statistics, on success. A
+    /// frame that failed keeps them for the next one that succeeds, as the Vulkan backend does.
+    fn with_failed_pictures(
+        &mut self,
+        result: Result<FrameStats, RenderError>,
+    ) -> Result<FrameStats, RenderError> {
+        result.map(|stats| FrameStats {
+            failed_pictures: self.renderer.take_failed_pictures(),
+            ..stats
+        })
+    }
+
     /// Runs `step` over the kept last scene, keeping it; `None` without one.
     fn on_last_scene<R>(
         &mut self,
@@ -362,7 +376,7 @@ impl MetalBackend {
 
 impl PurgeOps for MetalBackend {
     fn queue_uploads(&mut self, uploads: Vec<TextureUpload>) -> bool {
-        self.renderer.core.flow.queue(uploads)
+        self.renderer.core.queue_uploads(uploads)
     }
 
     fn image_count(&self) -> u32 {
@@ -386,9 +400,8 @@ impl PurgeOps for MetalBackend {
         self.renderer.core.wait_all_slots()
     }
 
-    /// Metal holds no picture texture: it drops every picture step it is given.
     unsafe fn free_released_pictures(&mut self) -> Result<(), RenderError> {
-        Ok(())
+        self.renderer.core.free_released_pictures()
     }
 
     unsafe fn wipe_ring_and_staging(&mut self) {

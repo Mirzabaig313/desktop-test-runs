@@ -33,9 +33,17 @@ pub enum Method {
 /// The only scheme a URL may have, in lower case.
 pub(crate) const SCHEME: &str = "https://";
 
-/// The request headers the platform's HTTP stack writes itself from the URL and the body; an
-/// app that sets one could make the request say something else than what is sent.
-const FRAMING_HEADERS: [&str; 4] = ["host", "content-length", "transfer-encoding", "connection"];
+/// The request headers only the platform's HTTP stack may write. It makes the first four from the
+/// URL and the body, and an app that sets one could make the request say something else than what
+/// is sent. `Expect` is how a client offers to wait before it sends the body: after a server's 417
+/// to it, libcurl sends the request again, its body included, and no app needs it here.
+const FRAMING_HEADERS: [&str; 5] = [
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "expect",
+];
 
 /// The header a request with a body must carry.
 pub(crate) const CONTENT_TYPE: &str = "content-type";
