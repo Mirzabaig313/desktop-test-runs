@@ -64,6 +64,8 @@ struct Record {
     takes_input: Cell<bool>,
     /// The title bar the client asks for.
     title: Cell<Option<bool>>,
+    /// The energy saver's notice the fake reads at a power broadcast's address.
+    power: Cell<Option<[u8; crate::settings::POWER_SETTING_BYTES]>>,
 }
 
 impl Record {
@@ -127,6 +129,10 @@ impl WindowCalls for FakeCalls {
 
     fn end_vsync(&self) {
         self.0.push(Step::EndVsync);
+    }
+
+    fn power_setting(&self, _lparam: isize) -> Option<[u8; crate::settings::POWER_SETTING_BYTES]> {
+        self.0.power.get()
     }
 
     fn suggested_rect(&self, _lparam: isize) -> [i32; 4] {
@@ -262,6 +268,7 @@ fn window() -> (Window, Rc<Record>, Arc<Mutex<Vec<String>>>) {
         cursor: Cell::new(framebind_core::Cursor::Default),
         takes_input: Cell::new(true),
         title: Cell::new(None),
+        power: Cell::new(None),
     });
     let (logged, log) = recording_log();
     let log: Log = Arc::new(log);
@@ -965,17 +972,43 @@ fn the_text_size_message_is_a_setting_change_answered_here() {
     assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
 }
 
+/// A `POWERBROADCAST_SETTING` of the energy saver with `value`.
+fn saver_notice(value: u32) -> [u8; crate::settings::POWER_SETTING_BYTES] {
+    let mut bytes = [0u8; crate::settings::POWER_SETTING_BYTES];
+    bytes[..16].copy_from_slice(&crate::settings::POWER_SAVING_STATUS_BYTES);
+    bytes[16..20].copy_from_slice(&4u32.to_le_bytes());
+    bytes[20..].copy_from_slice(&value.to_le_bytes());
+    bytes
+}
+
 #[test]
-fn the_energy_saver_broadcast_is_a_setting_change_and_the_resume_is_not() {
+fn the_energy_saver_broadcast_is_told_only_when_it_changes() {
     const WM_POWERBROADCAST: u32 = 0x0218;
     const PBT_POWERSETTINGCHANGE: usize = 0x8013;
     const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
     let (window, record, _) = window();
+    let notice = |value| {
+        record.power.set(Some(saver_notice(value)));
+        window.message(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, 0x1234)
+    };
+    assert_eq!(notice(0), Some(1), "answered TRUE");
     assert_eq!(
-        window.message(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, 0x1234),
+        record.take(),
+        [],
+        "the notice right after the registration is silent"
+    );
+    assert_eq!(notice(0), Some(1));
+    assert_eq!(record.take(), [], "the same value");
+    assert_eq!(notice(1), Some(1));
+    assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
+    assert_eq!(notice(7), Some(1));
+    assert_eq!(record.take(), [], "a malformed value is refused");
+    record.power.set(None);
+    assert_eq!(
+        window.message(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, 0),
         Some(1)
     );
-    assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
+    assert_eq!(record.take(), [], "an unreadable address is refused");
     assert_eq!(
         window.message(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0),
         None

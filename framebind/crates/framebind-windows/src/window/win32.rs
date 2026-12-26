@@ -59,8 +59,8 @@ use crate::security::{
     AFFINITY_REFUSED_LINE, ALLOW_SCREENSHOTS, SESSION_UNWATCHED_LINE, WDA_NONE, display_affinity,
     sets_title_bar,
 };
-use crate::settings::end_watches_then;
 use crate::settings::win32::WindowWatches;
+use crate::settings::{POWER_SETTING_BYTES, end_watches_then};
 use crate::surface::Win32Surface;
 use crate::vsync::clock::SystemClock;
 use crate::vsync::{VsyncNews, VsyncSource};
@@ -319,6 +319,22 @@ impl WindowCalls for Win32Calls {
     fn end_vsync(&self) {
         // Its drop ends the thread.
         drop(self.vsync.take());
+    }
+
+    fn power_setting(&self, lparam: isize) -> Option<[u8; POWER_SETTING_BYTES]> {
+        let mut bytes = [0u8; POWER_SETTING_BYTES];
+        // SAFETY: Windows copies the bytes into `bytes`, which is as long as asked and outlives
+        // the call, and refuses an address that cannot be read. Nothing here reads that address.
+        let copied = unsafe {
+            ReadProcessMemory(
+                GetCurrentProcess(),
+                std::ptr::with_exposed_provenance(lparam.cast_unsigned()),
+                bytes.as_mut_ptr().cast::<c_void>(),
+                POWER_SETTING_BYTES,
+                None,
+            )
+        };
+        copied.ok().map(|()| bytes)
     }
 
     fn suggested_rect(&self, lparam: isize) -> [i32; 4] {

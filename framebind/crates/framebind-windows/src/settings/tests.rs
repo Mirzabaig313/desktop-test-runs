@@ -203,3 +203,52 @@ fn the_watches_end_before_the_window_is_destroyed() {
     super::end_watches_then(&watches, || order.borrow_mut().push("destroyed"));
     assert_eq!(order.borrow().len(), 3, "a second end has nothing to end");
 }
+
+fn power_setting(guid: [u8; 16], length: u32, value: u32) -> [u8; super::POWER_SETTING_BYTES] {
+    let mut bytes = [0u8; super::POWER_SETTING_BYTES];
+    bytes[..16].copy_from_slice(&guid);
+    bytes[16..20].copy_from_slice(&length.to_le_bytes());
+    bytes[20..].copy_from_slice(&value.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn the_energy_saver_notice_is_checked() {
+    use super::{POWER_SAVING_STATUS_BYTES, energy_saver_of};
+    assert_eq!(
+        energy_saver_of(&power_setting(POWER_SAVING_STATUS_BYTES, 4, 1)),
+        Some(true)
+    );
+    assert_eq!(
+        energy_saver_of(&power_setting(POWER_SAVING_STATUS_BYTES, 4, 0)),
+        Some(false)
+    );
+    assert_eq!(
+        energy_saver_of(&power_setting(POWER_SAVING_STATUS_BYTES, 4, 2)),
+        None,
+        "not 0 or 1"
+    );
+    assert_eq!(
+        energy_saver_of(&power_setting(POWER_SAVING_STATUS_BYTES, 8, 1)),
+        None,
+        "length"
+    );
+    assert_eq!(
+        energy_saver_of(&power_setting([0; 16], 4, 1)),
+        None,
+        "another setting"
+    );
+}
+
+#[test]
+fn the_first_energy_saver_notice_is_silent_and_a_change_is_told() {
+    let mut saver = super::EnergySaver::default();
+    assert!(
+        !saver.notice(false),
+        "the notice right after the registration"
+    );
+    assert!(!saver.notice(false), "the same value");
+    assert!(saver.notice(true), "a change");
+    assert!(!saver.notice(true));
+    assert!(saver.notice(false));
+}

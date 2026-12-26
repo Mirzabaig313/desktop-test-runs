@@ -32,6 +32,47 @@ pub(crate) const WM_TEXT_SCALE: u32 = 0x8030;
 /// points to the new value, which is not read: every setting is read again.
 pub(crate) const PBT_POWERSETTINGCHANGE: usize = 0x8013;
 
+/// The bytes of a `POWERBROADCAST_SETTING` for a `DWORD` value: the setting's GUID (16), the
+/// data's length (4) and the data (4).
+pub(crate) const POWER_SETTING_BYTES: usize = 24;
+
+/// `GUID_POWER_SAVING_STATUS` (`winnt.h`) as the bytes a `GUID` has in memory (little-endian
+/// `Data1`, `Data2`, `Data3`, then `Data4` as it is).
+pub(crate) const POWER_SAVING_STATUS_BYTES: [u8; 16] = [
+    0xc0, 0x58, 0x09, 0xe0, 0x13, 0xc2, 0xce, 0x4a, 0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5,
+];
+
+/// The energy saver's state in a `POWERBROADCAST_SETTING`'s bytes: its GUID must be
+/// `GUID_POWER_SAVING_STATUS`, its length 4 and its `DWORD` 0 or 1; anything else is refused.
+pub(crate) fn energy_saver_of(bytes: &[u8; POWER_SETTING_BYTES]) -> Option<bool> {
+    if bytes[..16] != POWER_SAVING_STATUS_BYTES {
+        return None;
+    }
+    let word =
+        |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    if word(16) != 4 {
+        return None;
+    }
+    registry_flag(word(20))
+}
+
+/// The energy saver's last state the window was told, so a notice that changes nothing is
+/// silent: Windows sends one with the current value right after the registration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EnergySaver {
+    last: Option<bool>,
+}
+
+impl EnergySaver {
+    /// Takes one notice's state; true when the app must read the settings again: the state
+    /// changed since a notice before. The first notice only records.
+    pub(crate) fn notice(&mut self, on: bool) -> bool {
+        let changed = self.last.is_some_and(|last| last != on);
+        self.last = Some(on);
+        changed
+    }
+}
+
 /// The line when the energy saver's notification is refused: it is read at start and on
 /// `WM_SETTINGCHANGE` only.
 pub(crate) const POWER_LIMIT_LINE: &str = "limit=energy_saver";

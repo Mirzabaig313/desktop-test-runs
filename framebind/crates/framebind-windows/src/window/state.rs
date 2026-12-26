@@ -38,7 +38,10 @@ use crate::messages::window::{
     SessionEnd, SizeChange, WM_ACTIVATE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SIZE,
     WindowRect, dpi_change, input_lost, session_end, size,
 };
-use crate::settings::{PBT_POWERSETTINGCHANGE, WM_SETTINGCHANGE, WM_TEXT_SCALE};
+use crate::settings::{
+    EnergySaver, PBT_POWERSETTINGCHANGE, POWER_SETTING_BYTES, WM_SETTINGCHANGE, WM_TEXT_SCALE,
+    energy_saver_of,
+};
 use crate::vsync::VsyncNews;
 
 /// The entry name of a panic in the client's close: `panic=window_close`.
@@ -66,6 +69,12 @@ pub(crate) trait WindowCalls: InputReads {
     /// The left, top, right and bottom at the address a DPI message carries, or four zeros, which
     /// are no rectangle, for an address that cannot be read.
     fn suggested_rect(&self, lparam: isize) -> [i32; 4];
+    /// The `POWERBROADCAST_SETTING` at the address a `PBT_POWERSETTINGCHANGE` carries, copied
+    /// by Windows, or `None` for an address that cannot be read. None by default.
+    fn power_setting(&self, lparam: isize) -> Option<[u8; POWER_SETTING_BYTES]> {
+        let _ = lparam;
+        None
+    }
     /// Puts the window there. **Sends messages.**
     fn place(&self, rect: WindowRect);
     /// Shows or hides the window. **Sends messages.**
@@ -186,6 +195,8 @@ pub(crate) struct WindowState<C> {
     cursor: Cell<CursorPlace>,
     /// The title bar the client asks for, and the one set last.
     title: Cell<(Option<bool>, Option<bool>)>,
+    /// The energy saver's last notice (`crate::settings::EnergySaver`).
+    energy_saver: Cell<EnergySaver>,
     clipboard: ClipboardService,
     /// The touchpad's manipulation, and whether its pump runs (`crate::manipulation`).
     manipulation: Cell<Manipulation>,
@@ -210,6 +221,7 @@ impl<C: WindowCalls> WindowState<C> {
             exit: Cell::new(None),
             cursor: Cell::new(CursorPlace::new()),
             title: Cell::new((None, None)),
+            energy_saver: Cell::new(EnergySaver::default()),
             clipboard: ClipboardService::new(calls.clipboard().window()),
             manipulation: Cell::new(Manipulation::new()),
             calls,
@@ -516,10 +528,30 @@ impl<C: WindowCalls> WindowState<C> {
             }
             // The energy saver; the clipboard keeps the other power broadcasts (the resume).
             WM_POWERBROADCAST if wparam == PBT_POWERSETTINGCHANGE => {
-                self.deliver(WindowEvent::SettingsChanged);
+                self.energy_saver_notice(lparam);
                 Some(Some(1))
             }
             _ => None,
+        }
+    }
+
+    /// A power setting's notice: the settings are read again only when the energy saver's
+    /// state changed since the notice before. A payload that is not the energy saver's `DWORD`
+    /// of 0 or 1 is refused.
+    fn energy_saver_notice(&self, lparam: isize) {
+        let Some(on) = self
+            .calls
+            .power_setting(lparam)
+            .as_ref()
+            .and_then(energy_saver_of)
+        else {
+            return;
+        };
+        let mut saver = self.energy_saver.get();
+        let changed = saver.notice(on);
+        self.energy_saver.set(saver);
+        if changed {
+            self.deliver(WindowEvent::SettingsChanged);
         }
     }
 
