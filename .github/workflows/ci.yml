@@ -393,6 +393,7 @@ jobs:
           grep '^warn device: none connected' "$RUNNER_TEMP/doctor.txt"
 
       - name: What this Windows answers the tool
+        timeout-minutes: 10
         # Printed to be read, and it fails nothing: the raw lines and exit codes that the stand-ins of
         # src/doctor/tests/windows.rs and src/tools/tests/windows.rs are written after. It runs before
         # the driver of the next step is there, so `doctor` shows a PC without one. The machine is

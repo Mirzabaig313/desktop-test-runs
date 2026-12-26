@@ -294,6 +294,10 @@ impl System for Watched<'_> {
         self.fake.supervise(tool)
     }
 
+    fn start_server(&self, invocation: &Invocation) -> io::Result<Status> {
+        self.fake.start_server(invocation)
+    }
+
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         self.events.borrow_mut().push("ran");
         if self.start_fails {
