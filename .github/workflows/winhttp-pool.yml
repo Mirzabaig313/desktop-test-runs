@@ -1,0 +1,119 @@
+name: winhttp-pool
+
+# What WinHTTP does with a kept connection: which request gets one, what goes out again when it dies,
+# and what a new connection costs (plugins/https/desktop/tests/pool).
+on:
+  push:
+    paths:
+      - ".github/workflows/winhttp-pool.yml"
+      - "framebind/plugins/https/desktop/tests/pool/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winhttp-pool-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      # So the program runs in the container of an older Windows too, which has no C runtime library.
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          npm install --global --no-fund --no-audit bun@1.5.0
+          # The tests start bun by name, which finds a program and not npm's script.
+          bun="$(npm root --global)/bun/bin"
+          "$bun/bun.exe" --version
+          cygpath --windows "$bun" >>"$GITHUB_PATH"
+
+      - name: Look at the library and the SDK's header
+        run: |
+          {
+            powershell -NoProfile -Command '(Get-Item C:\Windows\System32\winhttp.dll).VersionInfo.ProductVersion; [Environment]::OSVersion.VersionString'
+            for header in "/c/Program Files (x86)/Windows Kits/10/Include/"*/um/winhttp.h; do
+              echo "$header"
+              awk '
+                /^[ \t]*#[ \t]*if/ { depth++; guard[depth] = $0 " @" NR }
+                /^[ \t]*#[ \t]*endif/ { depth-- }
+                /#define WINHTTP_OPTION_(IPV6_FAST_FALLBACK|REQUEST_STATS|TLS_FALSE_START|FAILED_CONNECTION_RETRIES|RESOLUTION_HOSTNAME|EXPIRE_CONNECTION|MATCH_CONNECTION_GUID|DISABLE_GLOBAL_POOLING)[ \t]/ {
+                  said = ""
+                  for (at = 2; at <= depth; at++) said = said " | " guard[at]
+                  print NR ": " $2 " " $3 said
+                }' "$header" | tr -d '\r'
+            done
+          } >"$RUNNER_TEMP/look.log" 2>&1 || true
+          said=$(head -c 9000 "$RUNNER_TEMP/look.log")
+          said="${said//'%'/%25}"
+          echo "::notice title=Library and header::${said//$'\n'/%0A}"
+
+      - name: Build
+        run: |
+          cargo test --release --no-run -p framebind-plugin-https-desktop --test pool
+          mkdir -p "$RUNNER_TEMP/probe"
+          cp target/release/deps/pool-*.exe "$RUNNER_TEMP/probe/pool.exe"
+
+      - name: Probe
+        run: |
+          result=0
+          for test in which_request_gets_a_kept_connection what_goes_out_again_when_a_connection_dies \
+            when_the_reports_come what_a_new_connection_costs; do
+            log="$RUNNER_TEMP/$test.log"
+            timeout 300 "$RUNNER_TEMP/probe/pool.exe" --ignored --nocapture --test-threads=1 --exact "$test" \
+              2>&1 | tee "$log" || result=1
+            said=$(grep -v '^$' "$log" | tr -d '\r' | head -c 14000)
+            said="${said//'%'/%25}"
+            echo "::notice title=$test::${said//$'\n'/%0A}"
+          done
+          exit "$result"
+
+      # Windows Server 2019 has the WinHTTP of Windows 10 1809, the oldest Windows the half supports. Its
+      # container needs Hyper-V on this machine, which nobody promises: a failure here says so and
+      # fails nothing.
+      - name: Probe in a container of Windows Server 2019
+        if: matrix.image == 'windows-2022'
+        continue-on-error: true
+        timeout-minutes: 14
+        shell: pwsh
+        run: |
+          $image = "mcr.microsoft.com/windows/servercore:ltsc2019"
+          $log = "$env:RUNNER_TEMP\container.log"
+          docker pull --quiet $image 2>&1 | Out-File $log
+          docker run --rm --isolation=hyperv $image cmd /c ver 2>&1 | Out-File $log -Append
+          $runs = $LASTEXITCODE -eq 0
+          if ($runs) {
+            $bun = Join-Path (npm root --global) "bun\bin"
+            $program = "C:\probe\pool.exe --ignored --nocapture --test-threads=1"
+            docker run --rm --isolation=hyperv -v "$env:RUNNER_TEMP\probe:C:\probe" -v "${bun}:C:\bun" `
+              -v "C:\Program Files\Git:C:\git" $image `
+              cmd /c "set PATH=C:\bun;C:\git\usr\bin;C:\git\mingw64\bin;C:\Windows\System32&& $program" 2>&1 |
+              Out-File $log -Append
+          }
+          $text = (Get-Content $log | Where-Object { $_ }) -join "`n"
+          $size = 14000
+          for ($at = 0; $at -lt $text.Length -and $at -lt 3 * $size; $at += $size) {
+            $part = $text.Substring($at, [Math]::Min($size, $text.Length - $at)).Replace("%", "%25")
+            Write-Output "::notice title=Server 2019 container::$($part.Replace("`r", '').Replace("`n", '%0A'))"
+          }
+          exit 0
