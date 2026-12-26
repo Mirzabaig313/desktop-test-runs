@@ -116,7 +116,9 @@ const TLS_BOUND: [Setting; 3] = [
 /// The options of every session.
 const SESSION: [Setting; 2] = [
     // WinHTTP sends nothing again by itself: not on a dead kept connection, not after a 408. A
-    // write goes out once without this too: its connection is new, and WinHTTP never has its body.
+    // Windows that refuses this (Server 2019 does) can: it never has a write's body to send again,
+    // but a write with no body it has whole. The half closes that in WinHTTP's report of it
+    // (`Progress::send_once`).
     improves(option::FAILED_CONNECTION_RETRIES, Value::Two([0, 0])),
     // A first IPv6 address that does not answer costs 300 ms, not its whole bound.
     improves(option::IPV6_FAST_FALLBACK, Value::One([TRUE])),
@@ -234,10 +236,10 @@ pub(crate) struct Connections {
 }
 
 /// The oldest Windows build on which a write was measured to take no connection of another session:
-/// Windows Server 2022's. On Windows Server 2019 (17763, the WinHTTP of Windows 10 1809) sessions share
-/// their connections, and 115 of 200 writes with keep-alive off were on a kept one. The builds between
-/// the two were not tested. The build is asked and not an option, since none is known to come with
-/// the change.
+/// Windows Server 2022's. On Windows Server 2019 (17763, the WinHTTP of Windows 10 1809) sessions
+/// share their connections, and 115 of 200 writes with keep-alive off were on a kept one. The
+/// builds between the two were not tested. The build is asked and not an option, since none is
+/// known to come with the change.
 pub(crate) const FIRST_MEASURED_BUILD: u32 = 20_348;
 
 /// What keeps a write off a connection that a `GET` left open. The writes have a session of their
@@ -249,11 +251,11 @@ pub(crate) enum Apart {
     ByOption,
     /// The two sessions alone. Microsoft's "About WinHTTP" page says that WinHTTP shares anonymous
     /// connections "across sessions"; on Server 2022 and 2025 it did not: none of 200 writes beside
-    /// four readers was on a kept connection. A page that says otherwise is no ground for a promise,
-    /// so each write's reports are looked at too ([`looks_for_a_new_connection`]).
+    /// four readers was on a kept connection. A page that says otherwise is no ground for a
+    /// promise, so each write's reports are looked at too ([`looks_for_a_new_connection`]).
     BySession,
-    /// Nothing: the half keeps no connection, and one that another user of WinHTTP in the process left
-    /// open can be given to a write. The same look finds that.
+    /// Nothing: the half keeps no connection, and one that another user of WinHTTP in the process
+    /// left open can be given to a write. The same look finds that where it was measured.
     Nothing,
 }
 
@@ -275,11 +277,20 @@ pub(crate) fn keeps_connection(task: &TaskSpec, ways: Connections) -> bool {
     is_get(task) && kept_apart(ways) != Apart::Nothing
 }
 
+/// The Windows builds under [`FIRST_MEASURED_BUILD`] whose WinHTTP is known to report each new
+/// connection: Windows 10 1809 and Windows Server 2019.
+pub(crate) const REPORTING_BUILDS: [u32; 1] = [17_763];
+
 /// Whether `task` is given up unless WinHTTP reports a new connection for it before it goes out: a
 /// write that no option keeps off a kept connection
 /// ([`Progress::needs_a_new_connection`](super::progress::Progress::needs_a_new_connection)).
+///
+/// Only on a build whose reports were measured: Microsoft calls them deprecated, and on one that
+/// gave none every write would fail. A build that was not measured goes without the look, and only
+/// another user of WinHTTP in the process can leave a connection open there for a write to meet.
 pub(crate) fn looks_for_a_new_connection(task: &TaskSpec, ways: Connections) -> bool {
-    !is_get(task) && kept_apart(ways) != Apart::ByOption
+    let has_reports = ways.build >= FIRST_MEASURED_BUILD || REPORTING_BUILDS.contains(&ways.build);
+    !is_get(task) && has_reports && kept_apart(ways) != Apart::ByOption
 }
 
 /// Whether `task` is a `GET`, the one method that can be sent twice with no harm.

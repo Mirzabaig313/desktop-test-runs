@@ -112,8 +112,8 @@ pub(super) fn windows_build() -> u32 {
         platform: 0,
         service_pack: [0; 128],
     };
-    // SAFETY: the pointer is to a writable value of the function's own type, whose first field is its
-    // size, as the page asks.
+    // SAFETY: the pointer is to a writable value of the function's own type, whose first field is
+    // its size, as the page asks.
     let status = unsafe { RtlGetVersion(&raw mut version) };
     if status == 0 { version.build } else { 0 }
 }
@@ -205,6 +205,7 @@ const _: () = assert!(same(
 const _: () = assert!(same(
     [
         status::CONNECTING_TO_SERVER,
+        status::CONNECTED_TO_SERVER,
         status::SENDING_REQUEST,
         status::HEADERS_AVAILABLE,
         status::READ_COMPLETE,
@@ -214,6 +215,7 @@ const _: () = assert!(same(
     ],
     [
         WinHttp::WINHTTP_CALLBACK_STATUS_CONNECTING_TO_SERVER,
+        WinHttp::WINHTTP_CALLBACK_STATUS_CONNECTED_TO_SERVER,
         WinHttp::WINHTTP_CALLBACK_STATUS_SENDING_REQUEST,
         WinHttp::WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE,
         WinHttp::WINHTTP_CALLBACK_STATUS_READ_COMPLETE,

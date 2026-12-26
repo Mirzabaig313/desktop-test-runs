@@ -1,8 +1,9 @@
 name: https-once
 
 # The HTTPS half's writes on Windows: each arrives once and on a connection of its own (the tests of
-# `once`, `other_user` and `winhttp`), then the same with each guard taken away in this copy, where the
-# tests have to say so. The last step runs them on the WinHTTP of Windows 10 1809.
+# `once`, `given_up`, `other_user` and `winhttp`), then the same with each guard taken away in this
+# copy, where a test has to fail for that reason. The second job asks the older WinHTTPs of Windows 10
+# in containers.
 on:
   push:
     paths:
@@ -18,6 +19,16 @@ concurrency:
   group: https-once-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  FRAMEBIND_LOOPBACK_ROOTS: machine
+
+defaults:
+  run:
+    shell: bash
+    working-directory: framebind
+
 jobs:
   windows:
     strategy:
@@ -25,16 +36,9 @@ jobs:
       matrix:
         image: [windows-2022, windows-2025]
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_TERM_COLOR: never
-      FRAMEBIND_LOOPBACK_ROOTS: machine
       RUSTFLAGS: "--cfg framebind_lab"
-    defaults:
-      run:
-        shell: bash
-        working-directory: framebind
     steps:
       # actions/checkout v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -54,50 +58,38 @@ jobs:
         run: |
           python="$(command -v python3 || command -v python)"
           result=0
+          log() { echo "$RUNNER_TEMP/$1.log"; }
           note() { # title, log
             local said
-            said=$(grep -E '^test |: Counts|Connections \{|panicked|^error|on_kept|left:|right:|bytes left' "$2" | tr -d '\r' | cut -c1-900 | head -c 9000)
+            local words='^test |Counts|panicked|^error|left:|right:|bytes left|refused in|wrongly|HUNG'
+            said=$(grep -E "$words|given up|kept connection|STOPPED" "$2" | tr -d '\r' |
+              cut -c1-700 | head -c 7000) || true
             said="${said//'%'/%25}"
             echo "::notice title=$1::${said//$'\n'/%0A}"
           }
-          once() { # log
-            cargo test -p framebind-plugin-https-desktop --test loopback -- \
-              --ignored --nocapture --test-threads=1 once:: other_user:: >"$1" 2>&1 || true
+          # Runs a set of tests for at most ten minutes, and says what came of it, cut off or not.
+          run() { # title, log, cargo's choice of tests, filters
+            local title=$1 file=$2 choice=$3
+            local code=0
+            shift 3
+            timeout 600 cargo test -p framebind-plugin-https-desktop $choice -- \
+              --ignored --nocapture --test-threads=1 "$@" >"$file" 2>&1 || code=$?
+            [ "$code" != 124 ] || echo "STOPPED after ten minutes, last: $(tail -n 1 "$file" | cut -c1-300)" >>"$file"
+            note "$title" "$file"
           }
-          # The test's program in "$1", with no C runtime library to look for, as $2 for the container.
-          pack() { # cargo's choice of test, name
-            local said="$RUNNER_TEMP/pack.log" program
-            RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static" CARGO_TARGET_DIR="$RUNNER_TEMP/static" \
-              cargo test --no-run -p framebind-plugin-https-desktop $1 >"$said" 2>&1 || cat "$said"
-            program=$(tr -d '\r' <"$said" | sed -n 's/^ *Executable.*(\(.*\))$/\1/p' | tail -1 | tr '\\' '/')
-            mkdir -p "$RUNNER_TEMP/probe"
-            cp "$program" "$RUNNER_TEMP/probe/$2.exe" || result=1
-          }
+          loopback() { run "$1" "$2" "--test loopback" once:: given_up:: other_user::; }
           # Whether the test $2 ended as $3 in the log $1.
           ended() { tr -d '\r' <"$1" | grep -A400 "^test $2 " | grep -m1 -oE '(ok|FAILED)$' | grep -qx "$3"; }
-          expect() { # title, log, test, ok or FAILED
+          # A test that has to fail does so for the reason $5, not for another.
+          expect() { # title, log, test, ok or FAILED, reason
             if ! ended "$2" "$3" "$4"; then
               echo "::error title=$1::$3 did not end as $4"
               result=1
+            elif [ -n "${5:-}" ] && ! grep -qF -- "$5" "$2"; then
+              echo "::error title=$1::$3 failed, and not with '$5'"
+              result=1
             fi
           }
-          log() { echo "$RUNNER_TEMP/$1.log"; }
-
-          cargo test -p framebind-plugin-https-desktop --lib winhttp::tests -- \
-            --ignored --nocapture --test-threads=1 >"$(log winhttp)" 2>&1 || result=1
-          note "WinHTTP tests" "$(log winhttp)"
-          all="once::no_write_arrives_twice once::every_write_arrives_on_a_connection_of_its_own
-            once::ten_reads_use_one_connection_and_ten_writes_ten
-            other_user::no_write_goes_out_on_a_connection_of_another_user
-            other_user::no_write_goes_out_on_a_connection_of_another_user_that_reads_meanwhile"
-          if [ "${{ matrix.image }}" = windows-2022 ]; then
-            pack --lib winhttp
-            pack "--test loopback" whole
-          fi
-          once "$(log whole)"
-          note "As built" "$(log whole)"
-          for test in $all; do expect "As built" "$(log whole)" "$test" ok; done
-
           # One line of a source file changed, which must be there once.
           swap() {
             "$python" - "$@" <<'PY'
@@ -109,61 +101,163 @@ jobs:
           PY
           }
           src=plugins/https/desktop/src
+          own=once::every_write_arrives_on_a_connection_of_its_own
+          all="once::no_write_arrives_twice $own
+            once::ten_reads_use_one_connection_and_ten_writes_ten
+            given_up::a_write_after_one_that_ended_while_it_connected_goes_out
+            other_user::no_write_goes_out_on_a_connection_of_another_user
+            other_user::no_write_goes_out_on_a_connection_of_another_user_that_reads_meanwhile"
+
+          run "WinHTTP tests" "$(log winhttp)" --lib winhttp::tests
+          grep -q '^test result: ok' "$(log winhttp)" || result=1
+          loopback "As built" "$(log whole)"
+          for test in $all; do expect "As built" "$(log whole)" "$test" ok; done
 
           # As on a Windows with neither option, which Server 2025 has: the two sessions alone.
           swap $src/winhttp_rules/settings.rs 'Ok(set(&own_pool).is_ok())' '{ let _ = own_pool; Ok(false) }'
           swap $src/winhttp/mod.rs 'has_marks: knows_marks(&writes),' 'has_marks: knows_marks(&writes) && false,'
-          once "$(log sessions)"
-          note "No option used" "$(log sessions)"
+          loopback "No option used" "$(log sessions)"
           for test in $all; do expect "No option used" "$(log sessions)" "$test" ok; done
 
-          # Reads and writes in one session: writes meet kept connections, and the look has to close them.
+          # Reads and writes in one session: writes meet kept connections, and the look closes them.
           swap $src/winhttp/mod.rs 'let session = if on_new || !is_get(task) {' 'let session = if on_new && is_get(task) {'
-          once "$(log one-session)"
-          note "One session" "$(log one-session)"
+          loopback "One session" "$(log one-session)"
           expect "One session" "$(log one-session)" once::no_write_arrives_twice ok
-          expect "One session" "$(log one-session)" once::every_write_arrives_on_a_connection_of_its_own FAILED
+          expect "One session" "$(log one-session)" $own FAILED "writes given up"
 
           # And no look: writes go out on kept connections.
-          swap $src/winhttp_rules/settings.rs '!is_get(task) && kept_apart(ways) != Apart::ByOption' '!is_get(task) && kept_apart(ways) != Apart::ByOption && false'
-          once "$(log no-look)"
-          note "One session and no look" "$(log no-look)"
-          expect "One session and no look" "$(log no-look)" once::every_write_arrives_on_a_connection_of_its_own FAILED
-          if [ "${{ matrix.image }}" = windows-2022 ]; then pack "--test loopback" no-look; fi
+          swap $src/winhttp_rules/settings.rs '!is_get(task) && has_reports' '!is_get(task) && has_reports && false'
+          loopback "One session and no look" "$(log no-look)"
+          expect "One session and no look" "$(log no-look)" $own FAILED "writes on a kept connection"
+
+          # The look closes in its records alone, and WinHTTP is not asked: the write goes out.
+          git checkout -- $src/winhttp_rules
+          swap $src/winhttp_rules/settings.rs 'Ok(set(&own_pool).is_ok())' '{ let _ = own_pool; Ok(false) }'
+          swap $src/winhttp/request.rs 'let _ = unsafe { WinHttp::WinHttpCloseHandle(handle) };' 'let _ = handle;'
+          loopback "One session and no close" "$(log no-close)"
+          expect "One session and no close" "$(log no-close)" $own FAILED "writes on a kept connection"
           exit "$result"
 
-      # Windows Server 2019 has the WinHTTP of Windows 10 1809, where sessions share their connections: a
-      # write can be given one that another user of WinHTTP left open, and the look has to close it. With
-      # no look the same test has to fail. The test that counts the reads' connections is left out: the
-      # half keeps none there.
-      - name: The tests in a container of Windows Server 2019
-        if: ${{ !cancelled() && matrix.image == 'windows-2022' }}
-        timeout-minutes: 30
-        shell: pwsh
+  # Windows Server 2019 is Windows 10 1809; 18363, 19041 and 19042 are Windows 10 1909, 2004 and 20H2.
+  # Their images get no updates any more. In this copy the look runs on every build, which is what is
+  # asked: whether these report each new connection.
+  containers:
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ["ltsc2019", "10.0.18363.1556", "10.0.19041.1415", "10.0.19042.1889"]
+    runs-on: windows-2022
+    timeout-minutes: 75
+    env:
+      # No C runtime library to look for in the container.
+      RUSTFLAGS: "--cfg framebind_lab -C target-feature=+crt-static"
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
         run: |
-          $image = "mcr.microsoft.com/windows/servercore:ltsc2019"
-          $probe = "$env:RUNNER_TEMP\probe"
-          $bun = Join-Path (npm root --global) "bun\bin"
-          # Git's openssl finds no configuration of its own under another path.
-          Set-Content -Encoding ascii "$probe\openssl.cnf" "[req]`ndistinguished_name = dn`n[dn]"
-          docker pull --quiet $image
-          $result = 0
-          function Run($name, $program, $wanted) {
-            $all = "set PATH=C:\bun;C:\git\usr\bin;C:\git\mingw64\bin;C:\Windows\System32&& " +
-              "set FRAMEBIND_LOOPBACK_ROOTS=machine&& set OPENSSL_CONF=C:\probe\openssl.cnf&& " +
-              "C:\probe\$program --ignored --nocapture --test-threads=1"
-            $said = docker run --rm --isolation=hyperv -v "${probe}:C:\probe" -v "${bun}:C:\bun" `
-              -v "C:\Program Files\Git:C:\git" $image cmd /c $all 2>&1 | ForEach-Object { "$_" }
-            $said | Out-Host
-            $ended = ($said | Select-String "^test result: (ok|FAILED)" | Select-Object -Last 1)
-            $ended = if ($ended) { $ended.Matches[0].Groups[1].Value } else { "no result" }
-            $text = ($said | Where-Object { $_ -match "^test |Counts|panicked|error|left:|right:|bytes left|WARNING" }) -join "`n"
-            $text = $text.Substring(0, [Math]::Min(9000, $text.Length)).Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A")
-            $level = if ($ended -eq $wanted) { "notice" } else { "error" }
-            Write-Output "::$level title=Server 2019, ${name}: $ended, wanted $wanted::$text"
-            if ($ended -ne $wanted) { $script:result = 1 }
+          rustup toolchain install
+          npm install --global --no-fund --no-audit bun@1.5.0
+          # The tests start bun by name, which finds a program and not npm's script.
+          bun="$(npm root --global)/bun/bin"
+          "$bun/bun.exe" --version
+          cygpath --windows "$bun" >>"$GITHUB_PATH"
+
+      - name: Build, with the look on every build and with none
+        run: |
+          python="$(command -v python3 || command -v python)"
+          probe="$RUNNER_TEMP/probe"
+          mkdir -p "$probe"
+          pack() { # cargo's choice of test, name
+            local said="$RUNNER_TEMP/pack.log" program
+            if ! cargo test --no-run -p framebind-plugin-https-desktop $1 >"$said" 2>&1; then
+              cat "$said"
+              exit 1
+            fi
+            program=$(tr -d '\r' <"$said" | sed -n 's/^ *Executable.*(\(.*\))$/\1/p' | tail -1 | tr '\\' '/')
+            cp "$program" "$probe/$2.exe"
           }
-          Run "WinHTTP tests" "winhttp.exe winhttp::tests" "ok"
-          Run "as built" "whole.exe once:: other_user:: --skip ten_reads" "ok"
-          Run "no look" "no-look.exe other_user::" "FAILED"
-          exit $result
+          look() { # what stands in for the rule
+            "$python" - plugins/https/desktop/src/winhttp_rules/settings.rs "$1" <<'PY'
+          import re, sys
+          path, value = sys.argv[1:]
+          text = open(path, encoding="utf-8").read()
+          text, count = re.subn(r"let has_reports =[^;]*;", f"let has_reports = {value};", text)
+          assert count == 1, count
+          open(path, "w", encoding="utf-8").write(text)
+          PY
+          }
+          pack --lib winhttp
+          look true
+          pack "--test loopback" look
+          look false
+          pack "--test loopback" no-look
+          # Git's openssl finds no configuration of its own under another path.
+          printf '[req]\ndistinguished_name = dn\n[dn]\n' >"$probe/openssl.cnf"
+          {
+            printf '@echo off\r\n'
+            printf 'set PATH=C:\\bun;C:\\git\\usr\\bin;C:\\git\\mingw64\\bin;C:\\Windows\\System32\r\n'
+            printf 'set FRAMEBIND_LOOPBACK_ROOTS=machine\r\n'
+            printf 'set OPENSSL_CONF=C:\\probe\\openssl.cnf\r\n'
+            printf 'C:\\probe\\%%*\r\n'
+          } >"$probe/run.cmd"
+
+      - name: Ask it
+        env:
+          # The paths after a colon are the container's.
+          MSYS_NO_PATHCONV: "1"
+          IMAGE: mcr.microsoft.com/windows/servercore:${{ matrix.tag }}
+        run: |
+          result=0
+          probe="$(cygpath --windows "$RUNNER_TEMP/probe")"
+          bun="$(cygpath --windows "$(npm root --global)/bun/bin")"
+          say() { # level, title, text
+            local said="${3//'%'/%25}"
+            echo "::$1 title=${{ matrix.tag }}, $2::${said//$'\n'/%0A}"
+          }
+          if ! timeout 1500 docker pull --quiet "$IMAGE" >"$RUNNER_TEMP/pull.log" 2>&1; then
+            say error "no image" "$(tail -c 1500 "$RUNNER_TEMP/pull.log")"
+            exit 1
+          fi
+          if ! timeout 300 docker run --rm --isolation=hyperv "$IMAGE" cmd /c ver >"$RUNNER_TEMP/ver.log" 2>&1; then
+            say error "it does not start" "$(tail -c 1500 "$RUNNER_TEMP/ver.log")"
+            exit 1
+          fi
+          say notice "it runs" "$(tr -d '\r' <"$RUNNER_TEMP/ver.log" | grep -v '^$')"
+          # Runs one program for at most six minutes; its log is said, cut off or not. A test that hangs ends
+          # its program after four and says where it stood.
+          ask() { # title, wanted (ok, a reason to fail, or nothing), program and its filters
+            local title=$1 wanted=$2 file="$RUNNER_TEMP/ask.log" said level=notice code=0
+            shift 2
+            timeout 360 docker run --rm --name ask --isolation=hyperv -v "$probe:C:\\probe" -v "$bun:C:\\bun" \
+              -v 'C:\Program Files\Git:C:\git' "$IMAGE" \
+              cmd /c 'C:\probe\run.cmd' "$@" --ignored --nocapture --test-threads=1 >"$file" 2>&1 || code=$?
+            if [ "$code" = 124 ]; then
+              echo "STOPPED after six minutes, last: $(tail -n 1 "$file" | cut -c1-300)" >>"$file"
+              timeout 60 docker rm --force ask >/dev/null 2>&1 || true
+            fi
+            said=$(grep -E '^test |Counts|panicked|rror|left:|right:|bytes left|refused in|wrongly|WARNING|HUNG|STOPPED' "$file" |
+              tr -d '\r' | cut -c1-700 | head -c 9000) || true
+            case "$wanted" in
+              "") ;;
+              ok) grep -q '^test result: ok' "$file" || level=error ;;
+              *) grep -q '^test result: FAILED' "$file" && grep -qF -- "$wanted" "$file" || level=error ;;
+            esac
+            [ "$level" = notice ] || result=1
+            say "$level" "$title (wanted: ${wanted:-either})" "$said"
+          }
+          ask "WinHTTP tests" ok winhttp.exe winhttp::tests
+          # Each test in a container of its own, so one that hangs takes no other with it. The half keeps
+          # no GET's connection on these builds, so the test that counts them is left out.
+          for test in once::no_write_arrives_twice once::every_write_arrives_on_a_connection_of_its_own \
+            given_up:: other_user::; do
+            ask "the look on, $test" ok look.exe "$test"
+          done
+          # Whether a write is given another user's connection at all: known of Server 2019 alone.
+          wanted=
+          [ "${{ matrix.tag }}" != ltsc2019 ] || wanted="writes on a kept connection"
+          ask "no look" "$wanted" no-look.exe other_user::
+          exit "$result"

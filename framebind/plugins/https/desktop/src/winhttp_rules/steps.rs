@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use framebind_plugin_https::platform::{ErrorCode, TaskSpec};
 
-use super::codes::code_of;
 use super::head::read_head;
 use super::progress::{Bounds, Progress};
 use super::settings::{decodes, is_get};
@@ -99,6 +98,7 @@ pub(crate) fn run(
     }
     let body = task.body.as_ref().map_or(&[][..], |body| body.bytes());
     let body_len = u32::try_from(body.len()).map_err(|_| ErrorCode::Refused)?;
+    let code_of = |error| progress.code_of(error);
     let wait = |exchange: &Exchange<'_>| progress.wait(bounds, || exchange.should_stop());
 
     if !is_get(task) {

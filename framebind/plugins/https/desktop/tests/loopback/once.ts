@@ -1,4 +1,6 @@
-// The server of the tests that count what arrives (`once.rs`), a TLS server on 127.0.0.1:
+// The server of the tests that count what arrives (`once.rs`), a TLS server on 127.0.0.1 and, where
+// there is one, on ::1. `localhost` names ::1 first, and a Windows that has no fast fallback waits
+// about half a second at a closed port of it for each connection:
 // `bun server.ts <cert.pem> <key.pem> once`. It notes each request by its connection, and its path
 // says what the connection does after:
 //
@@ -6,11 +8,12 @@
 //   /last          answers, and closes when the next request comes, with no answer to that one
 //   /closes?ms=<n> answers, and closes n ms later
 //   /drops?ms=<n>  the same, with a reset
+//   /408           answers a 408 and closes: a client may send the request again after one
 //   /die-head, /die-half, /die-whole
 //                  closes with no answer after the headers, half of the body or all of it
 //   /log           answers what it noted since the last `/log`, a line each, and notes nothing of
-//                  itself: `head <connection> <index> <method> <target>` for a request's headers, and
-//                  `whole ...` once its whole body is there
+//                  itself: `head <connection> <index> <method> <target>` for a request's headers,
+//                  and `whole ...` once its whole body is there
 
 const [certPath, keyPath] = Bun.argv.slice(2);
 
@@ -66,9 +69,12 @@ function answer(socket: Socket) {
   }
   state.isLast = url.pathname === "/last";
   const bytes = Buffer.from(body);
-  const head = `HTTP/1.1 200 OK\r\nContent-Length: ${bytes.length}\r\n\r\n`;
+  const isLate = url.pathname === "/408";
+  const status = isLate ? "408 Request Timeout\r\nConnection: close" : "200 OK";
+  const head = `HTTP/1.1 ${status}\r\nContent-Length: ${bytes.length}\r\n\r\n`;
   state.out = Buffer.concat([Buffer.from(head), bytes]);
   flush(socket);
+  if (isLate) die(socket);
   const after = Number(url.searchParams.get("ms") ?? 0);
   if (url.pathname === "/closes") setTimeout(() => die(socket), after);
   if (url.pathname === "/drops") setTimeout(() => socket.terminate(), after);
@@ -98,9 +104,9 @@ function take(socket: Socket, bytes: Buffer) {
   if (state.left <= 0) answer(socket);
 }
 
-const server = Bun.listen<State>({
-  hostname: "127.0.0.1",
-  port: 0,
+const listen = (hostname: string, port: number) => Bun.listen<State>({
+  hostname,
+  port,
   tls: { cert: Bun.file(certPath), key: Bun.file(keyPath) },
   socket: {
     open(socket) {
@@ -127,4 +133,10 @@ const server = Bun.listen<State>({
     error() {},
   },
 });
-console.log(`port=${server.port}`);
+const { port } = listen("127.0.0.1", 0);
+try {
+  listen("::1", port);
+} catch {
+  // No IPv6 here, or the port is taken there.
+}
+console.log(`port=${port}`);

@@ -4,8 +4,8 @@
 //! WinHTTP keeps one pointer: the request's [`Context`], which holds the progress and the one
 //! buffer it reads and writes. The handle owns a count of the context, taken back at
 //! `WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING`, the last report of a handle, which comes once the
-//! handle is being closed, on a thread of WinHTTP's or on ours. So a request that is given up in the
-//! middle returns at once, and what WinHTTP still uses lives until it stops. The caller's body,
+//! handle is being closed, on a thread of WinHTTP's or on ours. So a request that is given up in
+//! the middle returns at once, and what WinHTTP still uses lives until it stops. The caller's body,
 //! headers and reply are never lent to it.
 
 use std::cell::UnsafeCell;
@@ -63,7 +63,7 @@ const MAX_HEAD_UNITS: usize = 2 * MAX_RESPONSE_HEADER_BYTES;
 pub(super) struct Context {
     progress: Arc<Progress>,
     /// Who closes the request's handle: its [`Request`], or the callback for a write that must not
-    /// go out.
+    /// go on.
     closing: Closing,
     /// [`BUFFER_BYTES`] long, wiped when it drops: a piece of the request's body on its way out,
     /// or of the response's on its way in. While an operation runs only WinHTTP uses it; while
@@ -79,7 +79,8 @@ unsafe impl Sync for Context {}
 /// One request, used by the pool thread that made it. Its drop closes it, whatever it does then.
 pub(super) struct Request {
     /// Closed by the drop below, before the connection, unless the callback closed it. After such a
-    /// close no call uses it: the progress ends the send that ran, and the steps end there.
+    /// close no operation starts on it (`Progress::start` refuses), and the wait for the one that
+    /// ran ends with an error, at which the steps end.
     handle: ManuallyDrop<Handle>,
     _connection: Handle,
     context: Arc<Context>,
@@ -441,7 +442,7 @@ windows::core::link!("crypt32.dll" "system" fn CertFreeCertificateContext(contex
 
 /// `WINHTTP_STATUS_CALLBACK`: a report on a request, on a thread of WinHTTP's or on the pool
 /// thread inside a call. It changes the progress and returns; a write that is about to go out on a
-/// connection not made for it is closed here, before its bytes. No panic leaves it.
+/// connection not made for it, or a second time, is closed here. No panic leaves it.
 ///
 /// # Safety
 ///
@@ -473,8 +474,10 @@ unsafe extern "system" fn on_status(
         let has_to_close =
             Report::of(status, len, number).is_some_and(|report| progress.take(report));
         if has_to_close {
-            // SAFETY: the handle's count, alive as above, came from `into_raw`; this adds one of its
-            // own, so the context outlives the `HANDLE_CLOSING` that the close can bring at once.
+            // SAFETY: `context` came from `into_raw`, and the handle's count keeps it alive here:
+            // this report is not `HANDLE_CLOSING`, which comes last. The new `Arc` owns the count
+            // added for it, not the handle's, so the context lives to the end of this block
+            // whatever the close brings.
             let context = unsafe {
                 Arc::increment_strong_count(context);
                 Arc::from_raw(context)
@@ -488,17 +491,21 @@ unsafe extern "system" fn on_status(
 }
 
 /// Closes the request `handle` inside one of its reports, unless its [`Request`] closes it already,
-/// at a cancel or a deadline. "An application can terminate an in-progress asynchronous request by
-/// closing the HINTERNET request handle" (the `WinHttpCloseHandle` page), so WinHTTP does not send
-/// it a second time. The promise does not need the close to stop the bytes this report is about: the
-/// half does not send the request again either way.
+/// at a cancel or a deadline. The close asks WinHTTP to cancel the send, which "may complete
+/// successfully rather than being cancelled" ("Concurrency in WinHTTP"), so the server may have got
+/// the request. The half does not send it again either way, and answers `ErrorCode::Io`.
 fn close_in_the_report(handle: *mut c_void, context: &Context) {
     if !context.closing.begin() {
         return;
     }
     // SAFETY: the callback got the handle for a report that is not its last, so it is live, and
-    // `begin` lets one of its two owners close it. The `Request` calls nothing on it from here on: its
-    // send, the one operation that runs now, ends with an error.
+    // `begin` lets one of its two owners close it, once. "Concurrency in WinHTTP" allows it here,
+    // also while the pool thread is inside a call on the handle: an asynchronous request's handle
+    // may be closed "if the application is inside an informational or completion callback for that
+    // handle". ("About WinHTTP" cautions that WinHTTP is not reentrant but in a completion
+    // callback; the page above names both kinds for the close.) The pool thread is about to start
+    // nothing on the handle, or `take` would not have said to close, and `Progress::start` refuses
+    // from then on.
     let _ = unsafe { WinHttp::WinHttpCloseHandle(handle) };
     context.closing.end();
     context.progress.give_up();

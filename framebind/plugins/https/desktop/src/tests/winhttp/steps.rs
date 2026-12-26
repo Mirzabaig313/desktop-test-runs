@@ -103,7 +103,11 @@ impl FakeCalls {
                 Some(Fault::Failed(error)) => report(Report::Failed(error)),
                 Some(Fault::Silent) => {}
                 Some(Fault::SentAgain) => {
-                    report(Report::Sending);
+                    if self.progress.take(Report::Sending) {
+                        self.note("closed".to_owned());
+                        self.progress.give_up();
+                        return Err(CANCELLED);
+                    }
                     report(Report::Done(operation, Some(count)));
                 }
                 Some(Fault::Short) => report(Report::Done(operation, Some(count - 1))),
@@ -123,6 +127,7 @@ impl RequestCalls for FakeCalls {
         self.note(format!("send {body_len}"));
         if !self.script.has_kept {
             self.progress.take(Report::Connecting);
+            self.progress.take(Report::Connected);
         }
         if self.progress.take(Report::Sending) {
             // As the callback does: the request is closed, and nothing of it goes out.
@@ -287,7 +292,9 @@ fn a_call_to_resend_is_an_error() {
 fn a_write_winhttp_repeats_is_no_answer() {
     let again = || answering(OK, &[]).with("receive", Fault::SentAgain);
     for wire in [Wire::new(DELETE), with_body(POST, 1)] {
-        assert_eq!(failed(again(), &wire).0, IO);
+        let (code, calls) = failed(again(), &wire);
+        assert_eq!(code, IO);
+        assert_eq!(calls.last().map(String::as_str), Some("closed"));
     }
     let (driver, _) = driver(again());
     let get = driver.call(SEND, Wire::new(GET).encode());
@@ -315,7 +322,8 @@ fn a_servers_challenge_and_redirect_are_the_answer() {
 
 #[test]
 fn a_failed_step_ends_the_request() {
-    for (error, code) in [(12_029, 1), (12_002, TIMEOUT), (12_175, TLS), (12_030, IO)] {
+    // The first is a failed connection, which a write that began to go out never says.
+    for (error, code) in [(12_029, IO), (12_002, TIMEOUT), (12_175, TLS), (12_030, IO)] {
         for step in ["send", "write", "receive", "read"] {
             for fault in [Fault::Refused(error), Fault::Failed(error)] {
                 let mut script = answering(OK, &[b"a"]).with(step, fault);

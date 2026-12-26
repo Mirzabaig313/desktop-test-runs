@@ -33,6 +33,7 @@ fn each_status_reads_as_its_report() {
     assert_eq!(of(0x40_0000, 9), Some(Report::Done(Operation::Send, None)));
     assert_eq!(of(0x10_0000, 4), done(Operation::Write, 12_002));
     assert_eq!(of(0x4, 0), Some(Report::Connecting));
+    assert_eq!(of(0x8, 0), Some(Report::Connected));
     let without = |status| Report::of(status, 0, || None);
     let uncounted = Some(Report::Done(Operation::Write, None));
     assert_eq!(without(0x10_0000), uncounted);
@@ -138,7 +139,7 @@ fn a_connection_lifts_the_connect_bound() {
     for report in [Report::Sending, Report::Done(Operation::Send, Some(0))] {
         let progress = Progress::default();
         assert_eq!(progress.start(Operation::Send, || Ok(())), Ok(()));
-        progress.take(report);
+        assert!(!progress.take(report));
         if report == Report::Sending {
             progress.take(Report::Done(Operation::Send, Some(0)));
         }
@@ -163,8 +164,9 @@ fn an_operation_with_no_report_sleeps_to_its_bound() {
     let ended = progress.wait(&bounds(30, 30), look);
     assert_eq!(ended, Err(ErrorCode::Timeout));
     assert!(!progress.is_idle(), "WinHTTP still has the buffer");
-    // Before the sleep and after it, with room for a wake the system makes up.
-    assert!(looks.get() <= 4, "{} looks", looks.get());
+    // It sleeps and does not spin. The system can wake it early, on a slow machine a few times, which
+    // is far from the looks of a loop with no sleep.
+    assert!(looks.get() < 1_000, "{} looks", looks.get());
 }
 
 #[test]
@@ -205,36 +207,109 @@ fn sent_write(has_body: bool) -> Progress {
     let progress = Progress::default();
     progress.send_once(has_body);
     assert_eq!(progress.start(Operation::Send, || Ok(())), Ok(()));
-    for report in [Report::Connecting, Report::Sending, Report::Sending] {
-        progress.take(report);
+    for report in [
+        Report::Connecting,
+        Report::Connected,
+        Report::Sending,
+        Report::Sending,
+    ] {
+        assert!(!progress.take(report), "{report:?}");
     }
     progress.take(Report::Done(Operation::Send, None));
     progress
 }
 
 #[test]
-fn a_write_sent_again_is_given_up() {
+fn a_write_sent_again_is_closed_in_that_report() {
     for sign in [Report::Sending, Report::Connecting] {
+        // With a body, all of it is out once the answer is asked for: a 408 is one that WinHTTP can
+        // send a request again for.
         let progress = sent_write(true);
         assert_eq!(progress.wait(&far(), || false), Ok(None));
         assert_eq!(progress.start(Operation::Receive, || Ok(())), Ok(()));
-        progress.take(sign);
-        progress.take(Report::Done(Operation::Receive, None));
-        assert_eq!(
-            progress.wait(&far(), || false),
-            Err(ErrorCode::Io),
-            "{sign:?}"
-        );
+        assert!(progress.take(sign), "{sign:?}");
+        assert!(!progress.take(sign), "said once");
+        // An end that comes after the close.
+        assert!(!progress.take(Report::Done(Operation::Receive, None)));
+        progress.give_up();
+        assert_eq!(progress.wait(&far(), || false), Err(ErrorCode::Io));
 
-        // With no body all of it is out before the pool thread looks.
+        // With none, once its headers are.
         let progress = sent_write(false);
-        progress.take(sign);
-        assert_eq!(
-            progress.wait(&far(), || false),
-            Err(ErrorCode::Io),
-            "{sign:?}"
-        );
+        assert!(progress.take(sign), "{sign:?}");
+        progress.give_up();
+        assert_eq!(progress.wait(&far(), || false), Err(ErrorCode::Io));
     }
+}
+
+#[test]
+fn a_get_can_be_sent_again() {
+    let progress = Progress::default();
+    assert_eq!(progress.start(Operation::Send, || Ok(())), Ok(()));
+    let reports = [
+        Report::Sending,
+        Report::Done(Operation::Send, None),
+        Report::Connecting,
+        Report::Connected,
+        Report::Sending,
+    ];
+    assert!(reports.iter().all(|report| !progress.take(*report)));
+}
+
+#[test]
+fn nothing_starts_on_a_closed_request() {
+    // Its end was there before the report that closed it, and is read after.
+    let progress = sent_write(false);
+    assert!(progress.take(Report::Connecting));
+    assert_eq!(progress.wait(&far(), || false), Ok(None));
+    let started = progress.start(Operation::Receive, || panic!("the handle is closed"));
+    assert_eq!(started, Err(STATE));
+}
+
+#[test]
+fn a_request_is_not_closed_under_a_call_that_may_not_have_begun() {
+    let progress = sent_write(true);
+    assert_eq!(progress.wait(&far(), || false), Ok(None));
+    let started = progress.start(Operation::Receive, || {
+        // Another thread's report, before this one is inside WinHTTP.
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| progress.take(Report::Connecting));
+            assert!(!other.join().expect("no panic"), "it is not closed there");
+        });
+        Ok(())
+    });
+    assert_eq!(started, Ok(()));
+    assert_eq!(progress.wait(&far(), || false), Err(ErrorCode::Io));
+    // The report of the call itself, inside it, closes.
+    let progress = sent_write(true);
+    let started = progress.start(Operation::Receive, || {
+        assert!(progress.take(Report::Connecting));
+        Err(12_017)
+    });
+    assert_eq!(started, Err(12_017));
+}
+
+#[test]
+fn a_write_that_began_to_go_out_is_no_failed_connection() {
+    let fail = |is_write, reports: &[Report]| {
+        let progress = Progress::default();
+        if is_write {
+            progress.send_once(true);
+        }
+        assert_eq!(progress.start(Operation::Send, || Ok(())), Ok(()));
+        for report in reports {
+            assert!(!progress.take(*report));
+        }
+        assert!(!progress.take(Report::Failed(12_029)));
+        assert_eq!(progress.code_of(12_175), ErrorCode::Tls, "a proxy's tunnel");
+        let ended = progress.wait(&far(), || false).expect_err("it failed");
+        assert_eq!(progress.code_of(12_029), ended);
+        ended
+    };
+    let out = [Report::Connecting, Report::Connected, Report::Sending];
+    assert_eq!(fail(true, &out[..1]), ErrorCode::Connect);
+    assert_eq!(fail(true, &out), ErrorCode::Io);
+    assert_eq!(fail(false, &out), ErrorCode::Connect);
 }
 
 #[test]
@@ -251,7 +326,7 @@ fn a_report_for_each_piece_is_no_second_sending() {
     assert_eq!(progress.start(Operation::Receive, || Ok(())), Ok(()));
     progress.take(Report::Done(Operation::Receive, None));
     // The answer is there: nothing after it counts.
-    progress.take(Report::Connecting);
+    assert!(!progress.take(Report::Connecting));
     assert_eq!(progress.wait(&far(), || false), Ok(None));
 }
 
@@ -299,7 +374,12 @@ fn a_write_on_a_kept_connection_is_closed_before_it_goes_out() {
             !progress.take(sign) && !progress.take(Report::Connecting),
             "said once"
         );
+        // "The operation may complete successfully rather than being cancelled."
+        assert!(!progress.take(Report::Done(Operation::Send, None)));
+        assert!(!progress.is_idle(), "no end of it counts");
+        assert!(!progress.was_given_up(), "not before the close");
         progress.give_up();
+        assert!(progress.was_given_up());
         assert_eq!(progress.wait(&far(), || false), Err(ErrorCode::Io));
         assert!(!progress.lost_a_kept_connection(), "it is not sent again");
     }
@@ -322,6 +402,7 @@ fn a_write_on_a_new_connection_goes_on() {
     for report in [
         Report::Connecting,
         Report::Connecting,
+        Report::Connected,
         Report::Sending,
         Report::Sending,
         Report::Done(Operation::Send, None),
@@ -346,5 +427,19 @@ fn a_hidden_connection_is_none() {
     let progress = needing_a_new_connection();
     progress.hide_new_connections();
     assert!(!progress.take(Report::Connecting));
+    assert!(!progress.take(Report::Connected));
     assert!(progress.take(Report::Sending));
+}
+
+#[test]
+fn a_connection_that_failed_is_none() {
+    // The first address's is there and fails in its handshake; the second is not there yet.
+    for reports in [
+        &[Report::Connecting][..],
+        &[Report::Connecting, Report::Connected, Report::Connecting],
+    ] {
+        let progress = needing_a_new_connection();
+        assert!(reports.iter().all(|report| !progress.take(*report)));
+        assert!(progress.take(Report::Sending), "{reports:?}");
+    }
 }

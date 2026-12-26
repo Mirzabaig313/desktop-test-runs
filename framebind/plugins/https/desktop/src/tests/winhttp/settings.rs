@@ -195,8 +195,8 @@ fn no_option_turns_a_certificate_check_off() {
     );
 }
 
-/// Windows 10 1809 and 22H2, Windows Server 2022, Windows 11's first and Windows Server 2025; 0 is a
-/// Windows that does not say.
+/// Windows 10 1809 and 22H2, Windows Server 2022, Windows 11's first and Windows Server 2025; 0 is
+/// a Windows that does not say.
 const BUILDS: [u32; 6] = [0, 17_763, 19_045, 20_348, 22_000, 26_100];
 
 fn ways(has_own_pools: bool, has_marks: bool, build: u32) -> Connections {
@@ -246,15 +246,26 @@ fn only_a_get_keeps_its_connection() {
 }
 
 #[test]
-fn a_write_is_looked_at_on_every_windows_where_no_option_keeps_it_apart() {
+fn a_write_is_looked_at_where_no_option_is_and_the_reports_were_measured() {
     for method in [GET, POST, PUT, PATCH, DELETE] {
         let task = task_of(&Wire::new(method));
-        for build in BUILDS {
+        for (build, is_measured) in [
+            (0, false),
+            (17_763, true),
+            (18_363, false),
+            (19_045, false),
+            (20_347, false),
+            (20_348, true),
+            (26_100, true),
+        ] {
             for (pools, marks) in [(false, false), (true, false), (false, true)] {
                 let ways = ways(pools, marks, build);
                 let looks = looks_for_a_new_connection(&task, ways);
-                let want = method != GET && !pools && !marks;
+                let want = is_measured && method != GET && !pools && !marks;
                 assert_eq!(looks, want, "{method} {ways:?}");
+                // Wherever the half keeps a connection, an option or the look guards a write.
+                let keeps = keeps_connection(&task_of(&Wire::new(GET)), ways);
+                assert!(!keeps || pools || marks || looks || method == GET);
             }
         }
     }

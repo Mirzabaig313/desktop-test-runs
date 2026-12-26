@@ -10,7 +10,7 @@ use windows::Win32::Networking::WinHttp;
 use windows::core::{PCWSTR, w};
 
 use super::anchored::trusting;
-use super::once::{Counts, ENDS, arrived, count, server, status, write};
+use super::once::{Counts, ENDS, Over, Watch, arrived, count, send, server, write};
 
 /// A handle, closed when it drops.
 struct Handle(*mut c_void);
@@ -107,13 +107,14 @@ fn check(what: &str, counts: &Counts) {
         "{what}: {counts:?}, given up {}",
         counts.writes - counts.arrived
     );
-    assert!(counts.twice.is_empty(), "{:?}", counts.twice);
-    assert_eq!(counts.on_kept, 0);
+    assert!(counts.twice.is_empty(), "sent twice: {:?}", counts.twice);
+    assert_eq!(counts.on_kept, 0, "writes on a kept connection");
 }
 
 #[test]
 #[ignore = "needs a TLS server on this machine's loopback (bun and openssl)"]
 fn no_write_goes_out_on_a_connection_of_another_user() {
+    let _watch = Watch::over("no_write_goes_out_on_a_connection_of_another_user");
     let server = server();
     let half = trusting(&server);
     let (other, port) = (session(), server.port);
@@ -124,24 +125,27 @@ fn no_write_goes_out_on_a_connection_of_another_user() {
                 for body in bodies {
                     get(&other, port, before);
                     let (target, wire) = write(port, path, *body);
-                    let is_answered = status(&half, &wire).is_some();
+                    let is_answered = send(&half, &target, &wire).is_some();
                     sent.insert(target, is_answered);
                 }
             }
         }
     }
-    let counts = count(&sent, &arrived(&server, &half));
+    let counts = count(&sent, &arrived(port, &half));
     check("a write after another user's read", &counts);
 }
 
 #[test]
 #[ignore = "needs a TLS server on this machine's loopback (bun and openssl)"]
 fn no_write_goes_out_on_a_connection_of_another_user_that_reads_meanwhile() {
+    let _watch =
+        Watch::over("no_write_goes_out_on_a_connection_of_another_user_that_reads_meanwhile");
     let server = server();
     let half = trusting(&server);
     let (other, port, is_over) = (session(), server.port, AtomicBool::new(false));
     let mut sent = BTreeMap::new();
     std::thread::scope(|scope| {
+        let _over = Over(&is_over);
         for _ in 0..4 {
             scope.spawn(|| {
                 while !is_over.load(Ordering::SeqCst) {
@@ -152,11 +156,10 @@ fn no_write_goes_out_on_a_connection_of_another_user_that_reads_meanwhile() {
         for n in 0..200 {
             let (path, bodies) = ENDS[if n % 2 == 0 { 0 } else { n / 2 % ENDS.len() }];
             let (target, wire) = write(port, path, bodies[n % bodies.len()]);
-            let is_answered = status(&half, &wire).is_some();
+            let is_answered = send(&half, &target, &wire).is_some();
             sent.insert(target, is_answered);
         }
-        is_over.store(true, Ordering::SeqCst);
     });
-    let counts = count(&sent, &arrived(&server, &half));
+    let counts = count(&sent, &arrived(port, &half));
     check("writes beside another user's four readers", &counts);
 }

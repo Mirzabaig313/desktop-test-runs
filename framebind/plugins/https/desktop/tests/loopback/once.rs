@@ -4,12 +4,14 @@
 //!
 //! Every way that could make a write go out twice is met here: a kept connection that is dead, one
 //! that dies as the write goes out, and the write's own closed after the headers, after half of the
-//! body, and after all of it with no answer; each with and without a body. A second half in the
+//! body, and after all of it with no answer or with a 408, after which a client may send a request
+//! again; each with and without a body. A second half in the
 //! process has sessions of its own. `other_user.rs` adds a user of WinHTTP that is no half.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use framebind_plugin_https_desktop::HttpsHalf;
@@ -42,22 +44,58 @@ pub fn status(half: &Arc<HttpsHalf>, wire: &Wire) -> Option<u32> {
     Some(Reply::decode(&reply).status)
 }
 
+/// What the test that runs did last, for [`Watch`].
+static LAST: Mutex<String> = Mutex::new(String::new());
+
+fn note(did: String) {
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = did;
+}
+
+/// Ends the program when a test runs longer than [`Watch::LIMIT`], and says where it stood: a hang
+/// says nothing else, and holds a machine until someone stops it.
+pub struct Watch(#[expect(dead_code, reason = "its drop ends the watch")] Sender<()>);
+
+impl Watch {
+    const LIMIT: Duration = Duration::from_secs(240);
+
+    pub fn over(test: &'static str) -> Watch {
+        note("began".to_owned());
+        let (alive, ended) = channel();
+        std::thread::spawn(move || {
+            if ended.recv_timeout(Watch::LIMIT) == Err(RecvTimeoutError::Timeout) {
+                let last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+                println!("HUNG: {test} after {:?}, last: {last}", Watch::LIMIT);
+                std::process::exit(101);
+            }
+        });
+        Watch(alive)
+    }
+}
+
+/// [`status`] of a write to `target`, noted before and after.
+pub fn send(half: &Arc<HttpsHalf>, target: &str, wire: &Wire) -> Option<u32> {
+    note(format!("sent {target}"));
+    let status = status(half, wire);
+    note(format!("{target} ended with {status:?}"));
+    status
+}
+
 /// One request as it arrived.
 #[derive(Debug)]
 pub struct Arrived {
     is_whole: bool,
     connection: u32,
     /// How many requests its connection had before.
-    index: u32,
-    method: String,
+    pub index: u32,
+    pub method: String,
     target: String,
 }
 
 /// What arrived since the last look.
-pub fn arrived(server: &Server, half: &Arc<HttpsHalf>) -> Vec<Arrived> {
+pub fn arrived(port: u16, half: &Arc<HttpsHalf>) -> Vec<Arrived> {
     // What a client gave up can still be on its way.
     std::thread::sleep(Duration::from_millis(100));
-    let reply = Running::send(half, next(), &Wire::get(server.port, "/log")).reply();
+    let reply = Running::send(half, next(), &Wire::get(port, "/log")).reply();
     let text = String::from_utf8(reply.body).expect("text");
     let read = |line: &str| {
         let words: Vec<&str> = line.split(' ').collect();
@@ -109,6 +147,7 @@ pub fn count(sent: &BTreeMap<String, bool>, arrived: &[Arrived]) -> Counts {
         ..Counts::default()
     };
     for target in sent.keys() {
+        // Headers, or whole requests.
         let of = |is_whole| {
             let mine = arrived.iter().filter(|one| one.target == *target);
             mine.filter(move |one| one.is_whole == is_whole)
@@ -120,6 +159,15 @@ pub fn count(sent: &BTreeMap<String, bool>, arrived: &[Arrived]) -> Counts {
         }
     }
     counts
+}
+
+/// Ends the readers beside a test's writes when it drops, on a failed test too.
+pub struct Over<'a>(pub &'a AtomicBool);
+
+impl Drop for Over<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 /// What a read did to its connection before a write goes out.
@@ -134,11 +182,12 @@ const BEFORE: [&str; 7] = [
 ];
 
 /// Where the write's own connection ends, and with which bodies.
-pub const ENDS: [(&str, &[usize]); 4] = [
+pub const ENDS: [(&str, &[usize]); 5] = [
     ("/ok", &[0, 4, LARGE]),
     ("/die-head", &[0, 4, LARGE]),
     ("/die-half", &[LARGE]),
     ("/die-whole", &[0, 4, LARGE]),
+    ("/408", &[0, 4, LARGE]),
 ];
 
 /// Every write of [`ENDS`] after every read of [`BEFORE`], by the reading half and by another half
@@ -154,17 +203,27 @@ fn every_end_after_every_read(rounds: usize) -> Counts {
                     for writes in [&reads, &other] {
                         // Its own connection could be the dead one of the read before.
                         let warm = status(&reads, &Wire::get(server.port, before));
-                        assert_eq!(warm, Some(200), "{before}");
+                        // A reset can take the answer with it.
+                        assert!(
+                            warm == Some(200) || before.starts_with("/drops"),
+                            "{before}"
+                        );
                         let (target, wire) = write(server.port, path, *body);
-                        let status = status(writes, &wire);
-                        assert!(status.is_none() || path == "/ok", "{path}: {status:?}");
+                        let status = send(writes, &target, &wire);
+                        let want = match path {
+                            "/ok" => Some(200),
+                            "/408" => Some(408),
+                            _ => None,
+                        };
+                        // An error is counted, and is no other answer.
+                        assert!(status.is_none() || status == want, "{path}: {status:?}");
                         sent.insert(target, status.is_some());
                     }
                 }
             }
         }
     }
-    let counts = count(&sent, &arrived(&server, &other));
+    let counts = count(&sent, &arrived(server.port, &other));
     println!("a write after every kind of read: {counts:?}");
     counts
 }
@@ -176,6 +235,7 @@ fn writes_beside_readers() -> Counts {
     let is_over = AtomicBool::new(false);
     let mut sent = BTreeMap::new();
     std::thread::scope(|scope| {
+        let _over = Over(&is_over);
         for reader in 0..4 {
             let (reads, is_over, port) = (&reads, &is_over, server.port);
             scope.spawn(move || {
@@ -197,12 +257,11 @@ fn writes_beside_readers() -> Counts {
             let (path, bodies) = ENDS[if n % 2 == 0 { 0 } else { n / 2 % ENDS.len() }];
             let half = if n % 3 == 0 { &other } else { &reads };
             let (target, wire) = write(server.port, path, bodies[n % bodies.len()]);
-            let is_answered = status(half, &wire).is_some();
+            let is_answered = send(half, &target, &wire).is_some();
             sent.insert(target, is_answered);
         }
-        is_over.store(true, Ordering::SeqCst);
     });
-    let counts = count(&sent, &arrived(&server, &other));
+    let counts = count(&sent, &arrived(server.port, &other));
     println!("writes beside four readers: {counts:?}");
     counts
 }
@@ -211,18 +270,20 @@ fn writes_beside_readers() -> Counts {
 #[test]
 #[ignore = "needs a TLS server on this machine's loopback (bun and openssl)"]
 fn no_write_arrives_twice() {
+    let _watch = Watch::over("no_write_arrives_twice");
     for counts in [every_end_after_every_read(3), writes_beside_readers()] {
-        assert!(counts.twice.is_empty(), "{:?}", counts.twice);
+        assert!(counts.twice.is_empty(), "sent twice: {:?}", counts.twice);
     }
 }
 
 #[test]
 #[ignore = "needs a TLS server on this machine's loopback (bun and openssl)"]
 fn every_write_arrives_on_a_connection_of_its_own() {
+    let _watch = Watch::over("every_write_arrives_on_a_connection_of_its_own");
     for counts in [every_end_after_every_read(1), writes_beside_readers()] {
-        assert_eq!(counts.on_kept, 0);
-        assert_eq!(counts.arrived, counts.writes, "none was given up");
-        assert_eq!(counts.unanswered, 0);
+        assert_eq!(counts.on_kept, 0, "writes on a kept connection");
+        assert_eq!(counts.arrived, counts.writes, "writes given up");
+        assert_eq!(counts.unanswered, 0, "writes with no answer");
     }
 }
 
@@ -237,27 +298,58 @@ fn connections(arrived: &[Arrived], is_get: bool) -> BTreeSet<u32> {
 #[test]
 #[ignore = "needs a TLS server on this machine's loopback (bun and openssl)"]
 fn ten_reads_use_one_connection_and_ten_writes_ten() {
+    let _watch = Watch::over("ten_reads_use_one_connection_and_ten_writes_ten");
     let server = server();
     let half = trusting(&server);
     let read = || assert_eq!(status(&half, &Wire::get(server.port, "/ok")), Some(200));
     let write = |body| {
-        let (_, wire) = write(server.port, "/ok", body);
-        assert_eq!(status(&half, &wire), Some(200));
+        let (target, wire) = write(server.port, "/ok", body);
+        assert_eq!(send(&half, &target, &wire), Some(200));
     };
     (0..10).for_each(|_| read());
-    let seen = arrived(&server, &half);
+    let seen = arrived(server.port, &half);
     assert_eq!(connections(&seen, true).len(), 1, "{seen:?}");
     for n in 0..10 {
         write(n % 2 * 4);
     }
-    let seen = arrived(&server, &half);
+    let seen = arrived(server.port, &half);
     assert_eq!(connections(&seen, false).len(), 10, "{seen:?}");
     for n in 0..10 {
         read();
         write(n % 2 * 4);
     }
-    let seen = arrived(&server, &half);
+    let seen = arrived(server.port, &half);
     let (reads, writes) = (connections(&seen, true), connections(&seen, false));
     assert_eq!((reads.len(), writes.len()), (1, 10), "{seen:?}");
     assert!(reads.is_disjoint(&writes), "{seen:?}");
+}
+
+/// The counts find what the tests above say is not there.
+#[test]
+fn a_second_arrival_and_a_kept_connection_are_counted() {
+    let one = |is_whole, connection, index, target: &str| Arrived {
+        is_whole,
+        connection,
+        index,
+        method: "POST".to_owned(),
+        target: target.to_owned(),
+    };
+    let sent = ["/ok?n=1", "/ok?n=2", "/ok?n=3", "/408?n=4", "/ok?n=5"];
+    let sent = sent.map(|target| (target.to_owned(), target != "/ok?n=5"));
+    let arrived = [
+        one(false, 1, 0, "/ok?n=1"),
+        one(true, 1, 0, "/ok?n=1"),
+        // Its headers a second time, on another connection.
+        one(false, 2, 0, "/ok?n=2"),
+        one(false, 3, 0, "/ok?n=2"),
+        one(true, 3, 0, "/ok?n=2"),
+        one(false, 1, 1, "/ok?n=3"),
+        // All of it a second time.
+        one(true, 4, 0, "/408?n=4"),
+        one(true, 5, 0, "/408?n=4"),
+    ];
+    let counts = count(&BTreeMap::from(sent), &arrived);
+    assert_eq!(counts.twice, ["/408?n=4", "/ok?n=2"]);
+    assert_eq!((counts.writes, counts.arrived), (5, 3));
+    assert_eq!((counts.on_kept, counts.unanswered), (1, 1));
 }

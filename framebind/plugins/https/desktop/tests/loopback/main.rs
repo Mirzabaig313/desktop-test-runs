@@ -46,6 +46,8 @@ mod untrusted;
 #[cfg(framebind_lab)]
 #[path = "../../../loopback/anchored.rs"]
 mod anchored;
+#[cfg(all(framebind_lab, target_os = "windows"))]
+mod given_up;
 #[cfg(all(framebind_lab, target_os = "linux"))]
 mod http2;
 #[cfg(framebind_lab)]

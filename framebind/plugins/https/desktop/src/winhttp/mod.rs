@@ -2,8 +2,8 @@
 //! request at a time on each pool thread.
 //!
 //! Every call of WinHTTP is made on the pool thread of its request; WinHTTP's own threads only
-//! report through the callback in `request`, which closes a request in one case: a write that is about
-//! to go out on a kept connection. A cancel and the close never touch a request: they
+//! report through the callback in `request`, which closes a write that is about to go out on a kept
+//! connection or a second time. A cancel and the close never touch a request: they
 //! wake its pool thread, which closes the request and returns. The sessions
 //! are closed by whoever lets go of them last, the host's close or the last request.
 
@@ -72,8 +72,9 @@ impl Sessions {
         })
     }
 
-    /// The request of `task`, ready to send, in its session. One `on_new` takes no kept connection and
-    /// keeps none, as a write's does: a `GET` that goes out a second time.
+    /// The request of `task`, ready to send, in its session. One `on_new`, a `GET` that goes out a
+    /// second time, asks for a new connection and keeps none, as a write does. On a Windows where
+    /// nothing keeps sessions apart it can still get one that another user of WinHTTP left open.
     fn request(&self, task: &TaskSpec, on_new: bool) -> Result<Request, ErrorCode> {
         let session = if on_new || !is_get(task) {
             &self.writes

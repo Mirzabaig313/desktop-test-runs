@@ -174,7 +174,7 @@ fn refusing_proxy(status: u32) -> (String, Receiver<String>) {
 /// name one: Windows Server 2022 and 2025 answer 12011, "cannot be set".
 fn sessions_through(address: &str) -> Sessions {
     let address: Vec<u16> = address.encode_utf16().chain([0]).collect();
-    let open = || {
+    let open_with = |flags| {
         // SAFETY: the address ends in a NUL and is live for the call; the other texts are null.
         let session = unsafe {
             WinHttp::WinHttpOpen(
@@ -182,11 +182,18 @@ fn sessions_through(address: &str) -> Sessions {
                 WinHttp::WINHTTP_ACCESS_TYPE_NAMED_PROXY,
                 PCWSTR(address.as_ptr()),
                 PCWSTR::null(),
-                WinHttp::WINHTTP_FLAG_SECURE_DEFAULTS,
+                flags,
             )
         };
-        let session = Handle::new(session).expect("a session with a proxy");
-        let set = set_session(true, |setting| session.set(setting));
+        Handle::new(session)
+    };
+    let open = || {
+        // As the half's own: Windows Server 2019 does not know the first flag.
+        let bounded = open_with(WinHttp::WINHTTP_FLAG_SECURE_DEFAULTS);
+        let is_bounded = bounded.is_some();
+        let session = bounded.or_else(|| open_with(WinHttp::WINHTTP_FLAG_ASYNC));
+        let session = session.expect("a session with a proxy");
+        let set = set_session(is_bounded, |setting| session.set(setting));
         let has_own_pool = set.unwrap_or_else(|code| panic!("{code:?}"));
         (session, has_own_pool)
     };
@@ -335,23 +342,54 @@ fn a_close_beside_a_request_returns_at_once() {
 
 #[test]
 #[ignore = "calls this machine's WinHTTP"]
-fn this_windows_keeps_connections() {
-    let sessions = Sessions::open().expect("a session");
-    let (ways, apart) = (sessions.ways, kept_apart(sessions.ways));
-    assert!(ways.build >= 17_763, "the oldest supported: {ways:?}");
-    assert_eq!(
-        apart != Apart::Nothing,
-        ways.has_own_pools || ways.has_marks || ways.build >= FIRST_MEASURED_BUILD,
-        "{ways:?}"
-    );
+fn this_windows_keeps_writes_apart_as_its_build_says() {
+    let ways = Sessions::open().expect("a session").ways;
+    let want = match ways.build {
+        // Windows 10, Windows Server 2019 among it.
+        17_763..=19_045 => Apart::Nothing,
+        // Windows Server 2022.
+        20_348 => Apart::BySession,
+        // Windows 11, Windows Server 2025 among it.
+        22_000.. => Apart::ByOption,
+        other => panic!("no known Windows: build {other}"),
+    };
+    assert_eq!(kept_apart(ways), want, "{ways:?}");
 }
 
-/// The write is one that WinHTTP was never seen to give a kept connection, so its new connection is
-/// hidden from the look. The proxy stands for the server: the first bytes that could leave are its
-/// `CONNECT`.
+/// The look asks for both reports before the sending.
 #[test]
 #[ignore = "calls this machine's WinHTTP"]
-fn a_write_with_no_new_connection_is_closed_before_its_bytes() {
+fn a_new_connection_is_reported_before_the_sending() {
+    let accepted = accepted_write();
+    for round in 0..20 {
+        let (address, heads) = refusing_proxy(407);
+        let mut sessions = sessions_through(&address);
+        sessions.ways = NO_OPTION;
+        let mut request = request_of(&sessions, &accepted);
+        let bounds = Bounds::starting_now(&accepted.task);
+        let progress = request.progress();
+        assert_eq!(request.send(0), Ok(()), "round {round}");
+        let sent = progress.wait(&bounds, || false);
+        assert!(sent.is_ok(), "round {round}, wrongly closed: {sent:?}");
+        assert!(heads.recv_timeout(LONG).is_ok_and(|head| !head.is_empty()));
+    }
+}
+
+/// Windows Server 2022's ways: neither option, so a write's reports are looked at.
+const NO_OPTION: Connections = Connections {
+    has_own_pools: false,
+    has_marks: false,
+    build: FIRST_MEASURED_BUILD,
+};
+
+/// The close inside a report, with the write's new connection hidden from the look. The proxy
+/// stands for the server and refuses the tunnel, so what can leave is its `CONNECT`, which names the
+/// server's host and port and is out before the report. That a close stops a write itself on a kept
+/// connection is `every_write_arrives_on_a_connection_of_its_own`'s, with reads and writes in one
+/// session.
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn a_write_with_no_new_connection_is_closed_in_the_report() {
     let mut empty = Wire::new(DELETE);
     empty.host = "api.example.com";
     let hosts = AllowedHosts::new(&["api.example.com"]).expect("an entry");
@@ -360,11 +398,7 @@ fn a_write_with_no_new_connection_is_closed_before_its_bytes() {
         for round in 0..50 {
             let (address, heads) = refusing_proxy(407);
             let mut sessions = sessions_through(&address);
-            sessions.ways = Connections {
-                has_own_pools: false,
-                has_marks: false,
-                build: FIRST_MEASURED_BUILD,
-            };
+            sessions.ways = NO_OPTION;
             let mut request = request_of(&sessions, &accepted);
             let context = request.context_for_test();
             let (progress, stop) = (request.progress(), Stop::default());
@@ -381,14 +415,20 @@ fn a_write_with_no_new_connection_is_closed_before_its_bytes() {
             );
             assert_eq!(ended, Err(ErrorCode::Io), "round {round}");
             assert!(start.elapsed() < LONG, "at once, not at a bound");
+            assert!(progress.was_given_up(), "round {round}, not by the look");
             drop(request);
+            // `HANDLE_CLOSING`: the handle was closed, and once.
             wait_for_the_end_of(&context);
             // The proxy hands over an empty head when the connection closes with no byte.
             let head = heads.recv_timeout(Duration::from_millis(500));
+            let head = head.unwrap_or_default();
             assert!(
-                head.as_ref().is_ok_and(String::is_empty) || head.is_err(),
-                "round {round}, bytes left: {head:?}"
+                head.is_empty() || head.starts_with("connect api.example.com:443 "),
+                "round {round}: {head}"
             );
+            for hidden in ["app-token", "app-body", "authorization", "text/plain"] {
+                assert!(!head.contains(hidden), "round {round}: {head}");
+            }
         }
     }
 }
