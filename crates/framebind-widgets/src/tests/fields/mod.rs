@@ -13,7 +13,10 @@ use framebind_render::instances::{GlyphInstance, QuadInstance};
 use framebind_render::scene::Batch;
 
 use super::{Slot, frame_of, painter, probe};
-use crate::{TextField, column, default_theme, scroll_view, secret_field, text_field};
+use crate::{
+    ColorRole, TextField, column, default_theme, scroll_view, search_field, secret_field,
+    text_field, theme_override,
+};
 
 const SCALE: f32 = 2.0;
 const MS: i64 = 1_000_000;
@@ -280,8 +283,18 @@ fn caret_blinks_on_a_timer_without_continuous_frames() {
     assert_eq!(h.app.next_deadline_ns(), None);
 }
 
+/// The two ways a window loses the keyboard: another one is in front, or a sheet or a panel is over
+/// it.
+const LEAVE: [fn(&mut App, bool); 2] = [App::set_window_active, App::set_window_focused];
+
 #[test]
-fn an_inactive_window_hides_the_caret_and_rests() {
+fn a_window_without_the_keyboard_hides_the_caret_and_rests() {
+    for leave in LEAVE {
+        hides_the_caret_and_rests(leave);
+    }
+}
+
+fn hides_the_caret_and_rests(leave: fn(&mut App, bool)) {
     let mut h = harness(400.0, EditBuffer::new("hi"), text_field);
     h.tap(40.0, 24.0, 100);
     h.settle();
@@ -290,7 +303,7 @@ fn an_inactive_window_hides_the_caret_and_rests() {
         assert!(h.drawn_over(5_000) >= 8, "it blinks while active");
         h.shown_caret();
         h.caret_frame(wait);
-        h.app.set_window_active(false);
+        leave(&mut h.app, false);
         h.settle();
         assert_eq!(h.drawn_over(5_000), 0, "no frame at rest, left at {wait}");
         assert_eq!(h.app.next_deadline_ns(), None, "and no timer");
@@ -301,11 +314,68 @@ fn an_inactive_window_hides_the_caret_and_rests() {
         assert_eq!(h.drawn_over(5_000), 0, "nor after an edit");
         assert_eq!(pushed_caret(&mut h, 1).1[0].1, [0.0; 4], "still hidden");
 
-        h.app.set_window_active(true);
+        leave(&mut h.app, true);
         let shown = h.caret_frame(1).expect("drawn").0;
         assert_eq!(shown.len(), 1, "back at once");
     }
     assert!(h.drawn_over(5_000) >= 8, "and it blinks on");
+}
+
+/// The border of the field's box: its width in dp and its colour.
+fn box_border(h: &mut Harness) -> (f32, [f32; 4]) {
+    h.now += 16;
+    h.app.repaint_all();
+    let frame = h.app.frame(h.now * MS).expect("forced");
+    let quads = testing::instances(&frame.scene).quads;
+    let boxed = quads.iter().find(|q| q.border_width > 0.0);
+    let boxed = boxed.expect("the box has a border");
+    (boxed.border_width, boxed.border)
+}
+
+/// AppKit takes its focus ring off a field whose window lost the keyboard, and the field looks as one
+/// at rest (measured on macOS 26.6).
+#[test]
+fn a_window_without_the_keyboard_draws_the_resting_border() {
+    draws_the_resting_border(harness(400.0, EditBuffer::new("hi"), text_field));
+    draws_the_resting_border(harness(400.0, EditBuffer::new("hi"), search_field));
+}
+
+fn draws_the_resting_border(mut h: Harness) {
+    let rest = box_border(&mut h);
+    h.tap(40.0, 24.0, 100);
+    let focused = box_border(&mut h);
+    assert_ne!(focused, rest);
+    for leave in LEAVE {
+        leave(&mut h.app, false);
+        assert_eq!(box_border(&mut h), rest, "as a field at rest");
+        leave(&mut h.app, true);
+        assert_eq!(box_border(&mut h), focused, "back with the keyboard");
+    }
+}
+
+/// The selection takes the look's accent fill, see-through, and its two handles take it as it is.
+#[test]
+fn a_selection_and_its_handles_take_the_accent_fill() {
+    let mut h = harness(400.0, EditBuffer::new("hello"), |b| {
+        theme_override(
+            |_, theme| theme.with_controls(theme.controls.with_accent_fill(ColorRole::Danger)),
+            text_field(b),
+        )
+    });
+    h.tap(40.0, 24.0, 100);
+    let buffer = h.buffer;
+    h.app.update(move || buffer.update(|b| b.select(1, 4)));
+    // The handles follow the text's geometry, which is a frame behind.
+    h.frames(2);
+    let frame = h.scene();
+    let danger = default_theme(false).colors.danger;
+    let Rgba(r, g, b, _) = danger;
+    let chosen = to_linear_premul(Rgba(r, g, b, 0x55));
+    let quads = testing::instances(&frame.scene).quads;
+    let drawn = |fill| quads.iter().filter(|q| q.fill == fill).count();
+    assert_eq!(drawn(chosen), 1, "the selection");
+    assert_eq!(drawn(to_linear_premul(danger)), 2, "its handles");
+    assert!(h.handles().is_empty(), "none in the accent");
 }
 
 #[test]

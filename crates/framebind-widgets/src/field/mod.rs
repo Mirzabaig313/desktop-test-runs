@@ -100,8 +100,8 @@ pub struct TextField {
 }
 
 /// A one-line field over `buffer`: a box with a 1 dp `Outline` border (2 dp `Primary` while it
-/// has the focus), `RADIUS.m` corners, `SPACE.l` side padding, top and bottom padding that
-/// centres one body line in `Controls::control_height` (at most `SPACE.m`) and at least
+/// has the focus in a window that has the keyboard), `RADIUS.m` corners, `SPACE.l` side padding,
+/// top and bottom padding that centres one body line in `Controls::control_height` (at most `SPACE.m`) and at least
 /// `Controls::control_height` tall (44 dp at `Touch` in the default look). It is tapped over
 /// `Controls::min_target` through a hit outset.
 ///
@@ -129,8 +129,9 @@ pub struct TextField {
 ///   shows only while focused too. It blinks 500 ms
 ///   on and 500 ms off on a timer (no frames in between), and goes solid on every change. With
 ///   no caret no timer runs. In a window that is not the active one
-///   ([`Env::window_active`](framebind_core::Env::window_active)) the caret is hidden and the
-///   selection stays.
+///   ([`Env::window_active`](framebind_core::Env::window_active)) or has not the keyboard
+///   ([`Env::window_focused`](framebind_core::Env::window_focused)) the caret is hidden, the border
+///   is the resting one, and the selection stays.
 /// - **One line:** the text never wraps. It scrolls sideways under the clip to keep the caret
 ///   8 dp inside the text area, and a line break that arrives (a paste, a keyboard commit)
 ///   becomes a space: one for each `\r\n`, `\r` or `\n`, with the selection and the
@@ -324,7 +325,7 @@ struct Parts {
     font_scale: Signal<f32>,
     /// A secret shows (the eye was tapped).
     revealed: Signal<bool>,
-    /// The caret's blink is in its "on" half; false while an inactive window hides it.
+    /// The caret's blink is in its "on" half; false while a window without the keyboard hides it.
     blink_on: Signal<bool>,
     /// The text's scroll inside the viewport, in dp: sideways in one line, down in several.
     scroll: Signal<f32>,

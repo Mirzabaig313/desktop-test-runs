@@ -1,12 +1,14 @@
 //! The accents of the Glass look in a window that is not the active one, as a Mac host reports it
-//! (`App::set_window_active`): every control goes grey in one frame, an app's own among them, with
-//! no rebuild, and comes back; at rest nothing is drawn. The Soft look does not change.
+//! (`App::set_window_active`), and in one that lost the keyboard to a sheet or a panel
+//! (`App::set_window_focused`): every control goes grey in one frame, an app's own among them, with
+//! no rebuild, and comes back; the accent as text stays; at rest nothing is drawn. The Soft look
+//! does not change.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Density, Dimension, EditBuffer, ElementId, Key, KeyEvent, LayoutStyle, Modifiers,
+    App, BuildCx, Density, Dimension, EditBuffer, ElementId, Key, KeyEvent, LayoutStyle, Modifiers,
     Rgba, View, Visual, signal, testing,
 };
 use framebind_look_glass::GLASS;
@@ -92,15 +94,27 @@ fn colours(app: &TestApp) -> Vec<[f32; 4]> {
     quads.chain(glyphs).filter(|c| c[3] > 0.0).collect()
 }
 
-/// How many colours are not a grey: red, green and blue further apart than the small tint of
-/// Apple's own greys (118, 118, 128).
+/// Whether `c` is not a grey: red, green and blue further apart than the small tint of Apple's own
+/// greys (118, 118, 128).
+fn is_coloured(c: &[f32; 4]) -> bool {
+    let [r, g, b, a] = *c;
+    (r.max(g).max(b) - r.min(g).min(b)) / a > 0.1
+}
+
+/// How many of the colours drawn are not a grey.
 fn coloured(app: &TestApp) -> usize {
-    let is_coloured = |c: &[f32; 4]| {
-        let [r, g, b, a] = *c;
-        (r.max(g).max(b) - r.min(g).min(b)) / a > 0.1
-    };
     colours(app).iter().filter(|c| is_coloured(c)).count()
 }
+
+/// The same of the quads alone: a control's fills and lines, no text and no icon.
+fn coloured_fills(app: &TestApp) -> usize {
+    let quads = testing::instances(app.scene()).quads;
+    let colours = quads.iter().flat_map(|q| [q.fill, q.border]);
+    colours.filter(|c| c[3] > 0.0 && is_coloured(c)).count()
+}
+
+/// The two ways a window loses the accent.
+const LEAVE: [fn(&mut App, bool); 2] = [App::set_window_active, App::set_window_focused];
 
 /// The look's own blue and an app's accent.
 fn looks() -> [Look; 2] {
@@ -109,21 +123,22 @@ fn looks() -> [Look; 2] {
 }
 
 #[test]
-fn every_accent_goes_grey_in_one_frame() {
-    for look in looks() {
+fn every_control_goes_grey_in_one_frame() {
+    for (look, leave) in looks().into_iter().zip(LEAVE).chain([(GLASS, LEAVE[1])]) {
         for density in [Density::Touch, Density::Compact] {
             for dark in [false, true] {
                 let what = format!("{look:?} {density:?} dark={dark}");
                 let (mut app, builds) = page(look, density, dark);
                 let active = colours(&app);
                 assert!(coloured(&app) >= 10, "{what}: {}", coloured(&app));
-                app.app_mut().set_window_active(false);
+                leave(app.app_mut(), false);
                 assert!(app.frame(), "{what}: the change is drawn");
-                assert_eq!(coloured(&app), 0, "{what}: in the first frame");
+                assert_eq!(coloured_fills(&app), 0, "{what}: in the first frame");
+                assert!(coloured(&app) > 0, "{what}: the plain button's label stays");
                 assert!(!app.frame(), "{what}: and nothing after it");
-                app.app_mut().set_window_active(false);
+                leave(app.app_mut(), false);
                 assert!(!app.frame(), "{what}: the same again draws nothing");
-                app.app_mut().set_window_active(true);
+                leave(app.app_mut(), true);
                 assert!(app.frame(), "{what}: the way back");
                 assert_eq!(colours(&app), active, "{what}: as before");
                 assert!(!app.frame(), "{what}: at rest");
@@ -136,11 +151,13 @@ fn every_accent_goes_grey_in_one_frame() {
 #[test]
 fn soft_keeps_its_accent_in_an_inactive_window() {
     for density in [Density::Touch, Density::Compact] {
-        let (mut app, _) = page(SOFT, density, false);
-        let active = colours(&app);
-        app.app_mut().set_window_active(false);
-        assert!(!app.frame(), "{density:?}: an equal theme draws nothing");
-        assert_eq!(colours(&app), active);
+        for leave in LEAVE {
+            let (mut app, _) = page(SOFT, density, false);
+            let active = colours(&app);
+            leave(app.app_mut(), false);
+            assert!(!app.frame(), "{density:?}: an equal theme draws nothing");
+            assert_eq!(colours(&app), active);
+        }
     }
 }
 
@@ -206,13 +223,15 @@ fn focused_app(on: Focused) -> TestApp {
 fn no_focus_ring_in_an_inactive_window() {
     for on in [Focused::Button, Focused::SelectedRow, Focused::OtherRow] {
         let mut app = focused_app(on);
-        assert_eq!(rings(&app), 1, "{on:?}: a ring while active");
-        app.app_mut().set_window_active(false);
-        app.settle();
-        assert_eq!(rings(&app), 0, "{on:?}: none while inactive");
-        app.app_mut().set_window_active(true);
-        app.settle();
-        assert_eq!(rings(&app), 1, "{on:?}: back with the window");
+        for leave in LEAVE {
+            assert_eq!(rings(&app), 1, "{on:?}: a ring while active");
+            leave(app.app_mut(), false);
+            app.settle();
+            assert_eq!(rings(&app), 0, "{on:?}: none without the keyboard");
+            leave(app.app_mut(), true);
+            app.settle();
+            assert_eq!(rings(&app), 1, "{on:?}: back with it");
+        }
     }
 }
 

@@ -57,7 +57,7 @@ Then run it. Which commands work depends on the computer you build on:
 
 `framebind run` builds for the processor of the connected device, installs the app, starts it and follows its log until Ctrl-C. With more than one device, name one with `--device <serial>`. A release build is signed with the debug key: it installs on your own phone, and a store needs a key of your own.
 
-What was run and what was not: section 1.7 says it for the Apple commands, and section 1.9 for Linux and Windows. **The Windows commands have never run on Windows.**
+What was run and what was not: section 1.7 says it for the Apple commands, and section 1.9 for Linux and Windows. **The Windows commands ran on GitHub's Windows Server only, not yet on a developer's own PC.**
 
 ### 1.2 What `create` wrote
 
@@ -521,7 +521,7 @@ From a Mac, use a Linux or a Windows machine, your own or one of a build service
 **What ran, and what did not** (2026-12-27):
 
 - **Linux:** a new app was built, packed, checked with `run linux --check`, and started from its unpacked archive, on one x86_64 machine. That machine has a test compositor (weston, with no screen) and a software Vulkan driver. Nothing of this ran in a GNOME or KDE session, on a graphics card or on aarch64.
-- **Windows:** `create`, `doctor`, `build windows` and `run windows` have not run on Windows. Their tests use made-up answers of Windows' tools. The framework's own gallery, built without the tool, runs on GitHub's Windows machines, with a software driver.
+- **Windows:** `doctor` checked GitHub's Windows Server 2025 machine, and a new app was built there 22 times in a row, packed, checked with `run windows --check` and started from its unpacked archive beside false DLLs. That machine has Microsoft's build tools, the Windows SDK and a software Vulkan driver. Nothing of this ran on Windows 10 or 11, on a graphics card or on arm64. `doctor --fix` was not run there: its tests use made-up answers of Windows' tools.
 
 ### 1.10 An app inside the framework's own workspace
 

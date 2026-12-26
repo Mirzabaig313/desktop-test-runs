@@ -1,6 +1,7 @@
 //! The native Mac tells the app whether its window looks active: `HostWindow.looksActive`, the key
-//! or the main window, as AppKit's own materials follow it. It is sent once the window is ordered
-//! front and on each change of either state, and the iPhone shell never sends it. The Swift files
+//! or the main window, as AppKit's own materials follow it, and whether it is the key window, as
+//! AppKit's controls follow it. Both are sent once the window is ordered front and on each change of
+//! either state, and the iPhone shell never sends them. The Swift files
 //! are read as text, so this builds and runs on any host. What the call does is tested through the
 //! export (`src/ffi/tests/display.rs`).
 
@@ -37,9 +38,13 @@ fn every_change_of_the_window_is_sent() {
         assert!(body_of(&app, head).contains(SYNC), "{head}");
     }
     let sends = body_of(&app, "private func syncWindowActive(");
-    assert!(sends.contains("afterCall(session.setWindowActive(window.looksActive))"));
-    let senders = app.matches("setWindowActive(").count();
-    assert_eq!(senders, 1, "one place sends it");
+    assert!(sends.contains("let activeChanged = session.setWindowActive(window.looksActive)"));
+    // The call first: a `||` whose left side is true would skip it.
+    let focused = "afterCall(session.setWindowFocused(window.isKeyWindow) || activeChanged)";
+    assert!(sends.contains(focused));
+    for call in ["setWindowActive(", "setWindowFocused("] {
+        assert_eq!(app.matches(call).count(), 1, "one place sends it: {call}");
+    }
 }
 
 #[test]
@@ -64,7 +69,7 @@ fn the_iphone_shell_never_sends_it() {
     for file in files.expect("the iOS folder is readable") {
         let name = file.expect("a folder entry is readable").file_name();
         let code = code_of(&format!("iOS/{}", name.to_string_lossy()));
-        for call in ["setWindowActive", "framebind_host_set_window_active"] {
+        for call in ["setWindowActive", "setWindowFocused", "set_window_"] {
             assert!(!code.contains(call), "{name:?}");
         }
         read += 1;

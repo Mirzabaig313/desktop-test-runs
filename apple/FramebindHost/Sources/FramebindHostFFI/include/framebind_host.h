@@ -523,6 +523,13 @@ bool framebind_host_set_display(framebind_host_t host, uint32_t flags);
  * no change and for a handle that names no host. */
 bool framebind_host_set_window_active(framebind_host_t host, bool active);
 
+/* Whether the app's window has the keyboard, which a look's controls and a text field's caret
+ * follow as the system's own do: on the Mac, whether it is the key window. Behind a sheet or a
+ * panel it is false while framebind_host_set_window_active stays true. A host starts with true. Send
+ * it with that call; an iPhone never sends it. Returns true when it changed, and the caller then
+ * asks for a frame. Returns false for no change and for a handle that names no host. */
+bool framebind_host_set_window_focused(framebind_host_t host, bool focused);
+
 /* One frame at now_ns, nanoseconds on a monotonic clock (not negative). Returns true when the
  * app wants another frame. */
 bool framebind_host_frame(framebind_host_t host, int64_t now_ns);

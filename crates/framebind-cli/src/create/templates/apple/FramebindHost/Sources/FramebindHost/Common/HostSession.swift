@@ -252,6 +252,14 @@ final class HostSession {
         framebind_host_set_window_active(handle, active)
     }
 
+    /// Whether the window has the keyboard (`framebind_host_set_window_focused`). The host starts
+    /// with true, and only the native Mac sends it. True when it changed, and the app then wants a
+    /// frame.
+    @discardableResult
+    func setWindowFocused(_ focused: Bool) -> Bool {
+        framebind_host_set_window_focused(handle, focused)
+    }
+
     /// Whether a two-finger horizontal swipe may go back (`framebind_host_trackpad_back`). The host
     /// starts with it off. The Mac Catalyst scene turns it on once, at connect; the native Mac
     /// follows the user's "Swipe between pages" setting; the iPhone never turns it on.

@@ -1,0 +1,30 @@
+# The licences of an app's crates: what the exit test lets `cargo deny check licenses` accept.
+# The names are those of the framework's own deny.toml, with no licence more.
+[graph]
+targets = [
+  "aarch64-linux-android",
+  "aarch64-apple-darwin",
+  "aarch64-apple-ios",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "ISC", "Zlib", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+# The app's own crates carry no licence and are not published.
+[licenses.private]
+ignore = true
+
+[[licenses.exceptions]]
+crate = "framebind-test"
+allow = ["OFL-1.1"]
+
+[[licenses.exceptions]]
+crate = "framebind-apple"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+crate = "framebind-accesskit-android"
+allow = ["BSD-3-Clause"]

@@ -387,7 +387,9 @@ impl View for ProgressBar {
         };
         let read = Rc::clone(&value);
         let e = cx.canvas(style, move |p| {
-            let c = source.get().colors;
+            let theme = source.get();
+            let c = theme.colors;
+            let accent = c.get(theme.controls.accent_fill);
             let (w, h) = p.size();
             let round = [RADIUS.full.min(h / 2.0); 4];
             p.fill_rect(PaintRect::new(0.0, 0.0, w, h), round, c.outline);
@@ -397,7 +399,7 @@ impl View for ProgressBar {
                     // a paint may set).
                     clock.motion.stop();
                     let filled = w * clamp_share(v);
-                    p.fill_rect(PaintRect::new(0.0, 0.0, filled, h), round, c.primary);
+                    p.fill_rect(PaintRect::new(0.0, 0.0, filled, h), round, accent);
                 }
                 None => {
                     // Only the sweep moves; a measured bar asks for no frames.
@@ -405,7 +407,7 @@ impl View for ProgressBar {
                     let segment = w * SEGMENT_SHARE;
                     let x = -segment + (w + segment) * clock.phase.get();
                     // The canvas clips to its box: the segment slides in and out at the ends.
-                    p.fill_rect(PaintRect::new(x, 0.0, segment, h), round, c.primary);
+                    p.fill_rect(PaintRect::new(x, 0.0, segment, h), round, accent);
                 }
             }
         });

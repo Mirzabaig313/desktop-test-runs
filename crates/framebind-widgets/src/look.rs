@@ -136,6 +136,10 @@ pub struct LookInput {
     /// Whether the app's window is the one the user works in
     /// ([`Env::window_active`](framebind_core::Env::window_active)).
     pub window_active: bool,
+    /// Whether the app's window has the keyboard
+    /// ([`Env::window_focused`](framebind_core::Env::window_focused)): false behind a sheet or a
+    /// panel, where the window is still active. See [`LookInput::has_keyboard`].
+    pub window_focused: bool,
     /// Whether the platform blurs what lies behind a surface
     /// ([`Env::backdrop_blur_available`](framebind_core::Env::backdrop_blur_available)); where it
     /// does not, a look draws opaque surfaces.
@@ -166,6 +170,7 @@ impl LookInput {
             increase_contrast: false,
             power_saving: false,
             window_active: true,
+            window_focused: true,
             backdrop_blur_available: true,
             glass_material: GlassMaterial::Regular,
             accent: None,
@@ -198,6 +203,19 @@ impl LookInput {
     pub const fn with_window_active(mut self, active: bool) -> Self {
         self.window_active = active;
         self
+    }
+
+    /// This input with [`LookInput::window_focused`] set.
+    #[must_use]
+    pub const fn with_window_focused(mut self, focused: bool) -> Self {
+        self.window_focused = focused;
+        self
+    }
+
+    /// Whether the window is the active one and has the keyboard. A look that follows a system which
+    /// draws the controls of any other window without the accent asks this.
+    pub const fn has_keyboard(&self) -> bool {
+        self.window_active && self.window_focused
     }
 
     /// This input with [`LookInput::backdrop_blur_available`] set.
@@ -360,8 +378,9 @@ impl ThemeSource {
     /// The theme for the installed look and the app's values now, through every override the
     /// source was found in. Inside a binding it reads one signal, a memo over the look, `dark`,
     /// `density`, `reduce_transparency`, `increase_contrast`, `power_saving`, `window_active`,
-    /// `backdrop_blur_available` and `glass_material`: a change of any of them that makes a different theme repaints the binding with no
-    /// rebuild, and one that makes an equal theme reruns nothing. It allocates nothing.
+    /// `window_focused`, `backdrop_blur_available` and `glass_material`: a change of any of them that
+    /// makes a different theme repaints the binding with no rebuild, and one that makes an equal
+    /// theme reruns nothing. It allocates nothing.
     pub fn get(&self) -> Theme {
         self.theme.get()
     }
@@ -472,6 +491,7 @@ fn app_input(env: Env) -> LookInput {
         .with_increase_contrast(env.increase_contrast.get())
         .with_power_saving(env.power_saving.get())
         .with_window_active(env.window_active.get())
+        .with_window_focused(env.window_focused.get())
         .with_backdrop_blur_available(env.backdrop_blur_available.get())
         .with_glass_material(env.glass_material.get())
 }

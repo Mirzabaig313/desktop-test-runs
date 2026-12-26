@@ -65,7 +65,7 @@ Run it:
 | `framebind run mac` | Builds and starts it on this Mac |
 | `framebind run ios-sim` | Builds and starts it in the iOS Simulator you have open (tested with stand-ins for Apple's tools only) |
 | `framebind run linux` | Builds and starts it on this Linux machine, in a Wayland session |
-| `framebind run windows` | Builds and starts it on this Windows machine (tested with stand-ins for Windows' tools only; it has never run on Windows) |
+| `framebind run windows` | Builds and starts it on this Windows machine (run on GitHub's Windows Server only, not yet on a developer's own PC) |
 | `cargo test -p notes` | Runs its tests, with no phone |
 
 Running on a real iPhone needs a signing identity and a provisioning profile: [Signing and distributing an Apple app](docs/guides/apple-signing-and-distribution.md).
@@ -82,7 +82,7 @@ As of 2026-12-27:
 | iPhone, iOS 16 or later | Touch, text input, clipboard, VoiceOver, links, sharing | Run on two real iPhones by scripted tests only. VoiceOver was not checked on an iPhone. Not measured. Installing on an iPhone with `framebind run ios` was never tried on a device |
 | Mac, macOS 14 or later, Apple silicon | A native AppKit app: window, menu bar, pointer, keyboard, text input, clipboard, VoiceOver | Run on one Mac. Not measured against a native app. Notarisation is untested |
 | Linux, Wayland desktops | Window, mouse, touch, keyboard, text input, clipboard, system settings | **No screen reader support.** Picture files are not decoded. No X11. Run only with a test display and a software graphics driver, never on a real desktop or a real graphics card. Not measured |
-| Windows 10 version 1809 or later | Window, mouse, pen, touch, touchpad, keyboard, clipboard, system settings | **No screen reader support and no text input service**, which input methods such as those for Chinese and Japanese need. Picture files are not decoded. Run only with a software graphics driver, never on a real graphics card. The `framebind` tool's Windows commands have never run on Windows. Not measured |
+| Windows 10 version 1809 or later | Window, mouse, pen, touch, touchpad, keyboard, clipboard, system settings | **No screen reader support and no text input service**, which input methods such as those for Chinese and Japanese need. Picture files are not decoded. Run only with a software graphics driver, never on a real graphics card. The `framebind` tool's Windows commands ran on GitHub's Windows Server only. Not measured |
 
 There is no web version, and none is planned. Every detail: [`docs/status.md`](docs/status.md#platforms).
 

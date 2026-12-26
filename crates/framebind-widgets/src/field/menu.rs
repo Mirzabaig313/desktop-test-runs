@@ -276,7 +276,9 @@ fn handle(cx: &mut BuildCx, c: Controls, which: Which) -> ElementId {
     cx.set_pass_through(drop, true);
     let source = c.source;
     cx.bind_visual(drop, move || {
-        let fill = tip.get().map(|_| source.get().colors.primary);
+        let theme = source.get();
+        let fill = theme.colors.get(theme.controls.accent_fill);
+        let fill = tip.get().map(|_| fill);
         Visual::default().background(fill).radii(which.radii())
     });
     bind_handle_touches(cx, hit, c, which, tip);

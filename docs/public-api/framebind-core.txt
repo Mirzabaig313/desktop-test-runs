@@ -291,6 +291,7 @@ Env.system_accent: pub system_accent: Signal<Option<SystemAccent>>
 Env.system_dark: pub system_dark: Signal<bool>
 Env.system_reduce_motion: pub system_reduce_motion: Signal<bool>
 Env.window_active: pub window_active: Signal<bool>
+Env.window_focused: pub window_focused: Signal<bool>
 Env.window_size: pub window_size: Signal<WindowSize>
 Env: #[derive(Clone, Copy, Debug)] #[non_exhaustive] pub struct Env
 FOCUS_RING_OFFSET_DP: pub const FOCUS_RING_OFFSET_DP: f32 = 2.0
@@ -1411,6 +1412,7 @@ App::set_system_accent: pub fn set_system_accent(&mut self, accent: Option<Syste
 App::set_toolkit_name: pub fn set_toolkit_name(&mut self, name: &'static str)
 App::set_wake: pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>)
 App::set_window_active: pub fn set_window_active(&mut self, active: bool)
+App::set_window_focused: pub fn set_window_focused(&mut self, focused: bool)
 App::shows_frame_stats: pub fn shows_frame_stats(&self) -> bool
 App::take_accessibility_change: pub fn take_accessibility_change(&mut self) -> bool
 App::take_picture_uploads: pub fn take_picture_uploads(&mut self) -> Vec<TextureUpload>

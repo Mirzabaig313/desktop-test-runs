@@ -285,12 +285,7 @@ fn the_sized_crates_follow_the_platforms() {
         "framebind-host",
         "framebind-widgets",
     ];
-    let android = [
-        "combine",
-        "framebind-accesskit-android",
-        "framebind-android",
-        "jni",
-    ];
+    let android = ["framebind-accesskit-android", "framebind-android", "jni"];
     for (list, has_android) in [
         ("android", true),
         ("ios", false),

@@ -460,7 +460,7 @@ The accessibility tree is AccessKit's and platform-neutral (`framebind-core/src/
 
 ### 3.15 Packaging and distribution
 
-Today the build makes an Android APK (`scripts/build-android.sh`) and, on a Mac, the Mac Catalyst `.app`, the iPhone `.ipa` and the simulator `.app` (`scripts/build-apple.sh`). For an app of its own `framebind build` makes these too, and on Linux and Windows a folder with the program and, for a release, a `.tar.gz` or a `.zip` of it, unsigned and with no installer ([D-OSS-22](decisions.md#d-oss-22)); the Windows commands have not run on Windows.
+Today the build makes an Android APK (`scripts/build-android.sh`) and, on a Mac, the Mac Catalyst `.app`, the iPhone `.ipa` and the simulator `.app` (`scripts/build-apple.sh`). For an app of its own `framebind build` makes these too, and on Linux and Windows a folder with the program and, for a release, a `.tar.gz` or a `.zip` of it, unsigned and with no installer ([D-OSS-22](decisions.md#d-oss-22)); the Windows commands ran on GitHub's Windows Server 2025 machine on 2026-12-27, not yet on a developer's own PC.
 
 | Capability | B | Status | Where | OS | Host | Evidence and plan |
 | --- | --- | --- | --- | --- | --- | --- |

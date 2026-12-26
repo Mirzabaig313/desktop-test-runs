@@ -216,7 +216,7 @@ What this test does not show: one simple list app on one phone; no complex or te
 | iPhone | iOS 16 and later, Metal, in Swift and Rust; run on two Firebase Test Lab iPhones by scripted tests, and on a Mac through Mac Catalyst; not measured | `apple/FramebindHost`, `crates/framebind-apple`, `scripts/build-apple.sh` |
 | Mac | macOS 14 and later on Apple silicon, Metal, a native AppKit app | the same; `build-apple.sh mac` |
 | Linux | Wayland, Vulkan; in progress. X11 follows in a 0.1.x release | `crates/framebind-linux`; an app is built with `framebind build linux`, the gallery with `scripts/build-desktop.sh` |
-| Windows | Windows 10 version 1809 and later, Vulkan, with Direct3D 11 to come; in progress | `crates/framebind-windows`; an app is built with `framebind build windows`, which has not run on Windows |
+| Windows | Windows 10 version 1809 and later, Vulkan, with Direct3D 11 to come; in progress | `crates/framebind-windows`; an app is built with `framebind build windows`, which ran on GitHub's Windows machine only |
 
 Web is not a target. Each platform's dependencies stay out of every other platform's build: Apple-only crates are never compiled for Android, and the Vulkan crate (`ash`) is not in an iOS build; `scripts/check-target-deps.sh` proves it for each target ([`decisions.md`](decisions.md#d-scope-11)). The platform-neutral parts of a host are in the crate `framebind-host`, which every host uses.
 

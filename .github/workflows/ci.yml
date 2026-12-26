@@ -20,7 +20,7 @@ on:
   pull_request:
   push:
     branches: [main, ci-trial]
-    paths-ignore: [".github/workflows/probe.yml", ".github/probe.sh"]
+    paths-ignore: [".github/workflows/exit-test.yml", ".github/exit-test/**"]
   workflow_dispatch:
 
 permissions:
@@ -317,6 +317,7 @@ jobs:
 
       - &windows-vulkan
         name: Give the Vulkan loader a software driver
+        if: ${{ !cancelled() }}
         # The machine has no Vulkan driver. Chrome and Edge bring SwiftShader, Vulkan on the CPU, and
         # a newer loader than the one in System32, which answers Vulkan 1.0 where the renderer needs
         # 1.1. The tests load the loader from System32 alone, and the loader ignores VK_DRIVER_FILES in

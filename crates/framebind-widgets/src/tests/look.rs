@@ -44,7 +44,8 @@ fn test_theme(input: LookInput) -> Theme {
     let base = default_theme(input.dark);
     let compact = input.density == Density::Compact;
     let (min_target, control_height) = if compact { (24.0, 30.0) } else { (48.0, 44.0) };
-    let solid = input.reduce_transparency || !input.window_active || !input.backdrop_blur_available;
+    let solid =
+        input.reduce_transparency || !input.has_keyboard() || !input.backdrop_blur_available;
     let bar = if solid {
         Material::Solid(ColorRole::Surface)
     } else {
@@ -356,8 +357,9 @@ fn reduce_transparency_reaches_the_look() {
 
 #[test]
 fn window_and_blur_reach_the_look() {
-    let tells: [fn(&mut framebind_core::App, bool); 2] = [
+    let tells: [fn(&mut framebind_core::App, bool); 3] = [
         framebind_core::App::set_window_active,
+        framebind_core::App::set_window_focused,
         framebind_core::App::set_backdrop_blur_available,
     ];
     for tell in tells {

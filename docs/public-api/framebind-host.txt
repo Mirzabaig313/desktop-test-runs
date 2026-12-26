@@ -314,6 +314,7 @@ host::HostCore::typing_field: pub fn typing_field(&self) -> Option<TypingField>
 host::HostCore::wait_for_purges: pub fn wait_for_purges(&self, timeout: Duration) -> bool
 host::HostCore::want_frame: pub fn want_frame(&mut self)
 host::HostCore::window_active: pub fn window_active(&mut self, active: bool) -> bool
+host::HostCore::window_focused: pub fn window_focused(&mut self, focused: bool) -> bool
 host::HostCore::with_shell_plugins: pub fn with_shell_plugins(fonts: FontCollection, log: Log, config: AppConfig, shell: ShellPlugins) -> HostCore
 host::Log: pub type Log = Arc<dyn Fn(&str) + Send + Sync>
 host::NoAccent: impl AccentHold for NoAccent

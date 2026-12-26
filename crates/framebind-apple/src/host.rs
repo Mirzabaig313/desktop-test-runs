@@ -1015,6 +1015,21 @@ impl AppleHost {
         changed
     }
 
+    /// Whether the window has the keyboard (`HostCore::window_focused`). True when it changed, and
+    /// then a frame is wanted and `window_focused=<true|false>` is logged.
+    pub(crate) fn set_window_focused(&mut self, focused: bool) -> bool {
+        let changed = self.core.window_focused(focused);
+        if changed {
+            self.core.want_frame();
+            (self.info)(if focused {
+                "window_focused=true"
+            } else {
+                "window_focused=false"
+            });
+        }
+        changed
+    }
+
     /// The page colour of the dark or light theme (`HostCore::page_color`) as four bytes, red in
     /// the top byte and alpha in the low one. Allocates nothing.
     pub(crate) fn page_color(&self, dark: bool) -> u32 {

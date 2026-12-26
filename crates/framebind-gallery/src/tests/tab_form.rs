@@ -680,8 +680,9 @@ fn keyboard_show_and_hide_cost_their_pinned_counts() {
 /// field on the States card (without it, 586 again); 92 since effect and memo reruns keep their
 /// lists' room (2026-12-17): the focus move reran many effects, each of which made its lists
 /// again; 88 since a set reuses its signal's box (2026-12-18); 85 since the look for a modal
-/// element behind a focus request does not walk what is hidden (2026-12-26).
-const NEXT_FIELD_OPS: u64 = 85;
+/// element behind a focus request does not walk what is hidden (2026-12-26); 86 since a field that gets
+/// the focus also asks whether its window has the keyboard (`Env::window_focused`, 2026-12-27).
+const NEXT_FIELD_OPS: u64 = 86;
 
 #[test]
 fn next_between_fields_keeps_the_bar_hidden() {

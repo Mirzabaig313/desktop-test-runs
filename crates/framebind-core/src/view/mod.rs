@@ -229,12 +229,21 @@ pub struct Env {
     /// [`App::set_increase_contrast`](crate::App::set_increase_contrast).
     pub increase_contrast: Signal<bool>,
     /// Whether the app's window is the one the user works in, true at start. False while another
-    /// window has the keyboard on a desktop system that draws its inactive windows apart from the
-    /// active one; a look that follows such a system then draws its glass without the lens and the
-    /// light. It says nothing of the app's lifecycle ([`Env::lifecycle`]): an inactive window is
+    /// window or another app is in front, on a desktop system that draws its inactive windows apart
+    /// from the active one; a look that follows such a system then draws its glass without the lens
+    /// and the light. A sheet or a panel over the window leaves it true
+    /// ([`Env::window_focused`]). It says nothing of the app's lifecycle ([`Env::lifecycle`]): an inactive window is
     /// shown, and its app may be the active one. A host whose system draws no such difference never
     /// sets it. Set with [`App::set_window_active`](crate::App::set_window_active).
     pub window_active: Signal<bool>,
+    /// Whether the app's window has the keyboard, true at start: on a Mac, whether it is the key
+    /// window. A window can lose it and stay [active](Env::window_active), behind a sheet or a panel
+    /// (About). A look that follows such a system then draws its controls without the accent and
+    /// keeps its glass, and a text field hides its caret. A window that is not active has no keyboard
+    /// either, whatever this says, so a reader asks for both. A host whose system draws no such
+    /// difference never sets it. Set with
+    /// [`App::set_window_focused`](crate::App::set_window_focused).
+    pub window_focused: Signal<bool>,
     /// Whether the platform blurs what lies behind a surface on this device now, true at start. False
     /// where a host says that it does not; a look then draws opaque surfaces in place of its glass.
     /// No host of the framework sets it. The framework's glass blurs in the app's own frame and does

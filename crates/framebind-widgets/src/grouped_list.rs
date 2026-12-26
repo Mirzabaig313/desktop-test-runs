@@ -544,7 +544,8 @@ impl View for ListRow {
             let on = shared.clone();
             parts.push(trailing_icon(cx, &shared, icons::CHECK, move |s| {
                 if on.is_selected() {
-                    s.source.get().colors.primary
+                    let theme = s.source.get();
+                    theme.colors.get(theme.controls.tinted_ink)
                 } else {
                     Rgba(0, 0, 0, 0)
                 }

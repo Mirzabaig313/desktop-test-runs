@@ -1005,7 +1005,8 @@ fn display_settings_beat_an_inactive_window() {
         let active = GLASS.theme(input);
         assert_eq!(inactive.materials, active.materials, "{flags:?}");
         // The accents go grey whatever the settings are.
-        assert_ne!(inactive.colors.primary, active.colors.primary, "{flags:?}");
+        let fill = |theme: &Theme| theme.colors.primary_fill;
+        assert_ne!(fill(&inactive), fill(&active), "{flags:?}");
     }
 }
 
@@ -1032,8 +1033,27 @@ fn inactive(look: Look, dark: bool, density: Density) -> Theme {
     look.theme(input(dark, density).with_window_active(false))
 }
 
+/// Behind a sheet or a panel, which took the keyboard, AppKit keeps the window's glass and takes the
+/// accent from its controls.
 #[test]
-fn inactive_window_keeps_no_accent() {
+fn a_window_behind_a_sheet_keeps_its_glass_only() {
+    for density in [Density::Touch, Density::Compact] {
+        for dark in [false, true] {
+            let active = glass(dark, density);
+            let behind = GLASS.theme(input(dark, density).with_window_focused(false));
+            assert_eq!(behind.materials, active.materials, "the glass stays");
+            let away = inactive(GLASS, dark, density);
+            assert_eq!(behind.colors, away.colors, "the controls' greys");
+            assert_eq!(behind.controls, away.controls);
+            assert_ne!(behind.materials, away.materials);
+        }
+    }
+}
+
+/// `Primary`, the accent as text and as an icon, stays: AppKit leaves it alone (measured on macOS
+/// 26.6).
+#[test]
+fn inactive_window_keeps_the_accent_as_text_alone() {
     // An app's green: a role that follows the accent differs from the look's blue.
     let accented = GLASS.with_accent(Accent::new(rgb(0, 120, 60), rgb(120, 240, 180)));
     for density in [Density::Touch, Density::Compact] {
@@ -1042,6 +1062,11 @@ fn inactive_window_keeps_no_accent() {
             let calm = [GLASS, accented].map(|l| inactive(l, dark, density).colors);
             for role in known_roles(density, dark) {
                 let what = format!("{density:?} dark={dark} {role:?}");
+                if role == ColorRole::Primary {
+                    let both = [0, 1].map(|n: usize| calm[n].get(role));
+                    assert_eq!(both, [0, 1].map(|n: usize| active[n].get(role)), "{what}");
+                    continue;
+                }
                 let grey = calm[0].get(role);
                 assert_eq!(calm[1].get(role), grey, "{what}: one grey for every accent");
                 if active[0].get(role) != active[1].get(role) {
@@ -1053,8 +1078,7 @@ fn inactive_window_keeps_no_accent() {
 }
 
 /// The roles an inactive window changes; every other one keeps its colour.
-const CALMED: [ColorRole; 19] = [
-    ColorRole::Primary,
+const CALMED: [ColorRole; 17] = [
     ColorRole::OnPrimary,
     ColorRole::PrimaryPressed,
     ColorRole::Focus,
@@ -1069,15 +1093,15 @@ const CALMED: [ColorRole; 19] = [
     ColorRole::AccentTintStrong,
     ColorRole::ChipOn,
     ColorRole::OnChipOn,
-    ColorRole::OnChrome,
     ColorRole::SidebarSelected,
     ColorRole::OnSidebarSelected,
     ColorRole::SidebarIcon,
 ];
 
 /// The labels among them, in the colour of text on the grey.
-const LABELS: [ColorRole; 3] = [
+const LABELS: [ColorRole; 4] = [
     ColorRole::OnPrimary,
+    ColorRole::OnDanger,
     ColorRole::OnChipOn,
     ColorRole::OnSidebarSelected,
 ];
@@ -1102,11 +1126,32 @@ fn inactive_window_changes_the_calmed_roles_only() {
             };
             let t = calm.colors;
             assert_eq!([t.sidebar_selected, t.accent_tint], [grey; 2]);
-            assert_eq!([t.primary_fill, t.chip_on, t.danger_fill], [grey; 3]);
+            assert_eq!(t.chip_on, grey);
+            assert_eq!(t.danger_fill, t.primary_fill, "one bezel for every button");
+            assert_eq!(t.on_danger, t.on_primary, "and one label");
             assert_eq!(t.focus.3, 0, "no focus ring");
             assert_eq!(calm.type_scale, active.type_scale);
             assert_eq!(calm.levels, active.levels);
-            assert_eq!(calm.controls, active.controls, "nothing moves");
+            let recoloured = active
+                .controls
+                .with_tinted_ink(ColorRole::OnSurface)
+                .with_accent_fill(ColorRole::ControlAccent);
+            assert_eq!(calm.controls, recoloured, "nothing moves");
+        }
+    }
+}
+
+/// What AppKit draws in a window without the keyboard, from the pixels of its own controls on macOS
+/// 26.6 (2026-12-27): on its white window in light, on its 46, 46, 46 one in dark.
+#[test]
+fn inactive_buttons_are_app_kits_plain_bezel() {
+    for (dark, page, bezel) in [(false, 255, 236), (true, 50, 66)] {
+        let t = inactive(GLASS, dark, Density::Compact).colors;
+        assert_eq!(t.surface, rgb(page, page, page));
+        for fill in [t.primary_fill, t.danger_fill] {
+            let drawn = over(fill, t.surface);
+            let off = [drawn.0, drawn.1, drawn.2].map(|c| c.abs_diff(bezel));
+            assert!(off.iter().all(|d| *d <= 1), "dark={dark}: {drawn:?}");
         }
     }
 }
@@ -1132,13 +1177,28 @@ fn inactive_window_stays_readable() {
             let theme = GLASS.theme(input.with_window_active(false));
             let t = theme.colors;
             let tonal = t.get(theme.controls.tonal_fill);
-            let sheet = theme.materials.get(MaterialRole::Sheet).fill(&t);
+            let tinted = t.get(theme.controls.tinted_ink);
+            // A field draws its selection in the accent's fill at this alpha.
+            let selection = with_alpha(t.get(theme.controls.accent_fill), 0x55);
+            let card = |fill| over(fill, t.surface);
+            let page = |fill| over(fill, t.background);
+            // The accent as text keeps its colour and its recorded ratios
+            // (`text_pairs_meet_aa_contrast`).
             let text = [
-                ("on_primary/fill", t.on_primary, t.primary_fill),
-                ("on_primary/pressed", t.on_primary, t.primary_pressed),
-                ("on_danger/fill", t.on_danger, t.danger_fill),
-                ("on_danger/hover", t.on_danger, t.danger_hover),
-                ("on_danger/pressed", t.on_danger, t.danger_pressed),
+                ("on_primary/fill", t.on_primary, card(t.primary_fill)),
+                (
+                    "on_primary/fill on page",
+                    t.on_primary,
+                    page(t.primary_fill),
+                ),
+                ("on_primary/pressed", t.on_primary, card(t.primary_pressed)),
+                (
+                    "on_primary/pressed on page",
+                    t.on_primary,
+                    page(t.primary_pressed),
+                ),
+                ("on_danger/hover", t.on_danger, card(t.danger_hover)),
+                ("on_danger/pressed", t.on_danger, page(t.danger_pressed)),
                 ("on_chip_on/chip_on", t.on_chip_on, t.chip_on),
                 (
                     "on_selected/selected",
@@ -1146,17 +1206,10 @@ fn inactive_window_stays_readable() {
                     t.sidebar_selected,
                 ),
                 ("on/pane", t.on_chrome, t.chrome),
-                ("icon/pane", t.sidebar_icon, t.chrome),
-                ("accent/surface", t.primary, t.surface),
-                ("accent/background", t.primary, t.background),
-                ("accent/fill", t.primary, over(tonal, t.surface)),
-                (
-                    "accent/fill on background",
-                    t.primary,
-                    over(tonal, t.background),
-                ),
-                ("accent/sheet", t.primary, sheet),
-                ("accent/selected row", t.primary, t.accent_tint),
+                ("on/selection", t.on_surface, card(selection)),
+                ("tinted/tonal", tinted, card(tonal)),
+                ("tinted/tonal on page", tinted, page(tonal)),
+                ("tinted/selected row", tinted, t.accent_tint),
                 ("on/selected row", t.on_surface, t.accent_tint),
                 ("on/pressed row", t.on_surface, t.accent_tint_strong),
             ];
@@ -1168,7 +1221,8 @@ fn inactive_window_stays_readable() {
                 ("switch_on/background", t.switch_on, t.background),
                 ("knob/switch_on", t.switch_knob, t.switch_on),
                 ("mark/control", t.on_primary, t.control_accent),
-                ("mark/pressed", t.on_primary, t.primary_pressed),
+                ("mark/pressed", t.on_primary, card(t.primary_pressed)),
+                ("icon/pane", t.sidebar_icon, t.chrome),
             ];
             failures.extend(too_low(&what, &edges, 3.0));
         }

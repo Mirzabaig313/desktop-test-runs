@@ -3027,6 +3027,7 @@ Not in the public record: a choice of the private app. The framework seals no ke
 - **Cost:** One more exception in rule 82, so the rule's list has five. The warning kind is `TopBarButtonsCut`, as `DialogButtonsCut` is.
 - **Status:** In force.
 
+<a id="d-api-23"></a>
 ### D-API-23: The image ports take the job's `plugin::CancelToken` and return `Zeroizing` buffers, re-exported from `framebind_core::image`
 
 - **Date:** 2026-12-14 (from the review of images task E5-9; the maintainer approved the images spec on 2026-12-12).
@@ -3569,7 +3570,7 @@ Not in the public record: plans and designs are kept in the private repository; 
 - **Why:** [D-OSS-16](#d-oss-16) and [D-OSS-18](#d-oss-18) put the SDK in 0.1.0; the maintainer wants Windows developers from the first release.
 - **Rejected:** prebuilt binaries in 0.1.0 (they follow in a 0.1.x); macOS and Linux only; `doctor` that only reports.
 - **Cost:** Windows paths in the tool (`cargo.exe`, `gradlew.bat`, the NDK and SDK locations), a `cargo.exe` lookup in the Gradle plugin, and a Windows runner in the public CI, on the release's critical path beside the font move.
-- **Status:** Built by 2026-12-27. Its Windows commands have not run on Windows.
+- **Status:** Built by 2026-12-27. The Windows commands ran on GitHub's Windows Server 2025 machine on 2026-12-27, not yet on a developer's own PC.
 
 <a id="d-oss-20"></a>
 ### D-OSS-20: 0.1.0 ships three platforms: Android, iOS and the Mac, the Mac as a native AppKit app
@@ -3608,7 +3609,7 @@ Not in the public record: plans and designs are kept in the private repository; 
 - **Why:** An app made by `create` must build from the registries (1); one project builds on every machine (2); the exe starts on a clean Windows and loads no DLL planted beside it (3); a developer hands one file to a tester (4); a desktop app shows its own name (5).
 - **Rejected:** No desktop crates on crates.io (git dependencies in every app); the three phone platforms by default; Rust's default dynamic C runtime and no resource; `rc.exe` or a resource crate; a folder alone; Flatpak and MSIX in 0.1.0; the executable's name as title and app id (the plan's recommendation for question 5).
 - **Cost:** Three more crates published and kept at one version. Every new app carries all five halves. A `.res` writer and a PE reader in the tool; the load flag and `link.exe`'s acceptance of the `.res` are proved on GitHub's Windows machine only. A 16th host task on 0.1.0's path (H3). The title is ASCII in 0.1.0.
-- **Status:** Decided; amends [D-OSS-18](#d-oss-18) (the published set) and [D-OSS-21](#d-oss-21) (16 host tasks). Built on 2026-12-26 and 2026-12-27; the Windows commands have not run on Windows.
+- **Status:** Decided; amends [D-OSS-18](#d-oss-18) (the published set) and [D-OSS-21](#d-oss-21) (16 host tasks). Built on 2026-12-26 and 2026-12-27; the Windows commands ran on GitHub's Windows Server 2025 machine on 2026-12-27, not yet on a developer's own PC.
 
 <a id="d-proc-16"></a>
 ### D-PROC-16: Nesting, arguments and complexity are limited, ahead of line count

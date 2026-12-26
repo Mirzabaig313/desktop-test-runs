@@ -27,7 +27,7 @@ How widgets work, in four rules:
    inside a binding, so the text follows any signal the closure reads, with no rebuild.
 3. Colours are resolved inside bindings from a [`ThemeSource`](#looks-set_look-and-themesource),
    which reads the installed look, `Env.dark`, `Env.density`, `Env.reduce_transparency`,
-   `Env.increase_contrast`, `Env.power_saving`, `Env.window_active` and
+   `Env.increase_contrast`, `Env.power_saving`, `Env.window_active`, `Env.window_focused` and
    `Env.backdrop_blur_available`. A change of any of them that makes a different theme repaints
    every widget; nothing is rebuilt.
 4. At rest no widget asks for frames (`the_widgets_ask_for_nothing_at_rest` in
@@ -208,7 +208,7 @@ its field. `Rgba` is straight (not premultiplied) sRGB, 8 bits per channel, alph
 
 The nineteen roles from `ControlAccent` to `FillPressed` are for the controls the gallery redesign adds (the switch, the grouped list, the avatar, the chip, the search field and the tab bar); each widget reads its roles as it is built (the switch reads `ControlAccent`, `SwitchOn`, `SwitchOff`, `SwitchKnob` and `FillPressed`; the grouped list reads `FillPressed`, the five tile roles, `OnTile`, `AccentTint`, `AccentTintStrong` and `OnSurfaceFaint`). Glass (`framebind-look-glass`) sets them from Apple's colours: `ControlAccent` is `Primary`, `SwitchOn` and `TileGreen` are `systemGreen`, the other tiles are `systemBlue`, `systemOrange`, `systemPurple` and `systemIndigo` (measured on macOS 27.3), `OnTile` is white, `ChipOn` is `PrimaryFill` with a white `OnChipOn` (`on_accent` of an app's accent), `SwitchOff` is `systemFill`, and `OnSurfaceFaint` is `tertiaryLabel` (UIKit's values on the iPhone, measured on the Mac). The two roles after them, `DangerContainer` and `OnDangerContainer`, are the danger tone of `notice`; Apple has no such container, so Glass derives both from `systemRed` and makes them opaque: light `Rgba(255, 231, 232, 255)` (the red at 0.12 over white) with `Rgba(166, 36, 39, 255)` (6.14:1), dark `Rgba(73, 36, 38, 255)` (the dark red at 0.20 over the dark `Surface`) with `Rgba(255, 142, 143, 255)` (6.09:1), the same at both densities. An app accent drives `ControlAccent`, the two tints and, in Soft, `SwitchOn`; Soft's marks on the accent (the check, the dot and the knob on the on track) take `OnPrimary` then, and `SwitchKnob` stays white. In Glass `SwitchOn` and the tiles stay system colours, and `SwitchKnob` stays white, as Apple's knob is on every tint: on a light accent the `Compact` knob on its accent track reads below 3:1 (1.70:1 on #FFB59E), as on iOS. Glass's checkbox and radio styles draw the check and the dot in `OnPrimary`, which is `on_accent` of an app's accent, so they reach contrast on any accent (12.36:1 on #FFB59E).
 
-While `Env::window_active` is false (an inactive window on the native Mac) Glass draws its accent roles in grey, an app's accent too: `PrimaryFill`, `ChipOn`, `DangerFill`, `AccentTint` and `SidebarSelected` 220, 220, 220 in light and 70, 70, 70 in dark, `ControlAccent` and `SwitchOn` 128, 128, 128, `Primary`, `OnDanger`, `OnChrome` and `SidebarIcon` 96, 96, 96 and 180, 180, 180, and `Focus` see-through; `Danger` and the tile roles keep their colours. A focused field's 2 dp border is `Primary`, so it stays, in grey.
+While `Env::window_active` or `Env::window_focused` is false (on the native Mac an inactive window, and one behind a sheet or a panel) Glass takes the accent from its controls, an app's accent too, as AppKit does (measured on macOS 26.6): `PrimaryFill`, `DangerFill` and `DangerHover` are the plain bezel, black at alpha 20 in light and white at 20 in dark, with `OnPrimary` and `OnDanger` in the text's colour; `ChipOn`, `AccentTint` and `SidebarSelected` are 220, 220, 220 and 70, 70, 70; `ControlAccent` and `SwitchOn` 136, 136, 136 and 123, 123, 123, which is stronger than AppKit's to keep 3:1; `SidebarIcon` 132, 132, 132 and 145, 145, 145; `Focus` is see-through; `Controls::tinted_ink` is `OnSurface` and `Controls::accent_fill` is `ControlAccent`. `Primary`, the accent as text or as an icon, `OnChrome`, `Danger` and the tile roles keep their colours, as in AppKit.
 
 The last six roles are the sidebar's. In Glass `Chrome` is 231, 231, 232 in light, the look's sidebar tint over the Mac's page, and 37, 38, 40 in dark, the colour the Mac's own sidebar draws; `OnChrome` and `OnChromeMuted` are Apple's label colours as they look on that pane, opaque; `SidebarSelected` and `SidebarIcon` are `Primary`, which follows an app accent, with a white `OnSidebarSelected` (`on_accent` of an app's accent). White on Apple's blue is 3.52:1 in light and 3.23:1 in dark, the light `OnChromeMuted` on the pane is 3.17:1 at `Touch` and 3.78:1 at `Compact`, and the light `SidebarIcon` on it is 2.84:1: Apple's own colours, recorded with their ratios in the package's tests.
 
@@ -335,7 +335,7 @@ set_look(BRAND);
 
 `ThemeSource` is what a widget reads. The app has one memo over the installed look and the
 `Env` signals of a `LookInput` (`dark`, `density`, `reduce_transparency`, `increase_contrast`,
-`power_saving`, `window_active`, `backdrop_blur_available`, `glass_material`),
+`power_saving`, `window_active`, `window_focused`, `backdrop_blur_available`, `glass_material`),
 made by the first `theme_source(cx)` in a root scope that no subtree owns; `source.get()` inside a
 binding reads that one memo and allocates nothing. A change of any input that makes a different
 theme reruns the bindings; one that makes an equal theme (power saving under the default look)
@@ -479,7 +479,8 @@ pub struct Controls {
     pub min_target: f32, pub control_height: f32, pub row_height: f32, pub border_width: f32,
     pub separator_width: f32, pub focus_ring_width: f32, pub focus_ring_offset: f32,
     pub focus_ring_gap: bool, pub button_shape: ButtonShape, pub toggle_shape: ToggleShape,
-    pub tonal_fill: ColorRole, pub segmented: SegmentedStyle, pub switch: SwitchStyle,
+    pub tonal_fill: ColorRole, pub tinted_ink: ColorRole, pub accent_fill: ColorRole,
+    pub segmented: SegmentedStyle, pub switch: SwitchStyle,
     pub list: ListStyle, pub tab_bar: TabBarStyle, pub chip: ChipStyle, pub top_bar: TopBarStyle,
     pub search: SearchStyle, pub checkbox: CheckboxStyle, pub radio: RadioStyle,
     pub slider: SliderStyle, pub sidebar: SidebarStyle, pub scroll_bar: ScrollBarStyle,
@@ -495,8 +496,10 @@ pub enum ToggleShape { Track, Checkbox }
 
 `Controls::new(min_target, control_height, row_height, border_width, separator_width,
 focus_ring_width, focus_ring_offset)` sets no focus ring gap, `Capsule` and `Track`;
-`with_focus_ring_gap`, `with_button_shape`, `with_toggle_shape` and `with_tonal_fill` copy it with
-one field changed. `Controls::new` sets `tonal_fill` to `SurfacePressed`: the role a tonal button
+`with_focus_ring_gap`, `with_button_shape`, `with_toggle_shape`, `with_tonal_fill`,
+`with_tinted_ink` and `with_accent_fill` copy it with one field changed. `tinted_ink` is the colour of
+a tonal button's label and of a selected row's check, and `accent_fill` that of a progress bar's filled
+part, of a text selection (see-through) and of its handles; both are `Primary` unless a look says otherwise. `Controls::new` sets `tonal_fill` to `SurfacePressed`: the role a tonal button
 rests on. `TOUCH_CONTROLS` is the default look's at `Density::Touch`: 48 dp targets
 (`MIN_TOUCH_DP`), 44 dp controls (drawn at 44 dp and tapped over the 48 dp target), 56 dp rows,
 a 1 dp border and 1 dp separators, a 2 dp focus ring 2 dp out with a gap, rounded buttons of
@@ -567,8 +570,8 @@ with a sidebar of solid `Chrome` and a snackbar of solid `OnSurface`; `Materials
 every role a solid `Surface` but the sidebar's, `Chrome`, and the snackbar's, `OnSurface`.
 `Button::floating()` and `IconButton::floating()` draw the control on the `Floating` material.
 `LookInput::glass_material` (`with_glass_material`) gives a look the app's `Env::glass_material`.
-`LookInput::window_active` and `backdrop_blur_available` (`with_window_active`,
-`with_backdrop_blur_available`; both true in `LookInput::new(dark, density)`) give it the two
+`LookInput::window_active`, `window_focused` and `backdrop_blur_available` (`with_window_active`,
+`with_window_focused`, `with_backdrop_blur_available`; all true in `LookInput::new(dark, density)`) give it the three
 `Env` signals of those names; `with_reduce_transparency`, `with_increase_contrast` and
 `with_power_saving` set the three asks, all false in `new`: the Glass look draws macOS's inactive glass while the first is false (no lens, no
 light, more blur), and its opaque surfaces while the second is.
@@ -1024,7 +1027,7 @@ A button with a one-line label (`TypeRole::Label`, cut with an ellipsis if too l
 | `ButtonVariant` | Resting container | Pressed container | Label colour |
 | --- | --- | --- | --- |
 | `Filled` (default) | `PrimaryFill` | `PrimaryPressed` | `OnPrimary` |
-| `Tonal` | `Controls::tonal_fill` (`Surface` in the default look's light theme, `Fill` in its dark one) | `Outline` | `Primary` |
+| `Tonal` | `Controls::tonal_fill` (`Surface` in the default look's light theme, `Fill` in its dark one) | `Outline` | `Controls::tinted_ink` (`Primary`) |
 | `Plain` | none (transparent) | `SurfacePressed` | `Primary` |
 | `Danger` | `DangerFill` | `DangerPressed` | `OnDanger` |
 
@@ -1593,8 +1596,9 @@ corners, `SPACE.l` side padding and top and bottom padding that centres one body
 no selection; it blinks 500 ms on, 500 ms off on a timer (no frames in between) and turns
 solid on every change. With no caret, as while there is a selection, no timer runs. While
 `Env::window_active` is false (an inactive window on the native Mac) the caret is hidden and no
-timer runs; it is back at once with the window. The selection is `Primary` at alpha `0x55` and
-shows only while the field is focused, in an inactive window too.
+timer runs, and the border is the resting one; so it is while `Env::window_focused` is false, behind a
+sheet or a panel. Both are back at once with the keyboard. The selection is `Controls::accent_fill`
+(`Primary`) at alpha `0x55` and shows only while the field is focused, in such a window too.
 
 **Error line** (`TextField::error`). While `message` gives a message it is drawn under the box
 in `TypeRole::Caption` and `ColorRole::Danger`, `SPACE.xs` below it, from its left edge and

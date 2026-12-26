@@ -62,7 +62,9 @@ final class HostWindow: NSWindow, NSWindowDelegate {
     /// a menu or a panel (About, Fonts) takes the key from a window that stays main, and AppKit's
     /// own materials keep their active look there; they lose it with the main window, when another
     /// window or another app comes to the front (`NSVisualEffectView` in `followsWindowActiveState`
-    /// and `NSGlassEffectView`, measured on macOS 26.6). Controls follow the key alone.
+    /// and `NSGlassEffectView`, measured on macOS 26.6). Its controls follow the key alone
+    /// (`isKeyWindow`): behind a sheet or the About panel they have no accent, and a field has no
+    /// caret and no ring.
     var looksActive: Bool { isKeyWindow || isMainWindow }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {

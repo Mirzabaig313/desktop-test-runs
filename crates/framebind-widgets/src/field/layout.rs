@@ -6,6 +6,7 @@ use framebind_core::{
 };
 
 use super::autofill::tinted;
+use super::caret::has_keyboard;
 use super::enabled::{box_opacity, is_enabled};
 use super::error::room_below;
 use super::{Parts, Reader};
@@ -117,6 +118,7 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
         source,
         scroll,
         focused,
+        env,
         error_line,
         eye_frame,
         enabled,
@@ -163,13 +165,15 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
     let shows_hover = move || is_enabled(enabled) && !focused.get();
     hover.follow_while(cx, field, shows_hover);
     cx.set_cursor(field, Cursor::Text);
+    // The mark of the focus goes with the keys, as AppKit's ring does.
+    let lit = move || focused.get() && has_keyboard(env);
     cx.bind_visual(field, move || {
         let theme = source.get();
         let c = theme.colors;
         let edge = |role| border_color(&c, role, hover.strength(shows_hover()));
         let (fill, radius, border) = if search {
             let look = theme.controls.search;
-            let border = look.border.map(|role| match focused.get() {
+            let border = look.border.map(|role| match lit() {
                 true => (2.0, c.primary),
                 false => (theme.controls.border_width, edge(role)),
             });
@@ -180,7 +184,7 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
             };
             (c.get(look.fill), radius, border)
         } else {
-            let border = if focused.get() {
+            let border = if lit() {
                 (2.0, c.primary)
             } else {
                 (1.0, edge(ColorRole::FieldBorder))

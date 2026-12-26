@@ -528,9 +528,9 @@ What the framework provides or plans, what belongs to the app, and what is a plu
 | Memory view (DevTools) | Heap snapshots, allocation tracking | **Partial** | `scripts/measure.sh` (PSS, graphics, GPU memory); allocation-count tests | No in-app heap view |
 | Network view (DevTools) | HTTP traffic | **Not planned** | none (nothing may log payloads: `AGENTS.md` rule 7) | No document mentions it |
 | App size tool (DevTools) | Size breakdown | **Partial** | Size measured by hand per milestone (spec §4.3) | No tool |
-| Project creation (`flutter create`) | Templates for every platform | **Done** | `framebind create` writes an app for Android, iPhone, Mac, Linux and Windows, or for those `--platforms` names (guide §1) | On Windows the tool never ran on a real machine |
-| Build and run (`flutter run`, `flutter build`) | One CLI for every target | **Done** | `framebind build` and `framebind run` for all five platforms (guide §1) | Linux and Windows apps are built on their own system only. On Windows the tool never ran on a real machine |
-| Environment check (`flutter doctor`) | Checks SDKs and devices | **Done** | `framebind doctor`, and `--fix` for what it may install | On Windows it never ran on a real machine |
+| Project creation (`flutter create`) | Templates for every platform | **Done** | `framebind create` writes an app for Android, iPhone, Mac, Linux and Windows, or for those `--platforms` names (guide §1) | On Windows the tool ran on GitHub's machine only |
+| Build and run (`flutter run`, `flutter build`) | One CLI for every target | **Done** | `framebind build` and `framebind run` for all five platforms (guide §1) | Linux and Windows apps are built on their own system only. On Windows the tool ran on GitHub's machine only |
+| Environment check (`flutter doctor`) | Checks SDKs and devices | **Done** | `framebind doctor`, and `--fix` for what it may install | On Windows it ran on GitHub's machine only |
 | IDE support (VS Code and Android Studio plugins) | Run, debug, reload from the IDE | **Not planned** | Standard Rust tooling applies | No document mentions a framework IDE plugin |
 | Debugger (DevTools debugger, IDE breakpoints) | Source-level Dart debugging | **Not planned** | Nothing documented | No document mentions it |
 | Code generation (`build_runner`) | Generated serialisers, routes | **Not applicable** | Rust macros and `build.rs` (`app!`, the icon generator) | |

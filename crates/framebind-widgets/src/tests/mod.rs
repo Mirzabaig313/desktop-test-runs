@@ -651,6 +651,9 @@ fn padding_xy_sets_sides_and_ends_separately() {
 
 mod fields;
 
+/// The roles a look may take from the accent: what is drawn on a tint, and a fill that is no text.
+mod accent_roles;
+
 /// The widgets' accessibility semantics, read from the tree a platform adapter is given.
 pub(crate) mod accessibility;
 

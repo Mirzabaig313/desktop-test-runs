@@ -550,6 +550,7 @@ The instance structs (`instances/mod.rs`) are public for reading, but five of th
 | `reduce_transparency` | `set_reduce_transparency` | none: no host sets it |
 | `increase_contrast` | `set_increase_contrast` | none: no host sets it |
 | `window_active` (true at start) | `set_window_active` | the native Mac: `HostWindow.looksActive` (the key or the main window) → `framebind_host_set_window_active` → `HostCore::window_active`; sent once the window is ordered front and on each change of either. No other host sets it |
+| `window_focused` (true at start) | `set_window_focused` | the native Mac: `isKeyWindow` → `framebind_host_set_window_focused` → `HostCore::window_focused`; sent with `window_active`. No other host sets it |
 | `backdrop_blur_available` (true at start) | `set_backdrop_blur_available` | none: no host sets it. The framework's glass blurs in the app's own frame and does not use the system's blur, and phone makers switch that off on phones that can draw this glass (GP7 in the glass plan) |
 | `secret_copies` | `set_secret_copies` | the Apple host, false but on an iPhone running its own build |
 | `caret_handle` (true at start) | `set_caret_handle` | the Apple host, false |

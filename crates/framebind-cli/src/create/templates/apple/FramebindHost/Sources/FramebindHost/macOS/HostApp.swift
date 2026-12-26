@@ -366,11 +366,13 @@ class HostApp: NSObject, NSApplicationDelegate {
         syncWindowActive()
     }
 
-    /// Tells the app whether its window looks active (`HostWindow.looksActive`), after the window
-    /// was ordered front and on each change of its key or main state. A repeat draws nothing.
+    /// Tells the app whether its window looks active (`HostWindow.looksActive`), which its glass
+    /// follows, and whether it is the key window, which its controls and its caret follow, after the
+    /// window was ordered front and on each change of its key or main state. A repeat draws nothing.
     private func syncWindowActive() {
         guard let session, let window else { return }
-        afterCall(session.setWindowActive(window.looksActive))
+        let activeChanged = session.setWindowActive(window.looksActive)
+        afterCall(session.setWindowFocused(window.isKeyWindow) || activeChanged)
     }
 
     /// The window can be seen, or cannot. The after-call step follows at once: the app hears of the

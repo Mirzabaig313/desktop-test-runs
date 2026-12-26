@@ -142,6 +142,13 @@ pub struct Controls {
     /// The colour role a [`ButtonVariant::Tonal`](crate::ButtonVariant::Tonal) button rests on.
     /// A pressed one draws `Outline`.
     pub tonal_fill: ColorRole,
+    /// The colour of what is drawn on a quiet or tinted fill in the accent: the label of a
+    /// [`ButtonVariant::Tonal`](crate::ButtonVariant::Tonal) button and the check of a selected row.
+    /// `Primary` unless the look says otherwise.
+    pub tinted_ink: ColorRole,
+    /// The colour of an accent that is a fill and no text: a progress bar's filled part, a text
+    /// field's selection, see-through, and its handles. `Primary` unless the look says otherwise.
+    pub accent_fill: ColorRole,
     /// The metrics of a [`segmented`](crate::segmented) control.
     pub segmented: SegmentedStyle,
     /// The metrics of a switch.
@@ -195,6 +202,8 @@ impl Controls {
             button_shape: ButtonShape::Capsule,
             toggle_shape: ToggleShape::Track,
             tonal_fill: ColorRole::SurfacePressed,
+            tinted_ink: ColorRole::Primary,
+            accent_fill: ColorRole::Primary,
             segmented: TOUCH_SEGMENTED,
             switch: TOUCH_SWITCH,
             list: TOUCH_LIST,
@@ -234,6 +243,20 @@ impl Controls {
     #[must_use]
     pub const fn with_tonal_fill(mut self, role: ColorRole) -> Self {
         self.tonal_fill = role;
+        self
+    }
+
+    /// These controls with [`Controls::tinted_ink`] set.
+    #[must_use]
+    pub const fn with_tinted_ink(mut self, role: ColorRole) -> Self {
+        self.tinted_ink = role;
+        self
+    }
+
+    /// These controls with [`Controls::accent_fill`] set.
+    #[must_use]
+    pub const fn with_accent_fill(mut self, role: ColorRole) -> Self {
+        self.accent_fill = role;
         self
     }
 

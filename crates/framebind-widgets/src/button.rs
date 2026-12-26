@@ -98,10 +98,12 @@ impl ButtonVariant {
         }
     }
 
-    pub(crate) fn label_color(self, c: &Colors) -> Rgba {
+    pub(crate) fn label_color(self, theme: &Theme) -> Rgba {
+        let c = &theme.colors;
         match self {
             ButtonVariant::Filled => c.on_primary,
-            ButtonVariant::Tonal | ButtonVariant::Plain => c.primary,
+            ButtonVariant::Tonal => c.get(theme.controls.tinted_ink),
+            ButtonVariant::Plain => c.primary,
             ButtonVariant::Danger => c.on_danger,
         }
     }
@@ -287,10 +289,7 @@ fn label_text(
             let style = theme.type_scale.get(TypeRole::Label);
             (
                 style.text_style().with_max_lines(Some(1)),
-                role.map_or_else(
-                    || variant.label_color(&theme.colors),
-                    |r| theme.colors.get(r),
-                ),
+                role.map_or_else(|| variant.label_color(&theme), |r| theme.colors.get(r)),
             )
         },
     )

@@ -138,13 +138,14 @@ impl View for IconButton {
         let usable = move || has_tap && enabled.is_none_or(EnabledValue::get);
         let root = cx.element();
         let glyph = cx.icon(icon, ICON_SIZE, move || {
-            let colors = source.get().colors;
+            let theme = source.get();
+            let colors = theme.colors;
             if of_window {
                 colors.icon
             } else if floating {
                 colors.on_surface
             } else {
-                variant.label_color(&colors)
+                variant.label_color(&theme)
             }
         });
         if of_window {

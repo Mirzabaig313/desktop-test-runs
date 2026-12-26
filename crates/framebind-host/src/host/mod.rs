@@ -210,6 +210,9 @@ pub struct HostCore {
     /// Whether the app's window looks like the one the user works in, as last forwarded to the app
     /// (see [`HostCore::window_active`]); true at start, as the app's own value is.
     window_active: bool,
+    /// Whether the app's window has the keyboard, as last forwarded to the app (see
+    /// [`HostCore::window_focused`]); true at start, as the app's own value is.
+    window_focused: bool,
     /// How close together the app sets its controls, as last forwarded to it (see
     /// [`HostCore::control_density`]).
     control_density: Density,
@@ -381,6 +384,7 @@ impl HostCore {
             reduce_transparency: false,
             increase_contrast: false,
             window_active: true,
+            window_focused: true,
             control_density: Density::Touch,
             locale,
             system_accent,
@@ -919,6 +923,21 @@ impl HostCore {
         }
         self.window_active = active;
         self.app.set_window_active(active);
+        true
+    }
+
+    /// Whether the app's window has the keyboard
+    /// ([`Env::window_focused`](framebind_core::Env::window_focused)), on a desktop system that draws
+    /// the controls of a window without it apart: true at start, and always on a host that never
+    /// calls this. A look and a text field follow it in what they draw, and nothing else does:
+    /// whether the app takes input is [`HostCore::active`]. Only a change reaches the app. Returns
+    /// true when it changed, as [`HostCore::window_active`] does.
+    pub fn window_focused(&mut self, focused: bool) -> bool {
+        if focused == self.window_focused {
+            return false;
+        }
+        self.window_focused = focused;
+        self.app.set_window_focused(focused);
         true
     }
 
