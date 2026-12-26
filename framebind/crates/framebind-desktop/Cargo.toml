@@ -11,6 +11,9 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "desktop", "windows", "linux", "ui"]
 categories = ["gui"]
+# Left out of the package: a test that reads files outside this crate. It runs in the
+# repository.
+exclude = ["tests/public_api.rs"]
 
 # The desktop facade: an app on Windows or Linux is a binary crate whose one
 # `framebind_desktop::app!` line writes its `fn main`. No platform code: the manifest names the

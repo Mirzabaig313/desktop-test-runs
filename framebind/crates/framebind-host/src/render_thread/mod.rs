@@ -722,8 +722,9 @@ struct Shown {
 
 /// The fixed word a host's line names `error` by: `Unsupported`, `SurfaceLost`, `OutOfDate`,
 /// `Device`, or `Other` for a kind added later. Never the error's text or code, so a line such as
-/// `render_error=<kind>` says what failed and nothing the device or driver reported. The desktop
-/// hosts use it for their start-up lines and the Windows host for its fallbacks.
+/// `render_error=<kind>` says what failed and nothing the device or driver reported. Every host
+/// uses it for its start-up line, the render thread for the line it logs when it stops drawing,
+/// and the Windows host for its fallbacks.
 pub fn error_kind(error: &RenderError) -> &'static str {
     match error {
         RenderError::Unsupported(_) => "Unsupported",
@@ -791,7 +792,7 @@ fn run(
             // SurfaceLost: wait for the next surface. Device/Unsupported: the backend may
             // be in a bad state; never draw with it again.
             if let Err(e) = result {
-                log(&format!("render_error={e:?}"));
+                log(&format!("render_error={}", error_kind(&e)));
             }
             break;
         }

@@ -20,6 +20,8 @@ impl App {
     /// Installs the platform's image decoder, or with `None` removes it: the host's call, made
     /// once at start, and with `None` at its end. A later call replaces it, and the app drops
     /// its clone of the old one. A decode job that started holds its own clone until it ends.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_image_decoder(&mut self, decoder: Option<Arc<dyn ImageDecoder>>) {
         self.images.set_decoder(decoder);
     }
@@ -29,6 +31,8 @@ impl App {
     /// later call replaces it, and the app drops its clone of the old one. A job that started
     /// holds its own clone until it ends, so the host frees what the reader uses only once the
     /// reader drops.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_asset_reader(&mut self, reader: Option<Arc<dyn AssetReader>>) {
         self.images.set_asset_reader(reader);
     }
@@ -37,6 +41,8 @@ impl App {
     /// host's call, made once at start, and with `None` at its end. A later call replaces it,
     /// and the app drops its clone of the old one. A job that started holds its own clone
     /// until it ends.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_file_reader(&mut self, reader: Option<Arc<dyn FileReader>>) {
         self.images.set_file_reader(reader);
     }
@@ -48,6 +54,8 @@ impl App {
     /// [`App::release_pictures`] with `keep_encoded` and [`App::images_lost`] decode again from
     /// memory, with no read. A lock ([`App::wipe_sensitive`]) drops the kept bytes whatever the
     /// switch. Off by default; turning it off keeps no more bytes and drops none.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_keep_pictures_in_background(&mut self, keep: bool) {
         self.images.set_keep_encoded(keep);
     }
@@ -56,6 +64,8 @@ impl App {
     /// text painter's uploads ([`App::text_painter_mut`]) in the frame packet, or in a purge
     /// after [`App::release_pictures`]. A create's pixels are moved in, never copied, and are
     /// wiped when the step drops.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn take_picture_uploads(&mut self) -> Vec<TextureUpload> {
         self.images.take_uploads()
     }
@@ -71,6 +81,8 @@ impl App {
     ///
     /// Nothing on screen changes until the next frame, which draws no picture until each is
     /// decoded again. The app's handles are its own and live on.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn release_pictures(&mut self, keep_encoded: bool) {
         if self.images.release(keep_encoded) {
             self.purge_asked = true;
@@ -81,6 +93,8 @@ impl App {
     /// draw): every picture on the GPU is lost with the old surface and decodes again when next
     /// drawn, from its kept bytes when it has some. The steps queued for the old surface drop,
     /// wiped.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn images_lost(&mut self) {
         self.images.lost();
     }
@@ -89,6 +103,8 @@ impl App {
     /// slots): each picture is decoded and sent once more when next drawn, and fails
     /// [`ImageError::OutOfMemory`] the second time. A frame is wanted after it, so the elements
     /// that draw those pictures show the change.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn pictures_failed(&mut self, slots: SlotSet) {
         self.images.failed(slots);
     }

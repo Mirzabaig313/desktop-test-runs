@@ -129,7 +129,7 @@ impl Encoder<'_, '_> {
                 unsafe { self.frame.gpu.context.DrawInstanced(4, count, 0, first) };
                 Ok(())
             }
-            Step::GlyphBase(_) => refuse_step(),
+            Step::GlyphBase(_) | Step::GlassBase(_) => refuse_step(),
             Step::Texture(slot) => self.bind_picture(slot),
         }
     }

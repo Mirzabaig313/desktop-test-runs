@@ -20,7 +20,7 @@
 //!
 //! Bars, floating controls, sheets, the snackbar and the sidebar carry glass tokens: the model fitted
 //! to Apple's glass on macOS 27.3 at the slider's five anchors and two size classes
-//! ([`glass_model`]), which the widgets mix at the app's
+//! (`model/mod.rs`), which the widgets mix at the app's
 //! [`Env::glass_level`](framebind_core::Env::glass_level), of the material the app picks
 //! ([`Env::glass_material`](framebind_core::Env::glass_material): Regular, Clear or Blur). The
 //! widgets ask the renderer for glass on those surfaces; a backend without the glass pass draws
@@ -34,7 +34,13 @@
 //!
 //! An app's accent goes through [`Look::with_accent`](framebind_widgets::Look::with_accent): it
 //! replaces `Primary` and `PrimaryFill`, and the focus ring, the pressed fill and a sidebar's
-//! selected row follow it. The light secondary text, the blue and the red as text, and white on a
+//! selected row follow it; the label on the filled button, a chosen chip and a selected sidebar
+//! row is [`on_accent`](framebind_widgets::on_accent) of it, white or black, and so are the
+//! checkbox's check and the radio's dot (their styles' mark role is `OnPrimary`). The switch's knob
+//! stays white on any accent, as Apple's is on every tint, set apart from the track by its
+//! shadow: on a light accent it reads below 3:1, as on iOS. The pressed fill under an accent is
+//! [`pressed_accent`](framebind_widgets::pressed_accent) of it, so the pressed label keeps 4.5:1.
+//! The light secondary text, the blue and the red as text, and white on a
 //! pressed filled button and on a selected sidebar row are below 4.5:1, as Apple's own colours are; the tests list each such pair with its measured
 //! ratio.
 
@@ -46,8 +52,6 @@ use framebind_widgets::Look;
 mod blend;
 mod model;
 mod tokens;
-
-pub use model::glass_model;
 
 #[cfg(test)]
 mod tests;

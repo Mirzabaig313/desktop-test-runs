@@ -498,12 +498,7 @@ fn cut_warnings(estimate: f32, start: usize, to: usize) -> Vec<framebind_core::W
 
 #[test]
 fn rows_past_bounds_are_cut_and_logged() {
-    let cut = |count| {
-        vec![framebind_core::Warning {
-            kind: "ListRowsCut",
-            count,
-        }]
-    };
+    let cut = |count| vec![framebind_core::Warning::new("ListRowsCut", count)];
     // Rows estimated 1,000,000 dp: the content holds 8 of them.
     assert_eq!(cut_warnings(1_000_000.0, 8, 11), cut(3));
     // Rows estimated 1 dp: `MAX_DP` would hold 8,388,608; the index holds 1,048,576.

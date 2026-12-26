@@ -16,6 +16,7 @@ use crate::testing::reference::fuzz::{SURFACE, generate};
 use crate::testing::reference::shaders::{quad_shade, quad_vs_main};
 use crate::testing::reference::{ReferenceAtlases, Routing, covered_pixels, render_routed};
 
+mod backdrops;
 mod darken;
 mod scaled;
 

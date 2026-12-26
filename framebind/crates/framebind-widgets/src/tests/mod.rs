@@ -659,6 +659,7 @@ pub(crate) mod accessibility;
 /// Keyboard and D-pad focus traversal through the widgets, and the focus ring.
 mod keys;
 
+mod accent_contrast;
 mod aspect;
 mod at_rest;
 mod avatar;

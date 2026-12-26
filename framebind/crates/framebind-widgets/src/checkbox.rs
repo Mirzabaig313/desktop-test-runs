@@ -35,7 +35,8 @@ pub struct Checkbox {
     box_only: bool,
 }
 
-/// A checkbox named `label`: a box, empty or filled with `ControlAccent` and a white check, and
+/// A checkbox named `label`: a box, empty or filled with `ControlAccent` and a check in the
+/// style's [`mark_role`](crate::CheckboxStyle::mark_role) (`SwitchKnob` by default), and
 /// its label beside it in the body type. The box and the label make one line, one target of at
 /// least the look's smallest target and one focus stop; a tap anywhere on the line toggles, and
 /// the label wraps at a large font scale. [`Checkbox::mixed`] draws a minus in place of the check,

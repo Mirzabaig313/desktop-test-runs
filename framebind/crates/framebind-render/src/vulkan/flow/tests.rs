@@ -109,7 +109,7 @@ impl Sink {
                 self.pass_a |= pipeline == PipelineRef::Opaque(RenderPassUse::ColourDepth);
             }
             Step::Draw { .. } => self.draws += 1,
-            Step::GlyphBase(_) => {}
+            Step::GlyphBase(_) | Step::GlassBase(_) => {}
             Step::Texture(_) => {}
         }
     }

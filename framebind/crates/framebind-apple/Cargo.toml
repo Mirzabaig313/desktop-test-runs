@@ -15,7 +15,7 @@ keywords = ["framebind", "ios", "macos", "metal", "ui"]
 categories = ["gui", "os::macos-apis"]
 # Left out of the package: tests that read files outside this crate. They run in the
 # repository.
-exclude = ["tests/header.rs", "tests/host_actions.rs", "tests/lab_start.rs", "tests/mac_accessibility.rs", "tests/mac_menu.rs", "tests/page_colors.rs", "tests/secure_input.rs", "tests/shell_code/"]
+exclude = ["tests/header.rs", "tests/host_actions.rs", "tests/lab_start.rs", "tests/mac_accessibility.rs", "tests/mac_menu.rs", "tests/page_colors.rs", "tests/public_api.rs", "tests/secure_input.rs", "tests/shell_code/"]
 
 # The Apple host's Rust half: the C functions the Swift shell calls (iPhone and the Mac), over
 # `framebind-host`. A library: an app's `staticlib` (such as `framebind-gallery-apple`) links it

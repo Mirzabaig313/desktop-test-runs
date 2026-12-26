@@ -48,6 +48,8 @@ impl App {
     /// Timers set by the handlers count from the event's time under the rule of
     /// [`App::pointer`]. A handler that panics stops the routing; the effects it woke run, then
     /// the panic is re-raised (the handler is kept).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn scroll_input(&mut self, input: ScrollInput) -> bool {
         self.run_scroll(input, true) && self.wants_frame()
     }
@@ -69,6 +71,8 @@ impl App {
     /// as a handler that took the begin may have stopped what moved or changed what is drawn,
     /// and it does not send the same `Begin` to [`App::scroll_input`], which would end the hold
     /// and route it again.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn offer_scroll_begin(&mut self, input: ScrollInput) -> bool {
         if input.phase != ScrollInputPhase::Begin {
             return false;

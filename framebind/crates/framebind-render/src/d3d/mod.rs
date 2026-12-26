@@ -26,7 +26,7 @@
 //! - **Errors**: a failed call is `RenderError::Device` with its `HRESULT`, `DXGI_ERROR_DEVICE_REMOVED`
 //!   and `DXGI_ERROR_DEVICE_RESET` among them; the host drops the backend and makes a new one.
 //!
-//! What it does not draw: the glass pass (every glass surface is its fallback quad, as on Vulkan) and
+//! What it does not draw: the glass pass (every glass surface is its fallback quad, as Vulkan draws one without the `glass` feature) and
 //! the Vulkan backend's lab stages (clamped clips, the opaque path, partial redraw, the picture sRGB
 //! texture), which a config that asks for one counts once as `RendererStageNeeds`.
 

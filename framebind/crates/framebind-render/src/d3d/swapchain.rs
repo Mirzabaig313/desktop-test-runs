@@ -28,6 +28,7 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_EFFECT_FLIP_DISCARD,
     DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISwapChain2,
 };
+use windows::Win32::System::Threading::WaitForSingleObjectEx;
 use windows::core::{BOOL, HRESULT, Interface};
 
 use super::device::Gpu;
@@ -49,11 +50,6 @@ const MAX_FRAME_LATENCY: u32 = 1;
 /// The swap chain's flags, the same at creation and at every `ResizeBuffers`: a swap chain made with
 /// the waitable object keeps the flag ("IDXGISwapChain2::GetFrameLatencyWaitableObject").
 const SWAP_FLAGS: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-
-// Declared here because the bindings' own needs the `windows` feature `Win32_System_Threading`.
-// `synchapi.h`: `DWORD WaitForSingleObjectEx(HANDLE hHandle, DWORD dwMilliseconds, BOOL
-// bAlertable)`.
-windows::core::link!("kernel32.dll" "system" fn WaitForSingleObjectEx(handle: HANDLE, milliseconds: u32, alertable: BOOL) -> WAIT_EVENT);
 
 /// The swap chain's frame latency waitable object, closed once when it goes.
 struct Waitable(HANDLE);
@@ -210,7 +206,7 @@ impl Output for Swapchain {
     fn wait(&mut self) -> Result<bool, RenderError> {
         // SAFETY: the handle is the swap chain's waitable object, open until `self` drops; the wait
         // is not alertable, so no callback runs inside it.
-        let event = unsafe { WaitForSingleObjectEx(self.waitable.0, LATENCY_WAIT_MS, BOOL(0)) };
+        let event = unsafe { WaitForSingleObjectEx(self.waitable.0, LATENCY_WAIT_MS, false) };
         wait_result(event)
     }
 

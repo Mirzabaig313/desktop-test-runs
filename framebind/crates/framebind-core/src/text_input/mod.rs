@@ -42,6 +42,8 @@ pub use key_rules::FieldKeyRules;
 pub const SENSITIVE_CLIP_MS: u32 = 60_000;
 
 /// What kind of text a field takes, which picks the keyboard's layout.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputKind {
     /// One line of plain text.
@@ -77,6 +79,8 @@ impl InputKind {
 }
 
 /// What the keyboard's Enter key says and does in a one-line field.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnterAction {
     /// Whatever the keyboard picks for the field.
@@ -94,6 +98,8 @@ pub enum EnterAction {
 }
 
 /// Automatic capitals the keyboard offers.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capitalize {
     /// No automatic capitals.
@@ -242,6 +248,8 @@ impl InputConfig {
 }
 
 /// A text-menu action, from the field's own menu, the keyboard, or a Ctrl shortcut.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     /// Copy the selection to the clipboard and delete it.
@@ -259,6 +267,8 @@ pub enum MenuAction {
 /// `DeleteSurroundingCodePoints`, which counts code points.
 ///
 /// Its `Debug` output shows the lengths of texts, never the texts.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, PartialEq)]
 pub enum ImeEdit {
     /// `commitText`.
@@ -544,6 +554,7 @@ pub struct Modifiers {
 ///
 /// Its `Debug` prints no field: a selection does not know whether its field is a secret.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ImeSelection {
     /// Where the selection starts.
     pub start: usize,
@@ -551,6 +562,17 @@ pub struct ImeSelection {
     pub end: usize,
     /// The composing range (start, end), while the keyboard composes.
     pub composing: Option<(usize, usize)>,
+}
+
+impl ImeSelection {
+    /// The selection from `start` to `end`, with the composing range while the keyboard composes.
+    pub const fn new(start: usize, end: usize, composing: Option<(usize, usize)>) -> ImeSelection {
+        ImeSelection {
+            start,
+            end,
+            composing,
+        }
+    }
 }
 
 impl fmt::Debug for ImeSelection {
@@ -566,6 +588,8 @@ impl fmt::Debug for ImeSelection {
 ///
 /// Its `Debug` output never shows a copy's text, nor the length of a sensitive copy, nor the
 /// length and selection of a field of a secret kind.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, PartialEq)]
 pub enum PlatformRequest {
     /// Focus moved to a field, its config changed, its text changed other than by the

@@ -11,11 +11,17 @@
 //! from a platform's key codes to physical keys ([`key_codes`]) and the driver between a desktop
 //! window and the app ([`driver`]).
 //!
-//! **What is promised.** An app uses this crate through its platform's crate, which re-exports what
-//! an app needs: [`AppConfig`], [`LabScreen`], [`ZeroOnFree`], [`ZeroOnFreeChoice`] and
-//! [`app_config::WindowIdentity`]. Those follow the framework's version promise. Everything else here
-//! is for Framebind's own platform crates and may change in any release: a host written by
-//! others is not supported in 0.1.0.
+//! # What is promised
+//!
+//! An app uses this crate through its platform's crate, which re-exports what an app needs:
+//! [`AppConfig`], [`ZeroOnFree`], [`ZeroOnFreeChoice`], [`app_config::WindowIdentity`] and the exit
+//! codes [`CLOSED_EXIT_CODE`](app_config::CLOSED_EXIT_CODE),
+//! [`START_REFUSED_EXIT_CODE`](app_config::START_REFUSED_EXIT_CODE) and
+//! [`UNSUPPORTED_PLATFORM_EXIT_CODE`](app_config::UNSUPPORTED_PLATFORM_EXIT_CODE). Those follow the
+//! [version promise](framebind_core#what-is-promised). Everything else here, and the methods whose doc
+//! says so, is for Framebind's own crates and may change in any release.
+//!
+//! # How it is built on
 //!
 //! A platform host crate builds on this one. `framebind-android` adds the JNI entry points, the
 //! keyboard's codes and dead keys, the accessibility adapter, the system font list, the logcat
@@ -24,6 +30,7 @@
 //! [`host::AccentHold`].
 //!
 //! Outside tests, `unsafe` in this crate is in `mapped_file/mmap/mod.rs` (`mmap`),
+//! `page_lock/windows.rs` (`VirtualLock`, `VirtualUnlock`, the working set's calls),
 //! `thread_name/mod.rs` (`prctl`, on Android only), `zero_on_free/mod.rs` (the allocator's
 //! `GlobalAlloc` impl) and `testing.rs` (the counting allocator's `GlobalAlloc` impl, which only a
 //! test binary installs). `handles/mod.rs` holds `register`, an `unsafe fn` whose duty is stated

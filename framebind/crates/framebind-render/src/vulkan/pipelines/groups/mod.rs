@@ -32,7 +32,7 @@ use crate::pipelines::RenderPassUse;
 
 /// A set of pipelines that share a pass, blending and depth state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PipelineGroup {
+pub(in crate::vulkan) enum PipelineGroup {
     /// The five pipelines of the interpolated set.
     Today,
     /// The position set (stage 0b).
@@ -54,7 +54,7 @@ pub(super) enum PipelineGroup {
 
 /// A depth test: `compare` decides, and `write` stores the fragment's depth on a pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct DepthState {
+pub(in crate::vulkan) struct DepthState {
     pub(super) compare: vk::CompareOp,
     pub(super) write: bool,
 }
@@ -62,7 +62,7 @@ pub(super) struct DepthState {
 /// The state that differs between the groups: whether the colour attachment blends, and the
 /// depth test, if the pass has depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FixedState {
+pub(in crate::vulkan) struct FixedState {
     pub(super) blend: bool,
     pub(super) depth: Option<DepthState>,
 }
@@ -161,6 +161,12 @@ pub(super) const GROUP_PLANS: [GroupPlan; 6] = [
 /// The row of `group`.
 pub(super) fn group_plan(group: PipelineGroup) -> GroupPlan {
     GROUP_PLANS[group as usize]
+}
+
+/// The state of `group`'s pipelines, for one another module makes to draw as they do.
+#[cfg(any(test, feature = "glass"))]
+pub(in crate::vulkan) fn state_of(group: PipelineGroup) -> FixedState {
+    group_plan(group).state
 }
 
 /// Which opaque groups the backend makes: what [`GroupPlan::made`] says for the path and the mode.

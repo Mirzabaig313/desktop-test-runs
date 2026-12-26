@@ -293,13 +293,7 @@ fn events_arrive_while_the_driver_listens() {
     rig.half.emit(0, 5, &[1, 2]);
     rig.half.emit(0, 6, &[0; LIMIT + 1]);
     rig.half.emit(0, 7, &[3]);
-    assert_eq!(
-        first.wait_next(),
-        SentEvent {
-            event: 5,
-            payload: vec![1, 2]
-        }
-    );
+    assert_eq!(first.wait_next(), SentEvent::new(5, vec![1, 2]));
     let rest: Vec<u32> = first.take().iter().map(|sent| sent.event).collect();
     assert_eq!(rest, [7], "the event over the limit is dropped");
     rig.driver.unlisten();
@@ -373,10 +367,7 @@ fn no_event_arrives_after_its_unlisten_returned() {
 
 #[test]
 fn an_events_debug_holds_no_payload() {
-    let sent = SentEvent {
-        event: 5,
-        payload: vec![201, 202],
-    };
+    let sent = SentEvent::new(5, vec![201, 202]);
     assert_eq!(
         format!("{sent:?}"),
         "SentEvent { event: 5, payload_len: 2 }"

@@ -6,6 +6,72 @@ use crate::damage::MAX_DAMAGE_FRAMES;
 use crate::vulkan::partial::PassCommands;
 use crate::vulkan::select::choose_image_usage;
 
+/// The check's own images on a device (`vulkan/headless/mod.rs`): a clear that failed ends the clears.
+#[cfg(target_os = "linux")]
+mod device {
+    use super::*;
+    use crate::geometry::Size;
+    use crate::glass_scenes::{PAGE, atlas_uploads, every_kind_scene};
+    use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
+    use crate::vulkan::headless::{self, Headless};
+
+    /// Makes the check draw into images of its own, as on a swapchain that cannot be copied, and draws a
+    /// frame: one of them holds it, and both atlases hold pixels.
+    fn draw_into_own_images(gpu: &mut Headless) {
+        let backend = gpu.backend_mut();
+        backend.swapchain.as_mut().expect("one").transfer_src = false;
+        // SAFETY: nothing was submitted since the harness waited for the device, or since the backend began.
+        unsafe { backend.remake_check_images() };
+        gpu.draw(every_kind_scene(), atlas_uploads(), PAGE);
+        assert_eq!(held(gpu), 1, "the image of the frame");
+    }
+
+    /// How many of the check's images hold a frame.
+    fn held(gpu: &Headless) -> usize {
+        let check = gpu.backend().lab.as_ref().and_then(|l| l.partial.as_ref());
+        check.expect("a check").images_holding_pixels().count()
+    }
+
+    fn checked() -> Option<Headless> {
+        let config = RendererConfig::new()
+            .with_lab_override(true)
+            .with_stage(RendererStage::PartialRedraw, StageChoice::On)
+            .with_identity_check(IdentityCheck::Partial);
+        let mut gpu = Headless::new(Size { w: 64, h: 64 }, &config)?;
+        draw_into_own_images(&mut gpu);
+        Some(gpu)
+    }
+
+    #[test]
+    fn a_drop_submits_nothing_after_a_failed_atlas_clear() {
+        let Some(mut gpu) = checked() else {
+            return;
+        };
+        headless::fail_waits(true);
+        gpu.end();
+        headless::fail_waits(false);
+        assert_eq!(headless::begun_after_a_failure(), Some(0));
+    }
+
+    #[test]
+    fn a_stranded_lab_waits_when_the_labs_clear_failed() {
+        let Some(mut gpu) = checked() else {
+            return;
+        };
+        let backend = gpu.backend_mut();
+        backend.stranded_lab = backend.lab.take();
+        // SAFETY: the device is idle since the frame was read, and nothing records.
+        unsafe { backend.start_lab_features(0, Some(IdentityCheck::Partial)) };
+        draw_into_own_images(&mut gpu);
+        headless::fail_waits(true);
+        // SAFETY: as above.
+        let cleared = unsafe { gpu.backend_mut().clear_check_images_now() };
+        headless::fail_waits(false);
+        assert!(cleared.is_err());
+        assert_eq!(headless::begun_after_a_failure(), Some(0));
+    }
+}
+
 const SURFACE: (u32, u32) = (1080, 2400);
 const TRANSFER_SRC: u32 = vk::ImageUsageFlags::TRANSFER_SRC.as_raw();
 const COLOUR: u32 = vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw();

@@ -2,7 +2,8 @@
 //! slider's mix between them.
 
 use framebind_core::{GlassMaterial, GlassModel};
-use framebind_look_glass::glass_model;
+
+use super::glass_model;
 
 /// Every number of `m`, in one order.
 fn numbers(m: GlassModel) -> Vec<f32> {

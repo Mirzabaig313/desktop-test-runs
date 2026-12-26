@@ -165,8 +165,13 @@ impl Autofill {
             });
             return Some(ime::autofill_request(REQUEST_AUTOFILL_EXIT, Some(now.id)));
         }
-        let moved = was.offers && now.bounds != was.bounds && !self.moving;
-        if moved || (!was.offers && now.empty) {
+        if was.offers && now.bounds != was.bounds && !self.moving {
+            // Left first, and entered by the next step: Android ignores a field entered twice, and
+            // its menu would stay where the field was.
+            self.entered = None;
+            return Some(ime::autofill_request(REQUEST_AUTOFILL_EXIT, Some(now.id)));
+        }
+        if !was.offers && now.empty {
             return Some(self.enter(now));
         }
         if was.offers {

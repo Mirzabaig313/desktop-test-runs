@@ -28,6 +28,9 @@ pub struct SwitchStyle {
     pub press_widen: f32,
     /// The shadow under the knob.
     pub knob_shadow: ShadowStyle,
+    /// The colour role of the knob on the on track: `SwitchKnob` unless the look sets another. The
+    /// knob on the off track is always `SwitchKnob`.
+    pub on_knob_role: ColorRole,
 }
 
 impl SwitchStyle {
@@ -47,7 +50,15 @@ impl SwitchStyle {
             knob_inset,
             press_widen,
             knob_shadow,
+            on_knob_role: ColorRole::SwitchKnob,
         }
+    }
+
+    /// This style with [`SwitchStyle::on_knob_role`] set.
+    #[must_use]
+    pub const fn with_on_knob_role(mut self, role: ColorRole) -> Self {
+        self.on_knob_role = role;
+        self
     }
 }
 
@@ -296,8 +307,8 @@ impl SearchStyle {
 }
 
 /// The metrics of a checkbox, in dp: a rounded box with a [`CheckboxStyle::border_role`] border
-/// when it is off, filled with `ControlAccent` and holding a mark in `SwitchKnob` when it is on or
-/// mixed. More fields may come.
+/// when it is off, filled with `ControlAccent` and holding a mark in its
+/// [`CheckboxStyle::mark_role`] when it is on or mixed. More fields may come.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CheckboxStyle {
@@ -311,6 +322,9 @@ pub struct CheckboxStyle {
     pub mark_inset: f32,
     /// The colour role of the border of a box that is off.
     pub border_role: ColorRole,
+    /// The colour role of the check and the minus on the filled box: `SwitchKnob` unless the look
+    /// sets another. It is drawn on `ControlAccent`, so it needs contrast against that.
+    pub mark_role: ColorRole,
 }
 
 impl CheckboxStyle {
@@ -323,6 +337,7 @@ impl CheckboxStyle {
             line_width,
             mark_inset,
             border_role: ColorRole::FieldBorder,
+            mark_role: ColorRole::SwitchKnob,
         }
     }
 
@@ -332,10 +347,18 @@ impl CheckboxStyle {
         self.border_role = role;
         self
     }
+
+    /// This style with [`CheckboxStyle::mark_role`] set.
+    #[must_use]
+    pub const fn with_mark_role(mut self, role: ColorRole) -> Self {
+        self.mark_role = role;
+        self
+    }
 }
 
 /// The metrics of a radio, in dp: a [`RadioStyle::border_role`] ring when it is off, a
-/// `ControlAccent` disc with a centre dot in `SwitchKnob` when it is chosen. More fields may come.
+/// `ControlAccent` disc with a centre dot in its [`RadioStyle::mark_role`] when it is chosen. More
+/// fields may come.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct RadioStyle {
@@ -347,6 +370,9 @@ pub struct RadioStyle {
     pub dot_size: f32,
     /// The colour role of the ring of a radio that is off.
     pub border_role: ColorRole,
+    /// The colour role of the chosen radio's dot: `SwitchKnob` unless the look sets another. It is
+    /// drawn on `ControlAccent`, so it needs contrast against that.
+    pub mark_role: ColorRole,
 }
 
 impl RadioStyle {
@@ -358,6 +384,7 @@ impl RadioStyle {
             line_width,
             dot_size,
             border_role: ColorRole::FieldBorder,
+            mark_role: ColorRole::SwitchKnob,
         }
     }
 
@@ -365,6 +392,13 @@ impl RadioStyle {
     #[must_use]
     pub const fn with_border_role(mut self, role: ColorRole) -> Self {
         self.border_role = role;
+        self
+    }
+
+    /// This style with [`RadioStyle::mark_role`] set.
+    #[must_use]
+    pub const fn with_mark_role(mut self, role: ColorRole) -> Self {
+        self.mark_role = role;
         self
     }
 }

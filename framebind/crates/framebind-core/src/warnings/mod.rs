@@ -23,12 +23,20 @@ pub(crate) const PLUGIN_EVENTS_DROPPED: &str = "PluginEventsDropped";
 
 /// One kind of warning and how many times it happened since the last drain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Warning {
     /// What happened: a name fixed in code (`"ListRowsCut"`), never text from the app's data.
     pub kind: &'static str,
     /// How much of it: the kind says of what (rows cut off, say). Warnings of one kind
     /// between two drains add up, saturating at `u64::MAX`.
     pub count: u64,
+}
+
+impl Warning {
+    /// `count` of `kind`, for a test to compare with.
+    pub const fn new(kind: &'static str, count: u64) -> Warning {
+        Warning { kind, count }
+    }
 }
 
 /// The warnings not yet drained, one entry per kind.

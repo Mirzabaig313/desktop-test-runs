@@ -4,6 +4,7 @@ mod fuzz;
 mod glass;
 mod glass_limits;
 mod glass_pass;
+mod glass_photo;
 mod heap;
 mod kinds;
 mod layer;
@@ -42,9 +43,10 @@ use crate::draw_plan::GlassForm;
 use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
 use crate::frame::RING_BYTES;
 use crate::geometry::{Rect, Size};
+pub(super) use crate::glass_scenes::{atlas_uploads, every_kind_scene};
 use crate::instances::{QuadInstance, ShadowInstance};
 use crate::pipelines::PUSH_CONSTANT_BYTES;
-use crate::scene::{ColorGlyph, Glyph, Line, Quad, Scene, Shadow};
+use crate::scene::{Quad, Scene};
 use crate::testing::instances;
 use crate::testing::reference::shaders::shadow_vs_main;
 use crate::testing::reference::{Image, ReferenceAtlases, render};
@@ -349,75 +351,6 @@ pub(super) fn cost_with_glass(scene: &Scene, size: Size) -> FrameCost {
     let mut plan = GlassPlan::new();
     plan.make(scene, facts, &mut BackdropKeys::new());
     scene.cost_routed(size, ClipRouting::FragmentTest, GlassForm::Pass(&plan))
-}
-
-/// A scene with every kind the position shaders draw on a 64 by 64 surface: a quad, a shadow, a
-/// line, a nearest glyph (bounds and source the same size), a scaled glyph (bounds twice the
-/// source) and a colour glyph; and a glass surface, drawn as its fallback quad.
-pub(super) fn every_kind_scene() -> Scene {
-    let rect = |x: f32, y: f32, w: f32, h: f32| Rect { x, y, w, h };
-    let source = rect(0.0, 0.0, 8.0, 8.0);
-    let mut scene = Scene::default();
-    scene.push_quad(Quad {
-        bounds: rect(2.0, 2.0, 20.0, 20.0),
-        radii: [4.0; 4],
-        fill: Rgba(200, 40, 40, 255),
-        border_width: 1.0,
-        border: Rgba(255, 255, 255, 255),
-    });
-    scene.push_shadow(Shadow {
-        bounds: rect(30.0, 4.0, 16.0, 16.0),
-        radius: 3.0,
-        blur: 4.0,
-        color: Rgba(0, 0, 0, 160),
-    });
-    scene.push_line(Line {
-        from: [4.0, 30.0],
-        to: [58.0, 36.0],
-        width: 3.0,
-        color: Rgba(40, 200, 40, 255),
-    });
-    scene.push_glyph(Glyph {
-        bounds: rect(4.0, 44.0, 8.0, 8.0),
-        uv: source,
-        color: Rgba(255, 255, 255, 255),
-    });
-    scene.push_glyph(Glyph {
-        bounds: rect(16.0, 40.0, 16.0, 16.0),
-        uv: source,
-        color: Rgba(255, 255, 0, 255),
-    });
-    scene.push_color_glyph(ColorGlyph {
-        bounds: rect(40.0, 40.0, 16.0, 16.0),
-        uv: source,
-        opacity: 255,
-    });
-    scene.push_glass(crate::test_support::glass_at(rect(44.0, 4.0, 16.0, 12.0)));
-    scene
-}
-
-/// Both atlases a texture of 8 texels a side and a full region of known bytes.
-pub(super) fn atlas_uploads() -> Vec<TextureUpload> {
-    let grey = (0..64u8).map(|i| i * 4 + 3).collect();
-    let color = (0..=255u8).map(|i| i ^ 0x5A).collect();
-    vec![
-        TextureUpload::Resize(8),
-        TextureUpload::Region {
-            x: 0,
-            y: 0,
-            w: 8,
-            h: 8,
-            data: grey,
-        },
-        TextureUpload::ColorResize(8),
-        TextureUpload::ColorRegion {
-            x: 0,
-            y: 0,
-            w: 8,
-            h: 8,
-            data: color,
-        },
-    ]
 }
 
 fn quad_is_non_finite(quad: &QuadInstance) -> bool {

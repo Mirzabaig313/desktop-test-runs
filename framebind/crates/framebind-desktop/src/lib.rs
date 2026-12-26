@@ -14,11 +14,17 @@
 
 #![forbid(unsafe_code)]
 
+/// The screens Framebind's own lab opens an app on,
+/// [outside the version promise](framebind_host#what-is-promised).
+pub use framebind_host::LabScreen;
 pub use framebind_host::app_config::{
     CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, UNSUPPORTED_PLATFORM_EXIT_CODE, WindowIdentity,
 };
-pub use framebind_host::{AppConfig, LabScreen, ZeroOnFree, ZeroOnFreeChoice};
-pub use framebind_render::renderer_config::RendererConfig;
+pub use framebind_host::{AppConfig, ZeroOnFree, ZeroOnFreeChoice};
+/// What an app asks of the renderer, passed with [`AppConfig::with_renderer`].
+pub use framebind_render::renderer_config::{
+    BackendPreference, RendererConfig, RendererStage, StageChoice,
+};
 
 #[cfg(target_os = "linux")]
 pub use framebind_linux::run;
@@ -49,6 +55,8 @@ const BYTE_ORDER_MARK: &[u8] = "\u{FEFF}".as_bytes();
 /// The longest reason the `security.off.zero-on-free` line gives, in characters: the same limit
 /// as the Android manifest's `security.off.*` reasons (`MAX_SECURITY_REASON` in the Gradle
 /// plugin's `ManifestValidator`).
+///
+/// For [`app!`] only, [outside the version promise](framebind_host#what-is-promised).
 pub const MAX_ZERO_ON_FREE_REASON_CHARS: usize = 512;
 
 /// The compile-time check of `app!(.., zero_on_free = off)`: `text` is the app's
@@ -81,6 +89,8 @@ pub const MAX_ZERO_ON_FREE_REASON_CHARS: usize = 512;
 ///
 /// # Panics
 /// When `text` holds no such line.
+///
+/// For [`app!`] only, [outside the version promise](framebind_host#what-is-promised).
 pub const fn require_zero_on_free_reason(text: &str) {
     if !holds_zero_on_free_reason(text) {
         panic!(

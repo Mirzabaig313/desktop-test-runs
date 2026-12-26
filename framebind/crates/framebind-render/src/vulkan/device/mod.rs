@@ -103,6 +103,36 @@ fn precise_occlusion_available(wanted: bool, device_lists_feature: bool) -> bool
     wanted && device_lists_feature
 }
 
+/// How a device takes the list of the formats an image's views have (`VkImageFormatListCreateInfo`), by
+/// which its driver may keep such an image compressed: core from Vulkan 1.2 on, and before it an extension
+/// to enable where the device lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormatLists {
+    /// Not at all, or nobody asked: an image is made with no list.
+    Without,
+    /// With nothing to enable.
+    Core,
+    /// With `VK_KHR_image_format_list` enabled.
+    Extension,
+}
+
+impl FormatLists {
+    /// What a device of `version` gives, when the build has an image with two view formats (`wanted`: the
+    /// glass pass's page).
+    fn of(wanted: bool, version: u32, device_listed: &[&CStr]) -> Self {
+        match wanted {
+            true if version >= vk::API_VERSION_1_2 => FormatLists::Core,
+            true if device_listed.contains(&khr::image_format_list::NAME) => FormatLists::Extension,
+            _ => FormatLists::Without,
+        }
+    }
+
+    /// The extension to enable.
+    fn extension(self) -> Option<&'static CStr> {
+        (self == FormatLists::Extension).then_some(khr::image_format_list::NAME)
+    }
+}
+
 /// Whether the instance made with the maintenance pair is kept: it lists both extensions and at
 /// least one physical device gives present fences. Otherwise it is made again without the pair.
 fn keeps_maintenance_pair(instance_lists_pair: bool, qualifying_devices: usize) -> bool {
@@ -195,6 +225,15 @@ pub(crate) struct Gpu {
     /// and the device lists the feature. An occlusion query may carry the precise bit only when
     /// this is true.
     pub occlusion_precise: bool,
+    /// Whether an image may be made with the list of its views' formats ([`FormatLists`]).
+    #[cfg_attr(
+        not(any(test, feature = "glass")),
+        expect(
+            dead_code,
+            reason = "only the glass pass has an image with two view formats"
+        )
+    )]
+    pub format_lists: bool,
     /// The draw queue family's `timestampValidBits`; 0 when its queues cannot write timestamps.
     pub timestamp_valid_bits: u32,
     /// Nanoseconds one timestamp tick lasts (`limits.timestampPeriod`).
@@ -254,6 +293,7 @@ impl Gpu {
         // SAFETY: instance and surface are valid; on error both are destroyed
         // here and never used again.
         let wanted = DeviceWants {
+            loader_version: version,
             instance_pair,
             incremental_present,
             display_timing,
@@ -271,6 +311,7 @@ impl Gpu {
                     incremental_present,
                     display_timing,
                     occlusion_precise,
+                    format_lists,
                 } = opened;
                 // SAFETY: valid handles from the calls above.
                 let (props, memory_props, queue) = unsafe {
@@ -301,6 +342,7 @@ impl Gpu {
                     display_timing,
                     api_version: requested_api_version(version.min(device_version)),
                     occlusion_precise,
+                    format_lists: format_lists != FormatLists::Without,
                     timestamp_valid_bits,
                     timestamp_period_ns: props.limits.timestamp_period,
                     is_cpu: props.device_type == vk::PhysicalDeviceType::CPU,
@@ -332,10 +374,12 @@ impl Gpu {
     /// The property flags of each of the device's memory types, as raw bits; one `Vec`.
     pub fn memory_flags(&self) -> Vec<u32> {
         let count = self.memory_props.memory_type_count as usize;
-        self.memory_props.memory_types[..count.min(vk::MAX_MEMORY_TYPES)]
+        let flags = self.memory_props.memory_types[..count.min(vk::MAX_MEMORY_TYPES)]
             .iter()
-            .map(|t| t.property_flags.as_raw())
-            .collect()
+            .map(|t| t.property_flags.as_raw());
+        #[cfg(all(test, target_os = "linux"))]
+        let flags = flags.map(|flags| flags | super::headless::told_lazy_bits());
+        flags.collect()
     }
 
     /// Keeps the Vulkan loader loaded for the rest of the process, for a backend whose objects
@@ -510,11 +554,15 @@ struct OpenedDevice {
     display_timing: bool,
     /// The device was made with `occlusionQueryPrecise` enabled.
     occlusion_precise: bool,
+    /// How the device takes a list of view formats.
+    format_lists: FormatLists,
 }
 
 /// What the backend asks of the device beyond drawing and presenting.
 #[derive(Clone, Copy)]
 struct DeviceWants {
+    /// The newest version the loader gives, which a device's own cannot pass.
+    loader_version: u32,
     /// Both maintenance instance extensions are enabled on the instance.
     instance_pair: bool,
     /// The backend asked for an incremental present.
@@ -539,6 +587,7 @@ struct Candidate {
     /// The frame report is on and the device lists `occlusionQueryPrecise`, which the device is
     /// then made with.
     occlusion_precise: bool,
+    format_lists: FormatLists,
 }
 
 /// Whether `pd` can give present fences: it lists the device extension, and its feature reads
@@ -655,6 +704,11 @@ unsafe fn candidate_for(
             wanted.occlusion_precise,
             features.occlusion_query_precise == vk::TRUE,
         ),
+        format_lists: FormatLists::of(
+            cfg!(any(test, feature = "glass")),
+            requested_api_version(wanted.loader_version.min(props.api_version)),
+            &listed,
+        ),
     })
 }
 
@@ -680,7 +734,9 @@ unsafe fn create_device(
         candidate.display_timing,
     )
     .iter()
-    .map(|name| name.as_ptr())
+    .copied()
+    .chain(candidate.format_lists.extension())
+    .map(CStr::as_ptr)
     .collect();
     let mut maintenance =
         vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default().swapchain_maintenance1(true);
@@ -709,6 +765,7 @@ unsafe fn create_device(
         incremental_present: candidate.incremental_present,
         display_timing: candidate.display_timing,
         occlusion_precise: candidate.occlusion_precise,
+        format_lists: candidate.format_lists,
     })
 }
 

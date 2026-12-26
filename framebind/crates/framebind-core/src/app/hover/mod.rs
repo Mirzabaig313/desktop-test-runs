@@ -77,6 +77,8 @@ impl App {
     /// Timers set by the handlers count from `time_ns` under the rule of [`App::pointer`]. A
     /// handler that panics does not stop the other: both run, the effects they woke run, then
     /// the first panic is re-raised (the handlers are kept).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn hover(&mut self, x_px: f32, y_px: f32, time_ns: i64) -> bool {
         let scale = self.tree.borrow().scale;
         let (x, y) = (x_px / scale, y_px / scale);
@@ -122,6 +124,8 @@ impl App {
     /// [`App::hover`] does. Does nothing when no element is hovered.
     ///
     /// The handler's timers count from the next frame, as no time is given.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn hover_end(&mut self) -> bool {
         self.hover.path.clear();
         self.hover.at = None;
@@ -133,6 +137,8 @@ impl App {
     /// under the pointer that set one with [`BuildCx::set_cursor`], whether or not it has a hover
     /// handler; [`Cursor::Default`] when none did, after [`App::hover_end`], and before any
     /// hover. The host reads it after each hover and draws the platform's cursor of that shape.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn cursor(&self) -> Cursor {
         let tree = self.tree.borrow();
         self.hover

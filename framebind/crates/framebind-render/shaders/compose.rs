@@ -11,17 +11,19 @@
 /// The picture shaders take it too, through [`picture_source`].
 pub const WITH_ROUNDED_RECT: [&str; 4] = ["quad", "quad_position", "quad_clamped", "glass"];
 
-/// Pass B's six depth-writing variants (stage 2), each `(name, base shader)`. A variant is its
+/// Pass B's seven depth-writing variants (stage 2), each `(name, base shader)`. A variant is its
 /// base with the base's `vs_main` made the plain function `vs_base`, and a wrapper `vs_main`
 /// (`<name>.wgsl`) that runs it and writes the depth of the instance's paint-order number
 /// (`depth.wgsl`), so no maths is copied. Each variant's fragment stage is its base's.
-pub const DEPTH_VARIANTS: [(&str, &str); 6] = [
+pub const DEPTH_VARIANTS: [(&str, &str); 7] = [
     ("quad_depth", "quad_clamped"),
     ("shadow_depth", "shadow_clamped"),
     ("glyph_depth", "glyph_clamped"),
     ("color_glyph_depth", "color_glyph_clamped"),
     ("line_clamped_depth", "line_clamped"),
     ("line_depth", "line"),
+    // The glass surface, which only a build with the `glass` feature embeds.
+    ("glass_depth", "glass"),
 ];
 
 /// How every base starts its vertex stage: the entry point, and the built-in argument that only

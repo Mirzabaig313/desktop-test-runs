@@ -6,6 +6,24 @@
 //! Units: layout and styles are logical pixels (dp); paint multiplies by the viewport scale
 //! into the physical pixels of the [`Scene`], and pointer events arrive in physical pixels.
 //! Text sizes are dp too, also scaled by the user's font scale ([`App::set_font_scale`]).
+//!
+//! # What is promised
+//!
+//! This holds for every published crate of Framebind. From 0.1.0 on, a patch version (0.1.1, 0.1.2)
+//! breaks no app. A minor version (0.2.0) may, and the changelog says how an app moves to it. The
+//! promise covers every public name but these:
+//!
+//! - **What only Framebind's own crates use.** The item's doc says "outside the version promise" and
+//!   links to the statement, or its crate's doc says so for the crate. It may change in any release.
+//!   In this crate it is what a host does to the app, most of [`App`]'s methods among it: an app never
+//!   holds its `App`, and the methods without that line are the ones a test of an app calls. A host
+//!   written by others is not supported.
+//! - **New variants of ten enums:** [`PlatformRequest`], [`ImeEdit`], [`InputKind`], [`EnterAction`],
+//!   [`Capitalize`], [`MenuAction`], [`AccessibilityChange`], [`FlingAxis`], [`Haptic`] and
+//!   [`AutofillHint`]. They are exhaustive, as Framebind's hosts must handle each variant. A new one may
+//!   come in any release and is not counted as a break: an app makes these values and has no need to
+//!   match on them all. One that matches on some leaves a `_` arm for the rest.
+//! - **Hidden names,** which start with `__` or are left out of these docs.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -141,13 +159,20 @@ pub use framebind_layout::{
     Align, Dimension, Direction, Edges, FlexWrap, Justify, LayoutStyle, MAX_DP, Offsets, Position,
 };
 pub use framebind_render::color::Rgba;
-pub use framebind_render::cost::{ClassCost, FrameCost};
-pub use framebind_render::renderer_config::{RendererConfig, RendererStage, StageChoice};
+pub use framebind_render::cost::{ClassCost, FrameCost, GlassCost};
+pub use framebind_render::renderer_config::{
+    BackendPreference, RendererConfig, RendererStage, StageChoice,
+};
 pub use framebind_render::report::FrameReport;
+/// What a frame draws. An app only passes it on; its methods are
+/// [outside the version promise](crate#what-is-promised).
 pub use framebind_render::scene::Scene;
+/// The painter an [`App`] is made with, by a host or a test; it is
+/// [outside the version promise](crate#what-is-promised).
+pub use framebind_text::TextPainter;
 /// The editing model an [`Editable`] shows, for widget crates that only depend on this one.
 pub use framebind_text::{CaretMotion, DEFAULT_MAX_LEN_BYTES, EditBuffer};
-pub use framebind_text::{IconData, IconProblem, TextPainter, TextStyle};
+pub use framebind_text::{IconData, IconProblem, TextStyle};
 /// Whether secret buffers are kept in RAM, for apps that show it (`framebind-text` holds the
 /// port a host installs).
 pub use framebind_text::{LockedMemory, locked_memory};

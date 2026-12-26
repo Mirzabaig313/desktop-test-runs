@@ -151,6 +151,7 @@ impl Default for TextStyle {
 /// Its `Debug` prints no field (`TextLine { .. }`): its glyphs, range and caret stops map back to
 /// the text, and a line cannot know whether that text was a secret.
 #[derive(Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TextLine {
     /// Byte range in the source text, without the hard-break character. When
     /// the line ends in an ellipsis, the ellipsis is not part of the range.
@@ -262,6 +263,7 @@ impl fmt::Debug for CaretBox {
 ///
 /// Its `Debug` prints no field (`CaretBox { .. }`): the caret's x measures the text before it.
 #[derive(Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct CaretBox {
     /// The caret's x, from the layout's left edge.
     pub x: f32,

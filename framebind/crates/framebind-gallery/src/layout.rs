@@ -12,7 +12,9 @@
 //! standard bar with Back on a pushed page, the large title on a root.
 
 use framebind_core::{BuildCx, Direction, ElementId, LayoutStyle, Signal, View};
-use framebind_widgets::{Children, Flex, SPACE, ScrollView, TopBar, column, scroll_view, top_bar};
+use framebind_widgets::{
+    Children, Flex, SPACE, ScrollView, TopBar, column, scroll_view, show_when, top_bar,
+};
 
 use crate::Gallery;
 
@@ -91,6 +93,25 @@ pub(crate) fn fixed_bar_page<B: View + 'static, C: Children + 'static>(
     offset: Option<Signal<f32>>,
 ) -> Flex {
     column((bar, page_scroll(body, offset))).grow(1.0)
+}
+
+/// The room for a page, in dp between the top system bar and the keyboard, under which
+/// [`roomy_bar`]'s bar goes.
+const MIN_BAR_ROOM_DP: f32 = 240.0;
+
+/// The bar `make` gives, for a page with text fields: it goes while the keyboard is up and leaves
+/// the page little room (a phone on its side), so the field being typed in shows. Back still
+/// closes the keyboard, which brings the bar back.
+pub(crate) fn roomy_bar<B: View + 'static>(make: impl Fn() -> B + 'static) -> impl View {
+    move |cx: &mut BuildCx| -> ElementId {
+        let env = cx.env();
+        let (window, safe, keyboard) = (env.window_size, env.safe_area, env.keyboard_inset);
+        let has_room = move || {
+            let keyboard = keyboard.get();
+            keyboard <= 0.0 || window.get().height - safe.get().top - keyboard >= MIN_BAR_ROOM_DP
+        };
+        show_when(has_room, make).build(cx)
+    }
 }
 
 /// A page whose large `title` is the first thing in the scroll view, over `body` in a

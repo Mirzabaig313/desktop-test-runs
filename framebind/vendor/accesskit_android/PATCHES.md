@@ -21,6 +21,8 @@ yanked version, and has to find a newer one.
 - Added: `LICENSE-APACHE`, `LICENSE-MIT` and `LICENSE.chromium` from the root of the AccessKit
   repository. The published upstream crate has no licence files, and the sources name these files
   (`node.rs`, `adapter.rs` and `event.rs` are derived from Chromium and Flutter code).
+- Added: `tests/public_api.rs`, which records the crate's public API with the other published crates'
+  (`docs/public-api/framebind-accesskit-android.txt`). The package leaves it out.
 - Left out: `classes.dex`, `java/` and `build-dex.sh`, which only `InjectingAdapter` uses
   (Framebind uses the low-level `Adapter`), and with them the `embedded-dex` feature, which could
   not build without `classes.dex` (see the table). Also left out: `examples/`,

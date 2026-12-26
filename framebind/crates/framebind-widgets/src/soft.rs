@@ -360,9 +360,13 @@ fn stronger(colors: Colors, dark: bool) -> Colors {
 }
 
 /// `colors` with the app's accent as the accent text, the button fill, the focus ring, the accent
-/// on controls, the on track and the accent tints.
+/// on controls, the on track and the accent tints. The label on the button is
+/// [`on_accent`](crate::on_accent) of it, and the pressed fill moves away from that label
+/// ([`pressed_accent`](crate::pressed_accent)). The marks on the accent take the label through
+/// [`marks_on_accent`]; the knob on the off track keeps `SwitchKnob`.
 fn accented(colors: Colors, accent: Accent, dark: bool) -> Colors {
     let color = if dark { accent.dark } else { accent.light };
+    let label = crate::look::on_accent(color);
     // The tints are the accent at 0.08 and 0.14 in light, 0.12 and 0.20 in dark (9.6.5).
     let (tint, strong) = if dark { (0.12, 0.20) } else { (0.08, 0.14) };
     colors
@@ -373,6 +377,23 @@ fn accented(colors: Colors, accent: Accent, dark: bool) -> Colors {
         .with_role(crate::ColorRole::SwitchOn, color)
         .with_role(crate::ColorRole::AccentTint, faded(color, tint))
         .with_role(crate::ColorRole::AccentTintStrong, faded(color, strong))
+        .with_role(crate::ColorRole::OnPrimary, label)
+        .with_role(
+            crate::ColorRole::PrimaryPressed,
+            crate::look::pressed_accent(color),
+        )
+}
+
+/// `controls` with the marks drawn on the accent in `OnPrimary`, the accent's label: the knob on
+/// the on track, the check and the dot. With an app's accent they follow the label, as Material
+/// 3's selected switch handle takes the on-primary colour; the knob on the off track keeps
+/// `SwitchKnob`, white, since that track is not the accent.
+fn marks_on_accent(controls: Controls) -> Controls {
+    let role = crate::ColorRole::OnPrimary;
+    controls
+        .with_switch(controls.switch.with_on_knob_role(role))
+        .with_checkbox(controls.checkbox.with_mark_role(role))
+        .with_radio(controls.radio.with_mark_role(role))
 }
 
 /// The Soft look's theme for `input`: the density picks the type scale, the radii, the controls and
@@ -395,6 +416,10 @@ pub(crate) fn soft_theme(input: LookInput) -> Theme {
         (TYPE_COMPACT, RADIUS_COMPACT, CONTROLS_COMPACT)
     } else {
         (TYPE_TOUCH, RADIUS_TOUCH, TOUCH_CONTROLS)
+    };
+    let controls = match input.accent {
+        Some(_) => marks_on_accent(controls),
+        None => controls,
     };
     Theme::new(colors, type_scale, SPACE, radius)
         .with_controls(controls.with_tonal_fill(tonal_fill(input.dark)))

@@ -5,6 +5,17 @@
 //!
 //! Units: a scene is in physical pixels, origin at the top left; colours are straight sRGB
 //! [`Rgba`](color::Rgba), converted to linear premultiplied when instances are built.
+//!
+//! # What is promised
+//!
+//! An app uses this crate through `framebind-core`, which re-exports what an app needs:
+//! [`Rgba`](color::Rgba), [`ClassCost`](cost::ClassCost), [`FrameCost`](cost::FrameCost),
+//! [`GlassCost`](cost::GlassCost), [`FrameReport`](report::FrameReport),
+//! [`RendererConfig`](renderer_config::RendererConfig),
+//! [`RendererStage`](renderer_config::RendererStage), [`StageChoice`](renderer_config::StageChoice)
+//! and [`BackendPreference`](renderer_config::BackendPreference). Those follow the version promise that
+//! `framebind-core`'s crate doc states. Everything else here, and the methods whose doc says so, is for
+//! Framebind's own crates and may change in any release.
 
 #![warn(missing_docs)]
 // Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
@@ -27,8 +38,10 @@ pub mod cost;
 /// The Direct3D 11 backend (Windows only): [`D3dBackend`](d3d::D3dBackend) draws the scenes of the
 /// position-coordinate shader set and presents them to a window. Other targets build its pure parts
 /// for their tests only.
-#[cfg(any(test, target_os = "windows"))]
+#[cfg(target_os = "windows")]
 pub mod d3d;
+#[cfg(all(test, not(target_os = "windows")))]
+mod d3d;
 mod damage;
 mod draw_plan;
 mod frame;
@@ -75,6 +88,8 @@ mod warnings;
 
 #[cfg(test)]
 mod alloc_count;
+#[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
+mod glass_scenes;
 mod identity;
 #[cfg(test)]
 mod test_support;

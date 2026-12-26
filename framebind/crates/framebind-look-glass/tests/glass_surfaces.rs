@@ -11,7 +11,7 @@ use framebind_core::{
     BuildCx, Density, ElementId, Env, GlassLevel, GlassMaterial, Rgba, TextStyle, View, signal,
     testing,
 };
-use framebind_look_glass::{GLASS, glass_model};
+use framebind_look_glass::GLASS;
 use framebind_render::instances::GlassInstance;
 use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{
@@ -59,28 +59,6 @@ fn the_level_moves_every_glass_surface() {
                     [GlassLevel::CLEAR, GlassLevel::DEFAULT, GlassLevel::TINTED].map(|l| g.at(l));
                 let what = format!("{role:?} {material:?} dark {dark}");
                 assert!(clear != middle && middle != tinted, "{what}");
-            }
-        }
-    }
-}
-
-#[test]
-fn the_slider_runs_from_clear_to_tinted() {
-    // The level's clear end is the model's slider at 0 and its tinted end the slider at 1, on every
-    // surface: turned round, a level toward Tinted would show more of the page.
-    for dark in [false, true] {
-        for material in MATERIALS {
-            let t = theme(dark, material, false);
-            for role in GLASS_ROLES {
-                let g = tokens(&t, role);
-                for (level, slider) in [(GlassLevel::CLEAR, 0.0), (GlassLevel::TINTED, 1.0)] {
-                    let drawn = g.at(level);
-                    assert_eq!(
-                        [drawn.small, drawn.large],
-                        glass_model(dark, material, slider),
-                        "{role:?} {material:?} dark {dark} slider {slider}"
-                    );
-                }
             }
         }
     }

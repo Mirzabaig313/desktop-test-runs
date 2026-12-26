@@ -184,6 +184,7 @@ const TINT_STRONG_ALPHA: u8 = 51;
 const DANGER_HOVER_ALPHA: u8 = 217;
 /// The fill a filled button draws, at 0.7, while it is pressed: a pressed prominent button dims
 /// the fill it shows (to verify on a device).
+/// Under an app's accent the pressed fill is `pressed_accent` of the accent instead, opaque.
 const PRESSED_ALPHA: u8 = 179;
 
 fn palette(dark: bool, density: Density) -> &'static Palette {
@@ -211,7 +212,9 @@ const fn segment_thumb(dark: bool) -> Rgba {
 }
 
 /// The accent roles: the look's own blue, or the app's accent for the theme. A filled button
-/// takes the accent itself, so the app checks its label's contrast.
+/// takes the accent itself, and the label on it, on a chosen chip and on a selected sidebar row
+/// is [`on_accent`](framebind_widgets::on_accent) of the accent: white or black, whichever
+/// reaches 4.5:1.
 ///
 /// Every see-through colour is the one the renderer draws to Apple's result on a card ([`ON_CARD`]),
 /// or one opaque colour for the text of the sidebar, which is on the pane alone.
@@ -241,6 +244,13 @@ pub(crate) fn apple_colors(dark: bool, density: Density, accent: Option<Accent>)
         }
         None => (s.primary, PRIMARY_FILL),
     };
+    // White on the look's own blues; on an accent, the label that reaches 4.5:1 on it.
+    let label_on = |color| accent.map_or(ON_PRIMARY, |_| framebind_widgets::on_accent(color));
+    // Apple's pressed fill is the blue at 0.7 over the card; an accent's is moved away from its
+    // label, so the label keeps 4.5:1 on it whatever the accent.
+    let pressed = accent.map_or(with_alpha(fill, PRESSED_ALPHA), |_| {
+        framebind_widgets::pressed_accent(fill)
+    });
     let (switch_on, switch_off) = switch_tracks(dark, density, s, primary);
     default_theme(dark)
         .colors
@@ -250,8 +260,8 @@ pub(crate) fn apple_colors(dark: bool, density: Density, accent: Option<Accent>)
         .with_role(ColorRole::OnSurface, p.on_surface)
         .with_role(ColorRole::OnSurfaceMuted, p.on_surface_muted)
         .with_role(ColorRole::Primary, primary)
-        .with_role(ColorRole::OnPrimary, ON_PRIMARY)
-        .with_role(ColorRole::PrimaryPressed, with_alpha(fill, PRESSED_ALPHA))
+        .with_role(ColorRole::OnPrimary, label_on(fill))
+        .with_role(ColorRole::PrimaryPressed, pressed)
         .with_role(ColorRole::Outline, p.outline)
         .with_role(ColorRole::FieldBorder, field_border(dark))
         .with_role(ColorRole::Danger, s.danger)
@@ -291,7 +301,7 @@ pub(crate) fn apple_colors(dark: bool, density: Density, accent: Option<Accent>)
         .with_role(ColorRole::OnSurfaceFaint, p.faint)
         .with_role(ColorRole::Icon, p.on_surface_muted)
         .with_role(ColorRole::ChipOn, fill)
-        .with_role(ColorRole::OnChipOn, ON_PRIMARY)
+        .with_role(ColorRole::OnChipOn, label_on(fill))
         .with_role(ColorRole::FillPressed, p.surface_pressed)
         .with_role(ColorRole::SwitchKnob, ON_PRIMARY)
         .with_role(ColorRole::SwitchOff, switch_off)
@@ -303,9 +313,9 @@ pub(crate) fn apple_colors(dark: bool, density: Density, accent: Option<Accent>)
         .with_role(ColorRole::OnChrome, p.on_surface)
         .with_role(ColorRole::OnChromeMuted, p.on_surface_muted)
         // Apple's accent itself, not the darker button fill, with a white label: 3.52:1 in light
-        // and 3.23:1 in dark, recorded as Apple's own.
+        // and 3.23:1 in dark, recorded as Apple's own. An app's accent gets `on_accent`'s label.
         .with_role(ColorRole::SidebarSelected, primary)
-        .with_role(ColorRole::OnSidebarSelected, ON_PRIMARY)
+        .with_role(ColorRole::OnSidebarSelected, label_on(primary))
         // The accent, as in Apple's own sidebar (HIG, Sidebars).
         .with_role(ColorRole::SidebarIcon, primary)
 }
@@ -438,22 +448,29 @@ const MINI_SWITCH: SwitchStyle = SwitchStyle::new(36.0, 16.0, 21.0, 1.5, 0.0, CO
 /// (proposed, a choice with no iOS original). The 1.5 dp line is Soft's at this size and the 3 dp
 /// mark inset is the Mac's 2 in 16 scaled to 22 (both proposed). Their empty edge is
 /// `OnSurfaceMuted` (`secondaryLabel`, 3.30:1 and more), not the field's hairline (1.19:1), so
-/// an empty box can be seen.
-const CHECKBOX_STYLE_TOUCH: CheckboxStyle =
-    CheckboxStyle::new(22.0, 6.0, 1.5, 3.0).with_border_role(ColorRole::OnSurfaceMuted);
-const RADIO_TOUCH: RadioStyle =
-    RadioStyle::new(22.0, 1.5, 8.0).with_border_role(ColorRole::OnSurfaceMuted);
+/// an empty box can be seen. The check and the dot are `OnPrimary`, as on every Glass box and
+/// radio: white on the look's own blue, and `on_accent` of an app's accent, which the filled box
+/// and the chosen ring take, so they reach contrast on a light accent too. The switch's knob stays
+/// white (`SwitchKnob`), as Apple's is on every tint.
+const CHECKBOX_STYLE_TOUCH: CheckboxStyle = CheckboxStyle::new(22.0, 6.0, 1.5, 3.0)
+    .with_border_role(ColorRole::OnSurfaceMuted)
+    .with_mark_role(ColorRole::OnPrimary);
+const RADIO_TOUCH: RadioStyle = RadioStyle::new(22.0, 1.5, 8.0)
+    .with_border_role(ColorRole::OnSurfaceMuted)
+    .with_mark_role(ColorRole::OnPrimary);
 
 /// The Mac's checkbox: the 16 dp box (design 4.5, measured), with a radius of 4, a 1 dp line and
 /// a 2 dp mark inset (to verify). Its empty edge is `OnSurfaceMuted` (L33): the text field's
 /// hairline is 1.11:1 on the dark card and 1.19:1 on the light one, which left an empty box unseen.
-const CHECKBOX_STYLE_COMPACT: CheckboxStyle =
-    CheckboxStyle::new(16.0, 4.0, 1.0, 2.0).with_border_role(ColorRole::OnSurfaceMuted);
+const CHECKBOX_STYLE_COMPACT: CheckboxStyle = CheckboxStyle::new(16.0, 4.0, 1.0, 2.0)
+    .with_border_role(ColorRole::OnSurfaceMuted)
+    .with_mark_role(ColorRole::OnPrimary);
 
 /// The Mac's radio: 16 dp with a 5 dp dot, measured on macOS 27.3 (`NSButton`); the 1 dp ring is
 /// the checkbox's line (to verify), in the checkbox's edge colour.
-const RADIO_COMPACT: RadioStyle =
-    RadioStyle::new(16.0, 1.0, 5.0).with_border_role(ColorRole::OnSurfaceMuted);
+const RADIO_COMPACT: RadioStyle = RadioStyle::new(16.0, 1.0, 5.0)
+    .with_border_role(ColorRole::OnSurfaceMuted)
+    .with_mark_role(ColorRole::OnPrimary);
 
 /// The slider on the iPhone: 34 dp tall, as `UISlider` on the iPad idiom (design 4.5, measured).
 /// A 28 dp white thumb with the switch knob's shadow, a 4 dp track and no growth while pressed

@@ -1,5 +1,6 @@
 //! The event loop's waits (desktop spec §5.4): one `MsgWaitForMultipleObjectsEx` over the wake
-//! event, the deadline timer and the thread's messages, with no timeout. No thread and no periodic
+//! event, the deadline timer, a memory notification ([`MemoryWatch`]) and the thread's messages,
+//! with no timeout. No thread and no periodic
 //! timer: at rest the loop sleeps in that call until Windows, the wake hook or the deadline has
 //! something.
 //!
@@ -26,11 +27,36 @@ pub(crate) mod waits;
 /// How many of a waitable timer's units of 100 ns are in 1 ms.
 const UNITS_PER_MS: i64 = 10_000;
 
-/// The places of the two handles in the wait, and of the messages after them: the wait answers
+/// The places of the three handles in the wait, and of the messages after them: the wait answers
 /// with the place of what ended it (`WAIT_OBJECT_0` is 0).
 const WAKE_AT: u32 = 0;
 const TIMER_AT: u32 = 1;
-const MESSAGES_AT: u32 = 2;
+const MEMORY_AT: u32 = 2;
+const MESSAGES_AT: u32 = 3;
+
+/// Which of the two memory notifications the wait watches (HC §13, §17 item 15). Each stays set
+/// while its state lasts, so the wait watches one at a time: the low one until it fires, which
+/// tells the app once, then the high one until memory is plentiful again, which tells nothing.
+/// Between the two thresholds neither is set, and the wait sleeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MemoryWatch {
+    /// `LowMemoryResourceNotification`.
+    #[default]
+    Low,
+    /// `HighMemoryResourceNotification`.
+    High,
+}
+
+impl MemoryWatch {
+    /// The watched notification fired: the one to watch next, and whether the app is told that
+    /// memory runs low.
+    pub(crate) const fn fired(self) -> (MemoryWatch, bool) {
+        match self {
+            MemoryWatch::Low => (MemoryWatch::High, true),
+            MemoryWatch::High => (MemoryWatch::Low, false),
+        }
+    }
+}
 
 /// What the deadline timer does after a call into the window's client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +94,8 @@ pub(crate) enum Woken {
     Wake,
     /// The deadline timer, which the wait reset.
     Timer,
+    /// The memory notification the wait watches.
+    Memory,
     /// Messages of the thread's.
     Messages,
     /// The wait itself failed: the loop has nothing left to sleep in.
@@ -75,12 +103,13 @@ pub(crate) enum Woken {
 }
 
 impl Woken {
-    /// Reads the answer of a wait over the two handles and the messages. The wait has no timeout,
+    /// Reads the answer of a wait over the three handles and the messages. The wait has no timeout,
     /// so an answer past them is a failure.
     pub(crate) fn of(answer: u32) -> Woken {
         match answer {
             WAKE_AT => Woken::Wake,
             TIMER_AT => Woken::Timer,
+            MEMORY_AT => Woken::Memory,
             MESSAGES_AT => Woken::Messages,
             _ => Woken::Failed,
         }
@@ -92,6 +121,8 @@ impl Woken {
 pub(crate) struct Ready {
     pub(crate) wake: bool,
     pub(crate) timer: bool,
+    /// Memory runs low: set by the waits from their [`MemoryWatch`], never by [`Ready::of`].
+    pub(crate) low_memory: bool,
 }
 
 impl Ready {
@@ -103,12 +134,14 @@ impl Ready {
             Woken::Wake => Some(Ready {
                 wake: true,
                 timer: take_timer(),
+                low_memory: false,
             }),
             Woken::Timer => Some(Ready {
                 wake: false,
                 timer: true,
+                low_memory: false,
             }),
-            Woken::Messages => Some(Ready::default()),
+            Woken::Memory | Woken::Messages => Some(Ready::default()),
             Woken::Failed => None,
         }
     }

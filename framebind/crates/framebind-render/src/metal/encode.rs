@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::NonNull;
 
-use bytemuck::{Pod, Zeroable, bytes_of};
+use bytemuck::bytes_of;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLBuffer, MTLPrimitiveType, MTLRenderCommandEncoder, MTLTexture};
 
@@ -24,41 +24,10 @@ use crate::frame::AtlasUse;
 use crate::geometry::Size;
 use crate::lines::LineRoutes;
 use crate::pack::ARRAYS;
-use crate::pipelines::{PUSH_CONSTANT_BYTES, PipelineSet};
+use crate::pipelines::PipelineSet;
+pub(crate) use crate::pipelines::PushBlock;
 use crate::scene::Batch;
 use crate::scene::{Clipped, Kind, Picture};
-
-/// The push block of `common.wgsl`, as naga's MSL declares it: the viewport and the atlas size
-/// as `f32` pairs, the batch's sequence base, 12 reserved bytes, then the surface position of a
-/// backdrop target's corner and 8 reserved bytes.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub(crate) struct PushBlock {
-    pub(super) viewport: [f32; 2],
-    pub(super) atlas_size: [f32; 2],
-    pub(super) sequence_base: u32,
-    pub(super) reserved: [u32; 3],
-    pub(super) surface_origin: [f32; 2],
-    pub(super) reserved_end: [u32; 2],
-}
-
-const _: () = assert!(size_of::<PushBlock>() == PUSH_CONSTANT_BYTES as usize);
-
-impl PushBlock {
-    /// The block of a main-pass bind: `viewport` and the size of the texture the pipeline samples,
-    /// in pixels. The sequence base, the backdrop map and the reserved words are 0: no pass B draws
-    /// in this backend, and the main pass's shaders read no map.
-    pub(super) fn new(viewport: Size, atlas_size: [f32; 2]) -> PushBlock {
-        PushBlock {
-            viewport: [viewport.w as f32, viewport.h as f32],
-            atlas_size,
-            sequence_base: 0,
-            reserved: [0; 3],
-            surface_origin: [0.0; 2],
-            reserved_end: [0; 2],
-        }
-    }
-}
 
 /// The push block of a bind: `viewport` in pixels and the side of the atlas the pipeline
 /// samples as `f32` in both lanes, 1.0 without an atlas (as `draw_batches_with` pushes it).
@@ -154,7 +123,7 @@ fn carry_out(
             }
             Ok(())
         }
-        Step::GlyphBase(_) => refuse_step(),
+        Step::GlyphBase(_) | Step::GlassBase(_) => refuse_step(),
         Step::Texture(slot) => bind_picture(encoder, frame, slot),
     }
 }

@@ -20,7 +20,7 @@ shader compiler ships in an app.
 
 ## Features
 
-- `glass`: the glass pass's code (the Metal blur passes). `framebind-core`'s `glass` feature
+- `glass`: the glass pass's code, on Metal and on Vulkan. `framebind-core`'s `glass` feature
   turns it on.
 
 An app uses this crate through `framebind-core` and a host crate such as `framebind-android`,

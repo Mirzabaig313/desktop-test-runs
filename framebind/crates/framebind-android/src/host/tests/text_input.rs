@@ -168,11 +168,7 @@ type EncodedRequest = (PlatformRequest, i32, [i64; 4], Option<String>);
 
 /// The keyboard's requests for a field with `config`, each with its encoding.
 fn keyboard_requests(config: InputConfig) -> Vec<EncodedRequest> {
-    let selection = |start, end, composing| ImeSelection {
-        start,
-        end,
-        composing,
-    };
+    let selection = |start, end, composing| ImeSelection::new(start, end, composing);
     vec![
         (
             PlatformRequest::StartInput {

@@ -632,8 +632,9 @@ fn focused_field_without_a_keyboard_keeps_the_bar() {
 /// 4 tabs held its hover strength and handler (2026-12-16). 649 before effect and memo reruns
 /// kept their lists' room (2026-12-17), 500 before a set reused its box (2026-12-18). 486 before the
 /// bar sat in a dock whose effect follows its height and writes the pages' inset (2026-12-22,
-/// measured by taking the dock out).
-const KEYBOARD_SHOW_OPS: u64 = 490;
+/// measured by taking the dock out). 490 before the page's title followed the keyboard, to make room
+/// in a short window (2026-12-26).
+const KEYBOARD_SHOW_OPS: u64 = 492;
 /// The same for the keyboard going again, the field still focused: the bar built again. 1,106
 /// on rustybuzz 0.20.1: 8 layouts, each 30 operations fewer on harfrust (2026-12-12). 866 before
 /// the Fields page's root became the layout's keyed child (2026-12-14). 874 before each of the bar's
@@ -644,8 +645,9 @@ const KEYBOARD_SHOW_OPS: u64 = 490;
 /// children copies its list of children and makes its list of items (`flow` in
 /// `framebind-layout`, 4 heap operations a pass); the 4 of the show above are one such pass.
 /// Measured on 2026-12-23: the dock with no effect and no frame signal, or one that blocks input,
-/// reads 490 and 742 too; the bar with no dock reads 486 and 726.
-const KEYBOARD_HIDE_OPS: u64 = 742;
+/// reads 490 and 742 too; the bar with no dock reads 486 and 726. 742 before the page's title
+/// followed the keyboard (2026-12-26).
+const KEYBOARD_HIDE_OPS: u64 = 746;
 
 #[test]
 fn keyboard_show_and_hide_cost_their_pinned_counts() {

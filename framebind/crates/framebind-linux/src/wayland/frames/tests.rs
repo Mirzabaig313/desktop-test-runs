@@ -80,11 +80,7 @@ fn sent(requests: &SentRequests) -> Vec<(Sent, usize)> {
 }
 
 fn packet() -> FramePacket {
-    FramePacket {
-        scene: Scene::default(),
-        uploads: Vec::new(),
-        clear: Rgba(0, 0, 0, 255),
-    }
+    FramePacket::new(Scene::default(), Vec::new(), Rgba(0, 0, 0, 255))
 }
 
 /// Marks a tick as wanted, as `FrameSource::ask` does, without a render thread.
@@ -154,10 +150,7 @@ fn a_draw_that_presents_nothing_commits() {
 #[test]
 fn every_answer_of_the_backend_is_passed_on() {
     let (mut fake, probe) = FakeBackend::new();
-    let warning = || Warning {
-        kind: "AcquireTimeout",
-        count: 2,
-    };
+    let warning = || Warning::new("AcquireTimeout", 2);
     fake.warnings = vec![warning()];
     fake.report = Some(framebind_host::testing::sample_report());
     fake.replay_lines = vec!["replay".to_owned()];

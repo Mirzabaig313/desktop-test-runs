@@ -9,6 +9,13 @@ mod depth;
 mod device;
 mod flow;
 mod frame;
+#[cfg(any(test, feature = "glass"))]
+mod glass;
+#[cfg(not(any(test, feature = "glass")))]
+#[path = "no_glass.rs"]
+mod glass;
+#[cfg(all(test, target_os = "linux"))]
+mod headless;
 mod lab;
 mod occlusion;
 mod partial;
@@ -39,6 +46,7 @@ use self::device::Gpu;
 pub(crate) use self::device::HostBuffer;
 use self::flow::FrameLoop;
 use self::frame::Draw;
+use self::glass::GlassPass;
 use self::lab::{KeptLines, Lab, Retention};
 use self::occlusion::{OcclusionPlan, OcclusionQueries, WARN_OCCLUSION_UNAVAILABLE};
 use self::partial::{PartialRedraw, WARN_DAMAGE_HISTORY_SHORT, WARN_PARTIAL_UNAVAILABLE};
@@ -52,7 +60,6 @@ use crate::backend::{Backend, FramePacket, FrameStats, Purge, RenderError, Warni
 use crate::color::Rgba;
 use crate::cost::ClipRouting;
 use crate::draw_plan::FrameLayout;
-use crate::draw_plan::GlassForm;
 use crate::frame::{FRAMES_IN_FLIGHT, RING_BYTES};
 use crate::geometry::Size;
 use crate::lines::LineRoutes;
@@ -235,6 +242,12 @@ pub struct VulkanBackend {
     /// The corner the surface's present regions are read from, copied from
     /// [`PlatformSurface::region_origin`] at start: the backend keeps nothing else of the surface.
     region_origin: RegionOrigin,
+    /// The glass pass: its images, its pipelines and the plan of the frame being recorded; nothing of it
+    /// is made before a frame has glass. See [`glass`].
+    glass: GlassPass,
+    /// Tests: copies each frame out of its image.
+    #[cfg(all(test, target_os = "linux"))]
+    capture: Option<headless::Capture>,
 }
 
 impl VulkanBackend {
@@ -324,6 +337,8 @@ impl VulkanBackend {
             )
         }?;
         backend.report_on = choices.frame_report;
+        // SAFETY: `from_gpu` returned, so the device is valid.
+        unsafe { backend.glass.start(&backend.gpu, &mut backend.warnings) };
         if partial::incremental_present_needs_partial_redraw(config) {
             backend.warn(WARN_STAGE_NEEDS);
         }
@@ -409,6 +424,9 @@ impl VulkanBackend {
             replay_skip_noted: false,
             present_times: present_time::PresentTimeState::default(),
             region_origin,
+            glass: GlassPass::new(),
+            #[cfg(all(test, target_os = "linux"))]
+            capture: None,
         };
         // SAFETY: valid device; on error `b` is dropped and `Drop` destroys
         // whatever was made (null handles are ignored).
@@ -753,9 +771,10 @@ impl VulkanBackend {
             kept,
             self.swapchain_extent(),
             self.size,
-            (self.cost_routing(kept), GlassForm::Fallback),
+            (self.cost_routing(kept), self.glass.form()),
         )?;
         Some(FrameReport {
+            glass_gpu_ns: self.glass.last_gpu_ns(),
             replay_median_ns: self.lab.as_ref().and_then(Lab::median_ns),
             damage_pixels: partial::damage_pixels_of(self.partial.as_ref()),
             hidden_pixels: self.hidden_pixels(),
@@ -911,6 +930,9 @@ impl VulkanBackend {
                 self.frames.iter_mut().map(|f| &mut f.staging),
             )
             .map_err(vk_err)?;
+            let copies = self.swapchain_wants_transfer_src();
+            #[cfg(all(test, target_os = "linux"))]
+            let copies = copies || headless::copies_frames();
             let old = self.swapchain.take();
             let old_handle = old.as_ref().map_or(vk::SwapchainKHR::null(), |s| s.handle);
             let fresh = Swapchain::new(
@@ -919,7 +941,7 @@ impl VulkanBackend {
                 self.pipelines.render_pass,
                 self.size,
                 old_handle,
-                self.swapchain_wants_transfer_src(),
+                copies,
             );
             if let Some(old) = old {
                 // SAFETY: the device is idle (the wait above) and every present of `old` went
@@ -928,6 +950,7 @@ impl VulkanBackend {
             }
             self.swapchain = fresh?;
         }
+        self.glass.forget_backdrops();
         self.make_depth_targets();
         self.start_partial_history();
         self.arm_retention();
@@ -1232,13 +1255,17 @@ impl Drop for VulkanBackend {
                 DropStep::WipeRingAndStaging => {
                     // SAFETY: the idle wait above returned `Ok` or `ERROR_DEVICE_LOST`, so no
                     // submission reads the ring or a staging buffer, which is
-                    // `wipe_ring_and_staging`'s duty; only the presentation engine may still use
-                    // the swapchain, and it reads neither. The mappings stay mapped, wiped.
-                    unsafe { crate::purge::PurgeOps::wipe_ring_and_staging(self) };
+                    // `wipe_mappings`' duty; what may still run is the drop's own clear, which
+                    // reads neither, and the presentation engine, which may use the swapchain. The
+                    // mappings stay mapped, wiped. Nothing is submitted here: a failed clear may
+                    // still use its command buffer.
+                    unsafe { self.wipe_mappings() };
                 }
                 DropStep::Leak => {
                     // The other fields destroy nothing when they drop: they hold handles and a
-                    // mapping, which stay as they are. The loader stays loaded under them.
+                    // mapping, which stay as they are. The loader stays loaded under them. After a
+                    // failed clear the images keep what they held: freeing them could take memory
+                    // from under the GPU.
                     self.gpu.keep_loader_loaded();
                     return;
                 }
@@ -1276,6 +1303,9 @@ impl VulkanBackend {
         unsafe {
             self.destroy_present_fences();
             let d = &self.gpu.device;
+            // Zeroed by the drop's clear, or never by a lost device; before the command pool, which
+            // frees its command buffers.
+            self.glass.destroy(d);
             for mut atlas in [self.atlas.take(), self.color_atlas.take()]
                 .into_iter()
                 .flatten()

@@ -36,8 +36,8 @@ const INSTANCE_ALIGN: u64 = 16;
 /// (the scene's kinds), then the opaque path's interiors ([`OPAQUE_ARRAY`]) and the surfaces drawn
 /// as glass ([`PLACED_GLASS_ARRAY`]). The glass array holds every surface's fallback quad, a
 /// [`QuadInstance`] ([`glass_fallback_of`]): the main pass draws it for a surface that is not drawn
-/// as glass, and a later glass layer's backdrop for any. The picture array is always empty: no
-/// backend draws pictures, so none is packed.
+/// as glass, and a later glass layer's backdrop for any. The picture array holds
+/// the scene's pictures.
 pub(crate) const ARRAYS: usize = crate::scene::INSTANCE_KINDS + 2;
 
 /// The index of the interiors' array: after the seven scene arrays, so they keep their offsets.
@@ -84,7 +84,8 @@ impl Ring {
     /// packing wrote ([`packed_end`]), with the start rounded up to [`INSTANCE_ALIGN`]. `None`
     /// when the frame index is out of range or nothing is left. The lab's opaque check packs its
     /// frames there: no submission reads the region's tail, because a frame draws only the arrays
-    /// it packed.
+    /// it packed, and one under that check draws no glass backdrop, which could read quads past them
+    /// ([`Packed::whole_quads`]).
     #[cfg_attr(
         all(not(test), target_os = "ios"),
         expect(
@@ -134,11 +135,44 @@ pub(crate) fn fit<const N: usize>(budget: u64, wants: [(u32, u64); N]) -> [u32; 
     })
 }
 
+/// A part of one of the scene's instance lists in the ring, as the scene has it: `count` instances from the
+/// list's `first` on, each whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SceneArray {
+    /// The byte offset of the first.
+    pub(crate) start: u64,
+    /// Its index in the list.
+    pub(crate) first: u32,
+    pub(crate) count: u32,
+}
+
+impl SceneArray {
+    /// The quad array of a frame that is not split.
+    fn quads_of(starts: [u64; ARRAYS], counts: [u32; ARRAYS]) -> SceneArray {
+        let quads = kind_index(Kind::Quad);
+        SceneArray {
+            start: starts[quads],
+            first: 0,
+            count: counts[quads],
+        }
+    }
+
+    /// Where quad `index` of the scene is in an array of quads; `None` for one it does not hold.
+    fn quad_slot(self, index: u32) -> Option<u64> {
+        let slot = index.checked_sub(self.first)?;
+        let offset = u64::from(slot) * STRIDES[kind_index(Kind::Quad)];
+        (slot < self.count).then_some(self.start + offset)
+    }
+}
+
 /// Where a frame's instance arrays went in the ring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Packed {
     /// Byte offset and number of instances kept, per array in ring order.
     pub(crate) arrays: [(u64, u32); ARRAYS],
+    /// The quads as the frame's glass backdrops draw them: the quad array itself, or after the arrays of a
+    /// split frame, whose own holds pieces, a copy of the quads that a backdrop draws.
+    pub(crate) whole_quads: SceneArray,
     /// Some instances did not fit in the frame's slice and were dropped.
     pub(crate) dropped: bool,
     /// The frame's damage, from the hashes taken while packing; `None` when no tracker was
@@ -181,7 +215,7 @@ const _: () = assert!(STRIDES[Kind::Glass.index()] == QUAD_LAYOUT.stride as u64)
 const _: () = assert!(STRIDES[PLACED_GLASS_ARRAY] == GLASS_LAYOUT.stride as u64);
 
 /// How many instances of each scene array `scene` has, `opaque` interiors, and the surfaces `glass`
-/// draws as glass, in ring order; none for the pictures, which no backend draws.
+/// draws as glass, in ring order.
 fn wanted_counts(scene: &Scene, opaque: u32, glass: GlassForm<'_>) -> [u32; ARRAYS] {
     let counts = scene
         .instance_counts()
@@ -271,6 +305,7 @@ pub(crate) fn pack_with(
         let damage = tracking.map(|tracking| unhashed_frame(scene, tracking));
         return Packed {
             arrays: [(0, 0); ARRAYS],
+            whole_quads: SceneArray::default(),
             dropped: true,
             damage,
             sequenced: false,
@@ -300,6 +335,7 @@ pub(crate) fn pack_with(
     };
     Packed {
         arrays: std::array::from_fn(|k| (starts[k], counts[k])),
+        whole_quads: SceneArray::quads_of(starts, counts),
         dropped: counts != wants,
         damage,
         sequenced: false,
@@ -566,6 +602,7 @@ pub(crate) fn pack_sequenced(
     let damage = pack_in_draw_order((scene, glass), walk, sequencer, None, starts, &mut write);
     Packed {
         arrays: std::array::from_fn(|k| (starts[k], counts[k])),
+        whole_quads: SceneArray::quads_of(starts, counts),
         dropped: false,
         damage,
         sequenced: true,
@@ -597,8 +634,12 @@ pub(crate) struct SplitFrame<'a> {
 /// `runs` (emptied first; the caller keeps the `Vec`, so a frame allocates nothing once it has
 /// grown). The runs map the scene's quads to their slots in the quad and opaque arrays.
 ///
+/// A glass backdrop draws the scene's quads whole, which the quad array of a split frame does not hold:
+/// those that the frame's backdrops draw are written once more, after the arrays
+/// ([`Packed::whole_quads`]). A frame that keeps its backdrops has none.
+///
 /// The pieces of the frame are counted before anything is written. A split frame that does not
-/// fit its slice is packed by [`pack_with`], as if it were not split, with [`Packed::split`]
+/// fit its slice, those quads with it, is packed by [`pack_with`], as if it were not split, with [`Packed::split`]
 /// false and [`Packed::split_skipped`] true, so [`fit`] never drops a strip and keeps its
 /// interior. That frame is as large as the stage before the opaque path made it; if it does
 /// not fit either, it drops what does not fit, as always.
@@ -632,7 +673,10 @@ pub(crate) fn pack_split(
     let mut wants = wanted_counts(scene, pieces.interiors, glass);
     wants[kind_index(Kind::Quad)] = pieces.quads;
     let counts = kept_counts(ring, wants);
-    let slice = ring.slice(frame, arrays_bytes(&counts), INSTANCE_ALIGN);
+    let in_backdrops = glass.backdrop_quads();
+    let copies = in_backdrops.end - in_backdrops.start;
+    let bytes = arrays_bytes(&counts) + u64::from(copies) * STRIDES[kind_index(Kind::Quad)];
+    let slice = ring.slice(frame, bytes, INSTANCE_ALIGN);
     let Some(range) = slice.filter(|_| counts == wants) else {
         runs.clear();
         let mut packed = pack_with(ring, frame, (scene, glass), tracking, write);
@@ -640,6 +684,11 @@ pub(crate) fn pack_split(
         return packed;
     };
     let starts = array_starts(range.start, &counts);
+    let whole_quads = SceneArray {
+        start: range.start + arrays_bytes(&counts),
+        first: in_backdrops.start,
+        count: copies,
+    };
     let instances = scene.instance_counts().iter().sum();
     let walk = tracking.map(|(tracker, facts)| tracker.begin(facts, instances));
     let depth = ordering == FrameOrdering::Depth;
@@ -647,8 +696,8 @@ pub(crate) fn pack_split(
     let splitter = Splitter::new(
         surface,
         ordering,
-        starts[OPAQUE_ARRAY],
-        pieces.interiors,
+        (starts[OPAQUE_ARRAY], pieces.interiors),
+        whole_quads,
         runs,
     );
     let damage = pack_in_draw_order(
@@ -661,6 +710,7 @@ pub(crate) fn pack_split(
     );
     Packed {
         arrays: std::array::from_fn(|k| (starts[k], counts[k])),
+        whole_quads,
         dropped: false,
         damage,
         sequenced: depth,

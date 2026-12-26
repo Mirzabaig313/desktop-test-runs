@@ -185,7 +185,11 @@ unsafe fn metal_backend(
             Ok(Box::new(backend))
         }
         Err(e) => {
-            errors(&format!("render_error={e:?}"));
+            // A fixed word, never the device's code.
+            errors(&format!(
+                "render_error={}",
+                framebind_host::render_thread::error_kind(&e)
+            ));
             Err(e)
         }
     }

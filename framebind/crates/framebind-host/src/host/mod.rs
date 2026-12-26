@@ -1242,11 +1242,7 @@ impl HostCore {
         self.page_clear = Some(frame.clear);
         if let Some(render) = &self.render {
             render.submit_at(
-                FramePacket {
-                    scene: frame.scene,
-                    uploads,
-                    clear: frame.clear,
-                },
+                FramePacket::new(frame.scene, uploads, frame.clear),
                 desired_present_ns,
             );
         }

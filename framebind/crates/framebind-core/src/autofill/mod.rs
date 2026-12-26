@@ -29,6 +29,8 @@ use crate::App;
 ///
 /// Exhaustive on purpose, as the host-facing enums are (D-PROC-14): a host names each hint in
 /// its platform's words, so it fails to compile until it handles a new one.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AutofillHint {
     /// The name the user signs in with. An email address used to sign in is this one, with

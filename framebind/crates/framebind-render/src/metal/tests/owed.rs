@@ -182,11 +182,12 @@ fn a_refused_glass_release_waits_for_a_clear() {
         sampled_texture(device, MTLPixelFormat::RGBA8Unorm, [4, 4]).expect("a texture")
     };
     renderer.core.glass.retired().push(texture);
-    with_told_state(BufferState::Failed(NOT_PERMITTED), || {
+    let refused = with_told_state(BufferState::Failed(NOT_PERMITTED), || {
         renderer.core.release_glass_targets()
     });
+    assert!(refused.is_err());
     assert_eq!(renderer.core.released.pending().len(), 1);
-    renderer.core.release_glass_targets();
+    renderer.core.release_glass_targets().expect("cleared");
     assert!(renderer.core.released.pending().is_empty());
 }
 

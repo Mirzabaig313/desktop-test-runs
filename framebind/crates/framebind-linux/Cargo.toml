@@ -11,6 +11,9 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "linux", "wayland", "window", "ui"]
 categories = ["gui", "os::linux-apis"]
+# Left out of the package: a test that reads files outside this crate. It runs in the
+# repository.
+exclude = ["tests/public_api.rs"]
 
 # The Linux host (`rlib`): Wayland only, over `framebind-host`. An app reaches
 # it through `framebind-desktop`, whose manifest depends on it for `target_os = "linux"` only. It

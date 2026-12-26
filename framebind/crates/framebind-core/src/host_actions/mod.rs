@@ -45,6 +45,8 @@ pub const URL_SCHEMES: [&str; 4] = ["https", "http", "mailto", "tel"];
 /// A haptic, named by what it means; the host picks the platform's own feedback for it.
 ///
 /// Exhaustive: it travels in [`PlatformRequest::Haptic`], and a host must handle a new kind.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Haptic {
     /// A tap on a control.

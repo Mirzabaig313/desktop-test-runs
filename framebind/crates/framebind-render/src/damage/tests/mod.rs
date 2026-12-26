@@ -476,6 +476,39 @@ fn the_frame_damage_is_this_frames_own_change() {
     assert_eq!(tracker.frame_damage(), None);
 }
 
+/// `damage` with `more` in it.
+fn grown_by(damage: Damage, more: PixelRect) -> Damage {
+    let Damage::Region(mut region) = damage else {
+        return Damage::Full;
+    };
+    region.add(more);
+    Damage::Region(region)
+}
+
+#[test]
+fn growth_joins_the_frames_history() {
+    let scenes = [RED, BLUE, GREEN].map(|fill| squares(&[(10.0, 10.0, fill)]));
+    let mut tracker = warmed(&scenes[0]);
+    let (square, bar) = (px(10, 10, 20, 20), px(0, 300, 100, 40));
+    tracker.track(&scenes[1], facts());
+    tracker.grow_pending(|damage| grown_by(damage, bar));
+    // What an incremental present passes, and what an image that holds the frame before redraws.
+    let grown = Some(vec![square, bar]);
+    assert_eq!(tracker.frame_damage().map(rects), grown);
+    assert_eq!(Some(rects(tracker.region_for_image(Some(1)))), grown);
+    tracker.commit();
+    // An image two frames behind takes the growth of the frame it missed.
+    tracker.track(&scenes[2], facts());
+    assert_eq!(rects(tracker.region_for_image(Some(1))), [square, bar]);
+    assert_eq!(rects(tracker.region_for_image(Some(2))), [square]);
+    // A region grown past the bound is the whole surface.
+    tracker.grow_pending(|damage| grown_by(damage, px(0, 0, 400, 201)));
+    assert_eq!(tracker.region_for_image(Some(2)), Damage::Full);
+    // With no frame pending there is nothing to grow.
+    tracker.commit();
+    tracker.grow_pending(|_| panic!("no frame is pending"));
+}
+
 #[test]
 fn damage_allocates_nothing() {
     let all_kinds = |nudge: f32| {

@@ -1027,10 +1027,7 @@ fn rows_cut_at_max_dp_are_logged_by_count() {
     assert_eq!(grew.is_err(), cfg!(debug_assertions));
     assert_eq!(
         app.take_warnings(),
-        [framebind_core::Warning {
-            kind: "ListRowsCut",
-            count: 3
-        }],
+        [framebind_core::Warning::new("ListRowsCut", 3)],
         "the rows cut, never their content"
     );
 }

@@ -263,3 +263,50 @@ fn the_tag_byte_is_stripped_from_an_address() {
     let pages = PageBook::new(4096, 64 * KIB).pages_of(TAG_B | (BASE + 4000), 200);
     assert_eq!(pages, Some(BASE / 4096..BASE / 4096 + 2));
 }
+
+#[test]
+fn the_windows_limit_is_the_raise_of_the_working_set() {
+    assert_eq!(lockable_bytes(true, 4096), 64 * 4 * KIB);
+    assert_eq!(limit_line(lockable_bytes(true, 4096)), "memlock_kib=256");
+    assert_eq!(
+        lockable_bytes(false, 4096),
+        0,
+        "a refused raise locks nothing"
+    );
+    assert_eq!(
+        lockable_bytes(true, usize::MAX),
+        (64u64).saturating_mul(usize::MAX as u64)
+    );
+}
+
+/// On the PC: the Windows page lock raises the working set once, logs its limit once, and a
+/// book of that limit locks `MAX_LOCKED_PAGES` pages, each lock refused by none.
+#[cfg(target_os = "windows")]
+#[test]
+fn virtual_lock_logs_its_limit() {
+    let lines = Mutex::new(Vec::new());
+    let first = install(&|line: &str| lines.lock().expect("lock").push(line.to_owned()));
+    let again = install(&|line: &str| lines.lock().expect("lock").push(line.to_owned()));
+    let lines = lines.into_inner().expect("lock");
+    println!("lines={lines:?} installed={first:?}");
+    assert_eq!(first, again, "the second call finds what the first did");
+    assert_eq!(lines.len(), 1, "one line, once");
+    assert!(lines[0].starts_with("memlock_kib="), "{lines:?}");
+    let page = first.page_size;
+    assert_eq!(
+        first.limit_bytes,
+        lockable_bytes(true, page),
+        "the raise was refused"
+    );
+    let locks = PageLocks::new(WindowsKernel, page, first.limit_bytes);
+    let buffer = vec![0u8; page * (MAX_LOCKED_PAGES + 1)];
+    let base = buffer.as_ptr().expose_provenance().next_multiple_of(page);
+    let locked = (0..MAX_LOCKED_PAGES)
+        .filter(|&n| locks.lock(base + n * page, page))
+        .count();
+    println!("locked_pages={locked}");
+    assert_eq!(locked, MAX_LOCKED_PAGES, "every page locks");
+    for n in 0..MAX_LOCKED_PAGES {
+        locks.unlock(base + n * page, page);
+    }
+}

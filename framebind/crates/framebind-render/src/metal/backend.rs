@@ -404,6 +404,10 @@ impl PurgeOps for MetalBackend {
         self.renderer.core.free_released_pictures()
     }
 
+    unsafe fn free_glass_images(&mut self) -> Result<(), RenderError> {
+        self.renderer.core.release_glass_targets()
+    }
+
     unsafe fn wipe_ring_and_staging(&mut self) {
         // SAFETY: `run_purge` calls this only after `wait_idle` returned `Ok`, which is
         // `wait_all_slots` (this method's contract).
@@ -415,9 +419,11 @@ impl PurgeOps for MetalBackend {
     }
 
     /// Metal keeps no damage state: every frame is drawn in full. What it keeps of the screen is the
-    /// glass pass's backdrops: they are zeroed and let go, here before the presents and again after
-    /// them, when the kept frame was drawn over new ones.
+    /// glass pass's backdrops: they are zeroed and let go before the presents, which may draw new ones.
+    /// Those go in [`PurgeOps::free_glass_images`], so after it there is nothing left here.
     fn forget_damage(&mut self) {
-        self.renderer.core.release_glass_targets();
+        // An error is not lost: what was not cleared still waits, and the purge's picture step clears it
+        // with its own textures and returns that clear's error.
+        let _ = self.renderer.core.release_glass_targets();
     }
 }

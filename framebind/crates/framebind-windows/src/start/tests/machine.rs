@@ -1,9 +1,11 @@
-//! On Windows: the gallery in a real window on Vulkan, and a close whose render thread sends the
-//! window a message.
+//! On Windows: the gallery in a real window on Vulkan and on Direct3D 11, each run alone in a
+//! process of its own, and a close whose render thread sends the window a message.
 
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use framebind_core::FlingCurve;
 use framebind_host::AppConfig;
@@ -28,38 +30,114 @@ use crate::window::adapter::{ClientCalls, DriverClient};
 use crate::window::win32::{Window, WindowRef, declare_dpi_awareness, send_null};
 use framebind_host::driver::check::CheckRun;
 
-/// The gallery on GitHub's machine: SwiftShader's Vulkan, found through the loader in System32.
-/// It prints its log, which holds `render_backend=Vulkan`, `presented=<n>` with n of 1 or more,
-/// and `rest_frames=0 rest_cpu_ticks=<n>`; the CPU time is the whole test binary's, whose other
-/// tests run beside it, so it is printed and not judged.
+/// Marks the run of one test of this binary in a process of its own (`run_alone`): there the test
+/// runs the gallery, and nothing else of the binary runs beside it.
+const ALONE_VARIABLE: &str = "FRAMEBIND_TEST_ALONE";
+
+/// What starts each log line the run alone prints, so the parent picks them out of the harness's
+/// output.
+const LOG_PREFIX: &str = "log| ";
+
+/// How long the parent waits for the run alone: the start, the first frame, the check's 10 s at
+/// rest and the close, with room. Past it the test fails, as a hang.
+const ALONE_WAIT: Duration = Duration::from_secs(90);
+
+/// The gallery on GitHub's machine with an app's Vulkan preference: SwiftShader's Vulkan, found
+/// through the loader in System32.
 #[test]
 fn the_gallery_presents_on_vulkan_and_rests() {
-    let _alone = crate::window::one_at_a_time::real_window();
-    let (recorded, log) = recording_log();
-    let errors: Log = Arc::new(log);
-    let config = AppConfig::new(framebind_gallery::gallery);
-    let ended = run_window(config, &errors, "framebind-test", Some(CheckRun::new()));
-    let code = ended.code;
-    assert!(!ended.no_backend);
-    let logged = lines(&recorded);
-    println!("{}", logged.join("\n"));
-    assert_eq!(code, 0, "{logged:?}");
-    assert!(
-        logged.iter().any(|line| line == "render_backend=Vulkan"),
-        "{logged:?}"
+    let name = "the_gallery_presents_on_vulkan_and_rests";
+    presents_and_rests(name, BackendPreference::Vulkan, "render_backend=Vulkan");
+}
+
+/// The gallery on GitHub's machine in the default order, which starts Direct3D 11 on the adapter
+/// DXGI ranks first: there the Basic Render Driver.
+#[test]
+fn the_gallery_presents_on_direct3d_and_rests() {
+    let name = "the_gallery_presents_on_direct3d_and_rests";
+    presents_and_rests(
+        name,
+        BackendPreference::Default,
+        "render_backend=Direct3D11",
     );
+}
+
+/// Runs test `name` again alone and checks its log: the line `started`, a `presented=` count of 1 or
+/// more, and `rest_frames=0 rest_cpu_ticks=0`. The CPU time at rest is the process's
+/// (`GetProcessTimes`), which every test running beside the window adds to, so it is judged only in
+/// a process of its own. There (`ALONE_VARIABLE` set) it runs the gallery's check run with the app's
+/// backend `preference`.
+fn presents_and_rests(name: &str, preference: BackendPreference, started: &str) {
+    if std::env::var_os(ALONE_VARIABLE).is_some() {
+        run_gallery_check(preference);
+        return;
+    }
+    // No other real window of this binary meanwhile: one in front of the gallery's would take its
+    // focus.
+    let _alone = crate::window::one_at_a_time::real_window();
+    let logged = run_alone(name);
+    assert!(logged.iter().any(|line| line == started), "{logged:?}");
     let presented = logged
         .iter()
         .find_map(|line| line.strip_prefix("presented="));
     let presented: u64 = presented
         .and_then(|n| n.parse().ok())
-        .expect("a presented line");
-    assert!(presented >= 1);
-    let rest = logged.iter().find(|line| line.starts_with("rest_frames="));
+        .unwrap_or_else(|| panic!("no presented line: {logged:?}"));
+    assert!(presented >= 1, "{logged:?}");
     assert!(
-        rest.is_some_and(|line| line.starts_with("rest_frames=0 ")),
+        logged
+            .iter()
+            .any(|line| line == "rest_frames=0 rest_cpu_ticks=0"),
         "{logged:?}"
     );
+}
+
+/// The gallery in a real window with the check run, its backend chosen with the app's
+/// `preference`; prints the log, each line after [`LOG_PREFIX`].
+fn run_gallery_check(preference: BackendPreference) {
+    let _alone = crate::window::one_at_a_time::real_window();
+    let (recorded, log) = recording_log();
+    let errors: Log = Arc::new(log);
+    let renderer = RendererConfig::new().with_backend_preference(preference);
+    let config = AppConfig::new(framebind_gallery::gallery).with_renderer(renderer);
+    let ended = run_window(config, &errors, "framebind-test", Some(CheckRun::new()));
+    let logged = lines(&recorded);
+    for line in &logged {
+        println!("{LOG_PREFIX}{line}");
+    }
+    assert!(!ended.no_backend, "{logged:?}");
+    assert_eq!(ended.code, 0, "{logged:?}");
+}
+
+/// Runs test `name` of this binary in a process of its own, with [`ALONE_VARIABLE`] set and one
+/// test thread, and returns the log lines it printed. The child's failure fails the test with its
+/// output; a child that runs past [`ALONE_WAIT`] fails it too.
+fn run_alone(name: &str) -> Vec<String> {
+    let binary = std::env::current_exe().expect("the test binary's path");
+    // The harness names a test by its path inside the crate.
+    let module = module_path!().split_once("::").map_or("", |(_, path)| path);
+    let test = format!("{module}::{name}");
+    let child = Command::new(binary)
+        .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .env(ALONE_VARIABLE, "1")
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the test binary runs again");
+    let (sent, got) = channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(child.wait_with_output());
+    });
+    let output = got
+        .recv_timeout(ALONE_WAIT)
+        .expect("the run alone ends")
+        .expect("its output is read");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "the run alone failed:\n{printed}");
+    printed
+        .lines()
+        .filter_map(|line| line.strip_prefix(LOG_PREFIX))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A backend whose drop sends its window a message and waits for the answer, as a graphics

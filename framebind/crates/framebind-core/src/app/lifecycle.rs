@@ -12,6 +12,8 @@ impl App {
     /// otherwise; the value is kept for the return to the foreground
     /// ([`App::set_foreground`]). Only a change writes the signal. It wipes nothing and drops
     /// nothing: that is the background's ([`App::set_foreground`] with false).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_active(&mut self, active: bool) {
         self.active = active;
         let env = self.env;

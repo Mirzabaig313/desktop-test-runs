@@ -87,6 +87,8 @@ pub enum LiveRegion {
 /// [`App::accessibility_urgency`](crate::App::accessibility_urgency)). Platforms send continuous
 /// changes (a scroll, an animation, a list filling in) at most once per their own interval, as
 /// Android's views do, and the rest at once.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccessibilityChange {
     /// Nothing changed, or the change waits for the frame that paints it.

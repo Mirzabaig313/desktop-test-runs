@@ -1,4 +1,12 @@
 //! Text for the native UI: font loading, shaping, line breaking, rasterising and the glyph atlas.
+//!
+//! # What is promised
+//!
+//! An app uses this crate through `framebind-core`, which re-exports what an app needs: [`TextStyle`],
+//! [`EditBuffer`], [`CaretMotion`], [`DEFAULT_MAX_LEN_BYTES`], [`IconData`], [`IconProblem`],
+//! [`LockedMemory`] and [`locked_memory`]. Those follow the version promise that `framebind-core`'s
+//! crate doc states. Everything else here, the painter and the glyph atlas among it, is for
+//! Framebind's own crates and may change in any release.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

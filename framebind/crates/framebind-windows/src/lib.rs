@@ -16,6 +16,8 @@
 //!   `wake` the latch that makes several wakes one;
 //! - `vsync` is the thread that ticks with the compositor, while a tick is asked for;
 //! - `fonts` is the system's fonts, through DirectWrite;
+//! - `settings` is the system's settings the app's `Env` follows; `security` the window's
+//!   capture exclusion, title bar and `limit=` lines by build;
 //! - `check` is the check run (`--check`), and `log_sink` where every line goes.
 //!
 //! And its decisions as functions of plain numbers:
@@ -36,7 +38,8 @@
 //! `unsafe_code` is denied at the crate root. The items of the Win32 surface (`surface`) allow it
 //! on themselves, with the reason, and so do the modules that call Windows: `window::win32`,
 //! `event_loop::waits`, `vsync::clock`, of `fonts` `direct_write`, `probe_text` and `files`,
-//! `log_sink::output`, `start::win32` and `clipboard::win32`.
+//! `log_sink::output`, `start::win32`, `clipboard::win32`, `security::win32` and
+//! `settings::win32`.
 
 #![deny(unsafe_code)]
 
@@ -106,6 +109,16 @@ mod manipulation;
     expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod messages;
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
+)]
+mod security;
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
+)]
+mod settings;
 #[cfg_attr(
     not(any(test, target_os = "windows")),
     expect(dead_code, reason = "reached by the Windows start and the tests only")

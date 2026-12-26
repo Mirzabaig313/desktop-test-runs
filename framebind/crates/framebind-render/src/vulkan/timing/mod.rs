@@ -160,6 +160,16 @@ impl GpuTimer {
         cmd: vk::CommandBuffer,
         slot: usize,
     ) {
+        // SAFETY: this function's contract.
+        unsafe { self.start_span(device, cmd, slot, vk::PipelineStageFlags::TOP_OF_PIPE) };
+    }
+
+    /// Takes slot `slot`'s last result, once; `None` when it has none.
+    ///
+    /// # Safety
+    /// `device` is the pool's device, and slot `slot`'s fence was waited on, so the submission that
+    /// wrote its queries has finished.
+    pub(super) unsafe fn read(&mut self, device: &ash::Device, slot: usize) -> Option<u64> {
         let pool = self.pool;
         self.collect(slot, |first| {
             let mut data = [0_u64; 2];
@@ -172,14 +182,30 @@ impl GpuTimer {
                 device.get_query_pool_results(pool, first, &mut data, vk::QueryResultFlags::TYPE_64)
             }
             .map(|()| data)
-        });
-        let first = first_query(slot);
+        })
+    }
+
+    /// [`GpuTimer::start_frame`] with the start timestamp written once every command before it has
+    /// completed `stage`.
+    ///
+    /// # Safety
+    /// As [`GpuTimer::start_frame`].
+    pub(super) unsafe fn start_span(
+        &mut self,
+        device: &ash::Device,
+        cmd: vk::CommandBuffer,
+        slot: usize,
+        stage: vk::PipelineStageFlags,
+    ) {
+        // SAFETY: this function's contract.
+        unsafe { self.read(device, slot) };
+        let (pool, first) = (self.pool, first_query(slot));
         // SAFETY: `cmd` is recording outside a render pass (this function's contract), and
         // the reset is recorded before the write. The slot's last result was read above,
         // before this command buffer is submitted, so its reset cannot run under that read.
         unsafe {
             device.cmd_reset_query_pool(cmd, pool, first, QUERIES_PER_FRAME);
-            device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, pool, first);
+            device.cmd_write_timestamp(cmd, stage, pool, first);
         }
     }
 

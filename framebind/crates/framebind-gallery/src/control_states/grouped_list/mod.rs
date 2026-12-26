@@ -27,17 +27,17 @@ pub(super) fn grouped_list_card() -> impl View {
                     .subtitle("Tile, subtitle, value, chevron")
                     .value(move || taps.get().to_string())
                     .chevron()
-                    .icon(icons::LIST, ColorRole::TileOrange)
+                    .icon_tile(icons::LIST, ColorRole::TileOrange)
                     .on_tap(move || taps.set(taps.get_untracked() + 1)),
                 list_row("Selectable")
                     .subtitle("A tap chooses it")
-                    .icon(icons::STAR, ColorRole::TilePurple)
+                    .icon_tile(icons::STAR, ColorRole::TilePurple)
                     .selected(move || chosen.get())
                     .on_tap(move || chosen.set(!chosen.get_untracked())),
                 list_row("Plain text").subtitle("No tap, no focus stop"),
                 list_row("Disabled")
                     .subtitle("Faint text, no tap")
-                    .icon(icons::SETTINGS, ColorRole::TileGreen)
+                    .icon_tile(icons::SETTINGS, ColorRole::TileGreen)
                     .enabled(no)
                     .on_tap(|| {}),
             ],

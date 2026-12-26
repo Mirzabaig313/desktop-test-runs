@@ -40,7 +40,7 @@ fn app(dark: bool, density: Density) -> TestApp {
         || {
             let rows: Vec<ListRow> = TILES
                 .iter()
-                .map(|role| list_row("Page").icon(icons::LIST, *role))
+                .map(|role| list_row("Page").icon_tile(icons::LIST, *role))
                 .collect();
             // On the page's colour, so the group's own fill is a quad of its own.
             column((list_section("Pages", rows),)).background(ColorRole::Background)

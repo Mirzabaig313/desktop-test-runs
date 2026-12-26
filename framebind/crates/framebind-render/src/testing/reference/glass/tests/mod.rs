@@ -6,6 +6,7 @@ mod backdrop_shader;
 mod composite;
 mod frames;
 mod kept;
+mod partial;
 mod pass;
 mod reads;
 mod strips;

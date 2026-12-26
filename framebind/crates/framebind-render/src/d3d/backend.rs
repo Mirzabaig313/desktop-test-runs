@@ -225,6 +225,11 @@ impl PurgeOps for D3dBackend {
         Ok(())
     }
 
+    /// This backend runs no glass pass, so it holds no image of one: nothing to free.
+    unsafe fn free_glass_images(&mut self) -> Result<(), RenderError> {
+        Ok(())
+    }
+
     /// Zeroes the ring's next memory. A failed map (a removed device) leaves nothing a later frame can
     /// read; the host drops the backend after the purge's error.
     unsafe fn wipe_ring_and_staging(&mut self) {

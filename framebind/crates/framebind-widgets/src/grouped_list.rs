@@ -299,7 +299,7 @@ pub struct ListRow {
 
 /// A row with a title. A row grows with its text at a large font scale, and is
 /// [`list_row_height`] tall at least: 56 dp with one line and 68 with a subtitle in the default
-/// look at `Touch`. Its parts are the leading icon tile or view ([`ListRow::icon`],
+/// look at `Touch`. Its parts are the leading icon tile or view ([`ListRow::icon_tile`],
 /// [`ListRow::leading`]), the title in the body type at weight 500, the subtitle under it in the
 /// caption type, a value ([`ListRow::value`]), a chevron ([`ListRow::chevron`]) and, for a row
 /// that can be selected, a check ([`ListRow::selected`]).
@@ -351,13 +351,13 @@ impl ListRow {
     /// An icon tile at the start: `icon` in the `OnTile` colour on a tile filled with `tile`,
     /// one of the tile roles (`TileBlue`, `TileOrange`, `TilePurple`, `TileIndigo` and
     /// `TileGreen`). A look that does not colour its tiles draws every tile role the same.
-    pub fn icon(mut self, icon: IconData, tile: ColorRole) -> Self {
+    pub fn icon_tile(mut self, icon: IconData, tile: ColorRole) -> Self {
         self.leading = Some(Leading::Tile(icon, tile));
         self
     }
 
     /// Any view at the start, such as an avatar, in a square slot of the look's avatar size. It
-    /// is not read by accessibility services. It replaces [`ListRow::icon`].
+    /// is not read by accessibility services. It replaces [`ListRow::icon_tile`].
     pub fn leading(mut self, view: impl View + 'static) -> Self {
         self.leading = Some(Leading::View(Box::new(view)));
         self

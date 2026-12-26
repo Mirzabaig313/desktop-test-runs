@@ -217,7 +217,9 @@ fn with_accent_reaches_every_accent_role() {
         assert_eq!(themed.primary, color, "primary, dark {dark}");
         assert_eq!(themed.primary_fill, color, "primary_fill, dark {dark}");
         assert_eq!(themed.focus, color, "focus, dark {dark}");
-        let rest = [ColorRole::Surface, ColorRole::OnPrimary, ColorRole::Outline];
+        // The label follows the accent too: black on the light dark-theme green.
+        assert_eq!(themed.on_primary, crate::on_accent(color), "dark {dark}");
+        let rest = [ColorRole::Surface, ColorRole::Outline];
         for role in rest {
             assert_eq!(themed.get(role), base.get(role), "{role:?}, dark {dark}");
         }

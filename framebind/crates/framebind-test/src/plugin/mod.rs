@@ -27,6 +27,7 @@ pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// A `Call` a native side got, borrowed from its [`Outgoing`]: the payload is not copied, so a
 /// sensitive one is still wiped when the message drops.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SentCall<'a> {
     /// The call's id, which its reply and a later `Cancel` name.
     pub id: u64,

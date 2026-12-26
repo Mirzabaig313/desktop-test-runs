@@ -2,7 +2,8 @@
 //! display-setting fallbacks, and the gallery's Home drawn with it.
 
 use framebind_core::{
-    Density, EditBuffer, GlassMaterial, GlassModel, GlassStyle, Rgba, ShadowStyle, signal, testing,
+    Density, EditBuffer, GlassLevel, GlassMaterial, GlassModel, GlassStyle, Rgba, ShadowStyle,
+    signal, testing,
 };
 use framebind_gallery::{Layout, gallery_with_looks};
 use framebind_render::color::to_linear_premul;
@@ -15,9 +16,10 @@ use framebind_widgets::{
     TypeRole, button, card, column, dialog, refresh, set_look, text, text_field, virtual_list,
 };
 
+use crate::GLASS;
 use crate::blend::matched;
+use crate::model::glass_model;
 use crate::tokens::{apple_colors, with_alpha};
-use crate::{GLASS, glass_model};
 
 fn input(dark: bool, density: Density) -> LookInput {
     LookInput::new(dark, density, false, false, false)
@@ -1157,7 +1159,8 @@ fn the_accent_reaches_the_accent_roles() {
         assert_eq!(colors.get(ColorRole::Primary), color);
         assert_eq!(colors.get(ColorRole::PrimaryFill), color);
         assert_eq!(colors.get(ColorRole::Focus), Rgba(r, g, b, 255));
-        let pressed = Rgba(r, g, b, 179);
+        // An accent's pressed fill moves away from its label, opaque (Apple's blue's is at 0.7).
+        let pressed = framebind_widgets::pressed_accent(color);
         assert_draws(&colors, ColorRole::PrimaryPressed, pressed, "pressed");
         assert_eq!(colors.get(ColorRole::OnPrimary), Rgba(255, 255, 255, 255));
         assert_eq!(colors.get(ColorRole::SidebarSelected), color);
@@ -2146,13 +2149,19 @@ fn glass_choice_tokens_match_the_tables() {
         // control's edge: the field's hairline would leave them unseen at a size Apple has no
         // original for.
         let muted = ColorRole::OnSurfaceMuted;
+        // The check and the dot are the label on the accent, so that they read on any accent.
+        let mark = ColorRole::OnPrimary;
         assert_eq!(
             touch.checkbox,
-            CheckboxStyle::new(22.0, 6.0, 1.5, 3.0).with_border_role(muted)
+            CheckboxStyle::new(22.0, 6.0, 1.5, 3.0)
+                .with_border_role(muted)
+                .with_mark_role(mark)
         );
         assert_eq!(
             touch.radio,
-            RadioStyle::new(22.0, 1.5, 8.0).with_border_role(muted)
+            RadioStyle::new(22.0, 1.5, 8.0)
+                .with_border_role(muted)
+                .with_mark_role(mark)
         );
         // `UISlider` on the iPad idiom is 34 dp tall (design 4.5, measured). The 28 dp white thumb
         // with the switch knob's shadow, its 4 dp track and no growth while pressed are to verify
@@ -2172,13 +2181,17 @@ fn glass_choice_tokens_match_the_tables() {
         // 4, a 1 dp line and a 2 dp mark inset are to verify.
         assert_eq!(
             compact.checkbox,
-            CheckboxStyle::new(16.0, 4.0, 1.0, 2.0).with_border_role(muted)
+            CheckboxStyle::new(16.0, 4.0, 1.0, 2.0)
+                .with_border_role(muted)
+                .with_mark_role(mark)
         );
         // Measured on macOS 27.3: an `NSButton` radio is 16 x 16 and its chosen dot 5 dp wide.
         // The 1 dp ring is the checkbox's line (to verify).
         assert_eq!(
             compact.radio,
-            RadioStyle::new(16.0, 1.0, 5.0).with_border_role(muted)
+            RadioStyle::new(16.0, 1.0, 5.0)
+                .with_border_role(muted)
+                .with_mark_role(mark)
         );
         // `UISlider` on the Mac idiom is 16 dp tall (design 4.5). Measured on macOS 27.3: the knob
         // is a 20 x 16 capsule and the bar rect 6 dp tall (`NSSliderCell` `knobRect` and
@@ -2701,4 +2714,86 @@ fn compact_switch_tracks_take_the_mac_colours() {
         let touch = glass(dark, Density::Touch).colors;
         assert_ne!(touch.switch_on, touch.control_accent, "dark {dark}");
     }
+}
+
+#[test]
+fn the_slider_runs_from_clear_to_tinted() {
+    // The level's clear end is the model's slider at 0 and its tinted end the slider at 1, on every
+    // surface: turned round, a level toward Tinted would show more of the page.
+    let materials = [
+        GlassMaterial::Regular,
+        GlassMaterial::Clear,
+        GlassMaterial::Blur,
+    ];
+    let roles = [
+        MaterialRole::Bar,
+        MaterialRole::Floating,
+        MaterialRole::Sheet,
+        MaterialRole::Snackbar,
+    ];
+    for (dark, material) in [false, true]
+        .into_iter()
+        .flat_map(|dark| materials.map(|material| (dark, material)))
+    {
+        let theme = GLASS.theme(input(dark, Density::Touch).with_glass_material(material));
+        for role in roles {
+            let Material::Glass(tokens) = theme.materials.get(role) else {
+                panic!("{role:?} is glass in the Glass look");
+            };
+            for (level, slider) in [(GlassLevel::CLEAR, 0.0), (GlassLevel::TINTED, 1.0)] {
+                let drawn = tokens.at(level);
+                assert_eq!(
+                    [drawn.small, drawn.large],
+                    glass_model(dark, material, slider),
+                    "{role:?} {material:?} dark {dark} slider {slider}"
+                );
+            }
+        }
+    }
+}
+
+/// The phone's dynamic accent (#8F4C36 for light, #FFB59E for dark), and two mid-greys on each
+/// side of where white stops reaching 4.5:1 (#767676 4.54:1, #777777 4.48:1).
+const HARD_ACCENTS: [Rgba; 4] = [
+    rgb(0x8F, 0x4C, 0x36),
+    rgb(0xFF, 0xB5, 0x9E),
+    rgb(0x76, 0x76, 0x76),
+    rgb(0x77, 0x77, 0x77),
+];
+
+#[test]
+fn labels_on_a_system_accent_reach_aa() {
+    let mut failures = Vec::new();
+    for color in HARD_ACCENTS {
+        let look = GLASS.with_accent(Accent::new(color, color));
+        for dark in [false, true] {
+            for density in [Density::Touch, Density::Compact] {
+                let t = look.theme(input(dark, density)).colors;
+                let pairs = [
+                    ("on_primary/primary_fill", t.on_primary, t.primary_fill),
+                    ("on_chip_on/chip_on", t.on_chip_on, t.chip_on),
+                    (
+                        "on_sidebar_selected/sidebar_selected",
+                        t.on_sidebar_selected,
+                        t.sidebar_selected,
+                    ),
+                    // The pressed fill as the renderer draws it on the card.
+                    (
+                        "on_primary/pressed",
+                        t.on_primary,
+                        over(t.primary_pressed, t.surface),
+                    ),
+                ];
+                for (name, text, fill) in pairs {
+                    let ratio = contrast(text, fill);
+                    if ratio < 4.5 {
+                        failures.push(format!(
+                            "{color:?} dark {dark} {density:?} {name}: {ratio:.2}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

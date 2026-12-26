@@ -615,7 +615,7 @@ fn the_opaque_shader_is_flat_and_binds_nothing() {
 }
 
 /// The wrapper of each depth variant of pass B (`shaders/<name>.wgsl`).
-const DEPTH_WRAPPERS: [(&str, &str); 6] = [
+const DEPTH_WRAPPERS: [(&str, &str); 7] = [
     ("quad_depth", include_str!("../shaders/quad_depth.wgsl")),
     ("shadow_depth", include_str!("../shaders/shadow_depth.wgsl")),
     ("glyph_depth", include_str!("../shaders/glyph_depth.wgsl")),
@@ -628,6 +628,7 @@ const DEPTH_WRAPPERS: [(&str, &str); 6] = [
         include_str!("../shaders/line_clamped_depth.wgsl"),
     ),
     ("line_depth", include_str!("../shaders/line_depth.wgsl")),
+    ("glass_depth", include_str!("../shaders/glass_depth.wgsl")),
 ];
 
 /// The source of depth variant `name`, composed as `build.rs` composes it.
@@ -651,13 +652,24 @@ fn parse_depth(name: &str) -> Module {
         .unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&source)))
 }
 
-/// The depth variant list and the wrappers name the same six.
+/// The depth variant list and the wrappers name the same seven.
 #[test]
 fn every_depth_variant_has_its_wrapper() {
     let listed: Vec<&str> = compose::DEPTH_VARIANTS.iter().map(|(n, _)| *n).collect();
     let wrappers: Vec<&str> = DEPTH_WRAPPERS.iter().map(|(n, _)| *n).collect();
     assert_eq!(listed, wrappers);
-    assert_eq!(listed.len(), 6);
+    assert_eq!(listed.len(), 7);
+}
+
+/// The most vertex inputs every Vulkan device takes (`maxVertexInputAttributes`).
+const MIN_DEVICE_VERTEX_INPUTS: usize = 16;
+
+#[test]
+fn every_pass_b_shader_fits_every_device() {
+    for (name, _) in compose::DEPTH_VARIANTS {
+        let inputs = vertex_attributes(&parse_depth(name)).len();
+        assert!(inputs <= MIN_DEVICE_VERTEX_INPUTS, "{name}: {inputs}");
+    }
 }
 
 #[test]
@@ -723,8 +735,9 @@ fn a_depth_variant_adds_the_sequence_input() {
     for (name, base) in compose::DEPTH_VARIANTS {
         let mut want = vertex_attributes(&parse(base));
         let got = vertex_attributes(&parse_depth(name));
-        if name == "glyph_depth" {
-            // The grey glyph has no spare bytes in its instance: its number is a push constant.
+        if ["glyph_depth", "glass_depth"].contains(&name) {
+            // The grey glyph has no spare bytes in its instance, and the glass surface no spare
+            // attribute: their numbers come from a push constant.
             assert_eq!(got, want, "{name}: the inputs are the base's");
             continue;
         }
@@ -792,7 +805,7 @@ fn a_depth_variant_keeps_its_bases_fragment_stage() {
 #[test]
 fn a_depth_variant_writes_its_numbers_depth() {
     // The wrapper writes the depth of the number it reads; the grey glyph reads the push
-    // constant and the others the new input.
+    // constant, the glass surface adds its slot to it, and the others read the new input.
     for (name, _) in compose::DEPTH_VARIANTS {
         let wrapper = DEPTH_WRAPPERS.iter().find(|(n, _)| *n == name).unwrap().1;
         let code: String = wrapper
@@ -800,10 +813,10 @@ fn a_depth_variant_writes_its_numbers_depth() {
             .map(|l| l.split("//").next().unwrap_or(""))
             .collect::<Vec<_>>()
             .join(" ");
-        let reads = if name == "glyph_depth" {
-            "sequence_z(pc.sequence_base)"
-        } else {
-            "sequence_z(sequence)"
+        let reads = match name {
+            "glyph_depth" => "sequence_z(pc.sequence_base)",
+            "glass_depth" => "sequence_z(pc.sequence_base + slot)",
+            _ => "sequence_z(sequence)",
         };
         assert!(
             code.contains(&format!("out.position.z = {reads};")),

@@ -3,7 +3,7 @@
 
 use framebind_host::vsync_arm::{MAX_DEADLINE_DELAY_MS, NextWake, VsyncArm};
 
-use super::{Ready, TimerSetting, Woken};
+use super::{MemoryWatch, Ready, TimerSetting, Woken};
 
 #[cfg(target_os = "windows")]
 mod waits;
@@ -51,9 +51,10 @@ fn an_app_at_rest_leaves_no_timer() {
 fn each_answer_of_the_wait_is_read() {
     assert_eq!(Woken::of(0), Woken::Wake);
     assert_eq!(Woken::of(1), Woken::Timer);
-    assert_eq!(Woken::of(2), Woken::Messages);
+    assert_eq!(Woken::of(2), Woken::Memory);
+    assert_eq!(Woken::of(3), Woken::Messages);
     // Past the handles, abandoned, an I/O completion, a timeout and a failure.
-    for other in [3, 0x80, 0x81, 0xC0, 0x102, u32::MAX] {
+    for other in [4, 0x80, 0x81, 0xC0, 0x102, u32::MAX] {
         assert_eq!(Woken::of(other), Woken::Failed, "{other:#x}");
     }
 }
@@ -64,11 +65,13 @@ fn a_wake_never_hides_a_fired_timer() {
     let both = Ready {
         wake: true,
         timer: true,
+        low_memory: false,
     };
     assert_eq!(Ready::of(Woken::Wake, || true), Some(both));
     let wake = Ready {
         wake: true,
         timer: false,
+        low_memory: false,
     };
     assert_eq!(Ready::of(Woken::Wake, || false), Some(wake));
 }
@@ -79,8 +82,29 @@ fn only_a_wake_looks_at_the_timer_again() {
     let timer = Ready {
         wake: false,
         timer: true,
+        low_memory: false,
     };
     assert_eq!(Ready::of(Woken::Timer, unread), Some(timer));
     assert_eq!(Ready::of(Woken::Messages, unread), Some(Ready::default()));
+    assert_eq!(Ready::of(Woken::Memory, unread), Some(Ready::default()));
     assert_eq!(Ready::of(Woken::Failed, unread), None);
+}
+
+#[test]
+fn low_memory_is_told_once_until_memory_is_plentiful_again() {
+    let start = MemoryWatch::default();
+    assert_eq!(start, MemoryWatch::Low);
+    let (watch, told) = start.fired();
+    assert_eq!((watch, told), (MemoryWatch::High, true), "told once");
+    let (watch, told) = watch.fired();
+    assert_eq!(
+        (watch, told),
+        (MemoryWatch::Low, false),
+        "plentiful again: nothing told"
+    );
+    assert_eq!(
+        watch.fired(),
+        (MemoryWatch::High, true),
+        "low again: told again"
+    );
 }

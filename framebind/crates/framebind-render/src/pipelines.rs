@@ -5,6 +5,9 @@
 
 use std::mem::{offset_of, size_of};
 
+use bytemuck::{Pod, Zeroable};
+
+use crate::geometry::Size;
 use crate::instances::{
     ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, OpaqueInstance,
     PictureInstance, QuadInstance, ShadowInstance,
@@ -14,8 +17,8 @@ use crate::vertex_format::VertexFormat;
 /// The size of the push constant block of `common.wgsl`:
 ///
 /// - `viewport.xy, atlas_size.xy` as `f32`, 16 bytes, which every pipeline bind pushes;
-/// - the batch's sequence base as `u32`, 4 bytes, pushed once for each grey glyph batch of a depth
-///   frame's pass B, the only shader that reads it;
+/// - the batch's sequence base as `u32`, 4 bytes, pushed once for each grey glyph batch and each run of
+///   glass surfaces of a depth frame's pass B, whose two shaders alone read it;
 /// - 12 reserved bytes;
 /// - the backdrop map, `surface_origin.xy` as `f32`, 8 bytes, which only the
 ///   glass pass's backdrop variants read;
@@ -24,6 +27,43 @@ use crate::vertex_format::VertexFormat;
 /// The vertex stage alone reads it, but for the backdrop variants, whose fragment stages read the
 /// map too.
 pub(crate) const PUSH_CONSTANT_BYTES: u32 = 48;
+
+/// The push block, as `common.wgsl` declares it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct PushBlock {
+    pub(crate) viewport: [f32; 2],
+    pub(crate) atlas_size: [f32; 2],
+    pub(crate) sequence_base: u32,
+    pub(crate) reserved: [u32; 3],
+    pub(crate) surface_origin: [f32; 2],
+    pub(crate) reserved_end: [u32; 2],
+}
+
+const _: () = assert!(size_of::<PushBlock>() == PUSH_CONSTANT_BYTES as usize);
+
+#[cfg_attr(
+    not(any(test, feature = "glass", target_vendor = "apple")),
+    expect(
+        dead_code,
+        reason = "Vulkan pushes the whole block for the glass pass's backdrops alone"
+    )
+)]
+impl PushBlock {
+    /// The block of a main-pass bind: `viewport` and the size of the texture the pipeline samples,
+    /// in pixels. The sequence base, the backdrop map and the reserved words are 0: the main pass's shaders
+    /// read no map, and pass B's number has a push of its own.
+    pub(crate) fn new(viewport: Size, atlas_size: [f32; 2]) -> PushBlock {
+        PushBlock {
+            viewport: [viewport.w as f32, viewport.h as f32],
+            atlas_size,
+            sequence_base: 0,
+            reserved: [0; 3],
+            surface_origin: [0.0; 2],
+            reserved_end: [0; 2],
+        }
+    }
+}
 
 pub(crate) const F4: VertexFormat = VertexFormat::F32x4;
 pub(crate) const F1: VertexFormat = VertexFormat::F32;

@@ -5,15 +5,16 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Dimension, ElementId, GlassMaterial, GlassStyle, LayoutStyle, Offsets, Position, Rgba,
-    TextStyle, Visual,
+    BuildCx, Density, Dimension, ElementId, GlassLevel, GlassMaterial, GlassStyle, LayoutStyle,
+    Offsets, Position, Rgba, TextStyle, Visual,
 };
-use framebind_look_glass::glass_model;
+use framebind_look_glass::GLASS;
 use framebind_render::backend::TextureUpload;
 use framebind_render::geometry::Size;
 use framebind_render::scene::Scene;
 use framebind_render::testing::reference::{Image, ReferenceAtlases, render, render_glass};
 use framebind_test::{TestApp, TestAppConfig};
+use framebind_widgets::{LookInput, Material};
 
 const SCALE: f32 = 2.0;
 /// The page's side, dp, and how far in the glass begins.
@@ -177,9 +178,14 @@ impl Shares {
             self.bare.borrow_mut().push((dark, height, bare));
             bare
         });
-        let [small, large] = glass_model(dark, material, slider);
+        let input = LookInput::new(dark, Density::Touch, false, false, false);
+        let theme = GLASS.theme(input.with_glass_material(material));
+        let Material::Glass(tokens) = theme.materials.bar else {
+            panic!("a bar is glass in the Glass look");
+        };
+        let bar = tokens.at(GlassLevel::from_fraction(slider));
         let none = Rgba(0, 0, 0, 0);
-        let style = GlassStyle::new(none, Rgba(255, 0, 255, 255)).with_model(small, large);
+        let style = GlassStyle::new(none, Rgba(255, 0, 255, 255)).with_model(bar.small, bar.large);
         100.0 * contrast(&drawn(dark, height, Some(style)), height, inset) / bare
     }
 }

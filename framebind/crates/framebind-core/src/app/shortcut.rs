@@ -13,6 +13,8 @@ impl App {
     /// behind a shown modal element. A host asks it to enable a menu item that sends the key. It
     /// runs nothing and allocates nothing, and it does not say who else takes the key first: a
     /// focused field or the focus moves ([`App::key_event`]).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     #[must_use]
     pub fn has_shortcut(&self, key: Key, mods: Modifiers) -> bool {
         self.shortcut_target(key, mods).is_some()

@@ -43,7 +43,7 @@ use framebind_widgets::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::home::{room_below, space};
-use crate::layout::{by_layout, fixed_bar_page, page_bar};
+use crate::layout::{by_layout, fixed_bar_page, page_bar, roomy_bar};
 use crate::section::section;
 use crate::{Gallery, fields_glass};
 
@@ -175,7 +175,7 @@ fn soft_tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
         #[cfg(test)]
         crate::build_counts::bump(crate::build_counts::Tree::Fields);
         fixed_bar_page(
-            page_bar(g, "Fields", pushed),
+            roomy_bar(move || page_bar(g, "Fields", pushed)),
             (
                 section(
                     "Account",

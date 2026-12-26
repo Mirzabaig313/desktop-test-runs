@@ -23,6 +23,8 @@ impl App {
     /// Names the toolkit that accessibility services are told made the tree. The default is
     /// this crate's name; an app that ships the framework under its own name sets that here,
     /// before the first [`App::accessibility_tree`].
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_toolkit_name(&mut self, name: &'static str) {
         self.toolkit_name = name;
     }
@@ -83,6 +85,8 @@ impl App {
     /// `adjustment`, held to 1..=1000 (see `TextStyle::weight` for how a font shows it).
     /// Adjustments past ±999 count as ±999. A change relayouts every text, as a font scale
     /// change does: a variable font's advances change with its weight.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_font_weight_adjustment(&mut self, adjustment: i32) {
         let adjustment = adjustment.clamp(-MAX_FONT_WEIGHT_ADJUSTMENT, MAX_FONT_WEIGHT_ADJUSTMENT);
         self.tree
@@ -102,6 +106,8 @@ impl App {
     /// others), a link's and a share's text wiped, as the host can carry none out there.
     /// In the same flush it writes [`Env::lifecycle`]: `Background` on false, and on true
     /// `Active` or `Inactive` by the last [`App::set_active`] (only a change writes it).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_foreground(&mut self, foreground: bool) {
         // First, so an effect reacting to the change cannot keep one.
         self.announcer.set_foreground(foreground);
@@ -138,6 +144,8 @@ impl App {
     /// Tells the app the device's language and region ([`Env::locale`]) on every change; the
     /// start value comes in [`HostValues::with_locale`](crate::HostValues::with_locale). Only a
     /// change writes the signal; a write allocates nothing (the tag is held in the value).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_locale(&mut self, locale: Locale) {
         let env = self.env;
         self.rt.enter(|| {
@@ -153,6 +161,8 @@ impl App {
     /// [`HostValues::with_system_accent`](crate::HostValues::with_system_accent). An accent with
     /// either alpha below 255 is refused and written as `None`: a see-through accent breaks the
     /// contrast a look checks. Only a change writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_system_accent(&mut self, accent: Option<SystemAccent>) {
         let accent = SystemAccent::opaque(accent);
         let env = self.env;
@@ -166,6 +176,8 @@ impl App {
 
     /// Tells the app the space the system bars cover on each side, in dp ([`Env::safe_area`]).
     /// NaN, infinite and negative sides become 0. Only a change writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_safe_area(&mut self, area: Edges) {
         let side = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
         let area = Edges {
@@ -189,6 +201,8 @@ impl App {
     /// signal. It does not change [`Env::safe_area`]: a host sends the keyboard in both, the
     /// safe area's bottom edge as before and this value on its own. A host that knows no soft
     /// keyboard never calls it, and the value stays 0.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_keyboard_inset(&mut self, dp: f32) {
         let dp = if dp.is_finite() { dp.max(0.0) } else { 0.0 };
         let env = self.env;
@@ -203,6 +217,8 @@ impl App {
     /// Tells the app whether to use less ([`Env::power_saving`]): true while the system asks
     /// apps to save power or the device is of a low-memory class. Only a change writes the
     /// signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_power_saving(&mut self, saving: bool) {
         let env = self.env;
         self.rt.enter(|| {
@@ -217,6 +233,8 @@ impl App {
     /// true while the platform's "remove animations" setting is on. [`Env::reduce_motion`]
     /// follows it unless the app chose ([`Env::reduce_motion_override`]). Only a change writes
     /// the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_reduce_motion(&mut self, reduce: bool) {
         let env = self.env;
         self.rt.enter(|| {
@@ -229,6 +247,8 @@ impl App {
 
     /// Tells the app whether the user asked for opaque surfaces
     /// ([`Env::reduce_transparency`]). Only a change writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_reduce_transparency(&mut self, on: bool) {
         let env = self.env;
         self.rt.enter(|| {
@@ -241,6 +261,8 @@ impl App {
 
     /// Tells the app whether the user asked for stronger contrast
     /// ([`Env::increase_contrast`]). Only a change writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_increase_contrast(&mut self, on: bool) {
         let env = self.env;
         self.rt.enter(|| {
@@ -254,6 +276,8 @@ impl App {
     /// Tells the app whether its window is the one the user works in ([`Env::window_active`]): on a
     /// desktop system that draws inactive windows apart, false when the window stops being the key
     /// window and true when it is it again. Only a change writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_window_active(&mut self, active: bool) {
         let env = self.env;
         self.rt.enter(|| {
@@ -268,6 +292,8 @@ impl App {
     /// ([`Env::backdrop_blur_available`], which says why no host of the framework calls this): at
     /// start and on every change, by a host whose glass depends on the system's blur. Only a change
     /// writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_backdrop_blur_available(&mut self, available: bool) {
         let env = self.env;
         self.rt.enter(|| {
@@ -281,6 +307,8 @@ impl App {
     /// Tells the app whether the platform takes the copy of a shown secret
     /// ([`Env::secret_copies`]). A host that drops such a copy says false once, before the first
     /// frame; one that says nothing takes it. Only a change writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_secret_copies(&mut self, taken: bool) {
         let env = self.env;
         self.rt.enter(|| {
@@ -294,6 +322,8 @@ impl App {
     /// Tells the app whether a text field shows a handle under its caret after a tap
     /// ([`Env::caret_handle`]). A host whose platform shows none says false once, before the first
     /// frame; one that says nothing has it. Only a change writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_caret_handle(&mut self, shown: bool) {
         let env = self.env;
         self.rt.enter(|| {
@@ -307,6 +337,8 @@ impl App {
     /// Tells the app how close together to set its controls ([`Env::density`]): the host
     /// chooses [`Density::Compact`] for a window used with a mouse or a trackpad and
     /// [`Density::Touch`] for fingers. Only a change writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_density(&mut self, density: Density) {
         let env = self.env;
         self.rt.enter(|| {
@@ -323,6 +355,8 @@ impl App {
     /// Limits that are not finite, not above 0 or out of order (`min_speed` above `max_speed`)
     /// are replaced by [`FlingConfig::default`]'s; the curve is kept. Only a change writes the
     /// signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_fling_config(&mut self, config: FlingConfig) {
         // Checked before the comparison: a NaN limit never equals itself, so an unchecked
         // config would write on every call.
@@ -339,6 +373,8 @@ impl App {
     /// Tells the app which keys a focused field has on this platform beside the ones of every
     /// platform ([`FieldKeyRules`]). The host calls it once at start; neither rule holds
     /// before.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_field_key_rules(&mut self, rules: FieldKeyRules) {
         self.field_key_rules = rules;
     }
@@ -356,6 +392,8 @@ impl App {
     /// time as an event's. [`FlingState::Finished`] or [`FlingState::Dropped`] ends the fling:
     /// the host sends no more and needs no [`PlatformRequest::FlingStop`]. Writes no signal
     /// and touches no heap, so it asks for no frame: the fling's ticker already does.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn report_fling(
         &mut self,
         id: FlingId,
@@ -373,6 +411,8 @@ impl App {
     /// shows. The host calls it when the display density changes (a report's px would be read
     /// at the wrong scale); [`App::set_foreground`] calls it on the way to the background, where
     /// a platform scroller would run on and jump on return.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn drop_host_flings(&mut self) {
         self.flings.drop_all(self.clock.frame_ns(), &self.outbox);
     }
@@ -380,6 +420,8 @@ impl App {
     /// Tells the app whether emoji draw in colour ([`Env::color_emoji`]): false when an emoji
     /// had neither a colour nor an outline, so it was left blank. Only a change writes the
     /// signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_color_emoji(&mut self, color: bool) {
         let env = self.env;
         self.rt.enter(|| {
@@ -392,6 +434,8 @@ impl App {
 
     /// Whether the app shows the frame statistics line ([`Env::show_frame_stats`]), read
     /// without tracking: a platform formats a line for [`App::set_frame_stats`] only then.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn shows_frame_stats(&self) -> bool {
         let show = self.env.show_frame_stats;
         self.rt.enter(|| show.get_untracked())
@@ -400,6 +444,8 @@ impl App {
     /// Gives the app the platform's frame statistics line ([`Env::frame_stats`]). Only a
     /// change writes the signal. A platform sends one only while
     /// [`App::shows_frame_stats`] is true.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_frame_stats(&mut self, line: String) {
         let env = self.env;
         self.rt.enter(|| {
@@ -414,6 +460,8 @@ impl App {
     /// Ignored while [`App::shows_frame_stats`] is false, so an app that shows no statistics
     /// writes no signal for them. Only a change writes the signal, and a report alone asks for
     /// no frame: what reads it repaints in a frame that is drawn anyway.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_frame_report(&mut self, report: FrameReport) {
         if !self.shows_frame_stats() {
             return;

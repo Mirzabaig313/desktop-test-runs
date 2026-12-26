@@ -174,14 +174,7 @@ pub(crate) const LINE_DEPTH: ShaderModuleWords = ShaderModuleWords {
 };
 
 #[cfg(any(test, feature = "glass"))]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Vulkan does not run the glass pass: only the tests read its words"
-    )
-)]
-mod glass;
+pub(crate) mod glass;
 
 mod pictures;
 

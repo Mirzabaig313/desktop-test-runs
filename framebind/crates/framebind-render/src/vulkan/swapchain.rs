@@ -31,6 +31,8 @@ pub(crate) unsafe fn surface_format(gpu: &Gpu) -> Result<vk::SurfaceFormatKHR, R
         .iter()
         .map(|f| (f.format.as_raw(), f.color_space.as_raw()))
         .collect();
+    #[cfg(all(test, target_os = "linux"))]
+    let raw = super::headless::with_srgb_format(raw);
     let (format, space) =
         choose_format(&raw).ok_or(RenderError::Unsupported("srgb swapchain format"))?;
     Ok(vk::SurfaceFormatKHR {

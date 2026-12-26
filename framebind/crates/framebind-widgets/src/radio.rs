@@ -67,7 +67,8 @@ pub struct RadioGroup {
 /// A column of radios with at most one chosen. Each radio is a row of a ring and its label in the
 /// body type, at least as tall and as wide as the look's smallest target; a tap anywhere on the
 /// row chooses it. At most [`MAX_RADIOS`] are shown. The ring of the chosen radio is filled with
-/// `ControlAccent` and has a white dot in its centre, which appears at once, with no motion.
+/// `ControlAccent` and has a dot in the style's [`mark_role`](crate::RadioStyle::mark_role)
+/// (`SwitchKnob` by default) in its centre, which appears at once, with no motion.
 ///
 /// It keeps no choice of its own: [`RadioGroup::selected`] gives the index and
 /// [`RadioGroup::on_change`] is where the app writes a new one. Without `selected`, or with an
