@@ -1,0 +1,64 @@
+name: https-direct
+
+# The HTTPS plugin's Windows half beside a direct call of WinHTTP: time, CPU time and memory.
+on:
+  push:
+    paths:
+      - ".github/workflows/https-direct.yml"
+      - "framebind/plugins/https/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: https-direct-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      # The certificate is trusted for as long as each test runs, on a machine that is thrown away.
+      FRAMEBIND_LOOPBACK_ROOTS: machine
+      RUSTFLAGS: "--cfg framebind_lab"
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          npm install --global --no-fund --no-audit bun@1.5.0
+          # The tests start bun by name, which finds a program and not npm's script.
+          bun="$(npm root --global)/bun/bin"
+          "$bun/bun.exe" --version
+          cygpath --windows "$bun" >>"$GITHUB_PATH"
+
+      - name: Build
+        run: cargo build --release --tests -p framebind-plugin-https-desktop
+
+      - name: Measure, twice
+        run: |
+          result=0
+          for run in 1 2; do
+            log="$RUNNER_TEMP/direct-$run.log"
+            cargo test --release -p framebind-plugin-https-desktop --test direct -- \
+              --ignored --nocapture --test-threads=1 requests 2>&1 | tee "$log" || result=1
+            said=$(grep -E '^\||^  .*half less direct|panicked|^test result|^error|WinHTTP' "$log" | head -c 30000)
+            echo "::notice title=Run $run::${said//$'\n'/%0A}"
+          done
+          exit "$result"

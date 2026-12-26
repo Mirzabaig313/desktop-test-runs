@@ -204,8 +204,9 @@ was killed leaves its certificate with no such line; the next run takes it away 
 
 ## Repository-only tests
 
-The package leaves out `tests/public_api.rs` and `tests/loopback/`, which read files from the rest
-of the Framebind repository. They run there.
+The package leaves out `tests/public_api.rs`, `tests/loopback/` and `tests/direct/`, which read files
+from the rest of the Framebind repository. They run there. `tests/direct/` is a measurement: the half
+beside a direct call of libcurl or WinHTTP, in turns, against the loopback server.
 
 ## Licence
 

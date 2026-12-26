@@ -11,7 +11,7 @@ keywords = ["framebind", "https", "libcurl", "plugin"]
 categories = ["network-programming", "web-programming::http-client"]
 # Left out of the package: tests that read files outside this crate. They run in the
 # repository.
-exclude = ["tests/public_api.rs", "tests/loopback/"]
+exclude = ["tests/public_api.rs", "tests/loopback/", "tests/direct/"]
 
 [dependencies]
 framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
@@ -33,6 +33,12 @@ framebind-test = { path = "../../../crates/framebind-test" }
 [[test]]
 name = "loopback"
 path = "tests/loopback/main.rs"
+
+# The half beside a direct call of libcurl or WinHTTP: a measurement, ignored by default, that
+# compiles to nothing without `--cfg framebind_lab`.
+[[test]]
+name = "direct"
+path = "tests/direct/main.rs"
 
 [lints]
 workspace = true
