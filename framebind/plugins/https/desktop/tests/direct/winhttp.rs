@@ -13,6 +13,9 @@ use super::{Answer, KEPT};
 /// half reads 64 KiB.
 const READ: u32 = 64 * 1024;
 
+/// The longest wait for each step of a call, in ms: the name, the connection, a write, a read.
+const STEP_LIMIT_MS: i32 = 10_000;
+
 /// A handle, closed when it drops.
 struct Handle(*mut c_void);
 
@@ -57,6 +60,17 @@ impl Client {
                 0,
             )
         });
+        // SAFETY: the session is live.
+        unsafe {
+            WinHttp::WinHttpSetTimeouts(
+                session.0,
+                STEP_LIMIT_MS,
+                STEP_LIMIT_MS,
+                STEP_LIMIT_MS,
+                STEP_LIMIT_MS,
+            )
+        }
+        .expect("the time limits are taken");
         // SAFETY: the session is live and the name NUL-terminated.
         let connection = Handle::new(unsafe {
             WinHttp::WinHttpConnect(session.0, w!("localhost"), place.port, 0)
@@ -72,12 +86,13 @@ impl Client {
             WinHttp::WINHTTP_OPTION_DECOMPRESSION,
             decoded,
         );
-        set(
-            &client.session,
-            WinHttp::WINHTTP_OPTION_SECURE_PROTOCOLS,
-            WinHttp::WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2
-                | WinHttp::WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3,
-        );
+        let tls_12 = WinHttp::WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+        let versions = WinHttp::WINHTTP_OPTION_SECURE_PROTOCOLS;
+        let newest = tls_12 | WinHttp::WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+        // Windows 10 can refuse TLS 1.3, and the half asks for none there.
+        if try_set(&client.session, versions, newest).is_err() {
+            set(&client.session, versions, tls_12);
+        }
         client
     }
 
@@ -127,9 +142,12 @@ impl Client {
 }
 
 fn set(handle: &Handle, option: u32, value: u32) {
+    try_set(handle, option, value).expect("the option is taken");
+}
+
+fn try_set(handle: &Handle, option: u32, value: u32) -> windows::core::Result<()> {
     // SAFETY: the handle is live, and WinHTTP copies the bytes, a `DWORD` as each option here is.
     unsafe { WinHttp::WinHttpSetOption(Some(handle.0), option, Some(&value.to_ne_bytes())) }
-        .expect("the option is taken");
 }
 
 /// The response's status line and headers.

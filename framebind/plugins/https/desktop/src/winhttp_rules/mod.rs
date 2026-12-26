@@ -9,3 +9,4 @@ pub(crate) mod progress;
 pub(crate) mod settings;
 pub(crate) mod steps;
 pub(crate) mod text;
+pub(crate) mod write_sessions;

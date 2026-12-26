@@ -294,7 +294,8 @@ fn connections(arrived: &[Arrived], is_get: bool) -> BTreeSet<u32> {
     mine.map(|one| one.connection).collect()
 }
 
-/// Not for Windows 10 and Windows Server 2019, where the half keeps no `GET`'s connection.
+/// Not for Windows 10 before 2004 and Windows Server 2019, where the half keeps no `GET`'s
+/// connection.
 #[test]
 #[ignore = "needs a TLS server on this machine's loopback (bun and openssl)"]
 fn ten_reads_use_one_connection_and_ten_writes_ten() {

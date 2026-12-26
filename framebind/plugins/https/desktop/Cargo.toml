@@ -26,6 +26,8 @@ zeroize.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }
 
 [dev-dependencies]
+# An app's allocator, for the measurement in `tests/direct`.
+framebind-host = { path = "../../../crates/framebind-host" }
 framebind-test = { path = "../../../crates/framebind-test" }
 
 # The tests against a TLS server on the machine's loopback, ignored by default; off Linux and Windows

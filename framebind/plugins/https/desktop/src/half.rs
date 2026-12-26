@@ -95,6 +95,8 @@ impl HttpsHalf {
     ///
     /// On Windows this changes nothing, and the server needs a certificate the system trusts:
     /// WinHTTP takes another root only with its own check of the certificate turned off.
+    ///
+    /// For Framebind's own lab, [outside the version promise](framebind_core#what-is-promised).
     #[cfg(framebind_lab)]
     pub fn with_lab_anchor(self, host_port: &str, der: &'static [u8]) -> HttpsHalf {
         let anchor = crate::lab_anchor::LabAnchor::new(host_port, der);

@@ -195,9 +195,9 @@ fn no_option_turns_a_certificate_check_off() {
     );
 }
 
-/// Windows 10 1809 and 22H2, Windows Server 2022, Windows 11's first and Windows Server 2025; 0 is
-/// a Windows that does not say.
-const BUILDS: [u32; 6] = [0, 17_763, 19_045, 20_348, 22_000, 26_100];
+/// Windows 10 1809, 1909 and 22H2, Windows Server 2022, Windows 11's first and Windows Server 2025;
+/// 0 is a Windows that does not say.
+const BUILDS: [u32; 7] = [0, 17_763, 18_363, 19_045, 20_348, 22_000, 26_100];
 
 fn ways(has_own_pools: bool, has_marks: bool, build: u32) -> Connections {
     Connections {
@@ -218,10 +218,10 @@ fn an_option_keeps_a_write_apart_on_every_windows() {
 
 #[test]
 fn two_sessions_keep_a_write_apart_only_where_it_was_measured() {
-    for build in [20_348, 20_349, 22_000, 26_100] {
+    for build in [19_041, 19_042, 19_045, 20_348, 22_000, 26_100] {
         assert_eq!(kept_apart(ways(false, false, build)), Apart::BySession);
     }
-    for build in [0, 17_763, 19_045, 20_347] {
+    for build in [0, 17_763, 18_362, 18_363, 19_040] {
         assert_eq!(kept_apart(ways(false, false, build)), Apart::Nothing);
     }
 }
@@ -233,35 +233,38 @@ fn only_a_get_keeps_its_connection() {
         for ways in [
             ways(true, false, 0),
             ways(false, true, 0),
-            ways(false, false, 20_348),
+            ways(false, false, 19_041),
         ] {
             assert_eq!(keeps_connection(&task, ways), method == GET, "{method}");
         }
         // A write could be handed a connection left open.
         assert!(
-            !keeps_connection(&task, ways(false, false, 19_045)),
+            !keeps_connection(&task, ways(false, false, 18_363)),
             "{method}"
         );
     }
 }
 
 #[test]
-fn a_write_is_looked_at_where_no_option_is_and_the_reports_were_measured() {
+fn a_write_is_looked_at_where_reports_are_known() {
     for method in [GET, POST, PUT, PATCH, DELETE] {
         let task = task_of(&Wire::new(method));
-        for (build, is_measured) in [
+        for (build, is_known) in [
             (0, false),
             (17_763, true),
-            (18_363, false),
-            (19_045, false),
-            (20_347, false),
+            (18_361, false),
+            (18_362, true),
+            (18_363, true),
+            (19_040, false),
+            (19_041, true),
+            (19_045, true),
             (20_348, true),
             (26_100, true),
         ] {
             for (pools, marks) in [(false, false), (true, false), (false, true)] {
                 let ways = ways(pools, marks, build);
                 let looks = looks_for_a_new_connection(&task, ways);
-                let want = is_measured && method != GET && !pools && !marks;
+                let want = is_known && method != GET && !pools && !marks;
                 assert_eq!(looks, want, "{method} {ways:?}");
                 // Wherever the half keeps a connection, an option or the look guards a write.
                 let keeps = keeps_connection(&task_of(&Wire::new(GET)), ways);

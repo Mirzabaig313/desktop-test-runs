@@ -175,8 +175,8 @@ pub(crate) struct Wire {
     path: String,
     headers: Vec<(&'static str, Vec<u8>)>,
     kept: Vec<&'static str>,
-    connect_timeout_ms: u32,
-    deadline_ms: u32,
+    pub(crate) connect_timeout_ms: u32,
+    pub(crate) deadline_ms: u32,
     max_body_bytes: u32,
     pub(crate) body: Option<Vec<u8>>,
 }

@@ -3,7 +3,7 @@ name: https-once
 # The HTTPS half's writes on Windows: each arrives once and on a connection of its own (the tests of
 # `once`, `given_up`, `other_user` and `winhttp`), then the same with each guard taken away in this
 # copy, where a test has to fail for that reason. The second job asks the older WinHTTPs of Windows 10
-# in containers.
+# in containers, and times a GET of 1 MiB there with its connection kept and not.
 on:
   push:
     paths:
@@ -62,7 +62,7 @@ jobs:
           note() { # title, log
             local said
             local words='^test |Counts|panicked|^error|left:|right:|bytes left|refused in|wrongly|HUNG'
-            said=$(grep -E "$words|given up|kept connection|STOPPED" "$2" | tr -d '\r' |
+            said=$(grep -E "$words|given up|kept connection|median|STOPPED" "$2" | tr -d '\r' |
               cut -c1-700 | head -c 7000) || true
             said="${said//'%'/%25}"
             echo "::notice title=$1::${said//$'\n'/%0A}"
@@ -79,7 +79,11 @@ jobs:
           }
           loopback() { run "$1" "$2" "--test loopback" once:: given_up:: other_user::; }
           # Whether the test $2 ended as $3 in the log $1.
-          ended() { tr -d '\r' <"$1" | grep -A400 "^test $2 " | grep -m1 -oE '(ok|FAILED)$' | grep -qx "$3"; }
+          ended() {
+            local said
+            said=$(tr -d '\r' <"$1" | grep -A400 "^test $2 " | grep -oE '(ok|FAILED)$') || true
+            [ "${said%%$'\n'*}" = "$3" ]
+          }
           # A test that has to fail does so for the reason $5, not for another.
           expect() { # title, log, test, ok or FAILED, reason
             if ! ended "$2" "$3" "$4"; then
@@ -119,8 +123,16 @@ jobs:
           loopback "No option used" "$(log sessions)"
           for test in $all; do expect "No option used" "$(log sessions)" "$test" ok; done
 
+          # A session whose write was given up while it connected is lent again: the next write finds
+          # that connection there.
+          swap $src/winhttp_rules/write_sessions.rs 'ended.is_ok() && spare' 'spare'
+          loopback "No option used and every session kept" "$(log kept)"
+          expect "No option used and every session kept" "$(log kept)" \
+            given_up::a_write_after_one_that_ended_while_it_connected_goes_out FAILED "refused in round"
+          git checkout -- $src/winhttp_rules/write_sessions.rs
+
           # Reads and writes in one session: writes meet kept connections, and the look closes them.
-          swap $src/winhttp/mod.rs 'let session = if on_new || !is_get(task) {' 'let session = if on_new && is_get(task) {'
+          swap $src/winhttp/mod.rs 'let session = if is_again || !is_get(task) {' 'let session = if is_again && is_get(task) {'
           loopback "One session" "$(log one-session)"
           expect "One session" "$(log one-session)" once::no_write_arrives_twice ok
           expect "One session" "$(log one-session)" $own FAILED "writes given up"
@@ -139,8 +151,7 @@ jobs:
           exit "$result"
 
   # Windows Server 2019 is Windows 10 1809; 18363, 19041 and 19042 are Windows 10 1909, 2004 and 20H2.
-  # Their images get no updates any more. In this copy the look runs on every build, which is what is
-  # asked: whether these report each new connection.
+  # Their images get no updates any more. From 19041 on a GET's connection is kept.
   containers:
     strategy:
       fail-fast: false
@@ -166,11 +177,12 @@ jobs:
           "$bun/bun.exe" --version
           cygpath --windows "$bun" >>"$GITHUB_PATH"
 
-      - name: Build, with the look on every build and with none
+      - name: Build, as it is, with no look, and with no connection kept
         run: |
           python="$(command -v python3 || command -v python)"
           probe="$RUNNER_TEMP/probe"
           mkdir -p "$probe"
+          settings=plugins/https/desktop/src/winhttp_rules/settings.rs
           pack() { # cargo's choice of test, name
             local said="$RUNNER_TEMP/pack.log" program
             if ! cargo test --no-run -p framebind-plugin-https-desktop $1 >"$said" 2>&1; then
@@ -180,21 +192,30 @@ jobs:
             program=$(tr -d '\r' <"$said" | sed -n 's/^ *Executable.*(\(.*\))$/\1/p' | tail -1 | tr '\\' '/')
             cp "$program" "$probe/$2.exe"
           }
-          look() { # what stands in for the rule
-            "$python" - plugins/https/desktop/src/winhttp_rules/settings.rs "$1" <<'PY'
+          swap() { # a pattern that matches once, and what stands in for it
+            "$python" - "$settings" "$@" <<'PY'
           import re, sys
-          path, value = sys.argv[1:]
+          path, old, new = sys.argv[1:]
           text = open(path, encoding="utf-8").read()
-          text, count = re.subn(r"let has_reports =[^;]*;", f"let has_reports = {value};", text)
+          text, count = re.subn(old, new, text)
           assert count == 1, count
           open(path, "w", encoding="utf-8").write(text)
           PY
           }
           pack --lib winhttp
-          look true
-          pack "--test loopback" look
-          look false
+          pack "--test loopback" built
+          swap 'let has_reports =[^;]*;' 'let has_reports = false;'
           pack "--test loopback" no-look
+          git checkout -- "$settings"
+          case "${{ matrix.tag }}" in
+            10.0.1904*)
+              pack "--release --test direct" kept
+              # As before Windows 10 kept any: the reads' connections are closed.
+              swap 'FIRST_MEASURED_BUILD: u32 = 19_041;' 'FIRST_MEASURED_BUILD: u32 = 20_348;'
+              pack "--release --test direct" not-kept
+              git checkout -- "$settings"
+              ;;
+          esac
           # Git's openssl finds no configuration of its own under another path.
           printf '[req]\ndistinguished_name = dn\n[dn]\n' >"$probe/openssl.cnf"
           {
@@ -215,8 +236,8 @@ jobs:
           probe="$(cygpath --windows "$RUNNER_TEMP/probe")"
           bun="$(cygpath --windows "$(npm root --global)/bun/bin")"
           say() { # level, title, text
-            local said="${3//'%'/%25}"
-            echo "::$1 title=${{ matrix.tag }}, $2::${said//$'\n'/%0A}"
+            local said="${3//'%'/%25}" title="${2//:/%3A}"
+            echo "::$1 title=${{ matrix.tag }} ${title//,/%2C}::${said//$'\n'/%0A}"
           }
           if ! timeout 1500 docker pull --quiet "$IMAGE" >"$RUNNER_TEMP/pull.log" 2>&1; then
             say error "no image" "$(tail -c 1500 "$RUNNER_TEMP/pull.log")"
@@ -226,7 +247,8 @@ jobs:
             say error "it does not start" "$(tail -c 1500 "$RUNNER_TEMP/ver.log")"
             exit 1
           fi
-          say notice "it runs" "$(tr -d '\r' <"$RUNNER_TEMP/ver.log" | grep -v '^$')"
+          version="$(tr -d '\r' <"$RUNNER_TEMP/ver.log" | grep -v '^$')"
+          # A step shows ten notices at most, so what is asked here is at most ten things.
           # Runs one program for at most six minutes; its log is said, cut off or not. A test that hangs ends
           # its program after four and says where it stood.
           ask() { # title, wanted (ok, a reason to fail, or nothing), program and its filters
@@ -239,7 +261,7 @@ jobs:
               echo "STOPPED after six minutes, last: $(tail -n 1 "$file" | cut -c1-300)" >>"$file"
               timeout 60 docker rm --force ask >/dev/null 2>&1 || true
             fi
-            said=$(grep -E '^test |Counts|panicked|rror|left:|right:|bytes left|refused in|wrongly|WARNING|HUNG|STOPPED' "$file" |
+            said=$(grep -E '^test |Counts|median|panicked|rror|left:|right:|bytes left|refused in|wrongly|WARNING|HUNG|STOPPED|1 MiB, kept connection, time' "$file" |
               tr -d '\r' | cut -c1-700 | head -c 9000) || true
             case "$wanted" in
               "") ;;
@@ -249,15 +271,25 @@ jobs:
             [ "$level" = notice ] || result=1
             say "$level" "$title (wanted: ${wanted:-either})" "$said"
           }
-          ask "WinHTTP tests" ok winhttp.exe winhttp::tests
-          # Each test in a container of its own, so one that hangs takes no other with it. The half keeps
-          # no GET's connection on these builds, so the test that counts them is left out.
-          for test in once::no_write_arrives_twice once::every_write_arrives_on_a_connection_of_its_own \
-            given_up:: other_user::; do
-            ask "the look on, $test" ok look.exe "$test"
-          done
-          # Whether a write is given another user's connection at all: known of Server 2019 alone.
-          wanted=
-          [ "${{ matrix.tag }}" != ltsc2019 ] || wanted="writes on a kept connection"
-          ask "no look" "$wanted" no-look.exe other_user::
+          ask "WinHTTP tests, $version" ok winhttp.exe winhttp::tests
+          # Each test in a container of its own, so one that hangs takes no other with it.
+          tests="once::no_write_arrives_twice once::every_write_arrives_on_a_connection_of_its_own
+            given_up:: other_user::"
+          case "${{ matrix.tag }}" in
+            10.0.1904*)
+              for test in $tests once::ten_reads_use_one_connection_and_ten_writes_ten; do
+                ask "as built, $test" ok built.exe "$test"
+              done
+              # What the separate sessions do alone, with kept reads beside the writes.
+              ask "no look, all of them" ok no-look.exe once:: given_up:: other_user::
+              ask "a GET, half and direct call, its connection kept" "" kept.exe requests::requests_in_turns
+              ask "a GET, half and direct call, the half's not kept" "" not-kept.exe requests::requests_in_turns
+              ;;
+            *)
+              # No GET's connection is kept here, so the test that counts them is left out.
+              for test in $tests; do ask "as built, $test" ok built.exe "$test"; done
+              # A write is given another user's connection here.
+              ask "no look" "writes on a kept connection" no-look.exe other_user::
+              ;;
+          esac
           exit "$result"

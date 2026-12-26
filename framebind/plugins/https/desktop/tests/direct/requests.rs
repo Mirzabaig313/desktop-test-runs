@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
@@ -12,11 +12,12 @@ use framebind_plugin_https_desktop::DEFAULT_CONCURRENCY;
 
 use super::call::Running;
 use super::client::{self, Client};
+use super::memory;
 use super::numbers::{Cost, row, verdict};
 use super::process::{bounded_output, cpu_ms, load, peak_kib, resident_kib};
 use super::server::{Folder, Server};
 use super::wire::{Reply, Wire};
-use super::{Answer, HttpsHalf, KEPT, LONG};
+use super::{Answer, HttpsHalf, KEPT};
 
 const MIB: usize = 1024 * 1024;
 /// Each side's requests of one size, after the warm-up, unless [`COUNT`] names another number.
@@ -156,14 +157,9 @@ impl Clients {
     /// On a thread of its own too, as the half's call.
     fn get_direct(&mut self, place: &Place, path: &str) -> Raw {
         let mut client = self.direct.take().unwrap_or_else(|| Client::new(place));
-        let (done_to, done) = mpsc::channel();
-        thread::scope(|scope| {
-            scope.spawn(move || {
-                let answer = client.get(place, path);
-                let _ = done_to.send((client, answer));
-            });
-        });
-        let (client, answer) = done.recv_timeout(LONG).expect("the direct call returned");
+        // The client's own time limits end a call that hangs.
+        let answer = thread::scope(|scope| scope.spawn(|| client.get(place, path)).join())
+            .expect("the direct call returned");
         if !self.is_fresh {
             self.direct = Some(client);
         }
@@ -175,23 +171,66 @@ fn requests() -> usize {
     std::env::var(COUNT).map_or(REQUESTS, |count| count.parse().expect("a number"))
 }
 
-fn big(bytes: usize) -> String {
-    format!("/big?n={bytes}")
+/// How the server sends a body.
+struct Sent {
+    /// What a row says of it.
+    note: &'static str,
+    /// The server's mode.
+    mode: &'static str,
+    /// The end of the path.
+    query: &'static str,
+    /// Whether the response names the body's length.
+    is_named: bool,
 }
 
-/// The status and the kept headers of an answer whose body is the one the server sends.
-fn head_of_whole(answer: Answer, bytes: usize) -> (u32, Vec<Option<String>>) {
+const NAMED: Sent = Sent {
+    note: "",
+    mode: "serve",
+    query: "",
+    is_named: true,
+};
+const CHUNKED: Sent = Sent {
+    note: ", HTTP/1.1, no length named",
+    mode: "serve",
+    query: "&chunked=1",
+    is_named: false,
+};
+/// The half speaks HTTP/2 on Linux alone.
+#[cfg(target_os = "linux")]
+const HTTP2: Sent = Sent {
+    note: ", HTTP/2, no length named",
+    mode: "http2",
+    query: "",
+    is_named: false,
+};
+#[cfg(target_os = "linux")]
+const EVERY_WAY: [Sent; 3] = [NAMED, CHUNKED, HTTP2];
+#[cfg(target_os = "windows")]
+const EVERY_WAY: [Sent; 2] = [NAMED, CHUNKED];
+
+impl Sent {
+    fn path(&self, bytes: usize) -> String {
+        format!("/big?n={bytes}{}", self.query)
+    }
+}
+
+/// The status and the kept headers of an answer whose body is the one the server sends as `sent`.
+fn head_of_whole(answer: Answer, bytes: usize, sent: &Sent) -> (u32, Vec<Option<String>>) {
     assert_eq!(answer.status, 200);
     assert_eq!(answer.body.len(), bytes);
     assert!(answer.body.iter().all(|&byte| byte == b'a'), "as sent");
     let has = [0, 1, 2].map(|at| answer.kept[at].is_some());
+    assert_eq!(has[0], sent.is_named, "the length is named or not");
     assert!(has[0] || has[1], "a header the server sends is kept");
     assert!(!has[2], "and one it does not send is absent");
     (answer.status, answer.kept)
 }
 
 /// The requests of each side in turns; who goes first changes each time.
-fn in_turns(what: &str, place: &Place, bytes: usize, is_fresh: bool, check: impl Fn(Side, usize)) {
+fn in_turns(mib: usize, place: &Place, sent: &Sent, is_fresh: bool, check: impl Fn(Side, usize)) {
+    let bytes = mib * MIB;
+    let connection = if is_fresh { "new" } else { "kept" };
+    let what = format!("{mib} MiB, {connection} connection{}", sent.note);
     let mut clients = Clients::new(is_fresh);
     let mut costs: [Vec<Cost>; 2] = [Vec::new(), Vec::new()];
     let before = load();
@@ -201,14 +240,14 @@ fn in_turns(what: &str, place: &Place, bytes: usize, is_fresh: bool, check: impl
             order.reverse();
         }
         let heads = order.map(|side| {
-            let (raw, cost) = clients.get(side, place, &big(bytes));
+            let (raw, cost) = clients.get(side, place, &sent.path(bytes));
             check(side, turn);
             if turn >= WARM_UP {
                 costs[side as usize].push(cost);
             }
             // Read and freed before the other side's turn: an answer still held then moves where the
             // allocator puts the next one, and one side alone pays for new pages.
-            head_of_whole(raw.answer(), bytes)
+            head_of_whole(raw.answer(), bytes, sent)
         });
         #[cfg(target_os = "linux")]
         if let Some(direct) = &clients.direct {
@@ -237,17 +276,17 @@ fn compare<T>(what: &str, runs: &[Vec<T>; 2], value: impl Fn(&T) -> f64) {
 #[test]
 #[ignore = "a measurement: needs bun and openssl, and an idle machine"]
 fn requests_in_turns() {
-    println!("{}", client::version());
+    memory::choose();
+    println!("{}, {}", client::version(), memory::choice());
     let server = Server::start();
     let place = Place::of(&server);
-    for mib in [1, 32] {
+    for mib in [1, 8, 32] {
         // A new half on Windows can use a connection another one left.
         if cfg!(target_os = "linux") {
-            let what = format!("{mib} MiB, new connection");
-            in_turns(&what, &place, mib * MIB, true, |_, _| {});
+            in_turns(mib, &place, &NAMED, true, |_, _| {});
         }
-        let what = format!("{mib} MiB, kept connection");
-        in_turns(&what, &place, mib * MIB, false, |_, _| {});
+        in_turns(mib, &place, &NAMED, false, |_, _| {});
+        in_turns(mib, &place, &CHUNKED, false, |_, _| {});
     }
 }
 
@@ -257,12 +296,12 @@ fn requests_in_turns() {
 #[test]
 #[ignore = "a measurement: needs bun and openssl, and an idle machine"]
 fn requests_in_turns_over_http2() {
-    let server = Server::run("http2", &[]);
+    memory::choose();
+    let server = Server::run(HTTP2.mode, &[]);
     let place = Place::of(&server);
-    for mib in [1, 32] {
+    for mib in [1, 8, 32] {
         let numbers = std::cell::RefCell::new([None, None]);
-        let what = format!("{mib} MiB, kept connection, HTTP/2, no length named");
-        in_turns(&what, &place, mib * MIB, false, |side, _| {
+        in_turns(mib, &place, &HTTP2, false, |side, _| {
             // `h2 GET <path> <connection>`: every request of a side on one connection.
             let line = server.next_line();
             let number = line
@@ -311,8 +350,9 @@ fn side_named(name: &str) -> Side {
 #[ignore = "run by requests_peak_memory in a process of its own"]
 fn one_side() {
     let Some(task) = task() else { return };
-    let [side, bytes, port, der] = task.as_slice() else {
-        panic!("a side, a size, a port and a certificate");
+    memory::choose();
+    let [side, bytes, path, port, der] = task.as_slice() else {
+        panic!("a side, a size, a path, a port and a certificate");
     };
     let (side, bytes) = (side_named(side), bytes.parse().expect("a size"));
     let der = fs::read(Path::new(der)).expect("the certificate");
@@ -322,7 +362,7 @@ fn one_side() {
     drop(clients.get(side, &place, "/hello"));
     let before = resident_kib();
     for _ in 0..REQUESTS_ALONE {
-        let (raw, _) = clients.get(side, &place, &big(bytes));
+        let (raw, _) = clients.get(side, &place, path);
         let len = match &raw {
             Raw::Half(reply) => reply.len(),
             Raw::Direct(answer) => answer.body.len(),
@@ -335,11 +375,10 @@ fn one_side() {
 #[test]
 #[ignore = "a measurement: needs bun and openssl, and an idle machine"]
 fn requests_peak_memory() {
-    for (mode, note) in [("serve", ""), ("http2", ", HTTP/2, no length named")] {
-        if mode == "http2" && cfg!(target_os = "windows") {
-            continue;
-        }
-        let server = Server::run(mode, &[]);
+    memory::choose();
+    println!("{}", memory::choice());
+    for sent in &EVERY_WAY {
+        let server = Server::run(sent.mode, &[]);
         #[cfg(target_os = "windows")]
         server.trust();
         let folder = Folder::new();
@@ -352,11 +391,16 @@ fn requests_peak_memory() {
             for turn in 0..PROCESSES * 2 {
                 let side = [Side::Half, Side::Direct][turn % 2];
                 let (bytes, der) = (mib * MIB, der.display());
-                let task = format!("{}|{bytes}|{}|{der}", side.name(), server.port);
+                let task = format!(
+                    "{}|{bytes}|{}|{}|{der}",
+                    side.name(),
+                    sent.path(bytes),
+                    server.port
+                );
                 runs[side as usize].push(alone("requests::one_side", &task));
             }
             for (at, measure) in ["before", "peak", "after"].iter().enumerate() {
-                let what = format!("{mib} MiB{note}, resident {measure}, MiB");
+                let what = format!("{mib} MiB{}, resident {measure}, MiB", sent.note);
                 compare(&what, &runs, |run| run[at] / 1024.0);
             }
         }

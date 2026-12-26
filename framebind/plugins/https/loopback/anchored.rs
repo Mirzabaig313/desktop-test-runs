@@ -163,10 +163,18 @@ fn a_gzip_body_counts_its_decoded_bytes() {
 fn a_body_past_the_cap_answers_too_large() {
     let server = Server::start();
     let half = trusting(&server);
-    let at_cap = Wire::get(server.port, "/big?n=100000").cap(100_000);
-    assert_eq!(Running::send(&half, 1, &at_cap).reply().body.len(), 100_000);
-    let past = Wire::get(server.port, "/big?n=100001").cap(100_000);
-    assert_eq!(Running::send(&half, 2, &past).code(), TOO_LARGE);
+    // With its length named, and with none.
+    for query in ["", "&chunked=1"] {
+        let get = |n: u32| {
+            Wire::get(server.port, &format!("/big?n={n}{query}"))
+                .keep("Content-Length")
+                .cap(100_000)
+        };
+        let at_cap = Running::send(&half, 1, &get(100_000)).reply();
+        assert_eq!(at_cap.kept[0].is_some(), query.is_empty());
+        assert_eq!(at_cap.body, vec![0x61; 100_000], "{query}");
+        assert_eq!(Running::send(&half, 2, &get(100_001)).code(), TOO_LARGE);
+    }
     half.close();
 }
 

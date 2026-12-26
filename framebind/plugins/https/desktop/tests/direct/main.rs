@@ -15,6 +15,9 @@
 //! a process, so a new half does not mean a new connection there. The server's certificate goes
 //! among the trusted roots, as `loopback/trust.rs` says.
 //!
+//! `FRAMEBIND_DIRECT_AS_IN_AN_APP=1` gives both sides an app's allocator (`memory.rs`), and with
+//! `MALLOC_MMAP_THRESHOLD_=1048576` they have an app's memory on Linux.
+//!
 //! `gallery_start` is the desktop gallery's start with and without the half (`start.rs`), and
 //! `load` what making the half costs beside loading libcurl by hand.
 #![cfg(all(framebind_lab, any(target_os = "linux", target_os = "windows")))]
@@ -25,6 +28,7 @@ mod call;
 #[cfg_attr(target_os = "linux", path = "curl.rs")]
 #[cfg_attr(target_os = "windows", path = "winhttp.rs")]
 mod client;
+mod memory;
 mod numbers;
 mod process;
 mod requests;

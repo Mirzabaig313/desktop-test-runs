@@ -27,6 +27,7 @@ use crate::winhttp_rules::settings::{
 };
 use crate::winhttp_rules::steps::{RequestCalls, run};
 use crate::winhttp_rules::text::{target, verb};
+use crate::winhttp_rules::write_sessions::WriteSessions;
 
 /// A hang guard only.
 const LONG: Duration = Duration::from_secs(20);
@@ -206,14 +207,15 @@ fn sessions_through(address: &str) -> Sessions {
     };
     Sessions {
         reads,
-        writes,
+        writes: WriteSessions::new(writes),
         ways,
     }
 }
 
-/// The request of `accepted`, whose server's name is never looked up: the proxy gets it.
+/// The request of `accepted`, whose server's name is never looked up: the proxy gets it. Its
+/// session is the reads', which has the same proxy as the writes' and lives as long as `sessions`.
 fn request_of(sessions: &Sessions, accepted: &Accepted) -> Request {
-    let request = sessions.request(&accepted.task, false);
+    let request = sessions.request(&sessions.reads, &accepted.task, false);
     request.unwrap_or_else(|code| panic!("{code:?}"))
 }
 
@@ -340,15 +342,46 @@ fn a_close_beside_a_request_returns_at_once() {
     assert_eq!(refused, Err(ErrorCode::Io));
 }
 
+/// The session closes before the write's answer, so a slow close would make the answer late.
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn a_write_given_up_while_it_connects_takes_its_session_along() {
+    // Room for a closed port of `::1` before the server's address, which takes an older Windows
+    // half a second.
+    const BOUND_MS: u32 = 2_000;
+    let (port, taken) = silent_server();
+    let transfer = WinHttpTransfer::new();
+    let mut wire = Wire::new(POST);
+    (wire.host, wire.port) = ("localhost", port);
+    (wire.connect_timeout_ms, wire.deadline_ms) = (BOUND_MS, 60_000);
+    let hosts = AllowedHosts::new(&[&format!("localhost:{port}")]).expect("an entry");
+    let accepted = accept(wire.encode().into(), &hosts).unwrap_or_else(|_| panic!("it passes"));
+    let sessions = transfer.sessions().expect("the sessions");
+    assert_eq!(sessions.writes.spares(), 1);
+    for round in 0..3 {
+        let stop = Stop::default();
+        let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &stop);
+        let start = Instant::now();
+        let ended = transfer.perform(&accepted.task, &mut exchange);
+        let late = start
+            .elapsed()
+            .saturating_sub(Duration::from_millis(BOUND_MS.into()));
+        assert_eq!(ended, Err(ErrorCode::Timeout), "round {round}");
+        assert!(late < Duration::from_secs(1), "round {round}: {late:?}");
+        assert_eq!(sessions.writes.spares(), 0, "round {round}");
+        taken.recv_timeout(LONG).expect("WinHTTP connects");
+    }
+}
+
 #[test]
 #[ignore = "calls this machine's WinHTTP"]
 fn this_windows_keeps_writes_apart_as_its_build_says() {
     let ways = Sessions::open().expect("a session").ways;
     let want = match ways.build {
-        // Windows 10, Windows Server 2019 among it.
-        17_763..=19_045 => Apart::Nothing,
-        // Windows Server 2022.
-        20_348 => Apart::BySession,
+        // Windows 10 to 1909, Windows Server 2019 among it.
+        17_763..=18_363 => Apart::Nothing,
+        // Windows 10 from 2004 on, and Windows Server 2022.
+        19_041..=20_348 => Apart::BySession,
         // Windows 11, Windows Server 2025 among it.
         22_000.. => Apart::ByOption,
         other => panic!("no known Windows: build {other}"),
@@ -375,7 +408,8 @@ fn a_new_connection_is_reported_before_the_sending() {
     }
 }
 
-/// Windows Server 2022's ways: neither option, so a write's reports are looked at.
+/// The ways of Windows 10 2004 and Windows Server 2022: neither option, so a write's reports are
+/// looked at.
 const NO_OPTION: Connections = Connections {
     has_own_pools: false,
     has_marks: false,
