@@ -124,6 +124,11 @@ final class GradleFixture {
                 "Cargo.toml",
                 "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n\n"
                         + "[profile.android-dev]\ninherits = \"dev\"\n");
+        // The workspace's own pin. Without it cargo runs the machine's default toolchain, which need
+        // not have the Android targets. The tests run in android/build-logic.
+        Files.copy(
+                new File("../../rust-toolchain.toml").toPath(),
+                new File(root, "rust-toolchain.toml").toPath());
         writeCrate("example-app-android", APP_LIBRARY);
         writeAppLibrary(ENTRY_POINT_SOURCE);
         write("app/framebind-app.properties", VALID_MANIFEST);

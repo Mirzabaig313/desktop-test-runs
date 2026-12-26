@@ -308,6 +308,7 @@ jobs:
       - &windows-line-ends
         # Tests embed and compare files byte for byte.
         name: Check files out as they are
+        shell: bash
         run: git config --global core.autocrlf false
       - *checkout
       - *cargo-cache
