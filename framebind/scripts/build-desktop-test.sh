@@ -61,6 +61,8 @@ for name in RUSTC_WRAPPER FRAMEBIND_FORGE_PLUGIN CARGO_PROFILE_RELEASE_LTO CARGO
   RUSTC_WORKSPACE_WRAPPER FORGE_OPT FORGE_HOME __FORGE_LLVM_CODEGEN; do
   echo "$name=${!name-<unset>}"
 done >"$STUB_LOG/cargo-env"
+# The shaders route's two updates, one line a call: UPDATE_D3D_SHADERS, then UPDATE_D3D_BYTECODE.
+echo "${UPDATE_D3D_SHADERS:--} ${UPDATE_D3D_BYTECODE:--}" >>"$STUB_LOG/cargo-update"
 if [ "$1" = clippy ]; then exit "${CLIPPY_EXIT:-0}"; fi
 triple=""
 profile=debug
@@ -548,6 +550,82 @@ fi
 CLIPPY_EXIT=101 run windows
 expect_status "a clippy finding fails the windows route" 1
 expect_err "a clippy finding fails the windows route" "check failed: clippy on x86_64-pc-windows-msvc (see target/desktop/windows/clippy-x86_64-pc-windows-msvc.log)"
+
+# --- the shaders route: naga, FXC and the manifest, on Windows only --------------------------------
+# A stub FXC logs its folder and arguments and writes the file after -Fo, or exits with FXC_EXIT.
+cat >"$work/bin/fxc.exe" <<'STUB'
+#!/usr/bin/env bash
+printf "%s | %s\n" "${PWD##*/}" "$*" >>"$STUB_LOG/fxc"
+if [ -n "${FXC_EXIT:-}" ]; then exit "$FXC_EXIT"; fi
+while [ $# -gt 0 ]; do
+  if [ "$1" = -Fo ]; then echo DXBC >"$2"; fi
+  shift
+done
+STUB
+chmod +x "$work/bin/fxc.exe"
+shaders="$fb/crates/framebind-render/shaders/d3d"
+mkdir -p "$shaders"
+windows_uname="MINGW64_NT-10.0-26100 x86_64"
+
+for args in "shaders debug" "shaders --check" "shaders --target x86_64-pc-windows-msvc"; do
+  # shellcheck disable=SC2086 # each case is a list of words
+  run $args
+  expect_status "the shaders route takes no argument ($args)" 64
+  expect_no_cargo "the shaders route takes no argument ($args)"
+done
+
+FXC="$work/bin/fxc.exe" run shaders
+expect_status "the shaders route refuses a machine that is not Windows" 2
+expect_err "the shaders route refuses a machine that is not Windows" "error: the shaders route runs on Windows"
+expect_no_cargo "the shaders route refuses a machine that is not Windows"
+
+STUB_UNAME="$windows_uname" WINDOWS_KITS_BIN="$work/no-kits" run shaders
+expect_status "the shaders route needs FXC" 2
+expect_err "the shaders route needs FXC" "error: fxc.exe not found"
+expect_no_cargo "the shaders route needs FXC"
+
+# The SDK's newest version folder for the machine's processor.
+kits="$work/kits"
+mkdir -p "$kits/10.0.19041.0/x64" "$kits/10.0.26100.0/x64" "$kits/10.0.26100.0/arm64"
+for dir in 10.0.19041.0/x64 10.0.26100.0/arm64; do printf 'exit 9\n' >"$kits/$dir/fxc.exe"; done
+cp "$work/bin/fxc.exe" "$kits/10.0.26100.0/x64/fxc.exe"
+: >"$shaders/line.hlsl"
+: >"$shaders/quad_position.hlsl"
+echo old >"$shaders/stale.vs.cso"
+STUB_UNAME="$windows_uname" WINDOWS_KITS_BIN="$kits" run shaders
+expect_status "the shaders route passes" 0
+expect_out "the shaders route passes" "ok fxc line"
+expect_out "the shaders route passes" "ok fxc quad_position"
+expect_out "the shaders route passes" "ok manifest"
+if [ -e "$shaders/stale.vs.cso" ]; then fail "the shaders route deletes the old bytecode"; fi
+for file in line.vs.cso line.ps.cso quad_position.vs.cso quad_position.ps.cso; do
+  if [ ! -f "$shaders/$file" ]; then fail "the shaders route writes $file"; fi
+done
+fxc_log="$(log_of fxc)"
+flags="-nologo -O3 -Ges -Qstrip_debug -Qstrip_priv -Qstrip_reflect"
+for expected in \
+  "d3d | $flags -T vs_4_0 -E vs_main -Fo line.vs.cso line.hlsl" \
+  "d3d | $flags -T ps_4_0 -E fs_main -Fo line.ps.cso line.hlsl" \
+  "d3d | $flags -T vs_4_0 -E vs_main -Fo quad_position.vs.cso quad_position.hlsl" \
+  "d3d | $flags -T ps_4_0 -E fs_main -Fo quad_position.ps.cso quad_position.hlsl"; do
+  if [[ "$fxc_log" != *"$expected"* ]]; then fail "the shaders route runs FXC as '$expected': fxc was '$fxc_log'"; fi
+done
+test_call="test --locked -p framebind-render --test d3d_shaders -- --exact every_hlsl_source_matches_its_manifest_hash"
+if [ "$(grep -c -- "$test_call" "$STUB_LOG/cargo")" != 3 ]; then
+  fail "the shaders route runs the manifest test three times: cargo was '$(log_of cargo)'"
+fi
+if [ "$(log_of cargo-update)" != "$(printf '1 -\n- 1\n- -')" ]; then
+  fail "the shaders route writes the HLSL, then lists the bytecode, then checks: '$(log_of cargo-update)'"
+fi
+
+STUB_UNAME="$windows_uname" FXC="$work/bin/fxc.exe" CARGO_EXIT=101 run shaders
+expect_status "a failing naga step fails the shaders route" 2
+expect_err "a failing naga step fails the shaders route" "error: naga failed (see target/desktop/shaders/naga.log)"
+if [ -e "$STUB_LOG/fxc" ]; then fail "a failing naga step reaches FXC"; fi
+
+STUB_UNAME="$windows_uname" FXC="$work/bin/fxc.exe" FXC_EXIT=1 run shaders
+expect_status "a failing FXC fails the shaders route" 2
+expect_err "a failing FXC fails the shaders route" "error: fxc failed (see target/desktop/shaders/fxc-line-vs.log)"
 
 # --- run-container.sh -----------------------------------------------------------------------------
 run_container

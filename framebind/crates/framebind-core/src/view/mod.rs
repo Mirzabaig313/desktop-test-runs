@@ -217,9 +217,11 @@ pub struct Env {
     /// sets it. Set with [`App::set_window_active`](crate::App::set_window_active).
     pub window_active: Signal<bool>,
     /// Whether the platform blurs what lies behind a surface on this device now, true at start. False
-    /// where the platform says that it does not (a weak GPU, a battery saver); a look then draws
-    /// opaque surfaces in place of its glass. A host whose platform says nothing of it never sets
-    /// it. Set with
+    /// where a host says that it does not; a look then draws opaque surfaces in place of its glass.
+    /// No host of the framework sets it. The framework's glass blurs in the app's own frame and does
+    /// not use the system's blur, so Android's switch for that
+    /// (`WindowManager.isCrossWindowBlurEnabled`) says nothing of it: phone makers turn the switch
+    /// off on phones that can draw this glass. A battery saver is [`Env::power_saving`]. Set with
     /// [`App::set_backdrop_blur_available`](crate::App::set_backdrop_blur_available).
     pub backdrop_blur_available: Signal<bool>,
     /// Whether the platform's clipboard takes the copy of a shown secret, true at start. Where it

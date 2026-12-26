@@ -1,6 +1,7 @@
 //! Rendering for the native UI: the [`Scene`](scene::Scene) display list a frame is drawn
 //! from, its colours and geometry, the GPU instance types, the [`Backend`](backend::Backend)
-//! trait a renderer implements, the Vulkan backend and, on Apple targets, the Metal backend.
+//! trait a renderer implements, the Vulkan backend, on Apple targets the Metal backend and on
+//! Windows the Direct3D 11 backend.
 //!
 //! Units: a scene is in physical pixels, origin at the top left; colours are straight sRGB
 //! [`Rgba`](color::Rgba), converted to linear premultiplied when instances are built.
@@ -23,6 +24,11 @@ pub mod color;
 /// The cost model: [`Scene::cost`](scene::Scene::cost) and the [`FrameCost`](cost::FrameCost)
 /// it returns, area per shader class.
 pub mod cost;
+/// The Direct3D 11 backend (Windows only): [`D3dBackend`](d3d::D3dBackend) draws the scenes of the
+/// position-coordinate shader set and presents them to a window. Other targets build its pure parts
+/// for their tests only.
+#[cfg(any(test, target_os = "windows"))]
+pub mod d3d;
 mod damage;
 mod draw_plan;
 mod frame;

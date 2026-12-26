@@ -265,8 +265,9 @@ impl App {
     }
 
     /// Tells the app whether the platform blurs what lies behind a surface on this device now
-    /// ([`Env::backdrop_blur_available`]): at start and on every change, by a host whose platform
-    /// says so. Only a change writes the signal.
+    /// ([`Env::backdrop_blur_available`], which says why no host of the framework calls this): at
+    /// start and on every change, by a host whose glass depends on the system's blur. Only a change
+    /// writes the signal.
     pub fn set_backdrop_blur_available(&mut self, available: bool) {
         let env = self.env;
         self.rt.enter(|| {

@@ -52,15 +52,6 @@ use crate::manipulation::ManipulationPort;
 use crate::manipulation::win32::Win32Manipulation;
 use crate::messages::ScreenPoint;
 use crate::messages::window::WindowRect;
-use crate::security::win32::{
-    os_build, set_display_affinity, set_title_dark, unwatch_session, watch_session,
-};
-use crate::security::{
-    AFFINITY_REFUSED_LINE, ALLOW_SCREENSHOTS, SESSION_UNWATCHED_LINE, WDA_NONE, display_affinity,
-    sets_title_bar,
-};
-use crate::settings::win32::WindowWatches;
-use crate::settings::{POWER_SETTING_BYTES, end_watches_then};
 use crate::surface::Win32Surface;
 use crate::vsync::clock::SystemClock;
 use crate::vsync::{VsyncNews, VsyncSource};
@@ -169,7 +160,6 @@ impl Window {
     ) -> Result<Window, OpenFailure> {
         let module = window_class().ok_or(OpenFailure::Class)?;
         let at = create_hidden(title, module).ok_or(OpenFailure::Window)?;
-        guard_window(at, errors);
         // Owned from here on: whatever fails or panics below, its drop destroys the window.
         let calls = Win32Calls {
             at: Cell::new(Some(at)),
@@ -177,7 +167,6 @@ impl Window {
             vsync: RefCell::new(None),
             clipboard: Win32Clipboard::new(at.key()),
             manipulation: Win32Manipulation::start(at.hwnd(), errors),
-            watches: RefCell::new(Some(WindowWatches::new(at.key(), &**errors))),
         };
         let nudge = move || post(at, WM_VSYNC);
         let vsync = VsyncSource::start(SystemClock::find(errors), errors.clone(), nudge)
@@ -225,11 +214,6 @@ impl Window {
         self.state.exit_code()
     }
 
-    /// Makes the window's deactivation a move to the background, for an app that asked.
-    pub(crate) fn mask_on_focus_loss(&self, on: bool) {
-        self.state.mask_on_focus_loss(on);
-    }
-
     #[cfg(test)]
     pub(crate) fn window_ref(&self) -> WindowRef {
         self.at
@@ -261,9 +245,6 @@ struct Win32Calls {
     clipboard: Win32Clipboard,
     /// Ended in the close path, before the window is destroyed.
     manipulation: Win32Manipulation,
-    /// The text size's and the energy saver's watches, which post to the window
-    /// (`crate::settings::win32`); ended before it is destroyed.
-    watches: RefCell<Option<WindowWatches>>,
 }
 
 impl WindowCalls for Win32Calls {
@@ -321,22 +302,6 @@ impl WindowCalls for Win32Calls {
         drop(self.vsync.take());
     }
 
-    fn power_setting(&self, lparam: isize) -> Option<[u8; POWER_SETTING_BYTES]> {
-        let mut bytes = [0u8; POWER_SETTING_BYTES];
-        // SAFETY: Windows copies the bytes into `bytes`, which is as long as asked and outlives
-        // the call, and refuses an address that cannot be read. Nothing here reads that address.
-        let copied = unsafe {
-            ReadProcessMemory(
-                GetCurrentProcess(),
-                std::ptr::with_exposed_provenance(lparam.cast_unsigned()),
-                bytes.as_mut_ptr().cast::<c_void>(),
-                POWER_SETTING_BYTES,
-                None,
-            )
-        };
-        copied.ok().map(|()| bytes)
-    }
-
     fn suggested_rect(&self, lparam: isize) -> [i32; 4] {
         let mut rect = RECT::default();
         // SAFETY: Windows copies the bytes into `rect`, which is as long as asked and outlives the
@@ -388,7 +353,7 @@ impl WindowCalls for Win32Calls {
 
     fn destroy(&self) {
         if let Some(at) = self.at.take() {
-            end_watches_then(&self.watches, || destroy(at));
+            destroy(at);
         }
     }
 
@@ -402,14 +367,6 @@ impl WindowCalls for Win32Calls {
 
     fn manipulation(&self) -> &dyn ManipulationPort {
         &self.manipulation
-    }
-
-    fn set_title_dark(&self, dark: bool) {
-        if let Some(at) = self.at.get()
-            && sets_title_bar(os_build())
-        {
-            let _ = set_title_dark(at.hwnd(), dark);
-        }
     }
 }
 
@@ -591,22 +548,8 @@ pub(super) fn set_outer_size(at: WindowRef, width_px: i32, height_px: i32) {
     let _ = unsafe { SetWindowPos(at.hwnd(), None, 0, 0, width_px, height_px, keep) };
 }
 
-/// What a window gets before it is ever shown (desktop spec §14.1, §14.6): it is kept out of
-/// captures, and the session's lock messages come to it. A refusal writes its line on `errors`.
-fn guard_window(at: WindowRef, errors: &Log) {
-    let affinity = display_affinity(os_build(), ALLOW_SCREENSHOTS);
-    if affinity != WDA_NONE && !set_display_affinity(at.hwnd(), affinity) {
-        errors(AFFINITY_REFUSED_LINE);
-    }
-    if !watch_session(at.hwnd()) {
-        errors(SESSION_UNWATCHED_LINE);
-    }
-}
-
-/// Destroys the window, which runs its procedure; on the thread that made it. The session's
-/// messages end first.
+/// Destroys the window, which runs its procedure; on the thread that made it.
 fn destroy(at: WindowRef) {
-    unwatch_session(at.hwnd());
     // SAFETY: the window is this thread's and not destroyed: `Win32Calls::destroy`, the one
     // caller, takes it once. Its client is gone (`WindowState::close_with`) or was never made, so
     // nothing draws into it.

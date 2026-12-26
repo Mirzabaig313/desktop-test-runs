@@ -27,9 +27,6 @@ use crate::fonts::system_fonts;
 use crate::held_backend::Release;
 use crate::input::win32::take_mouse_as_pointer;
 use crate::input::{FIELD_KEYS, WindowsInput};
-use crate::security::win32::{leave_heap_out_of_crash_dumps, os_build};
-use crate::security::{ALLOW_SCREENSHOTS, CRASH_HEAP_LINE, start_lines};
-use crate::settings::Readings;
 use crate::wake::WakeLatch;
 use crate::window::adapter::{ClientCalls, DriverClient};
 use crate::window::win32::{Window, WindowRef, declare_dpi_awareness, tell_start_failure};
@@ -91,14 +88,6 @@ pub(crate) fn run_window(
     if !take_mouse_as_pointer() {
         errors(MOUSE_NOT_POINTER_LINE);
     }
-    for line in start_lines(os_build(), ALLOW_SCREENSHOTS) {
-        errors(line);
-    }
-    // Before the app is built, so every secret buffer is locked and no crash dump has the heap.
-    framebind_host::page_lock::install(&**errors);
-    if !leave_heap_out_of_crash_dumps() {
-        errors(CRASH_HEAP_LINE);
-    }
     // The first value here, so it ends after everything else.
     let _apartment = Apartment::enter(errors);
     let failed = |code| Ended {
@@ -117,7 +106,6 @@ pub(crate) fn run_window(
     let waits = Rc::new(waits);
     let order = StartOrder::new(config.renderer().backend_preference(), lab_backend);
     let fling = config.fling_curve();
-    let masks_on_focus_loss = config.masks_on_focus_loss();
     let Some(core) = start_core(fonts, errors, config) else {
         return failed(START_REFUSED_EXIT_CODE);
     };
@@ -139,7 +127,6 @@ pub(crate) fn run_window(
         errors(LOOP_FAILED_LINE);
         return failed(LOOP_FAILED_EXIT_CODE);
     };
-    window.mask_on_focus_loss(masks_on_focus_loss);
     if checking {
         window.check_in(CHECK_POLL_MS);
     }
@@ -231,10 +218,6 @@ impl ClientCalls<WindowRef> for Win32Calls {
     fn cpu_ticks(&self) -> Option<u64> {
         let (kernel_100ns, user_100ns) = process_times()?;
         cpu_ticks_of(kernel_100ns, user_100ns)
-    }
-
-    fn read_settings(&self) -> Readings {
-        crate::settings::win32::read()
     }
 }
 

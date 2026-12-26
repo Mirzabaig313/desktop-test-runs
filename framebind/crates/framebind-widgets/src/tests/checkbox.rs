@@ -225,7 +225,7 @@ fn a_disabled_checkbox_ignores_touch() {
         let mut f = fixture(kind);
         disable(&mut f);
         f.app.tap(&find());
-        assert_eq!(*f.changes.borrow(), [], "{kind:?}");
+        assert_eq!(*f.changes.borrow(), [false; 0], "{kind:?}");
         assert!(f.app.node(&find()).disabled, "{kind:?}");
     }
 }
@@ -238,7 +238,7 @@ fn a_disabled_checkbox_ignores_enter_and_space() {
     assert!(!key(&mut f.app, Key::Enter));
     assert!(!key(&mut f.app, Key::Char(' ')));
     assert!(!key(&mut f.app, Key::Tab), "nothing to focus");
-    assert_eq!(*f.changes.borrow(), []);
+    assert_eq!(*f.changes.borrow(), [false; 0]);
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn a_disabled_checkbox_refuses_the_accessibility_click() {
         !f.app.accessibility_action(&find(), Action::Click),
         "refused"
     );
-    assert_eq!(*f.changes.borrow(), []);
+    assert_eq!(*f.changes.borrow(), [false; 0]);
 }
 
 #[test]

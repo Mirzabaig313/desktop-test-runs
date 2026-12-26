@@ -2,6 +2,7 @@
 # Build and check the gallery for a desktop OS (desktop spec section 17.3).
 # Usage: build-desktop.sh linux|windows [debug|release] [--target <triple>] [--check] [--allow-screenshots]
 #        [--codegen forge|llvm] [--exec <path>]
+#        build-desktop.sh shaders
 #   linux      cargo build -p framebind-gallery-desktop (--target x86_64-unknown-linux-gnu or
 #              aarch64-unknown-linux-gnu; default the machine's own), then readelf -d on the binary:
 #              every NEEDED library is on allowed_libraries below, because the host loads the rest
@@ -34,6 +35,19 @@
 #              -D warnings and the function limits (CLIPPY_CONF_DIR=lints), for
 #              x86_64-pc-windows-msvc and aarch64-pc-windows-msvc, or for the --target given. It
 #              builds and runs nothing; the Windows build and run wait for the Windows PC.
+#   shaders    on Windows only (Git Bash, as on GitHub's Windows machine, whose Windows SDK has FXC):
+#              writes the Direct3D 11 shaders of crates/framebind-render/shaders/d3d/. It regenerates
+#              each <name>.hlsl with naga (the test every_hlsl_source_matches_its_manifest_hash of
+#              framebind-render's tests/d3d_shaders/ with UPDATE_D3D_SHADERS=1, which also writes their
+#              lines of manifest.txt), deletes the
+#              folder's .cso files, compiles each .hlsl twice with FXC for Shader Model 4.0, which
+#              feature level 10_0 and every level above run: the vertex stage into <name>.vs.cso
+#              (fxc -T vs_4_0 -E vs_main) and the pixel stage into <name>.ps.cso (-T ps_4_0 -E
+#              fs_main), each with -O3 -Ges -Qstrip_debug -Qstrip_priv -Qstrip_reflect, then lists
+#              the bytecode in manifest.txt (the same test with UPDATE_D3D_BYTECODE=1) and runs the
+#              test as it is. FXC is the FXC variable's path, else the newest fxc.exe of the Windows
+#              SDK for the machine's processor (x64 or arm64) under
+#              C:\Program Files (x86)\Windows Kits\10\bin. It takes no other argument.
 #   --allow-screenshots  local test builds only; a release build refuses it. Linux has nothing to
 #              set (spec section 14.1). The windows route only type-checks, so it has nothing to
 #              set either.
@@ -44,6 +58,7 @@ set -euo pipefail
 
 usage() {
   echo "usage: $0 linux|windows [debug|release] [--target <triple>] [--check] [--allow-screenshots] [--codegen forge|llvm] [--exec <path>]" >&2
+  echo "       $0 shaders" >&2
   exit 64
 }
 
@@ -59,6 +74,12 @@ windows_crates=(-p framebind-render -p framebind-text -p framebind-core -p frame
   -p framebind-plugin-connectivity-desktop -p framebind-plugin-file-picker-desktop
   -p framebind-plugin-demo-desktop -p framebind-plugin-live-update-desktop)
 
+# The Direct3D 11 shaders' folder, and the test that writes, lists and checks it.
+shader_dir=crates/framebind-render/shaders/d3d
+shader_test=every_hlsl_source_matches_its_manifest_hash
+# FXC's options for both stages: optimised, strict, with no debug, private or reflection data.
+fxc_flags=(-nologo -O3 -Ges -Qstrip_debug -Qstrip_priv -Qstrip_reflect)
+
 # Whether $1 can be the program of an entry's Exec key: an absolute path of printable ASCII, the
 # characters of a value of type string, with no = (the specification forbids it) and no % (GLib looks
 # the program up before it turns %% into %, so it finds none).
@@ -69,8 +90,9 @@ is_exec_path() {
 
 if [ $# -lt 1 ]; then usage; fi
 route="$1"
-case "$route" in linux | windows) ;; *) usage ;; esac
+case "$route" in linux | windows | shaders) ;; *) usage ;; esac
 shift
+if [ "$route" = shaders ] && [ $# -gt 0 ]; then usage; fi
 profile=debug
 if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then
   case "$1" in debug | release) profile="$1" ;; *) usage ;; esac
@@ -115,6 +137,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$route:$target" in
+  shaders:) ;;
   linux: | linux:x86_64-unknown-linux-gnu | linux:aarch64-unknown-linux-gnu) ;;
   windows: | windows:x86_64-pc-windows-msvc | windows:aarch64-pc-windows-msvc) ;;
   *) usage ;;
@@ -433,8 +456,62 @@ check_windows() {
   if [ "$allow_screenshots" = 1 ]; then echo "screenshots: nothing to set (the windows route only type-checks)"; fi
 }
 
-if [ "$route" = linux ]; then
-  build_linux
-else
-  check_windows
-fi
+# The newest fxc.exe of the Windows SDK for the machine's processor, or the FXC variable's path; empty
+# when there is none. The SDK's version folders (10.0.<build>.0) sort by build.
+find_fxc() {
+  local arch=x64 kits dir found=""
+  if [ -n "${FXC:-}" ]; then
+    printf '%s\n' "$FXC"
+    return
+  fi
+  case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; esac
+  kits="${WINDOWS_KITS_BIN:-/c/Program Files (x86)/Windows Kits/10/bin}"
+  for dir in "$kits"/10.*/"$arch"; do
+    if [ -f "$dir/fxc.exe" ]; then found="$dir/fxc.exe"; fi
+  done
+  printf '%s\n' "$found"
+}
+
+# The shaders route: naga's HLSL, FXC's bytecode and the manifest, then the manifest test.
+build_shaders() {
+  local fxc hlsl name stage profile entry
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) ;;
+    *)
+      echo "error: the shaders route runs on Windows, where the Windows SDK has FXC" >&2
+      exit 2
+      ;;
+  esac
+  fxc="$(find_fxc)"
+  if [ -z "$fxc" ] || [ ! -f "$fxc" ]; then
+    echo "error: fxc.exe not found (the Windows SDK's, or the FXC variable's)" >&2
+    exit 2
+  fi
+  UPDATE_D3D_SHADERS=1 cargo test --locked -p framebind-render --test d3d_shaders -- --exact "$shader_test" \
+    >"$out_dir/naga.log" 2>&1 || tool_failed naga
+  rm -f "$shader_dir"/*.cso
+  for hlsl in "$shader_dir"/*.hlsl; do
+    if [ ! -f "$hlsl" ]; then check_failed "naga wrote no HLSL into $shader_dir"; fi
+    name="$(basename "$hlsl" .hlsl)"
+    for stage in vs ps; do
+      profile="${stage}_4_0"
+      entry=vs_main
+      if [ "$stage" = ps ]; then entry=fs_main; fi
+      (cd "$shader_dir" && "$fxc" "${fxc_flags[@]}" -T "$profile" -E "$entry" -Fo "$name.$stage.cso" "$name.hlsl") \
+        >"$out_dir/fxc-$name-$stage.log" 2>&1 || tool_failed "fxc-$name-$stage"
+    done
+    echo "ok fxc $name"
+  done
+  UPDATE_D3D_BYTECODE=1 cargo test --locked -p framebind-render --test d3d_shaders -- --exact "$shader_test" \
+    >"$out_dir/bytecode.log" 2>&1 || tool_failed bytecode
+  cargo test --locked -p framebind-render --test d3d_shaders -- --exact "$shader_test" \
+    >"$out_dir/manifest.log" 2>&1 || check_failed "the manifest test (see $rel_out/manifest.log)"
+  echo "ok manifest"
+  echo "written: $shader_dir/*.hlsl, *.vs.cso, *.ps.cso, manifest.txt"
+}
+
+case "$route" in
+  linux) build_linux ;;
+  windows) check_windows ;;
+  shaders) build_shaders ;;
+esac

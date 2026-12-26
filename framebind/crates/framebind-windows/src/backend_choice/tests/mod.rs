@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+#[cfg(not(target_os = "windows"))]
 use std::num::NonZero;
 use std::rc::Rc;
 
@@ -9,6 +10,7 @@ use framebind_render::geometry::Size;
 use framebind_render::renderer_config::{BackendPreference, RendererConfig};
 
 use super::*;
+#[cfg(not(target_os = "windows"))]
 use crate::surface::Win32Surface;
 
 #[cfg(target_os = "windows")]
@@ -253,19 +255,21 @@ fn each_render_error_has_a_fixed_kind() {
 }
 
 /// A surface whose handles name no window: the tests below never reach `create`.
+#[cfg(not(target_os = "windows"))]
 #[expect(
     unsafe_code,
     reason = "a surface over made-up handles, for answers that never use them"
 )]
 fn surface() -> Win32Surface {
     let handle = NonZero::new(1).expect("1 is not 0");
-    // SAFETY: `Win32Surface::new`'s duty starts at the first `create` call, which no test here
-    // makes: the Direct3D arms never touch the surface.
+    // SAFETY: `Win32Surface::new`'s duty starts at the first `create` or `d3d_backend` call, which
+    // no test here makes: off Windows the Direct3D arms never touch the surface.
     unsafe { Win32Surface::new(handle, handle) }
 }
 
+#[cfg(not(target_os = "windows"))]
 #[test]
-fn direct3d_and_warp_are_not_built() {
+fn direct3d_and_warp_are_not_built_off_windows() {
     let size = Size { w: 64, h: 64 };
     let config = RendererConfig::new();
     for choice in [D3D, WARP] {

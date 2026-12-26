@@ -7,6 +7,9 @@ name: tool windows
 on:
   push:
     paths-ignore:
+      - "tools/shaders-request"
+      - ".github/workflows/shaders.yml"
+      - "shaders-out/**"
       - ".github/workflows/picture.yml"
       - ".github/workflows/probe.yml"
       - "tools/picture.*"

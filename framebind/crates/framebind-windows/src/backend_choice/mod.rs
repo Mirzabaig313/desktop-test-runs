@@ -14,8 +14,9 @@
 //! [`StartOrder`] keeps its place, so a backend whose first frame fails is given up with
 //! [`StartOrder::fall_back`], which drops it before it makes the next one: a window takes one swap
 //! chain at a time, and Direct3D's flip model refuses a second. A backend is made by
-//! [`make_backend`]. Direct3D 11 is not built, so both of its kinds answer [`Refusal::NotBuilt`],
-//! and a machine without a working Vulkan driver starts nothing.
+//! [`make_backend`]: on Windows the Direct3D 11 backend on the GPU's adapter or on WARP, each its own
+//! entry of the order, and Vulkan. Off Windows, where nothing makes a window, both Direct3D kinds
+//! answer [`Refusal::NotBuilt`].
 
 use framebind_host::lab_property::BackendChoice;
 use framebind_host::render_thread::error_kind;
@@ -45,7 +46,14 @@ const VULKAN_FIRST: &[BackendChoice] = &[
 /// Why a backend did not start.
 #[derive(Debug)]
 pub(crate) enum Refusal {
-    /// The backend is not in this build: Direct3D 11 and WARP.
+    /// The backend is not in this build: Direct3D 11 and WARP off Windows.
+    #[cfg_attr(
+        all(target_os = "windows", not(test)),
+        expect(
+            dead_code,
+            reason = "a Windows build makes both Direct3D kinds; only its tests' fakes refuse so"
+        )
+    )]
     NotBuilt,
     /// Every backend of the order was tried already.
     NoneLeft,
@@ -131,7 +139,7 @@ impl StartOrder {
         not(test),
         expect(
             dead_code,
-            reason = "the window gives up no backend after its start: Direct3D 11 is not built"
+            reason = "the window gives up no backend after its start: no first frame's failure reaches the order"
         )
     )]
     pub(crate) fn fall_back<B>(
@@ -178,18 +186,31 @@ const fn name(choice: BackendChoice) -> &'static str {
 }
 
 /// The backend `choice` for the window of `surface`, at `size`, with what the app asked of the
-/// renderer. Direct3D 11 and WARP are [`Refusal::NotBuilt`] and never touch the surface.
+/// renderer: `Direct3D11` is the Direct3D 11 backend on the GPU's adapter (`D3dDevice::Hardware`),
+/// `Warp` the same backend on WARP (`D3dDevice::Warp`); neither falls back to the other. Off
+/// Windows both are [`Refusal::NotBuilt`] and never touch the surface.
 pub(crate) fn make_backend(
     choice: BackendChoice,
     surface: &Win32Surface,
     size: Size,
     config: &RendererConfig,
 ) -> Result<Box<dyn RenderBackend>, Refusal> {
-    match choice {
-        BackendChoice::Vulkan => match surface.vulkan_backend(size, config) {
-            Ok(backend) => Ok(Box::new(backend)),
-            Err(error) => Err(Refusal::Render(error)),
-        },
-        BackendChoice::Direct3D11 | BackendChoice::Warp => Err(Refusal::NotBuilt),
-    }
+    let made: Result<Box<dyn RenderBackend>, RenderError> = match choice {
+        BackendChoice::Vulkan => surface
+            .vulkan_backend(size, config)
+            .map(|backend| Box::new(backend) as Box<dyn RenderBackend>),
+        #[cfg(target_os = "windows")]
+        BackendChoice::Direct3D11 | BackendChoice::Warp => {
+            let device = match choice {
+                BackendChoice::Warp => framebind_render::d3d::D3dDevice::Warp,
+                _ => framebind_render::d3d::D3dDevice::Hardware,
+            };
+            surface
+                .d3d_backend(device, size, config)
+                .map(|backend| Box::new(backend) as Box<dyn RenderBackend>)
+        }
+        #[cfg(not(target_os = "windows"))]
+        BackendChoice::Direct3D11 | BackendChoice::Warp => return Err(Refusal::NotBuilt),
+    };
+    made.map_err(Refusal::Render)
 }

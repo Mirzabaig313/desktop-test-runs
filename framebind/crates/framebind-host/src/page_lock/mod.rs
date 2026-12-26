@@ -32,27 +32,10 @@ use framebind_text::PageLock;
 mod posix;
 #[cfg(any(target_os = "android", target_vendor = "apple", target_os = "linux"))]
 pub use posix::{Constants, PosixKernel, install, page_size_and_limit};
-#[cfg(target_os = "windows")]
-mod windows;
-#[cfg(target_os = "windows")]
-pub use windows::{Installed, WindowsKernel, install};
 
 /// The most pages the host keeps locked at once, however high `RLIMIT_MEMLOCK` is set. A
 /// request past it is refused whole and the buffer works unlocked.
 pub(crate) const MAX_LOCKED_PAGES: usize = 64;
-
-/// The bytes the Windows page lock may hold: `MAX_LOCKED_PAGES` pages of `page_size` once the
-/// working set was raised by as much, else 0, which refuses every lock.
-#[cfg_attr(
-    not(any(test, target_os = "windows")),
-    expect(dead_code, reason = "the Windows page lock's limit, and its test")
-)]
-pub(crate) fn lockable_bytes(raised: bool, page_size: usize) -> u64 {
-    if !raised {
-        return 0;
-    }
-    (MAX_LOCKED_PAGES as u64).saturating_mul(page_size as u64)
-}
 
 /// What a limit of `limit_bytes` (`RLIMIT_MEMLOCK`'s soft value, or `u64::MAX` for none) comes
 /// to in the log line: fixed words and a number, never an address.

@@ -23,3 +23,10 @@ crates/framebind-cli/src/create/templates/**/*.jar binary
 # a drift test compares the two, so both stay LF on a checkout with `core.autocrlf` (every file
 # of the shell is text).
 apple/FramebindHost/** text eol=lf
+
+# The Direct3D 11 shaders' HLSL and manifest are compared with naga's output and hashed by
+# `every_hlsl_source_matches_its_manifest_hash`, so they stay LF on a checkout with
+# `core.autocrlf`; FXC's bytecode is binary.
+crates/framebind-render/shaders/d3d/*.hlsl text eol=lf
+crates/framebind-render/shaders/d3d/manifest.txt text eol=lf
+crates/framebind-render/shaders/d3d/*.cso binary

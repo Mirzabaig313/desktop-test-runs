@@ -737,6 +737,18 @@ pub extern "C" fn framebind_host_set_display(host: i64, flags: u32) -> bool {
     })
 }
 
+/// Whether the window looks like the one the user works in: on the Mac, whether it is the app's key
+/// or main window. A host starts with true. True when it changed, and then a frame is wanted; false
+/// for no change and for a handle that names no host.
+#[unsafe(no_mangle)]
+pub extern "C" fn framebind_host_set_window_active(host: i64, active: bool) -> bool {
+    guarded("framebind_host_set_window_active", false, || {
+        host_of(host)
+            .as_deref_mut()
+            .is_some_and(|host| host.set_window_active(active))
+    })
+}
+
 /// The colour of the page for the dark or light theme, as red, green, blue and alpha bytes from the
 /// top byte down; 0 for a handle that names no host.
 #[unsafe(no_mangle)]

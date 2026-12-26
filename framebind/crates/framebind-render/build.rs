@@ -2,7 +2,9 @@
 //! the app; `src/shaders/mod.rs` embeds the words written here. On Apple targets it
 //! also writes `<name>.metal` (MSL) for the position-coordinate shaders, which
 //! `src/metal/pipelines.rs` embeds, and for the glass pass's shaders (the blur, the backdrop
-//! variants and the glass surface).
+//! variants and the glass surface). On Windows targets it writes `d3d_bytecode.rs`, the table of the
+//! Direct3D 11 bytecode checked in under `shaders/d3d/`, which `src/d3d/shaders.rs` embeds: no
+//! shader is compiled here for Direct3D.
 
 use std::env;
 use std::fs;
@@ -68,6 +70,15 @@ mod backdrop;
 mod msl;
 #[path = "shaders/slots.rs"]
 mod slots;
+
+// The Direct3D 11 shaders' names and folder; the backend and the test that writes their HLSL include
+// the same file.
+#[path = "shaders/hlsl.rs"]
+#[expect(
+    dead_code,
+    reason = "the build reads the names and the folder; the composition serves the backend's test"
+)]
+mod hlsl;
 
 const ENTRY_POINTS: [(&str, ShaderStage, &str); 2] = [
     ("vs_main", ShaderStage::Vertex, "vert"),
@@ -160,6 +171,41 @@ fn main() {
         write_msl(&prelude_of, &blur_common, shader_dir, &out_dir);
         write_picture_msl(&common, shader_dir, &out_dir);
     }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        write_d3d_bytecode(&out_dir);
+    }
+}
+
+/// Writes `d3d_bytecode.rs`: for each of [`hlsl::HLSL_SHADERS`], `(name, vertex, pixel)` with each
+/// stage's bytecode (`shaders/d3d/<name>.vs.cso`, `<name>.ps.cso`) as `Some(include_bytes!(..))`, or
+/// `None` for a stage with no file, as before the `shaders` route of `scripts/build-desktop.sh` first
+/// ran: the backend then refuses to start, and the build still type-checks. The bytes are
+/// FXC's, made on a Windows machine; the integration test `every_hlsl_source_matches_its_manifest_hash`
+/// (`tests/d3d_shaders/`) holds each file to the manifest.
+fn write_d3d_bytecode(out_dir: &Path) {
+    let crate_dir = env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo");
+    let folder = PathBuf::from(crate_dir).join(hlsl::HLSL_FOLDER);
+    let stage = |name: &str, suffix: &str| {
+        let path = folder.join(format!("{name}.{suffix}.cso"));
+        if path.is_file() {
+            // `{:?}` writes the path as a Rust string literal, with its backslashes escaped.
+            format!("Some(include_bytes!({path:?}))")
+        } else {
+            "None".to_owned()
+        }
+    };
+    let mut table = String::from("[\n");
+    for name in hlsl::HLSL_SHADERS {
+        let row = format!(
+            "    ({name:?}, {}, {}),\n",
+            stage(name, "vs"),
+            stage(name, "ps")
+        );
+        table.push_str(&row);
+    }
+    table.push_str("]\n");
+    let out = out_dir.join("d3d_bytecode.rs");
+    fs::write(&out, table).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
 }
 
 /// The MSL options: version 2.4 and where each resource of the position shaders and of the glass

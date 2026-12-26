@@ -1,6 +1,6 @@
 //! How the app is used and shown, through the exports: the control density, the display settings
-//! (Reduce Transparency, Increase Contrast, power saving) and the page colour before the first
-//! frame.
+//! (Reduce Transparency, Increase Contrast, power saving), the active window and the page colour
+//! before the first frame.
 
 use framebind_core::Density;
 
@@ -142,6 +142,58 @@ fn power_saving_flag_clears_with_the_others() {
     framebind_host_destroy(host);
 }
 
+#[test]
+fn window_active_reaches_env_once() {
+    let (host, signals) = display_host();
+    assert!(read(host, signals.window_active), "true at the start");
+    take_lines();
+    assert!(
+        !framebind_host_set_window_active(host, true),
+        "the start value is no change"
+    );
+    assert!(
+        !host_of(host).expect("a live host").core_mut().frame_due,
+        "and wants no frame"
+    );
+    for active in [false, true] {
+        assert!(framebind_host_set_window_active(host, active));
+        assert_eq!(read(host, signals.window_active), active);
+        {
+            let mut live = host_of(host).expect("a live host");
+            assert!(live.core_mut().frame_due, "a change wants a frame");
+            live.core_mut().frame_due = false;
+        }
+        assert_eq!(
+            lines_of(LOG_INFO),
+            vec![format!("window_active={active}")],
+            "one line, the value only"
+        );
+        assert!(
+            !framebind_host_set_window_active(host, active),
+            "the same value is no change"
+        );
+        assert!(
+            !host_of(host).expect("a live host").core_mut().frame_due,
+            "and wants no frame"
+        );
+        assert!(lines_of(LOG_INFO).is_empty(), "and logs nothing");
+    }
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn window_active_refuses_a_dead_handle() {
+    let host = new_host();
+    framebind_host_destroy(host);
+    take_lines();
+    for handle in [0, host] {
+        for active in [false, true] {
+            assert!(!framebind_host_set_window_active(handle, active));
+        }
+    }
+    assert!(take_lines().is_empty(), "a refusal logs nothing");
+}
+
 /// The page colours `AppMode::PageColors` gives: unequal channels, so a wrong byte order or a
 /// swapped theme shows.
 const PAGE_LIGHT: u32 = 0xC9_CA_CB_FF;
@@ -215,10 +267,12 @@ fn repeated_settings_and_page_color_allocate_nothing() {
     let (host, _signals) = display_host();
     assert!(framebind_host_set_density(host, DENSITY_COMPACT));
     assert!(framebind_host_set_display(host, DISPLAY_INCREASE_CONTRAST));
+    assert!(framebind_host_set_window_active(host, false));
     assert_eq!(
         heap::ops_here(|| {
             framebind_host_set_density(host, DENSITY_COMPACT);
             framebind_host_set_display(host, DISPLAY_INCREASE_CONTRAST);
+            framebind_host_set_window_active(host, false);
         }),
         0,
         "a repeat of what is set"

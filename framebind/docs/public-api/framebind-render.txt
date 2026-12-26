@@ -112,6 +112,14 @@ cost/mod.rs: Scene::cost_for
 cost/mod.rs: struct ClassCost
 cost/mod.rs: struct FrameCost
 cost/mod.rs: use self::glass::GlassCost
+d3d/backend.rs: D3dBackend::is_software
+d3d/backend.rs: D3dBackend::new
+d3d/backend.rs: D3dDevice::Hardware
+d3d/backend.rs: D3dDevice::Warp
+d3d/backend.rs: enum D3dDevice
+d3d/backend.rs: struct D3dBackend
+d3d/mod.rs: use self::backend::D3dBackend
+d3d/mod.rs: use self::backend::D3dDevice
 geometry.rs: Rect.h
 geometry.rs: Rect.w
 geometry.rs: Rect.x
@@ -184,6 +192,7 @@ instances/mod.rs: struct ShadowInstance
 lib.rs: mod backend
 lib.rs: mod color
 lib.rs: mod cost
+lib.rs: mod d3d
 lib.rs: mod geometry
 lib.rs: mod instances
 lib.rs: mod metal
@@ -354,6 +363,9 @@ scene/picture.rs: Picture.texture
 scene/picture.rs: Picture.uv
 scene/picture.rs: Scene::push_picture
 scene/picture.rs: struct Picture
+testing/d3d.rs: Renderer::draw
+testing/d3d.rs: Renderer::new
+testing/d3d.rs: struct Renderer
 testing/metal/mod.rs: Renderer::draw
 testing/metal/mod.rs: Renderer::forget_glass_backdrops
 testing/metal/mod.rs: Renderer::frame_report
@@ -367,6 +379,7 @@ testing/mod.rs: InstanceData.pictures
 testing/mod.rs: InstanceData.quads
 testing/mod.rs: InstanceData.shadows
 testing/mod.rs: fn instances
+testing/mod.rs: mod d3d
 testing/mod.rs: mod metal
 testing/mod.rs: mod reference
 testing/mod.rs: struct InstanceData

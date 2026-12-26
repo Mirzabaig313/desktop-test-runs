@@ -18,6 +18,11 @@ pub mod reference;
 #[cfg(target_vendor = "apple")]
 pub mod metal;
 
+/// The Direct3D 11 renderer for tests and tools (Windows): draws a [`Scene`] off-screen on the GPU's
+/// adapter or on WARP and reads the image back.
+#[cfg(target_os = "windows")]
+pub mod d3d;
+
 /// GPU-ready instance arrays; colors are linear premultiplied.
 pub struct InstanceData {
     /// The shadows, in push order.

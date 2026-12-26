@@ -1,0 +1,59 @@
+name: shaders
+
+# Compiles the Direct3D 11 shaders with FXC from the runner's Windows SDK (scripts/build-desktop.sh
+# shaders) and commits what it writes to shaders-out/ on the same branch, for the development
+# repository to take back. It starts only when tools/shaders-request changes; its commit carries
+# [skip ci], so it starts no other workflow.
+on:
+  push:
+    paths:
+      - "tools/shaders-request"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shaders-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      # rustup reads the channel, components and targets of framebind/rust-toolchain.toml.
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: Compile the shaders
+        run: |
+          status=0
+          scripts/build-desktop.sh shaders > "$RUNNER_TEMP/shaders.log" 2>&1 || status=$?
+          echo "::notice title=Shaders (exit $status)::$(tail -30 "$RUNNER_TEMP/shaders.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit "$status"
+
+      - name: Commit what was written
+        run: |
+          rm -rf ../shaders-out
+          mkdir -p ../shaders-out
+          cp crates/framebind-render/shaders/d3d/*.cso crates/framebind-render/shaders/d3d/manifest.txt ../shaders-out/
+          (cd ../shaders-out && sha256sum * > SHA256SUMS)
+          echo "::notice title=Shaders written::$(cd ../shaders-out && ls | tr '\n' ' ')"
+          cd ..
+          git config user.name Mirzabaig313
+          git config user.email 63796476+Mirzabaig313@users.noreply.github.com
+          git add shaders-out
+          git commit -m "shaders-out: FXC output of $(cut -d= -f2 SOURCE | head -1 | cut -c1-12) [skip ci]"
+          git push origin HEAD:${GITHUB_REF_NAME}

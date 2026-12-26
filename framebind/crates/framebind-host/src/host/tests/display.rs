@@ -1,8 +1,9 @@
 //! What the platform tells the core about how the app is used and shown: the control density,
-//! Reduce Transparency and Increase Contrast reach `Env` and want a frame only on a change, and
-//! the page colour the platform shows before the first frame.
+//! Reduce Transparency, Increase Contrast and the active window reach `Env` and want a frame only on a
+//! change, and the page colour the platform shows before the first frame.
 
 use super::*;
+use crate::testing::Call;
 use framebind_core::{Density, Rgba};
 use framebind_widgets::{DEFAULT_LOOK, Look, LookInput, Theme, set_look};
 
@@ -12,6 +13,7 @@ struct Seen {
     density: Signal<Density>,
     reduce_transparency: Signal<bool>,
     increase_contrast: Signal<bool>,
+    window_active: Signal<bool>,
 }
 
 /// A host whose root keeps the signals of `Env` that the settings write.
@@ -26,6 +28,7 @@ fn settings_host() -> (TestHost, Seen) {
                 density: env.density,
                 reduce_transparency: env.reduce_transparency,
                 increase_contrast: env.increase_contrast,
+                window_active: env.window_active,
             }));
             cx.element()
         }
@@ -79,6 +82,81 @@ fn equal_display_setting_wants_no_frame() {
         !read(&mut host, seen.reduce_transparency),
         "each setting is its own"
     );
+}
+
+#[test]
+fn window_active_reaches_env_once() {
+    let (mut host, seen) = settings_host();
+    assert!(read(&mut host, seen.window_active), "true at the start");
+    assert!(!host.core.window_active(true), "the start value");
+    assert!(host.core.window_active(false), "a change wants a frame");
+    assert!(!read(&mut host, seen.window_active));
+    assert!(!host.core.window_active(false), "the same again");
+    assert!(host.core.window_active(true));
+    assert!(read(&mut host, seen.window_active));
+}
+
+const ACTIVE_PAGE: Rgba = Rgba(10, 200, 10, 255);
+const INACTIVE_PAGE: Rgba = Rgba(200, 10, 10, 255);
+
+/// A root whose background, the frame's clear colour, names `Env::window_active`.
+fn window_page() -> AppConfig {
+    AppConfig::new(|| {
+        |cx: &mut BuildCx| {
+            let env = cx.env();
+            let e = cx.element();
+            cx.bind_visual(e, move || {
+                let page = if env.window_active.get() {
+                    ACTIVE_PAGE
+                } else {
+                    INACTIVE_PAGE
+                };
+                framebind_core::Visual::default().background(page)
+            });
+            e
+        }
+    })
+}
+
+#[test]
+fn window_active_is_kept_over_a_lost_surface() {
+    let (mut host, probe, _) = attached_with(window_page());
+    let mut frame = 0;
+    let mut page = |host: &mut TestHost, probe: &Probe| {
+        frame += 1;
+        draw(host, probe, frame).1.clear
+    };
+    assert_eq!(page(&mut host, &probe), ACTIVE_PAGE);
+    assert!(host.core.window_active(false));
+    assert_eq!(page(&mut host, &probe), INACTIVE_PAGE, "redrawn in a frame");
+
+    host.detach();
+    let (fake, probe) = FakeBackend::new();
+    host.attach(Box::new(fake), SIZE);
+    assert_eq!(
+        page(&mut host, &probe),
+        INACTIVE_PAGE,
+        "on the new surface too"
+    );
+    assert!(!host.core.window_active(false), "still what was sent");
+}
+
+/// The end of a session's glass is the backend's (`framebind-render`, `glass/session`). All that a
+/// backend hears of the signal is the next scene.
+#[test]
+fn window_active_reaches_the_backend_only_as_a_scene() {
+    let (mut host, probe, _) = attached_with(window_page());
+    let take_calls = || std::mem::take(&mut *probe.calls.lock().expect("calls lock"));
+    draw(&mut host, &probe, 0);
+    take_calls();
+    for (n, (active, clear)) in [(false, INACTIVE_PAGE), (true, ACTIVE_PAGE)]
+        .into_iter()
+        .enumerate()
+    {
+        host.core.window_active(active);
+        draw(&mut host, &probe, n as i64 + 1);
+        assert_eq!(take_calls(), [Call::Draw { clear, uploads: 0 }]);
+    }
 }
 
 /// The page colours of this test's `AppConfig::with_page_colors`: unequal channels, so a swapped

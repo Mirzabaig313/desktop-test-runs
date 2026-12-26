@@ -24,7 +24,7 @@ use crate::glass::session::{
     GLASS_BUDGET_FRAMES, GLASS_BUDGET_NS, MetalFamilies, ToldTimes, WARN_GLASS_BUDGET,
     WARN_GLASS_GPU,
 };
-use crate::scene::Scene;
+use crate::scene::{Glass, GlassLens, GlassRim, Scene};
 use crate::testing::reference::{ReferenceAtlases, render};
 
 /// An A13, the floor.
@@ -142,6 +142,73 @@ fn a_spent_budget_zeroes_and_draws_fallbacks() {
     limit(&mut renderer, FLOOR);
     draw_fallbacks(&mut renderer, "a new limit", page(1));
     assert_eq!(warned(&mut renderer), []);
+}
+
+/// A page with one more bar: glass with a lens, as in an active window, or with none, as in an
+/// inactive one, or the solid surface of a platform that blurs nothing.
+fn page_with_bar(lens: bool, solid: bool) -> Scene {
+    let mut scene = Page::new().scene();
+    let curve = if lens { 12.0 } else { 0.0 };
+    scene.push_glass(Glass {
+        bounds: Rect {
+            x: 30.0,
+            y: 200.0,
+            w: 200.0,
+            h: 48.0,
+        },
+        radii: [24.0; 4],
+        fallback: BLUE,
+        border_width: 0.0,
+        border: BLUE,
+        blur_px: 12.0,
+        sharp_px: 0.0,
+        tone: [0.1, 0.8, 0.0, 1.0],
+        mix: [0.0; 2],
+        lens: GlassLens {
+            band_px: curve,
+            curve_px: curve,
+            blur_share: 1.0,
+        },
+        rim: GlassRim {
+            line: [0.0; 2],
+            glow: [0.0; 2],
+            line_px: 0.0,
+            glow_px: 0.0,
+            side_power: 1.0,
+            floor: 0.0,
+        },
+        fallback_only: solid,
+        opacity: 1.0,
+    });
+    scene
+}
+
+/// `Env::window_active` and `Env::backdrop_blur_available` change the scene and nothing else
+/// (`framebind-host`: `window_active_reaches_the_backend_only_as_a_scene`), so no change of them
+/// brings the session's glass back.
+#[test]
+fn no_window_or_blur_state_brings_the_glass_back() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    limit(&mut renderer, FLOOR);
+    let glass_frames = draw_up_to_the_switch(&mut renderer, &pages());
+    draw_fallbacks(
+        &mut renderer,
+        "the switch",
+        &pages()[glass_frames as usize % 2],
+    );
+    renderer.core.timing.told_glass = Some(ToldTimes::steady(BUDGET_KEPT));
+    for (what, lens, solid) in [
+        ("active", true, false),
+        ("inactive", false, false),
+        ("active again", true, false),
+        ("no blur", true, true),
+        ("blur again", true, false),
+        ("blur again, inactive", false, false),
+    ] {
+        draw_fallbacks(&mut renderer, what, &page_with_bar(lens, solid));
+    }
 }
 
 #[test]

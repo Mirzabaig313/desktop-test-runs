@@ -1,6 +1,8 @@
-//! The start order on a real window: Direct3D 11 is not built, so the default order gives it up
-//! and starts Vulkan, which draws cleared frames into the window. On GitHub's Windows machine
-//! that is SwiftShader, a Vulkan driver on the CPU, under the system's Vulkan loader.
+//! The start order on a real window: the default order starts Direct3D 11 on the GPU's adapter,
+//! and an app that prefers Vulkan starts Vulkan; each draws cleared frames into the window. On
+//! GitHub's Windows machine the adapter is the Basic Render Driver, which draws on the CPU, and
+//! Vulkan is SwiftShader, a Vulkan driver on the CPU, under the system's Vulkan loader. A build
+//! with no Direct3D bytecode fails the Direct3D test (`render_error` names `Unsupported`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -73,22 +75,45 @@ fn cleared() -> FramePacket {
 }
 
 #[test]
+fn vulkan_presents_cleared_frames_in_a_window() {
+    let order = StartOrder::new(BackendPreference::Vulkan, None);
+    let lines = ["render_backend=Vulkan"];
+    presents_cleared_frames("framebind-vulkan", order, BackendChoice::Vulkan, &lines);
+}
+
+#[test]
+fn direct3d_presents_cleared_frames_in_a_window() {
+    let order = StartOrder::new(BackendPreference::Default, None);
+    let lines = ["render_backend=Direct3D11"];
+    presents_cleared_frames(
+        "framebind-direct3d",
+        order,
+        BackendChoice::Direct3D11,
+        &lines,
+    );
+}
+
+/// Opens a window titled `title`, starts a backend for it with `order`, which must start `choice`
+/// and log `expected` (its `render_` lines), and presents cleared frames until the window closes.
 #[expect(
     unsafe_code,
     reason = "the window's surface, for a backend the client drops"
 )]
-fn vulkan_presents_cleared_frames_in_a_window() {
+fn presents_cleared_frames(
+    title: &str,
+    mut order: StartOrder,
+    choice: BackendChoice,
+    expected: &[&str],
+) {
     let _alone = crate::window::one_at_a_time::real_window();
     assert!(declare_dpi_awareness(), "the process has another awareness");
     let waits = Rc::new(Waits::new().unwrap_or_else(|| panic!("no event or no timer")));
     let (recorded, log) = recording_log();
     let log: Log = Arc::new(log);
-    // As the start does: the window's thread is a single-threaded apartment (COM and WinRT).
-    let _apartment = crate::start::win32::Apartment::enter(&log).expect("an apartment");
     let seen = Rc::new(RefCell::new(Seen::default()));
     let slot = Rc::new(RefCell::new(None));
     let (client_seen, client_slot) = (Rc::clone(&seen), Rc::clone(&slot));
-    let window = Window::open("framebind-vulkan", &waits, &log, |_| {
+    let window = Window::open(title, &waits, &log, |_| {
         Box::new(Client {
             seen: client_seen,
             backend: client_slot,
@@ -106,7 +131,6 @@ fn vulkan_presents_cleared_frames_in_a_window() {
     // window is destroyed only after `close` returned (`WindowState::close`).
     let surface = unsafe { window.window_ref().surface() };
     let config = RendererConfig::new();
-    let mut order = StartOrder::new(BackendPreference::Default, None);
     // Each refusal's full error goes into the failure message only (never into a line), so a run on
     // a machine without a working driver says which part refused.
     let refusals = RefCell::new(Vec::new());
@@ -130,7 +154,7 @@ fn vulkan_presents_cleared_frames_in_a_window() {
             lines(&recorded)
         )
     });
-    assert_eq!(started.choice, BackendChoice::Vulkan);
+    assert_eq!(started.choice, choice);
     let mut backend = started.backend;
     for _ in 0..FRAMES {
         let drawn = backend.draw(cleared());
@@ -148,10 +172,7 @@ fn vulkan_presents_cleared_frames_in_a_window() {
             .into_iter()
             .filter(|line| line.starts_with("render_"))
             .collect::<Vec<_>>(),
-        [
-            "render_fallback=Direct3D11 reason=NotBuilt",
-            "render_backend=Vulkan"
-        ]
+        expected
     );
     // Every frame is presented. A draw skips its present only on a fence or acquire timeout,
     // which warns (no warning is allowed below), or for a window of no size or a new one, which

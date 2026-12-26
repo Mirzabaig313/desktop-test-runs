@@ -47,6 +47,7 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 000000000000979c T _framebind_host_set_device
 00000000000095c8 T _framebind_host_set_display
 0000000000007514 T _framebind_host_set_wake
+0000000000009604 T _framebind_host_set_window_active
 0000000000009624 T _framebind_host_submitted_frames
 0000000000006910 T _framebind_host_take_request
 0000000000006964 T _framebind_host_text_view

@@ -6,7 +6,7 @@ rust-version.workspace = true
 # No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
 # only the crates that inherit it.
 license.workspace = true
-description = "The renderer of Framebind: the scene display list, the GPU instance types, the Vulkan backend and, on Apple targets, the Metal backend."
+description = "The renderer of Framebind: the scene display list, the GPU instance types, the Vulkan backend, on Apple targets the Metal backend and on Windows the Direct3D 11 backend."
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "renderer", "vulkan", "metal", "gpu"]
@@ -61,6 +61,18 @@ objc2-quartz-core = { workspace = true, features = [
   "objc2-metal",
 ] }
 
+# The Direct3D 11 backend: this table holds `windows` for Windows targets only (D-SCOPE-11), so no
+# other target builds it; `scripts/check-target-deps.sh` checks the two Linux targets. Each feature
+# is a module of bindings, with the calls that need it.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = [
+  "Win32_Foundation",          # HWND, HANDLE, HMODULE, the results and CloseHandle
+  "Win32_Graphics_Direct3D",   # the feature levels, driver types and the primitive topology
+  "Win32_Graphics_Direct3D11", # the device, its context, the resources, shaders, states and queries
+  "Win32_Graphics_Dxgi",       # the factory, the adapters, the swap chain and its waitable object
+  "Win32_Graphics_Dxgi_Common", # the formats and the sample count
+] }
+
 [features]
 # The glass pass: the glass plan, its shaders, the reference's pass and Metal's. `Kind::Glass`, `GlassInstance` and
 # `Scene::push_glass` exist in every build. Without the feature, and on Vulkan with it, each glass surface is drawn as its
@@ -71,7 +83,8 @@ glass = []
 naga = { workspace = true, features = ["wgsl-in", "spv-out", "msl-out"] }
 
 [dev-dependencies]
-naga = { workspace = true, features = ["wgsl-in"] }
+# `hlsl-out`: the test that writes `shaders/d3d/*.hlsl` and checks each against its WGSL.
+naga = { workspace = true, features = ["wgsl-in", "hlsl-out"] }
 
 [lints]
 workspace = true
