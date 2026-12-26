@@ -1,0 +1,169 @@
+name: https-once
+
+# The HTTPS half's writes on Windows: each arrives once and on a connection of its own (the tests of
+# `once`, `other_user` and `winhttp`), then the same with each guard taken away in this copy, where the
+# tests have to say so. The last step runs them on the WinHTTP of Windows 10 1809.
+on:
+  push:
+    paths:
+      - ".github/workflows/https-once.yml"
+      - "framebind/plugins/https/desktop/**"
+      - "framebind/plugins/https/loopback/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: https-once-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      FRAMEBIND_LOOPBACK_ROOTS: machine
+      RUSTFLAGS: "--cfg framebind_lab"
+    defaults:
+      run:
+        shell: bash
+        working-directory: framebind
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          npm install --global --no-fund --no-audit bun@1.5.0
+          # The tests start bun by name, which finds a program and not npm's script.
+          bun="$(npm root --global)/bun/bin"
+          "$bun/bun.exe" --version
+          cygpath --windows "$bun" >>"$GITHUB_PATH"
+
+      - name: The tests, then each break
+        run: |
+          python="$(command -v python3 || command -v python)"
+          result=0
+          note() { # title, log
+            local said
+            said=$(grep -E '^test |: Counts|Connections \{|panicked|^error|on_kept|left:|right:|bytes left' "$2" | tr -d '\r' | cut -c1-900 | head -c 9000)
+            said="${said//'%'/%25}"
+            echo "::notice title=$1::${said//$'\n'/%0A}"
+          }
+          once() { # log
+            cargo test -p framebind-plugin-https-desktop --test loopback -- \
+              --ignored --nocapture --test-threads=1 once:: other_user:: >"$1" 2>&1 || true
+          }
+          # The test's program in "$1", with no C runtime library to look for, as $2 for the container.
+          pack() { # cargo's choice of test, name
+            local said="$RUNNER_TEMP/pack.log" program
+            RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static" CARGO_TARGET_DIR="$RUNNER_TEMP/static" \
+              cargo test --no-run -p framebind-plugin-https-desktop $1 >"$said" 2>&1 || cat "$said"
+            program=$(tr -d '\r' <"$said" | sed -n 's/^ *Executable.*(\(.*\))$/\1/p' | tail -1 | tr '\\' '/')
+            mkdir -p "$RUNNER_TEMP/probe"
+            cp "$program" "$RUNNER_TEMP/probe/$2.exe" || result=1
+          }
+          # Whether the test $2 ended as $3 in the log $1.
+          ended() { tr -d '\r' <"$1" | grep -A400 "^test $2 " | grep -m1 -oE '(ok|FAILED)$' | grep -qx "$3"; }
+          expect() { # title, log, test, ok or FAILED
+            if ! ended "$2" "$3" "$4"; then
+              echo "::error title=$1::$3 did not end as $4"
+              result=1
+            fi
+          }
+          log() { echo "$RUNNER_TEMP/$1.log"; }
+
+          cargo test -p framebind-plugin-https-desktop --lib winhttp::tests -- \
+            --ignored --nocapture --test-threads=1 >"$(log winhttp)" 2>&1 || result=1
+          note "WinHTTP tests" "$(log winhttp)"
+          all="once::no_write_arrives_twice once::every_write_arrives_on_a_connection_of_its_own
+            once::ten_reads_use_one_connection_and_ten_writes_ten
+            other_user::no_write_goes_out_on_a_connection_of_another_user
+            other_user::no_write_goes_out_on_a_connection_of_another_user_that_reads_meanwhile"
+          if [ "${{ matrix.image }}" = windows-2022 ]; then
+            pack --lib winhttp
+            pack "--test loopback" whole
+          fi
+          once "$(log whole)"
+          note "As built" "$(log whole)"
+          for test in $all; do expect "As built" "$(log whole)" "$test" ok; done
+
+          # One line of a source file changed, which must be there once.
+          swap() {
+            "$python" - "$@" <<'PY'
+          import sys
+          path, old, new = sys.argv[1:]
+          text = open(path, encoding="utf-8").read()
+          assert text.count(old) == 1, (path, old, text.count(old))
+          open(path, "w", encoding="utf-8").write(text.replace(old, new))
+          PY
+          }
+          src=plugins/https/desktop/src
+
+          # As on a Windows with neither option, which Server 2025 has: the two sessions alone.
+          swap $src/winhttp_rules/settings.rs 'Ok(set(&own_pool).is_ok())' '{ let _ = own_pool; Ok(false) }'
+          swap $src/winhttp/mod.rs 'has_marks: knows_marks(&writes),' 'has_marks: knows_marks(&writes) && false,'
+          once "$(log sessions)"
+          note "No option used" "$(log sessions)"
+          for test in $all; do expect "No option used" "$(log sessions)" "$test" ok; done
+
+          # Reads and writes in one session: writes meet kept connections, and the look has to close them.
+          swap $src/winhttp/mod.rs 'let session = if on_new || !is_get(task) {' 'let session = if on_new && is_get(task) {'
+          once "$(log one-session)"
+          note "One session" "$(log one-session)"
+          expect "One session" "$(log one-session)" once::no_write_arrives_twice ok
+          expect "One session" "$(log one-session)" once::every_write_arrives_on_a_connection_of_its_own FAILED
+
+          # And no look: writes go out on kept connections.
+          swap $src/winhttp_rules/settings.rs '!is_get(task) && kept_apart(ways) != Apart::ByOption' '!is_get(task) && kept_apart(ways) != Apart::ByOption && false'
+          once "$(log no-look)"
+          note "One session and no look" "$(log no-look)"
+          expect "One session and no look" "$(log no-look)" once::every_write_arrives_on_a_connection_of_its_own FAILED
+          if [ "${{ matrix.image }}" = windows-2022 ]; then pack "--test loopback" no-look; fi
+          exit "$result"
+
+      # Windows Server 2019 has the WinHTTP of Windows 10 1809, where sessions share their connections: a
+      # write can be given one that another user of WinHTTP left open, and the look has to close it. With
+      # no look the same test has to fail. The test that counts the reads' connections is left out: the
+      # half keeps none there.
+      - name: The tests in a container of Windows Server 2019
+        if: ${{ !cancelled() && matrix.image == 'windows-2022' }}
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $image = "mcr.microsoft.com/windows/servercore:ltsc2019"
+          $probe = "$env:RUNNER_TEMP\probe"
+          $bun = Join-Path (npm root --global) "bun\bin"
+          # Git's openssl finds no configuration of its own under another path.
+          Set-Content -Encoding ascii "$probe\openssl.cnf" "[req]`ndistinguished_name = dn`n[dn]"
+          docker pull --quiet $image
+          $result = 0
+          function Run($name, $program, $wanted) {
+            $all = "set PATH=C:\bun;C:\git\usr\bin;C:\git\mingw64\bin;C:\Windows\System32&& " +
+              "set FRAMEBIND_LOOPBACK_ROOTS=machine&& set OPENSSL_CONF=C:\probe\openssl.cnf&& " +
+              "C:\probe\$program --ignored --nocapture --test-threads=1"
+            $said = docker run --rm --isolation=hyperv -v "${probe}:C:\probe" -v "${bun}:C:\bun" `
+              -v "C:\Program Files\Git:C:\git" $image cmd /c $all 2>&1 | ForEach-Object { "$_" }
+            $said | Out-Host
+            $ended = ($said | Select-String "^test result: (ok|FAILED)" | Select-Object -Last 1)
+            $ended = if ($ended) { $ended.Matches[0].Groups[1].Value } else { "no result" }
+            $text = ($said | Where-Object { $_ -match "^test |Counts|panicked|error|left:|right:|bytes left|WARNING" }) -join "`n"
+            $text = $text.Substring(0, [Math]::Min(9000, $text.Length)).Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A")
+            $level = if ($ended -eq $wanted) { "notice" } else { "error" }
+            Write-Output "::$level title=Server 2019, ${name}: $ended, wanted $wanted::$text"
+            if ($ended -ne $wanted) { $script:result = 1 }
+          }
+          Run "WinHTTP tests" "winhttp.exe winhttp::tests" "ok"
+          Run "as built" "whole.exe once:: other_user:: --skip ten_reads" "ok"
+          Run "no look" "no-look.exe other_user::" "FAILED"
+          exit $result

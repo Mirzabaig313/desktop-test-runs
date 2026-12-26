@@ -186,7 +186,7 @@ pub(crate) const GET: u8 = 0;
 pub(crate) const POST: u8 = 1;
 const PUT: u8 = 2;
 const PATCH: u8 = 3;
-const DELETE: u8 = 4;
+pub(crate) const DELETE: u8 = 4;
 
 impl Wire {
     /// A `method` request to `api.example.com` on port 443 for `/a`, with the vectors' default

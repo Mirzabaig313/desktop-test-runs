@@ -48,6 +48,10 @@ mod untrusted;
 mod anchored;
 #[cfg(all(framebind_lab, target_os = "linux"))]
 mod http2;
+#[cfg(framebind_lab)]
+mod once;
+#[cfg(all(framebind_lab, target_os = "windows"))]
+mod other_user;
 #[cfg(all(framebind_lab, target_os = "linux"))]
 mod sent;
 #[cfg(target_os = "windows")]

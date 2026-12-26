@@ -11,9 +11,10 @@ pub(crate) const INCORRECT_STATE: u32 = 12_019;
 pub(crate) const INTERNAL: u32 = 12_004;
 
 /// The errors of a kept connection that its server closed as a request went out on it, with no
-/// answer: `ERROR_WINHTTP_CONNECTION_ERROR` (12030) and `ERROR_WINHTTP_INVALID_SERVER_RESPONSE`
-/// (12152), which Windows Server 2025 gives where 2022 sends the request again by itself.
-pub(crate) const UNANSWERED: [u32; 2] = [12_030, 12_152];
+/// answer: `ERROR_WINHTTP_CONNECTION_ERROR` (12030), `ERROR_WINHTTP_INVALID_SERVER_RESPONSE` (12152)
+/// and `ERROR_WINHTTP_OPERATION_CANCELLED` (12017), which Windows Server 2025 gives for a connection
+/// that is reset as the request goes out.
+pub(crate) const UNANSWERED: [u32; 3] = [12_030, 12_152, 12_017];
 
 /// No server or proxy was reached: `ERROR_WINHTTP_NAME_NOT_RESOLVED` (12007),
 /// `ERROR_WINHTTP_CANNOT_CONNECT` (12029), and the errors of the search for a proxy:

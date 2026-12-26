@@ -120,10 +120,16 @@ impl Server {
 
     /// The same server with a certificate for `host`.
     pub fn run_named(mode: &str, args: &[&str], host: &str) -> Server {
+        Server::run_script(SCRIPT, mode, args, host)
+    }
+
+    /// The server of `source`, a script that starts as `server.ts` does: with the certificate's
+    /// file, the key's, `mode` and `args`, and a first line that names its port.
+    pub fn run_script(source: &str, mode: &str, args: &[&str], host: &str) -> Server {
         let folder = Folder::new();
         let der = certificate_for(&folder, "server", host);
         let script = folder.path().join("server.ts");
-        fs::write(&script, SCRIPT).expect("the server script");
+        fs::write(&script, source).expect("the server script");
         let mut child = Command::new("bun")
             .arg(&script)
             .arg(folder.path().join("server.pem"))

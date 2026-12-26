@@ -88,9 +88,13 @@
 //!   `Connection: close` where the connection is not kept. There is no `User-Agent`. A kept
 //!   `Content-Length` or `Content-Encoding` can be missing after a body WinHTTP decoded.
 //! - **A request with a body is sent once.** WinHTTP gets the body piece by piece and never has it
-//!   to send again; every method but `GET` goes out on a new connection that is closed after; and a
-//!   request that goes out again all the same, once all of it was out, is `HttpsError::Io`. A
-//!   `GET`'s connection is kept only on a Windows that can keep a write off it.
+//!   to send again; every method but `GET` goes through a session of its own and asks for a
+//!   connection that is closed after; and a request that goes out again all the same, once all of it
+//!   was out, is `HttpsError::Io`.
+//! - **Kept connections.** A `GET`'s connection is kept from Windows 11 and Windows Server 2022 on; on
+//!   Windows 10 every request makes a connection. On Windows 10 and Server 2022 a write that WinHTTP
+//!   would send on a kept connection is closed before it goes out and is `HttpsError::Io`. On
+//!   Windows 10 that can happen when another library of the app uses WinHTTP with the same server.
 //! - **A body cut short** of its `Content-Length` is `HttpsError::Io`. A chunked body, one WinHTTP
 //!   decoded and one that ends with its connection have no length to compare: the half has
 //!   WinHTTP's word alone that they are whole.

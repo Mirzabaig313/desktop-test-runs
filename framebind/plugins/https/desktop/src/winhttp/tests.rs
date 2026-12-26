@@ -15,13 +15,16 @@ use framebind_plugin_https::platform::{Accepted, AllowedHosts, ErrorCode, accept
 use windows::Win32::Networking::WinHttp;
 use windows::core::PCWSTR;
 
-use super::handle::Handle;
+use super::handle::{Handle, windows_build};
 use super::request::{Context, Request, knows_marks, open_handles};
 use super::{Sessions, Slot, WinHttpTransfer, open_with};
 use crate::engine::{Exchange, Stop, Transfer};
-use crate::tests::{GET, POST, Wire, task_of};
+use crate::tests::{DELETE, GET, POST, Wire, task_of};
 use crate::winhttp_rules::progress::Bounds;
-use crate::winhttp_rules::settings::{Role, Setting, request_settings, set_session};
+use crate::winhttp_rules::settings::{
+    Apart, Connections, FIRST_MEASURED_BUILD, Role, Setting, kept_apart, request_settings,
+    set_session,
+};
 use crate::winhttp_rules::steps::{RequestCalls, run};
 use crate::winhttp_rules::text::{target, verb};
 
@@ -187,13 +190,17 @@ fn sessions_through(address: &str) -> Sessions {
         let has_own_pool = set.unwrap_or_else(|code| panic!("{code:?}"));
         (session, has_own_pool)
     };
-    let (reads, _) = open();
-    let (writes, has_own_pool) = open();
-    let has_marks = knows_marks(&reads);
+    let (reads, reads_apart) = open();
+    let (writes, writes_apart) = open();
+    let ways = Connections {
+        has_own_pools: reads_apart && writes_apart,
+        has_marks: knows_marks(&writes),
+        build: windows_build(),
+    };
     Sessions {
         reads,
-        writes: has_own_pool.then_some(writes),
-        has_marks,
+        writes,
+        ways,
     }
 }
 
@@ -324,4 +331,64 @@ fn a_close_beside_a_request_returns_at_once() {
     let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &late);
     let refused = transfer.perform(&accepted.task, &mut exchange);
     assert_eq!(refused, Err(ErrorCode::Io));
+}
+
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn this_windows_keeps_connections() {
+    let sessions = Sessions::open().expect("a session");
+    let (ways, apart) = (sessions.ways, kept_apart(sessions.ways));
+    assert!(ways.build >= 17_763, "the oldest supported: {ways:?}");
+    assert_eq!(
+        apart != Apart::Nothing,
+        ways.has_own_pools || ways.has_marks || ways.build >= FIRST_MEASURED_BUILD,
+        "{ways:?}"
+    );
+}
+
+/// The write is one that WinHTTP was never seen to give a kept connection, so its new connection is
+/// hidden from the look. The proxy stands for the server: the first bytes that could leave are its
+/// `CONNECT`.
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn a_write_with_no_new_connection_is_closed_before_its_bytes() {
+    let mut empty = Wire::new(DELETE);
+    empty.host = "api.example.com";
+    let hosts = AllowedHosts::new(&["api.example.com"]).expect("an entry");
+    let empty = accept(empty.encode().into(), &hosts).unwrap_or_else(|_| panic!("it passes"));
+    for accepted in [accepted_write(), empty] {
+        for round in 0..50 {
+            let (address, heads) = refusing_proxy(407);
+            let mut sessions = sessions_through(&address);
+            sessions.ways = Connections {
+                has_own_pools: false,
+                has_marks: false,
+                build: FIRST_MEASURED_BUILD,
+            };
+            let mut request = request_of(&sessions, &accepted);
+            let context = request.context_for_test();
+            let (progress, stop) = (request.progress(), Stop::default());
+            progress.hide_new_connections();
+            let bounds = Bounds::starting_now(&accepted.task);
+            let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &stop);
+            let start = Instant::now();
+            let ended = run(
+                &mut request,
+                &progress,
+                &bounds,
+                &accepted.task,
+                &mut exchange,
+            );
+            assert_eq!(ended, Err(ErrorCode::Io), "round {round}");
+            assert!(start.elapsed() < LONG, "at once, not at a bound");
+            drop(request);
+            wait_for_the_end_of(&context);
+            // The proxy hands over an empty head when the connection closes with no byte.
+            let head = heads.recv_timeout(Duration::from_millis(500));
+            assert!(
+                head.as_ref().is_ok_and(String::is_empty) || head.is_err(),
+                "round {round}, bytes left: {head:?}"
+            );
+        }
+    }
 }

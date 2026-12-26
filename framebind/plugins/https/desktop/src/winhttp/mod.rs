@@ -2,7 +2,8 @@
 //! request at a time on each pool thread.
 //!
 //! Every call of WinHTTP is made on the pool thread of its request; WinHTTP's own threads only
-//! report through the callback in `request`. A cancel and the close never touch a request: they
+//! report through the callback in `request`, which closes a request in one case: a write that is about
+//! to go out on a kept connection. A cancel and the close never touch a request: they
 //! wake its pool thread, which closes the request and returns. The sessions
 //! are closed by whoever lets go of them last, the host's close or the last request.
 
@@ -17,9 +18,11 @@ use windows::Win32::Networking::WinHttp;
 use windows::core::PCWSTR;
 
 use crate::engine::{Exchange, Stack, Transfer};
-use crate::winhttp_rules::settings::{Connections, is_get, keeps_connection, set_session};
+use crate::winhttp_rules::settings::{
+    Connections, is_get, keeps_connection, looks_for_a_new_connection, set_session,
+};
 use crate::winhttp_rules::steps::run_task;
-use handle::Handle;
+use handle::{Handle, windows_build};
 use request::{Request, knows_marks};
 
 /// The client of a half. It opens nothing until a request passed its checks.
@@ -46,48 +49,47 @@ static MARKS: AtomicU64 = AtomicU64::new(0);
 /// WinHTTP sessions, open for the half's life.
 struct Sessions {
     reads: Handle,
-    /// The session of every method but `GET`, there only when both sessions have pools of their
-    /// own. No request of it leaves a connection open, so its pool stays empty and each of its
-    /// requests makes a connection.
-    writes: Option<Handle>,
-    /// Whether a write asks for a new connection by its mark. With neither way no request of the
-    /// half keeps a connection.
-    has_marks: bool,
+    /// The session of every method but `GET`, on every Windows, and of a `GET`'s second try. No
+    /// request of it leaves a connection open.
+    writes: Handle,
+    /// What keeps a write off the connections the reads leave open.
+    ways: Connections,
 }
 
 impl Sessions {
     fn open() -> Result<Sessions, ErrorCode> {
         let (reads, reads_apart) = open_session()?;
-        let writes = if reads_apart {
-            let (writes, writes_apart) = open_session()?;
-            writes_apart.then_some(writes)
-        } else {
-            None
+        let (writes, writes_apart) = open_session()?;
+        let ways = Connections {
+            has_own_pools: reads_apart && writes_apart,
+            has_marks: knows_marks(&writes),
+            build: windows_build(),
         };
-        let has_marks = knows_marks(&reads);
         Ok(Sessions {
             reads,
             writes,
-            has_marks,
+            ways,
         })
     }
 
     /// The request of `task`, ready to send, in its session. One `on_new` takes no kept connection and
     /// keeps none, as a write's does: a `GET` that goes out a second time.
     fn request(&self, task: &TaskSpec, on_new: bool) -> Result<Request, ErrorCode> {
-        let session = match &self.writes {
-            Some(writes) if on_new || !is_get(task) => writes,
-            _ => &self.reads,
-        };
-        let ways = Connections {
-            has_own_pools: self.writes.is_some(),
-            has_marks: self.has_marks,
+        let session = if on_new || !is_get(task) {
+            &self.writes
+        } else {
+            &self.reads
         };
         let mark = self
+            .ways
             .has_marks
             .then(|| MARKS.fetch_add(1, Ordering::Relaxed).wrapping_add(1));
-        let keeps = !on_new && keeps_connection(task, ways);
-        Request::open(session, task, keeps, mark)
+        let keeps = !on_new && keeps_connection(task, self.ways);
+        let request = Request::open(session, task, keeps, mark)?;
+        if looks_for_a_new_connection(task, self.ways) {
+            request.progress().needs_a_new_connection();
+        }
+        Ok(request)
     }
 }
 

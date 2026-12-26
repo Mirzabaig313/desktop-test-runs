@@ -138,6 +138,12 @@ struct Record {
     is_connected: bool,
     /// A connection was made for the request: it is on none that an earlier one kept.
     is_new: bool,
+    /// See [`Progress::needs_a_new_connection`].
+    needs_new: bool,
+    /// It needed one and was about to go out on another: it is being closed.
+    is_refused: bool,
+    /// See [`Progress::give_up`].
+    is_given_up: bool,
     /// See [`Progress::lost_a_kept_connection`].
     has_lost_kept: bool,
     /// The request must go out once; whether it has a body.
@@ -149,6 +155,19 @@ struct Record {
     /// The [`Report::Sending`] so far, for the tests that ask whether this Windows gives any.
     #[cfg(test)]
     sendings: u32,
+    /// Connections that begin are not seen, as if the request had been given a kept one.
+    #[cfg(test)]
+    is_blind: bool,
+}
+
+impl Record {
+    /// Whether `report` says that the request goes out on a connection that was not made for it,
+    /// though it needs one that was. The end of the send counts too, for a Windows that reports no
+    /// sending: the headers are out then, and the body is not.
+    fn has_to_close(&self, report: Report) -> bool {
+        let is_out = matches!(report, Report::Sending | Report::Done(Operation::Send, _));
+        is_out && self.needs_new && !self.is_new && !self.is_refused
+    }
 }
 
 /// One request's progress.
@@ -203,10 +222,30 @@ impl Progress {
         self.lock().once = Some(has_body);
     }
 
+    /// The request must go out on a connection made for it. WinHTTP reports a connection's start and
+    /// then, before any byte of a request is out, the sending. A sending with no start before it is on
+    /// a kept connection, and [`take`](Self::take) says then that the request has to be closed.
+    pub(crate) fn needs_a_new_connection(&self) {
+        self.lock().needs_new = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hide_new_connections(&self) {
+        self.lock().is_blind = true;
+    }
+
     /// Whether the request failed on a connection that an earlier one kept, before any of its answer:
     /// the server had closed it, or closed it then.
     pub(crate) fn lost_a_kept_connection(&self) -> bool {
         self.lock().has_lost_kept
+    }
+
+    /// The request was closed because of what [`take`](Self::take) said: its wait ends with
+    /// [`ErrorCode::Io`]. Said after the close, so that the pool thread does not let go of the
+    /// request before.
+    pub(crate) fn give_up(&self) {
+        self.lock().is_given_up = true;
+        self.changed.notify_all();
     }
 
     /// Wakes the thread in [`wait`](Self::wait), which looks at its `should_stop` again.
@@ -217,10 +256,19 @@ impl Progress {
     }
 
     /// A report from WinHTTP, on any thread. One for an operation that does not run changes
-    /// nothing.
-    pub(crate) fn take(&self, report: Report) {
+    /// nothing. Whether the request has to be closed now, before the report returns: it needs a new
+    /// connection and has none. It is said once; [`give_up`](Self::give_up) follows the close.
+    pub(crate) fn take(&self, report: Report) -> bool {
         let mut record = self.lock();
         record.is_new |= report == Report::Connecting;
+        #[cfg(test)]
+        {
+            record.is_new &= !record.is_blind;
+        }
+        if record.has_to_close(report) {
+            record.is_refused = true;
+            return true;
+        }
         match report {
             Report::Sending => {
                 #[cfg(test)]
@@ -242,15 +290,18 @@ impl Progress {
             Report::Failed(error) if record.running.is_some() => {
                 let had_no_answer =
                     matches!(record.running, Some(Operation::Send | Operation::Receive));
-                record.has_lost_kept =
-                    had_no_answer && !record.is_new && UNANSWERED.contains(&error);
+                record.has_lost_kept = had_no_answer
+                    && !record.is_new
+                    && !record.is_refused
+                    && UNANSWERED.contains(&error);
                 record.running = None;
                 record.ended = Some(Err(error));
             }
-            Report::Done(..) | Report::Failed(_) | Report::Connecting => return,
+            Report::Done(..) | Report::Failed(_) | Report::Connecting => return false,
         }
         drop(record);
         self.changed.notify_all();
+        false
     }
 
     /// Waits for the operation that was started; its count of bytes. It sleeps until a report, a
@@ -259,8 +310,8 @@ impl Progress {
     /// # Errors
     ///
     /// The code of its error, [`ErrorCode::Timeout`] past a bound, and [`ErrorCode::Io`] once
-    /// `should_stop` says so or a request that must go out once goes out again. The operation can
-    /// still run then: the caller closes the request.
+    /// `should_stop` says so, a request that must go out once goes out again, or one that needs a new
+    /// connection has none. The operation can still run then: the caller closes the request.
     pub(crate) fn wait(
         &self,
         bounds: &Bounds,
@@ -268,7 +319,7 @@ impl Progress {
     ) -> Result<Option<u32>, ErrorCode> {
         let mut record = self.lock();
         loop {
-            if should_stop() || record.was_resent {
+            if should_stop() || record.was_resent || record.is_given_up {
                 return Err(ErrorCode::Io);
             }
             // Before the result is read, so a server that never stops sending ends here too.

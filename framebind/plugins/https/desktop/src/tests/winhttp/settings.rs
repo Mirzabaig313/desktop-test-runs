@@ -5,8 +5,8 @@ use framebind_plugin_https::platform::ErrorCode;
 use super::super::{DELETE, GET, PATCH, POST, PUT, Wire, task_of};
 use crate::winhttp_rules::codes::code_of;
 use crate::winhttp_rules::settings::{
-    Connections, Role, Setting, Value, decodes, keeps_connection, option, request_settings,
-    set_all, set_session, timeouts,
+    Apart, Connections, Role, Setting, Value, decodes, keeps_connection, kept_apart,
+    looks_for_a_new_connection, option, request_settings, set_all, set_session, timeouts,
 };
 
 const INVALID_PARAMETER: u32 = 87;
@@ -195,19 +195,68 @@ fn no_option_turns_a_certificate_check_off() {
     );
 }
 
-#[test]
-fn only_a_get_keeps_its_connection() {
-    let known = |has_own_pools, has_marks| Connections {
+/// Windows 10 1809 and 22H2, Windows Server 2022, Windows 11's first and Windows Server 2025; 0 is a
+/// Windows that does not say.
+const BUILDS: [u32; 6] = [0, 17_763, 19_045, 20_348, 22_000, 26_100];
+
+fn ways(has_own_pools: bool, has_marks: bool, build: u32) -> Connections {
+    Connections {
         has_own_pools,
         has_marks,
-    };
+        build,
+    }
+}
+
+#[test]
+fn an_option_keeps_a_write_apart_on_every_windows() {
+    for build in BUILDS {
+        for (pools, marks) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(kept_apart(ways(pools, marks, build)), Apart::ByOption);
+        }
+    }
+}
+
+#[test]
+fn two_sessions_keep_a_write_apart_only_where_it_was_measured() {
+    for build in [20_348, 20_349, 22_000, 26_100] {
+        assert_eq!(kept_apart(ways(false, false, build)), Apart::BySession);
+    }
+    for build in [0, 17_763, 19_045, 20_347] {
+        assert_eq!(kept_apart(ways(false, false, build)), Apart::Nothing);
+    }
+}
+
+#[test]
+fn only_a_get_keeps_its_connection() {
     for method in [GET, POST, PUT, PATCH, DELETE] {
         let task = task_of(&Wire::new(method));
-        for ways in [known(true, false), known(false, true), known(true, true)] {
+        for ways in [
+            ways(true, false, 0),
+            ways(false, true, 0),
+            ways(false, false, 20_348),
+        ] {
             assert_eq!(keeps_connection(&task, ways), method == GET, "{method}");
         }
         // A write could be handed a connection left open.
-        assert!(!keeps_connection(&task, known(false, false)), "{method}");
+        assert!(
+            !keeps_connection(&task, ways(false, false, 19_045)),
+            "{method}"
+        );
+    }
+}
+
+#[test]
+fn a_write_is_looked_at_on_every_windows_where_no_option_keeps_it_apart() {
+    for method in [GET, POST, PUT, PATCH, DELETE] {
+        let task = task_of(&Wire::new(method));
+        for build in BUILDS {
+            for (pools, marks) in [(false, false), (true, false), (false, true)] {
+                let ways = ways(pools, marks, build);
+                let looks = looks_for_a_new_connection(&task, ways);
+                let want = method != GET && !pools && !marks;
+                assert_eq!(looks, want, "{method} {ways:?}");
+            }
+        }
     }
 }
 

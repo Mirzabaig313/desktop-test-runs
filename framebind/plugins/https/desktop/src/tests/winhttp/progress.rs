@@ -279,3 +279,72 @@ fn a_connection_begun_is_no_connection() {
         assert_eq!(ended, Err(ErrorCode::Timeout));
     });
 }
+
+/// A request that needs a new connection, its send running.
+fn needing_a_new_connection() -> Progress {
+    let progress = Progress::default();
+    progress.needs_a_new_connection();
+    progress.send_once(false);
+    assert_eq!(progress.start(Operation::Send, || Ok(())), Ok(()));
+    progress
+}
+
+#[test]
+fn a_write_on_a_kept_connection_is_closed_before_it_goes_out() {
+    // A Windows that reports no sending says it at the end of the send.
+    for sign in [Report::Sending, Report::Done(Operation::Send, None)] {
+        let progress = needing_a_new_connection();
+        assert!(progress.take(sign), "{sign:?}");
+        assert!(
+            !progress.take(sign) && !progress.take(Report::Connecting),
+            "said once"
+        );
+        progress.give_up();
+        assert_eq!(progress.wait(&far(), || false), Err(ErrorCode::Io));
+        assert!(!progress.lost_a_kept_connection(), "it is not sent again");
+    }
+}
+
+#[test]
+fn the_end_of_a_closed_write_is_an_error() {
+    let progress = needing_a_new_connection();
+    assert!(progress.take(Report::Sending));
+    // `ERROR_WINHTTP_OPERATION_CANCELLED`, which the close brings.
+    assert!(!progress.take(Report::Failed(12_017)));
+    assert_eq!(progress.wait(&far(), || false), Err(ErrorCode::Io));
+    assert!(!progress.lost_a_kept_connection());
+}
+
+#[test]
+fn a_write_on_a_new_connection_goes_on() {
+    let progress = needing_a_new_connection();
+    // Two addresses, a proxy's `CONNECT`, the request.
+    for report in [
+        Report::Connecting,
+        Report::Connecting,
+        Report::Sending,
+        Report::Sending,
+        Report::Done(Operation::Send, None),
+    ] {
+        assert!(!progress.take(report), "{report:?}");
+    }
+    assert_eq!(progress.wait(&far(), || false), Ok(None));
+}
+
+#[test]
+fn a_request_with_no_such_need_takes_a_kept_connection() {
+    let progress = Progress::default();
+    assert_eq!(progress.start(Operation::Send, || Ok(())), Ok(()));
+    assert!(!progress.take(Report::Sending));
+    assert!(!progress.take(Report::Done(Operation::Send, None)));
+    assert_eq!(progress.wait(&far(), || false), Ok(None));
+}
+
+/// What the machine tests stand on to see a write closed: WinHTTP gives none a kept connection.
+#[test]
+fn a_hidden_connection_is_none() {
+    let progress = needing_a_new_connection();
+    progress.hide_new_connections();
+    assert!(!progress.take(Report::Connecting));
+    assert!(progress.take(Report::Sending));
+}
