@@ -136,6 +136,22 @@ impl System for RealSystem {
         copied
     }
 
+    fn start_server(&self, invocation: &Invocation) -> io::Result<Status> {
+        refuse_unsafe_batch(invocation)?;
+        let mut command = command(invocation);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // On macOS and Linux the standard library closes what a program is not meant to have.
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::inherit_handles(&mut command, false);
+        let status = command.status()?;
+        Ok(Status {
+            code: status.code(),
+        })
+    }
+
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
         refuse_unsafe_batch(invocation)?;
         let mut command = command(invocation);

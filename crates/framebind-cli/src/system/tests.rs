@@ -13,6 +13,19 @@ use super::{
     read_answer, read_capped, read_lines,
 };
 
+/// Handed nothing of the tool's, a program still runs to its end and its exit code is read.
+#[test]
+fn a_started_server_reports_its_exit() {
+    let (shell, words) = if cfg!(windows) {
+        ("C:/Windows/System32/cmd.exe", ["/d", "/c", "exit 3"])
+    } else {
+        ("/bin/sh", ["-e", "-c", "exit 3"])
+    };
+    let invocation = Invocation::new(shell, std::env::temp_dir()).args(words);
+    let status = RealSystem.start_server(&invocation).expect("runs");
+    assert_eq!(status, Status { code: Some(3) });
+}
+
 #[test]
 fn a_command_line_quotes_arguments_with_spaces() {
     let invocation = Invocation::new("/sdk/tools/sdkmanager", "/work")

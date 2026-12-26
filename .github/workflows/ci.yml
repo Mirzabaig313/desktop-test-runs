@@ -382,6 +382,16 @@ jobs:
       - name: Tests
         run: cargo test --locked --no-fail-fast -p framebind-cli
 
+      - name: The tool's output ends with the tool
+        # On Windows a program passes on what it was handed. A server that `doctor` starts must not
+        # keep the pipe open, or the reader waits for as long as the server runs.
+        if: ${{ !cancelled() }}
+        run: |
+          "$(cygpath -u "$ANDROID_HOME")/platform-tools/adb.exe" kill-server || true
+          timeout -k 5 60 bash -c 'target/debug/framebind.exe doctor --offline | cat' >"$RUNNER_TEMP/doctor.txt"
+          grep '^ok   Windows version' "$RUNNER_TEMP/doctor.txt"
+          grep '^warn device: none connected' "$RUNNER_TEMP/doctor.txt"
+
       - name: What this Windows answers the tool
         # Printed to be read, and it fails nothing: the raw lines and exit codes that the stand-ins of
         # src/doctor/tests/windows.rs and src/tools/tests/windows.rs are written after. It runs before
