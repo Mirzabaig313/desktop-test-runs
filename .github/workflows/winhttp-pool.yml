@@ -64,15 +64,24 @@ jobs:
                 }' "$header" | tr -d '\r'
             done
           } >"$RUNNER_TEMP/look.log" 2>&1 || true
-          said=$(head -c 9000 "$RUNNER_TEMP/look.log")
+          said=$(tr -d '\r' <"$RUNNER_TEMP/look.log" | head -c 9000)
           said="${said//'%'/%25}"
           echo "::notice title=Library and header::${said//$'\n'/%0A}"
 
       - name: Build
         run: |
-          cargo test --release --no-run -p framebind-plugin-https-desktop --test pool
+          log="$RUNNER_TEMP/build.log"
           mkdir -p "$RUNNER_TEMP/probe"
-          cp target/release/deps/pool-*.exe "$RUNNER_TEMP/probe/pool.exe"
+          if cargo test --release --no-run -p framebind-plugin-https-desktop --test pool 2>&1 | tee "$log"; then
+            # Cargo names the program it made; where it puts one is its own business.
+            program=$(tr -d '\r' <"$log" | sed -n 's/^ *Executable.*(\(.*\))$/\1/p' | tail -1 | tr '\\' '/')
+            cp "$program" "$RUNNER_TEMP/probe/pool.exe"
+          else
+            said=$(grep -E -A6 '^error' "$log" | tr -d '\r' | head -c 9000)
+            said="${said//'%'/%25}"
+            echo "::error title=Build::${said//$'\n'/%0A}"
+            exit 1
+          fi
 
       - name: Probe
         run: |
