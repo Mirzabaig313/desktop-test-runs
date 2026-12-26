@@ -38,7 +38,6 @@ enum Step {
     Erase(usize, Rgba),
     Input,
     Cursor(u16),
-    Title(bool),
 }
 
 /// What happened in a test, shared by the client and the calls.
@@ -62,8 +61,6 @@ struct Record {
     /// The cursor the client asks for, and whether it takes an input message.
     cursor: Cell<framebind_core::Cursor>,
     takes_input: Cell<bool>,
-    /// The title bar the client asks for.
-    title: Cell<Option<bool>>,
 }
 
 impl Record {
@@ -148,10 +145,6 @@ impl WindowCalls for FakeCalls {
     fn set_cursor(&self, system_cursor: u16) {
         self.0.push(Step::Cursor(system_cursor));
     }
-
-    fn set_title_dark(&self, dark: bool) {
-        self.0.push(Step::Title(dark));
-    }
 }
 
 /// Windows' answers about the input: a mouse at (40, 30) on a client area at (10, 10).
@@ -231,10 +224,6 @@ impl WindowClient for FakeClient {
         self.0.cursor.get()
     }
 
-    fn title_dark(&self) -> Option<bool> {
-        self.0.title.get()
-    }
-
     fn close(self: Box<Self>) -> i32 {
         self.0.push(Step::ClientClosed);
         assert!(!self.0.close_panics.get(), "the close panics");
@@ -261,7 +250,6 @@ fn window() -> (Window, Rc<Record>, Arc<Mutex<Vec<String>>>) {
         page: Cell::new(None),
         cursor: Cell::new(framebind_core::Cursor::Default),
         takes_input: Cell::new(true),
-        title: Cell::new(None),
     });
     let (logged, log) = recording_log();
     let log: Log = Arc::new(log);
@@ -919,105 +907,4 @@ fn an_input_message_makes_no_heap_operation() {
         window.message(0x0100, 0x09, 1);
     });
     assert_eq!(ops, 0);
-}
-
-const WM_SETTINGCHANGE: u32 = 0x001A;
-const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
-
-#[test]
-fn a_session_lock_moves_the_app_and_its_end_brings_it_back() {
-    let (window, record, _) = window();
-    assert_eq!(window.message(WM_WTSSESSION_CHANGE, 7, 0), Some(0));
-    assert_eq!(window.message(WM_WTSSESSION_CHANGE, 8, 0), Some(0));
-    let moved = |to| Step::Event(WindowEvent::Moved(to));
-    assert_eq!(
-        record.take(),
-        [moved(AppMove::ToBackground), moved(AppMove::ToFront)]
-    );
-}
-
-#[test]
-fn a_deactivation_moves_the_app_only_for_an_app_that_asked() {
-    let (window, record, _) = window();
-    assert_eq!(window.message(WM_ACTIVATE, 0, 0), None);
-    assert_eq!(window.message(WM_ACTIVATE, 1, 0), None, "active again");
-    assert_eq!(record.take(), [Step::Event(WindowEvent::InputLost)]);
-    window.mask_on_focus_loss(true);
-    assert_eq!(window.message(WM_ACTIVATE, 0, 0), None, "Windows' too");
-    assert_eq!(window.message(WM_ACTIVATE, 1, 0), None);
-    assert_eq!(
-        record.take(),
-        [
-            Step::Event(WindowEvent::Moved(AppMove::ToBackground)),
-            Step::Event(WindowEvent::InputLost),
-            Step::Event(WindowEvent::Moved(AppMove::ToFront)),
-        ]
-    );
-}
-
-#[test]
-fn the_text_size_message_is_a_setting_change_answered_here() {
-    let (window, record, _) = window();
-    assert_eq!(
-        window.message(crate::settings::WM_TEXT_SCALE, 0, 0),
-        Some(0)
-    );
-    assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
-}
-
-#[test]
-fn the_energy_saver_broadcast_is_a_setting_change_and_the_resume_is_not() {
-    const WM_POWERBROADCAST: u32 = 0x0218;
-    const PBT_POWERSETTINGCHANGE: usize = 0x8013;
-    const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
-    let (window, record, _) = window();
-    assert_eq!(
-        window.message(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, 0x1234),
-        Some(1)
-    );
-    assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
-    assert_eq!(
-        window.message(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0),
-        None
-    );
-    assert_eq!(
-        record.take(),
-        [],
-        "the resume is the clipboard's, not a setting"
-    );
-}
-
-#[test]
-fn a_setting_change_is_told_and_goes_on_to_windows() {
-    let (window, record, _) = window();
-    assert_eq!(window.message(WM_SETTINGCHANGE, 0, 0x1234), None);
-    assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
-}
-
-#[test]
-fn the_title_bar_is_set_once_the_client_returned_and_once_per_change() {
-    let (window, record, _) = window();
-    record.title.set(Some(true));
-    window.deliver(WindowEvent::Wake);
-    window.deliver(WindowEvent::Wake);
-    record.title.set(Some(false));
-    window.deliver(WindowEvent::Wake);
-    let wake = Step::Event(WindowEvent::Wake);
-    assert_eq!(
-        record.take(),
-        [wake, Step::Title(true), wake, wake, Step::Title(false)]
-    );
-}
-
-#[test]
-fn settings_and_low_memory_held_run_before_the_wake() {
-    let mut held = Held::default();
-    held.hold(WindowEvent::Wake);
-    held.hold(WindowEvent::LowMemory);
-    held.hold(WindowEvent::SettingsChanged);
-    held.hold(WindowEvent::SettingsChanged);
-    assert_eq!(held.take(), Some(WindowEvent::SettingsChanged), "once");
-    assert_eq!(held.take(), Some(WindowEvent::LowMemory));
-    assert_eq!(held.take(), Some(WindowEvent::Wake));
-    assert_eq!(held.take(), None);
 }

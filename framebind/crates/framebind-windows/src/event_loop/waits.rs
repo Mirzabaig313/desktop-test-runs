@@ -7,9 +7,6 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::{Arc, OnceLock};
 
 use windows::Win32::Foundation::{FILETIME, HANDLE, WAIT_OBJECT_0};
-use windows::Win32::System::Memory::{
-    CreateMemoryResourceNotification, HighMemoryResourceNotification, LowMemoryResourceNotification,
-};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer, CreateEventW,
@@ -21,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PM_QS_SENDMESSAGE, PM_REMOVE, PeekMessageW, QS_ALLINPUT, QS_SENDMESSAGE, TranslateMessage,
 };
 
-use super::{MemoryWatch, Ready, TimerSetting, Woken};
+use super::{Ready, TimerSetting, Woken};
 use crate::messages::pointer::counter_ns;
 
 /// The wake event and the deadline timer. Both reset themselves when a wait takes them.
@@ -32,10 +29,6 @@ pub(crate) struct Waits {
     /// Whether the timer was set since it was last cancelled or taken: a frame that wants another
     /// one cancels it every time, and most have no timer to cancel.
     timer_set: Cell<bool>,
-    /// The low and the high memory notifications, in that order; an event never set in place of
-    /// one Windows refused, so the wait's places stay the same and that one never fires.
-    memory: [OwnedHandle; 2],
-    watch: Cell<MemoryWatch>,
 }
 
 impl Waits {
@@ -57,16 +50,10 @@ impl Waits {
         let own =
             |made: windows::core::Result<HANDLE>| made.ok().map(|made| unsafe { owned(made) });
         let (wake, timer) = (own(wake), own(timer));
-        let memory = [
-            memory_notification(LowMemoryResourceNotification)?,
-            memory_notification(HighMemoryResourceNotification)?,
-        ];
         Some(Waits {
             wake: Arc::new(wake?),
             timer: timer?,
             timer_set: Cell::new(false),
-            memory,
-            watch: Cell::new(MemoryWatch::default()),
         })
     }
 
@@ -106,23 +93,15 @@ impl Waits {
     /// Waits, with no timeout, until the event or the timer is set or the thread has a message,
     /// one that came before the wait too. `None` when the wait failed.
     pub(crate) fn wait(&self) -> Option<Ready> {
-        let watch = self.watch.get();
-        let memory = &self.memory[usize::from(watch == MemoryWatch::High)];
-        // In the order of `WAKE_AT`, `TIMER_AT` and `MEMORY_AT`.
-        let handles = [handle(&self.wake), handle(&self.timer), handle(memory)];
-        // SAFETY: the handles are open for the whole call.
+        // In the order of `WAKE_AT` and `TIMER_AT`.
+        let handles = [handle(&self.wake), handle(&self.timer)];
+        // SAFETY: both handles are open for the whole call.
         let answer = unsafe {
             MsgWaitForMultipleObjectsEx(Some(&handles), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
         };
-        let woken = Woken::of(answer.0);
-        let mut ready = Ready::of(woken, || self.take_timer())?;
+        let ready = Ready::of(Woken::of(answer.0), || self.take_timer())?;
         if ready.timer {
             self.timer_set.set(false);
-        }
-        if woken == Woken::Memory {
-            let (next, low) = watch.fired();
-            self.watch.set(next);
-            ready.low_memory = low;
         }
         Some(ready)
     }
@@ -147,20 +126,6 @@ impl Waits {
         // SAFETY: the timer is open; a wait of 0 ms only looks.
         unsafe { WaitForSingleObject(handle(&self.timer), 0) == WAIT_OBJECT_0 }
     }
-}
-
-/// The memory notification of `kind`, or an event never set when Windows refuses one: the wait
-/// then never wakes for it. `None` when Windows has no handle left at all.
-fn memory_notification(
-    kind: windows::Win32::System::Memory::MEMORY_RESOURCE_NOTIFICATION_TYPE,
-) -> Option<OwnedHandle> {
-    // SAFETY: the type is one of the two Windows defines.
-    let made = unsafe { CreateMemoryResourceNotification(kind) }
-        // SAFETY: no attributes and no name; a manual-reset event that is never set.
-        .or_else(|_| unsafe { CreateEventW(None, true, false, None) });
-    // SAFETY: made by the call above and given to nobody else. The notification's handle is
-    // closed with `CloseHandle`, as `OwnedHandle` does.
-    made.ok().map(|made| unsafe { owned(made) })
 }
 
 /// The frame clock: `QueryPerformanceCounter` in ns, the clock of every time a client is given

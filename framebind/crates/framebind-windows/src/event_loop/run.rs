@@ -25,9 +25,6 @@ pub(crate) fn run_turn<S: Fn()>(window: &Window, waits: &Waits, latch: &WakeLatc
     if ready.timer {
         window.deliver(WindowEvent::Deadline);
     }
-    if ready.low_memory {
-        window.deliver(WindowEvent::LowMemory);
-    }
     waits.run_messages();
     window.exit_code().is_none()
 }

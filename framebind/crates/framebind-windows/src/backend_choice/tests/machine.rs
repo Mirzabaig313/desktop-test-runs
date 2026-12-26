@@ -83,8 +83,6 @@ fn vulkan_presents_cleared_frames_in_a_window() {
     let waits = Rc::new(Waits::new().unwrap_or_else(|| panic!("no event or no timer")));
     let (recorded, log) = recording_log();
     let log: Log = Arc::new(log);
-    // As the start does: the window's thread is a single-threaded apartment (COM and WinRT).
-    let _apartment = crate::start::win32::Apartment::enter(&log).expect("an apartment");
     let seen = Rc::new(RefCell::new(Seen::default()));
     let slot = Rc::new(RefCell::new(None));
     let (client_seen, client_slot) = (Rc::clone(&seen), Rc::clone(&slot));

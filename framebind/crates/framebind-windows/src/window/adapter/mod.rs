@@ -10,6 +10,7 @@ use std::sync::Arc;
 use framebind_host::app_config::CLOSED_EXIT_CODE;
 use framebind_host::driver::check::{CheckRun, CheckStep};
 use framebind_host::driver::{Configure, Driver, Guarded};
+use framebind_host::host::HostCore;
 use framebind_host::host::viewport::Viewport;
 use framebind_host::lab_property::BackendChoice;
 use framebind_host::surface::SurfaceWindow;
@@ -24,12 +25,13 @@ use super::{Answer, ShowAs, WindowAsk, WindowClient, WindowEvent};
 use crate::backend_choice::{Refusal, StartOrder};
 use crate::background::AppMove;
 use crate::clipboard::requests::{ClipAnswers, ClipRequests, tell_app};
+use crate::tsf::store::{StoreCalls, TextStore};
+use crate::tsf::{TextWork, TsfFocus};
 
 use crate::held_backend::{Release, hold};
 use crate::input::WindowsInput;
 use crate::input::keyboard::KeyboardEvents;
 use crate::input::pointer::PointerEvents;
-use crate::settings::{Readings, WindowsSettings};
 use framebind_core::Cursor;
 
 #[cfg(test)]
@@ -58,10 +60,6 @@ pub(crate) trait ClientCalls<W> {
     fn wait_released(&self, release: &Release);
     /// The process's CPU time in ticks of 10 ms, `None` when it cannot be read.
     fn cpu_ticks(&self) -> Option<u64>;
-    /// The system's settings as read now (`crate::settings`); nothing read by default.
-    fn read_settings(&self) -> Readings {
-        Readings::default()
-    }
 }
 
 /// The app's client of one window (module docs).
@@ -84,15 +82,13 @@ pub(crate) struct DriverClient<W: SurfaceWindow, C> {
 
 impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
     /// The client of `window`, whose backends `calls` makes in `order`.
-    /// The system's settings are written into the app before its first size.
     pub(crate) fn new(
-        mut driver: Driver<W, WindowsInput>,
+        driver: Driver<W, WindowsInput>,
         window: W,
         calls: C,
         order: StartOrder,
         check: Option<CheckRun>,
     ) -> DriverClient<W, C> {
-        WindowsSettings::of(calls.read_settings()).apply(&mut driver);
         DriverClient {
             driver,
             window: Some(window),
@@ -162,11 +158,6 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
     /// of the close waits for the render thread with no bound, so it is not done here: the deadline
     /// asked for comes to the loop at once, and its answer asks for the close.
     fn session_ended(&mut self) -> Answer {
-        // Windows can end the process as soon as `WM_ENDSESSION` is answered: the mask, the wipe
-        // and the purge come now, not at the next wake.
-        if !self.driver.is_suspended() {
-            self.driver.foreground(false);
-        }
         self.driver.core.close_plugins();
         self.ends_with.get_or_insert(CLOSED_EXIT_CODE);
         Answer::new(NextWake::Deadline { delay_ms: 0 }, WindowAsk::Nothing)
@@ -200,15 +191,6 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
                 (self.driver.input(wanted, now_ns), WindowAsk::Nothing)
             }
             WindowEvent::Check => (NextWake::Unchanged, self.check_step()),
-            WindowEvent::SettingsChanged => {
-                let settings = WindowsSettings::of(self.calls.read_settings());
-                let changed = settings.apply(&mut self.driver);
-                (self.driver.input(changed, now_ns), WindowAsk::Nothing)
-            }
-            WindowEvent::LowMemory => {
-                let wanted = self.driver.core.clear_text_caches();
-                (self.driver.input(wanted, now_ns), WindowAsk::Nothing)
-            }
             WindowEvent::CloseAsked => (NextWake::Unchanged, WindowAsk::Close),
             WindowEvent::SessionEnded => return self.session_ended(),
         };
@@ -244,6 +226,10 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
                 let answer = driver.key(message, mods, base, now_ns);
                 (answer.taken, Some(answer.next))
             }
+            InputMessage::Eaten(message) => {
+                let answer = driver.eaten(message);
+                (answer.taken, Some(answer.next))
+            }
             InputMessage::Character {
                 msg,
                 wparam,
@@ -268,8 +254,21 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         self.driver.core.cursor()
     }
 
-    fn title_dark(&self) -> Option<bool> {
-        Some(self.driver.core.page_dark())
+    fn text_store(
+        &mut self,
+        body: &mut dyn FnMut(&mut HostCore, &mut TextStore) -> bool,
+        now_ns: i64,
+    ) -> Option<Answer> {
+        let next = self.driver.store_call(body, now_ns);
+        Some(self.answer(next, WindowAsk::Nothing))
+    }
+
+    fn text_focus(&self) -> TsfFocus {
+        self.driver.shell_input.store.focus()
+    }
+
+    fn take_text_work(&mut self, moved: bool) -> TextWork {
+        self.driver.text_work(moved)
     }
 
     fn take_clipboard(&mut self) -> ClipRequests {
@@ -299,11 +298,6 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
     /// run (`crate::held_backend`), then the driver's finish, which closes the plugins (with a
     /// bounded wait for their platform halves) and stops the render thread, now empty.
     fn close(mut self: Box<Self>) -> i32 {
-        // The background sequence first (desktop spec §14.7): masked, wiped and purged, unless
-        // the app is there already.
-        if !self.driver.is_suspended() {
-            self.driver.foreground(false);
-        }
         if let Some(release) = self.release.take()
             && !release.is_released()
         {

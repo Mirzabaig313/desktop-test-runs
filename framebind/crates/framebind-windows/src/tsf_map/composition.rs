@@ -125,6 +125,11 @@ impl CompositionMap {
         self.composing = None;
     }
 
+    /// Whether a composition of the text service's runs.
+    pub(crate) fn is_composing(&self) -> bool {
+        self.composing.is_some()
+    }
+
     /// The field's own composing range after the edits (`App::ime_selection`). A field with none
     /// leaves the range as it is: an empty one is a composition with no text, which the field
     /// does not mark.

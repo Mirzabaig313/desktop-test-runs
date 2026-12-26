@@ -596,7 +596,6 @@ dependencies = [
  "framebind-widgets",
  "objc2",
  "objc2-quartz-core",
- "windows",
  "zeroize",
 ]
 

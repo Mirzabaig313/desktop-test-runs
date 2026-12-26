@@ -13,8 +13,6 @@
 //! | [`Tick`](WindowEvent::Tick), [`Deadline`](WindowEvent::Deadline), [`Wake`](WindowEvent::Wake) | `tick`, `deadline_reached`, `wake` |
 //! | [`InputLost`](WindowEvent::InputLost) | the driver's `end_input`: what is open of the input ends |
 //! | [`Check`](WindowEvent::Check) | a step of the check run, with `--check` |
-//! | [`SettingsChanged`](WindowEvent::SettingsChanged) | the system's settings read again and written into the app (`crate::settings`) |
-//! | [`LowMemory`](WindowEvent::LowMemory) | `HostCore::clear_text_caches`: the text caches and the recycled scenes go, with no purge |
 //! | [`CloseAsked`](WindowEvent::CloseAsked) | answers [`Close`](WindowAsk::Close), and nothing else; the answer to any event asks for it too once the app has an exit code |
 //! | [`SessionEnded`](WindowEvent::SessionEnded) | `HostCore::close_plugins`, which waits at most 500 ms for the plugins' platform halves, then a deadline at once: the answer to that, as to every event from then on, asks for the close. Windows shows its page of the apps that hold the shutdown up after five seconds (Microsoft, `WM_QUERYENDSESSION`) |
 //! | [`WindowClient::close`] | the backend dropped on the render thread while this thread lets the messages sent to it run, then the driver's `finish` with the closed code (an earlier code wins), which stops the render thread, then returns its exit code |
@@ -55,6 +53,12 @@
 //! ([`WindowClient::clipboard_answers`]). Its messages (`WM_RENDERFORMAT`,
 //! `WM_RENDERALLFORMATS`, `WM_DESTROYCLIPBOARD`) and its timer never reach the client.
 //!
+//! **The text services** (`crate::tsf`) reach the app through the client's
+//! [`WindowClient::text_store`], which the state runs with the client free; their own calls,
+//! which call the store back, are made once the client returned
+//! ([`WindowClient::take_text_work`]), and a key is offered to them before the client hears of
+//! it.
+//!
 //! **The background** before the first frame is the app's page colour ([`WindowClient::background`]),
 //! painted in `WM_ERASEBKGND`; once a frame was presented the window paints nothing of its own.
 //!
@@ -66,19 +70,18 @@
 //! ([`WindowClient::cursor`]) is set in `WM_SETCURSOR` over the client area, and at once when it
 //! changes while the pointer is there.
 //!
-//! **The title bar** follows the app's theme ([`WindowClient::title_dark`]) from Windows 11 on,
-//! set once the client returned. **The background** (`crate::background`) is a minimised window, a locked
-//! session and, for an app that asks, a deactivated window.
-//!
-//! Not here: the window's icon.
+//! Not here: the window's theme, its icon, and the settings it follows.
 
 use framebind_core::Cursor;
+use framebind_host::host::HostCore;
 use framebind_host::host::viewport::Viewport;
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
 
 use crate::background::AppMove;
 use crate::clipboard::requests::{ClipAnswers, ClipRequests};
+use crate::tsf::store::TextStore;
+use crate::tsf::{TextWork, TsfFocus};
 
 pub(crate) mod adapter;
 mod cursor;
@@ -147,10 +150,6 @@ pub(crate) enum WindowEvent {
     /// its next wake at once, whose answer is the close: the rest of the close path is the loop's,
     /// for a process that goes on (the Restart Manager's).
     SessionEnded,
-    /// A system setting changed (`WM_SETTINGCHANGE`): the client reads them again.
-    SettingsChanged,
-    /// The system runs low on memory: the client drops what it can rebuild, with no purge.
-    LowMemory,
 }
 
 /// How a window is shown.
@@ -250,12 +249,6 @@ pub(crate) trait WindowClient {
         }
     }
 
-    /// Whether the title bar is dark, the app's theme; `None` to leave it as Windows has it. Read
-    /// after each event, and set once the client returned.
-    fn title_dark(&self) -> Option<bool> {
-        None
-    }
-
     /// The cursor the app asks for over the client area. Read after each event and input
     /// message, so it is never read while the client runs.
     fn cursor(&self) -> Cursor {
@@ -273,6 +266,33 @@ pub(crate) trait WindowClient {
     fn clipboard_answers(&mut self, answers: ClipAnswers, now_ns: i64) -> Answer {
         drop((answers, now_ns));
         Answer::new(NextWake::Unchanged, WindowAsk::Nothing)
+    }
+
+    /// One method of the text store at `now_ns` (`crate::tsf::methods`): `body` gets the app's
+    /// core and the store's bookkeeping and says whether a frame is wanted; the answer is what
+    /// wakes the app next. It makes no call that can send the window a message. `None` with no
+    /// app, and `body` is not run.
+    fn text_store(
+        &mut self,
+        body: &mut dyn FnMut(&mut HostCore, &mut TextStore) -> bool,
+        now_ns: i64,
+    ) -> Option<Answer> {
+        let _ = (body, now_ns);
+        None
+    }
+
+    /// Where the app's requests point the text services now (`crate::tsf::store::TextStore`),
+    /// which the window compares with what it told them before it offers a key. Nothing by
+    /// default.
+    fn text_focus(&self) -> TsfFocus {
+        TsfFocus::Nothing
+    }
+
+    /// The text services' work the app's calls left, taken (`crate::tsf::TextWork`); `moved`
+    /// says the window moved on the screen since the last take. None by default.
+    fn take_text_work(&mut self, moved: bool) -> TextWork {
+        let _ = moved;
+        TextWork::default()
     }
 
     /// The window goes: stops the render thread, drops every backend that draws into the window,

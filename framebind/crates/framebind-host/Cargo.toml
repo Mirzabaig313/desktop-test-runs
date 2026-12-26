@@ -27,16 +27,6 @@ framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # boundary, and the plugin queue's payloads.
 zeroize.workspace = true
 
-# The Windows page lock: `VirtualLock` and `VirtualUnlock`, the page size, and the working set's
-# calls that raise its bound (`page_lock/windows.rs`). Windows only, at the workspace's pin.
-[target.'cfg(target_os = "windows")'.dependencies]
-windows = { workspace = true, features = [
-    "Win32_Foundation",               # HANDLE, which the working set's calls take (types only)
-    "Win32_System_Memory",            # VirtualLock, VirtualUnlock
-    "Win32_System_SystemInformation", # GetSystemInfo, the page size
-    "Win32_System_Threading",         # GetCurrentProcess, Get/SetProcessWorkingSetSize
-] }
-
 [dev-dependencies]
 # Host tests run the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }

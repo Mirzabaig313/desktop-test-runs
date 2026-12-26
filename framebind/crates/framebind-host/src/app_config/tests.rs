@@ -686,10 +686,3 @@ mod host_values {
         assert_eq!(*seen.borrow(), [("normal", Some(other))]);
     }
 }
-
-#[test]
-fn focus_loss_masks_only_when_asked() {
-    assert!(!AppConfig::new(framebind_gallery::gallery).masks_on_focus_loss());
-    let asked = AppConfig::new(framebind_gallery::gallery).mask_on_focus_loss();
-    assert!(asked.masks_on_focus_loss());
-}

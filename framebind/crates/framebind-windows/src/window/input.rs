@@ -46,6 +46,8 @@ pub(crate) enum InputMessage {
         mods: Modifiers,
         base: Option<char>,
     },
+    /// A key message a text service ate (`crate::tsf::keys`): no app hears of it.
+    Eaten(KeyMessage),
     /// A message that may carry a character, as Windows sent it, with the modifiers held.
     Character {
         msg: u32,
@@ -64,6 +66,7 @@ impl fmt::Debug for InputMessage {
             InputMessage::Pointer { .. } => "Pointer",
             InputMessage::Wheel { .. } => "Wheel",
             InputMessage::Key { .. } => "Key",
+            InputMessage::Eaten(_) => "Eaten",
             InputMessage::Character { .. } => "Character",
             InputMessage::Touchpad(_) => "Touchpad",
         })

@@ -5,12 +5,12 @@
 //! and the element that had the focus after the last call into the app. The window hands their
 //! messages to the driver through [`pointer::PointerEvents`] and [`keyboard::KeyboardEvents`].
 //!
-//! **The app's platform requests** are taken after every call into it. The clipboard's are kept
-//! ([`ClipRequests`]), and the window carries them out after its client returned
-//! (`crate::clipboard::service`); every other is let go (`drop_request`): this host has no text
-//! service. A request is never carried out inside a call of the trait, since the core is borrowed
-//! there and some of Windows' calls send the window a message at once (`EmptyClipboard`, the text
-//! services).
+//! **The app's platform requests** are taken after every call into it. The text input's go to
+//! the text store's bookkeeping ([`TextStore`]), the clipboard's are kept ([`ClipRequests`]), and
+//! the window carries both out after its client returned (`crate::tsf`,
+//! `crate::clipboard::service`); every other is let go (`drop_request`). A request is never
+//! carried out inside a call of the trait, since the core is borrowed there and some of Windows'
+//! calls send the window a message at once (`EmptyClipboard`, the text services).
 
 use framebind_core::{ElementId, FieldKeyRules};
 use framebind_host::driver::{ShellInput, drop_request};
@@ -18,6 +18,7 @@ use framebind_host::host::HostCore;
 
 use crate::clipboard::requests::ClipRequests;
 use crate::keys::route::KeyRoute;
+use crate::tsf::store::TextStore;
 use pointer::Pointers;
 
 pub(crate) mod keyboard;
@@ -46,6 +47,8 @@ pub(crate) struct WindowsInput {
     focused: Option<ElementId>,
     /// The clipboard's requests, until the window takes them.
     pub(crate) clipboard: ClipRequests,
+    /// The text store's bookkeeping (`crate::tsf`).
+    pub(crate) store: TextStore,
 }
 
 impl WindowsInput {
@@ -56,6 +59,7 @@ impl WindowsInput {
             keys: KeyRoute::new(),
             focused: None,
             clipboard: ClipRequests::default(),
+            store: TextStore::new(),
         }
     }
 }
@@ -69,8 +73,9 @@ impl ShellInput for WindowsInput {
         self.after_app_call(core) | wanted
     }
 
-    /// Tells the key route when the focus moved since the last call, then keeps the clipboard's
-    /// requests and lets the others go. No heap operation.
+    /// Tells the key route when the focus moved since the last call, hands the text input's
+    /// requests to the text store and keeps the clipboard's, lets the others go, and notes a
+    /// change of the field's text. No heap operation.
     fn after_app_call(&mut self, core: &mut HostCore) -> bool {
         let focused = core.focused_element();
         if focused != self.focused {
@@ -78,10 +83,14 @@ impl ShellInput for WindowsInput {
             self.keys.field_changed();
         }
         while let Some((request, _)) = core.next_request() {
+            let Some(request) = self.store.request(request) else {
+                continue;
+            };
             if let Some(other) = self.clipboard.take(request, focused) {
                 drop_request(other);
             }
         }
+        self.store.after_app_call(core.app());
         false
     }
 
