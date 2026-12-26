@@ -1,0 +1,23 @@
+# Trial only: asks one question of a machine and prints the answer as a note.
+name: probe
+on:
+  push:
+    branches: [ci-trial]
+    paths: [".github/workflows/probe.yml", ".github/probe.sh"]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo build --locked -p framebind-cli
+      - run: bash .github/probe.sh
