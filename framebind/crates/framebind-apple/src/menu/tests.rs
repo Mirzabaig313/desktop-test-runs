@@ -17,11 +17,7 @@ fn config(kind: InputKind) -> InputConfig {
 }
 
 fn selection(start: usize, end: usize) -> ImeSelection {
-    ImeSelection {
-        start,
-        end,
-        composing: None,
-    }
+    ImeSelection::new(start, end, None)
 }
 
 /// The items of a field of five units with two of them selected, on a Mac.
@@ -90,10 +86,7 @@ fn a_field_without_copy_pastes_and_selects() {
 #[test]
 fn a_composition_turns_every_item_off() {
     // The input method owns the keys then, and a menu's edit would leave it a stale text.
-    let composing = ImeSelection {
-        composing: Some((1, 3)),
-        ..selection(1, 3)
-    };
+    let composing = ImeSelection::new(1, 3, Some((1, 3)));
     assert_eq!(
         field_items(&config(InputKind::Text), &composing, 5, false),
         0

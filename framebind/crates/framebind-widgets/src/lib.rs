@@ -106,6 +106,8 @@ pub use image::{ImageView, image};
 pub use labelled::{Labelled, labelled};
 pub use level::{Level, Levels};
 pub use list::{VirtualList, virtual_list};
+pub use look::on_accent;
+pub use look::pressed_accent;
 pub use look::{Accent, DEFAULT_LOOK, Look, LookInput, SOFT, ThemeSource, set_look, theme_source};
 pub use look::{contrast_ratio, contrast_ratio_linear};
 pub use material::{GlassTokens, Material, MaterialRole, Materials};

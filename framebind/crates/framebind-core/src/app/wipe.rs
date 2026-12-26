@@ -56,12 +56,56 @@ pub fn wipe_sensitive() {
 }
 
 impl App {
+    /// Clears every cache of laid-out text, under memory pressure; [`App::wipe_sensitive`] does
+    /// this and more for the lock path, a sign-out and the background. It drops the painter's
+    /// shaped paragraphs (wiped), its glyph atlases (wiped: for a CJK note the glyphs drawn
+    /// are close to a list of its characters; a clear is queued for each GPU texture), every
+    /// element's cached layouts (which hold glyph ids and positions of what was shown), the
+    /// text inputs' values kept for the accessibility tree (wiped), the recycled scene (see
+    /// [`App::recycle_scene`]), whose memory still holds the glyph instances of the frames it
+    /// held (overwritten first, [`Scene::wipe`]), and the room the paint walk and the tickers
+    /// keep between frames. It also drops (and wipes) the [announcements](crate::announce)
+    /// waiting or shown. Nothing on screen changes: the next frame, which is wanted, lays every
+    /// text out again and rasterises what it draws. An editor's last painted layout is kept
+    /// until that paint replaces it, as its caret queries need one. It also evicts the pictures
+    /// the last frame did not draw, queuing a release for each on the GPU
+    /// ([`App::take_picture_uploads`]), and drops every encoded byte the keep switch kept
+    /// ([`App::set_keep_pictures_in_background`]). It asks for no renderer purge.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
+    pub fn clear_text_caches(&mut self) {
+        self.drop_text_caches();
+        self.images.trim();
+    }
+
+    /// [`App::clear_text_caches`] without the pictures: the text part [`App::wipe_text`]
+    /// shares.
+    fn drop_text_caches(&mut self) {
+        self.drop_announcements();
+        self.wipe_spare_scene();
+        // The frame's working lists keep their peak room between frames; under memory
+        // pressure they give it back (the next frame grows them again). The last paint's hit
+        // list stays, at its length: input needs it until then.
+        self.walk.release();
+        self.spare_hits = Vec::new();
+        self.hits.shrink_to_fit();
+        drop(self.ticker_calls.take());
+        drop(self.edit_geometry.take());
+        self.text.wipe();
+        // Each kept value is wiped as it drops. A new table: a cleared one keeps the values'
+        // headers, which give their lengths.
+        drop(std::mem::take(self.a11y_cache.get_mut()));
+        self.tree.borrow_mut().relayout_text();
+    }
+
     /// Wipes what the app has shown, for the lock path and a sign-out: [`App::wipe_text`],
     /// then [`App::release_pictures`] with `false`, whatever the app's keep switch
     /// ([`App::set_keep_pictures_in_background`]): every picture leaves the GPU, every running
     /// decode is cancelled, and every picture's key, pixels and kept encoded bytes drop, wiped.
     /// The app's own image handles live on, so the next draw after the lock decodes again from
     /// each handle's source. A request from [`wipe_sensitive`] that waits is done by this call.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn wipe_sensitive(&mut self) {
         self.wipe_asked.0.set(false);
         self.wipe_text();
@@ -87,6 +131,8 @@ impl App {
     /// (`None`), and an accessibility action on a text position is refused. The app's own
     /// state is not touched: signals, buffers, the geometry an editor published, and the
     /// pictures.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn wipe_text(&mut self) {
         self.drop_text_caches();
         self.tree.borrow_mut().forget_painted_layouts();
@@ -102,6 +148,8 @@ impl App {
     /// [`App::clear_text_caches`] asks for none. The host sends the purge to its renderer
     /// after it has submitted the next frame, so the frame that follows the wipe (a lock
     /// screen) is in place first.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn take_purge_request(&mut self) -> bool {
         std::mem::take(&mut self.purge_asked)
     }

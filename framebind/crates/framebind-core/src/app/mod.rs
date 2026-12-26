@@ -1012,6 +1012,8 @@ impl App {
     ///
     /// When the handler panics (it is kept), or re-raises the first panic of an effect the
     /// flush ran.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn back(&mut self, e: BackEvent) -> bool {
         let e = match e {
             BackEvent::Progress { fraction } if fraction.is_nan() => return false,
@@ -1033,6 +1035,8 @@ impl App {
     /// Whether a back event now would be handled: the active back handler's `enabled` signal
     /// (see [`BuildCx::on_back`]). False without a handler. The host reads it after every call
     /// that may have changed it, to decide whether back events come to the app at all.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn can_go_back(&self) -> bool {
         let enabled = {
             let mut tree = self.tree.borrow_mut();
@@ -1119,6 +1123,8 @@ impl App {
     /// [`App::next_deadline_ns`], which also counts the timers: an [`after`] timer that is due
     /// draws only when its callback changes something, so a host gives it no such work. False
     /// when no ticker sleeps. A ticker that returns false in that call may draw nothing.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn ticker_wake_due(&self, now_ns: i64) -> bool {
         self.clock
             .next_ticker_wake_ns()
@@ -1288,6 +1294,8 @@ impl App {
     /// a build for anything else (a test's look at the tree) hands the waiting ones over all
     /// the same ([`AppCounts::pending_announcements`](crate::testing::AppCounts) counts them
     /// without building).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn accessibility_tree(&mut self) -> accesskit::TreeUpdate {
         let focus = self.env.focus;
         let focus = self.rt.enter(|| focus.get_untracked());
@@ -1318,6 +1326,8 @@ impl App {
     /// its adapter starts (a service asked for a node) and off when accessibility goes off.
     /// Off by default. While it is off, [`announce`](crate::announce) keeps nothing; turning it
     /// off drops (and wipes) the announcements waiting or shown.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_accessibility_active(&mut self, active: bool) {
         let announcer = &self.announcer;
         self.rt.enter(|| announcer.set_active(active));
@@ -1398,6 +1408,8 @@ impl App {
     /// that frame.
     ///
     /// Taking a change takes its urgency too (see [`App::accessibility_urgency`]).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn take_accessibility_change(&mut self) -> bool {
         // A new announcement, or a shown one whose time is over.
         let announcing = self.announcer.has_pending() || self.announcer.has_expired();
@@ -1425,6 +1437,8 @@ impl App {
     ///
     /// An action that changed nothing a service sees leaves its urgency for the next change,
     /// which is then sent at once too: one update early, never one late.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn accessibility_urgency(&self) -> AccessibilityChange {
         let announcing = self.announcer.has_pending();
         let expired = self.announcer.has_expired();
@@ -1495,6 +1509,8 @@ impl App {
     ///
     /// When the handler panics (it is kept), or re-raises the first panic of an effect the
     /// flush ran.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn accessibility_action(&mut self, req: accesskit::ActionRequest) -> bool {
         use accesskit::{Action as A, ActionData, ScrollUnit};
         let Some((e, part)) = self.a11y_target(&req) else {
@@ -2100,6 +2116,8 @@ impl App {
     /// When a handler or the field's edit filter panics (after the flush; it is kept, and a
     /// filter's panic leaves the buffer as it was), or re-raises the first panic of an effect
     /// the flush ran.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn ime_edit(&mut self, edit: ImeEdit) -> bool {
         self.pending_step.set(None);
         let Some((id, input)) = self.keyboard_input() else {
@@ -2220,6 +2238,8 @@ impl App {
     /// selected, as Android's `getSelectedText` gives null), or the text of a UTF-16 range
     /// ([`ImeText::Range`], held to the text). A secret answers `•` per UTF-16 unit, so
     /// offsets still line up. `None` without a focused field.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn ime_text(&self, which: ImeText) -> Option<String> {
         let (_, input) = self.keyboard_input()?;
         let buffer = input.buffer;
@@ -2248,6 +2268,8 @@ impl App {
 
     /// The focused field's selection and composing range, and its length, in UTF-16 units.
     /// `None` without a focused field.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn ime_selection(&self) -> Option<(ImeSelection, usize)> {
         let (_, input) = self.keyboard_input()?;
         let buffer = input.buffer;
@@ -2261,6 +2283,8 @@ impl App {
     /// one line to the keyboard: a `Multiline` config over a secret buffer is told as a
     /// one-line password, so the keyboard's Enter is the editor action (every secret widget is
     /// one line, and Android has no multi-line password input type).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn input_config(&self) -> Option<InputConfig> {
         let (_, input) = self.keyboard_input()?;
         Some(self.keyboard_config(&input))
@@ -2906,6 +2930,8 @@ impl App {
     ///
     /// When the field's edit filter panics (after the flush; the buffer is as it was), or
     /// re-raises the first panic of an effect the flush ran.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn paste(&mut self, text: &str) -> bool {
         self.pending_step.set(None);
         let Some((id, input)) = self.keyboard_input() else {
@@ -2934,6 +2960,8 @@ impl App {
     /// # Panics
     ///
     /// Re-raises the first panic of an effect the flush ran.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn confirm_copy(&mut self, serial: u64) -> bool {
         let Some(cut) = self.outbox.take_cut(serial) else {
             return false;
@@ -2970,6 +2998,8 @@ impl App {
 
     /// The platform requests queued since the last call, oldest first. The host takes them
     /// after every call into the app (a frame included: a clipboard clear comes from a timer).
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn take_requests(&mut self) -> Vec<PlatformRequest> {
         self.outbox.take()
     }
@@ -3203,11 +3233,15 @@ impl App {
     ///
     /// Off by default, so a test draws every line in one frame; the hosts of the framework turn
     /// it on.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_first_draws_bounded(&mut self, on: bool) {
         self.first_draws_bounded = on;
     }
 
     /// The text painter, for the host to take atlas uploads.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn text_painter_mut(&mut self) -> &mut TextPainter {
         &mut self.text
     }
@@ -3219,6 +3253,8 @@ impl App {
     /// instead, so the memory of one long screen is not kept for good. After a wipe
     /// ([`App::wipe_sensitive`]) and until the next frame paints, a scene given back is
     /// overwritten ([`Scene::wipe`]) before it is kept or dropped: it was drawn before the wipe.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn recycle_scene(&mut self, mut scene: Scene) {
         let oversized = scene
             .instance_capacities()
@@ -3250,47 +3286,9 @@ impl App {
     /// `TextPainter::poll_fonts`): every text element drops its cached layouts and is laid out
     /// again at the next frame, which is wanted. Text that waited on a font, drawn with the
     /// primary font's `.notdef` so far, then shows in the font that has it.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn fonts_changed(&mut self) {
-        self.tree.borrow_mut().relayout_text();
-    }
-
-    /// Clears every cache of laid-out text, under memory pressure; [`App::wipe_sensitive`] does
-    /// this and more for the lock path, a sign-out and the background. It drops the painter's
-    /// shaped paragraphs (wiped), its glyph atlases (wiped: for a CJK note the glyphs drawn
-    /// are close to a list of its characters; a clear is queued for each GPU texture), every
-    /// element's cached layouts (which hold glyph ids and positions of what was shown), the
-    /// text inputs' values kept for the accessibility tree (wiped), the recycled scene (see
-    /// [`App::recycle_scene`]), whose memory still holds the glyph instances of the frames it
-    /// held (overwritten first, [`Scene::wipe`]), and the room the paint walk and the tickers
-    /// keep between frames. It also drops (and wipes) the [announcements](crate::announce)
-    /// waiting or shown. Nothing on screen changes: the next frame, which is wanted, lays every
-    /// text out again and rasterises what it draws. An editor's last painted layout is kept
-    /// until that paint replaces it, as its caret queries need one. It also evicts the pictures
-    /// the last frame did not draw, queuing a release for each on the GPU
-    /// ([`App::take_picture_uploads`]), and drops every encoded byte the keep switch kept
-    /// ([`App::set_keep_pictures_in_background`]). It asks for no renderer purge.
-    pub fn clear_text_caches(&mut self) {
-        self.drop_text_caches();
-        self.images.trim();
-    }
-
-    /// [`App::clear_text_caches`] without the pictures: the text part [`App::wipe_text`]
-    /// shares.
-    fn drop_text_caches(&mut self) {
-        self.drop_announcements();
-        self.wipe_spare_scene();
-        // The frame's working lists keep their peak room between frames; under memory
-        // pressure they give it back (the next frame grows them again). The last paint's hit
-        // list stays, at its length: input needs it until then.
-        self.walk.release();
-        self.spare_hits = Vec::new();
-        self.hits.shrink_to_fit();
-        drop(self.ticker_calls.take());
-        drop(self.edit_geometry.take());
-        self.text.wipe();
-        // Each kept value is wiped as it drops. A new table: a cleared one keeps the values'
-        // headers, which give their lengths.
-        drop(std::mem::take(self.a11y_cache.get_mut()));
         self.tree.borrow_mut().relayout_text();
     }
 
@@ -3298,6 +3296,8 @@ impl App {
     /// change of the text, and only then. `None` without a focused field. A host that put
     /// text in the field compares it later to tell whether anything rewrote the field since,
     /// even to the same length with the caret in the same place.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn ime_revision(&self) -> Option<u64> {
         let (_, input) = self.keyboard_input()?;
         let buffer = input.buffer;

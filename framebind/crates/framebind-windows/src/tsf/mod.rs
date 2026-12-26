@@ -17,7 +17,7 @@
 //! client returned, and a key goes to the keystroke manager before the client hears of it.
 //!
 //! **The focus.** The window has two document managers: the store's, whose one context is the
-//! store, and an empty one, with no context. [`TsfFocus`] says which one the window's focus is
+//! store, and an empty one, whose one context has no text store. [`TsfFocus`] says which one the window's focus is
 //! associated with (`ITfThreadMgr::AssociateFocus`) and its input scope (`SetInputScope`): a
 //! field gets the store's, with its kind's scope, and a new field gets a fresh context, so
 //! nothing a text service kept of the field before reaches it.

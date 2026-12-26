@@ -21,6 +21,8 @@ use crate::lab_property;
 /// that ships to users leaves [`RendererConfig::with_lab_override`] off.
 ///
 /// The enum is `#[non_exhaustive]`: a lab root matches it with a fallback arm.
+///
+/// For Framebind's own lab, [outside the version promise](crate#what-is-promised).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LabScreen {
@@ -105,6 +107,9 @@ pub struct AppConfig {
     /// The app accepts touches another app's window covers
     /// ([`AppConfig::accept_obscured_touches`]); false unless it said so.
     accept_obscured_touches: bool,
+    /// The desktop hosts move the app to the background when its window loses the focus
+    /// ([`AppConfig::mask_on_focus_loss`]); false unless it said so.
+    mask_on_focus_loss: bool,
     /// The page colour of each theme, set by [`AppConfig::with_page_colors`].
     page_colors: Option<fn(bool, Density) -> Rgba>,
     /// The plugins' platform halves written in Rust ([`AppConfig::platform_half`]), in the
@@ -149,6 +154,7 @@ impl AppConfig {
             keep_text_in_background: false,
             keep_pictures_in_background: false,
             accept_obscured_touches: false,
+            mask_on_focus_loss: false,
             page_colors: None,
             platform_halves: Vec::new(),
             halves_past_bound: 0,
@@ -235,6 +241,8 @@ impl AppConfig {
     ///     });
     /// # let _ = config;
     /// ```
+    ///
+    /// For Framebind's own lab, [outside the version promise](crate#what-is-promised).
     #[must_use]
     pub fn with_lab_root<V: View + 'static>(
         mut self,
@@ -400,6 +408,29 @@ impl AppConfig {
     /// Whether the app accepts touches another app's window covers.
     pub(crate) fn accepts_obscured_touches(&self) -> bool {
         self.accept_obscured_touches
+    }
+
+    /// Moves the app to the background whenever its window loses the focus, on the desktop
+    /// hosts: masked, its text wiped and the renderer purged, as when the window is minimised or
+    /// the session locked. By default a window that lost the focus stays as it is, since a
+    /// covered window is one click away. Android and Apple have no such state and ignore it.
+    ///
+    /// ```
+    /// use framebind_host::AppConfig;
+    ///
+    /// let config = AppConfig::new(framebind_gallery::gallery).mask_on_focus_loss();
+    /// assert!(config.masks_on_focus_loss());
+    /// ```
+    #[must_use]
+    pub fn mask_on_focus_loss(mut self) -> AppConfig {
+        self.mask_on_focus_loss = true;
+        self
+    }
+
+    /// Whether the app asked for [`AppConfig::mask_on_focus_loss`]; a desktop host reads it
+    /// before the config is handed to the core.
+    pub fn masks_on_focus_loss(&self) -> bool {
+        self.mask_on_focus_loss
     }
 
     /// With the page colour the platform shows before the app has drawn a frame, for each theme

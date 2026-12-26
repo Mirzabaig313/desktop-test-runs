@@ -303,11 +303,7 @@ fn debug_of_every_new_type_hides_text() {
         "{shown}"
     );
     // A secret's start of input and selection change carry its length: neither prints it.
-    let selection = ImeSelection {
-        start: MARKER_UNITS,
-        end: MARKER_UNITS,
-        composing: None,
-    };
+    let selection = ImeSelection::new(MARKER_UNITS, MARKER_UNITS, None);
     let start = PlatformRequest::StartInput {
         config: secret_config(true),
         selection,

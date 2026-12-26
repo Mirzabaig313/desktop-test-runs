@@ -1,8 +1,8 @@
 use super::MarkedSurfaces;
 use crate::alloc_count::heap_ops;
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::scene::{Glass, Scene};
-use crate::test_support::{glass_at, rect};
+use crate::test_support::{glass_at, picture_at, rect};
 
 const TOP: Rect = rect(0.0, 0.0, 400.0, 60.0);
 const LOW: Rect = rect(40.0, 700.0, 320.0, 60.0);
@@ -17,7 +17,66 @@ fn frame(surfaces: &[(Rect, bool)]) -> MarkedSurfaces {
             ..glass_at(bounds)
         });
     }
-    MarkedSurfaces::of(&scene)
+    MarkedSurfaces::of(&scene, SURFACE)
+}
+
+const SURFACE: Size = Size { w: 400, h: 800 };
+
+/// The surfaces of a frame with a picture at each of `pictures` and glass at each of `surfaces` over them.
+fn over(pictures: &[Rect], surfaces: &[(Rect, bool)]) -> MarkedSurfaces {
+    let mut scene = Scene::default();
+    pictures
+        .iter()
+        .for_each(|&bounds| scene.push_picture(picture_at(bounds)));
+    scene.new_layer();
+    for &(bounds, fallback_only) in surfaces {
+        scene.push_glass(Glass {
+            fallback_only,
+            ..glass_at(bounds)
+        });
+    }
+    MarkedSurfaces::of(&scene, SURFACE)
+}
+
+#[test]
+fn a_surface_over_a_picture_is_told_when_it_turns() {
+    let bars = [(TOP, false), (LOW, false)];
+    let clear = over(&[], &bars);
+    let photo = rect(0.0, 300.0, 400.0, 100.0);
+    assert_eq!(over(&[photo], &bars), clear, "under no reach");
+    // The feed scrolls: the photo comes under the top bar, stays there while it moves, and goes.
+    let under = |y: f32| over(&[rect(0.0, y, 400.0, 100.0)], &bars);
+    assert!(under(80.0).turned_since(clear));
+    assert!(!under(70.0).turned_since(under(80.0)), "it stays under it");
+    assert!(!clear.turned_since(under(70.0)), "glass again");
+    let both = over(&[TOP, LOW], &bars);
+    assert!(both.turned_since(under(70.0)), "the second too");
+    // Below the window's edge nothing is drawn, though the lower bar's reach passes it.
+    let below = rect(40.0, 805.0, 320.0, 60.0);
+    assert!(!over(&[below], &bars).turned_since(clear));
+}
+
+#[test]
+fn moves_over_pictures_keep_the_targets() {
+    // Buttons on the photos of a feed scroll with them, and a bar beside them changes its bounds as well.
+    let at = |y: f32| {
+        let photo = rect(0.0, y, 400.0, 100.0);
+        let button = rect(20.0, y + 40.0, 60.0, 40.0);
+        over(
+            &[photo],
+            &[(button, false), (rect(0.0, 700.0, 300.0 + y, 60.0), false)],
+        )
+    };
+    assert!(!at(200.0).turned_since(at(207.0)));
+}
+
+#[test]
+fn a_secret_is_told_beside_pictures() {
+    let photo = [TOP];
+    let before = over(&photo, &[(TOP, false), (LOW, false)]);
+    let secret = over(&photo, &[(TOP, false), (LOW, true)]);
+    assert!(secret.turned_since(before));
+    assert!(!secret.turned_since(secret));
 }
 
 #[test]
@@ -100,9 +159,10 @@ fn one_of_several_marked_is_told() {
 #[test]
 fn telling_the_surfaces_apart_allocates_nothing() {
     let mut scene = Scene::default();
+    (0..40).for_each(|_| scene.push_picture(picture_at(LOW)));
     scene.push_glass(glass_at(TOP));
     let ops = heap_ops(|| {
-        let _ = MarkedSurfaces::of(&scene);
+        let _ = MarkedSurfaces::of(&scene, SURFACE);
     });
     assert_eq!(ops, 0);
 }

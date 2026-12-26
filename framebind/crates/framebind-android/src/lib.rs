@@ -38,8 +38,8 @@
     )
 )]
 // The modules are private: an app names only `app!`, `boot_time` (Android only), `AppConfig`, `LabScreen`,
-// `ZeroOnFreeChoice`, `ZeroOnFree` and the renderer's `RendererConfig`, `RendererStage` and
-// `StageChoice`. Off
+// `ZeroOnFreeChoice`, `ZeroOnFree` and the renderer's `RendererConfig`, `RendererStage`,
+// `StageChoice` and `BackendPreference`. Off
 // Android the JNI exports that call into them are not compiled, so parts of them are reached
 // only by tests there (the NDK clippy checks the same code for dead items);
 // `expect` reports when that stops being so.
@@ -120,10 +120,15 @@ mod vulkan_surface;
 
 #[cfg(target_os = "android")]
 pub use boot_time::boot_time;
-pub use framebind_host::{AppConfig, LabScreen, ZeroOnFree, ZeroOnFreeChoice};
+/// The screens Framebind's own lab opens an app on,
+/// [outside the version promise](framebind_host#what-is-promised).
+pub use framebind_host::LabScreen;
+pub use framebind_host::{AppConfig, ZeroOnFree, ZeroOnFreeChoice};
 /// What an app asks of the renderer, passed with [`AppConfig::with_renderer`]; re-exported so an
 /// app crate needs no dependency of its own for it.
-pub use framebind_render::renderer_config::{RendererConfig, RendererStage, StageChoice};
+pub use framebind_render::renderer_config::{
+    BackendPreference, RendererConfig, RendererStage, StageChoice,
+};
 
 #[cfg(fuzzing)]
 #[doc(hidden)]
@@ -331,7 +336,11 @@ mod jni_exports {
                 Ok(Box::new(backend))
             }
             Err(e) => {
-                logcat::error(&format!("render_error={e:?}"));
+                // A fixed word, never the device's code.
+                logcat::error(&format!(
+                    "render_error={}",
+                    framebind_host::render_thread::error_kind(&e)
+                ));
                 Err(e)
             }
         }

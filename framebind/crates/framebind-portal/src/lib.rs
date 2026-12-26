@@ -2,8 +2,14 @@
 //! Linux host share: made to a Unix socket only, driven by the thread that uses it, and ended so
 //! that nothing of it stays.
 //!
-//! It is for the halves of Framebind's own plugins and for `framebind-linux`, and holds only what
-//! more than one of them needs. The types of `zbus` in its signatures are theirs too.
+//! # What is promised
+//!
+//! Nothing here is: the crate is for the halves of Framebind's own plugins and for
+//! `framebind-linux`, outside the version promise that `framebind-core`'s crate doc states, and may
+//! change in any release. It holds only what more than one of them needs. The types of `zbus` in its
+//! signatures are theirs too.
+//!
+//! # Example
 //!
 //! One use of a connection, on a thread that may block:
 //!

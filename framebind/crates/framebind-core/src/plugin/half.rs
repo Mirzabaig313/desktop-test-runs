@@ -118,6 +118,8 @@ impl Drop for CallBytes {
 impl HalfCall {
     /// For hosts: call `id` of `method` with `payload`, on a channel that is `sensitive` or
     /// not, answered through `reply`.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn new(
         id: u64,
         method: u32,
@@ -201,6 +203,8 @@ impl fmt::Debug for HalfCall {
 
 /// The host's end of one answer: called at most once per call, from any thread, never with a
 /// lock of the half's held by the framework.
+///
+/// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
 pub type HalfAnswer = Arc<dyn Fn(u64, Result<Vec<u8>, PluginError>) + Send + Sync>;
 
 /// Answers one call once, from any thread. `Send`, not `Clone`.
@@ -220,6 +224,8 @@ pub struct HalfReply {
 impl HalfReply {
     /// For hosts: the reply of call `id`, on a channel that is `sensitive` or not, which
     /// answers nothing once `cancelled` is set and otherwise calls `answer` once.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn new(
         id: u64,
         sensitive: bool,
@@ -299,6 +305,8 @@ impl fmt::Debug for HalfReply {
 }
 
 /// The host's end of a half's events: called from any thread.
+///
+/// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
 pub type HalfEmitter = Arc<dyn Fn(u32, Vec<u8>) + Send + Sync>;
 
 /// Sends a platform half's events, from any thread. `Clone`, `Send`, `Sync`.
@@ -309,6 +317,8 @@ pub struct HalfEvents {
 
 impl HalfEvents {
     /// For hosts: events go to `emit`.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn new(emit: HalfEmitter) -> HalfEvents {
         HalfEvents { emit }
     }

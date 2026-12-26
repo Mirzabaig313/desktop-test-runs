@@ -165,11 +165,7 @@ fn a_secret_is_no_field_whatever_the_focus_says() {
     // A request out of order points the store at a field while the secret has the focus.
     let start = PlatformRequest::StartInput {
         config: config(InputKind::Text),
-        selection: ImeSelection {
-            start: 7,
-            end: 7,
-            composing: None,
-        },
+        selection: ImeSelection::new(7, 7, None),
         len_utf16: 7,
         focus_moved: false,
     };

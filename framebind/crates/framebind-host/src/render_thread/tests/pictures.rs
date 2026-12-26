@@ -21,11 +21,7 @@ fn release(slot: u32) -> TextureUpload {
 }
 
 fn with_uploads(n: u8, uploads: Vec<TextureUpload>) -> FramePacket {
-    FramePacket {
-        scene: Scene::default(),
-        uploads,
-        clear: Rgba(n, 0, 0, 255),
-    }
+    FramePacket::new(Scene::default(), uploads, Rgba(n, 0, 0, 255))
 }
 
 /// The picture steps of `uploads`, as `(slot, created)`.

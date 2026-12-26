@@ -185,7 +185,11 @@ unsafe fn metal_backend(
             Ok(Box::new(backend))
         }
         Err(e) => {
-            errors(&format!("render_error={e:?}"));
+            // A fixed word, never the device's code.
+            errors(&format!(
+                "render_error={}",
+                framebind_host::render_thread::error_kind(&e)
+            ));
             Err(e)
         }
     }
@@ -980,6 +984,21 @@ impl AppleHost {
         if changed {
             self.core.want_frame();
             (self.info)(&format!("display={flags}"));
+        }
+        changed
+    }
+
+    /// Whether the window looks like the one the user works in (`HostCore::window_active`). True
+    /// when it changed, and then a frame is wanted and `window_active=<true|false>` is logged.
+    pub(crate) fn set_window_active(&mut self, active: bool) -> bool {
+        let changed = self.core.window_active(active);
+        if changed {
+            self.core.want_frame();
+            (self.info)(if active {
+                "window_active=true"
+            } else {
+                "window_active=false"
+            });
         }
         changed
     }

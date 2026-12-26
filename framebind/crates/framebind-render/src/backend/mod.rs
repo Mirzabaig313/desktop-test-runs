@@ -404,6 +404,7 @@ pub(crate) fn wiped_so_far() -> usize {
 }
 
 /// Everything the backend needs to draw one frame.
+#[non_exhaustive]
 pub struct FramePacket {
     /// What to draw, in physical pixels.
     pub scene: Scene,
@@ -412,6 +413,17 @@ pub struct FramePacket {
     pub uploads: Vec<TextureUpload>,
     /// Straight sRGB background color.
     pub clear: Rgba,
+}
+
+impl FramePacket {
+    /// `scene` on `clear`, after `uploads`.
+    pub const fn new(scene: Scene, uploads: Vec<TextureUpload>, clear: Rgba) -> FramePacket {
+        FramePacket {
+            scene,
+            uploads,
+            clear,
+        }
+    }
 }
 
 /// Why a backend could not be made, resized or draw a frame. It is non-exhaustive: a
@@ -446,15 +458,20 @@ impl std::error::Error for RenderError {}
 /// A non-fatal condition and how often it happened since it was last reported. A warning that
 /// keeps happening is reported again only now and then, with the count of every occurrence
 /// in between, so a renderer stuck in it neither floods the log nor goes silent.
-///
-/// A backend outside this crate builds them by literal, so the struct has no
-/// `#[non_exhaustive]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Warning {
     /// What happened: a fixed name such as [`WARN_RING_OVERFLOW`].
     pub kind: &'static str,
     /// How many times it happened since its last report (saturating at `u32::MAX`).
     pub count: u32,
+}
+
+impl Warning {
+    /// `count` of `kind`.
+    pub const fn new(kind: &'static str, count: u32) -> Warning {
+        Warning { kind, count }
+    }
 }
 
 /// What drawing one frame cost, and the picture slots it could not fill.

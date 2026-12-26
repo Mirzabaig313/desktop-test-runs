@@ -12,7 +12,7 @@ use crate::glass::{DEEPEST_LEVEL, Pass, level_size};
 use crate::pack::opaque::FrameOrdering;
 use crate::pack::{Ring, SplitFrame, pack_split};
 use crate::scene::{Glass, Glyph, INSTANCE_KINDS, Kind, Quad, Scene, Shadow};
-use crate::test_support::{glass_at, rect};
+use crate::test_support::{glass_at, picture_at, rect};
 use crate::warnings::WarningLog;
 
 const SURFACE: Size = Size { w: 400, h: 800 };
@@ -1918,4 +1918,118 @@ fn a_moved_length_never_reads_stale_rungs() {
             assert_eq!(second.region, first.region, "{from:?} to {to:?}");
         }
     }
+}
+
+/// The feed under two bars, with a picture at each of `pictures` in it.
+fn photos_under_bars(pictures: &[Rect]) -> Scene {
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    pictures
+        .iter()
+        .for_each(|&bounds| s.push_picture(picture_at(bounds)));
+    s.push_glass(glass_at(TOP_BAR));
+    s.push_glass(glass_at(TAB_BAR));
+    s
+}
+
+fn fallbacks(scene: &Scene) -> Vec<bool> {
+    let plan = planned(scene);
+    (0..scene.glass.len())
+        .map(|g| plan.draws_fallback(g))
+        .collect()
+}
+
+#[test]
+fn glass_over_a_picture_draws_its_fallback() {
+    // Under the bar's reach, below its bounds; then the same photo clipped to what the reach leaves out,
+    // one under no reach, and one below the window.
+    let photo = rect(20.0, 80.0, 200.0, 300.0);
+    assert_eq!(fallbacks(&photos_under_bars(&[photo])), [true, false]);
+    let mut clipped = Scene::default();
+    clipped.push_clip(rect(0.0, 120.0, 400.0, 400.0));
+    clipped.push_picture(picture_at(photo));
+    clipped.pop_clip();
+    clipped.push_glass(glass_at(TOP_BAR));
+    assert_eq!(fallbacks(&clipped), [false]);
+    assert_eq!(fallbacks(&photos_under_bars(&[CARD_MIDDLE])), [false; 2]);
+    let below = rect(40.0, 801.0, 200.0, 60.0);
+    assert_eq!(fallbacks(&photos_under_bars(&[below])), [false; 2]);
+    assert_eq!(
+        fallbacks(&photos_under_bars(&[TOP_BAR, TAB_BAR])),
+        [true; 2]
+    );
+    // No warning: a bound was not reached.
+    assert_eq!(warnings_of(&planned(&photos_under_bars(&[photo]))), []);
+}
+
+#[test]
+fn a_picture_over_glass_changes_nothing() {
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_glass(glass_at(TOP_BAR));
+    let (key, steps) = (planned(&s).layers()[0].key(), steps_of(&planned(&s)));
+    s.push_picture(picture_at(rect(20.0, 20.0, 30.0, 30.0)));
+    assert_eq!(planned(&s).layers()[0].key(), key);
+    assert_eq!(steps_of(&planned(&s)), steps);
+    // A second surface over that picture is solid, and the first one, drawn before it, stays glass.
+    s.push_glass(glass_at(rect(10.0, 10.0, 60.0, 60.0)));
+    assert_eq!(fallbacks(&s), [false, true]);
+}
+
+#[test]
+fn a_solid_surface_lies_in_the_next_ones_backdrop() {
+    // The sheet reaches the bar, which is solid over the photo, and not the photo.
+    let mut s = Scene::default();
+    s.push_picture(picture_at(rect(0.0, 0.0, 400.0, 20.0)));
+    s.push_glass(glass_at(rect(0.0, 0.0, 400.0, 100.0)));
+    s.push_glass(glass_at(rect(0.0, 90.0, 400.0, 200.0)));
+    let plan = planned(&s);
+    assert_eq!(fallbacks(&s), [true, false]);
+    assert_eq!(runs_of(&plan, 0), [(Kind::Glass, 0, 1)]);
+}
+
+#[test]
+fn no_glass_over_any_of_many_pictures() {
+    // More pictures than the region has rectangles: it joins some, and misses none.
+    let photos: Vec<Rect> = (0..48u8)
+        .map(|i| {
+            rect(
+                f32::from(i % 6) * 66.0,
+                100.0 + f32::from(i / 6) * 80.0,
+                20.0,
+                20.0,
+            )
+        })
+        .collect();
+    for photo in &photos {
+        let mut s = photos_under_bars(&photos);
+        s.push_glass(Glass {
+            blur_px: 0.0,
+            sharp_px: 0.0,
+            ..glass_at(rect(photo.x + 5.0, photo.y + 5.0, 8.0, 8.0))
+        });
+        assert_eq!(fallbacks(&s).last(), Some(&true), "{photo:?}");
+    }
+}
+
+#[test]
+fn a_picture_that_comes_or_goes_blurs_again() {
+    let (clear, photo) = (photos_under_bars(&[]), photos_under_bars(&[TOP_BAR]));
+    let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
+    for (what, scene, steps) in [
+        ("first", &clear, true),
+        ("kept", &clear, false),
+        ("a photo comes", &photo, true),
+        ("it stays", &photo, false),
+        ("it goes", &clear, true),
+    ] {
+        draw(&mut plan, scene, facts(), &mut keys);
+        assert_eq!(plan.has_steps(), steps, "{what}");
+    }
+    let ops = heap_ops(|| {
+        for scene in [&photo, &photo, &clear, &photo] {
+            draw(&mut plan, scene, facts(), &mut keys);
+        }
+    });
+    assert_eq!(ops, 0);
 }

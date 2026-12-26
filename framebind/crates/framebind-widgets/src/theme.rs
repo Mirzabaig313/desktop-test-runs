@@ -29,7 +29,8 @@ pub enum ColorRole {
     OnSurfaceMuted,
     /// The accent: filled buttons, focus rings, the caret.
     Primary,
-    /// Text and icons on the primary color.
+    /// Text and icons on the primary color. Under an app's accent the built-in looks set it to
+    /// [`on_accent`](crate::on_accent) of the accent, so it reaches 4.5:1 on it.
     OnPrimary,
     /// The primary color while pressed.
     PrimaryPressed,

@@ -463,6 +463,10 @@ impl PurgeOps for FakePurge {
         Ok(())
     }
 
+    unsafe fn free_glass_images(&mut self) -> Result<(), RenderError> {
+        Ok(())
+    }
+
     unsafe fn wipe_ring_and_staging(&mut self) {
         self.steps.push("wipe buffers");
     }

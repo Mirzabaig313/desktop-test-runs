@@ -8,8 +8,8 @@
 // Both sizes are in physical pixels; `atlas_size` is the side of the atlas
 // the pipeline samples (grey or color), and for the glass surface the size of
 // its backdrop target. `sequence_base` is the paint-order number of a glyph
-// batch, which has no per-instance number; of this file's shaders only its
-// depth variant reads it. `surface_origin` is where a backdrop target's corner
+// batch, which has no per-instance number, or what a glass surface's slot adds
+// to for its own; of this file's shaders only those two's depth variants read it. `surface_origin` is where a backdrop target's corner
 // lies on the surface: only the backdrop variants read it (backdrop.rs). The
 // other words are reserved.
 struct PushConstants {

@@ -11,6 +11,9 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "windows", "win32", "window", "ui"]
 categories = ["gui", "os::windows-apis"]
+# Left out of the package: a test that reads files outside this crate. It runs in the
+# repository.
+exclude = ["tests/public_api.rs"]
 
 # The Windows host (`rlib`): Win32, over `framebind-host`. An app reaches it through
 # `framebind-desktop`, whose manifest depends on it for `target_os = "windows"` only. It builds
@@ -47,6 +50,9 @@ windows = { workspace = true, features = [
     "Win32_System_LibraryLoader",      # GetModuleHandleW, LoadLibraryExW, GetProcAddress
     "Win32_System_Memory",             # GlobalAlloc, GlobalLock, GlobalSize: the clipboard's blocks
     "Win32_System_Performance",        # QueryPerformanceCounter
+    "Win32_System_ErrorReporting",     # WerSetFlags, crash dumps without the heap
+    "Win32_System_Power",              # GetSystemPowerStatus, the energy saver
+    "Win32_System_Registry",           # RegGetValueW, the theme's and transparency's values
     "Win32_System_RemoteDesktop",      # WTSRegisterSessionNotification, the session lock's messages
     "Win32_System_SystemInformation",  # GetSystemWindowsDirectoryW
     "Win32_System_Threading",          # the wake, release and timer handles; GetProcessTimes
@@ -55,7 +61,14 @@ windows = { workspace = true, features = [
     "Win32_UI_Input_Pointer",          # the mouse as a pointer; each pointer's type, place and time
     "Win32_UI_TextServices",           # TSF: the thread manager, document managers, the store's sink
     "Win32_UI_WindowsAndMessaging",    # the window, its messages and the loop's wait
+    "Foundation",                      # WinRT's TypedEventHandler, for UISettings' event
+    "UI_ViewManagement",               # UISettings: TextScaleFactor and its change
 ] }
+
+[features]
+# A local test build that leaves the window in screen captures and logs `screenshots=allowed` at
+# start (desktop spec §14.1). Never on in a release.
+allow-screenshots = []
 
 [dev-dependencies]
 # The tests give `run` the widget gallery as their app.

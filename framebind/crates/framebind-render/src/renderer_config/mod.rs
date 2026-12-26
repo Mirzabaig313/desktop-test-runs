@@ -333,6 +333,8 @@ impl RendererConfig {
     /// A lab root (`AppConfig::with_lab_root` of `framebind-host`) replaces the app's normal
     /// root, so an unlock screen there is skipped unless the lab root builds it too. An app that
     /// ships to users leaves the override off.
+    ///
+    /// For Framebind's own lab, [outside the version promise](crate#what-is-promised).
     #[must_use]
     pub const fn with_lab_override(mut self, allowed: bool) -> RendererConfig {
         self.lab_override = allowed;
@@ -348,6 +350,8 @@ impl RendererConfig {
     /// It is honoured only when the config also allows the lab override
     /// ([`RendererConfig::with_lab_override`]) and the device can give GPU time. 0 is off, and
     /// so is a number above [`MAX_REPLAY_PASSES`]. The frame the user sees is drawn as before.
+    ///
+    /// For Framebind's own lab, [outside the version promise](crate#what-is-promised).
     #[must_use]
     pub const fn with_replay_passes(mut self, passes: u8) -> RendererConfig {
         self.replay_passes = passes;
@@ -363,6 +367,8 @@ impl RendererConfig {
     /// ([`RendererConfig::with_lab_override`]). The frame the user sees is drawn as before.
     /// Each check frame also makes three offscreen allocations of the surface's size (the
     /// image and two buffers, 41.9 MB on a 1268 by 2756 surface), so it is for the lab only.
+    ///
+    /// For Framebind's own lab, [outside the version promise](crate#what-is-promised).
     #[must_use]
     pub const fn with_identity_check(mut self, check: IdentityCheck) -> RendererConfig {
         self.identity_check = Some(check);
@@ -378,6 +384,8 @@ impl RendererConfig {
     /// `TRANSFER_SRC` usage where the surface allows it; without this call the swapchain is
     /// made as before. The check replaces the app's frame with the marker for one frame and
     /// draws at most about ten frames in a row, so it is for the lab only.
+    ///
+    /// For Framebind's own lab, [outside the version promise](crate#what-is-promised).
     #[must_use]
     pub const fn with_retention_check(mut self, check: RetentionCheck) -> RendererConfig {
         self.retention_check = Some(check);
@@ -535,6 +543,8 @@ impl RendererConfig {
     }
 
     /// Whether the lab property may change this config.
+    ///
+    /// For Framebind's own lab, [outside the version promise](crate#what-is-promised).
     pub const fn allows_lab_override(&self) -> bool {
         self.lab_override
     }

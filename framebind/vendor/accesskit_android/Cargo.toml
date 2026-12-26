@@ -18,6 +18,9 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["accesskit", "accessibility", "android", "talkback", "framebind"]
 categories = ["os::android-apis", "gui"]
+# Left out of the package: a test that reads files outside this crate. It runs in the
+# repository.
+exclude = ["tests/public_api.rs"]
 
 [lib]
 name = "accesskit_android"

@@ -8,7 +8,7 @@
 //! **The targets** (`targets.rs`) are made for the first frame that fills them, one for each glass
 //! layer and one page for all, with a light blur only for a layer that reads one, and kept: a frame after it makes none. They hold drawn pixels, so each
 //! is zeroed on the GPU before its last reference goes: when a larger one replaces it, when no frame
-//! has used it for [`GLASS_TARGET_IDLE_NS`], at a purge, and when the renderer is dropped. The page, which
+//! has used it for [`TARGET_IDLE`], at a purge, and when the renderer is dropped. The page, which
 //! has up to four times the pixels of a surface's half-size backdrop, and each light blur have an idle time
 //! of their own: a frame that keeps every backdrop draws on no page.
 //!
@@ -35,7 +35,9 @@ mod passes;
 mod pipelines;
 mod targets;
 
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::Instant;
 
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
@@ -48,7 +50,12 @@ use super::pipelines::PipelineState;
 use crate::backend::RenderError;
 use crate::damage::FrameFacts;
 use crate::draw_plan::GlassForm;
-use crate::draw_plan::glass::{BackdropKeys, GlassPlan, MAX_GLASS_LAYERS, MarkedSurfaces};
+#[cfg(test)]
+pub(crate) use crate::draw_plan::glass::GLASS_TARGET_IDLE_NS;
+pub(crate) use crate::draw_plan::glass::WARN_GLASS_PASS_FAILED;
+use crate::draw_plan::glass::{
+    BackdropKeys, GlassPlan, MAX_GLASS_LAYERS, MarkedSurfaces, TARGET_IDLE,
+};
 use crate::geometry::Size;
 use crate::glass::GlassTime;
 use crate::glass::session::{GlassSession, MetalFamilies, has_ended};
@@ -62,17 +69,6 @@ pub(crate) use self::pipelines::GlassPipelines;
 pub(crate) use self::pipelines::{BACKDROP_MSL, GLASS_MSL};
 pub(crate) use self::targets::LayerTarget;
 use self::targets::{PageTarget, Texture};
-
-/// How long a layer's target is kept after the last frame that filled it, in nanoseconds. It is
-/// checked when a frame is drawn, so nothing wakes for it and a screen at rest keeps its targets.
-pub(crate) const GLASS_TARGET_IDLE_NS: i64 = 10_000_000_000;
-
-/// Noted once when Metal makes no glass pipeline or no layer target: the pass is off for the
-/// renderer's life and every surface draws its fallback.
-pub(crate) const WARN_GLASS_PASS_FAILED: &str = "GlassPassFailed";
-
-/// [`GLASS_TARGET_IDLE_NS`] as the clock measures.
-const TARGET_IDLE: Duration = Duration::from_nanos(GLASS_TARGET_IDLE_NS as u64);
 
 /// What the main pass draws one layer's surfaces with.
 pub(crate) struct SurfaceDraw<'a> {
@@ -218,7 +214,7 @@ impl GlassPass {
         if !self.running {
             return Ok(());
         }
-        let surfaces = MarkedSurfaces::of(scene);
+        let surfaces = MarkedSurfaces::of(scene, facts.surface);
         if surfaces.turned_since(self.surfaces) {
             self.retire_all();
         }

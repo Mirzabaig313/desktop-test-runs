@@ -178,12 +178,17 @@ impl Pictured {
             if drawn.pictures > 0 {
                 return drawn;
             }
-            self.woke
-                .recv_timeout(WAIT)
-                .expect("the image pool's delivery wakes the host");
-            self.host.deliver_plugin();
+            self.wait_for_the_pool();
         }
         panic!("the picture never showed");
+    }
+
+    /// Waits until the image pool has delivered, so the next frame has what it decoded.
+    fn wait_for_the_pool(&mut self) {
+        self.woke
+            .recv_timeout(WAIT)
+            .expect("the image pool's delivery wakes the host");
+        self.host.deliver_plugin();
     }
 
     fn state(&mut self) -> ImageState {
@@ -248,9 +253,11 @@ fn purges(calls: &[Call]) -> Vec<PurgeSeen> {
 #[test]
 fn picture_steps_ride_the_frame_packet() {
     let mut p = pictured();
-    // New glyphs in the frame that draws the picture, so that packet has glyph steps too.
+    // New glyphs in the frame that draws the picture, so that packet has glyph steps too. The
+    // picture is there first: a frame before it takes the glyph steps along.
+    p.wait_for_the_pool();
     p.host.core.app.update(|| p.parts.caption.set("Shown xyzq"));
-    let drawn = p.draw_until_shown();
+    let drawn = p.draw();
     assert_eq!(drawn.pictures, 1);
     let steps = picture_steps(&drawn.uploads);
     assert_eq!(steps.len(), 1, "one create: {steps:?}");

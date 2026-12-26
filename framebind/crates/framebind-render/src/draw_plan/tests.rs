@@ -191,7 +191,7 @@ fn drawn_slots(steps: &[Step], array: usize) -> Vec<u32> {
             Step::Draw { first, count } if bound == Some(array) => {
                 slots.extend(first..first + count);
             }
-            Step::Draw { .. } | Step::GlyphBase(_) => {}
+            Step::Draw { .. } | Step::GlyphBase(_) | Step::GlassBase(_) => {}
             Step::Texture(_) => {}
         }
     }
@@ -1158,12 +1158,103 @@ fn a_glass_batch_splits_by_layer_and_form() {
         steps(cut, FrameLayout::Runs),
         [placed(0), draw(0..2), fallback, draw(2..5)]
     );
-    // The depth pass has no glass pipeline.
-    let whole = [
-        bind(PipelineRef::PassB(Kind::Quad), kind_index(Kind::Glass)),
-        draw(0..5),
-    ];
-    assert_eq!(steps(counts, FrameLayout::Depth), whole);
+    // The depth pass has a glass pipeline of its own. The batch's five surfaces are numbered 1 to 5, and
+    // each run pushes what its slots add to for their numbers.
+    let placed = |layer| bind(PipelineRef::GlassPassB { layer }, PLACED_GLASS_ARRAY);
+    let fallback = bind(PipelineRef::PassB(Kind::Quad), kind_index(Kind::Glass));
+    assert_eq!(
+        steps(counts, FrameLayout::Depth),
+        [
+            placed(0),
+            Step::GlassBase(1),
+            draw(0..2),
+            fallback,
+            draw(2..3),
+            placed(0),
+            Step::GlassBase(2),
+            draw(2..3),
+            placed(1),
+            Step::GlassBase(2),
+            draw(3..4),
+        ]
+    );
+    assert_eq!(
+        steps(cut, FrameLayout::Depth),
+        [
+            placed(0),
+            Step::GlassBase(1),
+            draw(0..2),
+            fallback,
+            draw(2..5)
+        ]
+    );
+}
+
+#[test]
+fn a_depth_frame_pushes_the_stamped_numbers() {
+    use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
+    use crate::instances::{GlassInstance, PLACED_GLASS_SEQUENCE};
+    // Surfaces over one another between other primitives, one a fallback.
+    let scene = crate::test_support::glass_page(true);
+    let surface = Size { w: 96, h: 96 };
+    let facts = FrameFacts {
+        surface,
+        clear: WHITE,
+        atlas_uploaded: false,
+    };
+    let mut glass = GlassPlan::new();
+    glass.make(&scene, facts, &mut BackdropKeys::new());
+    let form = GlassForm::Pass(&glass);
+    let mut bytes = vec![0; 1 << 20];
+    let mut runs = Vec::new();
+    let split = SplitFrame {
+        scene: &scene,
+        glass: form,
+        surface,
+        ordering: FrameOrdering::Depth,
+    };
+    let write = |at: u64, data: &[u8]| {
+        bytes[at as usize..][..data.len()].copy_from_slice(data);
+    };
+    let packed = pack_split(&Ring::new(1 << 20, 1), 0, split, None, write, &mut runs);
+    let (start, count) = packed.arrays[PLACED_GLASS_ARRAY];
+    let stamped: Vec<u32> = (0..count as usize)
+        .map(|slot| {
+            let at = start as usize + slot * size_of::<GlassInstance>() + PLACED_GLASS_SEQUENCE;
+            u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("4 bytes"))
+        })
+        .collect();
+    let routes = LineRoutes::new();
+    let plan = DrawPlan {
+        layout: FrameLayout::Depth,
+        set: CLAMPED,
+        atlases: BOTH,
+        glass: form,
+        counts: packed.arrays.map(|(_, count)| count),
+        runs: &runs,
+        routes: &routes,
+        textures: PictureTextures {
+            pictures: &scene.pictures,
+            held: SlotSet::new(),
+        },
+    };
+    let (mut in_pass_b, mut base, mut drawn) = (false, None, Vec::new());
+    plan_draws(&plan, &scene.batches(), &mut |step| match step {
+        Step::Bind { pipeline, .. } => {
+            in_pass_b = matches!(pipeline, PipelineRef::GlassPassB { .. });
+        }
+        Step::GlassBase(pushed) => base = Some(pushed),
+        Step::Draw { first, count } if in_pass_b => {
+            let base = base.take().expect("a push for each run");
+            drawn.extend((first..first + count).map(|slot| (slot, base.wrapping_add(slot))));
+        }
+        _ => {}
+    });
+    assert_eq!(drawn.len(), 3, "the surfaces drawn as glass");
+    for (slot, number) in drawn {
+        assert_eq!(number, stamped[slot as usize], "slot {slot}");
+        assert!(number > 0);
+    }
 }
 
 /// A picture of slot `slot`, an 8 px square at (`x`, `y`).

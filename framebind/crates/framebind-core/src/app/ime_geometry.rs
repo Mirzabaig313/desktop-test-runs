@@ -30,6 +30,8 @@ impl App {
     /// of `framebind-widgets` is one line. Nothing else in the answer depends on the text. A
     /// candidate window or a caret query then lands at the left edge of the field's row, which
     /// costs nothing on iOS, where a secure field has none.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn ime_rect(&self, start: usize, end: usize) -> Option<[f32; 4]> {
         if end < start {
             return None;
@@ -62,6 +64,8 @@ impl App {
     ///
     /// **A secret answers the end of its selection,** whatever the point is: the length
     /// [`App::ime_text`] already gives as bullets, so no caret position of a password leaves.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn ime_offset_at(&self, x_px: f32, y_px: f32) -> Option<usize> {
         if !(x_px.is_finite() && y_px.is_finite()) {
             return None;

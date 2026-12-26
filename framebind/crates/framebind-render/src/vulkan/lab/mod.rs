@@ -780,6 +780,15 @@ impl VulkanBackend {
         }
     }
 
+    /// Whether the lab draws the app's frame, or packings of its own, before the frame's commands run:
+    /// replay, the readback check and the opaque check, but not the partial check, which draws after them.
+    pub(super) fn lab_draws_ahead(&self) -> bool {
+        self.lab.as_ref().is_some_and(|lab| {
+            let reads_back = lab.identity.as_ref().is_some_and(IdentityState::reads_back);
+            lab.replays() || reads_back || lab.opaque.is_some()
+        })
+    }
+
     /// Draws the lab passes for the frame being recorded, when replay is on. Counts one
     /// `ReplayFailed` warning and ends the lab when they fail; the frame is not affected.
     ///

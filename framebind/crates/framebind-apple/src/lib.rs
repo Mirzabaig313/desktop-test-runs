@@ -13,6 +13,15 @@
 //!
 //! Off Apple targets only the constants, the codes and the macro are built.
 //!
+//! # What is promised
+//!
+//! What an app names follows the [version promise](framebind_core#what-is-promised): [`app!`],
+//! [`AppConfig`], [`ZeroOnFree`], [`ZeroOnFreeChoice`], [`RendererConfig`], [`RendererStage`],
+//! [`StageChoice`] and [`BackendPreference`]. The C functions, the [`codes`], [`ABI_VERSION`] and the
+//! limits are between Framebind's Swift shell and this crate, and may change in any release.
+//!
+//! # Unsafe code
+//!
 //! Outside tests, `unsafe` in this crate is in `ffi` (the exports that read the shell's pointers,
 //! the handle table's addresses, `pthread_main_np` and the `extern "Rust"` call of the app's
 //! config), `fonts` (the font entry array and the byte ranges it points to), `host` (the layer
@@ -66,8 +75,13 @@ mod test_support;
 #[cfg(target_vendor = "apple")]
 mod touch;
 
-pub use framebind_host::{AppConfig, LabScreen, ZeroOnFree, ZeroOnFreeChoice};
-pub use framebind_render::renderer_config::{RendererConfig, RendererStage, StageChoice};
+/// The screens Framebind's own lab opens an app on,
+/// [outside the version promise](framebind_host#what-is-promised).
+pub use framebind_host::LabScreen;
+pub use framebind_host::{AppConfig, ZeroOnFree, ZeroOnFreeChoice};
+pub use framebind_render::renderer_config::{
+    BackendPreference, RendererConfig, RendererStage, StageChoice,
+};
 
 /// The version of the C functions. `FRAMEBIND_HOST_ABI_VERSION` in `framebind_host.h` is the same
 /// number, and the shell compares it with `framebind_host_abi_version()` before it calls

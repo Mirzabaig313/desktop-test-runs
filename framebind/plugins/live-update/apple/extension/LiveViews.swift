@@ -171,6 +171,9 @@ struct LiveBarView: View {
                     let point = bar.points[index]
                     Circle()
                         .fill(Color(rgba: point.color))
+                        // The app cannot know whether the card is light or dark: the outline keeps a
+                        // point of the card's own colour in sight.
+                        .overlay(Circle().strokeBorder(.primary.opacity(0.6), lineWidth: 1))
                         .frame(width: Self.height + 4, height: Self.height + 4)
                         .position(
                             x: min(max(width * point.at, Self.height), width - Self.height),

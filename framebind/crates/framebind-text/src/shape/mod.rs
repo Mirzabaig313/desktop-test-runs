@@ -15,6 +15,7 @@ pub(crate) mod plans;
 /// Its `Debug` prints no field (`ShapedGlyph { .. }`): a glyph id maps back to the character it
 /// draws, and the glyph cannot know whether that text was a secret.
 #[derive(Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ShapedGlyph {
     /// The glyph id in its font.
     pub id: u16,

@@ -53,22 +53,22 @@ fn screen_rows(g: Gallery) -> Vec<ListRow> {
     vec![
         list_row(mixed::LABEL)
             .subtitle(mixed::SUBTITLE)
-            .icon(icons::LIST, ColorRole::TileBlue)
+            .icon_tile(icons::LIST, ColorRole::TileBlue)
             .chevron()
             .on_tap(move || g.nav.push(move || mixed::screen(g))),
         list_row(refresh::LABEL)
             .subtitle(refresh::SUBTITLE)
-            .icon(icons::REFRESH_CW, ColorRole::TileGreen)
+            .icon_tile(icons::REFRESH_CW, ColorRole::TileGreen)
             .chevron()
             .on_tap(move || g.nav.push(move || refresh::screen(g))),
         list_row(grid::LABEL)
             .subtitle(grid::SUBTITLE)
-            .icon(icons::LAYOUT_GRID, ColorRole::TileOrange)
+            .icon_tile(icons::LAYOUT_GRID, ColorRole::TileOrange)
             .chevron()
             .on_tap(move || g.nav.push(move || grid::screen(g))),
         list_row(sections::LABEL)
             .subtitle(sections::SUBTITLE)
-            .icon(icons::LAYERS, ColorRole::TilePurple)
+            .icon_tile(icons::LAYERS, ColorRole::TilePurple)
             .chevron()
             .on_tap(move || g.nav.push(move || sections::screen(g))),
     ]

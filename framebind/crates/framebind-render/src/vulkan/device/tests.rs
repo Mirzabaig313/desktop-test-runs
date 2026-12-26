@@ -255,6 +255,23 @@ fn precise_occlusion_needs_the_report_and_the_feature() {
     assert!(!precise_occlusion_available(false, false));
 }
 
+#[test]
+fn format_lists_are_core_or_an_extension() {
+    let listed = [khr::swapchain::NAME, khr::image_format_list::NAME];
+    let (old, new) = (vk::API_VERSION_1_1, vk::API_VERSION_1_2);
+    assert_eq!(FormatLists::of(true, new, &[]), FormatLists::Core);
+    assert_eq!(FormatLists::of(true, new, &listed), FormatLists::Core);
+    assert_eq!(FormatLists::of(true, old, &listed), FormatLists::Extension);
+    assert_eq!(FormatLists::of(true, old, &[]), FormatLists::Without);
+    // A build with no such image enables nothing.
+    for version in [old, new] {
+        let none = FormatLists::of(false, version, &listed);
+        assert_eq!((none, none.extension()), (FormatLists::Without, None));
+    }
+    let enabled = [FormatLists::Core, FormatLists::Extension].map(FormatLists::extension);
+    assert_eq!(enabled, [None, Some(khr::image_format_list::NAME)]);
+}
+
 const INCREMENTAL_PRESENT: &CStr = khr::incremental_present::NAME;
 
 #[test]

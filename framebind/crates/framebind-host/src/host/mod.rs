@@ -207,6 +207,9 @@ pub struct HostCore {
     /// Whether the user asked for stronger contrast, as last forwarded to the app (see
     /// [`HostCore::increase_contrast`]).
     increase_contrast: bool,
+    /// Whether the app's window looks like the one the user works in, as last forwarded to the app
+    /// (see [`HostCore::window_active`]); true at start, as the app's own value is.
+    window_active: bool,
     /// How close together the app sets its controls, as last forwarded to it (see
     /// [`HostCore::control_density`]).
     control_density: Density,
@@ -378,6 +381,7 @@ impl HostCore {
             reduce_motion: false,
             reduce_transparency: false,
             increase_contrast: false,
+            window_active: true,
             control_density: Density::Touch,
             locale,
             system_accent,
@@ -904,6 +908,21 @@ impl HostCore {
         true
     }
 
+    /// Whether the app's window looks like the one the user works in
+    /// ([`Env::window_active`](framebind_core::Env::window_active)), on a desktop system that
+    /// draws an inactive window apart: true at start, and always on a host that never calls this.
+    /// It chooses how a look draws its surfaces and nothing else: whether the app takes input is
+    /// [`HostCore::active`], whether it is shown [`HostCore::foreground`]. Only a change reaches
+    /// the app. Returns true when it changed, as [`HostCore::power_saving`] does.
+    pub fn window_active(&mut self, active: bool) -> bool {
+        if active == self.window_active {
+            return false;
+        }
+        self.window_active = active;
+        self.app.set_window_active(active);
+        true
+    }
+
     /// The system's locale ([`Env::locale`](framebind_core::Env::locale)), checked by the
     /// caller with [`Locale::parse`], on each change; its start value goes in
     /// [`HostValues::with_locale`](framebind_core::HostValues::with_locale). Only a change
@@ -1223,11 +1242,7 @@ impl HostCore {
         self.page_clear = Some(frame.clear);
         if let Some(render) = &self.render {
             render.submit_at(
-                FramePacket {
-                    scene: frame.scene,
-                    uploads,
-                    clear: frame.clear,
-                },
+                FramePacket::new(frame.scene, uploads, frame.clear),
                 desired_present_ns,
             );
         }

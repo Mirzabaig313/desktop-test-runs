@@ -14,8 +14,8 @@ use super::super::glass::{GLASS_TARGET_IDLE_NS, GlassPass, WARN_GLASS_PASS_FAILE
 use super::super::owed;
 use super::super::render_core::{GlassWork, Slot};
 use super::{
-    MAX_METAL_CHANNEL_DELTA, atlas_uploads, draw_image, every_kind_scene, level_counts,
-    metal_or_skip, surface, with_gpu, with_short_waits,
+    MAX_METAL_CHANNEL_DELTA, atlas_uploads, draw_image, level_counts, metal_or_skip, surface,
+    with_gpu, with_short_waits,
 };
 use crate::alloc_count::heap_ops;
 use crate::color::Rgba;
@@ -23,9 +23,14 @@ use crate::damage::FrameFacts;
 use crate::frame::{FRAMES_IN_FLIGHT, RING_BYTES};
 use crate::geometry::{Rect, Size};
 use crate::glass::DEEPEST_LEVEL;
+pub(super) use crate::glass_scenes::{BLUE, PAGE, Page, SIDE};
+use crate::glass_scenes::{
+    CUT_SIDE, FULL_SHEET, RED, TOOLBAR_AND_SIDEBAR, column_scene, crossing_reach, cut_scene,
+    every_kind_under_glass, light_page, plain, two_places, upper_bars, wide_page,
+};
 use crate::instances::QuadInstance;
-use crate::scene::{Glass, GlassRim, Quad, Scene};
-use crate::test_support::{glass_at, glass_page, lens_of, rect};
+use crate::scene::{Glass, Scene};
+use crate::test_support::{glass_at, glass_page, rect};
 use crate::testing::reference::{Image, ReferenceAtlases, render, render_glass};
 use crate::warnings::WarningLog;
 
@@ -35,107 +40,8 @@ type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 /// layer has one, comes after them, and the page last.
 const LEVELS: usize = DEEPEST_LEVEL as usize + 1;
 
-pub(super) const SIDE: u32 = 400;
-pub(super) const PAGE: Rgba = Rgba(236, 238, 244, 255);
-const RED: Rgba = Rgba(210, 40, 30, 255);
-pub(super) const BLUE: Rgba = Rgba(30, 60, 210, 255);
-
-/// A rim that draws nothing.
-const NO_RIM: GlassRim = GlassRim {
-    line: [0.0; 2],
-    glow: [0.0; 2],
-    line_px: 0.0,
-    glow_px: 0.0,
-    side_power: 0.0,
-    floor: 0.0,
-};
-
 pub(super) fn renderer() -> Option<Renderer> {
     metal_or_skip(|| Renderer::new(surface(SIDE)))
-}
-
-fn plain(bounds: Rect, fill: Rgba) -> Quad {
-    Quad {
-        bounds,
-        radii: [0.0; 4],
-        fill,
-        border_width: 0.0,
-        border: Rgba(0, 0, 0, 0),
-    }
-}
-
-/// Two bars of glass over a striped page, a card of `card` under the upper one, a label of `label` on
-/// it, and a square of `far` outside both reaches.
-pub(super) struct Page {
-    pub(super) card: Rgba,
-    label: Rgba,
-    far: Rgba,
-    upper: Glass,
-    lower: Option<Glass>,
-}
-
-impl Page {
-    pub(super) fn new() -> Page {
-        Page {
-            card: RED,
-            label: Rgba(0, 0, 0, 255),
-            far: RED,
-            upper: glass_at(rect(20.0, 10.0, 300.0, 44.0)),
-            lower: Some(glass_at(rect(60.5, 340.25, 250.0, 40.0))),
-        }
-    }
-
-    pub(super) fn scene(&self) -> Scene {
-        let mut scene = Scene::default();
-        for i in 0..20u8 {
-            let shade = Rgba(40 + 10 * i, 90, 230 - 10 * i, 255);
-            scene.push_quad(plain(rect(0.0, 20.0 * f32::from(i), 400.0, 9.0), shade));
-        }
-        scene.push_quad(plain(rect(40.0, 30.0, 120.0, 60.0), self.card));
-        scene.push_quad(plain(rect(380.0, 195.0, 10.0, 10.0), self.far));
-        scene.push_glass(self.upper);
-        if let Some(lower) = self.lower {
-            scene.push_glass(lower);
-        }
-        scene.push_quad(plain(rect(150.0, 24.0, 60.0, 12.0), self.label));
-        scene
-    }
-}
-
-/// [`Page`] with bars that read the light blur and no wide one: the upper one mixes the half-size
-/// backdrop with a blur between rungs 1 and 2, the lower one reads both of its lengths under rung 1.
-fn light_page() -> Page {
-    let upper = Glass {
-        sharp_px: 1.0,
-        blur_px: 8.0,
-        mix: [0.6, 0.7],
-        ..glass_at(rect(20.0, 10.0, 300.0, 44.0))
-    };
-    let lower = Glass {
-        blur_px: 5.0,
-        sharp_px: 3.0,
-        mix: [0.5, 0.65],
-        ..glass_at(rect(60.5, 340.25, 250.0, 40.0))
-    };
-    Page {
-        upper,
-        lower: Some(lower),
-        ..Page::new()
-    }
-}
-
-/// [`Page`] with bars that read rungs 0, 3 and 4: no light blur.
-fn wide_page() -> Page {
-    let wide = |glass: Glass| Glass {
-        sharp_px: 1.0,
-        ..glass
-    };
-    let page = Page::new();
-    Page {
-        upper: wide(page.upper),
-        lower: page.lower.map(wide),
-        ..page
-    }
 }
 
 /// What the renderer's last frame did: `true` when it drew and blurred a backdrop.
@@ -191,67 +97,8 @@ fn glass_frames_match_the_reference() {
     let Some(mut renderer) = renderer() else {
         return;
     };
-    let page = Page::new();
-    draw_checked(&mut renderer, "two bars", &page.scene());
-    for (name, upper) in [
-        (
-            "no blur",
-            Glass {
-                blur_px: 0.5,
-                lens: lens_of(11.0),
-                tone: [0.0, 1.0, 0.0, 1.0],
-                ..page.upper
-            },
-        ),
-        (
-            "no lens or light",
-            Glass {
-                lens: lens_of(0.0),
-                rim: NO_RIM,
-                ..page.upper
-            },
-        ),
-        (
-            "the widest blur",
-            Glass {
-                blur_px: 90.0,
-                ..page.upper
-            },
-        ),
-        (
-            "half faded",
-            Glass {
-                opacity: 0.5,
-                ..page.upper
-            },
-        ),
-        (
-            "round ends",
-            Glass {
-                radii: [22.0; 4],
-                lens: lens_of(30.0),
-                ..page.upper
-            },
-        ),
-        (
-            "thinner than its blur",
-            Glass {
-                bounds: rect(100.3, 150.7, 9.0, 120.0),
-                ..page.upper
-            },
-        ),
-        (
-            "past the edge",
-            Glass {
-                bounds: rect(-30.0, 180.0, 200.0, 60.0),
-                ..page.upper
-            },
-        ),
-    ] {
-        let page = Page {
-            upper,
-            ..Page::new()
-        };
+    draw_checked(&mut renderer, "two bars", &Page::new().scene());
+    for (name, page) in upper_bars() {
         draw_checked(&mut renderer, name, &page.scene());
     }
 }
@@ -311,19 +158,11 @@ fn each_backdrop_stays_in_its_place() {
     let Some(mut renderer) = renderer() else {
         return;
     };
-    // A card under the upper bar, then a wide one that only the lower bar's blur reaches. In the target
-    // the lower bar's place is to the right of the upper one's, and the wide card begins far to the left
-    // of what that bar shows: drawn past its place, it would cover the first card.
-    let mut scene = Scene::default();
-    scene.push_quad(plain(rect(0.0, 0.0, 300.0, 60.0), RED));
-    scene.push_quad(plain(rect(0.0, 150.0, 400.0, 250.0), BLUE));
-    for bounds in [
-        rect(20.0, 10.0, 300.0, 44.0),
-        rect(250.5, 340.25, 140.0, 40.0),
-    ] {
-        scene.push_glass(glass_at(bounds));
-    }
-    draw_checked(&mut renderer, "a wide card under the lower bar", &scene);
+    draw_checked(
+        &mut renderer,
+        "a wide card under the lower bar",
+        &two_places(),
+    );
     let plan = renderer.core.glass.plan().expect("a plan");
     assert_eq!((plan.layers().len(), plan.surfaces().len()), (1, 2));
 }
@@ -333,12 +172,7 @@ fn every_kind_lies_under_glass() {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(64))) else {
         return;
     };
-    let mut scene = every_kind_scene();
-    scene.push_glass(Glass {
-        blur_px: 0.0,
-        tone: [0.05, 0.95, 0.0, 1.0],
-        ..glass_at(rect(0.0, 0.0, 64.0, 64.0))
-    });
+    let scene = every_kind_under_glass();
     let mut atlases = ReferenceAtlases::new();
     atlases.apply(&atlas_uploads());
     let image = draw_image(&mut renderer, &scene, atlas_uploads(), PAGE);
@@ -569,30 +403,12 @@ fn a_wider_page_zeroes_the_old_one() {
 
 #[test]
 fn a_reach_keeps_out_what_lies_past_it() {
-    // One quad crosses the reach, black or white past it, and a black one covers the reach. The reach ends
-    // on an odd pixel, so the page holds one more on each axis, which the first quad draws: were the shrink
-    // to read it, the glass would show the white one (by 4 levels, on the reference).
+    // One quad crosses the reach, black or white past it, and a black one covers the reach.
     let Some(mut renderer) = renderer() else {
         return;
     };
-    let glass = Glass {
-        radii: [0.0; 4],
-        border_width: 0.0,
-        blur_px: 4.0,
-        mix: [0.0; 2],
-        tone: [0.0, 1.0, 0.0, 1.0],
-        lens: lens_of(0.0),
-        rim: NO_RIM,
-        ..glass_at(rect(150.0, 150.0, 41.0, 41.0))
-    };
-    let reach = Scene::default().glass_reach(&glass).expect("it shows");
-    assert_eq!(reach, rect(140.0, 140.0, 61.0, 61.0), "10 px past it");
-    let black = Rgba(0, 0, 0, 255);
-    let [dark, light] = [black, Rgba(255, 255, 255, 255)].map(|outside| {
-        let mut scene = Scene::default();
-        scene.push_quad(plain(rect(0.0, 0.0, 400.0, 400.0), outside));
-        scene.push_quad(plain(reach, black));
-        scene.push_glass(glass);
+    let [dark, light] = [Rgba(0, 0, 0, 255), Rgba(255, 255, 255, 255)].map(|outside| {
+        let scene = crossing_reach(outside);
         let image = draw_checked(&mut renderer, "content that crosses the reach", &scene);
         (150..191u32)
             .flat_map(|y| (150..191u32).map(move |x| (x, y)))
@@ -621,38 +437,18 @@ fn a_small_surface_on_a_larger_page_matches() {
     }
 }
 
-/// Rows of many colours over a surface of [`CUT_SIDE`] px a side, a card across the cuts of its pages, and
-/// glass over each of `glasses`.
-fn cut_scene(glasses: &[Rect]) -> Scene {
-    let mut scene = Scene::default();
-    for i in 0..60u8 {
-        let shade = Rgba(4 * i, 120, 250 - 4 * i, 255);
-        scene.push_quad(plain(rect(0.0, 20.0 * f32::from(i), 1200.0, 11.0), shade));
-    }
-    scene.push_quad(plain(rect(30.0, 300.5, 90.0, 700.25), RED));
-    glasses
-        .iter()
-        .for_each(|&bounds| scene.push_glass(glass_at(bounds)));
-    scene
-}
-
-const CUT_SIDE: u32 = 1200;
-
 #[test]
 fn a_page_cut_into_strips_matches() {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(CUT_SIDE))) else {
         return;
     };
-    // A sidebar of 1,060 rows with its reach, in three strips beside each other on the page of a toolbar;
-    // and a sheet as large as the surface, in two passes over the page.
-    let sidebar = [
-        rect(0.0, 0.0, 1200.0, 60.0),
-        rect(0.0, 200.0, 200.0, 1000.0),
-    ];
-    let sheet = [rect(0.0, 0.0, 1200.0, 1200.0)];
     for (what, glasses, page) in [
-        ("a toolbar and a sidebar", &sidebar[..], [1280, 384]),
-        ("a sheet", &sheet[..], [1280, 640]),
+        (
+            "a toolbar and a sidebar",
+            &TOOLBAR_AND_SIDEBAR[..],
+            [1280, 384],
+        ),
+        ("a sheet", &FULL_SHEET[..], [1280, 640]),
     ] {
         let scene = cut_scene(glasses);
         let image = draw_image(&mut renderer, &scene, Vec::new(), PAGE);
@@ -764,14 +560,6 @@ fn a_sheets_target_shrinks_to_a_bars() {
     assert_zeroed(&mut renderer, &large);
 }
 
-/// A scene of one glass surface of `w` by `h` over a red column, on a 1,000-pixel surface.
-fn column_scene(w: f32, h: f32) -> Scene {
-    let mut scene = Scene::default();
-    scene.push_quad(plain(rect(0.0, 0.0, 90.0, 900.0), RED));
-    scene.push_glass(glass_at(rect(0.0, 0.0, w, h)));
-    scene
-}
-
 #[test]
 fn a_grown_target_zeroes_the_old_one() {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(1000))) else {
@@ -847,7 +635,7 @@ fn a_release_zeroes_the_targets() {
     let scene = Page::new().scene();
     draw_image(&mut renderer, &scene, Vec::new(), PAGE);
     let shown = textures(&renderer);
-    renderer.core.release_glass_targets();
+    renderer.core.release_glass_targets().expect("cleared");
     assert!(!renderer.core.glass.has_targets());
     assert_zeroed(&mut renderer, &shown);
     draw_checked(&mut renderer, "after it", &scene);

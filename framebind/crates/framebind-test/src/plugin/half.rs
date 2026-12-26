@@ -373,11 +373,19 @@ impl EventLog {
 
 /// One event a half sent. `Debug` shows the payload's length, never its bytes.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SentEvent {
     /// The event number, as the plugin defines it.
     pub event: u32,
     /// The encoded payload.
     pub payload: Vec<u8>,
+}
+
+impl SentEvent {
+    /// The event `event` with `payload`, for a test to compare with.
+    pub const fn new(event: u32, payload: Vec<u8>) -> SentEvent {
+        SentEvent { event, payload }
+    }
 }
 
 impl fmt::Debug for SentEvent {

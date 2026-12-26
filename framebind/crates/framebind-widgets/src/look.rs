@@ -15,7 +15,8 @@ use crate::theme::Theme;
 use crate::theme_override::nearest_override;
 
 /// An app's brand colour for each theme: the look derives its accent roles from it
-/// ([`Look::with_accent`]). White or dark labels on it are the app's to check.
+/// ([`Look::with_accent`]), and the labels on it from [`on_accent`], white or black, whichever
+/// reaches 4.5:1. The accent as text on the page is the app's to check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Accent {
@@ -40,6 +41,45 @@ impl From<SystemAccent> for Accent {
     fn from(accent: SystemAccent) -> Accent {
         Accent::new(accent.light, accent.dark)
     }
+}
+
+/// The contrast WCAG asks of body text, and of a label on an accent fill ([`on_accent`]).
+const MIN_LABEL_CONTRAST: f32 = 4.5;
+
+/// The text and icon colour for a fill of an app's or the platform's accent: white where white on
+/// `fill` reaches 4.5:1, WCAG's bar for body text, and black otherwise. One of the two always
+/// reaches it: white falls short where the fill's luminance L is above 1.05 / 4.5 - 0.05, about
+/// 0.183, and there black's ratio (L + 0.05) / 0.05 is above 4.67:1. A look that takes an
+/// [`Accent`] sets its labels on the accent with it, so a light accent (a dynamic colour in the
+/// dark theme) gets a dark label. The alpha is not read: the colour is checked as if opaque, and a
+/// see-through accent's label over what shows through is the app's to check.
+pub fn on_accent(fill: Rgba) -> Rgba {
+    if contrast_ratio(fill, Rgba(255, 255, 255, 255)) >= MIN_LABEL_CONTRAST {
+        Rgba(255, 255, 255, 255)
+    } else {
+        Rgba(0, 0, 0, 255)
+    }
+}
+
+/// How far a pressed accent fill moves from the accent: a quarter of the way, about the step from
+/// indigo 600 to indigo 800 of the default look's own pressed fill.
+const PRESSED_ACCENT_SHARE: f32 = 0.25;
+
+/// The pressed fill of an accent fill: `fill` moved a quarter of the way away from its label
+/// ([`on_accent`]), toward black under a white label and toward white under a black one. The
+/// press moves the fill away from the label, so the label's contrast on it is never lower than on
+/// `fill`: 4.5:1 or more. A look that takes an [`Accent`] draws its pressed accent fill with it.
+pub fn pressed_accent(fill: Rgba) -> Rgba {
+    let target = if on_accent(fill) == Rgba(255, 255, 255, 255) {
+        0.0
+    } else {
+        255.0
+    };
+    let step = |value: u8| {
+        let value = f32::from(value);
+        (value + (target - value) * PRESSED_ACCENT_SHARE).round() as u8
+    };
+    Rgba(step(fill.0), step(fill.1), step(fill.2), fill.3)
 }
 
 /// WCAG's relative luminance of `color`'s sRGB channels, 0 for black to 1 for white.
@@ -226,7 +266,10 @@ impl fmt::Debug for Look {
 
 /// The look an app has until it installs another: Soft. Zinc neutrals, one indigo accent, 1 dp
 /// hairlines, solid materials, its own type scale, radii and controls at both densities, and
-/// the app's accent (`Primary`, `PrimaryFill` and `Focus`) from the input's accent.
+/// the app's accent from the input's accent: `Primary`, `PrimaryFill`, `Focus`, `ControlAccent`,
+/// `SwitchOn` and the tints take it, `PrimaryPressed` is [`pressed_accent`] of it, `OnPrimary`
+/// is [`on_accent`] of it, and the knob on the on track, the check and the dot are drawn in
+/// `OnPrimary`; the knob on the off track stays `SwitchKnob`.
 pub const DEFAULT_LOOK: Look = Look::new(soft_theme);
 
 /// The Soft look, the default look under its own name: an app that installs it by name keeps

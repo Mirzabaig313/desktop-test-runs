@@ -74,13 +74,13 @@ fn fixture() -> Fixture {
                     .subtitle("10,000 rows")
                     .value("10,000")
                     .chevron()
-                    .icon(icons::LIST, ColorRole::TileBlue)
+                    .icon_tile(icons::LIST, ColorRole::TileBlue)
                     .selected(pick(0))
                     .on_tap(tap(0)),
                 list_row("Fields")
                     .subtitle("Text and secrets")
                     .chevron()
-                    .icon(icons::TEXT_CURSOR_INPUT, ColorRole::TileOrange)
+                    .icon_tile(icons::TEXT_CURSOR_INPUT, ColorRole::TileOrange)
                     .selected(pick(1))
                     .on_tap(tap(1)),
                 list_row("About"),
@@ -432,7 +432,7 @@ fn soft_tile_is_neutral_for_every_role() {
     ];
     let rows: Vec<ListRow> = roles
         .iter()
-        .map(|role| list_row("Page").icon(icons::LIST, *role))
+        .map(|role| list_row("Page").icon_tile(icons::LIST, *role))
         .collect();
     let mut app = TestApp::from_config(config(), move || column((list_section("Pages", rows),)));
     app.settle();
@@ -839,7 +839,7 @@ fn tile_list_at_rest_allocates_nothing() {
                 list_row(format!("Row {index}"))
                     .subtitle("Item")
                     .value("09:41")
-                    .icon(icons::LIST, ColorRole::TileBlue)
+                    .icon_tile(icons::LIST, ColorRole::TileBlue)
                     .truncate()
                     .on_tap(|| {})
             },

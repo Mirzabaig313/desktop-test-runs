@@ -93,6 +93,8 @@ impl HttpsHalf {
     ///
     /// A certificate the system cannot read, or a `host_port` that names no host and port, is
     /// never used: that server gets the system's trust too.
+    ///
+    /// For Framebind's own lab, [outside the version promise](framebind_core#what-is-promised).
     #[cfg(all(target_vendor = "apple", framebind_lab))]
     pub fn with_lab_anchor(self, host_port: &str, der: &'static [u8]) -> HttpsHalf {
         let anchor = crate::lab_anchor::LabAnchor::new(host_port, der);

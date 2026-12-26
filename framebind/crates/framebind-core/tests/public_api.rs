@@ -3,6 +3,8 @@
 
 use framebind_core::testing;
 use std::cell::Cell;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use framebind_core::{
@@ -16,15 +18,17 @@ use framebind_text::Font;
 mod surface;
 
 /// Every path the crate root and its public modules export. A removed or renamed item fails to
-/// compile here; `surface` records the methods too.
+/// compile here; `surface` records the signatures.
 #[expect(
     unused_imports,
     reason = "a compile-time check that each public path still exists"
 )]
 mod paths {
     use framebind_core::Adjust;
+    use framebind_core::BackendPreference;
     use framebind_core::EXTRA_ACTION_CLASS;
     use framebind_core::FieldKeyRules;
+    use framebind_core::GlassCost;
     use framebind_core::KeyCode;
     use framebind_core::MAX_PAINTER_IMAGES;
     use framebind_core::PointerButton;
@@ -93,6 +97,63 @@ mod paths {
 #[test]
 fn the_public_surface_is_recorded() {
     surface::check(env!("CARGO_MANIFEST_DIR"), "framebind-core");
+}
+
+/// The folders of the workspace's packages, by the manifests in `crates`, `plugins` and `vendor`.
+fn package_folders() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let inside = |folder: &Path| -> Vec<PathBuf> {
+        let entries = fs::read_dir(folder).expect("read a workspace folder");
+        entries.map(|e| e.expect("a folder entry").path()).collect()
+    };
+    let plugins = inside(&root.join("plugins"));
+    let halves = plugins
+        .iter()
+        .filter(|p| p.is_dir())
+        .flat_map(|p| inside(p));
+    let mut folders = inside(&root.join("crates"));
+    folders.extend(halves.chain(inside(&root.join("vendor"))));
+    folders.retain(|folder| folder.join("Cargo.toml").is_file());
+    folders
+}
+
+/// A crate with a library and no `publish` key goes to crates.io, so its API is recorded, by a
+/// test its package leaves out.
+#[test]
+fn every_published_library_has_a_record() {
+    let mut published = 0;
+    for folder in package_folders() {
+        let manifest = fs::read_to_string(folder.join("Cargo.toml")).expect("read a manifest");
+        let kept_back = manifest.lines().any(|line| line.starts_with("publish"));
+        if kept_back || !folder.join("src/lib.rs").is_file() {
+            continue;
+        }
+        published += 1;
+        let name = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("name = \""))
+            .and_then(|rest| rest.strip_suffix('"'))
+            .expect("a package has a name");
+        let test = fs::read_to_string(folder.join("tests/public_api.rs")).unwrap_or_default();
+        assert!(
+            test.contains("surface::check(") && test.contains(&format!("\"{name}\"")),
+            "{name} is published and has no tests/public_api.rs that records its API: copy \
+             crates/framebind-layout/tests/public_api.rs and add the crate to AGENTS.md's command"
+        );
+        let exclude = manifest
+            .lines()
+            .find(|line| line.starts_with("exclude"))
+            .unwrap_or_default();
+        assert!(
+            exclude.contains("\"tests/public_api.rs\"") || exclude.contains("\"tests/\""),
+            "{name}'s package holds tests/public_api.rs, which reads files outside it: add it to \
+             `exclude` in Cargo.toml"
+        );
+    }
+    assert!(
+        published >= 25,
+        "only {published} published libraries found"
+    );
 }
 
 const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");

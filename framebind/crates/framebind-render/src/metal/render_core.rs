@@ -313,15 +313,15 @@ impl RenderCore {
     }
 
     /// Zeroes the glass pass's targets, waits until the GPU did it and frees them. The next frame with
-    /// glass draws and blurs every backdrop again. After a failed clear they wait for the next frame's,
-    /// the purge's or the drop's.
-    pub(super) fn release_glass_targets(&mut self) {
+    /// glass draws and blurs every backdrop again. On an error none is freed: they wait for the next
+    /// frame's clear, the purge's or the drop's.
+    pub(super) fn release_glass_targets(&mut self) -> Result<(), RenderError> {
         self.glass.retire_all();
         self.released.append(self.glass.retired());
         let textures = self.released.pending().to_vec();
-        if self.clear_now(&textures).is_ok() {
-            self.released.free_pending();
-        }
+        self.clear_now(&textures)?;
+        self.released.free_pending();
+        Ok(())
     }
 
     /// Every texture the core holds, for the renderer's drop.

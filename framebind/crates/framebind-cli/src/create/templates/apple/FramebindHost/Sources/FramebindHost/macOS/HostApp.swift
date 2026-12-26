@@ -107,12 +107,15 @@ class HostApp: NSObject, NSApplicationDelegate {
             window.onScreenChange = { [weak self] in self?.displayChanged() }
             window.onResignKey = { [weak self] in self?.windowResignedKey() }
             window.onBecomeKey = { [weak self] in self?.windowBecameKey() }
+            window.onMainChange = { [weak self] in self?.syncWindowActive() }
         } else {
             window.contentView = Self.errorView()
             if HostSession.isCheckRun { session.failCheck() }
         }
         window.center()
         window.makeKeyAndOrderFront(nil)
+        // Not before the order: a window that is not on the screen is neither key nor main.
+        syncWindowActive()
         NSApplication.shared.activate()
     }
 
@@ -158,6 +161,7 @@ class HostApp: NSObject, NSApplicationDelegate {
         window?.onScreenChange = nil
         window?.onResignKey = nil
         window?.onBecomeKey = nil
+        window?.onMainChange = nil
         window?.contentView = nil
         window = nil
     }
@@ -351,6 +355,7 @@ class HostApp: NSObject, NSApplicationDelegate {
     private func windowBecameKey() {
         hostView?.followInputSources()
         syncSecureInput()
+        syncWindowActive()
     }
 
     /// The window stopped being key: a press, a scroll, the hover and the keys end, and Secure
@@ -358,6 +363,14 @@ class HostApp: NSObject, NSApplicationDelegate {
     private func windowResignedKey() {
         hostView?.endPointerAndKeys()
         syncSecureInput()
+        syncWindowActive()
+    }
+
+    /// Tells the app whether its window looks active (`HostWindow.looksActive`), after the window
+    /// was ordered front and on each change of its key or main state. A repeat draws nothing.
+    private func syncWindowActive() {
+        guard let session, let window else { return }
+        afterCall(session.setWindowActive(window.looksActive))
     }
 
     /// The window can be seen, or cannot. The after-call step follows at once: the app hears of the

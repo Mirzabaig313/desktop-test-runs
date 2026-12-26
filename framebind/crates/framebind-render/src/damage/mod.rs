@@ -396,6 +396,24 @@ impl DamageTracker {
             .then(|| self.history[history_slot(self.committed + 1)])
     }
 
+    /// Puts what `grow` makes of the pending frame's own damage in its place: more pixels change than the
+    /// instances say where a surface shows what lies under it. The frames that follow then redraw them on
+    /// the images this one is not drawn into, and [`Self::region_for_image`] holds the union to
+    /// [`MAX_DAMAGE_PERCENT`] with them in it. Nothing when no frame is pending.
+    #[cfg_attr(
+        all(not(test), target_os = "ios"),
+        expect(
+            dead_code,
+            reason = "on iOS the Vulkan backend, its only caller, is not built"
+        )
+    )]
+    pub(crate) fn grow_pending(&mut self, grow: impl FnOnce(Damage) -> Damage) {
+        if self.pending {
+            let own = &mut self.history[history_slot(self.committed + 1)];
+            *own = grow(*own);
+        }
+    }
+
     /// The pending frame was not presented. The history and the frame count stay as they were
     /// and the next frame is full damage.
     #[cfg_attr(
@@ -587,6 +605,8 @@ pub(crate) struct PlacedGlass {
     pub(crate) instance: GlassInstance,
     /// What a later glass layer's backdrop draws of it: its fallback quad.
     pub(crate) fallback: QuadInstance,
+    /// Its reach, which its pixels follow and its instance does not always show.
+    pub(crate) reach: PixelRect,
 }
 
 impl InstanceSink for FrameWalk<'_> {
@@ -595,9 +615,15 @@ impl InstanceSink for FrameWalk<'_> {
     }
 
     /// The hash is the placed instance's: its bytes hold the tint, the blur's place and every other
-    /// value the glass shows, so a change of one is damage.
+    /// value the glass shows, so a change of one is damage. The reach of its reads is folded in: a blur
+    /// past the last rung of the ladder widens it and changes no byte.
     fn placed_glass(&mut self, surface: &PlacedGlass, clip: Rect, reach: Option<Bounds>) {
-        self.instance(Kind::Glass, &surface.instance, clip, reach);
+        let hash = || {
+            let bytes = hash_instance(Kind::Glass, bytes_of(&surface.instance));
+            let PixelRect { x, y, w, h } = surface.reach;
+            fnv1a_64_from(bytes, bytes_of(&[x, y, w, h]))
+        };
+        self.record(hash, clip, reach);
     }
 
     /// The hash is the instance's, whose bytes hold its slot's generation, with the slot folded
@@ -752,6 +778,7 @@ pub(crate) fn walk_scene(walk: &mut impl InstanceSink, scene: &Scene, glass: Gla
                             slot,
                             instance,
                             fallback,
+                            reach: glass.placed_reach(slot),
                         };
                         walk.placed_glass(&surface, c.clip, reach);
                     }

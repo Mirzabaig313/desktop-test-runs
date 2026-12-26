@@ -56,6 +56,8 @@ impl App {
 
     /// Whether [`App::deliver_plugin`] has work: a plugin reply or event, or a value for a
     /// [`ui_channel`](crate::ui_channel) receiver.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn plugin_work_pending(&self) -> bool {
         self.plugins.bridge.has_work() || self.ui_inbox.has_values() || self.images.has_deliveries()
     }
@@ -87,6 +89,8 @@ impl App {
     /// replacement may still call it once afterwards, on its own thread, and then releases
     /// that reference there, possibly the last. So a hook must stay callable, and be safe to
     /// drop, on any thread until its last reference is gone.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.ui_inbox.set_wake(wake);
         self.images.wake_if_ready();

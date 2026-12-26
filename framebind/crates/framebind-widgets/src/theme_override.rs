@@ -55,7 +55,8 @@ pub(crate) fn nearest_override() -> Option<Memo<Theme>> {
 ///   [`BuildCx`], and the child is built inside the override.
 /// - **Not checked: contrast and the display settings.** The framework checks no colour pair that
 ///   `adjust` sets: a fill needs the label colour that goes on it (`OnPrimary` with `PrimaryFill`,
-///   as above), and its contrast is the app's to check, as for an [`Accent`](crate::Accent).
+///   as above), and its contrast is the app's to check ([`on_accent`](crate::on_accent) gives the
+///   label that reads on a fill).
 ///   Honouring `input.increase_contrast` and `input.reduce_transparency` is `adjust`'s job too: it
 ///   runs after the look's function, so an `adjust` that sets a glass material brings back the
 ///   glass a look removed under Reduce Transparency.

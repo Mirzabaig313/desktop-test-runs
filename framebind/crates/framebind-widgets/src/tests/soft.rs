@@ -556,7 +556,9 @@ fn soft_accent_reaches_the_accent_roles() {
         for role in [ColorRole::Primary, ColorRole::PrimaryFill, ColorRole::Focus] {
             assert_eq!(themed.get(role), color, "{role:?}, dark {dark}");
         }
-        for role in [ColorRole::Surface, ColorRole::OnPrimary, ColorRole::Outline] {
+        // The label is the one that reads on the accent: black on the light dark-theme green.
+        assert_eq!(themed.on_primary, crate::on_accent(color), "dark {dark}");
+        for role in [ColorRole::Surface, ColorRole::Outline] {
             assert_eq!(themed.get(role), plain.get(role), "{role:?}, dark {dark}");
         }
     }

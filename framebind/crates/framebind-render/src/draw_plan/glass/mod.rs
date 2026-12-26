@@ -4,14 +4,25 @@
 //! still holds (the backdrop key), the steps that draw and blur each layer before the main pass,
 //! and how a frame's damage grows for partial redraw. [`GlassPlan::make`] makes it without a
 //! device and allocates nothing after [`GlassPlan::new`]. The Metal backend carries it out
-//! (`metal/glass/`), and the reference (`testing/reference/glass/pass.rs`); Vulkan does not.
+//! (`metal/glass/`), the Vulkan backend (`vulkan/glass/`), and the reference
+//! (`testing/reference/glass/pass.rs`).
 //!
 //! **Draw positions.** The plan walks the scene's instances in draw order, batch by batch as
-//! [`Scene::for_each_batch`] gives them, with pictures left out (no backend draws one). An
-//! instance's extent is the damage module's: its reach snapped out to whole pixels and cut to its
-//! clip ([`clipped_extent`]). A glass surface's reach is the scene's ([`glass_reach`]: its
+//! [`Scene::for_each_batch`] gives them. An instance's extent is the damage module's: its reach
+//! snapped out to whole pixels and cut to its
+//! clip ([`clipped_extent`]). A glass surface's reach is the scene's
+//! ([`glass_reach`](crate::scene::glass_reach): its
 //! visible part and what its lens reads, grown by its reads' reach
 //! ([`read_reach_px`](crate::glass::read_reach_px))), cut to the surface and snapped out.
+//!
+//! **Pictures.** No backdrop holds a picture, so glass over one would show what the picture hides, blurred:
+//! what lies under a photo that covers it. A surface whose reach meets a picture drawn before it therefore
+//! draws its fallback fill ([`Pictures`]), on every backend, whether or not the picture's slot holds a
+//! texture. The pictures' extents are kept as at most [`MAX_DAMAGE_RECTS`](crate::damage::MAX_DAMAGE_RECTS)
+//! rectangles that only grow, so with more pictures than that a surface beside them can draw its fallback
+//! too, and none over a picture is ever glass. A picture that comes, goes or moves changes what the surface
+//! is drawn as, so its damage and its layer's key follow, and the backends let go of what it showed
+//! ([`MarkedSurfaces`]). It ends when the backdrops hold pictures.
 //!
 //! **Glass layers.** Each glass surface reads what is drawn before it, except the shadows of its
 //! own scene layer (its own shadow; `Scene::push_glass`). A glass layer starts at a surface and
@@ -94,8 +105,13 @@
 //! pixels that surface draws ([`GlassPlan::grow_damage`]); damage that meets no reach leaves the
 //! glass out of the region. The damage walk is given what each surface is drawn as
 //! ([`GlassForm`](super::GlassForm)): its fallback quad, whose bytes hold no tint, blur or lens, so a
-//! change of one alone is no damage; or the placed [`GlassInstance`], whose bytes hold them all. No
-//! backend grows its damage with this: Metal draws every frame in full.
+//! change of one alone is no damage; or the placed [`GlassInstance`], whose bytes hold them all but the
+//! reach, which the walk hashes beside them. That is enough: a surface's pixels are its instance's and its
+//! backdrop's, and its backdrop is every instance before it that meets its reach, but the shadows of its
+//! own scene layer, whichever glass layer it is in. So a change of the backdrop is damage that meets the
+//! reach. The Vulkan backend grows its damage with this; Metal draws every frame in full.
+
+use std::ops::Range;
 
 use bytemuck::{Pod, bytes_of};
 
@@ -107,18 +123,26 @@ use crate::instances::{
     ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, ShadowInstance,
     glass_fallback_of, glass_instance_of, pack_origin, quad_instance_of,
 };
-use crate::scene::{Kind, NO_CLIP, Scene, glass_reach, glass_reads};
+use crate::scene::{Kind, Scene, glass_reads};
 use crate::testing::reference::fnv1a_64;
 use crate::warnings::WarningLog;
 
-#[cfg(any(test, target_vendor = "apple"))]
+mod blur_params;
 mod marked;
 mod page;
+mod pictures;
+mod sizes;
 
-#[cfg(target_vendor = "apple")]
+pub(crate) use self::blur_params::BlurParams;
 pub(crate) use self::marked::MarkedSurfaces;
 use self::page::PageCut;
 pub(crate) use self::page::PageStrip;
+use self::pictures::{Pictures, picture_extent, reach_on};
+#[cfg(all(test, any(target_vendor = "apple", target_os = "linux")))]
+pub(crate) use self::sizes::GLASS_TARGET_IDLE_NS;
+pub(crate) use self::sizes::{
+    TARGET_IDLE, WARN_GLASS_PASS_FAILED, grown, holds, is_filled, is_usable,
+};
 
 /// The most glass layers a frame has, each with a backdrop target of its own. A surface that
 /// would start one more draws its fallback fill, and the frame notes [`WARN_GLASS_LAYERS`] once.
@@ -286,7 +310,6 @@ impl GlassLayer {
     }
 
     /// Whether a surface of it reads rung 1, the light blur with a texture of its own.
-    #[cfg(target_vendor = "apple")]
     pub(crate) fn has_light_blur(&self) -> bool {
         self.light_blur
     }
@@ -450,7 +473,7 @@ struct Drawn {
     kind: Kind,
     /// Its index in the scene's list of its kind.
     index: u32,
-    /// Its place in draw order, pictures left out.
+    /// Its place in draw order.
     position: u32,
     /// The scene layer it is in.
     scene_layer: u32,
@@ -542,6 +565,20 @@ impl GlassPlan {
             .copied()
     }
 
+    /// The scene's quads that the steps draw, from the first one to the last; empty when none draws one. A
+    /// packer that cuts the scene's quads writes these whole too.
+    pub(crate) fn backdrop_quads(&self) -> Range<u32> {
+        let drawn = |run: &&BackdropRun| {
+            let surface = &self.surfaces[usize::from(run.surface)];
+            let layer = &self.layers[usize::from(surface.layer)];
+            run.kind == Kind::Quad && !surface.fallback && layer.has_steps()
+        };
+        let runs = self.runs.iter().filter(drawn);
+        runs.map(|run| run.first..run.first + run.count)
+            .reduce(|all, run| all.start.min(run.start)..all.end.max(run.end))
+            .unwrap_or(0..0)
+    }
+
     /// The surface of glass `glass` that draws as glass, if it has one.
     fn live_surface(&self, glass: usize) -> Option<&GlassSurface> {
         let i = self
@@ -596,6 +633,13 @@ impl GlassPlan {
             self.place(glass, &mut instance);
             instance
         })
+    }
+
+    /// The reach of the surface in slot `slot` of the placed array, which its instance does not hold: a
+    /// length past the last rung's moves it alone.
+    pub(crate) fn placed_reach(&self, slot: u32) -> PixelRect {
+        let surface = self.surfaces.get(slot as usize);
+        surface.map_or(PixelRect::EMPTY, |surface| surface.reach)
     }
 
     /// The surfaces of the layers whose blur is the last frame's.
@@ -737,13 +781,13 @@ impl GlassPlan {
     /// `damage` grown by the pixels of each surface that draws as glass and whose reach it
     /// meets. Full damage stays full. A growth can pass `MAX_DAMAGE_PERCENT`
     /// ([`crate::damage::MAX_DAMAGE_PERCENT`]), so the caller checks it again on the grown region
-    /// and draws a full frame past it. A backend that draws every surface as its fallback quad
+    /// and draws a full frame past it (`DamageTracker::region_for_image`). A backend that draws every surface as its fallback quad
     /// does not call it: that quad reads no backdrop.
     #[cfg_attr(
-        not(test),
+        all(not(test), target_os = "ios"),
         expect(
             dead_code,
-            reason = "no backend redraws a part of a frame with the glass pass on it"
+            reason = "on iOS the Vulkan backend, the one that redraws a part of a frame, is not built"
         )
     )]
     pub(crate) fn grow_damage(&self, damage: Damage) -> Damage {
@@ -763,6 +807,7 @@ impl GlassPlan {
         let mut grouping = Grouping {
             between: Region::EMPTY,
             shadows: Region::EMPTY,
+            pictures: Pictures::NONE,
             scene_layer: 0,
             open: false,
         };
@@ -774,6 +819,7 @@ impl GlassPlan {
             match d.kind {
                 Kind::Shadow => grouping.shadows.add(extent),
                 Kind::Glass => self.glass(scene, d, surface, extent, &mut grouping),
+                Kind::Picture => grouping.pictures.add(extent),
                 _ => grouping.drawn(extent),
             }
         });
@@ -794,10 +840,11 @@ impl GlassPlan {
             grouping.drawn(visible);
             return;
         }
-        let reach = clipped_extent(NO_CLIP, Some(glass_reach(c)), surface);
+        let reach = reach_on(c, surface);
         let region = half_size(reach);
         let rungs = glass_reads(&c.item).rungs();
-        if region.w.min(region.h) < least_place_side(rungs) {
+        let too_small = region.w.min(region.h) < least_place_side(rungs);
+        if too_small || grouping.pictures.meet(reach) {
             grouping.drawn(visible);
             return;
         }
@@ -877,8 +924,8 @@ impl GlassPlan {
         let mut open = 0;
         for_each_drawn(scene, |d| {
             // Draw positions only rise: once past the last layer's start, nothing is a backdrop
-            // and no cursor is read again.
-            if d.position >= last {
+            // and no cursor is read again. A picture is in none.
+            if d.position >= last || d.kind == Kind::Picture {
                 return;
             }
             let built = cursors.take(d.kind);
@@ -998,6 +1045,8 @@ struct Grouping {
     between: Region,
     /// The current scene layer's shadows.
     shadows: Region,
+    /// Every picture drawn so far.
+    pictures: Pictures,
     scene_layer: u32,
     /// A layer is open.
     open: bool,
@@ -1129,13 +1178,10 @@ fn hash_of<T: Pod>(kind: Kind, instance: Option<&T>) -> u64 {
     instance.map_or(0, |i| hash_instance(kind, bytes_of(i)))
 }
 
-/// Calls `f` with each instance of `scene` in draw order, pictures left out.
+/// Calls `f` with each instance of `scene` in draw order.
 fn for_each_drawn(scene: &Scene, mut f: impl FnMut(Drawn)) {
     let mut position = 0;
     scene.for_each_layer_batch(|scene_layer, batch| {
-        if batch.kind == Kind::Picture {
-            return;
-        }
         for index in batch.range {
             f(Drawn {
                 kind: batch.kind,
@@ -1176,7 +1222,7 @@ fn extent_of(scene: &Scene, d: Drawn, surface: Size) -> PixelRect {
             let c = &scene.color_glyphs[i];
             (c.clip, rect_reach(c.item.bounds))
         }
-        Kind::Picture => return PixelRect::EMPTY,
+        Kind::Picture => return picture_extent(&scene.pictures[i], surface),
     };
     clipped_extent(clip, reach, surface)
 }

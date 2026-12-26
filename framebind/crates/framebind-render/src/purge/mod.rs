@@ -58,12 +58,25 @@ pub(crate) trait PurgeOps {
     /// # Safety
     /// The device is idle: no submission uses a picture texture.
     unsafe fn free_released_pictures(&mut self) -> Result<(), RenderError>;
+    /// Zeroes and frees the images of the glass pass, which hold what lay under each glass surface, in a
+    /// submission of its own that it waits for. An error frees none: they wait for the backend's drop, or
+    /// for its next clear (Metal); the device may then not be idle. A backend that holds none does nothing.
+    ///
+    /// # Safety
+    /// The device is idle: no submission uses an image of the pass.
+    unsafe fn free_glass_images(&mut self) -> Result<(), RenderError>;
     /// Wipes the whole instance ring and every staging slot's last upload
     /// (`vulkan::purge::wipe_ring_and_staging`).
     ///
     /// # Safety
     /// The device is idle: no submission reads the ring or a staging buffer.
     unsafe fn wipe_ring_and_staging(&mut self);
+    /// Clears what a check of the lab keeps of the frames, in a submission of its own. Only the Vulkan
+    /// backend has such a check.
+    ///
+    /// # Safety
+    /// The device is idle: no submission is pending.
+    unsafe fn clear_lab_images(&mut self) {}
     /// Wipes and drops the spare scene, and the last scene unless `keep_last`
     /// ([`Kept::wipe_scenes`]).
     fn wipe_scenes(&mut self, keep_last: bool);
@@ -74,11 +87,12 @@ pub(crate) trait PurgeOps {
 
 /// Runs a purge over `ops`: forgets the damage state, queues the uploads, presents the kept
 /// last scene ([`presents_due`] times; an error or a frame that does not reach the screen ends
-/// the presents), waits for the device, and only if that wait succeeded clears and frees the
-/// released picture textures, then wipes the ring and staging only if that step succeeded too;
-/// then wipes the spare scene and, unless `keep_last`, the last one, and forgets the damage
-/// state again. Returns the first error, of a present, of the wait or of the picture step, after
-/// the wipes.
+/// the presents) and waits for the device. After a wait that succeeded it wipes the ring and staging,
+/// whatever comes after; then it clears and frees the released picture textures, then the images of the
+/// glass pass, and clears the lab's images, each of these three only if the one before succeeded: a clear
+/// that failed may leave the device at work on the command buffer the next one uses. Then it wipes the spare scene and, unless `keep_last`, the last one, and forgets the damage
+/// state again. Returns the first error, of a present, of the wait, of the picture step or of the
+/// glass step, after the wipes.
 ///
 /// # Safety
 /// `ops.wait_idle` returns `Ok` only once the device is idle, so that no submission reads the
@@ -97,23 +111,28 @@ pub(crate) unsafe fn run_purge(ops: &mut impl PurgeOps, purge: Purge) -> Result<
     let due = presents_due(presents, ops.image_count(), waiting);
     let presented = present_kept_frame(ops, due);
     let idle = ops.wait_idle();
-    let pictures = match idle {
+    if idle.is_ok() {
+        // SAFETY: `wait_idle` returned `Ok`, which happens only once the device is idle (this
+        // function's contract), so no submission reads the ring or a staging buffer.
+        unsafe { ops.wipe_ring_and_staging() };
+    }
+    let freed = idle
         // SAFETY: `wait_idle` returned `Ok`, which happens only once the device is idle (this
         // function's contract), so no submission uses a picture texture.
-        Ok(()) => unsafe { ops.free_released_pictures() },
-        Err(_) => Ok(()),
-    };
-    if idle.is_ok() && pictures.is_ok() {
+        .and_then(|()| unsafe { ops.free_released_pictures() })
+        // SAFETY: as above, and the picture step left the device idle (its own contract on `Ok`), so
+        // no submission uses an image of the glass pass.
+        .and_then(|()| unsafe { ops.free_glass_images() });
+    if freed.is_ok() {
         // SAFETY: `wait_idle` returned `Ok`, which happens only once the device is idle (this
-        // function's contract), and the picture step left it idle (its own contract on `Ok`),
-        // so no submission reads the ring or a staging buffer.
-        unsafe { ops.wipe_ring_and_staging() };
+        // function's contract), and both steps after it left it idle (their contracts on `Ok`).
+        unsafe { ops.clear_lab_images() };
     }
     // Scenes are CPU memory the GPU never reads: wiped whatever the wait returned.
     ops.wipe_scenes(keep_last);
     // The presents hashed the masked frame, whose geometry must not outlive the purge either.
     ops.forget_damage();
-    presented.and(idle).and(pictures)
+    presented.and(freed)
 }
 
 /// How many times to present: `asked`, capped at `images - 1` and [`MAX_PURGE_PRESENTS`];

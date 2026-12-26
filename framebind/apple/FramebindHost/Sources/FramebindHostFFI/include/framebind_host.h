@@ -513,6 +513,13 @@ bool framebind_host_set_density(framebind_host_t host, int32_t code);
  * changes, not even a named bit beside it) and for a handle that names no host. */
 bool framebind_host_set_display(framebind_host_t host, uint32_t flags);
 
+/* Whether the app's window looks like the one the user works in, which a look follows as the
+ * system's own materials do: on the Mac, whether it is the app's key or main window. A host starts
+ * with true. Send it once the window is ordered front, and when either changes; an iPhone never
+ * sends it. Returns true when it changed, and the caller then asks for a frame. Returns false for
+ * no change and for a handle that names no host. */
+bool framebind_host_set_window_active(framebind_host_t host, bool active);
+
 /* One frame at now_ns, nanoseconds on a monotonic clock (not negative). Returns true when the
  * app wants another frame. */
 bool framebind_host_frame(framebind_host_t host, int64_t now_ns);

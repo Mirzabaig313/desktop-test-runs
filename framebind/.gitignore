@@ -16,3 +16,12 @@ benchmarks/android-views/local.properties
 fuzz/target/
 fuzz/corpus/
 fuzz/artifacts/
+# Build output and machine files at any depth
+build/
+.gradle/
+.kotlin/
+local.properties
+.env
+.DS_Store
+.idea/
+.vscode/

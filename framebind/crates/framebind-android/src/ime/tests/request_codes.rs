@@ -137,11 +137,7 @@ fn expected(kind: i32, slots: &[(usize, i64)]) -> [i64; REQUEST_ARRAY_LENGTH] {
 /// slots are what Kotlin reads by name.
 #[test]
 fn each_request_number_sits_in_its_named_slot() {
-    let selection = ImeSelection {
-        start: 11,
-        end: 12,
-        composing: Some((13, 14)),
-    };
+    let selection = ImeSelection::new(11, 12, Some((13, 14)));
     let selected = [
         (SLOT_SELECTION_START, 11),
         (SLOT_SELECTION_END, 12),

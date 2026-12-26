@@ -7,8 +7,10 @@ use ash::vk;
 mod groups;
 mod pass_b;
 
-use self::groups::{FixedState, PipelineGroup, fixed_state_parts, group_plan};
-pub(super) use self::groups::{depth_groups_wanted, opaque_make};
+#[cfg(any(test, feature = "glass"))]
+pub(super) use self::groups::state_of;
+pub(super) use self::groups::{FixedState, PipelineGroup, depth_groups_wanted, opaque_make};
+use self::groups::{fixed_state_parts, group_plan};
 use self::pass_b::{
     DEPTH_GROUP_PLANS, DepthGroupPipelines, DepthGroupPlan, PASS_B_CLAMPED_LINE,
     PASS_B_CLIP_TESTED_LINE, PASS_B_VARIANTS,
@@ -356,7 +358,7 @@ impl Pipelines {
         }
         match kind {
             Kind::Shadow => self.shadow,
-            // No glass pipeline is made: the draw plan draws glass with the quad's.
+            // None here: the draw plan draws a fallback with the quad's, and glass with the glass pass's.
             Kind::Glass => vk::Pipeline::null(),
             Kind::Quad => self.quad,
             Kind::Picture => self.picture_pipeline(set),
@@ -402,8 +404,8 @@ impl Pipelines {
         match pipeline {
             PipelineRef::Kind(set, kind) => self.pipeline(set, kind),
             PipelineRef::Line(route, pass) => self.line_pipeline(route, pass),
-            // No glass pipeline is made: this backend's frames draw every surface as its fallback.
-            PipelineRef::Glass { .. } => vk::Pipeline::null(),
+            // The glass pass has its own (`GlassPass::surface_draw`), bound with its layer's set.
+            PipelineRef::Glass { .. } | PipelineRef::GlassPassB { .. } => vk::Pipeline::null(),
             PipelineRef::PassB(Kind::Picture) => self.pictures.get(PictureVariant::Depth),
             PipelineRef::PassB(kind) => PASS_B_VARIANTS
                 .iter()
@@ -660,7 +662,8 @@ impl Pipelines {
         unsafe { self.write_texture_set(d, self.set_for(atlas), view) };
     }
 
-    /// The descriptor set layout of the atlases' sets, which the picture sets share.
+    /// The descriptor set layout of the atlases' sets, which the picture sets and the glass pass's glyph
+    /// pipelines share.
     pub(super) fn texture_set_layout(&self) -> vk::DescriptorSetLayout {
         self.set_layout
     }
@@ -938,7 +941,7 @@ unsafe fn create_variants(
 /// # Safety
 /// `d`, `render_pass` and `layout` must be valid, and `state.depth` must be `Some` exactly when
 /// `render_pass` has a depth attachment.
-unsafe fn create_pipeline(
+pub(super) unsafe fn create_pipeline(
     d: &ash::Device,
     render_pass: vk::RenderPass,
     layout: vk::PipelineLayout,

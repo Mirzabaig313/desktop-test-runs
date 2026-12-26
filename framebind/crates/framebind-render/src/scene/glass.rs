@@ -2,8 +2,8 @@
 //! with a sharper read and toned, with a lens band and a rim of light at its edge; and the rule
 //! that places it in a layer by its reach.
 //!
-//! The scene stores the surface. A backend that runs the glass pass (Metal, with the crate's `glass`
-//! feature) draws it as glass; every other one draws its fallback quad
+//! The scene stores the surface. A backend that runs the glass pass (Metal and Vulkan, with the crate's
+//! `glass` feature) draws it as glass; every other one draws its fallback quad
 //! ([`glass_fallback_of`](crate::instances::glass_fallback_of)) in its place.
 
 use super::{Bounds, Clipped, INSTANCE_KINDS, Kind, Scene, Shadow, kind_index, line_half_width};
@@ -324,9 +324,10 @@ impl Scene {
     /// ([`MAX_GLASS_TONE`]), each rim level within `0..=255` (0 where its width is 0), the rim's side
     /// power within `0..=16`, and every mix, floor, bend share and opacity within `0..=1`.
     ///
-    /// Metal draws it as glass in a build with the crate's `glass` feature. Vulkan, Metal without the
-    /// feature, and Metal for a surface past one of the pass's bounds draw it as a quad of its
-    /// [`Glass::fallback`] fill and its border, both faded by [`Glass::opacity`], in the surface's
+    /// A backend draws it as glass in a build with the crate's `glass` feature. A build without it, a device
+    /// that cannot run the glass pass or is too slow for it, a surface past one of the pass's bounds, and one
+    /// whose reach meets a picture drawn before it (no backdrop holds a picture so far, and without it the
+    /// surface would show what the picture hides) draw a quad of its [`Glass::fallback`] fill and its border, both faded by [`Glass::opacity`], in the surface's
     /// place in the draw order.
     pub fn push_glass(&mut self, g: Glass) {
         if let Some(c) = self.clipped_glass(g) {
@@ -423,7 +424,7 @@ impl Scene {
     }
 
     /// How many instances drawn before the layer of glass `i` meet `reach`: what its backdrop
-    /// draws. Earlier glass counts, drawn as its fallback; pictures, which no backend draws, do
+    /// draws. Earlier glass counts, drawn as its fallback; pictures, which no backdrop holds, do
     /// not. It allocates nothing.
     pub(crate) fn glass_backdrop_instances(&self, i: usize, reach: Bounds) -> usize {
         let ends = self.layer_starts_of_glass(i);

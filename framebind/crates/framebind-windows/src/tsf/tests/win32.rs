@@ -23,9 +23,9 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::TextServices::{
     CLSID_TF_ThreadMgr, ITextStoreACP, ITextStoreACPSink, ITextStoreACPSink_Vtbl, ITfComposition,
     ITfCompositionSink, ITfContext, ITfContextComposition, ITfEditSession, ITfEditSession_Vtbl,
-    ITfInsertAtSelection, ITfThreadMgr, TEXT_STORE_LOCK_FLAGS, TEXT_STORE_TEXT_CHANGE_FLAGS,
-    TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC,
-    TF_IAS_QUERYONLY, TF_SELECTION, TS_TEXTCHANGE, TsLayoutCode,
+    ITfInsertAtSelection, ITfRange, ITfThreadMgr, TEXT_STORE_LOCK_FLAGS,
+    TEXT_STORE_TEXT_CHANGE_FLAGS, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_READ,
+    TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TS_TEXTCHANGE, TsLayoutCode,
 };
 use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, PWSTR};
 
@@ -230,6 +230,114 @@ fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
+/// The selected text of `context`, read in a session as reconversion reads it; `None` when the
+/// framework refuses a step.
+fn read_selection(rig: &Rig, context: &ITfContext) -> Option<String> {
+    let read = context.clone();
+    let text = Rc::new(RefCell::new(None));
+    let text_inside = Rc::clone(&text);
+    let tried = rig.try_edit(context, TF_ES_READ, move |cookie| {
+        let mut selection = [TF_SELECTION::default()];
+        let mut fetched = 0;
+        // SAFETY: the session's read cookie, inside the session; one place for one selection.
+        let found = unsafe {
+            read.GetSelection(cookie, TF_DEFAULT_SELECTION, &mut selection, &mut fetched)
+        };
+        if found.is_err() || fetched != 1 {
+            return code(&found);
+        }
+        // SAFETY: the framework wrote the range with a reference of its own, taken once here.
+        let Some(range) = (unsafe { ManuallyDrop::take(&mut selection[0].range) }) else {
+            return E_FAIL;
+        };
+        let mut units = [0_u16; 32];
+        let mut count = 0;
+        // SAFETY: the read cookie, and a buffer of 32 units with its count's place.
+        let got = unsafe { range.GetText(cookie, 0, &mut units, &mut count) };
+        if got.is_err() {
+            return code(&got);
+        }
+        let count = usize::try_from(count).unwrap_or(0).min(units.len());
+        *text_inside.borrow_mut() = Some(String::from_utf16_lossy(&units[..count]));
+        S_OK
+    });
+    println!("read_selection: session={tried:?}");
+    text.take()
+}
+
+/// The steps of a session, each named with its result, for a run to print.
+type Steps = Rc<RefCell<Vec<(&'static str, HRESULT)>>>;
+
+/// The result of a call of the framework, for the steps.
+fn code<T>(result: &windows::core::Result<T>) -> HRESULT {
+    result
+        .as_ref()
+        .map_or_else(windows::core::Error::code, |_| S_OK)
+}
+
+/// Starts a composition at the selection of `context` and composes `text` in it, as an input
+/// method does, inside the session of `cookie`; each step goes to `steps`.
+fn compose(
+    context: &ITfContext,
+    cookie: u32,
+    text: &str,
+    steps: &Steps,
+) -> Result<(ITfComposition, ITfRange), HRESULT> {
+    let step = |name, result: HRESULT| {
+        steps.borrow_mut().push((name, result));
+        if result == S_OK { Ok(()) } else { Err(result) }
+    };
+    let insert = context.cast::<ITfInsertAtSelection>();
+    step("cast_insert", code(&insert))?;
+    let composer = context.cast::<ITfContextComposition>();
+    step("cast_composer", code(&composer))?;
+    let (Ok(insert), Ok(composer)) = (insert, composer) else {
+        return Err(E_NOINTERFACE);
+    };
+    // SAFETY: the session's cookie, inside the session, for each call below.
+    let range = unsafe { insert.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[]) };
+    step("insert_query", code(&range))?;
+    let range = range.map_err(|error| error.code())?;
+    // SAFETY: as above.
+    let composition =
+        unsafe { composer.StartComposition(cookie, Some(&range), None::<&ITfCompositionSink>) };
+    step("start_composition", code(&composition))?;
+    let composition = composition.map_err(|error| error.code())?;
+    // SAFETY: as above.
+    let set = unsafe { range.SetText(cookie, 0, &units(text)) };
+    step("set_text", code(&set))?;
+    Ok((composition, range))
+}
+
+/// Prints what the framework and the store answered other than `S_OK` since the last print, for
+/// the run's log: the steps of a session, the store's refusals by their method's line, and the
+/// focus's calls.
+fn print_answers(test: &str, steps: &Steps) {
+    for (name, result) in steps.borrow().iter() {
+        println!("{test}: step={name} result={:#010x}", result.0);
+    }
+    let refusals = std::mem::take(
+        &mut *object::STORE_REFUSALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for (line, result) in refusals {
+        println!("{test}: store_refused line={line} result={result:#010x}");
+    }
+    for (name, result) in take_focus_calls() {
+        println!("{test}: focus_call={name} result={result:#010x}");
+    }
+}
+
+/// The focus's calls and their answers since the last take (`FOCUS_CALLS`).
+fn take_focus_calls() -> Vec<(&'static str, i32)> {
+    std::mem::take(
+        &mut *super::super::win32::FOCUS_CALLS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
+
 /// What a session runs, with its edit cookie.
 type Body = Box<dyn FnOnce(u32) -> HRESULT>;
 
@@ -317,14 +425,40 @@ unsafe extern "system" fn do_edit_session(this: *mut c_void, cookie: u32) -> HRE
 
 #[test]
 fn a_secret_field_is_invisible_to_text_services() {
+    take_focus_calls();
     let rig = rig(InputKind::Secret { revealed: false }, "");
     rig.in_front();
     rig.focus_first();
+    let focus_calls = take_focus_calls();
+    for (name, result) in &focus_calls {
+        println!("secret: focus_call={name} result={result:#010x}");
+    }
+    print_answers("secret", &Steps::default());
     assert!(
-        rig.focused_context().is_none(),
-        "the framework's focus has no context: no text store to read"
+        focus_calls.iter().all(|(_, result)| *result >= 0),
+        "the framework took the empty document manager: {focus_calls:?}"
     );
     let calls = STORE_CALLS.load(Ordering::Relaxed);
+    // The empty document manager's context has no text store: a session on it reads nothing,
+    // and the window's store is not called.
+    match rig.focused_context() {
+        Some(context) => {
+            let read = read_selection(&rig, &context);
+            // Only the length: a test prints no text of a field (rule 7).
+            let length = read.as_ref().map(String::len);
+            println!("secret: focus_context=yes read_length={length:?}");
+            assert!(
+                read.is_none_or(|text| text.is_empty()),
+                "no text of the secret"
+            );
+        }
+        None => println!("secret: focus_context=no"),
+    }
+    assert_eq!(
+        STORE_CALLS.load(Ordering::Relaxed),
+        calls,
+        "the store is not asked"
+    );
     let offered = KEYS_OFFERED.load(Ordering::Relaxed);
     assert!(keys(&[
         (VK_A, false),
@@ -372,6 +506,7 @@ fn a_text_service_edit_reaches_the_field() {
 #[test]
 fn a_composition_through_the_framework_composes() {
     let rig = rig(InputKind::Text, "");
+    println!("composition: client={}", rig.client);
     rig.in_front();
     rig.focus_first();
     let context = rig.focused_context().expect("the field's context");
@@ -379,33 +514,26 @@ fn a_composition_through_the_framework_composes() {
     let typist = Rc::clone(&rig.typist);
     let seen = Rc::new(Cell::new(None));
     let seen_inside = Rc::clone(&seen);
+    let steps = Steps::default();
+    let steps_inside = Rc::clone(&steps);
     let result = rig.edit(&context, TF_ES_READWRITE, move |cookie| {
-        let (Ok(insert), Ok(composer)) = (
-            composed.cast::<ITfInsertAtSelection>(),
-            composed.cast::<ITfContextComposition>(),
-        ) else {
-            return E_NOINTERFACE;
+        let (composition, _range) = match compose(&composed, cookie, "ka", &steps_inside) {
+            Ok(made) => made,
+            Err(result) => return result,
         };
-        // SAFETY: the session's write cookie, inside the session, for each call.
-        let steps = unsafe {
-            insert
-                .InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])
-                .and_then(|range| {
-                    let composition = composer.StartComposition(
-                        cookie,
-                        Some(&range),
-                        None::<&ITfCompositionSink>,
-                    )?;
-                    range.SetText(cookie, 0, &units("ka"))?;
-                    let typist = typist.borrow();
-                    let app = typist.fixture.driver.core.app();
-                    seen_inside.set(app.ime_selection().and_then(|(s, _)| s.composing));
-                    drop(typist);
-                    composition.EndComposition(cookie)
-                })
-        };
-        steps.map_or_else(|error| error.code(), |()| S_OK)
+        {
+            let typist = typist.borrow();
+            let app = typist.fixture.driver.core.app();
+            seen_inside.set(app.ime_selection().and_then(|(s, _)| s.composing));
+        }
+        // SAFETY: the session's write cookie, inside the session.
+        let ended = unsafe { composition.EndComposition(cookie) };
+        steps_inside
+            .borrow_mut()
+            .push(("end_composition", code(&ended)));
+        code(&ended)
     });
+    print_answers("composition", &steps);
     assert_eq!(result, S_OK);
     assert_eq!(
         seen.get(),
@@ -427,37 +555,11 @@ fn reconversion_reads_the_selection() {
     rig.in_front();
     rig.focus_first();
     let context = rig.focused_context().expect("the field's context");
-    let read = context.clone();
-    let text = Rc::new(RefCell::new(String::new()));
-    let text_inside = Rc::clone(&text);
-    let result = rig.edit(&context, TF_ES_READ, move |cookie| {
-        let mut selection = [TF_SELECTION::default()];
-        let mut fetched = 0;
-        // SAFETY: the session's read cookie, inside the session; one place for one selection.
-        let found = unsafe {
-            read.GetSelection(cookie, TF_DEFAULT_SELECTION, &mut selection, &mut fetched)
-        };
-        if found.is_err() || fetched != 1 {
-            return E_FAIL;
-        }
-        // SAFETY: the framework wrote the range with a reference of its own, taken once here.
-        let Some(range) = (unsafe { ManuallyDrop::take(&mut selection[0].range) }) else {
-            return E_FAIL;
-        };
-        let mut units = [0_u16; 32];
-        let mut count = 0;
-        // SAFETY: the read cookie, and a buffer of 32 units with its count's place.
-        if unsafe { range.GetText(cookie, 0, &mut units, &mut count) }.is_err() {
-            return E_FAIL;
-        }
-        let count = usize::try_from(count).unwrap_or(0).min(units.len());
-        *text_inside.borrow_mut() = String::from_utf16_lossy(&units[..count]);
-        S_OK
-    });
-    assert_eq!(result, S_OK);
+    let read = read_selection(&rig, &context);
+    print_answers("reconversion", &Steps::default());
     assert_eq!(
-        *text.borrow(),
-        "world",
+        read.as_deref(),
+        Some("world"),
         "the field's selected text, read through the store"
     );
 }
@@ -684,44 +786,38 @@ fn the_store_refuses_places_it_cannot_write() {
 #[test]
 fn a_move_to_a_secret_mid_composition_reaches_nothing_of_it() {
     let rig = rig(InputKind::Secret { revealed: false }, "");
+    println!("secret_mid_composition: client={}", rig.client);
     rig.in_front();
     rig.focus_second();
     let context = rig.focused_context().expect("the plain field's context");
     let composed = context.clone();
-    let kept: Rc<RefCell<Option<(ITfComposition, windows::Win32::UI::TextServices::ITfRange)>>> =
-        Rc::default();
+    let kept: Rc<RefCell<Option<(ITfComposition, ITfRange)>>> = Rc::default();
     let kept_inside = Rc::clone(&kept);
+    let steps = Steps::default();
+    let steps_inside = Rc::clone(&steps);
     let started = rig.edit(&context, TF_ES_READWRITE, move |cookie| {
-        let (Ok(insert), Ok(composer)) = (
-            composed.cast::<ITfInsertAtSelection>(),
-            composed.cast::<ITfContextComposition>(),
-        ) else {
-            return E_NOINTERFACE;
-        };
-        // SAFETY: the session's write cookie, inside the session, for each call.
-        let steps = unsafe {
-            insert
-                .InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])
-                .and_then(|range| {
-                    let composition = composer.StartComposition(
-                        cookie,
-                        Some(&range),
-                        None::<&ITfCompositionSink>,
-                    )?;
-                    range.SetText(cookie, 0, &units("ka"))?;
-                    *kept_inside.borrow_mut() = Some((composition, range));
-                    Ok(())
-                })
-        };
-        steps.map_or_else(|error| error.code(), |()| S_OK)
+        match compose(&composed, cookie, "ka", &steps_inside) {
+            Ok(made) => {
+                *kept_inside.borrow_mut() = Some(made);
+                S_OK
+            }
+            Err(result) => result,
+        }
     });
+    print_answers("secret_mid_composition", &steps);
     assert_eq!(started, S_OK);
     assert_eq!(rig.second_text(), "ka");
     // The app moves the focus into the secret while the composition runs.
     rig.focus_first();
+    print_answers("secret_mid_composition", &Steps::default());
+    let focused = rig.focused_context();
+    println!(
+        "secret_mid_composition: focus_context={}",
+        focused.is_some()
+    );
     assert!(
-        rig.focused_context().is_none(),
-        "the secret's manager holds no context"
+        focused.is_none_or(|focused| focused != context),
+        "the framework's focus left the plain field's context"
     );
     let Some((composition, range)) = kept.borrow_mut().take() else {
         panic!("the composition was kept");

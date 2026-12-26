@@ -223,6 +223,9 @@ FIELDS_NAME='hint:Name'
 FIELDS_NOTE='hint:Note'
 # The --latency poll cadence: the ring keeps 127 frames, about 1 s at 120 Hz.
 POLL_S=0.5
+# A poll of this many rows shows a full ring. Android 17 prints no row for an unused place, where
+# older versions print zeros, and showed 122 to 127 rows for a full one.
+FULL_RING_ROWS=120
 # "Quiet": no new or pending frame for four polls in a row (2 s), at most 60 polls (30 s).
 QUIET_POLLS=4
 QUIET_MAX_POLLS=60
@@ -403,18 +406,19 @@ latency_signature() {
     NF == 3 && length($2) >= 19 { p++ }
     END { print (m == "" ? 0 : m), p + 0 }'
 }
-# Joins where frames may have been lost: a poll whose ring is full (no unused row) and whose
-# oldest frame is newer than the previous poll's newest. Prints the count.
+# Joins where frames may have been lost: a poll whose ring is full (no unused row, and at least
+# FULL_RING_ROWS) and whose oldest frame is newer than the previous poll's newest. Prints the count.
 latency_suspect() {
-  tr -d '\r' | awk '
+  tr -d '\r' | awk -v full="$FULL_RING_ROWS" '
     function close_poll() {
       if (!open) return
-      if (prev_n > 0 && n > 0 && zeros == 0 && min + 0 > prev_max + 0) s++
+      if (prev_n > 0 && n > 0 && zeros == 0 && rows >= full && min + 0 > prev_max + 0) s++
       prev_n = n; prev_max = max
       open = 0
     }
-    NF == 1 && $1 ~ /^[0-9]+$/ { close_poll(); open = 1; n = 0; zeros = 0; min = ""; max = ""; next }
+    NF == 1 && $1 ~ /^[0-9]+$/ { close_poll(); open = 1; n = 0; rows = 0; zeros = 0; min = ""; max = ""; next }
     NF == 3 && open {
+      rows++
       if ($1 == "0" && $2 == "0") { zeros++; next }
       if ($2 != "0" && length($2) < 19) {
         n++

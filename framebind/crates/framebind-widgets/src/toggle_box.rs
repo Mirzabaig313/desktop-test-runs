@@ -102,20 +102,25 @@ fn shaped(visual: Visual, fill: Rgba, border: Option<(f32, Rgba)>, radius: f32) 
     visual.background(fill).border(border).radii([radius; 4])
 }
 
-/// The check of a checked box, in the knob's colour (white), inside the box.
+/// The check of a checked box, in the checkbox style's mark role, inside the box.
 pub(crate) fn draw_check(p: &mut Painter<'_>, theme: &Theme) {
     draw_mark(p, theme, icons::CHECK, CHECK_INSET_DP);
 }
 
-/// `mark` in the knob's colour (white), `inset` dp inside the box on each side.
+/// `mark` in the checkbox style's mark role (`SwitchKnob` by default), `inset` dp inside the box
+/// on each side.
 pub(crate) fn draw_mark(p: &mut Painter<'_>, theme: &Theme, mark: IconData, inset: f32) {
     let (width, height) = p.size();
     let rect = PaintRect::new(inset, inset, width - 2.0 * inset, height - 2.0 * inset);
-    p.icon(mark, rect, theme.colors.get(ColorRole::SwitchKnob));
+    p.icon(
+        mark,
+        rect,
+        theme.colors.get(theme.controls.checkbox.mark_role),
+    );
 }
 
-/// The chosen radio's centre: a disc of `diameter` dp in the knob's colour (white), in the middle
-/// of the ring.
+/// The chosen radio's centre: a disc of `diameter` dp in the radio style's mark role
+/// (`SwitchKnob` by default), in the middle of the ring.
 pub(crate) fn draw_dot(p: &mut Painter<'_>, theme: &Theme, diameter: f32) {
     let (width, height) = p.size();
     let rect = PaintRect::new(
@@ -127,6 +132,6 @@ pub(crate) fn draw_dot(p: &mut Painter<'_>, theme: &Theme, diameter: f32) {
     p.fill_rect(
         rect,
         [diameter / 2.0; 4],
-        theme.colors.get(ColorRole::SwitchKnob),
+        theme.colors.get(theme.controls.radio.mark_role),
     );
 }

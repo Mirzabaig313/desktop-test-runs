@@ -62,9 +62,9 @@ objc2-quartz-core = { workspace = true, features = [
 ] }
 
 [features]
-# The glass pass: the glass plan, its shaders, the reference's pass and Metal's. `Kind::Glass`, `GlassInstance` and
-# `Scene::push_glass` exist in every build. Without the feature, and on Vulkan with it, each glass surface is drawn as its
-# fallback quad. `framebind-core`'s `glass` feature turns it on.
+# The glass pass: the glass plan, its shaders, the reference's pass, Metal's and Vulkan's. `Kind::Glass`, `GlassInstance`
+# and `Scene::push_glass` exist in every build. Without the feature each glass surface is drawn as its fallback quad.
+# `framebind-core`'s `glass` feature turns it on.
 glass = []
 
 [build-dependencies]

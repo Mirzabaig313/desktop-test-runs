@@ -89,6 +89,7 @@ use crate::vulkan::partial::{
     PassCommands, PassHandles, PassTarget, begin_pass_with_state, choose_pass,
 };
 use crate::vulkan::pipelines::{AttachmentPlan, create_pass};
+use crate::vulkan::purge::submit_and_wait;
 
 /// Reported once for each swapchain whose images cannot be copied (the surface does not allow
 /// `TRANSFER_SRC`): the check reads the backend's own rotation of offscreen images, which proves
@@ -681,7 +682,8 @@ impl VulkanBackend {
     }
 
     /// Clears to zero on the GPU every rotation image that holds a frame, and waits for it, so
-    /// that the images can be freed or stay (after a purge) with no screen content in them.
+    /// that the images can be freed or stay (after a purge) with no screen content in them. After an error
+    /// nothing more is submitted: the device may still work on the command buffer.
     ///
     /// # Safety
     /// The device is idle: no submission is pending.
@@ -693,9 +695,11 @@ impl VulkanBackend {
             self.lab = Some(lab);
         }
         // The stranded lab (kept after a failed wait) holds rotation images too.
-        if let Some(mut lab) = self.stranded_lab.take() {
-            // SAFETY: this function's contract.
-            result = result.and(unsafe { self.clear_rotation_of(&mut lab) });
+        if result.is_ok()
+            && let Some(mut lab) = self.stranded_lab.take()
+        {
+            // SAFETY: this function's contract, and the clear above, if any, left the device idle.
+            result = unsafe { self.clear_rotation_of(&mut lab) };
             self.stranded_lab = Some(lab);
         }
         result
@@ -1330,22 +1334,14 @@ unsafe fn clear_images_now(
     images: &[vk::Image],
 ) -> Result<(), vk::Result> {
     let d = &gpu.device;
-    // SAFETY (whole body): the device is idle and `cmd`'s pool allows a reset (caller); the queue
-    // is used only by this thread; the wait at the end makes the clears finish before the caller
-    // frees the images.
+    // SAFETY: the device is idle and `cmd`'s pool allows a reset (caller), so nothing else uses the
+    // images, and `record_clear` records into `cmd` outside a render pass.
     unsafe {
-        d.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
-        let begin = vk::CommandBufferBeginInfo::default()
-            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-        d.begin_command_buffer(cmd, &begin)?;
-        for &image in images {
-            record_clear(d, cmd, image, ImageUse::Discarded);
-        }
-        d.end_command_buffer(cmd)?;
-        let cmds = [cmd];
-        let submit = vk::SubmitInfo::default().command_buffers(&cmds);
-        d.queue_submit(gpu.queue, &[submit], vk::Fence::null())?;
-        d.device_wait_idle()
+        submit_and_wait(gpu, cmd, |cmd| {
+            for &image in images {
+                record_clear(d, cmd, image, ImageUse::Discarded);
+            }
+        })
     }
 }
 

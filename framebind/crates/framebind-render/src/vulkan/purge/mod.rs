@@ -37,6 +37,11 @@
 //!   it, then frees them (`PictureSlots::purge`). A live picture the core did not release keeps its texture, as a
 //!   glyph the CPU atlas counts as uploaded keeps its place. The drop clears every texture with the
 //!   atlases, then frees it.
+//! - The images of the glass pass (`glass/kept.rs`), which hold what lay under each glass surface: zeroed
+//!   and freed by the purge in a step of its own (`PurgeOps::free_glass_images`), once the device is idle
+//!   and the pictures are done, and by the drop after the atlases and the pictures. When either submission
+//!   fails, other than by a lost device, nothing after it submits or frees: the purge returns the error,
+//!   and the drop leaks every object, the images with their pixels, in memory the process keeps.
 //! - The damage hashes and extents of partial redraw (geometry and colours, never pixels), when
 //!   that path is on: wiped by [`PurgeOps::forget_damage`] before the presents, so that no
 //!   purge present keeps pixels an image held before the purge (a region would leave the pixels
@@ -64,17 +69,16 @@ use crate::staging::Staging;
 /// ([`wipe_used_in_all`]).
 ///
 /// # Safety
-/// The device is idle: no submission reads `ring` or a slot.
-pub(super) unsafe fn wipe_ring_and_staging<'a>(
+/// No submission reads `ring` or a slot.
+unsafe fn wipe_ring_and_staging<'a>(
     ring: &mut HostBuffer,
     slots: impl Iterator<Item = &'a mut Staging<HostBuffer>>,
 ) {
-    // SAFETY: the device is idle (this function's contract), so no submission reads the ring,
-    // which is `wipe_front`'s duty; it writes through `&mut`, so nothing on the CPU reads the
+    // SAFETY: no submission reads the ring (this function's contract), which is `wipe_front`'s duty; it writes through `&mut`, so nothing on the CPU reads the
     // ring meanwhile.
     unsafe { ring.wipe_front(ring.size) };
-    // SAFETY: the device is idle (this function's contract), so the GPU is done with every
-    // slot, which is `wipe_used_in_all`'s duty.
+    // SAFETY: the GPU is done with every slot (this function's contract), which is
+    // `wipe_used_in_all`'s duty.
     unsafe { wipe_used_in_all(slots) };
 }
 
@@ -114,10 +118,19 @@ impl PurgeOps for VulkanBackend {
         unsafe { self.purge_pictures() }.map_err(vk_err)
     }
 
+    /// The purge's glass step (`GlassPass::release_now`): a submission of its own that ends with another
+    /// idle wait. Only `run_purge` reaches it; the drop's clear releases the images itself.
+    unsafe fn free_glass_images(&mut self) -> Result<(), RenderError> {
+        // SAFETY: the device is idle (this method's contract).
+        unsafe { self.release_glass_now() }.map_err(vk_err)
+    }
+
     unsafe fn wipe_ring_and_staging(&mut self) {
-        let slots = self.frames.iter_mut().map(|f| &mut f.staging);
-        // SAFETY: the device is idle (this method's contract), which is the function's duty.
-        unsafe { wipe_ring_and_staging(&mut self.ring_buffer, slots) };
+        // SAFETY: the device is idle (this method's contract), which is the method's duty.
+        unsafe { self.wipe_mappings() };
+    }
+
+    unsafe fn clear_lab_images(&mut self) {
         // The lab's rotation images hold the frames the purge presented: cleared too, and the
         // next frame, which is full damage, redraws them from nothing.
         // SAFETY: the device is idle (this method's contract), which is the clear's duty.
@@ -138,9 +151,20 @@ impl PurgeOps for VulkanBackend {
 }
 
 impl VulkanBackend {
+    /// Wipes the instance ring and every staging slot, and submits nothing: the drop calls it after a clear
+    /// that failed, whose command buffer the device may still work on.
+    ///
+    /// # Safety
+    /// No submission reads the ring or a slot; one that clears images may still run.
+    pub(super) unsafe fn wipe_mappings(&mut self) {
+        let slots = self.frames.iter_mut().map(|f| &mut f.staging);
+        // SAFETY: this function's contract, which is the function's duty.
+        unsafe { wipe_ring_and_staging(&mut self.ring_buffer, slots) };
+    }
+
     /// Clears both glyph atlases to zero on the GPU and waits for it, before they are freed, the
-    /// lab's rotation images (`identity=partial`) the same way, and every picture texture, live
-    /// and deferred. Nothing when no atlas holds
+    /// lab's rotation images (`identity=partial`) the same way, every picture texture, live
+    /// and deferred, and the images of the glass pass, which this frees. Nothing when no atlas holds
     /// pixels and no rotation image holds a frame, or there is no command buffer (the backend's
     /// set-up failed before it made them).
     ///
@@ -154,17 +178,29 @@ impl VulkanBackend {
         // SAFETY: the device is idle (this function's contract), so `cmd` is not pending; it
         // is one of this backend's command buffers, allocated in `init` from `command_pool`,
         // which `init` creates with `RESET_COMMAND_BUFFER`, so it may be reset.
-        let atlases = unsafe { clear_now(&self.gpu, cmd, textures.into_iter().flatten()) };
-        // SAFETY: the device is idle (this function's contract); the atlas clear's own wait ended
-        // with the device idle again.
-        let images = unsafe { self.clear_check_images_now() };
-        // Only after two clears that ended with the device idle again: after a failed one the GPU
-        // may still be busy, and the drop leaks what it cannot clear.
-        if atlases.is_err() || images.is_err() {
-            return atlases.and(images);
-        }
-        // SAFETY: both clears above returned `Ok`, each ending with the device idle.
-        unsafe { self.clear_pictures_now() }
+        // An error ends the clears here and below: the GPU may still work on the command buffer, which the
+        // next one would reset, and the drop leaks what it cannot clear.
+        unsafe { clear_now(&self.gpu, cmd, textures.into_iter().flatten()) }?;
+        // SAFETY: the clear above returned `Ok`, which ends with the device idle.
+        unsafe { self.clear_check_images_now() }?;
+        // SAFETY: as above, and so did the check's.
+        unsafe { self.clear_pictures_now() }?;
+        // SAFETY: as above, and so did the pictures'.
+        unsafe { self.release_glass_now() }
+    }
+
+    /// Zeroes every image of the glass pass on the GPU, waits for it and frees them. Nothing when the pass
+    /// holds none.
+    ///
+    /// # Safety
+    /// The device is idle: no submission is pending.
+    unsafe fn release_glass_now(&mut self) -> Result<(), vk::Result> {
+        let Some(cmd) = self.frames.first().map(|f| f.cmd) else {
+            return Ok(());
+        };
+        // SAFETY: the device is idle (this function's contract), so `cmd` is not pending; `init` allocated it
+        // from a pool that allows its reset.
+        unsafe { self.glass.release_now(&self.gpu, cmd) }
     }
 }
 
@@ -215,6 +251,8 @@ pub(super) unsafe fn submit_and_wait(
     record: impl FnOnce(vk::CommandBuffer),
 ) -> Result<(), vk::Result> {
     let d = &gpu.device;
+    #[cfg(all(test, target_os = "linux"))]
+    super::headless::note_one_off();
     // SAFETY (whole body): the device is idle and `cmd`'s pool allows a reset (caller), so `cmd`
     // may be reset and recorded; the queue is used only by this thread (every caller holds the
     // backend mutably); the wait at the end makes the work finish before the caller frees what
@@ -229,6 +267,10 @@ pub(super) unsafe fn submit_and_wait(
         let cmds = [cmd];
         let submit = vk::SubmitInfo::default().command_buffers(&cmds);
         d.queue_submit(gpu.queue, &[submit], vk::Fence::null())?;
+        #[cfg(all(test, target_os = "linux"))]
+        if super::headless::wait_fails() {
+            return Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY);
+        }
         d.device_wait_idle()
     }
 }

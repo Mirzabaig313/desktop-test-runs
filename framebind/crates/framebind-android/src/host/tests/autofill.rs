@@ -345,7 +345,12 @@ fn entering_and_leaving_wait_for_the_resume() {
     f.host.autofill.moving = false;
     assert_eq!(f.told(), []);
     f.host.active(true);
-    assert_eq!(f.told(), [(ENTER, i64::from(user))], "the box that moved");
+    let user_id = i64::from(user);
+    assert_eq!(
+        f.told(),
+        [(EXIT, user_id), (ENTER, user_id)],
+        "the box that moved"
+    );
     f.host.active(false);
     f.focus(parts.password);
     assert_eq!(f.told(), []);
@@ -408,7 +413,7 @@ fn a_shown_password_is_given_as_masked() {
 }
 
 /// Android hangs its menu from the box it was given, so a box that moved is given again, once, when
-/// things have come to rest.
+/// things have come to rest. Android ignores a field entered twice, so it is left first.
 #[test]
 fn a_moved_box_is_given_again_at_rest() {
     let mut f = sign_in();
@@ -422,7 +427,28 @@ fn a_moved_box_is_given_again_at_rest() {
     f.host.autofill.moving = true;
     assert_eq!(f.told(), [], "still moving");
     f.host.autofill.moving = false;
-    assert_eq!(f.told(), [(ENTER, user)]);
+    assert_eq!(f.told(), [(EXIT, user), (ENTER, user)]);
+    assert_eq!(f.told(), []);
+}
+
+/// The menu Android opens has the key focus and keeps Enter, Space and Tab for its rows, so the
+/// first key typed closes it, whoever typed it: left open, the Enter that submits would pick a
+/// suggestion.
+#[test]
+fn the_first_typed_key_leaves_the_field() {
+    let mut f = sign_in();
+    let user = i64::from(f.ids().0);
+    let field = f.parts.user;
+    f.focus(field);
+    f.told();
+    let a = |f: &mut SignIn| {
+        f.host
+            .key(ime::KEYCODE_A, 0, 'a' as i32, false, false)
+            .handled
+    };
+    assert!(a(&mut f));
+    assert_eq!(f.told(), [(EXIT, user)]);
+    assert!(a(&mut f));
     assert_eq!(f.told(), []);
 }
 

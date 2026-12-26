@@ -4,8 +4,9 @@ import AppKit
 /// The one window of a Mac app that shows a Framebind host: titled, resizable, with a full-screen
 /// mode, and its own delegate. It reports whether it can be seen (`onShownChange`: false while it
 /// is minimised to the Dock or wholly covered, from AppKit's occlusion state) and when it moved to
-/// another screen (`onScreenChange`), and when it stops or starts being key (`onResignKey`,
-/// `onBecomeKey`). It reports a change from the shown state it starts in: on AppKit's
+/// another screen (`onScreenChange`), when it stops or starts being key (`onResignKey`,
+/// `onBecomeKey`), and when it stops or starts being main (`onMainChange`). It reports a change
+/// from the shown state it starts in: on AppKit's
 /// notifications, and once from `readShownSoon()`, for a window that opens wholly covered and so
 /// gets no notification.
 ///
@@ -34,6 +35,9 @@ final class HostWindow: NSWindow, NSWindowDelegate {
     /// Called when the window becomes the key window again: Secure Event Input follows it.
     var onBecomeKey: (() -> Void)?
 
+    /// Called when the window stops or starts being the app's main window.
+    var onMainChange: (() -> Void)?
+
     /// Whether the window was seen at the last report; it starts as seen, as the host does.
     private var reportedShown = true
 
@@ -53,6 +57,13 @@ final class HostWindow: NSWindow, NSWindowDelegate {
 
     /// Whether the window can be seen now: not in the Dock, and some part of it visible.
     var isShown: Bool { !isMiniaturized && occlusionState.contains(.visible) }
+
+    /// Whether AppKit draws the window as the active one: it is the key or the main window. A sheet,
+    /// a menu or a panel (About, Fonts) takes the key from a window that stays main, and AppKit's
+    /// own materials keep their active look there; they lose it with the main window, when another
+    /// window or another app comes to the front (`NSVisualEffectView` in `followsWindowActiveState`
+    /// and `NSGlassEffectView`, measured on macOS 26.6). Controls follow the key alone.
+    var looksActive: Bool { isKeyWindow || isMainWindow }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
         reportShown()
@@ -76,6 +87,14 @@ final class HostWindow: NSWindow, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         onBecomeKey?()
+    }
+
+    func windowDidResignMain(_ notification: Notification) {
+        onMainChange?()
+    }
+
+    func windowDidBecomeMain(_ notification: Notification) {
+        onMainChange?()
     }
 
     /// Reads the shown state once, `firstReadDelaySeconds` from now, and reports it if it differs

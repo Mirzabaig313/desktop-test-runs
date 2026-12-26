@@ -380,11 +380,18 @@ check join-period-first-poll "$(join_latency <<<"$lat2"$'\n'"$lat3" | awk '$2 ==
 check join-period-shared "$(join_latency <<<"$lat2"$'\n'"$lat3" | grep -c '^307531540982330 8333333$')" 1
 check periods "$(latency_periods <<<"$lat1"$'\n'"$lat2"$'\n'"$lat3" | tr '\n' ' ')" "8333333 16666667 "
 check suspect-overlapping "$(latency_suspect <<<"$lat1"$'\n'"$lat2"$'\n'"$lat3")" 0
-full_a=$'8333333\n100\t1000\t90\n200\t2000\t190\n'
-full_b=$'8333333\n300\t3000\t290\n400\t4000\t390\n'
-part_b=$'8333333\n300\t3000\t290\n0\t0\t0\n'
+# A poll of $2 presented frames from $1 on, and $3 unused rows (zeros, up to Android 16; Android 17
+# prints no row for an unused place).
+ring() { awk -v t="$1" -v n="$2" -v z="$3" 'BEGIN { print 8333333; for (i = 0; i < n; i++) printf "%d\t%d\t%d\n", t + i, t + i, t + i; for (i = 0; i < z; i++) print "0\t0\t0" }'; }
+full_a="$(ring 1000 127 0)"$'\n'
+full_b="$(ring 3000 127 0)"
+part_b="$(ring 3000 126 1)"
 check suspect-gap "$(latency_suspect <<<"$full_a$full_b")" 1
 check suspect-not-full "$(latency_suspect <<<"$full_a$part_b")" 0
+# Android 17 after a pause: 101 frames since the last poll and no zeros, so nothing was overwritten.
+check suspect-no-zeros-not-full "$(latency_suspect <<<"$full_a$(ring 3000 101 0)")" 0
+# A full ring there showed 122 to 127 rows (2026-12-26).
+check suspect-no-zeros-full "$(latency_suspect <<<"$full_a$(ring 3000 122 0)")" 1
 # Polls carry /proc/uptime before and after: the next poll starts 0.5 s after this one started.
 check poll-sleep "$(poll_sleep <<<$'601615.00 1\n8333333\n601615.08 1\n')" 0.42
 check poll-sleep-late "$(poll_sleep <<<$'601615.00 1\n8333333\n601615.70 1\n')" 0

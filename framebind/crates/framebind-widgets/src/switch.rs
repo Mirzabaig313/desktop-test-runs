@@ -399,16 +399,18 @@ fn build_mark(cx: &mut BuildCx, shared: &Shared) -> ElementId {
                 draw_check(p, &theme);
             }
         } else {
-            draw_knob(p, &theme, slide.at(), pressed.get());
+            draw_knob(p, &theme, slide.at(), pressed.get(), toggled());
         }
     });
     cx.set_pass_through(canvas, true);
     canvas
 }
 
-/// The knob at `at` (0 off, 1 on): the shadow, then the fill. While pressed it is wider by the
-/// style's `press_widen`, toward where it is going: the edge it is leaving stays.
-fn draw_knob(p: &mut Painter<'_>, theme: &Theme, at: f32, pressed: bool) {
+/// The knob at `at` (0 off, 1 on): the shadow, then the fill, in the style's `on_knob_role` while
+/// the switch is on (its track is then `SwitchOn`) and in `SwitchKnob` while it is off. While
+/// pressed it is wider by the style's `press_widen`, toward where it is going: the edge it is
+/// leaving stays.
+fn draw_knob(p: &mut Painter<'_>, theme: &Theme, at: f32, pressed: bool, toggled: bool) {
     let style = theme.controls.switch;
     let (width, height) = p.size();
     let widen = if pressed { style.press_widen } else { 0.0 };
@@ -426,7 +428,12 @@ fn draw_knob(p: &mut Painter<'_>, theme: &Theme, at: f32, pressed: bool) {
     if style.knob_shadow.color.3 > 0 {
         p.shadow(rect, radius, style.knob_shadow);
     }
-    p.fill_rect(rect, [radius; 4], theme.colors.get(ColorRole::SwitchKnob));
+    let role = if toggled {
+        style.on_knob_role
+    } else {
+        ColorRole::SwitchKnob
+    };
+    p.fill_rect(rect, [radius; 4], theme.colors.get(role));
 }
 
 /// The row's title and subtitle in a column that takes what the track leaves. Their semantics are

@@ -37,8 +37,10 @@
 //! with the quad pipeline of the frame's pass. A glass batch is split where the one turns to the
 //! other and where the layer changes, since each layer has a target to bind. The packer never cuts a
 //! fallback quad: in a split frame it draws whole, as a quad with no interior does, with depth under
-//! its own number, and in runs after a run that the glass batch ended. The glass pipeline has no
-//! variant for the depth pass, so a depth frame draws every surface as its fallback.
+//! its own number, and in runs after a run that the glass batch ended. Glass is never opaque: it has no
+//! interior, so nothing under it is hidden by it. In the depth pass it draws with a pipeline of its own,
+//! under its number too: its instance feeds the 16 attributes every device takes, so the number is no
+//! attribute, and each run of surfaces pushes the number its slot 0 would have ([`Step::GlassBase`]).
 //!
 //! **Glyph numbers.** A grey glyph instance has no room for its paint-order number, so each glyph
 //! batch pushes its own (`sequence_base`) in pass B. The numbers come from the same
@@ -50,6 +52,8 @@ use std::ops::Range;
 
 use crate::backend::Atlas;
 use crate::backend::{SlotSet, TextureSlot};
+use crate::clip::PixelRect;
+use crate::damage::Damage;
 use crate::frame::{AtlasUse, PassPlan};
 use crate::geometry::Size;
 use crate::lines::{LineRoute, LineRoutes};
@@ -63,13 +67,6 @@ use crate::scene::{Batch, Kind, Scene, kind_index};
 use crate::scene::{Clipped, Picture};
 
 #[cfg(any(test, feature = "glass"))]
-#[cfg_attr(
-    not(any(test, target_vendor = "apple")),
-    expect(
-        dead_code,
-        reason = "only the Metal backend carries the plan out; the reference reads a part of it"
-    )
-)]
 pub(crate) mod glass;
 #[cfg(not(any(test, feature = "glass")))]
 mod no_glass;
@@ -88,8 +85,8 @@ pub(crate) enum GlassForm<'a> {
     /// As glass each surface that the frame's glass plan gives a backdrop, and every other one as its
     /// fallback quad.
     #[cfg_attr(
-        not(any(test, all(feature = "glass", target_vendor = "apple"))),
-        expect(dead_code, reason = "only the Metal backend runs the glass pass")
+        not(any(test, feature = "glass")),
+        expect(dead_code, reason = "a build with no glass pass has no plan to give")
     )]
     Pass(&'a GlassPlan),
 }
@@ -97,6 +94,8 @@ pub(crate) enum GlassForm<'a> {
 /// Surfaces of one glass batch that one draw draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GlassRun {
+    /// The first one's index in the scene's glass list; the others follow it.
+    pub(crate) first: u32,
     /// The glass layer whose target they read; `None` when they are fallback quads.
     pub(crate) layer: Option<u8>,
     /// Their slots: in the placed array, or in the glass array for fallback quads.
@@ -125,12 +124,44 @@ impl<'a> GlassForm<'a> {
             .flat_map(move |plan| plan.placed_instances(scene))
     }
 
+    /// The scene's quads that the frame's backdrops draw, from the first one to the last; empty when it
+    /// draws none.
+    pub(crate) fn backdrop_quads(self) -> Range<u32> {
+        match self {
+            GlassForm::Fallback => 0..0,
+            GlassForm::Pass(plan) => plan.backdrop_quads(),
+        }
+    }
+
     /// Glass surface `glass`'s slot in the placed array and its glass layer; `None` when it is drawn
     /// as its fallback quad.
     pub(crate) fn placed(self, glass: usize) -> Option<(u32, u8)> {
         match self {
             GlassForm::Fallback => None,
             GlassForm::Pass(plan) => plan.placed(glass),
+        }
+    }
+
+    /// The reach of the surface in slot `slot` of the placed array.
+    pub(crate) fn placed_reach(self, slot: u32) -> PixelRect {
+        match self {
+            GlassForm::Fallback => PixelRect::EMPTY,
+            GlassForm::Pass(plan) => plan.placed_reach(slot),
+        }
+    }
+
+    /// `damage`, a frame's own, with the pixels of each surface drawn as glass whose reach it meets.
+    #[cfg_attr(
+        all(not(test), target_os = "ios"),
+        expect(
+            dead_code,
+            reason = "on iOS the Vulkan backend, the one that redraws a part of a frame, is not built"
+        )
+    )]
+    pub(crate) fn grow_damage(self, damage: Damage) -> Damage {
+        match self {
+            GlassForm::Fallback => damage,
+            GlassForm::Pass(plan) => plan.grow_damage(damage),
         }
     }
 
@@ -159,10 +190,11 @@ impl<'a> GlassForm<'a> {
             if next >= batch.end {
                 return None;
             }
-            let (first, layer) = drawn_from(next);
+            let (slot, layer) = drawn_from(next);
             let mut run = GlassRun {
+                first: next,
                 layer,
-                slots: first..first + 1,
+                slots: slot..slot + 1,
             };
             next += 1;
             while next < batch.end && drawn_from(next) == (run.slots.end, layer) {
@@ -566,6 +598,8 @@ pub(crate) enum PipelineRef {
     Line(LineRoute, RenderPassUse),
     /// The glass pipeline in the colour-only pass, reading the backdrop target of glass layer `layer`.
     Glass { layer: u8 },
+    /// Pass B's depth-testing glass pipeline, reading the backdrop target of glass layer `layer`.
+    GlassPassB { layer: u8 },
     /// Pass B's depth-testing pipeline of `kind` (not a line).
     PassB(Kind),
     /// The flat opaque pipeline of the pass: depth test and write in the depth pass (pass A), no
@@ -604,7 +638,7 @@ impl PipelineRef {
         let kind = match self {
             PipelineRef::Kind(_, kind) | PipelineRef::PassB(kind) => Some(kind),
             PipelineRef::Line(..) => Some(Kind::Line),
-            PipelineRef::Glass { .. } => Some(Kind::Glass),
+            PipelineRef::Glass { .. } | PipelineRef::GlassPassB { .. } => Some(Kind::Glass),
             PipelineRef::Opaque(_) => None,
         };
         let sampled = match kind {
@@ -635,6 +669,9 @@ pub(crate) enum Step {
     Bind { pipeline: PipelineRef, array: usize },
     /// Push the paint-order number of the grey glyph batch about to be drawn.
     GlyphBase(u32),
+    /// Push, for the bound pass B glass pipeline, what the slot of each surface of the next draw adds to
+    /// for its paint-order number, wrapping: the number stamped into it at `PLACED_GLASS_SEQUENCE`.
+    GlassBase(u32),
     /// Bind the texture of picture slot `slot` for the bound picture pipeline, and push its width
     /// and height as the atlas size, for the draws that follow until the next step of this kind.
     /// It comes after the bind and before each run of pictures of one slot.
@@ -809,7 +846,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
             Kind::Quad if split => self.quad_runs(batch),
             Kind::Line => self.lines(batch),
             Kind::Picture => self.pictures(batch),
-            Kind::Glass if self.plan.layout != FrameLayout::Depth => self.glass(batch),
+            Kind::Glass => self.glass(batch, base),
             _ => self.instances(batch, base),
         }
     }
@@ -844,8 +881,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         (end > batch.range.start).then_some(batch.range.start..end)
     }
 
-    /// A batch of shadows, glyphs or colour glyphs, of quads in a plain frame, or of glass fallbacks
-    /// in a depth frame: one draw. A grey glyph batch of a depth frame pushes its number first, whether or not its
+    /// A batch of shadows, glyphs or colour glyphs, or of quads in a plain frame: one draw. A grey glyph batch of a depth frame pushes its number first, whether or not its
     /// pipeline was already bound.
     fn instances(&mut self, batch: &Batch, base: Option<u32>) {
         let Some(range) = self.kept(batch) else {
@@ -878,16 +914,28 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         }
     }
 
-    /// A batch of glass in the colour-only pass: one draw for each run of surfaces drawn as glass from
-    /// one layer's target, and one for each run of fallback quads.
-    fn glass(&mut self, batch: &Batch) {
+    /// A batch of glass: one draw for each run of surfaces drawn as glass from one layer's target, and
+    /// one for each run of fallback quads. `base` is the number of the batch's first surface in a depth
+    /// frame, in which each run of the first sort pushes its own.
+    fn glass(&mut self, batch: &Batch, base: Option<u32>) {
         let kept = self.plan.counts[PLACED_GLASS_ARRAY];
         for run in self.plan.glass.runs(batch.range.clone(), kept) {
-            let (pipeline, array) = match run.layer {
-                Some(layer) => (PipelineRef::Glass { layer }, PLACED_GLASS_ARRAY),
-                None => (self.pipeline_of(Kind::Glass), kind_index(Kind::Glass)),
-            };
-            self.draw_slots(pipeline, array, run.slots);
+            match (run.layer, base) {
+                (Some(layer), None) => {
+                    self.draw_slots(PipelineRef::Glass { layer }, PLACED_GLASS_ARRAY, run.slots);
+                }
+                (Some(layer), Some(base)) => {
+                    let number = base + (run.first - batch.range.start);
+                    self.bind(PipelineRef::GlassPassB { layer }, PLACED_GLASS_ARRAY);
+                    (self.emit)(Step::GlassBase(number.wrapping_sub(run.slots.start)));
+                    // Every slot is one the ring kept: a surface of one it dropped is in no such run.
+                    self.draw(run.slots);
+                }
+                (None, _) => {
+                    let quads = self.pipeline_of(Kind::Glass);
+                    self.draw_slots(quads, kind_index(Kind::Glass), run.slots);
+                }
+            }
         }
     }
 

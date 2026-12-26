@@ -73,6 +73,23 @@ const TS_LF_READWRITE: u32 = 0x6;
 pub(crate) static STORE_CALLS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// Each answer of the store's other than `S_OK`, as the line of the method that gave it and the
+/// result: the machine tests print them, so a run names the method that refused.
+#[cfg(test)]
+pub(crate) static STORE_REFUSALS: std::sync::Mutex<Vec<(u32, i32)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Notes `result` of the method at `at` when it is not `S_OK`.
+#[cfg(test)]
+fn note_refusal(at: &std::panic::Location<'_>, result: HRESULT) {
+    if result != S_OK {
+        let mut refusals = STORE_REFUSALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        refusals.push((at.line(), result.0));
+    }
+}
+
 /// `ITextStoreACP`'s method table, in the order of `textstor.h` (module docs).
 #[repr(C)]
 struct StoreTable {
@@ -301,22 +318,34 @@ impl StoreObject {
 
     /// Runs `body`, a method's work, with the window's state, inside its guard (module docs).
     /// `E_FAIL` when the window has no state: it is gone, or not made yet.
+    #[cfg_attr(test, track_caller)]
     fn method(&self, body: impl FnOnce(&WindowState<Win32Calls>) -> HRESULT) -> HRESULT {
         #[cfg(test)]
         STORE_CALLS.fetch_add(1, Ordering::Relaxed);
-        let Some(state) = state_of(self.hwnd) else {
-            return E_FAIL_RESULT;
+        #[cfg(test)]
+        let at = std::panic::Location::caller();
+        let result = match state_of(self.hwnd) {
+            Some(state) => HRESULT(state.store_method(|| body(&state).0)),
+            None => E_FAIL_RESULT,
         };
-        HRESULT(state.store_method(|| body(&state).0))
+        #[cfg(test)]
+        note_refusal(at, result);
+        result
     }
 
     /// Runs `body`, a method that needs no state, inside the window's guard where it has a state
     /// and inside the boundary guard where it has none.
+    #[cfg_attr(test, track_caller)]
     fn guarded(&self, body: impl FnOnce() -> HRESULT) -> HRESULT {
-        match state_of(self.hwnd) {
+        #[cfg(test)]
+        let at = std::panic::Location::caller();
+        let result = match state_of(self.hwnd) {
             Some(state) => HRESULT(state.store_method(|| body().0)),
             None => guard_callback(&*self.errors, STORE_ENTRY, E_FAIL_RESULT, body),
-        }
+        };
+        #[cfg(test)]
+        note_refusal(at, result);
+        result
     }
 }
 
@@ -869,6 +898,9 @@ fn text_change(change: TextChange) -> TS_TEXTCHANGE {
     }
 }
 
+/// The change is written only when `pChange` is given: the interface's page does not say that
+/// the framework always gives it, and a refusal here would fail the text service's `SetText`.
+///
 /// # Safety
 /// COM's: `this` is a held object; `text` holds `len` units and `change` may be written, when
 /// not null.
@@ -886,7 +918,7 @@ unsafe extern "system" fn set_text(
     object.method(|state| {
         // SAFETY: the caller's duty is `given_text`'s.
         let units = unsafe { given_text(text, len) };
-        let (Some(units), false, 0) = (units, change.is_null(), flags & !TS_ST_CORRECTION) else {
+        let (Some(units), 0) = (units, flags & !TS_ST_CORRECTION) else {
             return E_INVALIDARG;
         };
         let done = on_app(state, |core, store| {
@@ -897,8 +929,10 @@ unsafe extern "system" fn set_text(
         });
         match done {
             Ok(Ok(taken)) => {
-                // SAFETY: not null, so it may be written (the caller's duty).
-                unsafe { change.write(text_change(taken)) };
+                if !change.is_null() {
+                    // SAFETY: not null, so it may be written (the caller's duty).
+                    unsafe { change.write(text_change(taken)) };
+                }
                 S_OK
             }
             Ok(Err(error)) => refused(error),

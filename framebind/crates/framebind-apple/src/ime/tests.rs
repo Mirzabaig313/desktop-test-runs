@@ -357,21 +357,13 @@ fn an_op_without_text_ignores_the_text() {
 
 /// A selection of `start..end` with no composing range.
 fn selection(start: usize, end: usize) -> ImeSelection {
-    ImeSelection {
-        start,
-        end,
-        composing: None,
-    }
+    ImeSelection::new(start, end, None)
 }
 
 fn start_input(kind: InputKind, focus_moved: bool) -> PlatformRequest {
     PlatformRequest::StartInput {
         config: input_config(kind),
-        selection: ImeSelection {
-            start: 2,
-            end: 5,
-            composing: Some((1, 6)),
-        },
+        selection: ImeSelection::new(2, 5, Some((1, 6))),
         len_utf16: 9,
         focus_moved,
     }
@@ -519,11 +511,7 @@ fn a_secret_requests_debug_has_no_length() {
     // Lengths that no other number of the output can be.
     let marker = PlatformRequest::StartInput {
         config: secret_config(false),
-        selection: ImeSelection {
-            start: 4321,
-            end: 4321,
-            composing: None,
-        },
+        selection: ImeSelection::new(4321, 4321, None),
         len_utf16: 8765,
         focus_moved: true,
     };

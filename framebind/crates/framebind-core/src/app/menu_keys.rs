@@ -35,6 +35,8 @@ impl App {
     ///
     /// A platform whose text system gets a field's Escape or Space before the app asks this, and
     /// hands both to [`App::key_event`] while it is true. Allocates nothing.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     #[must_use]
     pub fn menu_keys_wanted(&self) -> bool {
         self.menu_key_target().is_some()

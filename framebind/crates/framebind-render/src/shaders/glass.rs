@@ -1,9 +1,14 @@
-//! SPIR-V of the glass pass: the blur's passes down and up, the backdrop variant of each kind's position
-//! shader, and the glass surface. A build without the `glass` feature embeds none of it. The shrink
-//! (`blur_shrink.wgsl`) is compiled to SPIR-V too, by `build.rs`, and embedded by no build: only Metal
-//! runs the pass.
+//! SPIR-V of the glass pass: the shrink of a page, the blur's passes down and up, the backdrop variant of
+//! each kind's position shader, and the glass surface, for the colour-only pass and for pass B. A build
+//! without the `glass` feature embeds none of it.
 
 use super::{ShaderModuleWords, to_words};
+
+/// The pass that shrinks a page to half size (`blur_shrink.wgsl`).
+pub(crate) const BLUR_SHRINK: ShaderModuleWords = ShaderModuleWords {
+    vertex: spirv!("blur_shrink.vert.spv"),
+    fragment: spirv!("blur_shrink.frag.spv"),
+};
 
 /// The down pass of the blur (`blur_down.wgsl`).
 pub(crate) const BLUR_DOWN: ShaderModuleWords = ShaderModuleWords {
@@ -23,6 +28,13 @@ pub(crate) const BLUR_UP: ShaderModuleWords = ShaderModuleWords {
 pub(crate) const GLASS: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("glass.vert.spv"),
     fragment: spirv!("glass.frag.spv"),
+};
+
+/// [`GLASS`] with the depth of the surface's paint-order number, for pass B (`glass_depth.wgsl`). Its
+/// instance inputs and its set are the same; the number comes from the push constants.
+pub(crate) const GLASS_DEPTH: ShaderModuleWords = ShaderModuleWords {
+    vertex: spirv!("glass_depth.vert.spv"),
+    fragment: spirv!("glass_depth.frag.spv"),
 };
 
 /// The backdrop variants (`shaders/backdrop.rs`), in the kinds' draw order: shadow, quad, line,

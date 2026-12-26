@@ -3,10 +3,12 @@
 //!
 //! **What a window has.** The thread's thread manager, activated for the window (`Activate`, its
 //! client id), two document managers, and the store. The store's document manager holds one
-//! context over the store while a field the store serves has the focus; the empty one never holds
-//! a context. The window's focus is associated with one of the two (`AssociateFocus`), which the
-//! framework moves its own focus to when the window takes the keyboard's; while the window has it
-//! already, the focus moves at once (`SetFocus`).
+//! context over the store while a field the store serves has the focus; the empty one holds one
+//! context over no text store (`CreateContext` with no object), so the framework has a context to
+//! focus that no text service can read or write through, as Firefox's disabled context and
+//! Chromium's context for no field are. The window's focus is associated with one of the two
+//! (`AssociateFocus`), which the framework moves its own focus to when the window takes the
+//! keyboard's; while the window has it already, the focus moves at once (`SetFocus`).
 //!
 //! **Lifetimes.** `CreateContext` hands the store to the framework, which keeps it until the
 //! context is popped (Microsoft Learn, `ITfDocumentMgr::CreateContext`, remarks); [`TextServices`]
@@ -57,6 +59,29 @@ type SetInputScope = unsafe extern "system" fn(HWND, i32) -> HRESULT;
 pub(crate) static KEYS_OFFERED: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// The framework's answers to the focus's calls, named, since the process started: the machine
+/// tests print them, so a run names the call that refused.
+#[cfg(test)]
+pub(crate) static FOCUS_CALLS: std::sync::Mutex<Vec<(&'static str, i32)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Notes the answer of the focus's call `name`.
+#[cfg(test)]
+fn note_call(name: &'static str, result: HRESULT) {
+    let mut calls = FOCUS_CALLS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    calls.push((name, result.0));
+}
+
+/// The result of a call, as the code it answered.
+#[cfg(test)]
+fn answer(result: &windows::core::Result<()>) -> HRESULT {
+    result
+        .as_ref()
+        .map_or_else(windows::core::Error::code, |()| HRESULT(0))
+}
+
 /// The window's text services (module docs).
 pub(crate) struct TextServices {
     hwnd: HWND,
@@ -98,6 +123,7 @@ impl TextServices {
             let field_manager = unsafe { thread.CreateDocumentMgr() }.ok()?;
             // SAFETY: as above.
             let empty_manager = unsafe { thread.CreateDocumentMgr() }.ok()?;
+            push_empty_context(&empty_manager, client)?;
             Some((field_manager, empty_manager))
         })();
         let Some((field_manager, empty_manager)) = made else {
@@ -183,6 +209,8 @@ impl TextServices {
                 // SAFETY: the reference `AssociateFocus` gave, taken once.
                 drop(unsafe { ITfDocumentMgr::from_raw(previous) });
             }
+            #[cfg(test)]
+            note_call("associate_focus", result);
             if result.is_err() {
                 return false;
             }
@@ -190,11 +218,14 @@ impl TextServices {
         }
         // SAFETY: it reads which window of this thread has the keyboard's focus.
         let focused = unsafe { GetFocus() } == self.hwnd;
-        match (manager, focused) {
-            // SAFETY: a document manager of this thread's activated thread manager.
-            (Some(manager), true) => unsafe { self.thread.SetFocus(Some(manager)) }.is_ok(),
-            _ => true,
-        }
+        let (Some(manager), true) = (manager, focused) else {
+            return true;
+        };
+        // SAFETY: a document manager of this thread's activated thread manager.
+        let set = unsafe { self.thread.SetFocus(Some(manager)) };
+        #[cfg(test)]
+        note_call("set_focus", answer(&set));
+        set.is_ok()
     }
 
     /// The window's input scope (`SetInputScope`); nothing when the function is not found.
@@ -273,6 +304,8 @@ impl TextServicesPort for TextServices {
         }
         let _ = self.associate(None);
         self.pop_context();
+        // SAFETY: the window's empty document manager, on its thread.
+        let _ = unsafe { self.empty_manager.Pop(TF_POPF_ALL) };
         self.set_scope(IS_DEFAULT);
         // SAFETY: the one `Activate` of `make`, on this thread.
         let _ = unsafe { self.thread.Deactivate() };
@@ -284,6 +317,25 @@ impl Drop for TextServices {
     fn drop(&mut self) {
         self.end();
     }
+}
+
+/// Pushes a context over no text store on `manager`, the empty document manager (module docs);
+/// `None` when the framework refuses it.
+fn push_empty_context(manager: &ITfDocumentMgr, client: u32) -> Option<()> {
+    let mut context = None;
+    let mut cookie = 0;
+    // SAFETY: the client id is this thread's activation; no object is given, so the context has no
+    // text store; both out places may be written.
+    let made =
+        unsafe { manager.CreateContext(client, 0, None::<&IUnknown>, &mut context, &mut cookie) };
+    #[cfg(test)]
+    note_call("create_empty_context", answer(&made));
+    let context = made.ok().and(context)?;
+    // SAFETY: a context of this document manager, made just above.
+    let pushed = unsafe { manager.Push(Some(&context)) };
+    #[cfg(test)]
+    note_call("push_empty_context", answer(&pushed));
+    pushed.ok()
 }
 
 /// `SetInputScope` of `msctf.dll`, looked up once for the process; `None` when it is not found.

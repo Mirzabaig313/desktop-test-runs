@@ -1,8 +1,9 @@
 //! Test helpers shared by the crate's test modules (rule 94: one definition per crate).
 
+use crate::backend::TextureSlot;
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
-use crate::scene::{Glass, GlassLens, GlassRim, Line, Quad, Scene, Shadow};
+use crate::scene::{Glass, GlassLens, GlassRim, Line, Picture, Quad, Scene, Shadow};
 use crate::testing::reference::Image;
 
 /// `common.wgsl`, which every shader is prepended with.
@@ -100,6 +101,19 @@ pub(crate) const fn lens_of(px: f32) -> GlassLens {
         band_px: 2.0 * px,
         curve_px: px,
         blur_share: 1.0,
+    }
+}
+
+/// Slot 0's picture, all 2 x 2 texels of it, over `bounds`.
+pub(crate) fn picture_at(bounds: Rect) -> Picture {
+    Picture {
+        bounds,
+        uv: rect(0.0, 0.0, 2.0, 2.0),
+        radii: [0.0; 4],
+        opacity: 255,
+        texture: TextureSlot::new(0),
+        generation: 1,
+        opaque: true,
     }
 }
 

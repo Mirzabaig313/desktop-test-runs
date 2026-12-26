@@ -141,7 +141,7 @@ pub(crate) fn pages_section(g: Gallery) -> impl View {
 /// its value where it has one, and a chevron. The Soft tree adds the page's subtitle.
 pub(crate) fn page_row(g: Gallery, page: Page) -> ListRow {
     let mut row = list_row(page.title())
-        .icon(page.icon(), page.tile())
+        .icon_tile(page.icon(), page.tile())
         .chevron()
         .on_tap(move || page.open(g));
     if let Some(count) = page.count() {

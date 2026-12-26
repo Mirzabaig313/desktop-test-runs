@@ -62,6 +62,7 @@ use crate::backend::RenderError;
 use crate::clip::PixelRect;
 use crate::color::{Rgba, to_linear_premul};
 use crate::damage::{Damage, DamageTracker, FrameFacts};
+use crate::draw_plan::GlassForm;
 use crate::frame::PassPlan;
 use crate::geometry::Size;
 use crate::pack::Tracking;
@@ -413,6 +414,14 @@ impl PartialRedraw {
             clear,
             atlas_uploaded: uploaded,
         })
+    }
+
+    /// Grows what the frame just hashed changes by the pixels of each glass surface that shows a changed
+    /// one. It comes before [`Self::plan`], whose bound on a region then holds the grown one. Nothing when
+    /// the frame was not hashed.
+    pub(super) fn grow(&mut self, glass: GlassForm<'_>) {
+        self.tracker
+            .grow_pending(|damage| glass.grow_damage(damage));
     }
 
     /// What `image` redraws to show the frame just hashed: full damage for an image never

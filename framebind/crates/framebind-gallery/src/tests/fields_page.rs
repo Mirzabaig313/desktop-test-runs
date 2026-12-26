@@ -81,6 +81,46 @@ impl Phone {
     }
 }
 
+/// A phone on its side, as the test phone showed it on 2026-12-26: 390 dp high, 272 of them under
+/// the keyboard. The page's title stood fixed and left 4 px for the field being typed in.
+#[test]
+fn a_short_window_gives_the_titles_room_to_the_field() {
+    let mut p = phone();
+    let (_, scene) = p.open_fields();
+    let email = field_boxes(&scene)[1];
+    p.tap(email);
+    p.app.set_viewport(2200, 1073, SCALE);
+    p.settle();
+    assert!(shows_title(&mut p), "no keyboard: the title shows");
+
+    p.keyboard(272.0);
+    let scene = p.settle();
+    let shown: Vec<f32> = testing::instances(&scene)
+        .quads
+        .iter()
+        .filter(|q| super::is_field_box(q) && (q.border_width / SCALE).round() == 2.0)
+        .filter_map(|q| visible(q.bounds, q.clip).map(|v| v[3] / q.bounds[3]))
+        .collect();
+    assert!(
+        matches!(shown[..], [part] if part > 0.999),
+        "the focused field shows in full: {shown:?}"
+    );
+    assert!(!shows_title(&mut p), "the title made room");
+
+    p.keyboard(0.0);
+    p.settle();
+    assert!(shows_title(&mut p), "the keyboard went: the title is back");
+}
+
+/// Whether the page's title is in the accessibility tree: the heading "Fields".
+fn shows_title(p: &mut Phone) -> bool {
+    let update = accessibility::tree(&mut p.app);
+    update
+        .nodes
+        .iter()
+        .any(|(_, n)| n.role() == accesskit::Role::Heading && n.label() == Some("Fields"))
+}
+
 #[test]
 fn fields_page_types_through_the_app() {
     // The layout checked next holds for `phone()`'s size, system bars and font only.

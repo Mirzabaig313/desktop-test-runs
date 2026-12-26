@@ -26,7 +26,7 @@ use objc2_metal::{
 use super::super::device::Device;
 use super::super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED};
 use crate::backend::RenderError;
-use crate::draw_plan::glass::TARGET_STEP_PX;
+use crate::draw_plan::glass::{grown, holds, is_filled, is_usable};
 use crate::geometry::Size;
 use crate::glass::{DEEPEST_LEVEL, level_size, rung_level};
 
@@ -39,10 +39,6 @@ pub(super) const LEVEL_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm;
 /// light when read and encoded when written. The two formats differ in the transfer curve only, which
 /// a view may change with no usage flag.
 pub(super) const DRAWN_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm_sRGB;
-
-/// A frame fills a target when the one it would make for itself is at least this share of it: one
-/// over this number. A target no frame fills is let go, so a sheet's does not stay for a bar.
-const FILLED_SHARE: u64 = 4;
 
 /// How many levels a layer's target has, level 0 among them.
 const LEVELS: usize = DEEPEST_LEVEL as usize + 1;
@@ -59,18 +55,6 @@ pub(crate) struct LayerTarget {
     light_blur: Option<(Texture, Instant)>,
     /// When a frame last filled it.
     filled: Instant,
-}
-
-/// The size of the target made for a layer that needs `need`.
-fn stepped(need: Size) -> Size {
-    Size {
-        w: need.w.next_multiple_of(TARGET_STEP_PX),
-        h: need.h.next_multiple_of(TARGET_STEP_PX),
-    }
-}
-
-fn area(size: Size) -> u64 {
-    u64::from(size.w) * u64::from(size.h)
 }
 
 /// A private texture of `size` with `mips` mip levels that passes draw into and others sample.
@@ -110,29 +94,6 @@ fn mip_view(texture: &Texture, mip: usize) -> Result<Texture, RenderError> {
     view.ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
 }
 
-/// The size of a texture made for `need` in the place of one of `old`: stepped, and no smaller than that
-/// one on either axis.
-fn grown(need: Size, old: Size) -> Size {
-    Size {
-        w: stepped(need).w.max(old.w),
-        h: stepped(need).h.max(old.h),
-    }
-}
-
-/// Whether Metal makes a texture of `need`: neither side 0 or above `MAX_TEXTURE_SIDE_PX`.
-fn is_usable(need: Size) -> bool {
-    [need.w, need.h]
-        .iter()
-        .all(|side| (1..=MAX_TEXTURE_SIDE_PX).contains(side))
-}
-
-/// Whether a frame that used `need` of a texture of `size` keeps it.
-fn is_filled(need: Size, size: Size) -> bool {
-    area(stepped(need)) * FILLED_SHARE >= area(size)
-}
-
-const NO_SIZE: Size = Size { w: 0, h: 0 };
-
 /// `texture` seen in [`DRAWN_FORMAT`]. It holds the texture.
 fn drawn_view(texture: &Texture) -> Result<Texture, RenderError> {
     texture
@@ -150,10 +111,10 @@ impl LayerTarget {
         replaced: Option<&LayerTarget>,
         now: Instant,
     ) -> Result<LayerTarget, RenderError> {
-        if !is_usable(need) {
+        if !is_usable(need, MAX_TEXTURE_SIDE_PX) {
             return Err(RenderError::Device(METAL_ALLOCATION_FAILED));
         }
-        let size = grown(need, replaced.map_or(NO_SIZE, LayerTarget::size));
+        let size = grown(need, replaced.map(LayerTarget::size));
         let wide_blurs = level_texture(device, level_size(size, 1), LEVELS - 1)?;
         let mip = |n: usize| mip_view(&wide_blurs, n);
         let half = level_texture(device, size, 1)?;
@@ -219,7 +180,7 @@ impl LayerTarget {
 
     /// Whether a layer of `need` half-size texels fits in it.
     pub(super) fn holds(&self, need: Size) -> bool {
-        need.w <= self.size.w && need.h <= self.size.h
+        holds(self.size, need)
     }
 
     /// Notes that a frame at `now` used `need` of it: it stays when that is a fair share of its
@@ -274,10 +235,10 @@ impl PageTarget {
         replaced: Option<&PageTarget>,
         now: Instant,
     ) -> Result<PageTarget, RenderError> {
-        if !is_usable(need) {
+        if !is_usable(need, MAX_TEXTURE_SIDE_PX) {
             return Err(RenderError::Device(METAL_ALLOCATION_FAILED));
         }
-        let size = grown(need, replaced.map_or(NO_SIZE, |page| page.size));
+        let size = grown(need, replaced.map(PageTarget::size));
         let texture = level_texture(device, size, 1)?;
         Ok(PageTarget {
             size,
@@ -303,7 +264,7 @@ impl PageTarget {
 
     /// Whether `need` pixels fit on it.
     pub(super) fn holds(&self, need: Size) -> bool {
-        need.w <= self.size.w && need.h <= self.size.h
+        holds(self.size, need)
     }
 
     /// Notes that a frame at `now` drew on `need` of it: it stays when that is a fair share of it.

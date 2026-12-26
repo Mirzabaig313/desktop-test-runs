@@ -28,11 +28,7 @@ fn region(n: u8) -> TextureUpload {
 }
 
 fn packet(n: u8) -> FramePacket {
-    FramePacket {
-        scene: Scene::default(),
-        uploads: vec![region(n)],
-        clear: Rgba(n, 0, 0, 255),
-    }
+    FramePacket::new(Scene::default(), vec![region(n)], Rgba(n, 0, 0, 255))
 }
 
 #[test]
@@ -230,7 +226,8 @@ fn device_error_drops_backend_and_logs_the_kind() {
         probe.drawn.try_recv().is_err(),
         "no draw after a device error"
     );
-    assert_eq!(lines(&log_lines), ["render_error=Device(-4)"]);
+    // The fixed word only: the device's code stays out of the log.
+    assert_eq!(lines(&log_lines), ["render_error=Device"]);
 }
 
 #[test]
@@ -318,10 +315,7 @@ fn surface_lost_on_resize_drops_the_packet_and_backend() {
 #[test]
 fn warnings_are_logged_after_draw() {
     let (mut fake, probe) = FakeBackend::new();
-    fake.warnings = vec![Warning {
-        kind: "RingOverflow",
-        count: 1,
-    }];
+    fake.warnings = vec![Warning::new("RingOverflow", 1)];
     let (log_lines, log) = recording_log();
     let rt = RenderThread::spawn(Box::new(fake), Box::new(log));
     rt.submit(packet(1));
@@ -660,11 +654,7 @@ fn fill(scene: &mut Scene) {
 }
 
 fn list_packet(scene: Scene) -> FramePacket {
-    FramePacket {
-        scene,
-        uploads: Vec::new(),
-        clear: Rgba(255, 255, 255, 255),
-    }
+    FramePacket::new(scene, Vec::new(), Rgba(255, 255, 255, 255))
 }
 
 fn new_list() -> Scene {
@@ -809,14 +799,8 @@ fn counted_warnings_are_logged_with_their_count() {
     let finished = Finished::default();
     let mut backend = Recycler::new(&finished);
     backend.warnings = vec![
-        Warning {
-            kind: "RingOverflow",
-            count: 12,
-        },
-        Warning {
-            kind: "FenceTimeout",
-            count: 1,
-        },
+        Warning::new("RingOverflow", 12),
+        Warning::new("FenceTimeout", 1),
     ];
     let (log_lines, log) = recording_log();
     let rt = RenderThread::spawn(Box::new(backend), Box::new(log));
@@ -911,10 +895,7 @@ fn an_out_of_date_frame_is_redrawn() {
 fn final_warning_counts_are_logged_on_stop() {
     let finished = Finished::default();
     let mut backend = Recycler::new(&finished);
-    backend.unreported = vec![Warning {
-        kind: "RingOverflow",
-        count: 5,
-    }];
+    backend.unreported = vec![Warning::new("RingOverflow", 5)];
     let (log_lines, log) = recording_log();
     let rt = RenderThread::spawn(Box::new(backend), Box::new(log));
     rt.submit(list_packet(Scene::default()));

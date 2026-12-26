@@ -27,6 +27,8 @@ pub(super) const GENERATIONS: u32 = ID_LIMIT >> SLOT_BITS;
 /// purpose, as the host-facing enums are (D-PROC-14): it travels in
 /// [`PlatformRequest::FlingStart`](crate::PlatformRequest::FlingStart), so a host fails to
 /// compile on a new axis and must handle it.
+///
+/// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlingAxis {
     /// Along x: a horizontal scroll view.

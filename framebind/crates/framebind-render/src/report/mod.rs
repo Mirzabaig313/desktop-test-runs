@@ -43,8 +43,9 @@ pub struct FrameReport {
     /// is in no other number: a frame's GPU time is the two together. It is the time of the last
     /// frame that drew a backdrop and carried no atlas upload (the upload runs with the backdrops,
     /// which read the atlases), read as `gpu_ns` is; a frame whose backdrops are all the last
-    /// frame's does none of this work and leaves the number. `None` before one was read, and on a
-    /// backend that does not run the glass pass (Vulkan).
+    /// frame's does none of this work and leaves the number. Vulkan times the work apart from the uploads, so
+    /// there a frame with one counts too. `None` before one was read, and in a build without the crate's
+    /// `glass` feature.
     pub glass_gpu_ns: Option<u64>,
     /// The lab's replay mode: the median time of one replay pass, in nanoseconds, over the last
     /// 20 lab frames ([`RendererConfig::with_replay_passes`](crate::renderer_config::RendererConfig::with_replay_passes)).

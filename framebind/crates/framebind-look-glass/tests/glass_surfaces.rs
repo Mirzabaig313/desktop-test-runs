@@ -8,9 +8,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
-    BuildCx, Density, ElementId, Env, GlassLevel, GlassMaterial, View, signal, testing,
+    BuildCx, Density, ElementId, Env, GlassLevel, GlassMaterial, Rgba, TextStyle, View, signal,
+    testing,
 };
-use framebind_look_glass::{GLASS, glass_model};
+use framebind_look_glass::GLASS;
 use framebind_render::instances::GlassInstance;
 use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{
@@ -58,28 +59,6 @@ fn the_level_moves_every_glass_surface() {
                     [GlassLevel::CLEAR, GlassLevel::DEFAULT, GlassLevel::TINTED].map(|l| g.at(l));
                 let what = format!("{role:?} {material:?} dark {dark}");
                 assert!(clear != middle && middle != tinted, "{what}");
-            }
-        }
-    }
-}
-
-#[test]
-fn the_slider_runs_from_clear_to_tinted() {
-    // The level's clear end is the model's slider at 0 and its tinted end the slider at 1, on every
-    // surface: turned round, a level toward Tinted would show more of the page.
-    for dark in [false, true] {
-        for material in MATERIALS {
-            let t = theme(dark, material, false);
-            for role in GLASS_ROLES {
-                let g = tokens(&t, role);
-                for (level, slider) in [(GlassLevel::CLEAR, 0.0), (GlassLevel::TINTED, 1.0)] {
-                    let drawn = g.at(level);
-                    assert_eq!(
-                        [drawn.small, drawn.large],
-                        glass_model(dark, material, slider),
-                        "{role:?} {material:?} dark {dark} slider {slider}"
-                    );
-                }
             }
         }
     }
@@ -176,6 +155,91 @@ fn a_drawn_bar_follows_the_level_and_the_material() {
         assert_eq!(lens[0] > 0.0, bends, "{material:?}: {lens:?}");
         assert_ne!(lens, regular, "{material:?}");
     }
+}
+
+/// The glass surfaces of a tab bar right under a line of text, secret or not: whether each draws
+/// its fallback only.
+fn fallbacks_under_a_text(app: &TestApp) -> Vec<bool> {
+    let only = |g| {
+        let text = format!("{g:?}");
+        assert!(text.contains("flags: "), "the flag is printed: {text}");
+        text.contains("flags: 1")
+    };
+    let glass = testing::instances(app.scene()).glass;
+    glass.into_iter().map(only).collect()
+}
+
+fn bar_under_a_text(secret: bool) -> TestApp {
+    let mut app = TestApp::from_config(TestAppConfig::default(), move || {
+        set_look(GLASS);
+        move |cx: &mut BuildCx| -> ElementId {
+            let line = move |cx: &mut BuildCx| {
+                let style = move || {
+                    let style = TextStyle::new(16.0).with_sensitive(secret);
+                    (style, Rgba(0, 0, 0, 255))
+                };
+                cx.text(|| "pin".to_owned(), style)
+            };
+            let selected = signal(0_usize);
+            let bar = tab_bar(selected)
+                .tab("Home", |t| t.icon(icons::HOUSE))
+                .tab("Lab", |t| t.icon(icons::FLASK_CONICAL));
+            column((spacer(), line, bar)).build(cx)
+        }
+    });
+    app.settle();
+    app
+}
+
+/// What the platform says of the window and of its blur chooses the glass and never where it may
+/// be: a bar whose glass could show a secret stays its solid fallback in every state, on the way
+/// there and back.
+#[test]
+fn no_window_or_blur_state_shows_a_secret_through_glass() {
+    let states = [
+        (true, true),
+        (false, true),
+        (true, true),
+        (true, false),
+        (false, false),
+        (false, true),
+        (true, false),
+        (true, true),
+    ];
+    for secret in [false, true] {
+        let mut app = bar_under_a_text(secret);
+        for (active, available) in states {
+            app.app_mut().set_window_active(active);
+            app.app_mut().set_backdrop_blur_available(available);
+            app.settle();
+            let fallbacks = fallbacks_under_a_text(&app);
+            let what = format!("secret {secret} active {active} blur {available}: {fallbacks:?}");
+            if secret {
+                assert!(fallbacks.iter().all(|only| *only), "{what}");
+            } else {
+                assert_eq!(fallbacks.iter().any(|only| !only), available, "{what}");
+            }
+        }
+    }
+}
+
+/// The battery saver of a phone, `App::set_power_saving`, makes the glass solid, and its end brings
+/// the glass back. On Android it is the one switch of the system that does: no host sends
+/// `Env::backdrop_blur_available`. A solid surface is a quad, so no glass is left in the scene.
+#[test]
+fn power_saving_draws_solid_surfaces_until_it_ends() {
+    let mut app = bar_under_a_text(false);
+    let mut quads = Vec::new();
+    for saving in [false, true, false] {
+        app.app_mut().set_power_saving(saving);
+        app.settle();
+        let glass = fallbacks_under_a_text(&app);
+        assert_eq!(glass.is_empty(), saving, "saving {saving}: {glass:?}");
+        assert!(glass.iter().all(|only| !only), "{glass:?}");
+        quads.push(testing::instances(app.scene()).quads.len());
+    }
+    assert!(quads[1] > quads[0], "the bar is still drawn: {quads:?}");
+    assert_eq!(quads[2], quads[0]);
 }
 
 #[test]

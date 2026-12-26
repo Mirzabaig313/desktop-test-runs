@@ -53,6 +53,8 @@ impl App {
     /// A field scrolled out of view counts: the keyboard often pushes the password field out.
     /// The answer holds no text and nothing measured from a secret's text. It allocates nothing
     /// once `out` and the app's own lists have room.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn autofill_fields(&mut self, out: &mut Vec<AutofillField>) {
         out.clear();
         // Taken out while the fields' configs, which are app code, run.
@@ -95,6 +97,8 @@ impl App {
     ///
     /// When the field's edit filter panics (after the flush; the text is as it was), or re-raises
     /// the first panic of an effect the flush ran.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn autofill(&mut self, id: AutofillId, text: &str) -> bool {
         let Some((e, input)) = self.field_to_fill(id) else {
             return false;

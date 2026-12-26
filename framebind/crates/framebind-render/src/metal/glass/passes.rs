@@ -17,7 +17,7 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::NonNull;
 
-use bytemuck::{Pod, Zeroable, bytes_of};
+use bytemuck::bytes_of;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
@@ -35,26 +35,16 @@ use super::{GlassPipelines, LayerTarget};
 use crate::backend::{Atlas, RenderError};
 use crate::clip::PixelRect;
 use crate::color::{Rgba, to_linear_premul};
-use crate::draw_plan::glass::{GlassPlan, GlassStep, GlassSurface, MAX_GLASS_LAYERS, PageStrip};
+use crate::draw_plan::glass::{
+    BlurParams, GlassPlan, GlassStep, GlassSurface, MAX_GLASS_LAYERS, PageStrip,
+};
 use crate::geometry::Size;
-use crate::glass::{Pass, level_region, level_size, rung_level};
+use crate::glass::{Pass, level_region, rung_level};
 use crate::scene::{Kind, kind_index};
 
 /// The refusal of a step whose layer, surface, strip or order the plan never gives, and of steps with no
 /// page to draw them on.
 pub(super) const BAD_STEP: RenderError = RenderError::Unsupported("metal glass step");
-
-/// The parameters of `blur_common.wgsl`, as naga's MSL declares them: the source level's size, the
-/// page's origin and the region the taps stay in.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct BlurParams {
-    source_size: [f32; 2],
-    page_origin: [f32; 2],
-    region: [f32; 4],
-}
-
-const _: () = assert!(size_of::<BlurParams>() == 32);
 
 /// What the passes read.
 pub(super) struct Inputs<'a> {
@@ -292,12 +282,7 @@ impl Walk<'_> {
         let Some(Open::Shrink(pass)) = &self.open else {
             return Err(BAD_STEP);
         };
-        let size = self.inputs.page.size();
-        let params = BlurParams {
-            source_size: [size.w as f32, size.h as f32],
-            page_origin: strip.shrink_origin(),
-            region: strip.held_on_target().map(|edge| edge as f32),
-        };
+        let params = BlurParams::of_strip(&strip, self.inputs.page.size());
         pass.scissor(strip.region);
         draw_full_triangle(pass, &params);
         Ok(())
@@ -411,8 +396,8 @@ pub(crate) struct BlurPass {
     source: u8,
     /// The level whose size the pass writes at.
     to: u8,
-    /// The size of the source level.
-    source_size: Size,
+    /// The size of the target's level 0.
+    half: Size,
 }
 
 impl BlurPass {
@@ -446,19 +431,13 @@ impl BlurPass {
             pass: render,
             source,
             to,
-            source_size: level_size(target.size(), source),
+            half: target.size(),
         })
     }
 
     /// Blurs `region` (of level 0), with taps that stay inside it.
     pub(crate) fn draw(&self, region: PixelRect) {
-        let from = level_region(region, self.source);
-        let edges = [from.x, from.y, from.x + from.w, from.y + from.h];
-        let params = BlurParams {
-            source_size: [self.source_size.w as f32, self.source_size.h as f32],
-            page_origin: [0.0; 2],
-            region: edges.map(|edge| edge as f32),
-        };
+        let params = BlurParams::of_region(region, self.source, self.half);
         self.pass.scissor(level_region(region, self.to));
         draw_full_triangle(&self.pass, &params);
     }

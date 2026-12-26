@@ -150,6 +150,7 @@ use crate::clip::{PixelRect, snap_clip};
 use crate::damage::extent_of;
 use crate::geometry::{Rect, Size};
 use crate::instances::{OpaqueInstance, QuadInstance};
+use crate::pack::SceneArray;
 use crate::renderer_config::{OpaquePathPlan, RendererConfig};
 use crate::scene::{Batch, Bounds, Kind, Scene};
 
@@ -579,20 +580,22 @@ pub(super) struct Splitter<'r> {
     opaque_start: u64,
     /// How many interiors the frame has, from [`count_pieces`].
     interiors_total: u32,
+    /// Where the quads that a glass backdrop draws go whole.
+    whole: SceneArray,
     at: Progress,
     runs: RunBuilder<&'r mut Vec<Run>>,
 }
 
 impl<'r> Splitter<'r> {
     /// A splitter for a frame of `interiors_total` interiors whose opaque array starts at
-    /// `opaque_start`. It writes the frame's runs into `runs` (emptied first), whatever the
+    /// `opaque_start`, which writes the quads of `whole` uncut too. It writes the frame's runs into `runs` (emptied first), whatever the
     /// ordering: under [`FrameOrdering::Runs`] they are what the frame is drawn by, under
     /// [`FrameOrdering::Depth`] they only map each scene quad to its pieces.
     pub(super) fn new(
         surface: Size,
         ordering: FrameOrdering,
-        opaque_start: u64,
-        interiors_total: u32,
+        (opaque_start, interiors_total): (u64, u32),
+        whole: SceneArray,
         runs: &'r mut Vec<Run>,
     ) -> Self {
         runs.clear();
@@ -601,6 +604,7 @@ impl<'r> Splitter<'r> {
             front_to_back: ordering == FrameOrdering::Depth,
             opaque_start,
             interiors_total,
+            whole,
             at: Progress::default(),
             runs: RunBuilder::new(runs, ordering),
         }
@@ -619,7 +623,7 @@ impl<'r> Splitter<'r> {
 
     /// Cuts `quad`, pushed under `clip` with the bounds `reach`, and writes its pieces: the
     /// interior to the opaque array, the strips (or the quad whole) at `*quad_at` in the quad
-    /// array, each carrying `number`.
+    /// array, each carrying `number`. A quad that a glass backdrop draws is written whole beside them.
     pub(super) fn quad(
         &mut self,
         quad: &QuadInstance,
@@ -629,6 +633,9 @@ impl<'r> Splitter<'r> {
         quad_at: &mut u64,
         write: &mut impl FnMut(u64, &[u8]),
     ) {
+        if let Some(at) = self.whole.quad_slot(self.at.quads) {
+            write(at, bytemuck::bytes_of(quad));
+        }
         let snapped = snap_clip(clip.to_array(), self.surface);
         let cut = split_quad(quad, snapped, self.surface);
         self.runs

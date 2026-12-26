@@ -250,6 +250,7 @@ const CLEAR: [[GlassModel; 2]; 5] = [
 ];
 
 /// The slider's five anchors.
+#[cfg(test)]
 pub(crate) const ANCHORS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 /// `model` with no lens and no rim light: the `Blur` material's form of a Regular anchor.
@@ -351,8 +352,10 @@ pub(crate) fn inactive_anchors(dark: bool, material: GlassMaterial) -> [[GlassMo
 
 /// Apple's glass of `material` in dark or light at `slider` (0, the clear end, to 1, the most
 /// tinted; outside it the nearer end, NaN the clear end): the small and the large model, each
-/// mixed linearly between the two anchors around the slider.
-pub fn glass_model(dark: bool, material: GlassMaterial, slider: f32) -> [GlassModel; 2] {
+/// mixed linearly between the two anchors around the slider. For the tests: a widget mixes through
+/// `GlassTokens::at`.
+#[cfg(test)]
+pub(crate) fn glass_model(dark: bool, material: GlassMaterial, slider: f32) -> [GlassModel; 2] {
     let at = anchors(dark, material);
     let slider = if slider.is_nan() {
         0.0
@@ -364,3 +367,6 @@ pub fn glass_model(dark: bool, material: GlassMaterial, slider: f32) -> [GlassMo
     let share = (slider - ANCHORS[low]) / (ANCHORS[low + 1] - ANCHORS[low]);
     [0, 1].map(|size| at[low][size].mix(at[low + 1][size], share))
 }
+
+#[cfg(test)]
+mod tests;
