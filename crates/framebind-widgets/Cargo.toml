@@ -1,0 +1,36 @@
+[package]
+name = "framebind-widgets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
+# The bundled Lucide icons (assets/lucide/LICENSE) are ISC, and those taken from Feather are
+# MIT; the code is MIT OR Apache-2.0 like the rest of the framework.
+license = "(MIT OR Apache-2.0) AND ISC AND MIT"
+description = "The theme tokens and basic widgets of Framebind: text, buttons, fields, scroll view, virtual list, dialogs and the bundled icons."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "widgets", "ui", "theme", "icons"]
+categories = ["gui"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
+
+[dependencies]
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+
+[dev-dependencies]
+# Tests read the accessibility tree (`App::accessibility_tree`), and check each one builds a
+# consumer tree, which panics on a malformed one (as framebind-core's tests do).
+accesskit.workspace = true
+accesskit_consumer.workspace = true
+# Tests read the scene's instance colors and shape text with the bundled font.
+framebind-render = { path = "../framebind-render" }
+framebind-text = { path = "../framebind-text" }
+# The counting allocator pins the heap operations of the dialog's island motion (`heap`), on a
+# `TestApp`; the island is chosen through a crate-private option the gallery cannot reach.
+framebind-test = { path = "../framebind-test" }
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A merged manifest that requests the camera, the network on API 23 and later in both spellings
+     of that tag, and declares a permission of its own, which grants the app nothing. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.framebind.example">
+    <permission android:name="dev.framebind.example.permission.OWN" android:protectionLevel="signature" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission-sdk-23 android:name="android.permission.INTERNET" />
+    <uses-permission-sdk-m android:name="android.permission.RECORD_AUDIO" />
+    <application />
+</manifest>

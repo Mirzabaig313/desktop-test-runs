@@ -1,0 +1,253 @@
+Per arm: average power over the fling window (mW)
+        arm        app      round        GPU        CPU     memory    display        all bstats mAh
+          1      Gfeed          1       10.3      271.4      111.7      210.6     1235.3     0.0449
+          2      Cfeed          1        8.5      223.3       94.3      210.3     1186.8     0.0731
+          3      Ffeed          1       12.3      208.6       91.8      206.7     1247.1     0.0635
+          4Gtransition          1        9.2      197.1       90.5      261.7     1311.8     0.0387
+          5Ctransition          1        3.2      193.7       83.7      257.2     1125.3     0.0370
+          6Ftransition          1        4.4      187.6       84.3      249.1     1190.0     0.0175
+          7Ftransition          2        4.3      185.8       85.8      248.7     1307.4     0.0063
+          8Ctransition          2        3.1      194.3       83.5      257.1     1225.2     0.0409
+          9Gtransition          2        9.6      196.2       89.5      261.1     1159.3     0.0390
+         10      Ffeed          2       12.3      213.8       94.5      206.4     1190.7     0.0631
+         11      Cfeed          2        8.0      230.6       96.3      210.3     1328.3     0.0704
+         12      Gfeed          2        9.2      199.4       90.5      211.3     1222.1     0.0442
+
+Per app: median, then [smallest .. largest] over its arms (mW)
+Gfeed n=2  GPU 9.8 [9.2 .. 10.3]   CPU 235.4 [199.4 .. 271.4]   memory 101.1 [90.5 .. 111.7]   display 211.0 [210.6 .. 211.3]   all 1228.7 [1222.1 .. 1235.3]
+Cfeed n=2  GPU 8.2 [8.0 .. 8.5]   CPU 226.9 [223.3 .. 230.6]   memory 95.3 [94.3 .. 96.3]   display 210.3 [210.3 .. 210.3]   all 1257.6 [1186.8 .. 1328.3]
+Ffeed n=2  GPU 12.3 [12.3 .. 12.3]   CPU 211.2 [208.6 .. 213.8]   memory 93.2 [91.8 .. 94.5]   display 206.6 [206.4 .. 206.7]   all 1218.9 [1190.7 .. 1247.1]
+Gtransition n=2  GPU 9.4 [9.2 .. 9.6]   CPU 196.7 [196.2 .. 197.1]   memory 90.0 [89.5 .. 90.5]   display 261.4 [261.1 .. 261.7]   all 1235.5 [1159.3 .. 1311.8]
+Ctransition n=2  GPU 3.1 [3.1 .. 3.2]   CPU 194.0 [193.7 .. 194.3]   memory 83.6 [83.5 .. 83.7]   display 257.1 [257.1 .. 257.2]   all 1175.3 [1125.3 .. 1225.2]
+Ftransition n=2  GPU 4.3 [4.3 .. 4.4]   CPU 186.7 [185.8 .. 187.6]   memory 85.1 [84.3 .. 85.8]   display 248.9 [248.7 .. 249.1]   all 1248.7 [1190.0 .. 1307.4]
+
+Differences: first minus second, medians (mW and percent of the second)
+Gfeed against Cfeed
+  GPU      +1.5 mW (+18.7%)  higher, beyond the spread
+  CPU      +8.5 mW (+3.7%)  inside the spread
+  memory   +5.8 mW (+6.1%)  inside the spread
+  display  +0.7 mW (+0.3%)  higher, beyond the spread
+  all      -28.9 mW (-2.3%)  inside the spread
+Gfeed against Ffeed
+  GPU      -2.5 mW (-20.7%)  lower, beyond the spread
+  CPU      +24.2 mW (+11.5%)  inside the spread
+  memory   +7.9 mW (+8.5%)  inside the spread
+  display  +4.4 mW (+2.1%)  higher, beyond the spread
+  all      +9.8 mW (+0.8%)  inside the spread
+Gtransition against Ctransition
+  GPU      +6.3 mW (+199.9%)  higher, beyond the spread
+  CPU      +2.7 mW (+1.4%)  higher, beyond the spread
+  memory   +6.3 mW (+7.6%)  higher, beyond the spread
+  display  +4.2 mW (+1.6%)  higher, beyond the spread
+  all      +60.3 mW (+5.1%)  inside the spread
+Gtransition against Ftransition
+  GPU      +5.1 mW (+118.3%)  higher, beyond the spread
+  CPU      +10.0 mW (+5.3%)  higher, beyond the spread
+  memory   +4.9 mW (+5.8%)  higher, beyond the spread
+  display  +12.5 mW (+5.0%)  higher, beyond the spread
+  all      -13.2 mW (-1.1%)  inside the spread
+
+Floor: the lab app's empty activity in front, no input (0 arms), rail power in mW
+  no floor arm
+
+CPU rails over the floor (mW), median over the app's arms: total, then little, mid, big
+  no floor arm
+
+CPU time per thread from /proc (median over the app's arms; % of one core over the window; top 5)
+  Gfeed (n=2, 40.9 s)
+    app process: 2425 ms (5.9%)
+      framebind-rende      970 ms     2.4%
+      amebind.gallery      890 ms     2.2%
+      mali-event-hand      245 ms     0.6%
+      binder:29195_1        70 ms     0.2%
+      binder:29195_4        60 ms     0.1%
+    surfaceflinger: 4845 ms (11.9%)
+      surfaceflinger      2020 ms     4.9%
+      RenderEngine         440 ms     1.1%
+      binder:582_1         345 ms     0.8%
+      app                  310 ms     0.8%
+      binder:582_3         265 ms     0.6%
+    system_server: 11820 ms (28.9%)
+      CachedAppOptimi     2835 ms     6.9%
+      binder:1715_11       890 ms     2.2%
+      binder:1715_6        815 ms     2.0%
+      AlarmManager         795 ms     1.9%
+      ConnectivitySer      765 ms     1.9%
+  Cfeed (n=2, 40.8 s)
+    app process: 4085 ms (10.0%)
+      ind.composetwin     1900 ms     4.7%
+      RenderThread        1020 ms     2.5%
+      Jit thread pool      525 ms     1.3%
+      mali-event-hand      155 ms     0.4%
+      binder:21548_2       120 ms     0.3%
+    surfaceflinger: 4520 ms (11.1%)
+      surfaceflinger      1885 ms     4.6%
+      RenderEngine         435 ms     1.1%
+      binder:582_5         355 ms     0.9%
+      binder:582_2         330 ms     0.8%
+      app                  305 ms     0.7%
+    system_server: 8655 ms (21.2%)
+      CachedAppOptimi     2030 ms     5.0%
+      binder:1715_1F       930 ms     2.3%
+      binder:1715_15       760 ms     1.9%
+      ConnectivitySer      750 ms     1.8%
+      InputDispatcher      605 ms     1.5%
+  Ffeed (n=2, 40.8 s)
+    app process: 2855 ms (7.0%)
+      ind.fluttertwin     1230 ms     3.0%
+      1.raster            1020 ms     2.5%
+      mali-event-hand      235 ms     0.6%
+      binder:27735_1       120 ms     0.3%
+      IplrVkResMgr          65 ms     0.2%
+    surfaceflinger: 4020 ms (9.9%)
+      surfaceflinger      1785 ms     4.4%
+      RenderEngine         380 ms     0.9%
+      binder:582_5         285 ms     0.7%
+      binder:582_1         240 ms     0.6%
+      BckgrndExec HP       230 ms     0.6%
+    system_server: 7780 ms (19.1%)
+      CachedAppOptimi     1465 ms     3.6%
+      binder:1715_15       800 ms     2.0%
+      ConnectivitySer      765 ms     1.9%
+      binder:1715_4        600 ms     1.5%
+      InputDispatcher      505 ms     1.2%
+  Gtransition (n=2, 40.8 s)
+    app process: 2000 ms (4.9%)
+      framebind-rende      865 ms     2.1%
+      amebind.gallery      675 ms     1.7%
+      mali-event-hand      195 ms     0.5%
+      binder:23175_3        55 ms     0.1%
+      binder:26980_4        50 ms     0.1%
+    surfaceflinger: 3605 ms (8.8%)
+      surfaceflinger      1485 ms     3.6%
+      RenderEngine         390 ms     1.0%
+      binder:582_2         230 ms     0.6%
+      BckgrndExec HP       200 ms     0.5%
+      binder:582_1         185 ms     0.5%
+    system_server: 6650 ms (16.3%)
+      CachedAppOptimi     1260 ms     3.1%
+      binder:1715_1C       780 ms     1.9%
+      ConnectivitySer      725 ms     1.8%
+      binder:1715_F        525 ms     1.3%
+      binder:1715_1B       480 ms     1.2%
+  Ctransition (n=2, 40.8 s)
+    app process: 1210 ms (3.0%)
+      ind.composetwin      795 ms     1.9%
+      Jit thread pool      245 ms     0.6%
+      RenderThread          75 ms     0.2%
+      HeapTaskDaemon        30 ms     0.1%
+      binder:23917_3        10 ms     0.0%
+    surfaceflinger: 1195 ms (2.9%)
+      surfaceflinger       325 ms     0.8%
+      RenderEngine         185 ms     0.5%
+      mali-event-hand      120 ms     0.3%
+      binder:582_3         110 ms     0.3%
+      mali-cpu-comman       80 ms     0.2%
+    system_server: 6365 ms (15.6%)
+      CachedAppOptimi     1230 ms     3.0%
+      binder:1715_A        740 ms     1.8%
+      binder:1715_B        705 ms     1.7%
+      ConnectivitySer      675 ms     1.7%
+      binder:1715_16       595 ms     1.5%
+  Ftransition (n=2, 40.9 s)
+    app process: 890 ms (2.2%)
+      ind.fluttertwin      490 ms     1.2%
+      1.raster             230 ms     0.6%
+      mali-event-hand       35 ms     0.1%
+      binder:25472_4        30 ms     0.1%
+      IplrVkResMgr          25 ms     0.1%
+    surfaceflinger: 1345 ms (3.3%)
+      surfaceflinger       370 ms     0.9%
+      RenderEngine         225 ms     0.6%
+      mali-event-hand      135 ms     0.3%
+      mali-cpu-comman       95 ms     0.2%
+      RegionSampling        85 ms     0.2%
+    system_server: 7300 ms (17.9%)
+      CachedAppOptimi     1795 ms     4.4%
+      binder:1715_17       855 ms     2.1%
+      binder:1715_D        830 ms     2.0%
+      ConnectivitySer      735 ms     1.8%
+      binder:1715_A        665 ms     1.6%
+
+Core clusters from /proc/stat and time_in_state (median over the app's arms): busy share, average MHz
+  Gfeed little 32.0% 677 MHz   mid 7.9% 1577 MHz   big 10.3% 526 MHz
+  Cfeed little 26.5% 633 MHz   mid 8.9% 1581 MHz   big 8.2% 566 MHz
+  Ffeed little 24.5% 617 MHz   mid 8.6% 1581 MHz   big 8.3% 531 MHz
+  Gtransition little 23.0% 598 MHz   mid 7.8% 1583 MHz   big 7.7% 522 MHz
+  Ctransition little 17.5% 540 MHz   mid 8.0% 1592 MHz   big 4.1% 570 MHz
+  Ftransition little 22.3% 584 MHz   mid 8.0% 1583 MHz   big 5.4% 522 MHz
+
+Threads by core cluster and average frequency from the sched trace (median over the app's arms; ms inside the traced part of the window)
+  no sched trace in this run
+
+Frames in the window: drawn (the gallery's own count), presented (SurfaceFlinger's timestats), and the layer's last 127 frames
+       arm       app      kind   drawn/s     ui us render us    pres/s   dropped    tail/s    gap ms
+         1     Gfeed      feed       0.0         -         -      13.4         0      16.3     33.19
+         2     Cfeed      feed       0.0         -         -      11.9         0      16.1     33.19
+         3     Ffeed      feed       0.0         -         -         -         -       0.0         -
+         4Gtransitiontransition       0.0         -         -      11.3         0      13.9     16.60
+         5Ctransitiontransition       0.0         -         -       1.4         0       1.5     16.64
+         6Ftransitiontransition       0.0         -         -         -         -       0.0         -
+         7Ftransitiontransition       0.0         -         -         -         -       0.0         -
+         8Ctransitiontransition       0.0         -         -       1.4         0       1.5     16.65
+         9Gtransitiontransition       0.0         -         -      11.2         0      13.8     16.61
+        10     Ffeed      feed       0.0         -         -         -         -       0.0         -
+        11     Cfeed      feed       0.0         -         -      11.7         0      16.1     33.18
+        12     Gfeed      feed       0.0         -         -      14.0         0      17.7     16.62
+
+Per app (median over its arms): drawn/s, presented/s, ui us, render us
+  Gfeed n=2  drawn 0.0/s  presented 13.7/s  ui - us  render - us
+  Cfeed n=2  drawn 0.0/s  presented 11.8/s  ui - us  render - us
+  Ffeed n=2  drawn 0.0/s  presented -/s  ui - us  render - us
+  Gtransition n=2  drawn 0.0/s  presented 11.3/s  ui - us  render - us
+  Ctransition n=2  drawn 0.0/s  presented 1.4/s  ui - us  render - us
+  Ftransition n=2  drawn 0.0/s  presented -/s  ui - us  render - us
+
+Compositor work per presented frame of the app's own layer (SurfaceFlinger's timestats; /proc CPU in the window)
+       arm       app presented    pres/s   dropped     sf ms  sf ms/fr     RE ms    app ms app ms/fr  composition
+         1     Gfeed       537      13.4         0      4560      8.49       420      2230      4.15  DEVICE
+         2     Cfeed       477      11.9         0      4620      9.69       440      4140      8.68  DEVICE
+         3     Ffeed       548      13.7         0      4060      7.41       390      2840      5.18  DEVICE
+         4Gtransition       451      11.3         0      3650      8.09       390      1980      4.39  DEVICE
+         5Ctransition        58       1.4         0      1200     20.69       180      1190     20.52  DEVICE
+         6Ftransition        73       1.8         0      1310     17.95       220       860     11.78  DEVICE
+         7Ftransition        75       1.9         0      1380     18.40       230       920     12.27  DEVICE
+         8Ctransition        58       1.4         0      1190     20.52       190      1230     21.21  DEVICE
+         9Gtransition       450      11.2         0      3560      7.91       390      2020      4.49  DEVICE
+        10     Ffeed       545      13.6         0      3980      7.30       370      2870      5.27  DEVICE
+        11     Cfeed       470      11.7         0      4420      9.40       430      4030      8.57  DEVICE
+        12     Gfeed       559      14.0         0      5130      9.18       460      2620      4.69  DEVICE
+
+Per app and screen (median over its arms)
+  Gfeed        n=2  presented 13.7/s  surfaceflinger 4845 ms = 8.83 ms/frame  RenderEngine 440 ms  app 2425 ms = 4.42 ms/frame  composition DEVICE
+  Cfeed        n=2  presented 11.8/s  surfaceflinger 4520 ms = 9.54 ms/frame  RenderEngine 435 ms  app 4085 ms = 8.63 ms/frame  composition DEVICE
+  Ffeed        n=2  presented 13.7/s  surfaceflinger 4020 ms = 7.36 ms/frame  RenderEngine 380 ms  app 2855 ms = 5.22 ms/frame  composition DEVICE
+  Gtransition  n=2  presented 11.3/s  surfaceflinger 3605 ms = 8.00 ms/frame  RenderEngine 390 ms  app 2000 ms = 4.44 ms/frame  composition DEVICE
+  Ctransition  n=2  presented 1.4/s  surfaceflinger 1195 ms = 20.60 ms/frame  RenderEngine 185 ms  app 1210 ms = 20.86 ms/frame  composition DEVICE
+  Ftransition  n=2  presented 1.8/s  surfaceflinger 1345 ms = 18.17 ms/frame  RenderEngine 225 ms  app 890 ms = 12.02 ms/frame  composition DEVICE
+
+The gallery against each twin, per screen: first against second
+  Gfeed against Cfeed
+    presented a second     13.7 against 11.8  (+1.9, x1.16)
+    surfaceflinger ms/frame 8.83 against 9.54  (-0.71, x0.93)
+    RenderEngine ms        440 against 435  (+5, x1.01)
+    app ms/frame           4.42 against 8.63  (-4.21, x0.51)
+    surfaceflinger ms      4845 against 4520  (+325, x1.07)
+  Gfeed against Ffeed
+    presented a second     13.7 against 13.7  (+0.0, x1.00)
+    surfaceflinger ms/frame 8.83 against 7.36  (+1.48, x1.20)
+    RenderEngine ms        440 against 380  (+60, x1.16)
+    app ms/frame           4.42 against 5.22  (-0.80, x0.85)
+    surfaceflinger ms      4845 against 4020  (+825, x1.21)
+  Gtransition against Ctransition
+    presented a second     11.3 against 1.4  (+9.8, x7.77)
+    surfaceflinger ms/frame 8.00 against 20.60  (-12.60, x0.39)
+    RenderEngine ms        390 against 185  (+205, x2.11)
+    app ms/frame           4.44 against 20.86  (-16.42, x0.21)
+    surfaceflinger ms      3605 against 1195  (+2410, x3.02)
+  Gtransition against Ftransition
+    presented a second     11.3 against 1.8  (+9.4, x6.09)
+    surfaceflinger ms/frame 8.00 against 18.17  (-10.17, x0.44)
+    RenderEngine ms        390 against 225  (+165, x1.73)
+    app ms/frame           4.44 against 12.02  (-7.58, x0.37)
+    surfaceflinger ms      3605 against 1345  (+2260, x2.68)

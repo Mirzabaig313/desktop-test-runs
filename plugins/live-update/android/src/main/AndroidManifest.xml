@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The two permissions the Live Updates plugin uses, merged into the app's manifest, where the
+     app's allowlist (the `permission.*` keys of its `framebind-app.properties`) must name both.
+     POST_NOTIFICATIONS is a runtime permission on Android 13 and later; POST_PROMOTED_NOTIFICATIONS
+     is granted at install and the user can turn it off per app. The plugin declares no
+     component. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+</manifest>

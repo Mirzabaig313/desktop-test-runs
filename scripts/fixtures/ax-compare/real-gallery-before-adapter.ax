@@ -1,0 +1,12 @@
+# ax-dump 1 pid=0
+# recorded with ax-dump from the installed gallery (built before the accessibility adapter, so its window holds no elements) on 2026-12-09, 8 s after launch; the pid and the walk line are dropped
+0	AXApplication	-	-	-	Framebind Gallery	-	-
+1	AXWindow	AXStandardWindow	AXRaise	552,175,876,781	Framebind Gallery	-	-
+2	AXGroup	iOSContentGroup	-	552,175,876,781	-	-	-
+3	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	552,175,876,781	-	-	-
+2	AXButton	AXCloseButton	AXPress	560,183,16,16	-	-	-
+2	AXButton	AXFullScreenButton	AXPress,AXShowMenu,AXZoomWindow	606,183,16,16	-	-	-
+3	AXGroup	-	-	607,184,14,14	-	-	-
+2	AXButton	AXMinimizeButton	AXPress	583,183,16,16	-	-	-
+2	AXStaticText	-	-	634,183,123,16	-	17	-
+1	AXMenuBar	-	AXCancel	0,0,1470,33	-	-	-

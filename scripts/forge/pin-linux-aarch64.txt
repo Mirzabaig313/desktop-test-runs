@@ -1,0 +1,10 @@
+# The values of pin.txt's forge release that differ on an aarch64 Linux build machine
+# (scripts/forge-pin.sh, machine_pin_file). The version and every other value are pin.txt's.
+asset=forge-v0.2.4-aarch64-unknown-linux-gnu.tar.gz
+asset_sha256=55b3be1b73b2505137e073317b2675deb224361936a485c5cb184f4ba46645da
+plugin=backend/librustc_codegen_forge.so
+plugin_sha256=31c41db3af5979b922b39f4a66866d9cc7dacb9d9bb71dedde11f093d75da578
+rustc_driver=librustc_driver-0351266e59284122.so
+# llvm until a build of the gallery and the secret tests have passed on forge on this machine;
+# --codegen forge builds with it once.
+codegen=llvm

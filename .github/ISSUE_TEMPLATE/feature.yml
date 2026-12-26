@@ -1,0 +1,22 @@
+name: Something is missing
+description: A widget, a plugin, a platform feature or a change to the API
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to build
+      description: The app's need, not only the name of the feature.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How you do it today
+      description: What you tried on the public API, and where it stopped. docs/guides/extending.md shows the ways.
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Platforms you need it on
+      multiple: true
+      options: [Android, iPhone, Mac, Linux, Windows]

@@ -1,0 +1,103 @@
+# Plugin message codec vectors, shared by the Rust codec (framebind-core `plugin::codec`) and its
+# Kotlin twin. Both test suites parse this file; change it only with both codecs.
+#
+# Wire layout: little-endian. u8, u32, u64, i64, f64 are fixed width (1, 4, 8, 8, 8 bytes;
+# f64 is the IEEE 754 binary64 bits). bool is one byte, 0 or 1; anything else is BadBool.
+# bytes and str are a u32 length, then the data; str is UTF-8 (invalid UTF-8 is BadUtf8).
+# list is a u32 count, then the items. option is one byte, 0 (none) or 1 (some, the value
+# follows); any other tag is BadTag.
+#
+# File format (UTF-8, '\n' line ends):
+# - Lines starting with '#' are comments; blank lines are skipped. The line `# invalid`
+#   starts the second section; everything before it is the valid section.
+# - Separators are exactly " => " (space, arrow, space). Nothing is trimmed inside a line, and
+#   ops are separated by a bare ',' with no spaces around it.
+# - An op is split into kind and value at its FIRST '='; the value may hold more '='
+#   (`str=a=b==c` is the string "a=b==c").
+# - Hex is lowercase, two digits per byte, no spaces.
+#
+# Valid section, one vector per line: `ops => hex`. Writing the ops must give exactly hex;
+# reading hex back with the same ops must give the same values and leave no byte over.
+#   u8=<decimal>  u32=<decimal>  u64=<decimal>  i64=<signed decimal>
+#   f64=<decimal>        a plain decimal or e-notation number (1.5, -0.0, 5e-324); parse
+#                        it with the platform's correctly rounded parser (Rust str::parse,
+#                        Kotlin String.toDouble); compare read values by their bits
+#   f64bits=<16 hex>     an f64 given by its raw bits as one hex number, most significant
+#                        digit first (7ff8000000000000 is a NaN); written little-endian like
+#                        f64. Parse the 16 digits as an UNSIGNED 64-bit number (Kotlin:
+#                        java.lang.Long.parseUnsignedLong(s, 16)), build the value with
+#                        Double.fromBits and compare with toRawBits, never toBits (which
+#                        collapses every NaN to one); NaN payloads and the sign bit must
+#                        survive (Rust: f64::from_bits / to_bits)
+#   bool=0 | bool=1
+#   bytes=<hex>          the data in hex; `bytes=` is the empty byte string
+#   str=<text>           the rest of the op up to the next ',' (never contains ',' or "=>");
+#                        `str=` is the empty string
+#   list=<decimal>       a list count (the items are the ops that follow); when reading,
+#                        call list_len with min_item_bytes 1 (every kind encodes to at least
+#                        one byte) and compare the count. The largest count, 4294967295,
+#                        cannot be a valid message on its own; it is in the invalid section
+#   none | some          an option tag; reading compares option() with false | true
+#
+# Invalid section, one vector per line: `read-ops => hex => Error`. Read hex with the ops in
+# order, then finish(); the first failure must be exactly Error (a DecodeError name:
+# Truncated, BadBool, BadTag, BadUtf8, TooLong, Trailing). Nothing may throw or panic.
+# read-ops are bare kinds: u8 u32 u64 i64 f64 bool bytes str option, and list_min=<n>
+# which calls list_len with min_item_bytes n.
+u8=0 => 00
+u8=255 => ff
+u32=0 => 00000000
+u32=4294967295 => ffffffff
+u64=0 => 0000000000000000
+u64=18446744073709551615 => ffffffffffffffff
+i64=-9223372036854775808 => 0000000000000080
+i64=9223372036854775807 => ffffffffffffff7f
+i64=-1 => ffffffffffffffff
+f64=1.5 => 000000000000f83f
+f64=-0.0 => 0000000000000080
+f64=1.7976931348623157e308 => ffffffffffffef7f
+f64=-1.7976931348623157e308 => ffffffffffffefff
+f64=5e-324 => 0100000000000000
+f64bits=7ff0000000000000 => 000000000000f07f
+f64bits=7ff8000000000000 => 000000000000f87f
+f64bits=7ff0000000000001 => 010000000000f07f
+f64bits=fff0000000000000 => 000000000000f0ff
+bool=0 => 00
+bool=1 => 01
+bytes= => 00000000
+bytes=0a0b => 020000000a0b
+bytes=00ff => 0200000000ff
+str= => 00000000
+str=héllo ☃ => 0a00000068c3a96c6c6f20e29883
+str=😀 => 04000000f09f9880
+str=a=b==c => 06000000613d623d3d63
+list=0 => 00000000
+none => 00
+some,u32=7 => 0107000000
+some,list=3,u32=1,u32=2,u32=3 => 0103000000010000000200000003000000
+list=2,some,str=x,none => 0200000001010000007800
+u8=1,u32=42,str=title,bool=1,list=2,bytes=deadbeef,bytes=,some,i64=-42,none,f64=-2.25,u64=1099511627776,str=ünïcödé 😀,list=0,bool=0 => 012a000000050000007469746c65010200000004000000deadbeef0000000001d6ffffffffffffff0000000000000002c0000000000001000010000000c3bc6ec3af63c3b664c3a920f09f98800000000000
+
+# invalid
+u32 => 010203 => Truncated
+u64 => 01020304050607 => Truncated
+i64 => 01 => Truncated
+f64 => 00000000 => Truncated
+bytes => 05000000010203 => Truncated
+bytes => ffffffff010203 => Truncated
+str => 0300000061 => Truncated
+u32 => 01 => Truncated
+option,u32 => 01 => Truncated
+bool => 02 => BadBool
+bool => ff => BadBool
+option => 02 => BadTag
+str => 02000000c328 => BadUtf8
+str => 01000000ff => BadUtf8
+str => 02000000c080 => BadUtf8
+str => 03000000eda080 => BadUtf8
+str => 04000000f4908080 => BadUtf8
+list_min=1 => 0500000001020304 => TooLong
+list_min=4 => 02000000aabbccdd => TooLong
+list_min=1 => ffffffff => TooLong
+u8 => 0102 => Trailing
+str => 0000000000 => Trailing

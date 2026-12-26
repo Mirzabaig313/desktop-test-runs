@@ -1,0 +1,24 @@
+[package]
+name = "framebind-portal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The session-bus connection to the Linux desktop portal that Framebind's plugin halves and its Linux host share."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "linux", "portal", "dbus"]
+categories = ["os::linux-apis"]
+# Left out of the package: the tests, which read files outside this crate, and the private bus that
+# the plugin halves' tests share with them. They run in the repository.
+exclude = ["tests/"]
+
+# Linux only; on any other target the crate is empty, so an app that names a plugin's desktop half
+# builds everywhere.
+[target.'cfg(target_os = "linux")'.dependencies]
+async-io.workspace = true
+futures-lite.workspace = true
+zbus.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,35 @@
+RequestedLayerState{Leaf:0:0#7 parentId=6}
+RequestedLayerState{DefaultTaskDisplayArea#10 parentId=9}
+RequestedLayerState{Display 0 name="Built-in Screen"#47}
+RequestedLayerState{Task=9257#130487 z=6}
+RequestedLayerState{Task=9193#125326 z=6}
+RequestedLayerState{Task=9252#130173 z=1}
+RequestedLayerState{Task=8616#71833 parentId=10}
+RequestedLayerState{Task=3#85 parentId=10 z=4}
+RequestedLayerState{Task=4#87 parentId=85}
+RequestedLayerState{Task=5#89 parentId=85 z=1}
+RequestedLayerState{Task=6#92 parentId=10 z=3}
+RequestedLayerState{Task=7#93 parentId=92}
+RequestedLayerState{Task=8#97 parentId=92 z=1}
+RequestedLayerState{Task=9240#129487 z=5}
+RequestedLayerState{Task=9253#130196 z=5}
+RequestedLayerState{Task=8225#24687 z=6}
+RequestedLayerState{Task=8956#104139 z=6}
+RequestedLayerState{Task=8617#71835 parentId=71833}
+RequestedLayerState{Task=9259#130552 z=6}
+RequestedLayerState{Task=9250#129999 z=6}
+RequestedLayerState{Task=9055#111870 parentId=10 z=2}
+RequestedLayerState{Task=9056#111904 parentId=10 z=1}
+RequestedLayerState{Task=9247#129898 z=6}
+RequestedLayerState{Task=9195#125448 z=1}
+RequestedLayerState{Task=9254#130325 z=9}
+RequestedLayerState{Task=9256#130415 z=8}
+RequestedLayerState{Task=9255#130333 z=5}
+RequestedLayerState{Task=9258#130510 parentId=10 z=5}
+RequestedLayerState{Task=9260#130569 parentId=10 z=6}
+RequestedLayerState{86bf250 dev.framebind.gallery/dev.framebind.gallery.MainActivity#130582 parentId=130571}
+RequestedLayerState{99471e7 dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130526 parentId=130512}
+RequestedLayerState{47fb0fb ActivityRecordInputSink dev.framebind.gallery/.MainActivity#130604 parentId=130571 z=-2147483648}
+RequestedLayerState{ActivityRecord{122643268 u0 dev.framebind.nativetwin/.MainActivity t9258}#130512 parentId=130510}
+RequestedLayerState{ActivityRecord{97754454 u0 dev.framebind.gallery/.MainActivity t9260}#130571 parentId=130569}
+RequestedLayerState{dev.framebind.gallery/dev.framebind.gallery.MainActivity#130608 parentId=130582}

@@ -1,0 +1,10 @@
+--edition=2018
+--crate-name=thiserror
+--crate-type=lib
+--cap-lints=allow
+--emit=dep-info,metadata
+--out-dir
+/target/aarch64-linux-android/debug/build/thiserror/5d60a8569e6f6003/out/probe
+build/probe.rs
+--target
+aarch64-linux-android

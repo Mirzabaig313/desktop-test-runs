@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The network rules of a measure build, one given the measure server's certificate: the
+     LabHttpsCaResources task of the gallery's and of the Compose twin's build file copies this
+     file into the build's generated resources. Never in a normal build. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system"/>
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">localhost</domain>
+        <trust-anchors>
+            <certificates src="@raw/lab_https_ca"/>
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

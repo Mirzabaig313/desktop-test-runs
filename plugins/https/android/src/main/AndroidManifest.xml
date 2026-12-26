@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one permission the HTTPS plugin uses, merged into the app's manifest, where the app's
+     allowlist (the `permission.*` keys of its `framebind-app.properties`) must name it. INTERNET
+     is granted at install. The plugin declares no component. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>

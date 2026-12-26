@@ -1,0 +1,221 @@
+arm	run	place	time	kind	values
+off	1	S1 flings	3362.789	frames	frames=120 ui_avg_us=626 ui_p99_us=1924 render_avg_us=320 render_p99_us=547
+off	1	S1 flings	3362.789	report	ui_ns=331769 render_ns=273846 gpu_ns=1057231 damage_pixels=--
+off	1	S1 flings	3364.620	frames	frames=120 ui_avg_us=594 ui_p99_us=1850 render_avg_us=302 render_p99_us=578
+off	1	S1 flings	3364.620	report	ui_ns=441154 render_ns=469000 gpu_ns=1057846 damage_pixels=--
+off	1	S1 flings	3366.442	frames	frames=120 ui_avg_us=545 ui_p99_us=1318 render_avg_us=302 render_p99_us=533
+off	1	S1 flings	3366.442	report	ui_ns=223384 render_ns=297461 gpu_ns=1081154 damage_pixels=--
+off	1	S1 flings	3368.298	frames	frames=120 ui_avg_us=521 ui_p99_us=1357 render_avg_us=302 render_p99_us=544
+off	1	S1 flings	3368.298	report	ui_ns=215769 render_ns=298462 gpu_ns=1079385 damage_pixels=--
+off	1	S1 flings	3370.146	frames	frames=120 ui_avg_us=545 ui_p99_us=1556 render_avg_us=309 render_p99_us=562
+off	1	S1 flings	3370.146	report	ui_ns=345846 render_ns=282154 gpu_ns=1079692 damage_pixels=--
+off	1	S1 flings	3371.977	frames	frames=120 ui_avg_us=543 ui_p99_us=1210 render_avg_us=310 render_p99_us=773
+off	1	S1 flings	3371.977	report	ui_ns=392000 render_ns=276307 gpu_ns=1037539 damage_pixels=--
+off	1	S1 flings	3373.791	frames	frames=120 ui_avg_us=556 ui_p99_us=1672 render_avg_us=312 render_p99_us=475
+off	1	S1 flings	3373.791	report	ui_ns=281923 render_ns=290461 gpu_ns=1082539 damage_pixels=--
+off	1	S1 flings	3375.605	frames	frames=120 ui_avg_us=537 ui_p99_us=1535 render_avg_us=323 render_p99_us=610
+off	1	S1 flings	3375.605	report	ui_ns=320385 render_ns=240923 gpu_ns=1062154 damage_pixels=--
+off	1	S7 Transition: feed	3387.828	frames	frames=120 ui_avg_us=449 ui_p99_us=1139 render_avg_us=392 render_p99_us=637
+off	1	S7 Transition: feed	3387.828	report	ui_ns=470385 render_ns=569153 gpu_ns=3624923 damage_pixels=--
+off	1	S7 Transition: feed	3391.996	frames	frames=120 ui_avg_us=502 ui_p99_us=1577 render_avg_us=420 render_p99_us=673
+off	1	S7 Transition: feed	3391.996	report	ui_ns=585231 render_ns=523384 gpu_ns=3321231 damage_pixels=--
+off	1	S7 Transition: feed	3396.156	frames	frames=120 ui_avg_us=533 ui_p99_us=1264 render_avg_us=433 render_p99_us=774
+off	1	S7 Transition: feed	3396.156	report	ui_ns=497230 render_ns=478769 gpu_ns=3273231 damage_pixels=--
+off	2	S1 flings	3507.735	frames	frames=120 ui_avg_us=763 ui_p99_us=2525 render_avg_us=405 render_p99_us=868
+off	2	S1 flings	3507.735	report	ui_ns=355385 render_ns=290384 gpu_ns=1064923 damage_pixels=--
+off	2	S1 flings	3509.566	frames	frames=120 ui_avg_us=745 ui_p99_us=2212 render_avg_us=396 render_p99_us=623
+off	2	S1 flings	3509.567	report	ui_ns=540307 render_ns=360923 gpu_ns=1061615 damage_pixels=--
+off	2	S1 flings	3511.389	frames	frames=120 ui_avg_us=647 ui_p99_us=1882 render_avg_us=408 render_p99_us=914
+off	2	S1 flings	3511.389	report	ui_ns=565154 render_ns=472077 gpu_ns=1044000 damage_pixels=--
+off	2	S1 flings	3513.196	frames	frames=120 ui_avg_us=661 ui_p99_us=1936 render_avg_us=391 render_p99_us=766
+off	2	S1 flings	3513.197	report	ui_ns=438231 render_ns=300308 gpu_ns=1101615 damage_pixels=--
+off	2	S1 flings	3515.018	frames	frames=120 ui_avg_us=664 ui_p99_us=2159 render_avg_us=394 render_p99_us=631
+off	2	S1 flings	3515.018	report	ui_ns=359385 render_ns=345616 gpu_ns=1139000 damage_pixels=--
+off	2	S1 flings	3516.841	frames	frames=120 ui_avg_us=659 ui_p99_us=2047 render_avg_us=398 render_p99_us=852
+off	2	S1 flings	3516.841	report	ui_ns=422693 render_ns=401923 gpu_ns=1036308 damage_pixels=--
+off	2	S1 flings	3518.697	frames	frames=120 ui_avg_us=664 ui_p99_us=1611 render_avg_us=385 render_p99_us=509
+off	2	S1 flings	3518.697	report	ui_ns=1258154 render_ns=408846 gpu_ns=1023923 damage_pixels=--
+off	2	S1 flings	3520.511	frames	frames=120 ui_avg_us=658 ui_p99_us=1936 render_avg_us=416 render_p99_us=953
+off	2	S1 flings	3520.511	report	ui_ns=428616 render_ns=430846 gpu_ns=1060539 damage_pixels=--
+off	2	S7 Transition: feed	3532.825	frames	frames=120 ui_avg_us=573 ui_p99_us=1684 render_avg_us=479 render_p99_us=795
+off	2	S7 Transition: feed	3532.825	report	ui_ns=527461 render_ns=380923 gpu_ns=3557769 damage_pixels=--
+off	2	S7 Transition: feed	3536.992	frames	frames=120 ui_avg_us=622 ui_p99_us=1814 render_avg_us=519 render_p99_us=778
+off	2	S7 Transition: feed	3536.992	report	ui_ns=516693 render_ns=769154 gpu_ns=3330462 damage_pixels=--
+off	2	S7 Transition: feed	3541.176	frames	frames=120 ui_avg_us=618 ui_p99_us=1580 render_avg_us=523 render_p99_us=764
+off	2	S7 Transition: feed	3541.177	report	ui_ns=825230 render_ns=606154 gpu_ns=3274769 damage_pixels=--
+off	3	S1 flings	53.156	frames	frames=120 ui_avg_us=882 ui_p99_us=2837 render_avg_us=480 render_p99_us=868
+off	3	S1 flings	53.156	report	ui_ns=399308 render_ns=435154 gpu_ns=1013231 damage_pixels=--
+off	3	S1 flings	55.004	frames	frames=120 ui_avg_us=904 ui_p99_us=2278 render_avg_us=471 render_p99_us=658
+off	3	S1 flings	55.004	report	ui_ns=443692 render_ns=580616 gpu_ns=1075923 damage_pixels=--
+off	3	S1 flings	56.810	frames	frames=120 ui_avg_us=763 ui_p99_us=2176 render_avg_us=476 render_p99_us=765
+off	3	S1 flings	56.810	report	ui_ns=417307 render_ns=498077 gpu_ns=1047077 damage_pixels=--
+off	3	S1 flings	58.617	frames	frames=120 ui_avg_us=754 ui_p99_us=2276 render_avg_us=468 render_p99_us=852
+off	3	S1 flings	58.617	report	ui_ns=467308 render_ns=500615 gpu_ns=1088846 damage_pixels=--
+off	3	S1 flings	60.422	frames	frames=120 ui_avg_us=783 ui_p99_us=2289 render_avg_us=459 render_p99_us=681
+off	3	S1 flings	60.422	report	ui_ns=480385 render_ns=441846 gpu_ns=1068231 damage_pixels=--
+off	3	S1 flings	62.244	frames	frames=120 ui_avg_us=758 ui_p99_us=2348 render_avg_us=467 render_p99_us=727
+off	3	S1 flings	62.245	report	ui_ns=631384 render_ns=530077 gpu_ns=1030154 damage_pixels=--
+off	3	S1 flings	64.059	frames	frames=120 ui_avg_us=751 ui_p99_us=2258 render_avg_us=459 render_p99_us=723
+off	3	S1 flings	64.059	report	ui_ns=573846 render_ns=475308 gpu_ns=1103923 damage_pixels=--
+off	3	S1 flings	65.890	frames	frames=120 ui_avg_us=759 ui_p99_us=1811 render_avg_us=473 render_p99_us=869
+off	3	S1 flings	65.890	report	ui_ns=472077 render_ns=417154 gpu_ns=1067308 damage_pixels=--
+off	3	S7 Transition: feed	78.194	frames	frames=120 ui_avg_us=615 ui_p99_us=1375 render_avg_us=533 render_p99_us=850
+off	3	S7 Transition: feed	78.195	report	ui_ns=550538 render_ns=520307 gpu_ns=3622692 damage_pixels=--
+off	3	S7 Transition: feed	82.329	frames	frames=120 ui_avg_us=673 ui_p99_us=1822 render_avg_us=554 render_p99_us=848
+off	3	S7 Transition: feed	82.329	report	ui_ns=597615 render_ns=530847 gpu_ns=3330846 damage_pixels=--
+off	3	S7 Transition: feed	86.480	frames	frames=120 ui_avg_us=719 ui_p99_us=1965 render_avg_us=612 render_p99_us=838
+off	3	S7 Transition: feed	86.480	report	ui_ns=972308 render_ns=648923 gpu_ns=3299385 damage_pixels=--
+off	4	S1 flings	198.259	frames	frames=120 ui_avg_us=868 ui_p99_us=2853 render_avg_us=469 render_p99_us=707
+off	4	S1 flings	198.259	report	ui_ns=480308 render_ns=656231 gpu_ns=1040615 damage_pixels=--
+off	4	S1 flings	200.082	frames	frames=120 ui_avg_us=881 ui_p99_us=3059 render_avg_us=477 render_p99_us=743
+off	4	S1 flings	200.082	report	ui_ns=422231 render_ns=452616 gpu_ns=1041154 damage_pixels=--
+off	4	S1 flings	201.905	frames	frames=120 ui_avg_us=765 ui_p99_us=2087 render_avg_us=479 render_p99_us=1024
+off	4	S1 flings	201.905	report	ui_ns=484692 render_ns=489615 gpu_ns=1098462 damage_pixels=--
+off	4	S1 flings	203.736	frames	frames=120 ui_avg_us=774 ui_p99_us=2248 render_avg_us=475 render_p99_us=839
+off	4	S1 flings	203.736	report	ui_ns=406769 render_ns=839000 gpu_ns=1099385 damage_pixels=--
+off	4	S1 flings	205.542	frames	frames=120 ui_avg_us=722 ui_p99_us=2002 render_avg_us=457 render_p99_us=888
+off	4	S1 flings	205.542	report	ui_ns=614154 render_ns=423462 gpu_ns=1055692 damage_pixels=--
+off	4	S1 flings	207.389	frames	frames=120 ui_avg_us=759 ui_p99_us=1962 render_avg_us=478 render_p99_us=769
+off	4	S1 flings	207.389	report	ui_ns=839923 render_ns=645616 gpu_ns=1049308 damage_pixels=--
+off	4	S1 flings	209.237	frames	frames=120 ui_avg_us=759 ui_p99_us=2463 render_avg_us=456 render_p99_us=676
+off	4	S1 flings	209.237	report	ui_ns=480615 render_ns=440308 gpu_ns=1045846 damage_pixels=--
+off	4	S1 flings	211.052	frames	frames=120 ui_avg_us=752 ui_p99_us=1924 render_avg_us=474 render_p99_us=871
+off	4	S1 flings	211.052	report	ui_ns=1537153 render_ns=562231 gpu_ns=1041846 damage_pixels=--
+off	4	S7 Transition: feed	223.281	frames	frames=120 ui_avg_us=587 ui_p99_us=1540 render_avg_us=516 render_p99_us=809
+off	4	S7 Transition: feed	223.282	report	ui_ns=577538 render_ns=581923 gpu_ns=3638385 damage_pixels=--
+off	4	S7 Transition: feed	227.441	frames	frames=120 ui_avg_us=608 ui_p99_us=1788 render_avg_us=524 render_p99_us=1003
+off	4	S7 Transition: feed	227.441	report	ui_ns=611923 render_ns=603077 gpu_ns=3350462 damage_pixels=--
+off	4	S7 Transition: feed	231.601	frames	frames=120 ui_avg_us=712 ui_p99_us=1903 render_avg_us=606 render_p99_us=869
+off	4	S7 Transition: feed	231.601	report	ui_ns=588307 render_ns=616616 gpu_ns=3313846 damage_pixels=--
+off	5	S1 flings	343.396	frames	frames=120 ui_avg_us=868 ui_p99_us=2851 render_avg_us=459 render_p99_us=671
+off	5	S1 flings	343.396	report	ui_ns=670769 render_ns=415616 gpu_ns=1060923 damage_pixels=--
+off	5	S1 flings	345.202	frames	frames=120 ui_avg_us=905 ui_p99_us=2826 render_avg_us=480 render_p99_us=751
+off	5	S1 flings	345.203	report	ui_ns=1427000 render_ns=714154 gpu_ns=1088692 damage_pixels=--
+off	5	S1 flings	347.017	frames	frames=120 ui_avg_us=767 ui_p99_us=2224 render_avg_us=472 render_p99_us=741
+off	5	S1 flings	347.017	report	ui_ns=418462 render_ns=444539 gpu_ns=1084692 damage_pixels=--
+off	5	S1 flings	348.823	frames	frames=120 ui_avg_us=737 ui_p99_us=2164 render_avg_us=476 render_p99_us=845
+off	5	S1 flings	348.823	report	ui_ns=386231 render_ns=417231 gpu_ns=1056231 damage_pixels=--
+off	5	S1 flings	350.654	frames	frames=120 ui_avg_us=762 ui_p99_us=2145 render_avg_us=480 render_p99_us=684
+off	5	S1 flings	350.654	report	ui_ns=485846 render_ns=418847 gpu_ns=1092077 damage_pixels=--
+off	5	S1 flings	352.477	frames	frames=120 ui_avg_us=780 ui_p99_us=1752 render_avg_us=483 render_p99_us=874
+off	5	S1 flings	352.477	report	ui_ns=676231 render_ns=465308 gpu_ns=1094231 damage_pixels=--
+off	5	S1 flings	354.283	frames	frames=120 ui_avg_us=765 ui_p99_us=1694 render_avg_us=461 render_p99_us=632
+off	5	S1 flings	354.283	report	ui_ns=557538 render_ns=476000 gpu_ns=1087692 damage_pixels=--
+off	5	S1 flings	356.122	frames	frames=120 ui_avg_us=733 ui_p99_us=2141 render_avg_us=471 render_p99_us=749
+off	5	S1 flings	356.122	report	ui_ns=494462 render_ns=579770 gpu_ns=1003077 damage_pixels=--
+off	5	S7 Transition: feed	368.410	frames	frames=120 ui_avg_us=599 ui_p99_us=1511 render_avg_us=535 render_p99_us=817
+off	5	S7 Transition: feed	368.410	report	ui_ns=574462 render_ns=486153 gpu_ns=3605923 damage_pixels=--
+off	5	S7 Transition: feed	372.578	frames	frames=120 ui_avg_us=678 ui_p99_us=1660 render_avg_us=596 render_p99_us=1012
+off	5	S7 Transition: feed	372.578	report	ui_ns=605154 render_ns=589308 gpu_ns=3348000 damage_pixels=--
+off	5	S7 Transition: feed	376.754	frames	frames=120 ui_avg_us=687 ui_p99_us=1771 render_avg_us=616 render_p99_us=942
+off	5	S7 Transition: feed	376.754	report	ui_ns=520308 render_ns=474769 gpu_ns=3267692 damage_pixels=--
+on	1	S1 flings	3435.258	frames	frames=120 ui_avg_us=627 ui_p99_us=2106 render_avg_us=328 render_p99_us=609
+on	1	S1 flings	3435.258	report	ui_ns=375077 render_ns=335770 gpu_ns=1065154 damage_pixels=3494608
+on	1	S1 flings	3437.081	frames	frames=120 ui_avg_us=603 ui_p99_us=1887 render_avg_us=330 render_p99_us=609
+on	1	S1 flings	3437.081	report	ui_ns=368616 render_ns=322077 gpu_ns=1062769 damage_pixels=3494608
+on	1	S1 flings	3438.912	frames	frames=120 ui_avg_us=535 ui_p99_us=1470 render_avg_us=334 render_p99_us=676
+on	1	S1 flings	3438.912	report	ui_ns=343077 render_ns=326384 gpu_ns=1088692 damage_pixels=3494608
+on	1	S1 flings	3440.735	frames	frames=120 ui_avg_us=537 ui_p99_us=1459 render_avg_us=324 render_p99_us=512
+on	1	S1 flings	3440.735	report	ui_ns=305538 render_ns=209539 gpu_ns=1027923 damage_pixels=3494608
+on	1	S1 flings	3442.565	frames	frames=120 ui_avg_us=542 ui_p99_us=1456 render_avg_us=328 render_p99_us=702
+on	1	S1 flings	3442.565	report	ui_ns=347769 render_ns=260692 gpu_ns=1073846 damage_pixels=3494608
+on	1	S1 flings	3444.371	frames	frames=120 ui_avg_us=535 ui_p99_us=1913 render_avg_us=330 render_p99_us=664
+on	1	S1 flings	3444.371	report	ui_ns=298461 render_ns=263692 gpu_ns=1098462 damage_pixels=3494608
+on	1	S1 flings	3446.211	frames	frames=120 ui_avg_us=545 ui_p99_us=1356 render_avg_us=328 render_p99_us=520
+on	1	S1 flings	3446.211	report	ui_ns=413923 render_ns=306461 gpu_ns=1094539 damage_pixels=3494608
+on	1	S1 flings	3448.042	frames	frames=120 ui_avg_us=530 ui_p99_us=1704 render_avg_us=334 render_p99_us=713
+on	1	S1 flings	3448.042	report	ui_ns=296615 render_ns=245230 gpu_ns=1063308 damage_pixels=3494608
+on	1	S7 Transition: feed	3460.230	frames	frames=120 ui_avg_us=520 ui_p99_us=1321 render_avg_us=477 render_p99_us=985
+on	1	S7 Transition: feed	3460.230	report	ui_ns=443692 render_ns=450769 gpu_ns=3618462 damage_pixels=3494608
+on	1	S7 Transition: feed	3464.365	frames	frames=120 ui_avg_us=604 ui_p99_us=1842 render_avg_us=537 render_p99_us=1254
+on	1	S7 Transition: feed	3464.365	report	ui_ns=625538 render_ns=454769 gpu_ns=3346385 damage_pixels=3494608
+on	1	S7 Transition: feed	3468.507	frames	frames=120 ui_avg_us=598 ui_p99_us=1505 render_avg_us=556 render_p99_us=964
+on	1	S7 Transition: feed	3468.507	report	ui_ns=511154 render_ns=563385 gpu_ns=3344923 damage_pixels=3494608
+on	2	S1 flings	3580.512	frames	frames=120 ui_avg_us=883 ui_p99_us=3009 render_avg_us=478 render_p99_us=887
+on	2	S1 flings	3580.512	report	ui_ns=638846 render_ns=493769 gpu_ns=1110462 damage_pixels=3494608
+on	2	S1 flings	3582.335	frames	frames=120 ui_avg_us=876 ui_p99_us=2933 render_avg_us=494 render_p99_us=847
+on	2	S1 flings	3582.335	report	ui_ns=484000 render_ns=425230 gpu_ns=1101154 damage_pixels=3494608
+on	2	S1 flings	3584.174	frames	frames=120 ui_avg_us=748 ui_p99_us=2505 render_avg_us=479 render_p99_us=868
+on	2	S1 flings	3584.174	report	ui_ns=381538 render_ns=403000 gpu_ns=1031154 damage_pixels=3494608
+on	2	S1 flings	3586.006	frames	frames=120 ui_avg_us=733 ui_p99_us=1967 render_avg_us=482 render_p99_us=829
+on	2	S1 flings	3586.006	report	ui_ns=479692 render_ns=429769 gpu_ns=1097231 damage_pixels=3494608
+on	2	S1 flings	3587.861	frames	frames=120 ui_avg_us=769 ui_p99_us=1981 render_avg_us=471 render_p99_us=774
+on	2	S1 flings	3587.861	report	ui_ns=430539 render_ns=403615 gpu_ns=1029462 damage_pixels=3494608
+on	2	S1 flings	3589.684	frames	frames=120 ui_avg_us=759 ui_p99_us=2528 render_avg_us=470 render_p99_us=831
+on	2	S1 flings	3589.684	report	ui_ns=519384 render_ns=432077 gpu_ns=1106846 damage_pixels=3494608
+on	2	S1 flings	3591.507	frames	frames=120 ui_avg_us=755 ui_p99_us=2294 render_avg_us=479 render_p99_us=906
+on	2	S1 flings	3591.507	report	ui_ns=490385 render_ns=440538 gpu_ns=1065769 damage_pixels=3494608
+on	2	S1 flings	3593.337	frames	frames=120 ui_avg_us=751 ui_p99_us=2213 render_avg_us=465 render_p99_us=968
+on	2	S1 flings	3593.337	report	ui_ns=503692 render_ns=478462 gpu_ns=1027385 damage_pixels=3494608
+on	2	S7 Transition: feed	5.634	frames	frames=120 ui_avg_us=601 ui_p99_us=1403 render_avg_us=545 render_p99_us=1048
+on	2	S7 Transition: feed	5.635	report	ui_ns=475385 render_ns=530538 gpu_ns=3607000 damage_pixels=3494608
+on	2	S7 Transition: feed	9.786	frames	frames=120 ui_avg_us=682 ui_p99_us=1834 render_avg_us=609 render_p99_us=1229
+on	2	S7 Transition: feed	9.786	report	ui_ns=636846 render_ns=520077 gpu_ns=3341154 damage_pixels=3494608
+on	2	S7 Transition: feed	13.953	frames	frames=120 ui_avg_us=331 ui_p99_us=831 render_avg_us=292 render_p99_us=632
+on	2	S7 Transition: feed	13.953	report	ui_ns=290385 render_ns=221231 gpu_ns=3383385 damage_pixels=3494608
+on	3	S1 flings	125.633	frames	frames=120 ui_avg_us=900 ui_p99_us=2998 render_avg_us=498 render_p99_us=903
+on	3	S1 flings	125.633	report	ui_ns=484692 render_ns=488231 gpu_ns=989923 damage_pixels=3494608
+on	3	S1 flings	127.456	frames	frames=120 ui_avg_us=882 ui_p99_us=2908 render_avg_us=478 render_p99_us=854
+on	3	S1 flings	127.456	report	ui_ns=526077 render_ns=449923 gpu_ns=1093846 damage_pixels=3494608
+on	3	S1 flings	129.279	frames	frames=120 ui_avg_us=758 ui_p99_us=2242 render_avg_us=491 render_p99_us=813
+on	3	S1 flings	129.279	report	ui_ns=495308 render_ns=483769 gpu_ns=1090462 damage_pixels=3494608
+on	3	S1 flings	131.101	frames	frames=120 ui_avg_us=769 ui_p99_us=2533 render_avg_us=491 render_p99_us=848
+on	3	S1 flings	131.101	report	ui_ns=1439693 render_ns=509538 gpu_ns=1057846 damage_pixels=3494608
+on	3	S1 flings	132.932	frames	frames=120 ui_avg_us=768 ui_p99_us=2227 render_avg_us=494 render_p99_us=851
+on	3	S1 flings	132.932	report	ui_ns=1703462 render_ns=495385 gpu_ns=1051769 damage_pixels=3494608
+on	3	S1 flings	134.779	frames	frames=120 ui_avg_us=774 ui_p99_us=2176 render_avg_us=495 render_p99_us=956
+on	3	S1 flings	134.780	report	ui_ns=480539 render_ns=713923 gpu_ns=989231 damage_pixels=3494608
+on	3	S1 flings	136.619	frames	frames=120 ui_avg_us=797 ui_p99_us=2332 render_avg_us=511 render_p99_us=848
+on	3	S1 flings	136.619	report	ui_ns=513846 render_ns=709308 gpu_ns=1013308 damage_pixels=3494608
+on	3	S1 flings	138.433	frames	frames=120 ui_avg_us=755 ui_p99_us=2335 render_avg_us=470 render_p99_us=788
+on	3	S1 flings	138.433	report	ui_ns=505615 render_ns=441231 gpu_ns=1054539 damage_pixels=3494608
+on	3	S7 Transition: feed	150.705	frames	frames=120 ui_avg_us=604 ui_p99_us=1709 render_avg_us=549 render_p99_us=1020
+on	3	S7 Transition: feed	150.705	report	ui_ns=436077 render_ns=399461 gpu_ns=3497846 damage_pixels=3494608
+on	3	S7 Transition: feed	154.873	frames	frames=120 ui_avg_us=691 ui_p99_us=1896 render_avg_us=629 render_p99_us=1226
+on	3	S7 Transition: feed	154.873	report	ui_ns=702385 render_ns=593462 gpu_ns=3311923 damage_pixels=3494608
+on	3	S7 Transition: feed	159.041	frames	frames=120 ui_avg_us=710 ui_p99_us=1869 render_avg_us=626 render_p99_us=1169
+on	3	S7 Transition: feed	159.041	report	ui_ns=653539 render_ns=617847 gpu_ns=3292616 damage_pixels=3494608
+on	4	S1 flings	270.778	frames	frames=120 ui_avg_us=854 ui_p99_us=3281 render_avg_us=503 render_p99_us=912
+on	4	S1 flings	270.778	report	ui_ns=500000 render_ns=435384 gpu_ns=987154 damage_pixels=3494608
+on	4	S1 flings	272.592	frames	frames=120 ui_avg_us=883 ui_p99_us=2574 render_avg_us=476 render_p99_us=882
+on	4	S1 flings	272.592	report	ui_ns=467384 render_ns=463923 gpu_ns=1044539 damage_pixels=3494608
+on	4	S1 flings	274.423	frames	frames=120 ui_avg_us=761 ui_p99_us=1832 render_avg_us=499 render_p99_us=948
+on	4	S1 flings	274.423	report	ui_ns=499692 render_ns=417539 gpu_ns=1105846 damage_pixels=3494608
+on	4	S1 flings	276.254	frames	frames=120 ui_avg_us=746 ui_p99_us=1832 render_avg_us=489 render_p99_us=945
+on	4	S1 flings	276.254	report	ui_ns=652308 render_ns=443077 gpu_ns=1063385 damage_pixels=3494608
+on	4	S1 flings	278.076	frames	frames=120 ui_avg_us=753 ui_p99_us=1983 render_avg_us=485 render_p99_us=1121
+on	4	S1 flings	278.076	report	ui_ns=1803384 render_ns=505231 gpu_ns=1032615 damage_pixels=3494608
+on	4	S1 flings	279.908	frames	frames=120 ui_avg_us=766 ui_p99_us=2341 render_avg_us=504 render_p99_us=1221
+on	4	S1 flings	279.908	report	ui_ns=1544308 render_ns=460385 gpu_ns=1036923 damage_pixels=3494608
+on	4	S1 flings	281.714	frames	frames=120 ui_avg_us=760 ui_p99_us=2160 render_avg_us=484 render_p99_us=860
+on	4	S1 flings	281.714	report	ui_ns=416384 render_ns=415077 gpu_ns=1014231 damage_pixels=3494608
+on	4	S1 flings	283.536	frames	frames=120 ui_avg_us=754 ui_p99_us=2403 render_avg_us=481 render_p99_us=918
+on	4	S1 flings	283.536	report	ui_ns=514231 render_ns=430846 gpu_ns=1025539 damage_pixels=3494608
+on	4	S7 Transition: feed	295.824	frames	frames=120 ui_avg_us=611 ui_p99_us=1557 render_avg_us=567 render_p99_us=1095
+on	4	S7 Transition: feed	295.825	report	ui_ns=945616 render_ns=564000 gpu_ns=3608846 damage_pixels=3494608
+on	4	S7 Transition: feed	300.001	frames	frames=120 ui_avg_us=671 ui_p99_us=1775 render_avg_us=621 render_p99_us=1318
+on	4	S7 Transition: feed	300.001	report	ui_ns=749154 render_ns=552384 gpu_ns=3336077 damage_pixels=3494608
+on	4	S7 Transition: feed	304.161	frames	frames=120 ui_avg_us=723 ui_p99_us=1928 render_avg_us=648 render_p99_us=1205
+on	4	S7 Transition: feed	304.161	report	ui_ns=843769 render_ns=608000 gpu_ns=3320923 damage_pixels=3494608
+on	5	S1 flings	415.907	frames	frames=120 ui_avg_us=886 ui_p99_us=2692 render_avg_us=500 render_p99_us=1074
+on	5	S1 flings	415.907	report	ui_ns=482539 render_ns=417615 gpu_ns=1091154 damage_pixels=3494608
+on	5	S1 flings	417.730	frames	frames=120 ui_avg_us=888 ui_p99_us=3160 render_avg_us=479 render_p99_us=944
+on	5	S1 flings	417.730	report	ui_ns=578384 render_ns=452384 gpu_ns=1064692 damage_pixels=3494608
+on	5	S1 flings	419.578	frames	frames=120 ui_avg_us=745 ui_p99_us=1830 render_avg_us=487 render_p99_us=809
+on	5	S1 flings	419.578	report	ui_ns=526847 render_ns=507461 gpu_ns=1064539 damage_pixels=3494608
+on	5	S1 flings	421.408	frames	frames=120 ui_avg_us=736 ui_p99_us=1765 render_avg_us=474 render_p99_us=699
+on	5	S1 flings	421.409	report	ui_ns=712923 render_ns=433616 gpu_ns=1005923 damage_pixels=3494608
+on	5	S1 flings	423.231	frames	frames=120 ui_avg_us=751 ui_p99_us=2252 render_avg_us=480 render_p99_us=762
+on	5	S1 flings	423.231	report	ui_ns=404308 render_ns=598462 gpu_ns=1010769 damage_pixels=3494608
+on	5	S1 flings	425.037	frames	frames=120 ui_avg_us=754 ui_p99_us=1869 render_avg_us=486 render_p99_us=903
+on	5	S1 flings	425.037	report	ui_ns=414154 render_ns=460385 gpu_ns=1045000 damage_pixels=3494608
+on	5	S1 flings	426.860	frames	frames=120 ui_avg_us=778 ui_p99_us=1781 render_avg_us=493 render_p99_us=888
+on	5	S1 flings	426.860	report	ui_ns=409538 render_ns=445461 gpu_ns=1090846 damage_pixels=3494608
+on	5	S1 flings	428.674	frames	frames=120 ui_avg_us=745 ui_p99_us=2519 render_avg_us=476 render_p99_us=865
+on	5	S1 flings	428.674	report	ui_ns=599077 render_ns=411923 gpu_ns=1043692 damage_pixels=3494608
+on	5	S7 Transition: feed	440.879	frames	frames=120 ui_avg_us=602 ui_p99_us=1504 render_avg_us=574 render_p99_us=1096
+on	5	S7 Transition: feed	440.879	report	ui_ns=381231 render_ns=277462 gpu_ns=3619154 damage_pixels=3494608
+on	5	S7 Transition: feed	445.064	frames	frames=120 ui_avg_us=687 ui_p99_us=1822 render_avg_us=640 render_p99_us=1424
+on	5	S7 Transition: feed	445.064	report	ui_ns=724308 render_ns=626154 gpu_ns=3326231 damage_pixels=3494608
+on	5	S7 Transition: feed	449.233	frames	frames=120 ui_avg_us=710 ui_p99_us=1835 render_avg_us=646 render_p99_us=1367
+on	5	S7 Transition: feed	449.233	report	ui_ns=720615 render_ns=644308 gpu_ns=3278385 damage_pixels=3494608

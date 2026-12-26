@@ -1,0 +1,26 @@
+$ wm size
+Physical size: 1268x2756
+
+$ wm density
+Physical density: 520
+
+$ cmd uimode night
+Night mode: yes
+
+$ getconf CLK_TCK
+100
+
+$ getprop ro.product.model
+Phone
+
+$ getprop ro.build.version.release
+16
+
+$ settings get system screen_brightness_mode
+1
+
+$ settings get system screen_brightness
+47
+
+$ settings get system font_scale
+0.9

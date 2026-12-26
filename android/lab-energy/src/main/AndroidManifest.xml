@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An app with no permission beyond one normal one: Test Lab needs an app APK, and the probe's
+     own instrumentation (androidTest) targets this package.
+     KILL_BACKGROUND_PROCESSES (a normal permission) lets probe 2 end the gallery's process with
+     ActivityManager.killBackgroundProcesses between two runs.
+     queries: since Android 11 an app sees only the packages it declares; probes 2 and 3 start
+     the gallery's and the twins' activities from the test, which needs them to be visible. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+
+    <queries>
+        <package android:name="dev.framebind.gallery" />
+        <package android:name="dev.framebind.composetwin" />
+        <package android:name="dev.framebind.fluttertwin" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:label="Framebind Lab Energy">
+
+        <!-- An empty activity: probe 2 brings it to the front so the gallery is in the
+             background when its process is killed. Started by the test only. -->
+        <activity
+            android:name=".LabActivity"
+            android:exported="false" />
+    </application>
+
+</manifest>

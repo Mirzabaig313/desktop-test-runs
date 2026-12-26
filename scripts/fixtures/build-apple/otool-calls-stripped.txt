@@ -1,0 +1,20 @@
+FramebindGallery:
+Contents of (__TEXT,__text) section
+0000000100530268	sub	sp, sp, #0x1f0
+000000010053026c	stp	x22, x21, [sp, #0x1c0]
+0000000100530368	bl	0x10057860c ; symbol stub for: _fstat
+000000010053036c	cmn	w0, #0x1
+00000001005341cc	sub	sp, sp, #0x1f0
+00000001005341d0	stp	x22, x21, [sp, #0x1c0]
+00000001005342a4	bl	0x10057860c ; symbol stub for: _fstat
+00000001005342a8	cmn	w0, #0x1
+00000001005539e0	stp	x28, x27, [sp, #-0x50]!
+00000001005539e4	stp	x24, x23, [sp, #0x10]
+0000000100553a78	bl	0x100534000
+0000000100553a7c	ldp	x20, x19, [sp, #0x40]
+FramebindGallery:
+Contents of (__TEXT,__text_cold) section
+0000000100577544	stp	x28, x27, [sp, #-0x60]!
+0000000100577548	stp	x20, x19, [sp, #0x40]
+000000010057768c	bl	0x100534000
+0000000100577690	ldr	x20, [sp, #0x10]

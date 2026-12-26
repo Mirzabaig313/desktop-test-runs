@@ -1,0 +1,116 @@
+framebind_gallery_apple framebind-gallery-apple v0.1.0 (/framebind/crates/framebind-gallery-apple)
+framebind_apple framebind-apple v0.1.0 (/framebind/crates/framebind-apple)
+accesskit accesskit v0.25.2
+uuid uuid v1.29.2
+accesskit_consumer accesskit_consumer v0.39.2
+accesskit accesskit v0.25.2 (*)
+hashbrown hashbrown v0.17.1
+foldhash foldhash v0.2.0
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core)
+accesskit accesskit v0.25.2 (*)
+framebind_layout framebind-layout v0.1.0 (/framebind/crates/framebind-layout)
+framebind_render framebind-render v0.1.0 (/framebind/crates/framebind-render)
+bytemuck bytemuck v1.25.2
+objc2 objc2 v0.6.5
+objc2_encode objc2-encode v4.1.0
+objc2_foundation objc2-foundation v0.3.2
+bitflags bitflags v2.13.2
+objc2 objc2 v0.6.5 (*)
+objc2_metal objc2-metal v0.3.2
+bitflags bitflags v2.13.2
+objc2 objc2 v0.6.5 (*)
+objc2_core_foundation objc2-core-foundation v0.3.2
+bitflags bitflags v2.13.2
+objc2 objc2 v0.6.5 (*)
+objc2_foundation objc2-foundation v0.3.2 (*)
+objc2_quartz_core objc2-quartz-core v0.3.2
+bitflags bitflags v2.13.2
+objc2 objc2 v0.6.5 (*)
+objc2_foundation objc2-foundation v0.3.2 (*)
+objc2_metal objc2-metal v0.3.2 (*)
+zeroize zeroize v1.9.1
+framebind_text framebind-text v0.1.0 (/framebind/crates/framebind-text)
+framebind_render framebind-render v0.1.0 (/framebind/crates/framebind-render) (*)
+harfrust harfrust v0.16.2
+bitflags bitflags v2.13.2
+bytemuck bytemuck v1.25.2
+read_fonts read-fonts v0.47.0
+bytemuck bytemuck v1.25.2
+foldhash foldhash v0.2.0
+font_types font-types v0.12.7
+bytemuck bytemuck v1.25.2
+once_cell once_cell v1.21.4
+smallvec smallvec v1.16.5
+yoke yoke v0.8.4
+stable_deref_trait stable_deref_trait v1.2.1
+zerofrom zerofrom v0.1.8
+smallvec smallvec v1.16.5
+yoke yoke v0.8.4 (*)
+read_fonts read-fonts v0.47.0 (*)
+rustybuzz rustybuzz v0.20.1
+bitflags bitflags v2.13.2
+bytemuck bytemuck v1.25.2
+core_maths core_maths v0.1.1
+libm libm v0.2.16
+log log v0.4.35
+smallvec smallvec v1.16.5
+ttf_parser ttf-parser v0.25.1
+core_maths core_maths v0.1.1 (*)
+unicode_bidi_mirroring unicode-bidi-mirroring v0.4.0
+unicode_ccc unicode-ccc v0.4.0
+unicode_properties unicode-properties v0.1.5
+unicode_script unicode-script v0.5.9
+swash swash v0.2.10
+skrifa skrifa v0.44.0
+bytemuck bytemuck v1.25.2
+read_fonts read-fonts v0.41.0
+bytemuck bytemuck v1.25.2
+font_types font-types v0.12.7 (*)
+once_cell once_cell v1.21.4
+yazi yazi v0.2.2
+zeno zeno v0.3.3
+ttf_parser ttf-parser v0.25.1 (*)
+unicode_linebreak unicode-linebreak v0.1.5
+unicode_segmentation unicode-segmentation v1.13.3
+zeno zeno v0.3.3
+zeroize zeroize v1.9.1
+zeroize zeroize v1.9.1
+framebind_host framebind-host v0.1.0 (/framebind/crates/framebind-host)
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core) (*)
+framebind_render framebind-render v0.1.0 (/framebind/crates/framebind-render) (*)
+framebind_text framebind-text v0.1.0 (/framebind/crates/framebind-text) (*)
+zeroize zeroize v1.9.1
+framebind_render framebind-render v0.1.0 (/framebind/crates/framebind-render) (*)
+framebind_text framebind-text v0.1.0 (/framebind/crates/framebind-text) (*)
+objc2 objc2 v0.6.5 (*)
+objc2_core_foundation objc2-core-foundation v0.3.2 (*)
+objc2_foundation objc2-foundation v0.3.2 (*)
+objc2_ui_kit objc2-ui-kit v0.3.2
+bitflags bitflags v2.13.2
+objc2 objc2 v0.6.5 (*)
+objc2_core_foundation objc2-core-foundation v0.3.2 (*)
+objc2_foundation objc2-foundation v0.3.2 (*)
+zeroize zeroize v1.9.1
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core) (*)
+framebind_gallery framebind-gallery v0.1.0 (/framebind/crates/framebind-gallery)
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core) (*)
+framebind_plugin_demo framebind-plugin-demo v0.1.0 (/framebind/plugins/demo/rust)
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core) (*)
+framebind_plugin_https framebind-plugin-https v0.1.0 (/framebind/plugins/https/rust)
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core) (*)
+zeroize zeroize v1.9.1
+framebind_plugin_live_update framebind-plugin-live-update v0.1.0 (/framebind/plugins/live-update/rust)
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core) (*)
+zeroize zeroize v1.9.1
+framebind_widget_pack_example framebind-widget-pack-example v0.1.0 (/framebind/examples/widget-pack)
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core) (*)
+framebind_plugin_demo framebind-plugin-demo v0.1.0 (/framebind/plugins/demo/rust) (*)
+framebind_widgets framebind-widgets v0.1.0 (/framebind/crates/framebind-widgets)
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core) (*)
+framebind_widgets framebind-widgets v0.1.0 (/framebind/crates/framebind-widgets) (*)
+unicode_segmentation unicode-segmentation v1.13.3
+zeroize zeroize v1.9.1
+framebind_look_glass framebind-look-glass v0.1.0 (/framebind/crates/framebind-look-glass)
+framebind_core framebind-core v0.1.0 (/framebind/crates/framebind-core) (*)
+framebind_widgets framebind-widgets v0.1.0 (/framebind/crates/framebind-widgets) (*)
+framebind_widgets framebind-widgets v0.1.0 (/framebind/crates/framebind-widgets) (*)

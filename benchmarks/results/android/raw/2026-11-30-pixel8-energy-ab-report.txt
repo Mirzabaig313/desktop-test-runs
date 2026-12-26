@@ -1,0 +1,44 @@
+Per arm: average power over the fling window (mW)
+       arm       app     round       GPU       CPU    memory   display       allbstats mAh
+         1         G         1       7.6     331.0     119.0     199.2    1496.9    0.0799
+         2        G0         1      12.2     319.5     114.0     199.9    1591.0    0.0912
+         3         C         1      15.1     417.4     134.3     199.2    1716.0    0.1850
+         4         F         1      15.4     305.9     119.5     197.7    1300.8    0.1650
+         5         F         1      16.0     304.2     119.4     197.6    1428.9    0.1710
+         6         C         1      14.1     317.3     116.2     199.8    1409.4    0.1910
+         7        G0         1      12.5     260.9     108.4     201.0    1244.3    0.0905
+         8         G         1       9.0     259.4     105.5     201.3    1362.7    0.0809
+         9         G         2       9.8     259.3     108.2     201.0    1275.6    0.0821
+        10        G0         2      12.7     266.6     108.6     200.5    1248.7    0.0897
+        11         C         2      13.7     309.6     114.7     199.4    1428.1    0.1880
+        12         F         2      14.7     310.8     117.7     197.1    1338.9    0.1650
+        13         F         2      15.2     308.6     118.3     197.5    1319.3    0.1710
+        14         C         2      14.1     314.2     115.9     200.3    1454.7    0.1880
+        15        G0         2      13.6     260.2     109.7     200.7    1278.8    0.0936
+        16         G         2       9.6     258.1     106.3     201.3    1238.7    0.0829
+
+Per app: median, then [smallest .. largest] over its arms (mW)
+G   n=4  GPU 9.3 [7.6 .. 9.8]   CPU 259.3 [258.1 .. 331.0]   memory 107.2 [105.5 .. 119.0]   display 201.2 [199.2 .. 201.3]   all 1319.2 [1238.7 .. 1496.9]
+G0  n=4  GPU 12.6 [12.2 .. 13.6]   CPU 263.7 [260.2 .. 319.5]   memory 109.1 [108.4 .. 114.0]   display 200.6 [199.9 .. 201.0]   all 1263.8 [1244.3 .. 1591.0]
+C   n=4  GPU 14.1 [13.7 .. 15.1]   CPU 315.8 [309.6 .. 417.4]   memory 116.1 [114.7 .. 134.3]   display 199.6 [199.2 .. 200.3]   all 1441.4 [1409.4 .. 1716.0]
+F   n=4  GPU 15.3 [14.7 .. 16.0]   CPU 307.2 [304.2 .. 310.8]   memory 118.9 [117.7 .. 119.5]   display 197.5 [197.1 .. 197.7]   all 1329.1 [1300.8 .. 1428.9]
+
+Differences: first minus second, medians (mW and percent of the second)
+G against C
+  GPU      -4.8 mW (-34.0%)  lower, beyond the spread
+  CPU      -56.4 mW (-17.9%)  inside the spread
+  memory   -8.8 mW (-7.6%)  inside the spread
+  display  +1.6 mW (+0.8%)  inside the spread
+  all      -122.2 mW (-8.5%)  inside the spread
+G against F
+  GPU      -6.0 mW (-39.2%)  lower, beyond the spread
+  CPU      -47.9 mW (-15.6%)  inside the spread
+  memory   -11.6 mW (-9.8%)  inside the spread
+  display  +3.6 mW (+1.8%)  higher, beyond the spread
+  all      -9.9 mW (-0.7%)  inside the spread
+G0 against G
+  GPU      +3.3 mW (+35.0%)  higher, beyond the spread
+  CPU      +4.4 mW (+1.7%)  inside the spread
+  memory   +1.9 mW (+1.8%)  inside the spread
+  display  -0.6 mW (-0.3%)  inside the spread
+  all      -55.4 mW (-4.2%)  inside the spread

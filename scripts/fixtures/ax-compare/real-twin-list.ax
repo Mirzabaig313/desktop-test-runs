@@ -1,0 +1,65 @@
+# ax-dump 1 pid=0
+# recorded with ax-dump from the installed SwiftUI twin on 2026-12-09, page list, read 10 s after launch (the pid and the walk line are dropped)
+0	AXApplication	-	-	-	Framebind SwiftUI Twin	-	-
+1	AXWindow	AXStandardWindow	AXRaise	203,138,1024,816	List	-	-
+2	AXGroup	iOSContentGroup	-	203,138,1024,816	-	-	-
+3	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+4	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+5	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+6	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+7	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	Sidebar	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,190,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,190,220,46	Home	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,236,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,236,220,46	List	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,282,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,282,220,46	Gestures	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,328,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,328,220,46	Motion	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,374,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,374,220,46	Text	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,420,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,420,220,46	Fields	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,466,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,466,220,46	Plugins	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,512,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,512,220,46	Drawing	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,558,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,558,220,46	Widgets	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,604,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,604,220,46	Lab	-	-
+4	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+5	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+6	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+7	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	459,198,235,13	10000 rows · tap a row, swipe one right to delete	-	-
+7	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu	203,219,1024,735	-	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,219,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,219,1024,72	Row 1	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,291,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,291,1024,72	Row 2	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,363,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,363,1024,72	Row 3	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,435,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,435,1024,72	Row 4	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,507,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,507,1024,72	Row 5	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,579,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,579,1024,72	Row 6	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,651,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,651,1024,72	Row 7	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,723,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,723,1024,72	Row 8	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,795,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,795,1024,72	Row 9	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,867,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,867,1024,72	Row 10	-	-
+8	AXGroup	-	AXCancel,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null)	203,939,1024,72	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollDownByPage,AXScrollToVisible,AXScrollUpByPage,AXShowMenu,Name:Delete Target:0x0 Selector:(null),Name:Delete Target:0x0 Selector:(null)	203,939,1024,72	Row 11	-	-
+2	AXToolbar	-	AXShowMenu	203,138,1024,52	-	-	-
+3	AXButton	-	AXPress	399,138,40,52	Sidebar	-	-
+2	AXButton	AXCloseButton	AXPress	221,156,16,16	-	-	-
+2	AXButton	AXFullScreenButton	AXPress,AXShowMenu,AXZoomWindow	267,156,16,16	-	-	-
+3	AXGroup	-	-	268,157,14,14	-	-	-
+2	AXButton	AXMinimizeButton	AXPress	244,156,16,16	-	-	-
+2	AXStaticText	-	AXPress	447,138,768,52	-	4	-
+1	AXMenuBar	-	AXCancel	0,0,1470,33	-	-	-

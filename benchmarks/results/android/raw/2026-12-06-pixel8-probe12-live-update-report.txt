@@ -1,0 +1,32 @@
+arm-01 G dev.framebind.gallery
+  probe: permission_before=1 permission_held=1 rehearsal_ok=1 rounds_done=20 completed=1
+  buttons after the rounds: start_moved=0 advance_moved=0
+  rounds: 20 traces
+  Start anchored on the marker in 20 rounds, on the clock stamp in 0, on neither in 0
+  Start, tap to post (ms): median 91.4, 90th percentile 96.5, n=20, missing 0  [75.2 .. 106.0]
+  Start, from the test's clock stamp (ms): median 91.6, 90th percentile 96.7, n=20, missing 0  [75.3 .. 106.3]
+  Start, CPU of the app's threads, tap to 1 s after the post (ms), rounds anchored on the marker: median 26.1, 90th percentile 34.3, n=20, missing 0  [9.3 .. 41.1]
+  Start, calls into the notification service in that window, rounds anchored on the marker: median 5.0, 90th percentile 5.0, n=20, missing 0  [5.0 .. 5.0]
+  Start, of them enqueueNotificationWithTag, rounds anchored on the marker: median 1.0, 90th percentile 1.0, n=20, missing 0  [1.0 .. 1.0]
+  Advance anchored on the marker in 20 rounds, on the clock stamp in 0, on neither in 0
+  Advance, tap to post (ms): median 86.3, 90th percentile 90.9, n=20, missing 0  [76.5 .. 101.4]
+  Advance, from the test's clock stamp (ms): median 86.6, 90th percentile 91.6, n=20, missing 0  [76.8 .. 101.9]
+  Advance, CPU of the app's threads, tap to 1 s after the post (ms), rounds anchored on the marker: median 19.2, 90th percentile 24.7, n=20, missing 0  [10.4 .. 30.2]
+  Advance, calls into the notification service in that window, rounds anchored on the marker: median 2.0, 90th percentile 2.0, n=20, missing 0  [2.0 .. 2.0]
+  Advance, of them enqueueNotificationWithTag, rounds anchored on the marker: median 1.0, 90th percentile 1.0, n=20, missing 0  [1.0 .. 1.0]
+arm-02 C dev.framebind.composetwin
+  probe: permission_before=1 permission_held=1 rehearsal_ok=1 rounds_done=20 completed=1
+  buttons after the rounds: start_moved=0 advance_moved=0
+  rounds: 20 traces
+  Start anchored on the marker in 20 rounds, on the clock stamp in 0, on neither in 0
+  Start, tap to post (ms): median 95.0, 90th percentile 100.5, n=20, missing 0  [81.1 .. 103.9]
+  Start, from the test's clock stamp (ms): median 95.2, 90th percentile 100.7, n=20, missing 0  [81.7 .. 104.1]
+  Start, CPU of the app's threads, tap to 1 s after the post (ms), rounds anchored on the marker: median 32.1, 90th percentile 35.2, n=20, missing 0  [27.0 .. 38.3]
+  Start, calls into the notification service in that window, rounds anchored on the marker: median 5.0, 90th percentile 5.0, n=20, missing 0  [5.0 .. 5.0]
+  Start, of them enqueueNotificationWithTag, rounds anchored on the marker: median 1.0, 90th percentile 1.0, n=20, missing 0  [1.0 .. 1.0]
+  Advance anchored on the marker in 20 rounds, on the clock stamp in 0, on neither in 0
+  Advance, tap to post (ms): median 84.8, 90th percentile 90.9, n=20, missing 0  [73.7 .. 102.1]
+  Advance, from the test's clock stamp (ms): median 85.1, 90th percentile 91.2, n=20, missing 0  [73.9 .. 102.5]
+  Advance, CPU of the app's threads, tap to 1 s after the post (ms), rounds anchored on the marker: median 32.3, 90th percentile 34.9, n=20, missing 0  [24.3 .. 36.5]
+  Advance, calls into the notification service in that window, rounds anchored on the marker: median 2.0, 90th percentile 2.0, n=20, missing 0  [2.0 .. 2.0]
+  Advance, of them enqueueNotificationWithTag, rounds anchored on the marker: median 1.0, 90th percentile 1.0, n=20, missing 0  [1.0 .. 1.0]

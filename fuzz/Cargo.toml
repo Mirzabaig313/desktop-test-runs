@@ -1,0 +1,141 @@
+[package]
+name = "framebind-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# Fuzz targets for the decoders of outside input (docs/guides/testing.md, "Fuzzing"). cargo-fuzz
+# builds this crate on the nightly in `rust-toolchain.toml` with `--cfg fuzzing`; the stable
+# workspace never builds it.
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = "=1.5.0"
+libfuzzer-sys = "=0.4.13"
+framebind-android = { path = "../crates/framebind-android" }
+framebind-core = { path = "../crates/framebind-core" }
+framebind-plugin-https = { path = "../plugins/https/rust" }
+framebind-plugin-file-picker = { path = "../plugins/file-picker/rust" }
+framebind-plugin-live-update = { path = "../plugins/live-update/rust" }
+framebind-text = { path = "../crates/framebind-text" }
+
+# The `image_io` target runs Apple's ImageIO decoder, which only the Mac has.
+[target.'cfg(target_os = "macos")'.dependencies]
+framebind-apple = { path = "../crates/framebind-apple" }
+
+# Its own workspace: nothing here reaches the framework's build, `cargo deny` or an APK.
+[workspace]
+
+[[bin]]
+name = "codec_reader"
+path = "fuzz_targets/codec_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fonts_xml"
+path = "fuzz_targets/fonts_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "colr"
+path = "fuzz_targets/colr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font_open"
+path = "fuzz_targets/font_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shape"
+path = "fuzz_targets/shape.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "outline"
+path = "fuzz_targets/outline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "strike_png"
+path = "fuzz_targets/strike_png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ime_edit"
+path = "fuzz_targets/ime_edit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_utf16"
+path = "fuzz_targets/decode_utf16.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "https_reply"
+path = "fuzz_targets/https_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_plan"
+path = "fuzz_targets/image_plan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_io"
+path = "fuzz_targets/image_io.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "https_request"
+path = "fuzz_targets/https_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "file_picker_reply"
+path = "fuzz_targets/file_picker_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "file_picker_request"
+path = "fuzz_targets/file_picker_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "live_update_show"
+path = "fuzz_targets/live_update_show.rs"
+test = false
+doc = false
+bench = false

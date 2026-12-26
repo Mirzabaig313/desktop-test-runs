@@ -1,0 +1,54 @@
+[package]
+name = "framebind-plugin-live-update-apple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The Live Updates plugin's platform half for Apple systems, for Framebind apps."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+
+# The system frameworks an Apple app links for this crate: a static library's own link line does not
+# reach the app's `swiftc` link.
+[package.metadata.framebind.apple]
+frameworks = ["UserNotifications"]
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-live-update = { path = "../rust", version = "=0.1.0" }
+# `unwind::drop_panic_payload`, for the callbacks and threads that catch a panic (guideline 53).
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2 = { workspace = true, features = ["alloc"] }
+objc2 = { workspace = true, features = ["std"] }
+objc2-foundation = { workspace = true, features = [
+    "std",
+    "block2",
+    "NSArray",
+    "NSBundle",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSError",
+    "NSObject",
+    "NSOperation",
+    "NSProcessInfo",
+    "NSSet",
+    "NSString",
+] }
+
+# `framebind-test` gives the tests the driver that runs a half as a host does and
+# `plugin::assert_no_logging`.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+# Real notifications in a small Mac app, which `tests/notices/run.sh` puts in a bundle and starts for
+# a person: run without its bundle it prints that it skipped.
+[[test]]
+name = "notices"
+path = "tests/notices/main.rs"
+harness = false
+
+[lints]
+workspace = true

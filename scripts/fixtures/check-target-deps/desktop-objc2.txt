@@ -1,0 +1,7 @@
+framebind-render v0.1.0 (/work/framebind/crates/framebind-render)
+├── ash v0.38.0
+├── objc2 v0.6.5
+│   └── objc2-encode v4.1.0
+├── some-block2-user v0.1.0
+│   └── block2 v0.6.2
+└── zeroize v1.9.1

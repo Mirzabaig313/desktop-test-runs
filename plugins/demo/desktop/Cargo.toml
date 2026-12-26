@@ -1,0 +1,24 @@
+[package]
+name = "framebind-plugin-demo-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The demo plugin's platform half for desktop systems, for Framebind apps."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-demo = { path = "../rust", version = "=0.1.0" }
+
+# The device's and the system's names, from the registry. Windows only.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Registry"] }
+
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+[lints]
+workspace = true

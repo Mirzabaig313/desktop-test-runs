@@ -1,0 +1,9 @@
+framebind-render v0.1.0 (/work/framebind/crates/framebind-render)
+├── ash v0.38.0
+│   └── libloading v0.8.9
+│       └── cfg-if v1.0.4
+├── wayland-client v0.31.15
+│   └── wayland-backend v0.3.17
+├── x11rb v0.14.0
+├── zbus feature "default"
+└── zeroize v1.9.1

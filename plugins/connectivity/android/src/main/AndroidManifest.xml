@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one permission the connectivity plugin uses, merged into the app's manifest, where the
+     app's allowlist (the `permission.*` keys of its `framebind-app.properties`) must name it.
+     ACCESS_NETWORK_STATE is granted at install, with no prompt; `getNetworkCapabilities` and
+     `registerDefaultNetworkCallback` need it. The plugin declares no component. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>

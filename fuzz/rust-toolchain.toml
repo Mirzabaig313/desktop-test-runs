@@ -1,0 +1,5 @@
+# The nightly cargo-fuzz needs (libFuzzer's coverage uses compiler flags only nightly has). Used
+# for `fuzz/` only: the framework's own toolchain is the one in ../rust-toolchain.toml.
+[toolchain]
+channel = "nightly-2026-11-15"
+profile = "minimal"

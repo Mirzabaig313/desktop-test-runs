@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The messages HostActivity shows when the app cannot start. An app may override any of
+         them with its own strings.xml (same name). -->
+    <string name="vulkan_unsupported">This phone\'s graphics driver is not supported yet.</string>
+    <string name="font_missing">Could not load the system font.</string>
+    <string name="app_failed">The app couldn\'t start on this phone.</string>
+</resources>

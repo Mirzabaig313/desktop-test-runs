@@ -1,0 +1,435 @@
+Per arm: average power over the fling window (mW)
+        arm        app      round        GPU        CPU     memory    display        all bstats mAh
+          1      floor          1        2.1      248.5       91.8      267.1     1372.7     0.0011
+          2          G          1       11.1      235.2       97.0      199.6     1177.9     0.0907
+          3         GF          1       14.4      218.7       89.8      206.9     1251.5     0.0812
+          4          C          1       16.6      280.5      104.8      197.7     1372.5     0.2000
+          5          F          1       17.6      268.8      104.5      195.3     1302.1     0.1800
+          6        GF0          1       33.5      230.7       93.1      206.9     1415.0     0.1570
+          7       rest          1        2.0      189.0       79.6      194.7     1036.0     0.0003
+          8       rest          2        2.0      174.6       76.0      195.0     1163.5     0.0004
+          9        GF0          2       34.0      220.4       91.2      206.1     1187.8     0.1590
+         10          F          2       18.0      266.5      106.4      195.0     1271.3     0.1800
+         11          C          2       16.2      269.7      103.8      197.7     1358.4     0.2000
+         12         GF          2       15.0      220.7       91.3      206.7     1153.2     0.0853
+         13          G          2       11.2      233.0       98.3      199.1     1332.0     0.0913
+         14      floor          2        2.1      176.2       77.3     1425.2     2265.0     0.0000
+
+Per app: median, then [smallest .. largest] over its arms (mW)
+floor n=2  GPU 2.1 [2.1 .. 2.1]   CPU 212.4 [176.2 .. 248.5]   memory 84.6 [77.3 .. 91.8]   display 846.2 [267.1 .. 1425.2]   all 1818.9 [1372.7 .. 2265.0]
+G   n=2  GPU 11.2 [11.1 .. 11.2]   CPU 234.1 [233.0 .. 235.2]   memory 97.7 [97.0 .. 98.3]   display 199.3 [199.1 .. 199.6]   all 1255.0 [1177.9 .. 1332.0]
+GF  n=2  GPU 14.7 [14.4 .. 15.0]   CPU 219.7 [218.7 .. 220.7]   memory 90.5 [89.8 .. 91.3]   display 206.8 [206.7 .. 206.9]   all 1202.4 [1153.2 .. 1251.5]
+C   n=2  GPU 16.4 [16.2 .. 16.6]   CPU 275.1 [269.7 .. 280.5]   memory 104.3 [103.8 .. 104.8]   display 197.7 [197.7 .. 197.7]   all 1365.5 [1358.4 .. 1372.5]
+F   n=2  GPU 17.8 [17.6 .. 18.0]   CPU 267.6 [266.5 .. 268.8]   memory 105.4 [104.5 .. 106.4]   display 195.1 [195.0 .. 195.3]   all 1286.7 [1271.3 .. 1302.1]
+GF0 n=2  GPU 33.8 [33.5 .. 34.0]   CPU 225.5 [220.4 .. 230.7]   memory 92.2 [91.2 .. 93.1]   display 206.5 [206.1 .. 206.9]   all 1301.4 [1187.8 .. 1415.0]
+rest n=2  GPU 2.0 [2.0 .. 2.0]   CPU 181.8 [174.6 .. 189.0]   memory 77.8 [76.0 .. 79.6]   display 194.9 [194.7 .. 195.0]   all 1099.7 [1036.0 .. 1163.5]
+
+Differences: first minus second, medians (mW and percent of the second)
+G against C
+  GPU      -5.2 mW (-31.9%)  lower, beyond the spread
+  CPU      -41.0 mW (-14.9%)  lower, beyond the spread
+  memory   -6.6 mW (-6.4%)  lower, beyond the spread
+  display  +1.6 mW (+0.8%)  higher, beyond the spread
+  all      -110.5 mW (-8.1%)  inside the spread
+G against F
+  GPU      -6.6 mW (-37.3%)  lower, beyond the spread
+  CPU      -33.6 mW (-12.5%)  lower, beyond the spread
+  memory   -7.8 mW (-7.4%)  lower, beyond the spread
+  display  +4.2 mW (+2.1%)  higher, beyond the spread
+  all      -31.7 mW (-2.5%)  inside the spread
+GF against GF0
+  GPU      -19.1 mW (-56.4%)  lower, beyond the spread
+  CPU      -5.9 mW (-2.6%)  inside the spread
+  memory   -1.6 mW (-1.8%)  inside the spread
+  display  +0.3 mW (+0.2%)  inside the spread
+  all      -99.0 mW (-7.6%)  inside the spread
+GF against G
+  GPU      +3.6 mW (+31.9%)  higher, beyond the spread
+  CPU      -14.4 mW (-6.1%)  lower, beyond the spread
+  memory   -7.1 mW (-7.3%)  lower, beyond the spread
+  display  +7.5 mW (+3.8%)  higher, beyond the spread
+  all      -52.6 mW (-4.2%)  inside the spread
+
+Floor: the lab app's empty activity in front, no input (2 arms), rail power in mW
+  GPU 2.1   CPU 212.4   memory 84.6   display 846.2   all 1818.9
+  CPU by cluster: little 129.4   mid 73.7   big 9.3   (spread of CPU: 72.3)
+
+CPU rails over the floor (mW), median over the app's arms: total, then little, mid, big
+  G     n=2  21.7   [10.5, 7.8, 3.4]
+  GF    n=2  7.3   [2.0, 1.5, 3.8]
+  C     n=2  62.7   [16.9, 37.4, 8.4]
+  F     n=2  55.2   [26.9, 21.3, 7.0]
+  GF0   n=2  13.1   [4.5, 3.4, 5.3]
+  rest  n=2  -30.6   [-21.7, -6.7, -2.2]
+
+CPU time per thread from /proc (median over the app's arms; % of one core over the window; top 8)
+  floor (n=2, 60.9 s)
+    app process: 45 ms (0.1%)
+      Jit thread pool       15 ms     0.0%
+      HeapTaskDaemon        10 ms     0.0%
+      Profile Saver         10 ms     0.0%
+      Instrumentation       10 ms     0.0%
+    surfaceflinger: 125 ms (0.2%)
+      binder:592_2          25 ms     0.0%
+      app                   25 ms     0.0%
+      surfaceflinger        25 ms     0.0%
+      binder:592_1          20 ms     0.0%
+      binder:592_3          10 ms     0.0%
+      mali-event-hand        5 ms     0.0%
+      RegSampIdle            5 ms     0.0%
+      TimerDispatch          5 ms     0.0%
+    system_server: 16535 ms (27.2%)
+      CachedAppOptimi     3525 ms     5.8%
+      binder:1666_2       1620 ms     2.7%
+      binder:1666_5       1535 ms     2.5%
+      AlarmManager        1235 ms     2.0%
+      ConnectivitySer     1195 ms     2.0%
+      binder:1666_F        810 ms     1.3%
+      binder:1666_11       780 ms     1.3%
+      system_server        545 ms     0.9%
+  G (n=2, 60.8 s)
+    app process: 5470 ms (9.0%)
+      amebind.gallery     2245 ms     3.7%
+      Thread-2            1995 ms     3.3%
+      mali-event-hand      490 ms     0.8%
+      binder:9618_4        110 ms     0.2%
+      framebind-rende      105 ms     0.2%
+      binder:9618_3        100 ms     0.2%
+      binder:27539_1        90 ms     0.1%
+      binder:27539_2        90 ms     0.1%
+    surfaceflinger: 7865 ms (12.9%)
+      surfaceflinger      3600 ms     5.9%
+      binder:592_1         660 ms     1.1%
+      RenderEngine         640 ms     1.1%
+      binder:592_3         540 ms     0.9%
+      BckgrndExec HP       495 ms     0.8%
+      app                  385 ms     0.6%
+      TimerDispatch        300 ms     0.5%
+      RegionSampling       295 ms     0.5%
+    system_server: 11280 ms (18.6%)
+      CachedAppOptimi     2480 ms     4.1%
+      binder:1666_14      1155 ms     1.9%
+      ConnectivitySer     1125 ms     1.9%
+      binder:1666_E        850 ms     1.4%
+      binder:1666_4        845 ms     1.4%
+      binder:1666_19       745 ms     1.2%
+      binder:1666_A        675 ms     1.1%
+      binder:1666_5        630 ms     1.0%
+  GF (n=2, 60.8 s)
+    app process: 3485 ms (5.7%)
+      Thread-2            1350 ms     2.2%
+      amebind.gallery     1270 ms     2.1%
+      mali-event-hand      350 ms     0.6%
+      binder:8008_4         95 ms     0.2%
+      binder:28597_2        85 ms     0.1%
+      binder:28597_3        70 ms     0.1%
+      binder:8008_3         70 ms     0.1%
+      binder:28597_1        65 ms     0.1%
+    surfaceflinger: 6760 ms (11.1%)
+      surfaceflinger      2765 ms     4.5%
+      RenderEngine         625 ms     1.0%
+      app                  445 ms     0.7%
+      binder:592_2         410 ms     0.7%
+      binder:592_5         405 ms     0.7%
+      BckgrndExec HP       355 ms     0.6%
+      binder:592_3         305 ms     0.5%
+      RegionSampling       305 ms     0.5%
+    system_server: 12015 ms (19.7%)
+      CachedAppOptimi     2210 ms     3.6%
+      binder:1666_1E      1765 ms     2.9%
+      binder:1666_5       1160 ms     1.9%
+      ConnectivitySer     1095 ms     1.8%
+      InputDispatcher      920 ms     1.5%
+      binder:1666_12       810 ms     1.3%
+      binder:1666_E        800 ms     1.3%
+      binder:1666_4        770 ms     1.3%
+  C (n=2, 60.8 s)
+    app process: 8535 ms (14.0%)
+      ind.composetwin     4085 ms     6.7%
+      RenderThread        1620 ms     2.7%
+      Jit thread pool     1270 ms     2.1%
+      mali-event-hand      410 ms     0.7%
+      FrameMetrics         220 ms     0.4%
+      binder:5616_2        215 ms     0.4%
+      binder:29666_2       155 ms     0.3%
+      binder:29666_1       140 ms     0.2%
+    surfaceflinger: 8330 ms (13.7%)
+      surfaceflinger      4020 ms     6.6%
+      RenderEngine         645 ms     1.1%
+      binder:592_1         510 ms     0.8%
+      BckgrndExec HP       495 ms     0.8%
+      app                  405 ms     0.7%
+      binder:592_5         380 ms     0.6%
+      TimerDispatch        310 ms     0.5%
+      binder:592_3         305 ms     0.5%
+    system_server: 10835 ms (17.8%)
+      CachedAppOptimi     2325 ms     3.8%
+      binder:1666_1E      1200 ms     2.0%
+      ConnectivitySer     1145 ms     1.9%
+      binder:1666_E       1115 ms     1.8%
+      binder:1666_C        820 ms     1.3%
+      binder:1666_18       750 ms     1.2%
+      binder:1666_B        650 ms     1.1%
+      binder:1666_19       530 ms     0.9%
+  F (n=2, 60.9 s)
+    app process: 9500 ms (15.6%)
+      ind.fluttertwin     4660 ms     7.6%
+      1.raster            3000 ms     4.9%
+      mali-event-hand      645 ms     1.1%
+      binder:4472_3        230 ms     0.4%
+      IplrVkResMgr         200 ms     0.3%
+      binder:30754_3       135 ms     0.2%
+      binder:30754_4       110 ms     0.2%
+      binder:30754_2       110 ms     0.2%
+    surfaceflinger: 10385 ms (17.0%)
+      surfaceflinger      4960 ms     8.1%
+      RenderEngine         905 ms     1.5%
+      binder:592_1         900 ms     1.5%
+      BckgrndExec HP       630 ms     1.0%
+      binder:592_3         570 ms     0.9%
+      app                  445 ms     0.7%
+      RegionSampling       380 ms     0.6%
+      binder:592_5         365 ms     0.6%
+    system_server: 10070 ms (16.5%)
+      CachedAppOptimi     1995 ms     3.3%
+      binder:1666_12      1475 ms     2.4%
+      binder:1666_17      1100 ms     1.8%
+      ConnectivitySer      950 ms     1.6%
+      binder:1666_1B       865 ms     1.4%
+      binder:1666_1A       815 ms     1.3%
+      binder:1666_7        785 ms     1.3%
+      binder:1666_9        450 ms     0.7%
+  GF0 (n=2, 60.9 s)
+    app process: 3540 ms (5.8%)
+      Thread-2            1360 ms     2.2%
+      amebind.gallery     1320 ms     2.2%
+      mali-event-hand      380 ms     0.6%
+      binder:3433_2        105 ms     0.2%
+      binder:31830_4        90 ms     0.1%
+      binder:3433_1         85 ms     0.1%
+      binder:31830_3        80 ms     0.1%
+      binder:3433_4         55 ms     0.1%
+    surfaceflinger: 7095 ms (11.7%)
+      surfaceflinger      2925 ms     4.8%
+      RenderEngine         650 ms     1.1%
+      binder:592_4         490 ms     0.8%
+      app                  455 ms     0.7%
+      binder:592_3         455 ms     0.7%
+      BckgrndExec HP       380 ms     0.6%
+      binder:592_2         365 ms     0.6%
+      RegionSampling       325 ms     0.5%
+    system_server: 11995 ms (19.7%)
+      CachedAppOptimi     2075 ms     3.4%
+      binder:1666_1A      1360 ms     2.2%
+      binder:1666_F       1280 ms     2.1%
+      binder:1666_A       1135 ms     1.9%
+      ConnectivitySer     1045 ms     1.7%
+      binder:1666_12       955 ms     1.6%
+      InputDispatcher      950 ms     1.6%
+      binder:1666_1F       930 ms     1.5%
+  rest (n=2, 60.9 s)
+    app process: 20 ms (0.0%)
+      HeapTaskDaemon        20 ms     0.0%
+    surfaceflinger: 85 ms (0.1%)
+      surfaceflinger        20 ms     0.0%
+      app                   20 ms     0.0%
+      binder:592_3          20 ms     0.0%
+      binder:592_5          10 ms     0.0%
+      binder:592_1           5 ms     0.0%
+      mali-event-hand        5 ms     0.0%
+      TimerDispatch          5 ms     0.0%
+    system_server: 11590 ms (19.0%)
+      CachedAppOptimi     3075 ms     5.0%
+      binder:1666_1C      1480 ms     2.4%
+      binder:1666_11      1260 ms     2.1%
+      ConnectivitySer     1210 ms     2.0%
+      binder:1666_D       1070 ms     1.8%
+      binder:1666_3        950 ms     1.6%
+      binder:1666_1D       830 ms     1.4%
+      binder:1666_18       300 ms     0.5%
+
+Core clusters from /proc/stat and time_in_state (median over the app's arms): busy share, average MHz
+  floor little 24.4% 590 MHz   mid 7.8% 1578 MHz   big 6.7% 522 MHz
+  G     little 29.1% 648 MHz   mid 8.3% 1578 MHz   big 9.6% 522 MHz
+  GF    little 26.6% 635 MHz   mid 8.0% 1578 MHz   big 9.5% 527 MHz
+  C     little 28.9% 651 MHz   mid 10.5% 1588 MHz   big 9.4% 590 MHz
+  F     little 31.5% 693 MHz   mid 9.7% 1578 MHz   big 11.5% 536 MHz
+  GF0   little 27.2% 638 MHz   mid 8.3% 1577 MHz   big 11.0% 530 MHz
+  rest  little 19.2% 540 MHz   mid 7.4% 1577 MHz   big 5.5% 517 MHz
+
+Threads by core cluster and average frequency from the sched trace (median over the app's arms; ms inside the traced part of the window)
+  floor (n=2, traced 54.0 s of the window; clusters little, mid, big)
+    system_server CachedAppOptimi    2724      0      0 ms    724 MHz
+    system_server binder:1666_2       360   1234      0 ms   1369 MHz
+    system_server binder:1666_5       296    989      0 ms   1393 MHz
+    system_server ConnectivitySer    1072     23      0 ms    762 MHz
+    system_server binder:1666_F       293    450      0 ms   1317 MHz
+    system_server binder:1666_11      242    498      0 ms   1438 MHz
+    system_server binder:1666_8        44    319      0 ms   1466 MHz
+    system_server binder:1666_15      202    146      0 ms   1306 MHz
+    system_server ActivityManager     230      3      0 ms    633 MHz
+    system_server binder:1666_D        62    157      0 ms   1284 MHz
+    system_server binder:1666_1E       21    189      0 ms   1482 MHz
+    system_server WifiHandlerThre     192      3      0 ms    614 MHz
+    system_server batterystats-ha     142      8      0 ms    806 MHz
+    system_server binder:1666_9        65     75      0 ms   1190 MHz
+    system_server NetworkStats        134      4      0 ms    484 MHz
+    system_server binder:1666_17       52     67      0 ms   1215 MHz
+    system_server binder:1666_18       27     88      0 ms   1312 MHz
+    system_server binder:1666_19       56     58      0 ms   1428 MHz
+    system_server binder:1666_A        40     64      0 ms   1438 MHz
+    system_server android.ui           94      2      0 ms    743 MHz
+    system_server binder:1666_E        51     25      0 ms   1294 MHz
+    system_server AlarmManager         76      0      0 ms    610 MHz
+    system_server android.bg           75      0      0 ms    584 MHz
+    system_server eduling.default      74      0      0 ms    651 MHz
+  G (n=2, traced 35.5 s of the window; clusters little, mid, big)
+    system_server CachedAppOptimi    1296      0      0 ms    800 MHz
+    app           Thread-2           1151    112      1 ms    915 MHz
+    system_server binder:1666_14      179    565      0 ms   1370 MHz
+    system_server ConnectivitySer     619     41      0 ms    869 MHz
+    system_server binder:1666_5        87    504      0 ms   1445 MHz
+    system_server binder:1666_4       135    419      0 ms   1377 MHz
+    system_server binder:1666_19       80    435      0 ms   1441 MHz
+    system_server binder:1666_E        74    356      0 ms   1433 MHz
+    system_server binder:1666_10       69    344      0 ms   1462 MHz
+    surfaceflinger RenderEngine        303     62      0 ms   1068 MHz
+    surfaceflinger binder:592_1        277     81      0 ms    972 MHz
+    app           mali-event-hand     272     36      1 ms    920 MHz
+    surfaceflinger BckgrndExec HP      230     37      0 ms    958 MHz
+    surfaceflinger app                 180     33      0 ms    920 MHz
+    surfaceflinger binder:592_3        160     48      0 ms    981 MHz
+    surfaceflinger binder:592_4        160     39      0 ms    944 MHz
+    system_server InputDispatcher     161     34      0 ms   1030 MHz
+    surfaceflinger TimerDispatch       183      6      0 ms    785 MHz
+    surfaceflinger RegionSampling      177      2      3 ms    857 MHz
+    system_server HeapTaskDaemon       61     81      0 ms   1520 MHz
+    system_server WifiHandlerThre     117      4      0 ms    601 MHz
+    system_server ActivityManager     113      5      0 ms    770 MHz
+    surfaceflinger mali-event-hand     105      8      0 ms    881 MHz
+    surfaceflinger binder:592_2         85     23      0 ms    963 MHz
+  GF (n=2, traced 39.5 s of the window; clusters little, mid, big)
+    system_server CachedAppOptimi    1513      0      0 ms    825 MHz
+    system_server binder:1666_1E      237   1012      0 ms   1428 MHz
+    app           Thread-2            844    102      2 ms    861 MHz
+    system_server ConnectivitySer     757     32      0 ms    873 MHz
+    system_server binder:1666_5       139    620      0 ms   1433 MHz
+    system_server InputDispatcher     502     99      0 ms    953 MHz
+    system_server binder:1666_E       126    345      0 ms   1341 MHz
+    system_server binder:1666_4        90    331      0 ms   1412 MHz
+    surfaceflinger RenderEngine        337     75      0 ms   1048 MHz
+    system_server binder:1666_11       28    377      0 ms   1516 MHz
+    surfaceflinger binder:592_2        232     56      0 ms    913 MHz
+    system_server binder:1666_12       49    239      0 ms   1439 MHz
+    surfaceflinger app                 214     47      0 ms    901 MHz
+    surfaceflinger binder:592_5        198     51      0 ms    941 MHz
+    app           mali-event-hand     223     20      1 ms    832 MHz
+    surfaceflinger BckgrndExec HP      192     20      0 ms    900 MHz
+    surfaceflinger RegionSampling      203      4      3 ms    812 MHz
+    system_server android.ui          168     29      0 ms    950 MHz
+    system_server binder:1666_15       37    160      0 ms   1424 MHz
+    surfaceflinger TimerDispatch       185      7      0 ms    762 MHz
+    surfaceflinger binder:592_3        126     27      0 ms    932 MHz
+    surfaceflinger mali-event-hand     123      9      0 ms    847 MHz
+    surfaceflinger binder:592_1        104     25      0 ms    867 MHz
+    system_server WifiHandlerThre     123      3      0 ms    668 MHz
+  C (n=2, traced 33.5 s of the window; clusters little, mid, big)
+    system_server CachedAppOptimi    1123      0      0 ms    783 MHz
+    app           RenderThread          3    774     46 ms   1610 MHz
+    system_server ConnectivitySer     656     32      0 ms    881 MHz
+    system_server binder:1666_1E      109    483      0 ms   1465 MHz
+    app           Jit thread pool     489     53     30 ms    982 MHz
+    system_server binder:1666_18      103    384      0 ms   1439 MHz
+    system_server binder:1666_E        69    398      0 ms   1469 MHz
+    system_server binder:1666_C        62    372      0 ms   1494 MHz
+    system_server binder:1666_B        51    362      0 ms   1524 MHz
+    system_server binder:1666_9       200    213      0 ms   1230 MHz
+    surfaceflinger RenderEngine        295     48      0 ms   1019 MHz
+    surfaceflinger binder:592_1        217     48      0 ms    961 MHz
+    surfaceflinger BckgrndExec HP      233     29      0 ms    931 MHz
+    surfaceflinger binder:592_5        212     50      0 ms    950 MHz
+    app           mali-event-hand     195     44      1 ms    979 MHz
+    surfaceflinger app                 183     36      0 ms    934 MHz
+    system_server binder:1666_4        26    167      0 ms   1497 MHz
+    surfaceflinger TimerDispatch       169     10      0 ms    802 MHz
+    surfaceflinger RegionSampling      160      4      3 ms    848 MHz
+    surfaceflinger binder:592_3        131     32      0 ms    966 MHz
+    system_server InputDispatcher      88     59      0 ms   1162 MHz
+    app           FrameMetrics        125      5      1 ms    833 MHz
+    surfaceflinger binder:592_2        101     28      0 ms    999 MHz
+    system_server binder:1666_19       49     68      0 ms   1219 MHz
+  F (n=2, traced 30.8 s of the window; clusters little, mid, big)
+    app           1.raster              0    822    604 ms   1135 MHz
+    system_server binder:1666_17      169    760      0 ms   1432 MHz
+    system_server CachedAppOptimi     777      0      0 ms    867 MHz
+    system_server binder:1666_7       214    470      0 ms   1319 MHz
+    surfaceflinger binder:592_1        489     88      0 ms    942 MHz
+    system_server binder:1666_12      130    386      0 ms   1406 MHz
+    surfaceflinger RenderEngine        401     65      0 ms   1045 MHz
+    system_server ConnectivitySer     391     56      0 ms    893 MHz
+    system_server binder:1666_1A       66    361      0 ms   1478 MHz
+    system_server binder:1666_9        61    242      0 ms   1424 MHz
+    surfaceflinger BckgrndExec HP      255     42      0 ms    982 MHz
+    app           DartWorker          153     98      6 ms   1264 MHz
+    surfaceflinger app                 183     33      0 ms    938 MHz
+    surfaceflinger RegionSampling      205      5      3 ms    877 MHz
+    app           mali-event-hand       0    201      6 ms   1544 MHz
+    surfaceflinger TimerDispatch       187     10      0 ms    824 MHz
+    surfaceflinger binder:592_3        123     24      0 ms    949 MHz
+    surfaceflinger mali-event-hand     137      8      0 ms    896 MHz
+    surfaceflinger binder:592_2        124     19      0 ms    907 MHz
+    system_server InputDispatcher     110     28      0 ms    949 MHz
+    surfaceflinger binder:592_5        105     23      0 ms    954 MHz
+    app           IplrVkResMgr        124      0      0 ms    888 MHz
+    system_server WifiHandlerThre     107      0      0 ms    675 MHz
+    surfaceflinger mali-cpu-comman      67     35      0 ms   1091 MHz
+  GF0 (n=2, traced 37.9 s of the window; clusters little, mid, big)
+    system_server CachedAppOptimi    1227      0      0 ms    871 MHz
+    app           Thread-2            773    123      3 ms    872 MHz
+    system_server binder:1666_1A      271    535      0 ms   1331 MHz
+    system_server binder:1666_F        96    640      0 ms   1477 MHz
+    system_server binder:1666_12      140    583      0 ms   1406 MHz
+    system_server ConnectivitySer     636     60      0 ms    930 MHz
+    system_server binder:1666_A       205    482      0 ms   1456 MHz
+    system_server InputDispatcher     491     87      0 ms    948 MHz
+    system_server binder:1666_1F      153    341      0 ms   1321 MHz
+    surfaceflinger RenderEngine        322     73      0 ms   1051 MHz
+    system_server binder:1666_17       72    317      0 ms   1435 MHz
+    surfaceflinger binder:592_4        228     54      0 ms    915 MHz
+    surfaceflinger app                 209     45      0 ms    904 MHz
+    app           mali-event-hand     226     23      1 ms    821 MHz
+    surfaceflinger binder:592_2        178     48      0 ms    933 MHz
+    surfaceflinger BckgrndExec HP      194     18      0 ms    900 MHz
+    surfaceflinger binder:592_3        172     39      0 ms    921 MHz
+    surfaceflinger RegionSampling      197      3      4 ms    813 MHz
+    surfaceflinger TimerDispatch       178      8      0 ms    767 MHz
+    system_server android.ui          156     29      0 ms    954 MHz
+    system_server WifiHandlerThre     135      0      0 ms    619 MHz
+    surfaceflinger mali-event-hand     119      8      0 ms    839 MHz
+    surfaceflinger binder:592_5         94     24      0 ms    919 MHz
+    surfaceflinger mali-cpu-comman      60     28      0 ms   1039 MHz
+  rest (n=2, traced 60.0 s of the window; clusters little, mid, big)
+    system_server CachedAppOptimi    3088      0      0 ms    767 MHz
+    system_server binder:1666_1C      158   1272      0 ms   1483 MHz
+    system_server ConnectivitySer    1188     50      0 ms    817 MHz
+    system_server binder:1666_11      314    862      0 ms   1346 MHz
+    system_server binder:1666_D       208    831      0 ms   1404 MHz
+    system_server binder:1666_3       171    723      0 ms   1412 MHz
+    system_server binder:1666_1D      130    635      0 ms   1440 MHz
+    system_server binder:1666_18       60    225      0 ms   1205 MHz
+    system_server ActivityManager     200      6      0 ms    677 MHz
+    system_server WifiHandlerThre     202      3      0 ms    611 MHz
+    system_server NetworkStats        160      7      0 ms    513 MHz
+    system_server batterystats-ha      91      0      0 ms    698 MHz
+    system_server binder:1666_7        40     46      0 ms   1180 MHz
+    system_server HeapTaskDaemon       37     37      0 ms   1288 MHz
+    system_server socket_writer_q      55      0      0 ms    645 MHz
+    system_server eduling.default      40      0      0 ms    630 MHz
+    system_server android.ui           33      0      0 ms    675 MHz
+    system_server SensorService        31      0      0 ms    526 MHz
+    system_server binder:1666_2         6     17      0 ms   1356 MHz
+    app           HeapTaskDaemon       13     10      0 ms   1216 MHz
+    system_server pool-610-thread      22      0      0 ms    634 MHz
+    system_server pool-611-thread      21      0      0 ms    616 MHz
+    system_server OomAdjuster          20      0      0 ms    651 MHz
+    system_server ReferenceQueueD      19      0      0 ms    632 MHz

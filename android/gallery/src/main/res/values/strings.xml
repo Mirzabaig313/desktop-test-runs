@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Framebind Gallery</string>
+    <!-- Overrides the host's generic message (android/host). -->
+    <string name="app_failed">The gallery couldn\'t start on this phone.</string>
+</resources>

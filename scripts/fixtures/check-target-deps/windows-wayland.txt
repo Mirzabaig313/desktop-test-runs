@@ -1,0 +1,6 @@
+framebind-render v0.1.0 (/work/framebind/crates/framebind-render)
+├── ash v0.38.0
+├── wayland-client v0.31.15
+│   └── wayland-backend v0.3.17
+├── wayland-protocols feature "staging"
+└── zeroize v1.9.1

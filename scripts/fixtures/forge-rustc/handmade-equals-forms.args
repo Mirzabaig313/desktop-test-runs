@@ -1,0 +1,9 @@
+--crate-name=equals_forms
+--edition=2024
+src/lib.rs
+--crate-type=rlib
+--emit=dep-info,metadata,link
+-Cmetadata=0123456789abcdef
+--out-dir
+/target/aarch64-apple-ios-sim/release/deps
+--target=aarch64-apple-ios-sim

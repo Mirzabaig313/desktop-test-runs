@@ -1,0 +1,86 @@
+# ax-dump 1 pid=0
+# recorded with ax-dump from the installed SwiftUI twin on 2026-12-09, page home, read 10 s after launch (the pid and the walk line are dropped)
+0	AXApplication	-	-	-	Framebind SwiftUI Twin	-	-
+1	AXWindow	AXStandardWindow	AXRaise	203,138,1024,816	Home	-	-
+2	AXGroup	iOSContentGroup	-	203,138,1024,816	-	-	-
+3	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+4	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+5	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+6	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	-	-	-
+7	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,240,816	Sidebar	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,190,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,190,220,46	Home	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,236,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,236,220,46	List	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,282,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,282,220,46	Gestures	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,328,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,328,220,46	Motion	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,374,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,374,220,46	Text	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,420,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,420,220,46	Fields	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,466,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,466,220,46	Plugins	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,512,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,512,220,46	Drawing	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,558,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,558,220,46	Widgets	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	213,604,220,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	213,604,220,46	Lab	-	-
+4	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+5	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+6	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+7	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	203,138,1024,816	-	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,225,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,231,110,21	Widget gallery	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,252,289,13	Scrolling, gestures, motion, text, fields, plugins and drawing	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	463,289,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,295,40,16	Pages	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1074,296,113,13	each has a Back button	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,317,744,46	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,328,46,24	List	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	537,328,79,24	Gestures	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	624,328,66,24	Motion	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	698,328,50,24	Text	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	756,328,60,24	Fields	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	824,328,69,24	Plugins	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	900,328,74,24	Drawing	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	982,328,74,24	Widgets	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1064,328,47,24	Lab	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	463,380,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,386,53,16	Counter	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1096,388,92,13	a signal, no rebuild	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,408,744,46	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,421,11,21	0	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1082,419,39,24	+1	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1129,419,59,24	Reset	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	463,472,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,478,51,16	Buttons	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1105,479,82,13	tapped: none yet	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,500,744,46	-	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,511,57,24	Filled	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	548,511,57,24	Tonal	-	-
+9	AXButton	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	612,515,26,16	Text	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,581,744,114	-	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,582,57,21	Title 22	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,606,76,16	Headline 18	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,626,645,32	Body 16: a longer sentence wraps onto the next line when it reaches the edge of the card, and breaks only between words.	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,662,44,14	Label 14	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,680,472,13	Caption 12, cut to one line: whatever does not fit at the end of this line is replaced with an ellipsis.	-	-
+8	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	463,712,744,28	-	-	-
+9	AXHeading	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,718,45,16	Theme	-	-
+9	AXStaticText	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	1058,719,129,13	system dark, showing dark	-	-
+8	AXGroup	-	AXCancel,AXScrollToVisible,AXShowMenu	463,740,744,46	-	-	-
+9	AXTabGroup	-	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,747,704,31	-	-	-
+10	AXRadioButton	AXTabButton	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	483,747,235,32	Follow system	#	-
+10	AXRadioButton	AXTabButton	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	718,747,235,32	Light	#	-
+10	AXRadioButton	AXTabButton	AXCancel,AXPress,AXScrollToVisible,AXShowMenu	952,747,235,32	Dark	#	-
+2	AXToolbar	-	AXShowMenu	203,138,1024,52	-	-	-
+3	AXButton	-	AXPress	399,138,40,52	Sidebar	-	-
+2	AXButton	AXCloseButton	AXPress	221,156,16,16	-	-	-
+2	AXButton	AXFullScreenButton	AXPress,AXShowMenu,AXZoomWindow	267,156,16,16	-	-	-
+3	AXGroup	-	-	268,157,14,14	-	-	-
+2	AXButton	AXMinimizeButton	AXPress	244,156,16,16	-	-	-
+2	AXStaticText	-	AXPress	447,138,768,52	-	4	-
+1	AXMenuBar	-	AXCancel	0,0,1470,33	-	-	-

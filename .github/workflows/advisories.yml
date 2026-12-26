@@ -1,0 +1,48 @@
+# Once a day: has a crate of Cargo.lock been reported as unsafe, or withdrawn, since the last commit?
+# The rules of this folder are at the top of ci.yml.
+name: advisories
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: advisories
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  advisories:
+    name: RustSec advisories
+    # Not in a fork.
+    if: ${{ github.repository == 'Framebind/Framebind' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny
+        env:
+          CARGO_DENY_VERSION: 0.20.2
+          CARGO_DENY_SHA256: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -sSfL -o cargo-deny.tar.gz \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/cargo-deny-$CARGO_DENY_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$CARGO_DENY_SHA256  cargo-deny.tar.gz" | sha256sum --check --strict
+          mkdir tools
+          tar -xzf cargo-deny.tar.gz --strip-components 1 -C tools
+          echo "$PWD/tools" >>"$GITHUB_PATH"
+
+      - name: Advisories
+        run: cargo deny --locked check advisories

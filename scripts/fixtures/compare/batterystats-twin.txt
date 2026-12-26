@@ -1,0 +1,5 @@
+  Estimated power use (mAh):
+    Capacity: 6500, Computed drain: 3282, actual drain: 3282
+  UID u0a542: 0.891 fg: 0.225 (1m 50s 330ms) bg: 0.00934 cached: 0.657 (20m 24s 822ms)
+      cpu=0.891 (34s 739ms) cpu:fg=0.225 (9s 468ms) cpu:bg=0.00934 (157ms) cpu:cached=0.657 (25s 114ms)
+      (not on battery, screen on) cpu=0.891 (34s 739ms) cpu:fg=0.225 (9s 468ms) cpu:bg=0.00934 (157ms) cpu:cached=0.657 (25s 114ms)

@@ -1,0 +1,2 @@
+memlock_kib=unlimited
+metal=apple9

@@ -1,0 +1,14 @@
+### awake
+POWER MANAGER (dumpsys power)
+Power Manager State:
+  mDirty=0x0
+  mWakefulness=Awake
+  mWakefulnessChanging=false
+### asleep
+Power Manager State:
+  mWakefulness=Asleep
+  mWakefulnessChanging=false
+### dreaming
+Power Manager State:
+  mWakefulness=Dreaming
+  mWakefulnessChanging=false

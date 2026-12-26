@@ -1,0 +1,11 @@
+date	app	variant	run	scenario	measure	value	unit	model	android	app_version	commit	compile_filter	thermal_before	battery	brightness	font_scale	display	theme	accessibility	time	os_build	invocation
+2026-11-20	gallery	release	1	size	size_total_bytes	5009601	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828
+2026-11-20	gallery	release	1	size	size_lib_bytes	4906952	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828
+2026-11-20	gallery	release	1	size	size_lib_uncompressed_bytes	4906952	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828
+2026-11-20	gallery	release	1	size	size_dex_bytes	73016	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828
+2026-11-20	gallery	release	1	size	size_res_bytes	1653	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828
+2026-11-20	flutter	release	1	size	size_total_bytes	15236093	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828
+2026-11-20	flutter	release	1	size	size_lib_bytes	14820744	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828
+2026-11-20	flutter	release	1	size	size_lib_uncompressed_bytes	14820744	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828
+2026-11-20	flutter	release	1	size	size_dex_bytes	241239	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828
+2026-11-20	flutter	release	1	size	size_res_bytes	6897	bytes															20261120-r-gallery:a76001120156-flutter:e27005256828

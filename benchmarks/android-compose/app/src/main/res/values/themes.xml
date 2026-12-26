@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- As the twin's Theme.NativeTwin: DayNight with no action bar, plus the theme's
+         background in the starting window. Compose draws everything after that. -->
+    <style name="Theme.ComposeTwin" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+</resources>

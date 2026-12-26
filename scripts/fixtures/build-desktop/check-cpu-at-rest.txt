@@ -1,0 +1,4 @@
+fonts=24
+vulkan=1.3 cpu=1
+presented=1
+rest_frames=0 rest_cpu_ticks=3

@@ -1,0 +1,181 @@
+Per arm: average power over the fling window (mW)
+        arm        app      round        GPU        CPU     memory    display        all bstats mAh
+          1         S6          1       15.9      335.8      121.1      199.9     1454.2     0.0557
+          2         S7          1       13.3      226.2       95.8      314.1     1556.1     0.0547
+          3       rest          1        0.9      173.6       77.2      244.4      949.6     0.0004
+          4         S7          2       13.7      230.2       99.8      312.9     1404.1     0.0549
+          5       rest          2        0.8      169.4       76.2      245.3     1365.9     0.0003
+          6         S6          2       14.5      233.4      101.9      258.1     1114.8     0.0558
+          7         S7          3       14.0      219.9       96.9      313.1     1382.7     0.0552
+          8         S6          3       15.0      244.3      100.3      257.5     1535.7     0.0562
+
+Per app: median, then [smallest .. largest] over its arms (mW)
+S6  n=3  GPU 15.0 [14.5 .. 15.9]   CPU 244.3 [233.4 .. 335.8]   memory 101.9 [100.3 .. 121.1]   display 257.5 [199.9 .. 258.1]   all 1454.2 [1114.8 .. 1535.7]
+S7  n=3  GPU 13.7 [13.3 .. 14.0]   CPU 226.2 [219.9 .. 230.2]   memory 96.9 [95.8 .. 99.8]   display 313.1 [312.9 .. 314.1]   all 1404.1 [1382.7 .. 1556.1]
+rest n=2  GPU 0.8 [0.8 .. 0.9]   CPU 171.5 [169.4 .. 173.6]   memory 76.7 [76.2 .. 77.2]   display 244.9 [244.4 .. 245.3]   all 1157.7 [949.6 .. 1365.9]
+
+Differences: first minus second, medians (mW and percent of the second)
+S6 against rest
+  GPU      +14.2 mW (+1721.2%)  higher, beyond the spread
+  CPU      +72.8 mW (+42.4%)  inside the spread
+  memory   +25.1 mW (+32.8%)  higher, beyond the spread
+  display  +12.7 mW (+5.2%)  inside the spread
+  all      +296.5 mW (+25.6%)  inside the spread
+
+Floor: the lab app's empty activity in front, no input (0 arms), rail power in mW
+  no floor arm
+
+CPU rails over the floor (mW), median over the app's arms: total, then little, mid, big
+  no floor arm
+
+CPU time per thread from /proc (median over the app's arms; % of one core over the window; top 6)
+  S6 (n=3, 41.1 s)
+    app process: 2240 ms (5.5%)
+      Thread-2            1070 ms     2.6%
+      amebind.gallery      700 ms     1.7%
+      mali-event-hand      210 ms     0.5%
+      framebind-rende       30 ms     0.1%
+      HeapTaskDaemon        20 ms     0.0%
+    surfaceflinger: 3800 ms (9.3%)
+      surfaceflinger      1190 ms     2.9%
+      RenderEngine         510 ms     1.2%
+      binder:593_1         390 ms     0.9%
+      RegionSampling       340 ms     0.8%
+      app                  270 ms     0.7%
+      binder:593_3         270 ms     0.7%
+    system_server: 9390 ms (22.9%)
+      binder:1696_1D      1730 ms     4.2%
+      CachedAppOptimi     1550 ms     3.8%
+      binder:1696_1F       740 ms     1.8%
+      ConnectivitySer      680 ms     1.7%
+      binder:1696_1B       640 ms     1.6%
+      ActivityManager      130 ms     0.3%
+  S7 (n=3, 41.2 s)
+    app process: 3100 ms (7.5%)
+      Thread-2            1280 ms     3.1%
+      amebind.gallery      970 ms     2.4%
+      mali-event-hand      320 ms     0.8%
+      framebind-rende       70 ms     0.2%
+      HeapTaskDaemon        20 ms     0.0%
+    surfaceflinger: 5160 ms (12.5%)
+      surfaceflinger      2190 ms     5.3%
+      RenderEngine         480 ms     1.2%
+      binder:593_2         450 ms     1.1%
+      BckgrndExec HP       320 ms     0.8%
+      binder:593_3         320 ms     0.8%
+      app                  220 ms     0.5%
+    system_server: 10440 ms (25.4%)
+      CachedAppOptimi     1830 ms     4.4%
+      ConnectivitySer      690 ms     1.7%
+      binder:1696_17       470 ms     1.1%
+      binder:1696_12       210 ms     0.5%
+      WifiHandlerThre      140 ms     0.3%
+      system_server        130 ms     0.3%
+  rest (n=2, 41.2 s)
+    app process: 15 ms (0.0%)
+      HeapTaskDaemon        15 ms     0.0%
+    surfaceflinger: 75 ms (0.2%)
+      binder:593_3          20 ms     0.0%
+      app                   15 ms     0.0%
+      surfaceflinger        10 ms     0.0%
+      TimerDispatch         10 ms     0.0%
+      binder:593_1           5 ms     0.0%
+      binder:593_2           5 ms     0.0%
+    system_server: 10375 ms (25.2%)
+      binder:1696_1B      1890 ms     4.6%
+      CachedAppOptimi     1650 ms     4.0%
+      binder:1696_2       1425 ms     3.5%
+      binder:1696_16      1340 ms     3.3%
+      binder:1696_12       945 ms     2.3%
+      ConnectivitySer      870 ms     2.1%
+
+Core clusters from /proc/stat and time_in_state (median over the app's arms): busy share, average MHz
+  S6    little 29.7% 697 MHz   mid 13.0% 555 MHz   big 5.8% 536 MHz
+  S7    little 28.5% 629 MHz   mid 14.2% 524 MHz   big 6.9% 518 MHz
+  rest  little 19.0% 539 MHz   mid 12.9% 517 MHz   big 2.0% 503 MHz
+
+Threads by core cluster and average frequency from the sched trace (median over the app's arms; ms inside the traced part of the window)
+  no sched trace in this run
+
+Frames in the window: drawn (the gallery's own count), presented (SurfaceFlinger's timestats), and the layer's last 127 frames
+       arm       app      kind   drawn/s     ui us render us    pres/s   dropped    tail/s    gap ms
+         1        S6        s6       7.8       930      1482       8.3         0       8.0    132.93
+         2        S7transition       0.0         -         -      15.1         0      25.3     16.63
+         3      rest      rest       0.0         -         -         -         -       4.1     16.64
+         4        S7transition       0.0         -         -      15.0         0      25.2     16.62
+         5      rest      rest       0.0         -         -         -         -       3.3     16.62
+         6        S6        s6       8.0       976      1595       8.3         0       8.0    132.99
+         7        S7transition       0.0         -         -      15.0         0      24.9     16.63
+         8        S6        s6       7.9       946      1545       8.4         0       8.0    132.97
+
+Per app (median over its arms): drawn/s, presented/s, ui us, render us
+  S6    n=3  drawn 7.9/s  presented 8.3/s  ui 946 us  render 1545 us
+  S7    n=3  drawn 0.0/s  presented 15.0/s  ui - us  render - us
+  rest  n=2  drawn 0.0/s  presented -/s  ui - us  render - us
+
+Threads of dev.framebind.gallery in arm 1 (S6); window start = 0 s; 758292 events
+   23439     977 ms  created -7.56 s by 23408 "amebind.gallery"; new "amebind.gallery" at -7.56 s; rename "amebind.gallery" -> "framebind-rende" at -7.56 s; rename "framebind-rende" -> "Thread-2" at -7.49 s
+   23408     705 ms  created -7.79 s by 968 "main"; new "main" at -7.79 s; rename "main" -> "amebind.gallery" at -7.78 s; rename "amebind.gallery" -> "amebind.gallery" at -7.77 s; rename "amebind.gallery" -> "re-initialized>" at -7.77 s; rename "re-initialized>" -> "amebind.gallery" at -7.76 s
+   23434     182 ms  created -7.70 s by 23408 "amebind.gallery"; new "amebind.gallery" at -7.70 s; rename "amebind.gallery" -> "mali-event-hand" at -7.70 s
+   23420      98 ms  created -7.76 s by 23419 "binder:23408_2"; new "binder:23408_2" at -7.76 s; rename "binder:23408_2" -> "binder:23408_3" at -7.76 s; rename "binder:23408_3" -> "binder:23408_3" at -7.76 s
+   23418      79 ms  created -7.77 s by 23408 "amebind.gallery"; new "amebind.gallery" at -7.77 s; rename "amebind.gallery" -> "binder:23408_1" at -7.77 s; rename "binder:23408_1" -> "binder:23408_1" at -7.77 s
+   23772      33 ms  created 9.12 s by 23418 "binder:23408_1"; new "binder:23408_1" at 9.12 s; rename "binder:23408_1" -> "binder:23408_4" at 9.12 s; rename "binder:23408_4" -> "binder:23408_4" at 9.12 s
+
+Threads of dev.framebind.gallery in arm 2 (S7); window start = 0 s; 454568 events
+   24754    1386 ms  created -12.52 s by 24729 "amebind.gallery"; new "amebind.gallery" at -12.52 s; rename "amebind.gallery" -> "framebind-rende" at -12.52 s; rename "framebind-rende" -> "Thread-2" at -12.45 s
+   24729    1020 ms  created -12.70 s by 968 "main"; new "main" at -12.70 s; rename "main" -> "amebind.gallery" at -12.69 s; rename "amebind.gallery" -> "amebind.gallery" at -12.68 s; rename "amebind.gallery" -> "re-initialized>" at -12.68 s; rename "re-initialized>" -> "amebind.gallery" at -12.68 s
+   24751     326 ms  created -12.63 s by 24729 "amebind.gallery"; new "amebind.gallery" at -12.63 s; rename "amebind.gallery" -> "mali-event-hand" at -12.63 s
+   24799     154 ms  created -7.26 s by 24737 "binder:24729_1"; new "binder:24729_1" at -7.26 s; rename "binder:24729_1" -> "binder:24729_4" at -7.26 s; rename "binder:24729_4" -> "binder:24729_4" at -7.26 s
+   24738     136 ms  created -12.68 s by 24737 "binder:24729_1"; new "binder:24729_1" at -12.68 s; rename "binder:24729_1" -> "binder:24729_2" at -12.68 s; rename "binder:24729_2" -> "binder:24729_2" at -12.68 s
+   24737     105 ms  created -12.68 s by 24729 "amebind.gallery"; new "amebind.gallery" at -12.68 s; rename "amebind.gallery" -> "binder:24729_1" at -12.68 s; rename "binder:24729_1" -> "binder:24729_1" at -12.68 s
+
+Threads of dev.framebind.gallery in arm 3 (rest); window start = 0 s; 331999 events
+   25673      27 ms  created -10.55 s by 25669 "amebind.gallery"; new "amebind.gallery" at -10.55 s; rename "amebind.gallery" -> "HeapTaskDaemon" at -10.55 s
+   25674       6 ms  created -10.55 s by 25669 "amebind.gallery"; new "amebind.gallery" at -10.55 s; rename "amebind.gallery" -> "ReferenceQueueD" at -10.55 s
+   25676       2 ms  created -10.55 s by 25669 "amebind.gallery"; new "amebind.gallery" at -10.55 s; rename "amebind.gallery" -> "FinalizerWatchd" at -10.54 s
+   25675       1 ms  created -10.55 s by 25669 "amebind.gallery"; new "amebind.gallery" at -10.55 s; rename "amebind.gallery" -> "FinalizerDaemon" at -10.55 s
+   25739       1 ms  created -5.07 s by 25677 "binder:25669_1"; new "binder:25669_1" at -5.07 s; rename "binder:25669_1" -> "binder:25669_4" at -5.06 s; rename "binder:25669_4" -> "binder:25669_4" at -5.06 s
+   25679       0 ms  created -10.54 s by 25677 "binder:25669_1"; new "binder:25669_1" at -10.54 s; rename "binder:25669_1" -> "binder:25669_3" at -10.54 s; rename "binder:25669_3" -> "binder:25669_3" at -10.54 s
+   25694       0 ms  created -10.38 s by 25669 "amebind.gallery"; new "amebind.gallery" at -10.38 s; rename "amebind.gallery" -> "framebind-rende" at -10.38 s; rename "framebind-rende" -> "Thread-2" at -7.15 s
+
+Threads of dev.framebind.gallery in arm 4 (S7); window start = 0 s; 455214 events
+   26661    1364 ms  created -12.27 s by 26635 "amebind.gallery"; new "amebind.gallery" at -12.27 s; rename "amebind.gallery" -> "framebind-rende" at -12.27 s; rename "framebind-rende" -> "Thread-2" at -12.19 s
+   26635    1016 ms  created -12.45 s by 968 "main"; new "main" at -12.45 s; rename "main" -> "amebind.gallery" at -12.45 s; rename "amebind.gallery" -> "amebind.gallery" at -12.44 s; rename "amebind.gallery" -> "re-initialized>" at -12.44 s; rename "re-initialized>" -> "amebind.gallery" at -12.43 s
+   26658     336 ms  created -12.38 s by 26635 "amebind.gallery"; new "amebind.gallery" at -12.38 s; rename "amebind.gallery" -> "mali-event-hand" at -12.38 s
+   26687     195 ms  created -9.16 s by 26645 "binder:26635_2"; new "binder:26635_2" at -9.16 s; rename "binder:26635_2" -> "binder:26635_4" at -9.16 s; rename "binder:26635_4" -> "binder:26635_4" at -9.16 s
+   26645     151 ms  created -12.44 s by 26644 "binder:26635_1"; new "binder:26635_1" at -12.44 s; rename "binder:26635_1" -> "binder:26635_2" at -12.44 s; rename "binder:26635_2" -> "binder:26635_2" at -12.44 s
+   26648      69 ms  created -12.43 s by 26645 "binder:26635_2"; new "binder:26635_2" at -12.43 s; rename "binder:26635_2" -> "binder:26635_3" at -12.43 s; rename "binder:26635_3" -> "binder:26635_3" at -12.43 s
+
+Threads of dev.framebind.gallery in arm 5 (rest); window start = 0 s; 343718 events
+   27612      21 ms  created -10.56 s by 27607 "amebind.gallery"; new "amebind.gallery" at -10.56 s; rename "amebind.gallery" -> "HeapTaskDaemon" at -10.55 s
+   27613       2 ms  created -10.56 s by 27607 "amebind.gallery"; new "amebind.gallery" at -10.56 s; rename "amebind.gallery" -> "ReferenceQueueD" at -10.55 s
+   27614       0 ms  created -10.56 s by 27607 "amebind.gallery"; new "amebind.gallery" at -10.56 s; rename "amebind.gallery" -> "FinalizerDaemon" at -10.55 s
+   27615       0 ms  created -10.55 s by 27607 "amebind.gallery"; new "amebind.gallery" at -10.55 s; rename "amebind.gallery" -> "FinalizerWatchd" at -10.55 s
+   27607       0 ms  created -10.56 s by 968 "main"; new "main" at -10.56 s; rename "main" -> "amebind.gallery" at -10.56 s; rename "amebind.gallery" -> "amebind.gallery" at -10.55 s; rename "amebind.gallery" -> "re-initialized>" at -10.55 s; rename "re-initialized>" -> "amebind.gallery" at -10.54 s
+   27609       0 ms  created -10.56 s by 27607 "amebind.gallery"; new "amebind.gallery" at -10.56 s; rename "amebind.gallery" -> "Signal Catcher" at -10.56 s
+   27632       0 ms  created -10.37 s by 27607 "amebind.gallery"; new "amebind.gallery" at -10.37 s; rename "amebind.gallery" -> "framebind-rende" at -10.37 s; rename "framebind-rende" -> "Thread-2" at -7.18 s
+
+Threads of dev.framebind.gallery in arm 6 (S6); window start = 0 s; 555173 events
+   28592    1078 ms  created -7.83 s by 28564 "amebind.gallery"; new "amebind.gallery" at -7.83 s; rename "amebind.gallery" -> "framebind-rende" at -7.83 s; rename "framebind-rende" -> "Thread-2" at -7.76 s
+   28564     764 ms  created -8.01 s by 968 "main"; new "main" at -8.01 s; rename "main" -> "amebind.gallery" at -8.00 s; rename "amebind.gallery" -> "amebind.gallery" at -8.00 s; rename "amebind.gallery" -> "re-initialized>" at -8.00 s; rename "re-initialized>" -> "amebind.gallery" at -7.99 s
+   28587     189 ms  created -7.95 s by 28564 "amebind.gallery"; new "amebind.gallery" at -7.95 s; rename "amebind.gallery" -> "mali-event-hand" at -7.95 s
+   28575      94 ms  created -7.99 s by 28574 "binder:28564_2"; new "binder:28564_2" at -7.99 s; rename "binder:28564_2" -> "binder:28564_3" at -7.99 s; rename "binder:28564_3" -> "binder:28564_3" at -7.99 s
+   28574      73 ms  created -8.00 s by 28573 "binder:28564_1"; new "binder:28564_1" at -8.00 s; rename "binder:28564_1" -> "binder:28564_2" at -8.00 s; rename "binder:28564_2" -> "binder:28564_2" at -8.00 s
+   28573      33 ms  created -8.00 s by 28564 "amebind.gallery"; new "amebind.gallery" at -8.00 s; rename "amebind.gallery" -> "binder:28564_1" at -8.00 s; rename "binder:28564_1" -> "binder:28564_1" at -8.00 s
+
+Threads of dev.framebind.gallery in arm 7 (S7); window start = 0 s; 477573 events
+   29522    1385 ms  created -12.46 s by 29493 "amebind.gallery"; new "amebind.gallery" at -12.46 s; rename "amebind.gallery" -> "framebind-rende" at -12.46 s; rename "framebind-rende" -> "Thread-2" at -12.39 s
+   29493    1048 ms  created -12.65 s by 968 "main"; new "main" at -12.65 s; rename "main" -> "amebind.gallery" at -12.64 s; rename "amebind.gallery" -> "amebind.gallery" at -12.64 s; rename "amebind.gallery" -> "re-initialized>" at -12.63 s; rename "re-initialized>" -> "amebind.gallery" at -12.62 s
+   29516     337 ms  created -12.58 s by 29493 "amebind.gallery"; new "amebind.gallery" at -12.58 s; rename "amebind.gallery" -> "mali-event-hand" at -12.58 s
+   29504     176 ms  created -12.63 s by 29503 "binder:29493_2"; new "binder:29493_2" at -12.63 s; rename "binder:29493_2" -> "binder:29493_3" at -12.63 s; rename "binder:29493_3" -> "binder:29493_3" at -12.63 s
+   29503     148 ms  created -12.63 s by 29502 "binder:29493_1"; new "binder:29493_1" at -12.63 s; rename "binder:29493_1" -> "binder:29493_2" at -12.63 s; rename "binder:29493_2" -> "binder:29493_2" at -12.63 s
+   29552     112 ms  created -8.76 s by 29503 "binder:29493_2"; new "binder:29493_2" at -8.76 s; rename "binder:29493_2" -> "binder:29493_4" at -8.76 s; rename "binder:29493_4" -> "binder:29493_4" at -8.76 s
+
+Threads of dev.framebind.gallery in arm 8 (S6); window start = 0 s; 538852 events
+   30495    1049 ms  created -7.84 s by 30468 "amebind.gallery"; new "amebind.gallery" at -7.84 s; rename "amebind.gallery" -> "framebind-rende" at -7.84 s; rename "framebind-rende" -> "Thread-2" at -7.78 s
+   30468     739 ms  created -8.02 s by 968 "main"; new "main" at -8.02 s; rename "main" -> "amebind.gallery" at -8.01 s; rename "amebind.gallery" -> "amebind.gallery" at -8.01 s; rename "amebind.gallery" -> "re-initialized>" at -8.01 s; rename "re-initialized>" -> "amebind.gallery" at -8.00 s
+   30492     185 ms  created -7.96 s by 30468 "amebind.gallery"; new "amebind.gallery" at -7.96 s; rename "amebind.gallery" -> "mali-event-hand" at -7.96 s
+   30478      99 ms  created -8.01 s by 30468 "amebind.gallery"; new "amebind.gallery" at -8.01 s; rename "amebind.gallery" -> "binder:30468_1" at -8.01 s; rename "binder:30468_1" -> "binder:30468_1" at -8.01 s
+   30669      69 ms  created 4.85 s by 30479 "binder:30468_2"; new "binder:30468_2" at 4.85 s; rename "binder:30468_2" -> "binder:30468_4" at 4.85 s; rename "binder:30468_4" -> "binder:30468_4" at 4.85 s
+   30480      31 ms  created -8.00 s by 30479 "binder:30468_2"; new "binder:30468_2" at -8.00 s; rename "binder:30468_2" -> "binder:30468_3" at -8.00 s; rename "binder:30468_3" -> "binder:30468_3" at -8.00 s
+   30498      27 ms  created -7.77 s by 30495 "Thread-2"; new "Thread-2" at -7.77 s

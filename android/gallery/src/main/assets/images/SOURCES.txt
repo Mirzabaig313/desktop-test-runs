@@ -1,0 +1,41 @@
+# The gallery's Images page photos: 36 files from Wikimedia Commons, each released under CC0 1.0
+# (the licence each file page states, read through the Commons API's extmetadata on 2026-12-19).
+# One line per file: name | licence | source file page | how the file here was made.
+# The gallery's test every_photo_has_a_source_line reads this file.
+
+antique-clock.webp | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Antique_Clock_(r-5-005_1).webp | WebP as Wikimedia Commons serves it (its 960 px thumbnail), not encoded again
+moselle-bridge.webp | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Bau_Mosel_km003_BZ-F_08_008_G%C3%BCls.webp | WebP as Wikimedia Commons serves it (its 960 px thumbnail), not encoded again
+carnival-mask.png | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Carnival_Masquerade_Mask.png | encoded once with macOS sips-316: PNG with transparency, longest side 400 px, from the 960 px thumbnail
+university-at-dusk.webp | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Foundation_University_at_Dusk.webp | WebP as Wikimedia Commons serves it (its 960 px thumbnail), not encoded again
+macarons.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Macarons_To_Go_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+macaw.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Macaw_parrot_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+espresso.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Machine_pouring_coffee_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+machu-picchu.heic | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Machu_Picchu_In_Mist_(Unsplash).jpg | encoded once with macOS sips-316: HEIF (HEIC), longest side 800 px, quality 60, from the 960 px thumbnail
+blossom-twig.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Macro-blossom-twig_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+mailbox.png | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Macro_mailbox_(Unsplash).jpg | encoded once with macOS sips-316: PNG, longest side 320 px, from the 960 px thumbnail
+car-headlight.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Macro_of_the_vintage_car_headlight_in_Cancale_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+rotary-phone.png | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Macro_rotary_phone_(Unsplash).jpg | encoded once with macOS sips-316: PNG, longest side 320 px, from the 960 px thumbnail
+leaf.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Macro_shot_of_leaf_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+jellyfish.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Macro_view_of_jelly_fishes_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+dragonfly.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Macro_yellow_dragonfly_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+sanctuary-flowers.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Mactaggart_Sanctuary_flowers_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+madeira-rooftop.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Madeira_Island_rooftop_at_sunrise-or-sunset_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+madrid-facade.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Madrid_building_facade_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+forest.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Magical_forest_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+bouquet.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Magnificent_bouquet_from_above_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+canyon.heic | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Magnificent_canyon_(Unsplash).jpg | encoded once with macOS sips-316: HEIF (HEIC), longest side 800 px, quality 60, from the 960 px thumbnail
+magnolia.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Magnolia_blossom_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+ocean-waves.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Mahia_ocean_waves_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+mailboxes.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Mailboxes_-_A_Numbers_Game_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+mountain-lake.heic | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Majestic_mountain_by_the_lake_(Unsplash).jpg | encoded once with macOS sips-316: HEIF (HEIC), longest side 800 px, quality 60, from the 960 px thumbnail
+stallion.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Majestic_stallion%27s_head_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+tree-bark.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Majestic_tree_bark_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+majorca-sunset.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Majorca_sunset_from_above_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+waffles.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Make_Your_Own_Waffles_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+pasta.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Making_Pasta_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+maldives.heic | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Maldives_tropical_island_(Unsplash).jpg | encoded once with macOS sips-316: HEIF (HEIC), longest side 800 px, quality 60, from the 960 px thumbnail
+mallard.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Mallard_Duck_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, longest side 640 px, quality 72, from the 960 px thumbnail
+pizza.png | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Pizza_Quattro_Stagioni_transparent.png | encoded once with macOS sips-316: PNG with transparency, longest side 400 px, from the 960 px thumbnail
+blue-flowers.png | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Plastic_Flowers_Transparent_Background,_Blue.png | encoded once with macOS sips-316: PNG with transparency, longest side 400 px, from the original file (780 px)
+puerto-madero.webp | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Puerto_Madero.webp | WebP, the original file (960 px), not encoded again
+puppy.png | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Transparent-jack-russell-puppy-dog.png | encoded once with macOS sips-316: PNG with transparency, longest side 400 px, from the 960 px thumbnail

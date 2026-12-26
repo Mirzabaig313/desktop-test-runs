@@ -1,0 +1,11 @@
+date	app	variant	run	scenario	measure	value	unit	model	android	app_version	commit	compile_filter	thermal_before	battery	brightness	font_scale	display	theme	accessibility	time	invocation
+2026-11-19	gallery	release	1	size	size_total_bytes	4968521	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c
+2026-11-19	gallery	release	1	size	size_lib_bytes	4865872	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c
+2026-11-19	gallery	release	1	size	size_lib_uncompressed_bytes	4865872	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c
+2026-11-19	gallery	release	1	size	size_dex_bytes	71680	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c
+2026-11-19	gallery	release	1	size	size_res_bytes	1653	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c
+2026-11-19	twin	release	1	size	size_total_bytes	82882	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c
+2026-11-19	twin	release	1	size	size_lib_bytes	0	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c
+2026-11-19	twin	release	1	size	size_lib_uncompressed_bytes	0	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c
+2026-11-19	twin	release	1	size	size_dex_bytes	61852	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c
+2026-11-19	twin	release	1	size	size_res_bytes	1865	bytes														20261119-n-gallery:882dcbd33fcb-twin:34059da7b39c

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The check app of scripts/a11y-check.sh: an instrumentation of itself, with no screen, no
+     permission and no component. It holds a UiAutomation, which only `am instrument` gives. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.framebind.accessibilitycheck">
+    <application
+        android:allowBackup="false"
+        android:label="Framebind accessibility check" />
+    <instrumentation
+        android:name=".AccessibilityCheck"
+        android:targetPackage="dev.framebind.accessibilitycheck" />
+</manifest>

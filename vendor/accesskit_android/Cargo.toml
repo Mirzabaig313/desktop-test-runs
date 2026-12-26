@@ -1,0 +1,35 @@
+# A fork of `accesskit_android` 0.10.0 (AccessKit commit 6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8,
+# `adapters/android`) with the changes that PATCHES.md lists. The package has a name and a
+# version of its own, so it can be published; the library keeps upstream's name, so code that uses
+# it says `accesskit_android::`, as with upstream.
+[package]
+name = "framebind-accesskit-android"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+authors = ["The AccessKit contributors"]
+# No `publish` key, so the crate publishes to crates.io.
+#
+# AccessKit's code is MIT OR Apache-2.0; `node.rs`, `adapter.rs` and `event.rs` are derived in part
+# from Chromium and the Flutter engine, under the BSD 3-Clause License (LICENSE.chromium).
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+description = "A fork of AccessKit's Android adapter (accesskit_android 0.10.0) with the fixes Framebind needs: list positions, hints, values, errors, states and data-sensitive nodes for TalkBack."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["accesskit", "accessibility", "android", "talkback", "framebind"]
+categories = ["os::android-apis", "gui"]
+# Left out of the package: a test that reads files outside this crate. It runs in the
+# repository.
+exclude = ["tests/public_api.rs"]
+
+[lib]
+name = "accesskit_android"
+
+[dependencies]
+accesskit = "0.25.2"
+accesskit_consumer = "0.39.2"
+jni.workspace = true
+log = "0.4.17"
+
+# Empty on purpose: upstream's code does not opt into the workspace's lints (PATCHES.md).
+[lints]

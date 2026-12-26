@@ -1,0 +1,143 @@
+# File picker plugin wire vectors: the contract every platform half of the plugin implements.
+# The Rust half's tests (`plugins/file-picker/rust`) read this file, and so does
+# `fuzz/seed-file-picker-vectors.sh`; change it only with every half.
+#
+# The channel is `framebind.file_picker`: sensitive, 33,619,968 bytes the largest message (the
+# largest file, 33,554,432 bytes, plus 64 KiB). Every message is one message of the plugin codec
+# (`plugins/codec-vectors.txt`): a u8 is one byte; a u32 is four bytes, little-endian; a str is a
+# u32 length and that many bytes of UTF-8; bytes are a u32 length and that many bytes; a list is a
+# u32 count and its items. A message that has bytes left after its last field is refused.
+#
+# Methods and their request payloads:
+#   pick     (0) u8 version (1), list of str types
+# A type is `type/subtype` in lower case: each part one or more of the characters a-z 0-9
+# ! # $ % & ' + - . ^ _ ` | ~ (RFC 9110's token characters, without upper case and `*`), or `*`
+# alone as the subtype (`image/*`) or as both parts (`*/*`); at most 8 types (MAX_TYPES), each of
+# at most 127 bytes (MAX_TYPE_BYTES). No type means any file. The Rust half refuses any other
+# type before it sends (`PickError::BadType`), and a platform half refuses a request that holds
+# one with code 3.
+# The reply of `pick`, `pick-reply` in the vectors, written by the platform half and read by the
+# Rust half:
+#   u8 version (1), u8 result: 0 the user closed the picker, and nothing follows;
+#   1 picked, then str name, str type, u32 size, bytes data.
+# The name is the file's display name as the platform gives it, at most 1,024 bytes
+# (MAX_FILE_NAME_BYTES; a half cuts a longer one at a character boundary), empty when the
+# platform gives none. The type is the file's type in the grammar above with no `*`, at most 127
+# bytes; a half lower-cases the platform's type in ASCII, then sends `application/octet-stream`
+# when the platform gives no type or the lower-cased one is outside the grammar. The size equals
+# the length of data, at most 33,554,432 (MAX_PICKED_FILE_BYTES).
+#
+# In place of a reply a platform half answers an error code, with a fixed message that holds no
+# name, type, URI or byte of the file; the Rust half reads the code only:
+#   code 1 TOO_LARGE   the file is over MAX_PICKED_FILE_BYTES          PickError::TooLarge
+#   code 2 UNREADABLE  the file could not be opened or read            PickError::Unreadable
+#   code 3 BAD_TYPE    the request holds a type outside the grammar    PickError::BadType
+#   code 4 BUSY        a pick of this half is already running          PickError::Busy
+#   code 5 CANCELLED   the pick was cancelled                          PickError::Cancelled
+# Any other code is PickError::Unreadable.
+#
+# File format (UTF-8, '\n' line ends):
+# - Lines starting with '#' are comments; blank lines are skipped. The line `# invalid`
+#   starts the second section; everything before it is the valid section.
+# - Separators are exactly " => " (space, arrow, space). Nothing is trimmed inside a line.
+# - Hex is lowercase, two digits per byte, no spaces; `-` is an empty payload. A byte followed
+#   by `{n}` stands for that byte n times (`61{3}` is `616161`).
+#
+# Valid section, one vector per line: `name => fields => hex`. Writing what the fields describe
+# must give exactly the hex, and reading the hex must give back the same fields. Fields are
+# `key=value` pairs joined by " | ":
+#   pick:       types=<the types joined by ",">, or types=- for none
+#   pick-reply: result=closed, or result=picked | name=<text> | type=<text> | data=<hex>
+# A text or hex value of `-` is empty. In a text value a character followed by `{n}` stands for
+# that character n times (`a{3}` is `aaa`); no other `{` appears.
+#
+# Invalid section, one vector per line: `name => hex => refusal`. The payload must be refused;
+# nothing may throw or panic. A line holds one fault only. A `pick` line is a request a platform
+# half answers with code 3 (BAD_TYPE), and whose types the Rust half refuses as
+# `PickError::BadType`. A `pick-reply` line is a reply the Rust half refuses whole and wipes, as
+# `PickError::Unreadable`, or as `PickError::TooLarge` for a file over MAX_PICKED_FILE_BYTES.
+#
+# Requests: no type, one, two with a wildcard subtype, any file, eight (MAX_TYPES), and one type
+# of 127 bytes (MAX_TYPE_BYTES).
+pick => types=- => 0100000000
+pick => types=image/png => 010100000009000000696d6167652f706e67
+pick => types=image/*,application/pdf => 010200000007000000696d6167652f2a0f0000006170706c69636174696f6e2f706466
+pick => types=*/* => 0101000000030000002a2f2a
+pick => types=application/vnd.oasis.opendocument.text,text/x-c++src,text/csv,text/plain,image/svg+xml,audio/*,video/mp4,application/zip => 0108000000270000006170706c69636174696f6e2f766e642e6f617369732e6f70656e646f63756d656e742e746578740d000000746578742f782d632b2b73726308000000746578742f6373760a000000746578742f706c61696e0d000000696d6167652f7376672b786d6c07000000617564696f2f2a09000000766964656f2f6d70340f0000006170706c69636174696f6e2f7a6970
+pick => types=application/a{115} => 01010000007f0000006170706c69636174696f6e2f61{115}
+# Replies of `pick`: the picker closed; a file; an empty file; a name in UTF-8 with a space; no
+# name and an unknown type; a name of 1,024 bytes (MAX_FILE_NAME_BYTES) and a type of 127; the
+# largest file (MAX_PICKED_FILE_BYTES).
+pick-reply => result=closed => 0100
+pick-reply => result=picked | name=report.pdf | type=application/pdf | data=25504446 => 01010a0000007265706f72742e7064660f0000006170706c69636174696f6e2f706466040000000400000025504446
+pick-reply => result=picked | name=empty.txt | type=text/plain | data=- => 010109000000656d7074792e7478740a000000746578742f706c61696e0000000000000000
+pick-reply => result=picked | name=résumé 2026.txt | type=text/plain | data=68690a => 01011100000072c3a973756dc3a920323032362e7478740a000000746578742f706c61696e030000000300000068690a
+pick-reply => result=picked | name=- | type=application/octet-stream | data=0001ff => 010100000000180000006170706c69636174696f6e2f6f637465742d73747265616d03000000030000000001ff
+pick-reply => result=picked | name=a{1024} | type=application/b{115} | data=78 => 01010004000061{1024}7f0000006170706c69636174696f6e2f62{115}010000000100000078
+pick-reply => result=picked | name=big.bin | type=application/octet-stream | data=61{33554432} => 0101070000006269672e62696e180000006170706c69636174696f6e2f6f637465742d73747265616d000000020000000261{33554432}
+
+# invalid
+# Nine types.
+pick => 01090000000a000000746578742f706c61696e0a000000746578742f706c61696e0a000000746578742f706c61696e0a000000746578742f706c61696e0a000000746578742f706c61696e0a000000746578742f706c61696e0a000000746578742f706c61696e0a000000746578742f706c61696e0a000000746578742f706c61696e => BadType
+# A type of 128 bytes.
+pick => 0101000000800000006170706c69636174696f6e2f61{116} => BadType
+# An empty type.
+pick => 010100000000000000 => BadType
+# No slash.
+pick => 010100000005000000696d616765 => BadType
+# Two slashes.
+pick => 01010000000a000000696d6167652f2f706e67 => BadType
+# Nothing after the slash.
+pick => 010100000006000000696d6167652f => BadType
+# Nothing before the slash.
+pick => 0101000000040000002f706e67 => BadType
+# Upper case.
+pick => 010100000009000000496d6167652f706e67 => BadType
+# A space.
+pick => 01010000000a000000696d6167652f706e6720 => BadType
+# Parameters.
+pick => 010100000018000000746578742f706c61696e3b636861727365743d7574662d38 => BadType
+# A wildcard type with a named subtype.
+pick => 0101000000050000002a2f706e67 => BadType
+# A wildcard inside a subtype.
+pick => 010100000008000000696d6167652f702a => BadType
+# A byte outside ASCII.
+pick => 01010000000a000000696d6167652f70c3a967 => BadType
+# An empty reply.
+pick-reply => - => Unreadable
+# The version alone.
+pick-reply => 01 => Unreadable
+# Version 0.
+pick-reply => 0000 => Unreadable
+# Version 2.
+pick-reply => 0200 => Unreadable
+# A result byte of 2.
+pick-reply => 0102 => Unreadable
+# A closed picker with a byte after it.
+pick-reply => 010000 => Unreadable
+# Truncated inside the data.
+pick-reply => 01010a0000007265706f72742e7064660f0000006170706c69636174696f6e2f7064660400000004000000255044 => Unreadable
+# A byte after the data.
+pick-reply => 01010a0000007265706f72742e7064660f0000006170706c69636174696f6e2f70646604000000040000002550444600 => Unreadable
+# A name that is not UTF-8.
+pick-reply => 010105000000ff2e7478740a000000746578742f706c61696e010000000100000078 => Unreadable
+# A name of 1,025 bytes.
+pick-reply => 01010104000061{1025}0a000000746578742f706c61696e010000000100000078 => Unreadable
+# A type of 128 bytes.
+pick-reply => 010105000000612e62696e800000006170706c69636174696f6e2f62{116}010000000100000078 => Unreadable
+# A type with no slash.
+pick-reply => 010105000000612e62696e0600000062696e617279010000000100000078 => Unreadable
+# A type in upper case.
+pick-reply => 010105000000612e7478740a000000546578742f706c61696e010000000100000078 => Unreadable
+# A type with parameters.
+pick-reply => 010105000000612e74787418000000746578742f706c61696e3b636861727365743d7574662d38010000000100000078 => Unreadable
+# A wildcard type.
+pick-reply => 010105000000612e62696e030000002a2f2a010000000100000078 => Unreadable
+# A wildcard subtype.
+pick-reply => 010105000000612e706e6707000000696d6167652f2a010000000100000078 => Unreadable
+# A size field one more than the bytes.
+pick-reply => 010105000000612e62696e180000006170706c69636174696f6e2f6f637465742d73747265616d050000000400000025504446 => Unreadable
+# A size field one less than the bytes.
+pick-reply => 010105000000612e62696e180000006170706c69636174696f6e2f6f637465742d73747265616d030000000400000025504446 => Unreadable
+# One byte past the largest file, with a size field that matches.
+pick-reply => 0101070000006269672e62696e180000006170706c69636174696f6e2f6f637465742d73747265616d010000020100000261{33554433} => TooLarge

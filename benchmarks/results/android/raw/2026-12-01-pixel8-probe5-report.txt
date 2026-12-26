@@ -1,0 +1,289 @@
+Per arm: average power over the fling window (mW)
+        arm        app      round        GPU        CPU     memory    display        all bstats mAh
+          1      Gfeed          1       14.5      419.3      123.6      210.8     1477.9     0.0755
+          2      Cfeed          1        7.3      257.1       89.2      209.8     1254.3     0.0937
+          3      Ffeed          1       12.0      256.2       90.3      206.1     1382.6     0.0847
+          4    Gsheets          1        2.3      207.6       76.6      218.8     1123.8     0.0075
+          5    Csheets          1        3.2      241.4       87.5      217.0     1247.7     0.0279
+          6    Fsheets          1        4.2      235.0       82.4      214.6     1272.0     0.0271
+          7Gtransition          1       11.1      250.4       92.1      258.0     1248.2     0.0671
+          8Ctransition          1        2.8      232.5       78.5      254.3     1359.3     0.0455
+          9Ftransition          1        3.7      225.3       79.8      247.1     1174.5     0.0220
+         10Ftransition          2        3.9      224.7       80.7      246.1     1258.4     0.0227
+         11Ctransition          2        2.8      232.4       78.3      254.5     1328.6     0.0409
+         12Gtransition          2       11.6      249.5       89.9      258.4     1260.4     0.0692
+         13    Fsheets          2        4.0      228.8       80.4      214.9     1323.6     0.0267
+         14    Csheets          2        3.1      237.3       90.1      216.6     1181.3     0.0268
+         15    Gsheets          2        2.1      204.4       74.5      219.1     1156.2     0.0075
+         16      Ffeed          2       12.1      259.1       90.2      206.9     1359.9     0.0831
+         17      Cfeed          2        7.1      271.8       92.1      210.1     1184.7     0.0947
+         18      Gfeed          2       13.5      244.3       87.8      210.5     1296.4     0.0717
+
+Per app: median, then [smallest .. largest] over its arms (mW)
+Gfeed n=2  GPU 14.0 [13.5 .. 14.5]   CPU 331.8 [244.3 .. 419.3]   memory 105.7 [87.8 .. 123.6]   display 210.6 [210.5 .. 210.8]   all 1387.1 [1296.4 .. 1477.9]
+Cfeed n=2  GPU 7.2 [7.1 .. 7.3]   CPU 264.5 [257.1 .. 271.8]   memory 90.7 [89.2 .. 92.1]   display 210.0 [209.8 .. 210.1]   all 1219.5 [1184.7 .. 1254.3]
+Ffeed n=2  GPU 12.0 [12.0 .. 12.1]   CPU 257.6 [256.2 .. 259.1]   memory 90.3 [90.2 .. 90.3]   display 206.5 [206.1 .. 206.9]   all 1371.2 [1359.9 .. 1382.6]
+Gsheets n=2  GPU 2.2 [2.1 .. 2.3]   CPU 206.0 [204.4 .. 207.6]   memory 75.5 [74.5 .. 76.6]   display 219.0 [218.8 .. 219.1]   all 1140.0 [1123.8 .. 1156.2]
+Csheets n=2  GPU 3.2 [3.1 .. 3.2]   CPU 239.4 [237.3 .. 241.4]   memory 88.8 [87.5 .. 90.1]   display 216.8 [216.6 .. 217.0]   all 1214.5 [1181.3 .. 1247.7]
+Fsheets n=2  GPU 4.1 [4.0 .. 4.2]   CPU 231.9 [228.8 .. 235.0]   memory 81.4 [80.4 .. 82.4]   display 214.8 [214.6 .. 214.9]   all 1297.8 [1272.0 .. 1323.6]
+Gtransition n=2  GPU 11.3 [11.1 .. 11.6]   CPU 250.0 [249.5 .. 250.4]   memory 91.0 [89.9 .. 92.1]   display 258.2 [258.0 .. 258.4]   all 1254.3 [1248.2 .. 1260.4]
+Ctransition n=2  GPU 2.8 [2.8 .. 2.8]   CPU 232.5 [232.4 .. 232.5]   memory 78.4 [78.3 .. 78.5]   display 254.4 [254.3 .. 254.5]   all 1343.9 [1328.6 .. 1359.3]
+Ftransition n=2  GPU 3.8 [3.7 .. 3.9]   CPU 225.0 [224.7 .. 225.3]   memory 80.3 [79.8 .. 80.7]   display 246.6 [246.1 .. 247.1]   all 1216.4 [1174.5 .. 1258.4]
+
+Differences: first minus second, medians (mW and percent of the second)
+Gfeed against Cfeed
+  GPU      +6.8 mW (+94.2%)  higher, beyond the spread
+  CPU      +67.4 mW (+25.5%)  inside the spread
+  memory   +15.0 mW (+16.6%)  inside the spread
+  display  +0.7 mW (+0.3%)  higher, beyond the spread
+  all      +167.7 mW (+13.7%)  inside the spread
+Gfeed against Ffeed
+  GPU      +2.0 mW (+16.5%)  higher, beyond the spread
+  CPU      +74.2 mW (+28.8%)  inside the spread
+  memory   +15.5 mW (+17.1%)  inside the spread
+  display  +4.2 mW (+2.0%)  higher, beyond the spread
+  all      +15.9 mW (+1.2%)  inside the spread
+Gsheets against Csheets
+  GPU      -1.0 mW (-31.3%)  lower, beyond the spread
+  CPU      -33.4 mW (-13.9%)  lower, beyond the spread
+  memory   -13.2 mW (-14.9%)  lower, beyond the spread
+  display  +2.2 mW (+1.0%)  higher, beyond the spread
+  all      -74.6 mW (-6.1%)  lower, beyond the spread
+Gsheets against Fsheets
+  GPU      -2.0 mW (-47.4%)  lower, beyond the spread
+  CPU      -25.9 mW (-11.2%)  lower, beyond the spread
+  memory   -5.8 mW (-7.2%)  lower, beyond the spread
+  display  +4.2 mW (+2.0%)  higher, beyond the spread
+  all      -157.8 mW (-12.2%)  lower, beyond the spread
+Gtransition against Ctransition
+  GPU      +8.5 mW (+304.1%)  higher, beyond the spread
+  CPU      +17.5 mW (+7.5%)  higher, beyond the spread
+  memory   +12.6 mW (+16.1%)  higher, beyond the spread
+  display  +3.8 mW (+1.5%)  higher, beyond the spread
+  all      -89.6 mW (-6.7%)  lower, beyond the spread
+Gtransition against Ftransition
+  GPU      +7.6 mW (+199.7%)  higher, beyond the spread
+  CPU      +25.0 mW (+11.1%)  higher, beyond the spread
+  memory   +10.7 mW (+13.4%)  higher, beyond the spread
+  display  +11.6 mW (+4.7%)  higher, beyond the spread
+  all      +37.9 mW (+3.1%)  inside the spread
+
+Floor: the lab app's empty activity in front, no input (0 arms), rail power in mW
+  no floor arm
+
+CPU rails over the floor (mW), median over the app's arms: total, then little, mid, big
+  no floor arm
+
+CPU time per thread from /proc (median over the app's arms; % of one core over the window; top 6)
+  Gfeed (n=2, 50.7 s)
+    app process: 2845 ms (5.6%)
+      Thread-2            1110 ms     2.2%
+      amebind.gallery     1035 ms     2.0%
+      mali-event-hand      280 ms     0.6%
+      binder:13951_5        80 ms     0.2%
+      binder:26006_4        65 ms     0.1%
+      binder:13951_4        65 ms     0.1%
+    surfaceflinger: 5555 ms (11.0%)
+      surfaceflinger      2335 ms     4.6%
+      RenderEngine         510 ms     1.0%
+      binder:585_4         425 ms     0.8%
+      app                  360 ms     0.7%
+      binder:585_2         285 ms     0.6%
+      BckgrndExec HP       285 ms     0.6%
+    system_server: 18385 ms (36.3%)
+      CachedAppOptimi     3070 ms     6.1%
+      binder:1556_1A      2055 ms     4.1%
+      AlarmManager        1425 ms     2.8%
+      binder:1556_15      1135 ms     2.2%
+      ConnectivitySer      845 ms     1.7%
+      binder:1556_11       835 ms     1.6%
+  Cfeed (n=2, 50.8 s)
+    app process: 4910 ms (9.7%)
+      ind.composetwin     2250 ms     4.4%
+      RenderThread        1225 ms     2.4%
+      Jit thread pool      640 ms     1.3%
+      mali-event-hand      195 ms     0.4%
+      FrameMetrics         105 ms     0.2%
+      binder:27163_1        80 ms     0.2%
+    surfaceflinger: 5490 ms (10.8%)
+      surfaceflinger      2270 ms     4.5%
+      RenderEngine         540 ms     1.1%
+      app                  375 ms     0.7%
+      binder:585_4         370 ms     0.7%
+      binder:585_1         325 ms     0.6%
+      BckgrndExec HP       265 ms     0.5%
+    system_server: 9635 ms (19.0%)
+      CachedAppOptimi     1540 ms     3.0%
+      binder:1556_10       910 ms     1.8%
+      ConnectivitySer      895 ms     1.8%
+      binder:1556_1F       870 ms     1.7%
+      InputDispatcher      755 ms     1.5%
+      binder:1556_2        640 ms     1.3%
+  Ffeed (n=2, 50.9 s)
+    app process: 3445 ms (6.8%)
+      ind.fluttertwin     1510 ms     3.0%
+      1.raster            1190 ms     2.3%
+      mali-event-hand      275 ms     0.5%
+      IplrVkResMgr          85 ms     0.2%
+      binder:28103_2        75 ms     0.1%
+      binder:28103_3        75 ms     0.1%
+    surfaceflinger: 4975 ms (9.8%)
+      surfaceflinger      2250 ms     4.4%
+      RenderEngine         465 ms     0.9%
+      binder:585_4         385 ms     0.8%
+      BckgrndExec HP       285 ms     0.6%
+      binder:585_2         260 ms     0.5%
+      app                  245 ms     0.5%
+    system_server: 10215 ms (20.1%)
+      CachedAppOptimi     1915 ms     3.8%
+      ConnectivitySer     1010 ms     2.0%
+      binder:1556_C        805 ms     1.6%
+      binder:1556_16       710 ms     1.4%
+      binder:1556_4        640 ms     1.3%
+      InputDispatcher      590 ms     1.2%
+  Gsheets (n=2, 50.8 s)
+    app process: 320 ms (0.6%)
+      amebind.gallery      120 ms     0.2%
+      Thread-2             120 ms     0.2%
+      binder:29082_3        20 ms     0.0%
+      HeapTaskDaemon        20 ms     0.0%
+      mali-event-hand       15 ms     0.0%
+      binder:10625_1        10 ms     0.0%
+    surfaceflinger: 1030 ms (2.0%)
+      surfaceflinger       300 ms     0.6%
+      RenderEngine         150 ms     0.3%
+      binder:585_2          75 ms     0.1%
+      mali-event-hand       70 ms     0.1%
+      binder:585_4          70 ms     0.1%
+      mali-cpu-comman       55 ms     0.1%
+    system_server: 9015 ms (17.8%)
+      CachedAppOptimi     2035 ms     4.0%
+      binder:1556_16      1015 ms     2.0%
+      binder:1556_1C       910 ms     1.8%
+      ConnectivitySer      880 ms     1.7%
+      binder:1556_17       695 ms     1.4%
+      binder:1556_12       530 ms     1.0%
+  Csheets (n=2, 50.9 s)
+    app process: 1190 ms (2.3%)
+      ind.composetwin      810 ms     1.6%
+      RenderThread         190 ms     0.4%
+      Jit thread pool       35 ms     0.1%
+      HeapTaskDaemon        35 ms     0.1%
+      mali-event-hand       20 ms     0.0%
+      binder:30106_1        15 ms     0.0%
+    surfaceflinger: 2510 ms (4.9%)
+      surfaceflinger       800 ms     1.6%
+      RenderEngine         395 ms     0.8%
+      mali-event-hand      185 ms     0.4%
+      BckgrndExec HP       170 ms     0.3%
+      mali-cpu-comman      140 ms     0.3%
+      binder:585_4         135 ms     0.3%
+    system_server: 9760 ms (19.2%)
+      CachedAppOptimi     1560 ms     3.1%
+      binder:1556_1B       925 ms     1.8%
+      ConnectivitySer      905 ms     1.8%
+      binder:1556_16       740 ms     1.5%
+      binder:1556_13       685 ms     1.3%
+      binder:1556_1C       670 ms     1.3%
+  Fsheets (n=2, 50.9 s)
+    app process: 1150 ms (2.3%)
+      ind.fluttertwin      655 ms     1.3%
+      1.raster             320 ms     0.6%
+      mali-event-hand       65 ms     0.1%
+      binder:7683_2         30 ms     0.1%
+      binder:31108_2        25 ms     0.0%
+      HeapTaskDaemon        20 ms     0.0%
+    surfaceflinger: 1690 ms (3.3%)
+      surfaceflinger       545 ms     1.1%
+      RenderEngine         270 ms     0.5%
+      binder:585_2         125 ms     0.2%
+      mali-event-hand      105 ms     0.2%
+      RegionSampling       100 ms     0.2%
+      binder:585_5          90 ms     0.2%
+    system_server: 8890 ms (17.5%)
+      CachedAppOptimi     1730 ms     3.4%
+      binder:1556_10      1375 ms     2.7%
+      binder:1556_1D      1330 ms     2.6%
+      ConnectivitySer      900 ms     1.8%
+      binder:1556_B        700 ms     1.4%
+      binder:1556_1A       490 ms     1.0%
+  Gtransition (n=2, 50.8 s)
+    app process: 3220 ms (6.3%)
+      Thread-2            1415 ms     2.8%
+      amebind.gallery     1050 ms     2.1%
+      mali-event-hand      310 ms     0.6%
+      binder:32082_4        90 ms     0.2%
+      binder:5513_2         90 ms     0.2%
+      binder:32082_1        60 ms     0.1%
+    surfaceflinger: 5300 ms (10.4%)
+      surfaceflinger      2295 ms     4.5%
+      RenderEngine         515 ms     1.0%
+      binder:585_3         315 ms     0.6%
+      BckgrndExec HP       310 ms     0.6%
+      binder:585_4         265 ms     0.5%
+      app                  220 ms     0.4%
+    system_server: 8255 ms (16.2%)
+      CachedAppOptimi     1785 ms     3.5%
+      binder:1556_1D       935 ms     1.8%
+      binder:1556_1B       925 ms     1.8%
+      binder:1556_5        900 ms     1.8%
+      ConnectivitySer      875 ms     1.7%
+      binder:1556_2        660 ms     1.3%
+  Ctransition (n=2, 50.8 s)
+    app process: 1490 ms (2.9%)
+      ind.composetwin      985 ms     1.9%
+      Jit thread pool      285 ms     0.6%
+      RenderThread          95 ms     0.2%
+      HeapTaskDaemon        30 ms     0.1%
+      binder:1113_3         20 ms     0.0%
+      FrameMetrics          20 ms     0.0%
+    surfaceflinger: 1475 ms (2.9%)
+      surfaceflinger       415 ms     0.8%
+      RenderEngine         230 ms     0.5%
+      mali-event-hand      145 ms     0.3%
+      mali-cpu-comman      110 ms     0.2%
+      binder:585_5         100 ms     0.2%
+      binder:585_3          85 ms     0.2%
+    system_server: 8380 ms (16.5%)
+      CachedAppOptimi     1375 ms     2.7%
+      binder:1556_18      1100 ms     2.2%
+      binder:1556_1A       990 ms     1.9%
+      binder:1556_C        945 ms     1.9%
+      ConnectivitySer      880 ms     1.7%
+      binder:1556_1C       700 ms     1.4%
+  Ftransition (n=2, 51.0 s)
+    app process: 1105 ms (2.2%)
+      ind.fluttertwin      635 ms     1.2%
+      1.raster             285 ms     0.6%
+      mali-event-hand       45 ms     0.1%
+      IplrVkResMgr          30 ms     0.1%
+      binder:2427_4         25 ms     0.0%
+      mali-mem-purge        25 ms     0.0%
+    surfaceflinger: 1685 ms (3.3%)
+      surfaceflinger       475 ms     0.9%
+      RenderEngine         280 ms     0.5%
+      mali-event-hand      160 ms     0.3%
+      binder:585_3         135 ms     0.3%
+      mali-cpu-comman      125 ms     0.2%
+      RegionSampling       105 ms     0.2%
+    system_server: 8195 ms (16.1%)
+      CachedAppOptimi     1405 ms     2.8%
+      ConnectivitySer      890 ms     1.7%
+      binder:1556_F        865 ms     1.7%
+      binder:1556_4        805 ms     1.6%
+      binder:1556_15       775 ms     1.5%
+      binder:1556_7        665 ms     1.3%
+
+Core clusters from /proc/stat and time_in_state (median over the app's arms): busy share, average MHz
+  Gfeed little 34.6% 716 MHz   mid 9.4% 1579 MHz   big 13.5% 537 MHz
+  Cfeed little 24.7% 620 MHz   mid 9.3% 1582 MHz   big 10.5% 581 MHz
+  Ffeed little 24.4% 623 MHz   mid 9.0% 1580 MHz   big 9.4% 532 MHz
+  Gsheets little 18.0% 538 MHz   mid 7.7% 1580 MHz   big 6.7% 522 MHz
+  Csheets little 19.8% 574 MHz   mid 8.8% 1588 MHz   big 5.5% 536 MHz
+  Fsheets little 22.2% 597 MHz   mid 8.3% 1581 MHz   big 8.6% 528 MHz
+  Gtransition little 24.3% 622 MHz   mid 8.2% 1582 MHz   big 8.9% 526 MHz
+  Ctransition little 17.6% 545 MHz   mid 8.3% 1591 MHz   big 6.7% 569 MHz
+  Ftransition little 21.8% 577 MHz   mid 8.2% 1582 MHz   big 8.1% 528 MHz
+
+Threads by core cluster and average frequency from the sched trace (median over the app's arms; ms inside the traced part of the window)
+  no sched trace in this run

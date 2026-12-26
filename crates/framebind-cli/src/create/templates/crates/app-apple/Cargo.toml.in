@@ -1,0 +1,17 @@
+[package]
+name = "{{crate}}-apple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The app as an Apple static library: the archive the Swift shell in `apple/` links
+# (lib{{apple_library}}.a). The host (the C functions the shell calls, the UI and render threads)
+# is framebind-apple, which this links.
+[lib]
+name = "{{apple_library}}"
+crate-type = ["staticlib"]
+
+[dependencies]
+framebind-apple.workspace = true
+{{crate}} = { path = "../{{crate}}" }

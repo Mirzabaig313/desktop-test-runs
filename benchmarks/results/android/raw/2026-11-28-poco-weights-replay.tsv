@@ -1,0 +1,583 @@
+arm	run	frame	window_median_ns
+default	1	S2 Card feed: top	1536174
+default	1	S3 Stacked sheets: dialog	2438251
+default	1	S4 Text page: top	2053866
+default	1	S4 Text page: top	1055539
+default	1	S4 Text page: top	1053885
+default	1	S4 Text page: top	172635
+default	1	S4 Text page: top	186424
+default	1	S4 Text page: top	189020
+default	1	S4 Text page: top	178904
+default	1	S7 Transition: feed	1075558
+default	1	S7 Transition: feed	1049000
+default	1	S7 Transition: feed	989097
+default	1	S7 Transition: feed	1010789
+default	1	S7 Transition: feed	1008385
+default	1	S7 Transition: feed	1038385
+default	1	Calibration: plain quad: full surface	1537981
+default	1	Calibration: plain quad: full surface	1020905
+default	1	Calibration: plain quad: full surface	1064943
+default	1	Calibration: plain quad: full surface	422750
+default	1	Calibration: plain quad: full surface	399674
+default	1	Calibration: plain quad: full surface	405789
+default	1	Calibration: rounded quad: full surface	443674
+default	1	Calibration: rounded quad: full surface	395308
+default	1	Calibration: rounded quad: full surface	405251
+default	1	Calibration: shadow: full surface	1082693
+default	1	Calibration: shadow: full surface	1089116
+default	1	Calibration: shadow: full surface	1051712
+default	1	Calibration: shadow: full surface	1158770
+default	1	Calibration: glyphs: full surface	1160501
+default	1	Calibration: glyphs: full surface	228385
+default	1	Calibration: glyphs: full surface	245558
+default	1	Calibration: glyphs: full surface	272173
+default	1	Calibration: lines: full surface	349039
+default	1	Calibration: lines: full surface	206385
+default	1	Calibration: lines: full surface	283193
+default	1	Calibration: lines: full surface	298501
+default	1	Calibration: batches: full surface	1092347
+default	1	Calibration: batches: full surface	1030328
+default	1	Calibration: batches: full surface	296770
+default	1	Calibration: batches: full surface	308097
+default	1	Calibration: empty: full surface	351847
+default	1	Calibration: empty: full surface	154154
+default	1	Calibration: empty: full surface	155251
+default	1	Calibration: empty: full surface	146789
+default	1	Calibration: empty: full surface	153020
+clamp	1	S2 Card feed: top	987232
+clamp	1	S4 Text page: top	974578
+clamp	1	S4 Text page: top	945020
+clamp	1	S4 Text page: top	962943
+clamp	1	S4 Text page: top	215847
+clamp	1	S4 Text page: top	235616
+clamp	1	S4 Text page: top	301097
+clamp	1	S7 Transition: feed	986616
+clamp	1	S7 Transition: feed	935770
+clamp	1	S7 Transition: feed	896020
+clamp	1	S7 Transition: feed	924482
+clamp	1	S7 Transition: feed	887616
+clamp	1	S7 Transition: feed	877308
+clamp	1	S7 Transition: feed	1407866
+clamp	1	Calibration: plain quad: full surface	974116
+clamp	1	Calibration: plain quad: full surface	917539
+clamp	1	Calibration: plain quad: full surface	955673
+clamp	1	Calibration: plain quad: full surface	322866
+clamp	1	Calibration: plain quad: full surface	346693
+clamp	1	Calibration: plain quad: full surface	321077
+clamp	1	Calibration: glyphs: full surface	975597
+clamp	1	Calibration: glyphs: full surface	986693
+clamp	1	Calibration: glyphs: full surface	957827
+clamp	1	Calibration: glyphs: full surface	180539
+clamp	1	Calibration: glyphs: full surface	187193
+clamp	1	Calibration: glyphs: full surface	188289
+clamp	1	Calibration: glyphs: full surface	188385
+clamp	1	Calibration: empty: full surface	991981
+clamp	1	Calibration: empty: full surface	954520
+clamp	1	Calibration: empty: full surface	936174
+clamp	1	Calibration: empty: full surface	155923
+clamp	1	Calibration: empty: full surface	156596
+clamp	1	Calibration: empty: full surface	140308
+clamp	1	Calibration: empty: full surface	147077
+depth	1	Calibration: plain quad: full surface	443981
+depth	1	Calibration: plain quad: full surface	434231
+depth	1	Calibration: plain quad: full surface	437308
+depth	1	Calibration: plain quad: full surface	437635
+depth	1	Calibration: plain quad: full surface	437558
+depth	1	Calibration: plain quad: full surface	422654
+depth	1	Calibration: plain quad: full surface	405020
+depth	1	Calibration: plain quad: full surface	368501
+depth	1	Calibration: plain quad: full surface	353135
+depth	1	Calibration: plain quad: full surface	390424
+depth	1	Calibration: plain quad: full surface	403366
+depth	1	Calibration: plain quad: full surface	364539
+depth	1	Calibration: plain quad: full surface	358366
+depth	1	Calibration: plain quad: full surface	347327
+depth	1	Calibration: plain quad: full surface	352635
+depth	1	Calibration: plain quad: full surface	388116
+depth	1	Calibration: plain quad: full surface	380270
+depth	1	Calibration: plain quad: full surface	394289
+depth	1	Calibration: plain quad: full surface	418866
+depth	1	Calibration: plain quad: full surface	421481
+depth	1	Calibration: plain quad: full surface	235327
+depth	1	Calibration: plain quad: full surface	211385
+depth	1	Calibration: plain quad: full surface	262981
+depth	1	Calibration: plain quad: full surface	180828
+depth	1	Calibration: glyphs: full surface	498808
+depth	1	Calibration: glyphs: full surface	431443
+depth	1	Calibration: glyphs: full surface	452693
+depth	1	Calibration: glyphs: full surface	416212
+depth	1	Calibration: glyphs: full surface	415904
+depth	1	Calibration: glyphs: full surface	428539
+depth	1	Calibration: glyphs: full surface	180770
+depth	1	Calibration: glyphs: full surface	190116
+depth	1	Calibration: glyphs: full surface	188135
+depth	1	Calibration: empty: full surface	484885
+depth	1	Calibration: empty: full surface	433231
+depth	1	Calibration: empty: full surface	427616
+depth	1	Calibration: empty: full surface	318866
+depth	1	Calibration: empty: full surface	217328
+depth	1	Calibration: empty: full surface	203308
+depth	1	Calibration: empty: full surface	203712
+default	2	S2 Card feed: top	1536174
+default	2	S3 Stacked sheets: dialog	2447712
+default	2	S4 Text page: top	2057212
+default	2	S4 Text page: top	1057482
+default	2	S4 Text page: top	1066731
+default	2	S4 Text page: top	241866
+default	2	S4 Text page: top	237578
+default	2	S4 Text page: top	318289
+default	2	S7 Transition: feed	1085654
+default	2	S7 Transition: feed	1049885
+default	2	S7 Transition: feed	1007924
+default	2	S7 Transition: feed	1026020
+default	2	S7 Transition: feed	1014423
+default	2	S7 Transition: feed	1308847
+default	2	Calibration: plain quad: full surface	1539924
+default	2	Calibration: plain quad: full surface	1043328
+default	2	Calibration: plain quad: full surface	1075193
+default	2	Calibration: plain quad: full surface	384520
+default	2	Calibration: plain quad: full surface	403404
+default	2	Calibration: plain quad: full surface	383058
+default	2	Calibration: rounded quad: full surface	470923
+default	2	Calibration: rounded quad: full surface	401520
+default	2	Calibration: rounded quad: full surface	409596
+default	2	Calibration: shadow: full surface	1074635
+default	2	Calibration: shadow: full surface	1088193
+default	2	Calibration: shadow: full surface	1153943
+default	2	Calibration: shadow: full surface	1161001
+default	2	Calibration: glyphs: full surface	1155231
+default	2	Calibration: glyphs: full surface	234424
+default	2	Calibration: glyphs: full surface	273443
+default	2	Calibration: lines: full surface	366924
+default	2	Calibration: lines: full surface	182597
+default	2	Calibration: lines: full surface	238520
+default	2	Calibration: batches: full surface	515731
+default	2	Calibration: batches: full surface	1057385
+default	2	Calibration: batches: full surface	1017693
+default	2	Calibration: batches: full surface	302808
+default	2	Calibration: batches: full surface	308327
+default	2	Calibration: empty: full surface	215597
+default	2	Calibration: empty: full surface	149000
+default	2	Calibration: empty: full surface	155904
+default	2	Calibration: empty: full surface	156020
+default	2	Calibration: empty: full surface	154539
+clamp	2	S2 Card feed: top	1009558
+clamp	2	S3 Stacked sheets: dialog	1413520
+clamp	2	S4 Text page: top	969154
+clamp	2	S4 Text page: top	939251
+clamp	2	S4 Text page: top	957808
+clamp	2	S4 Text page: top	170751
+clamp	2	S4 Text page: top	178981
+clamp	2	S4 Text page: top	174308
+clamp	2	S7 Transition: feed	936712
+clamp	2	S7 Transition: feed	913500
+clamp	2	S7 Transition: feed	897193
+clamp	2	S7 Transition: feed	897347
+clamp	2	S7 Transition: feed	874866
+clamp	2	S7 Transition: feed	921712
+clamp	2	Calibration: plain quad: full surface	912616
+clamp	2	Calibration: plain quad: full surface	937232
+clamp	2	Calibration: plain quad: full surface	941328
+clamp	2	Calibration: plain quad: full surface	338097
+clamp	2	Calibration: plain quad: full surface	344231
+clamp	2	Calibration: glyphs: full surface	966789
+clamp	2	Calibration: glyphs: full surface	978385
+clamp	2	Calibration: glyphs: full surface	963020
+clamp	2	Calibration: glyphs: full surface	180981
+clamp	2	Calibration: glyphs: full surface	186635
+clamp	2	Calibration: glyphs: full surface	186328
+clamp	2	Calibration: empty: full surface	982597
+clamp	2	Calibration: empty: full surface	942366
+clamp	2	Calibration: empty: full surface	147635
+clamp	2	Calibration: empty: full surface	154154
+clamp	2	Calibration: empty: full surface	149366
+clamp	2	Calibration: empty: full surface	148154
+depth	2	Calibration: plain quad: full surface	440789
+depth	2	Calibration: plain quad: full surface	429635
+depth	2	Calibration: plain quad: full surface	433481
+depth	2	Calibration: plain quad: full surface	427328
+depth	2	Calibration: plain quad: full surface	433808
+depth	2	Calibration: plain quad: full surface	428616
+depth	2	Calibration: plain quad: full surface	408654
+depth	2	Calibration: plain quad: full surface	396693
+depth	2	Calibration: plain quad: full surface	359828
+depth	2	Calibration: plain quad: full surface	375174
+depth	2	Calibration: plain quad: full surface	418250
+depth	2	Calibration: plain quad: full surface	358462
+depth	2	Calibration: plain quad: full surface	360770
+depth	2	Calibration: plain quad: full surface	344693
+depth	2	Calibration: plain quad: full surface	348731
+depth	2	Calibration: plain quad: full surface	390366
+depth	2	Calibration: plain quad: full surface	474231
+depth	2	Calibration: plain quad: full surface	419924
+depth	2	Calibration: plain quad: full surface	442558
+depth	2	Calibration: plain quad: full surface	531346
+depth	2	Calibration: plain quad: full surface	217346
+depth	2	Calibration: plain quad: full surface	220039
+depth	2	Calibration: plain quad: full surface	208366
+depth	2	Calibration: plain quad: full surface	180847
+depth	2	Calibration: glyphs: full surface	438981
+depth	2	Calibration: glyphs: full surface	442943
+depth	2	Calibration: glyphs: full surface	432174
+depth	2	Calibration: glyphs: full surface	410654
+depth	2	Calibration: glyphs: full surface	424597
+depth	2	Calibration: glyphs: full surface	178116
+depth	2	Calibration: glyphs: full surface	183289
+depth	2	Calibration: glyphs: full surface	188616
+depth	2	Calibration: empty: full surface	451693
+depth	2	Calibration: empty: full surface	435885
+depth	2	Calibration: empty: full surface	432558
+depth	2	Calibration: empty: full surface	186001
+depth	2	Calibration: empty: full surface	162559
+depth	2	Calibration: empty: full surface	203673
+depth	2	Calibration: empty: full surface	203673
+default	3	S2 Card feed: top	1537558
+default	3	S3 Stacked sheets: dialog	2436828
+default	3	S4 Text page: top	2413751
+default	3	S4 Text page: top	1067597
+default	3	S4 Text page: top	1064962
+default	3	S4 Text page: top	192596
+default	3	S4 Text page: top	177635
+default	3	S4 Text page: top	182731
+default	3	S4 Text page: top	309135
+default	3	S7 Transition: feed	1079058
+default	3	S7 Transition: feed	1050789
+default	3	S7 Transition: feed	992001
+default	3	S7 Transition: feed	1013424
+default	3	S7 Transition: feed	1013078
+default	3	S7 Transition: feed	1533712
+default	3	Calibration: plain quad: full surface	1536616
+default	3	Calibration: plain quad: full surface	1030596
+default	3	Calibration: plain quad: full surface	1074731
+default	3	Calibration: plain quad: full surface	398596
+default	3	Calibration: plain quad: full surface	402366
+default	3	Calibration: rounded quad: full surface	417443
+default	3	Calibration: rounded quad: full surface	400846
+default	3	Calibration: rounded quad: full surface	403385
+default	3	Calibration: shadow: full surface	1129385
+default	3	Calibration: shadow: full surface	1136366
+default	3	Calibration: shadow: full surface	1061155
+default	3	Calibration: shadow: full surface	1159809
+default	3	Calibration: glyphs: full surface	763846
+default	3	Calibration: glyphs: full surface	191193
+default	3	Calibration: glyphs: full surface	191597
+default	3	Calibration: glyphs: full surface	191385
+default	3	Calibration: lines: full surface	348616
+default	3	Calibration: lines: full surface	191616
+default	3	Calibration: lines: full surface	199904
+default	3	Calibration: lines: full surface	198654
+default	3	Calibration: batches: full surface	1095482
+default	3	Calibration: batches: full surface	1025982
+default	3	Calibration: batches: full surface	343616
+default	3	Calibration: batches: full surface	364789
+default	3	Calibration: empty: full surface	290943
+default	3	Calibration: empty: full surface	217443
+default	3	Calibration: empty: full surface	223327
+default	3	Calibration: empty: full surface	210347
+clamp	3	S2 Card feed: top	1063808
+clamp	3	S3 Stacked sheets: dialog	1417327
+clamp	3	S4 Text page: top	975327
+clamp	3	S4 Text page: top	948308
+clamp	3	S4 Text page: top	965635
+clamp	3	S4 Text page: top	179962
+clamp	3	S4 Text page: top	182693
+clamp	3	S4 Text page: top	188001
+clamp	3	S4 Text page: top	177635
+clamp	3	S7 Transition: feed	999616
+clamp	3	S7 Transition: feed	932020
+clamp	3	S7 Transition: feed	892193
+clamp	3	S7 Transition: feed	900962
+clamp	3	S7 Transition: feed	885155
+clamp	3	S7 Transition: feed	880500
+clamp	3	Calibration: plain quad: full surface	923193
+clamp	3	Calibration: plain quad: full surface	917923
+clamp	3	Calibration: plain quad: full surface	950809
+clamp	3	Calibration: plain quad: full surface	325347
+clamp	3	Calibration: plain quad: full surface	348308
+clamp	3	Calibration: plain quad: full surface	320424
+clamp	3	Calibration: glyphs: full surface	1011020
+clamp	3	Calibration: glyphs: full surface	985347
+clamp	3	Calibration: glyphs: full surface	947174
+clamp	3	Calibration: glyphs: full surface	183308
+clamp	3	Calibration: glyphs: full surface	178500
+clamp	3	Calibration: glyphs: full surface	180250
+clamp	3	Calibration: glyphs: full surface	183539
+clamp	3	Calibration: empty: full surface	986482
+clamp	3	Calibration: empty: full surface	951808
+clamp	3	Calibration: empty: full surface	573520
+clamp	3	Calibration: empty: full surface	150789
+clamp	3	Calibration: empty: full surface	147308
+clamp	3	Calibration: empty: full surface	145039
+clamp	3	Calibration: empty: full surface	146943
+depth	3	Calibration: plain quad: full surface	446308
+depth	3	Calibration: plain quad: full surface	435193
+depth	3	Calibration: plain quad: full surface	437520
+depth	3	Calibration: plain quad: full surface	432962
+depth	3	Calibration: plain quad: full surface	459270
+depth	3	Calibration: plain quad: full surface	414423
+depth	3	Calibration: plain quad: full surface	397347
+depth	3	Calibration: plain quad: full surface	355770
+depth	3	Calibration: plain quad: full surface	370270
+depth	3	Calibration: plain quad: full surface	418539
+depth	3	Calibration: plain quad: full surface	358847
+depth	3	Calibration: plain quad: full surface	357750
+depth	3	Calibration: plain quad: full surface	351481
+depth	3	Calibration: plain quad: full surface	350885
+depth	3	Calibration: plain quad: full surface	354558
+depth	3	Calibration: plain quad: full surface	382077
+depth	3	Calibration: plain quad: full surface	376462
+depth	3	Calibration: plain quad: full surface	415924
+depth	3	Calibration: plain quad: full surface	418039
+depth	3	Calibration: plain quad: full surface	422943
+depth	3	Calibration: plain quad: full surface	176808
+depth	3	Calibration: plain quad: full surface	257327
+depth	3	Calibration: plain quad: full surface	213174
+depth	3	Calibration: glyphs: full surface	478865
+depth	3	Calibration: glyphs: full surface	453385
+depth	3	Calibration: glyphs: full surface	437077
+depth	3	Calibration: glyphs: full surface	416462
+depth	3	Calibration: glyphs: full surface	504635
+depth	3	Calibration: glyphs: full surface	179077
+depth	3	Calibration: glyphs: full surface	186443
+depth	3	Calibration: glyphs: full surface	190462
+depth	3	Calibration: empty: full surface	477827
+depth	3	Calibration: empty: full surface	492097
+depth	3	Calibration: empty: full surface	423693
+depth	3	Calibration: empty: full surface	414693
+depth	3	Calibration: empty: full surface	138135
+depth	3	Calibration: empty: full surface	143058
+depth	3	Calibration: empty: full surface	142596
+depth	3	Calibration: empty: full surface	138347
+default	4	S2 Card feed: top	1534827
+default	4	S3 Stacked sheets: dialog	2437866
+default	4	S4 Text page: top	2437558
+default	4	S4 Text page: top	1073097
+default	4	S4 Text page: top	1049308
+default	4	S4 Text page: top	175328
+default	4	S4 Text page: top	184058
+default	4	S4 Text page: top	182154
+default	4	S4 Text page: top	186981
+default	4	S7 Transition: feed	1075058
+default	4	S7 Transition: feed	1053597
+default	4	S7 Transition: feed	990501
+default	4	S7 Transition: feed	1031693
+default	4	S7 Transition: feed	1005385
+default	4	S7 Transition: feed	1012674
+default	4	Calibration: plain quad: full surface	1036866
+default	4	Calibration: plain quad: full surface	1045712
+default	4	Calibration: plain quad: full surface	1069020
+default	4	Calibration: plain quad: full surface	385885
+default	4	Calibration: plain quad: full surface	398520
+default	4	Calibration: rounded quad: full surface	381443
+default	4	Calibration: rounded quad: full surface	395481
+default	4	Calibration: rounded quad: full surface	412058
+default	4	Calibration: shadow: full surface	1140039
+default	4	Calibration: shadow: full surface	1060693
+default	4	Calibration: shadow: full surface	1063558
+default	4	Calibration: glyphs: full surface	194000
+default	4	Calibration: glyphs: full surface	191155
+default	4	Calibration: glyphs: full surface	191386
+default	4	Calibration: glyphs: full surface	191597
+default	4	Calibration: lines: full surface	201154
+default	4	Calibration: lines: full surface	196962
+default	4	Calibration: lines: full surface	199828
+default	4	Calibration: lines: full surface	195000
+default	4	Calibration: batches: full surface	1082981
+default	4	Calibration: batches: full surface	1026404
+default	4	Calibration: batches: full surface	296423
+default	4	Calibration: batches: full surface	289597
+default	4	Calibration: empty: full surface	312423
+default	4	Calibration: empty: full surface	146058
+default	4	Calibration: empty: full surface	150212
+default	4	Calibration: empty: full surface	145058
+default	4	Calibration: empty: full surface	140212
+clamp	4	S2 Card feed: top	991116
+clamp	4	S4 Text page: top	980327
+clamp	4	S4 Text page: top	951462
+clamp	4	S4 Text page: top	949039
+clamp	4	S4 Text page: top	200001
+clamp	4	S4 Text page: top	182789
+clamp	4	S4 Text page: top	182981
+clamp	4	S4 Text page: top	181596
+clamp	4	S7 Transition: feed	962097
+clamp	4	S7 Transition: feed	930904
+clamp	4	S7 Transition: feed	901405
+clamp	4	S7 Transition: feed	902443
+clamp	4	S7 Transition: feed	884655
+clamp	4	S7 Transition: feed	880500
+clamp	4	Calibration: plain quad: full surface	948481
+clamp	4	Calibration: plain quad: full surface	920847
+clamp	4	Calibration: plain quad: full surface	956058
+clamp	4	Calibration: plain quad: full surface	337847
+clamp	4	Calibration: plain quad: full surface	352847
+clamp	4	Calibration: plain quad: full surface	356193
+clamp	4	Calibration: glyphs: full surface	1012905
+clamp	4	Calibration: glyphs: full surface	980539
+clamp	4	Calibration: glyphs: full surface	976135
+clamp	4	Calibration: glyphs: full surface	184635
+clamp	4	Calibration: glyphs: full surface	184924
+clamp	4	Calibration: glyphs: full surface	187616
+clamp	4	Calibration: glyphs: full surface	186751
+clamp	4	Calibration: empty: full surface	983500
+clamp	4	Calibration: empty: full surface	944789
+clamp	4	Calibration: empty: full surface	153635
+clamp	4	Calibration: empty: full surface	223539
+clamp	4	Calibration: empty: full surface	156462
+clamp	4	Calibration: empty: full surface	164482
+depth	4	Calibration: plain quad: full surface	442020
+depth	4	Calibration: plain quad: full surface	427154
+depth	4	Calibration: plain quad: full surface	433385
+depth	4	Calibration: plain quad: full surface	427520
+depth	4	Calibration: plain quad: full surface	428423
+depth	4	Calibration: plain quad: full surface	436327
+depth	4	Calibration: plain quad: full surface	398308
+depth	4	Calibration: plain quad: full surface	403308
+depth	4	Calibration: plain quad: full surface	396866
+depth	4	Calibration: plain quad: full surface	353020
+depth	4	Calibration: plain quad: full surface	366462
+depth	4	Calibration: plain quad: full surface	415750
+depth	4	Calibration: plain quad: full surface	357327
+depth	4	Calibration: plain quad: full surface	354251
+depth	4	Calibration: plain quad: full surface	351558
+depth	4	Calibration: plain quad: full surface	350616
+depth	4	Calibration: plain quad: full surface	348923
+depth	4	Calibration: plain quad: full surface	386366
+depth	4	Calibration: plain quad: full surface	380808
+depth	4	Calibration: plain quad: full surface	393116
+depth	4	Calibration: plain quad: full surface	420404
+depth	4	Calibration: plain quad: full surface	422097
+depth	4	Calibration: plain quad: full surface	275539
+depth	4	Calibration: plain quad: full surface	214885
+depth	4	Calibration: plain quad: full surface	274096
+depth	4	Calibration: plain quad: full surface	184635
+depth	4	Calibration: glyphs: full surface	428789
+depth	4	Calibration: glyphs: full surface	437135
+depth	4	Calibration: glyphs: full surface	435885
+depth	4	Calibration: glyphs: full surface	406943
+depth	4	Calibration: glyphs: full surface	412539
+depth	4	Calibration: glyphs: full surface	186462
+depth	4	Calibration: glyphs: full surface	190866
+depth	4	Calibration: glyphs: full surface	188154
+depth	4	Calibration: glyphs: full surface	190943
+depth	4	Calibration: empty: full surface	445885
+depth	4	Calibration: empty: full surface	436308
+depth	4	Calibration: empty: full surface	419577
+depth	4	Calibration: empty: full surface	416693
+depth	4	Calibration: empty: full surface	152405
+depth	4	Calibration: empty: full surface	156270
+depth	4	Calibration: empty: full surface	138923
+depth	4	Calibration: empty: full surface	139635
+default	5	S2 Card feed: top	1542327
+default	5	S3 Stacked sheets: dialog	2440039
+default	5	S4 Text page: top	2393962
+default	5	S4 Text page: top	1066693
+default	5	S4 Text page: top	1057059
+default	5	S4 Text page: top	188597
+default	5	S4 Text page: top	185385
+default	5	S4 Text page: top	183366
+default	5	S4 Text page: top	208847
+default	5	S7 Transition: feed	1050481
+default	5	S7 Transition: feed	1014866
+default	5	S7 Transition: feed	994539
+default	5	S7 Transition: feed	1007674
+default	5	S7 Transition: feed	1008770
+default	5	Calibration: plain quad: full surface	1076770
+default	5	Calibration: plain quad: full surface	1032482
+default	5	Calibration: plain quad: full surface	1070212
+default	5	Calibration: plain quad: full surface	382154
+default	5	Calibration: plain quad: full surface	398192
+default	5	Calibration: rounded quad: full surface	408885
+default	5	Calibration: rounded quad: full surface	407462
+default	5	Calibration: rounded quad: full surface	409135
+default	5	Calibration: shadow: full surface	1137827
+default	5	Calibration: shadow: full surface	1067616
+default	5	Calibration: shadow: full surface	1050078
+default	5	Calibration: shadow: full surface	1160520
+default	5	Calibration: glyphs: full surface	330231
+default	5	Calibration: glyphs: full surface	197346
+default	5	Calibration: glyphs: full surface	194674
+default	5	Calibration: glyphs: full surface	192923
+default	5	Calibration: lines: full surface	202981
+default	5	Calibration: lines: full surface	200347
+default	5	Calibration: lines: full surface	196193
+default	5	Calibration: lines: full surface	199500
+default	5	Calibration: batches: full surface	1073174
+default	5	Calibration: batches: full surface	1020520
+default	5	Calibration: batches: full surface	299520
+default	5	Calibration: batches: full surface	308462
+default	5	Calibration: empty: full surface	310096
+default	5	Calibration: empty: full surface	153538
+default	5	Calibration: empty: full surface	161078
+default	5	Calibration: empty: full surface	147827
+default	5	Calibration: empty: full surface	140039
+clamp	5	S2 Card feed: top	988712
+clamp	5	S4 Text page: top	968443
+clamp	5	S4 Text page: top	937155
+clamp	5	S4 Text page: top	963077
+clamp	5	S4 Text page: top	230500
+clamp	5	S4 Text page: top	234000
+clamp	5	S4 Text page: top	304212
+clamp	5	S7 Transition: feed	1002173
+clamp	5	S7 Transition: feed	936674
+clamp	5	S7 Transition: feed	900385
+clamp	5	S7 Transition: feed	903097
+clamp	5	S7 Transition: feed	885904
+clamp	5	S7 Transition: feed	881116
+clamp	5	Calibration: plain quad: full surface	924520
+clamp	5	Calibration: plain quad: full surface	938962
+clamp	5	Calibration: plain quad: full surface	945385
+clamp	5	Calibration: plain quad: full surface	329462
+clamp	5	Calibration: plain quad: full surface	352058
+clamp	5	Calibration: plain quad: full surface	329866
+clamp	5	Calibration: glyphs: full surface	985155
+clamp	5	Calibration: glyphs: full surface	977501
+clamp	5	Calibration: glyphs: full surface	947654
+clamp	5	Calibration: glyphs: full surface	295597
+clamp	5	Calibration: glyphs: full surface	313885
+clamp	5	Calibration: glyphs: full surface	253328
+clamp	5	Calibration: empty: full surface	1007847
+clamp	5	Calibration: empty: full surface	951731
+clamp	5	Calibration: empty: full surface	159039
+clamp	5	Calibration: empty: full surface	148020
+clamp	5	Calibration: empty: full surface	149077
+clamp	5	Calibration: empty: full surface	146846
+depth	5	Calibration: plain quad: full surface	442385
+depth	5	Calibration: plain quad: full surface	438962
+depth	5	Calibration: plain quad: full surface	440808
+depth	5	Calibration: plain quad: full surface	431597
+depth	5	Calibration: plain quad: full surface	445174
+depth	5	Calibration: plain quad: full surface	424808
+depth	5	Calibration: plain quad: full surface	409097
+depth	5	Calibration: plain quad: full surface	401289
+depth	5	Calibration: plain quad: full surface	356923
+depth	5	Calibration: plain quad: full surface	366193
+depth	5	Calibration: plain quad: full surface	422943
+depth	5	Calibration: plain quad: full surface	363943
+depth	5	Calibration: plain quad: full surface	360539
+depth	5	Calibration: plain quad: full surface	351770
+depth	5	Calibration: plain quad: full surface	352251
+depth	5	Calibration: plain quad: full surface	356154
+depth	5	Calibration: plain quad: full surface	390001
+depth	5	Calibration: plain quad: full surface	384789
+depth	5	Calibration: plain quad: full surface	417616
+depth	5	Calibration: plain quad: full surface	416924
+depth	5	Calibration: plain quad: full surface	417904
+depth	5	Calibration: plain quad: full surface	197692
+depth	5	Calibration: plain quad: full surface	243385
+depth	5	Calibration: plain quad: full surface	182462
+depth	5	Calibration: glyphs: full surface	452981
+depth	5	Calibration: glyphs: full surface	448885
+depth	5	Calibration: glyphs: full surface	418155
+depth	5	Calibration: glyphs: full surface	409770
+depth	5	Calibration: glyphs: full surface	431443
+depth	5	Calibration: glyphs: full surface	178308
+depth	5	Calibration: glyphs: full surface	179943
+depth	5	Calibration: glyphs: full surface	188251
+depth	5	Calibration: empty: full surface	495250
+depth	5	Calibration: empty: full surface	451597
+depth	5	Calibration: empty: full surface	422904
+depth	5	Calibration: empty: full surface	431443
+depth	5	Calibration: empty: full surface	152020
+depth	5	Calibration: empty: full surface	162846
+depth	5	Calibration: empty: full surface	139077
+depth	5	Calibration: empty: full surface	140058

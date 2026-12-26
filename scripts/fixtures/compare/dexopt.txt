@@ -1,0 +1,8 @@
+  [dev.framebind.gallery]
+    path: /data/app/~~TOKEN==/PKG-TOKEN==/base.apk
+      arm64: [status=run-from-apk] [reason=unknown] [primary-abi]
+        [location is error]
+  [dev.framebind.nativetwin]
+    path: /data/app/~~TOKEN==/PKG-TOKEN==/base.apk
+      arm64: [status=run-from-apk] [reason=unknown] [primary-abi]
+        [location is error]

@@ -1,0 +1,7 @@
+# The Rust half of the star-rating fixture. framebind add's tests pass its folder to a stub
+# cargo; nothing builds it, so it names no dependency.
+[package]
+name = "star-rating"
+version = "0.1.0"
+edition = "2024"
+publish = false

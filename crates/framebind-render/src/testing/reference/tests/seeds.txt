@@ -1,0 +1,14 @@
+# Seeds of scenes that once failed a fuzz check, one per line: the seed in decimal, the date
+# (YYYY-MM-DD), the scene's signature (16 hex digits, `Case::signature` of the scene built
+# without the clear colour), and what it found. `every_kept_seed_still_passes` builds each
+# scene again, checks the signature, and draws it both ways. A changed generator draws another
+# scene for a seed: the signature then fails, and the seed is recorded again after checking
+# that it still shows its failure. Blank lines and lines starting with `#` are skipped. Add a
+# seed the fuzz test printed in its failure message.
+0 2026-11-24 bf23b50e4cca947f with the rule's opaque check removed, a translucent clear-coloured background was dropped (a break made on purpose)
+19 2026-11-24 a532056eff3e5b09 with the rule's overlap check removed, a clear-coloured quad over earlier content was dropped (a break made on purpose)
+68 2026-11-24 70d947956e8f9cc6 with the rule's border check removed, a clear-coloured quad with a visible border was dropped (a break made on purpose)
+2463 2026-11-24 ccd15838ea5f4e45 a clear-coloured background with a -inf corner radius was dropped; the shader gives NaN there and the reference writes transparent pixels (real, fixed in scene.rs)
+2799 2026-11-24 a08c7edc2e0a0f6a a clear-coloured quad of infinite height was dropped; the shader gives NaN there and the reference writes transparent pixels (real, fixed in scene.rs)
+25 2026-11-26 d2fdaa4a43dcfcd4 with a run drawn in every quad batch it touches, a run that reaches from one quad batch into the next was drawn twice (a break made on purpose)
+347 2026-11-26 fcc3636d00278fef with a run's interiors drawn back to front, a later quad's interior went under an earlier one in the runs ordering (a break made on purpose; the three-ordering check also runs on every kept seed)

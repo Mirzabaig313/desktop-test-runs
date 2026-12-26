@@ -1,0 +1,10 @@
+# The values of pin.txt's forge release that differ on an x86_64 Linux build machine
+# (scripts/forge-pin.sh, machine_pin_file). The version and every other value are pin.txt's.
+asset=forge-v0.2.4-x86_64-unknown-linux-gnu.tar.gz
+asset_sha256=6b0e6654b2be9ce35cd112b078bda54972a7f4a0f5c24d34181b5aef10d503fd
+plugin=backend/librustc_codegen_forge.so
+plugin_sha256=8d08c4d2145bab071b6fc72d8cb377b1aa87792a4f81ae3c1101e8981c6f39d1
+rustc_driver=librustc_driver-1f0b28cd80183219.so
+# llvm until a build of the gallery and the secret tests have passed on forge on this machine;
+# --codegen forge builds with it once.
+codegen=llvm

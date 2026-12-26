@@ -1,0 +1,133 @@
+Per arm: average power over the fling window (mW)
+        arm        app      round        GPU        CPU     memory    display        all bstats mAh
+          1       rest          1        1.3      251.7       97.4      239.9     1419.1     0.0003
+          2         S6          1       13.9      234.6       98.1      253.6     1269.2     0.0726
+          3        S6r          1       14.6      227.7       98.2      253.4     1361.5     0.0735
+          4        S6p          1        9.8      236.2       98.4      253.3     1394.8     0.0540
+          5         S6          2       14.5      231.9       99.5      253.4     1307.8     0.0740
+          6        S6r          2       14.0      237.9       98.4      253.1     1489.9     0.0723
+          7        S6p          2       10.1      236.1       99.0      253.2     1235.2     0.0545
+          8       rest          2        1.2      177.4       79.7      240.4     1230.5     0.0004
+          9        S6r          3       14.6      259.3       99.4      253.5     1369.5     0.0755
+         10        S6p          3       10.0      235.2       97.3      253.3     1290.1     0.0548
+         11       rest          3        1.2      181.2       78.6      239.9     1332.6     0.0003
+         12         S6          3       15.2      241.0       98.9      253.5     1242.9     0.0768
+
+Per app: median, then [smallest .. largest] over its arms (mW)
+rest n=3  GPU 1.2 [1.2 .. 1.3]   CPU 181.2 [177.4 .. 251.7]   memory 79.7 [78.6 .. 97.4]   display 239.9 [239.9 .. 240.4]   all 1332.6 [1230.5 .. 1419.1]
+S6  n=3  GPU 14.5 [13.9 .. 15.2]   CPU 234.6 [231.9 .. 241.0]   memory 98.9 [98.1 .. 99.5]   display 253.5 [253.4 .. 253.6]   all 1269.2 [1242.9 .. 1307.8]
+S6r n=3  GPU 14.6 [14.0 .. 14.6]   CPU 237.9 [227.7 .. 259.3]   memory 98.4 [98.2 .. 99.4]   display 253.4 [253.1 .. 253.5]   all 1369.5 [1361.5 .. 1489.9]
+S6p n=3  GPU 10.0 [9.8 .. 10.1]   CPU 236.1 [235.2 .. 236.2]   memory 98.4 [97.3 .. 99.0]   display 253.3 [253.2 .. 253.3]   all 1290.1 [1235.2 .. 1394.8]
+
+Differences: first minus second, medians (mW and percent of the second)
+S6 against rest
+  GPU      +13.3 mW (+1104.3%)  higher, beyond the spread
+  CPU      +53.4 mW (+29.5%)  inside the spread
+  memory   +19.2 mW (+24.1%)  higher, beyond the spread
+  display  +13.6 mW (+5.7%)  higher, beyond the spread
+  all      -63.4 mW (-4.8%)  inside the spread
+S6r against S6
+  GPU      +0.0 mW (+0.3%)  inside the spread
+  CPU      +3.3 mW (+1.4%)  inside the spread
+  memory   -0.5 mW (-0.5%)  inside the spread
+  display  -0.1 mW (-0.0%)  inside the spread
+  all      +100.3 mW (+7.9%)  inside the spread
+S6p against S6r
+  GPU      -4.6 mW (-31.3%)  lower, beyond the spread
+  CPU      -1.8 mW (-0.7%)  inside the spread
+  memory   -0.1 mW (-0.1%)  inside the spread
+  display  -0.1 mW (-0.1%)  inside the spread
+  all      -79.4 mW (-5.8%)  inside the spread
+
+Floor: the lab app's empty activity in front, no input (0 arms), rail power in mW
+  no floor arm
+
+CPU rails over the floor (mW), median over the app's arms: total, then little, mid, big
+  no floor arm
+
+CPU time per thread from /proc (median over the app's arms; % of one core over the window; top 6)
+  rest (n=3, 60.8 s)
+    app process: 20 ms (0.0%)
+      HeapTaskDaemon        20 ms     0.0%
+    surfaceflinger: 80 ms (0.1%)
+      surfaceflinger        20 ms     0.0%
+      app                   10 ms     0.0%
+      binder:583_1          10 ms     0.0%
+    system_server: 9810 ms (16.1%)
+      CachedAppOptimi     2300 ms     3.8%
+      ConnectivitySer     1100 ms     1.8%
+      binder:1671_12       710 ms     1.2%
+      binder:1671_13       620 ms     1.0%
+      binder:1671_1F       540 ms     0.9%
+      binder:1671_16       440 ms     0.7%
+  S6 (n=3, 60.7 s)
+    app process: 3180 ms (5.2%)
+      Thread-2            1550 ms     2.6%
+      amebind.gallery      990 ms     1.6%
+      mali-event-hand      300 ms     0.5%
+      HeapTaskDaemon        20 ms     0.0%
+    surfaceflinger: 4990 ms (8.2%)
+      surfaceflinger      1600 ms     2.6%
+      RenderEngine         670 ms     1.1%
+      binder:583_1         600 ms     1.0%
+      RegionSampling       430 ms     0.7%
+      binder:583_2         390 ms     0.6%
+      app                  360 ms     0.6%
+    system_server: 9280 ms (15.3%)
+      CachedAppOptimi     2300 ms     3.8%
+      ConnectivitySer     1170 ms     1.9%
+      binder:1671_10       990 ms     1.6%
+      binder:1671_5        860 ms     1.4%
+      WifiHandlerThre      160 ms     0.3%
+      system_server        150 ms     0.2%
+  S6r (n=3, 60.8 s)
+    app process: 3170 ms (5.2%)
+      Thread-2            1490 ms     2.5%
+      amebind.gallery      990 ms     1.6%
+      mali-event-hand      300 ms     0.5%
+      framebind-rende       50 ms     0.1%
+      HeapTaskDaemon        10 ms     0.0%
+    surfaceflinger: 5000 ms (8.2%)
+      surfaceflinger      1610 ms     2.6%
+      RenderEngine         680 ms     1.1%
+      binder:583_5         460 ms     0.8%
+      RegionSampling       440 ms     0.7%
+      binder:583_2         430 ms     0.7%
+      app                  360 ms     0.6%
+    system_server: 9630 ms (15.8%)
+      CachedAppOptimi     1920 ms     3.2%
+      ConnectivitySer      910 ms     1.5%
+      binder:1671_15       440 ms     0.7%
+      binder:1671_F        420 ms     0.7%
+      binder:1671_4        290 ms     0.5%
+      WifiHandlerThre      190 ms     0.3%
+  S6p (n=3, 60.8 s)
+    app process: 3390 ms (5.6%)
+      Thread-2            1710 ms     2.8%
+      amebind.gallery      990 ms     1.6%
+      mali-event-hand      300 ms     0.5%
+      framebind-rende       50 ms     0.1%
+      HeapTaskDaemon        10 ms     0.0%
+    surfaceflinger: 5060 ms (8.3%)
+      surfaceflinger      1650 ms     2.7%
+      RenderEngine         680 ms     1.1%
+      binder:583_5         480 ms     0.8%
+      binder:583_2         470 ms     0.8%
+      RegionSampling       430 ms     0.7%
+      app                  350 ms     0.6%
+    system_server: 9660 ms (15.9%)
+      CachedAppOptimi     1640 ms     2.7%
+      ConnectivitySer      800 ms     1.3%
+      binder:1671_A        670 ms     1.1%
+      binder:1671_14       220 ms     0.4%
+      WifiHandlerThre      180 ms     0.3%
+      binder:1671_10       140 ms     0.2%
+
+Core clusters from /proc/stat and time_in_state (median over the app's arms): busy share, average MHz
+  rest  little 16.9% 514 MHz   mid 7.5% 1577 MHz   big 6.3% 522 MHz
+  S6    little 24.7% 704 MHz   mid 8.4% 1601 MHz   big 10.0% 544 MHz
+  S6r   little 24.5% 700 MHz   mid 8.6% 1603 MHz   big 11.8% 549 MHz
+  S6p   little 25.5% 712 MHz   mid 7.8% 1601 MHz   big 12.6% 541 MHz
+
+Threads by core cluster and average frequency from the sched trace (median over the app's arms; ms inside the traced part of the window)
+  no sched trace in this run

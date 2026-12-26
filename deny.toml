@@ -1,0 +1,77 @@
+# cargo-deny 0.20.2 (pinned): licence, ban, source and advisory checks for the workspace.
+# Run from framebind/: `cargo deny check`. `licenses bans sources` work offline once the crates
+# are downloaded; `advisories` fetches the RustSec database.
+
+[graph]
+targets = [
+  "aarch64-linux-android",
+  "x86_64-linux-android",
+  "aarch64-apple-darwin",
+  "aarch64-apple-ios",
+  "aarch64-apple-ios-macabi",
+  "aarch64-apple-ios-sim",
+  "x86_64-apple-ios",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+# Include every optional feature of the workspace's crates.
+all-features = true
+
+[licenses]
+# The smallest set the current lock needs. The framework ships as MIT OR Apache-2.0, so no
+# copyleft licence may enter.
+allow = ["MIT", "Apache-2.0", "ISC", "Zlib", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+# Workspace crates that are not published (`publish = false`) are not checked; the published ones
+# are, so each of them has to meet `allow` above.
+[licenses.private]
+ignore = true
+
+# framebind-test ships its Latin fixture font (fonts/, with OFL.txt) in its package, so its
+# licence expression names the SIL Open Font License 1.1 next to the code's. The exception covers
+# that crate only.
+[[licenses.exceptions]]
+crate = "framebind-test"
+allow = ["OFL-1.1"]
+
+# framebind-apple holds accessibility code derived from the Flutter engine (THIRD-PARTY.md),
+# under the BSD 3-Clause License. The exception covers that crate only.
+[[licenses.exceptions]]
+crate = "framebind-apple"
+allow = ["BSD-3-Clause"]
+
+# framebind-accesskit-android, the fork of AccessKit's Android adapter in vendor/, holds code
+# derived from Chromium and the Flutter engine (LICENSE.chromium), under the BSD 3-Clause License.
+# The exception covers that crate only.
+[[licenses.exceptions]]
+crate = "framebind-accesskit-android"
+allow = ["BSD-3-Clause"]
+
+[bans]
+# Known duplicates today (`cargo deny check`): jni-sys 0.3/0.4, syn 2/3,
+# thiserror 1/2 (so thiserror-impl), windows-link 0.2/0.101 and windows-sys 0.61/0.101. The
+# font crates are one version each (read-fonts, font-types, zeno).
+multiple-versions = "warn"
+wildcards = "deny"
+# A path dependency with no `version` is a wildcard to cargo-deny. With `allow-wildcard-paths` a
+# path-only dev-dependency passes, while a normal dependency of a published crate without a
+# `version` still fails. Packaging drops a path-only dev-dependency from the published manifest
+# and keeps a versioned one, which then has to resolve on crates.io. The dev-dependencies on
+# `framebind-gallery` cannot carry a version, as the gallery is not published; those on published
+# crates such as `framebind-test` are path-only by choice, for tests that run in the repository.
+allow-wildcard-paths = true
+
+[advisories]
+yanked = "deny"
+ignore = [
+  # The maintainer's yes, 2026-12-20: the Linux host's D-Bus client.
+  { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained only, merged into zbus 6; accesskit_unix 0.24 needs zbus ^5.19 and zbus 6 needs Rust 1.89; remove when accesskit_unix moves to zbus 6" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained only, merged into zbus 6; accesskit_unix 0.24 needs zbus ^5.19 and zbus 6 needs Rust 1.89; remove when accesskit_unix moves to zbus 6" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained only, merged into zbus 6; accesskit_unix 0.24 needs zbus ^5.19 and zbus 6 needs Rust 1.89; remove when accesskit_unix moves to zbus 6" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -1,0 +1,7 @@
+Starting: Intent { cmp=dev.framebind.nativetwin/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: dev.framebind.nativetwin/.MainActivity
+TotalTime: 487
+WaitTime: 490
+Complete

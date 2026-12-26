@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The twin's network rules, the gallery's, in every build but one made with
+     -Pframebind.labHttpsCa=<pem>: no clear text, and the system's CAs only, in debug builds too
+     (no debug-overrides block). No domain-config and no pin-set. A build made with the property
+     names a generated config in place of this one (build.gradle.kts). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system"/>
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,21 @@
+Memory snapshot for GPU 0:
+Global total: 730222592
+Proc 1769 total: 396279808
+Proc 2020 total: 4878336
+Proc 2072 total: 413696
+Proc 2360 total: 114171904
+Proc 2406 total: 17682432
+Proc 3357 total: 10776576
+Proc 3704 total: 56725504
+Proc 6894 total: 11202560
+Proc 7102 total: 7667712
+Proc 8424 total: 85372928
+Proc 8864 total: 6774784
+Proc 8949 total: 6774784
+Proc 9575 total: 8040448
+Proc 13807 total: 10399744
+Proc 17637 total: 6774784
+Proc 19464 total: 124358656
+Proc 29092 total: 12058624
+Proc 31032 total: 21344256
+

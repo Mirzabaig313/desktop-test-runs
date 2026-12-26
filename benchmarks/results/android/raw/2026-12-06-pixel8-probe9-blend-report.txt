@@ -1,0 +1,218 @@
+animation scales found on the phone: window 0, transition 0, animator 0; set to 1 for the run
+
+compile before the run (speed, forced): dev.framebind.gallery exit 0, dev.framebind.composetwin exit 0
+
+warm-up before the first arm: Gtransition, 120 s, not measured
+
+Per arm: average power over the fling window (mW)
+        arm                 app      round        GPU        CPU     memory    display        all bstats mAh
+          1         Gtransition          1        6.7      196.1       91.3      254.1     1360.2     0.0322
+          2    GtransitionBlend          1        8.2      207.0       96.5      254.9     1231.9     0.0352
+          3 GtransitionNoOpaque          1       16.8      201.8       93.9      254.3     1234.9     0.0560
+          4         Ctransition          1        6.6      224.4       95.6      251.3     1401.6     0.0479
+          5         Ctransition          2        6.5      215.3       94.4      251.1     1209.2     0.0447
+          6 GtransitionNoOpaque          2       15.8      217.1       97.3      254.4     1283.7     0.0519
+          7    GtransitionBlend          2        8.7      207.8       94.3      255.1     1379.5     0.0338
+          8         Gtransition          2        8.2      205.9       91.7      255.7     1163.0     0.0327
+          9         Gtransition          3        8.1      209.8       92.6      254.3     1271.0     0.0327
+         10    GtransitionBlend          3        8.9      213.4       94.2      254.9     1330.3     0.0354
+         11 GtransitionNoOpaque          3       17.0      217.8       96.9      254.8     1225.9     0.0549
+         12         Ctransition          3        7.5      231.9       97.4      251.3     1364.2     0.0474
+
+Per app: median, then [smallest .. largest] over its arms (mW)
+Gtransition n=3  GPU 8.1 [6.7 .. 8.2]   CPU 205.9 [196.1 .. 209.8]   memory 91.7 [91.3 .. 92.6]   display 254.3 [254.1 .. 255.7]   all 1271.0 [1163.0 .. 1360.2]
+GtransitionBlend n=3  GPU 8.7 [8.2 .. 8.9]   CPU 207.8 [207.0 .. 213.4]   memory 94.3 [94.2 .. 96.5]   display 254.9 [254.9 .. 255.1]   all 1330.3 [1231.9 .. 1379.5]
+GtransitionNoOpaque n=3  GPU 16.8 [15.8 .. 17.0]   CPU 217.1 [201.8 .. 217.8]   memory 96.9 [93.9 .. 97.3]   display 254.4 [254.3 .. 254.8]   all 1234.9 [1225.9 .. 1283.7]
+Ctransition n=3  GPU 6.6 [6.5 .. 7.5]   CPU 224.4 [215.3 .. 231.9]   memory 95.6 [94.4 .. 97.4]   display 251.3 [251.1 .. 251.3]   all 1364.2 [1209.2 .. 1401.6]
+
+Differences: first minus second, medians (mW and percent of the second)
+Gtransition against Ctransition
+  GPU      +1.5 mW (+22.3%)  inside the spread
+  CPU      -18.5 mW (-8.3%)  lower, beyond the spread
+  memory   -3.9 mW (-4.1%)  lower, beyond the spread
+  display  +3.0 mW (+1.2%)  higher, beyond the spread
+  all      -93.2 mW (-6.8%)  inside the spread
+GtransitionNoOpaque against Gtransition
+  GPU      +8.7 mW (+108.2%)  higher, beyond the spread
+  CPU      +11.1 mW (+5.4%)  inside the spread
+  memory   +5.2 mW (+5.7%)  higher, beyond the spread
+  display  +0.1 mW (+0.1%)  inside the spread
+  all      -36.2 mW (-2.8%)  inside the spread
+GtransitionBlend against Gtransition
+  GPU      +0.6 mW (+7.5%)  inside the spread
+  CPU      +1.9 mW (+0.9%)  inside the spread
+  memory   +2.6 mW (+2.8%)  higher, beyond the spread
+  display  +0.6 mW (+0.2%)  inside the spread
+  all      +59.3 mW (+4.7%)  inside the spread
+
+Floor: the lab app's empty activity in front, no input (0 arms), rail power in mW
+  no floor arm
+
+CPU rails over the floor (mW), median over the app's arms: total, then little, mid, big
+  no floor arm
+
+CPU time per thread from /proc (median over the app's arms; % of one core over the window; top 6)
+  Gtransition (n=3, 40.8 s)
+    app process: 1760 ms (4.3%)
+      framebind-rende      700 ms     1.7%
+      amebind.gallery      650 ms     1.6%
+      mali-event-hand      160 ms     0.4%
+      HeapTaskDaemon        20 ms     0.0%
+    surfaceflinger: 4080 ms (10.0%)
+      surfaceflinger      1370 ms     3.4%
+      RenderEngine         960 ms     2.4%
+      mali-event-hand      280 ms     0.7%
+      mali-cpu-comman      220 ms     0.5%
+      BckgrndExec HP       190 ms     0.5%
+      binder:586_5         180 ms     0.4%
+    system_server: 6200 ms (15.2%)
+      CachedAppOptimi     1220 ms     3.0%
+      binder:1645_1B      1090 ms     2.7%
+      binder:1645_20       840 ms     2.1%
+      ConnectivitySer      590 ms     1.4%
+      system_server        140 ms     0.3%
+      WifiHandlerThre      130 ms     0.3%
+  GtransitionBlend (n=3, 40.9 s)
+    app process: 1810 ms (4.4%)
+      framebind-rende      710 ms     1.7%
+      amebind.gallery      670 ms     1.6%
+      mali-event-hand      170 ms     0.4%
+      HeapTaskDaemon        20 ms     0.0%
+    surfaceflinger: 4080 ms (10.0%)
+      surfaceflinger      1360 ms     3.3%
+      RenderEngine         970 ms     2.4%
+      mali-event-hand      270 ms     0.7%
+      binder:586_2         260 ms     0.6%
+      binder:586_4         220 ms     0.5%
+      mali-cpu-comman      210 ms     0.5%
+    system_server: 7090 ms (17.3%)
+      CachedAppOptimi     1480 ms     3.6%
+      binder:1645_F       1100 ms     2.7%
+      ConnectivitySer      690 ms     1.7%
+      binder:1645_3        230 ms     0.6%
+      system_server        150 ms     0.4%
+      WifiHandlerThre      130 ms     0.3%
+  GtransitionNoOpaque (n=3, 40.9 s)
+    app process: 1820 ms (4.5%)
+      framebind-rende      680 ms     1.7%
+      amebind.gallery      670 ms     1.6%
+      mali-event-hand      160 ms     0.4%
+      HeapTaskDaemon        20 ms     0.0%
+    surfaceflinger: 4120 ms (10.1%)
+      surfaceflinger      1350 ms     3.3%
+      RenderEngine         960 ms     2.3%
+      mali-event-hand      290 ms     0.7%
+      binder:586_3         270 ms     0.7%
+      binder:586_1         230 ms     0.6%
+      binder:586_5         220 ms     0.5%
+    system_server: 7030 ms (17.2%)
+      CachedAppOptimi     1460 ms     3.6%
+      ConnectivitySer      740 ms     1.8%
+      binder:1645_1E       150 ms     0.4%
+      WifiHandlerThre      140 ms     0.3%
+      system_server        130 ms     0.3%
+      batterystats-ha      110 ms     0.3%
+  Ctransition (n=3, 40.7 s)
+    app process: 2390 ms (5.9%)
+      ind.composetwin      930 ms     2.3%
+      RenderThread         880 ms     2.2%
+      mali-event-hand      150 ms     0.4%
+      FrameMetrics          80 ms     0.2%
+      HeapTaskDaemon        30 ms     0.1%
+    surfaceflinger: 3930 ms (9.7%)
+      surfaceflinger      1600 ms     3.9%
+      RenderEngine         410 ms     1.0%
+      binder:586_2         350 ms     0.9%
+      binder:586_4         270 ms     0.7%
+      binder:586_5         230 ms     0.6%
+      app                  210 ms     0.5%
+    system_server: 7040 ms (17.3%)
+      CachedAppOptimi     1630 ms     4.0%
+      binder:1645_4        680 ms     1.7%
+      ConnectivitySer      620 ms     1.5%
+      binder:1645_12       380 ms     0.9%
+      system_server        130 ms     0.3%
+      WifiHandlerThre      130 ms     0.3%
+
+Core clusters from /proc/stat and time_in_state (median over the app's arms): busy share, average MHz
+  Gtransition little 21.5% 597 MHz   mid 7.7% 1583 MHz   big 8.6% 519 MHz
+  GtransitionBlend little 23.1% 615 MHz   mid 8.0% 1583 MHz   big 7.2% 519 MHz
+  GtransitionNoOpaque little 22.9% 614 MHz   mid 8.1% 1584 MHz   big 6.0% 521 MHz
+  Ctransition little 23.3% 601 MHz   mid 9.0% 1588 MHz   big 6.7% 557 MHz
+
+Threads by core cluster and average frequency from the sched trace (median over the app's arms; ms inside the traced part of the window)
+  no sched trace in this run
+
+Frames in the window: drawn (the gallery's own count), presented (SurfaceFlinger's timestats), and the layer's last 127 frames
+       arm       app      kind   drawn/s     ui us render us    pres/s   dropped    tail/s    gap ms
+         1Gtransitiontransition       0.0         -         -      11.2         0      13.7     16.61
+         2GtransitionBlendtransition       0.0         -         -      11.2         0      13.7     16.62
+         3GtransitionNoOpaquetransition       0.0         -         -      11.3         0      13.8     16.62
+         4Ctransitiontransition       0.0         -         -      11.9         0      14.0     16.63
+         5Ctransitiontransition       0.0         -         -      11.9         0      13.8     16.63
+         6GtransitionNoOpaquetransition       0.0         -         -      11.2         0      13.7     16.63
+         7GtransitionBlendtransition       0.0         -         -      11.2         0      13.7     16.62
+         8Gtransitiontransition       0.0         -         -      11.2         0      13.7     16.62
+         9Gtransitiontransition       0.0         -         -      11.2         0      13.7     16.62
+        10GtransitionBlendtransition       0.0         -         -      11.2         0      13.9     16.63
+        11GtransitionNoOpaquetransition       0.0         -         -      11.2         0      13.9     16.63
+        12Ctransitiontransition       0.0         -         -      12.0         0      14.0     16.63
+
+Per app (median over its arms): drawn/s, presented/s, ui us, render us
+  Gtransition n=3  drawn 0.0/s  presented 11.2/s  ui - us  render - us
+  GtransitionBlend n=3  drawn 0.0/s  presented 11.2/s  ui - us  render - us
+  GtransitionNoOpaque n=3  drawn 0.0/s  presented 11.2/s  ui - us  render - us
+  Ctransition n=3  drawn 0.0/s  presented 11.9/s  ui - us  render - us
+
+Compositor work per presented frame of the app's own layer (SurfaceFlinger's timestats; /proc CPU in the window)
+       arm                  app presented    pres/s   dropped     sf ms  sf ms/fr     RE ms    app ms app ms/fr  composition
+         1          Gtransition       449      11.2         0      3600      8.02       380      1910      4.25  DEVICE
+         2     GtransitionBlend       450      11.2         0      3540      7.87       380      1830      4.07  DEVICE
+         3  GtransitionNoOpaque       451      11.3         0      3580      7.94       380      1820      4.04  DEVICE
+         4          Ctransition       478      11.9         0      3840      8.03       390      2340      4.90  DEVICE
+         5          Ctransition       478      11.9         0      3930      8.22       410      2460      5.15  DEVICE
+         6  GtransitionNoOpaque       450      11.2         0      4160      9.24      1000      1630      3.62  DEVICE
+         7     GtransitionBlend       448      11.2         0      4190      9.35       980      1780      3.97  DEVICE
+         8          Gtransition       449      11.2         0      4180      9.31       990      1760      3.92  DEVICE
+         9          Gtransition       448      11.2         0      4080      9.11       960      1730      3.86  DEVICE
+        10     GtransitionBlend       449      11.2         0      4080      9.09       970      1810      4.03  DEVICE
+        11  GtransitionNoOpaque       450      11.2         0      4120      9.16       960      1820      4.04  DEVICE
+        12          Ctransition       479      12.0         0      4340      9.06      1010      2390      4.99  DEVICE
+
+Per app and screen (median over its arms)
+  Gtransition  n=3  presented 11.2/s  surfaceflinger 4080 ms = 9.11 ms/frame  RenderEngine 960 ms  app 1760 ms = 3.92 ms/frame  composition DEVICE
+  GtransitionBlend n=3  presented 11.2/s  surfaceflinger 4080 ms = 9.09 ms/frame  RenderEngine 970 ms  app 1810 ms = 4.03 ms/frame  composition DEVICE
+  GtransitionNoOpaque n=3  presented 11.2/s  surfaceflinger 4120 ms = 9.16 ms/frame  RenderEngine 960 ms  app 1820 ms = 4.04 ms/frame  composition DEVICE
+  Ctransition  n=3  presented 11.9/s  surfaceflinger 3930 ms = 8.22 ms/frame  RenderEngine 410 ms  app 2390 ms = 4.99 ms/frame  composition DEVICE
+
+The gallery against each twin, per screen: first against second
+  Gtransition against Ctransition
+    presented a second     11.2 against 11.9  (-0.7, x0.94)
+    surfaceflinger ms/frame 9.11 against 8.22  (+0.89, x1.11)
+    RenderEngine ms        960 against 410  (+550, x2.34)
+    app ms/frame           3.92 against 4.99  (-1.07, x0.79)
+    surfaceflinger ms      4080 against 3930  (+150, x1.04)
+  GtransitionNoOpaque against Gtransition
+    presented a second     11.2 against 11.2  (+0.0, x1.00)
+    surfaceflinger ms/frame 9.16 against 9.11  (+0.05, x1.01)
+    RenderEngine ms        960 against 960  (+0, x1.00)
+    app ms/frame           4.04 against 3.92  (+0.12, x1.03)
+    surfaceflinger ms      4120 against 4080  (+40, x1.01)
+  GtransitionBlend against Gtransition
+    presented a second     11.2 against 11.2  (+0.0, x1.00)
+    surfaceflinger ms/frame 9.09 against 9.11  (-0.02, x1.00)
+    RenderEngine ms        970 against 960  (+10, x1.01)
+    app ms/frame           4.03 against 3.92  (+0.11, x1.03)
+    surfaceflinger ms      4080 against 4080  (+0, x1.00)
+
+GPU energy per presented frame, (GPU mW - floor) x window s / presented frames, in mJ; floor 1.13 mW (given with --gpu-floor)
+  Gtransition n=3  0.619 mJ [0.497 .. 0.628]  mean 0.581
+  GtransitionBlend n=3  0.673 mJ [0.626 .. 0.694]  mean 0.664
+  GtransitionNoOpaque n=3  1.387 mJ [1.306 .. 1.408]  mean 1.367
+  Ctransition n=3  0.457 mJ [0.451 .. 0.535]  mean 0.481
+  Gtransition against Ctransition
+    GPU mJ/frame           0.619 against 0.457  (+0.162, x1.35)
+  GtransitionNoOpaque against Gtransition
+    GPU mJ/frame           1.387 against 0.619  (+0.769, x2.24)
+  GtransitionBlend against Gtransition
+    GPU mJ/frame           0.673 against 0.619  (+0.054, x1.09)

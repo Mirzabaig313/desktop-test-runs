@@ -1,0 +1,16 @@
+[package]
+name = "{{crate}}-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The app as an Android library: the native library its MainActivity loads (lib{{library}}.so).
+# The host (JNI entry points, the UI and render threads) is framebind-android, which this links.
+[lib]
+name = "{{library}}"
+crate-type = ["cdylib"]
+
+[dependencies]
+framebind-android.workspace = true
+{{crate}} = { path = "../{{crate}}" }

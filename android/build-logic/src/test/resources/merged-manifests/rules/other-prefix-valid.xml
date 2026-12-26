@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:a="http://schemas.android.com/apk/res/android" package="dev.framebind.example">
+    <application a:memtagMode="async" a:extractNativeLibs="false" a:allowBackup="false" a:dataExtractionRules="@xml/data_extraction_rules">
+        <activity a:name="dev.framebind.example.MainActivity" a:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode" a:exported="true" a:hardwareAccelerated="false">
+            <intent-filter>
+                <action a:name="android.intent.action.MAIN" />
+                <category a:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service a:name="dev.framebind.example.Work" a:exported="false" />
+        <receiver a:name="dev.framebind.example.Boot" a:exported="false" />
+        <provider a:name="dev.framebind.example.Files" a:authorities="dev.framebind.example.files" a:exported="false" />
+    </application>
+</manifest>

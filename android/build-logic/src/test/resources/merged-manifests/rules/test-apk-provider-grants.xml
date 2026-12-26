@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.framebind.example.test">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36" />
+    <instrumentation android:name="androidx.test.runner.AndroidJUnitRunner" android:targetPackage="dev.framebind.example" />
+    <application android:debuggable="true" android:extractNativeLibs="false">
+        <provider android:name="dev.framebind.example.test.Files" android:authorities="dev.framebind.example.test.files" android:exported="false" android:grantUriPermissions="true" />
+    </application>
+</manifest>
