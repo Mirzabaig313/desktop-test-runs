@@ -28,6 +28,8 @@ use crate::start::win32::run_window;
 const LOOK: Duration = Duration::from_secs(20);
 /// How long the test waits for the client's answer once the window has closed.
 const ANSWER: Duration = Duration::from_secs(5);
+/// The class of every Framebind window (`window::win32`).
+const CLASS: &str = "framebind-window";
 
 /// One element as the client read it.
 #[derive(Debug)]
@@ -40,48 +42,62 @@ struct Seen {
 }
 
 /// Every element under the window titled `title`, read on a client thread in the
-/// multithreaded apartment; the window is then asked to close. Empty when none came in time.
+/// multithreaded apartment. Empty when none came in time. Whatever was read, the client then
+/// closes the window (`close_window`), so the test never waits for ever.
 fn read_window(title: &'static str) -> Receiver<Vec<Seen>> {
     let (sent, got) = channel();
     std::thread::spawn(move || {
+        let start = Instant::now();
         // SAFETY: this thread's own apartment, ended below on the same thread.
         let entered = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-        let (hwnd, seen) = look(title);
-        if let Some(hwnd) = hwnd {
-            // SAFETY: the message carries nothing; a window that is gone is refused.
-            let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
-        }
+        let seen = if entered { look(title) } else { Vec::new() };
         if entered {
             // SAFETY: the apartment this thread entered above.
             unsafe { CoUninitialize() };
         }
         let _ = sent.send(seen);
+        close_window(start);
     });
     got
 }
 
-/// The window and its elements, polled until some are found or [`LOOK`] is over.
-fn look(title: &str) -> (Option<HWND>, Vec<Seen>) {
+/// Posts `WM_CLOSE` to the test's window, found by the class of every Framebind window (the
+/// test holds `real_window`, so it is the only one), until it is gone or `LOOK + ANSWER` after
+/// `start`. A window that never came needs no close: `run_window` returned without one.
+fn close_window(start: Instant) {
+    while start.elapsed() < LOOK + ANSWER {
+        // SAFETY: a class name that lives through the call, and no title.
+        let Ok(hwnd) = (unsafe { FindWindowW(&HSTRING::from(CLASS), None) }) else {
+            return;
+        };
+        // SAFETY: the message carries nothing; a window that is gone is refused.
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The window's elements, polled until some are found or [`LOOK`] is over.
+fn look(title: &str) -> Vec<Seen> {
     let start = Instant::now();
     // SAFETY: an in-process server of Windows' own; the apartment is entered.
     let automation: Option<IUIAutomation> =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok();
     let Some(automation) = automation else {
-        return (None, Vec::new());
+        println!("no UI Automation client: CoCreateInstance failed");
+        return Vec::new();
     };
-    let mut hwnd = None;
     while start.elapsed() < LOOK {
         // SAFETY: a class we leave out and a title that lives through the call.
-        hwnd = unsafe { FindWindowW(None, &HSTRING::from(title)) }.ok();
-        if let Some(window) = hwnd {
+        if let Ok(window) = unsafe { FindWindowW(None, &HSTRING::from(title)) } {
             let seen = elements(&automation, window);
             if seen.len() > 1 {
-                return (hwnd, seen);
+                return seen;
             }
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    (hwnd, Vec::new())
+    println!("{title}: no window or no elements within {LOOK:?}");
+    Vec::new()
 }
 
 /// The window's descendants, read through UI Automation.
@@ -141,7 +157,9 @@ fn run_and_read(config: AppConfig, title: &'static str) -> Vec<Seen> {
     let errors: Log = Arc::new(log);
     let got = read_window(title);
     let ended = run_window(config, &errors, title, None);
-    let seen = got.recv_timeout(ANSWER).expect("the client answers");
+    let seen = got
+        .recv_timeout(LOOK + ANSWER)
+        .expect("the client answers within its bound");
     println!("{title}: ended {}, read {seen:#?}", ended.code);
     seen
 }
@@ -169,6 +187,11 @@ fn a_password_reads_as_bullets(revealed: bool, title: &'static str) {
         field.value.as_deref(),
         Some(mask.as_str()),
         "the value is the mask"
+    );
+    assert_eq!(
+        field.text.as_deref(),
+        Some(mask.as_str()),
+        "the text is the mask"
     );
     for s in &seen {
         for read in [

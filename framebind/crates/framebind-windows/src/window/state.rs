@@ -227,6 +227,8 @@ pub(crate) struct WindowState<C> {
     manipulation: Cell<Manipulation>,
     /// A client asked for the tree while the client ran: it is handed over once it returned.
     a11y_owed: Cell<bool>,
+    /// Actions came while the client ran: they run once it returned.
+    a11y_actions_owed: Cell<bool>,
     pub(super) calls: C,
     errors: Log,
 }
@@ -254,6 +256,7 @@ impl<C: WindowCalls> WindowState<C> {
             moved: Cell::new(false),
             manipulation: Cell::new(Manipulation::new()),
             a11y_owed: Cell::new(false),
+            a11y_actions_owed: Cell::new(false),
             calls,
             errors,
         }
@@ -970,13 +973,22 @@ impl<C: WindowCalls> WindowState<C> {
         if let Some(tree) = work.tree {
             port.update(tree);
         }
+        if self.a11y_actions_owed.take() {
+            self.run_actions();
+        }
     }
 
     /// The actions the adapter queued, each told to the client and its answer carried out.
+    /// A client that runs cannot be told: the requests not told go back to the front of the
+    /// queue, and are run once it returned.
     fn run_actions(&self) {
-        for request in self.calls.accessibility().take_actions() {
+        let mut waiting = self.calls.accessibility().take_actions().into_iter();
+        while let Some(request) = waiting.next() {
             let answer = {
                 let Ok(mut client) = self.client.try_borrow_mut() else {
+                    let back = std::iter::once(request).chain(waiting).collect();
+                    self.calls.accessibility().put_back(back);
+                    self.a11y_actions_owed.set(true);
                     return;
                 };
                 let Some(client) = client.as_mut() else {

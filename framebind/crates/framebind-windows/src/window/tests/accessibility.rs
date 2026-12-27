@@ -4,7 +4,7 @@
 //! adapter goes before the window.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use accesskit::{Action, ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
@@ -47,6 +47,10 @@ struct Record {
     /// What the client's next take hands over.
     work: Cell<Option<bool>>,
     actions: RefCell<Vec<ActionRequest>>,
+    window: RefCell<Weak<WindowState<Calls>>>,
+    /// A message Windows sends the window from inside the client's next event, and its answer.
+    inside: Cell<Option<(u32, isize)>>,
+    inside_answer: Cell<Option<Option<isize>>>,
 }
 
 impl Record {
@@ -93,6 +97,11 @@ impl AccessibilityPort for Adapter {
     }
     fn take_actions(&self) -> Vec<ActionRequest> {
         std::mem::take(&mut *self.0.actions.borrow_mut())
+    }
+    fn put_back(&self, requests: Vec<ActionRequest>) {
+        let mut actions = self.0.actions.borrow_mut();
+        let later = std::mem::replace(&mut *actions, requests);
+        actions.extend(later);
     }
     fn end(&self) {
         self.0.push(Step::End);
@@ -160,6 +169,12 @@ struct Client(Rc<Record>);
 
 impl WindowClient for Client {
     fn event(&mut self, _event: WindowEvent, _now_ns: i64) -> Answer {
+        if let Some((msg, lparam)) = self.0.inside.take() {
+            let window = self.0.window.borrow().upgrade().expect("the window");
+            self.0
+                .inside_answer
+                .set(Some(window.message(msg, 0, lparam)));
+        }
         Answer::new(NextWake::Unchanged, WindowAsk::Nothing)
     }
 
@@ -189,7 +204,7 @@ impl WindowClient for Client {
     }
 }
 
-fn rig() -> (WindowState<Calls>, Rc<Record>) {
+fn rig() -> (Rc<WindowState<Calls>>, Rc<Record>) {
     let record = Rc::new(Record::default());
     let (_, log) = recording_log();
     let log: Log = Arc::new(log);
@@ -198,7 +213,52 @@ fn rig() -> (WindowState<Calls>, Rc<Record>) {
         record: Rc::clone(&record),
         adapter: Adapter(Rc::clone(&record)),
     };
-    (WindowState::new(client, calls, log, 96), record)
+    let window = Rc::new(WindowState::new(client, calls, log, 96));
+    record.window.replace(Rc::downgrade(&window));
+    (window, record)
+}
+
+fn click() -> ActionRequest {
+    ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node: NodeId(0),
+        data: None,
+    }
+}
+
+#[test]
+fn a_get_object_while_the_client_runs_gets_the_tree_once_it_returned() {
+    let (window, record) = rig();
+    record
+        .inside
+        .set(Some((WM_GETOBJECT, UIA_ROOT_OBJECT_ID as isize)));
+    window.deliver(WindowEvent::Wake);
+    assert_eq!(
+        record.inside_answer.take(),
+        Some(Some(7)),
+        "a placeholder root"
+    );
+    assert_eq!(
+        record.take(),
+        [Step::RootAsked, Step::Activated, Step::Update],
+        "the tree follows once the client returned"
+    );
+}
+
+#[test]
+fn an_action_while_the_client_runs_waits_for_it() {
+    let (window, record) = rig();
+    record.actions.borrow_mut().push(click());
+    record.inside.set(Some((WM_ACCESSIBILITY_ACTION, 0)));
+    window.deliver(WindowEvent::Wake);
+    assert_eq!(record.inside_answer.take(), Some(Some(0)));
+    assert_eq!(
+        record.take(),
+        [Step::Action],
+        "kept, and told once it returned"
+    );
+    assert!(record.actions.borrow().is_empty());
 }
 
 #[test]
@@ -237,12 +297,7 @@ fn the_clients_work_reaches_the_adapter_once_it_returned() {
 #[test]
 fn a_queued_action_reaches_the_client() {
     let (window, record) = rig();
-    record.actions.borrow_mut().push(ActionRequest {
-        action: Action::Click,
-        target_tree: TreeId::ROOT,
-        target_node: NodeId(0),
-        data: None,
-    });
+    record.actions.borrow_mut().push(click());
     assert_eq!(window.message(WM_ACCESSIBILITY_ACTION, 0, 0), Some(0));
     assert_eq!(record.take(), [Step::Action]);
     assert_eq!(window.message(WM_ACCESSIBILITY_ACTION, 0, 0), Some(0));

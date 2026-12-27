@@ -160,7 +160,7 @@ jobs:
         run: |
           status=0
           cargo test --locked -p framebind-windows --lib accessibility::machine_tests:: -- --nocapture --test-threads=1 > "$RUNNER_TEMP/a11y.log" 2>&1 || status=$?
-          echo "::notice title=Accessibility machine tests (exit $status)::$(grep -E '=|^test .*(ok|FAILED)$|panicked' "$RUNNER_TEMP/a11y.log" | grep -vE 'Running|Compiling' | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::notice title=Accessibility machine tests (exit $status)::$(grep -E '=|machine_tests::|ok$|FAILED|panicked|^test result' "$RUNNER_TEMP/a11y.log" | grep -vE 'Running|Compiling' | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit "$status"
       - name: Clippy
         # Also after a failed test step, so one run reports both.

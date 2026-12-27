@@ -7,7 +7,9 @@
 //!   `framebind-host`'s [`Pacing`] (a routine change at most once per interval, an urgent one at
 //!   once) and keeps the tree to hand over, which the window takes once the client returned
 //!   ([`WindowsSync::take_work`]). Raising UI Automation's events can send the window
-//!   `WM_GETOBJECT`, so it never happens while the client runs.
+//!   `WM_GETOBJECT`, so a tree's events are never raised while the client runs; the focus's
+//!   events (`WM_SETFOCUS`, `WM_KILLFOCUS`) are raised as the message comes, and a
+//!   `WM_GETOBJECT` they send while the client runs is answered from the adapter's tree.
 //! - [`AccessibilityPort`], the window's adapter. On Windows `win32::Win32Accessibility` holds
 //!   `accesskit_windows::Adapter`, made with the window: AccessKit's adapter must be made before
 //!   any `WM_GETOBJECT` is handled. It asks for no tree until the first `WM_GETOBJECT` for
@@ -112,6 +114,8 @@ pub(crate) trait AccessibilityPort {
     fn fresh(&self);
     /// The actions queued since the last take, oldest first.
     fn take_actions(&self) -> Vec<ActionRequest>;
+    /// Puts `requests`, taken but not told, back before the others, in their order.
+    fn put_back(&self, requests: Vec<ActionRequest>);
     /// Drops the adapter, before the window is destroyed.
     fn end(&self);
 }
@@ -134,6 +138,7 @@ impl AccessibilityPort for NoAccessibilityPort {
     fn take_actions(&self) -> Vec<ActionRequest> {
         Vec::new()
     }
+    fn put_back(&self, _requests: Vec<ActionRequest>) {}
     fn end(&self) {}
 }
 
@@ -231,6 +236,15 @@ impl ActionQueue {
             queue.push_back(request);
         }
         room
+    }
+
+    /// Puts `requests` back before the others, in their order; past [`MAX_ACTIONS`] the newest go.
+    pub(crate) fn put_back(&self, requests: Vec<ActionRequest>) {
+        let mut queue = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for request in requests.into_iter().rev() {
+            queue.push_front(request);
+        }
+        queue.truncate(MAX_ACTIONS);
     }
 
     /// Every request, oldest first.

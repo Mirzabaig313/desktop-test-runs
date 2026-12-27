@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use accesskit::{ActionRequest, TreeUpdate};
 use accesskit_windows::Adapter;
@@ -20,6 +21,9 @@ pub(crate) struct Win32Accessibility {
     hwnd: isize,
     adapter: RefCell<Option<Adapter>>,
     queue: ActionQueue,
+    /// Cleared by `end`, before the window is destroyed: a provider's action on UI Automation's
+    /// thread posts nothing after it, so no other window that gets this handle is posted to.
+    open: Arc<AtomicBool>,
     errors: Log,
 }
 
@@ -36,6 +40,7 @@ impl Win32Accessibility {
             hwnd,
             adapter: RefCell::new(None),
             queue: ActionQueue::default(),
+            open: Arc::new(AtomicBool::new(true)),
             errors: Arc::clone(errors),
         };
         a11y.adapter.replace(Some(a11y.make()));
@@ -44,8 +49,15 @@ impl Win32Accessibility {
 
     fn make(&self) -> Adapter {
         let key = self.hwnd;
+        let open = Arc::clone(&self.open);
         let nudge = Arc::new(move || {
-            // SAFETY: the message carries nothing, and a window that is gone is refused.
+            if !open.load(Ordering::Acquire) {
+                return;
+            }
+            // SAFETY: the message carries nothing. The window is not yet destroyed: `end` clears
+            // `open` before it is, though a post already past this check can still reach a
+            // destroyed window, which refuses it, or one that got its handle since, which takes
+            // a `WM_APP + 2` it does not know.
             let _ = unsafe {
                 PostMessageW(
                     Some(hwnd_of(key)),
@@ -109,8 +121,11 @@ impl AccessibilityPort for Win32Accessibility {
     }
 
     fn fresh(&self) {
-        let fresh = self.make();
-        let old = self.adapter.replace(Some(fresh));
+        let Ok(mut adapter) = self.adapter.try_borrow_mut() else {
+            return;
+        };
+        let old = adapter.replace(self.make());
+        drop(adapter);
         drop(old);
     }
 
@@ -118,8 +133,16 @@ impl AccessibilityPort for Win32Accessibility {
         self.queue.take()
     }
 
+    fn put_back(&self, requests: Vec<ActionRequest>) {
+        self.queue.put_back(requests);
+    }
+
     fn end(&self) {
-        let old = self.adapter.take();
+        self.open.store(false, Ordering::Release);
+        let old = match self.adapter.try_borrow_mut() {
+            Ok(mut adapter) => adapter.take(),
+            Err(_) => None,
+        };
         drop(old);
     }
 }
