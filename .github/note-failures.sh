@@ -19,3 +19,4 @@ $(printf '%s\n' "$plain" | tail -n 45 | tail -c 9000)"
 fi
 rm -f "$log"
 exit "$code"
+# trial: the Mac again, 2311
