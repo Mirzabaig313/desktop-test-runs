@@ -10,12 +10,11 @@
 //! Opening the settings removes the temporary files of other processes. When that takes away the
 //! file another process is about to rename, that process finds it gone and saves once more.
 
-#[cfg_attr(not(target_os = "ios"), path = "reach_by_status.rs")]
-#[cfg_attr(target_os = "ios", path = "reach_by_open.rs")]
-mod reach;
-/// The iPhone's way, tested on the Mac, whose flags it shares.
-#[cfg(all(test, target_os = "macos"))]
+// The iPhone's way is tested on the Mac, whose flags it shares.
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod reach_by_open;
+#[cfg(not(target_os = "ios"))]
+mod reach_by_status;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +27,11 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(target_os = "ios")]
+use reach_by_open as reach;
+#[cfg(not(target_os = "ios"))]
+use reach_by_status as reach;
 
 use crate::SettingsError;
 use crate::format::{Entries, MAX_SETTINGS_FILE_BYTES};
