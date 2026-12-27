@@ -176,6 +176,50 @@ fn corrupted_output_that_opens_is_corrupt() {
     }
 }
 
+/// As Windows' encryption: 16 bytes at the start of its block are in no check. It can also open a
+/// changed block with a changed output, which the stand-in does by itself.
+struct WithAFreeStart;
+
+impl Protector for WithAFreeStart {
+    fn protect(&self, plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, u32> {
+        let sealed = StandIn.protect(plain, entropy)?;
+        Ok([[7; 16].as_slice(), &sealed].concat())
+    }
+
+    fn unprotect(&self, sealed: &[u8], entropy: &[u8]) -> Result<Zeroizing<Vec<u8>>, u32> {
+        let rest = sealed.get(16..).ok_or(codes::INVALID_DATA)?;
+        StandIn.unprotect(rest, entropy)
+    }
+
+    fn sha256(&self, bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>, u32> {
+        StandIn.sha256(bytes)
+    }
+}
+
+#[test]
+fn what_opens_is_the_exact_secret() {
+    let bytes = vector_secret();
+    let whole = seal(&WithAFreeStart, OWNER, &secret(&bytes)).expect("it is sealed");
+    let other = Owner {
+        name: "other",
+        ..OWNER
+    };
+    let mut opened = Vec::new();
+    for at in 0..whole.len() {
+        for bit in 0..8 {
+            let mut file = whole.clone();
+            file[at] ^= 1 << bit;
+            if let Ok(found) = open(&WithAFreeStart, OWNER, &file) {
+                assert_eq!(found.expose(), bytes, "byte {at}, bit {bit}");
+                opened.push(at);
+            }
+            assert!(open(&WithAFreeStart, other, &file).is_err(), "byte {at}");
+        }
+    }
+    opened.dedup();
+    assert_eq!(opened, (6..22).collect::<Vec<_>>(), "the free bytes alone");
+}
+
 #[test]
 fn a_cut_file_is_corrupt() {
     let whole = sealed(&vector_secret());

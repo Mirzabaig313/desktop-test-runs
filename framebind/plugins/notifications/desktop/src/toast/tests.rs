@@ -412,6 +412,7 @@ fn a_newer_show_beats_one_that_comes_due() {
     ];
     let _app = TestApp::start();
     let surface = surface();
+    let watch = Watch::start("shows", Instant::now());
     for (number, offset) in (0..).zip(OFFSETS_MS) {
         let asked = Instant::now();
         schedule(&surface, number, 1_000, "old");
@@ -427,6 +428,7 @@ fn a_newer_show_beats_one_that_comes_due() {
     }
     // Longer than any of them can be on its way.
     thread::sleep(Duration::from_secs(3));
+    drop(watch);
     let wanted: Vec<_> = (0..)
         .map(|number| (number, "new".to_owned()))
         .take(OFFSETS_MS.len())
@@ -512,6 +514,128 @@ fn a_clear_in_the_queue_holds_at_the_close() {
     // The engine's 250 ms, and what the machine takes to switch threads.
     assert!(took < Duration::from_millis(500), "{took:?}");
     wait_for_center(&[]);
+    // The closed half asks once more a second later, for every id, while the program lives. It would
+    // take the next test's toasts away.
+    thread::sleep(AFTER_THE_LAST_REMOVAL);
+}
+
+/// What that last removal does to a toast that another half of the same program shows meanwhile. An
+/// app has one half, so this is written down and not judged.
+#[test]
+#[ignore = "posts toasts: run with --include-ignored on a test machine"]
+fn a_closed_half_removes_once_more() {
+    let _app = TestApp::start();
+    let driver = HalfDriver::new(Arc::new(NotificationsHalf::new()));
+    let shown = driver.call(SHOW, show_message(1, "one")).answer();
+    assert_eq!(shown, Ok(vec![0]));
+    let _clear = driver.call(CLEAR, Vec::new());
+    driver.close();
+    driver.wait_for_hooks();
+    let closed = Instant::now();
+    thread::sleep(Duration::from_millis(400));
+    show(&surface(), 5, "of another half");
+    let watch = Watch::start("after a close", closed);
+    thread::sleep(AFTER_THE_LAST_REMOVAL);
+    drop(watch);
+}
+
+/// Every id at once. Whether Windows drops one of so many is written down and not judged: which of
+/// them the center has, in Windows' order.
+#[test]
+#[ignore = "posts toasts: run with --include-ignored on a test machine"]
+fn every_id_is_shown_and_cleared_at_once() {
+    let _app = TestApp::start();
+    let surface = surface();
+    for number in 0..MAX_NOTIFICATIONS {
+        show(&surface, number, "all");
+    }
+    let posted = Instant::now();
+    for after_ms in [1_000, 3_000] {
+        thread::sleep(Duration::from_millis(after_ms).saturating_sub(posted.elapsed()));
+        note_all(&format!("{after_ms} ms after 24 shows"));
+    }
+    clear(&surface);
+
+    // The same moment for all, far enough ahead for the calls.
+    let due = Instant::now() + Duration::from_secs(4);
+    for number in 0..MAX_NOTIFICATIONS {
+        let ahead = due.saturating_duration_since(Instant::now()).as_millis();
+        schedule(&surface, number, u32::try_from(ahead).expect("soon"), "all");
+    }
+    note(&format!(
+        "all: {} of 24 wait for one moment",
+        waiting().len()
+    ));
+    thread::sleep(due.saturating_duration_since(Instant::now()) + Duration::from_secs(2));
+    note_all("2000 ms after the moment of 24 schedules");
+    clear(&surface);
+}
+
+/// Which ids the notification center has, as Windows lists them, and which it does not.
+fn note_all(when: &str) {
+    let there = WindowsToasts.shown(&app()).expect("the history");
+    let ids: Vec<u32> = there.iter().map(|id| id.number()).collect();
+    let missing: Vec<u32> = (0..MAX_NOTIFICATIONS)
+        .filter(|number| !ids.contains(number))
+        .collect();
+    let count = ids.len();
+    note(&format!(
+        "all: {when} the center has {count}: {ids:?}, missing {missing:?}"
+    ));
+}
+
+/// A clear, as the engine makes it, after which nothing is left.
+fn clear(surface: &WindowsSurface) {
+    surface.remove_scheduled(&every_id()).expect("removed");
+    surface.remove_shown(&every_id()).expect("removed");
+    assert_eq!(waiting(), []);
+    assert_eq!(center(), []);
+}
+
+/// Longer than the engine takes for the second removal, which comes a second after the first.
+const AFTER_THE_LAST_REMOVAL: Duration = Duration::from_millis(1_500);
+
+/// Writes down each change of what the notification center has, from its start to its drop.
+struct Watch {
+    is_over: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Watch {
+    fn start(name: &'static str, since: Instant) -> Watch {
+        let is_over = Arc::new(AtomicBool::new(false));
+        let over = Arc::clone(&is_over);
+        let thread = thread::spawn(move || {
+            let mut last = None;
+            while !over.load(Ordering::SeqCst) {
+                let now = center();
+                if last.as_ref() != Some(&now) {
+                    let old = now.iter().filter(|(_, text)| text == "old").count();
+                    let ids: Vec<u32> = now.iter().map(|(id, _)| *id).collect();
+                    let at = since.elapsed().as_millis();
+                    note(&format!(
+                        "{name}: at {at} ms the center has {ids:?}, {old} of them old"
+                    ));
+                    last = Some(now);
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+        Watch {
+            is_over,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::SeqCst);
+        let ended = self.thread.take().map(thread::JoinHandle::join);
+        if !thread::panicking() {
+            assert!(ended.is_some_and(|ended| ended.is_ok()), "the watch");
+        }
+    }
 }
 
 /// A window of this thread's, destroyed as this drops.

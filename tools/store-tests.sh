@@ -59,7 +59,7 @@ PY
   then
     run "$name" cargo test --locked -p "$package" --lib -- "$test" --nocapture
     result=$(ended "$name" "$test")
-    if [ "$result" = FAILED ] && grep -qE "panicked at .*src.(win32|blob_files).tests" "$logs/$name.log"; then
+    if [ "$result" = FAILED ] && grep -qE "panicked at .*src.(win32|blob_files|blob).tests" "$logs/$name.log"; then
       good=yes
     fi
     note "break $name: $test ended as '${result:-not run}', wanted FAILED" "$good"
@@ -77,10 +77,11 @@ group store cargo test --locked -p "$package" --lib -- --test-threads=1
 unset FRAMEBIND_STORE_NOTES
 # The tests only a Windows has, by name: a filter that finds none would pass too.
 for test in windows_gives_the_fixed_digest what_is_encrypted_is_the_fixed_vector \
-  another_entropy_opens_nothing a_damaged_file_never_opens trailing_bytes_never_open \
+  another_entropy_opens_nothing a_changed_file_gives_no_wrong_secret \
+  a_file_with_another_start_is_safe a_cut_file_never_opens another_environment_is_noted trailing_bytes_never_open \
   the_opened_block_is_wiped_before_its_free a_reserved_id_keeps_its_secrets \
   windows_names_the_users_folder the_sweep_leaves_another_processs_file \
-  a_puts_own_file_is_shared_with_nobody a_scanner_that_lets_go_stops_no_put \
+  nobody_takes_a_puts_file_away a_scanner_that_lets_go_stops_no_put \
   a_scanner_that_stays_keeps_the_old_file a_file_found_in_another_case_is_ours \
   a_file_open_elsewhere_is_replaced_if_shared a_long_folder_is_no_hindrance \
   a_file_is_renamed_and_deleted_by_its_handle a_sweep_beside_puts_takes_no_secret \
@@ -100,21 +101,33 @@ break_it a-shared-temporary-file win32/files.rs \
         .custom_flags(FILE_FLAG_WRITE_THROUGH.0)' \
   '        .share_mode(7)
         .custom_flags(FILE_FLAG_WRITE_THROUGH.0)' \
-  a_puts_own_file_is_shared_with_nobody
+  nobody_takes_a_puts_file_away
 break_it no-second-try blob_files/mod.rs \
   'const HELD: [i32; 3] = [5, 32, 33];' 'const HELD: [i32; 3] = [-1, -2, -3];' \
   a_scanner_that_lets_go_stops_no_put
 
+break_it no-digest-check blob/basic.rs \
+  '    if *found != *digest(protector, owner, secret)? {' '    if false {' \
+  what_opens_is_the_exact_secret
 break_it no-posix-rename win32/files.rs \
   'RENAME_REPLACE | RENAME_POSIX, &to' 'RENAME_REPLACE, &to' \
   a_file_open_elsewhere_is_replaced_if_shared
 
 # A minute of what the crate did before: closed, renamed and swept by name. It passes whatever it
 # finds; its note says how often a stored file was gone.
+# `unset` above took the value too.
 export FRAMEBIND_STORE_NOTES
+FRAMEBIND_STORE_NOTES="$(cygpath --windows "$logs/said.txt")"
 group the-old-way-by-name cargo test --locked -p "$package" --lib -- --ignored \
   a_sweep_by_name_can_take_a_file
 unset FRAMEBIND_STORE_NOTES
+
+# A note that is missing is no answer.
+for start in 'added=' 'wrong entropy:' 'trailing bytes:' 'these can be changed' 'puts=100' 'beside a sweep:' \
+  'a rename over a file held with sharing 0' 'step folder:' 'the old way by name:'; do
+  if ! grep -qF "$start" "$logs/said.txt"; then note "note '$start': NOT THERE" no; fi
+done
+if grep -q 'COULD NOT' "$logs/said.txt"; then note 'a step could not be made: see what Windows said' no; fi
 
 echo "RESULTS"
 printf '%s\n' "${summary[@]}"

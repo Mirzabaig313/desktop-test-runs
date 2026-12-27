@@ -12,7 +12,7 @@ use super::dpapi::{Dpapi, local_app_data};
 use super::files;
 use crate::app_id::AppId;
 use crate::blob::tests::{OWNER, fixed, vector_secret};
-use crate::blob::{self, Protector, codes};
+use crate::blob::{self, Owner, Protector, codes};
 use crate::blob_keeper::BlobKeeper;
 use crate::tests::folder::TemporaryFolder;
 use crate::tests::notes::note;
@@ -79,21 +79,100 @@ fn another_entropy_opens_nothing() {
     }
 }
 
-#[test]
-fn a_damaged_file_never_opens() {
-    let bytes = vector_secret();
-    let whole = blob::seal(&Dpapi, OWNER, &secret(&bytes)).expect("sealed");
-    let mut answers = Vec::new();
-    for at in 0..whole.len() {
-        let mut file = whole.clone();
-        file[at] ^= 0x01;
-        let answer = blob::open(&Dpapi, OWNER, &file).err();
-        let answer = answer.unwrap_or_else(|| panic!("byte {at} is changed and it opens"));
-        if !answers.contains(&answer) {
-            note(&format!("byte {at} changed: {answer:?}"));
-            answers.push(answer);
+/// The places in `places`, in runs: `10..=25`.
+fn runs(places: &[usize]) -> String {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &at in places {
+        match runs.last_mut() {
+            Some((_, last)) if *last + 1 >= at => *last = at,
+            _ => runs.push((at, at)),
         }
     }
+    let shown: Vec<String> = runs.iter().map(|(a, b)| format!("{a}..={b}")).collect();
+    shown.join(", ")
+}
+
+/// Every bit of a whole file, changed alone. **Windows' check leaves out some bytes at the start of
+/// its own block,** so such a file can open. What it opens as is the secret that was stored, and
+/// for no other name and no other app.
+#[test]
+fn a_changed_file_gives_no_wrong_secret() {
+    let bytes = vector_secret();
+    let whole = blob::seal(&Dpapi, OWNER, &secret(&bytes)).expect("sealed");
+    let others = [
+        Owner {
+            name: "other",
+            ..OWNER
+        },
+        Owner {
+            app: "com.example.other",
+            ..OWNER
+        },
+    ];
+    let (mut opened, mut in_part) = (Vec::new(), Vec::new());
+    let mut answers = Vec::new();
+    for at in 0..whole.len() {
+        let mut opens = 0;
+        for bit in 0..8 {
+            let mut file = whole.clone();
+            file[at] ^= 1 << bit;
+            match blob::open(&Dpapi, OWNER, &file) {
+                Ok(found) => {
+                    assert_eq!(found.expose(), bytes, "byte {at}, bit {bit}");
+                    opens += 1;
+                }
+                Err(answer) if answers.contains(&answer) => {}
+                Err(answer) => {
+                    note(&format!("byte {at}, bit {bit} changed: {answer:?}"));
+                    answers.push(answer);
+                }
+            }
+            for other in others {
+                let read = blob::open(&Dpapi, other, &file);
+                assert!(read.is_err(), "byte {at}, bit {bit}, for another owner");
+            }
+        }
+        match opens {
+            0 => {}
+            8 => opened.push(at),
+            _ => in_part.push(at),
+        }
+    }
+    note(&format!(
+        "of {} bytes these can be changed and the same secret opens: {}; with some bits: {}",
+        whole.len(),
+        runs(&opened),
+        runs(&in_part)
+    ));
+    let first = opened.iter().chain(&in_part).min();
+    assert!(first.is_none_or(|at| *at >= 6), "our own bytes are checked");
+}
+
+/// Those bytes all changed at once, and each set to the largest and the smallest value.
+#[test]
+fn a_file_with_another_start_is_safe() {
+    let bytes = vector_secret();
+    let whole = blob::seal(&Dpapi, OWNER, &secret(&bytes)).expect("sealed");
+    for value in [0, 0xFF] {
+        for len in 1..=whole.len() - 6 {
+            let mut file = whole.clone();
+            file[6..6 + len].fill(value);
+            if let Ok(found) = blob::open(&Dpapi, OWNER, &file) {
+                assert_eq!(found.expose(), bytes, "{len} bytes of {value}");
+            }
+            // The provider's id alone, which stands behind the version's 4 bytes.
+            let mut file = whole.clone();
+            file[10..10 + len.min(16)].fill(value);
+            if let Ok(found) = blob::open(&Dpapi, OWNER, &file) {
+                assert_eq!(found.expose(), bytes, "{len} bytes of {value}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cut_file_never_opens() {
+    let whole = blob::seal(&Dpapi, OWNER, &secret(b"plain")).expect("sealed");
     for len in 0..whole.len() {
         let answer = blob::open(&Dpapi, OWNER, &whole[..len]).err();
         assert_eq!(answer, Some(ErrorCode::Corrupt), "cut at {len}");
@@ -191,4 +270,22 @@ fn a_file_is_renamed_and_deleted_by_its_handle() {
     files::delete(&file).expect("deleted");
     drop(file);
     assert!(!second.exists());
+}
+
+/// Notes whether Windows finds the folder through a variable: a child of this test has two others.
+#[test]
+fn another_environment_is_noted() {
+    let elsewhere = TemporaryFolder::new();
+    let local = elsewhere.join("AppData").join("Local");
+    fs::create_dir_all(&local).expect("made");
+    note("with USERPROFILE and LOCALAPPDATA set elsewhere, for one child:");
+    let output = std::process::Command::new(std::env::current_exe().expect("this program"))
+        .args(["--ignored", "--exact"])
+        .arg("win32::tests::steps::a_script_is_told_the_codes")
+        .env("FRAMEBIND_STORE_STEPS", "folder")
+        .env("USERPROFILE", &*elsewhere)
+        .env("LOCALAPPDATA", &local)
+        .output()
+        .expect("the child runs");
+    assert!(output.status.success(), "{output:?}");
 }

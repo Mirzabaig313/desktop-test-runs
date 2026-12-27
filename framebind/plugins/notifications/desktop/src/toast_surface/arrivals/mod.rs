@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use framebind_plugin_notifications::{MAX_NOTIFICATIONS, NotificationId};
 
-/// How long Windows may take to bring one that is due, in milliseconds.
+/// How long Windows may take to bring one that is due, in milliseconds. On Windows Server 2022 and
+/// 2025 and on a Windows 11 it was there 525 to 581 ms after its time, and up to 13 ms of those in
+/// neither list.
 const ARRIVAL_MS: u32 = 1_000;
 
 /// How much sooner than its time one may come, in milliseconds: one that is removed that shortly

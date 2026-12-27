@@ -27,6 +27,9 @@ use crate::blob::Protector;
 /// Not a code of Windows': bytes too long for a call. No file and no secret is.
 const TOO_LONG: u32 = u32::MAX;
 
+/// Not one either: a folder that Windows gave with no whole path.
+const NO_PATH: u32 = u32::MAX - 1;
+
 /// Windows' encryption for the signed-in user.
 pub(crate) struct Dpapi;
 
@@ -153,13 +156,18 @@ impl Drop for LocalBlock {
     }
 }
 
-/// The folder of the user's local app data, as Windows says it now. The variable `LOCALAPPDATA` is
-/// not asked: whoever starts the program can set it.
+/// The folder of the user's local app data, as Windows says it now. This crate reads no variable
+/// for it.
 pub(crate) fn local_app_data() -> Result<PathBuf, ErrorCode> {
+    known_folder().map_err(|_| ErrorCode::Unavailable)
+}
+
+/// The same, or the code of the call.
+pub(super) fn known_folder() -> Result<PathBuf, u32> {
     // SAFETY: the folder's id is a constant that lives for ever, and no token means this process's
     // user.
     let found = unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None) };
-    let text = found.map_err(|_| ErrorCode::Unavailable)?;
+    let text = found.map_err(|error| code_of(&error))?;
     // SAFETY: the call succeeded, so `text` is a text with an ending zero that nothing else writes.
     let path = PathBuf::from(OsString::from_wide(unsafe { text.as_wide() }));
     // SAFETY: `text` is the call's own block, which its page tells the caller to free with this
@@ -168,6 +176,6 @@ pub(crate) fn local_app_data() -> Result<PathBuf, ErrorCode> {
     if path.is_absolute() {
         Ok(path)
     } else {
-        Err(ErrorCode::Unavailable)
+        Err(NO_PATH)
     }
 }

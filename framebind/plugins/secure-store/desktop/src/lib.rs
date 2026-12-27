@@ -43,7 +43,8 @@
 //! | Someone with a copy of the disk or of the user's profile, and the Windows password | **not stopped** |
 //! | The same without the password | stopped as well as the password is strong; **not at all** when it is empty, or when Windows signs in by itself |
 //! | Another user of the PC without administrator rights | stopped |
-//! | Someone who changes a file, or gives it another name or another app's | seen: it does not open. The answer is `Corrupt`, `UnknownVersion`, `KeyLost` or `Unavailable`, by the byte that was changed: Microsoft writes that no code of its encryption says for certain that data was changed. A program of the user can write a file that is right |
+//! | Someone who gives a file another name or another app's | seen: it does not open |
+//! | Someone who changes a file | **never a wrong secret.** Nearly every byte is checked: the answer is then `Corrupt`, `UnknownVersion`, `KeyLost` or `Unavailable`, by the byte, since Microsoft writes that no code of its encryption says for certain that data was changed. A few bytes at the start of Windows' own part are in no check: with those changed the file opens as the same secret. A program of the user can write a file that is right |
 //!
 //! - **`in_hardware()` is `NoHardware` on every PC,** also on one with a security chip (TPM): this
 //!   version keeps no key in the chip. A secret that a later version kept there is `UnknownVersion`
@@ -55,7 +56,7 @@
 //! - **Where the files are:** `secure-store` in the app's folder in the user's local app data,
 //!   which does not roam. The app's folder is its id in lower case, with a `_` in front when
 //!   Windows reserves the first part (`nul.example.app`). Windows says where the local app data is;
-//!   the variable `LOCALAPPDATA` is not read. The folder gets the access that it inherits: by
+//!   this crate reads no variable for it. The folder gets the access that it inherits: by
 //!   Windows' default the user, the system and the administrators.
 //! - **After an administrator set a new Windows password** for a local account no secret can be
 //!   read: `KeyLost`, or `Unavailable`. Microsoft writes that such a reset can leave keys that

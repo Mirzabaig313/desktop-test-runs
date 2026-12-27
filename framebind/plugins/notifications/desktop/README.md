@@ -241,7 +241,8 @@ second for the name of a value, in place of showing it.
 **A scheduled toast follows the machine's clock,** so a clock that is set again moves it. Microsoft
 gives it 5 minutes: one that comes due while the machine is off for longer is dropped
 ([page](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled)).
-A delay under one second counts as one.
+A delay under one second counts as one. It comes about half a second late: 525 to 581 ms after its time
+in five tries each on Windows Server 2022, Windows Server 2025 and a Windows 11 on Arm.
 
 **A newer show always wins.** Windows brings a scheduled toast by itself, and for a moment it is in no
 list. A show or a schedule of its id waits then until it is there, at most 1.1 seconds. The half cannot
@@ -305,7 +306,9 @@ does not have to listen within the 60 seconds that Windows waits for the class.
   Windows decides that by its own rule
   ([page](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow));
   where it says no, the button on the taskbar flashes.
-- **Two copies of the app** both have the class. Which one hears a tap is Windows' choice.
+- **Two copies of the app** both have the class. Which one hears a tap is Windows' choice. They share
+  their notifications too: where one closes with a `clear`, and its process lives on for a second, the
+  second removal of that `clear` takes away what the other posted meanwhile.
 - **Who else can call the class:** by Microsoft's page COM lets in the program's own user and the
   system, where a program sets nothing else, and the half sets nothing
   ([page](https://learn.microsoft.com/en-us/windows/win32/com/defaultaccesspermission)).

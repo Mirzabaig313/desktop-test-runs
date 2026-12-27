@@ -11,7 +11,11 @@
 //! A is the app's id in lower case, N the secret's name, S the secret.
 //!
 //! **Why a digest:** Microsoft writes that `CryptUnprotectData` can succeed with a changed output.
-//! The digest finds that. **It proves no author,** and the entropy is no secret: a program of the
+//! The digest finds that, so what opens is the secret that was stored, for this name and this app.
+//! It does not cover Windows' own block. The check of that block begins behind its first 20 bytes,
+//! by an open program that reads it (impacket's `dpapi.py`): a version and the 16 bytes of a
+//! provider's id. On Windows a file opened with the first byte of that id changed, as the same secret.
+//! **The digest proves no author,** and the entropy is no secret: a program of the
 //! same user can work out both and write a file that opens.
 
 use framebind_plugin_secure_store::platform::ErrorCode;

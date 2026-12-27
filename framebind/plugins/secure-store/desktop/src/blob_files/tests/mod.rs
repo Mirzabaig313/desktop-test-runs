@@ -202,6 +202,8 @@ fn a_failed_write_keeps_the_old_value() {
     }
 }
 
+/// On Windows nobody can take it away: `windows::nobody_takes_a_puts_file_away`.
+#[cfg(not(windows))]
 #[test]
 fn a_temporary_file_taken_away_is_written_again() {
     for (taken, answer) in [(1, Ok(())), (2, Err(ErrorCode::Io))] {

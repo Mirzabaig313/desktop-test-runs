@@ -46,6 +46,7 @@ secrets is found.
 | Someone with a copy of the disk, and the Windows password | **not stopped** |
 | The same without the password | stopped as well as the password is strong; **not at all** when it is empty or Windows signs in by itself |
 | Another user of the PC without administrator rights | stopped |
+| Someone who changes a file, or gives it another name | no wrong secret: it does not open, or it opens as what was stored |
 
 - **`in_hardware()` is `NoHardware` on every PC,** also on one with a security chip (TPM): this
   version keeps no key in the chip.
@@ -121,7 +122,8 @@ cargo test -p framebind-plugin-secure-store-desktop -- --include-ignored
 ```
 
 What is kept on Windows is tested on every system, over a stand-in for Windows' encryption and real
-files. Windows' own encryption is tested on Windows, by the same command; **that has not been run.**
+files. Windows' own encryption is tested on Windows, by the same command: it ran on GitHub's
+machines (Windows Server 2022 and 2025, Windows 11 on Arm) and on no PC of a person.
 One ignored test, `a_script_is_told_the_codes`, works on the user's own folder when
 `FRAMEBIND_STORE_STEPS` holds its steps.
 

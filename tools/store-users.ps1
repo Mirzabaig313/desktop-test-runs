@@ -74,17 +74,33 @@ function Invoke-Here([string] $steps) {
     Get-Answers "$folder\$id.txt" "$folder\$id.notes"
 }
 
-# The same as the second user, with the profile loaded, as a sign-in does.
+# The same as the second user, with the profile loaded, as a sign-in does. A program that is started
+# as another user keeps the variables of the one that starts it, and Windows can look for the user's
+# folders through them, so the ones that name a user are set to the second user's.
 function Invoke-AsUser([string] $password, [string] $steps) {
     $id = [guid]::NewGuid().ToString('N')
     $script = "$folder\$id.cmd"
     $out = "$folder\$id.txt"
     Set-Content -Path $script -Encoding ascii -Value @(
         '@echo off'
-        "set FRAMEBIND_STORE_STEPS=$steps"
+        "set `"USERNAME=$user`""
+        "set `"USERPROFILE=$home2`""
+        "set `"HOMEPATH=$($home2.Substring(2))`""
+        "set `"APPDATA=$home2\AppData\Roaming`""
+        "set `"LOCALAPPDATA=$home2\AppData\Local`""
+        "set `"TEMP=$folder`""
+        "set `"TMP=$folder`""
+        "set FRAMEBIND_STORE_STEPS=folder;$steps"
         "set FRAMEBIND_STORE_NOTES=$folder\$id.notes"
         "`"$exe`" --ignored --exact --nocapture $test > `"$out`" 2>&1"
     )
+    Start-AsUser $password $script
+    if (-not (Test-Path $out)) { throw 'the second user''s program wrote nothing' }
+    Get-Answers $out "$folder\$id.notes"
+}
+
+# Runs a command file as the second user and waits for its end.
+function Start-AsUser([string] $password, [string] $script) {
     $credential = [pscredential]::new("$env:COMPUTERNAME\$user", (As-Secure $password))
     $start = @{
         FilePath         = "$env:SystemRoot\System32\cmd.exe"
@@ -102,24 +118,37 @@ function Invoke-AsUser([string] $password, [string] $steps) {
     }
     # Another sign-in begins with no key in memory once this one's profile is unloaded.
     Start-Sleep -Seconds 3
-    if (-not (Test-Path $out)) { throw "the second user's program wrote nothing (exit $($process.ExitCode))" }
-    Get-Answers $out "$folder\$id.notes"
+    # 101 is a test that failed: its notes and its panic are read behind this.
+    if ($process.ExitCode -notin 0, 101) {
+        throw "the second user's program ended with $($process.ExitCode)"
+    }
 }
 
 # One question: what was answered, each line behind the question's name. With -Wanted the text has to
-# be in it, with -Unwanted it must not.
-function Ask([string] $what, [string[]] $answers, [string] $Wanted, [string] $Unwanted) {
+# be in it, with -Unwanted it must not. An answer counts only when each step could be made: `COULD
+# NOT`, a panic, a missing step or no answer is "NOT ANSWERED" and a failure. It leaves in
+# $script:isAnswered whether it was one.
+function Ask([string] $what, [string[]] $answers, [int] $Steps, [string] $Wanted, [string] $Unwanted) {
+    $said = @($answers | Where-Object { $_ -cmatch '^step (open|read|store|clear|folder)' })
     foreach ($line in $answers) {
-        # As written: 'failed' is in the line of a test that passed, '0 failed'.
-        if ($line -cmatch '^step (open|read|store|clear)|panicked|FAILED') { Note "${what}: $line" }
+        if ($line -cmatch '^step (open|read|store|clear|folder)|panicked|FAILED') { Note "${what}: $line" }
     }
     $all = $answers -join "`n"
-    $isBad = $all -cmatch 'panicked|FAILED' -or
-        ($Wanted -and -not $all.Contains($Wanted)) -or ($Unwanted -and $all.Contains($Unwanted))
-    if ($isBad) {
+    $script:isAnswered = $said.Count -eq $Steps -and $all -cnotmatch 'COULD NOT|panicked|FAILED'
+    if (-not $script:isAnswered) {
+        Note "${what}: NOT ANSWERED ($($said.Count) of $Steps steps)"
+        $script:isBad = $true
+        return
+    }
+    if (($Wanted -and -not $all.Contains($Wanted)) -or ($Unwanted -and $all.Contains($Unwanted))) {
         Note "${what}: NOT as wanted"
         $script:isBad = $true
     }
+}
+
+# What comes next builds on the last answer: without it there is nothing to ask.
+function Need-Answer([string] $why) {
+    if (-not $script:isAnswered) { throw "$why; the questions behind it were not asked" }
 }
 
 try {
@@ -148,10 +177,19 @@ try {
     # A password may be changed on the day it was set.
     net accounts /minpwage:0 | Out-Null
 
-    Ask 'the user stores' (Invoke-AsUser $first "store $folder\of-user.blob;read;open $folder\of-user.blob") -Wanted 'step read: the secret'
-    Ask 'the runner opens the user''s file' (Invoke-Here "open $folder\of-user.blob") -Wanted 'step open' -Unwanted 'the secret'
-    Ask 'the runner stores' (Invoke-Here "store $folder\of-runner.blob;read") -Wanted 'step read: the secret'
-    Ask 'the user opens the runner''s file' (Invoke-AsUser $first "open $folder\of-runner.blob") -Wanted 'step open' -Unwanted 'the secret'
+    # The first sign-in makes the profile. Only then does Windows say where it is.
+    Set-Content -Path "$folder\first.cmd" -Encoding ascii -Value '@exit /b 0'
+    Start-AsUser $first "$folder\first.cmd"
+    $sid = Find-User
+    $home2 = (Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").LocalPath
+    if (-not $home2 -or -not (Test-Path "$home2\AppData\Local")) { throw 'the second user has no profile' }
+    Note 'the second user has a profile with its folder of local app data'
+
+    Ask 'the user stores' (Invoke-AsUser $first "store $folder\of-user.blob;read;open $folder\of-user.blob") -Steps 4 -Wanted 'step read: the secret'
+    Need-Answer 'the second user could not store'
+    Ask 'the runner opens the user''s file' (Invoke-Here "open $folder\of-user.blob") -Steps 1 -Unwanted 'the secret'
+    Ask 'the runner stores' (Invoke-Here "store $folder\of-runner.blob;read") -Steps 2 -Wanted 'step read: the secret'
+    Ask 'the user opens the runner''s file' (Invoke-AsUser $first "open $folder\of-runner.blob") -Steps 2 -Unwanted 'the secret'
 
     # The access list of the runner's own folder, as it is inherited.
     $store = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'org.example.securestoreprobe\secure-store'
@@ -164,32 +202,37 @@ try {
         }
         Note "access of $(Split-Path $place -Leaf): $($who -join '; ')"
     }
-    Ask 'the runner clears' (Invoke-Here 'clear;read') -Wanted 'step read: None'
+    Ask 'the runner clears' (Invoke-Here 'clear;read') -Steps 2 -Wanted 'step read: None'
 
     # The change that needs the old password, as a user makes it.
     $null = $account.Invoke('ChangePassword', [object[]] @($first, $second))
-    Ask 'after the user changed the password' (Invoke-AsUser $second "read;open $folder\of-user.blob") -Wanted 'step read: the secret'
+    Ask 'after the user changed the password' (Invoke-AsUser $second "read;open $folder\of-user.blob") -Steps 3 -Wanted 'step read: the secret'
+    Need-Answer 'the changed password was not answered'
 
-    $keys = "C:\Users\$user\AppData\Roaming\Microsoft\Protect"
+    $keys = "$home2\AppData\Roaming\Microsoft\Protect"
+    if (-not (Test-Path "$keys\$sid")) { throw 'the user''s master keys are not where they were looked for' }
     Rename-Item $keys 'Protect.away' -Force
-    Ask 'with the master keys away' (Invoke-AsUser $second "read;open $folder\of-user.blob") -Wanted 'step open' -Unwanted 'the secret'
+    Ask 'with the master keys away' (Invoke-AsUser $second "read;open $folder\of-user.blob") -Steps 3 -Unwanted 'the secret'
     if (Test-Path $keys) { Remove-Item $keys -Recurse -Force }
     Rename-Item "$keys.away" 'Protect' -Force
-    Ask 'with the master keys back' (Invoke-AsUser $second 'read') -Wanted 'step read: the secret'
+    Ask 'with the master keys back' (Invoke-AsUser $second 'read') -Steps 2 -Wanted 'step read: the secret'
+    Need-Answer 'the keys did not come back'
 
     # The reset, which asks for no old password.
     $null = $account.Invoke('SetPassword', [object[]] @($third))
     $reset = Invoke-AsUser $third "read;open $folder\of-user.blob"
-    Ask 'after an administrator reset it' $reset -Wanted 'step open' -Unwanted 'the secret'
-    if (($reset -join "`n").Contains('Windows 0x8009000b')) {
+    Ask 'after an administrator reset it' $reset -Steps 3 -Unwanted 'the secret'
+    if (-not $script:isAnswered) {
+        Note 'the reset: NO ANSWER about the code'
+    } elseif (($reset -join "`n").Contains('Windows 0x8009000b')) {
         Note 'the reset: 0x8009000B, as the design expects'
     } else {
         Note 'the reset: ANOTHER CODE than the design expects (blob/codes.rs, the design''s sections 3.3 and 5.6)'
     }
     $null = $account.Invoke('SetPassword', [object[]] @($second))
-    Ask 'with the old password set again' (Invoke-AsUser $second 'read') -Wanted 'step read'
+    Ask 'with the old password set again' (Invoke-AsUser $second "read;open $folder\of-user.blob") -Steps 3
     $null = $account.Invoke('SetPassword', [object[]] @($fourth))
-    Ask 'a new secret after another reset' (Invoke-AsUser $fourth "store $folder\later.blob;read") -Wanted 'step read: the secret'
+    Ask 'a new secret after another reset' (Invoke-AsUser $fourth "store $folder\later.blob;read") -Steps 3 -Wanted 'step read: the secret'
 } catch {
     Note "STOPPED: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
     $script:isBad = $true

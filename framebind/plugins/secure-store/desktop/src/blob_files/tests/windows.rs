@@ -37,7 +37,7 @@ fn the_sweep_leaves_another_processs_file() {
 }
 
 #[test]
-fn a_puts_own_file_is_shared_with_nobody() {
+fn nobody_takes_a_puts_file_away() {
     let base = TemporaryFolder::new();
     let folder = made(&base);
     let mut files = files(&base);
@@ -55,7 +55,8 @@ fn a_puts_own_file_is_shared_with_nobody() {
         }
         Ok(())
     });
-    assert_eq!(files.replace("token", NEW), Ok(()));
+    assert_eq!(files.replace("token", NEW), Ok(()), "one write was enough");
+    assert_eq!(read(&files, "token"), found(NEW));
 }
 
 /// Another program holds the secret's file with `share` until the `lets_go`th try of `step`.

@@ -61,7 +61,11 @@ PY
     if [ "$result" = FAILED ] && grep -qE "panicked at .*src.toast.tests" "$logs/$name.log"; then
       good=yes
     fi
-    note "break $name: $test ended as '${result:-not run}', wanted FAILED" "$good"
+    # One that does not compile tells nothing of the test, and fails this script as one that is missed.
+    if [ -z "$result" ]; then
+      result="not run: $(grep -m 1 '^error' "$logs/$name.log" | cut -c1-160)"
+    fi
+    note "break $name: $test ended as '$result', wanted FAILED" "$good"
   else
     note "break $name: the line to change was not found" no
   fi
@@ -80,7 +84,8 @@ for test in markup_in_a_title_stays_text a_toast_has_its_name_and_no_mirror \
   a_document_is_made_on_any_thread two_new_class_ids_differ a_bad_app_id_is_not_forgotten \
   the_registry_keeps_texts_alone a_show_a_replacement_and_removals_hold \
   a_show_behind_a_removal_stays a_scheduled_toast_arrives_within_a_second \
-  a_newer_show_beats_one_that_comes_due \
+  a_newer_show_beats_one_that_comes_due a_closed_half_removes_once_more \
+  every_id_is_shown_and_cleared_at_once \
   a_schedule_is_replaced_removed_and_comes the_first_notification_writes_the_keys \
   two_threads_make_one_class a_clear_in_the_queue_holds_at_the_close \
   the_apps_window_gives_its_title a_minimised_window_is_restored \
@@ -92,6 +97,12 @@ for test in markup_in_a_title_stays_text a_toast_has_its_name_and_no_mirror \
   if [ "$result" = ok ]; then good=yes; fi
   note "  $test: ${result:-not run}" "$good"
 done
+
+# By itself, in a program that no other test used before it.
+export FRAMEBIND_TOAST_NOTES
+FRAMEBIND_TOAST_NOTES="$(cygpath --windows "$logs/alone.txt")"
+group newer-show-alone cargo test --locked -p "$package" --lib -- --include-ignored a_newer_show_beats_one_that_comes_due
+unset FRAMEBIND_TOAST_NOTES
 
 # Taps between processes: a program with no harness, so its own last line says how it ended.
 taps=FAILED
@@ -110,7 +121,7 @@ break_it an-object-that-stays activator.rs \
   every_object_of_the_class_is_freed
 break_it the-title-pasted post.rs \
   'document.LoadXml(&HSTRING::from(FRAME))?;' \
-  'document.LoadXml(&HSTRING::from(FRAME.replace("/></visual>", &format!("><text>{}</text></binding></visual>", toast.title))))?;' \
+  'document.LoadXml(&HSTRING::from(FRAME.replace("/></visual>", &format!("><text>{}</text></binding></visual>", toast.title.as_str()))))?;' \
   markup_in_a_title_stays_text
 break_it one-toast-is-mirrored post.rs \
   $'NotificationMirroring::Disabled)?;\n    Ok(notification)\n}\n\n/// [`notification`]' \
@@ -129,8 +140,15 @@ printf '%s\n' "${summary[@]}"
 level=notice
 if [ "$failed" = 1 ]; then level=error; fi
 echo "::$level title=Results::$(printf '%s%%0A' "${summary[@]}")"
-said=$(tr -d '\r' <"$logs/said.txt" | head -c 3900)
-echo "::notice title=What Windows did::${said//$'\n'/%0A}"
+tell() { # title, file, and the lines of it
+  local text
+  text=$(tr -d '\r' <"$2" | grep -E "$3" | head -c 3900)
+  echo "::notice title=$1::${text//$'\n'/%0A}"
+}
+tell "What Windows did" "$logs/said.txt" '^a (show|class|scheduled)|took too long'
+tell "All 24 at once" "$logs/said.txt" '^all: '
+tell "What the center had" "$logs/said.txt" '^(shows|after a close): '
+tell "What it had for one test alone" "$logs/alone.txt" 'the center has'
 # The compile errors and panics of the groups; the breaks' panics are wanted, so not theirs.
 cat "$logs"/{rust-half,toasts,taps}.log >"$logs/all.txt"
 "$python" ../tools/annotate.py "$logs/all.txt"

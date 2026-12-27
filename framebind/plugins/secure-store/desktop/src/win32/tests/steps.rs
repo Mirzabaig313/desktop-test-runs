@@ -5,11 +5,13 @@
 use std::env;
 use std::path::Path;
 
+use super::super::dpapi::known_folder;
 use super::*;
 use crate::SecureStoreHalf;
 
-/// The steps, split by `;`: `store <file>`, `open <file>`, `read`, `clear`. Without it the test
-/// does nothing.
+/// The steps, split by `;`: `folder`, `store <file>`, `open <file>`, `read`, `clear`. Without it
+/// the test does nothing. A step that cannot be made notes `COULD NOT`, which the script takes for
+/// a failure and never for an answer.
 const STEPS: &str = "FRAMEBIND_STORE_STEPS";
 
 /// The app whose secrets the steps keep, in the user's real folder.
@@ -20,21 +22,54 @@ fn system_keeper() -> BlobKeeper {
     BlobKeeper::new(app, Box::new(local_app_data), Box::new(Dpapi))
 }
 
+/// Notes what Windows says of the user's folder, whether files can be made in it, and whether it
+/// lies in what the two variables name.
+fn folder() {
+    let base = match known_folder() {
+        Ok(base) => base,
+        Err(code) => {
+            return note(&format!(
+                "step folder: COULD NOT, Windows says {code:#010x}"
+            ));
+        }
+    };
+    let lies_in = |name| env::var_os(name).is_some_and(|within| base.starts_with(within));
+    let probe = base.join("framebind-secure-store-probe");
+    let is_made = fs::write(&probe, b"").map_err(|error| error.raw_os_error());
+    let _ = fs::remove_file(&probe);
+    let state = match is_made {
+        Ok(()) => "files can be made there".to_owned(),
+        Err(code) => format!("COULD NOT make a file there, {code:?}"),
+    };
+    let (profile, local) = (lies_in("USERPROFILE"), lies_in("LOCALAPPDATA"));
+    note(&format!(
+        "step folder: {state}, in USERPROFILE={profile}, in LOCALAPPDATA={local}"
+    ));
+}
+
 /// Stores the secret and copies its file to `copy`.
 fn store(copy: &Path) {
     let put = system_keeper().put("token", &secret(&vector_secret()), Strength::any_strength());
-    let base = local_app_data().expect("a folder");
+    let Ok(base) = known_folder() else {
+        return note("step store: COULD NOT, no folder");
+    };
     let file = base.join(APP).join("secure-store").join("s-token.blob");
-    let copied = fs::copy(file, copy).map(|bytes| bytes.to_string());
-    note(&format!(
-        "step store: {put:?}, copied {}",
-        copied.unwrap_or("nothing".to_owned())
-    ));
+    match fs::copy(file, copy).map_err(|error| error.raw_os_error()) {
+        Ok(bytes) => note(&format!("step store: {put:?}, copied {bytes}")),
+        Err(code) => note(&format!("step store: {put:?}, COULD NOT copy, {code:?}")),
+    }
 }
 
 /// Opens a copied file: Windows' own code, then the store's answer.
 fn open(copy: &Path) {
-    let file = fs::read(copy).expect("the copy can be read");
+    let file = match fs::read(copy) {
+        Ok(file) if file.len() > 6 => file,
+        Ok(_) => return note("step open: COULD NOT, the copy is cut"),
+        Err(error) => {
+            let code = error.raw_os_error();
+            return note(&format!("step open: COULD NOT, no copy, {code:?}"));
+        }
+    };
     let entropy = [
         b"framebind.secure_store\0\x01\x01\x1c\0".as_slice(),
         APP.as_bytes(),
@@ -78,6 +113,7 @@ fn a_script_is_told_the_codes() {
         match step.split_once(' ') {
             Some(("store", copy)) => store(Path::new(copy)),
             Some(("open", copy)) => open(Path::new(copy)),
+            None if step == "folder" => folder(),
             None if step == "read" => read(),
             None if step == "clear" => note(&format!("step clear: {:?}", system_keeper().clear())),
             _ => panic!("no such step"),
