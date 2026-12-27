@@ -18,6 +18,7 @@ lib.rs: use connection::Bus
 lib.rs: use connection::PORTAL
 lib.rs: use connection::PORTAL_PATH
 lib.rs: use connection::connect
+lib.rs: use connection::connect_without_portal
 lib.rs: use connection::drive
 lib.rs: use connection::end_connection
 lib.rs: use connection::portal_object

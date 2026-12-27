@@ -1,0 +1,38 @@
+[package]
+name = "framebind-plugin-notifications"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
+license.workspace = true
+description = "The app's half of a plugin for local notifications in Framebind apps. Each system has a half of its own; without one every call answers Unavailable."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "notifications", "privacy", "plugin"]
+categories = ["gui"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
+
+# What the app's build checks against its manifest and the plugin's platform half: the channel,
+# whether its messages are sensitive, and the largest message. `max-message` is
+# `MAX_MESSAGE_BYTES` in `src/limits.rs`.
+[package.metadata.framebind]
+kind = "plugin"
+channel = "framebind.notifications"
+sensitive = true
+max-message = 1024
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+# For `drop_panic_payload`, which the thread that waits for a refused `clear` drops a caught panic
+# with; already a dependency of framebind-core.
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
+
+# `framebind-test` is the harness the tests build an app and a fake platform half with.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+[lints]
+workspace = true

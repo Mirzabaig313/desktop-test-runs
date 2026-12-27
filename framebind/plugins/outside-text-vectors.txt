@@ -1,0 +1,55 @@
+# The two sets of characters behind the rule for text that leaves the app (a notification, a live
+# status), shared by the Rust test `framebind-core/src/plugin/tests/outside_text.rs` (against
+# `check_outside_text` and `shows_something`) and the Kotlin test `OutsideTextTest` (against
+# `dev.framebind.host.plugin.OutsideText`). Both walk every Unicode scalar value (U+0000 to
+# U+10FFFF without the surrogates) and check that their set is this one and holds nothing more;
+# change it only with both sides.
+#
+# - refused: no text may hold it.
+# - blank: it shows nothing, so a title of such characters alone is refused.
+# A character can be in both. One in neither is accepted, and shows something.
+#
+# Format: one `SET = CODE` or `SET = FIRST..LAST` per line, the code points in hexadecimal with 4 or
+# more uppercase digits, both ends included; lines starting with '#' and blank lines are skipped.
+# No code point is listed twice in one set.
+
+# Control characters: C0, then DEL and C1.
+refused = 0000..001F
+refused = 007F..009F
+# Line and paragraph separator, then the embeddings and overrides.
+refused = 2028..202E
+# Direction marks and isolates.
+refused = 061C
+refused = 200E..200F
+refused = 2066..2069
+# Invisible: soft hyphen, zero-width space, word joiner, byte order mark, Hangul fillers.
+refused = 00AD
+refused = 200B
+refused = 2060
+refused = FEFF
+refused = 115F..1160
+refused = 3164
+refused = FFA0
+
+# White space, as Unicode's White_Space property has it.
+blank = 0009..000D
+blank = 0020
+blank = 0085
+blank = 00A0
+blank = 1680
+blank = 2000..200A
+blank = 2028..2029
+blank = 202F
+blank = 205F
+blank = 3000
+# The two joiners.
+blank = 200C..200D
+# Variation selectors and tag characters.
+blank = FE00..FE0F
+blank = E0100..E01EF
+blank = E0000..E007F
+# Combining grapheme joiner, Mongolian vowel separator, invisible operators, Braille blank.
+blank = 034F
+blank = 180E
+blank = 2061..2064
+blank = 2800

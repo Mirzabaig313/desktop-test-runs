@@ -1,0 +1,303 @@
+# Notifications plugin wire vectors: the contract every platform half of the plugin implements.
+# The Rust half's tests (`plugins/notifications/rust`) read this file, and so do the tests of each
+# platform half that has them; change it only with every half.
+#
+# The channel is `framebind.notifications`: sensitive, 1,024 bytes the largest message. Every
+# message is one message of the plugin codec (`plugins/codec-vectors.txt`): little-endian; a u8 is
+# 1 byte, a u32 is 4; a bool is one byte, 0 or 1; a str is a u32 length, then UTF-8; an option is
+# one byte, 0 (none) or 1 (some, the value follows). A message that has bytes left after its last
+# field is refused.
+#
+# The version. The messages that can grow start with a u8 that is 1: show, schedule, abilities-reply
+# and tapped. The two halves of an app can be of different versions, since they are published apart.
+# A change of one of these layouts, a new field at its end included, takes the next number. A reader
+# takes the numbers it knows, and any other number is a bad message: it never guesses at a layout.
+# The other messages have no version; a change of one of them is a new method.
+#
+# Methods and their request payloads:
+#   show            (1) u8 version, u32 id, then the notification (below)
+#   schedule        (2) u8 version, u32 id, u32 after_ms, then the notification
+#   remove          (3) u32 id
+#   clear           (4) no payload
+#   access          (5) no payload
+#   request-access  (6) no payload
+#   open-settings   (7) no payload
+#   abilities       (8) no payload
+# An id is 0 to 23. after_ms is 1 to 2592000000 (30 days), from when the platform half reads it.
+#
+# The notification, in order:
+#   str channel id, option str channel name, u8 importance (0 silent, 1 normal, 2 urgent),
+#   str title, option str text, u32 place (0 when the app names none),
+#   u8 lock screen: 0 hidden, 1 shown unless the user hides content, then option str public title,
+#       2 shown.
+# Its rules:
+#   channel id     1 to 32 bytes of a to z, 0 to 9 and _
+#   channel name   none for the channel id `default` alone, which then has the app's own name;
+#                  otherwise as the title
+#   title          1 to 96 bytes, and it shows something
+#   text           at most 192 bytes
+#   public title   as the title
+# The characters a text refuses, and those that show nothing, are in
+# `plugins/outside-text-vectors.txt`.
+#
+# Replies, written by the platform half and read by the Rust half. The reply of a method has the
+# method's name and `-reply` in the vectors:
+#   show-reply            u8: 0 posted, 1 notifications off, 2 channel off
+#   schedule-reply        u8: 0 scheduled, 1 notifications off, 2 channel off,
+#                         3 not on this system
+#   remove-reply, clear-reply
+#                         no payload
+#   access-reply, request-access-reply
+#                         u8: a code of `plugins/permission-states.txt`
+#   open-settings-reply   bool opened
+#   abilities-reply       u8 version, bool hides_on_lock_screen, bool schedules_while_closed,
+#                         bool tells_place_of_tap, bool reports_when_off, bool asks_permission
+# A failure of the platform half is a failed call, not a reply.
+#
+# Events, sent by the platform half and read by the Rust half:
+#   tapped  (1) u8 version, u32 id, u32 place
+# The platform half sends one only while the app listens. It keeps the newest tap until then.
+#
+# What the Rust half relies on, and the bytes do not show:
+# - Calls are carried out in the order they come.
+# - A show is answered 1,250 ms after its post, and the Rust half sends the next one then.
+# - A show takes the place of what its id has on screen, and removes what it has scheduled. A
+#   schedule takes the place of what its id has scheduled, and leaves what is on screen.
+# - A remove takes away both for one id, a clear for every id, from earlier runs too.
+# - With lock screen 0, a system that cannot keep a notification off a locked screen posts the title
+#   alone and drops the text.
+# - A clear that fails is answered as failed, and the platform half makes it again until it
+#   succeeds.
+#   The Rust half sends one again only when a full queue refused it, so that it never arrived.
+#
+# File format (UTF-8, '\n' line ends):
+# - Lines starting with '#' are comments; blank lines are skipped. The line `# invalid`
+#   starts the second section; everything before it is the valid section.
+# - Separators are exactly " => " (space, arrow, space). Nothing is trimmed inside a line.
+# - Hex is lowercase, two digits per byte, no spaces; `-` is an empty payload. `{n}` after a byte
+#   stands for that byte n times in all: `61{3}` is `616161`. In a title, text, name or public title
+#   it does the same for a character.
+#
+# Valid section, one vector per line: `name => fields => hex`. Writing what the fields describe
+# must give exactly the hex, and reading the hex must give back the same fields. `fields` is `-`
+# for a message with no content, and otherwise `key=value` pairs joined by " | ". A pair splits at
+# its FIRST '='. A key that is absent has the value in brackets:
+#   id=<decimal>, after=<decimal>, title=<text>
+#   channel=<id> [default], name=<text> [none], importance=silent|normal|urgent [normal]
+#   text=<text> [none; `text=` is some of the empty string], place=<decimal> [0]
+#   lock=hidden|shown|unless-hidden|unless-hidden:<public title> [hidden]
+#   outcome=done|notifications-off|channel-off|not-on-this-system
+#   state=granted|denied|blocked|not-declared
+#   opened=true|false, and each ability by its name above, true|false
+#
+# Invalid section, one vector per line: `name => hex => refusal`. The payload must be refused;
+# nothing may throw or panic. The refusal is `BadMessage` when the bytes do not decode, `BadId` or
+# `BadDelay` for a number out of range, and for a broken rule `Empty`, `TooLong` or `BadCharacter`,
+# then ':' and the field: channel-id, channel-name, title, text, public-title. A line holds one
+# fault only. A platform half answers each request here as a bad message, and does nothing. The Rust
+# half reads each reply here as `PluginError::BadMessage`, and drops each event.
+#
+# Requests.
+show => id=0 | title=Sync finished => 01000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000
+show => id=23 | channel=sync | name=Sync | importance=silent | title=Sync finished | text=All notes are up to date | place=1 | lock=shown => 01170000000400000073796e63010400000053796e63000d00000053796e632066696e69736865640118000000416c6c206e6f7465732061726520757020746f20646174650100000002
+show => id=1 | title=Sync finished | importance=urgent | place=4294967295 => 01010000000700000064656661756c7400020d00000053796e632066696e697368656400ffffffff00
+show => id=2 | channel=default | name=General | title=Backup done | lock=unless-hidden => 01020000000700000064656661756c74010700000047656e6572616c010b0000004261636b757020646f6e6500000000000100
+show => id=3 | title=Backup done | text=Three files | lock=unless-hidden:Backup => 01030000000700000064656661756c7400010b0000004261636b757020646f6e65010b00000054687265652066696c6573000000000101060000004261636b7570
+show => id=4 | title=a=b | text= | lock=unless-hidden:x:y => 01040000000700000064656661756c74000103000000613d62010000000000000000010103000000783a79
+show => id=5 | title=同期が完了 👩‍🚀 => 01050000000700000064656661756c7400011b000000e5908ce69c9fe3818ce5ae8ce4ba8620f09f91a9e2808df09f9a80000000000000
+# Each limit, exactly.
+show => id=6 | channel=a{32} | name=n{96} | importance=urgent | title=t{96} | text=x{192} | lock=unless-hidden:p{96} => 01060000002000000061{32}01600000006e{96}026000000074{96}01c000000078{192}0000000001016000000070{96}
+show => id=7 | title=Sync finished | channel=0_z | name=N => 010700000003000000305f7a01010000004e010d00000053796e632066696e6973686564000000000000
+# The limits count bytes, not characters: é takes two.
+show => id=8 | title=é{48} => 01080000000700000064656661756c74000160000000c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9000000000000
+show => id=9 | title=Sync finished | channel=sync | name=é{48} | text=é{96} | lock=unless-hidden:é{48} => 01090000000400000073796e630160000000c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9010d00000053796e632066696e697368656401c0000000c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a900000000010160000000c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9
+schedule => id=0 | after=1 | title=Sync finished => 0100000000010000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000
+schedule => id=23 | after=2592000000 | channel=reminders | name=Reminders | title=Time for your backup | place=7 | lock=shown => 011700000000c87e9a0900000072656d696e64657273010900000052656d696e64657273011400000054696d6520666f7220796f7572206261636b7570000700000002
+schedule => id=8 | after=2592000000 | channel=a{32} | name=n{96} | importance=urgent | title=t{96} | text=x{192} | lock=unless-hidden:p{96} => 010800000000c87e9a2000000061{32}01600000006e{96}026000000074{96}01c000000078{192}0000000001016000000070{96}
+remove => id=0 => 00000000
+remove => id=23 => 17000000
+clear => - => -
+access => - => -
+request-access => - => -
+open-settings => - => -
+abilities => - => -
+# Replies.
+show-reply => outcome=done => 00
+show-reply => outcome=notifications-off => 01
+show-reply => outcome=channel-off => 02
+schedule-reply => outcome=done => 00
+schedule-reply => outcome=notifications-off => 01
+schedule-reply => outcome=channel-off => 02
+schedule-reply => outcome=not-on-this-system => 03
+remove-reply => - => -
+clear-reply => - => -
+access-reply => state=granted => 01
+access-reply => state=denied => 02
+access-reply => state=blocked => 03
+access-reply => state=not-declared => 04
+request-access-reply => state=granted => 01
+request-access-reply => state=denied => 02
+request-access-reply => state=blocked => 03
+request-access-reply => state=not-declared => 04
+open-settings-reply => opened=true => 01
+open-settings-reply => opened=false => 00
+abilities-reply => hides_on_lock_screen=false | schedules_while_closed=false | tells_place_of_tap=false | reports_when_off=false | asks_permission=false => 010000000000
+abilities-reply => hides_on_lock_screen=true | schedules_while_closed=false | tells_place_of_tap=false | reports_when_off=false | asks_permission=false => 010100000000
+abilities-reply => hides_on_lock_screen=false | schedules_while_closed=true | tells_place_of_tap=false | reports_when_off=false | asks_permission=false => 010001000000
+abilities-reply => hides_on_lock_screen=false | schedules_while_closed=false | tells_place_of_tap=true | reports_when_off=false | asks_permission=false => 010000010000
+abilities-reply => hides_on_lock_screen=false | schedules_while_closed=false | tells_place_of_tap=false | reports_when_off=true | asks_permission=false => 010000000100
+abilities-reply => hides_on_lock_screen=false | schedules_while_closed=false | tells_place_of_tap=false | reports_when_off=false | asks_permission=true => 010000000001
+abilities-reply => hides_on_lock_screen=true | schedules_while_closed=true | tells_place_of_tap=true | reports_when_off=true | asks_permission=true => 010101010101
+# Events.
+tapped => id=0 | place=0 => 010000000000000000
+tapped => id=23 | place=4294967295 => 0117000000ffffffff
+tapped => id=3 | place=258 => 010300000002010000
+
+# invalid
+# A version other than 1, and a version alone.
+show => 00000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadMessage
+show => 02000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadMessage
+show => ff000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadMessage
+show => 01 => BadMessage
+schedule => 0000000000010000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadMessage
+schedule => 0200000000010000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadMessage
+schedule => ff00000000010000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadMessage
+schedule => 01 => BadMessage
+abilities-reply => 000101010101 => BadMessage
+abilities-reply => 020101010101 => BadMessage
+abilities-reply => ff0101010101 => BadMessage
+abilities-reply => 01 => BadMessage
+tapped => 000100000002000000 => BadMessage
+tapped => 020100000002000000 => BadMessage
+tapped => ff0100000002000000 => BadMessage
+tapped => 01 => BadMessage
+# Cut short: empty, inside each part, and one byte short.
+show => - => BadMessage
+show => 01000000 => BadMessage
+show => 01000000000700 => BadMessage
+show => 01000000000700000064656661 => BadMessage
+show => 01000000000700000064656661756c74 => BadMessage
+show => 01000000000700000064656661756c7400 => BadMessage
+show => 01000000000700000064656661756c740001 => BadMessage
+show => 01000000000700000064656661756c7400010d00000053796e63 => BadMessage
+show => 01000000000700000064656661756c7400010d00000053796e632066696e697368656400 => BadMessage
+show => 01000000000700000064656661756c7400010d00000053796e632066696e69736865640000000000 => BadMessage
+show => 01000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000001 => BadMessage
+schedule => - => BadMessage
+schedule => 0100000000010000 => BadMessage
+schedule => 0100000000010000000700000064656661756c7400010d00000053796e632066696e69736865640000000000 => BadMessage
+schedule => 01000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadMessage
+remove => - => BadMessage
+remove => 000000 => BadMessage
+# Bytes after the last field.
+show => 01000000000700000064656661756c7400010d00000053796e632066696e697368656400000000000000 => BadMessage
+schedule => 0100000000010000000700000064656661756c7400010d00000053796e632066696e697368656400000000000000 => BadMessage
+remove => 0100000000 => BadMessage
+clear => 00 => BadMessage
+access => 00 => BadMessage
+request-access => 00 => BadMessage
+open-settings => 00 => BadMessage
+abilities => 00 => BadMessage
+# A length that is not true: one more than there is, and the largest.
+show => 01000000000700000064656661756c7400010500000053796e63 => BadMessage
+show => 01000000000700000064656661756c740001ffffffff53796e63 => BadMessage
+show => 0100000000ffffffff64656661756c74 => BadMessage
+# A text that is not UTF-8.
+show => 01000000000700000064656661756c74000102000000c328000000000000 => BadMessage
+show => 01000000000700000064656661756c7400010d00000053796e632066696e69736865640103000000eda0800000000000 => BadMessage
+# An unknown number: an option, an importance, a lock screen, the option of a public title.
+show => 01000000000700000064656661756c7402010400000053796e63000000000000 => BadMessage
+show => 01000000000700000064656661756c7400030400000053796e63000000000000 => BadMessage
+show => 01000000000700000064656661756c7400ff0400000053796e63000000000000 => BadMessage
+show => 01000000000700000064656661756c7400010400000053796e63020000000000 => BadMessage
+show => 01000000000700000064656661756c7400010400000053796e63000000000003 => BadMessage
+show => 01000000000700000064656661756c7400010400000053796e6300000000000102 => BadMessage
+# A number out of range.
+show => 01180000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadId
+schedule => 0118000000010000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadId
+remove => 18000000 => BadId
+show => 01000100000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadId
+schedule => 0100010000010000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadId
+remove => 00010000 => BadId
+show => 01ffffffff0700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadId
+schedule => 01ffffffff010000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadId
+remove => ffffffff => BadId
+schedule => 0100000000000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadDelay
+schedule => 010000000001c87e9a0700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadDelay
+schedule => 0100000000ffffffff0700000064656661756c7400010d00000053796e632066696e6973686564000000000000 => BadDelay
+# A rule: nothing to show.
+show => 01000000000700000064656661756c74000100{10} => Empty:title
+show => 01000000000700000064656661756c7400010700000020e2808de2a080000000000000 => Empty:title
+show => 010000000000000000010400000053796e63010d00000053796e632066696e6973686564000000000000 => Empty:channel-id
+show => 01000000000400000073796e630100000000010d00000053796e632066696e6973686564000000000000 => Empty:channel-name
+show => 01000000000400000073796e63010300000020c2a0010d00000053796e632066696e6973686564000000000000 => Empty:channel-name
+show => 01000000000400000073796e6300010d00000053796e632066696e6973686564000000000000 => Empty:channel-name
+show => 01000000000700000064656661756c7400010d00000053796e632066696e69736865640000000000010100000000 => Empty:public-title
+show => 01000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000001010400000020e2808d => Empty:public-title
+# A rule: too long, by one byte.
+show => 01000000000700000064656661756c7400016100000074{97}000000000000 => TooLong:title
+show => 01000000000700000064656661756c7400010d00000053796e632066696e697368656401c100000078{193}0000000000 => TooLong:text
+show => 01000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000001016100000070{97} => TooLong:public-title
+show => 01000000002100000061{33}010400000053796e63010d00000053796e632066696e6973686564000000000000 => TooLong:channel-id
+show => 01000000000400000073796e6301610000006e{97}010d00000053796e632066696e6973686564000000000000 => TooLong:channel-name
+# A rule: too long, by one character of two bytes.
+show => 01000000000700000064656661756c74000162000000c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9000000000000 => TooLong:title
+show => 01000000000700000064656661756c7400010d00000053796e632066696e697368656401c2000000c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a90000000000 => TooLong:text
+show => 01000000000700000064656661756c7400010d00000053796e632066696e69736865640000000000010162000000c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9 => TooLong:public-title
+show => 01000000000400000073796e630162000000c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9010d00000053796e632066696e6973686564000000000000 => TooLong:channel-name
+# A rule: a character that is not allowed, in each text.
+show => 01000000000700000064656661756c7400010d00000053796e630a66696e6973686564000000000000 => BadCharacter:title
+show => 01000000000700000064656661756c7400010f00000053796e63e280ae66696e6973686564000000000000 => BadCharacter:title
+show => 01000000000700000064656661756c7400010d00000053796e632066696e6973686564010500000061e2808b620000000000 => BadCharacter:text
+show => 01000000000700000064656661756c7400010d00000053796e632066696e6973686564010500000061e280a8620000000000 => BadCharacter:text
+show => 01000000000700000064656661756c7400010d00000053796e632066696e6973686564000000000001010500000061e281a662 => BadCharacter:public-title
+show => 01000000000400000073796e63010400000061c2ad62010d00000053796e632066696e6973686564000000000000 => BadCharacter:channel-name
+show => 01000000000400000053796e63010400000053796e63010d00000053796e632066696e6973686564000000000000 => BadCharacter:channel-id
+show => 0100000000070000006d792d73796e63010400000053796e63010d00000053796e632066696e6973686564000000000000 => BadCharacter:channel-id
+show => 010000000003000000612062010400000053796e63010d00000053796e632066696e6973686564000000000000 => BadCharacter:channel-id
+show => 01000000000300000073c3bc010400000053796e63010d00000053796e632066696e6973686564000000000000 => BadCharacter:channel-id
+show => 010000000003000000612e62010400000053796e63010d00000053796e632066696e6973686564000000000000 => BadCharacter:channel-id
+# A schedule keeps the same rules.
+schedule => 0100000000010000000700000064656661756c74000100{10} => Empty:title
+schedule => 0100000000010000000700000064656661756c7400010d00000053796e632066696e6973686564010500000061e280ae620000000000 => BadCharacter:text
+# Replies: the wrong length, and an unknown number.
+show-reply => - => BadMessage
+show-reply => 0100 => BadMessage
+show-reply => ff => BadMessage
+schedule-reply => - => BadMessage
+schedule-reply => 0100 => BadMessage
+schedule-reply => ff => BadMessage
+access-reply => - => BadMessage
+access-reply => 0100 => BadMessage
+access-reply => ff => BadMessage
+request-access-reply => - => BadMessage
+request-access-reply => 0100 => BadMessage
+request-access-reply => ff => BadMessage
+open-settings-reply => - => BadMessage
+open-settings-reply => 0100 => BadMessage
+open-settings-reply => ff => BadMessage
+show-reply => 03 => BadMessage
+schedule-reply => 04 => BadMessage
+access-reply => 00 => BadMessage
+access-reply => 05 => BadMessage
+request-access-reply => 00 => BadMessage
+request-access-reply => 05 => BadMessage
+open-settings-reply => 02 => BadMessage
+remove-reply => 00 => BadMessage
+clear-reply => 00 => BadMessage
+abilities-reply => - => BadMessage
+abilities-reply => 0101010101 => BadMessage
+abilities-reply => 01010101010101 => BadMessage
+abilities-reply => 010200000000 => BadMessage
+abilities-reply => 010002000000 => BadMessage
+abilities-reply => 010000020000 => BadMessage
+abilities-reply => 010000000200 => BadMessage
+abilities-reply => 010000000002 => BadMessage
+# Events: the wrong length, and an id out of range.
+tapped => - => BadMessage
+tapped => 0101000000 => BadMessage
+tapped => 0101000000020000 => BadMessage
+tapped => 01010000000200000000 => BadMessage
+tapped => 011800000000000000 => BadId
+tapped => 010001000000000000 => BadId
+tapped => 01ffffffff00000000 => BadId

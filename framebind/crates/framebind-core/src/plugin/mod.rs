@@ -20,6 +20,7 @@ mod bridge;
 mod channel;
 pub mod codec;
 mod half;
+mod outside_text;
 mod payload;
 mod permission;
 pub mod testing;
@@ -37,6 +38,7 @@ pub use half::{
     PlatformHalf,
 };
 pub use payload::Payload;
+pub use outside_text::{LockScreen, OutsideTextError, check_outside_text, shows_something};
 pub use permission::PermissionState;
 pub use testing::TestNative;
 /// The wrapper that wipes the bytes [`Payload::into_vec`] and [`HalfCall::take_payload`] return,

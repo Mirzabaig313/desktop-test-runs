@@ -823,6 +823,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "framebind-plugin-notifications"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-test",
+ "framebind-text",
+]
+
+[[package]]
+name = "framebind-plugin-notifications-desktop"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-plugin-notifications",
+ "framebind-test",
+ "framebind-text",
+ "windows",
+]
+
+[[package]]
+name = "framebind-plugin-secure-store"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-test",
+ "framebind-text",
+ "zeroize",
+]
+
+[[package]]
+name = "framebind-plugin-secure-store-desktop"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-plugin-secure-store",
+ "framebind-portal",
+ "framebind-test",
+ "futures-lite",
+ "windows",
+ "zbus",
+ "zeroize",
+]
+
+[[package]]
 name = "framebind-portal"
 version = "0.1.0"
 dependencies = [

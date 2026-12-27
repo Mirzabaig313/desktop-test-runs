@@ -44,7 +44,8 @@ mod identity;
 
 #[cfg(target_os = "linux")]
 pub use connection::{
-    Bus, PORTAL, PORTAL_PATH, connect, drive, end_connection, portal_object, within,
+    Bus, PORTAL, PORTAL_PATH, connect, connect_without_portal, drive, end_connection,
+    portal_object, within,
 };
 #[cfg(target_os = "linux")]
 pub use identity::{AppIdError, MAX_APP_ID_BYTES, app_id, register, set_app_id};

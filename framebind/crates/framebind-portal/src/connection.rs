@@ -55,16 +55,7 @@ impl Bus {
 /// half way it leaves nothing. The connection does nothing but in [`drive`], and every one is given
 /// to [`end_connection`].
 pub async fn connect(bus: &Bus) -> Option<Connection> {
-    let address = bus.address()?;
-    if !matches!(address.transport(), Transport::Unix(_)) {
-        return None;
-    }
-    let connection = Builder::address(address)
-        .ok()?
-        .internal_executor(false)
-        .build()
-        .await
-        .ok()?;
+    let connection = connect_without_portal(bus).await?;
     register(&connection).await;
     Some(connection)
 }
@@ -137,4 +128,19 @@ pub async fn end_connection(connection: Connection) {
         }
     };
     let _ = within(MAX_CONNECTION_END_MS, end).await;
+}
+
+/// [`connect`] for a half that talks to another service than the portal: the portal is told nothing
+/// and is not started.
+pub async fn connect_without_portal(bus: &Bus) -> Option<Connection> {
+    let address = bus.address()?;
+    if !matches!(address.transport(), Transport::Unix(_)) {
+        return None;
+    }
+    Builder::address(address)
+        .ok()?
+        .internal_executor(false)
+        .build()
+        .await
+        .ok()
 }

@@ -35,11 +35,11 @@ const NO_REPLY: &str = "no reply";
 /// A plugin's platform half written in Rust: the other end of its channel, run by the host on
 /// threads of its own. Its Kotlin twin is the interface `dev.framebind.host.plugin.Plugin`.
 ///
-/// `channel` and `concurrency` are read once each, on the UI thread, when the host starts; a
-/// panic in either is caught and refuses the half. No other method runs on the UI thread:
-/// `call` runs on one of the half's `framebind-plugin` threads, and `cancel`, `listen`,
-/// `unlisten` and `close` on the host's `framebind-plugin-control` thread. A panic in any of
-/// them is caught; one in `call` answers the call [`HALF_FAILED_CODE`].
+/// `channel` and `concurrency` are read once each, on the UI thread, when the host starts; a panic
+/// in either is caught and refuses the half. No other method runs on the UI thread: `call` runs on
+/// one of the half's `framebind-plugin` threads, and `cancel`, `listen`, `unlisten`, `unrun` and
+/// `close` on the host's `framebind-plugin-control` thread. A panic in any of them is caught; one
+/// in `call` answers the call [`HALF_FAILED_CODE`].
 ///
 /// The host keeps the half in an `Arc`, which its threads share: the half drops on whichever
 /// thread lets go of it last, the UI thread among them (when the host drops with no call
@@ -51,8 +51,9 @@ pub trait PlatformHalf: Send + Sync + 'static {
     /// refuses a message whose payload is over this channel's limit or whose flag differs.
     fn channel(&self) -> Channel;
 
-    /// How many of its calls run at once, 1 to [`MAX_HALF_THREADS`]; read once, on the UI
-    /// thread, when the host starts. At 1 its calls run one at a time in arrival order; above 1 no order is promised.
+    /// How many of its calls run at once, 1 to [`MAX_HALF_THREADS`]; read once, on the UI thread,
+    /// when the host starts. At 1 its calls run one at a time in arrival order; above 1 no order is
+    /// promised.
     fn concurrency(&self) -> usize {
         1
     }
@@ -75,6 +76,18 @@ pub trait PlatformHalf: Send + Sync + 'static {
 
     /// On `framebind-plugin-control`: the last listener left; later events are dropped.
     fn unlisten(&self) {}
+
+    /// On `framebind-plugin-control`, after the host closed and before [`close`](Self::close):
+    /// `call` waited for a thread and never runs. The host hands over each such call of the half
+    /// once, in the order they came, so at most as many as its queue holds. By default it is
+    /// dropped, and so is what the app asked for.
+    ///
+    /// A half that has to do something all the same, as one that takes text off the screen, notes
+    /// it here and does it at its `close`. It returns at once: the time that a host gives the
+    /// closes runs meanwhile. The app has its answer (`HostGone`), so a reply answers nothing.
+    fn unrun(&self, call: HalfCall) {
+        drop(call);
+    }
 
     /// On `framebind-plugin-control`, once, after the host closed: stop every piece of work of
     /// its own. Calls still pending were answered `HostGone`; later replies are dropped.
@@ -118,6 +131,8 @@ impl Drop for CallBytes {
 impl HalfCall {
     /// For hosts: call `id` of `method` with `payload`, on a channel that is `sensitive` or
     /// not, answered through `reply`.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn new(
         id: u64,
         method: u32,
@@ -201,6 +216,8 @@ impl fmt::Debug for HalfCall {
 
 /// The host's end of one answer: called at most once per call, from any thread, never with a
 /// lock of the half's held by the framework.
+///
+/// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
 pub type HalfAnswer = Arc<dyn Fn(u64, Result<Vec<u8>, PluginError>) + Send + Sync>;
 
 /// Answers one call once, from any thread. `Send`, not `Clone`.
@@ -220,6 +237,8 @@ pub struct HalfReply {
 impl HalfReply {
     /// For hosts: the reply of call `id`, on a channel that is `sensitive` or not, which
     /// answers nothing once `cancelled` is set and otherwise calls `answer` once.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn new(
         id: u64,
         sensitive: bool,
@@ -299,6 +318,8 @@ impl fmt::Debug for HalfReply {
 }
 
 /// The host's end of a half's events: called from any thread.
+///
+/// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
 pub type HalfEmitter = Arc<dyn Fn(u32, Vec<u8>) + Send + Sync>;
 
 /// Sends a platform half's events, from any thread. `Clone`, `Send`, `Sync`.
@@ -309,6 +330,8 @@ pub struct HalfEvents {
 
 impl HalfEvents {
     /// For hosts: events go to `emit`.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn new(emit: HalfEmitter) -> HalfEvents {
         HalfEvents { emit }
     }
