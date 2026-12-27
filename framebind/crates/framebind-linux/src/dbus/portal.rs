@@ -1,5 +1,6 @@
 //! The `framebind-dbus` thread's body on Linux: the session bus, the settings portal's `ReadAll`
-//! and `SettingChanged`, the power profile portal's property and the screen savers' signals, and
+//! and `SettingChanged`, the power profile portal's property, the screen savers' signals and the
+//! screen reader's switch, and
 //! the system bus for `systemd-logind`'s (`super::session`), through `zbus` on an executor
 //! this thread drives. The connection is `framebind-portal`'s, as the plugins' halves' are: made to
 //! a Unix socket only, with no executor thread, told the app's id before anything else, and ended
@@ -30,6 +31,7 @@ use zbus::message::Message;
 use zbus::zvariant::Value;
 use zbus::{Connection, Proxy};
 
+use super::a11y_status::follow_a11y_status;
 use super::session::{follow_logind, follow_screen_savers};
 use super::settings::{
     MAX_BUTTON_LAYOUT_BYTES, MAX_VARIANT_LAYERS, PORTAL_KEYS, PORTAL_NAMESPACES,
@@ -73,8 +75,8 @@ pub(super) fn serve_system_at(bus: &Bus, client: &Client, stop: &Stop) {
     zbus::block_on(serve_system_bus(bus, client, stop));
 }
 
-/// Follows the settings portal and the screen savers on `bus`. Without the portal, the savers
-/// alone.
+/// Follows the settings portal, the screen savers and the screen reader's switch
+/// (`super::a11y_status`) on `bus`. Without the portal, the other two alone.
 async fn serve_session_bus(bus: &Bus, client: &Client, stop: &Stop) {
     let settings_and_savers = async |connection: &Connection| {
         let settings = async {
@@ -82,7 +84,9 @@ async fn serve_session_bus(bus: &Bus, client: &Client, stop: &Stop) {
                 client.unavailable();
             }
         };
-        futures_lite::future::zip(settings, follow_screen_savers(connection, client)).await;
+        let savers = follow_screen_savers(connection, client);
+        let screen_reader = follow_a11y_status(connection, client);
+        futures_lite::future::zip(futures_lite::future::zip(settings, savers), screen_reader).await;
     };
     if !on_bus(bus, stop, settings_and_savers).await {
         client.unavailable();

@@ -245,8 +245,10 @@ fn version_matches_the_workspace() {
 
 /// The dependencies whose exact version was checked for something a newer one can change
 /// (D-PROC-19): any other exact version would keep an app from building beside a crate that needs a
-/// newer patch.
-const EXACT: [&str; 5] = [
+/// newer patch. Each reason stands beside its line in `Cargo.toml`: `accesskit_unix` and
+/// `accesskit_windows` are the releases built against the hosts' `accesskit_consumer`.
+const EXACT: [&str; 6] = [
+    "accesskit_unix",
     "accesskit_windows",
     "blocking",
     "harfrust",

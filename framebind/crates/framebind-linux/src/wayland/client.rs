@@ -74,6 +74,8 @@ use wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::{self, XdgToplevel};
 use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 
+use crate::accessibility::unix::{self as atspi, UnixAdapter};
+use crate::accessibility::{LinuxAccessibility, LinuxSync};
 use crate::background::{AppMove, Background, PlaceEvent};
 use crate::check::read_cpu_ticks;
 use crate::dbus::{FIRST_SETTINGS_WAIT, SettingsSlot};
@@ -97,6 +99,7 @@ use crate::wayland::surface::{WaylandSurface, vulkan_log_line};
 use crate::wayland::window::{OnlyWindow, WindowId, is_suspended, window_names};
 use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, CheckStep, check_requested};
 use framebind_host::driver::{Configure, Driver, Guarded, UNSCALED, guard_dispatch, start_core};
+use framebind_host::host::AccessibilitySync;
 
 /// No Wayland connection, or one without the window's globals.
 const NO_DISPLAY_LINE: &str = "start_error=NoDisplay";
@@ -159,7 +162,11 @@ pub(super) struct State {
 /// What belongs to one window.
 pub(super) struct WindowState {
     /// First, so it drops before the rest.
-    pub(super) driver: Driver<WaylandWindow, LinuxInput>,
+    pub(super) driver: Driver<WaylandWindow, LinuxInput, LinuxSync>,
+    /// The screen reader's adapter while one is on (`crate::accessibility`): ended before the
+    /// window's objects and the bus's connection (`run`), and dropped right after the driver on
+    /// an unwind.
+    pub(super) accessibility: LinuxAccessibility<UnixAdapter>,
     /// The window until the first configure hands it to the driver.
     window: Option<WaylandWindow>,
     pub(super) frames: FrameSource<WaylandFrames>,
@@ -234,11 +241,46 @@ impl WindowState {
             process.seat.newest_serial(),
             &process.descriptors,
         );
+        let work = self.driver.accessibility.take_work();
+        self.accessibility.carry_out(work);
+    }
+
+    /// The bus says that a screen reader is `on` or not: the adapter is made once
+    /// (`LinuxAccessibility::screen_reader`).
+    fn screen_reader(&mut self, on: bool) {
+        self.accessibility.screen_reader(on);
+    }
+
+    /// What the adapter's thread told: its activation hands over the first tree, and the actions
+    /// it queued all run, then one sync hands their tree over at once (`now_ns` `None`: the
+    /// screen reader waits on it) and one answer is carried out.
+    fn accessibility_signals(&mut self, process: &ProcessState) {
+        let driver = &mut self.driver;
+        let requests = self
+            .accessibility
+            .take_signals(&mut driver.accessibility, &mut driver.core.app);
+        if !requests.is_empty() {
+            let mut wanted = false;
+            for request in requests {
+                wanted |= driver.core.app.accessibility_action(request);
+            }
+            let density = driver.core.density();
+            driver
+                .accessibility
+                .sync(&mut driver.core.app, density, None);
+            let next = driver.input(wanted, now_ns());
+            self.apply(process, next);
+        }
+        let work = self.driver.accessibility.take_work();
+        self.accessibility.carry_out(work);
     }
 
     /// `event` happened to the window or the session: the app goes to the background or comes back
     /// when it decides so (`crate::background`).
     pub(super) fn placed(&mut self, event: PlaceEvent, process: &ProcessState) {
+        if let PlaceEvent::Focused(focused) = event {
+            self.accessibility.focus(focused);
+        }
         // Before the first configure the window has no frame, and a compositor shows no window
         // without one: an app hidden now would never be shown.
         if self.window.is_some() {
@@ -422,6 +464,11 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     let window = WindowChoices {
         identity: config.window_identity(),
         background: Background::new(config.masks_on_focus_loss()),
+        accessibility: LinuxAccessibility::new(
+            Box::new(atspi::make),
+            Arc::clone(&wake),
+            errors.clone(),
+        ),
     };
     let Some(mut core) = start_core(fonts, errors, config) else {
         return START_REFUSED_EXIT_CODE;
@@ -433,7 +480,7 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     }
     let mut input = LinuxInput::default();
     input.clipboard.set_keeping(keeping);
-    let driver = Driver::new(core, fling, FIELD_KEYS, input, errors.clone());
+    let driver = crate::accessibility::driver(core, fling, FIELD_KEYS, input, errors.clone());
     let Some(mut state) = open_window(&conn, &globals, &queue, driver, descriptors, window) else {
         errors(NO_DISPLAY_LINE);
         return NO_DISPLAY_EXIT_CODE;
@@ -454,6 +501,8 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     settings.wait_first_read(FIRST_SETTINGS_WAIT);
     state.window.get_mut().settings_arrived(&settings);
     let code = run_loop(&conn, queue, &mut state, &latch, &settings, &signals);
+    // The screen reader's adapter first, while the window and the bus's connection are there.
+    state.window.get_mut().accessibility.end();
     // The close path after the driver's own close, which ended the loop: a signal ends the process
     // from here on; the D-Bus thread; the clipboard's and the driver's close again, which do what a
     // failure cut short and else nothing; the requests sent, then the state and the connection. The
@@ -496,6 +545,8 @@ struct WindowChoices {
     identity: Option<WindowIdentity>,
     /// The app's place, with its rule for a lost focus.
     background: Background,
+    /// The screen reader's adapter, none yet.
+    accessibility: LinuxAccessibility<UnixAdapter>,
 }
 
 /// The window's objects and the state the handlers run on, the toplevel named by the app's
@@ -505,7 +556,7 @@ fn open_window(
     conn: &Connection,
     globals: &GlobalList,
     queue: &EventQueue<State>,
-    driver: Driver<WaylandWindow, LinuxInput>,
+    driver: Driver<WaylandWindow, LinuxInput, LinuxSync>,
     descriptors: Descriptors,
     choices: WindowChoices,
 ) -> Option<State> {
@@ -550,6 +601,7 @@ fn open_window(
     surface.commit();
     let window = WindowState {
         driver,
+        accessibility: choices.accessibility,
         frames: FrameSource::new(frames),
         ticks,
         timer: DeadlineTimer::default(),
@@ -649,6 +701,10 @@ fn run_loop<S: Fn()>(
                     if let Some(locked) = settings.take_session_lock() {
                         window.placed(PlaceEvent::SessionLocked(locked), &state.process);
                     }
+                    if let Some(on) = settings.take_screen_reader() {
+                        window.screen_reader(on);
+                    }
+                    window.accessibility_signals(&state.process);
                     let next = window.driver.wake_after(changed, now_ns());
                     window.apply(&state.process, next);
                 });

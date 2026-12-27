@@ -20,6 +20,7 @@
 //! window that is not repainted gives no tick, and costs nothing.
 
 use framebind_host::driver::{Configure, Driver, ShellInput};
+use framebind_host::host::AccessibilitySync;
 use framebind_host::surface::SurfaceWindow;
 use framebind_render::backend::MAX_PURGE_PRESENTS;
 
@@ -47,9 +48,9 @@ pub(crate) enum PlaceEvent {
 
 /// `asked` with the place the driver has. A configure that brings a new one must not tell the
 /// driver itself: [`Driver::set_background`] would then find it told and neither mask nor wipe.
-pub(crate) fn in_its_place<W: SurfaceWindow, I: ShellInput>(
+pub(crate) fn in_its_place<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync>(
     mut asked: Configure,
-    driver: &Driver<W, I>,
+    driver: &Driver<W, I, A>,
 ) -> Configure {
     asked.suspended = driver.is_suspended();
     asked
