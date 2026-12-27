@@ -210,7 +210,7 @@ fn opting_out_keeps_the_clamped_path() {
 #[test]
 fn a_default_opaque_path_warns_under_opt_outs() {
     // Stage 2 is off beside an opt-out of stage 1 or of stage 0b, at its default and chosen `On`
-    // alike, and it asks for a warning (the maintainer, 2026-11-30). Stage 1's own rule, to follow
+    // alike, and it asks for a warning. Stage 1's own rule, to follow
     // a stage 0b opt-out silently, is not stage 2's.
     for opted_out in [
         RendererConfig::new().with_stage(CLAMPED, StageChoice::Off),

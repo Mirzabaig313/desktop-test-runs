@@ -6,7 +6,7 @@ Date: 2026-11-15. Every reference was checked against its own documentation or s
 
 **What this is.** A checklist of desktop capabilities, one row each, grouped by area, with a cell per reference framework saying who provides the capability. It is the input for the desktop parity map that the roadmap schedules before the first desktop work (R-DESK-5). The maintainer decided on 2026-11-15 ([D-SCOPE-13](decisions.md#d-scope-13)) that Flutter is the parity reference for phones only, that desktop parity is measured against desktop frameworks, and that the aim on desktop is a batteries-included widget kit.
 
-**What this is not.** It is not this framework's desktop status or plan: the Mac host is built, and Linux and Windows are in progress ([`status.md`](status.md#platforms)). The last column, "In the framework on 2026-11-15", only points at a platform-neutral piece that existed on that day, when Android was the one platform (see the note at the head of section 3).
+**What this is not.** It is not this framework's desktop status or plan: the Mac host is built, and the Linux and Windows hosts are built but for accessibility ([`status.md`](status.md#platforms)). The last column, "In the framework on 2026-11-15", only points at a platform-neutral piece that existed on that day, when Android was the one platform (see the note at the head of section 3).
 
 **Cell values**, used strictly:
 

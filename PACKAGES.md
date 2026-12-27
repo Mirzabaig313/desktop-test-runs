@@ -27,7 +27,7 @@ This list is made from the manifests. A crate, plugin or example that is not her
 | `framebind-plugin-https` | A hardened HTTPS client plugin for Framebind apps: HTTPS only, allowed hosts, no redirects, a deadline, a body cap and cancellation. | [`plugins/https/rust`](plugins/https/rust/) |
 | `framebind-plugin-https-apple` | The HTTPS plugin's platform half for Apple systems, in Rust over NSURLSession, for Framebind apps. | [`plugins/https/apple`](plugins/https/apple/) |
 | `framebind-plugin-https-desktop` | The HTTPS plugin's platform half for Linux and Windows, over the system's libcurl and WinHTTP, for Framebind apps. | [`plugins/https/desktop`](plugins/https/desktop/) |
-| `framebind-plugin-notifications` | Local notifications for Framebind apps: post, replace, remove and schedule them, and learn which one was tapped. | [`plugins/notifications/rust`](plugins/notifications/rust/) |
+| `framebind-plugin-notifications` | The app's half of a plugin for local notifications in Framebind apps. No platform half exists yet, so every call answers Unavailable. | [`plugins/notifications/rust`](plugins/notifications/rust/) |
 | `framebind-portal` | The session-bus connection to the Linux desktop portal that Framebind's plugin halves and its Linux host share. | [`crates/framebind-portal`](crates/framebind-portal/) |
 | `framebind-render` | The renderer of Framebind: the scene display list, the GPU instance types, the Vulkan backend, on Apple targets the Metal backend and on Windows the Direct3D 11 backend. | [`crates/framebind-render`](crates/framebind-render/) |
 | `framebind-settings` | Small app settings for Framebind in one plain file, saved in the background. Never for secrets. | [`crates/framebind-settings`](crates/framebind-settings/) |

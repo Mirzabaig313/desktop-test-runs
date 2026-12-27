@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests lab-live-activity.sh with no Xcode, no signing and no device. The script is copied into a
-# temporary tree laid out as framebind/ is, with the probe's real sources and plists. One stub,
+# temporary tree laid out as the repository is, with the probe's real sources and plists. One stub,
 # linked under the names xcrun, codesign, ditto, zip and gcloud, logs each call; as xcrun it answers
 # the SDK's paths and plays swiftc and lipo (it writes the output file); ditto and zip then run the real tool,
 # so the folder and the zip are read for real. The stub gcloud prints

@@ -3,7 +3,7 @@ import 'dart:io';
 /// The framework's own sources, which the token, fixture and table tests read: a value copied
 /// into the twin fails a test when it differs from the file it was copied from.
 ///
-/// [path] is relative to `framebind/`; the file is found by walking up from the test's working
+/// [path] is relative to the repository's root; the file is found by walking up from the test's working
 /// folder (the twin's own).
 String readFramework(String path) {
   Directory? dir = Directory.current.absolute;

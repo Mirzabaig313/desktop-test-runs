@@ -57,6 +57,7 @@ jobs:
             targets: >-
               codec_reader:0 https_reply:0 https_request:0 file_picker_reply:0 file_picker_request:0
               live_update_show:0 notifications_show:0 settings_file:70000 ime_edit:0 decode_utf16:0
+          # `xcode-27` is GitHub's own label for a Mac with macOS 27 and Xcode 27.
           - name: Apple's picture decoder
             runner: xcode-27
             seconds: 900

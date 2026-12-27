@@ -135,7 +135,7 @@ pub(crate) fn pick_readback_memory(type_bits: u32, props: &[u32]) -> Option<(u32
 /// (`flow::FrameLoop`) holds at most one acquired image: each draw acquires one image and
 /// presents it before the next acquire, so no image is ever acquired while another waits. With
 /// FIFO present an extra image would only let the app run a frame further ahead of the
-/// display, at the cost of one full-screen image (14 MB on the maintainer's phone, with no
+/// display, at the cost of one full-screen image (14 MB on the test phone, with no
 /// change in frame times). An acquire that waits longer for an image because of this is
 /// bounded like any other: after `WAIT_TIMEOUT_NS` the frame is skipped with
 /// `WARN_ACQUIRE_TIMEOUT` and drawn again later.

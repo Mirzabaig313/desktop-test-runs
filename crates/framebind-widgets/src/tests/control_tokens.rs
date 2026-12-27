@@ -350,7 +350,7 @@ fn soft_choice_tokens_match_the_design() {
         // The checkbox and radio border is zinc 500, Soft's `FieldBorder`.
         let borders = (touch.checkbox.border_role, touch.radio.border_role);
         assert_eq!(borders, (ColorRole::FieldBorder, ColorRole::FieldBorder));
-        // Proposed for the maintainer's eye (the design draws no slider): a 4 dp track, a 20 dp
+        // The design draws no slider, so these are our own values: a 4 dp track, a 20 dp
         // thumb that is 24 while pressed, as tall as the 48 dp target; the track past the thumb
         // in `FillPressed`, the thumb in `ControlAccent` with no shadow.
         let slider = touch.slider;

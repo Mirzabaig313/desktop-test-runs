@@ -19,7 +19,7 @@ import java.io.File
  * @param artifactId the publication's artifact id in group `dev.framebind`.
  * @param pomName the POM's whole `<name>`.
  * @param descriptionStart the first words of the POM's `<description>`.
- * @param workspaceManifest the path of `framebind/Cargo.toml` from the module's folder.
+ * @param workspaceManifest the path of the root `Cargo.toml` from the module's folder.
  * @param publishesTestFixtures whether the module publishes its own test fixtures (`:host` does,
  * for plugin authors; a plugin publishes none).
  */

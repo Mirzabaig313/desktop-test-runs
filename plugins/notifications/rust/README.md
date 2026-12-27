@@ -1,7 +1,10 @@
 # framebind-plugin-notifications
 
-Local notifications for Framebind apps: post, replace, remove and schedule them, and learn which one
-the user tapped.
+**The app's half only: no platform half exists yet, so every call answers
+`NotificationError::Unavailable` and nothing is shown, on any system.**
+
+The API of local notifications for Framebind apps: post, replace, remove and schedule them, and learn
+which one the user tapped.
 
 ```rust
 use framebind_plugin_notifications::{Notification, NotificationId, Place, clear, on_tap, show};

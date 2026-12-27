@@ -33,7 +33,7 @@ Each row has exactly one placement. Ask the tests in order; the first "yes" deci
 | What the core must provide first | The missing primitive, stated as a capability, with its id (`MP-…`, ranked in section 3). "None" means nothing in the core blocks it. |
 | How common | nearly every app, many apps, some apps, rare; with the reason. |
 | Size | small, medium, large, once the prerequisites exist; with the reason. |
-| Priority | **now**: blocks the first-party app's Android v1; **before OSS**: before the open-source release; **after**: after it (marked "can start now" where the public API already suffices); **after (with the desktop platforms)**: deferred rows; **never**. |
+| Priority | **now**: tier 1, before the first release; **before OSS**: before the open-source release; **after**: after it (marked "can start now" where the public API already suffices); **after (with the desktop platforms)**: deferred rows; **never**. |
 
 ### Short names
 
@@ -92,7 +92,6 @@ Recounted by a script on 2026-11-16 after the changes above.
 - **Only a few rows are core work in themselves.** 30 rows are placed in the core. Of them, 9 are the core work itself with no other prerequisite (a scroll indicator, `ButtonVariant::Outlined`, `list_tile`, selectable text, autofill hints on fields, and the four project rows); the rest are the primitives of section 3 seen from the capability side.
 - **Thirteen are recommended for decline**, each for a recorded reason or a rule (no async runtime, no web, no JNI in app code, no code push, no payload logging, no free-form logs, no API floor below 30, among others). Section 6 gives the wording for the docs.
 - **Two are deferred to the desktop parity map** (`DataTable`, density), and six more are triaged here for their phone or tablet use only (section 7).
-- **Two framework-side rows block the first-party app now**: app directories and connectivity. The other five "now" rows (WebSocket, local database, offline sync, the HTTP client, production use) are an app's own work.
 - **Every package row is the team's to build.** 59 rows are placed Package (ours). By tier in roadmap §4.7, the rows of this file that the team builds are 3 in tier 1 (app directories, connectivity, resolution-aware images), 30 in tier 2 and 64 in tier 3; the other 24 are app work, declined or deferred to the desktop map.
 
 ## 3. The missing primitives, ranked

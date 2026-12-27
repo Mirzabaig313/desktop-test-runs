@@ -6,6 +6,6 @@ Packages:
     versionCode=1 minSdk=30 targetSdk=36
     versionName=0.1.0
     privateFlags=[ PRIVATE_FLAG_ACTIVITIES_RESIZE_MODE_RESIZEABLE_VIA_SDK_VERSION ALLOW_AUDIO_PLAYBACK_CAPTURE PRIVATE_FLAG_ALLOW_NATIVE_HEAP_POINTER_TAGGING ]
-    lastUpdateTime=2026-11-16 16:50:38
+    lastUpdateTime=2026-11-16 02:04:59
     pkgFlags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]
-      firstInstallTime=2026-11-16 14:45:39
+      firstInstallTime=2026-11-16 00:00:00

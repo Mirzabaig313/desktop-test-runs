@@ -7,7 +7,7 @@ How to read it:
 - **Ids** are `D-<AREA>-<nn>`. They never change; a decision that is replaced is marked "superseded by" and stays.
 - **Status** is one of: *in force*; *planned* (decided, not built); *superseded by D-…*; *assumption* (written down, never confirmed by the maintainer).
 - **"Reason not recorded"** means no source gives one. **"Date not recorded"** means no source dates it. Nothing here is guessed.
-- **Paths** are relative to `docs/` unless they start with `crates/`, `android/`, `plugins/`, `vendor/` or `scripts/` (relative to the repository's root). Until 2026-11-16 the framework had the placeholder name `ui`; entries keep their decisions as made, but name crates and paths as they are now. [D-OSS-14](#d-oss-14) lists every old name with its new one. The designs, plans and reviews an entry names are working papers of the private repository the framework was built in, and are not published; the entry itself says what was decided and why. Commit ids are that repository's too. "The first-party app" is a private app, Framebind's first user. "Spec" alone means `2026-11-09-rust-native-clients-design`. "Components design" means `2026-11-13-components-plugins-design`. "Roadmap" means `2026-11-13-components-plugins-future`. "Backlog" means `2026-11-11-mobile-review-backlog`.
+- **Paths** are relative to `docs/` unless they start with `crates/`, `android/`, `plugins/`, `vendor/` or `scripts/` (relative to the repository's root). Until 2026-11-16 the framework had the placeholder name `ui`; entries keep their decisions as made, but name crates and paths as they are now. [D-OSS-14](#d-oss-14) lists every old name with its new one. The designs, plans and reviews an entry names are working papers of the private repository the framework was built in, and are not published; the entry itself says what was decided and why. Commit ids are that repository's too. "The first-party app" is a private app, Framebind's first user. "Spec" alone means the first design. "Components design" means `2026-11-13-components-plugins-design`. "Roadmap" means `2026-11-13-components-plugins-future`. "Backlog" means the list of review findings.
 - **iOS detail** is in `2026-11-15-ios-host-design`; what every host must provide is in [`host-contract.md`](host-contract.md). Both are written separately; this file records only the decisions.
 - "The maintainer" is the project's owner, who approves designs and commits.
 
@@ -1892,7 +1892,7 @@ Not in the public record: a choice of the private app. The HTTPS plugin uses eac
 - **Rejected:** Autofill left to each app, with no framework capability; reading "Android Autofill" as the app's fields receiving autofill (roadmap R-APP-5 as written on 2026-11-15).
 - **Cost:** A Kotlin service, a window-less path into Rust (R-CORE-7, R-CORE-2), an unlock screen, a threat model; suggestion rows are drawn by the system, not by the framework's renderer.
 - **Status:** Planned. Clarifies the Autofill wording of D-SCOPE-08 and spec §2.
-- **Detail:** [`roadmap.md`](roadmap.md) R-OFF-23, R-APP-6, R-APP-5.
+- **Detail:** [`roadmap.md`](roadmap.md) R-OFF-23, R-APP-5.
 
 <a id="d-plugin-11"></a>
 ### D-PLUGIN-11: An executor per background plugin, one control thread, and a cancel token per session

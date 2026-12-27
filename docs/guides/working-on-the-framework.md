@@ -2,13 +2,14 @@
 
 For people who change Framebind itself: the tools to install, how to build and look at the gallery, the checks, measuring on a phone, and what lies where. To build an app you need none of this: read [Building an app](building-an-app.md).
 
-[`AGENTS.md`](../../AGENTS.md) holds the full map, every command and the numbered rules. It is written for coding agents and is as true for people. Run every command below from the folder that holds `Cargo.toml` and `AGENTS.md`.
+[`AGENTS.md`](../../AGENTS.md) holds the full map, every command and the numbered rules. It is written for coding agents and is as true for people. Run every command below from the folder that holds `Cargo.toml` and `AGENTS.md`. The scripts in `scripts/` need bash: on Windows, Git Bash or WSL.
 
 ## Toolchain
 
 - Rust 1.101.0, pinned by `rust-toolchain.toml` (with the Android targets `aarch64-linux-android` and `x86_64-linux-android`, the iOS targets `aarch64-apple-ios`, `aarch64-apple-ios-macabi`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`, and the desktop targets `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, which rustup adds for that toolchain on first use). `rust-version` in `Cargo.toml` matches it.
-- JDK 17 (required by AGP 9), e.g. `brew install openjdk@17`, with `JAVA_HOME` pointing at it.
-- Android NDK 30.0.16248370, installed under `$HOME/Library/Android/sdk/ndk/`:
+- JDK 17 (required by AGP 9), with `JAVA_HOME` pointing at it: `brew install openjdk@17` on a Mac, your distribution's package on Linux (`openjdk-17-jdk` on Debian and Ubuntu), an installer of your choice on Windows.
+- The Android SDK. Its usual folder is `$HOME/Library/Android/sdk` on a Mac, `$HOME/Android/Sdk` on Linux and `%LOCALAPPDATA%\Android\Sdk` on Windows. The commands here and in `AGENTS.md` name the Mac's: put yours in its place, or `$ANDROID_HOME` where you have set it.
+- Android NDK 30.0.16248370, installed in the SDK's folder `ndk/`:
 
   ```sh
   sdkmanager --sdk_root="$HOME/Library/Android/sdk" "ndk;30.0.16248370"
@@ -25,11 +26,19 @@ For people who change Framebind itself: the tools to install, how to build and l
 This is the Android build of the gallery. `scripts/build-apple.sh` builds it for the iPhone, the simulator and the Mac, and `scripts/build-desktop.sh` for Linux; their lines are in [`AGENTS.md`](../../AGENTS.md#commands).
 
 ```sh
-scripts/build-android.sh debug     # or: release
-scripts/build-android.sh release --allow-screenshots   # local test build only: no FLAG_SECURE, version "-screenshots"
+scripts/build-android.sh debug --codegen llvm     # or: release
+scripts/build-android.sh release --allow-screenshots --codegen llvm   # local test build only: no FLAG_SECURE, version "-screenshots"
 ```
 
-Builds the app's Rust library for one processor type (`arm64-v8a` by default; `--abi x86_64` for the emulator, `--abi all` for both, `--abi device` to ask the attached device; [D-PERF-07](../decisions.md#d-perf-07)). The script reads the app's `framebind-app.properties` (the gallery's by default; `--app <folder>` names another app's) and runs Gradle in the app's Gradle root (`:gallery`, which pulls in `:host`). The Gradle plugin `dev.framebind.app` runs `cargo ndk` (the gallery's crate `framebind-gallery-android` links `framebind-android`) into `android/gallery/build/jniLibs/<variant>` as `libframebind_gallery_android.so`, and clears the source sets' own `jniLibs` folders so no older library is packaged. The app crate's `build.rs` links its Android library with `-Wl,--no-undefined`, so a crate without its `framebind_android::app!` line fails to link instead of failing at `System.loadLibrary` on the phone; every app crate needs the same three-line build script (see the `app!` docs). After the Rust build the plugin's `checkNativeLibrary<Variant>` task checks, with the NDK's `llvm-nm`, that each ABI's library exports `Java_dev_framebind_host_RustBridge_nativeCreate`, and the build fails if not: a crate with no `app!` line and no other use of `framebind_android` links none of the host, which `--no-undefined` cannot catch. The build also fails when `llvm-nm` is missing from the NDK. The plugin sets the module's `ndkVersion` and gives cargo that NDK. The APK ends up at `android/gallery/build/outputs/apk/<debug|release>/gallery-<debug|release>.apk`, and the script then checks its alignment with `zipalign`. The release build is debug-signed so it can be installed locally. Signing for a store is not set up.
+**The compiler, and forge.** `--codegen llvm` builds with the compiler that comes with Rust, as an app you make is built. Without the option the script takes the value of `codegen=` in `scripts/forge/pin.txt`, which is `forge`: the gallery's arm64 library is then compiled by [forge](https://github.com/0xtlt/forge), another code generator for Rust, and the script stops when forge is not installed. You do not need forge to work on Framebind. To try it, `scripts/forge-pin.sh install` downloads the pinned version, checks its signatures and puts it into `~/.forge`. `scripts/build-apple.sh` has the same option and the same default.
+
+**Which Xcode.** `scripts/build-apple.sh` uses the Xcode that the variable `DEVELOPER_DIR` names, and without it `/Applications/Xcode-beta.app`. With the Xcode you have selected, the Mac gallery is built and checked by:
+
+```sh
+DEVELOPER_DIR="$(xcode-select -p)" scripts/build-apple.sh mac --check --codegen llvm
+```
+
+The Android script builds the app's Rust library for one processor type (`arm64-v8a` by default; `--abi x86_64` for the emulator, `--abi all` for both, `--abi device` to ask the attached device; [D-PERF-07](../decisions.md#d-perf-07)). The script reads the app's `framebind-app.properties` (the gallery's by default; `--app <folder>` names another app's) and runs Gradle in the app's Gradle root (`:gallery`, which pulls in `:host`). The Gradle plugin `dev.framebind.app` runs `cargo ndk` (the gallery's crate `framebind-gallery-android` links `framebind-android`) into `android/gallery/build/jniLibs/<variant>` as `libframebind_gallery_android.so`, and clears the source sets' own `jniLibs` folders so no older library is packaged. The app crate's `build.rs` links its Android library with `-Wl,--no-undefined`, so a crate without its `framebind_android::app!` line fails to link instead of failing at `System.loadLibrary` on the phone; every app crate needs the same three-line build script (see the `app!` docs). After the Rust build the plugin's `checkNativeLibrary<Variant>` task checks, with the NDK's `llvm-nm`, that each ABI's library exports `Java_dev_framebind_host_RustBridge_nativeCreate`, and the build fails if not: a crate with no `app!` line and no other use of `framebind_android` links none of the host, which `--no-undefined` cannot catch. The build also fails when `llvm-nm` is missing from the NDK. The plugin sets the module's `ndkVersion` and gives cargo that NDK. The APK ends up at `android/gallery/build/outputs/apk/<debug|release>/gallery-<debug|release>.apk`, and the script then checks its alignment with `zipalign`. The release build is debug-signed so it can be installed locally. Signing for a store is not set up.
 
 A debug APK's Rust is built with the `android-dev` profile (`Cargo.toml`): optimised at `opt-level = 2`, with debug assertions and overflow checks still on, so it runs at close to release speed and still catches bugs. Profile a debug build for where the time goes, but take the budget numbers from a release build. Host `cargo build` and `cargo test` keep the normal `dev` profile. The debug APK's libraries are built in `target/<triple>/android-dev/`, and `cargo ndk` copies them from there.
 
@@ -114,7 +123,7 @@ Stats line format: `frames=<n> ui_avg_us=<a> ui_p99_us=<b> render_avg_us=<c> ren
 Debug builds enable `VK_LAYER_KHRONOS_validation` when the layer is available. Android does not ship it, so for a validation run put the layer next to the debug APK (it must be debuggable for `run-as` and the GPU debug settings to apply):
 
 1. Download the Android release zip (`android-binaries-*.zip`) from [KhronosGroup/Vulkan-ValidationLayers releases](https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases) and take `libVkLayer_khronos_validation.so` for the phone's ABI (`arm64-v8a`; `x86_64` for the emulator). Never add it to the repo.
-2. Install the debug APK (`scripts/build-android.sh debug`, then `adb install -r android/gallery/build/outputs/apk/debug/gallery-debug.apk`) and copy the layer into the app's data directory, where the loader looks for the debug app's layers:
+2. Install the debug APK (`scripts/build-android.sh debug --codegen llvm`, then `adb install -r android/gallery/build/outputs/apk/debug/gallery-debug.apk`) and copy the layer into the app's data directory, where the loader looks for the debug app's layers:
 
    ```sh
    adb push libVkLayer_khronos_validation.so /data/local/tmp/

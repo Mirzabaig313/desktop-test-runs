@@ -325,8 +325,8 @@ impl AppConfig {
     }
 
     /// Lets a crash of a release build write the app's memory to disk on Linux, for looking into
-    /// a crash with a debugger. Never for an app people use: the file holds the master password,
-    /// keys and open notes, and other programs of the user can read it.
+    /// a crash with a debugger. Never for an app people use: the file holds whatever the
+    /// app has in memory, passwords and keys among them, and other programs of the user can read it.
     ///
     /// By default the Linux host turns core dumps off at the start of a build without debug
     /// assertions, before the app is built. A build with them leaves the system's setting alone.

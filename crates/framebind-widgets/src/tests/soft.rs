@@ -462,7 +462,7 @@ fn control_edges_meet_three_to_one() {
 
 #[test]
 fn button_border_stays_a_named_hairline() {
-    // The secondary button and the chip keep a hairline (the maintainer's choice), so their
+    // The secondary button and the chip keep a hairline on purpose, so their
     // border is the one control edge under 3:1: 1.48:1 in light and 1.70:1 in dark on `Surface`.
     // The text field's border is its own role, zinc 500, so the field passes WCAG 1.4.11's 3:1.
     for (dark, expected) in [(false, 1.48), (true, 1.70)] {

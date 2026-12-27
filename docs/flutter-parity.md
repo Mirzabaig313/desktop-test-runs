@@ -29,9 +29,9 @@ Each row has exactly one status:
 | R1 … R11 | Roadmap item n, `2026-11-13-components-plugins-future` |
 | P3 | The second widget group, `2026-11-13-components-plugins-design` §5.4 (before milestone 3) |
 | CD §5.3 | The first plugins, components design §5.3 |
-| Spec §n | `2026-11-09-rust-native-clients-design` |
+| Spec §n | the first design |
 | iOS §n | `2026-11-15-ios-host-design` (the design the iPhone's host was built from) |
-| BL … | `2026-11-11-mobile-review-backlog`: "BL 2.5 UI" (Milestone 2.5, "UI framework"), "BL 2.5 lock", "BL 2.5 host", "BL 2.5 net", "BL 2.5 input", "BL 2.5 clipboard", "BL P2" ("From P2"), "BL docs" ("From the documentation pass (2026-11-15)"), "BL OSS" ("Open-source preparation"), "BL 2d" ("Milestone 2d"), "BL M4" ("Milestone 4"), "BL after v1" (the last section) |
+| BL … | the backlog, the list of review findings: "BL 2.5 UI" (Milestone 2.5, "UI framework"), "BL 2.5 lock", "BL 2.5 host", "BL 2.5 net", "BL 2.5 input", "BL 2.5 clipboard", "BL P2" ("From P2"), "BL docs" ("From the documentation pass (2026-11-15)"), "BL OSS" ("Open-source preparation"), "BL 2d" ("Milestone 2d"), "BL M4" ("Milestone 4"), "BL after v1" (the last section) |
 | D-… | An entry in [`decisions.md`](decisions.md) |
 | M2.5, M1d, M3, M4 | Milestones of the overall spec §9 |
 
@@ -48,7 +48,7 @@ Decided by the maintainer on 2026-11-15 ([D-SCOPE-13](decisions.md#d-scope-13)):
 
 ### Summary in one paragraph
 
-Today this framework covers the core of what Flutter's widgets layer does for a phone app: a reactive state model, a flexbox layout, scrolling with Android's fling, a virtual list, text shaping with fallback and colour emoji, text editing with the keyboard, a screen stack with predictive back, springs and tweens, a gesture arena for one finger, an accessibility tree mapped to TalkBack, custom drawing with rectangles, lines and text, and a typed channel to Kotlin. It has 19 widgets and 40 icons against Flutter's Material and Cupertino libraries. It has no images, no gradients, arcs or paths, no rich text, no right-to-left layout, no localisation, no hot reload or developer tools, no package ecosystem, and runs on one platform (Android 11 and later, Vulkan only); images, right-to-left and a hot-reload attempt are planned since 2026-11-16. Of the 399 capabilities listed below, 102 are Done, 87 Partial, 80 Planned, 120 Not planned and 10 Not applicable (section 2's table). So about a quarter of the listed surface exists in full today (26%), nearly half exists at least in part (47%), and with what is planned about two thirds is covered (67%); 30% is not planned. Leaving out the 11 rows deferred to the desktop parity map, the 388 phone rows counted, on 2026-11-16, 102 Done, 81 Partial, 76 Planned, 119 Not planned and 10 Not applicable: 26% in full, 47% at least in part, 67% with what is planned. These are counts of rows, not of effort: one Done row such as text input is larger than many Not planned rows. (Before the corrections of 2026-11-15 the counts were 99, 85, 78, 127 and 10; after them, until the decisions of 2026-11-16, 102, 81, 78, 128 and 10.)
+Today this framework covers the core of what Flutter's widgets layer does for a phone app: a reactive state model, a flexbox layout, scrolling with Android's fling, a virtual list, text shaping with fallback and colour emoji, text editing with the keyboard, a screen stack with predictive back, springs and tweens, a gesture arena for one finger, an accessibility tree mapped to TalkBack, custom drawing with rectangles, lines and text, and a typed channel to Kotlin. Its widgets are listed in [`framework.md`](framework.md#features), with 53 icons, against Flutter's Material and Cupertino libraries. It has no gradients, arcs or paths, no rich text, no right-to-left layout, no localisation, no hot reload or developer tools and no package ecosystem; right-to-left and a hot-reload attempt are planned since 2026-11-16. This map counts phones only; the other platforms are in [`status.md`](status.md#platforms). Of the 399 capabilities listed below, 121 are Done, 97 Partial, 63 Planned, 108 Not planned and 10 Not applicable (section 2's table, 2026-12-27). So nearly a third of the listed surface exists in full (30%), more than half at least in part (55%), and with what is planned 70% is covered; 27% is not planned. Leaving out the 11 rows deferred to the desktop parity map, the 388 phone rows counted, on 2026-11-16, 102 Done, 81 Partial, 76 Planned, 119 Not planned and 10 Not applicable: 26% in full, 47% at least in part, 67% with what is planned. These are counts of rows, not of effort: one Done row such as text input is larger than many Not planned rows. (Before the corrections of 2026-11-15 the counts were 99, 85, 78, 127 and 10; after them, until the decisions of 2026-11-16, 102, 81, 78, 128 and 10.)
 
 ## 2. Summary by area
 
@@ -569,7 +569,7 @@ Numbers are in [`framework.md`](framework.md) ("Scorecard against the native Kot
 | Frame time | DevTools frame chart | **Done** | Measured: `ui_avg_us` 816–930 on the List fling at 120 Hz | Not compared with native or Flutter frame times |
 | Memory | DevTools memory view | **Done** | Measured against native and Flutter (link above) | One phone, one list app |
 | Startup time | `flutter run --trace-startup` | **Partial** | Cold 560 ms, warm 176 ms, measured once | Not compared (`framework.md`) |
-| App size | `--analyze-size` | **Done** | About 4.84 MB per phone (release, arm64), budget 5 MB (spec §4.3) | About 0.16 MB left |
+| App size | `--analyze-size` | **Done** | `scripts/check-app-size.sh`. The gallery's APK for one phone: 10.34 MB, 2.84 MB of it photos (2026-12-26). A small app's library: 3.80 MB ([results](../benchmarks/results/android/2026-12-26-app-size.md)) | The budget of 5 MB (spec §4.3) is passed by the gallery |
 | Idle cost | Ticks while idle (check against Flutter's docs) | **Done** | No frames at rest (tested) | |
 | Release baselines | Profile and release modes | **Partial** | Today's baselines are debug (`android-dev`) | `status.md` "Measuring"; no plan item |
 
@@ -645,7 +645,7 @@ Evidence only. Every number is from the test phone (Xiaomi 2511FPC34I, 120 Hz, A
 - **CPU while flinging the list:** 58% of one core against Flutter's 81% (native debug: 69%). One run each.
 - **CPU at rest:** 0 ticks in 60 s on the settled home screen; Flutter about 2% (16 ticks in 8 s, measured while memory dumps ran).
 - **Battery, the app's CPU over 1 min of flinging and 1 min idle:** 0.85 mAh against Flutter's 0.96 mAh (native debug: 1.16 mAh). One run each.
-- **Release size for one phone (arm64):** about 4.84 MB against Flutter's 14.8 MB (native: 21 KB).
+- **Release size for one phone (arm64):** the gallery 10.34 MB on 2026-12-26, 2.84 MB of it photos (4.84 MB on 2026-11-15), against 14.8 MB for a Flutter app with one list (2026-11-14; native: 21 KB). The two apps do not hold the same screens.
 - **No frames at rest:** a frame is asked for only when a signal changed, an animation runs or input arrives (`the_widgets_ask_for_nothing_at_rest`).
 - **Stepped animation:** a spinner asks for 8 frames a second, not one per vsync; it went from 516 to 66 CPU ticks in 10 s. While the device saves power, the indeterminate bar drops to 16 frames a second (87 ticks in 10 s).
 - **Zero UI-thread heap operations per steady frame** for repaints and stepped animations (tested by counting allocations); flings and springs still allocate.
@@ -669,7 +669,7 @@ Ranked by how much each blocks a real product app (lists, forms, navigation, ima
 12. **Right-to-left.** Exists: nothing. Missing: bidi text and mirrored layout. Planned: full support in tier 2, with the start and end API in tier 1 (D-LAYOUT-04, roadmap R-CORE-18).
 13. **Drawing primitives.** Exists: rectangles, lines, shadows, text, icons, rectangle clips. Missing: arcs, paths, gradients, scale and rotation. Planned: arcs and paths BL P2, transforms BL docs; gradients named in spec §4.2 ("planned, not built") with no plan item.
 14. **Platform plugins a product needs early.** Exists: the HTTPS, connectivity, file picker, Live Updates and demo plugins. Missing: open URL, share, permissions, notifications, camera, image picker, app directories, preferences. Planned: open URL and share CD §5.3 (M3); R5 for the others listed there; app directories and preferences not planned.
-15. **Developer tooling.** Exists: a frame statistics log line, `measure.sh`, `cargo doc`. Missing: hot reload, an inspector, a profiler view, project creation, golden tests, CI. Planned: golden tests D-TEST-05 (no plan); fast restart and a hot-reload attempt (D-SCOPE-15); CI for the public repository from the release (D-TEST-08); the rest not planned.
+15. **Developer tooling.** Exists: a frame statistics log line, `measure.sh`, `cargo doc`, project creation (`framebind create`). Missing: hot reload, an inspector, a profiler view, golden tests. Planned: golden tests D-TEST-05 (no plan); fast restart and a hot-reload attempt (D-SCOPE-15); CI for the public repository from the release (D-TEST-08); the rest not planned.
 
 ## 6. A suggested order to close gaps
 

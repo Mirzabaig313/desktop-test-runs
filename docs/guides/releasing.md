@@ -10,7 +10,7 @@ Three places take a release:
 | [Gradle Plugin Portal](https://plugins.gradle.org) | the Gradle plugin `dev.framebind.app` once more, where people look for plugins | `./gradlew :build-logic:publishPlugins` |
 | [crates.io](https://crates.io) | every Rust crate of the workspace that is not marked `publish = false` | `scripts/publish-crates.ts` |
 
-Only you run these. No key, password or token belongs in a file of the repository, in a command line, in a chat or in a message to an assistant.
+Only you run these. No key, password or token belongs in a file of the repository or in a command line.
 
 A first release has three stages: the [preparation](#preparation) (steps 1 to 4), the [release commit and the plugin's review](#the-release-commit-and-the-plugins-review) (steps 5 to 9, then days of waiting, if you choose to), and [the day](#the-day) (steps 10 to 14, about six hours). Run every command from the folder that holds `Cargo.toml` and `scripts/`.
 
@@ -110,11 +110,26 @@ Do this before you log in to crates.io. The builds run code of every dependency,
 
 The POMs, the crates and the plugin all point to the public repository, and the Plugin Portal's reviewers open it. So the release commit is public before anything else is.
 
-1. Bring the changelog and the version up to date and commit. `git status` shows nothing after it.
+1. Bring the changelog, the version and the lines of the table below up to date and commit. `git status` shows nothing after it.
 2. Tag it: `git tag -a v0.1.0 -m "Framebind 0.1.0"`. The release tools take this tag, or the commit's id; `HEAD` or a branch they refuse, since those move.
 3. Run step 4 again, with `--commit v0.1.0`.
 4. Push the commit and the tag: `git push origin main v0.1.0`.
 5. Look at the repository's page without being signed in: the tag and the readme are there.
+
+**The lines that change in the release commit of 0.1.0.** Until then they say that nothing is released. `<date>` is the day of the release.
+
+| File | Line today | Line in the release commit |
+| --- | --- | --- |
+| `CHANGELOG.md` | the heading `## Unreleased (before 0.1.0)` | `## 0.1.0 (<date>)`, and below it: "The first public release. The entries below are the history before it; nobody has to migrate." |
+| `docs/status.md`, title | `# Status:` with the last day of work | the date of the release |
+| `docs/status.md`, "Platforms" | "Nothing is released; the first public release, 0.1.0, ships all five platforms" | "0.1.0, the first public release (<date>), ships all five platforms" |
+| the same section, the table | the column "Still open for 0.1.0", and "the release steps" in Android's row | "Open", and "nothing of the list above" or what is open then |
+| `docs/guides/app-agent-brief.md`, section 6 | the entry "A published release: until 0.1.0 is on crates.io, depend by path or git" | the entry goes |
+| `docs/guides/extending.md`, section 11 | "Nothing is released, and [status] lists what each one lacks" | "[status] lists what each one lacks" |
+| the same guide, section 13.2 | "by version from crates.io once 0.1.0 is published there, and by path or git before that" | "by version from crates.io" |
+| `docs/desktop-capabilities.md`, the row "Stable 1.0 or later API" | "no: not released" | "no: 0.1.0" |
+
+`README.md`, `docs/framework.md` and `docs/guides/grapheneos.md` are worth one more look for a sentence that the release makes untrue.
 
 > **From this push on, the names are public.** Everybody can read the names of the crates, and a free name on crates.io belongs to whoever publishes it first. The crates follow in step 11, days later when you wait for the review. The tool notices a name that was taken and stops, and it cannot bring it back. Two things make this time shorter: push only when steps 6 to 9 can follow the same day, or publish [a release candidate first](#a-release-candidate-first-optional).
 

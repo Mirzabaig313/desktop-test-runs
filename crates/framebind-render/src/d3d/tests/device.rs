@@ -26,7 +26,7 @@ use crate::picture_plan::WARN_PICTURE_CREATE_FAILED;
 use crate::scene::{ColorGlyph, Glyph, Line, Picture, Quad, Scene, Shadow};
 use crate::testing::reference::{ReferenceAtlases, compare_rgba, render};
 
-/// The largest channel difference WARP may show against the CPU reference: the maintainer's bound
+/// The largest channel difference WARP may show against the CPU reference: the bound
 /// for Metal on the scene set (D-RENDER-24), which the gallery's Direct3D bound tests hold too.
 const MAX_CHANNEL_DELTA: u8 = 4;
 

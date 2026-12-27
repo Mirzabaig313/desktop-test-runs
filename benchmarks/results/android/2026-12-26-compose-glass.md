@@ -6,7 +6,7 @@ Task 12, the Android half, of the glass plan. Ten flings of the List page's rows
 
 **The builds.** The raw rows say commit `88c3841e9`: the script writes the repository's HEAD at the time of the run, not what an app was built from. The gallery's APK was built from `3ffad9a7c`. The twin was built from `88c3841e9` and the lines of its Glass page, which were not committed then (tree `01941c3e`).
 
-**The rounds.** Five of six count. The script has no warm-up round: it left out round 1 because Compose's frame record may have lost frames there (`invalid lost-frames`). In that round the gallery's own run was valid and had the longest gap of the evening, 66.5 ms, as its one late frame; its cause is not known. With round 1 the medians of the first table move by less than 5 %, and the medians of the late frames do not change.
+**The rounds.** Five of six count. The script has no warm-up round: it left out round 1 because Compose's frame record may have lost frames there (`invalid lost-frames`). In that round the gallery's own run was valid and had the longest gap of the sitting, 66.5 ms, as its one late frame; its cause is not known. With round 1 the medians of the first table move by less than 5 %, and the medians of the late frames do not change.
 
 ## Processor, frames and memory
 
@@ -56,7 +56,7 @@ Compose's figure (HWUI's, in steps of 1 ms, over every frame) runs from the swap
 
 - **The start of a fling.** All 13 late frames of Framebind came among the first 8 frames after a rest: 1, 0, 1, 7 and 4 in the five rounds. Compose had 2 there, and its other 59 during the motion. The display may still be at its resting rate at that moment, for both apps. It is the known open defect of the first frames of a fling ([`status.md`](../../../docs/status.md), "Baseline defect"); whether glass adds to it is not measured. The computer that ran the script was busy (load average 28 in the mean, 78 at most), but during the round with 7 it was at 3 to 5, so that does not explain it.
 - **The native heap**, by 6.4 MB. The Java heap is 12.1 MB smaller, and the memory in total is less. Framebind keeps its views and text in the native heap, Compose most of its own in the Java heap; what the two kept pages take of it is not measured.
-- **The longest gap** is level in the median. The 66.5 ms gap of the round left out is the worst of the evening on either side.
+- **The longest gap** is level in the median. The 66.5 ms gap of the round left out is the worst of the sitting on either side.
 
 By rule 17 the start of a fling stays open until it is level or the maintainer accepts it.
 

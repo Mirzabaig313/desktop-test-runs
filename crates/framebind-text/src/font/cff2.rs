@@ -18,7 +18,7 @@ use crate::raster::work::BlendWork;
 
 /// The most region indexes one data subtable of a `CFF2` or `COLR` store may name (a count). The
 /// system's own variable `CFF2` font (SF India, nine faces) names at most 5, so 64 leaves real
-/// fonts a wide margin (the maintainer's choice, 2026-12-21).
+/// fonts a wide margin.
 pub(crate) const MAX_REGION_INDEXES: u16 = 64;
 
 /// The most axes a region of a `CFF2` store may have. SF India has 2; the most of any font of

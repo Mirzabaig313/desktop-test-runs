@@ -2,7 +2,7 @@
 
 What any platform host must do for the UI framework, duty by duty, and how each platform does it.
 
-Date: 2026-11-15; the platforms as of 2026-12-25. Android: built and measured. The iPhone and the Mac: built, not measured. Linux (Wayland) and Windows: in progress. What each one has: [`status.md`](status.md#platforms). Where a section says "the iOS spec", it means the design the iPhone's host was built from, `2026-11-15-ios-host-design`; a paragraph headed "as built" is newer than it.
+Date: 2026-11-15; the platforms as of 2026-12-27. Android: built and measured. The iPhone and the Mac: built, not measured. Linux (Wayland) and Windows: built but for accessibility, run with software graphics drivers only, not measured. What each one has: [`status.md`](status.md#platforms). Where a section says "the iOS spec", it means the design the iPhone's host was built from, `2026-11-15-ios-host-design`; a paragraph headed "as built" is newer than it.
 
 Paths are relative to the repository's root. A name in the form `file.rs`: `Type::method` can be found with `grep`. Where this document and the code disagree, the code is right; fix this document.
 

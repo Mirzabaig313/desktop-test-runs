@@ -308,7 +308,7 @@ fn measure(
 }
 
 /// A measurement to run by hand: `cargo test -p framebind-render fuzz_spread_by_input_class --
-/// --ignored --nocapture`. It asserts nothing: the maintainer reads the spread and decides the
+/// --ignored --nocapture`. It asserts nothing: a person reads the spread and decides the
 /// population and the seed count the bound tests use.
 #[test]
 #[ignore = "a measurement, run by hand"]
@@ -735,7 +735,7 @@ fn a_run_that_compares_few_seeds_fails() {
 
 /// Every seed of `Darkening::Off` and `Darkening::Mixed` that has neither a non-finite value nor
 /// an edge tie draws within `MAX_METAL_CHANNEL_DELTA` of the reference. Two classes of scene are
-/// left out, as the maintainer decided on 2026-12-06 from the measurement above: a scene with a
+/// left out, as decided on 2026-12-06 from the measurement above: a scene with a
 /// NaN or infinite value in any instance (the "Non-finite values" row of the reference's table),
 /// and a scene with a quad, shadow or glyph whose drawn edge lies within 1/256 px of a
 /// pixel-centre line (the "Coverage" row). A left-out scene is not drawn. The test runs every

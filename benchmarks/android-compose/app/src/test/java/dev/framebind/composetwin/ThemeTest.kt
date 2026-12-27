@@ -14,7 +14,7 @@ class ThemeTest {
     private val theme: String by lazy { read("crates/framebind-widgets/src/theme.rs") }
     private val soft: String by lazy { read("crates/framebind-widgets/src/soft.rs") }
 
-    /** [path] (relative to framebind/), found by walking up from the test's working folder. */
+    /** [path] (relative to the repository's root), found by walking up from the test's working folder. */
     private fun read(path: String): String {
         var dir: File? = File("").absoluteFile
         while (dir != null) {

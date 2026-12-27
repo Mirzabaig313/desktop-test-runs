@@ -159,7 +159,7 @@ pub(super) fn draw_image(
 }
 
 /// The largest channel difference, in levels, that Metal may show against the CPU reference on
-/// any pixel; any number of pixels may differ by 1 to this. The maintainer set it on 2026-12-06
+/// any pixel; any number of pixels may differ by 1 to this. It was set on 2026-12-06
 /// after measuring 10,000 seeds per darkening. It is
 /// not the device bound of `identity/mod.rs` (`MAX_DEVICE_CHANNEL_DELTA` and the pixel count of
 /// `meets_coordinates_bound`), which compares one GPU against itself and stays as it is. Its

@@ -294,7 +294,7 @@ impl RendererConfig {
 
     /// What this config asks of the opaque path: the stage read against stage 1 and stage 0b
     /// ([`RendererConfig::clamps_clip`]). Without them the stage is not used and asks for a
-    /// warning, at its default and chosen `On` alike (the maintainer, 2026-11-30); stage 1's own
+    /// warning, at its default and chosen `On` alike; stage 1's own
     /// rule, to follow an opt-out of stage 0b silently, is not this stage's. The lab override is
     /// not a condition. The backend's pipelines, the packer's numbering and its splitting all
     /// read this one answer.

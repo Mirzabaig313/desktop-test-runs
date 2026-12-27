@@ -151,7 +151,7 @@ fn recorded(label: &str) -> String {
 /// its own generated code, so a change to any of them without running the script fails here.
 #[test]
 fn icons_rs_is_up_to_date() {
-    const RUN: &str = "run `bun scripts/gen-icons.ts` from framebind/";
+    const RUN: &str = "run `bun scripts/gen-icons.ts` from the repository's root";
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let assets = crate_dir.join("assets/lucide");
     let mut files: Vec<String> = std::fs::read_dir(&assets)

@@ -7,7 +7,7 @@ import java.io.File
  * twin fails a test when it differs from the file it was copied from.
  */
 object FrameworkSource {
-    /** [path] (relative to framebind/), found by walking up from the test's working folder. */
+    /** [path] (relative to the repository's root), found by walking up from the test's working folder. */
     fun read(path: String): String {
         var dir: File? = File("").absoluteFile
         while (dir != null) {

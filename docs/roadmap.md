@@ -38,7 +38,7 @@ An item marked **Planned\*** is planned in its core, with parts added here that 
 
 **Ids.** Items have ids `R-<TRACK>-<n>` that never change and never reuse the old numbers. Section 4.5 maps every old id (roadmap items 1 to 11, P3, milestones, I0 to I12) to the new ones.
 
-**Short names for sources.** "Roadmap n" is item n of `2026-11-13-components-plugins-future`. "CD §n" is `2026-11-13-components-plugins-design`. "Spec §n" is `2026-11-09-rust-native-clients-design`. "iOS §n" is `2026-11-15-ios-host-design`. "BL …" is a section of `2026-11-11-mobile-review-backlog` ("BL 2.5" for "Milestone 2.5", "BL P2" for "From P2", "BL docs" for "From the documentation pass (2026-11-15)", "BL OSS" for "Open-source preparation", "BL M4", "BL after v1"). "D-…" is an entry in [`decisions.md`](decisions.md). "Parity" is [`flutter-parity.md`](flutter-parity.md). "Extending" is [`guides/extending.md`](guides/extending.md).
+**Short names for sources.** "Roadmap n" is item n of `2026-11-13-components-plugins-future`. "CD §n" is `2026-11-13-components-plugins-design`. "Spec §n" is the first design. "iOS §n" is `2026-11-15-ios-host-design`. "BL …" is a section of the backlog, the list of review findings ("BL 2.5" for "Milestone 2.5", "BL P2" for "From P2", "BL docs" for "From the documentation pass (2026-11-15)", "BL OSS" for "Open-source preparation", "BL M4", "BL after v1"). "D-…" is an entry in [`decisions.md`](decisions.md). "Parity" is [`flutter-parity.md`](flutter-parity.md). "Extending" is [`guides/extending.md`](guides/extending.md).
 
 ## 2. Strategy in one page
 
@@ -81,31 +81,7 @@ An app module can grow into a package ([Extending §13.6](guides/extending.md)),
 
 ## 3. What an app can do today
 
-On 2026-11-15, checked against `docs/public-api/*.txt` and the crates. "Build it yourself" points to [`guides/extending.md`](guides/extending.md) unless another guide is named.
-
-| Need | Today | Detail |
-| --- | --- | --- |
-| Screens and navigation | **Available** | `navigator`, `push`, `pop`, predictive back, `BuildCx::on_back`. The root closure receives the navigator's handle (D-API-15). No result API, no deep links (R-CORE-19). No nested navigators (R-CORE-19, tier 1 since 2026-11-16). Tabs and a bottom bar: not possible (R-CORE-11). |
-| Lists | **Available** | `scroll_view`, `virtual_list` with fixed row heights (10,000 rows at `frames=120` on the test phone), `swipe_row`. Built 2026-12-12 to 2026-12-26 and measured on the phone: rows as tall as their content (`measured`), pull to refresh (`refresh`), a lazy and a fixed grid (`virtual_grid`, `grid`), sticky headers (`sticky_rows`), scroll phases (`on_phase`) and jumps and animated scrolls (`ScrollHandle`). Slivers, a pager and a reorderable list: not possible (R-CORE-25, R-OFF-11). |
-| Forms and text input | **Available** | `text_field`, `secret_field`, keyboard kinds and Enter actions, IME (typed in Latin, CJK and emoji on the phone), copy and paste menu. Built in milestone 2.5 part E (2026-11-17; looked at by eye on the phone once, 2026-11-17, nothing measured; not done by rule 17 until its native comparison, R-DX-7): an error line under a field (`TextField::error`), a focus handle (`FocusHandle`, `TextField::focus_handle`), a disabled field (`TextField::enabled`), a secret field's eye label (`reveal_label`) and copy refused (`allow_copy`). Helper text and a read-only field: R-CORE-9. Switch, checkbox, radio, dropdown: build it yourself, or R-CORE-11. Of their accessibility roles only `Role::Switch` exists; checkbox, radio, menu and list-box roles are R-CORE-24, so a control built today is announced with the wrong role. Autofill into the framework's fields: not possible (the host gives autofill an empty structure on purpose; R-APP-5, tier 3). An app built on the framework acting as an autofill provider for other apps: R-OFF-23, tier 2. |
-| Buttons and controls | **Available** | `button` (filled, tonal, text), `icon_button`. `Button::enabled` dims a disabled button and stops it on every path (built in milestone 2.5 part E, 2026-11-17; not done by rule 17 until its native comparison, R-DX-7). No slider widget (R-CORE-22); an app builds an accessible one on `BuildCx::on_adjust` with `Semantics::range` (R-CORE-10). |
-| Dialogs and messages | **Available** | `dialog` (up to three actions), `snackbar_host`, `show_snackbar`, `announce`. A dialog must be built outside any scroll view and a snackbar during a dialog is out of reach (R-CORE-4). Menus, dropdowns and bottom sheets: not possible (R-CORE-4, R-CORE-11). |
-| Theming and dark mode | **Available** for dark mode; looks in part | `Env::system_dark`, `Env::dark_override`. `set_look` installs a `Look` (`Look::with_accent`, `Look::with_adjust`); the built-in widgets follow it, and `theme_override` themes one widget or a part of the screen (R-CORE-15). Your own widgets may take your own colours. |
-| Custom drawing | **Available** | `BuildCx::canvas` and `Painter`: filled and stroked rounded rectangles, lines, polylines, shadows, text, icons, rectangular clips. Arcs, paths, gradients, scale and rotation: not possible (R-CORE-13). |
-| Icons | **Available** | 40 bundled Lucide icons; your own icons from SVG path data with `IconData::new` (Extending §10). |
-| Images | **Available on Android, the iPhone and the Mac** | The `image` element, decoded by the platform's own decoders (R-CORE-12, D-RENDER-11). Linux and Windows do not decode picture files yet: planned for 0.1.0 with PNG, JPEG, WebP and a GIF's first frame, and without HEIC, which can follow later (R-CORE-34). |
-| Animation | **Available** | `spring`, `tween`, `ticker` with `Ticker::sleep` for stepped motion, `after` timers. Scale and rotation: not possible (R-CORE-13). Ready-made implicit animations: build it yourself (R-CORE-21). |
-| Gestures | **Available** | Tap, double tap, long press, pan with velocity, a gesture arena. Pinch, rotation, drag and drop, raw move events: not possible (R-CORE-20). |
-| Accessibility | **Available** | `Semantics` roles, labels, values, live regions, actions, `announce`, TalkBack through AccessKit, checked by automated tests. A numeric range (`Semantics::range`) and an adjustable element (`BuildCx::on_adjust`) are built (R-CORE-10). |
-| Platform features | **Available by building it yourself** | A plugin: a Rust crate on `Channel` plus a Kotlin class ([`guides/writing-a-plugin.md`](guides/writing-a-plugin.md), Extending §7). No ready-made plugin exists except the demo; the team's packages are track H. |
-| Storage | **Available by building it yourself** | `std::fs` from Rust; the app's files directory must come from a small plugin (R-OFF-4). Secure storage: not possible (R-OFF-1). |
-| Networking | **Available by building it yourself** | A plugin whose Kotlin half makes the request (Extending §7), or a Rust client on your own thread that hands its result back through `spawn` or `ui_channel` (Extending §8.3; R-CORE-2). |
-| Background work | **Available by building it yourself**, in part | Rust threads while the app runs; results return through `spawn` or `ui_channel` (Extending §8.3; R-CORE-2). Work while the app is closed: not possible from Rust (no document plans it; §7). |
-| Notifications | **Available by building it yourself** | A plugin around Android's notification manager, with the permission allowlisted. The team's package: R-OFF-3. The Live Updates plugin (`plugins/live-update`) already posts live status notifications this way. Push notifications: §7. |
-| Localisation | **Not possible** in the framework | Built-in strings are English; no locale in `Env` (R-CORE-17). An app's own strings are its own Rust code; reading the user's locale needs a plugin (Extending §7.3). |
-| Testing | **Available** | `cargo test` with `App`, `TestNative`, the accessibility tree and allocation counts ([`guides/testing.md`](guides/testing.md)). Shared test helpers: copied, not a library (R-DX-1). A plugin's Kotlin half: JVM tests with `:host`'s test fixtures (R-PKG-5, in progress; the demo plugin's calls that post to its main-looper `Handler` are not covered). Golden images: not possible (R-DX-2). |
-| Building and releasing | **Available** for the gallery | `scripts/build-android.sh debug` or `release`; `--app <folder>` builds an app with its own manifest and Gradle project, such as the first-party app's, with no edit to a framework file (R-PKG-2, built in milestone 2.5 part A). Store signing and an App Bundle: not available (R-APP-4). |
-| More than one platform | **Partly** | Android, the iPhone and the Mac are built; Linux and Windows are in progress ([status](status.md#platforms)). Web is not a target (D-SCOPE-04). |
+[`framework.md`](framework.md#features), "Features", lists what is there, what is partly there and what is planned. [`status.md`](status.md#platforms) says what each platform has and where it ran, and [`guides/extending.md`](guides/extending.md) how an app builds what is missing. (The table of 2026-11-15 that stood here was older than most of the widgets, so it is gone.)
 
 ## 4. The roadmap at a glance
 
@@ -150,7 +126,7 @@ Order: by phase (§5). "Size" and "Status" follow §1. "Tier" is the tier of the
 | R-CORE-6 | Motion, power and reduce motion | C | Planned | 1 | small | R-CORE-1 | BL 2.5 UI; BL P2; D-IOS-12 |
 | R-CORE-7 | Host lifetime, failure and the start-up seam | C | Planned | 1 | large | — | BL 2.5 O-I4, O-I3, O-I7 |
 | R-CORE-8 | Wipe path, re-masking, clipboard and screen safety | C | Partial | 1 | medium | R-CORE-7 | BL 2.5 O-I1, F-M11, O-I6, O-M11 |
-| R-APP-1 | The first-party app's first real screens | A | Planned | — | large | R-CORE-3, R-PKG-2 (proposed) | Spec §9; CD §6 |
+| R-APP-1 | The first-party app's first real screens | A | Planned | — | large | — | Spec §9; CD §6 |
 | **Phase 2: P3** | | | | | | | |
 | R-CORE-25 | Scroll phase and overscroll events; later a public scroller core | C | Events built, not measured; the rest planned\* | 1, 3 | small, then medium | — | Completion proposal 5; triage proposal 2; D-SCOPE-16 |
 | R-CORE-18 | Right-to-left: the start and end API now; bidirectional text and mirrored layout in phase 5 | C | Planned | 1, 2 | large | R-OSS-4, R-CORE-26 | BL docs; D-LAYOUT-04 |
@@ -168,15 +144,15 @@ Order: by phase (§5). "Size" and "Status" follow §1. "Tier" is the tier of the
 | R-OFF-4 | App directories; then preferences and a file picker | H | In progress: the file picker is built, the app's folders on Android | 1, 2 | small | — | Triage proposal 3 |
 | R-OFF-9 | Connectivity | H | Built; the native comparison is open (rule 17) | 1 | small | — | Triage proposal 14 |
 | R-OFF-1 | Secure storage and biometrics | H | Planned | 1 | large | R-CORE-3 | CD §5.3 |
-| R-APP-2 | Work on the first-party app | A | Planned | — | large | R-APP-1, R-OFF-1, R-OFF-4, R-OFF-9 | Spec §9 |
+| R-APP-2 | Work on the first-party app | A | Planned | — | large | — | Spec §9 |
 | R-OFF-2 | Open URL and share text | H | Planned | 1 | small | — | CD §5.3 |
 | R-CORE-12 | Images | C | Planned | 1, 3 | large | R-CORE-2, R-CORE-7, R-CORE-8 | Roadmap 1; D-RENDER-11; D-SCOPE-20 |
 | R-CORE-34 | HEIC and HEIF pictures (an iPhone's photos) on Linux and Windows; Android and Apple have them | C | After 0.1.0 | 3 | medium | R-CORE-12 | The maintainer, 2026-12-26; design, section 3.4 |
 | R-CORE-14 | Lists and layout gaps | C | Row heights done; the rest planned\* | 1, 2, 3 | medium | — | BL docs; BL P2; D-SCOPE-20 |
-| R-APP-3 | The first-party app's screens | A | Planned | — | large | R-CORE-11, R-OFF-7, R-APP-2, R-OFF-2 | Spec §9 |
+| R-APP-3 | The first-party app's screens | A | Planned | — | large | — | Spec §9 |
 | R-PKG-7 | Generator for the two halves of a plugin's interface | B | Planned | 1 | medium | R-OFF-1, R-OFF-2 | Roadmap 3 |
 | R-PKG-8 | Embedded native views (spec and spike here, build in phase 5) | B | Planned | 2 | large | R-CORE-7 | Roadmap 4 |
-| R-APP-4 | Work on the first-party app | A | Planned | 1 | medium | R-APP-3 | Spec §9; BL M4 |
+| R-APP-4 | Work on the first-party app | A | Planned | 1 | medium | — | Spec §9; BL M4 |
 | R-DX-5 | Release baselines, start-up time and measuring any app | D | Planned\* | 1, 3 | small | R-PKG-2 | `status.md` "Measuring" |
 | R-DX-2 | Golden images | D | Planned (reference-renderer hashes since stage 0: D-TEST-12) | 2 | medium | — | D-TEST-05; D-TEST-12; D-IOS-13 |
 | **Phase 4: the first public release (0.1.0, five platforms)** | | | | | | | |
@@ -189,7 +165,7 @@ Order: by phase (§5). "Size" and "Status" follow §1. "Tier" is the tier of the
 | R-OSS-10 | The name's reservations; the reverse-domain Kotlin rename at publish time | F | Planned | 2 | small | — | D-OSS-11, D-OSS-13 |
 | R-OSS-2 | The repository split: the framework in its own repository | F | Done | 2 | medium | R-OSS-3 | D-OSS-01, D-OSS-12 |
 | R-OSS-6 | Licence files, notices and publish metadata | F | Partly built: the Cargo half | — | small | R-OSS-2 | BL OSS; D-OSS-07 |
-| R-OSS-8 | CI for the public repository | F | Planned | 2 | medium | R-OSS-2 | D-TEST-08 |
+| R-OSS-8 | CI for the public repository | F | In progress | 2 | medium | R-OSS-2 | D-TEST-08 |
 | R-OSS-7 | Docs site, guides, contribution guide, security policy | F | Proposed | 2, 3 | medium | R-OSS-2 | Roadmap 7 (site, later) |
 | R-PKG-3 | Command-line tool: templates, adding packages, building | B | Partly built: `crates/framebind-cli` | 2, 3 | medium | R-PKG-2, R-PKG-9 | Extending §13.5 |
 | R-DX-4 | Fast restart first; then a hot-reload attempt, after a feasibility spike | D | Planned | 2, 3 | medium | R-PKG-3 | Parity; D-SCOPE-15 |
@@ -278,7 +254,7 @@ M2.5:     R-PKG-2   R-CORE-24 ─► R-CORE-10        R-CORE-2   R-CORE-3   R-CO
              │          ▼                                                  ▼
 P3:          │      R-CORE-25 (events) ─► R-CORE-11 (P3) ◄─────────────────┘     R-OFF-7   R-CORE-18 (start, end)   R-CORE-19 (nested)   R-CORE-29   quick wins
              ▼                                │
-v1:       R-OFF-4, R-OFF-9, R-OFF-1 ─► R-APP-2 (1d) ─► R-APP-3 (M3) ◄── R-OFF-2, R-CORE-12 (images), R-CORE-14 (row heights)
+v1:       R-APP-2 (1d) ──────────────────────────────► R-APP-3 (M3)      R-OFF-1, R-OFF-2, R-OFF-4, R-OFF-9, R-CORE-12 (images), R-CORE-14 (row heights)
                                                     │       └──► R-PKG-7 (generator)   R-PKG-8 spec
                                                     ▼
                                            R-APP-4 (M4)   R-DX-5   R-DX-2   R-CORE-1 (frame-rate hint)
@@ -311,8 +287,8 @@ Tier 3 and desktop:  R-DESK-5 ─► R-DESK-1 ─► R-DESK-2 ─► R-DESK-3, R
 | 2d-2 (golden screenshots) | R-DX-2 | |
 | 2d-4 (open-source preparation) | R-OSS-1 to R-OSS-10 | Parts done in 2d-3, P1, P2 |
 | 2.5 | R-APP-1, with R-CORE-2 to R-CORE-8 and R-PKG-2 | |
-| 1d | R-APP-2, with R-OFF-1 | |
-| 3 | R-APP-3, with R-OFF-2 | |
+| 1d | R-APP-2 | |
+| 3 | R-APP-3 | |
 | 4 | R-APP-4 | |
 | I0 | R-IOS-1 | |
 | I1 | R-IOS-2 | |
@@ -626,7 +602,7 @@ The decided order (status.md "Next, in order"; D-SCOPE-07, D-SCOPE-08, D-OSS-01,
 
 ### Phase 6: tier 3 and desktop
 
-- **The desktop hosts ship with 0.1.0, in phase 4** (D-OSS-21): the Mac is built, Linux and Windows are in progress. What stays here is the desktop widget set (D-SCOPE-31), X11 and packaging. **Order: decided** for a hot-reload attempt, starting with a feasibility spike (D-SCOPE-15). **Proposed:** tier 3 in the order of §4.7, with the hot-reload spike in it unless something needs it earlier; R-CORE-23 not scheduled (decided 2026-11-19: no date; looked at again only when a device or user shows Vulkan missing or broken, D-RENDER-05).
+- **The desktop hosts ship with 0.1.0, in phase 4** (D-OSS-21): the Mac is built; Linux and Windows are built but for accessibility. What stays here is the desktop widget set (D-SCOPE-31), X11 and packaging. **Order: decided** for a hot-reload attempt, starting with a feasibility spike (D-SCOPE-15). **Proposed:** tier 3 in the order of §4.7, with the hot-reload spike in it unless something needs it earlier; R-CORE-23 not scheduled (decided 2026-11-19: no date; looked at again only when a device or user shows Vulkan missing or broken, D-RENDER-05).
 - **An app developer gains:** effects, the long tail of widgets and plugins, autofill into the framework's own fields, desktop apps, and hot reload if the spike finds a way.
 - **Exit:** per item.
 
@@ -677,7 +653,7 @@ The three documents written on 2026-11-15 placed some capabilities differently. 
 | Cross-fade and switch animations | Triage: package, buildable today. Roadmap: core (R-CORE-21) | Package (ours), R-OFF-13; R-CORE-21 keeps custom curves and friction | `bind_keyed_children`, `tween`, `bind_visual` and `after` are public, and a package can keep the no-frame-at-rest rule. Custom curves extend the core's `Easing`, so they stay core |
 | Drag and drop | Triage: package, inside one app. Roadmap: core (R-CORE-20) | Package (ours), in R-OFF-12; between windows is desktop | `on_long_press_drag`, `frame_signal`, `set_on_top` and `bind_transform` cover it |
 | Lazy grid, sticky headers | Triage: packages on a public scroller core. Roadmap: core decisions (R-CORE-14) | Packages (ours), R-OFF-11, after R-CORE-25's scroller core; changed 2026-12-12: in `framebind-widgets` for 0.1.0 (D-VIEW-17) | Both use the list's private scroller, and 0.1.0 needs them before that scroller is public |
-| Image decoders | Completion check: optional crates behind a decoder trait. Roadmap: decoders in the image work | Decided 2026-11-16 (D-RENDER-11): the platform's own decoders by default, through the host; the core defines the decoding interface and the texture primitive; decoding in Rust is an experiment inside R-CORE-12 | No decoder ships in the app and the OS keeps the decoders patched; about 0.16 MB of the 5 MB per-phone budget is left before SQLite and the crypto crates (spec §4.3, checked 2026-11-15) |
+| Image decoders | Completion check: optional crates behind a decoder trait. Roadmap: decoders in the image work | Decided 2026-11-16 (D-RENDER-11): the platform's own decoders by default, through the host; the core defines the decoding interface and the texture primitive; decoding in Rust is an experiment inside R-CORE-12 | No decoder ships in the app and the OS keeps the decoders patched; a decoder of its own would add to the app's size, which is past its budget (spec §4.3, checked 2026-11-15) |
 | HTTP client | Parity map: Planned. Completion check C8: the app's | The app's choice: a Rust client on its own thread, or the framework's plugin `framebind-plugin-https` (R-OFF-5; decided 2026-12-11, D-PLUGIN-18) | Until 2026-12-11 the transport was planned as an app's own, not the framework's (CD §5.3); D-PLUGIN-18 made it a framework plugin, and the app keeps its adapter and configuration |
 | `ListTile`, `OutlinedButton` | Triage: core | Core, R-CORE-31 | An outlined variant changes a core widget; a list row is the most common row |
 
@@ -707,7 +683,7 @@ The maintainer's decisions of 2026-11-16 (§8) changed the order again:
 **Standing promises.** "Must not break" lists only what is specific to an item; these six apply to every item:
 
 - **S1 Performance.** The target is the same as native, or better (D-PERF-02). No frames at rest; zero UI-thread heap operations per steady frame for repaints and stepped animations; both tested (D-PERF-04).
-- **S2 The device budget** (AGENTS.md "Verify a change"): List page fling at `frames=120` with `ui_avg_us` under 1,000; settled memory within 3 MB of 102 MB PSS and 82 MB GPU memory; at most 5 MB per phone for the v1 app, and any change that grows it by more than 1 MB is flagged (spec §4.3). About 0.16 MB is left before SQLite and the crypto crates land.
+- **S2 The device budget** (AGENTS.md "Verify a change"): List page fling at `frames=120` with `ui_avg_us` under 1,000; settled memory within 3 MB of 102 MB PSS and 82 MB GPU memory; at most 5 MB per phone for the v1 app, and any change that grows it by more than 1 MB is flagged (spec §4.3; the gallery is past it: 10.34 MB on 2026-12-26, its photos 2.84 MB of it).
 - **S3 The public-API record.** A public change regenerates `docs/public-api/*.txt`; every public item has a doc comment (D-API-04, D-API-11).
 - **S4 Security.** Nothing secret logged; one rule decides what is secret; secret text masked and wiped; `FLAG_SECURE` by default; every message across a boundary treated as hostile; least privilege with an allowlist (D-SEC-01 to D-SEC-07, D-PLUGIN-02).
 - **S5 Names and platforms.** No app's name in framework names (D-OSS-03); each platform's dependencies never reach another platform's build (D-SCOPE-11).
@@ -1103,7 +1079,7 @@ Status: Planned (Roadmap 1; tier 1 since 2026-11-16, D-SCOPE-20; decoders decide
 - **Decoders (decided 2026-11-16, D-RENDER-11):** the platform's own decoders by default: Android's (`ImageDecoder`, through the host) and later iOS's (ImageIO), so no decoder ships in the app and the OS keeps them patched. The core defines the decoding interface (bytes in, a bounded pixel buffer out, through the host) and the texture primitive. The formats are those the platform decodes.
 - **The decoder experiment (planned, inside this item).** For decoding in Rust (platforms with no system decoder, or identical output everywhere), the maintainer chose the method of the Apple bindings and VoiceOver adapter experiments: build our own, compare it side by side with the existing options (third-party crates, the platform decoders), measure, then decide. Measure: app size per format; peak and settled memory; decode time on the test phone; correctness on a test corpus (reference images per format, compared pixel by pixel); behaviour on malformed and hostile files, since decoders are a security surface (fuzzing, bounded allocation, no panic across the boundary); upkeep (lines of code, dependencies, advisories, maintainers). The decision follows the results. The phone is used only with the maintainer's go-ahead.
 - **Needs first:** a spec with a threat model; any Rust decoder through the dependency rules and `cargo deny`, with fuzzed input tests (Roadmap 1).
-- **Proposed, for the spec:** about 0.16 MB of the 5 MB per-phone budget is left (spec §4.3), which the platform decoders do not touch. Density variants (1x, 2x, 3x by `Env.scale`) and corner radii on pictures, which round avatars need (triage row 6). An anti-aliased rounded-rect clip, for pictures in rounded cards (completion proposal 7). The aspect-ratio option in layout is built (2026-12-14, R-CORE-14).
+- **Proposed, for the spec:** the platform's decoders add nothing to the app's size, which is past its budget (spec §4.3). Density variants (1x, 2x, 3x by `Env.scale`) and corner radii on pictures, which round avatars need (triage row 6). An anti-aliased rounded-rect clip, for pictures in rounded cards (completion proposal 7). The aspect-ratio option in layout is built (2026-12-14, R-CORE-14).
 - **Depends on:** P2; R-CORE-2 helps for decoding results.
 - **Must not break:** S1, S2 (each decoder's size is measured), S4.
 - **Done when:** the spec's tests pass, a gallery page shows images, and the memory budget holds on the test phone.
@@ -1395,7 +1371,7 @@ The iOS host design (`2026-11-15-ios-host-design`) is not approved as a whole, b
 | R-IOS-7 | I10, I11 | Lifecycle and security (privacy cover, capture detection, background GPU release), then the conformance checklist and docs | medium | iOS §11, §12; host contract §18 |
 | R-IOS-8 | I12 | Device measurements next to Android's, when an iPhone exists | medium | iOS §14.4 |
 | R-IOS-13 | — | Built (`fa1ab5e52`), rule 17 open. The HTTPS plugin's Apple half: Rust over `NSURLSession` (`framebind-plugin-https-apple`, `plugins/https/apple`), registered in the app's `app!` line, with an ephemeral configuration (no cookie store, no cache) and no redirects, the same checks, caps, error codes and vectors as the Kotlin half, its allowed hosts from its initializer or an `Info.plist` key, App Transport Security left on; rule 17 against the SwiftUI twin. Nothing published changes: the crate's API, the wire and the vectors stay (D-PLUGIN-19) | medium: a second platform half | D-PLUGIN-19; D-PLUGIN-20; the plugin's plan, section 9 |
-| R-IOS-12 | — | Built (`3ffad9a7c`), rule 17 open. The glass pass: Framebind's own glass on Metal (iPhone, Mac) and on Vulkan (Android, Linux, Windows), with the pictures behind it, held to the CPU reference. An app gets it with the Glass look; the Android gallery starts with Soft and has Glass on its Lab page. Looked at on one Android phone and two Test Lab iPhones; measured against Compose's glass on 2026-12-26 (4.49 against 9.62 ms of processor time a frame; behind at the start of a fling, 13 late frames against 2 in 50 flings; [result](../benchmarks/results/android/2026-12-26-compose-glass.md)); the comparison with SwiftUI's is the open half of the plan's task 12 (plan, [status](status.md)) | large: a renderer pass on two backends | D-IOS-17; design section 17 |
+| R-IOS-12 | — | Built (`3ffad9a7c`), rule 17 open. The glass pass: Framebind's own glass on Metal (iPhone, Mac) and on Vulkan (Android, Linux, and Windows where it draws with Vulkan; Direct3D 11 draws solid surfaces), with the pictures behind it, held to the CPU reference. An app gets it with the Glass look; the Android gallery starts with Soft and has Glass on its Lab page. Looked at on one Android phone and two Test Lab iPhones; measured against Compose's glass on 2026-12-26 (4.49 against 9.62 ms of processor time a frame; behind at the start of a fling, 13 late frames against 2 in 50 flings; [result](../benchmarks/results/android/2026-12-26-compose-glass.md)); the comparison with SwiftUI's is the open half of the plan's task 12 (plan, [status](status.md)) | large: a renderer pass on two backends | D-IOS-17; design section 17 |
 
 #### R-IOS-9. The package path on iOS
 
@@ -1481,7 +1457,7 @@ Status: Proposed (a site for the listing "later": Roadmap 7) · Size: medium · 
 
 #### R-OSS-8. CI for the public repository
 
-Status: Planned (decided 2026-11-16, D-TEST-08: CI for the public repository only, from the release) · Size: medium · Sources: D-TEST-01; D-TEST-08; BL 2d "CI release run".
+Status: In progress: the workflows are written, and they first run at the public repository's first push (decided 2026-11-16, D-TEST-08: CI for the public repository only) · Size: medium · Sources: D-TEST-01; D-TEST-08; BL 2d "CI release run".
 
 - **What will be built:** CI that runs the AGENTS.md checks that need no device: format, clippy (host and NDK), tests (including the `--release` run of the validator test, BL 2d), docs, `cargo deny`, the per-target dependency check (D-SCOPE-11), the public-API records, the Kotlin tests, later `swift test` and the Catalyst build, and the golden images (R-DX-2).
 - **Why:** outside contributions cannot be checked by hand on the maintainer's machine.
@@ -1519,9 +1495,9 @@ Multiple windows (made possible by O-M22, BL 2d) are for the desktop parity map 
 
 #### R-DESK-1. Desktop input
 
-See the table above. Status: In progress: built on the Mac and on Linux; Windows is in work.
+See the table above. Status: In progress: built on the Mac, on Linux and on Windows.
 
-Built ahead of R-DESK-5's map, because the Mac window needs them (2026-12-08): hover and cursor shapes in `framebind-core` (`App::hover`, `App::hover_end`, `App::cursor`, `BuildCx::on_hover_change`, `BuildCx::set_cursor`, `Cursor`); no host sends hover. Mouse buttons (right click, middle click) stay planned; the wheel and the trackpad scroll exist (`App::scroll_input`).
+Built ahead of R-DESK-5's map, because the Mac window needs them (2026-12-08): hover and cursor shapes in `framebind-core` (`App::hover`, `App::hover_end`, `App::cursor`, `BuildCx::on_hover_change`, `BuildCx::set_cursor`, `Cursor`). The Mac, Linux and Windows hosts send hover and the mouse's buttons (`PointerButton`, a secondary click); the wheel and the trackpad scroll exist (`App::scroll_input`).
 
 #### R-DESK-2. The macOS host
 
@@ -1785,7 +1761,6 @@ The older technical questions are in [`decisions.md`](decisions.md) "Open decisi
 | Document | Source of truth for |
 | --- | --- |
 | This file | The order of all work and each item's scope |
-| `2026-11-11-mobile-review-backlog` | Review findings, each assigned to a milestone |
 | [`status.md`](status.md) | What is done, in progress and next today |
 | [`flutter-parity.md`](flutter-parity.md) | Coverage against Flutter on the phone platforms, row by row |
 | [`parity-triage.md`](parity-triage.md) | Where each Not planned row belongs, and what the core must provide first |

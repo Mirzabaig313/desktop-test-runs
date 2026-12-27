@@ -19,10 +19,10 @@ val repositoryUrl: Provider<String> = providers.gradleProperty("framebind.reposi
     .orElse("https://github.com/Framebind/Framebind")
 
 /**
- * The Cargo workspace's manifest, `framebind/Cargo.toml`: the nearest `Cargo.toml` in a folder
+ * The Cargo workspace's manifest, the root `Cargo.toml`: the nearest `Cargo.toml` in a folder
  * above the applying project's own. The projects that apply this file sit at different depths
- * below `framebind/` (`android/host`, `android/build-logic`, `plugins/<name>/android`), and no
- * folder between them and `framebind/` holds a `Cargo.toml`. Each candidate is read through
+ * below the workspace's root (`android/host`, `android/build-logic`, `plugins/<name>/android`), and no
+ * folder between them and the root holds a `Cargo.toml`. Each candidate is read through
  * `providers.fileContents`, so the configuration cache tracks the files the lookup looked at.
  */
 fun findWorkspaceManifest(): RegularFile {
@@ -40,7 +40,7 @@ fun findWorkspaceManifest(): RegularFile {
 val workspaceManifest: RegularFile = findWorkspaceManifest()
 
 /**
- * The version of the Rust workspace (`[workspace.package] version` in `framebind/Cargo.toml`),
+ * The version of the Rust workspace (`[workspace.package] version` in the root `Cargo.toml`),
  * so the crates, the host and the plugin carry one version (D-API-12).
  */
 fun workspaceVersion(): String {
@@ -190,7 +190,7 @@ abstract class CheckSecretProperties : DefaultTask() {
 }
 
 pluginManager.withPlugin("maven-publish") {
-    // The framework's gradle.properties (`framebind/android/`, found from the Cargo workspace,
+    // The framework's gradle.properties (`android/`, found from the Cargo workspace,
     // whatever the module's depth) and the module's own, from every Gradle root that includes
     // the module.
     val frameworkProperties = workspaceManifest.asFile.resolveSibling("android/gradle.properties")

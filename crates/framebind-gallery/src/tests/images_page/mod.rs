@@ -212,7 +212,7 @@ fn every_photo_has_a_source_line() {
             .len();
         total += bytes;
     }
-    // About 3 MB in all (the maintainer's exception to the 5 MB budget).
+    // About 3 MB in all (they do not count towards the 5 MB budget).
     assert!((2_000_000..4_000_000).contains(&total), "{total} bytes");
     // Each format the page tests is there.
     for ext in [".jpg", ".png", ".heic", ".webp"] {

@@ -25,10 +25,11 @@ use crate::wrap::{TextLayout, TextStyle};
 const MAX_GLYPHS: u16 = 16;
 
 /// The longest a grey glyph may take to draw. One at its budget takes about 1 ms in a release build
-/// on an Apple M4 (`raster/work`); the fuzzer's build is instrumented and runs beside other work.
+/// on an Apple M4 (`raster/work`); the fuzzer's build is instrumented and runs beside other work:
+/// the slowest seen took 20 ms on an AMD EPYC 9275F (2026-12-27), and a rented machine can be slower.
 /// This is the one place that reads a clock: the budget counts, and here is seen that its count
 /// follows the time.
-const MAX_GREY_GLYPH_TIME: Duration = Duration::from_millis(30);
+const MAX_GREY_GLYPH_TIME: Duration = Duration::from_millis(100);
 
 /// The longest a colour glyph may take: real emoji need far more than a grey glyph.
 const MAX_COLOR_GLYPH_TIME: Duration = Duration::from_secs(4);

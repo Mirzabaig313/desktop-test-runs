@@ -6,9 +6,9 @@ You are working on an app built with Framebind, a cross-platform UI framework in
 
 ## 1. What it is, and the mental model
 
-- An app is Rust: a views crate (screens, widgets, logic) and a small `cdylib` crate with one `framebind_android::app!` line.
+- An app is Rust: a views crate (screens, widgets, logic) and a small crate for each platform with one `app!` line (`framebind_android::app!`, `framebind_apple::app!`, `framebind_desktop::app!`).
 - The framework crates: `framebind-core` (signals, elements, layout, input, animation, accessibility, canvas, plugin channel), `framebind-widgets` (theme and widgets); `framebind-layout`, `framebind-text`, `framebind-render` underneath. `framebind-test` is the test harness: add it under `[dev-dependencies]` only, never `[dependencies]`.
-- Platform features come through **plugins**: a Rust half and a Kotlin half talking over a named channel.
+- Platform features come through **plugins**: a Rust half for the app and a half for each platform (Kotlin on Android, Rust on the others), talking over a named channel.
 - **Build once.** A view's `build` runs once and returns an `ElementId`. Nothing is rebuilt when state changes.
 - **Bind to signals.** Everything that changes is a closure that reads a `Signal`; when it changes, only that closure runs.
 - **Paint is read-only.** A canvas paint callback reads signals; it never creates or sets one.
@@ -24,7 +24,7 @@ You are working on an app built with Framebind, a cross-platform UI framework in
 5. **Touch targets are at least `Controls::min_target`** (48 dp at `Touch` in the default look; read it from `theme_source(cx).get().controls`). Reason: usability rules.
 6. **Theme roles only**: `ColorRole`, `TypeRole`, `SPACE`, `RADIUS`, resolved inside a binding that reads `Env::dark`. Never `Rgba(..)` in app or widget code. Reason: dark mode without rebuild.
 7. **Struct-update syntax** for `LayoutStyle`, `Semantics`, `Edges`, `Offsets`, `Modifiers`: `..LayoutStyle::default()`. Reason: new fields are added.
-8. **Only public API.** The lists in [`docs/public-api/*.txt`](../public-api/) are the truth: `grep -n 'name' docs/public-api/*.txt` before using a name. Never reach into framework internals or copy private framework code. Reason: internals change without notice.
+8. **Only public API.** The lists in Framebind's [`docs/public-api/`](../public-api/), one file for each crate, are the truth: look a name up there, or in the docs `cargo doc -p framebind-core -p framebind-widgets` builds, before you use it. Never reach into framework internals or copy private framework code. Reason: internals change without notice.
 9. **Tests first**, run on the development machine with `framebind-test`'s `TestApp` (no device); copy no helper from the framework. Never weaken a test to make it pass.
 10. **`Semantics::disabled` does not stop touch handlers.** A disabled widget drops or ignores its own `on_tap`, or passes its enabled value to `BuildCx::bind_enabled`. Reason: it only removes focus and accessibility actions.
 11. **A dialog is built in a screen's root column**, never inside a scroll view. Reason: it covers the window from anywhere in a screen, but goes with the scrolled content when that is scrolled out of view.
@@ -32,7 +32,7 @@ You are working on an app built with Framebind, a cross-platform UI framework in
 13. **Plugin limits match on both sides**: Kotlin `maxMessage` equals Rust `Channel::max_message`, and `sensitive` is `true` for a `Channel::secret` and `false` for a `Channel::plain`. A call whose flags differ fails with `PluginError::BadMessage`; nothing compares the limits at run time.
 14. **Never call `BlockingChannel::call` on the UI thread** (a debug assertion). Reason: it parks the thread.
 15. **Make signals, tickers and springs in `build`**, not in a handler or effect run: a handler call's scope is disposed at the next call. Write to signals from handlers.
-16. **No app names in code meant to be shared**, and no new dependency (crates.io, Maven, Gradle) without the maintainer's approval.
+16. **No app names in code meant to be shared**, and no new dependency (crates.io, Maven, Gradle) without the app owner's approval.
 
 ## 3. Recipes
 
@@ -233,9 +233,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
 cargo deny check
+# the SDK's folder is a Mac's; Linux: $HOME/Android/Sdk, Windows: %LOCALAPPDATA%\Android\Sdk
 ANDROID_NDK_HOME="$HOME/Library/Android/sdk/ndk/30.0.16248370" \
-  cargo ndk -t arm64-v8a clippy -p framebind-android -p framebind-render -p <your-cdylib-crate> --all-targets -- -D warnings
-scripts/build-android.sh debug
+  cargo ndk -t arm64-v8a clippy -p <your-android-crate> --all-targets -- -D warnings
+framebind build                 # the Android APK; also: framebind build mac, ios, linux, windows
 ```
 
 `cargo deny check` needs a `deny.toml` in the app's folder, or it refuses every licence. This one accepts what the framework brings:
@@ -275,14 +276,16 @@ crate = "framebind-accesskit-android"
 allow = ["BSD-3-Clause"]
 ```
 
-With no device: every behaviour is tested through `TestApp` from `framebind-test` (frames, input, the accessibility tree, `TestNative` for plugins), a dev-dependency line in the crate's `Cargo.toml` (`framebind-test = { path = "..." }` under `[dev-dependencies]`), and a plugin's Kotlin half in JVM unit tests with `:host`'s test fixtures, `PluginTesting` and `TestPluginHost` ([writing-a-plugin.md §8](writing-a-plugin.md#8-testing-the-rust-half-with-testnative)). Say plainly what was not checked on a device (the Kotlin half's work on the main looper and the platform, the look, frame times). Never use `adb` unless the developer says the phone is free. Delete temporary files; `git status` shows only intended changes.
+With no device: every behaviour is tested through `TestApp` from `framebind-test` (frames, input, the accessibility tree, `TestNative` for plugins), a dev-dependency line in the crate's `Cargo.toml` (`framebind-test = "=0.1.0"` under `[dev-dependencies]`), and a plugin's Kotlin half in JVM unit tests with `:host`'s test fixtures, `PluginTesting` and `TestPluginHost` ([writing-a-plugin.md §8](writing-a-plugin.md#8-testing-the-rust-half-with-testnative)). Say plainly what was not checked on a device (the Kotlin half's work on the main looper and the platform, the look, frame times). Never use `adb` unless the developer says the phone is free. Delete temporary files; `git status` shows only intended changes.
 
 ## 6. What does not exist: do not invent it
 
 - **Encoded images on Linux and Windows**: `image(Image)` and `Painter::image` exist ([building-an-app.md](building-an-app.md#images)), but only the Android, iPhone and Mac hosts decode a picture file. On Linux and Windows only pixels in memory (`Image::from_rgba`) show. No animated images.
+- **Glass on Direct3D 11**: the Glass look draws solid surfaces on most Windows PCs, which draw with Direct3D 11.
+- **Notifications**: `framebind-plugin-notifications` has the app's half only; every call answers `Unavailable`.
 - **Embedded native views**: no map, WebView or video inside a screen (roadmap item 4).
 - **Hot reload**: none; rebuild and reinstall (fast restart, then a hot-reload attempt, are planned: roadmap R-DX-4).
-- **All five platforms finished**: Android, the iPhone and the Mac are built, Linux and Windows are in progress and have no accessibility yet, and Windows has no text input service yet ([status](../status.md#platforms)). Web is not a target. A plugin needs a platform half for each system it runs on: Kotlin on Android, Rust on the others.
+- **All five platforms finished**: all five have a host, but Linux and Windows have no screen reader support, ran with software graphics drivers only, and nothing outside Android is measured ([status](../status.md#platforms)). Web is not a target. A plugin needs a platform half for each system it runs on: Kotlin on Android, Rust on the others.
 - **A published release**: until 0.1.0 is on crates.io, depend by path or git, pinned to a revision.
 - **Arcs and paths on the canvas**: no ring or pie; rectangles, lines, polylines, shadows, text, icons and pictures only. The type `framebind_core::Path` exists, but `Painter` has no method that draws one.
 - **Rotation**: `Transform` is a uniform scale and a translation, with no rotation. Input and accessibility follow a scale; a pan's `dx`, `dy`, `vx` and `vy` stay in screen dp, so divide them by `PanEvent::zoom` to move content by the finger.
@@ -315,7 +318,7 @@ With no device: every behaviour is tested through `TestApp` from `framebind-test
 | `s.set(..)` in an `after` callback | `s.try_set(..)`: the view may be gone |
 | `TestNative::install(app)`, then answers set after it: the root's held calls are already sent | `TestApp::with_native(root, \|native\| native.answer(..))` for a call the root's build makes (the first frame answers a held call `Missing`, so the native side goes in before it), or `app.install_native(\|native\| native.answer(..))` for calls made after it; the answers are set first either way |
 | A wrapping row with no width | Give it a width (`Dimension::Percent(100.0)`) |
-| Inventing an API ("`Image::new`", "`button.enabled(..)`") | `grep` the `docs/public-api/*.txt` lists; if absent, see section 4 |
+| Inventing an API ("`Image::new`", "`button.enabled(..)`") | Look it up in the lists or in `cargo doc` (rule 8); if absent, see section 4 |
 
 ## 8. Where to read more
 

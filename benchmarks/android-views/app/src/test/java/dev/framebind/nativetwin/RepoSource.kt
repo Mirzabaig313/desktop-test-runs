@@ -12,7 +12,7 @@ import java.io.File
  * read here goes on that list too.
  */
 object RepoSource {
-    /** The file at [path] (relative to framebind/), read whole. */
+    /** The file at [path] (relative to the repository's root), read whole. */
     fun read(path: String): String {
         var dir: File? = File("").absoluteFile
         while (dir != null) {

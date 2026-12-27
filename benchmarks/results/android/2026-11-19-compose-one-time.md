@@ -1,6 +1,6 @@
 # Comparison with Jetpack Compose (2026-11-19 and 2026-11-20)
 
-This page began as a one-time comparison on 2026-11-19. On 2026-11-20 the maintainer made the Compose twin the standing native comparison on Android (D-TEST-09); the file keeps its name. The platform-views twin is a frozen reference ([`2026-11-19-release-baselines.md`](2026-11-19-release-baselines.md), set b). Every number here is from one phone, on one evening.
+This page began as a one-time comparison on 2026-11-19. On 2026-11-20 the maintainer made the Compose twin the standing native comparison on Android (D-TEST-09); the file keeps its name. The platform-views twin is a frozen reference ([`2026-11-19-release-baselines.md`](2026-11-19-release-baselines.md), set b). Every number here is from one phone, in one sitting.
 
 ## Builds
 

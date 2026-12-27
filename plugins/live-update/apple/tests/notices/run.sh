@@ -9,7 +9,7 @@
 #   --delegate: an app whose own delegate lets every notification through.
 #   --alerts: alerts that stay until closed, with Notification Center off for the app.
 #   --build: the bundle only; nothing is started.
-# The bundle is target/apple/live-update-check/Live Update Check.app under framebind/, signed ad hoc.
+# The bundle is target/apple/live-update-check/Live Update Check.app under the repository's root, signed ad hoc.
 # Exit 0 passed, 1 a check failed, 64 bad arguments.
 set -euo pipefail
 

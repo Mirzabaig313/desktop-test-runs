@@ -53,7 +53,7 @@ import dev.framebind.host.plugin.requestedPermissions
  * The app's manifest declares, on the subclass:
  * - `android:hardwareAccelerated="false"`. The host draws the window itself, so Android's
  *   renderer would draw nothing, yet for an accelerated activity the system still starts it
- *   (`HardwareRenderer.preload`) with its own GPU context: about 10 MB on the maintainer's
+ *   (`HardwareRenderer.preload`) with its own GPU context: about 10 MB on the test
  *   phone. A start with it on fails in a debuggable build.
  * - `android:configChanges` with at least `orientation|screenSize|smallestScreenSize|
  *   screenLayout` (the gallery's list adds the theme, text size, density, keyboard and

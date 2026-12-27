@@ -2,7 +2,7 @@
 
 Task E4-16 of the lists plan. Framebind's list screens use less than half the processor time of Compose's for each frame and miss no refresh, in every screen where the two can be compared. The maintainer looked at all four new screens on the phone and found that they feel normal.
 
-**Setting.** Poco 2511FPC34I (120 Hz), Android 17, on a cable, release builds at `0c536fac`, font scale 0.9. `scripts/compare.sh run page:<screen> --apps gallery,compose`: ten scripted flings in 40 s, the two apps in turn. A round counts when both runs of its pair are valid. Median of the valid rounds.
+**Setting.** Poco 2511FPC34I (120 Hz), Android 17, on a cable, release builds at `0c536fac`, font scale 0.9. The gallery was built with the forge compiler; an app you make is built with LLVM, whose speed was not measured here. `scripts/compare.sh run page:<screen> --apps gallery,compose`: ten scripted flings in 40 s, the two apps in turn. A round counts when both runs of its pair are valid. Median of the valid rounds.
 
 | Screen | Valid rounds | CPU per frame, Compose | CPU per frame, Framebind | Verdict | Missed refreshes, Compose | Framebind | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |

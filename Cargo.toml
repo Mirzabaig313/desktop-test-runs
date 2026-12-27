@@ -243,7 +243,7 @@ overflow-checks = true
 # minutes; with this override and one thread per core, about 8 s on 10 cores (about 60
 # CPU-seconds in all). `cargo test -p framebind-gallery -v` shows `framebind_render` built
 # with `opt-level=2` under this override. Level 2 is `android-dev`'s own level, so debug APKs
-# are built as before; the debug checks stay on (the maintainer, 2026-11-25).
+# are built as before; the debug checks stay on.
 [profile.dev.package.framebind-render]
 opt-level = 2
 

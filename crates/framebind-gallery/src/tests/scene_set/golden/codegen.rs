@@ -3,7 +3,7 @@
 //! open: LLVM's optimised build merges it into Apple's `__sincosf_stret`, and forge computes
 //! `sinf` and `cosf` apart, as unoptimised LLVM did. One icon mask byte then differs by one
 //! level, and with it one pixel of these frames. The golden file keeps LLVM's hashes; a forge
-//! build of the same frame gives the hash listed here (the maintainer's choice, 2026-12-18).
+//! build of the same frame gives the hash listed here.
 
 use super::lines::host_triple;
 

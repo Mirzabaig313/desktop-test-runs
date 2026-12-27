@@ -792,7 +792,7 @@ When only the platform can do it: sensors, system settings, sharing a file, file
 
 An app-local plugin is the same as a framework plugin ([writing-a-plugin.md](writing-a-plugin.md)) with two differences: its channel name is under your app's own reverse-DNS name (`com.example.notes.locale`), not `framebind.*`, which belongs to the framework; and on Android its Kotlin half may live in your app's own Kotlin module instead of a module of its own (move it to its own module when you share it, section 13).
 
-This section writes the Android half. On the iPhone, the Mac, Linux and Windows the half is written in Rust ([writing-a-plugin.md §4](writing-a-plugin.md#a-platform-half-written-in-rust), section 11). Opening a link and sharing a text need no plugin on Android, the iPhone and the Mac: `open_url` and `share_text` do it.
+This section writes the Android half. On the iPhone, the Mac, Linux and Windows the half is written in Rust ([writing-a-plugin.md §4](writing-a-plugin.md#a-platform-half-written-in-rust), section 11). Opening a link and sharing a text need no plugin on Android, the iPhone and the Mac (Linux and Windows do not carry them out): `open_url` and `share_text` do it.
 
 ### 7.2 Steps
 

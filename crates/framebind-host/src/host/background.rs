@@ -170,8 +170,8 @@ impl HostCore {
             return;
         }
         accessibility.forget_tree();
-        // The maintainer's decision (2026-12-05): the lock screen goes into the other swapchain
-        // images too, where an older frame of the app would otherwise stay.
+        // The lock screen goes into the other swapchain images too, where an older frame of the
+        // app would otherwise stay.
         self.purge_renderer(MAX_PURGE_PRESENTS, true);
     }
 

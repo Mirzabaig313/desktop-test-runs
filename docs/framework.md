@@ -2,7 +2,7 @@
 
 ## What it is
 
-**Framebind** is a UI framework written in Rust. It is cross-platform: Android, iPhone, Mac, Linux and Windows. It draws every pixel itself on the GPU, with Metal on Apple systems and Vulkan on the others. It is an alternative to Flutter, open source under the licence `MIT OR Apache-2.0`. Every source identifier uses the name since 2026-11-16 ([D-OSS-11](decisions.md#d-oss-11)): crates `framebind-*`, Kotlin package `dev.framebind.host`, Swift package `FramebindHost`, plugin channels `framebind.<name>`.
+**Framebind** is a UI framework written in Rust. It is cross-platform: Android, iPhone, Mac, Linux and Windows. It draws every pixel itself on the GPU, with Metal on Apple systems, with Direct3D 11 on Windows (else Vulkan), and with Vulkan on Android and Linux. It is an alternative to Flutter, open source under the licence `MIT OR Apache-2.0`. Every source identifier uses the name since 2026-11-16 ([D-OSS-11](decisions.md#d-oss-11)): crates `framebind-*`, Kotlin package `dev.framebind.host`, Swift package `FramebindHost`, plugin channels `framebind.<name>`.
 
 Its first user is a private app of the maintainer's, "the first-party app" in these documents. Today the framework's Android sample app is a widget gallery (`dev.framebind.gallery`, "Framebind Gallery"). Version 0.1.0 is the framework's first public version, and no app built on it is in a store.
 
@@ -17,7 +17,7 @@ Terms used on this page:
 | binding | A closure attached to an element (its layout, look, text or accessibility) that reruns when a signal it read changes. |
 | steady frame | A frame drawn while nothing is created or removed (an animation step, a repaint). A fling or a spring still writes a signal each frame and allocates; an allocation-free `Signal::set` is a backlog item. |
 | at rest | Nothing moves and no input arrives. |
-| test phone | Xiaomi 2511FPC34I, 1268 × 2756, 120 Hz, Android 16: the phone every number on this page was measured on. |
+| test phone | Xiaomi 2511FPC34I, 1268 × 2756, 120 Hz: the phone every number on this page was measured on, with Android 16 (figures of 2026-12-26 and later: Android 17). |
 
 ## The target: the same as native, or better
 
@@ -41,7 +41,7 @@ The native reference is a minimal Kotlin app built for the comparison (not in th
 | Battery, app's CPU, 1 min fling + 1 min idle | 1.16 mAh | 0.85 mAh | ahead in this setup (ours optimised, native debuggable; one run each); not compared release against release | memory plan, retest table |
 | Battery, screen, the same two minutes | 8.35 mAh | 8.35 mAh (build before P1) | level | memory plan, "App size and battery" |
 | Frame rate and frame time on the List fling | not measured | 120 frames a second on the compositor's own record (2026-11-16, one fling: 218 frames, none dropped, 213 intervals of 8 ms and 5 of 16 ms). UI-thread work per frame: `ui_avg_us` 816–930, `ui_p99_us` 1949–2499; render thread `render_avg_us` 309–370 (P2 Task 8). The log's `frames=120` is the size of its statistics window, not a rate | not compared | P2 Task 8; frame-rate hint spec §8.1 |
-| Release app size for one phone (arm64) | 21 KB (R8, no libraries) | about 4.84 MB (4.78 MB library + 0.06 MB Kotlin) | behind: the app ships its own renderer, text engine and widgets as a native library; that is a fixed cost a platform-views app does not pay | memory plan; P2 Task 8 |
+| Release app size for one phone (arm64) | 21 KB (R8, no libraries) | 10.34 MB (the gallery, 2026-12-26, its 36 photos 2.84 MB of it; 4.84 MB on 2026-11-15) | behind: the app ships its own renderer, text engine and widgets as a native library; that is a fixed cost a platform-views app does not pay | [app size](../benchmarks/results/android/2026-12-26-app-size.md) |
 
 Conditions: one phone, one simple list app, one or a few runs per number. Both apps were debug builds (ours on the optimised `android-dev` profile), except the size row, which compares release builds. Not compared: start-up time against native, complex screens, text-heavy screens, other phones, frame times of the native app.
 
@@ -93,7 +93,8 @@ Status: **done** (in the code, tested), **partial** (in the code with stated gap
 | Layout | Wrapping rows | done |
 | Layout | Wrapping columns | planned |
 | Layout | Right-to-left layout and bidirectional text | planned: logical start and end edges before the first release (tier 1), mirrored layout and bidi text in tier 2 (R-CORE-18, D-LAYOUT-04) |
-| Rendering | Vulkan 1.1 renderer: rounded boxes with borders, shadows, lines, grey and colour glyphs, clips | done |
+| Rendering | Renderers on Vulkan 1.1, Metal and Direct3D 11: rounded boxes with borders, shadows, lines, grey and colour glyphs, clips | done; neither the Vulkan renderer on a computer nor the Direct3D 11 one has run on a real graphics card |
+| Rendering | Glass surfaces that blur what is behind them (the Glass look) | done on Metal and Vulkan; on Direct3D 11, so on most Windows PCs, each is a solid surface |
 | Rendering | Canvas for custom drawing (filled and stroked rects, lines, polylines, shadows, text, icons, clips) | done |
 | Rendering | Arcs and paths on the canvas | planned |
 | Rendering | Images, decoded by the platform's own decoders | built on Android, the iPhone and the Mac; Linux and Windows do not decode picture files yet |
@@ -115,7 +116,7 @@ Status: **done** (in the code, tested), **partial** (in the code with stated gap
 | Widgets | Looks (`set_look`) and a changed theme for a part of the screen (`theme_override`) | built |
 | Motion | Springs, tweens, tickers on the frame clock; overscroll with a bounce; fling from the platform's scroller on Android (stock Android's spline where no host runs flings) | done, except the platform's fling: built, and proven on the phone with debug builds (2026-11-17); the release-against-release comparison is open (R-DX-7), so by rule 17 it is not done (D-ANIM-06) |
 | Motion | Stepped animation and a lower rate while saving power | done |
-| Motion | The system's "remove animations" setting | done |
+| Motion | The system's setting for less motion | done on Android, Linux and Windows; the iPhone and the Mac do not pass it on |
 | Motion | Frame-rate hint for the display | planned (roadmap item 11) |
 | Navigation | Screen stack with predictive back | done |
 | Navigation | Nested navigators (tabs with a stack each) | planned, tier 1 (R-CORE-19) |
@@ -129,17 +130,19 @@ Status: **done** (in the code, tested), **partial** (in the code with stated gap
 | Platform | Per-plugin executors and cancel path for background plugins | done |
 | Platform | Code generator for plugin interfaces | planned (roadmap item 3) |
 | Platform | Embedded native views (WebView, maps, video) | planned (roadmap item 4) |
-| Platform | Camera, image picker, permissions, notifications plugins | planned (roadmap item 5) |
+| Platform | Camera, image picker, permissions plugins | planned (roadmap item 5) |
+| Platform | Notifications plugin (`framebind-plugin-notifications`) | partial: the app's half only; it has no platform half, so every call answers `Unavailable` |
+| Platform | Connectivity plugin and file picker plugin, with a half for each platform | built, not measured |
 | Platform | Live Updates plugin: a live status (progress, a journey, a countdown) in the notification shade, the status chip and a phone maker's island; by default its text stays off the lock screen, and Android hides all of it there, while an iPhone, a Mac and a Linux desktop can show its title and progress; a module for platform halves written in Rust | built (D-PLUGIN-16, D-SEC-19); its comparison with a Compose twin and its check on the phone are not done |
 | Platform | HTTPS plugin (`framebind-plugin-https`): requests from a worker thread with a cancel token, over the platform's own HTTPS client and trust (`HttpsURLConnection` on Android, `NSURLSession` on Apple systems, the system's libcurl on Linux, WinHTTP on Windows), to the hosts the app allows, no redirects, caches or cookies, a connect bound, a deadline and a body cap, a sensitive channel, nothing logged | built for all five platforms (D-PLUGIN-19, D-PLUGIN-20); compared with a direct platform call on Android only |
 | Platform | An app as an Android autofill provider for other apps (a package) | planned, tier 2 (R-OFF-23, D-PLUGIN-10) |
-| Platform | Clipboard with sensitive copies cleared after 60 s | partial (not cleared while the app is in the background) |
+| Platform | Clipboard with sensitive copies cleared after 60 s | done, with limits: a phone that lets only the app in front write to the clipboard refuses the clear, and the Mac and GNOME copy no secret at all ([security](security.md#the-clipboard)) |
 | Host | Dark mode, insets, keyboard insets, rotation without recreating the activity | done |
 | Host | Host that survives activity recreation | planned |
-| Platforms | The iPhone and the Mac (built, not measured), Linux and Windows (in progress) | [status](status.md#platforms) |
+| Platforms | The iPhone and the Mac (built, not measured), Linux and Windows (built without screen reader support, run with software graphics drivers only, not measured) | [status](status.md#platforms) |
 | Release | Version 0.1.0 of every framework crate, on all five platforms | 0.1.0 is the first release (D-OSS-21, D-API-12) |
 | Tooling | Fast restart, then a hot-reload attempt after a feasibility spike | planned (R-DX-4, D-SCOPE-15) |
-| Tooling | CI for the public repository | planned, from the release (R-OSS-8, D-TEST-08) |
+| Tooling | CI for the public repository | set up: the checks for each pull request, the advisories once a day, fuzzing and the size of an app once a week (R-OSS-8, D-TEST-08) |
 
 ## Compared with Flutter and React Native
 
@@ -150,7 +153,7 @@ Native Android is the target; Flutter and React Native are shown for context. Fl
 | Topic | This framework | Flutter | React Native |
 | --- | --- | --- | --- |
 | Language for app code | Rust | Dart | JavaScript or TypeScript |
-| How the UI is drawn | Own renderer on Vulkan 1.1, with no fallback: a device without working Vulkan 1.1 cannot run the app (the OpenGL fallback, D-RENDER-05, is not scheduled since 2026-11-19) | Own renderer: Impeller by default on iOS and on Android API 29+; on Android without Vulkan it falls back to OpenGL | Platform views, through the Fabric renderer |
+| How the UI is drawn | Own renderer: Metal on Apple systems, Direct3D 11 or Vulkan on Windows, Vulkan 1.1 on Android and Linux, with no fallback there: a device without working Vulkan 1.1 cannot run the app (the OpenGL fallback, D-RENDER-05, is not scheduled since 2026-11-19) | Own renderer: Impeller by default on iOS and on Android API 29+; on Android without Vulkan it falls back to OpenGL | Platform views, through the Fabric renderer |
 | UI update model | Build once; bindings rerun when signals change | Widgets rebuilt on state change; the framework updates its element and render trees | React renders a tree; the renderer reconciles it and mounts changes to native views |
 | Threads | Android UI thread runs the app, layout and paint into a display list; a render thread records and submits Vulkan; a plugin pump thread; a font-reading thread | Platform, UI, raster and I/O threads | UI (main) thread and JavaScript thread; the render pipeline runs mostly on the JavaScript thread |
 | Layout model | Flexbox subset in dp, with wrapping rows | Box constraints passed down, sizes passed up | Flexbox (Yoga) |
@@ -159,13 +162,13 @@ Native Android is the target; Flutter and React Native are shown for context. Fl
 | Accessibility | AccessKit tree mapped to Android | Semantics tree mapped to platform accessibility | The native views' own accessibility |
 | Platform features | Typed plugin channel (Rust and Kotlin halves) | Platform channels, Pigeon, `dart:ffi` | Native modules and Turbo Modules (through JSI) |
 | Hot reload | None; fast restart and a hot-reload attempt planned (R-DX-4) | Stateful hot reload in debug builds | Fast Refresh |
-| Platforms today | Android 11 and later (measured); iPhone from iOS 16 and Mac from macOS 14 (built, not measured); Linux on Wayland and Windows 10 1809 and later (in progress). 0.1.0 ships all five (D-OSS-21) | Android (API 24 to 37), iOS (15 to 27), web, Windows, macOS, Linux (as of 3.50) | Android and iOS in core; Windows and macOS (Microsoft), visionOS, tvOS and web out of tree |
-| Widget set | 19 widgets and 40 icons | Material and Cupertino libraries | Core components; libraries add more |
+| Platforms today | Android 11 and later (measured); iPhone from iOS 16 and Mac from macOS 14 (built, not measured); Linux on Wayland and Windows 10 1809 and later (built without screen reader support, not measured). 0.1.0 ships all five (D-OSS-21) | Android (API 24 to 37), iOS (15 to 27), web, Windows, macOS, Linux (as of 3.50) | Android and iOS in core; Windows and macOS (Microsoft), visionOS, tvOS and web out of tree |
+| Widget set | The widgets under "Features" above and 53 icons | Material and Cupertino libraries | Core components; libraries add more |
 | Package ecosystem | None | pub.dev | npm |
 | Tooling and devtools | None; a once-a-second frame statistics log line | Flutter DevTools | React Native DevTools |
 | Maturity and production use | First public version 0.1.0; one public app (a widget gallery) | Stable since 1.0 (December 2018); used in production apps | Released 2015; "powers production apps by Meta" (React Native docs) |
 | Licence | `MIT OR Apache-2.0` | BSD-3-Clause | MIT |
-| Smallest release app size, one phone | about 4.84 MB measured (gallery) | 14.8 MB measured (a 10,000-row list, Flutter 3.47.1) | not measured here |
+| Release app size, one phone | 10.34 MB measured (the gallery, 2026-12-26, its 36 photos 2.84 MB of it) | 14.8 MB measured (a 10,000-row list, Flutter 3.47.1, 2026-11-14) | not measured here |
 | Memory and CPU for a simple list | See the measured table | See the measured table | not measured here |
 
 Facts about Flutter and React Native as of 2026-11, from these pages (fetched 2026-11-15):
@@ -182,41 +185,41 @@ The other Flutter and React Native cells are general knowledge of both projects;
 
 ### Measured on the test phone
 
-Conditions (from `2026-11-14-memory-optimisation`, 2026-11-14): the test phone; each app shows a list of 10,000 two-line rows (ours: the gallery's List page); the same swipes for all. Native Kotlin: a platform `ListView`, debug build. This framework: the gallery's debug APK on the `android-dev` profile. Flutter: 3.47.1, `ListView.builder`, release build. gpui-mobile: GPUI's `uniform_list`, release build with that project's size-optimised profile. Our debug-profile build is compared with release builds of Flutter and gpui-mobile.
+Conditions (from `2026-11-14-memory-optimisation`, 2026-11-14): the test phone; each app shows a list of 10,000 two-line rows (ours: the gallery's List page); the same swipes for all. Native Kotlin: a platform `ListView`, debug build. This framework: the gallery's debug APK on the `android-dev` profile. Flutter: 3.47.1, `ListView.builder`, release build. Our debug-profile build is compared with a release build of Flutter. All figures are of 2026-11-14; the raw rows are not published.
 
-| Measure | Native Kotlin | This framework | Flutter (release) | gpui-mobile (release) |
-| --- | --- | --- | --- | --- |
-| Just launched: total PSS | 114 MB | 131 MB | 183 MB | 213 MB |
-| Settled: total PSS | 111 MB | 102 MB | 174 MB | 239 MB |
-| Settled: graphics | 50 MB | 37.5 MB | 77 MB | 132 MB |
-| Settled: GPU memory | 95 MB | 82 MB | 132 MB | 183 MB |
-| Settled: native heap | 12 MB | 14 MB | 29 MB | 75 MB |
-| Background: total PSS | 68 MB | 69 MB | 112 MB | 195 MB (graphics 87 MB kept) |
-| Flinging the list: CPU | 69% of one core | 58% | 81% | 60% |
-| Idle CPU | not measured | 0 | about 2% (16 ticks in 8 s, measured while dumps ran) | not measured |
-| Battery, app CPU, 1 min fling + 1 min idle | 1.16 mAh | 0.85 mAh | 0.96 mAh | 0.97 mAh |
-| Release size for one phone (arm64) | 21 KB | about 4.2 MB | 14.8 MB | 6.5 MB |
+| Measure | Native Kotlin | This framework | Flutter (release) |
+| --- | --- | --- | --- |
+| Just launched: total PSS | 114 MB | 131 MB | 183 MB |
+| Settled: total PSS | 111 MB | 102 MB | 174 MB |
+| Settled: graphics | 50 MB | 37.5 MB | 77 MB |
+| Settled: GPU memory | 95 MB | 82 MB | 132 MB |
+| Settled: native heap | 12 MB | 14 MB | 29 MB |
+| Background: total PSS | 68 MB | 69 MB | 112 MB |
+| Flinging the list: CPU | 69% of one core | 58% | 81% |
+| Idle CPU | not measured | 0 | about 2% (16 ticks in 8 s, measured while dumps ran) |
+| Battery, app CPU, 1 min fling + 1 min idle | 1.16 mAh | 0.85 mAh | 0.96 mAh |
+| Release size for one phone (arm64) | 21 KB | about 4.2 MB | 14.8 MB |
 
 React Native was not measured on this phone.
 
-The newest figures for this framework (P2 Task 8, 2026-11-15, same phone and method): settled total PSS 99.3–104.1 MB, graphics 37.5 MB, GPU memory 82.4 MB, just launched 134–137 MB, release size about 4.84 MB.
+The newest figures for this framework (P2 Task 8, 2026-11-15, same phone and method): settled total PSS 99.3–104.1 MB, graphics 37.5 MB, GPU memory 82.4 MB, just launched 134–137 MB, release size 4.84 MB. The gallery has grown since, with more pages and 36 photos: 10.34 MB on 2026-12-26 ([app size](../benchmarks/results/android/2026-12-26-app-size.md)).
 
-What this test does not show: one simple list app on one phone; no complex or text-heavy screens; one or a few runs per number; gpui-mobile's fling physics is its own, so the same swipes may scroll a different distance. Start-up time was recorded only for some apps (ours: cold start 560 ms with cleared data, warm start 176 ms; gpui-mobile: 0.28 s), with different methods, so it is not compared.
+What this test does not show: one simple list app on one phone; no complex or text-heavy screens; one or a few runs per number; no raw rows to check them by. Start-up time was recorded only for some apps (ours: cold start 560 ms with cleared data, warm start 176 ms), with different methods, so it is not compared.
 
 ## Supported platforms and versions
 
 | Item | Value | Where it is set |
 | --- | --- | --- |
 | Android | API 30 (Android 11) and later; built against API 36 | `minSdk = 30`, `compileSdk = 36`, `targetSdk = 36` in `android/gallery/build.gradle.kts` |
-| GPU | Android, Linux and Windows: Vulkan (1.1 on Android; a newer version is used when present: the test phone reports `vulkan=1.3`). iPhone and Mac: Metal. No fallback renderer: the OpenGL fallback (D-RENDER-05) is not scheduled since 2026-11-19 | `uses-feature android.hardware.vulkan.version 0x401000` in the Android manifest; `crates/framebind-render` |
+| GPU | Windows: Direct3D 11 on the GPU, then Vulkan, then Direct3D 11 on the CPU. Android and Linux: Vulkan (1.1 on Android; a newer version is used when present: the test phone reports `vulkan=1.3`). iPhone and Mac: Metal. Outside Windows there is no fallback renderer: the OpenGL fallback (D-RENDER-05) is not scheduled since 2026-11-19 | `uses-feature android.hardware.vulkan.version 0x401000` in the Android manifest; `crates/framebind-render` |
 | ABIs | `arm64-v8a`, `x86_64` | `abiFilters` and `scripts/build-android.sh` |
 | Rust | 1.101.0, targets `aarch64-linux-android` and `x86_64-linux-android` | `rust-toolchain.toml`; `rust-version = "1.101"` in `Cargo.toml` |
 | Android NDK | 30.0.16248370 | `ndkVersion`, `build-android.sh` |
 | JDK | 17 | `compileOptions` in the Gradle files |
 | iPhone | iOS 16 and later, Metal, in Swift and Rust; run on two Firebase Test Lab iPhones by scripted tests, and on a Mac through Mac Catalyst; not measured | `apple/FramebindHost`, `crates/framebind-apple`, `scripts/build-apple.sh` |
 | Mac | macOS 14 and later on Apple silicon, Metal, a native AppKit app | the same; `build-apple.sh mac` |
-| Linux | Wayland, Vulkan; in progress. X11 follows in a 0.1.x release | `crates/framebind-linux`; an app is built with `framebind build linux`, the gallery with `scripts/build-desktop.sh` |
-| Windows | Windows 10 version 1809 and later, Vulkan, with Direct3D 11 to come; in progress | `crates/framebind-windows`; an app is built with `framebind build windows`, which ran on GitHub's Windows machine only |
+| Linux | Wayland, Vulkan; no screen reader support; run with a test display and a software driver only. X11 follows in a 0.1.x release | `crates/framebind-linux`; an app is built with `framebind build linux`, the gallery with `scripts/build-desktop.sh` |
+| Windows | Windows 10 version 1809 and later, Direct3D 11, else Vulkan; no screen reader support; run on GitHub's Windows Server only, with software drivers | `crates/framebind-windows`; an app is built with `framebind build windows` |
 
 Web is not a target. Each platform's dependencies stay out of every other platform's build: Apple-only crates are never compiled for Android, and the Vulkan crate (`ash`) is not in an iOS build; `scripts/check-target-deps.sh` proves it for each target ([`decisions.md`](decisions.md#d-scope-11)). The platform-neutral parts of a host are in the crate `framebind-host`, which every host uses.
 
@@ -224,7 +227,7 @@ Web is not a target. Each platform's dependencies stay out of every other platfo
 
 | Crate | What it is |
 | --- | --- |
-| `framebind-render` | The display list (`Scene`), its instance types, and the Vulkan and Metal backends. |
+| `framebind-render` | The display list (`Scene`), its instance types, and the Vulkan, Metal and Direct3D 11 backends. |
 | `framebind-layout` | A flexbox subset in dp, with wrapping rows. |
 | `framebind-text` | Fonts, shaping, line breaking, rasterising, the glyph atlas, the editing buffer, icons. |
 | `framebind-core` | Signals and scopes, the element tree, layout and paint walks, gestures, animation, accessibility, the canvas, the plugin channel. |
@@ -246,10 +249,10 @@ Dependencies point one way: `framebind-widgets` → `framebind-core` → `frameb
 
 ## What it does not do
 
-- Run on every platform equally well yet: Linux and Windows have no accessibility, Windows has no text input service, and nothing outside Android is measured ([status](status.md#platforms)). Web is not a target.
+- Run on every platform equally well yet: Linux and Windows have no screen reader support, neither has run on a real graphics card, and nothing outside Android is measured ([status](status.md#platforms)). Web is not a target.
 - Decode a picture file on Linux or Windows (the Android, iPhone and Mac hosts do), embed native views, or offer date and time pickers.
 - Lay out right to left (planned: tier 2; the layout API's start and end names are built), or translate its built-in strings.
-- Follow the system's setting for less motion on the iPhone, the Mac or Windows (it does on Android and Linux).
+- Follow the system's setting for less motion on the iPhone or the Mac (it does on Android, Linux and Windows).
 - Hot reload (fast restart first, then an attempt after a feasibility spike), or offer developer tools beyond a frame statistics log line.
 - Let an app ship its own font (planned as an opt-in).
 - Fill other apps' forms as an autofill provider (a package, planned in tier 2), or offer a new password to one for saving (a field with an autofill hint is filled on Android and on the iPhone; built, not checked on a device).

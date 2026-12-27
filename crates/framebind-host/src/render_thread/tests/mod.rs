@@ -138,7 +138,7 @@ fn replaced_packet_keeps_its_uploads() {
     rt.stop();
 }
 
-/// Maintainer's phone (2026-11-10): after a rotation the gallery stayed stretched,
+/// Seen on a phone (2026-11-10): after a rotation the gallery stayed stretched,
 /// because the one frame drawn went to a swapchain of the old size and nothing else was
 /// drawn while idle.
 #[test]

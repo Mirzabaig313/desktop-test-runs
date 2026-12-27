@@ -3,7 +3,7 @@ import Foundation
 /// The gallery's and the widgets' Rust source read as text, so a test can fail when a value the
 /// twin copies changes there.
 
-/// `path` (relative to framebind/), found by walking up from this file.
+/// `path` (relative to the repository's root), found by walking up from this file.
 func rustSource(_ path: String) throws -> String {
     var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     while dir.path != "/" {

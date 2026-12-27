@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the gallery as a Mac Catalyst app (the Rust static library, the Swift shell, the app
 # bundle under target/apple/catalyst/, and the checks on each), as a native Mac app, as an iPhone
-# .ipa, or as a simulator .app in a zip. Run it from any folder; it works in framebind/. Every tool runs with
+# .ipa, or as a simulator .app in a zip. Run it from any folder; it works in the repository's root. Every tool runs with
 # DEVELOPER_DIR (the environment's, else Xcode-beta's) and CARGO_INCREMENTAL=0, and none changes
 # the machine's selected Xcode.
 # Usage: build-apple.sh catalyst [--check] [--release] [--codegen forge|llvm] [--assets <dir>] [--lab-https-ca <pem>]
@@ -56,7 +56,7 @@
 # first of them the script runs scripts/forge-pin.sh check (its output in forge-pin.log in the
 # route's log folder; a failure exits 2). Each such call gets RUSTC_WRAPPER,
 # FRAMEBIND_FORGE_PLUGIN (FORGE_HOME, else ~/.forge, and the pin's plugin line),
-# CARGO_PROFILE_RELEASE_LTO=false and CARGO_TARGET_DIR=framebind/target/forge, whatever the
+# CARGO_PROFILE_RELEASE_LTO=false and CARGO_TARGET_DIR=target/forge, whatever the
 # caller's, and none of the inherited variables whose names start with FORGE_ or __FORGE_, nor
 # RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, CARGO_TARGET_<triple>_RUSTFLAGS or
 # RUSTC_WORKSPACE_WRAPPER: they change the code forge writes. No other call sees these variables
@@ -88,7 +88,7 @@
 # ad-hoc signature and the platform (2, or 7 for each slice) and minimum version (16.0) check.
 # Each clears only its own folder, where its logs are.
 # The Rust library is read from cargo's target folder (CARGO_TARGET_DIR, else target/), a forge one
-# from target/forge/; the bundle and the logs stay in framebind/target/apple/catalyst/.
+# from target/forge/; the bundle and the logs stay in target/apple/catalyst/.
 # Steps: 1 SDK path, 2 the Rust library for aarch64-apple-ios-macabi, 3 every name the header
 # declares is defined in it (nm), 4 swiftc, 5 the bundle and its ad-hoc signature, 6 the
 # executable's platform (6) and minimum version (16.0) (otool -l), 7 with --check the run,
@@ -200,7 +200,7 @@ while [ $# -gt 0 ]; do
       ;;
     --assets)
       if [ -n "$assets_dir" ] || [ $# -lt 2 ] || [ "$twin_route" = 1 ] || [ ! -d "$2" ]; then usage; fi
-      # Resolved before the script moves to framebind/, so a relative folder is the caller's.
+      # Resolved before the script moves to the repository's root, so a relative folder is the caller's.
       assets_dir="$(cd -- "$2" && pwd)" || usage
       shift
       ;;
@@ -268,7 +268,7 @@ fi
 shell_dir="apple/FramebindHost/Sources/FramebindHost"
 ffi_dir="$framebind_dir/apple/FramebindHost/Sources/FramebindHostFFI/include"
 header="$ffi_dir/framebind_host.h"
-# The bundle and the logs stay in framebind/target/apple/ whatever CARGO_TARGET_DIR is.
+# The bundle and the logs stay in target/apple/ whatever CARGO_TARGET_DIR is.
 rel_out="target/apple/catalyst"
 out_dir="${framebind_dir:?}/$rel_out"
 bundle="$out_dir/Framebind Gallery.app"
@@ -376,7 +376,7 @@ add_builder_folder() {
     builder_names+=("$name")
   fi
 }
-# The repository is the git checkout that holds framebind/, else framebind/ itself.
+# The repository is the git checkout that holds this workspace, else the workspace itself.
 repo_dir="$(git -C "$framebind_dir" rev-parse --show-toplevel 2>/dev/null)" || repo_dir="$framebind_dir"
 find_builder_folders() {
   local target_dir="${CARGO_TARGET_DIR:-target}"
@@ -659,7 +659,7 @@ check_launch_symbols() {
   done
 }
 
-# Empties and makes the folder of a route ($1, relative to framebind/; the other arguments are more
+# Empties and makes the folder of a route ($1, relative to the repository's root; the other arguments are more
 # paths to remove) and sets rel_out and out_dir to it. The catalyst route does not use it: its
 # folder also holds the twin's, so it removes only its own bundle and logs.
 clear_route_folder() {
@@ -778,7 +778,7 @@ source "$framebind_dir/plugins/live-update/apple/swift/build-live-activity.sh"
 # What keeps the repository's path out of Swift code: #file is the module and the file's name, in the
 # text of a fatalError too, and debug information has the neutral name. A debug build also writes a
 # source's path as swiftc was given it into the checks of an actor, which neither flag changes, so the
-# sources go to it as paths from framebind/, where it runs.
+# sources go to it as paths from the repository's root, where it runs.
 swift_path_flags=(-enable-upcoming-feature ConciseMagicFile)
 for index in "${!builder_folders[@]}"; do
   if [ "${builder_names[index]}" = /src ]; then
@@ -909,7 +909,7 @@ add_icon() {
   echo "ok icon"
 }
 
-# The Info.plist of an iPhone-family bundle ($1): the plist $3 (relative to framebind/) with the
+# The Info.plist of an iPhone-family bundle ($1): the plist $3 (relative to the repository's root) with the
 # keys of ios_plist_keys set (with the values of sim_plist_overrides for the simulator), then, when $4
 # is gallery, the icon, the Live Activities key and a measure build's version, and a plutil -lint. $2 is the platform, iphoneos or iphonesimulator.
 write_iphone_plist() {

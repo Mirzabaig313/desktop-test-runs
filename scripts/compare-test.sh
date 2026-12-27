@@ -187,9 +187,9 @@ adb() {
     "shell pidof "*) echo 8424 ;;
     "shell cat /proc/uptime /proc/8424/stat") fake_proc ;;
     "shell dumpsys meminfo 1 | head -n 2") fake_clock ;;
-    "shell date '+%m-%d %H:%M:%S.000'") echo "11-16 16:57:13.000" ;;
-    "logcat -d -T 11-16 16:57:13.000 -s Framebind:I") command cat "$FAKE_LOGCAT" ;;
-    "logcat -d -T 11-16 16:57:13.000 -s ComposeTwin:I") command cat "$FAKE_TWIN_LOGCAT" ;;
+    "shell date '+%m-%d %H:%M:%S.000'") echo "11-16 02:11:34.000" ;;
+    "logcat -d -T 11-16 02:11:34.000 -s Framebind:I") command cat "$FAKE_LOGCAT" ;;
+    "logcat -d -T 11-16 02:11:34.000 -s ComposeTwin:I") command cat "$FAKE_TWIN_LOGCAT" ;;
     "shell dumpsys gfxinfo "*) command cat "$FAKE_GFXINFO" ;;
     "devices") printf 'List of devices attached\nA1\tdevice\n' ;;
     "shell getprop debug.framebind.renderer") command cat "$work/renderer" 2>/dev/null || true ;;
@@ -1203,7 +1203,7 @@ setn clock4 8000
 use_app compose
 run_scenario page:images compose 1
 check images-compose-launch "$(grep -c "^shell am start -W -n $(app_pkg compose)/.MainActivity --es open images\$" "$work/log") $(grep -c 'setprop\|getprop debug.framebind' "$work/log" || true) $(inputs_sent)" "1 0 10"
-check images-compose-log-read "$(grep -c '^logcat -d -T 11-16 16:57:13.000 -s ComposeTwin:I$' "$work/log") $(grep -c 'Framebind:I' "$work/log" || true)" "1 0"
+check images-compose-log-read "$(grep -c '^logcat -d -T 11-16 02:11:34.000 -s ComposeTwin:I$' "$work/log") $(grep -c 'Framebind:I' "$work/log" || true)" "1 0"
 check images-compose-rows "$(awk -F '\t' '$2 == "compose" && $6 ~ /^images_/ { printf "%s=%s ", $6, $7 }' "$RAW")" \
   "images_lines=3 images_decodes=40 images_evictions=3 images_decode_p50_us=4000 images_decode_p95_us=9500 images_bytes_held_max=6291456 "
 
@@ -1392,7 +1392,7 @@ GALLERY_STAGE=picture_atlas=1
 check arm-ignored-stops "$(status run_scenario page:images gallery 1 2>"$work/refused") $(grep -c 'the gallery ignored its renderer switch picture_atlas=1' "$work/refused") $(grep -c 'input swipe' "$work/log" || true) $(wc -l <"$RAW" | tr -d ' ')|$(command cat "$work/renderer")" "no 1 0 0|"
 # The same log with no switch: nothing is read at the start, and the run goes on.
 GALLERY_STAGE=""
-check arm-plain-not-checked "$(status check_stage_applied "11-16 16:57:13.000")" yes
+check arm-plain-not-checked "$(status check_stage_applied "11-16 02:11:34.000")" yes
 FAKE_LOGCAT="$saved_logcat"
 
 # page:sheets and page:transition (2026-11-30): the other two heavy screens. The gallery opens on

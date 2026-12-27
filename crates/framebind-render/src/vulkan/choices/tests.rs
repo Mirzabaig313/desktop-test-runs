@@ -100,7 +100,7 @@ fn a_position_opt_out_turns_default_clamp_off() {
     assert!(!plan.make && !plan.draw);
     assert!(!clamped_warning(choices.clamped_clip, plan, false));
     // Stage 1 follows stage 0b out silently, but stage 2 does not: at its default it is off and
-    // counts its own warning once (the maintainer, 2026-11-30), and so when chosen `On`.
+    // counts its own warning once, and so when chosen `On`.
     for choice in [StageChoice::Default, StageChoice::On] {
         let with_opaque = opted_out.with_stage(OPAQUE, choice);
         assert!(!opaque_path_choice(&with_opaque), "{choice:?}");
@@ -442,7 +442,7 @@ fn opaque_path_needs_clamped_clip() {
             "{config:?}"
         );
         // The stage without them is not used and counted once, at its default and chosen `On`
-        // alike (the maintainer, 2026-11-30).
+        // alike.
         assert_eq!(
             opaque_stage_needs_clamped_clip(&config),
             opaque && !stage_one,

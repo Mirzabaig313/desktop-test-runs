@@ -13,7 +13,7 @@ mod version;
 use support::TempFolder;
 use version::pin;
 
-/// The framework's root folder (`framebind/`), two folders above this crate.
+/// The framework's root folder, two folders above this crate.
 fn framework_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }

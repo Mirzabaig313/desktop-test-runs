@@ -1,6 +1,6 @@
-//! Whether a crash may write the process's memory to disk: a core dump holds the master password,
-//! the keys and the open notes, stays after the app is gone, and other programs of the user can
-//! read it.
+//! Whether a crash may write the process's memory to disk: a core dump holds whatever the app
+//! has in memory, passwords and keys among them, stays after the app is gone, and other programs
+//! of the user can read it.
 //!
 //! A release build turns dumps off first thing ([`turn_off`]), before the app is built:
 //!

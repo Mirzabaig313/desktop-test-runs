@@ -7,8 +7,8 @@
 #
 #   scripts/forge-test-host.sh
 #
-# Run from any folder; it works in framebind/. The build goes to target/forge-host, never to
-# target/'s LLVM folders. On Linux it goes to target/container/forge-host, since framebind/target
+# Run from any folder; it works in the repository's root. The build goes to target/forge-host, never to
+# target/'s LLVM folders. On Linux it goes to target/container/forge-host, since target/
 # in the container is the Mac's, and the Metal step is left out: its test exists on Apple targets. forge runs only by its absolute path in $FORGE_HOME (else ~/.forge):
 # a command named forge on PATH is another program on some machines.
 #

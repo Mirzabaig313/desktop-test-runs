@@ -30,7 +30,7 @@ class ImagesModelTest {
     private val host = FrameworkSource.read("crates/framebind-host/src/statistics/mod.rs")
     private val icons = FrameworkSource.read("crates/framebind-widgets/src/icons/mod.rs")
 
-    /** The folder [path] (relative to framebind/), found by walking up from the working folder. */
+    /** The folder [path] (relative to the repository's root), found by walking up from the working folder. */
     private fun folder(path: String): File {
         var dir: File? = File("").absoluteFile
         while (dir != null) {

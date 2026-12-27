@@ -8,7 +8,7 @@ use crate::Modifiers;
 const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
 
 /// A text painter over the Latin subset of M+ 1p that `framebind-text` keeps for tests, so this
-/// helper adds no use of the font outside `framebind/`; text in other scripts needs a full font.
+/// helper adds no use of the font outside this repository; text in other scripts needs a full font.
 pub(crate) fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }

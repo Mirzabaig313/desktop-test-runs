@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs a command in the Linux container of the desktop checks (Podman; desktop spec section 19.3,
 # D-TEST-14): it builds the image from scripts/desktop/Containerfile (Podman's cache makes a
-# repeat quick), then runs the command in /work, which is framebind/ mounted read-only, under a
+# repeat quick), then runs the command in /work, which is the repository's root mounted read-only, under a
 # headless weston (WAYLAND_DISPLAY=wayland-1) and Xvfb (DISPLAY=:99), with Vulkan on Mesa's
-# lavapipe. Two places are writable: /work/target, which is framebind/target, and the Podman
+# lavapipe. Two places are writable: /work/target, which is target/, and the Podman
 # volume of Cargo's downloads. So nothing in the container changes a source file: cargo runs with
 # --locked, and what a test or a script rewrites on request (UPDATE_SCENE_SET=1,
 # UPDATE_PUBLIC_API=1, check-size.sh --baseline) fails there.
@@ -17,7 +17,7 @@
 # CARGO_INCREMENTAL=0; the crates Cargo downloads stay in the Podman volume framebind-desktop-cargo.
 # TMPDIR, the tests' scratch, is /work/target/container/tmp, emptied before and after the command.
 # FRAMEBIND_RENDERER, when set, is passed in. PODMAN names another podman.
-# Exit codes: the command's own; 2 a pin this script cannot read, Podman missing, framebind/target
+# Exit codes: the command's own; 2 a pin this script cannot read, Podman missing, target/
 # cannot be made, the image build failed, or weston did not start;
 # 64 bad arguments.
 set -euo pipefail

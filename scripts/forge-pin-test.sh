@@ -551,7 +551,7 @@ host_refused "a marker with no plugin hash" "FORGE_OPT_DISABLE=heap2stack" \
   "target/forge-host was built with another forge plugin: delete it, run again"
 host_refused "other flags" "FORGE_OPT_DISABLE=dse,heap2stack plugin_sha256=$plugin_sha" \
   "target/forge-host was built with other flags than FORGE_OPT_DISABLE=heap2stack: delete it, run again"
-# On Linux, in the container, framebind/target is the Mac's: the run has its own folder, and no
+# On Linux, in the container, target/ is the Mac's: the run has its own folder, and no
 # step for the Metal tests, which exist on Apple targets only.
 rm -rf "$work/target"
 cp "$work/scripts/forge/pin.txt" "$linux_pin"

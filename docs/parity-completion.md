@@ -20,13 +20,13 @@ Date: 2026-11-15; updated 2026-11-16. A check of every row of [`flutter-parity.m
 | Who | core / package (ours): an opt-in package the framework team builds and keeps in its repository ("official" and "community" until 2026-11-15) / app |
 | Size | S (one plan task or a few, one or two crates) / M (its own plan, or a design choice) / L (its own spec, new primitives, a dependency or a device check) |
 | Need | all (nearly every app) / many / some / rare |
-| Priority | now (blocks the first-party app's Android v1) / release (before the open-source release) / after / desktop (deferred to the desktop parity map, section 6) |
+| Priority | now (tier 1, before the first release) / release (before the open-source release) / after / desktop (deferred to the desktop parity map, section 6) |
 | Firmness | milestone (tied to a named milestone or "Next") / order (placed relative to other work, no milestone) / listed (named as planned, no order) / idea (a backlog limit line or a mention) |
 | Design | spec (a spec section says how) / short (a few lines say how) / none (a line names it) |
 | Placement flag | `out` (move out of the core, section 7) / `+` (more urgent under the package path) |
 | Tier | The row's tier in roadmap §4.7 (1 now, 2 next, 3 later); "—" for app work and desktop rows |
 
-Short names for documents follow the parity map: R1 to R11 (roadmap items in `2026-11-13-components-plugins-future`), CD §n (`2026-11-13-components-plugins-design`), BL ... (`2026-11-11-mobile-review-backlog`), D-... (`decisions.md`), iOS §n, spec §n. "R-CORE-n" and the like are ids in `roadmap.md`.
+Short names for documents follow the parity map: R1 to R11 (roadmap items in `2026-11-13-components-plugins-future`), CD §n (`2026-11-13-components-plugins-design`), BL ... (the backlog, the list of review findings), D-... (`decisions.md`), iOS §n, spec §n. "R-CORE-n" and the like are ids in `roadmap.md`.
 
 ## 2. Corrections to the parity map
 
@@ -165,7 +165,7 @@ Rows in other statuses that the same deferral touches: the Not planned rows "Pop
 
 | Row (area) | Today's plan | Move to | Reason | What the core must keep or add |
 | --- | --- | --- | --- | --- |
-| Image formats (`dart:ui` codecs) (Rendering and graphics) | R1: decoders in the image work | the platform's own decoders, through the host (decided 2026-11-16, D-RENDER-11); Rust decoders only after the experiment in R-CORE-12 | No decoder ships in the app and the OS keeps them patched; about 0.16 MB of the 5 MB budget is left (spec §4.3) | The decoding interface and the texture primitive, cache and wipe rules |
+| Image formats (`dart:ui` codecs) (Rendering and graphics) | R1: decoders in the image work | the platform's own decoders, through the host (decided 2026-11-16, D-RENDER-11); Rust decoders only after the experiment in R-CORE-12 | No decoder ships in the app and the OS keeps them patched, and a decoder would add to an app size that is past its budget (spec §4.3) | The decoding interface and the texture primitive, cache and wipe rules |
 | Network images and their cache (`Image.network`; `cached_network_image` package) (Rendering and graphics) | R1: "through a plugin" | package (ours) (fetch and disk cache) | The app chooses its transport and hosts (R1); a disk cache is policy | The memory cache and the image widget's loading and error states |
 | Video (`video_player`, first-party package) (Rendering and graphics) | R4 example | package (ours) | Vendor codecs and players vary; roadmap §7 agrees | Embedded native views (R-PKG-8) |
 | `AppBar` (Widgets: Material and Cupertino) | P3, in `framebind-widgets` | package (ours) with R-OFF-7 (differs from roadmap R-CORE-11) | Pure composition of public items: `row`, `text`, `icon_button`, `Role::Heading`, `Navigator::can_pop`, `Env::safe_area` | Nothing new |

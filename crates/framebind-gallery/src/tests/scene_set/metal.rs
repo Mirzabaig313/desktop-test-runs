@@ -27,8 +27,8 @@ const NEAR: u8 = 2;
 const NEAR_TIE_PX: f32 = 1.0 / 256.0;
 
 /// The largest channel difference Metal may show against the CPU reference on any pixel, any
-/// number of pixels at 1 to it. The maintainer set it in the amendment of the first Metal slice
-/// (2026-12-06) and held it on the scene set with no exclusion in D-RENDER-24 (2026-12-07). It
+/// number of pixels at 1 to it. It was set on 2026-12-06 for the first Metal scenes and
+/// holds on the scene set with no exclusion since 2026-12-07 (D-RENDER-24). It
 /// is also the lower edge of the report's top bucket in [`FrameCounts`]. Its twin is
 /// `MAX_METAL_CHANNEL_DELTA` in `framebind-render`'s `src/metal/tests/mod.rs`, which is crate-private
 /// test code; the two change together.
@@ -579,7 +579,7 @@ fn metal_spread_by_scene() -> Result<(), RenderError> {
     Ok(())
 }
 
-/// The frames of one phone size in both themes hold the maintainer's bound (2026-12-07): no
+/// The frames of one phone size in both themes hold the bound of D-RENDER-24: no
 /// pixel more than [`MAX_METAL_CHANNEL_DELTA`] levels from the CPU reference in any channel, on
 /// every frame, with no exclusion. The Poco X8 Pro is the size because it holds the worst cases
 /// the measurement found: a frame of every scene with a tied edge at some size (S2 "scrolled"
@@ -962,7 +962,7 @@ fn raised(image: &Image, by: u8) -> Image {
 
 #[test]
 fn the_bound_allows_four_levels_not_five() {
-    // The literals are the maintainer's bound; the twin of the constant is
+    // The literals are the bound itself; the twin of the constant is
     // `MAX_METAL_CHANNEL_DELTA` in `framebind-render`'s `src/metal/tests/mod.rs`, and the two change
     // together.
     let reference = blank_image(4, 4);

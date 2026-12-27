@@ -55,7 +55,7 @@
              hardwareAccelerated="false": HostActivity draws into the window's own surface
              itself, so Android's renderer would draw nothing; for an accelerated activity the
              system still starts it with a GPU context of its own, which only costs memory
-             (about 10 MB on the maintainer's phone). HostActivity needs it, and fails a
+             (about 10 MB on the test phone). HostActivity needs it, and fails a
              debuggable build's start without it, or without orientation|screenSize|
              smallestScreenSize|screenLayout in configChanges. -->
         <activity

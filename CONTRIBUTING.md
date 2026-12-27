@@ -12,7 +12,7 @@ Thank you for looking at the code. This page is the short way in. [`AGENTS.md`](
 
 ## Set up
 
-Rust comes from `rust-toolchain.toml`. For Android you need the SDK, the NDK, JDK 17 and `cargo-ndk`; for Apple systems, a Mac with Xcode. The exact versions are in [Working on the framework](docs/guides/working-on-the-framework.md#toolchain).
+Rust comes from `rust-toolchain.toml`. For Android you need the SDK, the NDK, JDK 17 and `cargo-ndk`; for Apple systems, a Mac with Xcode. The exact versions, and where the SDK lies on a Mac, Linux and Windows, are in [Working on the framework](docs/guides/working-on-the-framework.md#toolchain). The scripts in `scripts/` need bash: on Windows, Git Bash or WSL. Give the build scripts `--codegen llvm`: without it they ask for forge, a compiler that you do not need ([why](docs/guides/working-on-the-framework.md#build)).
 
 ## Tests first
 

@@ -23,7 +23,7 @@ An app, widget or plugin crate adds `framebind-test` under `[dev-dependencies]` 
 
 ```toml
 [dev-dependencies]
-framebind-test = { path = "../framebind/crates/framebind-test" } # the path or version your project uses
+framebind-test = "=0.1.0" # the version of your other Framebind crates
 ```
 
 `framebind_test::TestApp` owns one `App`, a fake clock and a Latin fixture font, and the crate re-exports `accesskit`, so a test needs no other test dependency. The whole surface is in [`reference/framebind-test.md`](../reference/framebind-test.md). Use it only as a dev-dependency: it carries the font and test code that an app does not need.
@@ -355,7 +355,8 @@ Run all of these from the repository's root before calling a change done (copied
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-# the only check that compiles the cfg(target_os = "android") code:
+# the only check that compiles the cfg(target_os = "android") code (the SDK's folder is a Mac's;
+# Linux: $HOME/Android/Sdk, Windows: %LOCALAPPDATA%\Android\Sdk):
 ANDROID_NDK_HOME="$HOME/Library/Android/sdk/ndk/30.0.16248370" \
   cargo ndk -t arm64-v8a clippy -p framebind-android -p framebind-host -p framebind-render -p framebind-gallery-android --all-targets -- -D warnings
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
@@ -363,7 +364,7 @@ cargo deny check          # licences, bans, sources, advisories (needs the netwo
 for f in scripts/*.sh; do bash -n "$f"; done      # script syntax
 scripts/measure-test.sh   # measure.sh's parsers against sample dumpsys output (no device)
 (cd android && ./gradlew :host:testDebugUnitTest :plugin-demo:testDebugUnitTest)
-scripts/build-android.sh debug
+scripts/build-android.sh debug   # without forge installed: add --codegen llvm
 ```
 
 Then:

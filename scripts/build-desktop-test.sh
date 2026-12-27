@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests build-desktop.sh and desktop/run-container.sh without Cargo, readelf, Podman, a display or
-# a Linux machine. The scripts are copied into a temporary tree laid out as framebind/ is, so their
+# a Linux machine. The scripts are copied into a temporary tree laid out as the repository is, so their
 # log folders are the tree's own. cargo, readelf, podman and the gallery are stubs that log their
 # arguments; the readelf output and the gallery's check lines come from the hand-written files in
 # scripts/fixtures/build-desktop/ (no Linux run has recorded them).
@@ -299,7 +299,7 @@ if [ "$(exec_line "$work/target/my apps/debug/share/applications/dev.framebind.g
   fail "a path with a space is quoted"
 fi
 
-# cargo runs in framebind/, so a relative target folder is below it.
+# cargo runs in the repository's root, so a relative target folder is below it.
 (cd "$work" && CARGO_TARGET_DIR=rel run linux)
 if [ "$(exec_line "$fb/rel/debug/share/applications/dev.framebind.gallery.desktop")" != \
   "$fb/rel/debug/framebind-gallery-desktop" ]; then

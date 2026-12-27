@@ -1,9 +1,9 @@
 # framebind-widgets
 
-The theme tokens and the basic widgets of Framebind, a Rust GPU UI framework: text, row, column,
-card, button, spacer, divider, text fields, the scroll view, the virtual list and swipe rows, the
-icon and icon button, the spinner and progress bar, the dialog and the snackbar, and the bundled
-icons.
+The theme tokens and the widgets of Framebind, a Rust GPU UI framework: text, row, column, card,
+buttons, text fields, checkbox, radio, switch and slider, chips and the segmented control, the tab
+bar, top bar and sidebar, the scroll view, the virtual list, grids and swipe rows, icons and
+images, the spinner and progress bar, the dialog and the snackbar, and the bundled icons.
 
 Widgets are built with chained methods and take theme roles, never raw values. Colours are
 resolved inside bindings from the installed look, the app's dark setting, density and display

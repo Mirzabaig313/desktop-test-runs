@@ -194,7 +194,7 @@ fn route(named: Key, mods: Mods, field: FieldState) -> Route {
     }
     if named == Key::Escape && matches!(field, FieldState::Focused | FieldState::FocusedBare) {
         // Escape leaves a focused field where it is: it cancels an input method's composition
-        // (that case is passed on above) and otherwise does nothing (maintainer, 2026-12-08).
+        // (that case is passed on above) and otherwise does nothing.
         return Route::PassOn;
     }
     Route::App(named, mods.for_app(false))
