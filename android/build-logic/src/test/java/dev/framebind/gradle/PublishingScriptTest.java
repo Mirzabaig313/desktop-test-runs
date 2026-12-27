@@ -7,8 +7,12 @@ import static org.junit.Assert.assertTrue;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
 import org.junit.Before;
@@ -20,9 +24,10 @@ import org.junit.rules.TemporaryFolder;
  * The shared release script ({@code android/gradle/publishing.gradle.kts}) that {@code :host},
  * {@code :plugin-https} and the Gradle plugin apply: the version from the Cargo workspace, the
  * group, the POM fields Maven Central asks for, the repository URL property, the plugin's website
- * and VCS URL, and signing only from keys outside the repository. Each case builds a small Java
- * library in a folder laid out as {@code framebind/android/<module>}, offline, publishing into its
- * own local repository; the cases of a module three folders deep add
+ * and VCS URL, the staging repository, and signing only from keys outside the repository. Each case
+ * builds a small Java library or Gradle plugin in a folder laid out as
+ * {@code framebind/android/<module>}, offline, publishing into its own local repository or the
+ * module's staging repository; the cases of a module three folders deep add
  * {@code framebind/plugins/deep/android}, laid out as a plugin's Kotlin half is.
  */
 public class PublishingScriptTest {
@@ -56,8 +61,19 @@ public class PublishingScriptTest {
                 "    pom { name.set(\"Fixture\"); description.set(\"A fixture library.\") }",
                 "} } }",
                 ""));
+        writePlugin("");
+    }
+
+    /**
+     * Writes the module {@code :plugin}, a Gradle plugin that is published and names no
+     * {@code signing}, as build-logic does.
+     *
+     * @param beforeScript a line before the one that applies the shared script
+     */
+    private void writePlugin(String beforeScript) throws IOException {
         write(android, "plugin/build.gradle.kts", String.join("\n",
-                "plugins { `java-gradle-plugin` }",
+                "plugins { `java-gradle-plugin`; `maven-publish` }",
+                beforeScript,
                 "apply(from = \"" + script() + "\")",
                 "gradlePlugin { plugins { create(\"fixture\") {",
                 "    id = \"dev.framebind.fixture\"",
@@ -92,6 +108,46 @@ public class PublishingScriptTest {
                 "    pom { name.set(\"Deep\"); description.set(\"A fixture three deep.\") }",
                 "} } }",
                 ""));
+    }
+
+    /**
+     * Leaves {@code :plugin} the only module, so nothing but it can refuse a build: Gradle
+     * configures every module, and {@code :lib} applies {@code signing} itself.
+     */
+    private void keepOnlyThePlugin() throws IOException {
+        write(android, "settings.gradle.kts",
+                "rootProject.name = \"fixture\"\ninclude(\":plugin\")\n");
+    }
+
+    private File staging() {
+        return new File(android, "plugin/build/staging-repo");
+    }
+
+    /**
+     * The files below {@code folder}, as sorted paths with {@code /}, without
+     * {@code maven-metadata.xml} and its checksums.
+     */
+    private static TreeSet<String> filesOf(File folder) throws IOException {
+        try (Stream<Path> files = Files.walk(folder.toPath())) {
+            return files.filter(Files::isRegularFile)
+                    .map(file -> folder.toPath().relativize(file).toString().replace('\\', '/'))
+                    .filter(name -> !name.contains("maven-metadata.xml"))
+                    .collect(Collectors.toCollection(TreeSet::new));
+        }
+    }
+
+    /** Asserts that {@code folder} holds the fixture plugin and its marker, unsigned. */
+    private static void assertHoldsThePlugin(File folder) throws IOException {
+        String jar = "dev/framebind/plugin/" + VERSION + "/plugin-" + VERSION;
+        String marker = "dev/framebind/fixture/dev.framebind.fixture.gradle.plugin/" + VERSION
+                + "/dev.framebind.fixture.gradle.plugin-" + VERSION;
+        TreeSet<String> expected = new TreeSet<>();
+        for (String file : List.of(jar + ".jar", jar + ".module", jar + ".pom", marker + ".pom")) {
+            for (String suffix : List.of("", ".md5", ".sha1", ".sha256", ".sha512")) {
+                expected.add(file + suffix);
+            }
+        }
+        assertEquals(expected, filesOf(folder));
     }
 
     private static String script() {
@@ -193,6 +249,71 @@ public class PublishingScriptTest {
         assertTrue(result.getOutput(), result.getOutput().contains(
                 "framebind.sign: true, but neither signingKey nor signing.gnupg.keyName is set;"
                         + " set the key in ~/.gradle/gradle.properties or the environment"));
+    }
+
+    @Test
+    public void aPluginAndItsMarkerAreStagedUnsigned() throws IOException {
+        write(staging(), "dev/framebind/plugin/0.0.1/plugin-0.0.1.jar", "of an earlier publish");
+        // Fake, non-secret values: signing with either would fail or start gpg.
+        runner(":plugin:publishAllPublicationsToStagingRepository",
+                "-PsigningKey=not-a-key",
+                "-Psigning.gnupg.keyName=not-a-key-name").build();
+        assertHoldsThePlugin(staging());
+    }
+
+    @Test
+    public void theStagingFolderStaysWhereTheBuildFolderMoves() throws IOException {
+        writePlugin("layout.buildDirectory.set(layout.projectDirectory.dir(\"build/by-root/1\"))");
+        runner(":plugin:publishAllPublicationsToStagingRepository",
+                ":plugin:publishAllPublicationsToUnitTestRepository").build();
+        assertHoldsThePlugin(staging());
+        assertHoldsThePlugin(new File(android, "plugin/build/by-root/1/unit-test-repo"));
+    }
+
+    @Test
+    public void theReleaseSwitchWithoutAKeyRefusesThePlugin() throws IOException {
+        keepOnlyThePlugin();
+        BuildResult result = runner(":plugin:publishAllPublicationsToStagingRepository",
+                "-Pframebind.sign=true").buildAndFail();
+        assertTrue(result.getOutput(), result.getOutput().contains(
+                "framebind.sign: true, but neither signingKey nor signing.gnupg.keyName is set"));
+        assertFalse(staging().exists());
+    }
+
+    /** Build-logic is an included build of the root the release is run from. */
+    @Test
+    public void theReleaseSwitchReachesAnIncludedBuild() throws IOException {
+        keepOnlyThePlugin();
+        File consumer = new File(framebind.getParentFile(), "consumer");
+        write(consumer, "settings.gradle.kts",
+                "pluginManagement { includeBuild(\"../framebind/android\") }\n"
+                        + "rootProject.name = \"consumer\"\n");
+        BuildResult result = runner(":android:plugin:publishAllPublicationsToStagingRepository",
+                "-Pframebind.sign=true").withProjectDir(consumer).buildAndFail();
+        assertTrue(result.getOutput(), result.getOutput().contains(
+                "framebind.sign: true, but neither signingKey nor signing.gnupg.keyName is set"));
+        assertFalse(staging().exists());
+    }
+
+    /**
+     * With the switch and a key both publications have a signing task. A dry run: no key exists
+     * for a test, and nothing is signed. The key is named for gpg, which only a signing task
+     * starts; Gradle reads one given in memory as soon as the project is configured.
+     */
+    @Test
+    public void theReleaseSwitchSignsThePluginAndItsMarker() throws IOException {
+        keepOnlyThePlugin();
+        String output = GradleFixture.testKit().withProjectDir(android).withArguments(
+                "--offline",
+                "--stacktrace",
+                "--dry-run",
+                ":plugin:publishAllPublicationsToStagingRepository",
+                "-Pframebind.sign=true",
+                "-Psigning.gnupg.keyName=not-a-key-name").build().getOutput();
+        assertTrue(output, output.contains(":plugin:signPluginMavenPublication SKIPPED"));
+        assertTrue(output, output.contains(
+                ":plugin:signFixturePluginMarkerMavenPublication SKIPPED"));
+        assertTrue(output, output.contains(":plugin:checkSecretProperties SKIPPED"));
     }
 
     /** Publishes with {@code line} in the root {@code gradle.properties}: refused, no value. */

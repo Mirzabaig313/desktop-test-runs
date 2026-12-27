@@ -55,6 +55,12 @@
 //! ([`WindowClient::clipboard_answers`]). Its messages (`WM_RENDERFORMAT`,
 //! `WM_RENDERALLFORMATS`, `WM_DESTROYCLIPBOARD`) and its timer never reach the client.
 //!
+//! **The text services** (`crate::tsf`) reach the app through the client's
+//! [`WindowClient::text_store`], which the state runs with the client free; their own calls,
+//! which call the store back, are made once the client returned
+//! ([`WindowClient::take_text_work`]), and a key is offered to them before the client hears of
+//! it.
+//!
 //! **The background** before the first frame is the app's page colour ([`WindowClient::background`]),
 //! painted in `WM_ERASEBKGND`; once a frame was presented the window paints nothing of its own.
 //!
@@ -73,12 +79,15 @@
 //! Not here: the window's icon.
 
 use framebind_core::Cursor;
+use framebind_host::host::HostCore;
 use framebind_host::host::viewport::Viewport;
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
 
 use crate::background::AppMove;
 use crate::clipboard::requests::{ClipAnswers, ClipRequests};
+use crate::tsf::store::TextStore;
+use crate::tsf::{TextWork, TsfFocus};
 
 pub(crate) mod adapter;
 mod cursor;
@@ -273,6 +282,33 @@ pub(crate) trait WindowClient {
     fn clipboard_answers(&mut self, answers: ClipAnswers, now_ns: i64) -> Answer {
         drop((answers, now_ns));
         Answer::new(NextWake::Unchanged, WindowAsk::Nothing)
+    }
+
+    /// One method of the text store at `now_ns` (`crate::tsf::methods`): `body` gets the app's
+    /// core and the store's bookkeeping and says whether a frame is wanted; the answer is what
+    /// wakes the app next. It makes no call that can send the window a message. `None` with no
+    /// app, and `body` is not run.
+    fn text_store(
+        &mut self,
+        body: &mut dyn FnMut(&mut HostCore, &mut TextStore) -> bool,
+        now_ns: i64,
+    ) -> Option<Answer> {
+        let _ = (body, now_ns);
+        None
+    }
+
+    /// Where the app's requests point the text services now (`crate::tsf::store::TextStore`),
+    /// which the window compares with what it told them before it offers a key. Nothing by
+    /// default.
+    fn text_focus(&self) -> TsfFocus {
+        TsfFocus::Nothing
+    }
+
+    /// The text services' work the app's calls left, taken (`crate::tsf::TextWork`); `moved`
+    /// says the window moved on the screen since the last take. None by default.
+    fn take_text_work(&mut self, moved: bool) -> TextWork {
+        let _ = moved;
+        TextWork::default()
     }
 
     /// The window goes: stops the render thread, drops every backend that draws into the window,

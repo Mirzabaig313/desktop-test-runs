@@ -259,7 +259,7 @@ pub struct Env {
     pub secret_copies: Signal<bool>,
     /// Whether a text field shows a round handle under its caret after a tap, as Android does, true
     /// at start. The host of a platform that shows none for a plain caret (an iPhone, a Mac) sets it
-    /// false; the two handles of a selection show either way. Set with
+    /// false; the two handles of a finger's selection show either way. Set with
     /// [`App::set_caret_handle`](crate::App::set_caret_handle).
     pub caret_handle: Signal<bool>,
     /// How close together a look sets its controls, [`Density::Touch`] at start. Set with
@@ -354,6 +354,19 @@ pub struct Env {
     /// masks itself again when the press lands outside its field
     /// ([`BuildCx::within`] tells).
     pub press: Signal<Option<ElementId>>,
+    /// Whether the user last acted with a finger or a pen: true after a press of one, false after
+    /// a mouse's or a trackpad's press (its primary or its secondary button) and after a hardware
+    /// key. It is written before [`Env::press`] and before the handlers of the press or the key run
+    /// ([`BuildCx::on_down`]'s among them), only when it changes; what reads it runs with the app's
+    /// next flush, which a key that nothing takes does not make. A hover, a wheel, a soft keyboard's
+    /// key or edit and an accessibility action leave it as it is. At start and after each change of
+    /// [`Env::density`], until the next press or key, it is what the density says: true at
+    /// [`Density::Touch`].
+    ///
+    /// A widget reads it to show touch tools (a text field's selection handles) to a finger only. It
+    /// says nothing of the pointer that hovers now, which may be another. A trackpad on Android
+    /// counts as a finger, as the system reports it.
+    pub touch_input: Signal<bool>,
 }
 
 /// Creates elements in the current scope and binds their properties.

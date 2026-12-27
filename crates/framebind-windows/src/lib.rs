@@ -11,6 +11,8 @@
 //!   (`window::adapter`, over the desktop driver). Its module docs describe the seam
 //!   (`WindowClient`), and which calls of Windows run the window procedure;
 //! - `input` is the shell's input beside the driver;
+//! - `tsf` is text input through the Text Services Framework: the text store's bookkeeping and
+//!   methods, the focus with secure entry, and the keys offered to the text services;
 //! - `held_backend` is the backend the close drops on the render thread before it joins it;
 //! - `event_loop` is the one wait over the wake event, the deadline timer and the messages, and
 //!   `wake` the latch that makes several wakes one;
@@ -38,8 +40,8 @@
 //! `unsafe_code` is denied at the crate root. The items of the Win32 surface (`surface`) allow it
 //! on themselves, with the reason, and so do the modules that call Windows: `window::win32`,
 //! `event_loop::waits`, `vsync::clock`, of `fonts` `direct_write`, `probe_text` and `files`,
-//! `log_sink::output`, `start::win32`, `clipboard::win32`, `security::win32` and
-//! `settings::win32`.
+//! `log_sink::output`, `start::win32`, `clipboard::win32`, `security::win32`,
+//! `settings::win32` and `tsf::win32`.
 
 #![deny(unsafe_code)]
 
@@ -130,12 +132,13 @@ mod start;
 )]
 mod surface;
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the input messages' parts wait for the window's input; on another target the \
-                  Windows start is not built"
-    )
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
+)]
+mod tsf;
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
 )]
 mod tsf_map;
 #[cfg_attr(

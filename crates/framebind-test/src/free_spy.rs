@@ -69,7 +69,7 @@ unsafe fn scan(ptr: *const u8, size: usize) {
 // shorter size and a free, through those same methods. The scan only reads the block about to
 // be freed and touches const-initialised thread-locals, so it never allocates and never unwinds.
 unsafe impl GlobalAlloc for FreeSpy {
-    /// Zeroed, so what [`scan`] finds in a block was written while the block was in use. A block
+    /// Zeroed, so what the scan finds in a block was written while the block was in use. A block
     /// at an address that held the marker before, freed with nobody watching, would else be
     /// counted for the bytes its new owner never wrote.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {

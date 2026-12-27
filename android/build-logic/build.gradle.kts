@@ -6,6 +6,8 @@ plugins {
     `java-gradle-plugin`
     // Publishes the plugin and its marker to the Gradle Plugin Portal (D-OSS-18), with sources
     // and javadoc JARs; it applies maven-publish. The one plugin this build takes from the portal.
+    // The same two publications go to Maven Central. `signing` is not named here: this plugin would
+    // then sign in every build, so publishing.gradle.kts applies it with -Pframebind.sign=true.
     id("com.gradle.plugin-publish") version "2.2.1"
 }
 
@@ -103,7 +105,19 @@ publishing {
     }
 }
 
-// Group, version, the shared POM fields, and the plugin's website and VCS URL.
+// One build folder per consuming root. Two roots (the gallery's and an app's) that compile a
+// changed build-logic at the same moment otherwise write the same classes folder, and one of
+// the two compiles fails on a class file the other is rewriting. The key is the folder the
+// consuming build started in. A build of this folder on its own (`gradlew -p build-logic`) has
+// no parent and keeps the default `build/`. Set before the script below, which reads it.
+val consumingRootDir = gradle.parent?.startParameter?.currentDir
+if (consumingRootDir != null) {
+    val rootKey = Integer.toHexString(consumingRootDir.canonicalPath.hashCode())
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/by-root/$rootKey"))
+}
+
+// Group, version, the shared POM fields, the plugin's website and VCS URL, the file repositories
+// `staging` and `unitTest`, and signing on the release route.
 apply(from = "../gradle/publishing.gradle.kts")
 
 /** Writes the Plugin Portal's metadata of each plugin, for PluginPublicationTest. */
@@ -134,14 +148,22 @@ val pluginMetadata = tasks.register<WritePluginMetadata>("writePluginMetadata") 
 }
 
 tasks.test {
-    // PluginPublicationTest reads the plugin's and the marker's POMs and the portal metadata.
+    // PluginPublicationTest reads the plugin's and the marker's POMs, the portal metadata, and the
+    // files both publications write to the unit tests' repository.
     val publications = layout.buildDirectory.dir("publications")
     val pluginPom = publications.map { it.file("pluginMaven/pom-default.xml") }
     val markerPom = publications.map { it.file("framebindAppPluginMarkerMaven/pom-default.xml") }
     dependsOn(
         "generatePomFileForPluginMavenPublication",
         "generatePomFileForFramebindAppPluginMarkerMavenPublication",
+        "publishAllPublicationsToUnitTestRepository",
     )
+    val unitTestRepository = layout.buildDirectory.dir("unit-test-repo")
+    // Without maven-metadata.xml, which holds the time of the publish: the tests would never be
+    // up to date.
+    inputs.files(fileTree(unitTestRepository) { exclude("**/maven-metadata.xml*") })
+        .withPropertyName("unitTestRepository")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(pluginPom, markerPom).withPropertyName("pluginPoms")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(pluginMetadata).withPropertyName("pluginMetadata")
@@ -151,18 +173,8 @@ tasks.test {
             paths.put("framebind.test.pluginPom", pluginPom)
             paths.put("framebind.test.markerPom", markerPom)
             paths.put("framebind.test.pluginMetadata", pluginMetadata.flatMap { it.output })
+            paths.put("framebind.test.unitTestRepository", unitTestRepository)
         },
     )
     systemProperty("framebind.test.version", project.version.toString())
-}
-
-// One build folder per consuming root. Two roots (the gallery's and an app's) that compile a
-// changed build-logic at the same moment otherwise write the same classes folder, and one of
-// the two compiles fails on a class file the other is rewriting. The key is the folder the
-// consuming build started in. A build of this folder on its own (`gradlew -p build-logic`) has
-// no parent and keeps the default `build/`.
-val consumingRootDir = gradle.parent?.startParameter?.currentDir
-if (consumingRootDir != null) {
-    val rootKey = Integer.toHexString(consumingRootDir.canonicalPath.hashCode())
-    layout.buildDirectory.set(layout.projectDirectory.dir("build/by-root/$rootKey"))
 }

@@ -39,11 +39,21 @@ const CARET_HANDLE_MS: u32 = 4_000;
 /// The menu's distance from the selection, in dp.
 const MENU_GAP: f32 = 8.0;
 
+/// Which handles may show. One signal for the two, so a field holds no more than it did with the
+/// caret's alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Handles {
+    /// The caret's was shown by a tap (it shows while the selection is a caret).
+    pub caret: bool,
+    /// The selection was made or last changed with a finger or a pen, so its two show. A mouse, a
+    /// trackpad and a hardware key show none, as in GTK's and Chromium's fields.
+    pub selection: bool,
+}
+
 /// What the field and its handles and menu share.
 #[derive(Clone, Copy)]
 pub(crate) struct Touch {
-    /// The caret handle was shown by a tap (it shows while the selection is a caret).
-    pub caret_handle: Signal<bool>,
+    pub handles: Signal<Handles>,
     /// The menu was asked for. It shows while the field has the focus and nothing is dragged.
     pub menu: Signal<bool>,
     /// Where a right click asked for the menu, in the field's local dp; `None`: over the text.
@@ -61,7 +71,10 @@ pub(crate) struct Touch {
 impl Touch {
     pub(crate) fn new() -> Touch {
         Touch {
-            caret_handle: signal(false),
+            handles: signal(Handles {
+                caret: false,
+                selection: true,
+            }),
             menu: signal(false),
             menu_at: signal(None),
             highlight: signal(None),
@@ -75,6 +88,29 @@ impl Touch {
         if s.get_untracked() != v {
             s.set(v);
         }
+    }
+
+    /// Lets the caret's handle show, or not.
+    pub(crate) fn put_caret_handle(self, caret: bool) {
+        let handles = self.handles.get_untracked();
+        Touch::put(self.handles, Handles { caret, ..handles });
+    }
+
+    /// Notes whether a finger or a pen (`by_touch`) made or changed the selection. The touch tools
+    /// go with the touch: the handles and the menu.
+    pub(crate) fn selected_by(self, by_touch: bool) {
+        let handles = self.handles.get_untracked();
+        if handles.selection && !by_touch {
+            Touch::put(self.menu, false);
+        }
+        let caret = handles.caret && by_touch;
+        Touch::put(
+            self.handles,
+            Handles {
+                caret,
+                selection: by_touch,
+            },
+        );
     }
 
     /// Shows the menu at `at` in the field's local dp, or over the text when there is none.
@@ -118,19 +154,23 @@ pub(crate) struct Controls {
     /// Whether the platform shows a handle under a plain caret
     /// ([`Env::caret_handle`](framebind_core::Env)).
     pub has_caret_handle: Signal<bool>,
+    /// Whether the user last acted with a finger or a pen
+    /// ([`Env::touch_input`](framebind_core::Env)).
+    pub touch_input: Signal<bool>,
     /// Copy and Cut may be offered ([`TextField::allow_copy`](crate::TextField::allow_copy)).
     pub copy_allowed: bool,
 }
 
 impl Controls {
     /// A touch placed the caret (`placed`), or selected: the caret handle shows, or goes. Where the
-    /// platform has none it never shows, and neither does it in a read-only field, which has no
-    /// caret to place.
+    /// platform has none it never shows, and neither does it after a mouse's click or in a
+    /// read-only field, which has no caret to place.
     pub(crate) fn show_caret_handle(&self, placed: bool) {
         let shows = placed
             && self.has_caret_handle.get_untracked()
+            && self.touch_input.get_untracked()
             && !untrack(|| is_read_only(self.read_only));
-        Touch::put(self.touch.caret_handle, shows);
+        self.touch.put_caret_handle(shows);
     }
 }
 
@@ -149,7 +189,7 @@ pub(crate) fn build(cx: &mut BuildCx, field: ElementId, c: Controls) -> Vec<Elem
 /// being dragged. The timer belongs to the effect's run, so the next run drops it.
 fn caret_handle_timer(c: Controls) {
     let Touch {
-        caret_handle,
+        handles,
         menu,
         dragging,
         touched,
@@ -158,9 +198,9 @@ fn caret_handle_timer(c: Controls) {
     effect(move || {
         touched.get();
         read(c.buffer, |_| ());
-        if caret_handle.get() && !menu.get() && !dragging.get() {
+        if handles.get().caret && !menu.get() && !dragging.get() {
             after(CARET_HANDLE_MS, move || {
-                caret_handle.try_set(false);
+                handles.try_update(|h| h.caret = false);
             });
         }
     });
@@ -220,8 +260,8 @@ struct Grab {
 
 /// One handle: a 22 dp `Primary` teardrop hanging from its tip, in a touch box 11 dp wider on
 /// each side and 11 dp deeper. The caret handle shows after a tap while the selection is a
-/// caret; the selection handles show while there is a selection. Each hides while its tip is
-/// scrolled out of the text's view.
+/// caret; the selection handles show while there is a selection a finger or a pen made. Each hides
+/// while its tip is scrolled out of the text's view.
 fn handle(cx: &mut BuildCx, c: Controls, which: Which) -> ElementId {
     let geometry = c.editable.geometry();
     let tip = memo(move || {
@@ -233,8 +273,8 @@ fn handle(cx: &mut BuildCx, c: Controls, which: Which) -> ElementId {
         let shown = current
             && match which {
                 // A read-only field has no caret to place.
-                Which::Caret => caret && c.touch.caret_handle.get() && !is_read_only(c.read_only),
-                Which::Start | Which::End => !caret,
+                Which::Caret => caret && c.touch.handles.get().caret && !is_read_only(c.read_only),
+                Which::Start | Which::End => !caret && c.touch.handles.get().selection,
             };
         let (x, y) = which.tip(&g);
         (shown && c.place.shows(x, y)).then(|| c.place.to_field(x, y))

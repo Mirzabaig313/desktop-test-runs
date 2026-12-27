@@ -155,6 +155,15 @@ backend::Warning::new: pub const fn new(kind: &'static str, count: u32) -> Warni
 color: pub mod color
 color::to_linear_premul: pub fn to_linear_premul(c: Rgba) -> [f32; 4]
 cost: pub mod cost
+d3d: #[cfg(target_os = "windows")] pub mod d3d
+d3d::D3dBackend: #[cfg(target_os = "windows")] impl Backend for D3dBackend
+d3d::D3dBackend: #[cfg(target_os = "windows")] impl RenderBackend for D3dBackend
+d3d::D3dBackend: #[cfg(target_os = "windows")] pub struct D3dBackend { .. }
+d3d::D3dBackend::is_software: #[cfg(target_os = "windows")] pub fn is_software(&self) -> bool
+d3d::D3dBackend::new: #[cfg(target_os = "windows")] pub unsafe fn new(hwnd: NonNull<c_void>, device: D3dDevice, size: Size, config: &RendererConfig) -> Result<D3dBackend, RenderError>
+d3d::D3dDevice: #[cfg(target_os = "windows")] #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum D3dDevice
+d3d::D3dDevice::Hardware: #[cfg(target_os = "windows")] Hardware
+d3d::D3dDevice::Warp: #[cfg(target_os = "windows")] Warp
 geometry: pub mod geometry
 geometry::Rect.h: pub h: f32
 geometry::Rect.w: pub w: f32
@@ -367,6 +376,10 @@ testing::InstanceData.pictures: pub pictures: Vec<PictureInstance>
 testing::InstanceData.quads: pub quads: Vec<QuadInstance>
 testing::InstanceData.shadows: pub shadows: Vec<ShadowInstance>
 testing::InstanceData: pub struct InstanceData
+testing::d3d: #[cfg(target_os = "windows")] pub mod d3d
+testing::d3d::Renderer: #[cfg(target_os = "windows")] pub struct Renderer { .. }
+testing::d3d::Renderer::draw: #[cfg(target_os = "windows")] pub fn draw(&mut self, scene: &Scene, uploads: Vec<TextureUpload>, clear: Rgba) -> Result<Image, RenderError>
+testing::d3d::Renderer::new: #[cfg(target_os = "windows")] pub fn new(surface: Size, device: D3dDevice) -> Result<Renderer, RenderError>
 testing::instances: pub fn instances(scene: &Scene) -> InstanceData
 testing::metal: #[cfg(target_vendor = "apple")] pub mod metal
 testing::metal::Renderer: #[cfg(target_vendor = "apple")] pub struct Renderer { .. }

@@ -201,7 +201,7 @@ The platform-neutral half of desktop input is in `framebind-core` and tested: ho
 | Clipboard images | 4 | **Not planned** | platform host | all | W/L | No document mentions it |
 | Clipboard files | 3 | **Not planned** | platform host | all | W/L | No document mentions it |
 | Primary selection (Linux) | 3 | **Not planned** | platform host | Linux | W/L | No document mentions it |
-| Mouse text selection | 5 | **Partial** | widgets, core | all | no | Fields only: selection by touch with handles (`EditBuffer::select_word_at`); a mouse drag acts as a touch. Mouse buttons are R-DESK-1 |
+| Mouse text selection | 5 | **Partial** | widgets, core | all | no | Fields only: selection by touch with handles (`EditBuffer::select_word_at`); a mouse selects as a touch does, with no handles. Mouse buttons are R-DESK-1 |
 | Keyboard scrolling | 5 | **Partial** | core, widgets | all | no | `BuildCx::on_scroll_page` serves accessibility; `Key` has Home and End but no Page Up or Page Down |
 
 ### 3.5 The widget kit, basic

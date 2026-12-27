@@ -24,6 +24,8 @@ members = [
     # The session-bus connection of the plugins' Linux halves.
     "crates/framebind-portal",
     "crates/framebind-render",
+    # Small app settings in one plain file, saved in the background; uses core only.
+    "crates/framebind-settings",
     # Test harness for app, widget and plugin crates; only ever a dev-dependency.
     "crates/framebind-test",
     "crates/framebind-text",

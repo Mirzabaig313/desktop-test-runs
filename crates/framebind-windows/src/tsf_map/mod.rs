@@ -17,10 +17,11 @@ pub(crate) mod lock;
 mod tests;
 
 /// The result codes the store answers with, under their Win32 names.
-const S_OK: i32 = 0;
-const E_INVALIDARG: i32 = 0x8007_0057_u32.cast_signed();
+pub(crate) const S_OK: i32 = 0;
+pub(crate) const E_INVALIDARG: i32 = 0x8007_0057_u32.cast_signed();
 const TS_E_INVALIDPOS: i32 = 0x8004_0200_u32.cast_signed();
 const TS_E_NOLOCK: i32 = 0x8004_0201_u32.cast_signed();
+const TS_E_NOLAYOUT: i32 = 0x8004_0206_u32.cast_signed();
 const TS_E_SYNCHRONOUS: i32 = 0x8004_0208_u32.cast_signed();
 const TS_E_READONLY: i32 = 0x8004_0209_u32.cast_signed();
 const TS_S_ASYNC: i32 = 0x0004_0300;
@@ -37,6 +38,8 @@ pub(crate) enum StoreError {
     /// A flag, a count or an enum value the interface does not name, or a text that is too long
     /// or not valid UTF-16.
     BadArgument,
+    /// The field has no place on the screen yet: no frame laid it out, or no field is served.
+    NoLayout,
 }
 
 impl StoreError {
@@ -47,6 +50,7 @@ impl StoreError {
             StoreError::ReadOnly => TS_E_READONLY,
             StoreError::BadPosition => TS_E_INVALIDPOS,
             StoreError::BadArgument => E_INVALIDARG,
+            StoreError::NoLayout => TS_E_NOLAYOUT,
         }
     }
 }

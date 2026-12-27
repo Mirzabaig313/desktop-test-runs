@@ -423,7 +423,7 @@ Values the platform sets through the `App`. Each field is a `Signal`: read it in
 | `window_focused` | `Signal<bool>` | true | `App::set_window_focused` | The app's window has the keyboard: on a Mac, it is the key window. Behind a sheet or a panel it is false while `window_active` stays true; an inactive window has no keyboard, whatever this says. A look that follows such a system then draws its controls without the accent, and a text field hides its caret and its focus border. |
 | `backdrop_blur_available` | `Signal<bool>` | true | `App::set_backdrop_blur_available` | The platform blurs what lies behind a surface on this device now. A look draws opaque surfaces in place of its glass while it is false. No host of the framework sets it: the framework's glass blurs in the app's own frame and does not use the system's blur, and phone makers switch that off on phones that can draw this glass. |
 | `secret_copies` | `Signal<bool>` | true | `App::set_secret_copies` | The platform's clipboard takes the copy of a shown secret. A text field offers no Copy of one while it is false. |
-| `caret_handle` | `Signal<bool>` | true | `App::set_caret_handle` | A text field shows a round handle under its caret after a tap. The two handles of a selection show either way. |
+| `caret_handle` | `Signal<bool>` | true | `App::set_caret_handle` | A text field shows a round handle under its caret after a tap. The two handles of a finger's selection show either way. |
 | `density` | `Signal<Density>` | `Density::Touch` | `App::set_density` | How close together a look sets its controls (not the display scale: that is `scale`): `Touch` for fingers, `Compact` for a window used with a mouse or a trackpad. `Density` is `#[non_exhaustive]`. |
 | `fling` | `Signal<FlingConfig>` | `FlingConfig::default()`: `FlingCurve::Spline`, 20 and 8,000 dp/s | `App::set_fling_config` | How a scroll view's fling moves, read at each release by a scroll view and a swipe row (the swipe only for its `max_speed` cap): the curve and the slowest and fastest release in dp/s ([Flings run by the host](#flings-run-by-the-host)). An app may write it too, unchecked: read the limits through `FlingConfig::checked`. |
 | `frame_stats` | `Signal<String>` | empty | `App::set_frame_stats` | The platform's frame statistics line, sent only while `show_frame_stats` is true. |
@@ -438,6 +438,7 @@ Values the platform sets through the `App`. Each field is a `Signal`: read it in
 | `locale` | `Signal<Locale>` | the host's start value (`HostValues::with_locale`), else `Locale::UNDETERMINED` | `App::set_locale` | The device's language and region ([`Locale`](#locale)), written only on a change. The root's build reads the host's start value. |
 | `system_accent` | `Signal<Option<SystemAccent>>` | the host's start value (`HostValues::with_system_accent`), else `None` | `App::set_system_accent` | The platform's accent colour for the light and the dark theme ([`SystemAccent`](#systemaccent)), opaque when a host wrote it; `None` where the platform has none. A look uses it only when the app passes it on: `look.with_accent(accent.into())` (`framebind-widgets`). A direct write is not checked. |
 | `press` | `Signal<Option<ElementId>>` | `None` | the app | The element the user last pressed: written on every touch `Down` (the element its press goes to, else the innermost element hit, else `None`), every accessibility `Click`, and with the scroller when an accessibility scroll or a key pages it. Written every time, an equal value too. May name a removed element. A shown password uses it to mask itself when a press lands outside its field ([`BuildCx::within`](#within)). |
+| `touch_input` | `Signal<bool>` | true; `density == Density::Touch` once the host sets a density | the app | The user last acted with a finger or a pen: true after a press of one, false after a mouse's or a trackpad's press (primary or secondary button) and after a hardware key. A hover, a wheel, a soft keyboard and an accessibility action leave it as it is; a change of `density` sets it again. A trackpad on Android counts as a finger, as the system reports it. Written before `press` and before the handlers of that press or key run, on change only. A text field shows its selection handles and its touch menu to a finger only by it. |
 
 ### `WidthClass`
 
@@ -3098,7 +3099,7 @@ A screen of pictures asks for no frame at rest, and none while a decode runs: th
 
 ## 19. Completeness
 
-Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,427 items.
+Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,428 items.
 
 **What an item is.** One line of the list that is neither empty nor a `#` line: `command grep -cv -e '^#' -e '^$' docs/public-api/framebind-core.txt`. Since 2026-12-26 a line is `path: signature`, and these have a line of their own: each type, function and constant, each public field, variant and method, each `impl` of a trait for a public type, and each `pub use`. The counts of this section before that date were made on a list of names with no `impl` lines, so they do not compare with these.
 
@@ -3112,7 +3113,7 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,427 items.
 | --- | --- |
 | 1. Terms and ground rules | 0 |
 | 2. The app and the host contract | 121 |
-| 3. Host state: `Env` | 81 |
+| 3. Host state: `Env` | 82 |
 | 4. Reactive state | 65 |
 | 5. Building views | 15 |
 | 6. Layout and visuals | 118 |
@@ -3129,7 +3130,7 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,427 items.
 | 17. Values from other threads | 18 |
 | 18. Pictures: the image ports and the image cache | 104 |
 | Not on this page | 35 |
-| **Total** | **1,427** |
+| **Total** | **1,428** |
 
 `scripts/check-doc-facts.sh` compares the total with the list. The rows are the output of this script, run from the repository's root with `python3`:
 
@@ -3161,8 +3162,8 @@ for number, items in sorted(count.items()):
 print("total", sum(count.values()))
 ```
 
-**What the 1,427 are.** 86 are `impl` lines and 52 are `pub use` lines. 78 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
+**What the 1,428 are.** 86 are `impl` lines and 52 are `pub use` lines. 78 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
 
 **Not on this page: 35.** One is the constant `SENSITIVE_CLIP_MS`. The other 34 belong to `framebind_core::plugin`, the platform half of a plugin written in Rust: `PlatformHalf`, `HalfCall`, `HalfReply`, `HalfEvents`, `HalfEmitter`, `HalfAnswer`, `MAX_HALF_THREADS` and `HALF_FAILED_CODE`; [Writing a plugin](../guides/writing-a-plugin.md) describes such a half.
 
-**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,297 of the 1,427 on this page before this section. The other 130 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 34 above, and `SENSITIVE_CLIP_MS`. The last reading item by item was on 2026-11-19, at 742 items.
+**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,298 of the 1,428 on this page before this section. The other 130 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 34 above, and `SENSITIVE_CLIP_MS`. The last reading item by item was on 2026-11-19, at 742 items.

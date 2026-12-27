@@ -1,10 +1,10 @@
 // The release metadata every published Gradle artifact of the framework shares: `:host`,
 // `:plugin-https`, `:plugin-connectivity` and `:plugin-file-picker` (Maven Central) and the Gradle
-// plugin in `build-logic` (the Gradle Plugin Portal) apply this file after their publishing
-// plugins. It sets the group and version, the POM fields Maven Central asks for, the plugin's
-// website and VCS URL, and signing from the maintainer's own keys. It publishes nothing by itself,
-// and refuses to sign or publish while a `gradle.properties` of the repository sets a signing or
-// Plugin Portal secret.
+// plugin in `build-logic` (Maven Central and the Gradle Plugin Portal) apply this file after their
+// publishing plugins. It sets the group and version, the POM fields Maven Central asks for, the
+// plugin's website and VCS URL, the file repositories `staging` and `unitTest`, and signing from
+// the maintainer's own keys. It publishes nothing by itself, and refuses to sign or publish while a
+// `gradle.properties` of the repository sets a signing or Plugin Portal secret.
 
 import org.gradle.plugin.devel.GradlePluginDevelopmentExtension
 import org.gradle.plugins.signing.Sign
@@ -100,6 +100,38 @@ pluginManager.withPlugin("maven-publish") {
     }
 }
 
+/**
+ * Registers a file repository that every publication of the project can be published to. It is
+ * emptied before a publish, so a file a publication no longer has does not stay behind. Gradle
+ * writes each file's checksums there.
+ */
+fun fileRepository(name: String, location: Provider<Directory>) {
+    configure<PublishingExtension> {
+        repositories.maven {
+            this.name = name
+            url = uri(location)
+        }
+    }
+    val capitalized = name.replaceFirstChar { it.uppercase() }
+    val clean = tasks.register<Delete>("clean${capitalized}Repository") { delete(location) }
+    // One task per publication, `publish<Name>PublicationTo<Repository>Repository`. Several in
+    // one build share the one clean, which runs before the first of them.
+    tasks.named { it.startsWith("publish") && it.endsWith("PublicationTo${capitalized}Repository") }
+        .configureEach { dependsOn(clean) }
+}
+
+pluginManager.withPlugin("maven-publish") {
+    // The release route's repository: what an upload to Maven Central takes, signed with
+    // -Pframebind.sign=true (the release plan, section 9). Its folder is fixed, also where a
+    // Gradle root moves the build folder (build-logic's own does), so the upload finds it.
+    val staging = layout.projectDirectory.dir("build/staging-repo")
+    fileRepository("staging", provider { staging })
+    // The unit tests' own repository: a test build never passes -Pframebind.sign, so it is
+    // unsigned, and a test run leaves the staging files alone. A project that moves its build
+    // folder does so before it applies this file.
+    fileRepository("unitTest", layout.buildDirectory.dir("unit-test-repo"))
+}
+
 pluginManager.withPlugin("java-gradle-plugin") {
     configure<GradlePluginDevelopmentExtension> {
         website.set(repositoryUrl)
@@ -172,6 +204,14 @@ pluginManager.withPlugin("maven-publish") {
     tasks.named { it == "publishPlugins" }.configureEach { dependsOn(check) }
 }
 
+val release = providers.gradleProperty("framebind.sign").map { it == "true" }.orElse(false)
+
+pluginManager.withPlugin("maven-publish") {
+    // Build-logic names no `signing` in its plugins block: com.gradle.plugin-publish signs every
+    // publication of a project that has the signing plugin, with or without the switch below.
+    if (release.get()) pluginManager.apply("signing")
+}
+
 pluginManager.withPlugin("signing") {
     // Signing runs only on the release route: with `-Pframebind.sign=true`, which the
     // maintainer passes to the publish that makes the upload's files (the release plan,
@@ -181,7 +221,6 @@ pluginManager.withPlugin("signing") {
     // The key: in memory (`signingKey`, `signingPassword`, optionally `signingKeyId`), or the
     // gpg agent (`signing.gnupg.keyName`, `signing.gnupg.passphrase`), both from the
     // maintainer's ~/.gradle/gradle.properties or ORG_GRADLE_PROJECT_* variables.
-    val release = providers.gradleProperty("framebind.sign").map { it == "true" }.orElse(false)
     if (release.get()) {
         val key = providers.gradleProperty("signingKey")
         val gnupgKeyName = providers.gradleProperty("signing.gnupg.keyName")

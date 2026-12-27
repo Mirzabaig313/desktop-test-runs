@@ -62,6 +62,8 @@ use crate::security::{
 use crate::settings::win32::WindowWatches;
 use crate::settings::{POWER_SETTING_BYTES, end_watches_then};
 use crate::surface::Win32Surface;
+use crate::tsf::win32::TextServices;
+use crate::tsf::{NoTextServices, TextServicesPort};
 use crate::vsync::clock::SystemClock;
 use crate::vsync::{VsyncNews, VsyncSource};
 
@@ -176,6 +178,7 @@ impl Window {
             waits: Rc::clone(waits),
             vsync: RefCell::new(None),
             clipboard: Win32Clipboard::new(at.key()),
+            text: TextServices::start(at.hwnd(), errors),
             manipulation: Win32Manipulation::start(at.hwnd(), errors),
             watches: RefCell::new(Some(WindowWatches::new(at.key(), &**errors))),
         };
@@ -252,13 +255,15 @@ impl Drop for Window {
 }
 
 /// The calls of one window.
-struct Win32Calls {
+pub(crate) struct Win32Calls {
     /// The window, until it is destroyed.
     at: Cell<Option<WindowRef>>,
     waits: Rc<Waits>,
     /// Until the close. Borrowed for one call of its own only, which runs nothing of a window's.
     vsync: RefCell<Option<VsyncSource>>,
     clipboard: Win32Clipboard,
+    /// `None` when the framework did not start for the window.
+    text: Option<TextServices>,
     /// Ended in the close path, before the window is destroyed.
     manipulation: Win32Manipulation,
     /// The text size's and the energy saver's watches, which post to the window
@@ -400,6 +405,19 @@ impl WindowCalls for Win32Calls {
         &self.clipboard
     }
 
+    fn text_services(&self) -> &dyn TextServicesPort {
+        match &self.text {
+            Some(text) => text,
+            None => &NoTextServices,
+        }
+    }
+
+    fn post_close(&self) {
+        if let Some(at) = self.at.get() {
+            post(at, super::WM_CLOSE);
+        }
+    }
+
     fn manipulation(&self) -> &dyn ManipulationPort {
         &self.manipulation
     }
@@ -493,7 +511,7 @@ fn key_of(hwnd: HWND) -> isize {
 
 /// The state of `hwnd`, or `None` before it has one, after its last message, and while the thread
 /// ends.
-fn state_of(hwnd: HWND) -> Option<Rc<WindowState<Win32Calls>>> {
+pub(crate) fn state_of(hwnd: HWND) -> Option<Rc<WindowState<Win32Calls>>> {
     STATES.try_with(|states| states.get(key_of(hwnd))).ok()?
 }
 

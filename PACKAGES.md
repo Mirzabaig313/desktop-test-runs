@@ -28,7 +28,8 @@ This list is made from the manifests. A crate, plugin or example that is not her
 | `framebind-plugin-https-apple` | The HTTPS plugin's platform half for Apple systems, in Rust over NSURLSession, for Framebind apps. | [`plugins/https/apple`](plugins/https/apple/) |
 | `framebind-plugin-https-desktop` | The HTTPS plugin's platform half for Linux and Windows, over the system's libcurl and WinHTTP, for Framebind apps. | [`plugins/https/desktop`](plugins/https/desktop/) |
 | `framebind-portal` | The session-bus connection to the Linux desktop portal that Framebind's plugin halves and its Linux host share. | [`crates/framebind-portal`](crates/framebind-portal/) |
-| `framebind-render` | The renderer of Framebind: the scene display list, the GPU instance types, the Vulkan backend and, on Apple targets, the Metal backend. | [`crates/framebind-render`](crates/framebind-render/) |
+| `framebind-render` | The renderer of Framebind: the scene display list, the GPU instance types, the Vulkan backend, on Apple targets the Metal backend and on Windows the Direct3D 11 backend. | [`crates/framebind-render`](crates/framebind-render/) |
+| `framebind-settings` | Small app settings for Framebind in one plain file, saved in the background. Never for secrets. | [`crates/framebind-settings`](crates/framebind-settings/) |
 | `framebind-test` | The test harness for Framebind apps, widgets and plugins: a test app with a fake clock and a fixture font, read through the accessibility tree. | [`crates/framebind-test`](crates/framebind-test/) |
 | `framebind-text` | Text for Framebind: font loading, shaping, line breaking, rasterising and the glyph atlas. | [`crates/framebind-text`](crates/framebind-text/) |
 | `framebind-widgets` | The theme tokens and basic widgets of Framebind: text, buttons, fields, scroll view, virtual list, dialogs and the bundled icons. | [`crates/framebind-widgets`](crates/framebind-widgets/) |

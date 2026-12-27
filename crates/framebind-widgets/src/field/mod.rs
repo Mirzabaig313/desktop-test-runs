@@ -112,14 +112,17 @@ pub struct TextField {
 ///   selection word by word. Off the text (past a line's end, on an empty line, below the
 ///   last line) either places the caret with its handle instead, and a drag moves it. Both
 ///   show the menu.
+/// - **A mouse or a trackpad** places the caret and selects in the same ways, with no handles and no
+///   menu: those are a finger's and a pen's ([`Env::touch_input`](framebind_core::Env::touch_input)).
 /// - **A right click** (two fingers on a trackpad) focuses it and opens the menu at the pointer,
 ///   inside the window. On the selection it keeps it; on other text it selects the word there, as
 ///   a Mac does, and off the text it places the caret. The context-menu key opens the menu over
 ///   the caret or the selection.
 /// - **Handles** (22 dp `Primary`, painted above everything): a round one under the caret
 ///   after a tap, hidden 4 s after the last touch or edit (a tap on it shows the menu), and
-///   two teardrops at the selection's ends while there is a selection. Dragging one moves its
-///   end; the ends cross over when one passes the other.
+///   two teardrops at the selection's ends while there is a selection that a finger or a pen made
+///   or last changed. Dragging one moves its end; the ends cross over when one passes the other. A
+///   selection changed with a hardware key loses them, and the menu.
 /// - **The menu** floats 8 dp above the selection (below it and its handles when the window
 ///   has no room above) with the actions that apply: Cut and Copy with a selection, Paste,
 ///   and Select all unless everything is selected. An action, an edit, a tap on the field, a
@@ -463,6 +466,7 @@ fn attach_controls(
         read_only: p.read_only,
         secret_copies: cx.env().secret_copies,
         has_caret_handle: cx.env().caret_handle,
+        touch_input: cx.env().touch_input,
         copy_allowed: p.copy_allowed,
     };
     children.extend(menu::build(cx, field, controls));

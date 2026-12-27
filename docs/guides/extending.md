@@ -17,7 +17,7 @@ Terms used here:
 | package | A crate (and, for a plugin, a Gradle module) that other apps can add as a dependency. |
 | composed widget | A widget built from existing widgets and elements. |
 | canvas widget | A widget that draws itself with `BuildCx::canvas` and a `Painter`. |
-| plugin | A channel between Rust and platform code, with a Rust half and a native (Kotlin) half. |
+| plugin | A channel between Rust and platform code, with a Rust half and a platform half for each system: Kotlin on Android, Rust on the others. |
 
 The Rust examples of sections 3 to 8.2 were compiled and their tests run against the API of 2026-11-15. The `spawn` and `ui_channel` examples and tests of section 8.3 (written 2026-11-19, milestone 2.5 part C) are not compiled, except the `ui_channel` worker (`start_word_counter`), compiled on 2026-11-23 in a scratch crate with the build line under it. The Kotlin was not compiled (see section 7). Which guide examples were compiled, and when: [`../README.md`](../README.md), section "Guide examples compiled".
 
@@ -25,16 +25,16 @@ The Rust examples of sections 3 to 8.2 were compiled and their tests run against
 
 | I need | Build it as | Section |
 | --- | --- | --- |
-| A visual control that does not exist: a chip, a badge, an avatar, a stepper, a segmented control | A composed widget in your app, built from existing widgets and elements | [3](#3-composed-and-wrapper-widgets) |
+| A visual control that does not exist: a badge, a stepper | A composed widget in your app, built from existing widgets and elements | [3](#3-composed-and-wrapper-widgets) |
 | A control that draws shapes: a rating bar, a chart, a gauge, a sparkline | A canvas widget in your app | [4](#4-canvas-widgets) |
 | A variation of an existing widget: a button with a loading state, a text field with an error line | A wrapper widget in your app around the existing one; where the widget lacks an option, see 3.6 | [3](#3-composed-and-wrapper-widgets) |
 | A layout the built-in containers cannot express, such as an overlay | Elements with your own `LayoutStyle`; know the limits first | [5](#5-layouts-the-containers-cannot-express) |
 | An animation or motion effect | A spring, a tween, a ticker or a stepped (sleeping) ticker | [6](#6-animation-and-motion) |
-| A platform feature: camera, files, share sheet, biometrics, notifications, sensors, a vendor SDK (payments, analytics) | An app-local plugin: a Rust half and a Kotlin half | [7](#7-platform-features-an-app-local-plugin) |
+| A platform feature: camera, files, sharing a file, biometrics, notifications, sensors, a vendor SDK (payments, analytics) | An app-local plugin: a Rust half and a platform half for each system (Kotlin on Android, Rust on the others) | [7](#7-platform-features-an-app-local-plugin) |
 | Pure logic or data: an HTTP client, JSON, a database, crypto, state helpers | An ordinary Rust crate or module in your app; slow work off the UI thread through `spawn`, or on a thread of its own that sends its results through a `ui_channel` | [8](#8-pure-logic-and-data-a-rust-crate) |
 | A native Android view inside a screen: a map, a WebView, a video player, an ad | Not supported. Launch an activity or system UI through a plugin instead | [9](#9-native-android-views-not-supported) |
-| Pictures: photos, PNG, JPEG | No image support (planned in tier 1, roadmap R-CORE-12). Single-colour vector art works today | [10](#10-images) |
-| The app on the iPhone, the Mac, Linux or Windows | The iPhone and the Mac are built; Linux and Windows are in progress; an app-local plugin needs a half for each | [11](#11-more-than-one-platform) |
+| Pictures: photos, PNG, JPEG | The `image` widget. Linux and Windows do not decode picture files | [10](#10-images) |
+| The app on the iPhone, the Mac, Linux or Windows | All have a host; [status](../status.md#platforms) lists what each one lacks. A plugin needs a half for each system | [11](#11-more-than-one-platform) |
 
 The order to try: compose existing widgets first, then draw on a canvas, then write a plugin. Ask for a framework change only when none of these can do it (section 15).
 
@@ -56,7 +56,7 @@ These come from [`AGENTS.md`](../../AGENTS.md) and the component contract. Each 
 
 ### 3.1 When to choose it
 
-When the control can be made from what exists: text, buttons, icons, rows and columns, boxes with a background, a border and a radius. A chip, a badge, an avatar with initials, a stepper (`−`, a number, `+`), a segmented control (a row of buttons with `.selected(..)`), a button with a loading state.
+When the control can be made from what exists: text, buttons, icons, rows and columns, boxes with a background, a border and a radius. A badge, a stepper (`−`, a number, `+`), a button with a loading state. `chip`, `avatar` and `segmented` are built-in widgets.
 
 ### 3.2 Steps
 
@@ -396,7 +396,6 @@ Some options cannot be added from outside today. Here is what an app can and can
 | --- | --- | --- |
 | A helper line under a `TextField` | No helper slot (the error line is `TextField::error`, [building-an-app.md §10](building-an-app.md#10-forms)) | A `text` in `ColorRole::OnSurfaceMuted` under the field |
 | A different look for a framework widget (colours, padding) | Widgets resolve the installed look through `theme_source(cx)`; a modified `Theme` value you hold changes nothing on screen (install a look with `set_look`, or adjust one with `Look::with_adjust`) | A look for colours and control sizes; for anything else, override `bind_visual` on the widget's root (you then replace its pressed look too), or write your own widget |
-| To show or hide a child from a signal | No widget for it | `cx.bind_children(slot, ..)` driven by a `memo`, as in 3.3 |
 | A width, height, minimum or maximum on `row`/`column` | `Flex` has no such options | Wrap it in your own element with `bind_layout` (section 5) |
 
 These are recorded in the backlog (app-author gaps). When none of the workarounds is good enough, ask for the option (section 15).
@@ -789,9 +788,11 @@ Bind the value to `bind_transform` (a translation and a uniform scale; there is 
 
 ### 7.1 When to choose it
 
-When only the platform can do it: sensors, system settings, the share sheet, files outside the app, biometrics, notifications, a vendor SDK. Not for work Rust can do, and not for text input or the clipboard (the host does those).
+When only the platform can do it: sensors, system settings, sharing a file, files outside the app, biometrics, notifications, a vendor SDK. Not for work Rust can do, and not for text input or the clipboard (the host does those).
 
-An app-local plugin is the same as a framework plugin ([writing-a-plugin.md](writing-a-plugin.md)) with two differences: its channel name is under your app's own reverse-DNS name (`com.example.notes.locale`), not `framebind.*`, which belongs to the framework; and its Kotlin half may live in your app's own Kotlin module instead of a module of its own (move it to its own module when you share it, section 13).
+An app-local plugin is the same as a framework plugin ([writing-a-plugin.md](writing-a-plugin.md)) with two differences: its channel name is under your app's own reverse-DNS name (`com.example.notes.locale`), not `framebind.*`, which belongs to the framework; and on Android its Kotlin half may live in your app's own Kotlin module instead of a module of its own (move it to its own module when you share it, section 13).
+
+This section writes the Android half. On the iPhone, the Mac, Linux and Windows the half is written in Rust ([writing-a-plugin.md §4](writing-a-plugin.md#a-platform-half-written-in-rust), section 11). Opening a link and sharing a text need no plugin on Android, the iPhone and the Mac: `open_url` and `share_text` do it.
 
 ### 7.2 Steps
 
@@ -1210,7 +1211,7 @@ A vendor SDK (payments, analytics, a scanner) is a Maven library used by the Kot
 1. **Check it first.** A new Gradle dependency is a new third-party dependency. Look at its licence, its maintainer, the exact version, what data it sends and where.
 2. **Put it in the Kotlin half's module**, pinned to an exact version: `implementation("com.vendor:sdk:1.2.3")` in that module's `dependencies`. Prefer a module of its own for the plugin over the app module, so the SDK is easy to find and remove.
 3. **Repositories.** `android/settings.gradle.kts` allows only `google()` and `mavenCentral()` and refuses project-level repositories (`FAIL_ON_PROJECT_REPOS`). An SDK hosted elsewhere needs that file changed: a build-configuration change.
-4. **Permissions.** A library's manifest is merged into the app's. The permissions the app may request are the `permission.<full name> = true` keys of its manifest file, `android/gallery/framebind-app.properties`. The Gradle plugin `dev.framebind.app` (in `android/build-logic`) registers `checkPermissions<Variant>` and `checkFinalManifest<Variant>` for each build variant, and each fails the build naming every permission the merged manifest requests that no key lists ([writing-a-plugin.md §3](writing-a-plugin.md#3-the-kotlin-side)). Today the file lists four: the two notification permissions of the Live Updates plugin (`POST_NOTIFICATIONS` and `POST_PROMOTED_NOTIFICATIONS`), `HIDE_OVERLAY_WINDOWS`, and `INTERNET` for the HTTPS plugin. Add only what the feature needs. Ask for a runtime permission at the moment it is needed, through `PluginHost.requestPermission`.
+4. **Permissions.** A library's manifest is merged into the app's. The permissions the app may request are the `permission.<full name> = true` keys of its manifest file, `android/gallery/framebind-app.properties`. The Gradle plugin `dev.framebind.app` (in `android/build-logic`) registers `checkPermissions<Variant>` and `checkFinalManifest<Variant>` for each build variant, and each fails the build naming every permission the merged manifest requests that no key lists ([writing-a-plugin.md §3](writing-a-plugin.md#3-the-kotlin-side)). Today the file lists five: the two notification permissions of the Live Updates plugin (`POST_NOTIFICATIONS` and `POST_PROMOTED_NOTIFICATIONS`), `HIDE_OVERLAY_WINDOWS`, `INTERNET` for the HTTPS plugin and `ACCESS_NETWORK_STATE` for the connectivity plugin. Add only what the feature needs. Ask for a runtime permission at the moment it is needed, through `PluginHost.requestPermission`.
 5. **Activities and results.** Use `PluginHost.activity` (main thread only, never after `onDetach`) and `PluginHost.startForResult(intent) { resultCode, data -> }`; request codes 0x7000 to 0xFFFF belong to the bridge. At most 36,864 permission requests and activity results are pending at once, all plugins together (`MAX_PENDING_REQUESTS`, one per code); past that, a permission request is answered at once with `false` and an activity result with `RESULT_CANCELED` and null data, and nothing is asked or started.
 6. **Threads.** SDK callbacks may come on any thread: `PluginCall.reply` and `PluginHost.emit` are safe from any thread. Do not block the main thread. A `runsOnMain = false` plugin runs its calls on threads of its own, at most `Plugin.concurrency` at once, and its `onCancel`, `onListen` and `onUnlisten` on the bridge's one `plugin-control` thread, which every background plugin shares: return from those hooks promptly ([writing-a-plugin.md §6](writing-a-plugin.md#6-threading-rules)).
 7. **Release builds shrink code** (`isMinifyEnabled = true` in `android/gallery/build.gradle.kts`). An SDK that uses reflection needs its keep rules; most ship them as consumer rules. Test a release build.
@@ -1512,9 +1513,10 @@ What an app can do today, with its limits:
 
 | Instead | How | Limits |
 | --- | --- | --- |
-| Open a web page | A plugin method that starts `Intent(Intent.ACTION_VIEW, Uri.parse(url))` from `PluginHost.activity` | Leaves the app for the browser; validate the URL (scheme `https`, length) on both sides |
+| Open a web page | `open_url(url)` of `framebind-core`, with no plugin | Leaves the app for the browser; Windows and Linux do not carry it out |
 | Show a map, play a video, pay | A plugin that starts the vendor's or the system's full-screen activity with `PluginHost.startForResult`, and replies with the result | Full screen only; nothing of yours drawn over it; the user returns with Back |
-| Share text or a file | A plugin that starts `Intent.createChooser(..)` | Full-screen system sheet |
+| Share text | `share_text(text)` of `framebind-core`, with no plugin | Full-screen system sheet; Windows and Linux do not carry it out |
+| Share a file | A plugin that starts `Intent.createChooser(..)` | Full-screen system sheet |
 | A static map or chart | Draw it yourself on a canvas from data | No tiles, no gestures beyond what you build |
 
 Never pass secrets in an intent's extras to another app.
@@ -1523,21 +1525,18 @@ Never pass secrets in an intent's extras to another app.
 
 What exists today, from the code:
 
-- **No image widget, no PNG, JPEG or WebP decoding.** The scene has quads, lines, glyphs, colour glyphs and shadows, and a picture primitive (`scene::Picture`), which the Vulkan backend draws and Metal does not.
+- **Pictures**: the `image(..)` widget shows an `Image` from an asset, bytes in the library, a file, bytes or pixels in memory, or the app's own loader ([building-an-app.md, "Images"](building-an-app.md#images)). Android, the iPhone and the Mac decode picture files with the platform's decoder. Linux and Windows do not decode picture files; pixels given to `Image::from_rgba` need no decoder.
 - **Vector icons**: `IconData::new(name, view_box, paths, stroke)` takes SVG path data (`M L H V C S Q T A Z`) and draws it stroked (`Some(width)`) or filled (`None`), in one colour you pass. Draw it with `cx.icon(icon, size, color)` or `Painter::icon` on a canvas. It is a `const fn`, so icons are compiled-in constants; limits are 4,096 path commands and 64 KiB of path data per icon ([`framebind-text` reference](../reference/framebind-text.md#icondata)).
 - **Colour emoji** in text draw in colour.
 
-What an app can do meanwhile:
+What an app does with vector art:
 
-- Logos, illustrations and filled shapes in one colour: convert the SVG's paths to an `IconData` constant (several icons stacked for several colours).
-- Avatars: a coloured circle with initials (a composed widget).
-- Photos: no in-app way. A plugin can open the system viewer (`ACTION_VIEW` on a content URI) or a full-screen activity.
-
-Images are roadmap item 1 (roadmap), now [`roadmap.md`](../roadmap.md) R-CORE-12 in tier 1: an `image(..)` widget with a texture primitive, decoding off the UI thread by the platform's own decoders ([D-RENDER-11](../decisions.md#d-render-11)), a budgeted cache, and secret pictures wiped like glyphs. Camera and image picker plugins (item 5) wait for it.
+- Logos, illustrations and filled shapes: convert the SVG's paths to `IconData` constants. `illustration()` stacks up to 8 of them, each in its own colour.
+- Avatars: `avatar(initials)`, which also takes a picture.
 
 ## 11. More than one platform
 
-Framebind apps run on Android, the iPhone and the Mac; Linux and Windows are in progress ([status](../status.md#platforms)). What that means for what you build:
+Framebind has hosts for Android, the iPhone, the Mac, Linux and Windows. Nothing is released, and [status](../status.md#platforms) lists what each one lacks. What that means for what you build:
 
 - **Widgets, layouts, animations and Rust logic** are the same on every platform: they use only `framebind-core` and `framebind-widgets`.
 - **A plugin has one Rust half for the app and a platform half for each system.** On Android the platform half is a Kotlin class (section 7). On Apple systems, Linux and Windows it is Rust, registered in the app's `app!` line; `plugins/https/apple` is the example. Every half reads and writes the same messages.
@@ -1567,14 +1566,14 @@ The framework's plan is to build every missing capability, in the order of [`roa
 | Kind | What it is | The model in this repository |
 | --- | --- | --- |
 | Widget package | An ordinary Rust library crate that depends only on `framebind-core` and `framebind-widgets`, with the dev-dependencies `framebind-text`, `framebind-render` and `accesskit` for tests, and its own test font with its licence | [`examples/widget-pack`](../../examples/widget-pack/) (crate `framebind-widget-pack-example`, font in `tests/fixtures/` with `OFL.txt`) |
-| Plugin package | A Rust crate (the typed channel wrapper, depending on `framebind-core` only) plus an Android Gradle library module (the Kotlin half, depending on `:host`); later a Swift package for iOS. The channel name, its message limit and its sensitive flag are stated in every half | [`plugins/demo/rust`](../../plugins/demo/rust/) and [`plugins/demo/android`](../../plugins/demo/android/) |
+| Plugin package | A Rust crate (the typed channel wrapper, depending on `framebind-core` only), an Android Gradle library module (the Kotlin half, depending on `:host`) and a Rust crate for the half of each other system it supports. The channel name, its message limit and its sensitive flag are stated in every half | [`plugins/demo`](../../plugins/demo/): `rust`, `android`, `apple` and `desktop` |
 | Logic package | A plain Rust crate with no `framebind-*` dependency | None in this repository |
 
 Start an app-local extension in this shape (its own crate, and its own Gradle module for a plugin's Kotlin half) and sharing it later is a move, not a rewrite.
 
 ### 13.2 How an app adds someone else's package today
 
-Every step is manual. None of it is smoothed over by a tool.
+For an app made with `framebind create`, `framebind add` adds the crate, and `framebind add --plugin <folder>` adds a plugin with a Kotlin half ([building-an-app.md §1](building-an-app.md#1-create-an-app)). The steps below are by hand, as an app on a checkout of the framework does them.
 
 1. **The Rust crate.** Add it to the views crate's `[dependencies]` as a path or git dependency:
 
@@ -1593,7 +1592,7 @@ Every step is manual. None of it is smoothed over by a tool.
    project(":plugin-locale").projectDir = file("../path/to/locale/android")
    ```
 
-   then depend on it from the app module (`android/gallery/build.gradle.kts` for the gallery): `implementation(project(":plugin-locale"))`. There are no published Kotlin modules on Maven to depend on instead.
+   then depend on it from the app module (`android/gallery/build.gradle.kts` for the gallery): `implementation(project(":plugin-locale"))`. No Kotlin module is published on Maven. The HTTPS plugin's is set up for Maven Central ([writing-a-plugin.md §5.4](writing-a-plugin.md#54-register-both-halves), "A published plugin").
 3. **Register it with the host, and in the manifest.** Add the plugin's class to the activity's `plugins` list (`MainActivity.kt` in `android/gallery`, read once by `HostActivity` at start-up), with its import, and its two lines to `framebind-app.properties`: `plugin.<crate>.module` and `plugin.<crate>.class`. The crate's `Cargo.toml` needs a `[package.metadata.framebind]` table (`kind`, `channel`, `sensitive`, `max-message`). The build fails when a plugin crate in the app's dependency tree has no entry, or an entry has no crate. With JUnit declared in the app module (`testImplementation("junit:junit:4.13.2")`), the unit tests compare the class's `channel`, `maxMessage` and `sensitive` with the crate's table ([writing-a-plugin.md §5.4](writing-a-plugin.md#54-register-both-halves)).
 4. **Permissions.** Every permission the module's manifest requests is merged into the app's, and the build fails until each has a `permission.<full name> = true` key in `android/gallery/framebind-app.properties` (section 7.7). Add a permission only when a feature needs it.
 5. **The build script.** If the package is the app crate's only change, `scripts/build-android.sh` needs nothing; it builds whatever the app's `cdylib` links.
@@ -1632,13 +1631,12 @@ For the maintainer's roadmap. Each line says what an author does by hand today.
 | --- | --- | --- |
 | Framework crates published under their final name | Roadmap items 6 (name and rename) and 7 | Depend by path or git, pinned to a revision |
 | A package index or listing | Roadmap item 7 (a curated list in the README first) | Share a repository link |
-| A command-line tool to create a package from a template, or to add a package to an app | Proposed: [`roadmap.md`](../roadmap.md) R-PKG-3. An app is made with `framebind create`, for all five platforms ([Building an app](building-an-app.md#1-create-an-app)) | Copy `examples/widget-pack` or `plugins/demo`, then do 13.2 by hand |
+| A command-line tool to create a package from a template | Proposed: [`roadmap.md`](../roadmap.md) R-PKG-3. `framebind create` makes an app for all five platforms, and `framebind add` adds a package to it ([Building an app](building-an-app.md#1-create-an-app)) | Copy `examples/widget-pack` or `plugins/demo` |
 | Adding an app or a plugin without editing the framework's build script and Kotlin app module | Built (milestone 2.5 part A, [roadmap](../roadmap.md) R-PKG-2): `framebind-app.properties`, the Gradle plugin `dev.framebind.app`, `scripts/build-android.sh --app <folder>` | Nothing to edit in the framework; the app's own manifest, Cargo and Gradle files (sections 12 and 13.2) |
 | A generator for both halves of a plugin's interface | Roadmap item 3 | Write the encoding twice and keep it in step |
 | A check that the two halves' channel, limit and sensitive flag agree | Built: a generated unit test compares the companion constants `CHANNEL`, `MAX_MESSAGE_BYTES` and `SENSITIVE` of each plugin class with the crate's `[package.metadata.framebind]`, without building the plugin; the rest waits for the plugin generator (roadmap item 3) | The crate's own unit test ties its table to its `Channel` through the getters `name`, `is_sensitive` and `message_limit` |
-| The Swift half and iOS | Roadmap item 8; iOS host design | Nothing possible today |
 | Embedded native views | Roadmap item 4 | Full-screen activities through a plugin (section 9) |
-| Images | Roadmap item 1 (R-CORE-12, tier 1) | Vector `IconData` only (section 10) |
+| Decoding picture files on Linux and Windows | [`roadmap.md`](../roadmap.md) R-CORE-12 | `Image::from_rgba` with pixels the app decoded |
 | Semantic versioning and a compatibility promise for the public API | Planned: one version from 0.1.0 with a changelog (D-API-12; roadmap R-PKG-6); when 1.0 comes is open | Pin a revision |
 
 ### 13.6 Contributing a package back into the framework
@@ -1673,11 +1671,8 @@ Copied from the backlog's app-author gaps, with the workaround where one exists.
 
 | Limit | Workaround |
 | --- | --- |
-| No widget shows or hides its child from a signal; the gallery's `shown_while` is private | `cx.bind_children` driven by a `memo` (3.3) |
 | `TextField` has no helper text slot (its error slot is `TextField::error`) | A `text` in `ColorRole::OnSurfaceMuted` under it |
 | `Flex` has no width, height, min or max options | Wrap it in an element with `bind_layout` |
-| A second app cannot be wired in without editing `scripts/build-android.sh` and the one Kotlin app module | Edit them (section 12) |
-| Nothing checks that Kotlin's `maxMessage` and `sensitive` agree with Rust's | State both in both halves; review them together |
 | A sleeping ticker's callback is not given its own handle, and its step state must live in a `Cell` | An `Rc<Cell<Option<Ticker>>>` filled after `ticker` returns (the blinking dot in building-an-app §12) |
 | Effects run only at a flush; a signal written outside `App::update` or a handler is seen at the next one | Write signals from handlers, effects or `App::update` in tests |
 | Text is laid out left to right only: no bidirectional text (planned in tier 2, the start and end API before the first release: roadmap R-CORE-18) | None |
@@ -1689,6 +1684,6 @@ Found while writing this guide, for the maintainer's roadmap (not in the backlog
 
 | Limit | Workaround |
 | --- | --- |
-| No image support (roadmap item 1; R-CORE-12, tier 1) | Vector `IconData` |
+| Linux and Windows do not decode picture files (R-CORE-12) | `Image::from_rgba` with pixels the app decoded, or vector `IconData` |
 | No embedded native views (roadmap item 4) | Full-screen activities through a plugin |
 | A plugin's channel name has no checked convention for app-local plugins | Use your app's reverse-DNS name; `framebind.*` is the framework's |

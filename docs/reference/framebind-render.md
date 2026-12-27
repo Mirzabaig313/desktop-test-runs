@@ -19,7 +19,7 @@ Terms used below:
 | upload stream | The sequence of `TextureUpload` steps for one atlas, or for the picture slots. |
 | ring | The host-visible instance buffer, split into one slice per frame in flight. |
 
-Public modules: `backend`, `color`, `cost`, `geometry`, `instances`, `renderer_config`, `report`, `scene`, `testing` (with `testing::reference`, and on Apple targets only `testing::metal`), `vulkan`. The modules `shaders`, `pack` and `vulkan::select` are private (the embedded SPIR-V, the instance ring's bookkeeping, and the surface and device choices); [`architecture.md`](../architecture.md#the-vulkan-backends-private-helpers) describes them for readers of the internals. The module `metal`, compiled for Apple targets only, is private as well; only the test handle `testing::metal` reaches it ([Metal backend](#metal-backend)). `instances` adds methods to `Scene`; they are listed under [Scene to instances](#scene-to-instances). The crate warns on missing docs (`#![warn(missing_docs)]`).
+Public modules: `backend`, `color`, `cost`, `geometry`, `instances`, `renderer_config`, `report`, `scene`, `testing` (with `testing::reference`, on Apple targets only `testing::metal`, and on Windows only `testing::d3d`), `vulkan`, and on Windows only `d3d` ([Direct3D 11 backend](#direct3d-11-backend)). The modules `shaders`, `pack` and `vulkan::select` are private (the embedded SPIR-V, the instance ring's bookkeeping, and the surface and device choices); [`architecture.md`](../architecture.md#the-vulkan-backends-private-helpers) describes them for readers of the internals. The module `metal`, compiled for Apple targets only, is private as well; only the test handle `testing::metal` reaches it ([Metal backend](#metal-backend)). `instances` adds methods to `Scene`; they are listed under [Scene to instances](#scene-to-instances). The crate warns on missing docs (`#![warn(missing_docs)]`).
 
 ## Contents
 
@@ -32,7 +32,8 @@ Public modules: `backend`, `color`, `cost`, `geometry`, `instances`, `renderer_c
 7. [Backend interface](#backend-interface): `Backend`, `FramePacket`, `TextureUpload`, errors, warnings
 8. [Vulkan backend](#vulkan-backend): `VulkanBackend`, its constructor `VulkanBackend::new`, the port `PlatformSurface` and `RegionOrigin`, warning kinds
 9. [Metal backend](#metal-backend): the private, Apple-only module that draws off-screen for tests, and its public test handle `testing::metal`
-10. [What a host must provide](#what-a-host-must-provide)
+10. [Direct3D 11 backend](#direct3d-11-backend): `D3dBackend` and `D3dDevice` (Windows only), the shaders' HLSL and bytecode, and the test handle `testing::d3d`
+11. [What a host must provide](#what-a-host-must-provide)
 
 ## Geometry and colour
 
@@ -1195,7 +1196,7 @@ In `framebind_render::renderer_config`, and re-exported by `framebind_core` and 
 | `is_stage_on(stage)` | The choice read against the stage's state: `Default` is on only for a stage that is on by default. |
 | `wants_frame_report()`, `allows_lab_override()` | The two flags; `allows_lab_override` only in a build with the feature `lab`. |
 
-`BackendPreference` (`#[non_exhaustive]`): `Default`, the platform's order (on Windows hardware Direct3D 11, then Vulkan, then WARP); `Direct3D`, that order whatever the platform's is; `Vulkan`, Vulkan, then hardware Direct3D 11, then WARP. The Windows host tries the backends in that order ([`host-contract.md`](../host-contract.md), Windows, rendering); with the lab override the lab property's `backend` key names the one backend a run draws with. Direct3D 11 is not built, so a Windows host starts on Vulkan whatever the preference says.
+`BackendPreference` (`#[non_exhaustive]`): `Default`, the platform's order (on Windows hardware Direct3D 11, then Vulkan, then WARP); `Direct3D`, that order whatever the platform's is; `Vulkan`, Vulkan, then hardware Direct3D 11, then WARP. The Windows host tries the backends in that order ([`host-contract.md`](../host-contract.md), Windows, rendering); with the lab override the lab property's `backend` key names the one backend a run draws with. Direct3D 11 is the [Direct3D 11 backend](#direct3d-11-backend); a build with no Direct3D bytecode answers `Unsupported` for it, and the host goes on to Vulkan.
 
 An Android app passes the config with `AppConfig::with_renderer` ([`framebind-android`](framebind-android.md)); the host hands it to `VulkanBackend::new` each time a surface is created.
 
@@ -1437,6 +1438,74 @@ Glyph pixels and drawn frames sit in staging, the ring, the atlases, the target 
 `WAIT_TIMEOUT_MS` (1,000), `MAX_TEXTURE_SIDE_PX` (16,384), `MAX_DRAWABLES` (2), `GLASS_TARGET_IDLE_NS` (10 s) and `TARGET_STEP_PX` (128) have rows in [`architecture.md`](../architecture.md) section 14. The tests need a Metal device; [`guides/testing.md`](../guides/testing.md), section 16, covers the opt-out, the bound against the CPU reference and the release-only heap test.
 
 The gallery's tests hold the Metal bound on the scene set through the `testing::metal` handle: `poco_frames_stay_within_the_metal_bound` draws the Poco X8 Pro frames in both themes in the default run, and the ignored `every_frame_stays_within_the_metal_bound` draws all 228 frames, each compared with `testing::reference::render_glass`, which is `render` for a scene with no glass (no pixel more than 4 levels apart in any channel, no exclusion; [D-RENDER-24](../decisions.md#d-render-24), [`guides/testing.md`](../guides/testing.md), section 16).
+
+## Direct3D 11 backend
+
+`d3d` (`src/d3d/`) draws the scenes of the position-coordinate shader set on a Direct3D 11 device, as the Metal backend does: the same shaders (naga's HLSL of the WGSL), instance layouts, ring, draw plan (`FrameLayout::Plain`, `PipelineSet::Position`), atlases, picture slots and warnings, with every glass surface as its fallback quad, as Vulkan draws one without the `glass` feature. `pub mod d3d` is compiled for `cfg(target_os = "windows")` and holds two public items, `D3dBackend` and `D3dDevice` ([below](#d3dbackend)); other targets compile its pure parts for their tests only. It uses the `windows` crate at the workspace's version with the features `Win32_Foundation`, `Win32_Graphics_Direct3D`, `Win32_Graphics_Direct3D11`, `Win32_Graphics_Dxgi`, `Win32_Graphics_Dxgi_Common` and `Win32_System_Threading`, declared for Windows targets only; `scripts/check-target-deps.sh` checks that no `windows` crate but `windows-sys` and `windows-link` reaches a Linux target. Design: the desktop spec, sections 6.3, 6.4 and 6.7.
+
+The clamped set, the opaque path, partial redraw, the pictures' colour form S, the glass pass and the stage switches are not drawn: a config that asks for one counts one `RendererStageNeeds` warning, as on Metal.
+
+| Part | File | What it does |
+| --- | --- | --- |
+| `D3dBackend`, `D3dDevice` | `d3d/backend.rs` | The window backend ([below](#d3dbackend)); `Backend`, `RenderBackend` and the purge's `PurgeOps`. |
+| Device | `d3d/device.rs` | `Gpu`: `D3D11CreateDevice` at feature level 11_1, 11_0, 10_1 or 10_0 with BGRA support, on the adapter `IDXGIFactory6::EnumAdapterByGpuPreference(0, MINIMUM_POWER)` gives (`IDXGIFactory1::EnumAdapters1(0)` before Windows 10 1803) for `Hardware`, on `D3D_DRIVER_TYPE_WARP` for `Warp`; whether the adapter draws on the CPU (`DXGI_ADAPTER_FLAG_SOFTWARE`). |
+| Swap chain | `d3d/swapchain.rs` | Two `B8G8R8A8_UNORM` buffers (`CreateSwapChainForHwnd`, `DXGI_SWAP_EFFECT_FLIP_DISCARD`, `DXGI_SCALING_STRETCH`, alpha ignored), the frame latency waitable object at `SetMaximumFrameLatency(1)`, `MakeWindowAssociation(NO_WINDOW_CHANGES \| NO_ALT_ENTER)`, a `B8G8R8A8_UNORM_SRGB` view of buffer 0 made once for each size, `ResizeBuffers` with the view let go first, `Present(1, 0)`. |
+| Ring | `d3d/ring.rs` | One dynamic vertex buffer of `RING_BYTES`: the frame of half 0 maps it with `WRITE_DISCARD`, the frame of half 1 with `WRITE_NO_OVERWRITE`, and `pack_instances` writes the frame's half. |
+| Pipelines | `d3d/pipelines.rs`, `d3d/shaders.rs`, `d3d/layout.rs` | For each kind but glass its vertex and pixel shader from the embedded bytecode and its input layout (semantic `LOC`, index the location, per instance, slot 0); the premultiplied "over" blend; a rasterizer state with no culling; the push block's 48-byte dynamic constant buffer at `b0`. |
+| Push block | `d3d/push.rs` | `PushBlock`, `common.wgsl`'s push constants as the HLSL `cbuffer`; each bind writes it with `WRITE_DISCARD` unless the draws are bound with it already. |
+| Atlases | `d3d/atlas.rs` | The grey (`R8_UNORM`) and colour (`R8G8B8A8_UNORM_SRGB`) textures and the steps `plan_uploads` gives: a resize makes a new texture and clears it, a clear clears, regions are written with `UpdateSubresource` from their own bytes. |
+| Pictures | `d3d/pictures.rs` | One `R8G8B8A8_UNORM` texture for each slot (form U), made with its pixels ([below](#pictures-on-direct3d-11)). |
+| Encoding | `d3d/frame.rs` | The states of the pass (the target cleared to `to_linear_premul(clear)`, the viewport, the strip topology, the blend and rasterizer states, `b0`) and the walk over `plan_draws`: a `Bind` sets the shaders, the input layout, the ring array (offset and stride) and the push block, and for a glyph kind the atlas at `t0`; a `Texture` step binds a picture at `t0` and pushes its size; a `Draw` is `DrawInstanced(4, count, 0, first)`. |
+| Loop | `d3d/flow/mod.rs` | `D3dLoop` behind `D3dOps`: the ring half, the late wait (`AcquireTimeout`, uploads kept), the stale frame, the poison after an error, and the purge's image count (`BUFFER_COUNT`, 2) and presented check. |
+| Core | `d3d/renderer.rs` | `Renderer<O: Output>`: the device, pipelines, ring, atlases, pictures, timing, warnings and an event query for the waits on the GPU, drawing into the target an `Output` gives it; the drop. |
+| Output | `d3d/output.rs` | The `Output` trait (`wait`, `target`, `size`, `finish`) and `Offscreen`, the tests' target (`R8G8B8A8_UNORM_SRGB`) with its readback staging texture. |
+| Timing | `d3d/report.rs` | Three sets of `TIMESTAMP_DISJOINT` and two `TIMESTAMP` queries, read two frames later with `DONOTFLUSH`. |
+
+### The shaders
+
+naga writes every WGSL sampler as a read from Direct3D 12's sampler heap and `var<immediate>` as `ConstantBuffer<T>`, neither of which Shader Model 4 or 5 has, so `shaders/hlsl.rs` composes the WGSL for Direct3D 11 first: the MSL step's source (its prelude's `to_clip` writes the y-up clip space Direct3D shares with Metal), with the push block as `@group(0) @binding(15) var<uniform> pc` (a `cbuffer` at `b0`) and each `textureSampleLevel` of the glyph and picture shaders replaced by `fetch_nearest` or `fetch_linear` of `shaders/texel_fetch.wgsl`, which read texels with `textureLoad` and follow the samplers the other backends bind (clamped to the edge; the linear one blends the four texels around `uv * size - 0.5` with weights in `f32`, as the CPU reference's `sample_atlas` does). The composition panics when a sampler is left. The six shaders are `shadow_position`, `quad_position`, `picture_position` (form U), `line`, `glyph_position` and `color_glyph_position`.
+
+The HLSL (`shaders/d3d/<name>.hlsl`, both entry points) and FXC's bytecode (`<name>.vs.cso`, `<name>.ps.cso`, Shader Model 4.0, which feature level 10_0 and every level above run) are checked in with `shaders/d3d/manifest.txt`, which lists the SHA-256 of each file (the lines `sha256sum` prints). `scripts/build-desktop.sh shaders`, on Windows, writes all three ([Commands](../../AGENTS.md#commands)). `build.rs` embeds the bytecode for a Windows target (`d3d_bytecode.rs` in `OUT_DIR`), and no compiler ships in an app; a shader with no `.cso` is `None` there, and `D3dBackend::new` and the test handle answer `Unsupported("d3d shaders not compiled")`. The integration test `every_hlsl_source_matches_its_manifest_hash` (`tests/d3d_shaders/`) runs on any machine: each `.hlsl` is naga's output of its WGSL, and every file of the folder has the manifest's hash, so a shader edited without regenerating fails, as does HLSL written without compiling or bytecode replaced by hand. `the_instance_layouts_match_the_input_layouts` holds each kind's input elements to its `*_LAYOUT` table and to the `LOC` inputs the checked-in HLSL declares; `the_push_block_matches_the_constant_buffer` holds `PushBlock` to the `cbuffer`'s packing.
+
+### `D3dBackend`
+
+`framebind_render::d3d::D3dBackend` draws each frame into the back buffer of a window's swap chain and presents it. It implements `Backend` and `RenderBackend`, and is `Send` (the `windows` crate's Direct3D interfaces are, and the waitable object's handle carries its own `unsafe impl Send`).
+
+| Name | Behaviour |
+| --- | --- |
+| `pub enum D3dDevice { Hardware, Warp }` (`#[non_exhaustive]`) | `Hardware`: the adapter DXGI ranks first for minimum power, usually a laptop's integrated GPU, and on a machine with no GPU driver the Basic Render Driver, which draws on the CPU. `Warp`: WARP, Direct3D 11 on the CPU, which every Windows has. |
+| `pub unsafe fn new(hwnd: NonNull<c_void>, device: D3dDevice, size: Size, config: &RendererConfig) -> Result<D3dBackend, RenderError>` | Makes the device of `device`, the pipelines, the ring, the queries, then the swap chain for the window. It never makes the other kind of device when this one fails: the host's start order does (hardware Direct3D 11, Vulkan, WARP). A build with no bytecode is `Unsupported` before the swap chain takes the window; a call that fails is `Device` with its `HRESULT`; a side past the device's largest texture (16,384 px from feature level 11_0, 8,192 below) is `Device(E_INVALIDARG)`. A size without area is allowed and draws nothing until `resize` gives it one. **Safety:** `hwnd` is a live window of this process, and stays alive until the backend is dropped; the backend may move to another thread, which presents and resizes. |
+| `pub fn is_software(&self) -> bool` | The device draws on the CPU: WARP, or `Hardware` on the Basic Render Driver. |
+| `Backend::resize(size)` | `ResizeBuffers` to a size with an area that differs from the buffers'; a size without one is recorded and draws nothing. A side past the largest texture is `Device(E_INVALIDARG)`, not recorded. |
+| `Backend::draw(frame)` | A wait on the waitable object (at most `LATENCY_WAIT_MS`, 1 s; late: skipped, `AcquireTimeout`, uploads kept), the atlas and picture steps, the ring, the pass, the draws, `Present(1, 0)`. A failed call is `Device` with its `HRESULT`, `DXGI_ERROR_DEVICE_REMOVED` and `DXGI_ERROR_DEVICE_RESET` among them, and every later draw fails the same way, so the host drops the backend and makes a new one. |
+| `Backend::purge(purge)` | The steps of `run_purge`: queue the uploads, present the kept scene at most `BUFFER_COUNT - 1` times (`MAX_PURGE_PRESENTS` caps it too), wait for the GPU (an event query, at most 1 s), clear and let go of the pictures whose release is still queued, zero the ring's next memory, wipe the scenes. |
+| `RenderBackend::stale` / `redraw` | The last frame was skipped while the size has an area; `redraw` draws the kept scene again then. |
+| `RenderBackend::presented_frames` | The frames presented. |
+| `RenderBackend::frame_report` | `None` unless the config asked for it. `render_ns` is the last presented frame's CPU time to encode and present; `gpu_ns` the GPU time of a frame two or more before the latest, from its timestamp queries read without a wait, `None` before one was read or while the counter is disjoint; `cost` the kept scene priced with every fragment tested against its clip and glass as fallback quads. |
+
+**Wipes.** A texture is cleared to zero (`ClearRenderTargetView`) before its last reference goes: a replaced atlas, a released picture, and at the drop every atlas, picture and the target. Direct3D frees a resource only after the GPU work queued before its release, so the clear runs before the memory is freed. Region and picture bytes go to Direct3D straight from the upload, which Direct3D copies before the call returns; the upload wipes them when it drops, and no staging buffer of ours holds them. The ring's memory is zeroed by a purge and the drop through a map with `WRITE_DISCARD`, which is the memory the next frame gets; memory Direct3D handed out to earlier frames, and its copies of uploaded texels, are the driver's, as with Metal. The back buffers are the swap chain's: the purge's presents overwrite one with the masked scene, as Vulkan's and Metal's do.
+
+### Pictures on Direct3D 11
+
+- **Queue and draw** as on Metal: the picture plan, then the atlases' trim; one picture pipeline; before each run of one slot the texture step binds its texture and pushes its size.
+- **Create.** The texture is made with the picture's pixels as its initial data, so no texel of old memory is drawn. A texture Direct3D does not make counts `PictureCreateFailed` and marks its slot failed; the frame goes on.
+- **Release.** A clear of the texture is queued, then it is let go.
+- **Purge.** The textures whose release is still queued are cleared and let go, and their releases leave the queue.
+- **Drop.** Every texture is cleared and let go, then the context is cleared and flushed.
+
+### The test handle `testing::d3d`
+
+`framebind_render::testing::d3d` (`src/testing/d3d.rs`) is public on Windows only, with no Cargo feature: test support, as `testing::reference` is. It draws with every glass surface as its fallback quad, the routing of `testing::reference::render`.
+
+| Name | Behaviour |
+| --- | --- |
+| `Renderer` | One private field, the crate's own off-screen Direct3D 11 renderer; no `Debug`. Keep one for a scene's frames. |
+| `Renderer::new(surface: Size, device: D3dDevice) -> Result<Renderer, RenderError>` | A renderer on the GPU's adapter or on WARP. A side of 0 or past the largest texture is `Device(E_INVALIDARG)`; a build with no bytecode is `Unsupported("d3d shaders not compiled")`. |
+| `Renderer::draw(&mut self, scene: &Scene, uploads: Vec<TextureUpload>, clear: Rgba) -> Result<Image, RenderError>` | Draws, copies the frame to the readback texture, maps it once the GPU is done (at most 1 s; past it `Device(0x887A0027)`, `DXGI_ERROR_WAIT_TIMEOUT`), returns the image and wipes the mapped rows. A frame that noted a warning is `Unsupported(kind)` with the first warning's kind. |
+
+The gallery's ignored tests `warp_draws_the_scene_set_within_the_bound` and `every_frame_stays_within_the_d3d_bound` draw the whole scene set through it, on WARP and on the GPU's adapter, each frame compared with `testing::reference::render` (no pixel more than 4 levels apart in any channel). The crate's own device tests (`src/d3d/tests/device.rs`: WARP against the reference for every kind, the steady frame's heap, the removed device, a refused picture) run on Windows.
+
+`LATENCY_WAIT_MS` (1,000), `BUFFER_COUNT` (2), `MAX_FRAME_LATENCY` (1), `MAX_INPUT_ELEMENTS` (16) and `QUERY_SETS` (3) have rows in [`architecture.md`](../architecture.md) section 14.
 
 ## What a host must provide
 

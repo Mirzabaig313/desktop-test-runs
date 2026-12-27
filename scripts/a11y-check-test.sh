@@ -79,11 +79,26 @@ mkdir -p "$scratch/versions/9.0.0" "$scratch/versions/36.0.0" "$scratch/versions
 eq "the newest build-tools" "$(newest "$scratch/versions" "")" "$scratch/versions/36.0.0"
 eq "the newest platform" "$(newest "$scratch/versions" "android-")" "$scratch/versions/android-36"
 
+# The SDK's folder comes from the file build-android.sh reads, android/local.properties of the
+# framework's folder, and it goes before ANDROID_HOME.
+mkdir -p "$scratch/fw/scripts" "$scratch/fw/android" "$scratch/sdk-of-file" "$scratch/sdk-of-env"
+printf 'sdk.dir = %s\r\n' "$scratch/sdk-of-file" >"$scratch/fw/android/local.properties"
+eq "sdk.dir of android/local.properties goes first" \
+  "$(scripts_dir="$scratch/fw/scripts" ANDROID_HOME="$scratch/sdk-of-env" find_sdk)" "$scratch/sdk-of-file"
+: >"$scratch/fw/android/local.properties"
+eq "without sdk.dir, ANDROID_HOME" \
+  "$(scripts_dir="$scratch/fw/scripts" ANDROID_HOME="$scratch/sdk-of-env" find_sdk)" "$scratch/sdk-of-env"
+
 # The names the script waits for are the names the check app reports, in the same order.
 eq "the script and the check app hold the same names" \
   "$(sed -n 's/^ *check("\([a-z-]*\)", .*/\1/p' "$java_file" | tr '\n' ' ')" "$CHECKS_FIELDS $CHECKS_LIST "
 
 # --- The whole script against a fake phone ---------------------------------------------------
+# A copy of the script in a folder with no android/local.properties, so the fake SDK is the one it
+# finds, whatever this checkout holds.
+mkdir -p "$scratch/copy/scripts"
+cp -R "$script" "$here/measure.sh" "$here/a11y-check" "$scratch/copy/scripts/"
+script="$scratch/copy/scripts/a11y-check.sh"
 mkdir -p "$bin" "$scratch/jdk/bin" "$scratch/sdk/build-tools/36.0.0" "$scratch/sdk/platforms/android-36" "$scratch/tmp"
 : >"$scratch/sdk/platforms/android-36/android.jar"
 stub() {

@@ -290,6 +290,7 @@ Env.show_frame_stats: pub show_frame_stats: Signal<bool>
 Env.system_accent: pub system_accent: Signal<Option<SystemAccent>>
 Env.system_dark: pub system_dark: Signal<bool>
 Env.system_reduce_motion: pub system_reduce_motion: Signal<bool>
+Env.touch_input: pub touch_input: Signal<bool>
 Env.window_active: pub window_active: Signal<bool>
 Env.window_focused: pub window_focused: Signal<bool>
 Env.window_size: pub window_size: Signal<WindowSize>

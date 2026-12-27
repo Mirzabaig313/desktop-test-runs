@@ -50,7 +50,7 @@ use crate::fling::{HostFlings, host_flings};
 use crate::focus_handle::{self, Applied, MAX_FOCUS_TRIES, Synced};
 use crate::gesture::{Action, Arena, Axis, PanEvent, TimerKind, participants};
 use crate::host_values::HostValues;
-use crate::input::{BackEvent, PointerEvent, PointerPhase, SLOP_DP};
+use crate::input::{BackEvent, PointerEvent, PointerKind, PointerPhase, SLOP_DP};
 use crate::paint::{self, Hit, Lift, Placement};
 use crate::plugin::{PluginUi, plugin_ui};
 use crate::reactive::{Runtime, Scope, Signal, effect, extension, untrack};
@@ -765,6 +765,7 @@ impl App {
         {
             return (Vec::new(), None, None);
         }
+        self.note_input(e.kind != PointerKind::Mouse);
         let (mut targets, pressed): (Vec<ElementId>, Option<ElementId>) = {
             let tree = self.tree.borrow();
             let s = tree.scale;
@@ -2397,6 +2398,11 @@ impl App {
     /// an effect the flush ran.
     pub fn key_event(&mut self, e: KeyEvent) -> bool {
         self.pending_step.set(None);
+        if !e.soft {
+            // No flush here: one before the key would start a field's input early. A key that
+            // is taken flushes.
+            self.note_input(false);
+        }
         let mut routed = self.route_key(e);
         if routed == Routed::Unhandled {
             routed = self.shortcut_key(e);

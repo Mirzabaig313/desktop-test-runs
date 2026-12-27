@@ -9,6 +9,8 @@
 # git-ignored.
 set -euo pipefail
 
+command -v xxd >/dev/null || { echo "xxd is missing" >&2; exit 2; }
+
 cd "$(dirname "$0")"
 
 vectors="../plugins/https/wire-vectors.txt"

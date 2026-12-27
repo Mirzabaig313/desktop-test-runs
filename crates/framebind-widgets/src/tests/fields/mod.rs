@@ -2659,6 +2659,7 @@ fn handle_across_a_scroll_edge_is_cut() {
 mod autofill;
 mod filter;
 mod menu_keys;
+mod pointer_kinds;
 mod scaled;
 mod secondary_click;
 mod secondary_press;

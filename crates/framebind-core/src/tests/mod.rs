@@ -3232,6 +3232,7 @@ mod scaled_input;
 mod shortcut;
 mod system_accent;
 mod teardown;
+mod touch_input;
 mod transform;
 mod warnings;
 mod window_size;

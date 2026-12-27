@@ -547,6 +547,34 @@ fn the_gradle_root_names_no_framework_folder() {
     }
 }
 
+/// Maven Central comes before the Plugin Portal: Gradle stops at a repository that does not
+/// answer, and the framework's plugin is on both. Google's repository is asked for its own groups.
+#[test]
+fn plugins_come_from_google_and_central_before_the_portal() {
+    let files = hello();
+    let settings = text_of(&files, "android/settings.gradle.kts");
+    let plugins = settings
+        .split_once("dependencyResolutionManagement {")
+        .expect("both blocks")
+        .0;
+    let lines: Vec<&str> = plugins
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//") && (line.contains('(') || *line == "google {"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "google {",
+            r#"includeGroupByRegex("com\\.android(\\..*)?")"#,
+            r#"includeGroupByRegex("com\\.google(\\..*)?")"#,
+            r#"includeGroupByRegex("androidx(\\..*)?")"#,
+            "mavenCentral()",
+            "gradlePluginPortal()",
+        ]
+    );
+}
+
 #[test]
 fn a_label_with_percent_signs_is_written_unformatted() {
     let label = "Save 5% */ $x -- 10%";

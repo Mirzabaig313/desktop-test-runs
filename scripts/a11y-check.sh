@@ -8,7 +8,7 @@
 #        a11y-check.sh --build-only  compile and sign the check app; touches no phone
 #
 # It compiles the small instrumentation app in scripts/a11y-check/ with the SDK's own tools (JDK 17
-# or later; ANDROID_HOME, else sdk.dir in android/local.properties, else
+# or later; sdk.dir in the framework's android/local.properties, else ANDROID_HOME, else
 # ~/Library/Android/sdk), signs it with a key made for this run, installs it, runs it twice (the
 # gallery's Fields page, then its List and Widgets pages) and uninstalls it. The app reads the
 # screen through UiAutomation, acts only while the gallery's window is in front, and reports names
@@ -92,12 +92,29 @@ count_crashes() {
 
 # --- Building the check app ---
 
-# The Android SDK's folder.
+# The Android SDK's folder: the same file, key and order as build-android.sh, whose
+# manifest_value reads a `key = value` line this way (the last one wins).
 find_sdk() {
-  local properties="$scripts_dir/../android/local.properties" found="${ANDROID_HOME:-}"
-  if [ -z "$found" ] && [ -f "$properties" ]; then
-    found="$(sed -n 's/^sdk\.dir=//p' "$properties")"
+  local properties="$scripts_dir/../android/local.properties" found=""
+  if [ -f "$properties" ]; then
+    found="$(awk -v key=sdk.dir '
+      {
+        line = $0
+        sub(/^[ \t]+/, "", line)
+        eq = index(line, "=")
+        if (eq == 0) next
+        k = substr(line, 1, eq - 1)
+        sub(/[ \t]+$/, "", k)
+        if (k != key) next
+        v = substr(line, eq + 1)
+        sub(/^[ \t]+/, "", v)
+        sub(/[ \t\r]+$/, "", v)
+        value = v
+      }
+      END { print value }
+    ' "$properties")"
   fi
+  found="${found:-${ANDROID_HOME:-}}"
   if [ -z "$found" ]; then found="$HOME/Library/Android/sdk"; fi
   if [ ! -d "$found" ]; then fail "no Android SDK: set ANDROID_HOME"; fi
   printf '%s\n' "$found"

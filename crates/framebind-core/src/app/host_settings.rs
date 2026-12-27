@@ -352,7 +352,8 @@ impl App {
 
     /// Tells the app how close together to set its controls ([`Env::density`]): the host
     /// chooses [`Density::Compact`] for a window used with a mouse or a trackpad and
-    /// [`Density::Touch`] for fingers. Only a change writes the signal.
+    /// [`Density::Touch`] for fingers. Only a change writes the signal, and then
+    /// [`Env::touch_input`] too, which holds until the next press or key.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_density(&mut self, density: Density) {
@@ -360,6 +361,7 @@ impl App {
         self.rt.enter(|| {
             if env.density.get_untracked() != density {
                 env.density.set(density);
+                env.touch_input.set(density == Density::Touch);
             }
         });
         self.flush_then_wipe();

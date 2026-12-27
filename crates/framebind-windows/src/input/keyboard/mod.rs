@@ -44,7 +44,8 @@ impl KeyAnswer {
 /// The keyboard's messages, as the shell hands them to the driver.
 pub(crate) trait KeyboardEvents {
     /// Takes one key message with `mods` held; `base` is the key's own character
-    /// (`keys::base_character`). No text service is asked, so nothing is eaten before the app.
+    /// (`keys::base_character`). The text services were offered it and left it
+    /// (`crate::tsf::keys`).
     fn key(
         &mut self,
         message: KeyMessage,
@@ -52,6 +53,10 @@ pub(crate) trait KeyboardEvents {
         base: Option<char>,
         now_ns: i64,
     ) -> KeyAnswer;
+
+    /// Takes one key message a text service ate: no app hears of it, and the characters
+    /// Windows makes of a press are dropped.
+    fn eaten(&mut self, message: KeyMessage) -> KeyAnswer;
 
     /// Takes one message that may carry a character, with `mods` held; `None` for one that is no
     /// character message and while the window takes no input: it goes to Windows.
@@ -83,6 +88,14 @@ impl<W: SurfaceWindow> KeyboardEvents for Driver<W, WindowsInput> {
             self.shell_input.keys.taken();
         }
         answer
+    }
+
+    fn eaten(&mut self, message: KeyMessage) -> KeyAnswer {
+        // The route stops a key a text service ate, and drops the characters of a press.
+        self.shell_input
+            .keys
+            .step(message, Modifiers::default(), None, true);
+        KeyAnswer::STOP
     }
 
     fn character(

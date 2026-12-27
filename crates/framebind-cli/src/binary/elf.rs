@@ -5,9 +5,12 @@
 //! remove).
 //!
 //! Only 64-bit little-endian files are read, of type `ET_EXEC` or `ET_DYN` (a position-independent
-//! executable). The layout constants are the ELF-64 object file format's (the System V ABI and
-//! its x86-64 and AArch64 supplements); they are written from memory of those documents and
-//! checked against `llvm-readelf -h -l -d` of real ELF files on a Mac, not against the documents.
+//! executable). The source of the layout is the System V gABI (<https://gabi.xinuos.com/>: the
+//! ELF header, the program header, the dynamic section and the machine values). The values of
+//! `DT_VERNEED`, `DT_VERNEEDNUM`, `DT_AUDIT`, `DT_DEPAUDIT`, `DT_AUXILIARY` and `DT_FILTER` are
+//! GNU and Sun additions that the gABI does not list, and they were not compared with a
+//! specification. The readings are also checked against `llvm-readelf -h -l -d` of real ELF files
+//! on a Mac.
 
 use super::elf_versions::newest_glibc;
 use super::{

@@ -11,6 +11,7 @@ use framebind_host::app_config::CLOSED_EXIT_CODE;
 use framebind_host::driver::BackendChoice;
 use framebind_host::driver::check::{CheckRun, CheckStep};
 use framebind_host::driver::{Configure, Driver, Guarded};
+use framebind_host::host::HostCore;
 use framebind_host::host::viewport::Viewport;
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
@@ -24,6 +25,8 @@ use super::{Answer, ShowAs, WindowAsk, WindowClient, WindowEvent};
 use crate::backend_choice::{Refusal, StartOrder};
 use crate::background::AppMove;
 use crate::clipboard::requests::{ClipAnswers, ClipRequests, tell_app};
+use crate::tsf::store::{StoreCalls, TextStore};
+use crate::tsf::{TextWork, TsfFocus};
 
 use crate::held_backend::{Release, hold};
 use crate::input::WindowsInput;
@@ -244,6 +247,10 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
                 let answer = driver.key(message, mods, base, now_ns);
                 (answer.taken, Some(answer.next))
             }
+            InputMessage::Eaten(message) => {
+                let answer = driver.eaten(message);
+                (answer.taken, Some(answer.next))
+            }
             InputMessage::Character {
                 msg,
                 wparam,
@@ -266,6 +273,23 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
 
     fn cursor(&self) -> Cursor {
         self.driver.core.cursor()
+    }
+
+    fn text_store(
+        &mut self,
+        body: &mut dyn FnMut(&mut HostCore, &mut TextStore) -> bool,
+        now_ns: i64,
+    ) -> Option<Answer> {
+        let next = self.driver.store_call(body, now_ns);
+        Some(self.answer(next, WindowAsk::Nothing))
+    }
+
+    fn text_focus(&self) -> TsfFocus {
+        self.driver.shell_input.store.focus()
+    }
+
+    fn take_text_work(&mut self, moved: bool) -> TextWork {
+        self.driver.text_work(moved)
     }
 
     fn title_dark(&self) -> Option<bool> {

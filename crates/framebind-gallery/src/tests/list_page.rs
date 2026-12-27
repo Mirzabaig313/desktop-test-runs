@@ -131,8 +131,8 @@ fn focus_search(p: &mut Phone) {
 }
 
 fn key(p: &mut Phone, c: char) {
-    p.app
-        .key_event(KeyEvent::new(Key::Char(c), Modifiers::default()));
+    let key = KeyEvent::new(Key::Char(c), Modifiers::default());
+    p.app.key_event(key.with_soft(true));
     p.frame();
 }
 
@@ -660,8 +660,8 @@ fn filter_change_costs_its_pinned_count() {
     key(&mut p, '1');
     p.settle();
     let ops = ops_until_rest(&mut p, |p| {
-        p.app
-            .key_event(KeyEvent::new(Key::Char('2'), Modifiers::default()));
+        let key = KeyEvent::new(Key::Char('2'), Modifiers::default());
+        p.app.key_event(key.with_soft(true));
     });
     assert!(
         ops.abs_diff(KEY_OPS) <= KEY_OPS_SLACK,

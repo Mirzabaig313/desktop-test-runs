@@ -1358,6 +1358,40 @@ fn root() -> impl View {
 - **`std::fs` does the rest.** Read and write from a worker thread: `AppFolders` is `Send`, so `spawn` takes a clone. Write a new file under a temporary name and rename it over the old one, so a crash leaves the old file whole.
 - **Every file is plaintext at rest.** The framework does not encrypt files: a file under any of the three folders is protected by the platform's own storage encryption only, and is readable by a backup where the app allows backups and by anyone with root on the device. Never write a key, a token or a secret to a file; encrypt it first with a key the platform's secure store holds.
 
+### Settings
+
+The crate `framebind-settings` keeps switches, numbers and short texts in one file (add it to the app's `Cargo.toml` beside `framebind-widgets`). **Never put a password, a key, a token or any other secret in it:** the file is plain.
+
+```rust
+use framebind_settings::{Settings, SettingsError};
+
+fn root() -> impl View {
+    // In the root's build: the first screen already has the user's choice.
+    let settings = match Settings::open("app") {
+        // The file is damaged: start again. It stays as it is until the first save.
+        Err(SettingsError::Corrupt) => Settings::open_empty("app"),
+        opened => opened,
+    }
+    .ok();
+    let sounds = signal(settings.as_ref().and_then(|s| s.bool("sounds")).unwrap_or(true));
+    button("Sounds").on_tap(move || {
+        let on = !sounds.get_untracked();
+        sounds.set(on);
+        if let Some(settings) = &settings {
+            // Refused only for a bad key or when the settings are full.
+            let _ = settings.set_bool("sounds", on);
+        }
+    })
+}
+```
+
+- **Where it works.** The file is `framebind-settings/<name>.settings` in the `no_backup()` folder. Where the host gives no folders (the Apple and desktop hosts today), `open` answers `NoFolders`; `Settings::open_in(folder, name)` takes a folder of your own.
+- **When it is saved.** A change is there at once and the thread `framebind-settings` writes the file. A save that fails is tried twice more. A change made while the app closes can be lost, and no call prevents that. For a change that must not be lost, call `settings.flush()` in a `spawn` job when it is made. Never flush on the UI thread: it waits for the disk. Settings from `open` panic there in a debug build; settings from `open_in` cannot know the UI thread and only hold the app up. Set a slider's value when the drag ends, not at each step.
+- **A refused file stays on disk** until the first save after `open_empty`. An `UnknownVersion` file was written by a newer version of the app, so replace it only when the user may lose what is in it.
+- **One state for each file.** Clones and every other open of the same file in the process share it, on any thread. `open_empty` on settings that are open clears them. Between two processes the last save wins.
+- **Settings are no signal.** Keep what a view follows in a signal, as above.
+- **Limits:** 512 settings, keys of 64 bytes (`a-z0-9._-`), texts of 4,096 bytes, a file of 64 KiB.
+
 ## 14. Custom drawing
 
 `cx.canvas(style, paint)` makes an element that draws itself with a `Painter` (`fill_rect`, `stroke_rect`, `line`, `polyline`, `shadow`, `text`, `measure_text`, `icon`, `with_clip`). Coordinates are dp from the element's top-left; `p.size()` is its size. A bar `level` full:

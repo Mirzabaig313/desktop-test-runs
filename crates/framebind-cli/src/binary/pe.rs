@@ -2,14 +2,20 @@
 //! the load flags of its load configuration, whether it carries a version resource and whether its
 //! debug record names a folder, every address read through the section table.
 //!
-//! Only PE32+ files (64-bit, optional header magic `0x20B`) are read. The layout constants are
-//! the PE format's (Microsoft's "PE Format" page and `winnt.h`); they are written from memory of
-//! those documents and checked against `llvm-readobj` of real PE32+ files on a Mac, not against
-//! the documents. The place of `DependentLoadFlags` in the load configuration agrees with
-//! `llvm-readobj`'s on a built file. The debug directory's entry and the `RSDS` record it points at
-//! are from memory too. The alignment
-//! rules (`SectionAlignment` at least 4 KiB, `PointerToRawData` a multiple of 512, which the
-//! loader would otherwise round down) are from memory of the same documents.
+//! Only PE32+ files (64-bit, optional header magic `0x20B`) are read. The source of the layout is
+//! Microsoft's "PE Format" page
+//! (<https://learn.microsoft.com/en-us/windows/win32/debug/pe-format>). The headers, the data
+//! directories, the section table, the import and delay import descriptors, the debug directory's
+//! entry, the resource directory and the place of `DependentLoadFlags` were compared with it.
+//! One name differs: the page calls the load configuration's first four bytes `Characteristics`,
+//! and this reader takes them as the structure's size, which `winnt.h` calls `Size`. The resource
+//! types are those of Microsoft's "Resource Types" page, and `LOAD_LIBRARY_SEARCH_SYSTEM32` is
+//! the value on its `LoadLibraryExW` page. The `RSDS` record is on none of these pages. The
+//! readings are also checked against `llvm-readobj` of real PE32+ files on a Mac.
+//!
+//! The alignment rules are this reader's own bounds. The page gives `FileAlignment` 512 to 64 KiB,
+//! `PointerToRawData` a multiple of it and `SectionAlignment` no smaller than it. It allows a
+//! `SectionAlignment` under the page size, by other rules; this reader refuses one.
 
 use super::{
     BinaryError, ByteSource, add, multiply, name_at, piece, to_u64, to_usize, u16_at, u32_at,
@@ -19,8 +25,8 @@ use super::{
 /// directory's all-zero end must come within them.
 pub(crate) const MAX_IMPORTED_DLLS: usize = 256;
 
-/// The most sections read: the limit of the PE format's older specification, kept as the tool's
-/// own bound (newer loaders take more; a linker writes about a dozen).
+/// The most sections read: Windows' loader takes no more (Microsoft's "PE Format" page). A linker
+/// writes about a dozen.
 pub(crate) const MAX_SECTIONS: u16 = 96;
 
 /// The most entries read from the root of the resource directory (one per resource type).

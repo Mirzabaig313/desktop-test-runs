@@ -1,9 +1,12 @@
-//! The versions of glibc's symbols a Linux binary was linked with, from the table `DT_VERNEED` names
-//! (`Elf64_Verneed` and `Elf64_Vernaux` of the GNU symbol versioning, written from memory of it and
-//! checked on programs of our own). The dynamic loader refuses a program that names a version its
-//! glibc lacks, so the newest one named is the oldest glibc the program starts on.
+//! The versions of glibc's symbols a Linux binary was linked with, from the table `DT_VERNEED` names.
+//! The source of `Elf64_Verneed` and `Elf64_Vernaux` is the LSB Core specification's "Symbol
+//! Versioning" chapter
+//! (<https://refspecs.linuxfoundation.org/LSB_5.0.0/LSB-Core-generic/LSB-Core-generic/symversion.html>).
+//! The dynamic loader refuses a program that names a version its glibc lacks, so the newest one
+//! named is the oldest glibc the program starts on.
 //!
-//! Each record gives the distance to the next one, and the last one 0. The records read are counted,
+//! Each record gives the distance to the next one. A distance of 0 is read as the end, which the
+//! chapter does not state. The records read are counted,
 //! so no table keeps the reader going.
 
 use super::elf::{Dynamic, Segment, file_offset, string_table};

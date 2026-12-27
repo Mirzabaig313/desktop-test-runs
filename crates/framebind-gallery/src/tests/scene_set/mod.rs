@@ -27,6 +27,8 @@ use crate::scene_set::{
 
 mod calibration;
 mod clamped;
+#[cfg(target_os = "windows")]
+mod d3d;
 mod damage;
 mod dim_gate;
 mod glass;

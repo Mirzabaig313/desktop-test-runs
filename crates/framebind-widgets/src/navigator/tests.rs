@@ -1867,13 +1867,13 @@ fn frame_ops(f: &mut Fixture) -> u64 {
     ops
 }
 
-/// The heap operations of each frame of a reduced push: the first makes 31, each step after it
+/// The heap operations of each frame of a reduced push: the first makes 30, each step after it
 /// writes the opacity and runs the page's binding again (6; a slide's frame makes 8,
 /// `PUSH_FRAME_OPS` in the gallery's `dim.rs`), and the last snaps the screen in
 /// place and parks the one below (10). 15, 14 and 50 before effect reruns kept their lists'
-/// room (2026-12-17). The first was 30 until `Env` got one more signal (`window_focused`,
-/// 2026-12-27).
-const REDUCED_PUSH_OPS: [u64; 10] = [31, 5, 4, 4, 4, 4, 4, 4, 4, 4];
+/// room (2026-12-17). The first was 31 with `Env`'s `window_focused` and is 30 with `touch_input`
+/// too (2026-12-27): one of the runtime's lists grows in that frame at some counts of signals only.
+const REDUCED_PUSH_OPS: [u64; 10] = [30, 5, 4, 4, 4, 4, 4, 4, 4, 4];
 
 #[test]
 fn reduced_push_costs_its_pinned_count() {

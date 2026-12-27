@@ -241,6 +241,7 @@ dependencies = [
  "framebind-plugin-file-picker",
  "framebind-plugin-https",
  "framebind-plugin-live-update",
+ "framebind-settings",
  "framebind-text",
  "libfuzzer-sys",
 ]
@@ -296,7 +297,15 @@ dependencies = [
  "objc2-foundation",
  "objc2-metal",
  "objc2-quartz-core",
+ "windows",
  "zeroize",
+]
+
+[[package]]
+name = "framebind-settings"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
 ]
 
 [[package]]

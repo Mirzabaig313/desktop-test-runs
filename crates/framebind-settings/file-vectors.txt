@@ -1,0 +1,45 @@
+# Example settings files, version 1 (the layout is in src/format/mod.rs). Read by the crate's tests
+# and by fuzz/seed-settings-files.sh.
+#
+# A file that is read: name => hex. A file that is refused: name => hex => the error. Hex is lower
+# case, two digits a byte; `-` is a file of no bytes.
+
+no-entries => 464253010000
+# count = -2, dark = true, name = "Zoë", scale = 1.5
+each-type => 46425301040005636f756e74020800feffffffffffffff046461726b01010001046e616d650404005a6fc3ab057363616c65030800000000000000f83f
+switch-off => 464253010100016101010000
+empty-text => 4642530101000161040000
+
+no-bytes => - => Corrupt
+version-zero => 464253000000 => Corrupt
+version-two => 464253020000 => UnknownVersion
+no-marker => 010000 => Corrupt
+half-a-marker => 4642 => Corrupt
+marker-alone => 464253 => Corrupt
+marker-in-lower-case => 666273010000 => Corrupt
+zeros => 0000000000000000 => Corrupt
+the-text-damaged => 64616d61676564 => Corrupt
+version-two-with-more => 46425302ffffffff => UnknownVersion
+version-255-alone => 464253ff => UnknownVersion
+half-a-count => 4642530100 => Corrupt
+count-with-no-entry => 464253010100 => Corrupt
+count-past-the-limit => 464253010102 => Corrupt
+byte-after-no-entries => 46425301000000 => Corrupt
+entry-past-the-count => 464253010100016101010001016201010001 => Corrupt
+same-key-twice => 464253010200016101010001016101010000 => Corrupt
+keys-out-of-order => 464253010200016201010001016101010001 => Corrupt
+empty-key => 4642530101000001010001 => Corrupt
+upper-case-key => 464253010100014101010001 => Corrupt
+key-with-a-leading-dot => 464253010100022e6101010001 => Corrupt
+key-that-is-not-utf8 => 46425301010001ff01010001 => Corrupt
+key-past-the-end => 4642530101004061 => Corrupt
+type-zero => 464253010100016100010001 => Corrupt
+type-five => 464253010100016105010001 => Corrupt
+bool-of-two-bytes => 46425301010001610102000101 => Corrupt
+bool-that-is-two => 464253010100016101010002 => Corrupt
+number-of-seven-bytes => 464253010100016102070001020304050607 => Corrupt
+not-a-number => 4642530101000161030800000000000000f87f => Corrupt
+infinity => 4642530101000161030800000000000000f07f => Corrupt
+negative-infinity => 4642530101000161030800000000000000f0ff => Corrupt
+text-that-is-not-utf8 => 4642530101000161040100ff => Corrupt
+text-past-the-end => 464253010100016104020061 => Corrupt
