@@ -3,6 +3,7 @@
 //! change, and the page colour the platform shows before the first frame.
 
 use super::*;
+use crate::app_config::CaptureHiding;
 use crate::testing::Call;
 use framebind_core::{Density, Rgba};
 use framebind_widgets::{DEFAULT_LOOK, Look, LookInput, Theme, set_look};
@@ -284,4 +285,102 @@ fn page_color_before_a_frame_matches_the_first_frame() {
         drawn.clear, before,
         "the first frame draws the colour the layer showed"
     );
+}
+
+/// A host of an app that chose `hiding`, or nothing, told of a capture: what `Env` then says of the
+/// capture and of the secrets, and what a shell is told that the app hides.
+fn told_of_a_capture(hiding: Option<CaptureHiding>) -> (bool, bool, CaptureHiding) {
+    let seen: Rc<Cell<Option<[Signal<bool>; 2]>>> = Rc::default();
+    let kept = Rc::clone(&seen);
+    let config = AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            let env = cx.env();
+            kept.set(Some([env.screen_captured, env.secrets_hidden]));
+            cx.element()
+        }
+    });
+    let config = match hiding {
+        Some(hiding) => config.hide_in_capture(hiding),
+        None => config,
+    };
+    let (mut host, _) = host_with(config);
+    let [captured, hidden] = seen.get().expect("the root was built");
+    assert!(!host.core.screen_captured(false), "the start value");
+    assert!(host.core.screen_captured(true), "a change wants a frame");
+    assert!(!host.core.screen_captured(true), "the same again");
+    let told = (
+        read(&mut host, captured),
+        read(&mut host, hidden),
+        host.core.capture_hiding(),
+    );
+    assert!(host.core.screen_captured(false));
+    assert!(!read(&mut host, captured) && !read(&mut host, hidden));
+    told
+}
+
+#[test]
+fn a_capture_hides_what_the_app_chose() {
+    let default = (true, true, CaptureHiding::Secrets);
+    assert_eq!(told_of_a_capture(None), default);
+    for (hiding, told) in [
+        (CaptureHiding::Secrets, (true, true, CaptureHiding::Secrets)),
+        (CaptureHiding::App, (true, true, CaptureHiding::App)),
+        (
+            CaptureHiding::Nothing,
+            (true, false, CaptureHiding::Nothing),
+        ),
+    ] {
+        assert_eq!(told_of_a_capture(Some(hiding)), told, "{hiding:?}");
+    }
+}
+
+/// The glyphs of each frame handed over since `seen` frames were.
+fn glyphs_since(host: &TestHost, probe: &Probe, seen: &mut u64) -> Vec<usize> {
+    let handed = host.submitted_frames();
+    let new = handed - std::mem::replace(seen, handed);
+    let drawn = |_| probe.drawn.recv_timeout(WAIT).expect("a frame").glyphs;
+    (0..new).map(drawn).collect()
+}
+
+/// The frame that was to hide the secret is lost to a panic: an empty page is drawn in its place at once,
+/// and the app's own page once it can be. An app that hides nothing keeps the page it had.
+#[test]
+fn a_lost_frame_as_a_capture_starts_leaves_no_secret() {
+    for (hiding, blank) in [
+        (CaptureHiding::Secrets, vec![0]),
+        (CaptureHiding::App, vec![0]),
+        (CaptureHiding::Nothing, vec![]),
+    ] {
+        let config = AppConfig::new(|| {
+            |cx: &mut BuildCx| {
+                let code = framebind_widgets::text("4711").build(cx);
+                cx.mark_secret(code);
+                code
+            }
+        });
+        let (mut host, probe, _) = attached_with(config.hide_in_capture(hiding));
+        let mut seen = 0;
+        host.frame(0);
+        assert_eq!(glyphs_since(&host, &probe, &mut seen), [4]);
+        host.core.screen_captured(true);
+        for n in 1..3 {
+            host.core.app.update(|| {
+                framebind_core::after(0, || panic!("the app's mistake"));
+            });
+            let framed =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host.frame(n * FRAME_NS)));
+            assert!(framed.is_err(), "the panic goes on");
+            let expected = if n == 1 { blank.clone() } else { vec![] };
+            assert_eq!(
+                glyphs_since(&host, &probe, &mut seen),
+                expected,
+                "{hiding:?}: frame {n}"
+            );
+        }
+        host.core.app.repaint_all();
+        host.frame(3 * FRAME_NS);
+        let shown = if blank.is_empty() { 4 } else { 0 };
+        let page = glyphs_since(&host, &probe, &mut seen);
+        assert_eq!(page, [shown], "{hiding:?}: the app's page");
+    }
 }

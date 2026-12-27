@@ -1,9 +1,11 @@
 //! The driver's test fixture: a window that writes what it saw when it drops, the gallery or
-//! another app in a driver over the fake backend, and the input of a shell with no input
-//! (`TestInput`, in this crate's tests).
+//! another app in a driver over the fake backend, an app of pictures ([`pictures`]), and the input
+//! of a shell with no input (`TestInput`, in this crate's tests).
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use crate::AppConfig;
 #[cfg(test)]
@@ -11,9 +13,11 @@ use crate::host::HostCore;
 use crate::host::Log;
 use crate::plugin_native::QueueNative;
 use crate::surface::SurfaceWindow;
-use crate::testing::{FakeBackend, Probe, lines, recording_log};
+use crate::testing::{FakeBackend, Probe, WAIT, lines, recording_log};
 use crate::vsync_arm::NextWake;
-use framebind_core::{FieldKeyRules, FlingCurve};
+use framebind_core::{
+    BuildCx, Dimension, FieldKeyRules, FlingCurve, Image, ImageFit, ImageState, LayoutStyle,
+};
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
@@ -27,6 +31,9 @@ use super::{Configure, Driver, ShellInput, start_core};
 pub const FRAME_NS: i64 = 16_666_667;
 /// The most frames a test draws to bring the gallery to rest.
 const MAX_SETTLE_FRAMES: u32 = 200;
+/// The most wakes a test waits for until its pictures are shown or refused: each picture sends a
+/// few.
+const MAX_PICTURE_WAKES: usize = 64;
 /// The field keys of the fixture's driver: the clipboard keys and Alt shortcuts, as both desktop
 /// shells give.
 pub const FIELD_KEYS: FieldKeyRules = FieldKeyRules::new()
@@ -149,6 +156,57 @@ pub fn fixture_with<I: ShellInput>(
     };
     fixture.settle(next, FRAME_NS);
     fixture
+}
+
+/// A driver of an app that shows `images`, 64 dp each, with `adjust` applied to its config: at
+/// rest, with the state each picture ended in.
+pub fn pictures<I: ShellInput>(
+    fonts: FontCollection,
+    images: Vec<Image>,
+    input: I,
+    adjust: impl FnOnce(AppConfig) -> AppConfig,
+) -> (Fixture<I>, Vec<ImageState>) {
+    let made = Rc::new(RefCell::new(Vec::new()));
+    let states = Rc::clone(&made);
+    let config = AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            let root = cx.element();
+            let mut shown = Vec::new();
+            for image in images {
+                let picture = cx.image(image, ImageFit::Cover);
+                cx.bind_layout(picture, || LayoutStyle {
+                    width: Dimension::Dp(64.0),
+                    height: Dimension::Dp(64.0),
+                    ..LayoutStyle::default()
+                });
+                states.borrow_mut().push(cx.image_state(picture));
+                shown.push(picture);
+            }
+            cx.set_children(root, &shown);
+            root
+        }
+    });
+    let mut fixture = fixture_of(fonts, adjust(config), input);
+    let (woke, wakes) = mpsc::channel();
+    let woke = Mutex::new(woke);
+    fixture.driver.set_wake(Arc::new(move || {
+        let _ = woke.lock().expect("no panic under the lock").send(());
+    }));
+    let memos = made.take();
+    let mut now_ns = FRAME_NS * i64::from(MAX_SETTLE_FRAMES);
+    for _ in 0..MAX_PICTURE_WAKES {
+        let app = fixture.driver.core.app_mut();
+        let states: Vec<_> =
+            app.update(|| memos.iter().map(|state| state.get_untracked()).collect());
+        if !states.contains(&ImageState::Loading) {
+            return (fixture, states);
+        }
+        wakes.recv_timeout(WAIT).expect("a picture wakes the host");
+        let next = fixture.driver.wake(now_ns);
+        fixture.settle(next, now_ns);
+        now_ns += FRAME_NS * i64::from(MAX_SETTLE_FRAMES);
+    }
+    panic!("a picture is neither shown nor refused");
 }
 
 impl<I: ShellInput> Fixture<I> {

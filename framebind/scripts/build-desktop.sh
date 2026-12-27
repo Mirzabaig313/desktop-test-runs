@@ -29,7 +29,8 @@
 #              and passes once the run's log holds a presented= line with a count of 1 or more and,
 #              after it, a rest line whose two counters read 0 (read_check_verdict), and the run
 #              then ends by itself with exit 0 within 5 s (BUILD_DESKTOP_EXIT_TIMEOUT_S): a crash or
-#              a hang in the close fails. The display is the environment's (WAYLAND_DISPLAY, DISPLAY, FRAMEBIND_RENDERER). The log is
+#              a hang in the close fails, and so does a log that says the gallery got no folders of
+#              its own or lost its app id (refuse_start_faults). The display is the environment's (WAYLAND_DISPLAY, DISPLAY, FRAMEBIND_RENDERER). The log is
 #              target/desktop/linux/check.log.
 #   windows    the type checks of "Verify a change" step 4b on this machine: cargo clippy with
 #              -D warnings and the function limits (CLIPPY_CONF_DIR=lints), for
@@ -239,6 +240,17 @@ require_clean_exit() {
   fi
 }
 
+# Fails when the log says that the gallery got no folders of its own, or that the system refused its app
+# id: it has an id, so either is a fault of the host's.
+refuse_start_faults() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      limit=folders | warning=AppId) check_failed "the host logged $line (see $rel_out/check.log)" ;;
+    esac
+  done <"$1"
+}
+
 # The check run: the binary with --check, its log read every 0.1 s until a verdict, the run's end
 # or the timeout; after a pass, the run's own end.
 run_check() {
@@ -272,6 +284,7 @@ run_check() {
       check_failed "no verdict in $timeout_s s (see $rel_out/check.log)"
       ;;
   esac
+  refuse_start_faults "$log"
   echo "presented=${verdict#pass }"
   echo "rest_frames=0 rest_cpu_ticks=0"
   echo "ok check"

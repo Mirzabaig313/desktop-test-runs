@@ -371,3 +371,5 @@ pub const COVER_EVENT_FRAME: i32 = 3;
 pub const COVER_UP: i32 = 1;
 /// A bit: the renderer stopped or did not start, and the caller attaches the layer again.
 pub const COVER_ATTACH: i32 = 2;
+/// A bit: the screen is captured and the app hides all of itself, so the cover may say so.
+pub const COVER_CAPTURED: i32 = 4;

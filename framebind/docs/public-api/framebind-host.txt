@@ -9,6 +9,7 @@ AppConfig::accept_secret_copies_the_desktop_keeps: pub fn accept_secret_copies_t
 AppConfig::accepts_secret_copies_the_desktop_keeps: pub fn accepts_secret_copies_the_desktop_keeps(&self) -> bool
 AppConfig::allow_core_dumps: pub fn allow_core_dumps(self) -> AppConfig
 AppConfig::allows_core_dumps: pub fn allows_core_dumps(&self) -> bool
+AppConfig::hide_in_capture: pub fn hide_in_capture(self, hiding: CaptureHiding) -> AppConfig
 AppConfig::keep_pictures_in_background: pub fn keep_pictures_in_background(self) -> AppConfig
 AppConfig::keep_text_in_background: pub fn keep_text_in_background(self) -> AppConfig
 AppConfig::mask_on_focus_loss: pub fn mask_on_focus_loss(self) -> AppConfig
@@ -45,6 +46,10 @@ app_config::WindowIdentity::title: pub const fn title(&self) -> &'static str
 
 # For Framebind's own crates, outside the version promise.
 AppConfig::with_lab_root: #[cfg(any(test, feature = "lab"))] pub fn with_lab_root<V: View + 'static>(self, root: impl FnOnce(LabScreen) -> V + 'static) -> AppConfig
+CaptureHiding: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum CaptureHiding
+CaptureHiding::App: App
+CaptureHiding::Nothing: Nothing
+CaptureHiding::Secrets: #[default] Secrets
 LabScreen: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum LabScreen
 LabScreen::CardFeed: #[cfg(any(test, feature = "lab"))] CardFeed
 LabScreen::Fields: #[cfg(any(test, feature = "lab"))] Fields
@@ -82,6 +87,7 @@ accessibility_pacing::PendingEvents::push: [impl<E> PendingEvents<E>] pub fn pus
 accessibility_pacing::PendingEvents::take: [impl<E> PendingEvents<E>] pub fn take(&mut self) -> Vec<E>
 app_config: pub mod app_config
 app_config::AppConfig: pub use crate::AppConfig
+app_config::CaptureHiding: pub use crate::CaptureHiding
 app_config::LabScreen: #[cfg(any(test, feature = "lab"))] pub use crate::LabScreen
 app_config::MAX_APP_ID_BYTES: pub const MAX_APP_ID_BYTES: usize = 247
 app_config::MAX_PLATFORM_HALVES: pub const MAX_PLATFORM_HALVES: usize = 32
@@ -97,6 +103,11 @@ app_config::declared_config: pub fn declared_config(config: fn() -> AppConfig, c
 app_config::install_stderr_panic_hook: pub fn install_stderr_panic_hook()
 app_config::start_declared_app: pub fn start_declared_app(config: fn() -> AppConfig, choice: ZeroOnFreeChoice, info: &dyn Fn(&str), errors: &Log, event_loop: fn(AppConfig, &Log) -> i32) -> i32
 app_config::write_stderr_line: pub fn write_stderr_line(line: &str)
+app_folders: pub mod app_folders
+app_folders::NO_FOLDERS_LINE: pub const NO_FOLDERS_LINE: &str = "limit=folders"
+app_folders::local_folders: #[cfg(any(windows, test))] pub fn local_folders(app_id: &str, local_app_data: &Path) -> Option<AppFolders>
+app_folders::with_app_folders: pub fn with_app_folders(config: AppConfig, find: impl FnOnce(&str) -> Option<AppFolders>, errors: &Log) -> AppConfig
+app_folders::xdg_folders: pub fn xdg_folders(app_id: &str, variable: impl Fn(&str) -> Option<OsString>) -> Option<AppFolders>
 assets: #[cfg(any(unix, windows))] pub mod assets
 assets::FolderAssets: #[cfg(any(unix, windows))] #[derive(Default)] pub struct FolderAssets { .. }
 assets::FolderAssets: #[cfg(any(unix, windows))] impl AssetReader for FolderAssets
@@ -216,6 +227,7 @@ driver::testing::TestWindow: pub struct TestWindow { .. }
 driver::testing::TestWindow::new: pub fn new(id: u32, backend_dropped: Arc<AtomicBool>, queue: Arc<QueueNative>, log: Log) -> TestWindow
 driver::testing::fixture_of: pub fn fixture_of<I: ShellInput>(fonts: FontCollection, config: AppConfig, input: I) -> Fixture<I>
 driver::testing::fixture_with: pub fn fixture_with<I: ShellInput>(fonts: FontCollection, config: AppConfig, field_keys: FieldKeyRules, input: I) -> Fixture<I>
+driver::testing::pictures: pub fn pictures<I: ShellInput>(fonts: FontCollection, images: Vec<Image>, input: I, adjust: impl FnOnce(AppConfig) -> AppConfig) -> (Fixture<I>, Vec<ImageState>)
 driver::testing::suspended: pub fn suspended(suspended: bool) -> Configure
 files: #[cfg(any(unix, windows))] pub mod files
 files::HostFiles: #[cfg(any(unix, windows))] #[derive(Clone, Copy, Debug)] pub struct HostFiles { .. }
@@ -275,6 +287,7 @@ host::HostCore::autofill: pub fn autofill(&mut self, id: i32, text: &[u16]) -> b
 host::HostCore::back: pub fn back(&mut self, kind: i32, fraction: f32, edge: i32, accent: &mut impl AccentHold) -> bool
 host::HostCore::can_go_back: pub fn can_go_back(&self) -> bool
 host::HostCore::cancel_pointer: pub fn cancel_pointer(&mut self, pointer: i32, time_ns: i64) -> bool
+host::HostCore::capture_hiding: pub fn capture_hiding(&self) -> CaptureHiding
 host::HostCore::clear_text_caches: pub fn clear_text_caches(&mut self) -> bool
 host::HostCore::close_plugins: pub fn close_plugins(&mut self)
 host::HostCore::config: pub fn config(&mut self, density: f32, font_scale: f32, font_weight_adjustment: i32, dark: bool, on_density: impl FnOnce(&mut App, f32)) -> bool
@@ -318,6 +331,7 @@ host::HostCore::renderer_config: pub fn renderer_config(&self) -> RendererConfig
 host::HostCore::repaint_unseen_frame: pub fn repaint_unseen_frame(&mut self)
 host::HostCore::resize: pub fn resize(&mut self, size: Size)
 host::HostCore::run_own_flings: pub fn run_own_flings(&mut self, chosen: FlingCurve)
+host::HostCore::screen_captured: pub fn screen_captured(&mut self, captured: bool) -> bool
 host::HostCore::scroll_input: pub fn scroll_input(&mut self, input: ScrollInput) -> bool
 host::HostCore::set_frame_stats_logged: pub fn set_frame_stats_logged(&mut self, on: bool)
 host::HostCore::set_wake: pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>)
@@ -417,6 +431,7 @@ lab_property::LabProperty.present: #[cfg(any(test, feature = "lab"))] pub presen
 lab_property::LabProperty.replay: #[cfg(any(test, feature = "lab"))] pub replay: Option<u8>
 lab_property::LabProperty.report: #[cfg(any(test, feature = "lab"))] pub report: Option<bool>
 lab_property::LabProperty.retain: #[cfg(any(test, feature = "lab"))] pub retain: Option<RetentionCheck>
+lab_property::LabProperty.show_in_capture: #[cfg(any(test, feature = "lab"))] pub show_in_capture: Option<bool>
 lab_property::LabProperty.timing: #[cfg(any(test, feature = "lab"))] pub timing: Option<bool>
 lab_property::LabProperty: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct LabProperty
 lab_property::LabProperty::apply: #[cfg(any(test, feature = "lab"))] pub fn apply(&self, config: RendererConfig) -> RendererConfig
@@ -692,6 +707,7 @@ vsync_arm::VsyncArm::take_tick: pub fn take_tick(&mut self) -> bool
 # Hidden, outside the version promise: `#[doc(hidden)]` or a name that starts with `__`.
 AppConfig::__declared_by_app: pub fn __declared_by_app(self, zero_on_free: ZeroOnFreeChoice) -> AppConfig
 AppConfig::__with_declared_identity: pub fn __with_declared_identity(self, declared: Option<WindowIdentity>) -> AppConfig
+AppConfig::__with_image_decoder: pub fn __with_image_decoder(self, decoder: Arc<dyn ImageDecoder>) -> AppConfig
 AppConfig::apply_lab_property: #[cfg(any(test, feature = "lab"))] pub fn apply_lab_property(self, value: &[u8], info: &dyn Fn(&str)) -> AppConfig
 AppConfig::apply_lab_start: #[cfg(any(test, feature = "lab"))] pub fn apply_lab_start(self, value: &[u8]) -> (AppConfig, Option<LabStarted>)
 AppConfig::fling_curve: pub fn fling_curve(&self) -> FlingCurve

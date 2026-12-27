@@ -181,6 +181,11 @@ impl TextContent {
         self.layouts.len()
     }
 
+    /// Whether a paint shows a secret's text as it is: a secret that is not an editor's bullets.
+    pub fn shows_secret(&self) -> bool {
+        self.holds_secret() && !self.edit.as_ref().is_some_and(|e| e.masked)
+    }
+
     /// When the content has just turned secret (`was_secret` false, [`Self::holds_secret`] now
     /// true), drops every layout made while it was plain, the editor's painted one included.
     /// Returns whether it did, so the caller marks the element for layout. A plain layout does

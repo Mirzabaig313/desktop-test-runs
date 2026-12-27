@@ -176,6 +176,9 @@ struct Paint {
     /// An ancestor is the box of a secret ([`Element::secret_box`]): what it draws is a part of
     /// that secret, inside the box or past it.
     secret: bool,
+    /// An ancestor is drawn as a solid shape ([`Tree::hide_secrets`]): this element draws nothing,
+    /// and is hit and laid out as ever.
+    hidden: bool,
 }
 
 /// One step of the paint walk.
@@ -266,7 +269,12 @@ pub(crate) struct Painters<'a> {
 ///
 /// `clear` is the colour the frame's surface is cleared to ([`clear_color`]): the scene is
 /// told it first, and drops a background quad in it that has nothing under it
-/// ([`Scene::set_clear_color`]). The walk itself is the same either way: hits, the ring and
+/// ([`Scene::set_clear_color`]).
+///
+/// While secrets are hidden (`Tree::hide_secrets`) a solid shape is drawn in place of each one
+/// ([`hides`]), so no glass and no kept backdrop can hold one either.
+///
+/// The walk itself is the same either way: hits, the ring and
 /// every element's paint are unchanged.
 pub(crate) fn paint(
     tree: &mut Tree,
@@ -286,6 +294,7 @@ pub(crate) fn paint(
         root,
         scale,
         ring,
+        hide_secrets,
         unpainted,
         ..
     } = tree;
@@ -318,6 +327,8 @@ pub(crate) fn paint(
         scale: s,
         adjust,
         surface,
+        hide_secrets: *hide_secrets,
+        solid: solid_for(clear),
     };
     let mut next_put_off = 0;
     loop {
@@ -402,6 +413,7 @@ fn start_walk(
             darken: 0.0,
             lifted: false,
             secret: false,
+            hidden: false,
         })
     }));
 }
@@ -447,6 +459,8 @@ struct PaintedBox {
     drawn: Drawn,
     /// The element or an ancestor of it is the box of a secret.
     secret: bool,
+    /// Its children draw nothing: it or an ancestor of it is a solid shape.
+    hidden: bool,
 }
 
 /// What the walk holds while it paints the tree: the scene and the text painter it draws
@@ -471,6 +485,28 @@ struct Painting<'a> {
     scale: f32,
     adjust: TextAdjust,
     surface: (f32, f32),
+    /// `Tree::hide_secrets`, and the colour of the shape drawn in place of a secret.
+    hide_secrets: bool,
+    solid: Rgba,
+}
+
+/// The colour of the shape in place of a hidden secret: the page's, `page`, moved a fifth of the way
+/// to black, or to white on a dark page, so it is seen on the page of any theme. Always opaque.
+fn solid_for(page: Rgba) -> Rgba {
+    let Rgba(r, g, b, _) = page;
+    let light = u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1_275;
+    let to = if light { 0 } else { 255 };
+    let mixed = |c: u8| ((u16::from(c) * 4 + to) / 5) as u8;
+    Rgba(mixed(r), mixed(g), mixed(b), 255)
+}
+
+/// Whether `element` is drawn as a solid shape, its descendants left out, while secrets are hidden:
+/// the app marked it, it is an input of a secret that does not mask itself, or its own text is a
+/// secret that is no editor's bullets.
+fn hides(element: &Element) -> bool {
+    element.marked_secret
+        || (element.secret_box && !element.masks_itself)
+        || element.text.as_ref().is_some_and(TextContent::shows_secret)
 }
 
 impl Painting<'_> {
@@ -519,16 +555,26 @@ impl Painting<'_> {
         }
         let op = inherited * opacity(v.opacity);
         let own_darken = compose_darken(inherited_darken, darken(v.darken));
+        let solid = self.hide_secrets && !p.hidden && hides(element);
         let at = PaintedBox {
             secret: p.secret || element.secret_box,
+            hidden: p.hidden || solid,
             ..self.push_hit(id, drawn, clip, element.hit_outset, (op, own_darken))
         };
         // Everything this element pushes is under its darken, the scene's state until the next
         // element sets its own.
         self.set_darken(at.darken);
-        if w > 0.0 && h > 0.0 {
-            self.paint_box(&v, element.glass.as_deref(), &at);
+        if w > 0.0 && h > 0.0 && !p.hidden {
+            if solid {
+                self.paint_solid(v.radii, &at);
+            } else {
+                self.paint_box(&v, element.glass.as_deref(), &at);
+            }
             self.note_ring(id, &v, clip, &at);
+        }
+        if at.hidden {
+            self.push_children(element, &at, clip, scroller);
+            return;
         }
         let text_at = element
             .text
@@ -546,14 +592,14 @@ impl Painting<'_> {
         {
             self.paint_image(id, image, (v.radii, element.style.padding), &at);
         }
-        if let Some(canvas) = element.canvas.as_mut()
-            && w > 0.0
+        let hidden_canvas = w > 0.0
             && h > 0.0
             && at.op > 0.0
-        {
-            self.paint_canvas(canvas, &at);
+            && (element.canvas.as_mut()).is_some_and(|canvas| self.paint_canvas(canvas, &at));
+        // A solid shape is no secret, for the glass over it and for `App::shows_secret`.
+        if !hidden_canvas {
+            self.note_secret(element, &at, text_at, clip);
         }
-        self.note_secret(element, &at, text_at, clip);
         if element.children.is_empty() {
             return;
         }
@@ -597,7 +643,23 @@ impl Painting<'_> {
             darken,
             drawn,
             secret: false,
+            hidden: false,
         }
+    }
+
+    /// The shape in place of a hidden secret: the element's box with its corners, in one colour.
+    fn paint_solid(&mut self, radii: [f32; 4], at: &PaintedBox) {
+        let s = self.scale * at.drawn.zoom;
+        push_visible_quad(
+            self.scene,
+            Quad {
+                bounds: at.bounds,
+                radii: radii.map(|r| length(r) * s),
+                fill: fade(self.solid, at.op),
+                border_width: 0.0,
+                border: TRANSPARENT,
+            },
+        );
     }
 
     /// Notes where the focus ring goes when element `id` (visual `v`, painted in `clip` as
@@ -912,8 +974,9 @@ impl Painting<'_> {
 
     /// The element's canvas, its paint callback run clipped to its box. Its painter maps dp
     /// with one factor, so it is given the zoomed scale and the box's origin divided by the
-    /// zoom, which puts every point where the box is drawn.
-    fn paint_canvas(&mut self, canvas: &mut Canvas, at: &PaintedBox) {
+    /// zoom, which puts every point where the box is drawn. True when a solid shape was drawn in place
+    /// of the canvas, as its text is a secret and secrets are hidden.
+    fn paint_canvas(&mut self, canvas: &mut Canvas, at: &PaintedBox) -> bool {
         let (x, y, _, _) = at.drawn.own;
         let z = at.drawn.zoom;
         // Clipped to its box; an empty or fully faded one would show nothing.
@@ -925,10 +988,20 @@ impl Painting<'_> {
             opacity: at.op,
             adjust: self.adjust,
             secret: at.secret,
+            hide_secrets: self.hide_secrets,
         };
         let images = (&mut *self.images, self.warnings);
+        let before = self.scene.mark();
         canvas.paint(self.scene, self.text, images, place);
+        // Only the paint tells whether its text is a secret. Then all it pushed is taken back, not
+        // painted over: a shape that fades would let it through.
+        let hidden = self.hide_secrets && canvas.shows_secret();
+        if hidden {
+            self.scene.rewind(before);
+            self.paint_solid([0.0; 4], at);
+        }
         self.scene.pop_clip();
+        hidden
     }
 
     /// Pushes `element`'s children (it is painted as `at`) to paint next, in order, mapped by
@@ -968,6 +1041,7 @@ impl Painting<'_> {
                 darken: at.darken,
                 lifted: false,
                 secret: at.secret,
+                hidden: at.hidden,
             }));
         }
     }

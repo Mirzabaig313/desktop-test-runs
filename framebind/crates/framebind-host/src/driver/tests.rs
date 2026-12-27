@@ -3,15 +3,17 @@
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use framebind_core::image::ImageError;
 use framebind_core::plugin::{Channel, HalfCall, HalfReply, PlatformHalf, PluginError};
 use framebind_core::{
-    BuildCx, Density, FieldKeyRules, FlingCurve, Key, KeyEvent, Lifecycle, Modifiers, Signal, View,
-    effect, signal,
+    BuildCx, Density, FieldKeyRules, FlingCurve, Image, ImageState, Key, KeyEvent, Lifecycle,
+    Modifiers, Signal, View, effect, signal,
 };
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
@@ -23,7 +25,7 @@ use super::{Configure, DISPATCH_PANIC_EXIT_CODE, Driver, guard_dispatch, start_c
 use crate::AppConfig;
 use crate::host::Log;
 use crate::surface::SurfaceWindow;
-use crate::test_support::fonts;
+use crate::test_support::{TinyDecoder, encoded, fonts};
 use crate::testing::{FakeBackend, heap, lines, recording_log};
 use crate::vsync_arm::NextWake;
 
@@ -432,6 +434,72 @@ fn a_call_with_no_half_answers_missing() {
     let mut fixture = fixture_of(config);
     fixture.driver.wake(FRAME_NS * 300);
     assert_eq!(*answer.borrow(), Some(Err(PluginError::Missing)));
+}
+
+/// A picture written to `folder`, which goes with the value; a folder it made goes too when it is
+/// empty.
+struct PictureFile {
+    folder: PathBuf,
+    path: PathBuf,
+}
+
+impl PictureFile {
+    fn new(folder: PathBuf, name: &str) -> PictureFile {
+        std::fs::create_dir_all(&folder).expect("the folder is made");
+        let path = folder.join(name);
+        std::fs::write(&path, &*encoded()).expect("the picture is written");
+        PictureFile { folder, path }
+    }
+}
+
+impl Drop for PictureFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(&self.folder);
+    }
+}
+
+/// A picture of each source: in memory, a file on the disk, and one of the program's own, beside
+/// this test binary.
+fn a_picture_of_each_source() -> (Vec<Image>, [PictureFile; 2]) {
+    let name = format!("framebind-ports-{}.tiny", std::process::id());
+    let program = std::env::current_exe().expect("this program's path");
+    let beside = program.parent().expect("its folder").join("assets");
+    let own = PictureFile::new(beside, &name);
+    let elsewhere = std::env::temp_dir().join(format!("framebind-ports-{}", std::process::id()));
+    let file = PictureFile::new(elsewhere, &name);
+    let path = file.path.to_str().expect("a UTF-8 path");
+    let images = vec![
+        Image::from_bytes(encoded()).expect("a picture"),
+        Image::from_file(path).expect("an absolute path"),
+        Image::from_asset(&name).expect("a plain name"),
+    ];
+    (images, [own, file])
+}
+
+/// The start installs the decoder and both readers, and the move to the background, which both
+/// desktop hosts make with `set_background`, drops what they gave.
+#[test]
+fn the_core_has_the_three_picture_ports() {
+    let (images, _files) = a_picture_of_each_source();
+    let (mut fixture, states) = testing::pictures(fonts(), images, TestInput, |config| {
+        config.__with_image_decoder(Arc::new(TinyDecoder))
+    });
+    assert_eq!(states, [ImageState::Shown; 3]);
+    let held = |fixture: &mut Fixture| {
+        let app = fixture.driver.core.app_mut();
+        app.image_stats().bytes_held
+    };
+    assert!(held(&mut fixture) > 0);
+    fixture.driver.set_background(true, FRAME_NS * 100_000);
+    assert_eq!(held(&mut fixture), 0, "the background drops the pictures");
+}
+
+#[test]
+fn no_decoder_leaves_pictures_unavailable() {
+    let images = vec![Image::from_bytes(encoded()).expect("a picture")];
+    let (_, states) = testing::pictures(fonts(), images, TestInput, |config| config);
+    assert_eq!(states, [ImageState::Failed(ImageError::Unavailable)]);
 }
 
 /// A platform half whose `close` returns once the test sends, or drops, its go.

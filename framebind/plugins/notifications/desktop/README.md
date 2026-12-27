@@ -260,8 +260,10 @@ half looked: that one can still land on top of a show made in the same second.
 Windows knows the app by the explicit AppUserModelID of its process
 (`SetCurrentProcessExplicitAppUserModelID`). **A process with none, or with one over 128 characters or
 with others than letters, digits, `.`, `_` and `-`, gets no notifications:** every post is
-`Unavailable`. The half sets none itself, **and Framebind's Windows host does not set one yet, so an
-app of Framebind's posts nothing on Windows until it does.**
+`Unavailable`. The half sets none itself. Framebind's Windows host does, as soon as the app's config
+is made and before the first window: it takes `desktop.id` of `framebind-desktop.properties`, or the id
+the app gave `AppConfig::with_window_identity`. An app with neither, and one whose id is over 128
+characters, has none. A host by others has to set it within ten seconds of making the halves.
 
 ### What stays installed
 

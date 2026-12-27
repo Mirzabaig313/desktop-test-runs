@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use framebind_core::{
     Align, BuildCx, Cursor, Dimension, Direction, Edges, ElementId, EnabledValue, Env, Justify,
-    LayoutStyle, Offsets, Position, Role, Semantics, Signal, Visual, effect, signal,
+    LayoutStyle, Memo, Offsets, Position, Role, Semantics, Signal, Urgency, Visual, announce,
+    effect, memo, signal,
 };
 
 use super::{Parts, TextField, is_enabled};
@@ -50,6 +51,46 @@ impl TextField {
         self.reveal_text = Some((show.into(), hide.into()));
         self
     }
+
+    /// Why the eye of a [`secret_field`](crate::secret_field) reveals nothing while the screen is
+    /// recorded, mirrored or shared
+    /// ([`Env::secrets_hidden`](framebind_core::Env::secrets_hidden)), in the app's own words and
+    /// language: "Not shown while the screen is recorded or shared". A press on the dimmed eye then
+    /// shows it under the field, in the error line's place and in `OnSurfaceMuted`, and announces it,
+    /// until the capture ends. Without this call the framework says nothing, as it has no words of its
+    /// own for it: the eye is dimmed and disabled. A closure follows the signals it reads. On a field
+    /// that is not secret it does nothing.
+    pub fn reveal_blocked_text(mut self, reason: impl Into<TextValue>) -> Self {
+        self.reveal_blocked = Some(reason.into());
+        self
+    }
+}
+
+/// What the eye does while secrets are hidden.
+#[derive(Clone, Copy)]
+pub(super) struct Blocked {
+    /// The user pressed the eye in vain since secrets were hidden.
+    asked: Signal<bool>,
+    /// The app's reason, while it shows; `None`: the app gave none.
+    pub(super) notice: Option<Memo<Option<String>>>,
+}
+
+impl Blocked {
+    /// For the field of `p`, whose app gave `reason`.
+    pub(super) fn new(p: Parts, reason: Option<TextValue>) -> Blocked {
+        let (asked, hidden) = (signal(false), p.env.secrets_hidden);
+        let read = reason.map(TextValue::into_reader);
+        let notice = read.map(|read| memo(move || (hidden.get() && asked.get()).then(|| read())));
+        Blocked { asked, notice }
+    }
+
+    /// Shows the reason and announces it, at each press.
+    fn explain(self) {
+        self.asked.set(true);
+        if let Some(reason) = self.notice.and_then(|n| n.get_untracked()) {
+            announce(reason, Urgency::Assertive);
+        }
+    }
 }
 
 /// The eye at the end of a secret field: a label ("Show" or "Hide", or the words of
@@ -61,6 +102,7 @@ pub(super) fn build_eye(
     p: Parts,
     reveal_label: Option<TextValue>,
     reveal_text: Option<(TextValue, TextValue)>,
+    blocked: Blocked,
 ) -> ElementId {
     let Parts {
         field,
@@ -70,7 +112,7 @@ pub(super) fn build_eye(
         enabled,
         ..
     } = p;
-    let focus = env.focus;
+    let (focus, hidden) = (env.focus, env.secrets_hidden);
     let name = reveal_label
         .unwrap_or_else(|| TextValue::from(DEFAULT_REVEAL_LABEL))
         .into_reader();
@@ -80,7 +122,7 @@ pub(super) fn build_eye(
     // Both words are in the eye and only the one for the current state has a height, so the
     // eye is as wide as the wider word in both states and a tap moves nothing.
     let labels = [(show, false), (hide, true)]
-        .map(|(read, when_revealed)| word(cx, read, when_revealed, revealed, source));
+        .map(|(read, when_revealed)| word(cx, read, when_revealed, revealed, p));
     cx.set_children(eye, &labels);
     // Material's pattern: one name, and the toggle tells the state ("Show password,
     // toggle button, checked" while shown). The name is read only when the state changes.
@@ -88,7 +130,8 @@ pub(super) fn build_eye(
         role: Role::Button,
         label: Some(name()),
         toggled: Some(revealed.get()),
-        disabled: !is_enabled(enabled),
+        // One with a reason to give still takes the press that asks for it.
+        disabled: !is_enabled(enabled) || (hidden.get() && blocked.notice.is_none()),
         ..Semantics::default()
     });
     style_eye(cx, eye, source, enabled);
@@ -97,6 +140,9 @@ pub(super) fn build_eye(
         cx.bind_enabled(eye, value);
     }
     cx.on_tap(eye, move || {
+        if hidden.get_untracked() {
+            return blocked.explain();
+        }
         let show = !revealed.get_untracked();
         revealed.set(show);
         // Shown with the focus elsewhere, the eye takes it, so the secret masks
@@ -107,6 +153,7 @@ pub(super) fn build_eye(
         }
     });
     mask_when_unused(cx, field, eye, revealed, env);
+    mask_when_hidden(revealed, blocked, hidden);
     eye
 }
 
@@ -118,8 +165,9 @@ fn word(
     read: Rc<dyn Fn() -> String>,
     when_revealed: bool,
     revealed: Signal<bool>,
-    source: ThemeSource,
+    p: Parts,
 ) -> ElementId {
+    let (source, captured) = (p.source, p.env.secrets_hidden);
     let label = cx.text(
         move || read(),
         move || {
@@ -129,7 +177,12 @@ fn word(
                 .get(TypeRole::Label)
                 .text_style()
                 .with_max_lines(Some(1));
-            (style, t.colors.primary)
+            let color = if captured.get() {
+                t.colors.on_surface_muted
+            } else {
+                t.colors.primary
+            };
+            (style, color)
         },
     );
     cx.bind_layout(label, move || LayoutStyle {
@@ -188,6 +241,21 @@ fn style_eye(cx: &mut BuildCx, eye: ElementId, source: ThemeSource, enabled: Opt
         align_items: Align::Center,
         justify: Justify::Center,
         ..LayoutStyle::default()
+    });
+}
+
+/// Masks a shown secret when secrets are hidden for a capture, in the frame that follows; it stays
+/// masked when they no longer are, and the reason is no longer shown.
+fn mask_when_hidden(revealed: Signal<bool>, blocked: Blocked, hidden: Signal<bool>) {
+    effect(move || {
+        let stale = if hidden.get() {
+            revealed
+        } else {
+            blocked.asked
+        };
+        if stale.get_untracked() {
+            stale.set(false);
+        }
     });
 }
 

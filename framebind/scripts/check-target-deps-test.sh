@@ -33,11 +33,14 @@ lina=aarch64-unknown-linux-gnu
 
 # The stub: for the target after `--target`, prints the fixture named by STUB_FIXTURE_<arch> (arch
 # is "arm", "x86", "ios", "mac", "sim", "xios", "winx", "wina", "linx" or "lina") or exits with STUB_EXIT_<arch> when that is set; appends its
-# arguments, one line per call, to STUB_LOG.
+# arguments, one line per call, to STUB_LOG. The tree of a desktop app without its default features
+# is the fixture STUB_FIXTURE_lean, and with them STUB_FIXTURE_app, for every target.
 cat >"$work/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 echo "$*" >>"$STUB_LOG"
+if [[ " $* " == *" --no-default-features "* ]]; then cat "$STUB_FIXTURE_lean"; exit 0; fi
+if [[ " $* " == *" -p framebind-desktop "* ]]; then cat "$STUB_FIXTURE_app"; exit 0; fi
 target=""
 while [ $# -gt 0 ]; do
   if [ "$1" = "--target" ]; then target="$2"; fi
@@ -86,7 +89,9 @@ has() {
 # and on Intel) read the fixtures SIM_FIXTURE and XIOS_FIXTURE (`ios-clean` when unset) and the
 # exit statuses SIM_EXIT and XIOS_EXIT. The four desktop targets read the fixtures WINX_FIXTURE,
 # WINA_FIXTURE (`windows-clean` when unset), LINX_FIXTURE and LINA_FIXTURE (`linux-clean` when
-# unset) and the exit statuses WINX_EXIT, WINA_EXIT, LINX_EXIT and LINA_EXIT.
+# unset) and the exit statuses WINX_EXIT, WINA_EXIT, LINX_EXIT and LINA_EXIT. The desktop app
+# without its default features reads the fixture LEAN_FIXTURE (`clean` when unset), and with them
+# APP_FIXTURE (`desktop-app` when unset).
 run() {
   status=0
   : >"$work/log"
@@ -109,6 +114,8 @@ run() {
     STUB_FIXTURE_wina="$fixtures/${WINA_FIXTURE:-windows-clean}.txt" \
     STUB_FIXTURE_linx="$fixtures/${LINX_FIXTURE:-linux-clean}.txt" \
     STUB_FIXTURE_lina="$fixtures/${LINA_FIXTURE:-linux-clean}.txt" \
+    STUB_FIXTURE_lean="$fixtures/${LEAN_FIXTURE:-clean}.txt" \
+    STUB_FIXTURE_app="$fixtures/${APP_FIXTURE:-desktop-app}.txt" \
     CARGO="$work/cargo" "$shell" "$script" >"$work/out" 2>"$work/err" || status=$?
   out="$(command cat "$work/out")"
   err="$(command cat "$work/err")"
@@ -189,6 +196,48 @@ unset SIM_FIXTURE XIOS_FIXTURE
 # fixtures hold the crate the other platform refuses, so the clean cases above test this.
 check android-fixture-holds-ash "$(has "$(command cat "$fixtures/clean.txt")" "ash v")" yes
 check ios-fixture-holds-objc2 "$(has "$(command cat "$fixtures/ios-clean.txt")" "objc2 v")" yes
+
+# --- The picture decoders' packages on a phone -----------------------------------------------------
+# Android and Apple decode with the system, so none of the four packages is in their trees.
+run pictures clean
+check pictures-on-arm-status "$status" 1
+check pictures-on-arm-names-all-four "$(has "$err" "$arm: depends on gif;")$(has "$err" "$arm: depends on image-webp;")$(has "$err" "$arm: depends on png;")$(has "$err" "$arm: depends on zune-jpeg;")" yesyesyesyes
+check pictures-on-arm-is-four-lines "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" 4
+check pictures-on-arm-spares-the-other-target "$(has "$err" "$x86")" no
+
+run clean pictures
+check pictures-on-x86-status "$status" 1
+check pictures-on-x86-names-target "$(has "$err" "$x86: depends on png;")" yes
+
+run clean clean "" "" ios-pictures
+check pictures-on-ios-status "$status" 1
+check pictures-on-ios-names-target "$(has "$err" "$ios: depends on png;")" yes
+check pictures-on-ios-is-one-line "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" 1
+
+run clean clean "" "" ios-clean ios-pictures
+check pictures-on-catalyst-names-target "$status$(has "$err" "$mac: depends on png;")" 1yes
+
+SIM_FIXTURE=ios-pictures XIOS_FIXTURE=ios-pictures run clean clean
+check pictures-on-both-sims-names-both "$status$(has "$err" "$sim: depends on png;")$(has "$err" "$xios: depends on png;")" 1yesyes
+unset SIM_FIXTURE XIOS_FIXTURE
+
+# The desktop hosts carry the decoder: the clean desktop trees hold the four and pass above.
+check linux-fixture-holds-png "$(has "$(command cat "$fixtures/linux-clean.txt")" "png v")" yes
+check windows-fixture-holds-zune-jpeg "$(has "$(command cat "$fixtures/windows-clean.txt")" "zune-jpeg v")" yes
+
+# A desktop app that turned the feature `pictures` off has none of them.
+LEAN_FIXTURE=pictures run clean clean
+check pictures-without-the-feature-status "$status" 1
+check pictures-without-the-feature-name-both-systems "$(has "$err" "$winx: depends on png;")$(has "$err" "$linx: depends on png;")" yesyes
+check pictures-without-the-feature-say-why "$(has "$err" "without the feature pictures")" yes
+unset LEAN_FIXTURE
+
+# A desktop app as it is by default has the decoder: a tree without it fails on every one of the four.
+APP_FIXTURE=clean run clean clean
+check no-decoder-in-the-app-status "$status" 1
+check no-decoder-in-the-app-names-all-four "$(has "$err" "$winx: no framebind-image-decoder;")$(has "$err" "$wina: no framebind-image-decoder;")$(has "$err" "$linx: no framebind-image-decoder;")$(has "$err" "$lina: no framebind-image-decoder;")" yesyesyesyes
+check no-decoder-in-the-app-is-four-lines "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" 4
+unset APP_FIXTURE
 
 # --- The four desktop targets -------------------------------------------------------------------
 # a wayland crate in a windows tree fails
@@ -298,7 +347,22 @@ check asks-for-sim "$(has "$log" "tree --locked --target $sim -e all")" yes
 check asks-for-x86-ios "$(has "$log" "tree --locked --target $xios -e all")" yes
 check asks-for-windows "$(has "$log" "tree --locked --target $winx -e all")$(has "$log" "tree --locked --target $wina -e all")" yesyes
 check asks-for-linux "$(has "$log" "tree --locked --target $linx -e all")$(has "$log" "tree --locked --target $lina -e all")" yesyes
-check asks-ten-times "$(printf '%s\n' "$log" | wc -l | tr -d ' ')" 10
+# The decoder's own crate is a workspace member and builds everywhere, so a phone's tree is read
+# without it and holds its packages only when a crate of the phone's own pulls them in.
+without="-e all --workspace --exclude framebind-image-decoder"
+for target in "$arm" "$x86" "$ios" "$mac" "$sim" "$xios"; do
+  check "leaves-the-decoder-out-for-$target" "$(has "$log" "--target $target $without")" yes
+done
+for target in "$winx" "$wina" "$linx" "$lina"; do
+  check "keeps-the-decoder-in-for-$target" "$(has "$log" "--target $target $without")" no
+done
+for target in "$winx" "$wina" "$linx" "$lina"; do
+  check "asks-for-an-app-without-pictures-on-$target" "$(has "$log" "--target $target -e normal -p framebind-desktop --no-default-features")" yes
+done
+for target in "$winx" "$wina" "$linx" "$lina"; do
+  check "asks-for-an-app-as-it-is-on-$target" "$(printf '%s\n' "$log" | grep -cx "tree --locked --target $target -e normal -p framebind-desktop")" 1
+done
+check asks-eighteen-times "$(printf '%s\n' "$log" | wc -l | tr -d ' ')" 18
 
 if [ "$failed" -ne 0 ]; then
   echo "check-target-deps-test: FAILED"

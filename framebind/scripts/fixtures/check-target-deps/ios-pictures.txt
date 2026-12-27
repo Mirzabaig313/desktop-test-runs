@@ -1,0 +1,6 @@
+framebind-apple v0.1.0 (/work/framebind/crates/framebind-apple)
+├── objc2 v0.6.5
+│   └── objc2-encode v4.1.0
+├── png v0.18.1
+│   └── fdeflate v0.3.7
+└── zeroize v1.9.1

@@ -677,6 +677,7 @@ TextField::on_change: pub fn on_change(self, f: impl FnMut(&str) + 'static) -> S
 TextField::on_enter: pub fn on_enter(self, a: EnterAction, f: impl FnMut() + 'static) -> Self
 TextField::placeholder: pub fn placeholder(self, s: impl Into<TextValue>) -> Self
 TextField::read_only: pub fn read_only(self, read_only: impl Fn() -> bool + 'static) -> Self
+TextField::reveal_blocked_text: pub fn reveal_blocked_text(self, reason: impl Into<TextValue>) -> Self
 TextField::reveal_label: pub fn reveal_label(self, label: impl Into<TextValue>) -> Self
 TextField::reveal_text: pub fn reveal_text(self, show: impl Into<TextValue>, hide: impl Into<TextValue>) -> Self
 TextValue: #[derive(Clone)] pub struct TextValue(_)

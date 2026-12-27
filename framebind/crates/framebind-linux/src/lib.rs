@@ -3,7 +3,8 @@
 //!
 //! The crate builds on every target, so its tests run on any machine: only the OS calls are
 //! `cfg(target_os = "linux")`. It holds the start (the panic hook, the app's config from its
-//! `app!` line and the start-up check, the lab channel's `display` key), and on Linux the
+//! `app!` line and the start-up check, the app's own folders, the decoder of its picture files, the
+//! lab channel's `display` key), and on Linux the
 //! Wayland window and its event loop. Three layers keep the window apart from the app:
 //!
 //! - The shell (`wayland::client`, `event_loop`, Linux only) speaks the Wayland protocol and

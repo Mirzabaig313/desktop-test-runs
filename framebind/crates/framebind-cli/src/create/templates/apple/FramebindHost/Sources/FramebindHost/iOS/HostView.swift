@@ -195,7 +195,21 @@ final class HostView: UIView {
 
     /// The view takes the hardware keyboard: it is the first responder, so a key press reaches
     /// `pressesBegan` (the scene delegate makes it first responder once the layer is attached).
-    override var canBecomeFirstResponder: Bool { true }
+    /// Not under the cover of a capture.
+    override var canBecomeFirstResponder: Bool { !isCovered }
+
+    /// Whether the privacy cover hides the whole app for a capture of the screen: editing has ended then
+    /// and no key reaches the app until the cover is off. Never true for the cover of a scene that is
+    /// not active, under which a password manager fills a field.
+    var isCovered = false {
+        didSet {
+            guard isCovered != oldValue else { return }
+            keyInputView.isCovered = isCovered
+            guard isCovered else { return takeKeyboardIfFree() }
+            if keyInputView.isFirstResponder { _ = keyInputView.resignFirstResponder() }
+            if isFirstResponder { _ = resignFirstResponder() }
+        }
+    }
 
     /// Takes the keyboard back for this view unless it or the text input view holds it already, so
     /// the scene becoming active (and the first attach) never take it from a field that has it.

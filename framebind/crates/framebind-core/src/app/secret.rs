@@ -13,6 +13,7 @@ impl App {
     /// [`BuildCx::mark_secret`](crate::BuildCx::mark_secret) marked, or text in a
     /// [`TextStyle::sensitive`](crate::TextStyle) style, each where any of it is inside its clip. A
     /// masked field counts: its dots tell the length, and what else its widget draws is not known here.
+    /// A secret that is a plain shape for a capture ([`App::set_secrets_hidden`]) does not.
     ///
     /// It is what the paint noted, so asking costs nothing, and a page at rest does no work for it. A
     /// change that no frame has drawn yet is not in it: ask again after the frame. A secret counts from

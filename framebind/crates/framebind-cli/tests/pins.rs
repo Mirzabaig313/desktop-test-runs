@@ -246,12 +246,14 @@ fn version_matches_the_workspace() {
 /// The dependencies whose exact version was checked for something a newer one can change
 /// (D-PROC-19): any other exact version would keep an app from building beside a crate that needs a
 /// newer patch.
-const EXACT: [&str; 5] = [
+const EXACT: [&str; 7] = [
     "accesskit_windows",
     "blocking",
     "harfrust",
+    "image-webp",
     "naga",
     "read-fonts",
+    "zune-jpeg",
 ];
 
 #[test]

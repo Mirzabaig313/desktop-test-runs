@@ -1,0 +1,4 @@
+fonts=24
+limit=folders
+presented=1
+rest_frames=0 rest_cpu_ticks=0

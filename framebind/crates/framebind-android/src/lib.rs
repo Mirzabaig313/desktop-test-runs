@@ -124,7 +124,7 @@ pub use boot_time::boot_time;
 /// `lab` feature only.
 #[cfg(feature = "lab")]
 pub use framebind_host::LabScreen;
-pub use framebind_host::{AppConfig, ZeroOnFree, ZeroOnFreeChoice};
+pub use framebind_host::{AppConfig, CaptureHiding, ZeroOnFree, ZeroOnFreeChoice};
 /// What an app asks of the renderer, passed with [`AppConfig::with_renderer`]; re-exported so an
 /// app crate needs no dependency of its own for it.
 pub use framebind_render::renderer_config::{

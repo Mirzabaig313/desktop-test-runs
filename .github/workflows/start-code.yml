@@ -1,0 +1,92 @@
+name: start-code
+
+# The start of the Windows host: the process's app id, the app's own folders, the picture decoder, and
+# a notification of an app that a click reaches while it runs and after it ended (tools/start-app).
+# Started by a change of this file. Upload 1.
+on:
+  push:
+    paths:
+      - ".github/workflows/start-code.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: start-code-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  # A panic names its line without it, and the disk of the smallest machine is 14 GB.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2025, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 120
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        working-directory: framebind
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      # The runner's Vulkan loader finds no driver by itself: SwiftShader ships with Chrome and Edge
+      # but is not registered, so the loader is pointed at its manifest for the machine tests.
+      - name: Point the Vulkan loader at SwiftShader
+        shell: pwsh
+        run: |
+          $icd = Get-ChildItem -Path "C:\Program Files\Google\Chrome\Application", "C:\Program Files (x86)\Microsoft\Edge\Application" -Filter vk_swiftshader_icd.json -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($icd) {
+            "VK_DRIVER_FILES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "VK_ICD_FILENAMES=$($icd.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Output "::notice title=Vulkan driver::$($icd.FullName)"
+            # The runner's shell is elevated, and the loader ignores VK_DRIVER_FILES in an elevated
+            # process, so the driver is also registered where the loader always looks.
+            $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+            if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+            New-ItemProperty -Path $key -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+            Write-Output "::notice title=Vulkan driver::registered in $key"
+          } else {
+            Write-Output "::notice title=Vulkan driver::no SwiftShader manifest found"
+            "NO_VULKAN=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          # The Vulkan loader itself: the real runtime puts vulkan-1.dll in System32. Say where one is,
+          # and copy Chrome's beside its manifest into System32 when System32 has none.
+          $system = Join-Path $env:SystemRoot "System32\vulkan-1.dll"
+          $hadSystem = Test-Path $system
+          $beside = if ($icd) { Join-Path $icd.DirectoryName "vulkan-1.dll" } else { "" }
+          $hasBeside = $beside -and (Test-Path $beside)
+          $systemVersion = if ($hadSystem) { [version](Get-Item $system).VersionInfo.FileVersionRaw } else { $null }
+          $besideVersion = if ($hasBeside) { [version](Get-Item $beside).VersionInfo.FileVersionRaw } else { $null }
+          Write-Output "::notice title=Vulkan loader::System32: $hadSystem ($systemVersion); beside the manifest: $hasBeside ($besideVersion)"
+          # An old loader in System32 answers Vulkan 1.0; the renderer needs 1.1. The runner is thrown
+          # away after the job, so its System32 copy may be replaced by Chrome's newer one.
+          if ($hasBeside -and (-not $hadSystem -or $besideVersion -gt $systemVersion)) {
+            if ($hadSystem) {
+              takeown /f $system | Out-Null
+              icacls $system /grant "*S-1-5-32-544:F" | Out-Null
+            }
+            Copy-Item $beside $system -Force
+            Write-Output "::notice title=Vulkan loader::System32 now has $([version](Get-Item $system).VersionInfo.FileVersionRaw)"
+          }
+
+      - name: Tests, the gallery, the app, then the breaks
+        working-directory: framebind
+        run: ../tools/start-tests.sh "$RUNNER_TEMP"

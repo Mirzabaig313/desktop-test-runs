@@ -1,4 +1,5 @@
-//! The fixture font of this crate's tests, and the driver's fixture with the Linux shell's input.
+//! The fixture font of this crate's tests, the driver's fixture with the Linux shell's input, and a
+//! user's home of a test's own.
 
 #[cfg(target_os = "linux")]
 use std::io::Write;
@@ -47,6 +48,39 @@ pub(crate) fn assert_c_compiles(source: &str) {
         "a declaration differs from the headers:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// An empty folder of the test's own, gone when the value drops.
+#[cfg(target_os = "linux")]
+pub(crate) struct Home(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Home {
+    pub(crate) fn new() -> Home {
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("framebind-home-{}-{count}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir(&path).expect("a new folder");
+        Home(path)
+    }
+
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    /// The variables of a user whose home this is.
+    pub(crate) fn variable(&self) -> impl Fn(&str) -> Option<std::ffi::OsString> {
+        let home = self.0.clone();
+        move |name| (name == "HOME").then(|| home.clone().into_os_string())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The fixture font as the one font of a collection.

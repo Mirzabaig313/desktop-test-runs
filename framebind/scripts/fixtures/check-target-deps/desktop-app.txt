@@ -1,0 +1,5 @@
+framebind-desktop v0.1.0 (/work/framebind/crates/framebind-desktop)
+├── framebind-host v0.1.0 (/work/framebind/crates/framebind-host)
+└── framebind-linux v0.1.0 (/work/framebind/crates/framebind-linux)
+    └── framebind-image-decoder v0.1.0 (/work/framebind/crates/framebind-image-decoder)
+        └── png v0.18.1

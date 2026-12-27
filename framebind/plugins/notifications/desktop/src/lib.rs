@@ -112,7 +112,8 @@
 //! - **`abilities`**: `schedules_while_closed` and `reports_when_off` are true, and
 //!   `tells_place_of_tap` unless Windows refused the app's class.
 //! - **An app with no app id, or one over 128 characters,** is answered as with no half. The app id
-//!   is the process's explicit AppUserModelID.
+//!   is the process's explicit AppUserModelID, which Framebind's Windows host sets from the app's
+//!   window identity.
 //!
 //! **What stays installed.** The first notification, and nothing before it, writes two keys into the
 //! user's own part of the registry: the app's name with a random class id, and the program's path.

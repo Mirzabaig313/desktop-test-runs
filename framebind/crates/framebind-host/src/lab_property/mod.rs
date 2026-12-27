@@ -52,6 +52,10 @@
 //! no renderer setting. Any other `dim` value, and `dim=blend` beside another screen or none, is
 //! ignored and counted, and the screen `open` named still opens.
 //!
+//! `capture=show` (an Apple host's app hides nothing while the screen is recorded, for a test lab whose own video
+//! counts as a recording; it changes no renderer setting, no other host reads it, and any other value is ignored and
+//! counted).
+//!
 //! Two keys are for the desktop hosts: `backend=d3d11|vulkan|warp`
 //! (the renderer a desktop host starts with, [`BackendChoice`]) and `display=wayland|x11` (the
 //! display server a Linux host connects to, [`DisplayChoice`]). The parser takes them on every
@@ -147,6 +151,9 @@ pub struct LabProperty {
     /// `LabScreen::TransitionBlendedDim`, and counts it as ignored beside any other screen or
     /// none.
     pub dim: Option<DimDraw>,
+    /// `capture`: the app hides nothing in a capture; only `show` is accepted. [`LabProperty::apply`]
+    /// leaves it alone: `AppConfig::apply_lab_start` reads it.
+    pub show_in_capture: Option<bool>,
     /// `backend`: the renderer a desktop host starts with. [`LabProperty::apply`] leaves it
     /// alone: it is not a renderer setting, and [`merge`] hands it back.
     pub backend: Option<BackendChoice>,
@@ -176,13 +183,14 @@ pub fn parse(value: &[u8]) -> LabProperty {
 }
 
 impl LabProperty {
-    /// Whether the value chose where the app starts (`open`, `dim`) or whether the frame report
-    /// is on (`report`), and holds nothing else: no other key and no ignored pair.
+    /// Whether the value chose where the app starts (`open`, `dim`), whether the frame report
+    /// is on (`report`) or that a capture shows the app (`capture`), and holds nothing else: no other key and no ignored pair.
     pub(crate) fn chooses_a_start_only(&self) -> bool {
         let start = LabProperty {
             open: self.open,
             dim: self.dim,
             report: self.report,
+            show_in_capture: self.show_in_capture,
             ..LabProperty::default()
         };
         start == *self && start != LabProperty::default()
@@ -212,6 +220,10 @@ impl LabProperty {
             b"open" => set_once(&mut self.open, screen(value)),
             b"fling" => set_once(&mut self.fling, fling_curve(value)),
             b"dim" => set_once(&mut self.dim, dim_draw(value)),
+            b"capture" => set_once(
+                &mut self.show_in_capture,
+                (value == b"show").then_some(true),
+            ),
             b"backend" => set_once(&mut self.backend, backend_choice(value)),
             b"display" => set_once(&mut self.display, display_choice(value)),
             _ => false,

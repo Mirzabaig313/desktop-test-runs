@@ -10,14 +10,14 @@
 //! holds the arming of the frame source ([`vsync_arm`]), the checked step from a window's size
 //! and scale to the viewport ([`host::viewport`]), the guard around every callback from the
 //! OS ([`boundary`]), the decisions of a sensitive clip's clear ([`clip_policy`]), the tables
-//! from a platform's key codes to physical keys ([`key_codes`]) and the driver between a desktop
-//! window and the app ([`driver`]).
+//! from a platform's key codes to physical keys ([`key_codes`]), the driver between a desktop
+//! window and the app ([`driver`]) and the places of an app's own folders ([`app_folders`]).
 //!
 //! # What is promised
 //!
 //! An app uses this crate through its platform's crate, which re-exports what an app needs:
-//! [`AppConfig`], [`ZeroOnFree`], [`ZeroOnFreeChoice`], [`app_config::WindowIdentity`] and the exit
-//! codes [`CLOSED_EXIT_CODE`](app_config::CLOSED_EXIT_CODE),
+//! [`AppConfig`], [`CaptureHiding`], [`ZeroOnFree`], [`ZeroOnFreeChoice`],
+//! [`app_config::WindowIdentity`] and the exit codes [`CLOSED_EXIT_CODE`](app_config::CLOSED_EXIT_CODE),
 //! [`START_REFUSED_EXIT_CODE`](app_config::START_REFUSED_EXIT_CODE) and
 //! [`UNSUPPORTED_PLATFORM_EXIT_CODE`](app_config::UNSUPPORTED_PLATFORM_EXIT_CODE). Those follow the
 //! [version promise](framebind_core#what-is-promised). Everything else here, and the methods whose doc
@@ -59,6 +59,7 @@
 
 pub mod accessibility_pacing;
 pub mod app_config;
+pub mod app_folders;
 #[cfg(any(unix, windows))]
 pub mod assets;
 pub mod boundary;
@@ -95,7 +96,7 @@ mod zero_on_free;
 
 #[cfg(any(test, feature = "lab"))]
 pub use app_config::LabScreen;
-pub use app_config::{AppConfig, ZeroOnFreeChoice};
+pub use app_config::{AppConfig, CaptureHiding, ZeroOnFreeChoice};
 pub use zero_on_free::ZeroOnFree;
 
 #[cfg(test)]

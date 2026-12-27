@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use framebind_host::AppConfig;
 use framebind_host::app_config::START_REFUSED_EXIT_CODE;
+use framebind_host::app_folders::with_app_folders;
 use framebind_host::driver::BackendChoice;
 use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, check_requested};
 #[cfg(any(test, feature = "lab"))]
@@ -18,10 +19,13 @@ use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+use windows::core::HSTRING;
 
+use super::known_folder::own_folders;
 #[cfg(any(test, feature = "lab"))]
 use super::lab_config;
-use super::{apartment_entered, window_title};
+use super::{apartment_entered, name_process, window_title};
 use crate::accessibility;
 use crate::backend_choice::{Refusal, StartOrder, make_backend};
 use crate::check::cpu_ticks_of;
@@ -56,6 +60,14 @@ const RELEASE_WAIT_FAILED_LINE: &str = "close_error=ReleaseWait";
 /// Opens the window for `config`'s app and runs it until it closes; returns the exit code. Each
 /// failure writes one fixed line on `errors` and returns its code (module docs of `start`).
 pub(crate) fn start(config: AppConfig, errors: &Log) -> i32 {
+    // The process's first call of Windows' window functions, before the calls of the shell below
+    // and before the apartment: a single-threaded apartment makes a hidden window of its own.
+    if !declare_dpi_awareness() {
+        errors(DPI_UNAWARE_LINE);
+    }
+    // At once, since the notifications wait for it, and before any window, as Windows asks.
+    name_process(config.window_identity(), set_process_app_id, errors);
+    let config = prepared(config, errors);
     let check = check_requested(std::env::args_os()).then(CheckRun::new);
     let checking = check.is_some();
     let title = window_title(
@@ -70,6 +82,21 @@ pub(crate) fn start(config: AppConfig, errors: &Log) -> i32 {
     ended.code
 }
 
+/// Gives the process its app id; false when Windows refuses it.
+pub(crate) fn set_process_app_id(app_id: &str) -> bool {
+    // SAFETY: the id is a text with an ending zero that lives past the call, which copies it.
+    unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id)) }.is_ok()
+}
+
+/// `config` with what this host gives the app before it is built: its own folders, and the decoder
+/// of its picture files in a build with the crate's `pictures` feature.
+pub(crate) fn prepared(config: AppConfig, errors: &Log) -> AppConfig {
+    let config = with_app_folders(config, own_folders, errors);
+    #[cfg(any(test, feature = "pictures"))]
+    let config = config.__with_image_decoder(Arc::new(framebind_image_decoder::RustDecoder::new()));
+    config
+}
+
 /// How the window's run ended.
 pub(crate) struct Ended {
     /// The process's exit code.
@@ -78,19 +105,14 @@ pub(crate) struct Ended {
     pub(crate) no_backend: bool,
 }
 
-/// [`start`] with the window's `title` and the check run given: steps 1 to 8 of the module docs
-/// but the message box.
+/// [`start`] with the window's `title` and the check run given: steps 4 to 10 of the module docs
+/// but the message box. The caller declared the DPI awareness.
 pub(crate) fn run_window(
     config: AppConfig,
     errors: &Log,
     title: &str,
     check: Option<CheckRun>,
 ) -> Ended {
-    // Before the apartment: a single-threaded apartment makes a hidden window of its own, and
-    // the awareness is taken before any window.
-    if !declare_dpi_awareness() {
-        errors(DPI_UNAWARE_LINE);
-    }
     // Before any window, as the awareness: the process has one answer.
     if !take_mouse_as_pointer() {
         errors(MOUSE_NOT_POINTER_LINE);

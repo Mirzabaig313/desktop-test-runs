@@ -27,7 +27,8 @@ if let Some(settings) = &settings {
 ## What it does
 
 - **One file for each name,** `framebind-settings/<name>.settings` in the app's `no_backup` folder.
-  The host gives the app that folder. The Android host does; where a host gives none,
+  The host gives the app that folder. The Android host does, and the Linux and Windows hosts do for an
+  app with an app id; where a host gives none,
   `Settings::open` answers `NoFolders`. `Settings::open_in` takes any folder.
 - **Strict reading.** A damaged file is refused whole and stays on disk. `Settings::open_empty`
   starts again, and its first save replaces the file.

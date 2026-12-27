@@ -36,7 +36,7 @@ use caret::{attach_editable, keep_blinking};
 use enabled::give_up_focus_while_disabled;
 pub(crate) use enabled::is_enabled;
 use error::{ErrorLine, build_error_line};
-use eye::build_eye;
+use eye::{Blocked, build_eye};
 use geometry::{TextPlace, follow_caret, size_viewport};
 use input::{connect_text_input, notify_changes, set_filter};
 use layout::{build_cursor_cover, fill_viewport, style_box};
@@ -87,6 +87,8 @@ pub struct TextField {
     reveal_label: Option<TextValue>,
     /// The eye's visible words, for masked and for shown; `None`: "Show" and "Hide".
     reveal_text: Option<(TextValue, TextValue)>,
+    /// What [`TextField::reveal_blocked_text`] set; `None`: the eye is disabled without a word.
+    reveal_blocked: Option<TextValue>,
     /// Copy and cut are offered and run (see [`TextField::allow_copy`]).
     copy_allowed: bool,
     /// What a search field adds; `None` for every other field.
@@ -192,6 +194,7 @@ pub fn text_field(buffer: Signal<EditBuffer>) -> TextField {
         focus_handle: None,
         reveal_label: None,
         reveal_text: None,
+        reveal_blocked: None,
         copy_allowed: true,
         slots: None,
         accept: None,
@@ -219,11 +222,17 @@ pub fn text_field(buffer: Signal<EditBuffer>) -> TextField {
 /// A shown secret is masked again when the focus leaves the field (for anything but its box
 /// or its eye), when a press (a touch or an accessibility click) lands outside the field, its
 /// eye, handles and menu ([`Env::press`](framebind_core::Env)), and when the app goes to the
-/// background ([`Env::foreground`](framebind_core::Env)), so it does not stay on screen, or in the
+/// background ([`Env::foreground`](framebind_core::Env)), and when the screen starts to be recorded,
+/// mirrored or shared where the platform tells of it
+/// ([`Env::secrets_hidden`](framebind_core::Env::secrets_hidden)), so it does not stay on screen, or in the
 /// accessibility tree, after its use. To
 /// accessibility services the eye is a toggle button named "Show password" (or the
 /// [`TextField::reveal_label`]), on while the secret shows; a masked secret is read as bullets
 /// only.
+///
+/// While secrets are hidden for a capture the eye reveals nothing and is dimmed;
+/// [`TextField::reveal_blocked_text`] lets it say why. The bullets still tell how many characters
+/// there are. When the capture ends the secret stays masked until the user reveals it.
 ///
 /// ```
 /// use framebind_core::{AutofillHint, EditBuffer, View, signal};
@@ -517,6 +526,7 @@ impl View for TextField {
             focus_handle,
             reveal_label,
             reveal_text,
+            reveal_blocked,
             copy_allowed,
             slots,
             accept,
@@ -546,9 +556,15 @@ impl View for TextField {
         };
         name_box(cx, p, name, error);
         fill_viewport(cx, p, placeholder);
-        p.error_line = error.map(|message| build_error_line(cx, p, message));
+        let blocked = secret.then(|| Blocked::new(p, reveal_blocked));
+        let notice = blocked.and_then(|b| b.notice);
+        p.error_line =
+            (error.is_some() || notice.is_some()).then(|| build_error_line(cx, p, error, notice));
 
-        let eye = secret.then(|| build_eye(cx, p, reveal_label, reveal_text));
+        let eye = blocked.map(|blocked| {
+            cx.mark_self_masking(p.field);
+            build_eye(cx, p, reveal_label, reveal_text, blocked)
+        });
         p.eye_frame = eye.map(|e| cx.frame_signal(e));
         give_up_focus_while_disabled(p, eye);
         // A search field's magnifier comes first, its clear button and Escape after the text.

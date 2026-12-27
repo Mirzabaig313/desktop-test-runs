@@ -1,5 +1,5 @@
 //! A frame that a panic in the app's code takes after its paint: the screen goes on showing the one before
-//! it, so `App::shows_secret`, the dirt and the wipe's note are of that one, and the lost one is drawn again.
+//! it, so `App::shows_secret`, the dirt and the wipe's note are of that one, and the next frame draws again.
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -121,7 +121,7 @@ impl Page {
 }
 
 /// The user hides the secret and the frame that does so is lost: the glass shows the secret until the
-/// frame that is drawn again.
+/// next one.
 #[test]
 fn a_frame_lost_after_its_paint_is_drawn_again() {
     for step in [Late::Hover, Late::Geometry, Late::Reveal] {
@@ -130,32 +130,11 @@ fn a_frame_lost_after_its_paint_is_drawn_again() {
         page.hide();
         page.lose_frame(1);
         assert!(page.app.shows_secret(), "{step:?}: still on the screen");
-        assert_eq!(page.app.next_deadline_ns(), Some(FRAME_NS), "{step:?}");
         page.does.panics.set(None);
         assert!(page.app.frame(2 * FRAME_NS).is_some(), "{step:?}: drawn");
         assert!(!page.app.shows_secret(), "{step:?}: gone with it");
         assert_eq!(page.app.next_deadline_ns(), None, "{step:?}: at rest");
     }
-}
-
-#[test]
-fn an_app_that_panics_in_every_frame_rests() {
-    let mut page = page();
-    page.does.panics.set(Some(Late::Geometry));
-    page.hide();
-    page.lose_frame(1);
-    let top = page.top;
-    page.app.update(move || top.set(100.0));
-    page.lose_frame(2);
-    assert_eq!(page.app.next_deadline_ns(), None, "one more try, no third");
-    assert!(page.app.shows_secret());
-    page.does.panics.set(None);
-    page.app.frame(3 * FRAME_NS).expect("a frame all the same");
-    page.does.panics.set(Some(Late::Geometry));
-    page.app.update(move || top.set(300.0));
-    page.lose_frame(4);
-    let again = page.app.next_deadline_ns();
-    assert_eq!(again, Some(4 * FRAME_NS), "a new loss has its own try");
 }
 
 /// A hover handler locks the app right after the paint: the wipe empties the walk's lists, and the frame,
