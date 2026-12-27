@@ -41,7 +41,8 @@ jobs:
       fail-fast: false
       matrix:
         # Each entry of `targets` is a target and the longest input it takes (0: the fuzzer's own
-        # choice). The numbers are those of docs/guides/testing.md, "Fuzzing".
+        # choice). The numbers are those of docs/guides/testing.md, "Fuzzing". `image_decode/png` is
+        # the target `image_decode` over the seeds of that format, with 5 s for one input, not 30.
         include:
           - name: fonts
             runner: ubuntu-24.04
@@ -57,6 +58,16 @@ jobs:
             targets: >-
               codec_reader:0 https_reply:0 https_request:0 file_picker_reply:0 file_picker_request:0
               live_update_show:0 notifications_show:0 settings_file:70000 ime_edit:0 decode_utf16:0
+          - name: the desktop picture decoder
+            runner: ubuntu-24.04
+            seconds: 600
+            targets: >-
+              image_decode/png:300000 image_decode/jpeg:300000 image_decode/webp:300000
+              image_decode/gif:300000 image_profile:0
+          - name: secrets
+            runner: ubuntu-24.04
+            seconds: 600
+            targets: secure_store_blob:33000 secure_store_reply:16600 secure_store_request:16600
           # `xcode-27` is GitHub's own label for a Mac with macOS 27 and Xcode 27.
           - name: Apple's picture decoder
             runner: xcode-27
@@ -67,6 +78,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+
+      - name: Every target is in a list above
+        run: |
+          missing=0
+          for file in fuzz/fuzz_targets/*.rs; do
+            target="$(basename "$file" .rs)"
+            if ! grep -Eq "(^| )$target(/[a-z]+)?:[0-9]+" .github/workflows/weekly.yml; then
+              echo "::error::weekly.yml does not run the fuzz target $target"
+              missing=1
+            fi
+          done
+          exit "$missing"
 
       - name: Install the toolchains and cargo-fuzz
         # The nightly is the one fuzz/rust-toolchain.toml names, by its date.
@@ -90,6 +113,10 @@ jobs:
           ./seed-settings-files.sh
           ./seed-font-targets.sh
           ./seed-image-io.sh
+          ./seed-image-decode.sh
+          ./seed-image-profile.sh
+          ./seed-secure-store-vectors.sh
+          ./seed-secure-store-blobs.sh
           mkdir -p corpus/fonts_xml corpus/decode_utf16
           cp ../crates/framebind-android/tests/fixtures/fonts.xml corpus/fonts_xml/
           awk 'BEGIN { print "<familyset>"; for (i = 0; i < 2048; i++) print "<family><font>a.ttf</font></family>"; print "</familyset>" }' >corpus/fonts_xml/many-families
@@ -106,18 +133,21 @@ jobs:
           seed=$((GITHUB_RUN_ID % 2147483647 + 1))
           failed=0
           for entry in $TARGETS; do
-            target="${entry%%:*}"
-            options=(-max_total_time="$SECONDS_EACH" -timeout=30 -seed="$seed")
+            name="${entry%%:*}"
+            target="${name%%/*}"
+            corpus=() limit=30
+            if [ "$name" != "$target" ]; then corpus=("corpus/$name") limit=5; fi
+            options=(-max_total_time="$SECONDS_EACH" -timeout="$limit" -seed="$seed")
             if [ "${entry##*:}" != 0 ]; then options+=(-max_len="${entry##*:}"); fi
             echo "::group::$target: build"
             cargo fuzz build "$target"
             echo "::endgroup::"
-            log="$RUNNER_TEMP/$target.log"
-            if cargo fuzz run "$target" -- "${options[@]}" >"$log" 2>&1; then
-              echo "$target passed: $(grep '^Done ' "$log" || echo 'no count')"
+            log="$RUNNER_TEMP/${name//\//-}.log"
+            if cargo fuzz run "$target" "${corpus[@]}" -- "${options[@]}" >"$log" 2>&1; then
+              echo "$name passed: $(grep '^Done ' "$log" || echo 'no count')"
             else
               failed=1
-              echo "::error title=Fuzz target $target failed::Repeat it on your own machine: cd fuzz && cargo fuzz run $target -- ${options[*]}"
+              echo "::error title=Fuzz target $name failed::Repeat it on your own machine: cd fuzz && cargo fuzz run $target ${corpus[*]} -- ${options[*]}"
             fi
           done
           exit "$failed"
