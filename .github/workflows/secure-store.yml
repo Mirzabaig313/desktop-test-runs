@@ -1,0 +1,66 @@
+name: secure-store
+
+# The secure store plugin's Windows half on a real Windows: its files over Windows' own encryption
+# (DPAPI), a second user of the machine, changed passwords, and whether there is a security chip.
+# Started by hand, or by a change of this file.
+on:
+  push:
+    paths:
+      - ".github/workflows/secure-store.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: secure-store-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  store:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2025, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 60
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        working-directory: framebind
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: Tests, then the breaks
+        working-directory: framebind
+        run: ../tools/store-tests.sh "$RUNNER_TEMP"
+
+      - name: Another user, a changed password and a reset one
+        if: ${{ !cancelled() }}
+        working-directory: framebind
+        shell: pwsh
+        run: ../tools/store-users.ps1
+
+      - name: Take the user away again
+        # Finds something only when the step before was ended from outside.
+        if: ${{ always() }}
+        shell: pwsh
+        run: tools/store-users.ps1 -Clean
+
+      - name: Is there a security chip
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: tools/store-chip.ps1
