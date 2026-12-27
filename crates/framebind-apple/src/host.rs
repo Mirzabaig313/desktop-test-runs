@@ -900,6 +900,22 @@ impl AppleHost {
         self.core.ime_edit(edit)
     }
 
+    /// One text in place of a range (`ime::replacement` checks the values), all of it in the field
+    /// that has the focus now (`HostCore::ime_replace`). True when a frame is wanted; a refused
+    /// call changes nothing.
+    pub(crate) fn ime_replace(
+        &mut self,
+        op: i32,
+        text: &[u16],
+        range: (i64, i64),
+        select: (i64, i64),
+    ) -> bool {
+        let Some(asked) = ime::replacement(op, text, range, select) else {
+            return false;
+        };
+        self.core.ime_replace(asked.range, asked.edit, asked.select)
+    }
+
     /// Writes the focused field's text of the UTF-16 range `start..end` into `out`, held to
     /// [`crate::codes::MAX_IME_QUERY_UNITS`] units from `start`: the units written. A secret
     /// answers a bullet per unit (`App::ime_text`). -1 without a focused field, for a negative

@@ -304,6 +304,12 @@ pub(crate) trait WindowClient {
         TsfFocus::Nothing
     }
 
+    /// Whether the text services' work holds a new field, whose old field's context goes first
+    /// (`crate::tsf::store::TextStore::leaves_field`). No by default.
+    fn leaves_text_field(&self) -> bool {
+        false
+    }
+
     /// The text services' work the app's calls left, taken (`crate::tsf::TextWork`); `moved`
     /// says the window moved on the screen since the last take. None by default.
     fn take_text_work(&mut self, moved: bool) -> TextWork {

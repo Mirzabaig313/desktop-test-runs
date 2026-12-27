@@ -220,6 +220,39 @@ pub(crate) fn edit(op: i32, text: Option<&[u16]>, a: i64, b: i64) -> Option<ImeE
     })
 }
 
+/// One `framebind_host_ime_replace` call, checked: `HostCore::ime_replace`'s arguments.
+pub(crate) struct Replacement {
+    pub(crate) range: Option<(usize, usize)>,
+    pub(crate) edit: ImeEdit,
+    pub(crate) select: Option<(usize, usize)>,
+}
+
+/// The values of one `framebind_host_ime_replace` call, or `None` when any is bad: an op that is
+/// no commit and no compose, a range or a selection that is neither (-1, -1), which is none, nor
+/// two offsets in order, a selection with a commit or past the text's end, and a text [`edit`]
+/// refuses.
+pub(crate) fn replacement(
+    op: i32,
+    text: &[u16],
+    range: (i64, i64),
+    select: (i64, i64),
+) -> Option<Replacement> {
+    let pair = |ends| match ends {
+        (-1, -1) => Some(None),
+        (start, end) => query_range(start, end).map(Some),
+    };
+    let (range, select) = (pair(range)?, pair(select)?);
+    let selects = select.is_none_or(|(_, end)| op == EDIT_COMPOSE && end <= text.len());
+    if !(matches!(op, EDIT_COMMIT | EDIT_COMPOSE) && selects) {
+        return None;
+    }
+    Some(Replacement {
+        range,
+        edit: edit(op, Some(text), 1, 0)?,
+        select,
+    })
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many texts [`wipe`] zeroed on this thread, for the tests.

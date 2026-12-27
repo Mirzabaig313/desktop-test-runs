@@ -8,7 +8,7 @@ use std::rc::Rc;
 use framebind_core::image::Zeroizing;
 use framebind_core::{
     BuildCx, Capitalize, Dimension, EditColors, ElementId, EnterAction, InputConfig, InputKind,
-    LayoutStyle, Rgba, Signal, TextInputConfig, signal,
+    LayoutStyle, Rgba, Signal, TextInputConfig, effect, signal,
 };
 use framebind_host::AppConfig;
 use framebind_host::testing::heap;
@@ -45,6 +45,8 @@ struct Form {
     first: Field,
     second: Field,
     focus: Signal<Option<ElementId>>,
+    /// Whether a text in the first field moves the app's focus to the second.
+    hop: Signal<bool>,
 }
 
 /// A window with a plain field and a secret one, the text input entered and the plain field
@@ -94,10 +96,17 @@ fn window() -> Window {
             let second = field(cx, EditBuffer::new_secret());
             cx.set_children(root, &[first.id, second.id]);
             let focus = cx.env().focus;
+            let hop = signal(false);
+            effect(move || {
+                if hop.get() && first.buffer.with(|b| !b.text().is_empty()) {
+                    focus.set(Some(second.id));
+                }
+            });
             kept.set(Some(Form {
                 first,
                 second,
                 focus,
+                hop,
             }));
             root
         }
@@ -220,6 +229,28 @@ fn the_enable_carries_the_fields_state() {
     assert_eq!(content.hint, hint::COMPLETION | hint::SPELLCHECK);
     assert_eq!(surrounding_of(&out), Some(("ab", 2, 2)));
     assert!(out.rectangle.is_some());
+}
+
+#[test]
+fn a_done_that_moves_the_focus_stops_at_its_field() {
+    let mut window = window();
+    let (hop, second) = (window.form.hop, window.form.second.buffer);
+    window.app(|| hop.set(true));
+    // One `done` with both, as a Hangul input method sends them: the commit moves the focus.
+    window.commit("k");
+    window.preedit("a", 1, 1);
+    window.done(1);
+    assert_eq!(window.first().0, "k");
+    let app = window.fixture.driver.core.app_mut();
+    let (text, composing) =
+        app.update(|| second.with(|b| (b.text().to_owned(), b.composing().is_some())));
+    assert_eq!(
+        (text.as_str(), composing),
+        ("", false),
+        "none of it in the secret"
+    );
+    let out = window.out().expect("the secret's disable");
+    assert_eq!(out.enable, Some(false));
 }
 
 #[test]

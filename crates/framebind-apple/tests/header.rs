@@ -262,6 +262,7 @@ fn header_and_exports_have_the_same_parameters() {
         "framebind_host_touch",
         "framebind_host_next_deadline_ns",
         "framebind_host_set_wake",
+        "framebind_host_ime_replace",
         "framebind_host_deliver",
         "framebind_host_accessibility_attach",
         "framebind_host_accessibility_appear",

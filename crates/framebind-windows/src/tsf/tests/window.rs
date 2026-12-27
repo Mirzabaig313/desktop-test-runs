@@ -13,7 +13,7 @@ use framebind_host::testing::{heap, recording_log};
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
 
-use super::super::methods::{end, text};
+use super::super::methods::{end, query_insert, text};
 use super::super::store::{StoreCalls, TextStore};
 use super::super::{E_FAIL, TextServicesPort, TextWork, TsfFocus};
 use super::{TS_LF_READ, Typist, config, typist};
@@ -38,6 +38,8 @@ const A_LPARAM: isize = 1 | 0x1E << 16;
 /// What the window asked of Windows and the text services, in order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
+    /// The old field's context goes; whether the store served a field to a call back meanwhile.
+    LeaveField(bool),
     SetFocus(TsfFocus, bool),
     EndCompositions,
     Notify(Notices),
@@ -125,6 +127,16 @@ impl WindowCalls for Calls {
 }
 
 impl TextServicesPort for Calls {
+    /// Noted only while the framework calls back.
+    fn leave_field(&self) {
+        if self.0.call_back.get() {
+            let served = self
+                .0
+                .window()
+                .text_store(|core, store| (query_insert(core, store, (0, 1)).is_ok(), false));
+            self.0.push(Step::LeaveField(served == Some(true)));
+        }
+    }
     fn set_focus(&self, focus: TsfFocus, fresh: bool) -> bool {
         self.0.push(Step::SetFocus(focus, fresh));
         self.0.call_back();
@@ -245,6 +257,11 @@ impl WindowClient for Client {
             .shell_input
             .store
             .focus()
+    }
+
+    fn leaves_text_field(&self) -> bool {
+        let typist = self.typist.borrow();
+        typist.fixture.driver.shell_input.store.leaves_field()
     }
 
     fn take_text_work(&mut self, moved: bool) -> TextWork {
@@ -401,11 +418,30 @@ fn the_framework_is_called_with_the_client_free() {
     assert_eq!(
         rig.calls(),
         [
+            Step::LeaveField(false),
             Step::SetFocus(TsfFocus::Field { scope: 0 }, true),
             Step::CalledBack(true),
             Step::Key(true),
             Step::CalledBack(true),
         ]
+    );
+}
+
+#[test]
+fn the_old_context_goes_before_the_new_field_is_served() {
+    let rig = rig(InputKind::Text, "hello");
+    rig.focus_second();
+    rig.record.take();
+    rig.record.call_back.set(true);
+    rig.focus_first();
+    assert_eq!(
+        rig.calls(),
+        [
+            Step::LeaveField(false),
+            Step::SetFocus(TsfFocus::Field { scope: 0 }, true),
+            Step::CalledBack(true),
+        ],
+        "a call back through the old context finds no field"
     );
 }
 

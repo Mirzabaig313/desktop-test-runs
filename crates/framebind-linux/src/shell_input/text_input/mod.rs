@@ -13,7 +13,8 @@
 //! text), the commit (`Commit`), and the new preedit (`Compose`, then `SetSelection` for its
 //! cursor). A `done` that is refused, by an event the state refused or by a delete that ends
 //! past the field's text or inside a code point, applies nothing, and the input method starts
-//! again with the field's own state.
+//! again with the field's own state. When one of its edits makes the app move the focus, the rest
+//! are dropped: they were for the field before, and the new one may hold a secret.
 //!
 //! **Keys.** The compositor hands a key to the input method first while text input is enabled,
 //! so a key that reaches `wl_keyboard` is one the input method let through: it goes to
@@ -277,32 +278,29 @@ fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<bool> {
         Some((before, after)) => Some(delete_units(core.app(), start, end, before, after)?),
         None => None,
     };
+    let field = core.focused_element();
     let mut wanted = core.ime_edit(ImeEdit::BeginBatch);
     if shown.is_some() {
-        wanted |= core.ime_edit(ImeEdit::Compose {
-            text: String::new(),
-            cursor: 1,
-        });
+        let text = String::new();
+        wanted |= core.ime_edit_in(field, ImeEdit::Compose { text, cursor: 1 });
     }
     if let Some((before, after)) = delete {
-        wanted |= core.ime_edit(ImeEdit::DeleteSurrounding { before, after });
+        wanted |= core.ime_edit_in(field, ImeEdit::DeleteSurrounding { before, after });
     }
     if let Some(mut text) = done.commit {
         let text = std::mem::take(&mut *text);
-        wanted |= core.ime_edit(ImeEdit::Commit { text, cursor: 1 });
+        wanted |= core.ime_edit_in(field, ImeEdit::Commit { text, cursor: 1 });
     }
     if let Some(mut preedit) = done.preedit {
         let text = std::mem::take(&mut *preedit.text);
-        wanted |= core.ime_edit(ImeEdit::Compose { text, cursor: 1 });
+        wanted |= core.ime_edit_in(field, ImeEdit::Compose { text, cursor: 1 });
         let composing = core.app().ime_selection().and_then(|(s, _)| s.composing);
         if let (Some((begin, end)), Some((at, _))) = (preedit.cursor, composing) {
-            wanted |= core.ime_edit(ImeEdit::SetSelection {
-                start: at + begin,
-                end: at + end,
-            });
+            let (start, end) = (at + begin, at + end);
+            wanted |= core.ime_edit_in(field, ImeEdit::SetSelection { start, end });
         }
     }
-    Some(wanted | core.ime_edit(ImeEdit::EndBatch))
+    Some(wanted | core.ime_edit_in(field, ImeEdit::EndBatch))
 }
 
 /// A delete of `before` bytes before `start` and `after` bytes after `end` in UTF-16 units, or

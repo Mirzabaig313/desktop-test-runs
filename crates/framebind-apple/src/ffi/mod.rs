@@ -1060,6 +1060,40 @@ pub unsafe extern "C" fn framebind_host_ime_edit(
     })
 }
 
+/// One text from the text system in place of a range, as one batch: `op` is `EDIT_COMMIT` or
+/// `EDIT_COMPOSE` and `units` its text, the caret after it. `start` and `end` are the range it
+/// replaces in UTF-16 units, or -1 and -1 for the composition or the selection; `select_start` and
+/// `select_end` the part of a composed text to select, counted from its start, or -1 and -1. All of
+/// it goes to the field that has the focus when the call begins: when one step makes the app move
+/// the focus, the rest is dropped and its text wiped. True when a frame is wanted. False, with
+/// nothing changed, for any other op, a negative offset but for -1 and -1, a reversed range, a
+/// selection with a commit or past the text's end, a text [`framebind_host_ime_edit`] refuses, and
+/// a handle that names no host.
+///
+/// # Safety
+/// `units` is null or points to `len` readable units for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn framebind_host_ime_replace(
+    host: i64,
+    op: i32,
+    units: *const u16,
+    len: usize,
+    start: i64,
+    end: i64,
+    select_start: i64,
+    select_end: i64,
+) -> bool {
+    guarded("framebind_host_ime_replace", false, || {
+        // SAFETY: the caller's duty for `units` and `len`.
+        let Some(text) = (unsafe { read_units(units, len) }) else {
+            return false;
+        };
+        host_of(host).as_deref_mut().is_some_and(|host| {
+            host.ime_replace(op, text, (start, end), (select_start, select_end))
+        })
+    })
+}
+
 /// The pasteboard's text after a paste request: `units` holds `len` UTF-16 units (null with
 /// `len` 0 is the empty text, which changes nothing). True when the focused field took it, and
 /// then a frame is wanted. False, with nothing changed, without a focused field, for a read-only

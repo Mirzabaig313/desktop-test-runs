@@ -824,6 +824,22 @@ int32_t framebind_host_content_type(framebind_host_t host);
 bool framebind_host_ime_edit(framebind_host_t host, int32_t op, const uint16_t *units, size_t len,
                              int64_t a, int64_t b);
 
+/* One text from the text system in place of a range, as one batch. op is FRAMEBIND_EDIT_COMMIT or
+ * FRAMEBIND_EDIT_COMPOSE; units points to len UTF-16 units, its text (null with len 0 is the empty
+ * text); the caret goes after it. start and end are the range it replaces, in UTF-16 units, or -1
+ * and -1 for the composition or the selection; a composition that is not the range ends first and
+ * keeps its text. select_start and select_end are the part of a composed text to select, counted
+ * from its start, or -1 and -1. All of it goes to the field that has the focus when the call
+ * begins: when one step makes the app move the focus, the rest is dropped, so no text goes on into
+ * the next field. Use this and not a FRAMEBIND_EDIT_SET_SELECTION with an edit after it. Returns
+ * true when a frame is wanted. Returns false, with nothing changed, for any other op, a negative
+ * offset but for -1 and -1, a reversed range, a selection with a COMMIT or past the text's end, a
+ * text framebind_host_ime_edit refuses, no focused field and a handle that names no host. The
+ * caller zeroes the array it made for units (memset_s) once the call returns. */
+bool framebind_host_ime_replace(framebind_host_t host, int32_t op, const uint16_t *units, size_t len,
+                                int64_t start, int64_t end, int64_t select_start,
+                                int64_t select_end);
+
 /* The focused field's text of the UTF-16 range start..end, as UTF-16 into out, which holds
  * capacity units: returns the units written. A range longer than FRAMEBIND_MAX_IME_QUERY_UNITS
  * answers its first FRAMEBIND_MAX_IME_QUERY_UNITS units; offsets past the text are held to it; a

@@ -426,6 +426,20 @@ final class HostSession {
         units.withUnsafeBufferPointer { framebind_host_ime_edit(handle, op, $0.baseAddress, $0.count, a, b) }
     }
 
+    /// One text in place of the UTF-16 range `start..<end`, or of the composition or the selection
+    /// with -1 and -1, and then a part of a composed text selected (`framebind_host_ime_replace`):
+    /// one call, so Rust keeps all of it in one field when the app moves the focus in the middle.
+    /// True when a frame is wanted. The caller zeroes `units` once this returns.
+    func imeReplace(
+        op: Int32, units: [UInt16], start: Int = -1, end: Int = -1, selectStart: Int = -1, selectEnd: Int = -1
+    ) -> Bool {
+        units.withUnsafeBufferPointer {
+            framebind_host_ime_replace(
+                handle, op, $0.baseAddress, $0.count, Int64(start), Int64(end), Int64(selectStart),
+                Int64(selectEnd))
+        }
+    }
+
     /// The focused field's text of the UTF-16 range `start..<end` (`framebind_host_ime_text`), nil
     /// when Rust refuses. The buffer holds the range's length up to the cap plus one unit (a
     /// start inside a surrogate pair takes the whole pair), which always holds the answer, and is

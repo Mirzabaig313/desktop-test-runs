@@ -793,10 +793,19 @@ impl<C: WindowCalls> WindowState<C> {
     }
 
     /// Carries out the text services' work the client's calls left (`crate::tsf::TextWork`),
-    /// with the client free: the focus first, then the end of a composition, then the app's
-    /// changes. Nothing while the client runs, and nothing with no work. No heap operation of
+    /// with the client free: the old field's context goes while the store still serves nothing,
+    /// then the focus, then the end of a composition, then the app's changes. Nothing while the client runs, and nothing with no work. No heap operation of
     /// its own.
     fn serve_text(&self) {
+        let leaves = match self.client.try_borrow() {
+            Ok(client) => client
+                .as_ref()
+                .is_some_and(|client| client.leaves_text_field()),
+            Err(_) => return,
+        };
+        if leaves {
+            self.calls.text_services().leave_field();
+        }
         let work = match self.client.try_borrow_mut() {
             Ok(mut client) => match client.as_mut() {
                 Some(client) => client.take_text_work(self.moved.take()),

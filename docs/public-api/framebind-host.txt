@@ -285,6 +285,8 @@ host::HostCore::frames_come: pub fn frames_come(&self) -> bool
 host::HostCore::hover: pub fn hover(&mut self, x_px: f32, y_px: f32, time_ns: i64) -> bool
 host::HostCore::hover_end: pub fn hover_end(&mut self) -> bool
 host::HostCore::ime_edit: pub fn ime_edit(&mut self, edit: ImeEdit) -> bool
+host::HostCore::ime_edit_in: pub fn ime_edit_in(&mut self, field: Option<ElementId>, edit: ImeEdit) -> bool
+host::HostCore::ime_replace: pub fn ime_replace(&mut self, range: Option<(usize, usize)>, edit: ImeEdit, select: Option<(usize, usize)>) -> bool
 host::HostCore::increase_contrast: pub fn increase_contrast(&mut self, on: bool) -> bool
 host::HostCore::insets: pub fn insets(&mut self, left: i32, top: i32, right: i32, bottom: i32) -> bool
 host::HostCore::key_event: pub fn key_event(&mut self, event: KeyEvent) -> bool

@@ -27,6 +27,7 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 00000000000064c4 T _framebind_host_ime_edit
 0000000000008774 T _framebind_host_ime_offset_at
 00000000000087dc T _framebind_host_ime_rect
+0000000000008818 T _framebind_host_ime_replace
 0000000000008854 T _framebind_host_ime_text
 0000000000009b00 T _framebind_host_hover
 0000000000009b38 T _framebind_host_hover_end

@@ -4,7 +4,9 @@
 //!
 //! **The app's requests.** `StartInput` names the field and its kind ([`TsfFocus::of`]); one with
 //! `focus_moved`, or one that changes the document manager, is a new field: its context starts
-//! again, and what was owed of the old one is dropped. A `StartInput` on the field that had the
+//! again, and what was owed of the old one is dropped. Until the window takes that work the store
+//! serves no field ([`TextStore::serves_field`]): the text services still have the old context,
+//! and a call through it is about the field before. A `StartInput` on the field that had the
 //! focus says its text or config changed other than by the text services: the whole text and
 //! the selection are owed, and their composition ends. `HideKeyboard` leaves the fields;
 //! `SelectionChanged` owes the selection and the text's place, and, when the app's composing
@@ -86,6 +88,24 @@ impl TextStore {
         self.focus
     }
 
+    /// Whether the store may serve the focused field: the app's requests point the text services
+    /// at one, and it is not a new one that waits for its context.
+    pub(crate) fn serves_field(&self) -> bool {
+        self.focus.is_field() && !self.awaits_context()
+    }
+
+    /// Whether a new field waits for its context, which the window's next step can give it: no
+    /// lock is held. The old field's context goes first.
+    pub(crate) fn leaves_field(&self) -> bool {
+        self.locks.held().is_none() && self.awaits_context()
+    }
+
+    /// Whether the app's focus is on a new field the window has not told the text services of:
+    /// a call that comes now comes through the context of the field before.
+    fn awaits_context(&self) -> bool {
+        self.focus_owed.is_some_and(|owed| owed.fresh)
+    }
+
     /// A method of the store starts (`true`) or returned (`false`).
     pub(crate) fn service_call(&mut self, running: bool) {
         self.service_call = running;
@@ -132,6 +152,7 @@ impl TextStore {
             && !self.service_call
         {
             self.locks.app_changed(Change::Text { old_len: known.len });
+            self.composition.forget_written();
         }
         self.known = Some(now);
     }

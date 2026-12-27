@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use framebind_core::plugin::NativeSide;
 use framebind_core::{
-    App, BackEdge, BackEvent, Density, Edges, ImeEdit, PlatformRequest, PointerEvent, PointerKind,
-    PointerPhase, Rgba,
+    App, BackEdge, BackEvent, Density, Edges, ElementId, ImeEdit, PlatformRequest, PointerEvent,
+    PointerKind, PointerPhase, Rgba,
 };
 use framebind_core::{Locale, SystemAccent};
 use framebind_render::backend::{FramePacket, RenderBackend};
@@ -738,6 +738,55 @@ impl HostCore {
         let wanted = self.app.ime_edit(edit);
         self.frame_due |= wanted;
         wanted
+    }
+
+    /// One of several edits that belong together, for the field `field`
+    /// ([`HostCore::focused_element`] before the first of them). Each edit runs the app's own
+    /// code, which can move the focus, into a secret field too: once `field` has lost it, the edit
+    /// is dropped and its text wiped. Returns true when a frame is wanted.
+    pub fn ime_edit_in(&mut self, field: Option<ElementId>, edit: ImeEdit) -> bool {
+        if self.focused_element() == field {
+            return self.ime_edit(edit);
+        }
+        if let ImeEdit::Commit { mut text, .. } | ImeEdit::Compose { mut text, .. } = edit {
+            text.zeroize();
+        }
+        false
+    }
+
+    /// `edit`, a commit or a compose, in place of `range` (UTF-16 units), or of the composition or
+    /// the selection with `None`, as one batch in the field that has the focus now
+    /// ([`HostCore::ime_edit_in`]). A commit and a compose replace the composition when there is
+    /// one, so a composition other than `range` ends first and keeps its text. `select` then
+    /// selects a part of the text composed, counted from its start. Returns true when a frame is
+    /// wanted.
+    pub fn ime_replace(
+        &mut self,
+        range: Option<(usize, usize)>,
+        edit: ImeEdit,
+        select: Option<(usize, usize)>,
+    ) -> bool {
+        let field = self.focused_element();
+        let composing = self.composing_range();
+        let mut wanted = self.ime_edit(ImeEdit::BeginBatch);
+        if let Some((start, end)) = range.filter(|&range| Some(range) != composing) {
+            if composing.is_some() {
+                wanted |= self.ime_edit_in(field, ImeEdit::FinishComposing);
+            }
+            wanted |= self.ime_edit_in(field, ImeEdit::SetSelection { start, end });
+        }
+        wanted |= self.ime_edit_in(field, edit);
+        if let (Some((from, to)), Some((at, _))) = (select, self.composing_range()) {
+            let (start, end) = (at.saturating_add(from), at.saturating_add(to));
+            wanted |= self.ime_edit_in(field, ImeEdit::SetSelection { start, end });
+        }
+        wanted | self.ime_edit_in(field, ImeEdit::EndBatch)
+    }
+
+    /// The focused field's composing range in UTF-16 units.
+    fn composing_range(&self) -> Option<(usize, usize)> {
+        let (selection, _) = self.app.ime_selection()?;
+        selection.composing
     }
 
     /// The clipboard's text, after a Paste request. Text that is too long or

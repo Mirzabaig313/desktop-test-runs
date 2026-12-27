@@ -288,6 +288,10 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         self.driver.shell_input.store.focus()
     }
 
+    fn leaves_text_field(&self) -> bool {
+        self.driver.shell_input.store.leaves_field()
+    }
+
     fn take_text_work(&mut self, moved: bool) -> TextWork {
         self.driver.text_work(moved)
     }

@@ -28,6 +28,7 @@ mod display;
 mod first_draws;
 mod frame_report;
 mod hover;
+mod ime_replace;
 mod key_input;
 mod keyboard;
 mod pictures;

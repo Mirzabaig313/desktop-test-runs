@@ -162,6 +162,10 @@ impl TextWork {
 /// What the window's state asks of the Text Services Framework. Each call can call the store
 /// back before it returns, so none is made while the client runs.
 pub(crate) trait TextServicesPort {
+    /// Takes the store's context away, if there is one: the field it was made for lost the
+    /// focus. Called while the store serves no field, so nothing the framework or a text
+    /// service calls meanwhile, through the old context, reaches the new field.
+    fn leave_field(&self);
     /// Associates the window's focus with the document manager of `focus` and sets its input
     /// scope; with `fresh`, the store's context starts again first. False when the framework
     /// refused a step: the window keeps what it told before.
@@ -184,6 +188,8 @@ pub(crate) trait TextServicesPort {
 pub(crate) struct NoTextServices;
 
 impl TextServicesPort for NoTextServices {
+    fn leave_field(&self) {}
+
     fn set_focus(&self, _focus: TsfFocus, _fresh: bool) -> bool {
         true
     }

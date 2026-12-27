@@ -222,6 +222,7 @@ describe("the order", () => {
     expect(() => order(crate("a", [["b", undefined, "*"]]), crate("b"))).toThrow("without a version");
   });
 
+  // On a fresh machine the first cargo call fetches the pinned toolchain.
   test("this repository's own manifests give an order", () => {
     const ran = Bun.spawnSync(["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"], { cwd: join(import.meta.dir, "..") });
     const crates = publishableCrates(JSON.parse(ran.stdout.toString()).packages);
@@ -229,7 +230,7 @@ describe("the order", () => {
     expect(names.length).toBe(crates.length);
     for (const c of crates) for (const need of c.needs) expect(names.indexOf(need)).toBeLessThan(names.indexOf(c.name));
     expect(names.at(-1)).toBe("framebind-cli");
-  });
+  }, 180_000);
 });
 
 describe("reading cargo and the index", () => {

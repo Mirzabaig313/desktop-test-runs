@@ -5,8 +5,13 @@
 //!
 //! **The field served** is the focused field while the text services were pointed at a field
 //! ([`TsfFocus::Field`](super::TsfFocus)) and its config is no secret. With none (no field, a
-//! secret, or the app's focus moved and the window is not told yet) the store holds an empty,
+//! secret, or a new field whose context the window has not made yet) the store holds an empty,
 //! read-only text with no place on the screen: a read finds nothing, an edit is refused.
+//!
+//! **The focus can move inside an edit.** Each step of an edit runs the app's own code, which can
+//! give the focus to another field, a secret one too, while the text service holds its lock. The
+//! steps left are for the field the edit began in, so they are dropped ([`apply`]), and the
+//! answer is counted from the field served then, which is none: no length of the new field.
 //!
 //! **Checks.** A read needs a lock, an edit a read-write lock on a field that takes edits;
 //! offsets, counts and flags are checked against the field before anything is read or decoded
@@ -15,14 +20,19 @@
 //!
 //! **What a text service reads.** `GetText` copies at most [`MAX_TEXT_READ_UNITS`] units a call,
 //! and says where it stopped. Of a field that allows no copy (`InputConfig::copy_allowed`) it
-//! reads the text service's own composing text, and a bullet for every other unit, so offsets
-//! still line up; the field's text stays where it is, as the Linux host sends no surrounding
-//! text of such a field. The text read is wiped once copied out.
+//! reads what the text service wrote in the composition that runs
+//! ([`CompositionMap::has_written`](crate::tsf_map::composition::CompositionMap::has_written)),
+//! and a bullet for every other unit, so offsets still line up. The composing range alone does not
+//! say it: a text service starts a composition over any text of the field and widens it as it
+//! likes. The field's text stays where it is, as the Linux host sends no surrounding text of such
+//! a field. This keeps the text from a text service that asks the store; one is a library in the
+//! app's own process, which nothing here keeps from the app's memory. The text read is wiped once
+//! copied out.
 
 use std::fmt;
 
 use framebind_core::image::Zeroizing;
-use framebind_core::{ImeSelection, ImeText, InputConfig};
+use framebind_core::{ElementId, ImeSelection, ImeText, InputConfig};
 use framebind_host::host::HostCore;
 
 use super::store::TextStore;
@@ -60,7 +70,7 @@ struct ServedField {
 
 /// The field the store serves now, or `None` (module docs).
 fn served_field(core: &HostCore, store: &TextStore) -> Option<ServedField> {
-    if !store.focus().is_field() {
+    if !store.serves_field() {
         return None;
     }
     let app = core.app();
@@ -231,13 +241,14 @@ pub(crate) fn text(
     };
     let text = core.app().ime_text(which).map(Zeroizing::new);
     // A unit of a field that allows no copy is a bullet as it is written: its text never
-    // reaches the caller's buffer, but for the text service's own composing text.
+    // reaches the caller's buffer, but for what the text service itself wrote as it composes.
     let shown = |offset: usize| {
         field.config.copy_allowed
-            || field
-                .selection
-                .composing
-                .is_some_and(|(from, to)| (from..to).contains(&offset))
+            || (store.composition.has_written(offset)
+                && field
+                    .selection
+                    .composing
+                    .is_some_and(|(from, to)| (from..to).contains(&offset)))
     };
     let copied = text
         .as_deref()
@@ -340,24 +351,32 @@ pub(crate) fn insert_at_selection(
 
 /// The second and third steps of an edit (`crate::tsf_map::composition`): its text in, the
 /// composing range marked again, the map following the field, and the change noted as the
-/// text service's own.
+/// text service's own. Once the app's focus left the field, or the field became a secret, the
+/// change says that nothing went in (module docs).
 fn carry(core: &mut HostCore, store: &mut TextStore, edit: TextEdit) -> (TextChange, bool) {
     let TextEdit { edits, open } = edit;
-    let mut wanted = apply(core, edits);
-    let len = core.app().ime_selection().map_or(0, |(_, len)| len);
+    let id = core.focused_element();
+    let mut wanted = apply(core, id, edits);
+    let field = served_field(core, store).filter(|_| core.focused_element() == id);
+    let len = field.as_ref().map_or(0, |field| field.len);
     let finished = store.composition.finish(open, len);
-    wanted |= apply(core, finished.edits);
-    follow(core, store);
+    let caret = field.map(|field| field.selection.end);
+    store.composition.wrote(finished.change, caret);
+    wanted |= apply(core, id, finished.edits);
+    if core.focused_element() == id {
+        follow(core, store);
+    }
     store.locks.service_changed(finished.change);
     (finished.change, wanted)
 }
 
-/// Hands each edit to the app in order; true when a frame is wanted.
-fn apply(core: &mut HostCore, edits: Edits) -> bool {
+/// Hands each edit to the app in order, while the field `id` has the focus: the rest is dropped
+/// once an edit moved it (module docs). True when a frame is wanted.
+fn apply(core: &mut HostCore, id: Option<ElementId>, edits: Edits) -> bool {
     edits
         .into_iter()
         .flatten()
-        .fold(false, |wanted, edit| core.ime_edit(edit) | wanted)
+        .fold(false, |wanted, edit| core.ime_edit_in(id, edit) | wanted)
 }
 
 /// The composing range follows the field's own.
@@ -448,7 +467,8 @@ pub(crate) fn composition_started(
     else {
         return (false, false);
     };
-    let wanted = apply(core, edits);
+    let id = core.focused_element();
+    let wanted = apply(core, id, edits);
     follow(core, store);
     (true, wanted)
 }
@@ -470,14 +490,16 @@ pub(crate) fn composition_updated(
             Err(_) => return false,
         },
     };
-    let wanted = apply(core, store.composition.update(range));
+    let id = core.focused_element();
+    let wanted = apply(core, id, store.composition.update(range));
     follow(core, store);
     wanted
 }
 
 /// `OnEndComposition`: the composed text stays. Whether a frame is wanted.
 pub(crate) fn composition_ended(core: &mut HostCore, store: &mut TextStore) -> bool {
-    apply(core, store.composition.end())
+    let id = core.focused_element();
+    apply(core, id, store.composition.end())
 }
 
 /// The steps of `RequestLock` on the store's bookkeeping, and the sink's calls. The sink can
