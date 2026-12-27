@@ -47,6 +47,31 @@ fn focus_loss_counts_only_with_the_option() {
     assert_eq!(moves(true, &events), [AWAY, BACK]);
 }
 
+/// A click that was on its way when the lock was told brings the app back too early, on a desktop
+/// that tells of a lock once. The lock screen then takes the keyboard, and that hides the app again;
+/// a later loss of the focus is one as any other.
+#[test]
+fn a_press_before_the_lock_screen_does_not_undo_the_lock() {
+    let events = [
+        SessionLocked(true),
+        Pressed,
+        Focused(false),
+        Focused(true),
+        Focused(false),
+    ];
+    assert_eq!(moves(false, &events), [AWAY, BACK, AWAY, BACK, None]);
+    // The keyboard left first: the press is the user's, back from the lock screen.
+    let events = [SessionLocked(true), Focused(false), Pressed, Focused(false)];
+    assert_eq!(moves(false, &events), [AWAY, None, BACK, None]);
+    let events = [
+        SessionLocked(true),
+        Pressed,
+        SessionLocked(false),
+        Focused(false),
+    ];
+    assert_eq!(moves(false, &events), [AWAY, BACK, None, None]);
+}
+
 /// A keyboard taken off a tablet sends no enter again: touches alone must bring the app back.
 #[test]
 fn a_lost_keyboard_ends_the_lost_focus() {

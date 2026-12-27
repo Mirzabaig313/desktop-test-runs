@@ -8,7 +8,9 @@
 //! **The end of a lock.** The bus says when the session is locked (`crate::dbus`), and not always
 //! when it is unlocked: a locker that `loginctl lock-session` started says nothing. A lock screen
 //! takes every input, so the keyboard that comes to the window, and a press in it, both say that
-//! the lock is over. That also brings back an app that was told of a lock no locker answered.
+//! the lock is over. That also brings back an app that was told of a lock no locker answered. A
+//! press can have been on its way when the lock was told, before the lock screen came: when the
+//! keyboard had not left the window since, its next leave counts as the lock, once.
 //!
 //! **What the window shows.** The move draws a frame with the secrets masked. No present may wait
 //! for a window nobody is shown, so the frame source drops that frame when the one before it is
@@ -65,6 +67,10 @@ pub(crate) enum AppMove {
 pub(crate) struct Background {
     suspended: bool,
     locked: bool,
+    /// The keyboard has been away from the window at some time since the lock was told.
+    left_since_lock: bool,
+    /// A press ended the lock though the keyboard had not left: perhaps the lock screen is to come.
+    lock_may_follow: bool,
     /// The keyboard left the window, which counts only with `masks_on_focus_loss`.
     unfocused: bool,
     masks_on_focus_loss: bool,
@@ -88,14 +94,26 @@ impl Background {
         let was = self.is_background();
         match event {
             PlaceEvent::Suspended(suspended) => self.suspended = suspended,
-            PlaceEvent::SessionLocked(locked) => self.locked = locked,
-            PlaceEvent::Focused(focused) => {
-                self.unfocused = !focused;
+            PlaceEvent::SessionLocked(locked) => {
+                self.locked = locked;
+                self.left_since_lock = self.unfocused;
+                self.lock_may_follow = false;
+            }
+            PlaceEvent::Focused(true) => {
+                self.unfocused = false;
                 // A lock screen has the keyboard until the session is unlocked.
-                self.locked &= !focused;
+                self.locked = false;
+            }
+            PlaceEvent::Focused(false) => {
+                self.unfocused = true;
+                self.left_since_lock = true;
+                self.locked |= std::mem::take(&mut self.lock_may_follow);
             }
             PlaceEvent::KeyboardGone => self.unfocused = false,
-            PlaceEvent::Pressed => self.locked = false,
+            PlaceEvent::Pressed => {
+                self.lock_may_follow |= self.locked && !self.left_since_lock;
+                self.locked = false;
+            }
         }
         match (was, self.is_background()) {
             (false, true) => {

@@ -43,6 +43,10 @@ fn a_signal_asks_once_and_wakes_the_loop() {
         let mut count = [0u8; 8];
         rustix::io::read(&*wake, &mut count).map(|_| u64::from_ne_bytes(count))
     };
+    // A shell starts a background job with `SIGINT` ignored, and the host then leaves it so.
+    for signal in SIGNALS {
+        assert!(set_action(signal, &SigAction::of(SIG_DFL, 0)));
+    }
     let signals = EndSignals::take(Arc::clone(&wake));
     assert!(!signals.asked());
     for (signal, number) in [(Signal::TERM, SIGTERM), (Signal::INT, SIGINT)] {
