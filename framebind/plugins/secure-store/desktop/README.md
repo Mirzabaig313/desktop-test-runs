@@ -53,10 +53,12 @@ secrets is found.
 - **Names show.** The app's id is the name of a folder, and the name of each secret is in the name
   of its file: `%LOCALAPPDATA%\org.example.app\secure-store\s-refresh-token.blob`. A name tells
   nothing about the user: no address, no account. The size of a file tells the size of the secret.
+- **Whoever starts the program chooses the folder.** Windows finds the local app data through the
+  program's variables. With other ones every secret reads as `None`.
 - **After an administrator set a new Windows password** for a local account no secret can be read:
   `KeyLost`, or `Unavailable`. That it can be read again once the old password is set again rests on
   one post of a Microsoft developer of 2004 and was not tried. No error deletes a file. When the
-  user changes the password, nothing is lost.
+  user changes the password, nothing is lost (tried with a local account).
 - **`None` can be a temporary Windows profile:** its folder is empty, and what is stored in it is
   gone at the sign-out. A vault treats `None` as a lost key and makes no new one for old data.
 - **A put is whole or not there,** also when the process ends inside it or two processes put at
@@ -122,8 +124,10 @@ cargo test -p framebind-plugin-secure-store-desktop -- --include-ignored
 ```
 
 What is kept on Windows is tested on every system, over a stand-in for Windows' encryption and real
-files. Windows' own encryption is tested on Windows, by the same command: it ran on GitHub's
-machines (Windows Server 2022 and 2025, Windows 11 on Arm) and on no PC of a person.
+files. Windows' own encryption is tested on Windows, by the same command. On 2026-12-27
+it passed on Windows Server 2022, Windows Server 2025 and Windows 11 on Arm, on GitHub's machines.
+Not tried: Windows 10, Windows 11 on an Intel or AMD PC, a company's domain, a Microsoft account, a
+power cut, a virus scanner that holds a file.
 One ignored test, `a_script_is_told_the_codes`, works on the user's own folder when
 `FRAMEBIND_STORE_STEPS` holds its steps.
 

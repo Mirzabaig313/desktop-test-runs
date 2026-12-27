@@ -44,7 +44,7 @@
 //! | The same without the password | stopped as well as the password is strong; **not at all** when it is empty, or when Windows signs in by itself |
 //! | Another user of the PC without administrator rights | stopped |
 //! | Someone who gives a file another name or another app's | seen: it does not open |
-//! | Someone who changes a file | **never a wrong secret.** Nearly every byte is checked: the answer is then `Corrupt`, `UnknownVersion`, `KeyLost` or `Unavailable`, by the byte, since Microsoft writes that no code of its encryption says for certain that data was changed. A few bytes at the start of Windows' own part are in no check: with those changed the file opens as the same secret. A program of the user can write a file that is right |
+//! | Someone who changes a file | **never a wrong secret.** Nearly every byte is checked: the answer is then `Corrupt`, `UnknownVersion`, `KeyLost` or `Unavailable`, by the byte, since Microsoft writes that no code of its encryption says for certain that data was changed. 16 bytes near the start of Windows' own part are in no check: with those changed the file opens as the same secret. A program of the user can write a file that is right |
 //!
 //! - **`in_hardware()` is `NoHardware` on every PC,** also on one with a security chip (TPM): this
 //!   version keeps no key in the chip. A secret that a later version kept there is `UnknownVersion`
@@ -55,16 +55,19 @@
 //!   a file tells the size of the secret.
 //! - **Where the files are:** `secure-store` in the app's folder in the user's local app data,
 //!   which does not roam. The app's folder is its id in lower case, with a `_` in front when
-//!   Windows reserves the first part (`nul.example.app`). Windows says where the local app data is;
-//!   this crate reads no variable for it. The folder gets the access that it inherits: by
-//!   Windows' default the user, the system and the administrators.
+//!   Windows reserves the first part (`nul.example.app`). This crate asks Windows where the local
+//!   app data is, and **Windows itself follows the program's variables** (`USERPROFILE` and
+//!   `LOCALAPPDATA` set elsewhere gave another folder). So whoever starts the program chooses the
+//!   folder: another user's variables, or a changed one, and every secret reads as `None`, while a
+//!   put goes into that other folder, still encrypted for the user. The folder gets the access that
+//!   it inherits: the user, the system and the administrators.
 //! - **After an administrator set a new Windows password** for a local account no secret can be
 //!   read: `KeyLost`, or `Unavailable`. Microsoft writes that such a reset can leave keys that
 //!   nothing opens; that they open again once the old password is set again rests on one post of a
 //!   Microsoft developer of 2004, and was not tried. So **no error deletes a file.** In a company's
 //!   domain the PC gets its keys back once it reaches the domain, by Microsoft's pages; not tried
-//!   either. When the user changes the password, nothing is lost. What happens to a Microsoft
-//!   account whose password is changed on the web is not known.
+//!   either. When the user changes the password, nothing is lost (tried with a local account). What
+//!   happens to a Microsoft account whose password is changed on the web is not known.
 //! - **`None` can be another profile.** When Windows cannot load the user's profile it signs in
 //!   with a temporary one: its folder is empty, so every secret reads as `None`, and what is stored
 //!   then is gone at the sign-out. The secrets are still in the user's own profile. A vault that
@@ -223,7 +226,7 @@ mod service_rules;
 #[cfg(target_os = "windows")]
 #[expect(
     unsafe_code,
-    reason = "Windows' calls: encryption, digest, folder, file handles; the crate's only unsafe code"
+    reason = "Windows' calls: encryption, digest, folder, handles; the crate's only unsafe code"
 )]
 mod win32;
 

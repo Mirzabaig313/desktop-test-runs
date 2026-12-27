@@ -157,7 +157,8 @@ impl Drop for LocalBlock {
 }
 
 /// The folder of the user's local app data, as Windows says it now. This crate reads no variable
-/// for it.
+/// for it, but Windows does: a program that is started with another `USERPROFILE` and
+/// `LOCALAPPDATA` is given the folder in those.
 pub(crate) fn local_app_data() -> Result<PathBuf, ErrorCode> {
     known_folder().map_err(|_| ErrorCode::Unavailable)
 }

@@ -16,6 +16,10 @@ $test = 'win32::tests::steps::a_script_is_told_the_codes'
 $exe = "$folder\store-tests.exe"
 $lines = [System.Collections.Generic.List[string]]::new()
 $script:isBad = $false
+$script:isAnswered = $false
+$script:sid = ''
+$script:now = ''
+$script:before = ''
 
 function New-Password { 'Aa1!' + [guid]::NewGuid().ToString('N') }
 
@@ -146,9 +150,48 @@ function Ask([string] $what, [string[]] $answers, [int] $Steps, [string] $Wanted
     }
 }
 
-# What comes next builds on the last answer: without it there is nothing to ask.
-function Need-Answer([string] $why) {
-    if (-not $script:isAnswered) { throw "$why; the questions behind it were not asked" }
+# One part of the questions. What stops it is said, and the parts behind it are asked all the same.
+$unanswered = [System.Collections.Generic.List[string]]::new()
+function Part([string] $name, [scriptblock] $body) {
+    $script:isAnswered = $false
+    try {
+        & $body
+    } catch {
+        Note "${name}: STOPPED, $(Hide $_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+        $script:isAnswered = $false
+        $script:isBad = $true
+    }
+    if (-not $script:isAnswered) { $unanswered.Add($name) }
+}
+
+# A text without the user's number and name.
+function Hide([string] $text) {
+    $number = if ($script:sid) { $script:sid } else { 'S-1-0-0' }
+    $text.Replace($number, '<number>').Replace($user, '<user>')
+}
+
+# Windows' code and the store's answer, in one line.
+function Say-Code([string] $what, [string[]] $answers) {
+    if (-not $script:isAnswered) { return }
+    $line = $answers | Where-Object { $_ -cmatch '^step open: ' } | Select-Object -First 1
+    Note "ANSWER, ${what}: $($line -replace '^step open: ')"
+}
+
+# The file of the master key that a file of ours was encrypted under has the key's id for its name.
+# The id stands in Windows' block behind the version, the provider and the key's own version, so at
+# byte 30 of our file: with a bit of it changed Windows says that it has no such key.
+function Get-KeyName([string] $copy) {
+    $bytes = [System.IO.File]::ReadAllBytes($copy)
+    [guid]::new([byte[]] $bytes[30..45]).ToString()
+}
+
+# Where files of this name are, hidden ones and system files too.
+function Find-File([string] $name) {
+    $places = "$env:SystemDrive\Users", "$env:SystemRoot\System32\Microsoft\Protect", "$env:SystemRoot\ServiceProfiles"
+    foreach ($place in $places) {
+        Get-ChildItem -LiteralPath $place -Recurse -Force -File -Filter $name -ErrorAction SilentlyContinue |
+            ForEach-Object FullName
+    }
 }
 
 try {
@@ -180,13 +223,14 @@ try {
     # The first sign-in makes the profile. Only then does Windows say where it is.
     Set-Content -Path "$folder\first.cmd" -Encoding ascii -Value '@exit /b 0'
     Start-AsUser $first "$folder\first.cmd"
-    $sid = Find-User
-    $home2 = (Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").LocalPath
+    $script:sid = Find-User
+    $home2 = (Get-CimInstance Win32_UserProfile -Filter "SID='$($script:sid)'").LocalPath
     if (-not $home2 -or -not (Test-Path "$home2\AppData\Local")) { throw 'the second user has no profile' }
     Note 'the second user has a profile with its folder of local app data'
 
     Ask 'the user stores' (Invoke-AsUser $first "store $folder\of-user.blob;read;open $folder\of-user.blob") -Steps 4 -Wanted 'step read: the secret'
-    Need-Answer 'the second user could not store'
+    if (-not $script:isAnswered) { throw 'the second user could not store, and every other question needs that file' }
+    $script:now = $first
     Ask 'the runner opens the user''s file' (Invoke-Here "open $folder\of-user.blob") -Steps 1 -Unwanted 'the secret'
     Ask 'the runner stores' (Invoke-Here "store $folder\of-runner.blob;read") -Steps 2 -Wanted 'step read: the secret'
     Ask 'the user opens the runner''s file' (Invoke-AsUser $first "open $folder\of-runner.blob") -Steps 2 -Unwanted 'the secret'
@@ -196,52 +240,108 @@ try {
     foreach ($place in $store, "$store\s-token.blob") {
         $list = Get-Acl $place
         $who = $list.Access | ForEach-Object {
-            $sid = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-            if ($sid -like 'S-1-5-21-*') { $sid = "a user, ...-$($sid.Split('-')[-1])" }
-            "$sid $($_.AccessControlType) $($_.FileSystemRights) inherited=$($_.IsInherited)"
+            # Not `$sid`: this block runs in the script's own scope, and the second run lost the user's
+            # number here, so it looked for the keys in a folder of another name.
+            $entry = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+            if ($entry -like 'S-1-5-21-*') { $entry = "a user, ...-$($entry.Split('-')[-1])" }
+            "$entry $($_.AccessControlType) $($_.FileSystemRights) inherited=$($_.IsInherited)"
         }
         Note "access of $(Split-Path $place -Leaf): $($who -join '; ')"
     }
     Ask 'the runner clears' (Invoke-Here 'clear;read') -Steps 2 -Wanted 'step read: None'
 
-    # The change that needs the old password, as a user makes it.
-    $null = $account.Invoke('ChangePassword', [object[]] @($first, $second))
-    Ask 'after the user changed the password' (Invoke-AsUser $second "read;open $folder\of-user.blob") -Steps 3 -Wanted 'step read: the secret'
-    Need-Answer 'the changed password was not answered'
-
-    $keys = "$home2\AppData\Roaming\Microsoft\Protect"
-    if (-not (Test-Path "$keys\$sid")) { throw 'the user''s master keys are not where they were looked for' }
-    Rename-Item $keys 'Protect.away' -Force
-    Ask 'with the master keys away' (Invoke-AsUser $second "read;open $folder\of-user.blob") -Steps 3 -Unwanted 'the secret'
-    if (Test-Path $keys) { Remove-Item $keys -Recurse -Force }
-    Rename-Item "$keys.away" 'Protect' -Force
-    Ask 'with the master keys back' (Invoke-AsUser $second 'read') -Steps 2 -Wanted 'step read: the secret'
-    Need-Answer 'the keys did not come back'
-
-    # The reset, which asks for no old password.
-    $null = $account.Invoke('SetPassword', [object[]] @($third))
-    $reset = Invoke-AsUser $third "read;open $folder\of-user.blob"
-    Ask 'after an administrator reset it' $reset -Steps 3 -Unwanted 'the secret'
-    if (-not $script:isAnswered) {
-        Note 'the reset: NO ANSWER about the code'
-    } elseif (($reset -join "`n").Contains('Windows 0x8009000b')) {
-        Note 'the reset: 0x8009000B, as the design expects'
-    } else {
-        Note 'the reset: ANOTHER CODE than the design expects (blob/codes.rs, the design''s sections 3.3 and 5.6)'
+    Part 'the password changed by the user' {
+        # The change that needs the old password, as a user makes it.
+        $null = $account.Invoke('ChangePassword', [object[]] @($script:now, $second))
+        $script:now = $second
+        $answers = Invoke-AsUser $script:now "read;open $folder\of-user.blob"
+        Ask 'after the user changed the password' $answers -Steps 3 -Wanted 'step read: the secret'
+        Say-Code 'after the user changed the password' $answers
     }
-    $null = $account.Invoke('SetPassword', [object[]] @($second))
-    Ask 'with the old password set again' (Invoke-AsUser $second "read;open $folder\of-user.blob") -Steps 3
-    $null = $account.Invoke('SetPassword', [object[]] @($fourth))
-    Ask 'a new secret after another reset' (Invoke-AsUser $fourth "store $folder\later.blob;read") -Steps 3 -Wanted 'step read: the secret'
+
+    Part 'the master key away and back' {
+        $key = Get-KeyName "$folder\of-user.blob"
+        $usual = "$home2\AppData\Roaming\Microsoft\Protect\$($script:sid)"
+        Note "the usual folder of the keys is there: $(Test-Path -LiteralPath $usual), and has the key's file: $(Test-Path -LiteralPath "$usual\$key")"
+        # What the user sees of it, and what the runner does.
+        Set-Content -Path "$folder\look.cmd" -Encoding ascii -Value @(
+            '@echo off'
+            "dir /a /s /b `"$home2\$key*`" > `"$folder\look.txt`" 2>&1"
+            'exit /b 0'
+        )
+        Start-AsUser $script:now "$folder\look.cmd"
+        foreach ($line in Get-Content "$folder\look.txt") { Note "the user sees: $((Hide $line).Replace($key, '<key>'))" }
+        $found = @(Find-File $key)
+        Note "the runner finds the key's file in $($found.Count) places"
+        foreach ($file in $found) {
+            $item = Get-Item -LiteralPath $file -Force
+            Note "the key's file: $((Hide $file).Replace($key, '<key>')), $($item.Attributes)"
+        }
+        if ($found.Count -eq 0) {
+            $around = "$home2\AppData\Roaming\Microsoft"
+            foreach ($item in Get-ChildItem -LiteralPath $around -Force) {
+                Note "beside it, in the user's Roaming\Microsoft: $(Hide $item.Name), $($item.Attributes)"
+            }
+            throw 'the file of the master key is in none of the places that were searched'
+        }
+        New-Item -ItemType Directory "$folder\away" | Out-Null
+        $moved = @{}
+        try {
+            foreach ($file in $found) {
+                $place = "$folder\away\$($moved.Count)"
+                Move-Item -LiteralPath $file -Destination $place -Force
+                $moved[$place] = $file
+            }
+            $answers = Invoke-AsUser $script:now "read;open $folder\of-user.blob"
+            Ask 'with the master key away' $answers -Steps 3
+            Say-Code 'with the master key away' $answers
+        } finally {
+            foreach ($place in $moved.Keys) { Move-Item -LiteralPath $place -Destination $moved[$place] -Force }
+        }
+        $isAwayAnswered = $script:isAnswered
+        $answers = Invoke-AsUser $script:now "read;open $folder\of-user.blob"
+        Ask 'with the master key back' $answers -Steps 3 -Wanted 'step read: the secret'
+        Say-Code 'with the master key back' $answers
+        $script:isAnswered = $script:isAnswered -and $isAwayAnswered
+    }
+
+    Part 'the reset by an administrator' {
+        # It asks for no old password.
+        $before = $script:now
+        $null = $account.Invoke('SetPassword', [object[]] @($third))
+        $script:before = $before
+        $script:now = $third
+        $answers = Invoke-AsUser $script:now "read;open $folder\of-user.blob"
+        Ask 'after an administrator reset it' $answers -Steps 3
+        Say-Code 'after an administrator reset it (the design expects 0x8009000b, KeyLost)' $answers
+    }
+
+    Part 'the old password set again' {
+        if (-not $script:before) { throw 'there was no reset before it' }
+        $null = $account.Invoke('SetPassword', [object[]] @($script:before))
+        $script:now = $script:before
+        $answers = Invoke-AsUser $script:now "read;open $folder\of-user.blob"
+        Ask 'with the old password set again' $answers -Steps 3
+        Say-Code 'with the old password set again' $answers
+    }
+
+    Part 'a new secret after a reset' {
+        $null = $account.Invoke('SetPassword', [object[]] @($fourth))
+        $script:now = $fourth
+        $answers = Invoke-AsUser $script:now "store $folder\later.blob;read;open $folder\later.blob"
+        Ask 'a new secret after a reset' $answers -Steps 4 -Wanted 'step read: the secret'
+        Say-Code 'a new secret after a reset' $answers
+    }
+    if ($unanswered.Count) { Note "NOT ANSWERED: $($unanswered -join '; ')" } else { Note 'every part was answered' }
 } catch {
-    Note "STOPPED: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+    Note "STOPPED: $(Hide $_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
     $script:isBad = $true
 } finally {
     try {
         Remove-Probe
         Note 'the second user, its profile and the folder are gone'
     } catch {
-        Note "LEFT BEHIND: $($_.Exception.Message)"
+        Note "LEFT BEHIND: $(Hide $_.Exception.Message)"
         $script:isBad = $true
     }
 }

@@ -12,9 +12,9 @@
 //!
 //! **Why a digest:** Microsoft writes that `CryptUnprotectData` can succeed with a changed output.
 //! The digest finds that, so what opens is the secret that was stored, for this name and this app.
-//! It does not cover Windows' own block. The check of that block begins behind its first 20 bytes,
-//! by an open program that reads it (impacket's `dpapi.py`): a version and the 16 bytes of a
-//! provider's id. On Windows a file opened with the first byte of that id changed, as the same secret.
+//! It does not cover Windows' own block, of which the 16 bytes that hold a provider's id, bytes 10
+//! to 25 of a file, are in no check: a file opens with them changed, as the same secret (seen on
+//! Windows Server 2022 and 2025 and Windows 11).
 //! **The digest proves no author,** and the entropy is no secret: a program of the
 //! same user can work out both and write a file that opens.
 

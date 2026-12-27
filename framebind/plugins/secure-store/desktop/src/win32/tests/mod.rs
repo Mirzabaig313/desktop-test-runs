@@ -272,20 +272,31 @@ fn a_file_is_renamed_and_deleted_by_its_handle() {
     assert!(!second.exists());
 }
 
-/// Notes whether Windows finds the folder through a variable: a child of this test has two others.
+/// Notes which variables Windows finds the folder through: each child of this test has other ones.
 #[test]
 fn another_environment_is_noted() {
     let elsewhere = TemporaryFolder::new();
     let local = elsewhere.join("AppData").join("Local");
     fs::create_dir_all(&local).expect("made");
-    note("with USERPROFILE and LOCALAPPDATA set elsewhere, for one child:");
-    let output = std::process::Command::new(std::env::current_exe().expect("this program"))
-        .args(["--ignored", "--exact"])
-        .arg("win32::tests::steps::a_script_is_told_the_codes")
-        .env("FRAMEBIND_STORE_STEPS", "folder")
-        .env("USERPROFILE", &*elsewhere)
-        .env("LOCALAPPDATA", &local)
-        .output()
-        .expect("the child runs");
-    assert!(output.status.success(), "{output:?}");
+    let profile = ("USERPROFILE", elsewhere.to_path_buf());
+    let local = ("LOCALAPPDATA", local);
+    for set in [
+        vec![profile.clone()],
+        vec![local.clone()],
+        vec![profile, local],
+    ] {
+        let names: Vec<&str> = set.iter().map(|(name, _)| *name).collect();
+        note(&format!(
+            "set elsewhere for one child: {}",
+            names.join(", ")
+        ));
+        let output = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["--ignored", "--exact"])
+            .arg("win32::tests::steps::a_script_is_told_the_codes")
+            .env("FRAMEBIND_STORE_STEPS", "folder")
+            .envs(set)
+            .output()
+            .expect("the child runs");
+        assert!(output.status.success(), "{output:?}");
+    }
 }
