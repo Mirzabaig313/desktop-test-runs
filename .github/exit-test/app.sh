@@ -39,11 +39,13 @@ readme() {
 # `framebind` in the app's folder, its output kept for `finish`.
 framebind_in_app() {
   mkdir -p "$logs"
-  local log
+  local log status=0
   log="$logs/$(find "$logs" -type f | wc -l | tr -d ' ')-$1-${2:-}.log"
   echo "\$ framebind $*"
-  (cd "$app" && framebind "$@") 2>&1 | tee "$log"
+  # The status is kept by hand: in `a || b` a failed line ends no function.
+  (cd "$app" && framebind "$@") 2>&1 | tee "$log" || status=$?
   last_log="$log"
+  return "$status"
 }
 
 # The path on the last run's line `$1: <path>`.
@@ -59,7 +61,9 @@ made() { # the line of the path; it must be a file or an app folder
 
 # A run that ends by itself: a frame was drawn, and nothing moves at rest.
 check_run() {
-  framebind_in_app run "$@" --check
+  # On a machine that others share the system can book one tick of CPU time to a program that did
+  # nothing. A second failure is the program's own (crates/framebind-host/src/driver/check).
+  framebind_in_app run "$@" --check || framebind_in_app run "$@" --check
   grep -Eq 'presented=[1-9]' "$last_log" || fail "run $*: no frame was presented"
   grep -q 'rest_frames=0' "$last_log" || fail "run $*: the app drew frames at rest"
 }

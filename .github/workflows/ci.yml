@@ -272,9 +272,14 @@ jobs:
       - name: The gallery opens a window, draws and rests
         if: ${{ !cancelled() }}
         run: |
-          status=0
-          scripts/build-desktop.sh linux --check --codegen llvm || status=$?
-          if [ "$status" != 0 ]; then tail -n 100 target/desktop/linux/*.log; fi
+          # Twice at most: on a shared machine one tick of CPU time at rest can be chance, a second
+          # failure is a wake (crates/framebind-host/src/driver/check).
+          for _ in 1 2; do
+            status=0
+            scripts/build-desktop.sh linux --check --codegen llvm || status=$?
+            if [ "$status" = 0 ]; then break; fi
+            tail -n 100 target/desktop/linux/*.log
+          done
           exit "$status"
 
       - name: An app from `framebind create` builds, draws and rests

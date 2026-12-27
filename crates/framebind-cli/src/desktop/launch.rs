@@ -156,6 +156,12 @@ impl Verdict {
             None => Err("the line about rest is malformed"),
             Some(_) if self.presented == 0 => Err("no frame was presented"),
             Some((frames, _)) if frames != 0 => Err("the app drew at rest"),
+            // The clock interrupt books a whole tick to what it finds running, so one alone can be
+            // chance (`framebind_host::driver::check`). The rule stays 0; the developer hears of it.
+            Some((_, 1)) => Err(
+                "the app used the processor at rest, for one tick of the system's clock; on a busy \
+                 machine that can be chance, so run the check once more",
+            ),
             Some((_, ticks)) if ticks != 0 => Err("the app used the processor at rest"),
             Some(_) => Ok(()),
         }
