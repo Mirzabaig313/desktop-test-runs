@@ -12,6 +12,7 @@ AppIdError::Invalid: #[cfg(target_os = "linux")] Invalid
 Bus: #[cfg(target_os = "linux")] #[derive(Clone, Debug)] #[non_exhaustive] pub enum Bus
 Bus::At: #[cfg(target_os = "linux")] At(Address)
 Bus::Session: #[cfg(target_os = "linux")] Session
+Bus::System: #[cfg(target_os = "linux")] System
 MAX_ACTIVATION_TOKEN_BYTES: #[cfg(target_os = "linux")] pub const MAX_ACTIVATION_TOKEN_BYTES: usize = 1_024
 MAX_APP_ID_BYTES: #[cfg(target_os = "linux")] pub const MAX_APP_ID_BYTES: usize = 247
 PORTAL: #[cfg(target_os = "linux")] pub const PORTAL: &str = "org.freedesktop.portal.Desktop"

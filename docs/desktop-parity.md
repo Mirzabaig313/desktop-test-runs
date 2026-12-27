@@ -196,7 +196,7 @@ The platform-neutral half of desktop input is in `framebind-core` and tested: ho
 | Drag and drop inside the app | 6 | **Planned** | package | all | no | Moved to a package on 2026-11-15 (roadmap R-CORE-20 note: drag and drop inside one app, R-OFF-12); `on_long_press_drag` gives moves only |
 | Drop from other apps and the file manager | 5 | **Not planned** | platform host | all | W/L | No document mentions it |
 | Drag out to other apps | 6 | **Not planned** | platform host | all | W/L | No document mentions it |
-| Clipboard text | 6 | **Partial** | core, platform host | all | W/L | `clipboard_copy`, `clipboard_cut`, `clipboard_paste`, `PlatformRequest::Copy`, `Paste`, `ClearClipboard`; the Android, Apple, Linux and Windows hosts carry them out (a sensitive copy is cleared after 60 s). On Linux under Wayland alone. HC §8 |
+| Clipboard text | 6 | **Partial** | core, platform host | all | W/L | `clipboard_copy`, `clipboard_cut`, `clipboard_paste`, `PlatformRequest::Copy`, `Paste`, `ClearClipboard`; the Android, Apple, Linux and Windows hosts carry them out (a sensitive copy is cleared after 60 s; on GNOME it is refused, unless the app accepts what GNOME keeps). On Linux under Wayland alone. HC §8 |
 | Clipboard rich formats | 4 | **Not planned** | platform host | all | W/L | No document mentions it |
 | Clipboard images | 4 | **Not planned** | platform host | all | W/L | No document mentions it |
 | Clipboard files | 3 | **Not planned** | platform host | all | W/L | No document mentions it |

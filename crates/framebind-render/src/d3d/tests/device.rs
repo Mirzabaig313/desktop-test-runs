@@ -201,8 +201,8 @@ fn a_wipe_of_the_ring_reaches_every_frames_instances() {
         .draw(&scene, uploads(), CLEAR)
         .expect("first frame");
     for _ in 0..5 {
+        // Not waited for: a ring that takes new memory while the GPU reads the old shows here.
         renderer.draw(&scene, Vec::new(), CLEAR).expect("a frame");
-        renderer.wait_idle().expect("the GPU is done");
         let (at, zeroed) = renderer.parts.ring.memory(&renderer.parts.gpu);
         assert!(!zeroed, "the frame's instances are in it");
         mapped.push(at);

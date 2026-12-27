@@ -778,6 +778,23 @@ fn a_text_kept_out_by_a_panic_is_wiped() {
     assert_eq!(frees, 0);
 }
 
+/// As below, with a key that kept the preedit before the focus moved, as Tab does.
+#[test]
+fn a_late_done_does_not_repeat_what_a_key_kept() {
+    let mut window = window();
+    window.preedit("ka", -1, -1);
+    window.done(1);
+    window.out();
+    window.key(CODE_A);
+    assert_eq!(window.first().0, "kaa");
+    let first = window.form.first;
+    window.focus(None);
+    window.focus(Some(first));
+    window.commit("ka");
+    window.done(1);
+    assert_eq!(window.first().0, "kaa", "not twice");
+}
+
 #[test]
 fn a_late_done_does_not_repeat_what_the_field_before_kept() {
     let mut window = window();

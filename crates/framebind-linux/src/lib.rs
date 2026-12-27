@@ -24,16 +24,18 @@
 //! on a Mac. So do the system's fonts (`fonts`), but for the call that finds
 //! `libfontconfig` and the checks of the font folders, and the read of the compositor's keymap
 //! (`xkb::keymap_file`), but for `libxkbcommon`, which parses it (`xkb::layout`,
-//! `xkb::compose`). Also on Linux, glibc's page lock constants for the shared kernel calls of
-//! `framebind_host::page_lock`, which no code installs today.
+//! `xkb::compose`), and the decision when the app is in the background (`background`). On Linux
+//! only: the page lock, over the shared kernel calls of `framebind_host::page_lock` with glibc's
+//! constants (`page_lock`), core dumps turned off (`core_dumps`), and `SIGTERM` and `SIGINT` as an
+//! ask for the close (`end_signals`).
 //!
 //! `unsafe_code` is denied at the crate root. The Wayland surface's items
 //! (`wayland::surface`, the Vulkan surface of a Wayland window), and in `wayland::client` the
 //! function that hands it the Wayland pointers and its one caller, allow it on their own items,
 //! with the reason. So do the function that maps a font file (`fonts::files::open_font`) and the
 //! modules of `libfontconfig`'s C calls (`fonts::fontconfig`), of
-//! `libxkbcommon`'s (`xkb::layout`, `xkb::compose`) and of the objects both libraries hand over
-//! (`owned_object`).
+//! `libxkbcommon`'s (`xkb::layout`, `xkb::compose`), of the objects both libraries hand over
+//! (`owned_object`) and of the signals' handler (`end_signals`).
 
 #![deny(unsafe_code)]
 
@@ -44,7 +46,17 @@
         reason = "reached only by the Linux event loop and the tests"
     )
 )]
+mod background;
+#[cfg_attr(
+    not(any(target_os = "linux", test)),
+    expect(
+        dead_code,
+        reason = "reached only by the Linux event loop and the tests"
+    )
+)]
 mod check;
+#[cfg(target_os = "linux")]
+mod core_dumps;
 #[cfg_attr(
     not(any(target_os = "linux", test)),
     expect(
@@ -53,6 +65,12 @@ mod check;
     )
 )]
 mod dbus;
+#[cfg(target_os = "linux")]
+#[expect(
+    unsafe_code,
+    reason = "glibc's `sigaction`, which `rustix` has not, and the write of a signal's handler"
+)]
+mod end_signals;
 #[cfg_attr(
     not(any(target_os = "linux", test)),
     expect(

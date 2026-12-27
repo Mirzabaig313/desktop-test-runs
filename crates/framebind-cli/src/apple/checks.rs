@@ -223,7 +223,9 @@ pub(super) fn check_no_machine_paths(
                 "{} in the release holds a path of this machine (your home folder, Cargo's, rustup's \
                  or the app's), and so perhaps your user name. trim-paths = \"object\" under \
                  [profile.release] in the app's Cargo.toml takes out the ones Rust writes; C code of \
-                 a dependency needs -ffile-prefix-map=<folder>=/src in CFLAGS",
+                 a dependency needs -ffile-prefix-map=<folder>=/src in CFLAGS; one that the app's own \
+                 code or a build script puts in, as env!(\"CARGO_MANIFEST_DIR\") does, has to go from \
+                 there",
                 name.display()
             )));
         }

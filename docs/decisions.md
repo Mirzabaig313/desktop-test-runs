@@ -2479,6 +2479,20 @@ Not in the public record: a choice of the private app. The HTTPS plugin uses the
 - **Rejected:** Our own calls to `libwayland-client` for the callback: more `unsafe` code to review, for 2 small blocks a frame.
 - **Cost:** The UI thread of the Linux host is not off the heap in a steady frame. `libwayland-client` allocates in C as well, which no test counts.
 - **Status:** In force. `a_frame_callback_costs_four_heap_operations` (`framebind-linux/src/wayland/frames/callback/tests.rs`) pins 2 and 2 on Linux, and passes there (ubuntu-24.04, 2026-12-15, through [D-TEST-15](#d-test-15)). A higher number is a defect, not part of the exception.
+- **Updated 2026-12-27:** the last frame of a run asks for a callback too, one that is no tick ([D-DESKTOP-08](#d-desktop-08)). Each frame still has one, and at rest none is asked for.
+
+---
+
+<a id="d-desktop-08"></a>
+### D-DESKTOP-08: On Linux no present waits while the app is in the background
+
+- **Date:** 2026-12-27.
+- **Decision:** In the background the render thread presents a frame only when the compositor has shown every one before it, which a frame callback with each present tells, and the renderer's purge presents nothing (`Purge::off_screen`). The first three ticks after the move draw the masked frame again.
+- **Why:** Mesa's present in FIFO mode waits with no limit for the frame before it to be shown, and a hidden window's never is. The render thread would stay in that call, and the close waits for that thread. The old rule, a purge with `presents: 0`, was no way out: an atlas clear that waits still went with one present.
+- **Rejected:** `VK_PRESENT_MODE_MAILBOX_KHR` for the whole life of the window, which never waits: Mesa gives it one more image (8 MB at 1080p, 33 MB at 4K), and a driver need not have it. Dropping the renderer at each move: the return would make a device and every pipeline again. A wait with a time limit on the render thread: the close would take as long.
+- **Cost:** The older frames in a hidden window's other buffers stay in graphics memory until the app draws again, where Android, Apple and Windows put the masked frame into them. A window hidden while a frame is on its way keeps its last frame until the compositor paints it again, for a frame or two. A purge in the foreground still presents up to twice in one call: hidden just then, the window holds the render thread, and the close, until it is shown.
+- **Status:** Built, tested with a stand-in for the compositor; not seen on a real desktop.
+- **Detail:** [`host-contract.md`](host-contract.md) section 13; `crates/framebind-linux/src/wayland/frames/mod.rs`, `crates/framebind-linux/src/background/mod.rs`.
 
 <a id="d-sec-01"></a>
 ### D-SEC-01: Nothing secret is logged
@@ -2793,6 +2807,33 @@ Not in the public record: a choice of the private app. The framework seals no ke
 - **Cost:** A bar turns solid while a password row is under it. A picture that nobody marked shows through the glass, and neither check knows of it. A picture on a canvas that is a secret only through its sensitive text has the paint walk's check alone.
 - **Status:** In force. The rule for secrets is the maintainer's. Showing pictures and the renderer's second check were settled while building and in review; committed in `3ffad9a7c`.
 - **Detail:** `crates/framebind-core/src/glass_secrets.rs`; `crates/framebind-render/src/draw_plan/glass/mod.rs`, "Secret pictures"; the glass plan, "Pictures behind glass".
+
+---
+
+<a id="d-sec-26"></a>
+### D-SEC-26: A sensitive copy is refused on a Linux desktop that keeps clips, unless the app accepts it
+
+- **Date:** 2026-12-27 (settled before the work began: refuse by default as the Mac does, with a named choice for the app).
+- **Decision:** Where the compositor keeps a copy of each clip (GNOME's Mutter), the host drops the copy of a revealed secret and tells the app so (`App::set_secret_copies(false)`). `AppConfig::accept_secret_copies_the_desktop_keeps` takes the copy; then the secret cannot be pasted after 60 s while the app runs, and the compositor's copy goes when the app's window next has the keyboard, or at the close when it has it then.
+- **How the host knows:** by the compositor's globals: one with `zxdg_decoration_manager_v1` and without `gtk_shell1` keeps no clips, every other one counts as one that does. A name in the environment (`XDG_CURRENT_DESKTOP`) is not asked: it says what session was started, and a sandbox or a nested compositor changes that.
+- **Why:** Mutter reads every new clip at once, whatever the password hint says, and offers its copy when the clip's source goes. The 60 s clear did nothing there, and neither did the one at the close.
+- **Rejected:** Offering the secret under a type Mutter does not keep (GTK 4 pastes no such type); destroying the source and clearing later: the compositor's copy would be on offer in between, and the host could not tell it from another app's clip.
+- **Cost:** No Copy of a revealed password on GNOME, Cinnamon on Wayland and Weston, and for nothing on Wayfire and Phosh, which have both globals.
+- **Status:** Built, tested on stand-ins. Read in Mutter 42.0, 46.2, 48.0, 49.0 and its main branch, Muffin, Weston, KWin, wlroots and Smithay; not run on GNOME or KDE.
+- **Detail:** [`host-contract.md`](host-contract.md) section 8; `crates/framebind-linux/src/wayland/clipboard/mod.rs`.
+
+---
+
+<a id="d-sec-27"></a>
+### D-SEC-27: A Linux release build leaves no core dump, and stays readable for the desktop portal
+
+- **Date:** 2026-12-27. It takes the place of question 25's answer in the desktop spec (`PR_SET_DUMPABLE`, 2026-12-12).
+- **Decision:** `RLIMIT_CORE` 0 and `/proc/self/coredump_filter` 0, set before the app is built, in builds without debug assertions. `AppConfig::allow_core_dumps` is the way out for a developer.
+- **Why:** `systemd-coredump` follows the limit, and Ubuntu's `apport` does not: it puts the dump it is piped into its report, so the dump itself has to be empty.
+- **Rejected:** `prctl(PR_SET_DUMPABLE, 0)`: it would also stop the user's other programs from reading the live process, but the desktop portal opens `/proc/<pid>/root` to learn who calls it and refuses a caller it cannot look at. The file picker, the live updates, the connectivity and the system's settings go through the portal.
+- **Cost:** Another program of the same user can read the live process's memory. A crash of a release build tells its developer nothing beyond the log.
+- **Status:** In force; `core_dumps/tests.rs` holds what the kernel says after the calls. No crash was made to look at a dump.
+- **Detail:** `crates/framebind-linux/src/core_dumps/mod.rs`; [`security.md`](security.md#crashes-on-linux-and-windows).
 
 ## Public API and stability
 

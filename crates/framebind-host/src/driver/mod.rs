@@ -29,6 +29,8 @@
 //! shell's own), so a panic in it is logged, closes the window once, and never unwinds into the
 //! OS's C code.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
 use crate::AppConfig;
 use crate::boundary::guard_callback;
 use crate::host::init::init_guarded;
@@ -323,6 +325,47 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
         }
     }
 
+    /// The app goes to the background (`background` true), its window hidden, or comes back, at
+    /// `now_ns`: one step for a shell whose window tells the driver so beside its size, and for a
+    /// lock of the session, which changes no window. On the way there the open input ends, the
+    /// window counts as suspended, the app is masked and wiped ([`Driver::foreground`]) and the
+    /// timer is cancelled; on the return the app asks for a tick, which lays it out again. A
+    /// second call for the place the app is in changes nothing.
+    ///
+    /// The masked frame and the renderer's purge go to the render thread in this call, and no tick
+    /// is behind them. A shell whose presents can wait for a window nobody is shown (Wayland) sees
+    /// to that in its backend.
+    pub fn set_background(&mut self, background: bool, now_ns: i64) -> NextWake {
+        if self.closed || self.suspended == background {
+            return NextWake::Unchanged;
+        }
+        self.suspended = background;
+        if background {
+            // The end of the open input runs app code: its panic must not skip the wipe, and the
+            // close after it finds the window suspended and wipes no more.
+            let ended = catch_unwind(AssertUnwindSafe(|| self.end_input()));
+            self.foreground(false);
+            if let Err(panic) = ended {
+                resume_unwind(panic);
+            }
+            // What the app asked for as it left goes to the shell with the rest.
+            self.shell_input.after_app_call(&mut self.core);
+            return NextWake::Nothing;
+        }
+        self.core.repaint_unseen_frame();
+        self.foreground(true);
+        self.input(true, now_ns)
+    }
+
+    /// The masked frame of the background once more ([`HostCore::show_masked_frame`]), for a
+    /// shell whose window did not take it at the move, or whose other buffers may still hold an
+    /// older frame. Nothing in the foreground.
+    pub fn show_masked_frame(&mut self) {
+        if !self.closed && self.suspended {
+            self.core.show_masked_frame(&mut self.accessibility);
+        }
+    }
+
     /// One frame at `now_ns`, and what wakes the app after it.
     fn draw(&mut self, now_ns: i64) -> NextWake {
         let drawn = self.core.frame(now_ns, &mut self.accessibility);
@@ -469,11 +512,15 @@ pub fn drop_requests(core: &mut HostCore) {
 
 /// Lets go of a request the host has no service for: on Windows every request, the clipboard's
 /// and the input method's among them; on Linux what the text input and the clipboard did not
-/// take. A request left in the queue would stay there, one for each key typed.
+/// take. A request left in the queue would stay there, one for each key typed. The text of a
+/// copy, a link and a share is wiped, as core wipes a request nobody took.
 pub fn drop_request(request: PlatformRequest) {
-    if let PlatformRequest::Copy { text, .. } = request {
-        // It may be a revealed password.
-        drop(Zeroizing::new(text));
+    match request {
+        // A copy may be a revealed password, and a link can carry a token.
+        PlatformRequest::Copy { text, .. }
+        | PlatformRequest::OpenUrl { url: text }
+        | PlatformRequest::ShareText { text } => drop(Zeroizing::new(text)),
+        _ => {}
     }
 }
 

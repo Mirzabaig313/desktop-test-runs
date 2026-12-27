@@ -94,7 +94,7 @@ impl TextInput {
         if !self.state.shows_preedit() {
             return None;
         }
-        self.state.forget_preedit();
+        self.state.preedit_kept();
         let composing = core
             .typing_field()
             .is_some_and(|field| field.is_composing());

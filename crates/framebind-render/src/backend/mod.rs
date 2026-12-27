@@ -499,6 +499,12 @@ pub struct Purge {
     /// Keep the last scene for a later redraw (the lock screen after a lock); otherwise it is
     /// wiped too.
     pub keep_last: bool,
+    /// Present nothing, whatever [`Purge::presents`] says and whatever waits: for a window
+    /// nobody is shown, where a present can wait without limit (Wayland). An atlas clear among
+    /// the uploads, which otherwise goes with one present, then runs on the Vulkan backend in a
+    /// submission of its own; on the Metal and the Direct3D backend, whose hosts ask for no such
+    /// purge, it waits for the next draw.
+    pub off_screen: bool,
 }
 
 /// Prints how many uploads there are, never their bytes (glyph pixels).
@@ -508,6 +514,7 @@ impl fmt::Debug for Purge {
             .field("uploads", &self.uploads.len())
             .field("presents", &self.presents)
             .field("keep_last", &self.keep_last)
+            .field("off_screen", &self.off_screen)
             .finish()
     }
 }

@@ -88,6 +88,18 @@ fn a_long_press_selects_all_of_it() {
     assert_eq!(h.selection(), 0..9);
 }
 
+/// So does a double tap, once the tap that focused the field is too old to be its first.
+#[test]
+fn a_double_tap_selects_all_of_it() {
+    let mut h = harness(400.0, EditBuffer::new_secret(), text_field);
+    h.tap(100.0, 24.0, 100);
+    h.commit("two words");
+    h.frames(2);
+    h.tap(PAD_X + 10.0, 24.0, 1_000);
+    h.tap(PAD_X + 10.0, 24.0, 100);
+    assert_eq!(h.selection(), 0..9);
+}
+
 /// A password hint goes on a secret's field, and this is one.
 #[test]
 fn it_takes_a_password_hint() {

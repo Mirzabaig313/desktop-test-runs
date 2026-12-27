@@ -41,7 +41,9 @@ extension HostView: NSTextInputClient {
         // One key can bring several calls (a committed syllable, then the next one's marked text).
         // When the first makes the app move the focus, the rest is dropped, by the input method too.
         keyLeftItsField = false
+        isInterpretingKey = true
         interpretKeyEvents([event])
+        isInterpretingKey = false
         if keyLeftItsField { discardInputMethodText() }
         keyLeftItsField = false
         return true

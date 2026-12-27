@@ -69,6 +69,41 @@ impl HostCore {
         self.purge_renderer(MAX_PURGE_PRESENTS, false);
     }
 
+    /// Draws the masked frame of the background once more and wipes again, for a host whose
+    /// window did not show it at the move ([`HostCore::foreground`]) or has more buffers with an
+    /// older frame. The app hears nothing: it stays in the background. An app that keeps its text
+    /// ([`AppConfig::keep_text_in_background`](crate::AppConfig::keep_text_in_background)) draws
+    /// only a masked frame its window never showed.
+    pub fn show_masked_frame(&mut self, accessibility: &mut impl AccessibilitySync) {
+        if std::mem::take(&mut self.in_background) {
+            // The wipe dropped every layout, so this is a whole frame.
+            self.frame_and_fonts(self.last_frame_ns, accessibility, None);
+            self.wipe_for_background(accessibility);
+        } else if self.last_frame_unseen() {
+            self.repaint_unseen_frame();
+            self.frame_and_fonts(self.last_frame_ns, accessibility, None);
+        }
+    }
+
+    /// Makes the next frame a whole one when the last one handed over never reached the window (a
+    /// backend may let go of a frame nobody is shown): the app counts it as drawn, and would
+    /// otherwise draw nothing until something changes. Nothing after the background's wipe, which
+    /// does the same.
+    pub fn repaint_unseen_frame(&mut self) {
+        if self.in_background || !self.last_frame_unseen() {
+            return;
+        }
+        // A lock's own request goes on waiting for its frame.
+        self.lock_purge_owed |= self.app.take_purge_request();
+        self.app.wipe_text();
+        let _ = self.app.take_purge_request();
+    }
+
+    /// Whether the last frame handed to the renderer is not on screen, or not yet.
+    fn last_frame_unseen(&self) -> bool {
+        self.presented_frames() < self.submitted_frames()
+    }
+
     /// The move to the background of an app that keeps its text: the text, the scenes and the
     /// frames stay, and the pictures still leave the GPU (their encoded bytes kept when the app
     /// keeps its pictures). When the release queued any step, one purge carries the releases,

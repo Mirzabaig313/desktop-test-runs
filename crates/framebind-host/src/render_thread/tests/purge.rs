@@ -10,6 +10,7 @@ fn purge_of(n: u8, presents: u32, keep_last: bool) -> Purge {
         uploads: vec![region(n)],
         presents,
         keep_last,
+        off_screen: false,
     }
 }
 
@@ -98,6 +99,25 @@ fn two_purges_merge() {
         );
     }
     assert_eq!(MAX_PENDING_PURGES, 1);
+}
+
+/// One that must not present is not made to by the other, whichever comes first.
+#[test]
+fn a_merged_purge_stays_off_screen() {
+    for first in [true, false] {
+        let (rt, probe) = held();
+        for off_screen in [first, !first] {
+            rt.purge(Purge {
+                off_screen,
+                ..purge_of(9, 1, false)
+            });
+        }
+        let merged = Call::PurgeOffScreen {
+            uploads: 2,
+            keep_last: false,
+        };
+        assert_eq!(release_and_stop(rt, &probe, 2), [drew(1, 1), merged]);
+    }
 }
 
 /// A packet, a purge, then a packet: the newer packet replaces the first as ever, and the

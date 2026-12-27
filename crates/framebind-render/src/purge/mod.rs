@@ -71,6 +71,17 @@ pub(crate) trait PurgeOps {
     /// # Safety
     /// The device is idle: no submission reads the ring or a staging buffer.
     unsafe fn wipe_ring_and_staging(&mut self);
+    /// Zeroes each glyph atlas whose clear still waits among the queued uploads, in a submission of
+    /// its own that it waits for: the step of a purge that presents nothing
+    /// ([`Purge::off_screen`]). The queued clear stays, with the regions after it, and the next
+    /// draw runs both. An error leaves the device at work, perhaps. Only the Vulkan backend has the
+    /// step; for the others the clear waits for the next draw.
+    ///
+    /// # Safety
+    /// The device is idle: no submission uses an atlas.
+    unsafe fn clear_waiting_atlases(&mut self) -> Result<(), RenderError> {
+        Ok(())
+    }
     /// Clears what a check of the lab keeps of the frames, in a submission of its own. Only the Vulkan
     /// backend has such a check.
     ///
@@ -88,8 +99,9 @@ pub(crate) trait PurgeOps {
 /// Runs a purge over `ops`: forgets the damage state, queues the uploads, presents the kept
 /// last scene ([`presents_due`] times; an error or a frame that does not reach the screen ends
 /// the presents) and waits for the device. After a wait that succeeded it wipes the ring and staging,
-/// whatever comes after; then it clears and frees the released picture textures, then the images of the
-/// glass pass, and clears the lab's images, each of these three only if the one before succeeded: a clear
+/// whatever comes after; then a purge that presents nothing clears the atlases whose clear waits, and
+/// every purge clears and frees the released picture textures, then the images of the
+/// glass pass, and clears the lab's images, each of these only if the one before succeeded: a clear
 /// that failed may leave the device at work on the command buffer the next one uses. Then it wipes the spare scene and, unless `keep_last`, the last one, and forgets the damage
 /// state again. Returns the first error, of a present, of the wait, of the picture step or of the
 /// glass step, after the wipes.
@@ -102,13 +114,18 @@ pub(crate) unsafe fn run_purge(ops: &mut impl PurgeOps, purge: Purge) -> Result<
         uploads,
         presents,
         keep_last,
+        off_screen,
     } = purge;
     // Before the presents, so that no present keeps pixels an image held before the purge: a
     // region would leave the pixels outside it, and those are the ones the purge exists to
     // replace.
     ops.forget_damage();
     let waiting = ops.queue_uploads(uploads);
-    let due = presents_due(presents, ops.image_count(), waiting);
+    let due = if off_screen {
+        0
+    } else {
+        presents_due(presents, ops.image_count(), waiting)
+    };
     let presented = present_kept_frame(ops, due);
     let idle = ops.wait_idle();
     if idle.is_ok() {
@@ -116,9 +133,19 @@ pub(crate) unsafe fn run_purge(ops: &mut impl PurgeOps, purge: Purge) -> Result<
         // function's contract), so no submission reads the ring or a staging buffer.
         unsafe { ops.wipe_ring_and_staging() };
     }
-    let freed = idle
+    let cleared = idle.and_then(|()| {
+        if off_screen {
+            // SAFETY: `wait_idle` returned `Ok`, which happens only once the device is idle (this
+            // function's contract), so no submission uses an atlas.
+            unsafe { ops.clear_waiting_atlases() }
+        } else {
+            Ok(())
+        }
+    });
+    let freed = cleared
         // SAFETY: `wait_idle` returned `Ok`, which happens only once the device is idle (this
-        // function's contract), so no submission uses a picture texture.
+        // function's contract), and the atlases' step left it idle (its contract on `Ok`), so no
+        // submission uses a picture texture.
         .and_then(|()| unsafe { ops.free_released_pictures() })
         // SAFETY: as above, and the picture step left the device idle (its own contract on `Ok`), so
         // no submission uses an image of the glass pass.

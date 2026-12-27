@@ -254,6 +254,7 @@ fn purge_presents_and_wipes() {
         uploads: vec![TextureUpload::Clear, TextureUpload::ColorClear],
         presents: 5,
         keep_last: false,
+        off_screen: false,
     };
     let wiped = wiped_by(|| backend.purge(purge).expect("the purge runs"));
     // The whole ring and the one staging slot that holds the atlas upload.
@@ -293,6 +294,7 @@ fn purge_wipes_glass_targets() {
             uploads: Vec::new(),
             presents,
             keep_last: true,
+            off_screen: false,
         };
         backend.purge(purge).expect("the purge runs");
         for (i, texture) in targets.iter().enumerate() {

@@ -97,6 +97,7 @@ backend::PictureUpload: impl fmt::Debug for PictureUpload
 backend::PictureUpload::Create: Create { slot: TextureSlot, width: u32, height: u32, opaque: bool, pixels: Vec<u8> }
 backend::PictureUpload::Release: Release { slot: TextureSlot }
 backend::Purge.keep_last: pub keep_last: bool
+backend::Purge.off_screen: pub off_screen: bool
 backend::Purge.presents: pub presents: u32
 backend::Purge.uploads: pub uploads: Vec<TextureUpload>
 backend::Purge: #[derive(Default)] pub struct Purge

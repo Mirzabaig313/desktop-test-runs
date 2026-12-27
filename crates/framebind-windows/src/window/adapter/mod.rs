@@ -142,29 +142,8 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
 
     /// The app goes to the background, masked and suspended, or comes back.
     fn moved(&mut self, to: AppMove, now_ns: i64) -> NextWake {
-        let background = to == AppMove::ToBackground;
-        if !background {
-            self.driver.foreground(true);
-        }
-        let Some(viewport) = self.driver.viewport() else {
-            if background {
-                self.driver.foreground(false);
-            }
-            return NextWake::Unchanged;
-        };
-        // The configure ends the open input, which runs app code: its panic must not skip the wipe,
-        // and the close after it finds the window suspended and wipes no more.
-        let configured = catch_unwind(AssertUnwindSafe(|| {
-            let asked = configure_of(viewport, background);
-            let no_backend = |_: &W, _, _: &RendererConfig| Err(Refusal::NoneLeft);
-            self.driver
-                .configure(asked, now_ns, &mut None, no_backend)
-                .unwrap_or(NextWake::Unchanged)
-        }));
-        if background {
-            self.driver.foreground(false);
-        }
-        configured.unwrap_or_else(|panic| resume_unwind(panic))
+        self.driver
+            .set_background(to == AppMove::ToBackground, now_ns)
     }
 
     /// The plugins are closed, with their bounded wait, before Windows ends the process. The rest

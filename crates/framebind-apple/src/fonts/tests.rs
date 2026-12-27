@@ -141,11 +141,14 @@ fn the_system_font_maps() {
     if !system_font_present() {
         return;
     }
-    let mapped = framebind_host::mapped_file::MappedFile::open_in(
-        Path::new(SYSTEM_FONT),
-        framebind_host::mapped_file::MAX_FONT_BYTES,
-        ALLOWED_FONT_DIRS,
-    )
+    // SAFETY: the system volume is sealed and mounted read-only: nothing changes the font.
+    let mapped = unsafe {
+        framebind_host::mapped_file::MappedFile::open_in(
+            Path::new(SYSTEM_FONT),
+            framebind_host::mapped_file::MAX_FONT_BYTES,
+            ALLOWED_FONT_DIRS,
+        )
+    }
     .expect("the system font maps");
     assert!(!mapped.as_ref().is_empty());
     let decoded = read(&[entry(SYSTEM_FONT.as_bytes(), FONT_PRIMARY)]).expect("decodes");

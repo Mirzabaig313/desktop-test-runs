@@ -42,6 +42,8 @@ pub enum Call {
         presents: u32,
         keep_last: bool,
     },
+    /// A purge that presents nothing (`Purge::off_screen`), with this many uploads.
+    PurgeOffScreen { uploads: usize, keep_last: bool },
 }
 
 /// One `draw` call as the fake saw it.
@@ -361,10 +363,17 @@ impl Backend for FakeBackend {
             self.last = None;
             self.last_glyphs = None;
         }
-        self.record(Call::Purge {
-            uploads: purge.uploads,
-            presents: purge.presents,
-            keep_last: purge.keep_last,
+        self.record(if purge.off_screen {
+            Call::PurgeOffScreen {
+                uploads: purge.uploads.len(),
+                keep_last: purge.keep_last,
+            }
+        } else {
+            Call::Purge {
+                uploads: purge.uploads,
+                presents: purge.presents,
+                keep_last: purge.keep_last,
+            }
         });
         Ok(())
     }

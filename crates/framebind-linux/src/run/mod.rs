@@ -38,16 +38,30 @@ pub(crate) const NO_DISPLAY_EXIT_CODE: i32 = 4;
 pub(crate) const X11_UNAVAILABLE_LINE: &str = "start_error=X11Unavailable";
 
 /// Runs the app an `app!` line declared and returns the process's exit code: installs the panic
-/// hook, takes the config from `config` with the line's `choice` and checks it, then opens the
-/// window and runs the event loop until it closes. A refused start returns
+/// hook, then on Linux the page lock, and turns core dumps off in a build without debug assertions
+/// (`keep_memory_off_the_disk`), takes the config from `config` with the line's `choice` and checks
+/// it, then opens the window and runs the event loop until it closes. A refused start returns
 /// [`START_REFUSED_EXIT_CODE`](framebind_host::app_config::START_REFUSED_EXIT_CODE) after one
 /// fixed line on standard error.
 pub fn run(config: fn() -> AppConfig, choice: ZeroOnFreeChoice) -> i32 {
     // Tests set no panic hook, since it would hide a failing test's message.
     #[cfg(not(test))]
     framebind_host::app_config::install_stderr_panic_hook();
+    #[cfg(target_os = "linux")]
+    keep_memory_off_the_disk(!cfg!(debug_assertions), &write_stderr_line);
     let errors: Log = Arc::new(write_stderr_line);
     start(config, choice, &write_stderr_line, &errors, event_loop)
+}
+
+/// Before the app's own code runs, its config's included: the pages of its secret buffers stay out
+/// of swap, and with `without_dumps` a crash leaves nothing of its memory on the disk
+/// (`core_dumps`). The lines go to `info`.
+#[cfg(target_os = "linux")]
+fn keep_memory_off_the_disk(without_dumps: bool, info: &dyn Fn(&str)) {
+    crate::page_lock::install(info);
+    if without_dumps {
+        crate::core_dumps::turn_off(info);
+    }
 }
 
 /// `run` after the panic hook, with its logs and its event loop given, so tests record the
@@ -79,6 +93,9 @@ fn name_app(identity: Option<WindowIdentity>) {
 #[cfg(target_os = "linux")]
 fn event_loop(config: AppConfig, errors: &Log) -> i32 {
     name_app(config.window_identity());
+    if config.allows_core_dumps() {
+        crate::core_dumps::allow();
+    }
     #[cfg(any(test, feature = "lab"))]
     return open_display(
         config,

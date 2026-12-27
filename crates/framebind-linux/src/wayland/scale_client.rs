@@ -24,6 +24,7 @@ use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1:
 use wayland_protocols::wp::viewporter::client::wp_viewport::{self, WpViewport};
 use wayland_protocols::wp::viewporter::client::wp_viewporter::{self, WpViewporter};
 
+use crate::background::in_its_place;
 use crate::wayland::client::{ProcessState, State, WindowState};
 use crate::wayland::outputs::Outputs;
 use crate::wayland::window::WindowId;
@@ -102,7 +103,8 @@ impl WindowState {
     }
 
     /// Hands the frame source the new `destination` with the buffer size of `asked`, logs a new
-    /// scale (in 120ths), then hands the driver `asked`.
+    /// scale (in 120ths), then hands the driver `asked`. Whether the app is in the background is no
+    /// part of it: the driver keeps what it has, and [`WindowState::placed`] changes it.
     fn scale_step(
         &mut self,
         asked: Configure,
@@ -119,7 +121,7 @@ impl WindowState {
         if let Some(scale_120ths) = new_scale {
             (self.driver.errors())(&format!("scale_120ths={scale_120ths}"));
         }
-        self.configure(asked, process);
+        self.configure(in_its_place(asked, &self.driver), process);
     }
 }
 

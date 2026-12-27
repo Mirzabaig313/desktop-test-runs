@@ -334,8 +334,15 @@ impl TextInputState {
         self.preedit_shown
     }
 
-    /// Forgets the shown preedit: the app ended it, or a key kept it as typed.
+    /// Forgets the shown preedit: the app ended it.
     pub(crate) fn forget_preedit(&mut self) {
+        self.preedit_shown = false;
+    }
+
+    /// A key kept the shown preedit as typed. When it then moves the focus, the input method's end of
+    /// that preedit is not for the new field.
+    pub(crate) fn preedit_kept(&mut self) {
+        self.kept_preedit |= self.preedit_shown;
         self.preedit_shown = false;
     }
 

@@ -232,7 +232,7 @@ pub fn drop_host_flings(&mut self)
 | `set_window_active` | False while another window or another app is in front, on a desktop system that draws inactive windows apart; writes `Env::window_active` on change. | — |
 | `set_window_focused` | False while the app's window has not the keyboard, behind a sheet or a panel too, on a desktop system that draws the controls of such a window apart; writes `Env::window_focused` on change. | — |
 | `set_backdrop_blur_available` | False while the platform says that it blurs nothing on this device; writes `Env::backdrop_blur_available` on change. No host of the framework calls it. | — |
-| `set_secret_copies` | False from a host that drops the copy of a shown secret (the Mac, Catalyst, the simulators); writes `Env::secret_copies` on change. Said once, before the first frame; a host that says nothing takes such copies. | — |
+| `set_secret_copies` | False from a host that drops the copy of a shown secret (the Mac, Catalyst, the simulators, GNOME on Linux); writes `Env::secret_copies` on change. Said once, before the first frame; a host that says nothing takes such copies. | — |
 | `set_caret_handle` | False from a host whose platform shows no handle under a plain caret (the Apple host); writes `Env::caret_handle` on change. Said once, before the first frame; a host that says nothing has the handle. | — |
 | `set_density` | `Density::Touch` for fingers, `Density::Compact` for a window used with a mouse or a trackpad; writes `Env::density` on change. Not the display scale: that is `Env::scale`, set by `set_viewport`. | — |
 | `set_color_emoji` | Whether emoji draw in colour; writes `Env::color_emoji` (`Some(color)`) on change. | — |

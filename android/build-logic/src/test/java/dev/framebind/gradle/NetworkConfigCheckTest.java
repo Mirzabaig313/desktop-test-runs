@@ -302,7 +302,7 @@ public class NetworkConfigCheckTest {
 
     private static final String ALIAS_REFUSED =
             "aliases the network security config to another resource, which the check does not"
-                    + " read; keep the config in an xml folder under its own name";
+                    + " read; keep the file in an xml folder under its own name";
 
     /** An alias in the release layer would ship evil.xml while src/main's file stays clean. */
     @Test

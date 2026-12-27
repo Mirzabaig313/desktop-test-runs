@@ -14,8 +14,26 @@
 //! A clip is ours while our source has not been cancelled: [`ClipOwnership`]'s owner is the
 //! source's number and its sequence 0, and the owner can always be read, so the policy never
 //! keeps a clip due. The clear destroys the source. The protocol's text says only "destroy the
-//! data source"; that the compositor then unsets the selection is not checked here (a check for
-//! the VM; `docs/host-contract.md` §14 has the limit).
+//! data source"; KWin, wlroots and Smithay then unset the selection (read in their sources,
+//! 2026-12-27).
+//!
+//! **A compositor that keeps a copy.** Mutter, GNOME's compositor, reads the text of every new
+//! clip at once and offers that copy when the clip's source goes, whatever the hint says; so does
+//! Weston. A destroyed source clears nothing there. [`keeps_clips`] tells such a compositor by its
+//! globals, and [`ClipKeeping`] is what comes of it: a sensitive copy is refused, as on the Mac,
+//! unless the app accepts what the desktop keeps
+//! (`AppConfig::accept_secret_copies_the_desktop_keeps`). Then the clear has two steps:
+//!
+//! 1. Our copy of the text is wiped and the source stays, with nothing to give. While it is the
+//!    selection, every paste asks it, not the compositor's copy, so nobody can paste the secret.
+//! 2. A source with no text type takes the selection, which makes the compositor drop its copy. It
+//!    takes that only from the client with the keyboard's focus and with a serial newer than the
+//!    copy's, and says nothing when it refuses. So the clear is owed until our source is cancelled,
+//!    and tried again each time the keyboard comes to the window. Another client's copy cancels our
+//!    source too, and then nothing is owed: its clip is never touched.
+//!
+//! When the host ends without the focus, step 2 cannot be, and the compositor offers its copy
+//! again.
 //!
 //! `set_selection` has no answer. A cut deletes its text when the compositor's first selection
 //! event after the copy names an offer of exactly our types while our source stands: the
@@ -59,6 +77,56 @@ pub(crate) const PASSWORD_HINT_TYPE: &str = "x-kde-passwordManagerHint";
 /// What the hint's type sends.
 pub(crate) const PASSWORD_HINT_DATA: &[u8] = b"secret";
 
+/// The global of GTK's private protocol, which Mutter and its forks have.
+const GTK_SHELL: &str = "gtk_shell1";
+/// The global of server-side decorations, which no Mutter has.
+const DECORATION_MANAGER: &str = "zxdg_decoration_manager_v1";
+
+/// Whether the compositor with the globals `interfaces` keeps a copy of each clip and offers it
+/// once the clip's source is gone (module docs).
+///
+/// The answer is no only for a compositor known to be another kind: it decorates windows, which
+/// Mutter refuses to (42.0 to 49.0 and its main branch; Muffin, Cinnamon's fork, neither), and has
+/// not GTK's protocol, which all of these have. Any other counts as one that keeps clips, Weston
+/// among them, which does. Wayfire and Phosh's compositor have both globals and would clear the
+/// clip: the copy is refused there for nothing.
+pub(crate) fn keeps_clips<'a>(interfaces: impl Iterator<Item = &'a str>) -> bool {
+    let (mut has_gtk_shell, mut decorates) = (false, false);
+    for interface in interfaces {
+        has_gtk_shell |= interface == GTK_SHELL;
+        decorates |= interface == DECORATION_MANAGER;
+    }
+    has_gtk_shell || !decorates
+}
+
+/// What the compositor does with a clip whose source is gone, and what the app says to that.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ClipKeeping {
+    /// The clip is gone with its source.
+    #[default]
+    Nothing,
+    /// The compositor offers a copy of its own, so a sensitive copy is refused.
+    Refused,
+    /// It does, and the app accepts that.
+    Accepted,
+}
+
+impl ClipKeeping {
+    /// For a compositor that `keeps` clips or not, and an app that `accepts` it or not.
+    pub(crate) const fn of(keeps: bool, accepts: bool) -> ClipKeeping {
+        match (keeps, accepts) {
+            (false, _) => ClipKeeping::Nothing,
+            (true, false) => ClipKeeping::Refused,
+            (true, true) => ClipKeeping::Accepted,
+        }
+    }
+
+    /// Whether the host takes a sensitive copy.
+    pub(crate) fn takes_secrets(self) -> bool {
+        self != ClipKeeping::Refused
+    }
+}
+
 /// The types an offer or a source has, one bit each, from the strings the compositor sends.
 /// The strings themselves are not kept: any type that is none of ours sets [`Kinds::OTHER`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,6 +142,9 @@ impl Kinds {
 
     /// No type.
     pub(crate) const NONE: Kinds = Kinds(0);
+    /// What a source offers that only takes another clip's place: no text, so nobody can paste it
+    /// and no compositor keeps it.
+    pub(crate) const BLANK: Kinds = Kinds(Kinds::HINT);
 
     /// The kind of one type string, compared byte for byte.
     pub(crate) fn of(mime_type: &str) -> Kinds {
@@ -175,7 +246,9 @@ struct Requests {
 /// Our clip, offered by our data source until it is cancelled or withdrawn.
 struct Held {
     source: u64,
-    text: Arc<Zeroizing<Vec<u8>>>,
+    /// `None` once the clip was cleared and the compositor may still have a copy of its own: the
+    /// source stands and gives nothing.
+    text: Option<Arc<Zeroizing<Vec<u8>>>>,
     sensitive: bool,
     /// The copy's serial, for the cut's confirmation.
     serial: u64,
@@ -197,13 +270,28 @@ pub(crate) struct Clipboard {
     reading: Option<Option<ElementId>>,
     /// The deadline the clear's timer is set to, on the clipboard's clock.
     armed: Option<i64>,
+    /// What the compositor does with a clip whose source is gone.
+    keeping: ClipKeeping,
+    /// A clear that is owed is tried at the next step: the clip was just cleared, or the keyboard
+    /// came to the window.
+    try_owed_clear: bool,
+    /// The last source that was to take our cleared clip's place.
+    blank: Option<u64>,
 }
 
 impl Clipboard {
+    /// What the compositor does with a clip whose source is gone; the shell says it once, before
+    /// the first frame.
+    pub(crate) fn set_keeping(&mut self, keeping: ClipKeeping) {
+        self.keeping = keeping;
+    }
+
     /// Keeps `request` when it is the clipboard's, and hands any other back (a copy's text never
     /// is among them: the clipboard keeps every copy). A paste is for `focused`, the element that
-    /// has the focus as the app asks for it. The shell's one pass over the app's requests
-    /// (`crate::shell_input`) hands it each one the text input did not take. No heap operation.
+    /// has the focus as the app asks for it. A sensitive copy that is refused
+    /// ([`ClipKeeping::Refused`]) is wiped here, and its clear finds nothing pending. The shell's
+    /// one pass over the app's requests (`crate::shell_input`) hands it each one the text input did
+    /// not take. No heap operation.
     pub(crate) fn take(
         &mut self,
         request: PlatformRequest,
@@ -215,11 +303,14 @@ impl Clipboard {
                 sensitive,
                 serial,
             } => {
-                self.requests.copy = Some(CopyRequest {
-                    text: Zeroizing::new(text.into_bytes()),
-                    sensitive,
-                    serial,
-                });
+                let text = Zeroizing::new(text.into_bytes());
+                if !sensitive || self.keeping.takes_secrets() {
+                    self.requests.copy = Some(CopyRequest {
+                        text,
+                        sensitive,
+                        serial,
+                    });
+                }
             }
             PlatformRequest::ClearClipboard { serial } => self.requests.clear = Some(serial),
             PlatformRequest::Paste => self.requests.paste = Some(focused),
@@ -264,14 +355,13 @@ impl Clipboard {
         let Some(serial) = press else {
             return;
         };
-        let source = self.last_source.wrapping_add(1).max(1);
-        self.last_source = source;
+        let source = self.next_source();
         if !port.offer(source, Kinds::offered(copy.sensitive), serial) {
             return;
         }
         let held = Held {
             source,
-            text: Arc::new(copy.text),
+            text: Some(Arc::new(copy.text)),
             sensitive: copy.sensitive,
             serial: copy.serial,
             awaits_selection: true,
@@ -281,6 +371,12 @@ impl Clipboard {
         }
         self.policy
             .copied(copy.serial, copy.sensitive, self.ownership(), now_ns);
+    }
+
+    /// The number of a new source.
+    fn next_source(&mut self) -> u64 {
+        self.last_source = self.last_source.wrapping_add(1).max(1);
+        self.last_source
     }
 
     /// The compositor named a new selection, an offer with `kinds`, or none. The first event
@@ -296,8 +392,11 @@ impl Clipboard {
 
     /// Our data source `source` was cancelled: another client took the selection. When it was
     /// our clip, the clip is dropped and its text wiped (once no send holds it), and its clear
-    /// waits no more.
+    /// waits no more, nor is one owed.
     pub(crate) fn cancelled(&mut self, source: u64) {
+        if self.blank == Some(source) {
+            self.blank = None;
+        }
         if self.held.as_ref().is_some_and(|held| held.source == source) {
             self.held = None;
             self.policy.replaced();
@@ -305,14 +404,12 @@ impl Clipboard {
     }
 
     /// What our data source `source` sends for a type of `asked` kinds; `None` for a source that
-    /// is not our clip's, and for a type it does not offer.
+    /// is not our clip's, for a type it does not offer and for the text of a clip that was cleared.
     pub(crate) fn payload(&self, source: u64, asked: Kinds) -> Option<Payload> {
         let held = self.held.as_ref().filter(|held| held.source == source)?;
         match asked.0 {
             Kinds::HINT if held.sensitive => Some(Payload::Hint),
-            Kinds::UTF8 | Kinds::UTF8_STRING | Kinds::PLAIN => {
-                Some(Payload::Text(Arc::clone(&held.text)))
-            }
+            Kinds::UTF8 | Kinds::UTF8_STRING | Kinds::PLAIN => held.text.clone().map(Payload::Text),
             _ => None,
         }
     }
@@ -324,13 +421,46 @@ impl Clipboard {
         self.decided(decision, port);
     }
 
-    /// The host is closing: a sensitive clip still ours is withdrawn, and the text of any clip is
-    /// wiped (the compositor drops our sources with the connection).
-    pub(crate) fn exiting(&mut self, port: &mut dyn ClipboardPort) {
+    /// The keyboard came to the window: a clear that is owed is tried again.
+    pub(crate) fn focus_came(&mut self) {
+        self.try_owed_clear = true;
+    }
+
+    /// Tries a clear that is owed, once for each time there is a reason to: a source with no text
+    /// takes the selection from our cleared one, with `serial`, the newest the seat has. Whether
+    /// the compositor let it is known when it cancels ours ([`Clipboard::cancelled`]).
+    pub(crate) fn clear_owed(&mut self, port: &mut dyn ClipboardPort, serial: Option<u32>) {
+        if std::mem::take(&mut self.try_owed_clear)
+            && self.is_clear_owed()
+            && let Some(serial) = serial
+        {
+            self.offer_blank(port, serial);
+        }
+    }
+
+    /// The host is closing, while its window still stands, with `serial`, the newest the seat has:
+    /// a sensitive clip still ours is withdrawn, and the text of any clip is wiped (the compositor
+    /// drops our sources with the connection). True when a compositor that keeps clips was asked to
+    /// drop its copy: it has to read that before the connection ends.
+    pub(crate) fn exiting(&mut self, port: &mut dyn ClipboardPort, serial: Option<u32>) -> bool {
         let decision = self.policy.exiting(Some(self.ownership()));
         self.decided(decision, port);
+        let mut asked = false;
+        if self.is_clear_owed()
+            && let Some(serial) = serial
+        {
+            // The compositor ignores a serial that is no newer than the copy's while our source
+            // stands, and no answer can be waited for: so once with it, and once without.
+            self.offer_blank(port, serial);
+            if let Some(held) = self.held.take() {
+                port.withdraw(held.source);
+            }
+            let source = self.next_source();
+            asked = port.offer(source, Kinds::BLANK, serial);
+        }
         self.requests = Requests::default();
         self.held = None;
+        asked
     }
 
     /// The clear's timer cannot be set: a sensitive clip still ours is withdrawn now rather than
@@ -370,12 +500,36 @@ impl Clipboard {
         }
     }
 
-    /// Carries out a clear decision: our clip's source is destroyed and its text wiped.
+    /// Carries out a clear decision: our clip's text is wiped and its source destroyed, which
+    /// stays where the compositor keeps a copy of its own (module docs).
     fn decided(&mut self, decision: ClipDecision, port: &mut dyn ClipboardPort) {
-        if decision == ClipDecision::Clear
-            && let Some(held) = self.held.take()
-        {
+        if decision != ClipDecision::Clear {
+            return;
+        }
+        if self.keeping == ClipKeeping::Accepted {
+            if let Some(held) = &mut self.held {
+                held.text = None;
+                self.try_owed_clear = true;
+            }
+        } else if let Some(held) = self.held.take() {
             port.withdraw(held.source);
+        }
+    }
+
+    /// Whether our clip was cleared and the compositor may still have a copy of it.
+    fn is_clear_owed(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| held.text.is_none())
+    }
+
+    /// Offers a source with no text as the selection with `serial`, in place of an earlier one
+    /// the compositor did not take.
+    fn offer_blank(&mut self, port: &mut dyn ClipboardPort, serial: u32) {
+        if let Some(refused) = self.blank.take() {
+            port.withdraw(refused);
+        }
+        let source = self.next_source();
+        if port.offer(source, Kinds::BLANK, serial) {
+            self.blank = Some(source);
         }
     }
 }

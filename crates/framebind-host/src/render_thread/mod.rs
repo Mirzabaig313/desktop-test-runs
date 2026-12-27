@@ -615,6 +615,8 @@ fn queue_purge(inbox: &mut Inbox, mut purge: Purge) -> [Vec<TextureUpload>; 2] {
     pending.uploads.append(&mut purge.uploads);
     pending.presents = pending.presents.max(purge.presents);
     pending.keep_last &= purge.keep_last;
+    // A present that could wait is the worse of the two.
+    pending.off_screen |= purge.off_screen;
     [moved, purge.uploads]
 }
 

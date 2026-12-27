@@ -1,5 +1,6 @@
 //! The `framebind-dbus` thread's body on Linux: the session bus, the settings portal's `ReadAll`
-//! and `SettingChanged`, and the power profile portal's property, through `zbus` on an executor
+//! and `SettingChanged`, the power profile portal's property and the screen savers' signals, and
+//! the system bus for `systemd-logind`'s (`super::session`), through `zbus` on an executor
 //! this thread drives. The connection is `framebind-portal`'s, as the plugins' halves' are: made to
 //! a Unix socket only, with no executor thread, told the app's id before anything else, and ended
 //! so that nothing of it stays.
@@ -29,6 +30,7 @@ use zbus::message::Message;
 use zbus::zvariant::Value;
 use zbus::{Connection, Proxy};
 
+use super::session::{follow_logind, follow_screen_savers};
 use super::settings::{
     MAX_VARIANT_LAYERS, PORTAL_KEYS, PORTAL_NAMESPACES, POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED,
     PortalValue,
@@ -36,45 +38,79 @@ use super::settings::{
 use super::{Client, Stop};
 
 const SETTINGS: &str = "org.freedesktop.portal.Settings";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+pub(super) const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// The longest the connection takes before the start gives up, in milliseconds.
 const START_BOUND_MS: u32 = 3_000;
 /// The longest one method call waits for its answer, in milliseconds: the first read may start the
 /// portal.
-const CALL_BOUND_MS: u32 = 2_000;
+pub(super) const CALL_BOUND_MS: u32 = 2_000;
 /// The longest one subscription takes: it is three calls of the bus itself (two match rules and the
 /// name's owner).
-const SUBSCRIBE_BOUND_MS: u32 = 3 * CALL_BOUND_MS;
+pub(super) const SUBSCRIBE_BOUND_MS: u32 = 3 * CALL_BOUND_MS;
 /// The longest the connection's end takes, in milliseconds. It waits for no other process, and is
 /// within the close's wait for the thread (`CLOSE_WAIT`), as `framebind-portal`'s own bound, all of
 /// that wait, is not.
 const END_BOUND_MS: u32 = 250;
 
-/// The thread's body: follows the portal on the session bus until the stop fires, or until the
-/// bus goes.
+/// The thread's body: follows the settings and the session's lock on the session bus and the
+/// system bus until the stop fires, or until both buses go.
 pub(super) fn serve(client: &Client, stop: &Stop) {
-    serve_at(&Bus::Session, client, stop);
+    zbus::block_on(futures_lite::future::zip(
+        serve_session_bus(&Bus::Session, client, stop),
+        serve_system_bus(&Bus::System, client, stop),
+    ));
 }
 
-/// [`serve`] on `bus`.
+/// The session bus's half of [`serve`] alone, on `bus`.
+#[cfg(test)]
 pub(super) fn serve_at(bus: &Bus, client: &Client, stop: &Stop) {
-    zbus::block_on(async {
-        let start = within(START_BOUND_MS, connect(bus));
-        let Some(connection) = unless_stopped(stop, start).await else {
-            return;
+    zbus::block_on(serve_session_bus(bus, client, stop));
+}
+
+/// The system bus's half of [`serve`] alone, on `bus`.
+#[cfg(test)]
+pub(super) fn serve_system_at(bus: &Bus, client: &Client, stop: &Stop) {
+    zbus::block_on(serve_system_bus(bus, client, stop));
+}
+
+/// Follows the settings portal and the screen savers on `bus`. Without the portal, the savers
+/// alone.
+async fn serve_session_bus(bus: &Bus, client: &Client, stop: &Stop) {
+    let settings_and_savers = async |connection: &Connection| {
+        let settings = async {
+            if follow_portal(connection, client).await.is_none() {
+                client.unavailable();
+            }
         };
-        let Some(connection) = connection.flatten() else {
-            client.unavailable();
-            return;
-        };
-        let follow = follow_portal(&connection, client).or(drive(&connection));
-        // What used the connection is dropped with this statement, stopped or not.
-        let followed = unless_stopped(stop, follow).await;
-        if followed == Some(None) {
-            client.unavailable();
-        }
-        within(END_BOUND_MS, end_connection(connection)).await;
-    });
+        futures_lite::future::zip(settings, follow_screen_savers(connection, client)).await;
+    };
+    if !on_bus(bus, stop, settings_and_savers).await {
+        client.unavailable();
+    }
+}
+
+/// Follows `systemd-logind` on `bus`. Without it, or in a sandbox that hides it, nothing.
+async fn serve_system_bus(bus: &Bus, client: &Client, stop: &Stop) {
+    let logind = async |connection: &Connection| {
+        follow_logind(connection, client).await;
+    };
+    on_bus(bus, stop, logind).await;
+}
+
+/// Runs `follow` on a connection to `bus` until it ends or the stop fires, and ends the
+/// connection. False when there was none, true also when the stop came before it.
+async fn on_bus(bus: &Bus, stop: &Stop, follow: impl AsyncFnOnce(&Connection)) -> bool {
+    let start = within(START_BOUND_MS, connect(bus));
+    let Some(connection) = unless_stopped(stop, start).await else {
+        return true;
+    };
+    let Some(connection) = connection.flatten() else {
+        return false;
+    };
+    // What used the connection is dropped with this statement, stopped or not.
+    unless_stopped(stop, follow(&connection).or(drive(&connection))).await;
+    within(END_BOUND_MS, end_connection(connection)).await;
+    true
 }
 
 /// `step`'s value, or `None` once the host's stop fired, at which `step` is dropped.
@@ -93,7 +129,10 @@ enum Event {
 }
 
 /// `call`'s value, `None` for an error or for none within `bound_ms` milliseconds.
-async fn bounded<T>(bound_ms: u32, call: impl Future<Output = zbus::Result<T>>) -> Option<T> {
+pub(super) async fn bounded<T>(
+    bound_ms: u32,
+    call: impl Future<Output = zbus::Result<T>>,
+) -> Option<T> {
     within(bound_ms, call).await?.ok()
 }
 

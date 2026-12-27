@@ -5,6 +5,10 @@
 AppConfig: #[non_exhaustive] pub struct AppConfig { .. }
 AppConfig: impl fmt::Debug for AppConfig
 AppConfig::accept_obscured_touches: pub fn accept_obscured_touches(self) -> AppConfig
+AppConfig::accept_secret_copies_the_desktop_keeps: pub fn accept_secret_copies_the_desktop_keeps(self) -> AppConfig
+AppConfig::accepts_secret_copies_the_desktop_keeps: pub fn accepts_secret_copies_the_desktop_keeps(&self) -> bool
+AppConfig::allow_core_dumps: pub fn allow_core_dumps(self) -> AppConfig
+AppConfig::allows_core_dumps: pub fn allows_core_dumps(&self) -> bool
 AppConfig::keep_pictures_in_background: pub fn keep_pictures_in_background(self) -> AppConfig
 AppConfig::keep_text_in_background: pub fn keep_text_in_background(self) -> AppConfig
 AppConfig::mask_on_focus_loss: pub fn mask_on_focus_loss(self) -> AppConfig
@@ -152,8 +156,10 @@ driver::Driver::is_at_rest: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>]
 driver::Driver::is_closed: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn is_closed(&self) -> bool
 driver::Driver::is_suspended: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn is_suspended(&self) -> bool
 driver::Driver::new: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn new(core: HostCore, fling: FlingCurve, field_keys: FieldKeyRules, input: I, errors: Log) -> Driver<W, I>
+driver::Driver::set_background: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn set_background(&mut self, background: bool, now_ns: i64) -> NextWake
 driver::Driver::set_text_settings: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn set_text_settings(&mut self, font_scale: f32, dark: bool) -> bool
 driver::Driver::set_wake: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
+driver::Driver::show_masked_frame: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn show_masked_frame(&mut self)
 driver::Driver::tick: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn tick(&mut self, now_ns: i64) -> NextWake
 driver::Driver::viewport: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn viewport(&self) -> Option<Viewport>
 driver::Driver::wake: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn wake(&mut self, now_ns: i64) -> NextWake
@@ -307,11 +313,13 @@ host::HostCore::presented_frames: pub fn presented_frames(&self) -> u64
 host::HostCore::reduce_motion: pub fn reduce_motion(&mut self, reduce: bool) -> bool
 host::HostCore::reduce_transparency: pub fn reduce_transparency(&mut self, on: bool) -> bool
 host::HostCore::renderer_config: pub fn renderer_config(&self) -> RendererConfig
+host::HostCore::repaint_unseen_frame: pub fn repaint_unseen_frame(&mut self)
 host::HostCore::resize: pub fn resize(&mut self, size: Size)
 host::HostCore::run_own_flings: pub fn run_own_flings(&mut self, chosen: FlingCurve)
 host::HostCore::scroll_input: pub fn scroll_input(&mut self, input: ScrollInput) -> bool
 host::HostCore::set_frame_stats_logged: pub fn set_frame_stats_logged(&mut self, on: bool)
 host::HostCore::set_wake: pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>)
+host::HostCore::show_masked_frame: pub fn show_masked_frame(&mut self, accessibility: &mut impl AccessibilitySync)
 host::HostCore::size: pub fn size(&self) -> Size
 host::HostCore::submitted_frames: pub fn submitted_frames(&self) -> u64
 host::HostCore::surface_call: pub fn surface_call(&self, call: SurfaceCall)
@@ -599,6 +607,7 @@ testing::Bomb::new: pub fn new() -> Bomb
 testing::Call: #[derive(Debug, PartialEq)] pub enum Call
 testing::Call::Draw: Draw { clear: Rgba, uploads: usize }
 testing::Call::Purge: Purge { uploads: Vec<TextureUpload>, presents: u32, keep_last: bool }
+testing::Call::PurgeOffScreen: PurgeOffScreen { uploads: usize, keep_last: bool }
 testing::Call::Redraw: Redraw { glyphs: Option<usize> }
 testing::Drawn.clear: pub clear: Rgba
 testing::Drawn.desired_present_ns: pub desired_present_ns: Option<u64>

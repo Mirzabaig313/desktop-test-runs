@@ -32,6 +32,25 @@
 //! its old size. With a destination and no source rectangle `wp_viewport` scales any buffer to
 //! it, so a mismatch would be a frame drawn stretched, never a protocol error.
 //!
+//! **In the background no present may wait.** Mesa's present in FIFO mode waits with no limit until
+//! the compositor has shown the one before it (`wsi_wl_swapchain_queue_present`, read in 25.0.7,
+//! where the compositor lacks `wp_fifo_v1`), and a window nobody is shown never is: the render
+//! thread would wait there, and the close waits for that thread. A tick follows a shown frame, so a
+//! draw on a tick does not wait. The masked frame of the move to the background follows none. So
+//! every present asks for a callback, the tick or one that only counts, and a purge of several
+//! presents for one more after its last. A tick asked alone does not count: no present waits for
+//! it, and a window hidden since would owe it for good. While the app is in the background ([`FrameSource::set_background`], UI thread):
+//!
+//! - a draw goes on only when every callback has come ([`FrameSurface::is_shown`]), so its present
+//!   finds the one before it shown. Otherwise the backend lets go of the frame: its uploads stay
+//!   for the next draw, its scene is wiped, and the shell draws the masked frame again on a tick
+//!   (`crate::background`);
+//! - a purge presents nothing (`Purge::off_screen`).
+//!
+//! What other platforms' purges do for the older frames in the window's other buffers, the masked
+//! frames on the next ticks do here, while the window is still shown. In the buffers of a window
+//! that is not, those frames stay until the app draws again.
+//!
 //! The module is built on every target, with the surface behind [`FrameSurface`], so its tests
 //! run on the build machine; `callback` is the Wayland half.
 
@@ -51,12 +70,21 @@ use framebind_render::scene::Scene;
 mod callback;
 
 #[cfg(target_os = "linux")]
-pub(crate) use callback::{Ticks, WaylandFrames};
+pub(crate) use callback::{Ticks, WaylandFrames, wait_for_compositor};
 
 /// What the frame source does with the window's surface. Called on the render thread only.
 pub(crate) trait FrameSurface: Send + Sync + 'static {
-    /// Asks for one tick, which applies at the surface's next commit.
+    /// Asks for one tick with the present that follows, whose commit it applies at. It also tells
+    /// that the present was shown.
     fn request_frame(&self);
+    /// Asks for one tick for a commit with no buffer. It counts for nothing in
+    /// [`FrameSurface::is_shown`]: no present waits for it, and a hidden window never gets it.
+    fn request_tick(&self);
+    /// Asks to be told that the surface's next commit was shown, with no tick for the app.
+    fn request_shown(&self);
+    /// Whether every present asked about was shown. It can say no for a moment after the last one
+    /// was, and says yes only when it was.
+    fn is_shown(&self) -> bool;
     /// Commits the surface's pending state, with no buffer attached.
     fn commit(&self);
     /// Sends the requests that wait in the connection's buffer, without waiting for room.
@@ -125,17 +153,20 @@ struct FrameRequests<S> {
     /// The destination that waits for a present of its buffer size, packed
     /// ([`Destination::pack`]); [`NO_DESTINATION`] when none waits.
     destination: AtomicU64,
+    /// The app is in the background: no present may wait (module docs).
+    background: AtomicBool,
     surface: S,
 }
 
 impl<S: FrameSurface> FrameRequests<S> {
-    /// Asks for the wanted tick when there is one; true when it did.
-    fn request_wanted(&self) -> bool {
-        let wanted = self.wanted.swap(false, Ordering::AcqRel);
-        if wanted {
-            self.surface.request_frame();
-        }
-        wanted
+    /// Whether a present now could wait for a window nobody is shown.
+    fn may_wait(&self) -> bool {
+        self.background.load(Ordering::Acquire) && !self.surface.is_shown()
+    }
+
+    /// Whether a tick is wanted: the caller asks for it.
+    fn take_wanted(&self) -> bool {
+        self.wanted.swap(false, Ordering::AcqRel)
     }
 
     /// Sends the waiting destination when it belongs to a buffer of `size`, and returns it. A
@@ -176,7 +207,8 @@ impl<S: FrameSurface> FrameRequests<S> {
 
     /// The surface call: a wanted tick that no present carried goes out with its own commit.
     fn send_alone(&self) {
-        if self.request_wanted() {
+        if self.take_wanted() {
+            self.surface.request_tick();
             self.surface.commit();
             self.surface.flush();
         }
@@ -196,6 +228,7 @@ impl<S: FrameSurface> FrameSource<S> {
         let requests = Arc::new(FrameRequests {
             wanted: AtomicBool::new(false),
             destination: AtomicU64::new(NO_DESTINATION),
+            background: AtomicBool::new(false),
             surface,
         });
         let shared = Arc::clone(&requests);
@@ -230,6 +263,14 @@ impl<S: FrameSurface> FrameSource<S> {
         }
     }
 
+    /// The app goes to the background, or comes back: said before the driver's calls for the move,
+    /// so that its frame and its purge find it said.
+    pub(crate) fn set_background(&self, background: bool) {
+        self.requests
+            .background
+            .store(background, Ordering::Release);
+    }
+
     /// Asks for one tick through `core`'s render thread: with the next present if one comes
     /// first, else alone. It waits for neither and makes no heap operation. Without a render
     /// thread no tick comes, and nothing draws that could use one.
@@ -253,13 +294,20 @@ struct FrameBackend<S> {
 
 impl<S: FrameSurface> FrameBackend<S> {
     /// Runs `call`, which may present, with the destination of this buffer size and the wanted
-    /// tick asked for before it. When nothing was presented, the destination sent goes back to
-    /// wait and the one shown is set again (module docs). Every present ends with a flush: the
-    /// driver flushes without waiting, so what did not fit in the socket would otherwise wait
-    /// for a request that does not come.
+    /// tick asked for before it, or the callback that only counts. When nothing was presented, the
+    /// destination sent goes back to wait and the one shown is set again (module docs). Every
+    /// present ends with a flush: the driver flushes without waiting, so what did not fit in the
+    /// socket would otherwise wait for a request that does not come.
     fn present<R>(&mut self, call: impl FnOnce(&mut dyn RenderBackend) -> R) -> R {
         let sent = self.requests.send_destination(self.size);
-        let requested = self.requests.request_wanted();
+        let requested = self.requests.take_wanted();
+        if requested {
+            self.requests.surface.request_frame();
+        } else {
+            // When nothing is presented it goes with a later commit, and the surface counts as not
+            // shown until then: the masked frame then waits for a tick.
+            self.requests.surface.request_shown();
+        }
         let before = self.inner.presented_frames();
         let answer = call(self.inner.as_mut());
         let presented = self.inner.presented_frames() != before;
@@ -279,6 +327,22 @@ impl<S: FrameSurface> FrameBackend<S> {
         self.requests.surface.flush();
         answer
     }
+
+    /// Lets go of `frame`, whose present could wait: its uploads stay for the next draw, since the
+    /// app counts them as sent, and its scene is wiped.
+    fn let_go(&mut self, frame: FramePacket) -> Result<FrameStats, RenderError> {
+        let FramePacket {
+            mut scene, uploads, ..
+        } = frame;
+        scene.wipe();
+        self.inner.purge(Purge {
+            uploads,
+            keep_last: true,
+            off_screen: true,
+            ..Purge::default()
+        })?;
+        Ok(FrameStats::default())
+    }
 }
 
 impl<S: FrameSurface> Backend for FrameBackend<S> {
@@ -289,6 +353,9 @@ impl<S: FrameSurface> Backend for FrameBackend<S> {
     }
 
     fn draw(&mut self, frame: FramePacket) -> Result<FrameStats, RenderError> {
+        if self.requests.may_wait() {
+            return self.let_go(frame);
+        }
         self.present(|inner| inner.draw(frame))
     }
 
@@ -297,11 +364,29 @@ impl<S: FrameSurface> Backend for FrameBackend<S> {
         frame: FramePacket,
         desired_present_ns: Option<u64>,
     ) -> Result<FrameStats, RenderError> {
+        if self.requests.may_wait() {
+            return self.let_go(frame);
+        }
         self.present(|inner| inner.draw_at(frame, desired_present_ns))
     }
 
     fn purge(&mut self, purge: Purge) -> Result<(), RenderError> {
-        self.present(|inner| inner.purge(purge))
+        if self.requests.background.load(Ordering::Acquire) {
+            return self.inner.purge(Purge {
+                off_screen: true,
+                ..purge
+            });
+        }
+        let presents = purge.presents;
+        let answer = self.present(|inner| inner.purge(purge));
+        if presents > 1 {
+            // The callback asked for went with the first present. The last one is told by a commit
+            // after it, so that a masked frame that follows does not wait for it.
+            self.requests.surface.request_shown();
+            self.requests.surface.commit();
+            self.requests.surface.flush();
+        }
+        answer
     }
 }
 
@@ -323,6 +408,10 @@ impl<S: FrameSurface> RenderBackend for FrameBackend<S> {
     }
 
     fn redraw(&mut self) -> Result<FrameStats, RenderError> {
+        if self.requests.may_wait() {
+            // The return draws the window whole.
+            return Ok(FrameStats::default());
+        }
         self.present(|inner| inner.redraw())
     }
 

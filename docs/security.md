@@ -6,6 +6,23 @@ Framebind has hosts for Android (minimum API 30), the iPhone (iOS 16.0), the Mac
 
 The page states what the code does. A protection that is on by default says so, and so does each switch that turns one off. Where a platform fact matters (what Android does with a flag), the text says it is Android's behaviour.
 
+### What each system has
+
+Version 0.1.0, by default. A section below, or a part of one, says more where the table names it.
+
+| Protection | Android | iPhone | Mac | Linux (Wayland) | Windows |
+| --- | --- | --- | --- | --- | --- |
+| Freed memory is zeroed | yes | yes | yes | yes | yes |
+| Secrets are masked, and masked again when the app leaves | yes | yes | yes: minimised or wholly covered | yes: minimised or hidden, where the desktop says so, and a locked session | yes: minimised, and a locked session |
+| Laid-out text is wiped then | yes | yes | yes | yes | yes |
+| A copied secret leaves the clipboard after 60 s | yes, with limits | yes | not copied at all | yes, but on GNOME it is [not copied at all](#the-clipboard-on-linux) | yes, with limits |
+| Screenshots and recordings leave the app out | yes | no | no | **no** | asked of Windows |
+| Secret buffers stay out of swap | yes, up to a bound | yes, up to a bound | yes, up to a bound | [yes, up to a bound](#on-linux-and-windows) | [yes, up to a bound](#on-linux-and-windows) |
+| The host keeps the app's memory out of crash dumps | no | no | no | [yes](#crashes-on-linux-and-windows) | [the heap](#crashes-on-linux-and-windows) |
+| Taps through another app's window are dropped | yes | no such windows | no | **no** | no |
+
+What no run on a real desktop has shown yet is under [Checks not run](#what-the-framework-cannot-protect). The Linux host ran with a test display and a software graphics driver only.
+
 ## Threat model
 
 Three attackers are in scope.
@@ -63,6 +80,14 @@ The laid-out form of a secret (glyph ids, positions, caret stops) is overwritten
 - **Turn off:** `AppConfig::keep_text_in_background()` removes the background's text wipe, its purge and its frame block. The masked frame is still drawn, the pictures still leave the GPU, and a wipe the app asks for still runs.
 - **Not covered:** the app's own state (its signals and buffers) and what it keeps in screens it leaves in the tree.
 
+**On Linux** the app is in the background while the compositor says that the window is suspended, and while the session is locked. The mask, the wipe and `Env::lifecycle` are Android's. `AppConfig::mask_on_focus_loss()` adds a window that lost the keyboard; Windows has the same three.
+
+- **Not every desktop says so.** A compositor with an older `xdg_wm_base` than version 6 never calls a window suspended: a minimised window stays as it was. A lock is known from `systemd-logind` and from the screen saver's signal under KDE's and GNOME's names; a locker that tells none of them is not noticed, and neither is one in a sandbox that hides them from the app.
+- **The end of a lock** comes from the same signals, or from the first key, click or touch in the window, since a lock screen takes them all.
+- **What the desktop shows of a hidden window** (a task switcher, an overview) is the last frame it got. The host sends the masked one at once, unless the frame before it is still on its way: a window hidden within the refresh that draws it. Then the masked frame goes out as soon as the desktop shows the window again, and until then the last frame stays.
+- **Older frames in the graphics memory** of a hidden window stay there until the app draws again: a hidden window cannot be given new ones.
+- **A window hidden in the middle of a wipe** that the app asked for (a lock of its own, which presents up to two frames) can hold the graphics driver in its call until the window is shown again. The app cannot close in that time, and the first `SIGTERM` waits with it; a second one ends it.
+
 ### Pictures in the image cache
 
 The app's image cache holds every decoded picture, and every picture is user content. The encoded bytes a decode job reads drop wiped on its `framebind-image` thread when the decode ends. Decoded pixels move into the renderer's create step with no copy and are wiped when the step drops. An entry's key (an asset or file path, a loader's key) and its kept encoded bytes are wiped when the entry drops: the frame after the app's last handle on the picture drops, at an eviction, on a lock and on `App::release_pictures`. A decode result that comes back after a release drops wiped.
@@ -85,7 +110,7 @@ Glyph pixels pass through the renderer's staging buffers and sit in its GPU atla
 
 - **Default:** on, as part of the wipe.
 - **Turn off:** only with `keep_text_in_background()` for the background; no switch for a lock the app asks for.
-- **Not covered:** the glyph atlases on the GPU when no frame of the purge reaches the screen, as can happen to a hidden window: their clear travels with a frame, so they keep their pixels until the next frame or until the renderer goes. Also swapchain images that the presentation engine does not hand back, buffers in the compositor, and the padding bytes inside a scene entry. A GPU clear that a driver carries out as a compression fast clear may leave the old bytes in memory; this is not checked on any driver. On Vulkan, after a device loss the atlases, the picture textures and the glass images are freed without the clear. On Metal, textures whose clear was refused stay in the process's memory with what they showed until the app draws again; an iPhone in the background was not tested.
+- **Not covered:** the glyph atlases on the GPU when no frame of the purge reaches the screen, as can happen to a hidden window: their clear travels with a frame, so they keep their pixels until the next frame or until the renderer goes. On Linux that holds for a lock the app asks for; in the background the clear is sent by itself. Also swapchain images that the presentation engine does not hand back, buffers in the compositor, and the padding bytes inside a scene entry. A GPU clear that a driver carries out as a compression fast clear may leave the old bytes in memory; this is not checked on any driver. On Vulkan, after a device loss the atlases, the picture textures and the glass images are freed without the clear. On Metal, textures whose clear was refused stay in the process's memory with what they showed until the app draws again; an iPhone in the background was not tested.
 - **What a driver can leave:** a GPU clear that a driver carries out in its compression data alone leaves the old bytes in memory, for whoever gets that memory next. The source of one driver does this, Mesa's for AMD on Linux ([D-SEC-11](decisions.md#d-sec-11)); no device was checked. It holds for the images behind glass surfaces as for the atlases and the pictures.
 
 ### The clipboard
@@ -95,6 +120,17 @@ A copy of a revealed secret is marked sensitive, which on Android 13 and later k
 - **Default:** on. A copy the app makes with `clipboard_copy(text, true)` gets the same treatment.
 - **Turn off:** no switch for the marking or the clear. `allow_copy(false)` stops a field from copying at all, and on Apple platforms turns suggestions and Writing Tools off for it.
 - **Limits:** the clear is due 60 s after the copy and runs up to 105 s after it while the phone is awake. When the phone sleeps it waits for the next wake, and Doze and standby limits can delay it. A blind clear may remove something the user copied elsewhere after the secret. A phone that limits clipboard writes to the foreground refuses a clear that is due while the app is in the background, and drops it without an error (HyperOS on 2026-12-08: `WRITE_CLIPBOARD` uid mode `foreground`; on the Poco X8 Pro a copied test password still pasted after the 60 s clear ran in the background). The host clears that clip at the app's next return to the front. A clip copied before the app's process ended stays on such a phone: a process started by the alarm holds no clip to check, and a later return does not clear it. A force stop or an update of the app drops its alarm, and some phone makers stop a swiped-away app's process from starting for it. The clear reaches the system clipboard only: a keyboard or clipboard manager that keeps its own history keeps its copy. one third-party keyboard did in a test on 2026-12-06 and pasted the real text from its history.
+
+#### The clipboard on Linux
+
+A copy of a revealed secret carries `x-kde-passwordManagerHint`, the mark password managers use on Linux, and the host takes it back 60 s later and when the app ends. That works on a desktop that forgets a clip when its app takes it back. By their sources KDE Plasma does, and what is built on wlroots or Smithay: sway, niri, COSMIC. Hyprland has code of its own for it, which was not read.
+
+**GNOME does not forget.** It reads every new clip at once, whatever the mark says, and offers its own copy when the app's is gone. So on GNOME, and on every desktop that may do the same, Framebind refuses to copy a revealed secret, as it does on the Mac: the field's menu has no Copy, Ctrl+C does nothing, and the log says `limit=secret_copies` at start.
+
+- **Default:** refused there, copied elsewhere.
+- **How the host knows:** by what the compositor offers. One that decorates windows and has not GTK's private protocol is not GNOME's kind. Any other counts as one that keeps clips, unknown ones included. Wayfire and Phosh would forget a clip and are refused too.
+- **Allow it:** `AppConfig::accept_secret_copies_the_desktop_keeps()`. After 60 s nobody can paste the secret while the app runs, but GNOME still holds its copy until the app's window has the keyboard again; then the host replaces it. When the app ends without the keyboard (closed from another window, killed, crashed), GNOME offers the secret again until something else is copied or the session ends.
+- **Clipboard managers.** KDE's Klipper leaves a marked clip out of its history, and so does `cliphist` through `wl-paste`; a manager that does not know the mark keeps the secret, on disk perhaps. One that takes clips over to keep them after their app is gone (`wl-clip-persist` by default) ends the 60 s clear, and the secret stays.
 
 ### The screen
 
@@ -130,7 +166,7 @@ What follows is Android, up to the part on the iPhone.
 - **Without any hint** iOS may offer passwords for a secret field, because it is marked as secure entry and Apple guesses the type of fields that say none. Nothing leaves the app through that.
 - **Not checked on a device:** that the offer comes, that a fill survives Face ID, that iOS asks to save nothing, and that a one-time code arrives once.
 
-**On Windows and Linux** a password manager types, as the user does. Text a program sends as Unicode is text also while the user holds Ctrl, so it is never read as a shortcut. It goes to whatever field has the focus: the app cannot tell it from the user's typing.
+**On Windows and Linux** a password manager types, as the user does. It goes to whatever field has the focus: the app cannot tell it from the user's typing. On Windows, text a program sends as Unicode is text also while the user holds Ctrl, so it is never read as a shortcut. On Linux it is read as the keys it is sent as: a tool that types while Ctrl is held loses letters, and can press a shortcut.
 
 ### Screen capture on Apple platforms
 
@@ -149,6 +185,13 @@ The app asks Windows to leave its window out of screenshots, recordings and shar
 - **Default:** on for the whole app, in debug and release builds.
 - **Turn off, for tests:** `framebind build windows --allow-screenshots`, which turns on the Cargo feature `allow-screenshots` of `framebind-desktop` and `framebind-windows`. The log then says `screenshots=allowed`. The feature works in a build with debug assertions only, so a release keeps the block whichever crate turned it on. A release profile of your own with `debug-assertions = true` counts as a test build.
 - **What it does not cover:** a camera, or a program that reads the window in another way. When Windows refuses the request the window shows in captures, and the log says `warning=DisplayAffinity`. It has not been checked against each capture program.
+
+### Screen capture on Linux
+
+Nothing blocks or masks a capture, and no program can ask for it: Wayland has no request that leaves a window out of a screenshot, a recording or a shared screen. The desktop decides who may capture, and the app is not told. The same goes for windows drawn over the app: the desktop puts a click where the user sees it, and does not say what covers the window.
+
+- **Default:** nothing.
+- **Turn off:** not applicable. An app keeps a secret masked, and reveals it for as short a time as it can.
 
 ### Accessibility services
 
@@ -212,7 +255,7 @@ A Windows program can take a DLL that lies beside it in place of Windows' own, f
 
 - **Default:** on in an app with Rust's MSVC target. The GNU toolchain has neither, and its build warns.
 - **Checked:** `framebind build windows` reads the finished program. It fails without the flag, when the program delay-loads a DLL (the flag is documented for ordinary imports only), names one by a path or needs one of the C runtime, and when this PC's `System32` lacks a DLL it needs. It warns about any other DLL it does not know as a part of Windows.
-- **What it does not cover:** a library loaded as the app runs. The host names `System32` for those it loads itself. For your own, and in crates you add, use `LOAD_LIBRARY_SEARCH_SYSTEM32`: a plain `LoadLibrary` looks beside the program first. A Windows older than 10 version 1607 ignores the flag; apps need version 1809. Nothing of this has run on Windows yet.
+- **What it does not cover:** a library loaded as the app runs. The host names `System32` for those it loads itself, and has Windows find its own classes by their registration alone. For your own, and in crates you add, use `LOAD_LIBRARY_SEARCH_SYSTEM32`: a plain `LoadLibrary` looks beside the program first. A Windows older than 10 version 1607 ignores the flag; apps need version 1809. Nothing of this has run on Windows yet.
 
 ### Locked pages for secret buffers
 
@@ -221,6 +264,20 @@ A secret `EditBuffer` asks the host to lock the memory of its bytes (`mlock`), s
 - **Default:** on, for secret buffers only.
 - **Turn off:** no switch.
 - **Cost:** each locked block keeps a whole page in RAM.
+
+#### On Linux and Windows
+
+The same lock, with each system's own call and limit: `RLIMIT_MEMLOCK` on Linux (8 MiB since Linux 5.16 unless the distribution sets another, 64 KiB before), and on Windows a working set the host raises at start. The first line of the log is `memlock_kib=<n>`. Only secret buffers are locked: notes, laid-out text and the app's own copies can go to swap. Hibernation writes all memory to disk, locked pages too.
+
+### Crashes on Linux and Windows
+
+A crash can write the app's memory to disk, with the master password and open notes in it, where it outlives the app and other programs of the user can read it.
+
+- **On Linux** a release build turns that off before the app is built. The limit for core files is 0, which `systemd-coredump` follows, and the kernel leaves every part of the memory out of what it hands a crash handler that ignores the limit, as Ubuntu's does. A program that the app starts inherits both.
+- **On Windows** the dumps of Windows Error Reporting leave the heap out. A full dump that someone set up for the app (`LocalDumps`) holds everything.
+- **Default:** on. On Linux a build with debug assertions leaves the system's setting alone, for the debugger.
+- **Turn off, for a developer:** `AppConfig::allow_core_dumps()` on Linux. Never in an app people use.
+- **What it does not cover:** another program of the same user can read the live process's memory, as it can on most desktops. The switch against that would also keep the desktop from seeing who asks for its file picker and settings, and it would refuse the app.
 
 ### Memory tagging
 
@@ -253,6 +310,7 @@ Where the phone supports Arm's memory tagging, it catches memory-safety bugs in 
 - **Stack slots.** A character typed on a hardware keyboard is encoded into a stack buffer that Framebind wipes after the edit. It also passes through other stack slots (the JNI arguments, the key event) that nothing wipes, until later calls overwrite them.
 - **Java strings.** Text that passes through the Android runtime as a string cannot be wiped: what the keyboard sends, what an autofill service fills (Android keeps that until the activity ends), what the user pastes or copies, what accessibility services read, and text a plugin decodes as a string.
 - **Java arrays.** Framebind zero-fills the byte arrays that held the payloads of a sensitive plugin channel, and every array given to `emit`. The runtime's garbage collector can move an array and leave an older copy behind for a time. In the Android 16 runtime source that was read, the copying and compacting collectors clear or release the space they moved from when the collection ends. This was read in the source and is not measured on a phone.
+- **What a desktop keeps.** On Linux and Windows other programs of the user run beside the app with the user's rights. They can read its memory, its files and the clipboard, and take pictures of the screen; the protections above are for what stays behind and what is seen in passing.
 - **The clipboard.** A copied secret lives in a system service and in any clipboard-history app or keyboard that read it. Framebind marks it sensitive (Android 13 and later), clears it as described above, and refuses to copy a revealed secret on older versions. It cannot recall a copy another app already made, and the clear does not reach the history a keyboard or clipboard manager keeps (one third-party keyboard kept the copy in a test on 2026-12-06 and pasted the real text from it). On a phone that limits clipboard writes to the foreground, the clear of a backgrounded app is refused by the system, so the copy stays until the app is in front again (see the limits above).
 - **Accessibility services.** An enabled accessibility service receives the text of a revealed secret in its own process. Android 14 and later limit this to services that declare themselves accessibility tools, a declaration Android does not verify; Android 11 to 13 do not limit it.
 - **The screen.** The final pixels belong to the system's compositor. `FLAG_SECURE` blocks screenshots, screen recording and the app-switcher preview, and the host draws the masked screen when the app leaves. A person looking at the screen or a camera sees what is shown. A rooted phone can change the system that enforces the flag; Framebind makes no claim that `FLAG_SECURE` holds against root, which is out of scope above. In a build that allows screenshots, Android takes the app-switcher preview before the masked frame is drawn, so the preview shows the screen as it was, a revealed secret included.
@@ -267,7 +325,7 @@ Where the phone supports Arm's memory tagging, it catches memory-safety bugs in 
 - **An overlay that appears after a touch began.** Android decides whether a window is covered when a finger goes down. An overlay that appears after the finger is down does not make the gesture's later events obscured, so the touch already under way, its lift included, still reaches the app. Android 12 and later block touches through an untrusted overlay, and hiding overlays (an app that holds `HIDE_OVERLAY_WINDOWS`) stops one from appearing.
 - **Text given to a live update.** It leaves the app and is shown by the system and read by every app with notification access.
 - **Apps that turn protections off.** An app built on Framebind can turn off the wiping allocator, the background wipe, the touch filter or memory tagging, and can allow screenshots (meant for local test builds). Each is on by default or required to be chosen. The zeroing allocator's opt-out needs a written reason in the app's settings file.
-- **Checks not run on a device.** The tests run on the host. The time the purge and the first frame after a return take, the clipboard alarm on phones with autostart limits, the overlay protections against a real overlay app, memory tagging on a phone that has it, and the locked-page status after typing in a password field have not been measured or observed on a device.
+- **Checks not run.** The Linux host has run on no real desktop: how GNOME and KDE tell it of a hidden window and a locked session, and that a copied password is gone from KDE's clipboard after 60 s, is read in their sources and tested on stand-ins, not seen. The tests run on the host. The time the purge and the first frame after a return take, the clipboard alarm on phones with autostart limits, the overlay protections against a real overlay app, memory tagging on a phone that has it, and the locked-page status after typing in a password field have not been measured or observed on a device.
 
 ## Reporting a security problem
 

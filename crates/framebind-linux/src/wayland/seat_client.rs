@@ -33,6 +33,7 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1:
     self, WpCursorShapeManagerV1,
 };
 
+use crate::background::PlaceEvent;
 use crate::event_loop::now_ns;
 use crate::shell_input::keyboard::KeyboardEvents;
 use crate::shell_input::seat::SeatEvents;
@@ -62,6 +63,8 @@ pub(super) struct SeatClient {
     seat: Option<Seat>,
     /// The serial of the seat's last press of a key, a button or a finger.
     last_press: Option<u32>,
+    /// The serial of the seat's last event that has one.
+    newest_serial: Option<u32>,
 }
 
 /// The seat the host takes its input from.
@@ -163,6 +166,7 @@ impl SeatClient {
             shapes: globals.bind(qh, 1..=1, ()).ok(),
             seat: None,
             last_press: None,
+            newest_serial: None,
         };
         client.take_seat(globals.registry(), globals.contents(), qh);
         client
@@ -201,6 +205,17 @@ impl SeatClient {
     /// and after the seat went.
     pub(super) fn last_press(&self) -> Option<u32> {
         self.last_press
+    }
+
+    /// The serial of the seat's last event that has one, as [`SeatClient::last_press`]: what names a
+    /// request that has to be newer than an earlier one.
+    pub(super) fn newest_serial(&self) -> Option<u32> {
+        self.newest_serial
+    }
+
+    /// Keeps the serial of an event, when it has one.
+    fn note_serial(&mut self, serial: Option<u32>) {
+        self.newest_serial = serial.or(self.newest_serial);
     }
 
     /// Shows the cursor of `change`, where the compositor has the protocol.
@@ -248,6 +263,7 @@ impl State {
             .is_some();
         if gone {
             self.process.seat.last_press = None;
+            self.process.seat.newest_serial = None;
             self.process.clipboard.seat_gone();
             self.devices_changed(Devices::default());
             self.text_input_gone();
@@ -260,6 +276,9 @@ impl State {
         window.decorations.devices(offered);
         let next = window.driver.devices(offered, now_ns());
         window.apply(&self.process, next);
+        if !offered.keyboard {
+            window.placed(PlaceEvent::KeyboardGone, &self.process);
+        }
     }
 
     /// One event of the seat that carries a press's serial or ends a press, for the window
@@ -268,6 +287,10 @@ impl State {
     /// `decorations::route_serial`, which builds and is tested on every target. True when the
     /// frame took the press, one on a resize edge, which the app is not told.
     fn seat_serial(&mut self, over: Option<WindowId>, event: SeatSerial) -> bool {
+        if event.press().is_some() {
+            // Before the app has the press, so that it is no longer hidden when it comes.
+            self.placed(over, PlaceEvent::Pressed);
+        }
         let mut window = over.and_then(|id| self.window.find(id));
         let frame = window.as_deref_mut().map(|window| {
             let viewport = window.driver.viewport();
@@ -280,6 +303,24 @@ impl State {
             window.carry_out(self.process.seat.wl_seat(), call);
         }
         true
+    }
+
+    /// `event` happened to the window `id` ([`WindowState::placed`]); nothing without one.
+    fn placed(&mut self, id: Option<WindowId>, event: PlaceEvent) {
+        if let Some(window) = id.and_then(|id| self.window.find(id)) {
+            window.placed(event, &self.process);
+        }
+    }
+
+    /// The keyboard came to the window `id`, or left it: a clear the clipboard owes is tried again
+    /// at the step that follows, and the app's place may change.
+    fn focus_changed(&mut self, id: Option<WindowId>, focused: bool) {
+        if let Some(window) = id.and_then(|id| self.window.find(id)) {
+            if focused {
+                window.driver.shell_input.clipboard.focus_came();
+            }
+            window.placed(PlaceEvent::Focused(focused), &self.process);
+        }
     }
 
     /// Hands one event of the pointer to the window `over`; nothing without one.
@@ -400,6 +441,7 @@ impl Dispatch<WlPointer, ()> for State {
                 _ => None,
             };
             let over = pointer.focus.window();
+            state.process.seat.note_serial(pointer_serial(&event));
             state.pointer_event(left, PointerSignal::Leave);
             state.frame_follows_pointer(left, over, &event);
             if let Some(serial) = button_serial(&event)
@@ -412,6 +454,35 @@ impl Dispatch<WlPointer, ()> for State {
             }
             state.frame_cursor(over);
         });
+    }
+}
+
+/// The serial of a pointer `event`, for the ones that have one.
+fn pointer_serial(event: &wl_pointer::Event) -> Option<u32> {
+    match *event {
+        wl_pointer::Event::Enter { serial, .. }
+        | wl_pointer::Event::Leave { serial, .. }
+        | wl_pointer::Event::Button { serial, .. } => Some(serial),
+        _ => None,
+    }
+}
+
+/// The serial of a keyboard `event`, as [`pointer_serial`].
+fn keyboard_serial(event: &wl_keyboard::Event) -> Option<u32> {
+    match *event {
+        wl_keyboard::Event::Enter { serial, .. }
+        | wl_keyboard::Event::Leave { serial, .. }
+        | wl_keyboard::Event::Key { serial, .. }
+        | wl_keyboard::Event::Modifiers { serial, .. } => Some(serial),
+        _ => None,
+    }
+}
+
+/// The serial of a touch `event`, as [`pointer_serial`].
+fn serial_of_touch(event: &wl_touch::Event) -> Option<u32> {
+    match *event {
+        wl_touch::Event::Down { serial, .. } | wl_touch::Event::Up { serial, .. } => Some(serial),
+        _ => None,
     }
 }
 
@@ -518,6 +589,7 @@ impl Dispatch<WlKeyboard, ()> for State {
                 _ => None,
             };
             let focused = keyboard.focus.window();
+            state.process.seat.note_serial(keyboard_serial(&event));
             if let wl_keyboard::Event::Key {
                 serial,
                 state: WEnum::Value(wl_keyboard::KeyState::Pressed),
@@ -527,6 +599,10 @@ impl Dispatch<WlKeyboard, ()> for State {
                 state.seat_serial(focused, SeatSerial::Key { serial });
             }
             state.keyboard_event(left, KeyboardSignal::Leave);
+            state.focus_changed(left, false);
+            if matches!(event, wl_keyboard::Event::Enter { .. }) {
+                state.focus_changed(focused, true);
+            }
             if let Some(signal) = keyboard_signal(&event) {
                 state.keyboard_event(focused, signal);
             }
@@ -581,6 +657,7 @@ impl Dispatch<WlTouch, ()> for State {
                 wl_touch::Event::Down { surface, .. } => window_of(surface),
                 _ => Some(state.window.id()),
             };
+            state.process.seat.note_serial(serial_of_touch(&event));
             if let Some(serial) = touch_serial(&event) {
                 state.seat_serial(id, serial);
             }

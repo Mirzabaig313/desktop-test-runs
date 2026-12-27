@@ -60,6 +60,16 @@ fn one_key_gaps(view: &str, drain: &str) -> Vec<&'static str> {
     if !before.contains("keyLeftItsField = false") {
         gaps.push("the key starts in its field");
     }
+    if !before.trim_end().ends_with("isInterpretingKey = true") {
+        gaps.push("the key is marked as running");
+    }
+    if !comes_before(
+        after,
+        "isInterpretingKey = false",
+        "discardInputMethodText()",
+    ) {
+        gaps.push("the mark ends with the key");
+    }
     if !comes_before(
         after,
         "if keyLeftItsField { discardInputMethodText() }",
@@ -81,8 +91,9 @@ fn one_key_gaps(view: &str, drain: &str) -> Vec<&'static str> {
         .split_once("FRAMEBIND_REQUEST_START_INPUT")
         .and_then(|(_, rest)| rest.split_once("case "))
         .map_or("", |(start, _)| start);
-    if !comes_before(start, "keyLeftItsField = true", "connectTextInput(") {
-        gaps.push("the drain says so");
+    let says = "if isInterpretingKey { keyLeftItsField = true }";
+    if !comes_before(start, says, "connectTextInput(") {
+        gaps.push("the drain says so, for a key alone");
     }
     gaps
 }
@@ -101,6 +112,17 @@ fn a_lost_guard_of_one_key_is_found() {
         one_key_gaps(&open, &drain),
         ["func setMarkedText(", "func doCommand("]
     );
-    let silent = drain.replace("keyLeftItsField = true", "");
-    assert_eq!(one_key_gaps(&view, &silent), ["the drain says so"]);
+    // A focus that moves with no key (a click, Tab) must not shut out what comes with no key either:
+    // dictation, the emoji viewer, Voice Control.
+    let always = drain.replace(
+        "if isInterpretingKey { keyLeftItsField = true }",
+        "keyLeftItsField = true",
+    );
+    assert_ne!(always, drain);
+    assert_eq!(
+        one_key_gaps(&view, &always),
+        ["the drain says so, for a key alone"]
+    );
+    let stays = view.replace("isInterpretingKey = false", "");
+    assert_eq!(one_key_gaps(&stays, &drain), ["the mark ends with the key"]);
 }

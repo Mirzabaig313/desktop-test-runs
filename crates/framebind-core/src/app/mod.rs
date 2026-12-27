@@ -2290,8 +2290,8 @@ impl App {
     /// [`InputKind::Secret`] whatever kind its config names, and a secret asks for no
     /// suggestions; the [`PlatformRequest::StartInput`] config is the same. A secret is always
     /// one line to the keyboard: a `Multiline` config over a secret buffer is told as a
-    /// one-line password, so the keyboard's Enter is the editor action (every secret widget is
-    /// one line, and Android has no multi-line password input type).
+    /// one-line password, so the keyboard's Enter is the editor action (Android has no multi-line
+    /// password input type).
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn input_config(&self) -> Option<InputConfig> {

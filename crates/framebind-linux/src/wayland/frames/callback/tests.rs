@@ -115,6 +115,45 @@ fn a_done_callback_is_one_tick() {
     assert!(!wire.ticks.take(), "and only once");
 }
 
+/// The frame a present waits for: every callback counts, and only a tick is one.
+#[test]
+fn a_commit_counts_as_shown_once_it_is() {
+    let mut wire = wire();
+    received(&mut wire.compositor);
+    assert!(wire.frames.is_shown(), "nothing was asked");
+    let tick = wire.request();
+    wire.frames.request_shown();
+    wire.frames.commit();
+    wire.frames.flush();
+    let shown = received(&mut wire.compositor)[2];
+    assert!(!wire.frames.is_shown());
+    wire.answer(tick);
+    wire.dispatch();
+    assert!(wire.ticks.take());
+    assert!(!wire.frames.is_shown(), "one more is to come");
+    wire.answer(shown);
+    wire.dispatch();
+    assert!(wire.frames.is_shown());
+    assert!(!wire.ticks.take(), "no tick for the app");
+}
+
+/// A caret that blinks asks for a tick with no present. A window hidden since never gets it, and its
+/// masked frame must go out all the same: no present waits for that tick.
+#[test]
+fn a_tick_asked_alone_does_not_hold_back_a_present() {
+    let mut wire = wire();
+    received(&mut wire.compositor);
+    wire.frames.request_tick();
+    wire.frames.commit();
+    wire.frames.flush();
+    let callback = received(&mut wire.compositor)[2];
+    assert!(wire.frames.is_shown(), "no present is on its way");
+    wire.answer(callback);
+    wire.dispatch();
+    assert!(wire.ticks.take(), "a tick as any other");
+    assert!(wire.frames.is_shown());
+}
+
 /// The exact count of rule 11's exception candidate: what one tick costs on Rust's heap inside
 /// `wayland-backend`, on each side of it (module docs).
 #[test]
@@ -138,4 +177,25 @@ fn a_frame_callback_costs_four_heap_operations() {
     assert!(wire.ticks.take());
     assert_eq!(asked, 2, "two allocations with the request");
     assert_eq!(answered, 2, "two frees with its answer");
+}
+
+#[test]
+fn the_close_waits_for_the_compositor_to_read() {
+    let mut wire = wire();
+    received(&mut wire.compositor);
+    let conn = wire.conn.clone();
+    let waits = std::thread::spawn(move || wait_for_compositor(&conn, 10_000));
+    // `wl_display.sync`: the display's id, the size and opcode, the new callback's id.
+    let sync = received(&mut wire.compositor)[2];
+    wire.answer(sync);
+    assert!(waits.join().expect("no panic"));
+}
+
+/// A compositor that hangs, and one that is gone, end the wait.
+#[test]
+fn the_close_waits_no_longer_than_its_bound() {
+    let wire = wire();
+    assert!(!wait_for_compositor(&wire.conn, 20));
+    drop(wire.compositor);
+    assert!(!wait_for_compositor(&wire.conn, 10_000));
 }

@@ -19,6 +19,9 @@ pub(crate) mod keyboard;
 pub(crate) mod seat;
 pub(crate) mod text_input;
 
+#[cfg(test)]
+mod tests;
+
 /// What keys do in a field on Linux: Shift+Insert, Ctrl+Insert and Shift+Delete are clipboard
 /// keys, and a character with Alt held is a shortcut.
 pub(crate) const FIELD_KEYS: FieldKeyRules = FieldKeyRules::new()

@@ -3,8 +3,8 @@
 //! hosts. The values are glibc's on x86_64 and aarch64, the two Linux targets the workspace
 //! builds for; alpha, mips and sparc have other values, and no target here builds for them.
 //!
-//! The host does not install the page lock today: its event loop is empty, so no secret
-//! buffer exists before it returns.
+//! [`install`] is the host's first step after the panic hook, before the app is built, so every
+//! secret buffer of the app asks for the lock.
 
 use framebind_host::page_lock::Constants;
 
@@ -14,18 +14,17 @@ use framebind_host::page_lock::Constants;
 /// the `sysconf` enum in `bits/confname.h`, none of whose entries before it has an explicit
 /// value; `RLIM_INFINITY` is `((__rlim_t) -1)` in `bits/resource.h`, where `rlim_t` is
 /// `unsigned long`, 64 bits on both targets.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no caller outside the tests: the host does not install the page lock today"
-    )
-)]
 pub(crate) const GLIBC: Constants = Constants {
     rlimit_memlock: 8,
     sc_pagesize: 30,
     rlim_infinity: u64::MAX,
 };
+
+/// Installs the page lock as the process's; its `memlock_kib=` line, with the limit the system
+/// gives the process, goes to `info`.
+pub(crate) fn install(info: &dyn Fn(&str)) {
+    framebind_host::page_lock::install(&GLIBC, info);
+}
 
 #[cfg(test)]
 mod tests;

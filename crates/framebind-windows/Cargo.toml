@@ -60,6 +60,7 @@ windows = { workspace = true, features = [
     "Win32_System_Registry",           # RegGetValueW, the theme's and transparency's values
     "Win32_System_RemoteDesktop",      # WTSRegisterSessionNotification, the session lock's messages
     "Win32_System_SystemInformation",  # GetSystemWindowsDirectoryW
+    "Win32_System_WinRT",              # RoGetActivationFactory, for UISettings
     "Win32_System_Threading",          # the wake, release and timer handles; GetProcessTimes
     "Win32_UI_HiDpi",                  # the DPI awareness and the window's DPI
     "Win32_UI_Input_KeyboardAndMouse", # the modifiers held, the keyboard layout's characters

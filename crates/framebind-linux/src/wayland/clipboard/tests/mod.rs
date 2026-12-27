@@ -270,7 +270,7 @@ fn a_clip_another_client_took_is_left_alone() {
             .is_none()
     );
     clipboard.carry_out(&mut port, PRESS, T0 + SIXTY_S);
-    clipboard.exiting(&mut port);
+    clipboard.exiting(&mut port, PRESS);
     assert!(port.take().is_empty(), "no source of ours to withdraw");
 }
 
@@ -328,8 +328,156 @@ fn exit_clears_a_sensitive_clip_still_ours() {
     let (mut clipboard, mut port) = (Clipboard::default(), FakePort::new());
     copied(&mut clipboard, &mut port, "hunter2", true, 1);
     port.take();
-    clipboard.exiting(&mut port);
+    clipboard.exiting(&mut port, PRESS);
     assert_eq!(port.take(), [Asked::Withdraw(1)]);
+}
+
+/// The serial of a later event of the seat.
+const NEWER: Option<u32> = Some(57);
+const BLANK: [&str; 1] = ["x-kde-passwordManagerHint"];
+
+/// The clipboard over a compositor that keeps a copy of each clip, which the app accepts or not.
+fn over_a_keeper(accepts: bool) -> Clipboard {
+    let mut clipboard = Clipboard::default();
+    clipboard.set_keeping(ClipKeeping::of(true, accepts));
+    clipboard
+}
+
+/// Mutter's globals as its versions 42.0 to 49.0 name them, in part, and those of others.
+#[test]
+fn globals_tell_who_keeps_clips() {
+    let common = ["wl_compositor", "wl_data_device_manager", "xdg_wm_base"];
+    let cases = [
+        ("Mutter", vec!["gtk_shell1", "zxdg_exporter_v2"], true),
+        ("Muffin", vec!["gtk_shell1", "zwlr_layer_shell_v1"], true),
+        ("Weston", vec!["weston_capture_v1"], true),
+        ("nothing we know", vec![], true),
+        (
+            "a Mutter that decorates",
+            vec!["gtk_shell1", "zxdg_decoration_manager_v1"],
+            true,
+        ),
+        (
+            "KWin",
+            vec!["zxdg_decoration_manager_v1", "org_kde_plasma_shell"],
+            false,
+        ),
+        (
+            "sway",
+            vec!["zwlr_layer_shell_v1", "zxdg_decoration_manager_v1"],
+            false,
+        ),
+    ];
+    for (name, own, keeps) in cases {
+        let globals = common.into_iter().chain(own);
+        assert_eq!(keeps_clips(globals), keeps, "{name}");
+    }
+}
+
+/// The default on GNOME, as on the Mac: nothing reaches the clipboard, and the text is wiped.
+#[test]
+fn a_kept_sensitive_copy_is_refused() {
+    let (mut clipboard, mut port) = (over_a_keeper(false), FakePort::new());
+    copied(&mut clipboard, &mut port, "hello", false, 1);
+    assert_eq!(port.take().len(), 1, "a plain copy goes");
+    const SECRET: &str = "hunter2-on-a-desktop-that-keeps-it";
+    let request = copy(SECRET, true, 2);
+    let ((), freed) = framebind_test::free_spy::watch(SECRET, || {
+        assert!(clipboard.take(request, None).is_none());
+    });
+    assert_eq!(freed, 0, "a block was freed with the secret");
+    clipboard.carry_out(&mut port, PRESS, T0);
+    assert!(port.take().is_empty());
+    assert_eq!(clipboard.timer_change(T0), None, "no clear to come");
+    assert!(
+        clipboard.payload(1, Kinds::of(TEXT_TYPES[0])).is_some(),
+        "the clip before it stays"
+    );
+}
+
+/// Our source stays the selection, so that no paste reaches the compositor's copy.
+#[test]
+fn a_kept_clip_gives_nothing_after_sixty_seconds() {
+    let (mut clipboard, mut port) = (over_a_keeper(true), FakePort::new());
+    copied(&mut clipboard, &mut port, "hunter2", true, 1);
+    assert_eq!(port.take(), [Asked::Offer(1, TEXT_WITH_HINT.to_vec())]);
+    let text = served_text(&clipboard, 1);
+    clipboard.expired(&mut port, T0 + SIXTY_S);
+    assert!(text.upgrade().is_none(), "wiped");
+    for text_type in TEXT_TYPES {
+        assert!(clipboard.payload(1, Kinds::of(text_type)).is_none());
+    }
+    assert!(port.take().is_empty(), "the source is not destroyed");
+}
+
+/// The compositor says nothing when it refuses, so the clear is tried at each return of the
+/// keyboard until our source is cancelled.
+#[test]
+fn an_owed_clear_is_tried_until_taken() {
+    let (mut clipboard, mut port) = (over_a_keeper(true), FakePort::new());
+    copied(&mut clipboard, &mut port, "hunter2", true, 1);
+    clipboard.focus_came();
+    clipboard.clear_owed(&mut port, NEWER);
+    port.take();
+    clipboard.expired(&mut port, T0 + SIXTY_S);
+    clipboard.clear_owed(&mut port, NEWER);
+    assert_eq!(port.take(), [Asked::Offer(2, BLANK.to_vec())]);
+    // Without the focus the compositor cancels the one that was to take its place.
+    clipboard.cancelled(2);
+    clipboard.clear_owed(&mut port, NEWER);
+    assert!(port.take().is_empty(), "not again and again");
+    clipboard.focus_came();
+    clipboard.clear_owed(&mut port, NEWER);
+    assert_eq!(port.take(), [Asked::Offer(3, BLANK.to_vec())]);
+    // Ignored for its serial: the source stays unused until the next try.
+    clipboard.focus_came();
+    clipboard.clear_owed(&mut port, NEWER);
+    assert_eq!(
+        port.take(),
+        [Asked::Withdraw(3), Asked::Offer(4, BLANK.to_vec())]
+    );
+    clipboard.cancelled(1);
+    clipboard.focus_came();
+    clipboard.clear_owed(&mut port, NEWER);
+    assert!(port.take().is_empty(), "taken: nothing is owed");
+}
+
+/// Another client's copy cancels our source, so its clip is not cleared for ours.
+#[test]
+fn an_owed_clear_leaves_another_clients_clip() {
+    let (mut clipboard, mut port) = (over_a_keeper(true), FakePort::new());
+    copied(&mut clipboard, &mut port, "hunter2", true, 1);
+    clipboard.expired(&mut port, T0 + SIXTY_S);
+    clipboard.cancelled(1);
+    port.take();
+    clipboard.focus_came();
+    clipboard.clear_owed(&mut port, NEWER);
+    assert!(!clipboard.exiting(&mut port, NEWER));
+    assert!(port.take().is_empty());
+}
+
+#[test]
+fn exit_asks_the_desktop_to_drop_its_copy() {
+    // Before the 60 s and after them, with the focus never back.
+    for expires in [false, true] {
+        let (mut clipboard, mut port) = (over_a_keeper(true), FakePort::new());
+        copied(&mut clipboard, &mut port, "hunter2", true, 1);
+        if expires {
+            clipboard.expired(&mut port, T0 + SIXTY_S);
+        }
+        port.take();
+        assert!(clipboard.exiting(&mut port, NEWER), "it has to be read");
+        assert_eq!(
+            port.take(),
+            [
+                Asked::Offer(2, BLANK.to_vec()),
+                Asked::Withdraw(1),
+                Asked::Offer(3, BLANK.to_vec()),
+            ]
+        );
+        assert!(!clipboard.exiting(&mut port, NEWER), "once");
+        assert!(port.take().is_empty());
+    }
 }
 
 #[test]
@@ -338,7 +486,7 @@ fn exit_wipes_a_plain_clip_it_leaves() {
     copied(&mut clipboard, &mut port, "hello", false, 1);
     port.take();
     let text = served_text(&clipboard, 1);
-    clipboard.exiting(&mut port);
+    clipboard.exiting(&mut port, PRESS);
     assert!(port.take().is_empty());
     assert!(text.upgrade().is_none());
 }

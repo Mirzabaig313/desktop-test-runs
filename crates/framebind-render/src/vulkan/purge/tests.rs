@@ -64,3 +64,40 @@ fn only_a_texture_an_upload_reached_is_worth_a_clear() {
     assert!(!any_holds_pixels([&blank].into_iter()));
     assert!(any_holds_pixels([&blank, &written].into_iter()));
 }
+
+#[cfg(target_os = "linux")]
+mod device {
+    use super::*;
+    use crate::backend::{Backend, Purge};
+    use crate::geometry::Size;
+    use crate::glass_scenes::{PAGE, atlas_uploads, every_kind_scene};
+    use crate::renderer_config::RendererConfig;
+    use crate::vulkan::headless::Headless;
+
+    /// The window shows nothing (`Purge::off_screen`), so the atlases' clear cannot go with a
+    /// frame: their glyph pixels leave the GPU all the same, and nothing is presented.
+    #[test]
+    fn an_off_screen_purge_zeroes_the_atlases() {
+        let Some(mut gpu) = Headless::new(Size { w: 64, h: 64 }, &RendererConfig::new()) else {
+            return;
+        };
+        let clears = || vec![TextureUpload::Clear, TextureUpload::ColorClear];
+        let shown = gpu.draw(every_kind_scene(), atlas_uploads(), PAGE);
+        let before = gpu.backend().presented_frames();
+        let purge = Purge {
+            uploads: clears(),
+            presents: 2,
+            off_screen: true,
+            ..Purge::default()
+        };
+        gpu.backend_mut().purge(purge).expect("the purge");
+        assert_eq!(gpu.backend().presented_frames(), before);
+        // Without the clears that wait, the next frame samples what the purge left.
+        assert_eq!(gpu.backend().flow.pending.len(), 2);
+        gpu.backend_mut().flow.pending.clear();
+        let after = gpu.draw(every_kind_scene(), Vec::new(), PAGE);
+        assert!(after.pixels != shown.pixels, "the glyphs are gone");
+        let cleared = gpu.draw(every_kind_scene(), clears(), PAGE);
+        assert!(after.pixels == cleared.pixels, "every texel is zero");
+    }
+}

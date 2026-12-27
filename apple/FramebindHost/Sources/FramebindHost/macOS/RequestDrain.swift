@@ -32,7 +32,7 @@ extension HostView {
     private func apply(_ request: HostRequest, _ session: HostSession) -> Bool {
         switch request.kind {
         case Int32(FRAMEBIND_REQUEST_START_INPUT):
-            keyLeftItsField = true
+            if isInterpretingKey { keyLeftItsField = true }
             return connectTextInput(session)
         case Int32(FRAMEBIND_REQUEST_RESTART_INPUT):
             return textInputHeld ? connectTextInput(session) : false

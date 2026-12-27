@@ -36,6 +36,9 @@ const MAX_CONNECTION_END_MS: u32 = 500;
 pub enum Bus {
     /// The user's session bus, looked up in the environment at each connection.
     Session,
+    /// The machine's system bus, for `systemd-logind`. No portal is on it, so none is told the
+    /// app's id.
+    System,
     /// The bus at this address, for a half's tests.
     At(Address),
 }
@@ -44,6 +47,7 @@ impl Bus {
     fn address(&self) -> Option<Address> {
         match self {
             Bus::Session => Address::session().ok(),
+            Bus::System => Address::system().ok(),
             Bus::At(address) => Some(address.clone()),
         }
     }
@@ -53,14 +57,16 @@ impl Bus {
 /// Unix socket (a program to run, TCP) counts as none.
 ///
 /// With an app id ([`set_app_id`](crate::set_app_id)) the portal is told it first
-/// ([`register`]), which also starts a portal that does not run.
+/// ([`register`]), which also starts a portal that does not run; not on [`Bus::System`].
 ///
 /// It has no bound of its own: a caller puts it in [`within`], or races it with its stop. Dropped
 /// half way it leaves nothing. The connection does nothing but in [`drive`], and every one is given
 /// to [`end_connection`].
 pub async fn connect(bus: &Bus) -> Option<Connection> {
     let connection = connect_without_portal(bus).await?;
-    register(&connection).await;
+    if !matches!(bus, Bus::System) {
+        register(&connection).await;
+    }
     Some(connection)
 }
 
