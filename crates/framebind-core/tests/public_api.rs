@@ -51,6 +51,9 @@ mod paths {
         MAX_PENDING_CALLS, MAX_PENDING_EVENTS, NativeSide, Outgoing, Payload, PlatformHalf,
         PluginBridge, PluginError, Zeroizing as PluginZeroizing,
     };
+    use framebind_core::plugin::{
+        LockScreen, OutsideTextError, check_outside_text, shows_something,
+    };
     use framebind_core::reactive::{
         FlushReport, Memo, Runtime, Scope, Signal, app_local, create_root_scope, create_scope,
         effect, inherited, memo, on_cleanup, signal, untrack,

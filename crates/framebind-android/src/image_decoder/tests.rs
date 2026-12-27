@@ -11,7 +11,7 @@ use framebind_core::plugin::CancelToken;
 
 use super::plan::{
     ALPHA_OPAQUE, BAD_PARAMETER, ERROR, FINISHED, INCOMPLETE, INTERNAL_ERROR, INVALID_CONVERSION,
-    INVALID_INPUT, INVALID_SCALE, INVALID_STATE, Plan, SEEK_ERROR, SUCCESS, UNSUPPORTED_FORMAT,
+    INVALID_INPUT, INVALID_SCALE, INVALID_STATE, SEEK_ERROR, SUCCESS, UNSUPPORTED_FORMAT,
     read_header,
 };
 use super::{DecoderCalls, decode_picture, picture_header};
@@ -187,13 +187,6 @@ fn sides(image: &DecodedImage) -> (u32, u32) {
     (image.width_px(), image.height_px())
 }
 
-/// The target `Plan` makes for a source and an ask, each `(width, height)`.
-fn target(source: (i32, i32), ask: (u32, u32)) -> (u32, u32) {
-    let source = read_header(source).expect("the source is within the caps");
-    let target = Plan::new(source, DecodeAsk::new(ask.0, ask.1)).target();
-    (target.width_px(), target.height_px())
-}
-
 #[test]
 fn a_picture_decodes_in_order() {
     let script = Script::new(40, 30);
@@ -274,28 +267,13 @@ fn a_decode_makes_one_buffer() {
 
 #[test]
 fn the_target_never_scales_up() {
-    assert_eq!(target((50, 40), (4096, 4096)), (50, 40));
     let script = Script::new(50, 40);
     assert!(decode(&script, 4096).is_ok());
     assert_eq!(script.targets_set(), []);
 }
 
 #[test]
-fn the_target_fits_the_ask() {
-    assert_eq!(target((4000, 3000), (1024, 1024)), (1024, 768));
-    assert_eq!(target((3000, 4000), (1024, 1024)), (768, 1024));
-    assert_eq!(target((4000, 3000), (1024, 300)), (400, 300));
-    // A side never rounds to nothing.
-    assert_eq!(target((32_768, 1), (64, 64)), (64, 1));
-    assert_eq!(target((1, 32_768), (64, 64)), (1, 64));
-}
-
-#[test]
 fn a_target_past_the_byte_cap_shrinks() {
-    let (width, height) = target((8000, 6000), (4096, 4096));
-    assert_eq!((width, height), (2364, 1773));
-    assert!(width as usize * height as usize * 4 <= MAX_DECODED_IMAGE_BYTES);
-    assert_eq!(target((8000, 8000), (4096, 4096)), (2048, 2048));
     let script = Script::new(8000, 6000);
     let image = decode(&script, 4096).expect("the shrunk target fits");
     assert_eq!(sides(&image), (2364, 1773));

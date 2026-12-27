@@ -44,3 +44,17 @@ Later the same day, over the same cable and with the same certificate and server
 ## Verdict
 
 The reply array (M4) leaves the plugin's numbers as they were. About half of the 1 MiB gap measured by `compare.sh` is the twin's button animation raising the CPU clock during the short run, not the plugin. About 4 to 5 ms per request remain against a twin timed after its ripple; the two threads taking turns are a candidate for about 2 ms of it, not a proven cause. A fair measure starts each app's timed run after its press feedback has ended; the runs of `compare.sh page:https` above did not.
+
+## Timed alike, and a pool that keeps one thread warm (2026-12-26)
+
+The same phone (now Android 17) and `compare.sh run page:https`, with the 1.5 s wait between the tap and the first timed request that both apps have since 2026-12-24. Two gallery builds of that day's tree, equal but for the queue of the plugin's thread pool: the committed one, whose two threads take turns, and one that hands a call to the thread that went idle last, so that calls sent one after another stay on one thread. 8 runs of each, in turns of two (A B B A A B B A), then 4 runs of the twin. USB power, battery at 34 °C throughout. Raw rows: `raw/2026-12-26-page-https-fifo.tsv`, `-lifo.tsv` and `-twin.tsv`; their commit column names the scripts' tree, not the builds'.
+
+| Median per request, ms: median of the runs (standard deviation) | Threads take turns | One thread stays warm | Compose twin |
+| --- | --- | --- | --- |
+| 1 MiB | 48.8 (6.5) | 46.4 (4.1) | 48.4 (one run of 155.6 beside 45.4 to 49.3) |
+| 1 MiB, fastest request | 38.3 (2.8) | 39.5 (4.5) | 40.4 |
+| 32 MiB | 971 (37) | 962 (8) | 1,005 (51) |
+
+- **The plugin reads level with the direct call at both sizes.** The 10 ms of 2026-12-23 are gone with the fair start.
+- **The warm thread shows no clear gain:** 2.4 ms between the medians at 1 MiB, inside the spread (p about 0.08 by a t-test and 0.13 by ranks), and the fastest requests are equal. The queue was a lock of its own under every plugin, so it is not kept.
+- Peak PSS moves between runs by up to 100 MB at 32 MiB in both builds and the twin, and tells nothing apart.

@@ -39,7 +39,7 @@
 //!   [`HalfEvents`] sent it: a half that sends an event of an ended listen is caught by the next
 //!   listen's log.
 //! - The close ends every pending call [`PluginError::HostGone`], then runs the running calls'
-//!   `cancel` and the half's `close`.
+//!   `cancel`, the half's `unrun` for each call that waited, and the half's `close`.
 //!
 //! What differs: the threads start with the driver and end with its close, so there is no idle
 //! end; no queue has a bound, so no call is answered `Busy`; an error's message is handed over
@@ -81,10 +81,10 @@ const CONTROL_THREAD: &str = "framebind-plugin-control";
 /// What a half answered a call.
 type Answer = Result<Vec<u8>, PluginError>;
 
-/// Runs one [`PlatformHalf`] as a host does (see the module docs). Dropped, it closes the half,
-/// if the test did not, and waits for no thread, so a panic in that `close` fails no test: a test
-/// of the close calls [`close`](HalfDriver::close), then [`wait_for_hooks`](HalfDriver::wait_for_hooks).
-/// `Debug` shows counts only.
+/// Runs one [`PlatformHalf`] as a host does (see the module docs). Dropped, it closes the half, if
+/// the test did not, and waits for no thread, so a panic in that `close` fails no test: a test of
+/// the close calls [`close`](HalfDriver::close), then
+/// [`wait_for_hooks`](HalfDriver::wait_for_hooks). `Debug` shows counts only.
 pub struct HalfDriver {
     shared: Arc<Shared>,
 }
@@ -232,9 +232,9 @@ impl HalfDriver {
         self.shared.changed.notify_all();
     }
 
-    /// The host closed: every pending call ends [`PluginError::HostGone`], a queued one unseen by
-    /// the half; then the half gets `cancel` for each call it has and `close`, once. A driver
-    /// that listens sends no `unlisten` first, as a host sends none.
+    /// The host closed: every pending call ends [`PluginError::HostGone`]; then the half gets
+    /// `cancel` for each call it has, `unrun` for each that no thread took, and `close`, once. A
+    /// driver that listens sends no `unlisten` first, as a host sends none.
     pub fn close(&self) {
         let mut state = self.shared.lock();
         if state.closed {
@@ -251,10 +251,10 @@ impl HalfDriver {
                 state.hooks.push_back(Hook::Cancel(*id));
             }
         }
+        state.hooks.extend(queued.into_iter().map(Hook::Unrun));
         state.hooks.push_back(Hook::Close);
         drop(state);
         self.shared.changed.notify_all();
-        drop(queued);
         for (_, pending) in ended {
             // The test may have dropped the ticket.
             let _ = pending.answer_to.send(Err(PluginError::HostGone));
@@ -274,7 +274,8 @@ impl HalfDriver {
         ));
     }
 
-    /// Waits until every `cancel`, `listen`, `unlisten` and `close` asked for has returned.
+    /// Waits until every `cancel`, `listen`, `unlisten`, `unrun` and `close` asked for has
+    /// returned.
     ///
     /// # Panics
     ///
@@ -437,6 +438,7 @@ enum Hook {
     Cancel(u64),
     Listen(HalfEvents),
     Unlisten,
+    Unrun(HalfCall),
     Close,
 }
 
@@ -446,6 +448,7 @@ impl Hook {
             Hook::Cancel(_) => "cancel",
             Hook::Listen(_) => "listen",
             Hook::Unlisten => "unlisten",
+            Hook::Unrun(_) => "unrun",
             Hook::Close => "close",
         }
     }
@@ -455,6 +458,7 @@ impl Hook {
             Hook::Cancel(id) => half.cancel(id),
             Hook::Listen(events) => half.listen(events),
             Hook::Unlisten => half.unlisten(),
+            Hook::Unrun(call) => half.unrun(call),
             Hook::Close => half.close(),
         }
     }

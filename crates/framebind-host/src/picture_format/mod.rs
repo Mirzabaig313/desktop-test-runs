@@ -1,48 +1,38 @@
-//! Whether encoded bytes hold a whole file of a format the decoder offers to ImageIO.
+//! Whether encoded bytes hold a whole file of a picture format a decoder is offered.
 //!
-//! ImageIO answers a truncated file's status as complete and decodes the part it has, so this
-//! walks each format's container before ImageIO sees a byte: every length the file declares must
-//! fit within it, and the file must reach its end marker. Only PNG, JPEG, GIF, WebP, the ISO base
-//! media formats (HEIF, HEIC, AVIF) and BMP are offered; the other formats ImageIO reads (TIFF,
-//! PDF, PSD and more) are refused as unsupported, which keeps their parsers away from outside
-//! bytes. The walk names the format it matched, and the decoder then allows only the types
-//! ImageIO may answer for it ([`Format::allows`]): an image sequence (`public.heics`,
-//! `public.avis`) inside a box file is refused as unsupported too.
+//! A decoder that decodes the part of a truncated file it has would show a picture cut short, so
+//! this walks each format's container before a decoder sees a byte: every length the file
+//! declares must fit within it, and the file must reach its end marker. Only PNG, JPEG, GIF,
+//! WebP, the ISO base media formats (HEIF, HEIC, AVIF) and BMP are matched; every other format
+//! is refused as unsupported. The walk names the format it matched, so that a decoder can allow
+//! only the types it offers for it.
 //!
 //! The walk checks the container only. It refuses a file cut short in transfer, except a HEIF
 //! whose last box is an `mdat` of size 0, which runs to the end of the file as given. It does not
 //! refuse a crafted file whose chunks are each whole: a PNG whose image data was cut and its
-//! length and CRC fixed, or a BMP cut and its size fixed, reaches ImageIO, which decodes what it
-//! finds as it reads it.
+//! length and CRC fixed, or a BMP cut and its size fixed, reaches the decoder, which decodes
+//! what it finds as it reads it.
 
 use framebind_core::image::ImageError;
 
+#[cfg(test)]
+mod tests;
+
 /// An offered format, as the walk matched it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Format {
+pub enum Format {
+    /// PNG.
     Png,
+    /// JPEG.
     Jpeg,
+    /// GIF.
     Gif,
+    /// WebP.
     WebP,
     /// HEIF, HEIC or AVIF: an ISO base media file whose first box is `ftyp`.
     Boxes,
+    /// BMP.
     Bmp,
-}
-
-impl Format {
-    /// Whether `uti`, the type `CGImageSourceGetType` answers, is one the decoder offers for a
-    /// file the walk matched as `self`.
-    pub(crate) fn allows(self, uti: &[u8]) -> bool {
-        let allowed: &[&[u8]] = match self {
-            Format::Png => &[b"public.png"],
-            Format::Jpeg => &[b"public.jpeg"],
-            Format::Gif => &[b"com.compuserve.gif"],
-            Format::WebP => &[b"org.webmproject.webp"],
-            Format::Boxes => &[b"public.heic", b"public.heif", b"public.avif"],
-            Format::Bmp => &[b"com.microsoft.bmp"],
-        };
-        allowed.contains(&uti)
-    }
 }
 
 /// The format of `bytes`, when they are a whole file of an offered one.
@@ -51,7 +41,7 @@ impl Format {
 ///
 /// [`ImageError::Unsupported`] for a format that is not offered; [`ImageError::Malformed`] when
 /// a length the file declares passes its end, or its end marker is missing.
-pub(crate) fn check_whole(bytes: &[u8]) -> Result<Format, ImageError> {
+pub fn check_whole(bytes: &[u8]) -> Result<Format, ImageError> {
     let (format, whole) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         (Format::Png, png_is_whole(bytes))
     } else if bytes.starts_with(&[0xff, 0xd8]) {

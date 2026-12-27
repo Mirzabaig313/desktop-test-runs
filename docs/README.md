@@ -31,6 +31,7 @@ The documents of Framebind (the `framebind-*` UI framework) and its hosts for An
 - [Building an app](guides/building-an-app.md): a new app from `framebind create`, its parts, and every topic of a screen.
 - [Working on the framework](guides/working-on-the-framework.md): for people who change Framebind itself: the toolchain, the gallery's pages, building, the checks, measuring and Vulkan validation on a phone.
 - [Signing and distributing an Apple app](guides/apple-signing-and-distribution.md): what `framebind build` does with identities and provisioning profiles, the ways to run and ship an iPhone and a Mac app, the privacy manifest check, and the steps 0.1.0 has not tested. The Apple commands themselves are in section 1.7 of Building an app.
+- [Releasing Framebind](guides/releasing.md): for the maintainer: the keys and tokens, the order of the commands on Maven Central, the Gradle Plugin Portal and crates.io, what each step can still undo, and what to do when one stops in the middle.
 - [Writing a plugin](guides/writing-a-plugin.md): a plugin's Rust crate and Kotlin module on the plugin channel.
 - [Testing](guides/testing.md): how the framework is tested, and how to write tests with the `framebind-test` harness.
 - [When something is missing](guides/extending.md): build a missing widget, layout, animation, plugin or library inside your own app on the public API, and package it so other apps can use it; with compiled worked examples and the known limits.

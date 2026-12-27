@@ -417,6 +417,7 @@ let (drawn, ops) = framebind_test::heap::count(|| app.app_mut().frame(now));
 pub mod free_spy {
     pub struct FreeSpy;
     pub fn watch<R>(marker: &'static str, f: impl FnOnce() -> R) -> (R, u32)
+    pub fn watch_every_thread<R>(marker: &'static str, f: impl FnOnce() -> R) -> (R, u32)
     pub fn boxed_secret_frees() -> u32
 }
 ```
@@ -441,6 +442,8 @@ assert_eq!(freed, 0);
 - `watch` panics when the marker is empty (it would match every block), and when `FreeSpy` is not
   this binary's global allocator: it frees a control block first and checks it is counted, so a test
   cannot pass by watching nothing. Watches do not nest.
+- `watch_every_thread` counts what any thread of the binary frees while `f` runs, for code that hands
+  a text to a thread of its own. Its calls take turns, and each test has a marker of its own.
 - A binary holds one global allocator: it installs `FreeSpy` or `heap::CountingAllocator`, not both.
   Put the spy in its own test binary, as `framebind-test/tests/secret_order.rs` and
   `framebind-widgets/tests/secret_collapse.rs` do. A crate that forbids `unsafe` can install it.

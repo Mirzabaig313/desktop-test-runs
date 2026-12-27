@@ -60,6 +60,8 @@ members = [
     "plugins/live-update/desktop",
     # The Live Updates plugin's Rust half; its Kotlin half is the Gradle module :plugin-live-update.
     "plugins/live-update/rust",
+    # The notifications plugin's Rust half.
+    "plugins/notifications/rust",
     # `framebind-accesskit-android`, our fork of AccessKit's Android adapter (its PATCHES.md lists
     # the changes): a member so the workspace's clippy and tests cover it.
     "vendor/accesskit_android",

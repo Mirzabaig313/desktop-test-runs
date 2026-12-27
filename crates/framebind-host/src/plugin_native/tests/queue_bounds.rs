@@ -56,10 +56,16 @@ fn a_lone_call_larger_than_the_budget_is_queued() {
 }
 
 #[test]
-fn close_empties_the_byte_budget() {
+fn discard_empties_the_byte_budget() {
     let (mut app, native) = native_app();
     assert_eq!(call_large(&mut app, MAX_QUEUED_BYTES), None);
     native.close();
+    assert_eq!(
+        format!("{native:?}"),
+        "QueueNative { queued: 1, queued_bytes: 16777216, closed: true, .. }",
+        "the call still waits for the pump"
+    );
+    native.discard();
     assert_eq!(
         format!("{native:?}"),
         "QueueNative { queued: 0, queued_bytes: 0, closed: true, .. }"

@@ -36,10 +36,10 @@ use crate::image::{MAX_DECODED_IMAGE_BYTES, MAX_ENCODED_IMAGE_BYTES, MAX_IMAGE_K
 pub struct Image(ImageHandle);
 
 impl Image {
-    /// A picture in the app's bundled assets (the APK's `assets/` folder, an Apple bundle's
-    /// `assets/`), read through the host's asset reader and decoded by its decoder. With
-    /// either missing, the element's state is [`ImageState::Failed`] with
-    /// [`ImageError::Unavailable`].
+    /// A picture in the app's own assets (the APK's `assets/` folder, an Apple bundle's
+    /// `assets/`, the `assets` folder of a Linux or Windows program), read through the host's
+    /// asset reader and decoded by its decoder. With either missing, the element's state is
+    /// [`ImageState::Failed`] with [`ImageError::Unavailable`].
     ///
     /// # Errors
     ///

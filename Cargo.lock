@@ -811,6 +811,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "framebind-plugin-notifications"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-test",
+ "framebind-text",
+]
+
+[[package]]
 name = "framebind-portal"
 version = "0.1.0"
 dependencies = [

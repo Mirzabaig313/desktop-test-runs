@@ -60,21 +60,21 @@ pub(crate) const WINDOWS_TARGETS: [&str; 2] = ["x86_64-pc-windows-msvc", "aarch6
 /// Another one warns, and fails the build when the PC that builds has it not in `System32`. What the host
 /// loads as the app runs (`vulkan-1.dll`, `dcomp.dll`) is not here.
 ///
-/// The first fourteen are what the program of a new app imports, debug and release, read from one built
-/// for x86_64 with LLVM's linker on 2026-12-26. The next four are those of Framebind's own plugins
+/// The first sixteen are what the program of a new app imports, debug and release: read from one built
+/// for x86_64 with LLVM's linker on 2026-12-26, and `d3d11.dll` and `dxgi.dll`, which the Direct3D 11
+/// backend's calls name since. The next four are those of Framebind's own plugins
 /// (HTTPS, connectivity, the file picker, Live Updates), the last two those of Rust's standard library
 /// that such an app does not reach (sockets, the home folder); these six come from the sources.
-///
-/// A change that brings a Direct3D 11 backend adds `d3d11.dll` and `dxgi.dll` here, if the program
-/// then imports them.
-pub(crate) const WINDOWS_SYSTEM_DLLS: [&str; 20] = [
+pub(crate) const WINDOWS_SYSTEM_DLLS: [&str; 22] = [
     "advapi32.dll",
     "api-ms-win-core-synch-l1-2-0.dll",
     "api-ms-win-core-winrt-l1-1-0.dll",
     "bcryptprimitives.dll",
     "combase.dll",
+    "d3d11.dll",
     "dwmapi.dll",
     "dwrite.dll",
+    "dxgi.dll",
     "gdi32.dll",
     "kernel32.dll",
     "ntdll.dll",

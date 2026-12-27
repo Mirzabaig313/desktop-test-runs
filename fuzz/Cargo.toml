@@ -19,6 +19,7 @@ framebind-core = { path = "../crates/framebind-core" }
 framebind-plugin-https = { path = "../plugins/https/rust" }
 framebind-plugin-file-picker = { path = "../plugins/file-picker/rust" }
 framebind-plugin-live-update = { path = "../plugins/live-update/rust" }
+framebind-plugin-notifications = { path = "../plugins/notifications/rust" }
 framebind-settings = { path = "../crates/framebind-settings" }
 framebind-text = { path = "../crates/framebind-text" }
 
@@ -144,6 +145,13 @@ bench = false
 [[bin]]
 name = "settings_file"
 path = "fuzz_targets/settings_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "notifications_show"
+path = "fuzz_targets/notifications_show.rs"
 test = false
 doc = false
 bench = false

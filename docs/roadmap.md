@@ -93,7 +93,7 @@ On 2026-11-15, checked against `docs/public-api/*.txt` and the crates. "Build it
 | Theming and dark mode | **Available** for dark mode; looks in part | `Env::system_dark`, `Env::dark_override`. `set_look` installs a `Look` (`Look::with_accent`, `Look::with_adjust`); the built-in widgets follow it, and `theme_override` themes one widget or a part of the screen (R-CORE-15). Your own widgets may take your own colours. |
 | Custom drawing | **Available** | `BuildCx::canvas` and `Painter`: filled and stroked rounded rectangles, lines, polylines, shadows, text, icons, rectangular clips. Arcs, paths, gradients, scale and rotation: not possible (R-CORE-13). |
 | Icons | **Available** | 40 bundled Lucide icons; your own icons from SVG path data with `IconData::new` (Extending §10). |
-| Images | **Available on Android, the iPhone and the Mac** | The `image` element, decoded by the platform's own decoders (R-CORE-12, D-RENDER-11). Linux and Windows do not decode picture files yet. |
+| Images | **Available on Android, the iPhone and the Mac** | The `image` element, decoded by the platform's own decoders (R-CORE-12, D-RENDER-11). Linux and Windows do not decode picture files yet: planned for 0.1.0 with PNG, JPEG, WebP and a GIF's first frame, and without HEIC, which can follow later (R-CORE-34). |
 | Animation | **Available** | `spring`, `tween`, `ticker` with `Ticker::sleep` for stepped motion, `after` timers. Scale and rotation: not possible (R-CORE-13). Ready-made implicit animations: build it yourself (R-CORE-21). |
 | Gestures | **Available** | Tap, double tap, long press, pan with velocity, a gesture arena. Pinch, rotation, drag and drop, raw move events: not possible (R-CORE-20). |
 | Accessibility | **Available** | `Semantics` roles, labels, values, live regions, actions, `announce`, TalkBack through AccessKit, checked by automated tests. A numeric range (`Semantics::range`) and an adjustable element (`BuildCx::on_adjust`) are built (R-CORE-10). |
@@ -171,6 +171,7 @@ Order: by phase (§5). "Size" and "Status" follow §1. "Tier" is the tier of the
 | R-APP-2 | Work on the first-party app | A | Planned | — | large | R-APP-1, R-OFF-1, R-OFF-4, R-OFF-9 | Spec §9 |
 | R-OFF-2 | Open URL and share text | H | Planned | 1 | small | — | CD §5.3 |
 | R-CORE-12 | Images | C | Planned | 1, 3 | large | R-CORE-2, R-CORE-7, R-CORE-8 | Roadmap 1; D-RENDER-11; D-SCOPE-20 |
+| R-CORE-34 | HEIC and HEIF pictures (an iPhone's photos) on Linux and Windows; Android and Apple have them | C | After 0.1.0 | 3 | medium | R-CORE-12 | The maintainer, 2026-12-26; design, section 3.4 |
 | R-CORE-14 | Lists and layout gaps | C | Row heights done; the rest planned\* | 1, 2, 3 | medium | — | BL docs; BL P2; D-SCOPE-20 |
 | R-APP-3 | The first-party app's screens | A | Planned | — | large | R-CORE-11, R-OFF-7, R-APP-2, R-OFF-2 | Spec §9 |
 | R-PKG-7 | Generator for the two halves of a plugin's interface | B | Planned | 1 | medium | R-OFF-1, R-OFF-2 | Roadmap 3 |

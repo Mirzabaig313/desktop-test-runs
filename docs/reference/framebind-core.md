@@ -2524,7 +2524,7 @@ Taken with `App::take_warnings` after each frame.
 
 `framebind_core::plugin` (`pub mod plugin`) connects Rust to native platform code. A [`Channel`](#channel) is a name with calls (Rust sends a method and payload, later gets one reply), events (the native side sends them while Rust listens) and cancel. Its core, the [`PluginBridge`](#pluginbridge), is thread-safe. It has two front ends: callbacks and signals on the UI thread, and a [`BlockingChannel`](#blockingchannel) for other threads. The other end is a [`NativeSide`](#nativeside). A payload is never logged: `Debug` shows channel, method and length only, and no length for a sensitive call, payload or message. On a sensitive channel every buffer the channel held is wiped once delivered or dropped. Writing a plugin: [`docs/guides/writing-a-plugin.md`](../guides/writing-a-plugin.md).
 
-Re-exported at `framebind_core::plugin`: `MAX_HELD_CALLS`, `MAX_PENDING_CALLS`, `MAX_PENDING_EVENTS`, `NativeSide`, `Outgoing`, `PluginBridge`, `PluginError` (from `bridge`); `BlockingChannel`, `CancelToken` (from `blocking`); `CallHandle`, `Channel`, `ListenHandle` (from `channel`); `DecodeError`, `Reader`, `Writer` (from `codec`, also `pub mod codec`); `Payload`; `PermissionState` (from `permission`); `TestNative` (also `pub mod testing`); `Zeroizing` (from `zeroize`).
+Re-exported at `framebind_core::plugin`: `MAX_HELD_CALLS`, `MAX_PENDING_CALLS`, `MAX_PENDING_EVENTS`, `NativeSide`, `Outgoing`, `PluginBridge`, `PluginError` (from `bridge`); `BlockingChannel`, `CancelToken` (from `blocking`); `CallHandle`, `Channel`, `ListenHandle` (from `channel`); `DecodeError`, `Reader`, `Writer` (from `codec`, also `pub mod codec`); `Payload`; `PermissionState` (from `permission`); `check_outside_text`, `shows_something`, `OutsideTextError`, `LockScreen` (from `outside_text`); `TestNative` (also `pub mod testing`); `Zeroizing` (from `zeroize`).
 
 ### Limits
 
@@ -2706,6 +2706,47 @@ The state of one runtime permission, as a capability plugin's platform half repo
 - `from_wire`: the state a byte names; any other byte, 0 among them, is `PluginError::BadMessage`, so a reply left zero-filled never reads as a grant.
 - The codes are listed once, in `plugins/permission-states.txt`, which the Rust test and the Kotlin test of the twin constants (`dev.framebind.host.plugin.PermissionState`: `GRANTED`, `DENIED`, `BLOCKED`, `NOT_DECLARED`) both read.
 - A platform half that guards its capability with an authorization of its own, with no permission names, maps that authorization's status to the four states.
+
+### `check_outside_text`, `shows_something`
+
+```rust
+pub fn check_outside_text(text: &str, max_bytes: usize) -> Result<(), OutsideTextError>
+pub fn shows_something(text: &str) -> bool
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OutsideTextError { TooLong, BadCharacter }
+```
+
+The rule for a text a plugin hands to the system, which draws it outside the app and beside text of others. A plugin's Rust half checks each text before it sends it, and its platform half checks it again.
+
+- `check_outside_text`: at most `max_bytes` UTF-8 bytes, checked first (`TooLong`), and no character that could hide, break or reorder the text (`BadCharacter`): control characters, U+2028 and U+2029, the characters that change the direction of text, and U+200B, U+2060, U+FEFF, U+00AD, U+3164, U+115F, U+1160 and U+FFA0. The joiners U+200C and U+200D pass, and so does an empty text. The check does not make a secret safe to show.
+- `shows_something`: whether a text holds a character that shows something, which a title needs. White space, joiners, tag characters, variation selectors, U+180E, U+034F, U+2061 to U+2064 and U+2800 do not. It is a rule beside the check, not part of it.
+- `OutsideTextError` implements `Display` (a fixed sentence) and `std::error::Error`, and never holds the text.
+- `plugins/outside-text-vectors.txt` lists both sets of characters. The test reads it and walks every character there is.
+
+### `LockScreen`
+
+```rust
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum LockScreen {
+    #[default]
+    Hidden,
+    ShownUnlessUserHidesContent { public_title: Option<&'static str> },
+    Shown,
+}
+```
+
+What the lock screen shows of what a plugin posts. `Debug` prints the length of a public title, never the title.
+
+| Variant | Meaning |
+| --- | --- |
+| `Hidden` | Nothing on a locked screen; the default. A system with no certain way to keep one post off the lock screen gets the title and what the plugin's docs name beside it, and no other text. |
+| `ShownUnlessUserHidesContent` | Everything, unless the user turned on the system's setting that hides content; then the app's icon and name, and `public_title`, meant for a text compiled into the app. |
+| `Shown` | Everything. |
+
+What each mode does on each system is in the docs of the plugin that takes it (`framebind-plugin-live-update`'s crate doc).
 
 ### `Payload`
 
@@ -3000,8 +3041,8 @@ impl App {
 | `DecodeAsk` | `DecodeAsk::new(max_width_px, max_height_px)`, each side clamped to 1 to `MAX_IMAGE_SIDE_PX`; read with `max_width_px()` and `max_height_px()`. |
 | `ImageHeader` | `ImageHeader::new(width_px, height_px)`: `Malformed` for a side of 0; `TooManyPixels` for a side past `MAX_SOURCE_SIDE_PX` or more than `MAX_SOURCE_PIXELS`. `width_px()`, `height_px()`, `pixels()`. |
 | `DecodedImage` | `DecodedImage::new(width_px, height_px, opaque, pixels)`: rows of 4 bytes a pixel, top row first, no padding. `Malformed` for a side of 0 or a length other than width × height × 4; `TooManyPixels` for a side past `MAX_IMAGE_SIDE_PX` or more than `MAX_DECODED_IMAGE_BYTES`; a refused buffer is wiped as it drops. `width_px()`, `height_px()`, `is_opaque()` (the decoder found no alpha), `pixels()`, `into_pixels()` (moved out, no copy). Its `Debug` prints the sides, the flag and the length. |
-| `AssetPath` | `AssetPath::new(path)`: relative, at most `MAX_ASSET_PATH_BYTES` (`TooLarge`, found before any copy), with no empty, `.` or `..` component, `/` and `\` both separating components, so no leading separator either, no control character (U+0000 to U+001F, U+007F) and no `:`, which on Windows could name a drive (`C:x`, `C:\x`) or an NTFS alternate data stream (`a.png:stream`) (`Malformed`). Names compare as written: an APK's assets are case-sensitive, an Apple bundle on a case-insensitive volume is not, so name assets in one case. `as_str()`. Wiped on drop; its `Debug` prints the length only. |
-| `FilePath` | `FilePath::new(path)`: starts with `/`, holds no NUL (`Malformed`), at most `MAX_FILE_PATH_BYTES` (`TooLarge`). A leading `/` is the absolute form on Unix (Android, Apple); on a Windows host the check refuses a drive path such as `C:\x` and passes `//server/share/x`, which Windows reads as a UNC path to a share, and accepting a drive form there is an addition, not a break. Which file it names is the app's choice. `as_str()`. Wiped on drop; its `Debug` prints the length only. |
+| `AssetPath` | `AssetPath::new(path)`: relative, at most `MAX_ASSET_PATH_BYTES` (`TooLarge`, found before any copy), with no empty, `.` or `..` component, `/` and `\` both separating components, so no leading separator either, no control character (U+0000 to U+001F, U+007F) and no `:`, which on Windows could name a drive (`C:x`, `C:\x`) or an NTFS alternate data stream (`a.png:stream`) (`Malformed`). Names compare as written: an APK's assets are case-sensitive, and so is the asset reader of Linux and Windows, an Apple bundle on a case-insensitive volume is not, so name assets in one case. Split folders with `/`: Windows' reader refuses a `\`. `as_str()`. Wiped on drop; its `Debug` prints the length only. |
+| `FilePath` | `FilePath::new(path)`: starts with `/` or with a drive and its root (`C:\` or `C:/`), holds no NUL (`Malformed`), at most `MAX_FILE_PATH_BYTES` (`TooLarge`). Both forms are taken on every system, and the host's reader refuses the one that is not its own (`Io`): a drive path where `/` is the root, and on Windows a path that starts with `/`, so `//server/share/x`, which Windows reads as a path to another machine, is never opened. Which file it names is the app's choice. `as_str()`. Wiped on drop; its `Debug` prints the length only. |
 | `ImageError` | `#[non_exhaustive]`, `Copy`, a fixed `Display` sentence per case: `TooLarge`, `TooManyPixels`, `Malformed`, `Unsupported`, `Platform`, `OutOfMemory`, `Unavailable`, `NotFound`, `Io`, `Load`, `Cancelled`, `CacheFull`. A refused path is `TooLarge` or `Malformed`. |
 
 ### Limits of pictures
@@ -3082,7 +3123,7 @@ impl BuildCx<'_> {
 
 | Item | Meaning |
 | --- | --- |
-| `Image::from_asset` | An asset of the app's bundle, read through the host's asset reader. The path is an `AssetPath`: one that climbs (`..`), is absolute or holds a refused character is `Malformed`, a long one `TooLarge`. |
+| `Image::from_asset` | One of the app's own assets, read through the host's asset reader. The path is an `AssetPath`: one that climbs (`..`), is absolute or holds a refused character is `Malformed`, a long one `TooLarge`. |
 | `Image::from_static` | Bytes in the app's library (`include_bytes!`), with no reader. `TooLarge` past `MAX_ENCODED_IMAGE_BYTES`. |
 | `Image::from_file` | A regular file at an absolute path (a `FilePath`), read through the host's file reader. |
 | `Image::from_bytes` | Encoded bytes the app holds, kept behind the handle. `TooLarge` past `MAX_ENCODED_IMAGE_BYTES`, the bytes wiped. |
@@ -3099,7 +3140,7 @@ A screen of pictures asks for no frame at rest, and none while a decode runs: th
 
 ## 19. Completeness
 
-Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,428 items.
+Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,441 items.
 
 **What an item is.** One line of the list that is neither empty nor a `#` line: `command grep -cv -e '^#' -e '^$' docs/public-api/framebind-core.txt`. Since 2026-12-26 a line is `path: signature`, and these have a line of their own: each type, function and constant, each public field, variant and method, each `impl` of a trait for a public type, and each `pub use`. The counts of this section before that date were made on a list of names with no `impl` lines, so they do not compare with these.
 
@@ -3126,11 +3167,11 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,428 items.
 | 13. The canvas | 44 |
 | 14. Icons | 2 |
 | 15. Warnings | 5 |
-| 16. The plugin channel | 123 |
+| 16. The plugin channel | 135 |
 | 17. Values from other threads | 18 |
 | 18. Pictures: the image ports and the image cache | 104 |
-| Not on this page | 35 |
-| **Total** | **1,428** |
+| Not on this page | 36 |
+| **Total** | **1,441** |
 
 `scripts/check-doc-facts.sh` compares the total with the list. The rows are the output of this script, run from the repository's root with `python3`:
 
@@ -3162,8 +3203,8 @@ for number, items in sorted(count.items()):
 print("total", sum(count.values()))
 ```
 
-**What the 1,428 are.** 86 are `impl` lines and 52 are `pub use` lines. 78 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
+**What the 1,441 are.** 89 are `impl` lines and 52 are `pub use` lines. 78 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
 
-**Not on this page: 35.** One is the constant `SENSITIVE_CLIP_MS`. The other 34 belong to `framebind_core::plugin`, the platform half of a plugin written in Rust: `PlatformHalf`, `HalfCall`, `HalfReply`, `HalfEvents`, `HalfEmitter`, `HalfAnswer`, `MAX_HALF_THREADS` and `HALF_FAILED_CODE`; [Writing a plugin](../guides/writing-a-plugin.md) describes such a half.
+**Not on this page: 36.** One is the constant `SENSITIVE_CLIP_MS`. The other 35 belong to `framebind_core::plugin`, the platform half of a plugin written in Rust: `PlatformHalf`, `HalfCall`, `HalfReply`, `HalfEvents`, `HalfEmitter`, `HalfAnswer`, `MAX_HALF_THREADS` and `HALF_FAILED_CODE`; [Writing a plugin](../guides/writing-a-plugin.md) describes such a half.
 
-**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,298 of the 1,428 on this page before this section. The other 130 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 34 above, and `SENSITIVE_CLIP_MS`. The last reading item by item was on 2026-11-19, at 742 items.
+**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,311 of the 1,441 on this page before this section. The other 130 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 35 above, and `SENSITIVE_CLIP_MS`. The last reading item by item was on 2026-11-19, at 742 items.

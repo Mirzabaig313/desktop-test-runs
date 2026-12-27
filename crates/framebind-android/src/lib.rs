@@ -1480,8 +1480,9 @@ mod jni_exports {
 
     /// Pump thread (one thread, which never holds a lock the main thread needs). Blocks until
     /// Rust queues a message for Kotlin and returns it encoded (`framebind_host::plugin_native::encode`), or the
-    /// one-byte wake `[4]` for `ui_channel` values; null once the queue is closed
-    /// (`nativePluginClose`, or the host destroyed), and from then on. Never touches the host.
+    /// one-byte wake `[4]` for `ui_channel` values. Once the queue is closed (`nativePluginClose`)
+    /// it blocks no more: it returns each call that still waited, then null, and null from then on;
+    /// null at once once the host is destroyed. Never touches the host.
     ///
     /// A released `bridge` makes a later call return null at once; a release during the wait
     /// leaves this call its reference until it returns. The bytes of a
@@ -1544,7 +1545,7 @@ mod jni_exports {
         next.unwrap_or_else(|| {
             // Kotlin's pump stops on null: the queue closes, so pending calls fail rather
             // than wait for a pump that is gone.
-            guarded("nativePluginWait", (), || native.close());
+            guarded("nativePluginWait", (), || native.discard());
             ptr::null_mut()
         })
     }
@@ -1674,9 +1675,10 @@ mod jni_exports {
         })
     }
 
-    /// Main thread. Closes the plugin queue: the pump wakes (`nativePluginWait` returns null),
-    /// what is queued is dropped (wiped), pending calls fail with `HostGone`, and later
-    /// replies and events are dropped. Idempotent. Never touches the host. A zero, unknown or
+    /// Main thread. Closes the plugin queue and waits for nothing: the pump wakes, takes each call
+    /// that still waits (`nativePluginWait`) and then gets null, pending calls fail with
+    /// `HostGone`, and later replies and events are dropped. What no pump takes is dropped (wiped)
+    /// when the host is destroyed. Idempotent. Never touches the host. A zero, unknown or
     /// released `bridge` does nothing.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePluginClose<'caller>(

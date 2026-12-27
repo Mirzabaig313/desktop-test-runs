@@ -28,7 +28,7 @@ impl HostCore {
         if std::mem::replace(&mut self.plugins_closed, true) {
             return;
         }
-        self.plugins.close();
+        self.plugins.discard();
         let bound = Duration::from_millis(u64::from(MAX_HALF_CLOSE_WAIT_MS));
         let Some(halves) = &self.halves else {
             return;
@@ -56,7 +56,7 @@ impl Drop for HostCore {
     /// router, which waits for no thread: a half's call still running keeps its thread until it
     /// returns, and its reply is dropped.
     fn drop(&mut self) {
-        self.plugins.close();
+        self.plugins.discard();
         if let Some(halves) = &self.halves {
             halves.close();
         }

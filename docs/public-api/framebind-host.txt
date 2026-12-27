@@ -93,6 +93,12 @@ app_config::declared_config: pub fn declared_config(config: fn() -> AppConfig, c
 app_config::install_stderr_panic_hook: pub fn install_stderr_panic_hook()
 app_config::start_declared_app: pub fn start_declared_app(config: fn() -> AppConfig, choice: ZeroOnFreeChoice, info: &dyn Fn(&str), errors: &Log, event_loop: fn(AppConfig, &Log) -> i32) -> i32
 app_config::write_stderr_line: pub fn write_stderr_line(line: &str)
+assets: #[cfg(any(unix, windows))] pub mod assets
+assets::FolderAssets: #[cfg(any(unix, windows))] #[derive(Default)] pub struct FolderAssets { .. }
+assets::FolderAssets: #[cfg(any(unix, windows))] impl AssetReader for FolderAssets
+assets::FolderAssets::has_folder: #[cfg(any(unix, windows))] pub fn has_folder(&self) -> bool
+assets::FolderAssets::in_folder: #[cfg(any(unix, windows))] pub fn in_folder(folder: &Path) -> FolderAssets
+assets::FolderAssets::of_program: #[cfg(any(unix, windows))] pub fn of_program(app_id: &str) -> FolderAssets
 boundary: pub mod boundary
 boundary::guard_callback: pub fn guard_callback<T>(errors: &dyn Fn(&str), entry: &'static str, fallback: T, body: impl FnOnce() -> T) -> T
 clip_policy: pub mod clip_policy
@@ -203,11 +209,11 @@ driver::testing::TestWindow::new: pub fn new(id: u32, backend_dropped: Arc<Atomi
 driver::testing::fixture_of: pub fn fixture_of<I: ShellInput>(fonts: FontCollection, config: AppConfig, input: I) -> Fixture<I>
 driver::testing::fixture_with: pub fn fixture_with<I: ShellInput>(fonts: FontCollection, config: AppConfig, field_keys: FieldKeyRules, input: I) -> Fixture<I>
 driver::testing::suspended: pub fn suspended(suspended: bool) -> Configure
-files: #[cfg(unix)] pub mod files
-files::HostFiles: #[cfg(unix)] #[derive(Clone, Copy, Debug)] pub struct HostFiles { .. }
-files::HostFiles: #[cfg(unix)] impl Default for HostFiles
-files::HostFiles: #[cfg(unix)] impl FileReader for HostFiles
-files::HostFiles::new: #[cfg(unix)] pub fn new() -> HostFiles
+files: #[cfg(any(unix, windows))] pub mod files
+files::HostFiles: #[cfg(any(unix, windows))] #[derive(Clone, Copy, Debug)] pub struct HostFiles { .. }
+files::HostFiles: #[cfg(any(unix, windows))] impl Default for HostFiles
+files::HostFiles: #[cfg(any(unix, windows))] impl FileReader for HostFiles
+files::HostFiles::new: #[cfg(any(unix, windows))] pub fn new() -> HostFiles
 handles: pub mod handles
 handles::InUse: impl Drop for InUse
 handles::InUse: pub struct InUse { .. }
@@ -476,6 +482,26 @@ panic_hook::Sink: pub type Sink = fn(&PanicLine)
 panic_hook::hook: pub fn hook(sink: Sink) -> impl Fn(&PanicHookInfo<'_>) + Send + Sync + 'static
 panic_hook::install_in: pub fn install_in(once: &Once, sink: Sink)
 panic_hook::panic_line: pub fn panic_line(location: Option<(&str, u32)>) -> PanicLine
+picture_format: pub mod picture_format
+picture_format::Format: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum Format
+picture_format::Format::Bmp: Bmp
+picture_format::Format::Boxes: Boxes
+picture_format::Format::Gif: Gif
+picture_format::Format::Jpeg: Jpeg
+picture_format::Format::Png: Png
+picture_format::Format::WebP: WebP
+picture_format::check_whole: pub fn check_whole(bytes: &[u8]) -> Result<Format, ImageError>
+picture_size: pub mod picture_size
+picture_size::MAX_DECODED_PIXELS: pub const MAX_DECODED_PIXELS: u64
+picture_size::PIXEL_BYTES: pub const PIXEL_BYTES: usize = 4
+picture_size::Sides: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub struct Sides { .. }
+picture_size::Sides::height_px: pub fn height_px(self) -> u32
+picture_size::Sides::new: pub const fn new(width_px: u32, height_px: u32) -> Sides
+picture_size::Sides::width_px: pub fn width_px(self) -> u32
+picture_size::Target.sides: pub sides: Sides
+picture_size::Target.wide: pub wide: bool
+picture_size::Target: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub struct Target
+picture_size::Target::new: pub fn new(source: ImageHeader, ask: DecodeAsk) -> Target
 plugin_halves: pub mod plugin_halves
 plugin_halves::HALF_KEEP_ALIVE_MS: pub const HALF_KEEP_ALIVE_MS: u32 = 30_000
 plugin_halves::MAX_HALF_CLOSE_WAIT_MS: pub const MAX_HALF_CLOSE_WAIT_MS: u32 = 500
@@ -492,6 +518,7 @@ plugin_native::QueueNative: impl fmt::Debug for QueueNative
 plugin_native::QueueNative: pub struct QueueNative { .. }
 plugin_native::QueueNative::bridge: pub fn bridge(&self) -> &PluginBridge
 plugin_native::QueueNative::close: pub fn close(&self)
+plugin_native::QueueNative::discard: pub fn discard(&self)
 plugin_native::QueueNative::new: pub fn new(bridge: PluginBridge) -> Arc<QueueNative>
 plugin_native::QueueNative::wait: pub fn wait(&self) -> Option<Zeroizing<Vec<u8>>>
 plugin_native::QueueNative::wake: pub fn wake(&self)

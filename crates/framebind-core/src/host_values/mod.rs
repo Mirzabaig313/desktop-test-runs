@@ -62,8 +62,8 @@ impl std::error::Error for HostValueError {}
 /// `std::fs` does that.
 ///
 /// "Absolute" is the rule of the target the app is built for ([`Path::is_absolute`]), and it
-/// differs from [`FilePath`](crate::image::FilePath)'s leading-`/` check on purpose: a Windows
-/// folder starts with a drive letter. A path is kept as given, not normalised: a `..` component
+/// differs from [`FilePath`](crate::image::FilePath)'s check on purpose: that one takes a leading
+/// `/` and a drive on every system, and leaves the choice to the host's reader. A path is kept as given, not normalised: a `..` component
 /// stays in it.
 ///
 /// The host reads them at every start, since a platform may move them (Android moves them with

@@ -408,6 +408,7 @@ The order is [`roadmap.md`](roadmap.md) §5; this list repeats its phases. The s
 
 ### Measuring
 
+- The HTTPS plugin reads level with the Compose twin's direct call on the phone since the two are timed alike: 48.8 against 48.4 ms at 1 MiB and 971 against 1,005 ms at 32 MiB (2026-12-26, over a USB cable: [results](../benchmarks/results/android/2026-12-23-https-plugin.md)). Until then the twin's button animation kept the CPU clock up through its short run, and the plugin read 10 ms behind.
 - The island dialog's open measurements and checks: "The island dialog" under "In progress now" (the GPU at stiffness 100 and 60, `page:sheets`, `measure.sh release`, probe 8, the iOS half, the checks by eye).
 - The platform fling's release-against-release comparison against the native twin (R-DX-7; AGENTS.md rule 17): its proof of 2026-11-17 used debug builds.
 - Milestone 2.5 part E's native comparison (R-DX-7; rule 17; plan task 12): against the platform-views twin's Fields page it is recorded (set c, 2026-11-20, release builds: ahead on P99, worst frame and CPU); rule 17 needs a Compose Fields page, which is not built. Not run on a device either: the adapter's two JNI calls (`setContentInvalid`, `setError`), and whether a screen reader speaks a field's error.

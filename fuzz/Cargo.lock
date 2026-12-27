@@ -241,6 +241,7 @@ dependencies = [
  "framebind-plugin-file-picker",
  "framebind-plugin-https",
  "framebind-plugin-live-update",
+ "framebind-plugin-notifications",
  "framebind-settings",
  "framebind-text",
  "libfuzzer-sys",
@@ -284,6 +285,14 @@ dependencies = [
  "framebind-core",
  "framebind-text",
  "zeroize",
+]
+
+[[package]]
+name = "framebind-plugin-notifications"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-text",
 ]
 
 [[package]]

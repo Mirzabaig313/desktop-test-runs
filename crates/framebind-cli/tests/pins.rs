@@ -479,21 +479,26 @@ fn template_sizes_the_crates_the_workspace_does() {
     }
 }
 
-/// `doctor`'s Windows sentences say that apps draw with Vulkan alone, as the Windows host's
-/// `make_backend` does.
+/// `doctor`'s Windows rows say that an app draws with Direct3D 11 first, as the Windows host's order
+/// does.
 #[test]
 fn doctor_names_the_windows_renderers() {
     let host = source("crates/framebind-windows/src/backend_choice/mod.rs");
-    let direct3d_is_refused = has_line(
-        &host,
-        "BackendChoice::Direct3D11 | BackendChoice::Warp => Err(Refusal::NotBuilt),",
-    );
+    let order = host
+        .split_once("const DIRECT3D_FIRST: &[BackendChoice] = &[")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .map(|(names, _)| names.split_whitespace().collect::<Vec<_>>());
+    let direct3d_then_vulkan = [
+        "BackendChoice::Direct3D11,",
+        "BackendChoice::Vulkan,",
+        "BackendChoice::Warp,",
+    ];
     let doctor = "crates/framebind-cli/src/doctor/windows.rs";
-    let says_vulkan_only = source(doctor).contains("draw with Vulkan only");
+    assert!(source(doctor).contains("an app draws with Direct3D 11 first"));
     assert_eq!(
-        says_vulkan_only, direct3d_is_refused,
-        "{doctor}: DIRECT3D_FOUND, DIRECT3D_MISSING, VULKAN_MISSING and DRIVERS_MISSING do \
-         not say what the Windows host's make_backend draws with"
+        order.as_deref(),
+        Some(&direct3d_then_vulkan[..]),
+        "{doctor}: its sentences name another order than the Windows host's"
     );
 }
 

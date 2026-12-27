@@ -2,8 +2,11 @@
 
 Framebind is a UI framework in Rust for apps on Android, iPhone, Mac, Linux and Windows: you write the screens once, and it draws them itself on the GPU.
 
+![The home screen of the Framebind gallery on an Android phone, in the Soft look and in the Glass look, each in the light and the dark theme](docs/images/gallery.png)
 
-It draws with Metal on Apple systems and with Vulkan on the others. A thin host connects it to each system: Kotlin on Android, Swift on Apple systems, Rust on Linux and Windows. This is its first public version, 0.1.0. Before 1.0 a minor version may change the API ([`CHANGELOG.md`](CHANGELOG.md)).
+The gallery app on an Android phone: one app in the two looks that come with Framebind, each light and dark.
+
+It draws with Metal on Apple systems, with Direct3D 11 on Windows, where Vulkan stands in for it, and with Vulkan on Android and Linux. A thin host connects it to each system: Kotlin on Android, Swift on Apple systems, Rust on Linux and Windows. This is its first public version, 0.1.0. Before 1.0 a minor version may change the API ([`CHANGELOG.md`](CHANGELOG.md)).
 
 ## What an app looks like
 
@@ -43,7 +46,7 @@ What you install yourself:
 | Android, built on a Mac, Linux or Windows | JDK 17 or later; the Android SDK with its command-line tools and accepted licences; a phone with Android 11 or later and USB debugging on, or an `x86_64` emulator |
 | iPhone and Mac | a Mac with Apple silicon and Xcode 26 or later |
 | Linux, built on Linux | a Wayland desktop and a Vulkan driver, to run the app |
-| Windows, built on Windows | Windows 10 version 1809 or later and a Vulkan driver, to run the app |
+| Windows, built on Windows | Windows 10 version 1809 or later, to run the app |
 
 Then install the `framebind` tool and make an app. `cargo install` needs the linker, so install that first:
 
@@ -100,7 +103,7 @@ There is no web version, and none is planned. Every detail: [`docs/status.md`](d
 - No tools for translating an app.
 - No web views, maps or other native views inside a screen, and no camera plugin.
 - No hot reload.
-- On Android, Linux and Windows no drawing without Vulkan.
+- On Android and Linux no drawing without Vulkan.
 - No app built with it is in a store.
 
 What is missing and when it is planned: [`docs/roadmap.md`](docs/roadmap.md). You can build a missing widget or plugin in your own app: [When something is missing](docs/guides/extending.md).

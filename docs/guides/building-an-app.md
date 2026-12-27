@@ -401,7 +401,7 @@ On these two systems an app is one program, with no installer. `framebind create
 | System | Install | To run an app you also need |
 | --- | --- | --- |
 | Linux, x86_64 or aarch64 with glibc | a C compiler: `sudo apt install gcc` on Debian and Ubuntu, or your distribution's package | a Wayland session, a Vulkan driver, a font, and the libraries of Wayland, xkbcommon, fontconfig and the Vulkan loader (on Debian and Ubuntu `libwayland-client0`, `libxkbcommon0`, `libfontconfig1` and `libvulkan1`) |
-| Windows 10 version 1809 or later, x86_64 or ARM64 | [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++", which hold Microsoft's linker, and the Windows SDK; on ARM64 also its component "MSVC Build Tools for ARM64/ARM64EC" | a Vulkan driver, which comes with a graphics driver |
+| Windows 10 version 1809 or later, x86_64 or ARM64 | [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++", which hold Microsoft's linker, and the Windows SDK; on ARM64 also its component "MSVC Build Tools for ARM64/ARM64EC" | nothing more: an app draws with Direct3D 11, which is a part of Windows |
 
 An app draws its own screens and needs no web view.
 
@@ -510,8 +510,8 @@ From a Mac, use a Linux or a Windows machine, your own or one of a build service
 | MSVC target | fails: the Rust target is not installed |
 | C++ build tools | fails: not found |
 | Windows SDK | fails: none with the libraries for the processor; warns when Rust links with another version that lacks them |
-| Direct3D 11 | warns: missing. Apps of this version draw with Vulkan only |
-| Vulkan runtime, Vulkan drivers | warns: `vulkan-1.dll` or an entry of a driver is missing |
+| Direct3D 11 | warns: missing, so an app draws with Vulkan |
+| Vulkan runtime, Vulkan drivers | warns: `vulkan-1.dll` or an entry of a driver is missing, and Direct3D 11 is too |
 | Vulkan variables | warns: a variable that changes where Vulkan drivers load from is set |
 | long paths | warns: long paths are off in Windows |
 | archive tool | warns: no `tar.exe`, which only a release build needs |

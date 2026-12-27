@@ -1210,6 +1210,11 @@ plugin::HalfReply::is_cancelled: pub fn is_cancelled(&self) -> bool
 plugin::HalfReply::send: pub fn send(self, result: Result<Vec<u8>, PluginError>)
 plugin::ListenHandle: #[derive(Debug)] pub struct ListenHandle { .. }
 plugin::ListenHandle::stop: pub fn stop(self)
+plugin::LockScreen: #[derive(Clone, Copy, Default, Eq, PartialEq)] #[non_exhaustive] pub enum LockScreen
+plugin::LockScreen: impl fmt::Debug for LockScreen
+plugin::LockScreen::Hidden: #[default] Hidden
+plugin::LockScreen::Shown: Shown
+plugin::LockScreen::ShownUnlessUserHidesContent: ShownUnlessUserHidesContent { public_title: Option<&'static str> }
 plugin::MAX_HALF_THREADS: pub const MAX_HALF_THREADS: usize = 8
 plugin::MAX_HELD_CALLS: pub const MAX_HELD_CALLS: usize = 256
 plugin::MAX_PENDING_CALLS: pub const MAX_PENDING_CALLS: usize = 4096
@@ -1223,6 +1228,11 @@ plugin::Outgoing::Call: Call { id: u64, channel: &'static str, method: u32, sens
 plugin::Outgoing::Cancel: Cancel { id: u64, channel: &'static str }
 plugin::Outgoing::Listen: Listen { channel: &'static str }
 plugin::Outgoing::Unlisten: Unlisten { channel: &'static str }
+plugin::OutsideTextError: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum OutsideTextError
+plugin::OutsideTextError: impl fmt::Display for OutsideTextError
+plugin::OutsideTextError: impl std::error::Error for OutsideTextError
+plugin::OutsideTextError::BadCharacter: BadCharacter
+plugin::OutsideTextError::TooLong: TooLong
 plugin::Payload: impl Clone for Payload
 plugin::Payload: impl Deref for Payload
 plugin::Payload: impl Drop for Payload
@@ -1247,6 +1257,7 @@ plugin::PlatformHalf::close: fn close(&self) { .. }
 plugin::PlatformHalf::concurrency: fn concurrency(&self) -> usize { .. }
 plugin::PlatformHalf::listen: fn listen(&self, events: HalfEvents) { .. }
 plugin::PlatformHalf::unlisten: fn unlisten(&self) { .. }
+plugin::PlatformHalf::unrun: fn unrun(&self, call: HalfCall) { .. }
 plugin::PluginBridge: #[derive(Clone)] pub struct PluginBridge { .. }
 plugin::PluginBridge: impl fmt::Debug for PluginBridge
 plugin::PluginBridge::close: pub fn close(&self)
@@ -1305,10 +1316,12 @@ plugin::Writer::u32: pub fn u32(&mut self, v: u32) -> &mut Writer
 plugin::Writer::u64: pub fn u64(&mut self, v: u64) -> &mut Writer
 plugin::Writer::u8: pub fn u8(&mut self, v: u8) -> &mut Writer
 plugin::Zeroizing: pub use zeroize::Zeroizing
+plugin::check_outside_text: pub fn check_outside_text(text: &str, max_bytes: usize) -> Result<(), OutsideTextError>
 plugin::codec: pub mod codec
 plugin::codec::DecodeError: pub use crate::plugin::DecodeError
 plugin::codec::Reader: pub use crate::plugin::Reader
 plugin::codec::Writer: pub use crate::plugin::Writer
+plugin::shows_something: pub fn shows_something(text: &str) -> bool
 plugin::testing: pub mod testing
 plugin::testing::TestNative: pub use crate::plugin::TestNative
 provide: pub fn provide<T: 'static, V: View>(value: T, make: impl FnOnce() -> V) -> impl View

@@ -73,6 +73,7 @@ free_spy::FreeSpy: #[derive(Debug)] pub struct FreeSpy
 free_spy::FreeSpy: unsafe impl GlobalAlloc for FreeSpy
 free_spy::boxed_secret_frees: pub fn boxed_secret_frees() -> u32
 free_spy::watch: pub fn watch<R>(marker: &'static str, f: impl FnOnce() -> R) -> (R, u32)
+free_spy::watch_every_thread: pub fn watch_every_thread<R>(marker: &'static str, f: impl FnOnce() -> R) -> (R, u32)
 heap: pub mod heap
 heap::CountingAllocator: impl std::fmt::Debug for CountingAllocator
 heap::CountingAllocator: pub struct CountingAllocator

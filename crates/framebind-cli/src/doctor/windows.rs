@@ -41,15 +41,14 @@ const VULKAN_VARIABLES: [&str; 5] = [
     "VK_INSTANCE_LAYERS",
 ];
 
-// What the Windows host draws with: Vulkan alone, since its `make_backend` has no Direct3D 11.
-// `tests/pins.rs` fails when that changes; then a missing `d3d11.dll` is worth a warning because
-// the app draws with it, and a missing `vulkan-1.dll` reads "the app draws with Direct3D 11;
-// Vulkan comes with a GPU driver", and a missing driver no longer leaves an app with nothing.
-const DIRECT3D_FOUND: &str = "found, not used: this version's apps draw with Vulkan only";
-const DIRECT3D_MISSING: &str =
-    "d3d11.dll not found, not used: this version's apps draw with Vulkan only";
-const VULKAN_MISSING: &str = "vulkan-1.dll not found: this version's apps draw with Vulkan only, \
-                              which comes with a GPU driver";
+// What the Windows host draws with: Direct3D 11 on the GPU, then Vulkan, then Direct3D 11 on the
+// CPU (WARP), so with Direct3D 11 there no app needs Vulkan. `tests/pins.rs` holds the order.
+const DIRECT3D_MISSING: &str = "d3d11.dll not found: an app draws with Vulkan on this PC";
+const VULKAN_NOT_NEEDED: &str = "not found, not needed: an app draws with Direct3D 11 first";
+const VULKAN_MISSING: &str =
+    "vulkan-1.dll not found, nor d3d11.dll: an app finds nothing to draw with";
+const DRIVERS_NOT_NEEDED: &str =
+    "none in the registry, not needed: an app draws with Direct3D 11 first";
 const DRIVERS_MISSING: &str = "none in the registry, so an app may find nothing to draw with; one \
                                from the Microsoft Store is not looked for";
 
@@ -72,12 +71,13 @@ pub(super) fn rows(
     let run = |program: &Path, words: &[&str]| machine.tool(program, words);
     let registry = Registry::open(machine.system, &run);
     let registry = registry.as_ref().map_err(|why| *why);
+    let direct3d = windows::system_file(machine.system, "d3d11.dll").is_some();
     let mut rows = vec![version_row(registry)];
     rows.extend(build_rows(machine, channel, installed, &host(), registry));
     rows.extend([
-        direct3d_row(machine),
-        runtime_row(machine),
-        drivers_row(registry),
+        direct3d_row(direct3d),
+        runtime_row(machine, direct3d),
+        drivers_row(registry, direct3d),
         variables_row(machine),
         long_paths_row(registry),
         archive_row(machine),
@@ -178,18 +178,20 @@ fn sdk_row(machine: &Machine<'_>, registry: Opened<'_>, processor: Processor) ->
     }
 }
 
-fn direct3d_row(machine: &Machine<'_>) -> Row {
-    if windows::system_file(machine.system, "d3d11.dll").is_some() {
-        Row::ok(Check::Direct3D11, DIRECT3D_FOUND)
+fn direct3d_row(direct3d: bool) -> Row {
+    if direct3d {
+        Row::ok(Check::Direct3D11, "found")
     } else {
         Row::warn(Check::Direct3D11, DIRECT3D_MISSING)
     }
 }
 
 /// `System32` alone, the one folder the app loads it from.
-fn runtime_row(machine: &Machine<'_>) -> Row {
+fn runtime_row(machine: &Machine<'_>, direct3d: bool) -> Row {
     if windows::system_file(machine.system, "vulkan-1.dll").is_some() {
         Row::ok(Check::VulkanRuntime, "found")
+    } else if direct3d {
+        Row::ok(Check::VulkanRuntime, VULKAN_NOT_NEEDED)
     } else {
         Row::warn(Check::VulkanRuntime, VULKAN_MISSING)
     }
@@ -197,10 +199,11 @@ fn runtime_row(machine: &Machine<'_>) -> Row {
 
 /// The registry alone, so a driver that comes as a package of the Microsoft Store, which the loader
 /// finds too, is not counted, and the sentence says so.
-fn drivers_row(registry: Opened<'_>) -> Row {
+fn drivers_row(registry: Opened<'_>, direct3d: bool) -> Row {
     let check = Check::VulkanDrivers;
     match registry.and_then(Registry::vulkan_drivers) {
         Err(why) => Row::warn(check, why),
+        Ok(0) if direct3d => Row::ok(check, DRIVERS_NOT_NEEDED),
         Ok(0) => Row::warn(check, DRIVERS_MISSING),
         Ok(1) => Row::ok(check, "1 driver entry"),
         Ok(count) => Row::ok(check, format!("{count} driver entries")),

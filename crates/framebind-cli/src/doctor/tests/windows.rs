@@ -258,7 +258,7 @@ fn a_healthy_windows_machine_names_what_it_found() {
         "ok   MSVC target: x86_64-pc-windows-msvc\n",
         "ok   C++ build tools: found\n",
         "ok   Windows SDK: 10.0.26100\n",
-        "ok   Direct3D 11: found, not used: this version's apps draw with Vulkan only\n",
+        "ok   Direct3D 11: found\n",
         "ok   Vulkan runtime: found\n",
         "ok   Vulkan drivers: 1 driver entry\n",
         "ok   Vulkan variables: none set\n",
@@ -584,10 +584,10 @@ fn a_missing_sdk_fails() {
 }
 
 #[test]
-fn the_direct3d_row_says_it_is_not_used() {
+fn without_direct3d_an_app_draws_with_vulkan() {
     let mut machine = windows();
     machine.fake.remove(&system32("d3d11.dll"));
-    let found = "d3d11.dll not found, not used: this version's apps draw with Vulkan only";
+    let found = "d3d11.dll not found: an app draws with Vulkan on this PC";
     assert_warns(&machine, Check::Direct3D11, found);
 }
 
@@ -595,6 +595,7 @@ fn the_direct3d_row_says_it_is_not_used() {
 fn vulkan_is_looked_for_in_system32_only() {
     let mut machine = windows();
     machine.fake.remove(&system32("vulkan-1.dll"));
+    machine.fake.remove(&system32("d3d11.dll"));
     for folder in [
         machine.tools_bin.clone(),
         PathBuf::from(r"C:\work"),
@@ -605,9 +606,28 @@ fn vulkan_is_looked_for_in_system32_only() {
     assert_warns(
         &machine,
         Check::VulkanRuntime,
-        "vulkan-1.dll not found: this version's apps draw with Vulkan only, which comes with a \
-         GPU driver",
+        "vulkan-1.dll not found, nor d3d11.dll: an app finds nothing to draw with",
     );
+}
+
+/// A PC whose GPU has no Vulkan driver is an ordinary one.
+#[test]
+fn with_direct3d_no_vulkan_is_needed() {
+    let mut machine = without_drivers();
+    machine.fake.remove(&system32("vulkan-1.dll"));
+    for (check, found) in [
+        (
+            Check::VulkanRuntime,
+            "not found, not needed: an app draws with Direct3D 11 first",
+        ),
+        (
+            Check::VulkanDrivers,
+            "none in the registry, not needed: an app draws with Direct3D 11 first",
+        ),
+    ] {
+        let row = row(&machine, check);
+        assert_eq!((row.level, row.found.as_str()), (Level::Ok, found));
+    }
 }
 
 #[test]
@@ -644,6 +664,7 @@ fn no_driver_in_any_place_warns() {
     let none = "none in the registry, so an app may find nothing to draw with; one from the \
                 Microsoft Store is not looked for";
     let mut machine = without_drivers();
+    machine.fake.remove(&system32("d3d11.dll"));
     assert_warns(&machine, Check::VulkanDrivers, none);
     // Turned off, and for 32-bit programs.
     let off = r"C:\off.json    REG_DWORD    0x1";

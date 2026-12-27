@@ -89,7 +89,7 @@ struct PoolState {
 }
 
 /// A call waiting for a thread. Its payload is wiped when it drops unrun, whatever its flag.
-struct Queued {
+pub(super) struct Queued {
     id: u64,
     method: u32,
     payload: Vec<u8>,
@@ -100,6 +100,14 @@ impl Drop for Queued {
     fn drop(&mut self) {
         self.payload.zeroize();
     }
+}
+
+/// What a pool had when it closed.
+pub(super) struct Closed {
+    /// The running calls, in order, whose `cancel` the half is owed.
+    pub(super) running: Vec<u64>,
+    /// The calls no thread took, in the order they came, whose `unrun` the half is owed.
+    pub(super) queued: VecDeque<Queued>,
 }
 
 /// What a cancel found.
@@ -277,11 +285,10 @@ impl Pool {
         }
     }
 
-    /// Refuses every later call, drops the queued calls here (wiped; the bridge ended them),
-    /// sets every running call's flag and empties the table, and wakes every idle thread,
-    /// which then ends. Returns the ids of the running calls, in order, whose `cancel` the
-    /// half is owed. It waits for no thread.
-    pub(super) fn close(&self) -> Vec<u64> {
+    /// Refuses every later call, sets the flag of every running and every queued call and empties
+    /// the table, and wakes every idle thread, which then ends. Returns the calls it had, which the
+    /// bridge ended. It waits for no thread.
+    pub(super) fn close(&self) -> Closed {
         let (queued, mut running) = {
             let mut state = self.shared.lock();
             state.closed = true;
@@ -297,9 +304,17 @@ impl Pool {
             (std::mem::take(&mut state.queue), running)
         };
         self.shared.work.notify_all();
-        drop(queued);
+        for call in &queued {
+            call.cancelled.store(true, Ordering::SeqCst);
+        }
         running.sort_unstable();
-        running
+        Closed { running, queued }
+    }
+
+    /// Tells the half that `queued`, which its close returned, never runs.
+    pub(super) fn hand_over_unrun(&self, queued: Queued) -> impl FnOnce() + Send + 'static {
+        let shared = Arc::clone(&self.shared);
+        move || shared.half.unrun(shared.half_call(queued))
     }
 }
 
@@ -374,21 +389,24 @@ impl PoolShared {
     /// call to the half. A panic drops the call during the unwind, so its reply answers
     /// `HALF_FAILED_CODE` ("panicked"); the payload is dropped inside a second
     /// `catch_unwind`, and the thread goes on to the next call.
-    fn run(&self, mut queued: Queued) {
-        let id = queued.id;
+    fn run(&self, queued: Queued) {
+        let call = self.half_call(queued);
+        let half = &self.half;
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(move || half.call(call))) {
+            drop_panic_payload(panic);
+        }
+    }
+
+    /// The call as the half gets it, with this pool's answer.
+    fn half_call(&self, mut queued: Queued) -> HalfCall {
         let reply = HalfReply::new(
-            id,
+            queued.id,
             self.sensitive,
             Arc::clone(&queued.cancelled),
             Arc::clone(&self.answer),
         );
         let payload = std::mem::take(&mut queued.payload);
-        let call = HalfCall::new(id, queued.method, self.sensitive, payload, reply);
-        drop(queued);
-        let half = &self.half;
-        if let Err(panic) = catch_unwind(AssertUnwindSafe(move || half.call(call))) {
-            drop_panic_payload(panic);
-        }
+        HalfCall::new(queued.id, queued.method, self.sensitive, payload, reply)
     }
 
     /// The host's end of one reply: the call leaves the table, then the reply goes to the

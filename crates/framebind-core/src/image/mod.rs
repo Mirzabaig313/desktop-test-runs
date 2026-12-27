@@ -162,8 +162,9 @@ pub trait ImageDecoder: Send + Sync {
     ) -> Result<DecodedImage, ImageError>;
 }
 
-/// Reads the app's bundled assets (the APK's `assets/` folder, an Apple bundle's assets). A
-/// host installs one with [`App::set_asset_reader`](crate::App::set_asset_reader).
+/// Reads the app's own assets (the APK's `assets/` folder, an Apple bundle's assets, the folder
+/// of a Linux or Windows program). A host installs one with
+/// [`App::set_asset_reader`](crate::App::set_asset_reader).
 pub trait AssetReader: Send + Sync {
     /// The asset's bytes, at most `max_bytes` of them. The reader checks `cancel` between its
     /// steps, as [`ImageDecoder`] does.

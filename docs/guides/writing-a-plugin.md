@@ -259,7 +259,7 @@ The app adds one line: `AppConfig::new(root).platform_half(EchoHalf)`.
 - **Cancel.** A call cancelled while it waits for a thread never reaches the half. Once it runs, its `HalfReply` answers nothing and `cancel(id)` runs on the control thread; check `HalfCall::is_cancelled` in long work.
 - **Sensitive payloads.** On a sensitive channel the call's payload is wiped when the `HalfCall` drops, answers or hands its reply on; `take_payload` takes it out in a `Zeroizing<Vec<u8>>`, which wipes it when it drops. A copy the half makes is the half's to wipe.
 - **Registration.** At most `MAX_PLATFORM_HALVES` (32) halves per app, one per channel name, each with a `concurrency()` of 1 to 8. The host refuses the rest when it starts, logging a fixed line with no channel name (`plugin_half_refused=too_many`, `duplicate` or `concurrency`, or `panicked` for a half whose `channel()` or `concurrency()` panics), and their channels answer as channels with no half.
-- **Close.** When the host goes, the calls still queued are dropped, each running call's `cancel(id)` runs, then `close()`, once. A running `call` keeps its thread until it returns, and its reply is dropped. On Windows, Linux and the Mac the process ends soon after, and the host waits for the `close()` calls, at most 500 ms for all halves of the app together: they run on one thread, in the order the app registered the halves, so a slow one uses up the time of those behind it. What a half shows outside the app's window has to be gone before its `close` returns. The host writes `plugin_half_close=late` when the time ran out and `plugin_half_close=refused` when the system gave it no thread and no `close` ran. Android, the iPhone and Mac Catalyst wait for nothing. No `close` runs in a process that is killed or that a signal ends.
+- **Close.** When the host goes, each running call's `cancel(id)` runs, then `unrun(call)` for each call that still waited for a thread, then `close()`, once. By default `unrun` drops the call. A half that takes something off the screen overrides it: it notes there what the app asked for, and does it at its `close`, or an app that locks and quits leaves its text behind. A running `call` keeps its thread until it returns, and its reply is dropped. On Windows, Linux and the Mac the process ends soon after, and the host waits for the `close()` calls, at most 500 ms for all halves of the app together: they run on one thread, in the order the app registered the halves, so a slow one uses up the time of those behind it. What a half shows outside the app's window has to be gone before its `close` returns. The host writes `plugin_half_close=late` when the time ran out and `plugin_half_close=refused` when the system gave it no thread and no `close` ran. Android, the iPhone and Mac Catalyst wait for nothing. No `close` runs in a process that is killed or that a signal ends.
 - **Tests.** Tie the half's channel to the Rust half's: `CHANNEL.name()`, `CHANNEL.is_sensitive()` and `CHANNEL.message_limit()`, or one shared `const` as above.
 
 #### The demo's halves in Rust
@@ -294,7 +294,7 @@ impl DemoSource for MyPlatform {
 // In the app's config: `.platform_half(DemoEngine::new(MyPlatform))`.
 ```
 
-Two rules of the engine hold for any half. It calls its source, a reply and the event sender with none of its locks held, since each may run code that takes one. And a hook only signals: `cancel`, `listen`, `unlisten` and `close` of every half share one thread, so the waiting is done on the call's own thread; the demo's `listen`, `unlisten` and `close` wait only for a tick being sent, so none of an earlier listen goes out after them. Its tests ([`platform/tests.rs`](../../plugins/demo/rust/src/platform/tests.rs)) run it under `framebind_test::plugin::half::HalfDriver` with a fake source and a clock the test moves.
+Two rules of the engine hold for any half. It calls its source, a reply and the event sender with none of its locks held, since each may run code that takes one. And a hook only signals: `cancel`, `listen`, `unlisten`, `unrun` and `close` of every half share one thread, so the waiting is done on the call's own thread; the demo's `listen`, `unlisten` and `close` wait only for a tick being sent, so none of an earlier listen goes out after them. Its tests ([`platform/tests.rs`](../../plugins/demo/rust/src/platform/tests.rs)) run it under `framebind_test::plugin::half::HalfDriver` with a fake source and a clock the test moves.
 
 ## 5. Worked example: a battery plugin
 
@@ -679,6 +679,13 @@ Kotlin:
 - **Say on both sides that a channel carries secrets** (`Channel::secret`, `sensitive = true`), write secrets with `Writer::sensitive()`, and do not copy a secret `Payload` into a `Vec` or `String` you keep.
 - **Least privilege.** Request only the Android permissions the feature needs, at the moment it needs them, through `PluginHost.requestPermissionState` (section 10) or `requestPermission`. A new permission needs a `permission.*` key in the app's `framebind-app.properties`.
 - **Cap what you send.** Choose a small `max_message` and cap strings on the Kotlin side so a reply never fails the Rust checks (the demo cuts each string to 256 UTF-8 bytes).
+
+### Text that leaves the app
+
+A plugin that hands text to the system (a notification, a live status) puts it outside the app, where the lock screen, other apps and the system's own history can show it. The docs of each such field say so, and say never to put secret or private data in it.
+
+- **Check each text on both sides:** in Rust, `framebind_core::plugin::check_outside_text(text, max_bytes)` before the text is sent, and the same rule in the platform half after it is read. A title also needs `shows_something`. The refused characters are listed in `plugins/outside-text-vectors.txt`.
+- **Take a `LockScreen`** (`framebind_core::plugin::LockScreen`) and leave its default, `Hidden`. Say in the plugin's docs what each mode does on each system. The enum may grow, so a `match` on it has a last arm, which does what `Hidden` does.
 
 ## 8. Testing the Rust half with `TestNative`
 

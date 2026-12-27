@@ -99,6 +99,11 @@ impl PlatformHalf for Scripted {
         );
     }
 
+    fn unrun(&self, call: HalfCall) {
+        self.note(&format!("unrun {}", call.id()));
+        call.reply(Ok(Vec::new()));
+    }
+
     fn close(&self) {
         self.note("close");
     }
@@ -392,14 +397,16 @@ fn close_ends_every_pending_call() {
         assert_eq!(call.answer(), Err(PluginError::HostGone));
     }
     rig.driver.wait_for_hooks();
+    assert_eq!(queued.try_answer(), None, "no second answer");
     assert_eq!(
         rig.entries(),
         [
             format!("cancel {}", kept.id()),
             format!("cancel {}", parked.id()),
+            format!("unrun {}", queued.id()),
             "close".to_owned()
         ],
-        "one close, after the running calls' cancels"
+        "one close, after the running calls' cancels and the call that never ran"
     );
     rig.go.send(()).expect("the parked call waits");
     rig.driver.wait_for_calls();

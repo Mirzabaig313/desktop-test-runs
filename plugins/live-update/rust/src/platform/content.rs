@@ -7,8 +7,10 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use framebind_core::plugin::LockScreen;
+
 use crate::limits::{COUNTDOWN_GRACE_MS, DEFAULT_STALE_AFTER_MS};
-use crate::{LiveContent, LockScreen, Progress};
+use crate::{LiveContent, Progress};
 
 /// What a [`LiveSurface`](super::LiveSurface) posts for one live update. Every rule of
 /// [`LiveContent`](crate::LiveContent) holds for it.
@@ -110,6 +112,8 @@ impl LiveContent {
                     PostedLockScreen::ShownUnlessUserHidesContent { public_title }
                 }
                 LockScreen::Shown => PostedLockScreen::Shown,
+                // A mode this crate does not know shows nothing it was not asked to show.
+                _ => PostedLockScreen::Hidden,
             },
             stale_after_ms: self.stale_after_ms,
         }

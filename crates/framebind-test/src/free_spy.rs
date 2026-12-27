@@ -23,13 +23,16 @@
 //! A reallocation is a new block, a copy and a free of the old block, so a growing buffer always
 //! frees its old bytes, whatever the system allocator would have done in place. A new block is
 //! zeroed, so a leftover of an earlier block is never counted. Watching is per
-//! thread, like [`heap`](crate::heap). A binary holds one global allocator, so a test binary
-//! installs this one, or a counting allocator that wraps it and passes every call on to it (as
-//! `framebind-linux`'s tests wrap it in `framebind_host::testing::heap::Counting`).
+//! thread, like [`heap`](crate::heap); [`watch_every_thread`] is for code with threads of its own.
+//! A binary holds one global allocator, so a test binary installs this one, or a counting allocator
+//! that wraps it and passes every call on to it (as `framebind-linux`'s tests wrap it in
+//! `framebind_host::testing::heap::Counting`).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 thread_local! {
     /// The marker bytes while this thread watches, else empty. Const-initialised and without a
@@ -38,6 +41,11 @@ thread_local! {
     /// The blocks freed with the marker in them since `watch` began.
     static LEAKS: Cell<u32> = const { Cell::new(0) };
 }
+
+/// The marker that every thread looks for, during [`watch_every_thread`]; null for none.
+static SHARED: AtomicPtr<&'static str> = AtomicPtr::new(std::ptr::null_mut());
+/// The blocks that any thread freed with it.
+static SHARED_LEAKS: AtomicU32 = AtomicU32::new(0);
 
 /// A global allocator that wraps the system's and, while [`watch`] runs on the calling thread,
 /// scans each block freed for the marker text.
@@ -50,6 +58,8 @@ pub struct FreeSpy;
 ///
 /// `ptr` must point to `size` readable bytes.
 unsafe fn scan(ptr: *const u8, size: usize) {
+    // SAFETY: the caller says `ptr` points to `size` readable bytes.
+    unsafe { scan_for_every_thread(ptr, size) };
     let Ok(marker) = MARKER.try_with(Cell::get) else {
         return;
     };
@@ -61,6 +71,30 @@ unsafe fn scan(ptr: *const u8, size: usize) {
     let block = unsafe { std::slice::from_raw_parts(ptr, size) };
     if block.windows(marker.len()).any(|w| w == marker) {
         let _ = LEAKS.try_with(|n| n.set(n.get() + 1));
+    }
+}
+
+/// As [`scan`], for the marker that every thread looks for.
+///
+/// # Safety
+///
+/// `ptr` must point to `size` readable bytes.
+unsafe fn scan_for_every_thread(ptr: *const u8, size: usize) {
+    let shared = SHARED.load(Ordering::Acquire);
+    if shared.is_null() {
+        return;
+    }
+    // SAFETY: `watch_every_thread` stores nothing else than a box that it leaked, so what is not
+    // null points to a text that is never freed.
+    let marker = unsafe { *shared }.as_bytes();
+    if size < marker.len() {
+        return;
+    }
+    // SAFETY: the caller says `ptr` points to `size` readable bytes, and nothing writes the block
+    // while this shared slice lives.
+    let block = unsafe { std::slice::from_raw_parts(ptr, size) };
+    if block.windows(marker.len()).any(|window| window == marker) {
+        SHARED_LEAKS.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -148,6 +182,37 @@ pub fn watch<R>(marker: &'static str, f: impl FnOnce() -> R) -> (R, u32) {
         "FreeSpy is not this test binary's global allocator"
     );
     run(marker, f)
+}
+
+/// As [`watch`], for the blocks that every thread of the test binary frees: for code that hands a
+/// text to a thread of its own. `f` returns once those threads are done with the text.
+///
+/// Its calls take turns. A test beside it that frees the same marker is counted too, so each has a
+/// marker of its own. Each call leaks two words.
+///
+/// # Panics
+///
+/// As [`watch`].
+pub fn watch_every_thread<R>(marker: &'static str, f: impl FnOnce() -> R) -> (R, u32) {
+    /// Ends the watch when dropped, so a panic in the watched code leaves none on.
+    struct Ends;
+
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            SHARED.store(std::ptr::null_mut(), Ordering::SeqCst);
+        }
+    }
+
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    // Checks the marker and the allocator.
+    let ((), _) = watch(marker, || {});
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    SHARED_LEAKS.store(0, Ordering::SeqCst);
+    let ends = Ends;
+    SHARED.store(Box::into_raw(Box::new(marker)), Ordering::SeqCst);
+    let value = f();
+    drop(ends);
+    (value, SHARED_LEAKS.load(Ordering::SeqCst))
 }
 
 /// The 32 bytes the probe of [`boxed_secret_frees`] puts in its block: two words of lower-case

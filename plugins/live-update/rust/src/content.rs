@@ -6,6 +6,7 @@
 use std::fmt;
 
 use framebind_core::Rgba;
+use framebind_core::plugin::LockScreen;
 
 use crate::limits::DEFAULT_STALE_AFTER_MS;
 
@@ -145,84 +146,6 @@ pub struct Point {
     pub position: u32,
     /// The colour of the mark.
     pub color: Rgba,
-}
-
-/// What the lock screen shows of a live update.
-///
-/// Android shows the full notification on the lock screen unless the user turned on "hide
-/// sensitive content", so a mode other than [`Hidden`](LockScreen::Hidden) puts the app's text on
-/// a screen that anyone near the phone can read.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum LockScreen {
-    /// On Android, nothing on a secure lock screen and while the screen is shared
-    /// (`VISIBILITY_SECRET`). The default.
-    ///
-    /// On a platform with no certain way to keep one live update off the lock screen, the title
-    /// can show there, and the progress where the platform draws one. There the plugin posts the
-    /// title and the progress only, and never the text, the chip text or the countdown, on the
-    /// unlocked screen either. A title that must not show on a locked screen does not go in a live
-    /// update on such a platform.
-    ///
-    /// The iPhone, Mac Catalyst and the Mac are such platforms: Apple has no way to keep one
-    /// notification or Live Activity off the lock screen. A Live Activity draws the progress, a
-    /// notification does not.
-    ///
-    /// Linux is such a platform too: the desktop portal has a hint that asks to keep a notification
-    /// off the lock screen, which the desktop may ignore. The plugin sets it, and the notification
-    /// draws no progress. GNOME keeps the title on the disk, unencrypted, until the live update
-    /// ends: after the app was killed it is shown again at the next login.
-    ///
-    /// On Windows nothing reaches the lock screen: no balloon is raised. The title is in the
-    /// tooltip of an icon in the notification area and the progress on the taskbar's button, both on
-    /// the desktop, in whose place a locked session shows another.
-    #[default]
-    Hidden,
-    /// Everything, unless the user turned on "hide sensitive content"; then the app's icon and
-    /// name, and `public_title` when given (Android's `VISIBILITY_PRIVATE` with a public
-    /// version). No text, chip text or progress reaches the public version. On a platform where the
-    /// setting is a hint that the desktop may ignore, a locked screen can show everything.
-    ///
-    /// On an iPhone the Lock Screen's view of a Live Activity shows `public_title`, or the app's
-    /// name, alone, whatever the user's settings are; the smallest view, which StandBy draws on the
-    /// Lock Screen, shows the app's icon alone; and no view shows the countdown. A notification
-    /// on Apple systems shows the title and the text, the user's "Show Previews" setting decides what
-    /// a locked screen shows of them, and `public_title` is not used.
-    ///
-    /// On Linux the notification shows the title and the text, with the portal's hint to hide the
-    /// content on a locked screen, and `public_title` is not used. GNOME keeps both on the disk, as
-    /// for [`Hidden`](LockScreen::Hidden).
-    ///
-    /// On Windows 11 a balloon shows `public_title`, or the name of the app's program file, alone,
-    /// whatever the user's settings are. Windows 10 gets no balloon, since it would keep one after
-    /// the live update's end. The title and the progress are on the desktop, as for
-    /// [`Hidden`](LockScreen::Hidden).
-    ShownUnlessUserHidesContent {
-        /// The title of the public version. A `&'static str` is a literal compiled into the app,
-        /// so no user data reaches it; a table loaded at run time cannot be used without a
-        /// deliberate `String::leak`. At most `MAX_TITLE_BYTES` bytes. This text leaves the app:
-        /// it is shown outside the app and read by apps with notification access. Never put
-        /// secret or private data in it.
-        public_title: Option<&'static str>,
-    },
-    /// Everything (Android's `VISIBILITY_PUBLIC`). On Windows 11 a balloon shows the name of the app's
-    /// program file, which a locked screen may show too, and never the title or the text; Windows 10
-    /// gets no balloon.
-    Shown,
-}
-
-/// Shows the mode and the length of a public title, never the title.
-impl fmt::Debug for LockScreen {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LockScreen::Hidden => f.write_str("Hidden"),
-            LockScreen::ShownUnlessUserHidesContent { public_title } => f
-                .debug_struct("ShownUnlessUserHidesContent")
-                .field("public_title_len", &public_title.map(str::len))
-                .finish(),
-            LockScreen::Shown => f.write_str("Shown"),
-        }
-    }
 }
 
 impl fmt::Debug for Segment {
