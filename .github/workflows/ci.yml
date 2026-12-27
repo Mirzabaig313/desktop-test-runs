@@ -528,7 +528,6 @@ jobs:
 
   mac:
     name: Mac tests
-    needs: quick
     # macOS 27 on Apple silicon with Xcode 27: the system the recorded values come from.
     # `xcode-27` is GitHub's own label for that machine.
     runs-on: xcode-27
@@ -552,7 +551,6 @@ jobs:
 
   mac-build:
     name: iPhone, Mac and Catalyst builds
-    needs: quick
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
