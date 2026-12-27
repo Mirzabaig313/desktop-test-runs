@@ -5,10 +5,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use framebind_portal::Connection;
 use framebind_portal::PORTAL_PATH;
-use zbus::Variant;
+use zbus::Connection;
 use zbus::message::Message;
+use zbus::zvariant::Value;
 
 use super::super::NETWORK_MONITOR;
 use super::fixture::{LONG, Peer, PortalService, TestBus, bounded, lock};
@@ -35,7 +35,7 @@ pub(super) fn signal_change_as(peer: &Peer) {
 #[derive(Clone)]
 pub(super) enum Answer {
     /// `a{sv}`.
-    Status(Vec<(&'static str, Variant<'static>)>),
+    Status(Vec<(&'static str, Value<'static>)>),
     Bool(bool),
     U32(u32),
     Text(&'static str),
@@ -51,9 +51,9 @@ pub(super) enum Answer {
 /// A whole `GetStatus` answer.
 pub(super) fn full_status(available: bool, metered: bool, connectivity: u32) -> Answer {
     Answer::Status(vec![
-        ("available", Variant::Bool(available)),
-        ("metered", Variant::Bool(metered)),
-        ("connectivity", Variant::U32(connectivity)),
+        ("available", Value::Bool(available)),
+        ("metered", Value::Bool(metered)),
+        ("connectivity", Value::U32(connectivity)),
     ])
 }
 
@@ -182,7 +182,7 @@ async fn send(connection: &Connection, message: &Message, answer: Answer) {
     let header = message.header();
     let sent = match answer {
         Answer::Status(status) => {
-            let status: HashMap<&str, Variant<'_>> = status.into_iter().collect();
+            let status: HashMap<&str, Value<'_>> = status.into_iter().collect();
             connection.reply(&header, &status).await
         }
         Answer::Bool(value) => connection.reply(&header, &value).await,

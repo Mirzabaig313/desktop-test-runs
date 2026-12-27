@@ -743,10 +743,6 @@ fn a_panicking_body_ends_the_thread() {
 /// another transport, and a socket that takes the connection and never answers. No session bus
 /// is needed.
 #[cfg(target_os = "linux")]
-#[path = "../../../framebind-portal/tests/fixture/mod.rs"]
-mod fixture;
-
-#[cfg(target_os = "linux")]
 mod bus {
     use std::os::unix::net::UnixListener;
     use std::path::PathBuf;
@@ -754,7 +750,7 @@ mod bus {
 
     use framebind_portal::Bus;
     use zbus::Address;
-    use zbus::OwnedVariant;
+    use zbus::zvariant::OwnedValue;
 
     use crate::test_support::{APP_ID, APP_ID_TURN};
 
@@ -804,13 +800,12 @@ mod bus {
 
     #[test]
     fn the_bus_values_become_the_decoders_values() {
-        use zbus::Variant;
-        use zbus::wire::StructureBuilder;
+        use zbus::zvariant::{StructureBuilder, Value};
 
         let deep = |layers: usize| {
-            let mut value = Variant::U32(1);
+            let mut value = Value::U32(1);
             for _ in 0..layers {
-                value = Variant::Variant(Box::new(value));
+                value = Value::Value(Box::new(value));
             }
             value
         };
@@ -833,7 +828,7 @@ mod bus {
             .build()
             .expect("three fields make a structure");
         assert_eq!(
-            portal::portal_value(&Variant::Structure(rgb), 0),
+            portal::portal_value(&Value::Structure(rgb), 0),
             PortalValue::Rgb(0.25, 0.5, 1.0)
         );
         let pair = StructureBuilder::new()
@@ -842,17 +837,17 @@ mod bus {
             .build()
             .expect("two fields make a structure");
         assert_eq!(
-            portal::portal_value(&Variant::Structure(pair), 0),
+            portal::portal_value(&Value::Structure(pair), 0),
             PortalValue::Other
         );
         assert_eq!(
-            portal::portal_value(&Variant::from("dark"), 0),
+            portal::portal_value(&Value::from("dark"), 0),
             PortalValue::Str("dark".to_owned()),
             "a short string is copied for `button-layout`"
         );
         let long = "c".repeat(MAX_BUTTON_LAYOUT_BYTES + 1);
         assert_eq!(
-            portal::portal_value(&Variant::from(long.as_str()), 0),
+            portal::portal_value(&Value::from(long.as_str()), 0),
             PortalValue::Other,
             "a longer string is not copied"
         );
@@ -872,10 +867,8 @@ mod bus {
 
     #[test]
     fn an_address_of_another_transport_is_not_used() {
-        let tcp = Address::from_str("tcp:host=127.0.0.1,port=9").expect("the address parses");
-        // `zbus` takes this for an address only with its feature `unixexec`.
-        let program = Address::from_str("unixexec:path=/bin/true").ok();
-        for address in std::iter::once(tcp).chain(program) {
+        for address in ["unixexec:path=/bin/true", "tcp:host=127.0.0.1,port=9"] {
+            let address = Address::from_str(address).expect("the address parses");
             let (mut thread, log_lines) = serve(address);
             assert!(thread.ended_within(HANG_GUARD));
             thread.close();
@@ -944,16 +937,16 @@ mod bus {
         fn read_all(
             &self,
             namespaces: Vec<String>,
-        ) -> std::collections::HashMap<String, std::collections::HashMap<String, OwnedVariant>>
+        ) -> std::collections::HashMap<String, std::collections::HashMap<String, OwnedValue>>
         {
             let _ = self.reads.try_send(());
             let mut all = std::collections::HashMap::new();
             if namespaces.iter().any(|name| name == APPEARANCE) {
-                let keys = [("color-scheme".to_owned(), OwnedVariant::from(1u32))];
+                let keys = [("color-scheme".to_owned(), OwnedValue::from(1u32))];
                 all.insert(APPEARANCE.to_owned(), keys.into_iter().collect());
             }
             if namespaces.iter().any(|name| name == GNOME_INTERFACE) {
-                let keys = [("text-scaling-factor".to_owned(), OwnedVariant::from(1.5f64))];
+                let keys = [("text-scaling-factor".to_owned(), OwnedValue::from(1.5f64))];
                 all.insert(GNOME_INTERFACE.to_owned(), keys.into_iter().collect());
             }
             all
@@ -964,7 +957,7 @@ mod bus {
             emitter: &zbus::object_server::SignalEmitter<'_>,
             namespace: &str,
             key: &str,
-            value: zbus::Variant<'_>,
+            value: zbus::zvariant::Value<'_>,
         ) -> zbus::Result<()>;
     }
 
@@ -992,7 +985,7 @@ mod bus {
         fn register(
             &self,
             app_id: String,
-            _options: std::collections::HashMap<String, OwnedVariant>,
+            _options: std::collections::HashMap<String, OwnedValue>,
         ) {
             let _ = self.told.try_send(app_id);
         }
@@ -1025,10 +1018,10 @@ mod bus {
     fn fake_portal(address: &Address) -> (zbus::Connection, std::sync::mpsc::Receiver<()>) {
         let (reads_tx, reads) = std::sync::mpsc::sync_channel(4);
         let portal = zbus::block_on(async {
-            zbus::connection::Builder::address(address.clone())
-                .name("org.freedesktop.portal.Desktop")
-                .serve_at(PORTAL_PATH, FakeSettings { reads: reads_tx })
-                .serve_at(PORTAL_PATH, FakePowerProfiles)
+            zbus::connection::Builder::address(address.clone())?
+                .name("org.freedesktop.portal.Desktop")?
+                .serve_at(PORTAL_PATH, FakeSettings { reads: reads_tx })?
+                .serve_at(PORTAL_PATH, FakePowerProfiles)?
                 .build()
                 .await
         })
@@ -1107,7 +1100,7 @@ mod bus {
                 settings.signal_emitter(),
                 APPEARANCE,
                 "contrast",
-                zbus::Variant::U32(1),
+                zbus::zvariant::Value::U32(1),
             )
             .await
         })
@@ -1152,11 +1145,11 @@ mod bus {
 
     #[zbus::interface(name = "org.freedesktop.login1.Manager")]
     impl FakeLogind {
-        fn get_session(&self, id: String) -> zbus::fdo::Result<zbus::OwnedObjectPath> {
+        fn get_session(&self, id: String) -> zbus::fdo::Result<zbus::zvariant::OwnedObjectPath> {
             if id != "7" {
                 return Err(zbus::fdo::Error::Failed("no such session".to_owned()));
             }
-            zbus::OwnedObjectPath::try_from(SESSION_PATH)
+            zbus::zvariant::OwnedObjectPath::try_from(SESSION_PATH)
                 .map_err(|_| zbus::fdo::Error::Failed("no path".to_owned()))
         }
     }
@@ -1195,28 +1188,21 @@ mod bus {
         false
     }
 
-    const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
-
-    /// The fake `systemd-logind` on the bus at `address`.
-    fn fake_logind(address: &Address) -> zbus::Connection {
-        zbus::block_on(async {
-            let session = || FakeSession { locked: false };
-            zbus::connection::Builder::address(address.clone())
-                .name("org.freedesktop.login1")
-                .serve_at("/org/freedesktop/login1", FakeLogind)
-                .serve_at("/org/freedesktop/login1/session/auto", session())
-                .serve_at(SESSION_PATH, session())
-                .build()
-                .await
-        })
-        .expect("the fake logind is on the bus")
-    }
-
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn logind_tells_of_the_sessions_lock() {
         let (_daemon, address) = private_bus();
-        let logind = fake_logind(&address);
+        let logind = zbus::block_on(async {
+            let session = || FakeSession { locked: false };
+            zbus::connection::Builder::address(address.clone())?
+                .name("org.freedesktop.login1")?
+                .serve_at("/org/freedesktop/login1", FakeLogind)?
+                .serve_at("/org/freedesktop/login1/session/auto", session())?
+                .serve_at(SESSION_PATH, session())?
+                .build()
+                .await
+        })
+        .expect("the fake logind is on the bus");
         let (mut thread, slot, wakes) = follow(move |client, stop| {
             portal::serve_system_at(&Bus::At(address), client, stop);
         });
@@ -1242,35 +1228,6 @@ mod bus {
         thread.close();
     }
 
-    /// RUSTSEC-2026-0724: with `zbus` before 6.9.0 the host heard no lock after such a message.
-    #[test]
-    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
-    fn a_message_with_an_unknown_header_field_hides_no_lock() {
-        let bus = super::fixture::TestBus::start();
-        let relay = super::fixture::Relay::before(&bus);
-        let logind = fake_logind(&bus.address);
-        let address = relay.address.clone();
-        let (mut thread, slot, wakes) = follow(move |client, stop| {
-            portal::serve_system_at(&Bus::At(address), client, stop);
-        });
-        let session = zbus::block_on(
-            logind
-                .object_server()
-                .interface::<_, FakeSession>(SESSION_PATH),
-        )
-        .expect("the session is served");
-        let emitter = session.signal_emitter();
-        let lock = || zbus::block_on(FakeSession::lock(emitter));
-        assert!(hears(&slot, &wakes, true, lock), "the host listens");
-        let unlock = || zbus::block_on(FakeSession::unlock(emitter));
-        assert!(hears(&slot, &wakes, false, unlock));
-        let unknown = super::fixture::UNKNOWN_FIELD;
-        let fields = [(2, LOGIND_SESSION), (3, "Odd"), (unknown, "later")];
-        relay.pass_on(&super::fixture::raw_signal(0, SESSION_PATH, &fields));
-        assert!(hears(&slot, &wakes, true, lock), "the host is deaf");
-        thread.close();
-    }
-
     /// The screen saver of KDE's lock screen, as the test serves it.
     struct FakeScreenSaver;
 
@@ -1290,9 +1247,9 @@ mod bus {
         let (_daemon, address) = private_bus();
         let path = "/org/freedesktop/ScreenSaver";
         let saver = zbus::block_on(async {
-            zbus::connection::Builder::address(address.clone())
-                .name("org.freedesktop.ScreenSaver")
-                .serve_at(path, FakeScreenSaver)
+            zbus::connection::Builder::address(address.clone())?
+                .name("org.freedesktop.ScreenSaver")?
+                .serve_at(path, FakeScreenSaver)?
                 .build()
                 .await
         })

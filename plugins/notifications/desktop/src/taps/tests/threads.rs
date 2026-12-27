@@ -361,7 +361,7 @@ fn a_stop_ends_the_wait_of_a_post() {
 #[test]
 fn a_stop_is_looked_at_first() {
     let folder = TestFolder::new("stop");
-    let address = addresses_of_no_bus(&folder).swap_remove(0);
+    let [address, ..] = addresses_of_no_bus(&folder);
     let taps = taps_on(Bus::At(address), 1_000, false);
     assert_eq!(taps.shared.until_stopped(async { 7 }), Err(End::Stopped));
 }

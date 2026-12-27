@@ -219,6 +219,8 @@ jobs:
           dev.framebind.plugin.connectivity.ConnectivityPlugin
           dev.framebind.plugin.filepicker.FilePickerPlugin
           dev.framebind.plugin.https.HttpsPlugin
+          dev.framebind.plugin.notifications.NotificationsPlugin
+          dev.framebind.plugin.securestore.SecureStorePlugin
 
       - name: Keep the release APK, for a try on a phone
         # actions/upload-artifact v7.0.2
@@ -265,7 +267,7 @@ jobs:
         run: .github/exit-test/app.sh linux
 
       - &desktop-plugins
-        name: Add the published plugins and register the lines the tool prints
+        name: Add the published plugins, with the lines of the tool and the READMEs
         id: plugins
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: .github/exit-test/app.sh plugins desktop
@@ -394,7 +396,7 @@ jobs:
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: .github/exit-test/app.sh mac
 
-      - name: Add the published plugins and register the lines the tool prints
+      - name: Add the published plugins, with the lines of the tool and the READMEs
         id: plugins
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: .github/exit-test/app.sh plugins apple

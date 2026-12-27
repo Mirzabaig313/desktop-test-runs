@@ -5,8 +5,8 @@
 //! The thread (Linux only, `portal`) connects to the session bus, reads the portal's keys
 //! ([`settings::PORTAL_KEYS`]) and the power-saver property, then follows `SettingChanged` and
 //! the property's changes. Beside that it follows who says that the session is locked ([`locks`]),
-//! on the session bus and on a connection to the system bus (Linux only, `session`). It runs its connections
-//! itself, inside `framebind_portal::block_on`, with no thread of `zbus`'s, and every wait but the end of its connection races the host's
+//! on the session bus and on a connection to the system bus (Linux only, `session`). It runs `zbus` on its own executor inside `zbus::block_on`, with no
+//! executor thread of `zbus`'s, and every wait but the end of its connection races the host's
 //! [`Stop`], so the close ends it wherever it waits, a bus that never answers included. The end of
 //! the connection takes at most 250 ms. A start that has no answer within its
 //! bound, or no bus or portal at all, logs [`DEFAULTS_LINE`] once: the app

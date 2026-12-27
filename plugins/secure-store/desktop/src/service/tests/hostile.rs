@@ -25,14 +25,12 @@ fn with_a_token() -> Ring {
 #[test]
 fn a_reply_from_another_sender_is_dropped() {
     let call = Message::method_call("/a", "Method")
-        .sender(":1.7")
-        .build(&())
+        .and_then(|call| call.sender(":1.7")?.build(&()))
         .expect("the call builds");
     let serial = call.primary_header().serial_num();
     let answer = |sender: &'static str| {
         Message::method_return(&call.header())
-            .sender(sender)
-            .build(&())
+            .and_then(|answer| answer.sender(sender)?.build(&()))
             .expect("the answer builds")
     };
     assert!(is_answer(&answer(":1.8"), serial, ":1.8"));
@@ -40,8 +38,7 @@ fn a_reply_from_another_sender_is_dropped() {
     assert!(!is_answer(&call, serial, ":1.7"), "a call is no answer");
     let error = |sender: &'static str| {
         Message::error(&call.header(), "org.freedesktop.DBus.Error.NoReply")
-            .sender(sender)
-            .build(&())
+            .and_then(|error| error.sender(sender)?.build(&()))
             .expect("the error builds")
     };
     assert!(is_answer(&error(BUS), serial, ":1.8"), "it left");

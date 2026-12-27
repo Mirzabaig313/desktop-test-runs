@@ -9,7 +9,7 @@
 #   app.sh doctor                 `framebind doctor --fix`, answered with yes
 #   app.sh test                   the app's tests
 #   app.sh android|linux|windows|mac    builds the app, and starts it on Linux and Windows
-#   app.sh plugins android|desktop|apple    adds the three published plugins
+#   app.sh plugins android|desktop|apple    adds the published plugins that have a half there
 #   app.sh metadata               the unit test the Gradle plugin generates for the plugins
 #   app.sh finish                 what no file may name, and what the builds warned about
 #
@@ -166,7 +166,9 @@ EOF
     half="$2"
     lines="$out/$half-halves.txt"
     : >"$lines"
-    for plugin in connectivity file-picker https; do
+    for plugin in connectivity file-picker https notifications secure-store; do
+      # The notifications have no half for the iPhone and the Mac.
+      [ "$half-$plugin" != apple-notifications ] || continue
       framebind_in_app add "framebind-plugin-$plugin"
       [ "$half" != android ] || continue
       framebind_in_app add "framebind-plugin-$plugin-$half"

@@ -12,9 +12,10 @@ use std::task::{Poll, Waker};
 
 use futures_lite::FutureExt;
 use futures_lite::future::poll_fn;
-use zbus::Variant;
+use zbus::Connection;
+use zbus::zvariant::Value;
 
-use crate::connection::{Connection, NO_REPLY, PORTAL, PORTAL_PATH, drive, error_name, within};
+use crate::connection::{NO_REPLY, PORTAL, PORTAL_PATH, drive, within};
 
 /// The longest app id, in bytes: with `.desktop` behind it, a file name of 255 bytes.
 pub const MAX_APP_ID_BYTES: usize = 247;
@@ -152,7 +153,7 @@ pub(crate) async fn register_as(id: Option<&str>, connection: &Connection) -> Re
         return Registration::NotTold;
     };
     let register = async {
-        let options = HashMap::<&str, Variant<'_>>::new();
+        let options = HashMap::<&str, Value<'_>>::new();
         let answer = connection
             .call_method(
                 Some(PORTAL),
@@ -164,12 +165,13 @@ pub(crate) async fn register_as(id: Option<&str>, connection: &Connection) -> Re
             .await;
         match answer {
             Ok(_) => Registration::Answered,
-            Err(error) => match error_name(&error).as_deref() {
-                Some(NO_REPLY) => Registration::Unanswered,
-                Some(name) if NO_REGISTRY.contains(&name) => Registration::NoRegistry,
-                Some(name) if name.starts_with(PORTAL_ERROR) => Registration::Answered,
+            Err(zbus::Error::MethodError(name, _, _)) => match name.as_str() {
+                NO_REPLY => Registration::Unanswered,
+                name if NO_REGISTRY.contains(&name) => Registration::NoRegistry,
+                name if name.starts_with(PORTAL_ERROR) => Registration::Answered,
                 _ => Registration::Failed,
             },
+            Err(_) => Registration::Failed,
         }
     };
     let answered = within(MAX_REGISTER_MS, register.or(drive(connection))).await;

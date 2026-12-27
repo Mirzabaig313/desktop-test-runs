@@ -18,9 +18,10 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_lite::{FutureExt, future};
-use zbus::{OwnedVariant, Variant};
+use zbus::Connection;
+use zbus::zvariant::{OwnedValue, Value};
 
-use crate::connection::{Connection, block_on, drive, within};
+use crate::connection::{drive, within};
 
 mod call;
 mod desktop;
@@ -31,7 +32,7 @@ pub mod testing;
 mod text;
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 
 use call::{Answers, Failure, method};
 use desktop::Desktop;
@@ -326,7 +327,7 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         };
         // A panic is a fault under this crate, in `zbus`, after which nothing is known.
         let link = &*self.link;
-        link.caught(|| block_on(within(self.bound_ms, attempts)))
+        link.caught(|| zbus::block_on(within(self.bound_ms, attempts)))
             .unwrap_or(Some(Err(Failure::PortalLeft)))
     }
 
@@ -431,26 +432,26 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         unanswered: &mut Option<Answers>,
     ) -> Result<(), Failure> {
         let mut keys = HashMap::from([
-            ("title", Variant::from(notice.title.as_str())),
-            ("priority", Variant::from(self.priority(notice).name())),
+            ("title", Value::from(notice.title.as_str())),
+            ("priority", Value::from(self.priority(notice).name())),
         ]);
         if let Some(body) = &notice.body {
-            keys.insert("body", Variant::from(body.as_str()));
+            keys.insert("body", Value::from(body.as_str()));
         }
         if let Some(hint) = display_hint {
-            keys.insert("display-hint", Variant::from(vec![hint.name()]));
+            keys.insert("display-hint", Value::from(vec![hint.name()]));
         }
         if let Some(action) = &notice.tap_action
             && self.link.has_registry() == Some(true)
         {
             keys.insert(
                 "default-action",
-                Variant::from(format!("app.{}", action.name)),
+                Value::from(format!("app.{}", action.name)),
             );
-            keys.insert("default-action-target", Variant::from(action.target));
+            keys.insert("default-action-target", Value::from(action.target));
         }
-        let message =
-            method(NOTIFICATION, "AddNotification").build(&(self.notification_id(slot), keys));
+        let message = method(NOTIFICATION, "AddNotification")
+            .and_then(|call| call.build(&(self.notification_id(slot), keys)));
         let answers = unanswered.insert(Answers::of(connection));
         answers.send(&self.link, message).await?;
         let answered = answers.wait().await;
@@ -473,8 +474,8 @@ impl<const SLOTS: usize> Notices<SLOTS> {
                 pause(hold - held).await;
                 held = hold;
             }
-            let message =
-                method(NOTIFICATION, "RemoveNotification").build(&(self.notification_id(slot),));
+            let message = method(NOTIFICATION, "RemoveNotification")
+                .and_then(|call| call.build(&(self.notification_id(slot),)));
             answers.send(&self.link, message).await?;
         }
         answers.wait().await.map(drop)
@@ -492,12 +493,12 @@ async fn version<const SLOTS: usize>(
     link: &Link<SLOTS>,
     connection: &Connection,
 ) -> Result<u32, Failure> {
-    let message =
-        method("org.freedesktop.DBus.Properties", "Get").build(&(NOTIFICATION, "version"));
+    let message = method("org.freedesktop.DBus.Properties", "Get")
+        .and_then(|call| call.build(&(NOTIFICATION, "version")));
     let mut answers = Answers::of(connection);
     answers.send(link, message).await?;
     let answer = answers.wait().await?.ok_or(Failure::Failed)?;
-    let version = answer.body().deserialize::<OwnedVariant>();
+    let version = answer.body().deserialize::<OwnedValue>();
     let version = version.ok().and_then(|version| u32::try_from(version).ok());
     version.ok_or(Failure::Failed)
 }

@@ -9,18 +9,18 @@ use framebind_plugin_notifications::platform::{
     ABILITIES, ACCESS, OPEN_SETTINGS, REQUEST_ACCESS, SCHEDULE,
 };
 use framebind_portal::{PORTAL, PORTAL_PATH};
-use zbus::Variant;
+use zbus::zvariant::Value;
 
 use super::fake::NOTIFICATION;
 use super::fixture::{
-    LONG, Peer, SilentBus, TestFolder, addresses_of_no_bus, is_alone, is_thread_of_zbus,
-    open_sockets, thread_names, wait_closed,
+    LONG, Peer, SilentBus, TestFolder, addresses_of_no_bus, is_alone, open_sockets, thread_names,
+    wait_closed,
 };
 use super::*;
 
 /// Every value that has a type of its own on the bus is given with it.
-fn plain_call(peer: &Peer, name: &str, keys: &[(&str, Variant<'_>)]) {
-    let keys: HashMap<&str, &Variant<'_>> = keys.iter().map(|(key, value)| (*key, value)).collect();
+fn plain_call(peer: &Peer, name: &str, keys: &[(&str, Value<'_>)]) {
+    let keys: HashMap<&str, &Value<'_>> = keys.iter().map(|(key, value)| (*key, value)).collect();
     let body = (name, keys);
     let connection = peer.connection();
     peer.run(async {
@@ -37,10 +37,10 @@ fn plain_call(peer: &Peer, name: &str, keys: &[(&str, Variant<'_>)]) {
 fn a_post_is_what_a_direct_call_makes() {
     let (bus, portal, driver) = served();
     let peer = Peer::join(&bus);
-    let title = ("title", Variant::from("T"));
-    let body = ("body", Variant::from("B"));
-    let priority = |name: &'static str| ("priority", Variant::from(name));
-    let hint = |name: &'static str| ("display-hint", Variant::from(vec![name]));
+    let title = ("title", Value::from("T"));
+    let body = ("body", Value::from("B"));
+    let priority = |name: &'static str| ("priority", Value::from(name));
+    let hint = |name: &'static str| ("display-hint", Value::from(vec![name]));
     let cases = [
         (
             HIDDEN,
@@ -121,7 +121,7 @@ fn an_id_is_one_notification() {
 #[test]
 fn the_other_calls_say_what_linux_has() {
     let folder = TestFolder::new("answers");
-    let address = addresses_of_no_bus(&folder).swap_remove(0);
+    let [address, ..] = addresses_of_no_bus(&folder);
     let driver = driver(&address);
     let granted = Ok(vec![PermissionState::Granted.to_wire()]);
     for method in [ACCESS, REQUEST_ACCESS] {
@@ -247,8 +247,10 @@ fn no_connection_stays_after_a_post() {
     assert_eq!(show(&driver, 2, "T").answer(), Ok(IS_TAKEN.to_vec()));
     // The clear's second removal goes out, and the engine's threads end by themselves.
     let begun = Instant::now();
-    // Linux keeps 15 bytes of a name.
-    let is_at_work = |name: &String| name.starts_with("framebind-notic");
+    let is_at_work = |name: &String| {
+        // Linux keeps 15 bytes of a name. `blocking` makes the socket's connect.
+        name.starts_with("framebind-notic") || name.starts_with("blocking")
+    };
     while thread_names().iter().any(is_at_work) {
         assert!(begun.elapsed() < LONG, "a thread stays");
         std::thread::yield_now();
@@ -260,7 +262,7 @@ fn no_connection_stays_after_a_post() {
     assert_eq!(peer.count_left(&callers), 0);
     assert_eq!(open_sockets(), sockets);
     for name in thread_names() {
-        assert!(!is_thread_of_zbus(&name), "a thread of zbus's: {name}");
+        assert!(!name.starts_with("zbus"), "an executor of zbus's: {name}");
     }
     assert!(log.take().is_empty(), "no tap comes");
 }

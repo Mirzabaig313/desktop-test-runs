@@ -12,7 +12,8 @@ use futures_lite::StreamExt;
 use futures_lite::stream::Boxed;
 use zbus::message::Message;
 use zbus::proxy::CacheProperties;
-use zbus::{Connection, ObjectPath, OwnedObjectPath, Proxy, Variant};
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
+use zbus::{Connection, Proxy};
 
 use super::Client;
 use super::locks::LockSource;
@@ -103,10 +104,10 @@ fn session_signal(signal: &Message) -> Option<bool> {
         "PropertiesChanged" => {
             let body = signal.body();
             let (interface, changed, _) = body
-                .deserialize::<(&str, HashMap<&str, Variant<'_>>, Vec<&str>)>()
+                .deserialize::<(&str, HashMap<&str, Value<'_>>, Vec<&str>)>()
                 .ok()?;
             match changed.get(LOCKED_HINT) {
-                Some(Variant::Bool(locked)) if interface == LOGIND_SESSION => Some(*locked),
+                Some(Value::Bool(locked)) if interface == LOGIND_SESSION => Some(*locked),
                 _ => None,
             }
         }
@@ -120,7 +121,7 @@ async fn session_path(connection: &Connection) -> Option<OwnedObjectPath> {
     let asked = (LOGIND_SESSION, "Id");
     let answer = bounded(CALL_BOUND_MS, own.call_method("Get", &asked)).await?;
     let body = answer.body();
-    let Variant::Str(id) = body.deserialize::<Variant<'_>>().ok()? else {
+    let Value::Str(id) = body.deserialize::<Value<'_>>().ok()? else {
         return None;
     };
     let manager = object(connection, LOGIND, LOGIND_PATH, LOGIND_MANAGER).await?;
@@ -144,8 +145,11 @@ where
 {
     zbus::proxy::Builder::<Proxy<'static>>::new(connection)
         .destination(name)
+        .ok()?
         .path(path)
+        .ok()?
         .interface(interface)
+        .ok()?
         .cache_properties(CacheProperties::No)
         .build()
         .await

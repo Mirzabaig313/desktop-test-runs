@@ -139,7 +139,7 @@ fn keys(pairs: &[(&str, &str)]) -> Notification {
 #[test]
 fn the_other_calls_say_what_linux_has() {
     let folder = TestFolder::new("answers");
-    let address = addresses_of_no_bus(&folder).swap_remove(0);
+    let [address, ..] = addresses_of_no_bus(&folder);
     let driver = driver(&address);
     // Notifications, no promotion, no version of the system's.
     let access = Ok(vec![1, 2, 0, 0, 0, 0]);

@@ -118,7 +118,7 @@ impl ServiceKeeper {
     ) -> Result<T, ErrorCode> {
         let mut progress = Progress::default();
         let all = within(self.bounds.call_ms, self.tries(&mut progress, &work));
-        let result = framebind_portal::block_on(all).unwrap_or_else(|| {
+        let result = zbus::block_on(all).unwrap_or_else(|| {
             // Cut off anywhere, so with a rule of a prompt's left on the bus, or a message half
             // sent.
             self.share.link().forget();
@@ -212,7 +212,7 @@ impl SecretKeeper for ServiceKeeper {
         let fired = Arc::clone(&stop);
         cancel.on_cancel(move || fired.fire());
         let work = async |keyring: &mut Keyring, _: &mut Progress| keyring.unlock(&stop).await;
-        let result = framebind_portal::block_on(self.tries(&mut Progress::default(), &work));
+        let result = zbus::block_on(self.tries(&mut Progress::default(), &work));
         result.map_err(Failure::code)
     }
 }

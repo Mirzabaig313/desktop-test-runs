@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 
 use framebind_plugin_secure_store::platform::testing::Bench;
-use framebind_portal::Connection;
 use zbus::message::{Header, Message};
-use zbus::{Address, DynamicType, ObjectPath, OwnedVariant, Variant};
+use zbus::zvariant::{DynamicType, ObjectPath, OwnedValue, Value};
+use zbus::{Address, Connection};
 
 use super::fixture::{LONG, PortalService, bounded, lock};
 use crate::service::items::SERVICE_PATH;
@@ -387,11 +387,11 @@ fn path(path: &str) -> ObjectPath<'_> {
 
 fn completed(prompt: &str, is_dismissed: bool, made: Option<String>) -> Message {
     let made = made.map_or_else(
-        || Variant::from(""),
-        |made| Variant::from(ObjectPath::try_from(made).expect("a path")),
+        || Value::from(""),
+        |made| Value::from(ObjectPath::try_from(made).expect("a path")),
     );
     Message::signal(prompt, PROMPT, "Completed")
-        .build(&(is_dismissed, made))
+        .and_then(|signal| signal.build(&(is_dismissed, made)))
         .expect("the signal builds")
 }
 
@@ -405,7 +405,7 @@ struct Call<'a> {
 
 impl Call<'_> {
     fn reply<B: zbus::export::serde::Serialize + DynamicType>(&self, body: &B) -> Reply {
-        let reply = Message::method_return(&self.header).build(body);
+        let reply = Message::method_return(&self.header).and_then(|reply| reply.build(body));
         Ok(reply.expect("the answer builds"))
     }
 }
@@ -458,7 +458,7 @@ impl Ring {
         }
         let error = |name| {
             Message::error(&call.header, name)
-                .build(&("a text of the service's",))
+                .and_then(|error| error.build(&("a text of the service's",)))
                 .expect("the error builds")
         };
         answered.answer = Some(reply.unwrap_or_else(error));
@@ -503,13 +503,13 @@ impl Ring {
 
     fn open_session(&mut self, call: &Call<'_>) -> Reply {
         let body = call.message.body();
-        let (way, _): (&str, OwnedVariant) = body.deserialize().expect("the arguments");
+        let (way, _): (&str, OwnedValue) = body.deserialize().expect("the arguments");
         if way != "plain" || !self.takes_plain {
             return Err(NOT_SUPPORTED);
         }
         let session = self.new_path("/org/freedesktop/secrets/session");
         self.sessions.push((call.caller.clone(), session.clone()));
-        call.reply(&(Variant::from(""), path(&session)))
+        call.reply(&(Value::from(""), path(&session)))
     }
 
     fn property(&mut self, call: &Call<'_>) -> Reply {
@@ -524,24 +524,24 @@ impl Ring {
             if self.has_session_collection {
                 all.push(SESSION_COLLECTION.to_owned());
             }
-            return call.reply(&Variant::from(paths(&all)));
+            return call.reply(&Value::from(paths(&all)));
         }
         if name == "Locked" && call.object == SESSION_COLLECTION && self.has_session_collection {
-            return call.reply(&Variant::from(false));
+            return call.reply(&Value::from(false));
         }
         if name == "Locked" {
             let mut collections = self.collections.iter();
             let found = collections.find(|one| one.path == call.object);
             let is_locked = found.ok_or(NO_SUCH_OBJECT)?.is_locked;
-            return call.reply(&Variant::from(is_locked));
+            return call.reply(&Value::from(is_locked));
         }
         let found = self.items().find(|item| item.path == call.object);
         let item = found.ok_or(NO_SUCH_OBJECT)?;
         match name {
-            "Modified" => call.reply(&Variant::from(item.modified)),
+            "Modified" => call.reply(&Value::from(item.modified)),
             "Attributes" => {
                 let attributes: HashMap<_, _> = item.attributes.clone().into_iter().collect();
-                call.reply(&Variant::from(attributes))
+                call.reply(&Value::from(attributes))
             }
             _ => Err("org.freedesktop.DBus.Error.UnknownProperty"),
         }
@@ -594,7 +594,7 @@ impl Ring {
     fn create(&mut self, call: &Call<'_>) -> Reply {
         type Sent<'a> = (ObjectPath<'a>, Vec<u8>, Vec<u8>, String);
         let body = call.message.body();
-        let (properties, sent, replaces): (HashMap<String, OwnedVariant>, Sent<'_>, bool) =
+        let (properties, sent, replaces): (HashMap<String, OwnedValue>, Sent<'_>, bool) =
             body.deserialize().expect("the arguments");
         self.check_session(call, sent.0.as_str())?;
         let mut collections = self.collections.iter();
@@ -787,7 +787,7 @@ impl FakeKeyring {
                 let _ = connection.send(&signal).await;
             }
             if answered.leaves {
-                let _ = zbus::Connection::clone(connection).close().await;
+                let _ = connection.clone().close().await;
             } else if let Some(answer) = answered.answer {
                 let _ = connection.send(&answer).await;
             }
@@ -850,7 +850,7 @@ impl FakeKeyring {
     pub(super) fn tell_everybody(&self) {
         let shown = self.with(|ring| ring.shown.clone());
         let changed = Message::signal(SERVICE_PATH, "org.freedesktop.Secret.Service", "Changed")
-            .build(&())
+            .and_then(|signal| signal.build(&()))
             .expect("the signal builds");
         let ends = shown.iter().map(|prompt| completed(prompt, false, None));
         for signal in ends.chain([changed]) {

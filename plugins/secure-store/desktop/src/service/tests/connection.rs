@@ -17,7 +17,7 @@ use zbus::message::{Message, Type};
 use super::fake::{FakeKeyring, Ring, Wrong};
 use super::fixture::{
     LONG, Peer, SilentBus, TestBus, TestFolder, addresses_of_no_bus, bounded, is_alone,
-    is_thread_of_zbus, open_sockets, thread_names,
+    open_sockets, thread_names,
 };
 use super::{
     ANY, APP, Bounds, PATIENT, SHORT_MS, ServiceKeeper, app, code, driver, found, get, keeper,
@@ -238,7 +238,7 @@ fn two_first_calls_share_one_connection() {
 /// Ends the connection that `keeper` holds, as the bus does when it drops one.
 fn lose_connection(keeper: &ServiceKeeper) {
     let held = keeper.share.link().held().expect("one is held");
-    bounded(zbus::Connection::clone(&held.connection).close()).expect("the socket closes");
+    bounded(held.connection.clone().close()).expect("the socket closes");
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn an_ended_half_leaves_nothing_open() {
         keyring.with(|ring| ring.lock_all(true));
     }
     for name in thread_names() {
-        assert!(!is_thread_of_zbus(&name), "a thread of zbus's: {name}");
+        assert!(!name.starts_with("zbus"), "an executor of zbus's: {name}");
     }
 }
 
@@ -455,7 +455,7 @@ fn security_says_any_program_can_read() {
 #[test]
 fn in_hardware_is_no_hardware() {
     let folder = TestFolder::new("no-bus");
-    let nothing = addresses_of_no_bus(&folder).swap_remove(0);
+    let [nothing, _, _] = addresses_of_no_bus(&folder);
     let link = Arc::new(Link::new(Bus::At(nothing)));
     let keeper = ServiceKeeper::over(app(APP), &link, PATIENT);
     assert_eq!(keeper.has_hardware(), Ok(Hardware::CertainlyNone));
@@ -482,9 +482,10 @@ fn a_message_sent_in_part_ends_the_connection() {
     let held = link.held().expect("one is held");
     // The bus reads nothing, so the socket takes the start of the message alone.
     bus.freeze();
-    let request = Message::method_call("/a", "Method")
-        .destination(held.owner.as_str())
-        .build(&("x".repeat(8 << 20),));
+    let request = Message::method_call("/a", "Method").and_then(|call| {
+        call.destination(held.owner.as_str())?
+            .build(&("x".repeat(8 << 20),))
+    });
     let mut line = Line::on(&link, held.connection.clone(), SHORT_MS);
     let answer = bounded(line.ask(&held.owner, request));
     assert_eq!(answer.err(), Some(Failure::TimedOut));

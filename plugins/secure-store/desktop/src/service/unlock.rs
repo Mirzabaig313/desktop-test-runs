@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use zbus::{OwnedObjectPath, Variant};
+use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::items::{DEFAULT, Keyring, is_no_object};
 use super::line::{Failure, read};
@@ -57,7 +57,9 @@ impl Keyring {
         if objects.is_empty() {
             return Ok(());
         }
-        let unlock = self.to_service("Unlock").build(&(objects,));
+        let unlock = self
+            .to_service("Unlock")
+            .and_then(|request| request.build(&(objects,)));
         let answer = self.ask(unlock).await?;
         let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = read(&answer.body())?;
         self.wait_for_user(&prompt, stop).await
@@ -66,11 +68,11 @@ impl Keyring {
     async fn make_default_collection(&mut self, stop: &Stop) -> Result<(), Failure> {
         let properties = HashMap::from([(
             "org.freedesktop.Secret.Collection.Label",
-            Variant::from(NEW_COLLECTION_LABEL),
+            Value::from(NEW_COLLECTION_LABEL),
         )]);
         let create = self
             .to_service("CreateCollection")
-            .build(&(properties, DEFAULT));
+            .and_then(|request| request.build(&(properties, DEFAULT)));
         let answer = self.ask(create).await?;
         let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = read(&answer.body())?;
         self.wait_for_user(&prompt, stop).await

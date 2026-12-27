@@ -66,7 +66,7 @@ keeps its last value. It never reads as offline.
     reads both anew at each call.
 - **Otherwise** each call reads once: on Linux over a connection of its own that ends with the
   read, on Windows with one system call and two table reads.
-- The half runs one call at a time. On Linux `zbus` starts no thread; `async-io`'s reactor
+- The half runs one call at a time. On Linux `zbus` starts no executor thread; `async-io`'s reactor
   thread is one per process, which the Linux host starts too.
 
 ## What leaves the app

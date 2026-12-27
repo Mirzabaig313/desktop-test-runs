@@ -14,12 +14,12 @@ use std::time::{Duration, Instant};
 
 use framebind_core::plugin::{PluginError, Reader, Writer};
 use framebind_plugin_file_picker::platform::{ErrorCode, PICK};
-use framebind_portal::{Bus, PORTAL_PATH, block_on, connect, drive, end_connection};
+use framebind_portal::{Bus, PORTAL_PATH, connect, drive, end_connection};
 use framebind_test::plugin::half::HalfDriver;
 use futures_lite::{FutureExt, StreamExt, future, stream};
 use zbus::Address;
 use zbus::names::UniqueName;
-use zbus::{OwnedObjectPath, Variant};
+use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::{
     Failure, MAX_DIALOG_CALL_MS, MAX_OPEN_CALL_MS, PortalSource, REQUEST, Signals, object, run,
@@ -35,8 +35,8 @@ mod fixture;
 
 use fake::{FakePortal, Opening, Results, claim_the_portal, respond_as, uris};
 use fixture::{
-    LONG, Peer, SilentBus, TestBus, TestFolder, addresses_of_no_bus, is_alone, is_thread_of_zbus,
-    open_sockets, thread_names, wait_closed,
+    LONG, Peer, SilentBus, TestBus, TestFolder, addresses_of_no_bus, is_alone, open_sockets,
+    thread_names, wait_closed,
 };
 
 const BOUND: Duration = Duration::from_millis(MAX_DIALOG_CALL_MS as u64);
@@ -243,14 +243,11 @@ fn broken_results() -> Vec<Results> {
         uris(&["file:///etc/%00hosts"]),
         uris(&["file:///var/../etc/hosts"]),
         uris(&["file:///etc"]),
-        vec![("uri", Variant::from(file))],
-        vec![("uris", Variant::from(file))],
-        vec![("uris", Variant::from(vec![1_u32]))],
-        vec![("uris", Variant::from(vec![Variant::from(file)]))],
-        vec![(
-            "uris",
-            Variant::Variant(Box::new(Variant::from(vec![file]))),
-        )],
+        vec![("uri", Value::from(file))],
+        vec![("uris", Value::from(file))],
+        vec![("uris", Value::from(vec![1_u32]))],
+        vec![("uris", Value::from(vec![Value::from(file)]))],
+        vec![("uris", Value::Value(Box::new(Value::from(vec![file]))))],
     ]
 }
 
@@ -387,7 +384,7 @@ fn a_forged_owner_does_not_answer() {
 fn a_new_owner_does_not_answer() {
     let bus = TestBus::start();
     let first = FakePortal::serve(&bus.address, Opening::Handle);
-    let connection = block_on(connect(&bus.bus())).expect("the bus takes the half");
+    let connection = zbus::block_on(connect(&bus.bus())).expect("the bus takes the half");
     let caller = connection.unique_name().expect("the bus named it");
     let first_name = UniqueName::try_from(first.name()).expect("the bus gives a name");
     let path = format!("{PORTAL_PATH}/request/1_1/token");
@@ -402,7 +399,7 @@ fn a_new_owner_does_not_answer() {
         signals.wait_response(&first_name).await.map(|_| ())
     };
     let answer = run(wait.or(drive(&connection)));
-    block_on(end_connection(connection));
+    zbus::block_on(end_connection(connection));
     assert_eq!(answer, Err(Failure::Unreadable));
 }
 
@@ -534,7 +531,7 @@ fn only_the_newest_owner_counts() {
     let has_left = |owners: Vec<Option<UniqueName<'static>>>| {
         let mut owners = stream::iter(owners).chain(stream::pending());
         let left = wait_until_left(&mut owners, &portal);
-        block_on(future::poll_once(left)).is_some()
+        zbus::block_on(future::poll_once(left)).is_some()
     };
     // An older portal left and the call started this one, before the answer came.
     assert!(!has_left(vec![None, name(":1.5")]));
@@ -569,7 +566,7 @@ fn picks_leave_nothing_open() {
         let ticket = pick(&driver);
         portal.wait_open();
         for name in thread_names() {
-            assert!(!is_thread_of_zbus(&name), "a thread of zbus's: {name}");
+            assert!(!name.starts_with("zbus"), "an executor of zbus's: {name}");
         }
         driver.cancel(&ticket);
         portal.wait_close();

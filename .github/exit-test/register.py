@@ -1,4 +1,4 @@
-"""Registers the three published plugins in the app, as the README of each plugin says to do by hand.
+"""Registers the published plugins in the app, as the README of each plugin says to do by hand.
 
     register.py android <app>
     register.py desktop|apple <app> <file with the .platform_half(..) lines `framebind add` printed>
@@ -26,7 +26,24 @@ plugin.framebind-plugin-file-picker.class = dev.framebind.plugin.filepicker.File
 plugin.framebind-plugin-https.module = dev.framebind:plugin-https
 plugin.framebind-plugin-https.class = dev.framebind.plugin.https.HttpsPlugin
 permission.android.permission.INTERNET = true
+plugin.framebind-plugin-notifications.module = dev.framebind:plugin-notifications
+plugin.framebind-plugin-notifications.class = dev.framebind.plugin.notifications.NotificationsPlugin
+permission.android.permission.POST_NOTIFICATIONS = true
+plugin.framebind-plugin-secure-store.module = dev.framebind:plugin-secure-store
+plugin.framebind-plugin-secure-store.class = dev.framebind.plugin.securestore.SecureStorePlugin
 """
+# The crates of the halves for which `framebind add` prints a line, and the lines that the READMEs of
+# the others show.
+PRINTED = ("connectivity", "file_picker", "https")
+FROM_README = {
+    "apple": [".platform_half(framebind_plugin_secure_store_apple::SecureStoreHalf::new())"],
+    "desktop": [
+        ".platform_half(framebind_plugin_notifications_desktop::NotificationsHalf::new())",
+        # The id is `desktop.id` of framebind-desktop.properties.
+        '.platform_half(framebind_plugin_secure_store_desktop::SecureStoreHalf::new("com.example.notes")'
+        '.expect("the id is the window\'s"))',
+    ],
+}
 HOSTS_KEY = "dev.framebind.plugin.https.ALLOWED_HOSTS"
 
 
@@ -45,7 +62,7 @@ def android(app):
     host = f'    implementation("dev.framebind:host:{VERSION}")\n'
     plugins = "".join(
         f'    implementation("dev.framebind:plugin-{name}:{VERSION}")\n'
-        for name in ("connectivity", "file-picker", "https")
+        for name in ("connectivity", "file-picker", "https", "notifications", "secure-store")
     )
     change(os.path.join(module, "build.gradle.kts"), host, host + plugins)
     with open(os.path.join(app, "framebind-app.properties"), "a", encoding="utf-8", newline="") as file:
@@ -73,23 +90,33 @@ def android(app):
         "import dev.framebind.host.HostActivity\n"
         "import dev.framebind.plugin.connectivity.ConnectivityPlugin\n"
         "import dev.framebind.plugin.filepicker.FilePickerPlugin\n"
-        "import dev.framebind.plugin.https.HttpsPlugin\n",
+        "import dev.framebind.plugin.https.HttpsPlugin\n"
+        "import dev.framebind.plugin.notifications.NotificationsPlugin\n"
+        "import dev.framebind.plugin.securestore.SecureStorePlugin\n",
     )
     change(
         activities[0],
         "override val plugins = framebindPlugins()\n",
         "override val plugins = framebindPlugins() +\n"
         "        listOf(ConnectivityPlugin(), FilePickerPlugin(), "
-        'HttpsPlugin(setOf("api.example.com")))\n',
+        'HttpsPlugin(setOf("api.example.com")),\n'
+        "            NotificationsPlugin(), SecureStorePlugin())\n",
     )
 
 
 def rust(platform, app, lines):
     with open(lines, encoding="utf-8") as file:
         halves = [line.strip() for line in file if line.strip()]
-    if len(halves) != 3:
-        sys.exit(f"error: framebind add printed {len(halves)} .platform_half lines, expected 3")
+    crates = [f"framebind_plugin_{plugin}_{platform}::" for plugin in PRINTED]
+    if len(halves) != len(crates) or not all(crate in half for crate, half in zip(crates, halves)):
+        sys.exit(f"error: framebind add printed these .platform_half lines, expected {PRINTED}: {halves}")
+    halves += FROM_README[platform]
     name = os.path.basename(app)
+    if platform == "desktop":
+        # The id in the README's line has to be the app's own.
+        with open(os.path.join(app, "framebind-desktop.properties"), encoding="utf-8") as file:
+            if "desktop.id = com.example.notes" not in file.read().splitlines():
+                sys.exit("error: desktop.id is not com.example.notes")
     source = "main.rs" if platform == "desktop" else "lib.rs"
     line = f"framebind_{platform}::AppConfig::new({name}::app)"
     path = os.path.join(app, "crates", f"{name}-{platform}", "src", source)

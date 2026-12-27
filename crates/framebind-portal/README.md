@@ -6,17 +6,10 @@ halves, which do.
 
 - A connection is made to a Unix socket only. An address that names a program to run, or TCP, is not
   used.
-- `zbus` starts no thread: the thread that uses a connection runs it (`drive`), and a connection that
-  nobody runs does nothing. `zbus`'s own runtime is not built.
+- `zbus` starts no executor thread: the thread that uses a connection runs it.
 - Every connection is ended by `end_connection`, which closes the socket and lets `zbus` finish its
-  own clean-up, for at most 500 ms. Dropped in another way, it is closed too, without that clean-up.
-- A message whose header has a field or a flag that D-Bus does not have is read as any other. `zbus`
-  before 6.9.0 stopped reading for good at one (RUSTSEC-2026-0724).
-- A message that came is in one block of memory, which is freed with it: the connection keeps no copy
-  and takes no file descriptors. The block is not wiped here; the allocator that `app!` installs does it.
-- `error_name` gives the name of an answered error, which `zbus` keeps in one of two places.
-- In a Flatpak sandbox the connection needs `xdg-dbus-proxy` 0.1.6 or later on the machine: `zbus` 6
-  sends its whole greeting at once, which an earlier one does not understand.
+  own clean-up, for at most 500 ms. Dropped in another way, a connection that listened to a signal
+  stays open until the process ends.
 - The app's id is one value for the process (`set_app_id`, which the host calls). With it, every
   connection first tells the portal who the app is (`org.freedesktop.host.portal.Registry`, portal
   1.19.4 and later), so that the desktop knows a program by the same id however it was started. The

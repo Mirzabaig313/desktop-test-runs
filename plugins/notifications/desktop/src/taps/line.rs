@@ -4,17 +4,15 @@
 //! All of it goes over one stream of messages. `zbus` stops reading the socket while a stream is
 //! full, so a call of its own beside this stream could wait for an answer that nobody reads.
 
-use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use framebind_plugin_notifications::platform::TapSink;
 use framebind_portal::{
-    Bus, Connection, block_on, connect_without_portal, drive, end_connection,
-    keep_activation_token, within,
+    Bus, connect_without_portal, drive, end_connection, keep_activation_token, within,
 };
 use futures_lite::{FutureExt, StreamExt};
-use zbus::MessageStream;
 use zbus::message::{Builder, Flags, Message, Type};
+use zbus::{Connection, MessageStream};
 
 use super::call::{AppCall, read_call};
 use super::{End, MAX_BUS_CALL_MS, MAX_STANDING_WAIT_MS, Shared, Standing, caught};
@@ -27,7 +25,7 @@ pub(super) const BUS_PATH: &str = "/org/freedesktop/DBus";
 /// How many messages wait for the thread. With more the socket is not read, and the bus keeps them,
 /// up to its own limit for one connection. One is enough: the thread that reads the socket is the
 /// one that takes them.
-pub(super) const MAX_QUEUED_CALLS: NonZeroUsize = NonZeroUsize::MIN;
+pub(super) const MAX_QUEUED_CALLS: usize = 1;
 
 /// How soon after a tap the next one is told, in milliseconds. Of those that come sooner the newest
 /// is told when the time is over, so that a flood of calls reaches the app four times a second at
@@ -46,7 +44,7 @@ const REFUSED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 /// Whether the bus can start the app, over a connection of its own; `None` when it does not say.
 pub(super) fn look(bus: &Bus, app_id: &str) -> Option<bool> {
     caught(|| {
-        block_on(async {
+        zbus::block_on(async {
             let mut connection = None;
             let looked = async {
                 let connection = &*connection.insert(connect_without_portal(bus).await?);
@@ -131,14 +129,14 @@ impl Line<'_, '_> {
     /// flags, so that nobody takes the name away, and one that is taken is waited for.
     async fn take_name(&mut self) -> Result<(), End> {
         let names = self
-            .ask(bus_method("ListActivatableNames").build(&()))
+            .ask(bus_method("ListActivatableNames")?.build(&()))
             .await?;
         let can_start = holds(&names, self.app_id).ok_or(End::Lost)?;
         self.shared.set_can_start(can_start);
         if !can_start {
             return Err(End::Refused);
         }
-        let request = bus_method("RequestName").build(&(self.app_id, 0_u32));
+        let request = bus_method("RequestName")?.build(&(self.app_id, 0_u32));
         let answer = self.ask(request).await?;
         let standing = match answer.body().deserialize::<u32>() {
             Ok(IS_OWNER | WAS_OWNER) => Standing::Told,
@@ -237,16 +235,17 @@ impl Line<'_, '_> {
 }
 
 /// The start of a call of the bus's own `method`.
-fn bus_method(method: &'static str) -> Builder<'static> {
-    Message::method_call(BUS_PATH, method)
-        .destination(BUS)
-        .interface(BUS)
+fn bus_method(method: &'static str) -> Result<Builder<'static>, End> {
+    let call = Message::method_call(BUS_PATH, method)
+        .and_then(|call| call.destination(BUS))
+        .and_then(|call| call.interface(BUS));
+    call.map_err(|_| End::Lost)
 }
 
 /// Whether the caller waits for an answer. The bus passes on none that nobody asked for.
 pub(super) fn wants_answer(message: &Message) -> bool {
     let flags = message.primary_header().flags();
-    !flags.contains(Flags::NO_REPLY_EXPECTED)
+    !flags.contains(Flags::NoReplyExpected)
 }
 
 fn is_from_bus(message: &Message) -> bool {

@@ -16,7 +16,6 @@ exclude = ["tests/"]
 # Linux only; on any other target the crate is empty, so an app that names a plugin's desktop half
 # builds everywhere.
 [target.'cfg(target_os = "linux")'.dependencies]
-async-executor.workspace = true
 async-io.workspace = true
 futures-lite.workspace = true
 zbus.workspace = true

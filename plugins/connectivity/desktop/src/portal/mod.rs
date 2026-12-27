@@ -17,14 +17,12 @@ use std::sync::Arc;
 use framebind_core::plugin::PluginError;
 use framebind_plugin_connectivity::Connectivity;
 use framebind_plugin_connectivity::platform::{NetworkSource, OnChange};
-use framebind_portal::{
-    Bus, Connection, PORTAL_PATH, block_on, connect, drive, end_connection, error_name,
-    portal_object, within,
-};
+use framebind_portal::{Bus, PORTAL_PATH, connect, drive, end_connection, portal_object, within};
 use futures_lite::stream::Stream;
 use futures_lite::{FutureExt, StreamExt, future};
 use zbus::proxy::MethodFlags;
-use zbus::{OwnedStructure, Proxy, Variant};
+use zbus::zvariant::{OwnedStructure, Value};
+use zbus::{Connection, Proxy};
 
 use crate::portal_rules::connectivity_of;
 
@@ -67,7 +65,7 @@ impl PortalSource {
 
 impl NetworkSource for PortalSource {
     fn read(&self) -> Result<Connectivity, PluginError> {
-        block_on(async {
+        zbus::block_on(async {
             let mut connection = None;
             let state = in_time(read_once(&self.bus, &mut connection)).await;
             if let Some(connection) = connection {
@@ -127,7 +125,7 @@ enum IfAbsent {
 async fn status(portal: &Proxy<'_>, if_absent: IfAbsent) -> Option<Connectivity> {
     match call(portal, "GetStatus", if_absent).await {
         Ok(reply) => read_status(&reply),
-        Err(error) if error_name(&error).as_deref() == Some(UNKNOWN_METHOD) => {
+        Err(zbus::Error::MethodError(name, _, _)) if name.as_str() == UNKNOWN_METHOD => {
             let (available, (metered, connectivity)) = future::zip(
                 call(portal, "GetAvailable", IfAbsent::Fail),
                 future::zip(
@@ -153,8 +151,8 @@ async fn call(
     if_absent: IfAbsent,
 ) -> zbus::Result<OwnedStructure> {
     let flags = match if_absent {
-        IfAbsent::Start => MethodFlags::empty(),
-        IfAbsent::Fail => MethodFlags::NO_AUTO_START,
+        IfAbsent::Start => Default::default(),
+        IfAbsent::Fail => MethodFlags::NoAutoStart.into(),
     };
     let reply = portal.call_with_flags(method, flags, &()).await?;
     // Only a call that asks for no answer has none.
@@ -164,12 +162,12 @@ async fn call(
 /// A `GetStatus` answer, `a{sv}` with `available` (`b`), `metered` (`b`) and `connectivity`
 /// (`u`); `None` when one is missing or of another type. Other keys are not looked at.
 fn read_status(reply: &OwnedStructure) -> Option<Connectivity> {
-    let [Variant::Dict(status)] = reply.0.fields() else {
+    let [Value::Dict(status)] = reply.0.fields() else {
         return None;
     };
     let value = |key: &str| {
         status.iter().find_map(|(name, value)| match (name, value) {
-            (Variant::Str(name), Variant::Variant(value)) if name.as_str() == key => Some(&**value),
+            (Value::Str(name), Value::Value(value)) if name.as_str() == key => Some(&**value),
             _ => None,
         })
     };
@@ -178,7 +176,7 @@ fn read_status(reply: &OwnedStructure) -> Option<Connectivity> {
         value("metered")?,
         value("connectivity")?,
     ) {
-        (Variant::Bool(available), Variant::Bool(metered), Variant::U32(connectivity)) => {
+        (Value::Bool(available), Value::Bool(metered), Value::U32(connectivity)) => {
             connectivity_of(*available, *metered, *connectivity)
         }
         _ => None,
@@ -188,7 +186,7 @@ fn read_status(reply: &OwnedStructure) -> Option<Connectivity> {
 /// An answer of one `b`.
 fn read_flag(reply: &OwnedStructure) -> Option<bool> {
     match reply.0.fields() {
-        [Variant::Bool(flag)] => Some(*flag),
+        [Value::Bool(flag)] => Some(*flag),
         _ => None,
     }
 }
@@ -196,7 +194,7 @@ fn read_flag(reply: &OwnedStructure) -> Option<bool> {
 /// An answer of one `u`.
 fn read_number(reply: &OwnedStructure) -> Option<u32> {
     match reply.0.fields() {
-        [Variant::U32(number)] => Some(*number),
+        [Value::U32(number)] => Some(*number),
         _ => None,
     }
 }

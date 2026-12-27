@@ -35,6 +35,7 @@ framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # The Wayland connection, the event loop's descriptors and the keyboard's layout: Linux only
 # (D-SCOPE-11).
 [target.'cfg(target_os = "linux")'.dependencies]
+blocking = { workspace = true }
 # The session bus's connection, the app's id told to the portal, and the connection's end: shared
 # with the plugins' halves.
 framebind-portal = { path = "../framebind-portal", version = "=0.1.0" }
@@ -59,11 +60,6 @@ framebind-render = { path = "../framebind-render", features = ["lab"] }
 framebind-gallery = { path = "../framebind-gallery" }
 # `free_spy`, under the tests' counting allocator: the input method's text is wiped.
 framebind-test = { path = "../framebind-test" }
-
-# The portal, `logind` and the screen saver that the tests serve on a private bus, each on `zbus`'s own
-# runtime.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { workspace = true, features = ["default-rt", "service"] }
 
 [lints]
 workspace = true

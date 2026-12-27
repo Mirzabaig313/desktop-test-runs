@@ -251,6 +251,10 @@ targets = [
   "x86_64-pc-windows-msvc",
 ]
 
+[advisories]
+# On Linux: merged into zbus 6, which accesskit_unix does not use yet. No known hole.
+ignore = ["RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372"]
+
 [licenses]
 allow = ["MIT", "Apache-2.0", "ISC", "Zlib", "Unicode-3.0"]
 confidence-threshold = 0.93

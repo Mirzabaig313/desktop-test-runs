@@ -6,9 +6,7 @@ use std::time::Instant;
 
 use framebind_portal::notification::testing::lose_connection;
 
-use super::fixture::{
-    LONG, Peer, bounded, is_alone, is_thread_of_zbus, open_sockets, thread_names,
-};
+use super::fixture::{LONG, Peer, bounded, is_alone, open_sockets, thread_names};
 use super::{
     FakePortal, SHORT_MS, Serving, TestBus, drive, driver, driver_within, end_all, failed, post,
     served, show, surface,
@@ -135,7 +133,7 @@ fn an_ended_half_leaves_nothing_open() {
     }
     assert_eq!(open_sockets(), sockets);
     for name in thread_names() {
-        assert!(!is_thread_of_zbus(&name), "a thread of zbus's: {name}");
+        assert!(!name.starts_with("zbus"), "an executor of zbus's: {name}");
     }
 }
 

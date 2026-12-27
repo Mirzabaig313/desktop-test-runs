@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use framebind_portal::PORTAL_PATH;
 use zbus::message::Message;
 use zbus::names::UniqueName;
-use zbus::{OwnedObjectPath, Variant};
+use zbus::zvariant::{OwnedObjectPath, Value};
 
 use super::Failure;
 use crate::picked_path::PickedPath;
@@ -43,20 +43,16 @@ pub(super) fn request_path(caller: &UniqueName<'_>, token: &str) -> Option<Owned
 pub(super) fn open_arguments<'a>(
     types: &[&'a str],
     token: &'a str,
-) -> (
-    &'static str,
-    &'static str,
-    HashMap<&'static str, Variant<'a>>,
-) {
+) -> (&'static str, &'static str, HashMap<&'static str, Value<'a>>) {
     let mut options = HashMap::from([
-        ("handle_token", Variant::from(token)),
-        ("modal", Variant::from(true)),
-        ("multiple", Variant::from(false)),
+        ("handle_token", Value::from(token)),
+        ("modal", Value::from(true)),
+        ("multiple", Value::from(false)),
     ]);
     if !types.is_empty() && !types.contains(&ANY_TYPE) {
         let patterns: Vec<(u32, &str)> = types.iter().map(|each| (MIME_FILTER, *each)).collect();
         let filters = vec![(types.join(", "), patterns)];
-        options.insert("filters", Variant::from(filters));
+        options.insert("filters", Value::from(filters));
     }
     ("", TITLE, options)
 }
@@ -74,12 +70,12 @@ pub(super) fn open_arguments<'a>(
 pub(super) fn read_response(response: &Message) -> Result<Option<PickedPath>, Failure> {
     let body = response.body();
     let (ending, results) = body
-        .deserialize::<(u32, HashMap<&str, Variant<'_>>)>()
+        .deserialize::<(u32, HashMap<&str, Value<'_>>)>()
         .map_err(|_| Failure::Unreadable)?;
     match ending {
         0 => match results.get("uris") {
-            Some(Variant::Array(uris)) => match uris.inner() {
-                [Variant::Str(uri)] => PickedPath::from_uri(uri)
+            Some(Value::Array(uris)) => match uris.inner() {
+                [Value::Str(uri)] => PickedPath::from_uri(uri)
                     .map(Some)
                     .ok_or(Failure::Unreadable),
                 _ => Err(Failure::Unreadable),

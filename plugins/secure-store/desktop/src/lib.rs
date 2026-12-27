@@ -205,7 +205,7 @@
 //!
 //! **On Linux** a secret that is read is copied once, into the store's `Secret`, which wipes
 //! itself; one that is put is borrowed. **The message that `zbus` builds or receives holds the
-//! secret too, and is freed without a wipe**, as soon as the call is done. The allocator that `app!` installs zeroes it then.
+//! secret too, and is freed without a wipe.** The allocator that `app!` installs zeroes it then.
 //! The bus's and the keyring's own copies are theirs.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]

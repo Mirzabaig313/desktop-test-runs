@@ -7,7 +7,7 @@
 use framebind_portal::within;
 use futures_lite::FutureExt;
 use zbus::message::{Message, Type};
-use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 use super::items::Keyring;
 use super::line::{BUS, Failure, read, request};
@@ -98,11 +98,11 @@ impl Watched {
 
 fn read_end(message: &Message) -> End {
     let body = message.body();
-    let Ok((is_dismissed, result)) = read::<(bool, OwnedVariant)>(&body) else {
+    let Ok((is_dismissed, result)) = read::<(bool, OwnedValue)>(&body) else {
         return End::Malformed;
     };
     let made = match &*result {
-        Variant::ObjectPath(path) => Some(path.to_owned().into()),
+        Value::ObjectPath(path) => Some(path.to_owned().into()),
         _ => None,
     };
     End::Completed { is_dismissed, made }
@@ -153,7 +153,8 @@ impl Keyring {
             self.line.ask_bus("AddMatch", rule).await?;
         }
         // No window of the app's: Wayland gives no id for one that this service could use.
-        let show = request(self.owner(), path, PROMPT, "Prompt").build(&("",));
+        let show =
+            request(self.owner(), path, PROMPT, "Prompt").and_then(|request| request.build(&("",)));
         if let Patience::ForTheUser(stop) = patience
             && stop.is_fired()
         {
@@ -194,7 +195,8 @@ impl Keyring {
         path: &ObjectPath<'_>,
         given_up: Failure,
     ) -> Result<Option<OwnedObjectPath>, Failure> {
-        let dismiss = request(self.owner(), path, PROMPT, "Dismiss").build(&());
+        let dismiss =
+            request(self.owner(), path, PROMPT, "Dismiss").and_then(|request| request.build(&()));
         let dismissed = self.ask(dismiss).await;
         if let Some(Ok(made)) = self.line.watched.as_mut().and_then(Watched::take_end) {
             return Ok(made);

@@ -1,25 +1,21 @@
 //! The connection from its making to its end, and an object of the portal's on it.
 //!
-//! Every connection runs on [`Tasks`] of its own, so `zbus` starts no thread and a connection does
-//! nothing but in [`drive`]. One thread beside the caller's serves it: `async-io`'s reactor, one per
-//! process and never ended.
+//! Every connection is made with `internal_executor(false)`, so `zbus` starts no executor thread.
+//! Two threads of the crates under `zbus` serve it: `async-io`'s reactor (one per process, never
+//! ended) and a thread of the `blocking` crate's pool, which makes the socket's `connect` and ends
+//! after 500 ms idle.
 
 use std::io::ErrorKind;
-use std::num::NonZeroUsize;
-use std::ops::Deref;
 use std::time::Duration;
 
 use futures_lite::FutureExt;
 use zbus::address::transport::Transport;
 use zbus::connection::Builder;
-use zbus::fdo;
-use zbus::names::ErrorName;
 use zbus::proxy::CacheProperties;
-use zbus::{Address, DBusError, Guid, MessageStream, ObjectPath, Proxy};
+use zbus::zvariant::ObjectPath;
+use zbus::{Address, Connection, Proxy};
 
 use crate::identity::register;
-use crate::runtime::Tasks;
-use crate::socket::BusSocket;
 
 /// The desktop portal's name on the bus.
 pub const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -54,58 +50,6 @@ impl Bus {
             Bus::System => Address::system().ok(),
             Bus::At(address) => Some(address.clone()),
         }
-    }
-}
-
-/// A connection to a bus, whose clones are one connection. It does nothing but in [`drive`], and what
-/// it needs to do anything goes with the last clone: a stream or a proxy that is left has ended.
-#[derive(Clone, Debug)]
-pub struct Connection {
-    /// Drops before the tasks, whose drop then ends what this left there.
-    connection: zbus::Connection,
-    tasks: Tasks,
-}
-
-impl Connection {
-    /// How many messages may wait in a stream of every message that is made from here on. While one
-    /// is full, the socket is not read.
-    pub fn set_max_queued(&mut self, max_queued: NonZeroUsize) {
-        self.connection.set_max_queued(max_queued);
-    }
-}
-
-impl Deref for Connection {
-    type Target = zbus::Connection;
-
-    fn deref(&self) -> &zbus::Connection {
-        &self.connection
-    }
-}
-
-impl From<&Connection> for MessageStream {
-    fn from(connection: &Connection) -> MessageStream {
-        MessageStream::from(&connection.connection)
-    }
-}
-
-/// Runs `future` on the calling thread until it is done. A connection that it uses runs only where
-/// the future has [`drive`] in it.
-pub fn block_on<T>(future: impl Future<Output = T>) -> T {
-    async_io::block_on(future)
-}
-
-/// The name of the error that a call was answered with; `None` for an error that is no answer.
-///
-/// `zbus` gives the errors that D-Bus itself names in one variant and every other in another, so a
-/// match on one of the two misses names.
-pub fn error_name(error: &zbus::Error) -> Option<ErrorName<'_>> {
-    match error {
-        zbus::Error::MethodError(name, _, _) => Some(name.into()),
-        zbus::Error::FDO(error) => match &**error {
-            fdo::Error::ZBus(error) => error_name(error),
-            named => Some(named.name()),
-        },
-        _ => None,
     }
 }
 
@@ -147,29 +91,30 @@ pub async fn connect_without_portal(bus: &Bus) -> Option<Connection> {
 /// [`connect_without_portal`], with the reason when there is none.
 pub(crate) async fn open(bus: &Bus) -> Result<Connection, NoConnection> {
     let address = bus.address().ok_or(NoConnection::NoBus)?;
-    let Transport::Unix(unix) = address.transport() else {
+    if !matches!(address.transport(), Transport::Unix(_)) {
         return Err(NoConnection::NoBus);
-    };
-    let socket = BusSocket::connect(unix.path()).await;
-    let socket = socket.map_err(|error| match error.kind() {
-        ErrorKind::NotFound | ErrorKind::ConnectionRefused => NoConnection::NoBus,
-        _ => NoConnection::Failed,
-    })?;
-    let tasks = Tasks::default();
-    let builder = Builder::socket(socket).runtime(tasks.runtime());
-    let connection = builder.build().await.map_err(|_| NoConnection::Failed)?;
-    // An address can name the one bus that it is for.
-    let is_other = |guid: &Guid<'_>| guid.as_str() != connection.server_guid().as_str();
-    if address.guid().is_some_and(is_other) {
-        return Err(NoConnection::Failed);
     }
-    Ok(Connection { connection, tasks })
+    let builder = Builder::address(address).map_err(|_| NoConnection::NoBus)?;
+    let made = builder.internal_executor(false).build().await;
+    made.map_err(|error| match error {
+        zbus::Error::Connection(error, _) | zbus::Error::InputOutput(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused
+            ) =>
+        {
+            NoConnection::NoBus
+        }
+        _ => NoConnection::Failed,
+    })
 }
 
 /// Runs the connection's own tasks on the calling thread, and never ends: raced with what uses the
 /// connection, whose answers come by it alone.
 pub async fn drive<T>(connection: &Connection) -> T {
-    connection.tasks.run().await
+    loop {
+        connection.executor().tick().await;
+    }
 }
 
 /// `step`'s value, or `None` when it has none after `bound_ms` milliseconds, at which `step` is
@@ -199,31 +144,37 @@ where
 {
     zbus::proxy::Builder::<Proxy<'static>>::new(connection)
         .destination(PORTAL)
+        .ok()?
         .path(path)
+        .ok()?
         .interface(interface)
+        .ok()?
         .cache_properties(CacheProperties::No)
         .build()
         .await
         .ok()
 }
 
-/// Ends `connection`: closes its socket, then runs its tasks until none is left, for at most 500 ms.
+/// Ends `connection`: closes its socket, then runs its executor until no task is left, for at most
+/// 500 ms.
 ///
 /// Every connection of [`connect`]'s ends here, on a thread that may block for that long, never in
 /// a hook of a half. The caller has dropped every future, stream, proxy and other clone that used
 /// the connection, after a panic too. After it the bus has let the connection go and the process
-/// holds neither its socket nor its memory. Past the bound the tasks that are left are dropped, and
-/// both go with them.
+/// holds neither its socket nor its memory. Past the bound they stay until the process ends.
 ///
-/// The drop of a stream with a match rule leaves such a task, which would ask the bus to forget the
-/// rule (`zbus` 6.9.0, `message_stream.rs`, `Drop for Inner`).
+/// Without it a connection that had a signal stream is never freed: the drop of a stream with a
+/// match rule leaves a task on the connection's own executor that holds the connection (`zbus`
+/// 5.19.0, `message_stream.rs`, `Drop for Inner`).
 pub async fn end_connection(connection: Connection) {
-    let Connection { connection, tasks } = connection;
+    let tasks = connection.executor().clone();
     let end = async {
         // First, so that a task which writes or waits for an answer fails and ends. An error says
         // that the peer closed it already.
         let _ = connection.close().await;
-        tasks.run_out().await;
+        while !tasks.is_empty() {
+            tasks.tick().await;
+        }
     };
     let _ = within(MAX_CONNECTION_END_MS, end).await;
 }

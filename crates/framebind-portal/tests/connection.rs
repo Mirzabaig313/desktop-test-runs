@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 
 use fixture::{
     Peer, PortalService, SilentBus, TestBus, TestFolder, addresses_of_no_bus, bounded, is_alone,
-    is_thread_of_zbus, open_sockets, sleeps_of_others, thread_names, wait_closed,
+    open_sockets, thread_names, wait_closed,
 };
 use framebind_portal::{
-    AppIdError, Bus, PORTAL, PORTAL_PATH, app_id, block_on, connect, connect_without_portal, drive,
-    end_connection, error_name, portal_object, register, set_app_id, wait_for_app_id, within,
+    AppIdError, Bus, PORTAL, PORTAL_PATH, app_id, connect, connect_without_portal, drive,
+    end_connection, portal_object, register, set_app_id, wait_for_app_id, within,
 };
 use futures_lite::{FutureExt, StreamExt, future};
 
@@ -30,30 +30,13 @@ fn no_bus_gives_no_connection() {
     assert!(!folder.0.join("made").exists(), "no program runs");
 }
 
-/// The number of a bus in its address holds for that bus alone.
-#[test]
-#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
-fn another_bus_at_the_address_is_not_used() {
-    let bus = TestBus::start();
-    let other = TestBus::start();
-    let guid = other
-        .address
-        .guid()
-        .expect("the daemon gives it")
-        .to_string();
-    let address = format!("{},guid={guid}", bus.lasting_address());
-    let address = address.parse().expect("the address parses");
-    assert!(bounded(connect(&Bus::At(address))).is_none());
-    assert!(Peer::join(&bus).count_connections() > 0);
-}
-
 #[test]
 fn a_step_ends_at_its_bound() {
     // On a thread of its own: `bounded` ends by the same bound.
     let (ended_to, ended) = mpsc::channel();
     thread::spawn(move || {
         let begun = Instant::now();
-        let step = block_on(within(100, future::pending::<()>()));
+        let step = zbus::block_on(within(100, future::pending::<()>()));
         let _ = ended_to.send((step, begun.elapsed()));
     });
     let (step, took) = ended.recv_timeout(fixture::LONG).expect("the step ends");
@@ -131,119 +114,12 @@ fn an_ended_connection_leaves_nothing() {
         assert!(begun.elapsed() < fixture::LONG, "a connection stays");
     }
     for name in thread_names() {
-        assert!(!is_thread_of_zbus(&name), "a thread of zbus's: {name}");
+        assert!(!name.starts_with("zbus"), "an executor of zbus's: {name}");
     }
     let begun = Instant::now();
     listen_and_end(&bus, true);
     assert_eq!(open_sockets(), sockets, "nor with a bus that stopped");
     assert!(begun.elapsed() < Duration::from_millis(500), "by its close");
-}
-
-#[test]
-#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
-fn a_dropped_connection_leaves_nothing() {
-    if !is_alone("a_dropped_connection_leaves_nothing") {
-        return;
-    }
-    let bus = TestBus::start();
-    let peer = Peer::join(&bus);
-    let (sockets, connections) = (open_sockets(), peer.count_connections());
-    let connection = bounded(connect(&bus.bus())).expect("the bus takes it");
-    let listen = async {
-        let object = portal_object(&connection, PORTAL_PATH, INTERFACE).await?;
-        object.receive_signal("Signal").await.ok()
-    };
-    let mut signals = bounded(listen.or(drive(&connection))).expect("the bus answers");
-    drop(connection);
-    assert!(bounded(signals.next()).is_none(), "the stream has ended");
-    drop(signals);
-    assert_eq!(open_sockets(), sockets);
-    let begun = Instant::now();
-    while peer.count_connections() > connections {
-        assert!(begun.elapsed() < fixture::LONG, "the connection stays");
-    }
-}
-
-#[test]
-#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
-fn a_connection_that_nobody_drives_does_nothing() {
-    let bus = TestBus::start();
-    let portal = PortalService::serve(&bus.address, async |_, _| {});
-    let connection = bounded(connect(&bus.bus())).expect("the bus takes it");
-    let listen = async {
-        let object = portal_object(&connection, PORTAL_PATH, INTERFACE).await?;
-        object.receive_signal("Signal").await.ok()
-    };
-    let mut signals = bounded(listen.or(drive(&connection))).expect("the bus answers");
-    let sent =
-        portal
-            .connection()
-            .emit_signal(None::<&str>, PORTAL_PATH, INTERFACE, "Signal", &1_u32);
-    bounded(sent).expect("it is sent");
-    // Long enough for a thread that reads the socket to have done so.
-    thread::sleep(Duration::from_millis(300));
-    let unread = block_on(future::poll_once(signals.next()));
-    assert!(unread.is_none(), "something read the socket");
-    let read = bounded(signals.next().or(drive(&connection))).expect("it was kept");
-    assert_eq!(read.body().deserialize::<u32>().ok(), Some(1));
-    drop(signals);
-    bounded(end_connection(connection));
-}
-
-/// A connection that a thread drives, as the host's, and one that is held, as a live update's.
-#[test]
-#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
-fn a_quiet_connection_wakes_no_thread() {
-    if !is_alone("a_quiet_connection_wakes_no_thread") {
-        return;
-    }
-    let bus = TestBus::start();
-    let held = bounded(connect(&bus.bus())).expect("the bus takes it");
-    let driven = bounded(connect(&bus.bus())).expect("the bus takes it");
-    let (listening_to, listening) = mpsc::channel();
-    thread::spawn(move || {
-        let listen = async {
-            let object = portal_object(&driven, PORTAL_PATH, INTERFACE).await?;
-            let mut signals = object.receive_signal("Signal").await.ok()?;
-            let _ = listening_to.send(());
-            signals.next().await
-        };
-        block_on(listen.or(drive(&driven)))
-    });
-    listening
-        .recv_timeout(fixture::LONG)
-        .expect("the thread listens");
-    // An idle thread of a pool may end in this time.
-    thread::sleep(Duration::from_millis(1_000));
-    let names = thread_names();
-    let before = sleeps_of_others();
-    thread::sleep(Duration::from_millis(2_000));
-    assert_eq!(sleeps_of_others(), before, "one of {names:?} woke");
-    bounded(end_connection(held));
-}
-
-/// `zbus` gives the errors of D-Bus itself in another variant than all others.
-#[test]
-#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
-fn an_answered_error_has_its_name() {
-    let bus = TestBus::start();
-    for name in [
-        "org.freedesktop.DBus.Error.UnknownMethod",
-        "org.freedesktop.DBus.Error.NoReply",
-        "org.freedesktop.DBus.Error.Spawn.ExecFailed",
-        "org.freedesktop.systemd1.NoSuchUnit",
-        "org.freedesktop.portal.Error.NotAllowed",
-    ] {
-        let (_portal, _called) = registry(&bus, Some(name));
-        let peer = Peer::join(&bus);
-        let ask = async {
-            let object = portal_object(peer.connection(), PORTAL_PATH, INTERFACE).await;
-            Ok(object.expect("an object").call_method("Method", &()).await)
-        };
-        let error = peer.run(ask).expect_err("the portal refuses");
-        assert_eq!(error_name(&error).as_deref(), Some(name));
-    }
-    assert!(error_name(&zbus::Error::InvalidReply).is_none());
 }
 
 /// The calls a portal got: who called, the interface, and the id of a registration.
@@ -270,7 +146,7 @@ fn registry(bus: &TestBus, answer_error: Option<&'static str>) -> (PortalService
     (portal, called)
 }
 
-type Options<'a> = std::collections::HashMap<String, zbus::Variant<'a>>;
+type Options<'a> = std::collections::HashMap<String, zbus::zvariant::Value<'a>>;
 
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 

@@ -13,20 +13,15 @@ Bus: #[cfg(target_os = "linux")] #[derive(Clone, Debug)] #[non_exhaustive] pub e
 Bus::At: #[cfg(target_os = "linux")] At(Address)
 Bus::Session: #[cfg(target_os = "linux")] Session
 Bus::System: #[cfg(target_os = "linux")] System
-Connection: #[cfg(target_os = "linux")] #[derive(Clone, Debug)] pub struct Connection { .. }
-Connection: #[cfg(target_os = "linux")] impl Deref for Connection
-Connection::set_max_queued: #[cfg(target_os = "linux")] pub fn set_max_queued(&mut self, max_queued: NonZeroUsize)
 MAX_ACTIVATION_TOKEN_BYTES: #[cfg(target_os = "linux")] pub const MAX_ACTIVATION_TOKEN_BYTES: usize = 1_024
 MAX_APP_ID_BYTES: #[cfg(target_os = "linux")] pub const MAX_APP_ID_BYTES: usize = 247
 PORTAL: #[cfg(target_os = "linux")] pub const PORTAL: &str = "org.freedesktop.portal.Desktop"
 PORTAL_PATH: #[cfg(target_os = "linux")] pub const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop"
 app_id: #[cfg(target_os = "linux")] pub fn app_id() -> Option<&'static str>
-block_on: #[cfg(target_os = "linux")] pub fn block_on<T>(future: impl Future<Output = T>) -> T
 connect: #[cfg(target_os = "linux")] pub async fn connect(bus: &Bus) -> Option<Connection>
 connect_without_portal: #[cfg(target_os = "linux")] pub async fn connect_without_portal(bus: &Bus) -> Option<Connection>
 drive: #[cfg(target_os = "linux")] pub async fn drive<T>(connection: &Connection) -> T
 end_connection: #[cfg(target_os = "linux")] pub async fn end_connection(connection: Connection)
-error_name: #[cfg(target_os = "linux")] pub fn error_name(error: &zbus::Error) -> Option<ErrorName<'_>>
 keep_activation_token: #[cfg(target_os = "linux")] pub fn keep_activation_token(token: &str) -> bool
 notification: #[cfg(target_os = "linux")] pub mod notification
 notification::ConnectionLife: #[cfg(target_os = "linux")] #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum ConnectionLife

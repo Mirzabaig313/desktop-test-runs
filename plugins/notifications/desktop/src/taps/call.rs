@@ -12,8 +12,8 @@
 use std::collections::HashMap;
 
 use framebind_plugin_notifications::MAX_NOTIFICATIONS;
-use zbus::Variant;
 use zbus::message::Message;
+use zbus::zvariant::Value;
 
 use super::ACTION;
 
@@ -43,7 +43,7 @@ pub(super) enum AppCall {
 }
 
 /// What a desktop sends along with a call.
-type PlatformData<'a> = HashMap<&'a str, Variant<'a>>;
+type PlatformData<'a> = HashMap<&'a str, Value<'a>>;
 
 /// Reads a call to the app whose object is at `path`; `None` for one that is refused.
 pub(super) fn read_call(message: &Message, path: &str) -> Option<AppCall> {
@@ -62,7 +62,7 @@ pub(super) fn read_call(message: &Message, path: &str) -> Option<AppCall> {
         }
         "ActivateAction" => {
             let (action, targets, data) = body
-                .deserialize::<(&str, Vec<Variant<'_>>, PlatformData<'_>)>()
+                .deserialize::<(&str, Vec<Value<'_>>, PlatformData<'_>)>()
                 .ok()?;
             if action != ACTION {
                 return None;
@@ -77,19 +77,19 @@ pub(super) fn read_call(message: &Message, path: &str) -> Option<AppCall> {
 }
 
 /// The id and the place in what came with the action.
-fn read_target(targets: &[Variant<'_>]) -> Option<(u32, u32)> {
-    let [Variant::Structure(target)] = targets else {
+fn read_target(targets: &[Value<'_>]) -> Option<(u32, u32)> {
+    let [Value::Structure(target)] = targets else {
         return None;
     };
     match target.fields() {
-        [Variant::U32(id), Variant::U32(place)] if *id < MAX_NOTIFICATIONS => Some((*id, *place)),
+        [Value::U32(id), Value::U32(place)] if *id < MAX_NOTIFICATIONS => Some((*id, *place)),
         _ => None,
     }
 }
 
 fn token(data: &PlatformData<'_>) -> Option<String> {
     match data.get(TOKEN_KEY)? {
-        Variant::Str(token) => Some(token.as_str().to_owned()),
+        Value::Str(token) => Some(token.as_str().to_owned()),
         _ => None,
     }
 }
