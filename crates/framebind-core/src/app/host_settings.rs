@@ -16,7 +16,7 @@ use crate::fling::{FlingConfig, FlingId, FlingState};
 use crate::lifecycle::Lifecycle;
 use crate::locale::Locale;
 use crate::system_accent::SystemAccent;
-use crate::{Density, FieldKeyRules, FrameReport, WindowSize};
+use crate::{Density, FieldKeyRules, FrameReport, Signal, WindowSize};
 // Named only by the doc links.
 #[cfg(doc)]
 use crate::{Env, PlatformRequest};
@@ -274,6 +274,35 @@ impl App {
         self.rt.enter(|| {
             if env.increase_contrast.get_untracked() != on {
                 env.increase_contrast.set(on);
+            }
+        });
+        self.flush_then_wipe();
+    }
+
+    /// Tells the app whether its screen is recorded, mirrored or shared ([`Env::screen_captured`]).
+    /// It hides nothing: [`App::set_secrets_hidden`], called first, does. Only a change writes the
+    /// signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
+    pub fn set_screen_captured(&mut self, captured: bool) {
+        self.write_if_changed(self.env.screen_captured, captured);
+    }
+
+    /// Tells the app whether its secrets are hidden for a capture of the screen
+    /// ([`Env::secrets_hidden`]). From this call on no frame draws a secret in the clear while
+    /// `hidden` is true, also when the app's own code panics on hearing of it: the paint leaves them
+    /// out by itself, whatever a widget does. Only a change writes the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
+    pub fn set_secrets_hidden(&mut self, hidden: bool) {
+        self.tree.borrow_mut().set_hide_secrets(hidden);
+        self.write_if_changed(self.env.secrets_hidden, hidden);
+    }
+
+    fn write_if_changed(&mut self, signal: Signal<bool>, now: bool) {
+        self.rt.enter(|| {
+            if signal.get_untracked() != now {
+                signal.set(now);
             }
         });
         self.flush_then_wipe();

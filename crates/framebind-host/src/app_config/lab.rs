@@ -6,7 +6,7 @@ use framebind_core::{App, HostValues, View};
 use framebind_render::renderer_config::RendererConfig;
 use framebind_text::TextPainter;
 
-use super::AppConfig;
+use super::{AppConfig, CaptureHiding};
 use crate::lab_property;
 
 /// A screen the lab property `debug.framebind.renderer` can ask an app to start on, with a key
@@ -148,8 +148,9 @@ impl AppConfig {
         config
     }
 
-    /// This config for a lab start `value` that may choose a page and the frame report and
-    /// nothing else (`open`, `dim=blend` beside `open=s7`, `report`): the launch argument of the
+    /// This config for a lab start `value` that may choose a page, the frame report and
+    /// whether a capture shows the app, and nothing else (`open`, `dim=blend` beside `open=s7`,
+    /// `report`, `capture=show`): the launch argument of the
     /// Apple host, which a release build reads. The value is the lab property's, read by the same
     /// parser. It is taken whole or refused whole: `None`, with the config unchanged, for a value
     /// with any pair the parser ignores, any other key, no key at all, a screen no lab root
@@ -158,14 +159,20 @@ impl AppConfig {
     #[must_use]
     pub fn apply_lab_start(self, value: &[u8]) -> (AppConfig, Option<LabStarted>) {
         let merged = lab_property::merge(self.renderer, value);
+        let parsed = lab_property::parse(value);
         let taken = self.renderer.allows_lab_override()
-            && lab_property::parse(value).chooses_a_start_only()
+            && parsed.chooses_a_start_only()
             && merged.ignored == 0
             && (merged.screen.is_none() || self.lab_root.is_some());
         if !taken {
             return (self, None);
         }
+        let hiding = match parsed.show_in_capture {
+            Some(true) => CaptureHiding::Nothing,
+            _ => self.hide_in_capture,
+        };
         let (config, _) = self
+            .hide_in_capture(hiding)
             .with_renderer(merged.renderer)
             .open_screen(merged.screen);
         let started = LabStarted {

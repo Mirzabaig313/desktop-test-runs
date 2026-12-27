@@ -16,6 +16,7 @@ arbitrary = "=1.5.0"
 libfuzzer-sys = "=0.4.13"
 framebind-android = { path = "../crates/framebind-android" }
 framebind-core = { path = "../crates/framebind-core" }
+framebind-image-decoder = { path = "../crates/framebind-image-decoder" }
 framebind-plugin-https = { path = "../plugins/https/rust" }
 framebind-plugin-file-picker = { path = "../plugins/file-picker/rust" }
 framebind-plugin-live-update = { path = "../plugins/live-update/rust" }
@@ -138,8 +139,15 @@ doc = false
 bench = false
 
 [[bin]]
-name = "live_update_show"
-path = "fuzz_targets/live_update_show.rs"
+name = "image_profile"
+path = "fuzz_targets/image_profile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_decode"
+path = "fuzz_targets/image_decode.rs"
 test = false
 doc = false
 bench = false
@@ -147,6 +155,13 @@ bench = false
 [[bin]]
 name = "settings_file"
 path = "fuzz_targets/settings_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "live_update_show"
+path = "fuzz_targets/live_update_show.rs"
 test = false
 doc = false
 bench = false

@@ -1,0 +1,12 @@
+framebind-android v0.1.0 (/work/framebind/crates/framebind-android)
+├── ash v0.38.0
+├── gif v0.14.2
+│   └── weezl v0.1.12
+├── image-webp v0.2.5
+│   └── quick-error v2.0.1
+├── png feature "default"
+│   └── png v0.18.1
+├── zune-jpeg feature "scaled"
+│   └── zune-jpeg v0.5.19
+│       └── zune-core v0.5.6
+└── zeroize v1.9.1

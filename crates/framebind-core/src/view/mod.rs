@@ -264,6 +264,18 @@ pub struct Env {
     /// its own), the host drops such a copy, and a widget offers none. Set with
     /// [`App::set_secret_copies`](crate::App::set_secret_copies).
     pub secret_copies: Signal<bool>,
+    /// Whether the system says that the app's screen is recorded, mirrored or shared, false at start.
+    /// The iPhone's host sets it, whatever the app chose to hide. It can be late or wrong: the system
+    /// tells of a capture once it runs, and misses some; a screenshot is never told of beforehand.
+    /// Set with [`App::set_screen_captured`](crate::App::set_screen_captured).
+    pub screen_captured: Signal<bool>,
+    /// Whether secrets are not drawn now, false at start: the screen is captured and the app did not
+    /// choose to hide nothing. What is marked ([`BuildCx::mark_secret`]) and sensitive text are then a
+    /// solid shape; a widget that reveals a secret masks it and refuses to reveal it, and an app can
+    /// say why in its own words. A marked thing shows again when the capture ends; an app that shows it
+    /// on demand closes it when this turns true. Set with
+    /// [`App::set_secrets_hidden`](crate::App::set_secrets_hidden).
+    pub secrets_hidden: Signal<bool>,
     /// Whether a text field shows a round handle under its caret after a tap, as Android does, true
     /// at start. The host of a platform that shows none for a plain caret (an iPhone, a Mac) sets it
     /// false; the two handles of a finger's selection show either way. Set with

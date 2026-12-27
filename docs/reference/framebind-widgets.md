@@ -688,7 +688,7 @@ impl TextValue {
 The text argument of every widget that shows or names something (`text`, `button`,
 `dialog`'s title, `Dialog::button`, `Icon::label`, `icon_button`, `Spinner::label`,
 `ProgressBar::label`, `SwipeRow::button_label`, `TextField::placeholder`,
-`TextField::reveal_label`, `TextField::reveal_text`, `snackbar`, `show_snackbar`,
+`TextField::reveal_label`, `TextField::reveal_text`, `TextField::reveal_blocked_text`, `snackbar`, `show_snackbar`,
 `Snackbar::button`): each takes
 `impl Into<TextValue>`. A snackbar reads a closure once, when it shows. The one text option
 that is not a `TextValue` is `TextField::error`, whose message can be absent.
@@ -1569,6 +1569,7 @@ impl TextField {
     pub fn autofill(self, hint: AutofillHint) -> Self
     pub fn reveal_label(self, label: impl Into<TextValue>) -> Self   // secret fields
     pub fn reveal_text(self, show: impl Into<TextValue>, hide: impl Into<TextValue>) -> Self   // secret fields
+    pub fn reveal_blocked_text(self, reason: impl Into<TextValue>) -> Self   // secret fields
 }
 ```
 
@@ -1710,6 +1711,7 @@ let note = text_field(s.note).placeholder("Note").multiline(3, Some(8));
 | Buffer | Give it a buffer made with `EditBuffer::new_secret`, so its bytes are wiped when they are freed or replaced. A plain buffer turns secret (`EditBuffer::make_secret`) when the field first takes the keyboard, when a one-line field collapses a line break in it (at build, before the collapse rewrites the text), and again before an edit when the app writes a new plain value later; the bytes it held while plain are wiped once, at the turn. The field masks and the keyboard gets the secret kind from the start. |
 | Mask | One `•` per grapheme until revealed. A masked secret is read to accessibility services as bullets only. |
 | Reveal | A trailing eye button, a text button showing "Show" or "Hide" in `Primary` (`TypeRole::Label`), as tall as the box and at least `Controls::min_target` wide (48 dp at `Touch`, 24 dp at `Compact` in the default look), takes the place of the trailing padding. `TextField::reveal_text(show, hide)` sets the two words (for an app in another language); both are set together, so the eye never reads half in English, and a closure follows the signals it reads. The eye is as wide as the wider of its two words needs (4 dp of padding each side, at least `Controls::min_target`), in both states, and the box keeps that room at its end: both words are in the eye and only the current one has a height, so a tap moves neither the eye nor the text, and font scale and bold text widen it with no rebuild. To accessibility services it is a toggle button named "Show password", on while the secret shows. `TextField::reveal_label` names it instead ("Show code" for a one-time code): one name in both states, the toggle tells whether the secret shows, and the visible words ("Show" and "Hide", or the app's `reveal_text`) do not change that name and are not read beside it: set `reveal_label` in the same language as `reveal_text`. The app's text: it never holds the secret. A closure follows the signals it reads. On a field that is not secret it does nothing. |
+| In a capture | While `Env::secrets_hidden` is true (an iPhone's screen is recorded, mirrored or shared) a shown secret is masked, the eye is dimmed (`OnSurfaceMuted`) and reveals nothing, and the secret stays masked afterwards. `TextField::reveal_blocked_text(reason)` is the app's reason: a press on the eye shows it under the box, in the error line's place, in `OnSurfaceMuted`, and announces it. Without it the eye is disabled. |
 | Keyboard | Told `InputKind::Secret { revealed }` on each change, so it switches layout. No capitals. No suggestions. |
 | Re-masking | A shown secret masks again when the focus leaves the field (to anything but its box or eye), when a press lands outside the field, its eye, handles and menu (`Env.press`), and when the app goes to the background (`Env.foreground`). |
 | Copy | A masked secret never copies. Where the platform takes no such copy (`Env::secret_copies`: the Mac, and GNOME on Linux) the menu of a revealed one has no Copy either. A revealed one copies as sensitive: Android keeps it out of clipboard previews, and the platform clears it after 60 s. With `allow_copy(false)` it never copies, revealed or not, and the menu offers no Copy. |

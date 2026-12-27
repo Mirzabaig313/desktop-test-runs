@@ -13,6 +13,7 @@ app!: macro_rules! app { ($config:expr $(,)?) => ..; ($config:expr, allocator: $
 
 # For Framebind's own crates, outside the version promise.
 ABI_VERSION: pub const ABI_VERSION: u32 = 1
+CaptureHiding: pub use framebind_host::CaptureHiding
 LabScreen: #[cfg(feature = "lab")] pub use framebind_host::LabScreen
 MAX_DISPLAY_SCALE: pub use framebind_host::host::viewport::MAX_DISPLAY_SCALE
 MAX_FONT_ENTRIES: pub const MAX_FONT_ENTRIES: usize = 64
@@ -42,6 +43,7 @@ codes::CONTENT_POSTAL_CODE: pub const CONTENT_POSTAL_CODE: i32 = 12
 codes::CONTENT_STREET_ADDRESS: pub const CONTENT_STREET_ADDRESS: i32 = 10
 codes::CONTENT_USERNAME: pub const CONTENT_USERNAME: i32 = 1
 codes::COVER_ATTACH: pub const COVER_ATTACH: i32 = 2
+codes::COVER_CAPTURED: pub const COVER_CAPTURED: i32 = 4
 codes::COVER_EVENT_ACTIVE: pub const COVER_EVENT_ACTIVE: i32 = 2
 codes::COVER_EVENT_BACKGROUND: pub const COVER_EVENT_BACKGROUND: i32 = 1
 codes::COVER_EVENT_FRAME: pub const COVER_EVENT_FRAME: i32 = 3

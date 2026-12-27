@@ -33,7 +33,7 @@ The Rust examples of sections 3 to 8.2 were compiled and their tests run against
 | A platform feature: camera, files, sharing a file, biometrics, notifications, sensors, a vendor SDK (payments, analytics) | An app-local plugin: a Rust half and a platform half for each system (Kotlin on Android, Rust on the others) | [7](#7-platform-features-an-app-local-plugin) |
 | Pure logic or data: an HTTP client, JSON, a database, crypto, state helpers | An ordinary Rust crate or module in your app; slow work off the UI thread through `spawn`, or on a thread of its own that sends its results through a `ui_channel` | [8](#8-pure-logic-and-data-a-rust-crate) |
 | A native Android view inside a screen: a map, a WebView, a video player, an ad | Not supported. Launch an activity or system UI through a plugin instead | [9](#9-native-android-views-not-supported) |
-| Pictures: photos, PNG, JPEG | The `image` widget. Linux and Windows do not decode picture files | [10](#10-images) |
+| Pictures: photos, PNG, JPEG | The `image` widget | [10](#10-images) |
 | The app on the iPhone, the Mac, Linux or Windows | All have a host; [status](../status.md#platforms) lists what each one lacks. A plugin needs a half for each system | [11](#11-more-than-one-platform) |
 
 The order to try: compose existing widgets first, then draw on a canvas, then write a plugin. Ask for a framework change only when none of these can do it (section 15).
@@ -1525,7 +1525,7 @@ Never pass secrets in an intent's extras to another app.
 
 What exists today, from the code:
 
-- **Pictures**: the `image(..)` widget shows an `Image` from an asset, bytes in the library, a file, bytes or pixels in memory, or the app's own loader ([building-an-app.md, "Images"](building-an-app.md#images)). Android, the iPhone and the Mac decode picture files with the platform's decoder. Linux and Windows do not decode picture files; pixels given to `Image::from_rgba` need no decoder.
+- **Pictures**: the `image(..)` widget shows an `Image` from an asset, bytes in the library, a file, bytes or pixels in memory, or the app's own loader ([building-an-app.md, "Images"](building-an-app.md#images)). Android, the iPhone and the Mac decode picture files with the platform's decoder. On Linux and Windows a decoder in Rust reads PNG, JPEG, WebP and the first frame of a GIF, and no HEIF or AVIF; pixels given to `Image::from_rgba` need no decoder.
 - **Vector icons**: `IconData::new(name, view_box, paths, stroke)` takes SVG path data (`M L H V C S Q T A Z`) and draws it stroked (`Some(width)`) or filled (`None`), in one colour you pass. Draw it with `cx.icon(icon, size, color)` or `Painter::icon` on a canvas. It is a `const fn`, so icons are compiled-in constants; limits are 4,096 path commands and 64 KiB of path data per icon ([`framebind-text` reference](../reference/framebind-text.md#icondata)).
 - **Colour emoji** in text draw in colour.
 
@@ -1573,7 +1573,7 @@ Start an app-local extension in this shape (its own crate, and its own Gradle mo
 
 ### 13.2 How an app adds someone else's package today
 
-For an app made with `framebind create`, `framebind add` adds the crate, and `framebind add --plugin <folder>` adds a plugin with a Kotlin half ([building-an-app.md §1](building-an-app.md#1-create-an-app)). The steps below are by hand, as an app on a checkout of the framework does them.
+For an app made with `framebind create`, `framebind add` adds the crate and, for a plugin that Framebind publishes, prints what else the app needs, and `framebind add --plugin <folder>` adds a plugin with a Kotlin half ([building-an-app.md §1](building-an-app.md#1-create-an-app)). The steps below are by hand, as an app on a checkout of the framework does them.
 
 1. **The Rust crate.** Add it to the views crate's `[dependencies]` as a path or git dependency:
 
@@ -1636,7 +1636,7 @@ For the maintainer's roadmap. Each line says what an author does by hand today.
 | A generator for both halves of a plugin's interface | Roadmap item 3 | Write the encoding twice and keep it in step |
 | A check that the two halves' channel, limit and sensitive flag agree | Built: a generated unit test compares the companion constants `CHANNEL`, `MAX_MESSAGE_BYTES` and `SENSITIVE` of each plugin class with the crate's `[package.metadata.framebind]`, without building the plugin; the rest waits for the plugin generator (roadmap item 3) | The crate's own unit test ties its table to its `Channel` through the getters `name`, `is_sensitive` and `message_limit` |
 | Embedded native views | Roadmap item 4 | Full-screen activities through a plugin (section 9) |
-| Decoding picture files on Linux and Windows | [`roadmap.md`](../roadmap.md) R-CORE-12 | `Image::from_rgba` with pixels the app decoded |
+| Decoding HEIF and AVIF on Linux and Windows | Not in 0.1.0 ([D-RENDER-30](../decisions.md#d-render-30)) | A JPEG or WebP file, or `Image::from_rgba` with pixels the app decoded |
 | Semantic versioning and a compatibility promise for the public API | Planned: one version from 0.1.0 with a changelog (D-API-12; roadmap R-PKG-6); when 1.0 comes is open | Pin a revision |
 
 ### 13.6 Contributing a package back into the framework
@@ -1684,6 +1684,6 @@ Found while writing this guide, for the maintainer's roadmap (not in the backlog
 
 | Limit | Workaround |
 | --- | --- |
-| Linux and Windows do not decode picture files (R-CORE-12) | `Image::from_rgba` with pixels the app decoded, or vector `IconData` |
+| Linux and Windows decode no HEIF and no AVIF ([D-RENDER-30](../decisions.md#d-render-30)) | A JPEG, PNG or WebP file, or vector `IconData` |
 | No embedded native views (roadmap item 4) | Full-screen activities through a plugin |
 | A plugin's channel name has no checked convention for app-local plugins | Use your app's reverse-DNS name; `framebind.*` is the framework's |

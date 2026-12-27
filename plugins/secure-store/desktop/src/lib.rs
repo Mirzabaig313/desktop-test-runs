@@ -192,7 +192,8 @@
 //! One step on the bus has 5,000 ms, and one question to the keyring 15,000 ms in all; past either
 //! the call is `TimedOut`, and a put may have stored. A put asks three questions: what is there,
 //! how many there are, and to store. The app waits 10,000 ms, whatever the keyring does. `unlock`
-//! waits for the user with no limit.
+//! waits for the user with no limit. A step that asked for a secret and had no answer in time ends the
+//! connection: the late answer would wait there with the secret.
 //!
 //! # Memory
 //!
@@ -205,7 +206,7 @@
 //!
 //! **On Linux** a secret that is read is copied once, into the store's `Secret`, which wipes
 //! itself; one that is put is borrowed. **The message that `zbus` builds or receives holds the
-//! secret too, and is freed without a wipe.** The allocator that `app!` installs zeroes it then.
+//! secret too, and is freed without a wipe**, as soon as the call is done. The allocator that `app!` installs zeroes it then.
 //! The bus's and the keyring's own copies are theirs.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]

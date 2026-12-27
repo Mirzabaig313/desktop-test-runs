@@ -1,6 +1,6 @@
 # The iPhone's privacy cover on Firebase Test Lab, 2026-12-27
 
-What two iPhones show while the gallery leaves the screen and comes back ([D-IOS-24](../../../docs/decisions.md#d-ios-24)). The cover holds: the app switcher shows the page's colour, on the live card and in the picture iOS keeps, and no return showed an old picture. An app that turned the cover off did leak: the kept picture held a revealed password. That is changed since, and on the same 16 Pro the picture no longer shows it.
+What two iPhones show while the gallery leaves the screen and comes back ([D-IOS-24](../../../docs/decisions.md#d-ios-24)). The cover holds: the app switcher shows the page's colour, on the live card and in the picture iOS keeps, and no return showed an old picture. An app that turned the cover off did leak: the kept picture held a revealed password. That is changed since, and on both phones the picture no longer shows it (section 5).
 
 | | iPhone 16 Pro | iPhone SE (third generation) |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ A trip is: the switcher opened slowly over the app, back, Home, the switcher aga
 | Cover off, no secret on the page | the page | the page with its texts |
 | Cover on | page colour | page colour |
 
-That build is from before two fixes of the fourth security review: a frame lost to a panic in the app's code, and a secret that left the page just before the app did. Neither fix has run on an iPhone.
+That build is from before two fixes of the fourth security review: a frame lost to a panic in the app's code, and a secret that left the page just before the app did. A build with both ran in the evening: section 5.
 
 In the Simulator (iPhone 17, iOS 26.5), before that:
 
@@ -66,11 +66,28 @@ In the Simulator (iPhone 17, iOS 26.5), before that:
 | Fields, the password in clear | 21 | the page, the password readable (looked at once) | page colour in all 21 |
 | Text, no secret on the page | 1 | the page | the page without its texts |
 
-In the last row the picture is not the page as it was: a present of the purge, drawn after the glyphs were cleared, had reached the screen first. That is the Simulator's alone: on both iPhones the kept picture of an app with the cover off had its texts, on the 16 Pro also with the changed rule.
+In the last row the picture is not the page as it was: a present of the purge, drawn after the glyphs were cleared, had reached the screen first. In the first runs both iPhones kept the page with its texts; in later runs the 16 Pro kept an empty page (section 5). It depends on the moment iOS takes the picture.
+
+### 5. The cover as committed, in the evening
+
+The build of tree `9f92a9ef`, which is the commit `e51f857a8` but for one line of its message, with the two fixes named above. All 18 test cases ran to their end on each phone.
+
+| | iPhone 16 Pro (18.3) | iPhone SE (26.3) |
+| --- | --- | --- |
+| Cover on: every card, live and kept (a password in clear, photos, text, the share sheet, light or dark changed while away, four returns cut short, a rotation) | page colour, 0.0000 of the pixels differ | the same |
+| Cover on, the keyboard up, live card | page colour with the keyboard on it | the same |
+| Cover off, a password in clear, 21 trips, picture kept | page colour in all 21 | page colour in all 21 |
+| Cover off, no secret on the page, picture kept | **an empty page** (0.0000; the app's log says `cover=0`) | not read: the reader stopped at an empty picture |
+| The control without the cover | the page and the password | the page and the password |
+
+- With the keyboard up 0.374 and 0.377 of the live card's pixels differ. It is the known limit of section 1.
+- In all pictures of returns the reader finds the password's word in the control's only.
+- **With the cover off, the picture iOS keeps is not certain:** the page, or an empty page when iOS takes it while the renderer lets go. The user loses nothing by it.
+- The moments the two fixes are for, a frame lost to a panic and a secret that leaves the page less than 1 s before the app does, were not provoked.
 
 ## What is not known
 
-- The changed opt-out on the SE, and on any iPhone the two fixes named in section 4.
+- With the cover off, the two moments that section 5 names last, and on the SE the picture kept of a page with no secret.
 - A system alert, a Face ID prompt, AutoFill and a paste prompt over the app; the file picker's sheet.
 - VoiceOver over a trip; a value that arrives in the background; an iPhone app on a Mac.
 - A swipe to the switcher faster than the test's.

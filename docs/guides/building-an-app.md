@@ -118,7 +118,7 @@ fn add_one_counts_up() {
 }
 ```
 
-`framebind add <crate>` adds a Rust package to the views crate, or, when its name ends in `-apple` or `-desktop`, a plugin's half to the app's crate of that platform ([section 1.7](#17-an-app-for-the-iphone-and-the-mac)). `framebind add --plugin <folder>` adds a plugin with a Kotlin half; it alone needs an app with an Android part.
+`framebind add <crate>` adds a Rust package to the views crate, or, when its name ends in `-apple` or `-desktop`, a plugin's half to the app's crate of that platform ([section 1.7](#17-an-app-for-the-iphone-and-the-mac)). After the Rust half of one of Framebind's published plugins, in an app with an Android part, it prints what the Kotlin half needs, and writes none of it: the dependency, the lines of `framebind-app.properties` with the permission keys, and the entry of the activity's `plugins` list. `framebind add --plugin <folder>` adds a plugin with a Kotlin half; it alone needs an app with an Android part.
 
 ### 1.3 The `app!` line
 
@@ -269,7 +269,7 @@ framebind run mac
 | `apple/App/macOS/` | `AppDelegate.swift` and `Info.plist` | `mac` |
 | `framebind-apple.properties` | The Apple settings, below | `ios` or `mac` |
 
-`rust-toolchain.toml` lists the Rust targets of the app's platforms: `aarch64-apple-ios` and `aarch64-apple-ios-sim` for `ios`, `aarch64-apple-darwin` for `mac`. An app with no `android` has no `framebind-app.properties` and no `android/` folder, and its Cargo workspace is its own folder. The shell's files and the files under `apple/App/<platform>` compile as one Swift module named `App`. `framebind add <package>` puts a package whose name ends in `-apple`, a plugin's Apple half, in `crates/<crate>-apple`, and one whose name ends in `-desktop` in the crate that `desktop.crate` of `framebind-desktop.properties` names. For the HTTPS, connectivity and file picker plugins it prints the `.platform_half(..)` line that the crate's `app!` line needs, and after such a plugin's Rust half it prints the `framebind add` command for each of these two crates the app has. Any other package goes to the views crate. The crates are looked for in `crates/` of the app's Cargo workspace. A package with such a name that is no half is added with `cargo add` in the folder of the crate that needs it.
+`rust-toolchain.toml` lists the Rust targets of the app's platforms: `aarch64-apple-ios` and `aarch64-apple-ios-sim` for `ios`, `aarch64-apple-darwin` for `mac`. An app with no `android` has no `framebind-app.properties` and no `android/` folder, and its Cargo workspace is its own folder. The shell's files and the files under `apple/App/<platform>` compile as one Swift module named `App`. `framebind add <package>` puts a package whose name ends in `-apple`, a plugin's Apple half, in `crates/<crate>-apple`, and one whose name ends in `-desktop` in the crate that `desktop.crate` of `framebind-desktop.properties` names. For Framebind's published plugins (connectivity, file picker, HTTPS, [notifications](../../plugins/notifications/rust/README.md) and [secure store](../../plugins/secure-store/rust/README.md)) it prints the `.platform_half(..)` line that the crate's `app!` line needs, with what you change in it, and after such a plugin's Rust half the `framebind add` command for each of these two crates the app has. The notifications plugin has no Apple half, and `add` says so. Any other package goes to the views crate. The crates are looked for in `crates/` of the app's Cargo workspace. A package with such a name that is no half is added with `cargo add` in the folder of the crate that needs it.
 
 **`framebind-apple.properties`.** The file holds the Apple settings. Only the framebind tool reads it: the Gradle build never opens it, and the Apple build never opens `framebind-app.properties`.
 
@@ -330,7 +330,7 @@ What ran: `build ios`, `build ios-sim`, `build mac` and `run mac` were run for a
 
 `framebind build linux` writes both files into the folder `share/` beside the program ([section 1.9](#19-an-app-for-linux-and-windows)). It installs neither. This section says what they hold, and how to put them in place.
 
-**1. Name the app** in `framebind-desktop.properties`: `desktop.title` and `desktop.id`. The app id has at least two parts split by dots, each a letter followed by letters, digits or `_`, 247 bytes at most. Take a domain you own, turned round, and the app's name. The Linux host gives the id to the window, and to the portal before the app's notifications go there. Do not change it after a release: GNOME keeps the user's notification settings by it.
+**1. Name the app** in `framebind-desktop.properties`: `desktop.title` and `desktop.id`. The app id has at least two parts split by dots, each a letter followed by letters, digits or `_`, 247 bytes at most. Take a domain you own, turned round, and the app's name. The Linux host gives the id to the window, and to the portal before the app's notifications go there. Do not change it after a release: GNOME keeps the user's notification settings by it, and the app's own folders have its name.
 
 An app that is built by cargo alone gets no name from that file. It names itself in its code:
 
@@ -446,7 +446,7 @@ An app that has `android` too makes `doctor` look for the Android tools, and it 
 | `desktop.platforms` | `linux`, `windows` or `linux,windows` |
 | `desktop.crate` | The Cargo package of the program, `notes-desktop` as written |
 | `desktop.title` | The window's title: 1 to 50 printable ASCII characters with no `<`, `>`, `&`, quote or backslash, not starting with `@` or `?`, and with no space at either end |
-| `desktop.id` | The app id: 3 to 247 bytes, two or more names joined by dots, each a letter followed by letters, digits or `_`. It names the `.desktop` file ([section 1.8](#18-an-app-on-linux-the-desktop-file)). Windows does not use it |
+| `desktop.id` | The app id: 3 to 247 bytes, two or more names joined by dots, each a letter followed by letters, digits or `_`. It names the `.desktop` file ([section 1.8](#18-an-app-on-linux-the-desktop-file)). On Windows it is the process's app id, which notifications and the taskbar's groups go by, when it has at most 128 characters. On both systems it names the app's own folders ([Files and folders](#files-and-folders)), so an app with another id finds none of its files |
 | `desktop.categories` | May be left out. Where a Linux menu lists the app: names joined by `;` |
 
 The tool refuses a key it does not know, a key given twice and a backslash. Each refusal is exit 2 and names the file and the key or line, never the value. The title and the id reach the program as it is compiled, through the tool. A program built by `cargo build` alone has its file name as the window's title.
@@ -932,7 +932,7 @@ The dialog fades and slides in as Android's Material dialog does. `.motion(Dialo
 
 `image(picture)` shows an `Image` from `framebind_core`. Make one from where the picture is:
 
-- `Image::from_asset("images/beach.jpg")`: the app's bundled assets (the APK's `assets/` folder);
+- `Image::from_asset("images/beach.jpg")`: the app's bundled assets (the APK's `assets/` folder; on Linux and Windows the folder `assets` beside the program, or `../share/<app id>/assets` for a Linux program in a folder named `bin`, where you copy it yourself: `framebind build` does not);
 - `Image::from_static(include_bytes!(..))`: bytes in the app's library;
 - `Image::from_file(path)`: a file the app can read;
 - `Image::from_bytes(bytes)`: encoded bytes the app holds, such as a downloaded or picked photo;
@@ -952,6 +952,8 @@ fn hero(beach: Image) -> impl View {
     .gap(SPACE.s)
 }
 ```
+
+**On Linux and Windows** the app brings its own decoder, for PNG, JPEG, WebP and the first frame of a GIF. HEIF and AVIF fail with `ImageError::Unsupported`. An app that shows no picture file leaves the decoder out, about 0.8 MB, with `default-features = false` on `framebind-desktop` in its `Cargo.toml`: a picture file then fails with `ImageError::Unavailable`, and `Image::from_rgba` still shows.
 
 Three across: put each picture in a growing column, and the ratio gives each its height.
 
@@ -1163,7 +1165,11 @@ A memo reads only whether each buffer is empty, so nothing of the password leave
 - Do not copy it into a `String` that outlives the moment you need it. Read it inside `password.with(|b| ..)` and write it straight into where it goes (for a plugin call, a `Writer::sensitive()`; see the plugin guide).
 - Do not give a secret field an `on_change` that stores the text. (The copy `on_change` receives is wiped after the call, but what you keep is yours to wipe.)
 - Clear the buffer once used: `password.update(|b| b.set_text(""))` wipes the old bytes of a secret buffer.
-- Say what else on the screen is a secret, so no glass bar or sheet shows it through: `text(move || code.get()).sensitive()` for one you show as text, `cx.mark_secret(e)` for a code drawn on a canvas, a picture, or a copy in plain text. A secret field needs neither. On an iPhone the same marks decide what is covered in the background when the app turned the privacy cover off ([security](../security.md#screen-capture-on-apple-platforms)).
+- Say what else on the screen is a secret, so no glass bar or sheet shows it through: `text(move || code.get()).sensitive()` for one you show as text, `cx.mark_secret(e)` for a code drawn on a canvas, a picture, or a copy in plain text. A secret field needs neither. On an iPhone the same marks also decide what is covered in the background when the app turned the privacy cover off ([security](../security.md#screen-capture-on-apple-platforms)).
+- The same marks decide what an iPhone hides while its screen is recorded, mirrored or shared: marked things are a solid shape then, and what is not marked shows. Give a marked thing a size of its own, so that its width does not tell how long it is. `secret_field(..).reveal_blocked_text("Not shown while the screen is recorded or shared")` says why its Show button does nothing. `AppConfig::hide_in_capture(CaptureHiding::App)` hides the whole app in its place; `CaptureHiding` comes from your platform's crate, as `AppConfig` does.
+- A marked thing shows again when the capture ends. If your app reveals it on demand, close it when `Env::secrets_hidden` turns true. A snackbar, an error text or a dialog that repeats the value is not marked and shows.
+- Mark the value, not the card around it: a menu or a sheet built inside a marked card is unseen in a capture and still takes touches.
+- Give each secret a copy button that needs no reveal. If iOS wrongly says that the screen is captured, a secret field can be neither revealed nor copied from its menu, and the button is the way out.
 - A buffer is secret when made with `EditBuffer::new_secret()`; a widget treats text as secret when its kind or its buffer says so (`InputKind::holds_secret`, rule 7 of the contract). So `text_field` over such a buffer is a password field too: masked, with the Show button and a password keyboard, whatever `.kind(..)` says. For a PIN of digits, use `secret_field(pin).accept(|c| c.is_ascii_digit())`.
 
 ## 11. Async work and plugins
@@ -1351,7 +1357,7 @@ The host refuses an accent that is not opaque, so the look's contrast holds. The
 
 ### Files and folders
 
-`app_folders()` gives the app's own folders as the host read them at start, before the root is built, so the root's build can load the app's files before the first screen. `device_info()` (OS name, version and level, maker, model) and `app_version()` (name and build number) work the same way. Each answers `None` when the host gave no value or refused it. The Android host sets all three; the Apple and desktop hosts set none, so there they answer `None`. Call them on the UI thread (the root's build, a handler, an effect), once, and keep the clone.
+`app_folders()` gives the app's own folders as the host read them at start, before the root is built, so the root's build can load the app's files before the first screen. `device_info()` (OS name, version and level, maker, model) and `app_version()` (name and build number) work the same way. Each answers `None` when the host gave no value or refused it. The Android host sets all three. The Linux and Windows hosts set the folders of an app that has an app id (`desktop.id`), and neither of the other two. The Apple host sets none. Call them on the UI thread (the root's build, a handler, an effect), once, and keep the clone.
 
 ```rust
 use framebind_core::app_folders;
@@ -1363,10 +1369,23 @@ fn root() -> impl View {
 }
 ```
 
-- **Which folder.** `no_backup()` for the app's own data: it is left out of the platform's automatic backup. `cache()` for what the app can make again: the system may delete it when space is short. `files()` is kept until the app is uninstalled and is part of a platform backup when the app allows backups (an Android app built with the Gradle plugin must set `allowBackup="false"`).
+- **`None` is not a new install.** The app may have files that this start cannot reach. Say to the user that nothing is kept, and do not greet them as a new one or make a new key for old data.
+- **Which folder.** `no_backup()` for the app's own data: it is left out of the platform's automatic backup, where the platform has one (Android). `cache()` for what the app can make again: the system may delete it when space is short. `files()` is kept until the app is uninstalled and is part of a platform backup when the app allows backups (an Android app built with the Gradle plugin must set `allowBackup="false"`).
+- **Where they are on Linux and Windows.** The host makes them at start. When it cannot, when it refuses one, or when the app has no app id, `app_folders()` is `None` and the log says `limit=folders`. An app built by cargo alone has no app id, unless its config names one with `with_window_identity`: use `framebind run`.
+
+  | | `files()` | `no_backup()` | `cache()` |
+  | --- | --- | --- | --- |
+  | Linux | `$XDG_DATA_HOME/<app id>/files` (`~/.local/share`) | `$XDG_STATE_HOME/<app id>` (`~/.local/state`) | `$XDG_CACHE_HOME/<app id>` (`~/.cache`) |
+  | Windows | `%LOCALAPPDATA%\<app id>\files` | `%LOCALAPPDATA%\<app id>\no_backup` | `%LOCALAPPDATA%\<app id>\cache` |
+
+  - On neither system is there a folder that every backup leaves out, `no_backup()` included.
+  - On Linux a variable that holds no absolute path is not used. A new folder is for its owner only (mode 0700). An app folder that is a symbolic link, another user's, or one that everyone can write is refused; a link above it is followed. The three have to be apart: two in one place, or one inside another, are refused, since emptying the cache would take the files too.
+  - On Linux a program that runs as root (`sudo`) gets folders only where everything above them is root's. With a user's `HOME` it gets none, and leaves nothing in that home.
+  - On Windows the folder has the app id in lower case, with a `_` in front when its first part is a device's name (`com1.example.app`), and it does not go to the user's other PCs. It gets the access list it inherits.
+  - **Whoever starts the program chooses the folders:** on Linux through these variables, on Windows through the program's variable `USERPROFILE`, which Windows itself follows when it names the local app data. Started with another one, the app finds none of its files there and begins anew.
 - **Relative paths only.** The host reads the folders at every start, since the platform may move them (Android moves them with an app moved to adopted storage). Keep a path relative to a folder, and join it to the folder read at this start; never store an absolute path.
 - **`std::fs` does the rest.** Read and write from a worker thread: `AppFolders` is `Send`, so `spawn` takes a clone. Write a new file under a temporary name and rename it over the old one, so a crash leaves the old file whole.
-- **Every file is plaintext at rest.** The framework does not encrypt files: a file under any of the three folders is protected by the platform's own storage encryption only, and is readable by a backup where the app allows backups and by anyone with root on the device. Never write a key, a token or a secret to a file; encrypt it first with a key the platform's secure store holds.
+- **Every file is plaintext at rest.** The framework does not encrypt files: a file under any of the three folders is protected by the platform's own storage encryption only, and is readable by a backup where the app allows backups and by anyone with root on the device. Never write a key, a token or a secret to a file: keep it with the [secure store plugin](../../plugins/secure-store/rust/README.md), whose table says what each platform protects, or encrypt it first with a key kept there.
 
 ### Settings
 
@@ -1384,18 +1403,25 @@ fn root() -> impl View {
     }
     .ok();
     let sounds = signal(settings.as_ref().and_then(|s| s.bool("sounds")).unwrap_or(true));
-    button("Sounds").on_tap(move || {
-        let on = !sounds.get_untracked();
-        sounds.set(on);
-        if let Some(settings) = &settings {
+    // With no settings the switch works and nothing is kept: say so before the user relies on it.
+    let kept = signal(settings.is_some());
+    column((
+        button("Sounds").on_tap(move || {
+            let on = !sounds.get_untracked();
+            sounds.set(on);
             // Refused only for a bad key or when the settings are full.
-            let _ = settings.set_bool("sounds", on);
-        }
-    })
+            let set = settings.as_ref().is_some_and(|s| s.set_bool("sounds", on).is_ok());
+            kept.set(set);
+        }),
+        text(move || {
+            let note = if kept.get() { "" } else { "Your choices are not saved on this device." };
+            note.to_owned()
+        }),
+    ))
 }
 ```
 
-- **Where it works.** The file is `framebind-settings/<name>.settings` in the `no_backup()` folder. Where the host gives no folders (the Apple and desktop hosts today), `open` answers `NoFolders`; `Settings::open_in(folder, name)` takes a folder of your own.
+- **Where it works.** The file is `framebind-settings/<name>.settings` in the `no_backup()` folder. Where the host gives no folders (Apple's systems, and a Linux or Windows app with no app id), `open` answers `NoFolders`; `Settings::open_in(folder, name)` takes a folder of your own.
 - **When it is saved.** A change is there at once and the thread `framebind-settings` writes the file. A save that fails is tried twice more. A change made while the app closes can be lost, and no call prevents that. For a change that must not be lost, call `settings.flush()` in a `spawn` job when it is made. Never flush on the UI thread: it waits for the disk. Settings from `open` panic there in a debug build; settings from `open_in` cannot know the UI thread and only hold the app up. Set a slider's value when the drag ends, not at each step.
 - **A refused file stays on disk** until the first save after `open_empty`. An `UnknownVersion` file was written by a newer version of the app, so replace it only when the user may lose what is in it.
 - **One state for each file.** Clones and every other open of the same file in the process share it, on any thread. `open_empty` on settings that are open clears them. Between two processes the last save wins.

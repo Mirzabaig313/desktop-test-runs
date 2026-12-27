@@ -7,53 +7,16 @@ use std::sync::mpsc;
 
 use super::purge::handed;
 use super::*;
+use crate::test_support::{TinyDecoder, encoded};
 use crate::testing::{Call, heap};
-use framebind_core::image::{DecodeAsk, DecodedImage, ImageDecoder, ImageError, ImageHeader};
-use framebind_core::plugin::CancelToken;
+use framebind_core::image::ImageError;
 use framebind_core::{
     Dimension, Image, ImageFit, ImageState, LayoutStyle, Memo, Offsets, Position, wipe_sensitive,
 };
 use framebind_render::backend::{MAX_PURGE_PRESENTS, PictureUpload, TextureSlot};
-use zeroize::Zeroizing;
 
-/// The side of the test picture, in px.
-const SIDE_PX: u32 = 8;
 /// How many waits for the image pool a test makes at most: a delivery comes after one.
 const MAX_WAITS: usize = 8;
-
-/// A decoder of the tests' own format: the width and height as two little-endian `u32`s, then
-/// the RGBA bytes.
-struct TinyDecoder;
-
-impl ImageDecoder for TinyDecoder {
-    fn header(&self, encoded: &[u8], _cancel: &CancelToken) -> Result<ImageHeader, ImageError> {
-        let side = |at: usize| -> Result<u32, ImageError> {
-            let bytes = encoded.get(at..at + 4).ok_or(ImageError::Malformed)?;
-            Ok(u32::from_le_bytes(bytes.try_into().expect("four bytes")))
-        };
-        ImageHeader::new(side(0)?, side(4)?)
-    }
-
-    fn decode(
-        &self,
-        encoded: &[u8],
-        _ask: DecodeAsk,
-        cancel: &CancelToken,
-    ) -> Result<DecodedImage, ImageError> {
-        let header = self.header(encoded, cancel)?;
-        let pixels = Zeroizing::new(encoded[8..].to_vec());
-        DecodedImage::new(header.width_px(), header.height_px(), true, pixels)
-    }
-}
-
-/// The test picture in [`TinyDecoder`]'s format.
-fn encoded() -> Zeroizing<Vec<u8>> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&SIDE_PX.to_le_bytes());
-    bytes.extend_from_slice(&SIDE_PX.to_le_bytes());
-    bytes.resize(8 + (SIDE_PX * SIDE_PX * 4) as usize, 200);
-    Zeroizing::new(bytes)
-}
 
 /// What the picture app's root hands out.
 #[derive(Clone)]

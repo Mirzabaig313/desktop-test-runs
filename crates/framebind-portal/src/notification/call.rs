@@ -4,11 +4,11 @@
 use std::num::NonZeroU32;
 
 use futures_lite::StreamExt;
+use zbus::MessageStream;
 use zbus::message::{Builder, Message, Type};
-use zbus::{Connection, MessageStream};
 
 use super::slots::Link;
-use crate::connection::{NO_REPLY, PORTAL, PORTAL_PATH};
+use crate::connection::{Connection, NO_REPLY, PORTAL, PORTAL_PATH, error_name};
 
 /// The bus's and the portal's answers where there is no portal, or none with notifications.
 const NO_NOTIFICATIONS: [&str; 5] = [
@@ -55,7 +55,7 @@ pub(super) enum Failure {
 
 impl Failure {
     fn of(error: &zbus::Error) -> Failure {
-        let zbus::Error::MethodError(name, _, _) = error else {
+        let Some(name) = error_name(error) else {
             return Failure::Failed;
         };
         let name = name.as_str();
@@ -83,6 +83,7 @@ impl Failure {
 /// All come over one stream: `zbus` stops reading the socket when any stream of a connection is
 /// full, so a second one that nobody reads could hold every answer back.
 pub(super) struct Answers {
+    connection: Connection,
     messages: MessageStream,
     awaited: Vec<NonZeroU32>,
 }
@@ -91,6 +92,7 @@ impl Answers {
     /// Made before the calls are sent, so that no answer is missed.
     pub(super) fn of(connection: &Connection) -> Answers {
         Answers {
+            connection: connection.clone(),
             messages: MessageStream::from(connection),
             awaited: Vec::new(),
         }
@@ -143,17 +145,14 @@ impl Answers {
 
     /// The connection that the answers come over.
     pub(super) fn connection(&self) -> Connection {
-        Connection::from(&self.messages)
+        self.connection.clone()
     }
 }
 
 /// The start of a call of the portal's `method`.
-pub(super) fn method(
-    interface: &'static str,
-    method: &'static str,
-) -> zbus::Result<Builder<'static>> {
-    Message::method_call(PORTAL_PATH, method)?
-        .destination(PORTAL)?
+pub(super) fn method(interface: &'static str, method: &'static str) -> Builder<'static> {
+    Message::method_call(PORTAL_PATH, method)
+        .destination(PORTAL)
         .interface(interface)
 }
 

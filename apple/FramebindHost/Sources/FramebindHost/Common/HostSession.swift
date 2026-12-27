@@ -244,6 +244,13 @@ final class HostSession {
         framebind_host_set_display(handle, flags)
     }
 
+    /// Whether the system says that the screen is recorded, mirrored or shared
+    /// (`framebind_host_set_captured`). True when it changed: the cover is then asked for again and a
+    /// frame drawn at once.
+    func setCaptured(_ captured: Bool) -> Bool {
+        framebind_host_set_captured(handle, captured)
+    }
+
     /// Whether the window looks like the one the user works in
     /// (`framebind_host_set_window_active`). The host starts with true, and only the native Mac
     /// sends it. True when it changed, and the app then wants a frame.
@@ -577,6 +584,8 @@ final class HostSession {
         let isUp: Bool
         /// The renderer stopped, or did not start: attach the layer again.
         let attachAgain: Bool
+        /// The screen is captured and the app hides all of itself then.
+        let isCaptured: Bool
     }
 
     /// Tells Rust what the scene did, a `FRAMEBIND_COVER_EVENT_*` code. `always` is false for an app
@@ -585,7 +594,8 @@ final class HostSession {
         let bits = framebind_host_cover(handle, event, always)
         return CoverAnswer(
             isUp: bits & Int32(FRAMEBIND_COVER_UP) != 0,
-            attachAgain: bits & Int32(FRAMEBIND_COVER_ATTACH) != 0)
+            attachAgain: bits & Int32(FRAMEBIND_COVER_ATTACH) != 0,
+            isCaptured: bits & Int32(FRAMEBIND_COVER_CAPTURED) != 0)
     }
 
     /// Ends the host. The view that owns the layer is released after this returns.

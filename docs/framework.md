@@ -97,7 +97,7 @@ Status: **done** (in the code, tested), **partial** (in the code with stated gap
 | Rendering | Glass surfaces that blur what is behind them (the Glass look) | done on Metal and Vulkan; on Direct3D 11, so on most Windows PCs, each is a solid surface |
 | Rendering | Canvas for custom drawing (filled and stroked rects, lines, polylines, shadows, text, icons, clips) | done |
 | Rendering | Arcs and paths on the canvas | planned |
-| Rendering | Images, decoded by the platform's own decoders | built on Android, the iPhone and the Mac; Linux and Windows do not decode picture files yet |
+| Rendering | Images, decoded by the platform's own decoders, on Linux and Windows by decoders in Rust (PNG, JPEG, WebP, the first frame of a GIF) | built; on Linux and Windows run in tests only, and on Windows not with the host |
 | Rendering | Transforms: a uniform scale and a move, which touch and accessibility follow; no rotation | partial (R-CORE-13) |
 | Text | Shaping, line breaking, ellipsis, font fallback through the system's `fonts.xml` | done |
 | Text | Colour emoji (COLRv1) | done |
@@ -131,7 +131,7 @@ Status: **done** (in the code, tested), **partial** (in the code with stated gap
 | Platform | Code generator for plugin interfaces | planned (roadmap item 3) |
 | Platform | Embedded native views (WebView, maps, video) | planned (roadmap item 4) |
 | Platform | Camera, image picker, permissions plugins | planned (roadmap item 5) |
-| Platform | Notifications plugin (`framebind-plugin-notifications`) | partial: the app's half, the half for Android in Kotlin, which ran on Test Lab's virtual phones only, and the half for Linux and Windows in Rust, which ran in its tests only: over a private bus, and on Windows Server and a Windows 11 on Arm. On an iPhone and a Mac every call answers `Unavailable`, and on Windows every post does until the host sets the app id |
+| Platform | Notifications plugin (`framebind-plugin-notifications`) | partial: the app's half, the half for Android in Kotlin, which ran on Test Lab's virtual phones only, and the half for Linux and Windows in Rust, which ran in its tests only: over a private bus, and on Windows Server and a Windows 11 on Arm. On an iPhone and a Mac every call answers `Unavailable`, and on Windows every post of an app with no app id does |
 | Platform | Secure store plugin (`framebind-plugin-secure-store`): small secrets kept by name at a strength the app states, on Android, the iPhone and a Mac app signed with a profile for the app alone; on Linux and Windows any program of the user can read them | built, with a half for each platform; ran in tests: on Test Lab's phones, in a simulator, with GNOME Keyring and KWallet in a container, and on Windows Server and a Windows 11 on Arm. No page of the gallery uses it, and it ran in no signed app of Apple's; a key in a PC's security chip is not built |
 | Platform | Connectivity plugin and file picker plugin, with a half for each platform | built, not measured |
 | Platform | Live Updates plugin: a live status (progress, a journey, a countdown) in the notification shade, the status chip and a phone maker's island; by default its text stays off the lock screen, and Android hides all of it there, while an iPhone, a Mac and a Linux desktop can show its title and progress; a module for platform halves written in Rust | built (D-PLUGIN-16, D-SEC-19); its comparison with a Compose twin and its check on the phone are not done |
@@ -251,7 +251,7 @@ Dependencies point one way: `framebind-widgets` → `framebind-core` → `frameb
 ## What it does not do
 
 - Run on every platform equally well yet: Linux and Windows have no screen reader support, neither has run on a real graphics card, and nothing outside Android is measured ([status](status.md#platforms)). Web is not a target.
-- Decode a picture file on Linux or Windows (the Android, iPhone and Mac hosts do), embed native views, or offer date and time pickers.
+- Decode a HEIF or AVIF picture on Linux or Windows, embed native views, or offer date and time pickers.
 - Lay out right to left (planned: tier 2; the layout API's start and end names are built), or translate its built-in strings.
 - Follow the system's setting for less motion on the iPhone or the Mac (it does on Android, Linux and Windows).
 - Hot reload (fast restart first, then an attempt after a feasibility spike), or offer developer tools beyond a frame statistics log line.

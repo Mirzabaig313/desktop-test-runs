@@ -25,7 +25,7 @@ pub fn notices<const SLOTS: usize>(
 /// Closes the connection of `notices` under what uses it: false when it has none.
 pub async fn lose_connection<const SLOTS: usize>(notices: &Notices<SLOTS>) -> bool {
     match notices.link.held_connection() {
-        Some(connection) => connection.close().await.is_ok(),
+        Some(connection) => zbus::Connection::clone(&connection).close().await.is_ok(),
         None => false,
     }
 }

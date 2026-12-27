@@ -275,6 +275,7 @@ fn header_and_exports_have_the_same_parameters() {
         "framebind_host_menu_enabled",
         "framebind_host_create_lab",
         "framebind_host_lab_tick",
+        "framebind_host_set_captured",
     ] {
         assert!(names.contains(name), "{name} is declared");
     }
@@ -321,6 +322,7 @@ fn header_codes_match_the_rust_codes() {
         ("FRAMEBIND_COVER_EVENT_FRAME", codes::COVER_EVENT_FRAME),
         ("FRAMEBIND_COVER_UP", codes::COVER_UP),
         ("FRAMEBIND_COVER_ATTACH", codes::COVER_ATTACH),
+        ("FRAMEBIND_COVER_CAPTURED", codes::COVER_CAPTURED),
         ("FRAMEBIND_FONT_PRIMARY", codes::FONT_PRIMARY),
         ("FRAMEBIND_FONT_FALLBACK", codes::FONT_FALLBACK),
         ("FRAMEBIND_FONT_PROBE_JAPANESE", codes::FONT_PROBE_JAPANESE),

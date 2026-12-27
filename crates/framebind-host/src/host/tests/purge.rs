@@ -315,6 +315,60 @@ fn a_lock_purges_after_its_frame_and_keeps_it() {
     );
 }
 
+/// The accessibility build after the lock screen's frame panics: that frame's purge goes all the same, once.
+#[test]
+fn a_panic_after_the_lock_s_frame_keeps_no_purge_back() {
+    let (mut host, probe, handles) = vault_host(plain);
+    host.core.app.update(|| {
+        handles.locked.set(true);
+        wipe_sensitive();
+    });
+    let mut sync = PanickingSync::default();
+    let framed = catch_unwind(AssertUnwindSafe(|| host.core.frame(FRAME_NS, &mut sync)));
+    assert!(framed.is_err(), "the panic goes on");
+    assert_eq!(handed(&host), 1, "sent with the lock screen's frame");
+    assert_eq!(sync.forgets, 1, "the adapter's old tree is gone");
+    host.frame(2 * FRAME_NS);
+    let calls = calls_after_first(&mut host, &probe, 1);
+    assert!(
+        matches!(calls.as_slice(), [Call::Draw { clear, .. }, Call::Purge { presents, keep_last: true, .. }]
+            if *clear == LOCK && *presents == MAX_PURGE_PRESENTS),
+        "{calls:?}"
+    );
+}
+
+/// The lock screen's own frame is lost, and the one after it: an empty page takes the vault's place at once,
+/// in every image of the window, and the lock screen comes with the first frame that can be drawn.
+#[test]
+fn a_lost_lock_screen_leaves_no_page_of_before() {
+    let (mut host, probe, handles) = vault_host(plain);
+    host.core.app.update(|| {
+        handles.locked.set(true);
+        wipe_sensitive();
+    });
+    for n in 1..3 {
+        host.core.app.update(|| {
+            framebind_core::after(0, || panic!("the app's own panic"));
+        });
+        let framed = catch_unwind(AssertUnwindSafe(|| host.frame(n * FRAME_NS)));
+        assert!(framed.is_err(), "the panic goes on");
+        assert_eq!(handed(&host), 1, "one purge, for the empty page");
+        assert_eq!(host.submitted_frames(), 2, "one empty page");
+    }
+    let blank = probe.drawn.recv_timeout(WAIT).expect("the empty page");
+    assert_eq!((blank.clear, blank.glyphs), (SHOWN, 0));
+    wait_for_purges(&probe, 1);
+    let (_, d) = draw(&mut host, &probe, 3);
+    assert_eq!(d.clear, LOCK);
+    assert!(d.glyphs > 0 && d.missing_glyphs == 0);
+    let calls = calls_after_first(&mut host, &probe, 1);
+    assert!(
+        matches!(calls.as_slice(), [Call::Draw { clear: page, .. }, Call::Purge { presents, keep_last: true, .. }, Call::Draw { clear, .. }]
+            if *page == SHOWN && *clear == LOCK && *presents == MAX_PURGE_PRESENTS),
+        "{calls:?}"
+    );
+}
+
 /// The purge clears no atlas: the frames after a lock still find every glyph of the lock
 /// screen in what was uploaded since the wipe's clear.
 #[test]
@@ -432,4 +486,26 @@ fn a_panic_on_leaving_with_kept_text_still_masks() {
     let masked = probe.drawn.recv_timeout(WAIT).expect("the masked frame");
     assert_eq!(masked.clear, AWAY);
     assert!(host.core.frames_come());
+}
+
+/// The masked frame drawn once more lays the text out again: a panic after it skips no wipe, and the
+/// frames stay blocked.
+#[test]
+fn a_panic_of_the_second_masked_frame_skips_no_wipe() {
+    let (mut host, probe, _) = vault_host(plain);
+    leave(&mut host, &probe);
+    let mut sync = PanickingSync::default();
+    let shown = catch_unwind(AssertUnwindSafe(|| host.core.show_masked_frame(&mut sync)));
+    assert!(shown.is_err(), "the panic goes on");
+    assert_eq!(host.submitted_frames(), 3, "the frame was drawn");
+    assert_eq!(
+        host.core.app.text_painter_mut().cached_paragraphs(),
+        0,
+        "wiped again"
+    );
+    assert_eq!(sync.forgets, 1);
+    assert_eq!(handed(&host), 2, "a purge for each masked frame");
+    assert!(!host.core.frames_come(), "frames are blocked");
+    assert!(!host.frame(FRAME_NS));
+    assert_eq!(host.submitted_frames(), 3);
 }

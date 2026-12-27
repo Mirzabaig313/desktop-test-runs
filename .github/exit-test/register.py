@@ -32,17 +32,10 @@ permission.android.permission.POST_NOTIFICATIONS = true
 plugin.framebind-plugin-secure-store.module = dev.framebind:plugin-secure-store
 plugin.framebind-plugin-secure-store.class = dev.framebind.plugin.securestore.SecureStorePlugin
 """
-# The crates of the halves for which `framebind add` prints a line, and the lines that the READMEs of
-# the others show.
-PRINTED = ("connectivity", "file_picker", "https")
-FROM_README = {
-    "apple": [".platform_half(framebind_plugin_secure_store_apple::SecureStoreHalf::new())"],
-    "desktop": [
-        ".platform_half(framebind_plugin_notifications_desktop::NotificationsHalf::new())",
-        # The id is `desktop.id` of framebind-desktop.properties.
-        '.platform_half(framebind_plugin_secure_store_desktop::SecureStoreHalf::new("com.example.notes")'
-        '.expect("the id is the window\'s"))',
-    ],
+# The crates of the halves, for each of which `framebind add` prints one line, in app.sh's order.
+PRINTED = {
+    "apple": ("connectivity", "file_picker", "https", "secure_store"),
+    "desktop": ("connectivity", "file_picker", "https", "notifications", "secure_store"),
 }
 HOSTS_KEY = "dev.framebind.plugin.https.ALLOWED_HOSTS"
 
@@ -107,13 +100,12 @@ def android(app):
 def rust(platform, app, lines):
     with open(lines, encoding="utf-8") as file:
         halves = [line.strip() for line in file if line.strip()]
-    crates = [f"framebind_plugin_{plugin}_{platform}::" for plugin in PRINTED]
+    crates = [f"framebind_plugin_{plugin}_{platform}::" for plugin in PRINTED[platform]]
     if len(halves) != len(crates) or not all(crate in half for crate, half in zip(crates, halves)):
-        sys.exit(f"error: framebind add printed these .platform_half lines, expected {PRINTED}: {halves}")
-    halves += FROM_README[platform]
+        sys.exit(f"error: framebind add printed these .platform_half lines, expected {PRINTED[platform]}: {halves}")
     name = os.path.basename(app)
     if platform == "desktop":
-        # The id in the README's line has to be the app's own.
+        # The id in the printed line of the secure store stands for the app's own.
         with open(os.path.join(app, "framebind-desktop.properties"), encoding="utf-8") as file:
             if "desktop.id = com.example.notes" not in file.read().splitlines():
                 sys.exit("error: desktop.id is not com.example.notes")

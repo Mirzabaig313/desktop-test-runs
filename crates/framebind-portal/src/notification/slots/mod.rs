@@ -15,9 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
 
-use zbus::Connection;
-
-use crate::connection::{Bus, NoConnection, end_connection, open};
+use crate::connection::{Bus, Connection, NoConnection, block_on, end_connection, open};
 use crate::identity::{Registration, app_id, register_as};
 use crate::notification::call::Failure;
 
@@ -459,7 +457,7 @@ impl<const SLOTS: usize> Drop for User<SLOTS> {
     fn drop(&mut self) {
         for connection in self.0.leave() {
             // A panic is a fault under this crate, in `zbus`. The connection drops with it.
-            let _ = self.0.caught(|| zbus::block_on(end_connection(connection)));
+            let _ = self.0.caught(|| block_on(end_connection(connection)));
         }
     }
 }

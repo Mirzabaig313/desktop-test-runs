@@ -25,7 +25,7 @@ use std::sync::Arc;
 use framebind_plugin_secure_store::platform::Kept;
 use framebind_plugin_secure_store::{MAX_SECRETS, Secret};
 use zbus::message::{Builder, Message};
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use super::line::{Failure, Line, read, request};
 use super::link::{Link, Session};
@@ -198,7 +198,7 @@ impl Keyring {
     }
 
     /// The start of a call of the service's own object.
-    pub(super) fn to_service(&self, method: &'static str) -> zbus::Result<Builder<'_>> {
+    pub(super) fn to_service(&self, method: &'static str) -> Builder<'_> {
         static PATH: ObjectPath<'static> = ObjectPath::from_static_str_unchecked(SERVICE_PATH);
         request(self.owner(), &PATH, SERVICE, method)
     }
@@ -208,9 +208,8 @@ impl Keyring {
         path: &ObjectPath<'_>,
         interface: &'static str,
         name: &'static str,
-    ) -> Result<OwnedValue, Failure> {
-        let get = request(self.owner(), path, PROPERTIES, "Get")
-            .and_then(|request| request.build(&(interface, name)));
+    ) -> Result<OwnedVariant, Failure> {
+        let get = request(self.owner(), path, PROPERTIES, "Get").build(&(interface, name));
         let answer = self.ask(get).await?;
         read(&answer.body())
     }
@@ -242,9 +241,7 @@ impl Keyring {
 
     /// The collection that new items go to; `None` when there is none.
     pub(super) async fn default_collection(&mut self) -> Result<Option<OwnedObjectPath>, Failure> {
-        let ask = self
-            .to_service("ReadAlias")
-            .and_then(|request| request.build(&(DEFAULT,)));
+        let ask = self.to_service("ReadAlias").build(&(DEFAULT,));
         let answer = self.ask(ask).await?;
         let path: OwnedObjectPath = read(&answer.body())?;
         Ok(Some(path).filter(|path| !is_no_object(path)))
@@ -305,7 +302,7 @@ impl Keyring {
     ) -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>), Failure> {
         let search = self
             .to_service("SearchItems")
-            .and_then(|request| request.build(&(self.attributes(name),)));
+            .build(&(self.attributes(name),));
         let answer = self.ask(search).await.map_err(Failure::of_an_item)?;
         let body = answer.body();
         let (mut open, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
@@ -424,9 +421,14 @@ impl Keyring {
 
     /// The secret of one item; `None` for an item that never got one.
     async fn secret_of(&mut self, item: &OwnedObjectPath) -> Result<Option<Secret>, Failure> {
-        let get = request(self.owner(), item, ITEM, "GetSecret")
-            .and_then(|request| request.build(&(&self.session.path,)));
-        let answer = self.ask(get).await.map_err(Failure::of_an_item)?;
+        let get = request(self.owner(), item, ITEM, "GetSecret").build(&(&self.session.path,));
+        let answer = self.ask(get).await;
+        if matches!(answer, Err(Failure::TimedOut)) {
+            // The answer can still come, with the secret, and would wait in the connection, unread
+            // and out of reach of any wipe, until the next call. It goes with the connection.
+            self.give_up();
+        }
+        let answer = answer.map_err(Failure::of_an_item)?;
         let body = answer.body();
         let (session, parameters, value, content_type): (ObjectPath<'_>, &[u8], &[u8], &str) =
             read(&body).map_err(Failure::of_an_item)?;
@@ -492,8 +494,7 @@ impl Keyring {
         let Some(newest) = newest_first.next() else {
             return Ok(Vec::new());
         };
-        let set = request(self.owner(), &newest, ITEM, "SetSecret")
-            .and_then(|request| request.build(&(self.sent(secret),)));
+        let set = request(self.owner(), &newest, ITEM, "SetSecret").build(&(self.sent(secret),));
         match self.ask(set).await {
             Ok(_) => progress.may_have_stored = true,
             Err(Failure::Gone) => return Ok(Vec::new()),
@@ -526,15 +527,18 @@ impl Keyring {
             (
                 "org.freedesktop.Secret.Item.Label",
                 // KWallet reads a label that ends in `__<number>_` as a numbered copy of another.
-                Value::from(format!("{name} ({})", self.app)),
+                Variant::from(format!("{name} ({})", self.app)),
             ),
             (
                 "org.freedesktop.Secret.Item.Attributes",
-                Value::from(self.attributes(Some(name))),
+                Variant::from(self.attributes(Some(name))),
             ),
         ]);
-        let create = request(self.owner(), collection, COLLECTION, "CreateItem")
-            .and_then(|request| request.build(&(properties, self.sent(secret), replaces)));
+        let create = request(self.owner(), collection, COLLECTION, "CreateItem").build(&(
+            properties,
+            self.sent(secret),
+            replaces,
+        ));
         let created = self.finish_create(create).await;
         progress.may_have_stored |= !matches!(created, Err(Failure::Locked | Failure::Refused));
         created
@@ -657,8 +661,7 @@ impl Keyring {
 
     /// Deletes the item at `path`, also when it is gone already.
     async fn delete_item(&mut self, path: &OwnedObjectPath) -> Result<(), Failure> {
-        let delete =
-            request(self.owner(), path, ITEM, "Delete").and_then(|request| request.build(&()));
+        let delete = request(self.owner(), path, ITEM, "Delete").build(&());
         let answer = match self.ask(delete).await {
             Err(Failure::Gone) => return Ok(()),
             answer => answer?,

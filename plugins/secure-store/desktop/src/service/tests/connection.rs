@@ -9,6 +9,7 @@ use framebind_plugin_secure_store::platform::{
     ErrorCode, Hardware, KeyHolder, PUT, Readers, SecretKeeper,
 };
 use framebind_portal::Bus;
+use framebind_test::free_spy::watch;
 use framebind_test::plugin::half::HalfDriver;
 use futures_lite::{StreamExt, future};
 use zbus::MessageStream;
@@ -17,7 +18,7 @@ use zbus::message::{Message, Type};
 use super::fake::{FakeKeyring, Ring, Wrong};
 use super::fixture::{
     LONG, Peer, SilentBus, TestBus, TestFolder, addresses_of_no_bus, bounded, is_alone,
-    open_sockets, thread_names,
+    is_thread_of_zbus, open_sockets, thread_names,
 };
 use super::{
     ANY, APP, Bounds, PATIENT, SHORT_MS, ServiceKeeper, app, code, driver, found, get, keeper,
@@ -104,6 +105,29 @@ fn no_plain_transfer_is_unavailable() {
     assert_no_store(&keeper);
     let is_asked_alone = |(name, _): &(String, String)| name == "OpenSession";
     assert!(keyring.with(|ring| ring.calls.iter().all(is_asked_alone)));
+}
+
+/// What the connection that is kept still holds of a secret, by what is freed as it ends. A call that
+/// timed out ends it (`hostile::a_service_that_never_answers_times_out`), and the one call that can
+/// be cancelled, `unlock`, carries no secret.
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_connection_at_rest_holds_no_secret() {
+    const READ: &str = "a secret that was read";
+    const WRITTEN: &str = "a secret that was written";
+    let mut ring = Ring::gnome();
+    ring.plant(0, APP, "token", READ.as_bytes());
+    let (_bus, _keyring, keeper) = served(ring);
+    let ends_clean = |marker| {
+        let link = keeper.share.link();
+        assert!(link.held().is_some(), "one is kept");
+        let ((), freed) = watch(marker, || link.forget());
+        assert_eq!(freed, 0, "{marker}");
+    };
+    drop(keeper.get("token", ANY).expect("it is there"));
+    ends_clean(READ);
+    assert_eq!(put(&keeper, "other", WRITTEN.as_bytes()), Ok(()));
+    ends_clean(WRITTEN);
 }
 
 /// Set in the process that has an empty home folder.
@@ -238,7 +262,7 @@ fn two_first_calls_share_one_connection() {
 /// Ends the connection that `keeper` holds, as the bus does when it drops one.
 fn lose_connection(keeper: &ServiceKeeper) {
     let held = keeper.share.link().held().expect("one is held");
-    bounded(held.connection.clone().close()).expect("the socket closes");
+    bounded(zbus::Connection::clone(&held.connection).close()).expect("the socket closes");
 }
 
 #[test]
@@ -438,7 +462,7 @@ fn an_ended_half_leaves_nothing_open() {
         keyring.with(|ring| ring.lock_all(true));
     }
     for name in thread_names() {
-        assert!(!name.starts_with("zbus"), "an executor of zbus's: {name}");
+        assert!(!is_thread_of_zbus(&name), "a thread of zbus's: {name}");
     }
 }
 
@@ -455,7 +479,7 @@ fn security_says_any_program_can_read() {
 #[test]
 fn in_hardware_is_no_hardware() {
     let folder = TestFolder::new("no-bus");
-    let [nothing, _, _] = addresses_of_no_bus(&folder);
+    let nothing = addresses_of_no_bus(&folder).swap_remove(0);
     let link = Arc::new(Link::new(Bus::At(nothing)));
     let keeper = ServiceKeeper::over(app(APP), &link, PATIENT);
     assert_eq!(keeper.has_hardware(), Ok(Hardware::CertainlyNone));
@@ -482,10 +506,9 @@ fn a_message_sent_in_part_ends_the_connection() {
     let held = link.held().expect("one is held");
     // The bus reads nothing, so the socket takes the start of the message alone.
     bus.freeze();
-    let request = Message::method_call("/a", "Method").and_then(|call| {
-        call.destination(held.owner.as_str())?
-            .build(&("x".repeat(8 << 20),))
-    });
+    let request = Message::method_call("/a", "Method")
+        .destination(held.owner.as_str())
+        .build(&("x".repeat(8 << 20),));
     let mut line = Line::on(&link, held.connection.clone(), SHORT_MS);
     let answer = bounded(line.ask(&held.owner, request));
     assert_eq!(answer.err(), Some(Failure::TimedOut));

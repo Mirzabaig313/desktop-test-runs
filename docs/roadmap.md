@@ -137,13 +137,13 @@ Order: by phase (§5). "Size" and "Status" follow §1. "Tier" is the tier of the
 | R-CORE-15 | Custom themes (more colour roles first) | C | Planned\* | 1, 2 | medium | — | BL P2; D-API-06 |
 | R-DX-3 | Diagnostics: an overflow warning first; the inspector later | D | Proposed | 1, 3 | medium | — | Parity §5 gap 15 |
 | R-OFF-13 | Motion helpers package | H | Proposed | 1, 2, 3 | small | — | Triage §5; completion §4 |
-| R-OFF-3 | Permissions, camera, image picker, local notifications | H | Planned | 1, 2, 3 | large | R-CORE-12 (camera, picker) | Roadmap 5 |
+| R-OFF-3 | Permissions, camera, image picker, local notifications | H | In progress: local notifications are built for Android, Linux and Windows | 1, 2, 3 | large | R-CORE-12 (camera, picker) | Roadmap 5 |
 | R-OFF-14 | Device plugins: device info first, the rest later | H | Proposed | 1, 3 | medium | — | Triage §5; completion §4 |
 | R-OFF-10 | Haptics package | H | Proposed | 1 | small | — | Completion proposal 12 |
 | **Phase 3: the rest of Android v1** | | | | | | | |
 | R-OFF-4 | App directories; then preferences and a file picker | H | In progress: the file picker is built, the app's folders on Android | 1, 2 | small | — | Triage proposal 3 |
 | R-OFF-9 | Connectivity | H | Built; the native comparison is open (rule 17) | 1 | small | — | Triage proposal 14 |
-| R-OFF-1 | Secure storage and biometrics | H | Planned | 1 | large | R-CORE-3 | CD §5.3 |
+| R-OFF-1 | Secure storage and biometrics | H | In progress: the secure store is built, biometrics are not | 1 | large | R-CORE-3 | CD §5.3 |
 | R-APP-2 | Work on the first-party app | A | Planned | — | large | — | Spec §9 |
 | R-OFF-2 | Open URL and share text | H | Planned | 1 | small | — | CD §5.3 |
 | R-CORE-12 | Images | C | Planned | 1, 3 | large | R-CORE-2, R-CORE-7, R-CORE-8 | Roadmap 1; D-RENDER-11; D-SCOPE-20 |
@@ -1517,9 +1517,10 @@ See the table above. Status: In progress: VoiceOver works on the Mac (`a1368f85`
 
 #### R-OFF-1. Secure storage and biometrics
 
-Status: Planned (CD §5.3, with milestone 1d) · Size: large (key storage; the design needs the maintainer's approval, CD §5.3) · Sources: CD §5.3; spec §7.1; iOS §12.4.
+Status: In progress · Size: large (key storage; the design needs the maintainer's approval, CD §5.3) · Sources: CD §5.3; spec §7.1; iOS §12.4.
 
 - **What will be built:** Keystore-backed secure storage and biometric unlock, on sensitive channels: biometrics unlock a hardware key through `BiometricPrompt` with a `CryptoObject`, never a yes or no in app code (spec §7.1). The iOS halves (Keychain) come with the iOS host.
+- **Built:** the secure store plugin `framebind-plugin-secure-store` (2026-12-27), with a half for each platform ([how far it is](status.md#platforms)). Biometric unlock is not built.
 - **Done when:** its threat model is approved; tests on both halves (R-PKG-5).
 
 #### R-OFF-2. Open URL and share text
@@ -1530,8 +1531,9 @@ Status: Planned (CD §5.3, with milestone 3) · Size: small · Sources: CD §5.3
 
 #### R-OFF-3. Permissions, camera, image picker, local notifications
 
-Status: Planned (Roadmap 5, after Android v1) · Size: large · Sources: Roadmap 5.
+Status: In progress · Size: large · Sources: Roadmap 5.
 
+- **Built:** the notifications plugin `framebind-plugin-notifications` (2026-12-27), with a half for Android and one for Linux and Windows, and none for the iPhone and the Mac ([how far it is](status.md#platforms)).
 - **What will be built:** a shared permissions plugin every other plugin uses (tier 1, a quick win); image picker and local notifications (tier 2); camera (tier 3), handing pictures over as files and showing them through the image widget (Roadmap 5).
 - **Depends on:** R-CORE-12 for the camera and the image picker.
 - **Started:** the Live Updates plugin (`plugins/live-update`, [D-PLUGIN-16](decisions.md#d-plugin-16)) holds the first channel and permission code of local notifications: a notification channel made on the first post and renamed from Rust (`set_channel_name`), the `POST_NOTIFICATIONS` request through `PluginHost.requestPermission` with a refusal as an answer (`request_notifications`, `access`), the lock-screen modes, and a posted-id set kept in step with `getActiveNotifications()`. That is its Android half. Since 2026-12-26 it has a half for Apple (a Live Activity on an iPhone, else a notification), Linux (a notification of the desktop portal) and Windows (an icon in the notification area and the taskbar's progress). It posts live status only; it has no scheduling and no tap routing. R-OFF-3's plan starts by folding this code in, so the two plugins do not duplicate it (design §3.1 option C and risk R9).
@@ -1540,7 +1542,7 @@ Status: Planned (Roadmap 5, after Android v1) · Size: large · Sources: Roadmap
 
 Status: In progress · Size: small · Sources: Parity; triage proposal 3.
 
-- **Built:** the file picker plugin `framebind-plugin-file-picker` (one file with its name, type and bytes, at most 32 MiB), with a half for Android, Apple systems, Linux and Windows, each over the system's own dialog; it opens a file and saves none. The app's folders (`app_folders`), which the Android host alone fills: on the other hosts it answers `None`.
+- **Built:** the file picker plugin `framebind-plugin-file-picker` (one file with its name, type and bytes, at most 32 MiB), with a half for Android, Apple systems, Linux and Windows, each over the system's own dialog; it opens a file and saves none. The app's folders (`app_folders`), which the Android, Linux and Windows hosts fill: on Apple's systems it answers `None`.
 
 - **What will be built:** first (tier 1, early, since a local database needs a path), the app's files, cache and temporary directories from the host. Then (tier 2) a small non-secret key-value store and a file picker (`ACTION_OPEN_DOCUMENT` on Android). Secrets go to R-OFF-1 instead.
 

@@ -325,6 +325,7 @@ pub(super) const FILES: &[TemplateFile] = &[
         "Sources/FramebindHost/Common/LabArgument.swift"
     ),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/BackGesture.swift"),
+    shell!(Needs::Ios, "Sources/FramebindHost/iOS/CaptureWatch.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/Clipboard.swift"),
     shell!(
         Needs::Ios,

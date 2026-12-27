@@ -10,8 +10,7 @@ use super::*;
 const PATH: &str = "/org/example/My_App";
 
 fn call_of(member: &'static str) -> Builder<'static> {
-    let call = Message::method_call(PATH, member).and_then(|call| call.interface(APPLICATION));
-    call.expect("a call")
+    Message::method_call(PATH, member).interface(APPLICATION)
 }
 
 /// What the app reads of an `ActivateAction` with `body`.
@@ -20,9 +19,9 @@ fn read_tap(body: &TapBody) -> Option<AppCall> {
     read_call(&call, PATH)
 }
 
-fn along(token: impl Into<Value<'static>>) -> Along {
+fn along(token: impl Into<Variant<'static>>) -> Along {
     Along::from([
-        ("desktop-startup-id", Value::from("other")),
+        ("desktop-startup-id", Variant::from("other")),
         ("activation-token", token.into()),
     ])
 }
@@ -65,17 +64,17 @@ fn another_action_is_refused() {
 
 #[test]
 fn a_target_of_another_type_is_refused() {
-    let good = || Value::from((1_u32, 2_u32));
+    let good = || Variant::from((1_u32, 2_u32));
     let targets = [
-        Value::from((1_i32, 2_i32)),
-        Value::from((1_u64, 2_u64)),
-        Value::from((1_u32, "2")),
-        Value::from((1_u32,)),
-        Value::from((1_u32, 2_u32, 3_u32)),
-        Value::from(1_u32),
-        Value::from("1;2"),
-        Value::from(vec![1_u32, 2_u32]),
-        Value::Value(Box::new(good())),
+        Variant::from((1_i32, 2_i32)),
+        Variant::from((1_u64, 2_u64)),
+        Variant::from((1_u32, "2")),
+        Variant::from((1_u32,)),
+        Variant::from((1_u32, 2_u32, 3_u32)),
+        Variant::from(1_u32),
+        Variant::from("1;2"),
+        Variant::from(vec![1_u32, 2_u32]),
+        Variant::Variant(Box::new(good())),
     ];
     for target in targets {
         let shown = target.value_signature().to_string();
@@ -99,9 +98,9 @@ fn open_is_refused() {
 fn a_call_to_another_object_is_refused() {
     let body = tap_body(ACTION, (1_u32, 2_u32));
     let read = |path: &'static str, interface: Option<&'static str>| {
-        let mut call = Message::method_call(path, "ActivateAction").expect("a call");
+        let mut call = Message::method_call(path, "ActivateAction");
         if let Some(interface) = interface {
-            call = call.interface(interface).expect("a name");
+            call = call.interface(interface);
         }
         read_call(&call.build(&body).expect("it encodes"), PATH)
     };
@@ -114,7 +113,7 @@ fn a_call_to_another_object_is_refused() {
 
 #[test]
 fn a_body_of_another_form_is_refused() {
-    let without_along = (ACTION, vec![Value::from((1_u32, 2_u32))]);
+    let without_along = (ACTION, vec![Variant::from((1_u32, 2_u32))]);
     let call = call_of("ActivateAction").build(&without_along);
     assert_eq!(read_call(&call.expect("it encodes"), PATH), None);
     let call = call_of("ActivateAction").build(&());
@@ -133,8 +132,8 @@ fn an_activate_brings_nothing() {
 
 #[test]
 fn a_token_that_is_no_text_is_dropped() {
-    let read = |token: Value<'static>| {
-        let body = (ACTION, vec![Value::from((1_u32, 2_u32))], along(token));
+    let read = |token: Variant<'static>| {
+        let body = (ACTION, vec![Variant::from((1_u32, 2_u32))], along(token));
         read_tap(&body)
     };
     let tap = |token: Option<&str>| {
@@ -143,15 +142,15 @@ fn a_token_that_is_no_text_is_dropped() {
             token: token.map(str::to_owned),
         })
     };
-    assert_eq!(read(Value::from("token")), tap(Some("token")));
-    assert_eq!(read(Value::from(7_u32)), tap(None));
+    assert_eq!(read(Variant::from("token")), tap(Some("token")));
+    assert_eq!(read(Variant::from(7_u32)), tap(None));
 }
 
 #[test]
 fn a_long_call_is_refused_whole() {
     let read = |token_len: usize| {
         let token = along("t".repeat(token_len));
-        let body = (ACTION, vec![Value::from((1_u32, 2_u32))], token);
+        let body = (ACTION, vec![Variant::from((1_u32, 2_u32))], token);
         read_tap(&body)
     };
     assert!(read(MAX_ACTIVATION_TOKEN_BYTES + 1).is_some(), "it is read");
@@ -165,11 +164,11 @@ fn a_caller_that_wants_no_answer_gets_none() {
     let call = |flags: Option<Flags>| {
         let mut call = call_of("Activate");
         if let Some(flags) = flags {
-            call = call.with_flags(flags).expect("a call has flags");
+            call = call.with_flags(flags);
         }
         call.build(&Along::new()).expect("it encodes")
     };
     assert!(wants_answer(&call(None)));
-    assert!(wants_answer(&call(Some(Flags::NoAutoStart))));
-    assert!(!wants_answer(&call(Some(Flags::NoReplyExpected))));
+    assert!(wants_answer(&call(Some(Flags::NO_AUTO_START))));
+    assert!(!wants_answer(&call(Some(Flags::NO_REPLY_EXPECTED))));
 }

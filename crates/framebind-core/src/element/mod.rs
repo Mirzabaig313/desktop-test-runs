@@ -214,6 +214,12 @@ pub(crate) struct Element {
     /// Its text input is, or once was, a secret's, or the app marked it
     /// ([`Tree::mark_secret_box`]): no glass shows its box or what it and its descendants draw.
     pub secret_box: bool,
+    /// The app marked it ([`BuildCx::mark_secret`](crate::BuildCx::mark_secret)): it and its
+    /// descendants are not drawn while secrets are hidden ([`Tree::hide_secrets`]).
+    pub marked_secret: bool,
+    /// Its text input shows its secret masked while secrets are hidden
+    /// ([`BuildCx::mark_self_masking`](crate::BuildCx::mark_self_masking)), so it is drawn then.
+    pub masks_itself: bool,
     pub on_ime_action: Option<ActionHandler>,
     pub on_menu: Option<MenuHandler>,
     /// What its text input takes (see
@@ -438,6 +444,8 @@ pub(crate) struct Tree {
     /// The element the paint draws the keyboard focus ring around, and its colour: set by
     /// the app after each flush (see `App::sync_ring`). A change repaints only.
     pub ring: Option<(ElementId, Rgba)>,
+    /// Secrets are not drawn, as the screen is captured ([`Tree::set_hide_secrets`]).
+    pub hide_secrets: bool,
     /// Elements made since the last paint began: not in its boxes yet, though they may be
     /// on screen at the next one (see `accessibility::shown_or_new`).
     pub unpainted: FxHashSet<ElementId>,
@@ -494,6 +502,7 @@ impl Tree {
             a11y_dirty: true,
             a11y_urgent: false,
             ring: None,
+            hide_secrets: false,
             unpainted: FxHashSet::default(),
             framed: Vec::new(),
             edited: Vec::new(),
@@ -572,6 +581,8 @@ impl Tree {
             frame_signal: None,
             text_input: None,
             secret_box: false,
+            marked_secret: false,
+            masks_itself: false,
             on_ime_action: None,
             on_menu: None,
             edit_filter: None,
@@ -1109,6 +1120,24 @@ impl Tree {
         if let Some(e) = self.elements.get_mut(id)
             && !std::mem::replace(&mut e.secret_box, true)
         {
+            self.changed(false);
+        }
+    }
+
+    /// Marks element `id` as what an app says is a secret, for good: a secret's box for glass, and
+    /// not drawn while secrets are hidden.
+    pub fn mark_secret(&mut self, id: ElementId) {
+        self.mark_secret_box(id);
+        if let Some(e) = self.elements.get_mut(id)
+            && !std::mem::replace(&mut e.marked_secret, true)
+        {
+            self.changed(false);
+        }
+    }
+
+    /// Whether the paint draws a solid shape in place of each secret. A change repaints.
+    pub fn set_hide_secrets(&mut self, hide: bool) {
+        if std::mem::replace(&mut self.hide_secrets, hide) != hide {
             self.changed(false);
         }
     }

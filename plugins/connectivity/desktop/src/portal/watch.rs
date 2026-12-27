@@ -16,7 +16,7 @@ use std::task::{Context, Poll, Waker};
 use framebind_core::plugin::PluginError;
 use framebind_plugin_connectivity::Connectivity;
 use framebind_plugin_connectivity::platform::OnChange;
-use framebind_portal::{Bus, connect, end_connection};
+use framebind_portal::{Bus, block_on, connect, end_connection};
 use framebind_text::unwind::drop_panic_payload;
 use futures_lite::FutureExt;
 use futures_lite::future::poll_fn;
@@ -150,7 +150,7 @@ impl Watch {
             Ok(()) => End::BusGone,
             Err(end) => end,
         };
-        let _ = caught(|| zbus::block_on(end_connection(connection)));
+        let _ = caught(|| block_on(end_connection(connection)));
         end
     }
 
@@ -162,7 +162,7 @@ impl Watch {
             Err(End::Stopped)
         };
         let work = stopped.or(async { Ok(work.await) });
-        caught(|| zbus::block_on(work)).unwrap_or(Err(End::BusGone))
+        caught(|| block_on(work)).unwrap_or(Err(End::BusGone))
     }
 
     /// The number of the current listen.

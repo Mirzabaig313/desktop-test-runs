@@ -83,7 +83,7 @@ The Mac App Store requires the App Sandbox. The tool adds no sandbox entitlement
 - **The sandbox without the hardened runtime.** A small program that links the gallery's library, signed ad hoc with `com.apple.security.app-sandbox` only, ran with the sandbox on (its home was `~/Library/Containers/<bundle id>/Data`, and `opendir` of the real `~/Documents` failed with "Operation not permitted"). The font folders opened: `opendir` of `/System/Library/Fonts` and the `FontServices` folder succeeded, each of the 39 files of the font chain opened with `O_RDONLY | O_NOFOLLOW`, and CoreText gave the same 390 paths as without the sandbox. `mlock` of one page (16,384 bytes) succeeded and `RLIMIT_MEMLOCK` read unlimited. `ZeroOnFree` showed no problem: the host started and ended.
 - **The hardened runtime without the sandbox**, above.
 
-Not read: the sandbox and the hardened runtime together, a sandboxed `mlock` of more than one page, a store-signed build, and a store review. A sandboxed app that uses the HTTPS plugin needs the entitlement `com.apple.security.network.client`.
+Not read: the sandbox and the hardened runtime together, a sandboxed `mlock` of more than one page, a store-signed build, and a store review. A sandboxed app that uses the HTTPS plugin needs the entitlement `com.apple.security.network.client`. A Mac app that uses the secure store plugin, sandboxed or not, needs a provisioning profile and its entitlements, or every call of the store is `NotSigned`; `build mac --sign` passes neither, so sign the built app again with Apple's tools ([what it needs](../../plugins/secure-store/apple/README.md#what-only-a-real-device-shows)).
 
 ## The privacy manifest
 

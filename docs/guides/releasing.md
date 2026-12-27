@@ -33,7 +33,7 @@ Two gaps are part of this order. On the Plugin Portal the Gradle plugin is publi
 
 ### 1. Ask crates.io for a higher limit
 
-crates.io lets one account publish 5 new crates at once and then one every 10 minutes ([its limits](https://crates.io/docs/rate-limits)). For 0.1.0 that is a wait of 10 minutes for every crate after the fifth: with 32 crates about 4 hours 30 minutes. The dry run of step 4 prints the number and the time. New versions of crates that exist have a wider limit: 30 at once, then one a minute, so a later release takes a few minutes.
+crates.io lets one account publish 5 new crates at once and then one every 10 minutes ([its limits](https://crates.io/docs/rate-limits)). For 0.1.0 that is a wait of 10 minutes for every crate after the fifth: with 32 crates, 27 waits, about 4 hours 30 minutes. The dry run of step 4 prints the number and the time. New versions of crates that exist have a wider limit: 30 at once, then one a minute, so a later release takes a few minutes.
 
 The crates.io team can raise the number for one account, for a time. Its page says it does so "in exceptional circumstances" only, so plan the day as if the answer is no. Write to [help@crates.io](mailto:help@crates.io) from the address your crates.io account has:
 
@@ -235,7 +235,21 @@ caffeinate -i bun scripts/publish-crates.ts --commit v0.1.0 --upload --owner <yo
 
 It repeats every check of the dry run, shows the order and the time, and asks you to type the version. After that it publishes one crate after the other, each once the index shows the ones it needs. When crates.io says "too many", it waits until the time crates.io names and goes on by itself. Each line says how many are left and when it is done.
 
-Before each upload it looks up every name that is still to come, after each upload it asks who owns the crate, and at the end it asks once more for all of them. It is finished when it says `All 28 crates are on crates.io and belong to <your login>`, with the number of that day.
+Before each upload it looks up every name that is still to come, after each upload it asks who owns the crate, and at the end it asks once more for all of them. It is finished when it says `All 32 crates are on crates.io and belong to <your login>`, with the number of that day.
+
+The order comes from the manifests. For the 32 crates of 0.1.0 it is this one, all names with `framebind-` in front, and the first five go at once:
+
+| Crates | |
+| --- | --- |
+| 1 to 5 | `accesskit-android`, `layout`, `portal`, `render`, `text` |
+| 6 to 11 | `core`, `host`, `android`, `apple`, `linux`, `motion` |
+| 12 to 20 | `plugin-connectivity`, `plugin-file-picker` and `plugin-https`, each followed by its `-apple` and its `-desktop` |
+| 21 and 22 | `plugin-notifications`, `plugin-notifications-desktop` |
+| 23 to 25 | `plugin-secure-store`, `plugin-secure-store-apple`, `plugin-secure-store-desktop` |
+| 26 to 31 | `settings`, `test`, `widgets`, `look-glass`, `windows`, `desktop` |
+| 32 | `cli` |
+
+So nobody can make an app before the last one is there: `framebind-cli` comes at the end.
 
 ### 12. Release on Maven Central
 
@@ -249,7 +263,7 @@ It shows what the deployment holds and asks you to type the version. Central the
 
 ### 13. Look at each page
 
-- `https://crates.io/crates/framebind-core`, `framebind-widgets` and `framebind-cli`: the version, the owner, the readme, the licence, the repository link. The documentation on docs.rs is built after the upload and can take longer.
+- `https://crates.io/crates/framebind-core`, `framebind-widgets`, `framebind-plugin-notifications`, `framebind-plugin-secure-store` and `framebind-cli`: the version, the owner, the readme, the licence, the repository link. The documentation on docs.rs is built after the upload and can take longer.
 - `https://central.sonatype.com/artifact/dev.framebind/host`, and the same for `plugin-https`, `plugin-connectivity`, `plugin-file-picker`, `plugin-notifications` and `plugin-secure-store`.
 - `https://plugins.gradle.org/plugin/dev.framebind.app`.
 - On a computer without this repository: `cargo install framebind-cli`, `framebind create` and a build of the new app.
@@ -310,7 +324,7 @@ What it costs:
 
 The rest follows by itself: the templates' versions and the tool's check of an app's version read the tool's own version, and the Gradle build reads the workspace's. The tests of `framebind-cli` (`tests/pins.rs`) find a line that was forgotten. The readme and the guides go on naming 0.1.0.
 
-**The steps:** the changes above as a commit with the tag `v0.1.0-rc.1`; steps 4, 10 and 11 with that tag; then the commit that takes the changes back, and the release from step 5 on. In step 11 the names exist and are yours, so the summary says `new crates 0, new versions of existing crates 28`. Without `--owner <your crates.io login>` the dry run of step 4 then stops and asks for it.
+**The steps:** the changes above as a commit with the tag `v0.1.0-rc.1`; steps 4, 10 and 11 with that tag; then the commit that takes the changes back, and the release from step 5 on. In step 11 the names exist and are yours, so the summary says `new crates 0, new versions of existing crates 32`. Without `--owner <your crates.io login>` the dry run of step 4 then stops and asks for it.
 
 ## For a later release
 

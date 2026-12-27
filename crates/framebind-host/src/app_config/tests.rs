@@ -190,7 +190,7 @@ mod lab_root {
     use framebind_text::FontCollection;
     use framebind_widgets::spacer;
 
-    use super::super::{AppConfig, LabScreen};
+    use super::super::{AppConfig, CaptureHiding, LabScreen};
     use crate::host::HostCore as Host;
     use crate::test_support::font;
     use crate::testing::recording_log;
@@ -292,6 +292,23 @@ mod lab_root {
         assert!(!config.renderer().wants_frame_report());
         start(config);
         assert_eq!(*events.borrow(), ["lab List"]);
+    }
+
+    /// Only a lab start says that a recording shows the app: without the value, and in an app that does
+    /// not allow the lab, the app's own choice holds.
+    #[test]
+    fn lab_start_shows_the_app_in_a_capture() {
+        let hides = |config: AppConfig, value: &[u8]| {
+            let (config, screen) = started(config, value);
+            (config.hides_in_capture(), screen.is_some())
+        };
+        let (secrets, nothing) = (CaptureHiding::Secrets, CaptureHiding::Nothing);
+        assert_eq!(hides(config(true).0, b"capture=show"), (nothing, true));
+        let both = b"open=list,capture=show";
+        assert_eq!(hides(config(true).0, both), (nothing, true));
+        assert_eq!(hides(config(true).0, b"open=list"), (secrets, true));
+        assert_eq!(hides(config(true).0, b"capture=hide"), (secrets, false));
+        assert_eq!(hides(config(false).0, both), (secrets, false));
     }
 
     #[test]

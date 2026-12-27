@@ -4,7 +4,7 @@
 
 use super::App;
 use crate::reactive::untrack;
-use crate::text_input::{InputConfig, InputKind, TextInputSlot};
+use crate::text_input::TextInputSlot;
 use framebind_text::EditBuffer;
 
 impl App {
@@ -13,6 +13,7 @@ impl App {
     /// [`BuildCx::mark_secret`](crate::BuildCx::mark_secret) marked, or text in a
     /// [`TextStyle::sensitive`](crate::TextStyle) style, each where any of it is inside its clip. A
     /// masked field counts: its dots tell the length, and what else its widget draws is not known here.
+    /// A secret that is a plain shape for a capture ([`App::set_secrets_hidden`]) does not.
     ///
     /// It is what the paint noted, so asking costs nothing, and a page at rest does no work for it. A
     /// change that no frame has drawn yet is not in it: ask again after the frame. A secret counts from
@@ -22,25 +23,6 @@ impl App {
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn shows_secret(&self) -> bool {
         self.walk.shows_secret()
-    }
-
-    /// Whether `input` is a secret to the keyboard: its config says so or its buffer is a
-    /// secret one ([`InputConfig::for_keyboard`]). What a secret field hands the keyboard is
-    /// keyed on this, so a secret field over a plain buffer, and a plain field over a secret
-    /// buffer, both answer bullets. A secret is one line to the keyboard, whatever its config
-    /// says (see [`App::input_config`]).
-    pub(super) fn is_secret_input(&self, input: &TextInputSlot) -> bool {
-        matches!(self.keyboard_config(input).kind, InputKind::Secret { .. })
-    }
-
-    /// `input`'s config as the keyboard is told it ([`InputConfig::for_keyboard`]).
-    pub(super) fn keyboard_config(&self, input: &TextInputSlot) -> InputConfig {
-        let buffer = input.buffer;
-        self.rt.enter(|| {
-            let config = untrack(|| (input.config)());
-            let secret = untrack(|| buffer.try_with(EditBuffer::is_secret)) == Some(true);
-            config.for_keyboard(secret)
-        })
     }
 
     /// Turns `input`'s buffer secret ([`EditBuffer::make_secret`]) when the input's kind holds a

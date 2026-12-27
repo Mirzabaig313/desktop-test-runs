@@ -30,6 +30,8 @@ use crate::warnings::WARN_STAGE_NEEDS;
 /// How many drawables the layer keeps: `maximumDrawableCount`, the fewer of the two counts Metal
 /// allows (2 and 3). A purge presents at most this minus one times, since the drawable on screen
 /// shows the kept scene already.
+/// `framebind-apple`'s privacy cover (`cover::PrivacyCover::frame_asked`) counts on two: with more, more
+/// masked frames would have to follow the first before it is known to show.
 pub(crate) const MAX_DRAWABLES: u32 = 2;
 
 /// The pixel format of the layer, and so of the pipelines: BGRA, sRGB-encoded on write, the order

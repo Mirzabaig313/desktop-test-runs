@@ -8,7 +8,7 @@ use framebind_plugin_secure_store::platform::{ErrorCode, SecretKeeper};
 use zbus::message::Message;
 
 use super::fake::{FakeKeyring, Ring, Wrong};
-use super::fixture::lock;
+use super::fixture::{Peer, lock};
 use super::{ANY, APP, Bounds, PATIENT, SHORT_MS, found, get, put, served, served_within};
 use crate::service::line::{BUS, is_answer};
 use crate::service_rules::MAX_SEARCH_MATCHES;
@@ -25,12 +25,14 @@ fn with_a_token() -> Ring {
 #[test]
 fn a_reply_from_another_sender_is_dropped() {
     let call = Message::method_call("/a", "Method")
-        .and_then(|call| call.sender(":1.7")?.build(&()))
+        .sender(":1.7")
+        .build(&())
         .expect("the call builds");
     let serial = call.primary_header().serial_num();
     let answer = |sender: &'static str| {
         Message::method_return(&call.header())
-            .and_then(|answer| answer.sender(sender)?.build(&()))
+            .sender(sender)
+            .build(&())
             .expect("the answer builds")
     };
     assert!(is_answer(&answer(":1.8"), serial, ":1.8"));
@@ -38,7 +40,8 @@ fn a_reply_from_another_sender_is_dropped() {
     assert!(!is_answer(&call, serial, ":1.7"), "a call is no answer");
     let error = |sender: &'static str| {
         Message::error(&call.header(), "org.freedesktop.DBus.Error.NoReply")
-            .and_then(|error| error.sender(sender)?.build(&()))
+            .sender(sender)
+            .build(&())
             .expect("the error builds")
     };
     assert!(is_answer(&error(BUS), serial, ":1.8"), "it left");
@@ -183,10 +186,16 @@ fn a_service_that_never_answers_times_out() {
     ring.plant(0, APP, "another", b"other");
     ring.wrong.insert("GetSecret", Wrong::Silence);
     ring.wrong.insert("SetSecret", Wrong::Silence);
-    let (_bus, keyring, keeper) = served_within(ring, SHORT);
+    let (bus, keyring, keeper) = served_within(ring, SHORT);
     assert_eq!(get(&keeper, "token"), Err(ErrorCode::TimedOut));
-    assert!(keeper.share.link().held().is_some(), "one step ended");
+    assert!(
+        keeper.share.link().held().is_none(),
+        "the late answer holds a secret"
+    );
+    let callers = keyring.with(|ring| ring.callers());
+    assert_eq!(Peer::join(&bus).count_left(&callers), 0, "it is closed");
     assert_eq!(put(&keeper, "token", b"new"), Err(ErrorCode::TimedOut));
+    assert!(keeper.share.link().held().is_some(), "one step ended");
     // The late answers are not taken for those of the next call.
     keyring.answer_late();
     assert_eq!(get(&keeper, "another"), found(b"other"));

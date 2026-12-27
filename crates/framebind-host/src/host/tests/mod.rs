@@ -32,6 +32,7 @@ mod hover;
 mod ime_replace;
 mod key_input;
 mod keyboard;
+mod lost_frame;
 mod pictures;
 mod present_time;
 mod purge;
@@ -126,7 +127,10 @@ fn a_core_without_dead_keys_takes_a_touch() {
 }
 
 /// An adapter whose build runs app code that panics.
-struct PanickingSync;
+#[derive(Default)]
+struct PanickingSync {
+    forgets: u32,
+}
 
 impl AccessibilitySync for PanickingSync {
     fn sync(&mut self, _app: &mut App, _density: f32, _now_ns: Option<i64>) {
@@ -143,7 +147,9 @@ impl AccessibilitySync for PanickingSync {
         None
     }
 
-    fn forget_tree(&mut self) {}
+    fn forget_tree(&mut self) {
+        self.forgets += 1;
+    }
 }
 
 /// The app counts the frame as drawn once it has returned it, so what runs after must not take it.
@@ -151,7 +157,7 @@ impl AccessibilitySync for PanickingSync {
 fn a_panic_after_the_app_s_frame_does_not_lose_it() {
     let mut core = attached_core();
     let framed = catch_unwind(AssertUnwindSafe(|| {
-        core.frame(FRAME_NS, &mut PanickingSync)
+        core.frame(FRAME_NS, &mut PanickingSync::default())
     }));
     assert!(framed.is_err(), "the panic goes on");
     assert_eq!(core.submitted_frames(), 1);

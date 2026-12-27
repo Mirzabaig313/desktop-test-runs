@@ -8,7 +8,7 @@ impl App {
     /// is then a `PasswordInput` of bullets, as an unrevealed one is. Off by default, so a
     /// revealed password is read out as Android reads a shown one. The Windows host turns it on,
     /// since UI Automation's clients take a field's value and text with no password rule of
-    /// their own once it is no password (D-DESKTOP-08). Set before the first tree.
+    /// their own once it is no password (D-DESKTOP-09). Set before the first tree.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn mask_revealed_secrets(&mut self, on: bool) {

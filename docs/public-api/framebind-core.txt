@@ -130,6 +130,7 @@ BuildCx::icon: pub fn icon(&mut self, icon: IconData, size: f32, color: impl Fn(
 BuildCx::image: pub fn image(&mut self, image: Image, fit: ImageFit) -> ElementId
 BuildCx::image_state: pub fn image_state(&mut self, e: ElementId) -> Memo<ImageState>
 BuildCx::mark_secret: pub fn mark_secret(&mut self, e: ElementId)
+BuildCx::mark_self_masking: pub fn mark_self_masking(&mut self, e: ElementId)
 BuildCx::on_activate: pub fn on_activate(&mut self, e: ElementId, f: impl FnMut() + 'static)
 BuildCx::on_adjust: pub fn on_adjust(&mut self, e: ElementId, f: impl FnMut(Adjust) + 'static)
 BuildCx::on_arrow_key: pub fn on_arrow_key(&mut self, e: ElementId, f: impl FnMut(Key, ElementId) -> bool + 'static)
@@ -293,7 +294,9 @@ Env.reduce_motion_override: pub reduce_motion_override: Signal<Option<bool>>
 Env.reduce_transparency: pub reduce_transparency: Signal<bool>
 Env.safe_area: pub safe_area: Signal<Edges>
 Env.scale: pub scale: Signal<f32>
+Env.screen_captured: pub screen_captured: Signal<bool>
 Env.secret_copies: pub secret_copies: Signal<bool>
+Env.secrets_hidden: pub secrets_hidden: Signal<bool>
 Env.show_frame_stats: pub show_frame_stats: Signal<bool>
 Env.system_accent: pub system_accent: Signal<Option<SystemAccent>>
 Env.system_dark: pub system_dark: Signal<bool>
@@ -452,6 +455,7 @@ HostValueError::RelativePath: RelativePath
 HostValueError::TextNotPrintable: TextNotPrintable
 HostValueError::TextTooLong: TextTooLong
 HostValues: #[derive(Clone, Debug, Default, Eq, PartialEq)] #[non_exhaustive] pub struct HostValues { .. }
+HostValues::folders: pub fn folders(&self) -> Option<&AppFolders>
 HostValues::locale: pub fn locale(&self) -> Option<Locale>
 HostValues::new: pub const fn new() -> HostValues
 HostValues::system_accent: pub fn system_accent(&self) -> Option<SystemAccent>
@@ -1466,7 +1470,9 @@ App::set_power_saving: pub fn set_power_saving(&mut self, saving: bool)
 App::set_reduce_motion: pub fn set_reduce_motion(&mut self, reduce: bool)
 App::set_reduce_transparency: pub fn set_reduce_transparency(&mut self, on: bool)
 App::set_safe_area: pub fn set_safe_area(&mut self, area: Edges)
+App::set_screen_captured: pub fn set_screen_captured(&mut self, captured: bool)
 App::set_secret_copies: pub fn set_secret_copies(&mut self, taken: bool)
+App::set_secrets_hidden: pub fn set_secrets_hidden(&mut self, hidden: bool)
 App::set_system_accent: pub fn set_system_accent(&mut self, accent: Option<SystemAccent>)
 App::set_toolkit_name: pub fn set_toolkit_name(&mut self, name: &'static str)
 App::set_wake: pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>)

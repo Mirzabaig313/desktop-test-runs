@@ -13,11 +13,12 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use framebind_plugin_secure_store::platform::ErrorCode;
-use framebind_portal::{drive, within};
+use framebind_portal::{Connection, drive, within};
 use futures_lite::{FutureExt, StreamExt};
+use zbus::MessageStream;
+use zbus::ObjectPath;
 use zbus::message::{Body, Builder, Message, Type};
-use zbus::zvariant::{DynamicDeserialize, ObjectPath};
-use zbus::{Connection, MessageStream};
+use zbus::wire::DynamicDeserialize;
 
 use super::link::Link;
 use super::prompt::Watched;
@@ -126,9 +127,9 @@ pub(super) fn request<'a>(
     path: &'a ObjectPath<'_>,
     interface: &'static str,
     method: &'static str,
-) -> zbus::Result<Builder<'a>> {
-    Message::method_call(path.as_ref(), method)?
-        .destination(to)?
+) -> Builder<'a> {
+    Message::method_call(path.as_ref(), method)
+        .destination(to)
         .interface(interface)
 }
 
@@ -190,14 +191,13 @@ impl Line {
         method: &'static str,
         name: &str,
     ) -> Result<Message, Failure> {
-        let request = bus_request(method).and_then(|request| request.build(&(name,)));
+        let request = bus_request(method).build(&(name,));
         self.ask(BUS, request).await
     }
 
     /// Has the bus start the service `name`. The bus answers when the service has its name.
     pub(super) async fn start_service(&mut self, name: &str) -> Result<(), Failure> {
-        let request =
-            bus_request("StartServiceByName").and_then(|request| request.build(&(name, 0_u32)));
+        let request = bus_request("StartServiceByName").build(&(name, 0_u32));
         self.ask(BUS, request).await.map(drop)
     }
 
@@ -246,9 +246,9 @@ impl Line {
     }
 }
 
-fn bus_request(method: &'static str) -> zbus::Result<Builder<'static>> {
-    Message::method_call(BUS_PATH, method)?
-        .destination(BUS)?
+fn bus_request(method: &'static str) -> Builder<'static> {
+    Message::method_call(BUS_PATH, method)
+        .destination(BUS)
         .interface(BUS)
 }
 

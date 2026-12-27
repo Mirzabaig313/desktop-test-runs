@@ -39,11 +39,13 @@ pub use touch_input::PointerSample;
 
 mod autofill;
 mod background;
+mod capture;
 mod desktop_input;
 pub mod event_time;
 mod hover_input;
 pub mod init;
 mod key_input;
+mod lost_frame;
 mod pictures;
 mod plugins;
 mod return_check;
@@ -218,6 +220,8 @@ pub struct HostCore {
     /// Whether the app's window has the keyboard, as last forwarded to the app (see
     /// [`HostCore::window_focused`]); true at start, as the app's own value is.
     window_focused: bool,
+    /// The capture of the screen, as last forwarded to the app (`capture.rs`).
+    capture: capture::Capture,
     /// How close together the app sets its controls, as last forwarded to it (see
     /// [`HostCore::control_density`]).
     control_density: Density,
@@ -292,6 +296,8 @@ pub struct HostCore {
     lock_purge_owed: bool,
     /// The full repaints after a return to the screen (`return_check.rs`); `None` when none is owed.
     return_check: Option<return_check::ReturnCheck>,
+    /// The frame after one in which the app's code panicked (`lost_frame.rs`).
+    retry: lost_frame::Retry,
     /// Drops obscured touches unless the app accepts them ([`AppConfig::accept_obscured_touches`]).
     obscured: ObscuredFilter,
     /// The same for the buttons of a mouse other than the primary one, each in a place of its own
@@ -346,6 +352,7 @@ impl HostCore {
         let obscured = ObscuredFilter::new(config.accepts_obscured_touches());
         let obscured_buttons = ObscuredFilter::new(config.accepts_obscured_touches());
         let page_colors = config.page_colors();
+        let capture = capture::Capture::new(config.hides_in_capture());
         let (locale, system_accent) = config.start_env();
         let mut app = config.build(TextPainter::with_collection(fonts));
         app.set_keep_pictures_in_background(keep_pictures_in_background);
@@ -400,6 +407,7 @@ impl HostCore {
             increase_contrast: false,
             window_active: true,
             window_focused: true,
+            capture,
             control_density: Density::Touch,
             locale,
             system_accent,
@@ -430,6 +438,7 @@ impl HostCore {
             plugins_closed: false,
             lock_purge_owed: false,
             return_check: None,
+            retry: lost_frame::Retry::No,
             obscured,
             obscured_buttons,
             #[cfg(test)]
@@ -1159,6 +1168,9 @@ impl HostCore {
     /// `HostActivity` asks for this deadline after every call that wanted no frame, so the
     /// answer is delivered in the next frame. Without a surface no frame comes: the platform
     /// side's plugin delivery runs it.
+    ///
+    /// A frame in which the app's code panicked makes it "now" too, one time: a shell whose guard
+    /// catches the panic asks here, as after any call that wanted no frame.
     pub fn next_deadline_ns(&self, accessibility: &impl AccessibilitySync) -> Option<i64> {
         if !self.frames_come() {
             return None;
@@ -1169,7 +1181,10 @@ impl HostCore {
             .app
             .plugin_work_pending()
             .then(|| self.last_frame_ns.max(self.last_touch_ns));
-        [timer, a11y, plugin].into_iter().flatten().min()
+        [timer, a11y, plugin, self.retry.due_ns()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Builds and submits one frame if anything changed. Returns true when another frame is
@@ -1191,6 +1206,13 @@ impl HostCore {
     /// In the background ([`HostCore::foreground`]) it draws nothing, wants no next frame and
     /// touches no heap: a frame would lay the text out again and refill the caches the wipe
     /// emptied. What changed meanwhile is drawn on the return.
+    ///
+    /// # Panics
+    ///
+    /// Re-raises the first panic of app code the frame ran, once a purge that waited for the frame is
+    /// sent. [`HostCore::next_deadline_ns`] then asks for another frame at once; when that one panics
+    /// too, for no third. A lost frame that was to take a secret off the screen, the first after a lock's
+    /// wipe or after a capture began, is replaced by an empty page in the page's colour.
     pub fn frame(&mut self, now_ns: i64, accessibility: &mut impl AccessibilitySync) -> bool {
         self.frame_at(now_ns, accessibility, None)
     }
@@ -1211,10 +1233,14 @@ impl HostCore {
         }
         self.continue_return_check(now_ns);
         let handed_over = self.submitted_frames();
-        let wanted = self.frame_and_fonts(now_ns, accessibility, desired_present_ns);
+        let drawn = self.try_frame(now_ns, accessibility, desired_present_ns);
+        // Also after a panic: the frame may have been handed over before it.
         let checks = self.note_return_check(handed_over);
         self.send_lock_purge(self.submitted_frames() != handed_over, accessibility);
-        wanted || checks
+        match drawn {
+            Ok(wanted) => wanted || checks,
+            Err(panic) => resume_unwind(panic),
+        }
     }
 
     /// [`HostCore::frame_at`] without the background's block and the purge step: the masked frame

@@ -9,7 +9,8 @@ use std::ffi::c_void;
 use framebind_core::{
     Axis, AxisScroll, BackEvent, BuildCx, Capitalize, Cursor, Density, Dimension, Edges,
     EditBuffer, EditColors, EnterAction, FlingConfig, FlingCurve, InputConfig, InputKind, Key,
-    LayoutStyle, Modifiers, Offsets, Position, Signal, TextInputConfig, Visual, memo, signal,
+    LayoutStyle, Modifiers, Offsets, Position, Signal, TextInputConfig, Visual, effect, memo,
+    signal,
 };
 use framebind_host::LabScreen;
 use framebind_host::handles;
@@ -40,6 +41,7 @@ use crate::test_support::{
 mod accessibility;
 mod back;
 mod background;
+mod capture;
 mod clipboard;
 mod display;
 mod fonts;
@@ -67,6 +69,10 @@ enum AppMode {
     /// [`AppMode::Declared`] that keeps its text in the background.
     #[cfg(not(target_os = "ios"))]
     KeepsText,
+    /// A text the app marked as a secret, in an app that hides this in a capture (`capture.rs`).
+    Hides(framebind_host::CaptureHiding),
+    /// [`AppMode::Hides`] whose own code panics on hearing of a capture.
+    PanicsInCapture(framebind_host::CaptureHiding),
     /// The gallery from `AppConfig::new`, which no `app!` line made.
     NotDeclared,
     /// [`AppMode::Declared`] that takes a lab start, with the gallery's own starts for the List
@@ -153,6 +159,25 @@ thread_local! {
     static DESTROY_FROM_LOG: Cell<i64> = const { Cell::new(0) };
 }
 
+/// An app over one text it marked as a secret that hides `hiding` in a capture, and whose own effect
+/// panics on hearing of one when `panics`.
+fn code_app(hiding: framebind_host::CaptureHiding, panics: bool) -> AppConfig {
+    AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            let hidden = cx.env().secrets_hidden;
+            if panics {
+                effect(move || assert!(!hidden.get(), "the app's mistake"));
+            }
+            let style = || (TextStyle::new(32.0), Rgba(0, 0, 0, 255));
+            let code = cx.text(|| "4711".to_owned(), style);
+            cx.mark_secret(code);
+            code
+        }
+    })
+    .hide_in_capture(hiding)
+    .__declared_by_app(ZeroOnFreeChoice::On)
+}
+
 /// The test binary's own `app!`: the gallery as the app, in the form this thread's mode names.
 #[unsafe(no_mangle)]
 pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
@@ -164,6 +189,8 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
         AppMode::KeepsText => AppConfig::new(framebind_gallery::gallery)
             .keep_text_in_background()
             .__declared_by_app(ZeroOnFreeChoice::On),
+        AppMode::Hides(hiding) => code_app(hiding, false),
+        AppMode::PanicsInCapture(hiding) => code_app(hiding, true),
         AppMode::NotDeclared => AppConfig::new(framebind_gallery::gallery),
         AppMode::Lab => AppConfig::new(framebind_gallery::gallery)
             .with_renderer(
@@ -476,6 +503,7 @@ fn a_zero_handle_is_refused() {
     framebind_host_foreground(0, false);
     assert!(!framebind_host_enter_background(0));
     assert_eq!(framebind_host_cover(0, 0, true), crate::codes::COVER_UP);
+    assert!(!framebind_host_set_captured(0, true));
     framebind_host_destroy(0);
     assert_eq!(framebind_host_abi_version(), crate::ABI_VERSION);
 }

@@ -6,7 +6,7 @@ use futures_lite::FutureExt;
 
 use super::call::{Answers, Failure};
 use super::slots::{LateWait, Link};
-use crate::connection::drive;
+use crate::connection::{block_on, drive};
 
 /// The answer that a post still waits for. A slot has one at most, and while it has, the slot sends
 /// no other post and its removal, which would come too soon, fails.
@@ -58,7 +58,7 @@ impl<const SLOTS: usize> LateAnswer<SLOTS> {
                 link.closed(slot).await;
                 false
             };
-            zbus::block_on(closed.or(answered).or(drive(&connection)))
+            block_on(closed.or(answered).or(drive(&connection)))
         });
         drop((answers, connection));
         let has_landed = landed.unwrap_or(true);

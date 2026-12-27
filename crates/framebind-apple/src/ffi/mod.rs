@@ -710,7 +710,9 @@ pub extern "C" fn framebind_host_enter_background(host: i64) -> bool {
 /// The privacy cover: `event` is a `COVER_EVENT_*` code for what the scene did, and the answer
 /// `COVER_*` bits: whether the cover is up, and whether the shell attaches the layer again. `always` is
 /// false for an app that opted out of the cover, which is then up only in the background, over a page that
-/// shows a secret or showed one a moment ago, or a frame that was not masked.
+/// shows a secret or showed one a moment ago, or a frame that was not masked. In either case it is up for as
+/// long as the screen is captured in an app that hides all of itself then, and while a secret of before a
+/// capture may still show.
 /// The cover is up for a handle that names no host and after a panic. Allocates nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_cover(host: i64, event: i32, always: bool) -> i32 {
@@ -817,6 +819,20 @@ pub extern "C" fn framebind_host_set_window_focused(host: i64, focused: bool) ->
         host_of(host)
             .as_deref_mut()
             .is_some_and(|host| host.set_window_focused(focused))
+    })
+}
+
+/// Whether the system says that the screen is recorded, mirrored or shared. A host starts with false.
+/// From the return on, no frame that is made shows a secret while it is true, unless the app chose to
+/// hide nothing (`AppConfig::hide_in_capture`); [`framebind_host_cover`] then says whether the whole app
+/// is covered. True when it changed, and after a panic in the app's code, which it may have heard of the
+/// change in: a frame is then wanted at once. False for no change and for a handle that names no host.
+#[unsafe(no_mangle)]
+pub extern "C" fn framebind_host_set_captured(host: i64, captured: bool) -> bool {
+    guarded("framebind_host_set_captured", true, || {
+        host_of(host)
+            .as_deref_mut()
+            .is_some_and(|host| host.set_captured(captured))
     })
 }
 

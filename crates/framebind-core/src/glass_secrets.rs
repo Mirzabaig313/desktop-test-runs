@@ -143,19 +143,46 @@ thread_local! {
 }
 
 impl BuildCx<'_> {
-    /// Marks `e` as a secret, for good: a glass surface ([`Visual::glass`]) painted
-    /// after it that could show it draws its solid fallback. `e`'s box counts, and so does
-    /// everything its descendants draw, inside the box or past it.
+    /// Marks `e` as a secret, for good. `e`'s box counts, and so does everything its descendants
+    /// draw, inside the box or past it.
+    ///
+    /// - A glass surface ([`Visual::glass`]) painted after it that could show it draws its solid
+    ///   fallback.
+    /// - While [`Env::secrets_hidden`](crate::Env::secrets_hidden) is true (an iPhone's screen is
+    ///   recorded or mirrored), a solid shape in a shade of the page's colour is drawn in its box,
+    ///   and nothing of it or of its descendants. The layout, touches and the accessibility tree stay
+    ///   as they are, so a box that is as wide as its content still tells how long that is: give
+    ///   it a size of its own. Mark the value and not the card around it: a menu or a sheet built
+    ///   inside a marked card is not drawn either, and still takes touches.
+    ///
+    /// **A marked thing shows again when the capture ends**, as the framework knows of no gesture that
+    /// revealed it. An app that reveals it on demand closes it when `Env::secrets_hidden` turns true.
+    /// Give each secret a copy button that needs no reveal: a system that wrongly tells of a capture
+    /// then locks nobody out.
     ///
     /// For what the framework cannot tell is a secret: a code drawn on a canvas as shapes, a
     /// picture of a document, an icon that stands for a value, a plain text that shows a copy of a
     /// secret. A secret field and text in a [`TextStyle::sensitive`](crate::TextStyle) style
-    /// need no mark. On an iPhone whose app turned the privacy cover off, the mark also keeps `e` out of
-    /// the picture iOS keeps of the app. It does nothing else: it wipes nothing and hides nothing from
-    /// accessibility services. A removed `e` is ignored.
+    /// need no mark. **What is not marked shows in a capture**, also a snackbar, an error text or a
+    /// dialog that repeats a marked value. On an iPhone whose app turned the privacy cover off, the mark
+    /// also keeps `e` out of the picture iOS keeps of the app. The mark does nothing else: it wipes
+    /// nothing and hides nothing from accessibility services. A removed `e` is ignored.
     ///
     /// [`Visual::glass`]: crate::Visual::glass
     pub fn mark_secret(&mut self, e: ElementId) {
-        self.tree.borrow_mut().mark_secret_box(e);
+        self.tree.borrow_mut().mark_secret(e);
+    }
+
+    /// Says that the text input `e` shows its secret masked while
+    /// [`Env::secrets_hidden`](crate::Env::secrets_hidden) is true, in its editor and in every
+    /// element it draws what was typed in. It is then drawn, bullets and all; without this call an
+    /// input that holds a secret is a solid shape while secrets are hidden, as the framework cannot
+    /// tell what its own elements show. For a widget that builds a field of its own; `secret_field` does
+    /// it. An editor in it whose text is not masked is a solid shape all the same, and so is `e` when
+    /// [`BuildCx::mark_secret`] marks it. A removed `e` is ignored.
+    pub fn mark_self_masking(&mut self, e: ElementId) {
+        if let Some(element) = self.tree.borrow_mut().elements.get_mut(e) {
+            element.masks_itself = true;
+        }
     }
 }

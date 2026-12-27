@@ -1,0 +1,31 @@
+[package]
+name = "framebind-image-decoder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The picture decoder of Framebind's Linux and Windows hosts, in Rust."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "image", "png", "jpeg", "webp"]
+categories = ["multimedia::images"]
+# Left out of the package: the test of the recorded public API, which reads files outside this
+# crate.
+exclude = ["tests/"]
+
+# For every target, so the tests run on every machine; only the Linux and Windows hosts use the
+# crate. `scripts/check-target-deps.sh` keeps them out of an Android or iOS app.
+[dependencies]
+framebind-core = { path = "../framebind-core", version = "=0.1.0" }
+framebind-host = { path = "../framebind-host", version = "=0.1.0" }
+framebind-text = { path = "../framebind-text", version = "=0.1.0" }
+gif.workspace = true
+image-webp.workspace = true
+png.workspace = true
+zune-jpeg.workspace = true
+
+[dev-dependencies]
+framebind-test = { path = "../framebind-test" }
+
+[lints]
+workspace = true

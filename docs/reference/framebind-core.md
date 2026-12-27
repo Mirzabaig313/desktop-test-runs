@@ -106,7 +106,7 @@ pub fn with_host_values<V: View>(text: TextPainter, values: HostValues, root: im
 | --- | --- |
 | Surface size or density known or changed | `set_viewport(width_px, height_px, scale)` |
 | New surface (starts blank) | `repaint_all()` |
-| Platform settings, at start and on change | `set_system_dark`, `set_font_scale`, `set_font_weight_adjustment`, `set_safe_area`, `set_power_saving`, `set_reduce_motion`, `set_reduce_transparency`, `set_increase_contrast`, `set_window_active`, `set_window_focused`, `set_backdrop_blur_available`, `set_density`, `set_foreground`, `set_active`, `set_locale`, `set_system_accent` |
+| Platform settings, at start and on change | `set_system_dark`, `set_font_scale`, `set_font_weight_adjustment`, `set_safe_area`, `set_power_saving`, `set_reduce_motion`, `set_reduce_transparency`, `set_increase_contrast`, `set_window_active`, `set_window_focused`, `set_screen_captured`, `set_secrets_hidden`, `set_backdrop_blur_available`, `set_density`, `set_foreground`, `set_active`, `set_locale`, `set_system_accent` |
 | A host that knows the soft keyboard, on each inset change after `set_safe_area` | `set_keyboard_inset(dp)`, 0 when the keyboard goes |
 | A host that runs flings with its platform's scroller | `set_fling_config` at start and on change; before each `frame`, `report_fling` once per running fling; `drop_host_flings()` when the density changes ([Flings run by the host](#flings-run-by-the-host)) |
 | Each pointer event | `pointer(e)`; schedule a frame when it returns true |
@@ -198,6 +198,8 @@ pub fn set_reduce_transparency(&mut self, on: bool)
 pub fn set_increase_contrast(&mut self, on: bool)
 pub fn set_window_active(&mut self, active: bool)
 pub fn set_window_focused(&mut self, focused: bool)
+pub fn set_screen_captured(&mut self, captured: bool)
+pub fn set_secrets_hidden(&mut self, hidden: bool)
 pub fn set_backdrop_blur_available(&mut self, available: bool)
 pub fn set_secret_copies(&mut self, taken: bool)
 pub fn set_caret_handle(&mut self, shown: bool)
@@ -231,6 +233,8 @@ pub fn drop_host_flings(&mut self)
 | `set_increase_contrast` | True while the user asked for stronger contrast; writes `Env::increase_contrast` on change. | — |
 | `set_window_active` | False while another window or another app is in front, on a desktop system that draws inactive windows apart; writes `Env::window_active` on change. | — |
 | `set_window_focused` | False while the app's window has not the keyboard, behind a sheet or a panel too, on a desktop system that draws the controls of such a window apart; writes `Env::window_focused` on change. | — |
+| `set_screen_captured` | Whether the system says that the screen is recorded, mirrored or shared; writes `Env::screen_captured` on change. It hides nothing by itself. | — |
+| `set_secrets_hidden` | Whether secrets are hidden for a capture; writes `Env::secrets_hidden` on change. No frame made after the call holds a secret while it is true, also when the app's code panics on hearing of it. Called before `set_screen_captured`. | — |
 | `set_backdrop_blur_available` | False while the platform says that it blurs nothing on this device; writes `Env::backdrop_blur_available` on change. No host of the framework calls it. | — |
 | `set_secret_copies` | False from a host that drops the copy of a shown secret (the Mac, Catalyst, the simulators, GNOME on Linux); writes `Env::secret_copies` on change. Said once, before the first frame; a host that says nothing takes such copies. | — |
 | `set_caret_handle` | False from a host whose platform shows no handle under a plain caret (the Apple host); writes `Env::caret_handle` on change. Said once, before the first frame; a host that says nothing has the handle. | — |
@@ -351,6 +355,7 @@ impl HostValues {
     pub fn with_app_version(self, version: AppVersion) -> HostValues
     pub fn with_locale(self, locale: Locale) -> HostValues
     pub fn with_system_accent(self, accent: SystemAccent) -> HostValues
+    pub fn folders(&self) -> Option<&AppFolders>
     pub fn locale(&self) -> Option<Locale>
     pub fn system_accent(&self) -> Option<SystemAccent>
 }
@@ -384,10 +389,10 @@ pub const MAX_FOLDER_PATH_BYTES: usize = 4_096;
 pub const MAX_DEVICE_TEXT_BYTES: usize = 128;
 ```
 
-What the host knows when it starts: the app's folders, the device and the app's version. The host hands them over before the root view is built (`App::with_host_values`), so the root's build can read them, to load the app's own files before its first screen. Each reader answers a clone, or `None` when the host gave no value; call it on the UI thread inside the app's runtime (it panics outside `Runtime::enter`), and read it once, not on a per-frame path. The Android host sets them; the Apple and desktop hosts build the app with `HostValues::new()`, and there the readers answer `None`.
+What the host knows when it starts: the app's folders, the device and the app's version. The host hands them over before the root view is built (`App::with_host_values`), so the root's build can read them, to load the app's own files before its first screen. Each reader answers a clone, or `None` when the host gave no value; call it on the UI thread inside the app's runtime (it panics outside `Runtime::enter`), and read it once, not on a per-frame path. The Android host sets all three, and the Linux and Windows hosts the folders of an app that has an app id. Every other reader answers `None`: all three on Apple's systems, and the device and the version on Linux and Windows.
 
 - **Checked when made.** `AppFolders::new` refuses a path that is not absolute by the target's rule (`Path::is_absolute`; an empty path is not absolute) as `RelativePath`, one longer than `MAX_FOLDER_PATH_BYTES` (counted in the path's encoded bytes) as `PathTooLong`, and one with a NUL byte as `PathHasNul`. `DeviceInfo::new` and `AppVersion::new` refuse a text longer than `MAX_DEVICE_TEXT_BYTES` (UTF-8 bytes) as `TextTooLong` and one with a control character (`char::is_control`) as `TextNotPrintable`; an empty text is kept, for a value the host does not know. A host leaves a refused value out.
-- **The folders.** `files()` is kept until the app is uninstalled and is part of a platform backup when the app allows backups; `cache()` may be deleted by the system when space is short; `no_backup()` is as `files()` and left out of automatic backup. The host reads them at every start, since a platform may move them: keep paths relative to a folder. `std::fs` does the rest. Every file under them is plaintext at rest, inside the platform's own storage encryption only. `AppFolders` is `Send`, so a worker thread takes a clone.
+- **The folders.** `files()` is kept until the app is uninstalled and is part of a platform backup when the app allows backups; `cache()` may be deleted by the system when space is short; `no_backup()` is as `files()` and left out of automatic backup, where the platform has one: on Linux and Windows it is only a folder of its own. The host reads them at every start, since a platform may move them: keep paths relative to a folder. `std::fs` does the rest. Every file under them is plaintext at rest, inside the platform's own storage encryption only. `AppFolders` is `Send`, so a worker thread takes a clone.
 - **The device.** The texts are the host's data: the OS name is what the host writes, not a name this crate defines. A maker and a model identify a class of device, so an app that sends them anywhere shares that.
 - **`Debug`** prints each path's and each text's length, the level and the build number, never a path or a text.
 - **Two start values.** `with_locale` and `with_system_accent` give [`Env::locale`](#env) and `Env::system_accent` their values before the root's build, so the first build reads them; no reader function answers them. A host reads them back from the values with `locale()` and `system_accent()` (`None` when unset), so the value it keeps to tell a change starts at the app's. `with_system_accent` leaves out an accent with either alpha below 255, as `App::set_system_accent` refuses it.
@@ -423,6 +428,8 @@ Values the platform sets through the `App`. Each field is a `Signal`: read it in
 | `increase_contrast` | `Signal<bool>` | false | `App::set_increase_contrast` | The user asked for stronger contrast. A look uses stronger borders and text colours while it is true. |
 | `window_active` | `Signal<bool>` | true | `App::set_window_active` | The app's window is the one the user works in. While it is false a look that follows such a system draws its glass without the lens and the light, and its controls as while `window_focused` is false. It is apart from `lifecycle`: an inactive window is shown. |
 | `window_focused` | `Signal<bool>` | true | `App::set_window_focused` | The app's window has the keyboard: on a Mac, it is the key window. Behind a sheet or a panel it is false while `window_active` stays true; an inactive window has no keyboard, whatever this says. A look that follows such a system then draws its controls without the accent, and a text field hides its caret and its focus border. |
+| `screen_captured` | `Signal<bool>` | false | `App::set_screen_captured` | The system says that the screen is recorded, mirrored or shared (an iPhone, Mac Catalyst). It can be late, and misses some captures. |
+| `secrets_hidden` | `Signal<bool>` | false | `App::set_secrets_hidden` | Secrets are not drawn now: the screen is captured and the app did not choose `CaptureHiding::Nothing`. For a line of the app's own that says why. |
 | `backdrop_blur_available` | `Signal<bool>` | true | `App::set_backdrop_blur_available` | The platform blurs what lies behind a surface on this device now. A look draws opaque surfaces in place of its glass while it is false. No host of the framework sets it: the framework's glass blurs in the app's own frame and does not use the system's blur, and phone makers switch that off on phones that can draw this glass. |
 | `secret_copies` | `Signal<bool>` | true | `App::set_secret_copies` | The platform's clipboard takes the copy of a shown secret. A text field offers no Copy of one while it is false. |
 | `caret_handle` | `Signal<bool>` | true | `App::set_caret_handle` | A text field shows a round handle under its caret after a tap. The two handles of a finger's selection show either way. |
@@ -924,9 +931,12 @@ A negative or non-finite length is 0 (an outline's `ends_dp` may be negative); a
 
 ```rust
 pub fn mark_secret(&mut self, e: ElementId)
+pub fn mark_self_masking(&mut self, e: ElementId)
 ```
 
-`BuildCx::mark_secret` marks `e` as a secret, for good: for glass its box counts, and so does everything its descendants draw. Use it for a code drawn on a canvas as shapes, a picture of a document, an icon that stands for a value, or a plain text that shows a copy of a secret. On an iPhone whose app turned the privacy cover off, the mark also keeps `e` out of the picture iOS keeps of the app. It does nothing else: it wipes nothing and hides nothing from accessibility services.
+`BuildCx::mark_secret` marks `e` as a secret, for glass and for a capture of the screen, for good: its box counts, and so does everything its descendants draw. Use it for a code drawn on a canvas as shapes, a picture of a document, an icon that stands for a value, or a plain text that shows a copy of a secret. On an iPhone whose app turned the privacy cover off, the mark also keeps `e` out of the picture iOS keeps of the app. It does nothing else: it wipes nothing and hides nothing from accessibility services.
+
+**Secrets in a capture.** While `Env::secrets_hidden` is true the paint draws a solid shape in the box of each marked element, of sensitive text, of a canvas that draws sensitive text, and of a text input that holds a secret, and gives the renderer nothing of them or of what lies in them. The shape is opaque, in the page's colour moved a fifth of the way to black, or to white on a dark page. Of a canvas that draws sensitive text the paint takes all it drew back out of the scene, so nothing shows through in a page that fades. Layout, touches and the accessibility tree stay, so a box as wide as its content still tells its length, and a menu built inside a marked card is unseen and takes touches: mark the value. What is not marked shows. A marked thing shows again when the capture ends; an app that reveals it on demand closes it when `Env::secrets_hidden` turns true. `BuildCx::mark_self_masking` is for a widget that builds a secret's input of its own and shows bullets in all it draws: the input is drawn then, and an editor in it that shows its text is a solid shape all the same. `secret_field` calls it ([D-IOS-25](../decisions.md#d-ios-25)).
 
 ### `Transform`
 
@@ -3142,7 +3152,7 @@ A screen of pictures asks for no frame at rest, and none while a decode runs: th
 
 ## 19. Completeness
 
-Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,489 items.
+Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,495 items.
 
 **What an item is.** One line of the list that is neither empty nor a `#` line: `command grep -cv -e '^#' -e '^$' docs/public-api/framebind-core.txt`. Since 2026-12-26 a line is `path: signature`, and these have a line of their own: each type, function and constant, each public field, variant and method, each `impl` of a trait for a public type, and each `pub use`. The counts of this section before that date were made on a list of names with no `impl` lines, so they do not compare with these.
 
@@ -3155,11 +3165,11 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,489 items.
 | Section | Items |
 | --- | --- |
 | 1. Terms and ground rules | 0 |
-| 2. The app and the host contract | 119 |
-| 3. Host state: `Env` | 86 |
+| 2. The app and the host contract | 122 |
+| 3. Host state: `Env` | 88 |
 | 4. Reactive state | 65 |
 | 5. Building views | 15 |
-| 6. Layout and visuals | 118 |
+| 6. Layout and visuals | 119 |
 | 7. Text | 11 |
 | 8. Pointer input and gestures | 102 |
 | 9. Focus, keyboard and Back | 225 |
@@ -3172,8 +3182,8 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,489 items.
 | 16. The plugin channel | 136 |
 | 17. Values from other threads | 18 |
 | 18. Pictures: the image ports and the image cache | 104 |
-| Not on this page | 80 |
-| **Total** | **1,489** |
+| Not on this page | 81 |
+| **Total** | **1,495** |
 
 `scripts/check-doc-facts.sh` compares the total with the list. The rows are the output of this script, run from the repository's root with `python3`:
 
@@ -3205,8 +3215,8 @@ for number, items in sorted(count.items()):
 print("total", sum(count.values()))
 ```
 
-**What the 1,489 are.** 92 are `impl` lines and 52 are `pub use` lines. 80 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
+**What the 1,495 are.** 92 are `impl` lines and 52 are `pub use` lines. 80 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
 
 **Not on this page: 80.** One is the constant `SENSITIVE_CLIP_MS`. 45 are the items of a desktop window's own frame, added on 2026-12-27 (`WindowRequest`, `ResizeEdge`, `WindowFrame`, `ButtonLayout`, `WindowButton`, `MAX_WINDOW_REQUESTS`, `MAX_SIDE_BUTTONS`, `Env::window_frame`, `App::take_window_requests`, `App::set_window_frame`, `BuildCx::window_drag_area` and `BuildCx::window_button`), described in their item docs and in `docs/host-contract.md`. The other 35 belong to `framebind_core::plugin`, the platform half of a plugin written in Rust: `PlatformHalf`, `HalfCall`, `HalfReply`, `HalfEvents`, `HalfEmitter`, `HalfAnswer`, `MAX_HALF_THREADS` and `HALF_FAILED_CODE`; [Writing a plugin](../guides/writing-a-plugin.md) describes such a half.
 
-**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,323 of the 1,489 on this page before this section. The other 131 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 35 above, `SENSITIVE_CLIP_MS`, and `App::mask_revealed_secrets`, which the Windows host turns on. The last reading item by item was on 2026-11-19, at 742 items.
+**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,324 of the 1,495 on this page before this section. The other 131 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 35 above, `SENSITIVE_CLIP_MS`, and `App::mask_revealed_secrets`, which the Windows host turns on. The last reading item by item was on 2026-11-19, at 742 items.

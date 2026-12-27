@@ -18,7 +18,7 @@ use crate::codes::{
 };
 
 /// A host that logs to `recorder`, drawing into `fake`.
-fn host_into(fake: FakeBackend) -> i64 {
+pub(super) fn host_into(fake: FakeBackend) -> i64 {
     let host = new_host();
     host_of(host)
         .expect("a live host")
@@ -214,7 +214,7 @@ fn a_masked_frame_not_completed_is_answered() {
 }
 
 /// A second renderer for `host`, back on the screen, after one frame.
-fn returned(host: i64, fake: FakeBackend) {
+pub(super) fn returned(host: i64, fake: FakeBackend) {
     framebind_host_foreground(host, true);
     host_of(host)
         .expect("a live host")
@@ -372,18 +372,18 @@ fn secret_on_screen(config: AppConfig, hand: &Hand, fake: FakeBackend) -> (i64, 
     (host, secret)
 }
 
-fn app_update(host: i64, change: impl FnOnce()) {
+pub(super) fn app_update(host: i64, change: impl FnOnce()) {
     let mut held = host_of(host).expect("a live host");
     held.core_mut().app_mut().update(change);
 }
 
 /// The cover's clock reads `by` more from now on.
-fn time_goes_by(host: i64, by: Duration) {
+pub(super) fn time_goes_by(host: i64, by: Duration) {
     let mut held = host_of(host).expect("a live host");
     held.started = held.started.checked_sub(by).expect("the Mac runs longer");
 }
 
-fn wait_until_committed(host: i64) {
+pub(super) fn wait_until_committed(host: i64) {
     let started = Instant::now();
     while framebind_host_presented_frames(host) < framebind_host_submitted_frames(host) {
         assert!(started.elapsed() < WAIT, "the frame is committed");
@@ -402,12 +402,14 @@ fn a_secret_hidden_a_moment_ago_covers_despite_the_opt_out() {
         let (config, hand) = one_line();
         let (fake, probe) = FakeBackend::new();
         let (host, secret) = secret_on_screen(config, &hand, fake.gated());
-        probe.go.send(()).expect("the first draw goes on");
-        wait_until_committed(host);
+        // The fake holds its first draw alone: while it does, the frame without the secret waits behind it.
+        if !held {
+            probe.go.send(()).expect("the first draw goes on");
+            wait_until_committed(host);
+        }
         app_update(host, || secret.set(false));
         framebind_host_frame(host, 2 * FRAME_NS);
         if !held {
-            probe.go.send(()).expect("the second draw goes on");
             wait_until_committed(host);
         }
         let tell = |event| framebind_host_cover(host, event, false);
@@ -417,10 +419,8 @@ fn a_secret_hidden_a_moment_ago_covers_despite_the_opt_out() {
         }
         assert_eq!(tell(COVER_EVENT_INACTIVE), 0, "in sight");
         assert_eq!(tell(COVER_EVENT_BACKGROUND), up);
-        // The held draw, the masked frame and what else the move draws.
-        for _ in 0..8 {
-            let _ = probe.go.send(());
-        }
+        // The held draw goes on, so the masked frame gets its turn.
+        let _ = probe.go.send(());
         assert_eq!(framebind_host_enter_background(host), up == 0);
         framebind_host_destroy(host);
     }

@@ -35,7 +35,8 @@ framebind_desktop::app!(|| {
 
 The id has at least two parts split by dots, each of ASCII letters, digits and `_` and starting with
 a letter, and 247 bytes at most. It is used in lower case. Under a changed id none of the old
-secrets is found.
+secrets is found. In an app of `framebind create` it is the value of `desktop.id` in
+`framebind-desktop.properties`. Nothing compares the two, so a change of one is a change of both.
 
 ## What it protects on Windows
 
@@ -85,6 +86,9 @@ under the app's name.** `in_hardware()` is `NoHardware`.
 - **Names are visible.** The app's id and the name of each secret are attributes and the label of
   the item. KWallet writes attributes to a plain file, and KeePassXC shows the label in a
   notification when an item is read.
+- **An answer that comes too late is not kept.** When the keyring does not give a secret within 5 s
+  the connection ends with the call, and the late answer with it. A keyring that opened an item for
+  that connection alone (KeePassXC) finds it locked at the next call, and the app calls `unlock`.
 - **The secret crosses the session bus as it is** (the `plain` transfer), over the user's own
   socket.
 - **A keyring with an empty password is on the disk unencrypted,** and does not say so.
@@ -95,8 +99,10 @@ under the app's name.** `in_hardware()` is `NoHardware`.
 
 ## What each keyring does
 
-Read in the sources of the versions named. **None of them has been run with this crate:** the tests
-run against a fake service that behaves so.
+Read in the sources of the versions named; the tests run against a fake service that behaves so.
+GNOME Keyring and KWallet also ran with this crate on 2026-12-27, in a container, over `dbus-daemon`
+and `dbus-broker`, with nobody at a window. **KeePassXC gave no result:** it crashed there. **No
+keyring of a person's own desktop has been tried.**
 
 | | GNOME Keyring 48 | KWallet 6.13 | KeePassXC 2.7.10 |
 | --- | --- | --- | --- |

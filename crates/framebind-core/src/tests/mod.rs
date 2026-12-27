@@ -3198,6 +3198,7 @@ mod arrow_keys;
 mod back_targets;
 mod bindings;
 mod caches;
+mod capture;
 mod claimed_keys;
 mod clear_color;
 mod common_traits;

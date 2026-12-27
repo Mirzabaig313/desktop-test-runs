@@ -218,7 +218,7 @@ let calm = memo(move || env.power_saving.get()); // step animations less often
 | A platform feature or vendor SDK | An app-local plugin (Rust half + Kotlin half) |
 | Logic or data | A plain Rust crate; slow work off the UI thread, its result back through `spawn` or a `ui_channel` ([extending.md §8.3](extending.md#83-slow-work-what-is-supported-today)) |
 | A native Android view (map, WebView, video) | Not supported: launch a full-screen activity through a plugin |
-| Images | Exists: `image(Image)`; on Linux and Windows a picture file is not decoded yet (section 6) |
+| Images | Exists: `image(Image)`; Linux and Windows show PNG, JPEG, WebP and still GIF files (section 6) |
 
 3. **Structure it as a separate crate from the start** (and a separate Gradle module for a plugin's Kotlin half), so it can be shared later.
 4. **Three rules make it shareable**: public API only; no app names in it; tests that run without a device.
@@ -251,10 +251,6 @@ targets = [
   "x86_64-pc-windows-msvc",
 ]
 
-[advisories]
-# On Linux: merged into zbus 6, which accesskit_unix does not use yet. No known hole.
-ignore = ["RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372"]
-
 [licenses]
 allow = ["MIT", "Apache-2.0", "ISC", "Zlib", "Unicode-3.0"]
 confidence-threshold = 0.93
@@ -280,9 +276,11 @@ With no device: every behaviour is tested through `TestApp` from `framebind-test
 
 ## 6. What does not exist: do not invent it
 
-- **Encoded images on Linux and Windows**: `image(Image)` and `Painter::image` exist ([building-an-app.md](building-an-app.md#images)), but only the Android, iPhone and Mac hosts decode a picture file. On Linux and Windows only pixels in memory (`Image::from_rgba`) show. No animated images.
+- **HEIF and AVIF on Linux and Windows**: the hosts there decode PNG, JPEG, WebP and the first frame of a GIF ([building-an-app.md](building-an-app.md#images)); another format fails with `ImageError::Unsupported`. An app whose `framebind-desktop` has `default-features = false` decodes no file. No animated images on any system.
+- **An app's assets in a desktop build**: `framebind build` puts no `assets` folder beside a Linux or Windows program. Copy it there yourself, or compile the picture in (`Image::from_static`).
 - **Glass on Direct3D 11**: the Glass look draws solid surfaces on most Windows PCs, which draw with Direct3D 11.
-- **Notifications**: `framebind-plugin-notifications` has a half for Android (Kotlin, `:plugin-notifications`) and one for Linux and Windows (`framebind-plugin-notifications-desktop`). On an iPhone and a Mac every call answers `Unavailable`, and on Windows every post does, since the host sets no app id yet.
+- **Notifications**: `framebind-plugin-notifications` has a half for Android (Kotlin, `:plugin-notifications`) and one for Linux and Windows (`framebind-plugin-notifications-desktop`). On an iPhone and a Mac every call answers `Unavailable`. On Windows every post does for an app with no app id, or with one over 128 characters: the host gives Windows `desktop.id` of `framebind-desktop.properties`.
+- **A secure store that keeps other programs out on Linux and Windows**: `framebind-plugin-secure-store` has a half for each platform and keeps a token or a wrapped key. `SecureStore::app_only()` stores nothing on Linux and Windows (`TooWeak`), since any program of the user can read what is kept there; `any_strength()` accepts that. A Mac app without a provisioning profile gets `NotSigned`, and `framebind build mac` adds no profile. No biometrics ([its README](../../plugins/secure-store/rust/README.md)).
 - **Embedded native views**: no map, WebView or video inside a screen (roadmap item 4).
 - **Hot reload**: none; rebuild and reinstall (fast restart, then a hot-reload attempt, are planned: roadmap R-DX-4).
 - **All five platforms finished**: all five have a host, but Linux and Windows have no screen reader support, ran with software graphics drivers only, and nothing outside Android is measured ([status](../status.md#platforms)). Web is not a target. A plugin needs a platform half for each system it runs on: Kotlin on Android, Rust on the others.
